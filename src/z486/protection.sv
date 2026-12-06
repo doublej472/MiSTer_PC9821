@@ -25,6 +25,7 @@ module protection_unit
     input               selector_ti,      // Table Indicator (0=GDT, 1=LDT)
     input               selector_null,    // Null selector (TI=0 AND Index=0)
     input               selector_oob,     // Selector exceeds GDT/LDT limit
+    input               idt_gate_oob,     // this delivery's IDT gate lies beyond IDTR.limit
 
     // Processor State
     input        [1:0]  cpl,              // Current Privilege Level
@@ -43,6 +44,10 @@ module protection_unit
     input               cs_descriptor_exec,
     input               cs_descriptor_conforming,
     input        [1:0]  cs_selector_rpl,
+    input        [1:0]  ss_descriptor_dpl,
+    input               entry_cpl_zero,   // z486.sv pe_entry_cpl_zero
+    input               fault_begin,      // a fault delivery began (registered, one cycle late)
+    input               xfer_fault_begin, // ... and it is a transfer-limit #GP(0) (z486.sv xfer_limit_gp)
 
 
     // Test mode for verification (bypasses Tiny PLA preprocessing)
@@ -68,7 +73,12 @@ module protection_unit
     output              result_now,
     output              redirect_taken,
     output              redirect_prev,
+    output              sel_limit_block,  // the selector-limit #GP redirect is
+                                          // taken now: cancel this word's
+                                          // (the descriptor read's) bus cycle
     output              is_ptovrr,
+    output              gate_dest_test,   // the descriptor test is a gate's target CS
+    input               gate_cs_a_restore,// PROTUN keeps the descriptor's own Accessed bit (z486.sv)
 
     // Protection transition commands and effective privilege state.
     output       [1:0]  effective_cpl,
@@ -95,6 +105,12 @@ logic        write_rpl_s1, write_rpl_s2;
 logic        arpl_update_s1, arpl_update_s2;
 logic        cpl_transition_r;
 logic  [1:0] pending_cpl_r;
+logic        outer_rb_r;
+logic  [1:0] outer_rb_cs_rpl_r;
+logic  [1:0] outer_rb_ss_dpl_r;
+logic        outer_rb_entry0_r;
+logic        outer_rb_fault_r;
+logic        outer_rb_inner_r;
 
 wire is_6x = (uc_aluop[6:4] == 3'b110);
 wire is_ptsav = is_6x && !uc_aluop[3];
@@ -141,11 +157,17 @@ wire       descriptor_low16_nonzero = is_ptovrr ? |opr_r[15:0] :
 
 assign protun_value = protun_r;
 assign desc_raw_hi = desc_raw_hi_r;
+assign gate_dest_test = (saved_test_const_r == TST_DES_CGDEST) ||
+                        (saved_test_const_r == TST_DES_JGDEST);
 assign descriptor_dpl_live = descriptor_dpl;
 assign test_inflight = test_inflight_r;
 assign result_now = result_valid && test_inflight_r;
 assign redirect_taken = uc_exec && result_now && jump_valid;
 assign redirect_prev = redirect_prev_r;
+// The result arrives with the second word after the selector test, which is
+// the descriptor's first read (5CA/5C5); the redirect replaces only the words
+// after it, so that read is cancelled here.  Registered terms only.
+assign sel_limit_block = result_now && s2_sel_limit_fault;
 // SLCTR is a microcode scratch register and may be overwritten by later
 // descriptor operations.  Preserve the transition CPL until it is committed.
 wire [1:0] cpl_live = cpl_transition_r ? pending_cpl_r : cpl;
@@ -158,6 +180,64 @@ assign transition.conform_dpl = conform_dpl_s2;
 assign transition.conform_dpl_value = conform_dpl_value_s2;
 assign transition.write_rpl = write_rpl_s2;
 assign transition.active = cpl_transition_r;
+
+// An outer-level RET/IRET commits its new CPL at PTGEN 2Eh (uc 68D, the copy
+// of the return CS's DPL into CS RPL and the SS DPL) so that the return SS
+// and the data segments are checked at the new level, but its CS is loaded
+// only later (uc 6A5).  i486 PRM, RET and IRET, "return to outer privilege
+// level": every return-SS check (null, table limit, RPL, type, DPL -> #GP,
+// not present -> #SS) comes before "Set CPL to the RPL of the return code
+// segment selector", so a fault there is raised at the old CPL.  The first
+// cycle of the commit records the old CS RPL / SS DPL / entry-CPL0 state;
+// a fault delivery that begins after the PTGEN 2Eh word executes and before
+// the CS load puts them back and drops the transition still in flight.  A
+// same-level commit is not recorded.  An inner commit (an interrupt or call
+// gate to a more privileged level, uc 62Bh) is recorded too, but given back
+// only by a transfer-limit #GP(0): that transfer's PREF (uc 635h) follows the
+// commit, and its "Instruction pointer must be in CS limit, else #GP(0)"
+// precedes the switch to the new level (INT n, CALL), so that #GP is
+// delivered from the old level.  Every other fault keeps the existing
+// behaviour on the inner path.
+wire copy_stack_exec = uc_exec && pe_mode &&
+                       (uc_aluop == ALUJMP_PTGEN) && (uc_alu_src == 6'h2E);
+wire outer_rb_arm  = copy_stack_dpl_s2 && cpl_transition_r && !outer_rb_r &&
+                     (copy_dpl_s2 != cpl);
+wire outer_rb_fire = outer_rb_r && (outer_rb_inner_r ? xfer_fault_begin
+                                                     : (outer_rb_fault_r || fault_begin));
+assign transition.rollback = outer_rb_fire;
+assign transition.rollback_cs_rpl = outer_rb_cs_rpl_r;
+assign transition.rollback_ss_dpl = outer_rb_ss_dpl_r;
+assign transition.rollback_entry_cpl_zero = outer_rb_entry0_r;
+
+always_ff @(posedge clk) begin
+    if (!reset_n) begin
+        outer_rb_r <= 1'b0;
+        outer_rb_cs_rpl_r <= 2'b00;
+        outer_rb_ss_dpl_r <= 2'b00;
+        outer_rb_entry0_r <= 1'b0;
+        outer_rb_fault_r <= 1'b0;
+        outer_rb_inner_r <= 1'b0;
+    end else if (outer_rb_fire) begin
+        outer_rb_r <= 1'b0;
+    end else if (outer_rb_arm) begin
+        outer_rb_r <= 1'b1;
+        outer_rb_inner_r <= (copy_dpl_s2 < cpl);
+        outer_rb_cs_rpl_r <= cs_selector_rpl;
+        outer_rb_ss_dpl_r <= ss_descriptor_dpl;
+        outer_rb_entry0_r <= entry_cpl_zero;
+    end else if (uc_exec && (uc_dest == DEST_CS || uc_dest == DEST_USTEP_TASK_CS)) begin
+        outer_rb_r <= 1'b0;
+    end
+    // A fault that begins once the commit word has executed (its stage-2
+    // copy can still land after the fault started) is remembered until the
+    // record is armed.
+    if (reset_n) begin
+        if (fault_begin)
+            outer_rb_fault_r <= 1'b1;
+        else if (copy_stack_exec || outer_rb_fire)
+            outer_rb_fault_r <= 1'b0;
+    end
+end
 
 // Combinational Tiny PLA outputs (computed same cycle as test)
 logic [9:0] state_vector_comb;
@@ -203,6 +283,8 @@ logic [1:0] s1_cpl;             // Pipelined CPL for CPL guards
 logic [1:0] s1_desc_dpl;        // Pipelined descriptor DPL for CPL guards
 logic       s1_desc_low16_nonzero;
 logic       s1_selector_oob;
+logic       s1_sel_limit_test;   // selector test ahead of a descriptor read
+logic       s1_idt_gate_oob;     // gate-type test of a gate beyond IDTR.limit
 
 //==============================================================================
 // Stage 2 Pipeline Registers (PLA4 outputs)
@@ -212,6 +294,7 @@ logic        s2_jump_valid;
 logic [3:0]  s2_flags;
 logic        s2_valid;
 logic        s2_cpl_transition;
+logic        s2_sel_limit_fault;
 logic        s2_is_checking_test;
 logic [5:0]  s2_test_const;     // For debug display
 
@@ -333,6 +416,38 @@ assign state_vector_comb = {p1_comb, p2_comb, b13_comb, b12_comb, p_comb,
 // Stage 1: Register Tiny PLA outputs (posedge clk when pipe_en)
 wire s0_is_checking = test_en && (aluop_type != 4'hB);
 
+// The selector tests (PTSELE/PTSELA) that the microcode issues just before it
+// reads a selector's descriptor: MOV/POP Sreg (00, 0C), LES/LDS/LFS/LGS/LSS
+// (26-28), far JMP/CALL, gate and interrupt targets (01), RETF/IRET (02, 03),
+// task gates and IRET's back link (0A, 06), LTR (06), LLDT (07), the TSS stack
+// of an inner call (09) and a task switch's LDT, SS, CS and data selectors
+// (0D, 09, 01, 0B).  The descriptor is read through the GDT/LDT pseudo-segment
+// with a precomputed linear address, which the segment unit cannot limit-check,
+// so the table limit is checked here.  i486 PRM (240486), MOV/POP/LDS
+// pseudo-code: "Selector index must be within its descriptor table limits
+// else #GP(selector)", with the same test in JMP/CALL, RET/IRET, INT, LLDT and
+// LTR; in a task switch (Table 7-1) it raises #TS(selector).  It precedes the
+// descriptor read.  A null selector keeps its
+// own handling (it has no descriptor).  LAR/LSL/VERR/VERW (08) clear ZF
+// instead, in their own term.
+function automatic logic sel_limit_checked(input logic [5:0] tc);
+    case (tc)
+        TST_SEL_NONSS, TST_SEL_CS, TST_SEL_RET, TST_SEL_RET_OL,
+        TST_SEL_GDT, TST_SEL_LLDT, TST_SEL_MOREPR, TST_SEL_TASKGT,
+        TST_SEL_TASKFI, TST_SEL_SS, TST_SEL_TR_TSF,
+        TST_SEL_LES, TST_SEL_LDS, TST_SEL_LFSLGS:
+            sel_limit_checked = 1'b1;
+        default:
+            sel_limit_checked = 1'b0;
+    endcase
+endfunction
+wire s0_sel_limit_test = (aluop_type == 4'hE || aluop_type == 4'hA) &&
+                         sel_limit_checked(test_const);
+// The interrupt gate-type tests (PTF 22h at uc 8B9, 21h at 8C1) of a gate the
+// segment unit found beyond IDTR.limit (segmentation_unit.sv idt_gate_oob).
+wire s0_idt_gate_oob = idt_gate_oob && (aluop_type == 4'hF) &&
+                       (test_const == TST_DES_INT_HW || test_const == TST_DES_INT_SW);
+
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         s1_valid <= 1'b0;
@@ -344,6 +459,8 @@ always_ff @(posedge clk) begin
         s1_desc_dpl <= 2'b0;
         s1_desc_low16_nonzero <= 1'b0;
         s1_selector_oob <= 1'b0;
+        s1_sel_limit_test <= 1'b0;
+        s1_idt_gate_oob <= 1'b0;
         p1 <= 1'b0;
         p2 <= 1'b0;
         b13 <= 1'b0;
@@ -364,6 +481,8 @@ always_ff @(posedge clk) begin
         s1_desc_dpl <= desc_dpl;
         s1_desc_low16_nonzero <= descriptor_low16_nonzero;
         s1_selector_oob <= selector_oob;
+        s1_sel_limit_test <= s0_sel_limit_test;
+        s1_idt_gate_oob <= s0_idt_gate_oob;
         p1 <= p1_comb;
         p2 <= p2_comb;
         b13 <= b13_comb;
@@ -387,12 +506,17 @@ assign pla_test_input = {p1, p2, b13, b12, p,
 logic [11:0] pla_test_addr;
 logic [3:0]  pla_test_flags;
 logic        pla_test_cpl_transition;
+logic        pla_sel_limit_fault;
+logic        pla_ret_cs_defer;
+logic        ret_cs_a_pend_r;
 
 always_comb begin
     // Default: test passes (continue execution)
     pla_test_addr  = 12'h000;
     pla_test_flags = 4'b0000;
     pla_test_cpl_transition = 1'b0;
+    pla_sel_limit_fault = 1'b0;
+    pla_ret_cs_defer = 1'b0;
 
     case (s1_test_const)
         //----------------------------------------------------------------------
@@ -878,7 +1002,10 @@ always_comb begin
                 if (!p) begin
                     pla_test_addr = 12'h870;  // TSS busy
                 end else begin
-                    pla_test_addr = 12'h5D3;  // TSS available
+                    // TSS available: the 5D3 tail with the new TSS's limit
+                    // check (IRET with NT set; i486 PRM Table 7-1 step 4,
+                    // 9.9.10 Table 9-5: limit below 67h -> #TS(TSS selector))
+                    pla_test_addr = UADDR_IRET_TSS_TAIL;
                 end
             end
             // else: 0x000 (pass)
@@ -1289,6 +1416,27 @@ always_comb begin
         end
     endcase
 
+    // A non-null selector beyond its table's limit: #GP/#TS(selector) through
+    // the selector-error-code fault path (85D), before the descriptor read,
+    // which the redirect cancels (sel_limit_block).  p is the selector's null
+    // test here.
+    if (s1_sel_limit_test && s1_selector_oob && !p) begin
+        pla_sel_limit_fault = 1'b1;
+        pla_test_addr  = UADDR_TSS_PROBLEM;
+        pla_test_flags = 4'b0000;
+        pla_test_cpl_transition = 1'b0;
+    end
+
+    // A gate beyond IDTR.limit matches no gate type: the test falls through to
+    // the invalid-gate path (8BA-8BE, PTGEN JMP_GFAULT_INT -> 865), which
+    // raises #GP(vector*8+2+EXT), a double fault when it follows a
+    // contributory exception.  i486 PRM (240486), INT/INTO pseudo-code:
+    // "Interrupt vector must be within IDT table limits, else #GP(vector
+    // number * 8+2+EXT)", tested before the gate type, which raises the same
+    // #GP.  The gate reads were cancelled (no data).
+    if (s1_idt_gate_oob)
+        pla_test_addr = 12'h000;
+
     // The descriptor-load tails 5D5/5DA set the Accessed bit with a locked
     // read-modify-write.  A 486 writes the descriptor only when that bit of a
     // code/data descriptor is clear; otherwise continue at the same tail
@@ -1298,6 +1446,44 @@ always_comb begin
             pla_test_addr = UADDR_DESC_SKIP_DATA;
         else if (pla_test_addr == 12'h5DA)
             pla_test_addr = UADDR_DESC_SKIP_CS;
+    end
+
+    // An outer-level RET/IRET examines its return CS (uc 687, TST_DES_RETF
+    // with the CPL transition pending) before its return SS, and loads both
+    // only after every SS check: i486 PRM, RET / IRET, "return to outer
+    // privilege level" ("Examine return SS selector and associated
+    // descriptor ... Load the CS register with the return CS descriptor").
+    // The Accessed bit is set when a segment register is loaded (PRM 5.3,
+    // 5.1.3.1), so a return whose SS check faults must leave it clear.  The
+    // CS check therefore takes the tail without the write and records that
+    // the write is owed; the SS check (uc 5CD, TST_DES_RTOLSS) that passes
+    // then takes a tail that also sets the CS descriptor's Accessed bit
+    // (scripts/ucode_optimize.py RET_SS_TAIL_*).
+    if ((s1_test_const == TST_DES_RETF) && cpl_transition_r &&
+        (pla_test_addr == 12'h5D5)) begin
+        pla_test_addr = UADDR_DESC_SKIP_DATA;
+        pla_ret_cs_defer = 1'b1;
+    end
+    if ((s1_test_const == TST_DES_RTOLSS) && ret_cs_a_pend_r) begin
+        if (pla_test_addr == 12'h5D5)
+            pla_test_addr = UADDR_RET_SS_WRITE_A;
+        else if (pla_test_addr == UADDR_DESC_SKIP_DATA)
+            pla_test_addr = UADDR_RET_SS_KEEP_A;
+    end
+end
+
+// The return CS descriptor's Accessed-bit write is owed from its check until
+// the return SS check consumes it; a fault delivery drops it with the return.
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        ret_cs_a_pend_r <= 1'b0;
+    else if (fault_begin || outer_rb_fire)
+        ret_cs_a_pend_r <= 1'b0;
+    else if (pipe_en && s1_valid) begin
+        if (pla_ret_cs_defer)
+            ret_cs_a_pend_r <= 1'b1;
+        else if (s1_test_const == TST_DES_RTOLSS)
+            ret_cs_a_pend_r <= 1'b0;
     end
 end
 
@@ -1309,8 +1495,20 @@ assign pla_test_output = {pla_test_flags, pla_test_addr, 2'b00};
 // Stage 2: Register PLA4 outputs (posedge clk when pipe_en)
 //==============================================================================
 localparam logic [11:0] UADDR_WAIT_DONE = 12'h3C8;   // nop, RNI
+// Without an FPU, an ESC instruction that raises no #NM does nothing.  Its CR0
+// test either passes (pla_test_addr 0: control and register forms) or, for the
+// memory forms' load/store tests (39h FPU_LOAD_3264, 3Bh FPU_LOAD_80, 3Ch
+// FPU_STORE_3264, 3Dh FPU_STORE_80), selects the 80287/80387 transfer routine
+// when TS=0 and EM=0 (!x && !ce).  That routine is the 386 coprocessor protocol:
+// I/O cycles to 800000F8h/800000FCh and a read of the operand, which an i486
+// never performs.  A 486SX with EM=0 is undefined ("If EM bit is 0 for the
+// Intel486 SX and IntelSX2 processors, the system will hang", Intel486
+// Microprocessors and Related Products 1995, p. 2-53); the no-op is z486's
+// choice, the same for every ESC form.  EM=1 or TS=1 still raises #NM.
+wire sx_esc_xfer_test = (s1_test_const[2:0] == 3'd1) || (s1_test_const[2:0] == 3'd3) ||
+                        (s1_test_const[2:0] == 3'd4) || (s1_test_const[2:0] == 3'd5);
 wire sx_esc_nop = x87_off && s1_valid && (s1_test_const[5:3] == 3'b111) &&
-                  (pla_test_addr == 12'h000);
+                  ((pla_test_addr == 12'h000) || (sx_esc_xfer_test && !x && !ce));
 always_ff @(posedge clk) begin
     if (!reset_n) begin
         s2_jump_addr <= 12'h000;
@@ -1318,6 +1516,7 @@ always_ff @(posedge clk) begin
         s2_flags <= 4'b0000;
         s2_valid <= 1'b0;
         s2_cpl_transition <= 1'b0;
+        s2_sel_limit_fault <= 1'b0;
         s2_is_checking_test <= 1'b0;
         s2_test_const <= 6'h0;
     end else if (pipe_en) begin
@@ -1330,6 +1529,7 @@ always_ff @(posedge clk) begin
         s2_flags <= pla_test_flags;
         s2_valid <= s1_valid;
         s2_cpl_transition <= pla_test_cpl_transition;
+        s2_sel_limit_fault <= pla_sel_limit_fault;
         s2_is_checking_test <= s1_is_checking_test;
         s2_test_const <= s1_test_const;
     end
@@ -1404,6 +1604,13 @@ always_ff @(posedge clk) begin
         if (copy_stack_dpl_s2)
             cpl_transition_r <= 1'b0;
     end
+    // A rolled-back return is abandoned: the commit still in flight must not
+    // re-apply the new CPL (z486.sv repeats it while the stage is held).
+    if (reset_n && outer_rb_fire) begin
+        copy_stack_dpl_s1 <= 1'b0;
+        copy_stack_dpl_s2 <= 1'b0;
+        cpl_transition_r <= 1'b0;
+    end
 end
 
 // Protection register and command-pipeline ownership. These registers form a
@@ -1421,6 +1628,8 @@ always_ff @(posedge clk) begin
             protun_r <= protun_next;
         else if (uc_exec && arpl_update_s2 && validation_ok)
             protun_r[1:0] <= arpl_rpl_r;
+        else if (gate_cs_a_restore)
+            protun_r[8] <= desc_raw_hi_r[8];
 
         if (uc_exec_writeback) begin
             if (is_6x && pe_mode) begin

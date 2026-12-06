@@ -2,24 +2,12 @@
 
 // ==== WHAT THIS PROVES ====
 // pc9821_video_cleaner is output-identical to the framework's video_cleaner as z486_mister.sv wires it (HBlank/VBlank/interlace/f1 tied 0): VGA_R/G/B, VGA_HS, VGA_VS and DE_out match on every clock for sync waveforms of either polarity whose active pulse is shorter than the saturation bound (CLOCK_RATE_HZ/16 clocks), with arbitrarily long inactive phases, stuck syncs and ce_pix gaps, and a planted waveform whose two phases both exceed the bound does separate them.
-//
-// ---- the oracle is the framework's own module ----
-// sys/video_cleaner.sv is instantiated beside the copy on one stimulus. The bench runs the copy at
-// CLOCK_RATE_HZ = 65536, i.e. a saturation bound of 4096 clocks, so phases far beyond the bound fit
-// in a short run: the logic is the same parameterised module the core builds at 50..120 MHz, where
-// the bound is 62.5 ms. The legal classes are the ones the GDC can produce - a short active pulse,
-// an inactive phase of any length - in both polarities, plus syncs held still for a long time
-// (pos/neg are sampled only at edges, so a stuck sync must not move either module), with random
-// RGB/DE and a ce_pix that drops out. The PLANTED class (+PLANT_BOTH_LONG) makes both phases
-// longer than the bound - the one case the header of pc9821_video_cleaner.sv says separates them -
-// and the bench must then report mismatches (it fails, which is the point of the plant; the
-// mutation plan, tests/pc9821/mutations.json, runs it).
 
 module tb_pc9821_video_cleaner_equiv;
   reg clk = 0;
   always #5 clk = ~clk;
 
-  localparam integer RATE = 65536;              // SAT_CYCLES = RATE/16 = 4096
+  localparam integer RATE = 65536;
   localparam integer SAT  = RATE / 16;
 
   reg        ce_pix = 0;
@@ -48,20 +36,17 @@ module tb_pc9821_video_cleaner_equiv;
     return seed;
   endfunction
 
-  // Each sync is its own process: an active pulse, then an inactive phase, in a polarity.
   bit plant;
   int mism = 0, checked = 0, hs_edges = 0, vs_edges = 0;
-  // One polarity per sync for the whole run, as the core's are (z486_mister.sv feeds the GDC's
-  // fixed-polarity HSYNC/VSYNC); the two syncs take the two polarities so both are covered.
   bit hs_pol = 0, vs_pol = 1;
 
   task automatic phase_len(output int act, output int inact);
     case (rnd() % 8)
-      0, 1, 2: begin act = 1 + rnd() % 64;   inact = 50 + rnd() % 900; end      // line-scale
-      3, 4:    begin act = 1 + rnd() % (SAT - 1); inact = SAT + rnd() % (4 * SAT); end // long inactive
-      5:       begin act = SAT - 2 + rnd() % 2; inact = 1 + rnd() % (6 * SAT); end   // the bound's edge
-      6:       begin act = 1 + rnd() % 200; inact = 1 + rnd() % 200; end           // ~square
-      default: begin act = 1 + rnd() % 16;  inact = 8 * SAT + rnd() % (2 * SAT); end // stuck a long time
+      0, 1, 2: begin act = 1 + rnd() % 64;   inact = 50 + rnd() % 900; end
+      3, 4:    begin act = 1 + rnd() % (SAT - 1); inact = SAT + rnd() % (4 * SAT); end
+      5:       begin act = SAT - 2 + rnd() % 2; inact = 1 + rnd() % (6 * SAT); end
+      6:       begin act = 1 + rnd() % 200; inact = 1 + rnd() % 200; end
+      default: begin act = 1 + rnd() % 16;  inact = 8 * SAT + rnd() % (2 * SAT); end
     endcase
     if (plant) begin act = SAT + 16 + rnd() % SAT; inact = SAT + 16 + rnd() % SAT; end
   endtask

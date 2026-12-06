@@ -2,24 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PLAIN_WRITE: profiles the PLAIN plane-window WRITE path - the shape the GFX counters show dominates TH05's MUSIC ROOM - against the REAL pc9821_gvram, whose plane store now lives in on-chip M10K block RAM, and asserts the three shapes' stored bytes are BYTE-EXACT when read back through the same plane windows: the four plane windows of one column (the sprite/music-room column write), a single-plane consecutive 16-bit run (the graphics library's rep movsw fill), and the GRCG RMW 16-bit store whose merge needs the old word (data 0xF0). Each shape is timed over a fixed window (clk_sys/store and the client's own cs split) as the measurement, and the plain WRITE's accept cadence is asserted: a store completes on ready and never enters the response strobe C_RESP2, which only a READ needs.
-//
-// WHY THE READ-BACK IS THE ASSERTION. The plane store is on-chip M10K block RAM, so
-// there is no SDRAM controller and no write-combining buffer on this path to profile: the old
-// two-word write-back pair and the permanently-zero backend counters that claimed it are gone
-//. What remains is the current contract - the bytes the read-back sees are
-// the bytes the CPU stored, and a WRITE completes on its ready without the separate response
-// strobe a READ needs. The byte checks below are the assertion; the timing and cs
-// lines are the measurement, so a faster path cannot pass by writing the wrong bytes.
-//
-// The three shapes are the ones the plain path is asked for:
-//   A  the four plane windows of one column (the sprite / music-room column write);
-//   B  a single-plane consecutive 16-bit run (the graphics library's 16-bit fill);
-//   C  the GRCG RMW store (16-bit, data 0xF0, so the merge needs the old word).
-//
-// The cs line is also the accept-cadence instrument: a WRITE now costs C_IDLE + ... only
-// (the write arm has no C_RESP2 or C_HOLD -- a store completes on `ready`), and
-// RESP2 stays nonzero only because a read still needs its separate response strobe. The
-// assertion below holds that line: a write-only window never enters C_RESP or C_RESP2.
 
 `default_nettype none
 
@@ -62,7 +44,6 @@ module tb_pc9821_plain_write;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
 
-
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
       .access_page(access_page),
@@ -82,22 +63,11 @@ module tb_pc9821_plain_write;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-
-  
-
-  
-
   // ==== STIMULUS ====
-  // The counters that turn the stimulus into a measurement. The plane store is on-chip M10K
-  // block RAM now, so the only cost instrument left is the client's own cs split:
-  // there is no backend transaction and no write-combining buffer to count. The dead
-  // txn_rd/txn_wr/txn_wr_pair/txn_wr_single counters and the report that printed them as zero
-  // while a PASS note called the pair "byte-exact" are deleted.
   integer cs_cnt [0:7];
   reg     meas_en = 1'b0;
   always @(posedge clk) if (meas_en) cs_cnt[dut.u_arb.cs] <= cs_cnt[dut.u_arb.cs] + 1;
 
-  // The last window's store count, so the per-phase NOTE can report it.
   integer win_stores;
 
   integer errors = 0;
@@ -108,13 +78,6 @@ module tb_pc9821_plain_write;
     end
   endtask
 
-  // ==== the streaming driver: cpu_valid held, the shape a function of the access index ====
-  // mode 0: the four plane windows of one column (16-bit stores, 4 planes)
-  // mode 1: a single-plane consecutive 16-bit run (the `rep movsw` fill)
-  // mode 2: the GRCG RMW store (16-bit, plane 0 window, data 0xF0)
-  // A 16-bit store's TWO enabled byte lanes are two consecutive PLANE bytes (the base word and
-  // the base word + 1); the CPU's 16-bit datum sits in the dword half its address selects, so the
-  // byte pair rides {16'h0, hi, lo} for an offset with bit 1 clear and {hi, lo, 16'h0} with it set.
   integer mode = 0;
   integer n = 0;
   integer stores = 0;
@@ -123,7 +86,7 @@ module tb_pc9821_plain_write;
   reg  [3:0] drv_be = 4'b0011;
   reg [31:0] drv_din = 32'd0;
   reg drv_on = 1'b0;
-  reg drv_stop = 1'b0;   // ask the driver to finish the access it has accepted, then drop
+  reg drv_stop = 1'b0;
 
   function [7:0] pair_lo(input integer p);
     begin pair_lo = 8'h20 + p[7:0]; end
@@ -144,7 +107,6 @@ module tb_pc9821_plain_write;
         drv_plane = 2'd0;
         drv_off   = 15'h2000 + 15'(2 * (n & 255));
         drv_be    = drv_off[1] ? 4'b1100 : 4'b0011;
-        // word `off` carries off&0xFF, word off+1 carries (off+1)&0xFF, in BOTH lane orders.
         drv_din   = drv_off[1] ? {8'((drv_off + 15'd1) & 15'hFF), 8'(drv_off & 15'hFF), 16'd0}
                                : {16'd0, 8'((drv_off + 15'd1) & 15'hFF), 8'(drv_off & 15'hFF)};
       end
@@ -152,7 +114,7 @@ module tb_pc9821_plain_write;
         drv_plane = 2'd0;
         drv_off   = 15'h3000 + 15'(4 * (n & 255));
         drv_be    = 4'b0011;
-        drv_din   = 32'h0000_F0F0;   // data byte 0xF0 (same for both lanes): the merge reads old
+        drv_din   = 32'h0000_F0F0;
       end
     endcase
   end
@@ -170,10 +132,6 @@ module tb_pc9821_plain_write;
       if (cpu_ready) begin
         stores <= stores + 1;
         n      <= n + 1;
-        // The window never ends mid-access: a real CPU holds valid AND write until the accept
-        // (z486 clears them only after `ready`), and the GVRAM walk reads BOTH live -- the
-        // GRCG's merge mask is `cc_owns_grcg`, which is `cpu_write && the gate`. Dropping
-        // `cpu_write` while a walk is in flight would flip the fill's mask to the plain path's.
         if (drv_stop) drv_on <= 1'b0;
       end
     end else begin
@@ -183,7 +141,6 @@ module tb_pc9821_plain_write;
   end
 
   // ==== CHECKS ====
-  // The hand-driven plane access, for the read-back, and the byte comparisons.
   task automatic plane_op(input [1:0] p, input [14:0] off, input [31:0] din, input [3:0] be,
                           input wr, output [31:0] dout);
     begin
@@ -201,7 +158,6 @@ module tb_pc9821_plain_write;
     end
   endtask
 
-  // One plane BYTE, at a plane byte offset (the lane rides cpu_be).
   task automatic get_byte(input [1:0] p, input [14:0] off, output [7:0] v);
     reg [31:0] d;
     begin
@@ -218,9 +174,6 @@ module tb_pc9821_plain_write;
     end
   endtask
 
-  // One timed window of the streaming driver, reporting the shape's per-store cost and holding
-  // the one current-contract assertion this tier owns: a write-only window never enters the
-  // response strobe a READ needs.
   task automatic run_window(input [255:0] what, input integer win);
     integer s0;
     integer j;
@@ -236,9 +189,6 @@ module tb_pc9821_plain_write;
       meas_en = 1'b0;
       win_stores = stores - s0;
       if (win_stores == 0) fail("a write phase completed no store -- the plain path is wedged");
-      // A store completes on `ready`; only a READ uses C_RESP/C_RESP2. This window
-      // drives no read, so any cycle in either state is the write path regressing to the old
-      // two-strobe shape (READ=3, RESP2=4 in pc9821_gvram's client FSM).
       if (cs_cnt[3] != 0 || cs_cnt[4] != 0)
         fail("a write-only window entered the read response strobe (C_RESP/C_RESP2)");
       $display("NOTE plain_write: %0s: %0d store(s) in %0d clk_sys = %0.2f clk_sys/store",
@@ -261,8 +211,6 @@ module tb_pc9821_plain_write;
     reset = 1'b0;
     repeat (20) @(posedge clk);
 
-
-    // ---- A: the four plane windows of one column ----
     mode = 0; n = 0;
     run_window("A four-plane 16-bit column write", 40000);
     for (k = 0; k < 64; k = k + 1) begin
@@ -283,7 +231,6 @@ module tb_pc9821_plain_write;
     end
     $display("NOTE plain_write: A read back 512 plane bytes of the four-plane column block");
 
-    // ---- B: the single-plane consecutive 16-bit run ----
     mode = 1; n = 0;
     run_window("B single-plane 16-bit fill", 40000);
     for (k = 0; k < 128; k = k + 1) begin
@@ -302,9 +249,6 @@ module tb_pc9821_plain_write;
     end
     $display("NOTE plain_write: B read back 256 plane bytes of the consecutive fill");
 
-    // ---- C: the GRCG RMW store ----
-    // Arm RMW (0x7C = 0xC0) with every tile byte 0xAA and store data 0xF0, so the merge
-    // (old & ~d) | (tile & d) over a fresh (zero) word makes every plane byte 0xAA & 0xF0 = 0xA0.
     grcg_w(8'h7C, 8'hC0);
     grcg_w(8'h7E, 8'hAA);
     grcg_w(8'h7E, 8'hAA);
@@ -328,10 +272,6 @@ module tb_pc9821_plain_write;
     end
     $display("NOTE plain_write: C read back 1024 plane bytes of the GRCG RMW block");
     grcg_w(8'h7C, 8'h00);
-
-    // ---- The plane store is on-chip M10K block RAM now: there is no SDRAM
-    //      controller and no write-combining buffer on this path, so no write-back pair to
-    //      count. The byte checks above are the assertion, and they are the stronger one. ----
 
     // ==== VERDICT ====
     if (errors == 0) begin

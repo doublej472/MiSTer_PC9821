@@ -1,8 +1,5 @@
-# tools/timing/hdmi_place.tcl: where the framework pll_hdmi cone and the clk_vid cluster sit, run by
-# tools/build.py as QUARTUS_POST_STA_TCL against the fitted database (cwd = the build scratch), into
-# output_files/hplace/: hdmi_paths.rpt (3000 worst pll_hdmi setup paths), hdmi_worst.rpt (40, full
-# path with cell locations), cells.txt.gz (every cell's location and name), regs_{hdmi,vid}.txt
-# (the keepers each clock fans out to). Read by tools/timing/hdmi_place.py.
+# tools/timing/hdmi_place.tcl: where the pll_hdmi cone and the clk_vid cluster sit, run by
+# tools/build.py as QUARTUS_POST_STA_TCL into output_files/hplace/; read by tools/timing/hdmi_place.py.
 project_open z486_mister -revision z486_mister
 create_timing_netlist
 read_sdc
@@ -13,7 +10,6 @@ set hclk [get_clocks {pll_hdmi|pll_hdmi_inst|altera_pll_i|cyclonev_pll|counter[0
 report_timing -setup -to_clock $hclk -npaths 3000 -detail summary -file $out/hdmi_paths.rpt
 report_timing -setup -to_clock $hclk -npaths 40 -detail full_path -file $out/hdmi_worst.rpt
 report_clocks -file $out/clocks.rpt
-# Every cell's location, for an occupancy map by hierarchy.
 set fh [open $out/cells.txt w]
 set n 0
 foreach_in_collection c [get_cells -hierarchical *] {
@@ -24,7 +20,6 @@ foreach_in_collection c [get_cells -hierarchical *] {
 }
 close $fh
 puts "cells dumped: $n"
-# Registers per clock domain (the clocks' fanout keepers).
 foreach {tag pat} {
   hdmi {pll_hdmi|pll_hdmi_inst|altera_pll_i|cyclonev_pll|counter[0].output_counter|divclk}
   vid  {*vpll*divclk*}

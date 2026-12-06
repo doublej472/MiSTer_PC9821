@@ -2,28 +2,8 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_CALENDAR_XE10: the calendar's interval interrupt (0x128, IRQ15) answers the real Xe10's XE10T /AUDIT CAL rows through the real pc9821_calendar: with bit 7 set it raises ONE request per tick whether or not the handler reads 0x128 (0x81 = 32 Hz, 0x80 = 64 Hz, 0x83 = 16 Hz: 16, 32 and 8 rising edges in half a second, read or not), 0x82 stops the tick, bit 7 clear (0x00, 0x01) raises nothing while the tick still runs, and the read-back is the written enable and rate with bit 4 the tick flag a read clears (0x91/0x90/0x93 after unread ticks, 0x81/0x80/0x83 after each tick was read, 0x82 stopped, 0x10/0x11 with the interrupt disabled). And the line's shape answers kit 2's /AUDIT2 CALIRR rows (docs/probes/KIT2-XE10-AUDIT2.TXT:27-41) on a 1 MHz instance: after 0x128 <- 81, 80 or 83 and a 0x128 read the line is already high (`first=1`), and over 100 ms it stays high but for one low pulse of at most 7 us per tick (the machine's 1-2 ARTIC ticks), with as many rises as falls, whether nothing reads 0x128 (N) or a read follows every rise (R): the read leaves the line high.
-//
-// Expected values: docs/probes/XE10T-XE10-AUDIT.TXT, the `X AUDIT CAL cfg=.. mode=R|N n=..
-// win=153600 v=..` rows (INT 17h deliveries in 0.5 s with a handler that reads 0x128 (R) and one
-// that never does (N), and the 0x128 byte after the window):
-//   cfg=81 R n=16 v=81, N n=16 v=91      cfg=80 R n=32 v=80, N n=32 v=90
-//   cfg=83 R n=9 v=83,  N n=8 v=93       cfg=82 R n=0 v=82,  N n=0 v=82
-//   cfg=00 R n=0 v=10,  N n=0 v=10       cfg=01 R n=0 v=11,  N n=0 v=11
-// A count is the machine's +-1 (the window's phase against the tick is free: as found 17/16,
-// 0x83 9/8). The edge count stands in for INT 17h: the 8259 is edge-triggered, so a delivery
-// needs a rising edge of the line.
-//
-// CALIRR (kit 2): each row writes its value, reads 0x128 once, then samples the masked slave
-// IRR bit 7 (the line) for 100 ms, N or R (a 0x128 read at every rise):
-//   cfg=81 mode=N first=1 samples=97792 ones=97789 rises=3 falls=3 e=-5311,+5312,-14912,+14913,..
-//   cfg=81 mode=R first=1 ... ones=97790 rises=2 falls=2 e=-8013,+8015,-17615,+17616
-//   cfg=80 mode=N first=1 ... ones=97784 rises=7 falls=7 e=-609,+611,-5410,+5411,...
-//   cfg=83 mode=N first=1 ... ones=97791 rises=1 falls=1 e=-14994,+14995
-// (edges in ARTIC ticks, 3.26 us each). The low runs are 1-2 ticks, so the bench allows 7 us.
-//
-// FAIL-FIRST: the core held the request until 0x128 was read (one edge in an N window: the
-// core's rc6 capture, docs/probes/core/XE10T-CORE-rc6-s3-AUDIT2.TXT, N n=1 at every rate), ticked
-// at 64/32 Hz with bit 7 clear (cfg=00 R n=32, cfg=01 R n=16) and read back 0x80 | rate.
+// Expected values: docs/probes/XE10T-XE10-AUDIT.TXT, the `X AUDIT CAL cfg=.. mode=R|N n=.. win=153600 v=..` rows,
+// and the CALIRR rows of docs/probes/KIT2-XE10-AUDIT2.TXT (edges in ARTIC ticks, 3.26 us each).
 
 `default_nettype none
 
@@ -38,8 +18,6 @@ module tb_pc9821_calendar_xe10;
   wire       cdat, irq;
 
   // ==== DUT ====
-  // A 1600 Hz "clk_sys": 64 Hz is 25 cycles and half a second is 800, so a whole /AUDIT
-  // window is bench-sized. The rates are the module's own SYS_CLOCK_HZ-derived dividers.
   localparam integer HZ  = 1600;
   localparam integer WIN = HZ / 2;
   pc9821_calendar #(.SYS_CLOCK_HZ(HZ)) dut (
@@ -50,7 +28,6 @@ module tb_pc9821_calendar_xe10;
       .tick_we(tick_we), .tick_rd(tick_rd), .tick_din(tick_din), .tick_dout(tick_dout),
       .cdat(cdat), .irq(irq));
 
-  // The CALIRR instance: a 1 MHz clk_sys, so a 5 us pulse is 5 cycles and 100 ms is 100000.
   localparam integer HZ2 = 1_000_000;
   reg        t2_we = 0, t2_rd = 0;
   reg  [7:0] t2_din = 0;
@@ -88,9 +65,6 @@ module tb_pc9821_calendar_xe10;
     end
   endtask
 
-  // One /AUDIT CAL row: write the setting, then count IRQ15's rising edges over half a
-  // second; with `rd` set a "handler" reads 0x128 a few cycles after each rising edge (the
-  // probe's mode R), else nothing reads it (mode N). `after` is the byte read at the end.
   task automatic cal_row(input [7:0] cfg, input bit rd, output integer n, output [7:0] after);
     time t_end;
     reg prev;
@@ -99,7 +73,7 @@ module tb_pc9821_calendar_xe10;
       write_128(cfg);
       n = 0;
       prev = irq;
-      t_end = $time + WIN * 10;            // half a second of 10 ns clocks
+      t_end = $time + WIN * 10;
       while ($time < t_end) begin
         @(posedge clk); #1;
         if (irq && !prev) begin
@@ -115,8 +89,6 @@ module tb_pc9821_calendar_xe10;
     end
   endtask
 
-  // One CALIRR row on dut2: write cfg, read 0x128, sample the line for 100 ms (each clock),
-  // with `rd` a 0x128 read two clocks after every rise.
   task automatic calirr_row(input [7:0] cfg, input bit rd, input integer ticks);
     integer samples, ones, rises, falls, run, maxrun, k;
     reg prev, first;
@@ -133,7 +105,7 @@ module tb_pc9821_calendar_xe10;
         if (irq2) ones = ones + 1;
         if (irq2 && !prev) begin
           rises = rises + 1;
-          k = 3;                             // the read lands two clocks after the rise
+          k = 3;
         end
         if (!irq2 && prev) falls = falls + 1;
         if (!irq2) begin run = run + 1; if (run > maxrun) maxrun = run; end
@@ -144,7 +116,7 @@ module tb_pc9821_calendar_xe10;
           if (k == 1) begin
             @(negedge clk); t2_rd = 1;
             @(negedge clk); t2_rd = 0;
-            samples = samples + 2;           // the two clocks the read took (the line sampled again below)
+            samples = samples + 2;
           end
         end
       end
@@ -189,7 +161,7 @@ module tb_pc9821_calendar_xe10;
     rst_n = 1;
     repeat (2) @(negedge clk);
 
-    //          cfg    mode  n    v       (docs/probes/XE10T-XE10-AUDIT.TXT `X AUDIT CAL`)
+    // cfg    mode  n    v       (docs/probes/XE10T-XE10-AUDIT.TXT `X AUDIT CAL`)
     check_row(8'h81, 1'b1, 16, 8'h81);
     check_row(8'h81, 1'b0, 16, 8'h91);
     check_row(8'h80, 1'b1, 32, 8'h80);
@@ -203,12 +175,10 @@ module tb_pc9821_calendar_xe10;
     check_row(8'h01, 1'b1,  0, 8'h11);
     check_row(8'h01, 1'b0,  0, 8'h11);
 
-    // ---- CALIRR (kit 2): the line's shape. One enabled tick first raises it (the as-found
-    // window started low and rose at its first tick, `cfg=FF mode=N first=0 ... e=+9462`).
+    // ---- CALIRR (kit 2): the line's shape.
     @(negedge clk); t2_din = 8'h81; t2_we = 1;
     @(negedge clk); t2_we = 0;
     while (!irq2) @(posedge clk);
-    //          cfg    mode  ticks in 100 ms (31.25 / 15.625 / 62.5 ms periods)
     calirr_row(8'h81, 1'b0, 3);
     calirr_row(8'h81, 1'b1, 3);
     calirr_row(8'h80, 1'b0, 6);

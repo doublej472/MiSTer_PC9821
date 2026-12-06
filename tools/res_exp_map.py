@@ -1,21 +1,14 @@
 #!/usr/bin/env python3
-"""Price one memory SHAPE under the real Quartus synthesiser, in about a minute.
+"""Price one memory SHAPE under the real Quartus synthesiser (quartus_map in this project's container).
 
-A full-design A&S pass is 10-15 minutes, so it can only be spent on the shapes that already
-look right. This tool answers the shape question first: it wraps the given module(s) in a
-throwaway Cyclone V project with the production synthesis settings and runs `quartus_map`
-IN THIS PROJECT'S CONTAINER, then prints the module's RAM Summary row (or its absence -- an
-array missing from that table is implemented in LOGIC) and the area summary.
-
-It is a Quartus module-alone probe; unlike a yosys estimate it is the real
-inference engine: "Quartus accepts this shape as a block RAM" is a claim only this tool can
-make. Its numbers are for ONE module, on a device-sized project, so use it for
-INFERENCE (a fact: the row is there or it is not) and for relative area between variants --
-never for the whole design's ALUT total.
+Wraps the given module(s) in a throwaway Cyclone V project with the production synthesis settings and
+prints the module's RAM Summary row (its absence means the array is implemented in logic) and the area
+summary. Use it for inference and relative area, never for the whole design's ALUT total.
 
 Usage:
   python3 tools/res_exp_map.py --top kbd_lut_a .build/res-exp/kbd_lut_*.sv
   python3 tools/res_exp_map.py --top pal_edge --ram pal -- keep .build/res-exp/pal_*.sv
+
 """
 
 from __future__ import annotations
@@ -36,8 +29,6 @@ IMAGE = "docker.io/raetro/quartus:mister"
 RUNTIME = "podman"
 DEVICE = "5CSEBA6U23I7"
 
-# The production synthesis settings that can change RAM inference or area, so a standalone
-# result is comparable with the full design's map.rpt (which reads these same values).
 QSF_HEAD = f"""set_global_assignment -name FAMILY "Cyclone V"
 set_global_assignment -name DEVICE {DEVICE}
 set_global_assignment -name TOP_LEVEL_ENTITY {{top}}
@@ -68,9 +59,6 @@ def run_one(top: str, sources: list[Path], ram_pat: str, keep: bool) -> int:
             return 1
         shutil.copy(src, work / src.name)
         names.append(src.name)
-    # The top's ports have to be real pins or Quartus prunes the whole design: an empty
-    # entity with no ports can be optimised away and the RAM Summary would be empty for
-    # the wrong reason.
     files = "".join(
         f'set_global_assignment -name SYSTEMVERILOG_FILE "{n}"\n' for n in names
     )
@@ -104,7 +92,6 @@ def run_one(top: str, sources: list[Path], ram_pat: str, keep: bool) -> int:
     print(f"  all RAM rows in the module: {len(parsed['ram'])}")
     for key, val in parsed["totals"].items():
         print(f"  {key:<45} {val}")
-    # Quartus's own words for every array it declined to infer.
     for line in (proc.stdout + proc.stderr).splitlines():
         if "uninferred" in line:
             print("  " + html.unescape(line.strip()))

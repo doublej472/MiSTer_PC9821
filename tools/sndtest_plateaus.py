@@ -1,33 +1,14 @@
 #!/usr/bin/env python3
-"""sndtest_plateaus - find each SNDTEST segment's STEADY-STATE content directly.
+"""sndtest_plateaus - find each SNDTEST segment's steady-state content directly from the recording.
 
-WHY THIS EXISTS, and it is not a convenience wrapper. A transcript-timed aligner
-(an earlier, retired tool) placed each segment's measurement window from the transcript's own measured
-`ENDSEG art=` timeline plus an onset SNAP of +/-200 ms. That is sound when a
-recording tracks its transcript, but two of these recordings do not:
-
-  * the MiSTer transcript has NO `ENDSEG art=` for SEG 00 (the core recorded
-    blank), so the checker falls back to a shorter SEG 00 and every later
-    prediction starts ~0.4 s early;
-  * the MiSTer run paces 13 % faster overall (74.1 s of ARTIC against the
-    machine's 85.3 s), so the offset grows past the snap radius;
-and the consequence is not a small bias - a window can straddle two segments.
-On the core's SNDTEST recording the aligner's SEG 20 (FM 10 kHz) reports
--25.4 dBFS while the segment's actual steady level is -22.4, and its SEG 01
-reports -27.1 dBFS while the FM tone it is supposed to measure sits at -28.0
-with a louder neighbouring segment inside the same window.
-
-THIS tool does not use the timeline at all. It finds the constant-level plateaus
-in the recording itself (a run of >= `--min-s` seconds whose 20 ms RMS stays
-within `--tol-db`), reports each one's level and dominant frequency, and
-classifies SINE vs SQUARE from the 3rd harmonic (an OPN FM carrier with ALG 7
-and no modulator is a pure sine, 3f ~ -80..-130 dB; an SSG square is -9.5 dB),
-which is what separates an FM segment from an SSG one when the timeline is the
-thing under suspicion. The SSG volume sweep's four rows are then paired with the
-FM TL sweep's first row by CLASS, not by predicted time.
+Finds constant-level plateaus (a run of >= `--min-s` seconds whose 20 ms RMS stays within `--tol-db`),
+reports each one's level and dominant frequency, and classifies SINE vs SQUARE from the 3rd harmonic
+(an OPN FM carrier with ALG 7 and no modulator is a pure sine, 3f ~ -80..-130 dB; an SSG square is
+-9.5 dB). No transcript timeline is used.
 
 USAGE
   python3 tools/sndtest_plateaus.py REC [REC...] [--min-s 0.8] [--tol-db 1.5]
+
 """
 
 import argparse
@@ -52,7 +33,6 @@ def db(v):
 
 
 def tone(seg, f):
-    """Amplitude in dBFS of the component at f (Hann-windowed Goertzel)."""
     n = len(seg)
     w = seg * np.hanning(n)
     k = np.arange(n)

@@ -1,22 +1,5 @@
 #!/usr/bin/env bash
 # Capture the core's debug UART on the MiSTer, safely, and decode it.
-#
-# The debug-instrument framework (build_profile.py --dbg-*, --cdrom-log) writes its records to
-# the debug UART, which is /dev/ttyS1 on the HPS at 115200 8N1 (docs/mister-testing.md "The
-# debug UART"). Reading it is a plain `cat`, and every way of doing that carelessly has bitten:
-#
-#   * TWO READERS SPLIT THE STREAM - each gets alternate bytes and neither capture decodes. A reader
-#     left over from an earlier run (the SSH session that started it dropped) is the usual cause, so
-#     `start` finds every process holding the tty open (through /proc/<pid>/fd) and kills the stale
-#     `cat`s BY PID, refusing to touch anything that is not a `cat`.
-#   * `pkill -f cat /dev/ttyS1` MATCHES THE SHELL RUNNING IT (the pattern is in its own command
-#     line) and ends the session. Nothing here uses pkill or pgrep -f.
-#   * THE READER MUST OUTLIVE THE SSH SESSION: it is started with nohup, stdin/stdout/stderr
-#     detached, and its PID is written to a pidfile that `stop` verifies (/proc/<pid>/fd must still
-#     point at the tty) before it signals anything.
-#   * A tty left in cooked mode turns 0x0D into 0x0A and eats XON/XOFF bytes, corrupting a binary
-#     stream: `start` sets it raw and refuses to go on if that fails on a real tty.
-#
 # Usage:
 #   tools/mister_capture.sh start  [TAG]            kill stale readers, set the tty raw, begin a capture
 #   tools/mister_capture.sh stop   [TAG]            end it (verifies the PID), report the size
@@ -28,21 +11,15 @@
 #                                                   .build/dbglog/TAG-shots/ (then contact_sheet.py)
 #   tools/mister_capture.sh --selftest              the whole start/stop/fetch cycle, locally
 #
-# TAG defaults to "cap". Environment: MISTER_HOST (ssh destination, default root@MiSTer; a bare
-# host name gets root@), MISTER_PASS (default 1, the stock root password, through sshpass -e; empty = ssh keys;
-# fetches use scp -O because the card's sshd has no sftp), MISTER_TTY (/dev/ttyS1),
-# MISTER_TMP (/tmp, where the card keeps the capture and its pidfile), MISTER_SHOT_DIR
-# (/media/fat/screenshots/PC9821). MISTER_CAPTURE_LOCAL=DIR runs the same remote script on THIS
-# machine with DIR as the card's /tmp - the selftest, and a way to try a change without the card.
+# TAG defaults to "cap". Environment: MISTER_HOST, MISTER_PASS (default 1; empty = ssh keys), MISTER_TTY,
+# MISTER_TMP, MISTER_SHOT_DIR, MISTER_CAPTURE_LOCAL=DIR (run the remote script locally with DIR as the card's /tmp).
+# Fetches use scp -O: the card's sshd has no sftp.
 set -euo pipefail
-# the header comment up to its first non-comment line (a fixed line range rots)
 usage() { awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}"; }
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST="${MISTER_HOST:-root@MiSTer}"
 case $HOST in *@*) ;; *) HOST=root@$HOST ;; esac
-# Authentication: password "1" (the stock MiSTer root password) by default, through sshpass -e (it reads
-# SSHPASS from the environment, so the password never appears on a command line).
 SSHPASS_CMD=()
 MISTER_PASS="${MISTER_PASS-1}"   # the stock MiSTer root password; MISTER_PASS= (empty) uses ssh keys
 if [ -n "$MISTER_PASS" ]; then export SSHPASS="$MISTER_PASS"; SSHPASS_CMD=(sshpass -e); fi
@@ -58,7 +35,6 @@ cat <<'REMOTE'
 act=$1; tag=$2; tty=$3; tmpd=$4
 out=$tmpd/dbg-$tag.bin; pidf=$tmpd/dbg-$tag.pid
 is_tty() { [ -c "$tty" ]; }
-# every pid with the tty open, except this shell
 holders() {
   for d in /proc/[0-9]*; do
     p=${d#/proc/}
@@ -117,7 +93,6 @@ REMOTE
 SSH=("${SSHPASS_CMD[@]}" ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 "$HOST")
 quiet() { grep -viE 'WARNING: (connection|post)|vulnerable|store now|upgraded|openssh.com/pq' || true; }
 
-# run_remote ACTION TAG: the remote script, here or on the card
 run_remote() {
   local act=$1 tag=$2
   if [ -n "$LOCAL" ]; then
@@ -127,7 +102,6 @@ run_remote() {
   fi
 }
 
-# the card-side shell for a one-line command (screenshots)
 card() { if [ -n "$LOCAL" ]; then sh -c "$1"; else "${SSH[@]}" "$1" 2>&1 | quiet; fi; }
 
 fetch_file() {  # fetch_file REMOTE LOCAL
@@ -171,11 +145,9 @@ selftest() {
   exec 9<>"$fifo"      # keep the FIFO open so a reader's open() does not block, as a tty's never does
   export MISTER_CAPTURE_LOCAL="$d" MISTER_TTY="$fifo" DBGLOG_DIR="$d/out"
   LOCAL="$d"; TTY_DEV="$fifo"; OUT_DIR="$d/out"
-  # a stale reader of the same tty: start must kill it, and only it
   nohup sh -c "exec cat '$fifo' > '$d/stale.bin'" </dev/null >/dev/null 2>&1 &
   local stale=$!
   sleep 0.5
-  # something that is NOT a cat holds the tty too: it must be left alone
   nohup sh -c "exec sleep 30 < '$fifo'" </dev/null >/dev/null 2>&1 &
   local bystander=$!
   sleep 0.5
@@ -183,7 +155,6 @@ selftest() {
   kill -0 "$stale" 2>/dev/null && { echo "SELFTEST FAIL: the stale reader survived start"; kill "$stale" "$bystander" 2>/dev/null; exit 1; }
   kill -0 "$bystander" 2>/dev/null || { echo "SELFTEST FAIL: start killed a process that is not a cat"; exit 1; }
   kill "$bystander" 2>/dev/null || true
-  # feed it a stream with every byte value, then stop
   python3 -c "import sys; sys.stdout.buffer.write(bytes(range(256))*4 + b'\xa5\x1f\x00\x01\x00\x00\x5a')" > "$d/feed.bin"
   (cat "$d/feed.bin" > "$fifo") &
   sleep 1
@@ -191,7 +162,6 @@ selftest() {
   cmd_fetch t1 "$d/out" >/dev/null
   cmp -s "$d/feed.bin" "$d/out/t1.bin" || { echo "SELFTEST FAIL: the fetched capture is not what was fed ($(wc -c < "$d/out/t1.bin") bytes)"; exit 1; }
   [ ! -f "$d/dbg-t1.pid" ] || { echo "SELFTEST FAIL: the pidfile survived stop"; exit 1; }
-  # stop with a pid that is no longer our reader signals nothing
   echo 1 > "$d/dbg-t2.pid"; : > "$d/dbg-t2.bin"
   got="$(run_remote stop t2)"
   case "$got" in *"nothing signalled"*) ;; *) echo "SELFTEST FAIL: stop signalled a pid that is not the reader: $got"; exit 1;; esac

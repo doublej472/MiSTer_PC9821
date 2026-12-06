@@ -2,60 +2,30 @@
 # ztype.py - type a string on the MiSTer through /dev/uinput (runs ON the MiSTer; tools/mister_regress.py
 # copies it to /tmp/zreg/ and deletes it afterwards).
 #
-# THE MiSTer IS 32-BIT ARM, so `struct input_event` is `@llHHi` (16 bytes). A 64-bit `qq` timeval makes
-# Main_MiSTer silently ignore EVERY key - the first attempt did exactly that. Wait ~1.5 s after
-# UI_DEV_CREATE before the first event or the first keys are lost. There is no evdev module on the box:
-# the ioctls are issued by hand.
-#
 # Usage: ztype.py [--layout us|jis] [--hold MS] [--gap MS] [--dry] 'text\n'
 #        ztype.py [--layout us|jis] --list      ztype.py --selftest
 #   '\n' = Enter, '~C' = Ctrl+C, '~U' '~D' '~L' '~R' = the arrow keys, '~E' = Esc,
 #   '~k<code>;' = one raw Linux key code (e.g. ~k28; = Enter), '~s<code>;' = the same with Shift held,
 #   '~w<ms>;' = wait that long.
-#   --layout L  the core's OSD "Keyboard" setting the text is typed for (default us, the core's position 0).
+#   --layout L  the core's OSD "Keyboard" setting the text is typed for (default us)
 #   --hold MS   how long each key stays down (default 40). --gap MS: the pause after the release (default 40).
 #   --dry       print the key events instead of opening /dev/uinput.  --list: the character table.
-#   --selftest  check every mapped character of both layouts through the whole chain (runs anywhere, no
-#               device; needs the repository for src/pc9821/input/pc9821_kbd.sv and z486_mister.sv).
+#   --selftest  check every mapped character of both layouts through the whole chain (runs anywhere)
 #
-# THE CHAIN a character travels: Linux key code -> Main_MiSTer's PS/2 set-2 table (input.cpp, ev2ps2[]) ->
-# hps_io ps2_key -> src/pc9821/input/pc9821_kbd.sv translate() (per the OSD Keyboard layout) -> PC-98 key code
-# -> the BIOS key table,
-# which turns the PC-98 code (plus SHIFT) into the character DOS sees. The table below gives the PC-98 code
-# each entry is meant to reach; --selftest re-derives it through the chain and checks the character against
-# the BIOS table rows in BIOS_NORMAL/BIOS_SHIFT.
-#
-# The PC-98 keyboard is JIS: most shifted symbols differ from the US caps. From the BIOS key table (NP2kai
-# bios/keytable.res, normal and shift rows; the Xe10 BIOS dump's own table at BANK7 0x632B holds the same
-# characters): shift+2 '"', shift+6 '&', shift+7 "'", shift+8 '(', shift+9 ')', shift+'-' '=', '^' unshifted
-# right of '-', '@' and '[' right of P, ':' right of ';' with '*' on its shift, '_' only as shift+RO.
-# History: 'dir b:' typed 'dir b+' (':' was the US shift+';') and 'cd v_b1' typed 'cd v=b1' ('_' was
-# shift+'-', which is '=' on the JIS caps); '=' typed '^', '&' typed "'" and '*' typed '(' the same way.
-# A card run typed every symbol in MAP on one DOS command line and read each one back on the screenshot.
-#
-# THE RO KEY (PC-98 0x33, '_' on shift; unshifted the BIOS gives 0xFF, nothing). Main_MiSTer sends KEY_RO
-# (Linux 89) as set-2 0x51 only since its commit 3967553 (2026-10-17, "map KEY_RO to PS/2 set 2 code 51h");
-# before that it sent 0x13. KEY_102ND (Linux 86) has been set-2 0x61 all along and pc9821_kbd.sv maps 0x61
-# to 0x33 too, so ztype sends '_' as shift+KEY_102ND: it works on either Main.
-#
-# THE LAYOUT. pc9821_kbd.sv translates four set-2 codes per the OSD "Keyboard" field (translate(), THE
-# LAYOUT): in US, KEY_GRAVE gives '@' (shift '~'), KEY_LEFTBRACE '[' ('{'), KEY_RIGHTBRACE ']' ('}') and
-# KEY_BACKSLASH the YEN key '\' ('|'); in JIS, KEY_LEFTBRACE gives '@', KEY_RIGHTBRACE '[', KEY_BACKSLASH
-# ']' and KEY_YEN (Linux 124) the YEN key. --layout picks the table for the card's setting; the default is
-# the core's position 0 (US), which a card with no saved config runs.
-#
-# HOLD TIME. The PC-98 keyboard sends a make code on press and a break code on release; the BIOS buffer
-# gets the make, but a program that polls the key state (the BIOS key-state map at 0x52A, or the
-# keyboard port directly) sees the key only while it is down. On a card, arrows reached NEC DOS's line
-# editor and a game menu at 0, 5 and 40 ms holds. Past 500 ms the core's typematic repeat (pc9821_kbd.sv,
-# NP2kai's 500 ms delay and 50 ms interval) re-sends the key: a 1 s hold typed 12 characters.
+# The MiSTer is 32-bit ARM: `struct input_event` is `@llHHi`; a 64-bit timeval makes Main_MiSTer ignore
+# every key. Wait ~1.5 s after UI_DEV_CREATE. No evdev module on the box: the ioctls are issued by hand.
+# BIOS key table (NP2kai bios/keytable.res; the Xe10 BIOS dump's own table at BANK7 0x632B holds the same
+# characters): the PC-98 keyboard is JIS, so shifted symbols differ from the US caps.
+# KEY_RO: Main_MiSTer sends Linux 89 as set-2 0x51 only since its commit 3967553 (0x13 before); KEY_102ND
+# (Linux 86) has been set-2 0x61 throughout and pc9821_kbd.sv maps it to 0x33, so '_' is shift+KEY_102ND.
+# Hold time: on a card, arrows reached NEC DOS's line editor and a game menu at 0, 5 and 40 ms holds; past
+# 500 ms the typematic repeat (NP2kai's 500 ms delay, 50 ms interval) re-sends the key.
 import fcntl, os, struct, sys, time
 UI_SET_EVBIT, UI_SET_KEYBIT, UI_DEV_CREATE, UI_DEV_DESTROY = 0x40045564, 0x40045565, 0x5501, 0x5502
 EV_SYN, EV_KEY = 0, 1
 SH, CTRL = 42, 29
-ARROWS = {'U': 103, 'L': 105, 'R': 106, 'D': 108, 'E': 1}   # KEY_UP/LEFT/RIGHT/DOWN, KEY_ESC
+ARROWS = {'U': 103, 'L': 105, 'R': 106, 'D': 108, 'E': 1}
 
-# char -> (Linux key code, shift, PC-98 key code it must reach)
 MAP = {}
 for i, c in enumerate("1234567890"): MAP[c] = (2 + i, False, 0x01 + i)
 for i, c in enumerate("qwertyuiop"): MAP[c] = (16 + i, False, 0x10 + i)
@@ -71,14 +41,12 @@ MAP.update({
     '&': (7, True, 0x06), "'": (8, True, 0x07), '(': (9, True, 0x08), ')': (10, True, 0x09),
     '=': (12, True, 0x0B), '`': (13, True, 0x0C), '+': (39, True, 0x26), '*': (40, True, 0x27),
     '<': (51, True, 0x30), '>': (52, True, 0x31), '?': (53, True, 0x32),
-    '_': (86, True, 0x33),                       # KEY_102ND, not KEY_RO: see THE RO KEY above
+    '_': (86, True, 0x33),
 })
-# The layout keys (see THE LAYOUT above): Linux key per layout for the PC-98 keys 0x1A '@~', 0x1B '[{',
-# 0x28 ']}' and 0x0D (YEN, BIOS 0x5C '\\' and shift '|').
-LAYOUT_KEYS = {'us': {0x1A: 41, 0x1B: 26, 0x28: 27, 0x0D: 43},     # KEY_GRAVE, LEFTBRACE, RIGHTBRACE, BACKSLASH
-               'jis': {0x1A: 26, 0x1B: 27, 0x28: 43, 0x0D: 124}}   # KEY_LEFTBRACE, RIGHTBRACE, BACKSLASH, YEN
+LAYOUT_KEYS = {'us': {0x1A: 41, 0x1B: 26, 0x28: 27, 0x0D: 43},
+               'jis': {0x1A: 26, 0x1B: 27, 0x28: 43, 0x0D: 124}}
 LAYOUT_CHARS = {0x1A: '@~', 0x1B: '[{', 0x28: ']}', 0x0D: '\\|'}
-DEFAULT_LAYOUT = 'us'   # the OSD Keyboard field's position 0 (z486_mister.sv "O[51],Keyboard,US,JIS")
+DEFAULT_LAYOUT = 'us'
 
 
 def char_map(layout):
@@ -139,8 +107,7 @@ def events(steps, hold, gap):
 
 
 def translate_table(sv):
-    """Parse translate() of pc9821_kbd.sv: {layout: {(extended, set2): pc98}} for 'us' and 'jis'.
-    A row is `8'hXX: translate = 8'hYY;` (both layouts) or `8'hXX: translate = jis ? 8'hJJ : 8'hUU;`."""
+    """Parse translate() of pc9821_kbd.sv: {layout: {(extended, set2): pc98}} for 'us' and 'jis'."""
     import re
     t, ext = {'us': {}, 'jis': {}}, None
     for line in open(sv):
@@ -185,7 +152,6 @@ def selftest():
         for ch in ']}\\|@[':
             if ch not in cmap: bad.append('%s: %r is not typeable' % (lay, ch))
         n += len(cmap)
-    # Every set-2 code whose translation differs between the layouts is one LAYOUT_KEYS covers.
     diff = sorted(k for k in set(tables['us']) | set(tables['jis']) if tables['us'].get(k) != tables['jis'].get(k))
     keyed = sorted({(False, EV2PS2[c] & 0xFF) for lay in LAYOUT_KEYS for c in LAYOUT_KEYS[lay].values()
                     if (EV2PS2[c] & 0xFF) in [k[1] for k in diff]})

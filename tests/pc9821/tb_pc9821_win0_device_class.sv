@@ -2,39 +2,15 @@
 
 // ==== WHAT THIS PROVES ====
 // The window-0 overlay at 0x80000-0x9FFFF classifies like its TARGET, not like its own address: with 0x0461 = 0x0E the overlay IS the 0xF8000-0xFFFFF banked window, whose canonical encoding is served direct/uncached while the overlay matched none of the device terms and stayed cached over the same storage. A writer behind the cache (a canonical uncached store, a bank flip, the GRCG/EGC) then left the overlay's line stale where the canonical side read fresh. The z486 memory unit takes the platform's win0_unmapped verdict (pc9821_system sets it for EVERY moved window, 0x0461 != 0x08, because a window over plain RAM is also one byte with two names) and the backend models the window-0 bias. FAIL-FIRST: the overlay reads the pre-store bytes after a canonical store, over the banked window and over plain RAM; PASS: both encodings agree, and the verdict-0 identity window still caches.
-//
-// The window-0 overlay at 0x80000-0x9FFFF classifies like its TARGET, not like its own
-// address. With 0x0461 = 0x0E the overlay IS the 0xF8000-0xFFFFF banked
-// ROM window; the canonical encoding is served direct/uncached (the device aperture) while
-// the overlay used to match none of the device terms and stayed RAM-classified -- cached --
-// over the same storage. Any writer behind the cache (a canonical uncached store, a ROM
-// bank flip, the GRCG/EGC on the plane windows of win0=0x0A) then left the overlay's line
-// stale where the canonical encoding read fresh, and a store through the overlay was a
-// write-through cache store where the canonical side discards or shadows it.
-//
-// The z486 `memory` unit is driven the way pc9821_system drives it: win0_unmapped is the
-// platform's verdict that the window currently maps over non-RAM storage (pc9821_system's
-// win0_unmapped), and the backend's alias_map is the platform's window-0 bias
-// (0x80000-0x9FFFF + 0x60000 == 0xF8000-0xFFFFF for 0x0461 = 0x0E).
-//
-// FAILS BEFORE: the overlay caches the pre-store bytes and reads 11111111 after the
-// canonical store wrote 22222222.
-// PASSES AFTER: the overlay reads the same fresh bytes the canonical encoding does, while
-// a RAM-mapped window (win0_unmapped = 0) still caches.
 
 `default_nettype none
 
-// The shipped PC-98 memory map, spliced from the vendored template's preset.
 `include "z486_pc98_preset.svh"
 
-// The platform's answer map at the addresses this bench uses: the banked window's bytes at
-// 0xF8000-0xFFFFF (and its win0=0x0E overlay at 0x98000-0x9FFFF, the same storage), plain
-// RAM below 0x10000, open bus elsewhere. `accepts` counts backend transactions so the
-// control can prove what cached and what did not.
 module win0_class_backend (
     input  wire        clk,
     input  wire        reset,
-    input  wire        win_ram,    // 1: model 0x0461 = 0x00 (the window over plain RAM 0x08000-0x0FFFF)
+    input  wire        win_ram,
     input  wire        valid,
     output reg         ready,
     input  wire        write,
@@ -46,11 +22,9 @@ module win0_class_backend (
     output reg         resp_valid,
     output reg  [31:0] accepts
 );
-  reg [31:0] fw_ram [0:8191];     // 0xF8000-0xFFFFF: the banked window's storage
+  reg [31:0] fw_ram [0:8191];
   reg [31:0] ram [0:16383];
 
-  // The platform's window-0 bias (pc9821_memory_map's d_addr): 0x0461 = 0x0E puts
-  // 0x98000 on 0xF8000; 0x0461 = 0x00 puts it on plain RAM at 0x08000 (win_ram).
   function automatic [31:0] alias_map(input [31:0] a);
     begin
       if ((a >= 32'h0009_8000) && (a <= 32'h0009_FFFF))
@@ -154,25 +128,16 @@ module tb_pc9821_win0_device_class;
       .ICACHE_SET_BITS(6),
       .ENABLE_X87(1'b0),
       .ENABLE_DEVICE_MMIO(1'b1), .DEVICE_MMIO_MASK(32'hFE00_0000),
-      // The shipped PC-98 map (see the preset header) plus the runtime
-      // no-allocate bound at this bench's RAM top.
       `Z486_PC98_MAP_PARAMS,
       .RAM_BOUND_ENABLE(1'b1)
   ) dut (
       .clk(clk), .reset_n(~reset), .a20_enable(1'b1),
-      // L1 on, FPU present: z486 drives these from cache_off_req/x87_off_req, which pc9821_system ties low
       .cache_enable(1'b1), .x87_off(1'b0),
       .device_mmio_enable(1'b1), .device_mmio_base(32'h0200_0000),
       .ram_cache_top(32'h0100_0000), .win0_unmapped(win0_unmapped),
       .dcache_req_valid(cpu_valid),
       .dcache_req_phys_addr_raw(cpu_addr),
       .dcache_req_preread_offset(cpu_addr[11:0]),
-      // The real paging unit drives this from the demand itself (paging_unit.sv:513:
-      // `early_idx_drive || pretrans_present || req_mem_present || ...`), so a demand always owns
-      // the preread over a VIPT probe. Tying it to 1'b0 makes the core's own invariant fire
-      // (l1_cache.sv:797, "L1 pipelined store accepted without preread priority") on ANY cacheable
-      // store, so this bench aborted there instead of running its checks. Same repair as
-      // tb_pc9821_cpu_vram_coherency and tb_pc9821_dma_flush_coherency.
       .dcache_req_preread_priority(cpu_valid),
       .dcache_req_write(cpu_write),
       .dcache_req_be(cpu_be),
@@ -261,28 +226,21 @@ module tb_pc9821_win0_device_class;
     reset = 0;
     repeat (2) @(posedge clk);
 
-    // ==== The A5 divergence: overlay (cached) vs canonical (uncached) ====
     win0_unmapped = 1'b1;
-    req(32'h000F_8000, 1'b1, 32'h1111_1111, rd);          // canonical store
-    req(32'h0009_8000, 1'b0, 32'h0, rd);                  // fills the overlay's line
+    req(32'h000F_8000, 1'b1, 32'h1111_1111, rd);
+    req(32'h0009_8000, 1'b0, 32'h0, rd);
     chk(rd, 32'h1111_1111, "A5: overlay at 0x98000 sees the canonical store");
-    req(32'h000F_8000, 1'b1, 32'h2222_2222, rd);          // a writer behind the cache
+    req(32'h000F_8000, 1'b1, 32'h2222_2222, rd);
     req(32'h000F_8000, 1'b0, 32'h0, rd);
     chk(rd, 32'h2222_2222, "A5: canonical 0xF8000 is fresh (uncached)");
     req(32'h0009_8000, 1'b0, 32'h0, rd);
     chk(rd, 32'h2222_2222,
         "A5: overlay at 0x98000 agrees with the canonical encoding after the write");
 
-    // The store-through direction: the overlay's store must land in the window's
-    // storage (a write-through cache store did land too, so this is the control).
     req(32'h0009_8000, 1'b1, 32'h3333_3333, rd);
     req(32'h000F_8000, 1'b0, 32'h0, rd);
     chk(rd, 32'h3333_3333, "A5: canonical sees the overlay's store");
 
-    // ==== Control: verdict 0 still caches ====
-    // win0_unmapped = 0 (the platform's verdict only for the identity window,
-    // 0x0461 = 0x08, i.e. plain RAM at its own address): two reads must reach the
-    // backend once, i.e. the classification did not become "uncached everywhere".
     win0_unmapped = 1'b0;
     begin : ram_control
       reg [31:0] a0;
@@ -296,19 +254,13 @@ module tb_pc9821_win0_device_class;
       end
     end
 
-    // ==== A moved window over PLAIN RAM is one byte with two names ====
-    // 0x0461 = 0x00 maps 0x98000 onto RAM at 0x08000. The translation is outside the
-    // CPU, so the L1 sees two physical addresses for one byte. pc9821_system now
-    // classifies EVERY moved window NO_ALLOC (win0_unmapped = 1 for win0_sel != 0x08); the old verdict left a RAM-target window
-    // cacheable (0) and the window read below returned the pre-store word.
-    // FAILS BEFORE (win0_unmapped = 0 here): "RAM alias" reads 0x5555_5555.
     win0_unmapped = 1'b1;
     win_ram = 1'b1;
-    req(32'h0000_8000, 1'b1, 32'h5555_5555, rd);          // canonical store
-    req(32'h0009_8000, 1'b0, 32'h0, rd);                  // window read (would fill a line)
+    req(32'h0000_8000, 1'b1, 32'h5555_5555, rd);
+    req(32'h0009_8000, 1'b0, 32'h0, rd);
     chk(rd, 32'h5555_5555, "RAM alias: window sees the canonical store");
-    req(32'h0000_8000, 1'b0, 32'h0, rd);                  // canonical line cached now
-    req(32'h0000_8000, 1'b1, 32'h6666_6666, rd);          // canonical store (write-through)
+    req(32'h0000_8000, 1'b0, 32'h0, rd);
+    req(32'h0000_8000, 1'b1, 32'h6666_6666, rd);
     req(32'h0009_8000, 1'b0, 32'h0, rd);
     chk(rd, 32'h6666_6666,
         "RAM alias: window agrees with the canonical name after a canonical store");

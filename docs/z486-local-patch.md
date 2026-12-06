@@ -7,8 +7,8 @@ reason. The fork's `docs/fork-rebase-policy.md` (inside `src/z486/docs/`) record
 series is kept: a correction is folded into the commit it corrects, and a fork fix is dropped
 when upstream's own implementation passes its fail-first test.
 
-**Vendored commit:** the fork's `fc27b19` (branch `code-review-fixes`: nine commits of the 2026-11 code review on `d5cf5bd`, among them `fc5b4a0`, SAL (group-2 /6) by a count of one writes OF as SHL does, which the Xe10 confirms in all 200 rows of `docs/probes/XE10Z-XE10.TXT`'s SAL section), which carries `d5cf5bd` (the IDTR/GDTR reset limit FFFFh, one commit on `bbe0e95`), which carries the fork's earlier `main` at `bbe0e95` (one testbench-only commit on `8b8fceb`,
-the CPU fixes on `d5d0974`, and the performance series on `6833250`), a plain copy. The tree carries no local patch: the diff map below is the explicit `(none)` row.
+**Vendored commit:** the fork's `2dbd0bc` (branch `round7-cpuedge-r6`), a plain copy. The tree carries no
+local patch: the diff map below is the explicit `(none)` row.
 What each fork commit changes, and why, is in the fork's own log.
 
 What the fork carries, in outline:
@@ -34,9 +34,11 @@ What the fork carries, in outline:
 The Xe10's CPU (reset signature `0x0432`, no CPUID; an Am486-class part) ran the z486 test
 programs as CPUSUITE (`docs/probes/CPUSUITE-XE10-run1.TXT` .. `run5.TXT`) and then a triage pack
 of variants of the failing ones (`docs/probes/CPUSUITE-XE10-triage.TXT`, program sources in
-`tools/hwprobe/cpusuite/triage/`). The behaviours below were adopted in the fork (at `9a40dcd`,
-the r16/r32 IDIV at `dcd6caa`, the last five at `140ceb5`..`8b8fceb`), each with a fail-first
-program; the last five only because an independent source corroborates the capture:
+`tools/hwprobe/cpusuite/triage/`). The fork carries the behaviours below, each with a fail-first
+program. Of the eight from CPUSUITE (the first eight below), the last five are taken because an
+independent source corroborates the capture. The last five below come from the CPUEDGE probe
+(`tools/hwprobe/cpuedge/`, `docs/probes/CPUEDGE-XE10.TXT`, todo item 291); two of them (the DR6.B0-B3 replacement and the first REP prefix) are taken on
+the capture alone, with no independent source corroborating them:
 
 - **IDIV r8, r16 and r32 complete the overflows the 486 divider misses.** A negative-quotient
   IDIV whose quotient is just out of range (signs differ, |dividend| = 2^(2n-2) +
@@ -72,7 +74,7 @@ program; the last five only because an independent source corroborates the captu
 - **An error code is a 2-byte write into its 4-byte stack slot.** Intel SDM vol. 3, Architecture
   Compatibility, "Error Code Pushes": "When pushed onto a 32-bit stack, the Intel486 processor
   only pushes 2 bytes and updates ESP by 4"; the slot's upper half keeps what the stack held.
-  Xe10: `callgate_newstack_ss` `data=55000038`, and `ac_v86_iret` `data=00004400`, which z486 now
+  Xe10: `callgate_newstack_ss` `data=55000038`, and `ac_v86_iret` `data=00004400`, which z486
   reproduces (its handler compares the low word). Program: `errcode_word_push` (same privilege,
   privilege switch, task gate).
 - **DR6.B0-B3 report only enabled breakpoints.** The Intel486 PRM 11.2.3 sets them for a
@@ -80,20 +82,40 @@ program; the last five only because an independent source corroborates the captu
   bit only for "an enabled breakpoint condition"; the fork follows the AMD text and the part.
   Xe10: `debug_bn_noenable`, `debug_bn_noenable_dr123` `data=00004000`. Program:
   `debug_bn_disabled_clear`; the suite's other breakpoint programs accept either value.
-- **UMOV (0F 10-13) runs as MOV** (z486 already did; the opcode sweep now checks it). R.
+- **UMOV (0F 10-13) runs as MOV** (the opcode sweep checks it). R.
   Collins, "Undocumented OpCodes: UMOV": "Available on all 80386/80486 processors", "If UMOV is
   executed by a user program, it will appear it is a alias for MOV". Xe10: `tri_umov` raises no
   #UD and its register form moves the byte; its memory forms' odd results are not modelled.
+- **A real- or V86-mode JMP/CALL beyond the CS limit faults at the transfer**, nothing pushed
+  and IP not moved, as protected mode already did. Intel SDM vol. 2, JMP and CALL, Operation:
+  the tempEIP limit check stands in every mode; 86Box agrees (lockstep `dir/xferlim`). Xe10:
+  CPUEDGE rows `A-RM-*` and `A-V86-*` (#GP at the instruction, SP unchanged). Programs:
+  `xfer_limit_real`, `xfer_limit_v86`.
+- **MOV to/from CR, DR and TR ignore the ModR/M mod field**: every encoding is the two-byte
+  register form, no displacement or SIB consumed. Intel SDM vol. 2, MOV (Control/Debug
+  Registers): "the 2 bits in the mod field are ignored". Xe10: CPUEDGE `M-SREG-CRMOD`. Program:
+  `mov_crdr_mod`.
+- **A data-breakpoint #DB replaces DR6.B0-B3 with its own matches.** The Intel SDM's DR6 text:
+  "Certain debug exceptions may clear bits 0-3". Xe10: CPUEDGE `R-DB-FRAME` (the #DB taken on a
+  #DB delivery's frame push leaves `d6=FFFF0FF1`, that push's match only). Program:
+  `debug_frame_dr6`. The SDM permits the result without stating it; it is adopted on the
+  capture alone.
+- **Of F2 and F3 on one string instruction, the first chooses the repeat condition.** No manual
+  or emulator states it; the match costs no logic. Xe10: CPUEDGE `K-REP-BOTH` (six trials).
+  Program: `rep_prefix_first`. Adopted on the capture alone.
+- **DAA and DAS set OF to the signed overflow of AL plus or minus the correction** (OF is
+  undefined in the manuals; the ALU computed it and forced 0, so the match is free). Xe10:
+  CPUEDGE `I-DAA`, `I-DAS` (every trial). Program: `daa_das_of`.
 
 Four fork test programs were corrected where the part's result is permitted or the program was
-wrong, without changing z486 (fork `75603b8`..`03cbac7`): the three `*_newstack_ss` programs
+wrong, without changing z486: the three `*_newstack_ss` programs
 compare only the error code's low word (the upper half is reserved, and the part pushes it
 nonzero: `callgate_newstack_ss` `data=55000038`, triage); `nw_lock` accepts the part's 11 (run4)
 beside z486's 12; `cr3_walk_race_fault`'s stack lies inside its mapped page; `paging_grace`
 accepts the part's line-granular grace (16 - offset bytes, `tri_pg_grace0/8/13`, triage) beside
 z486's 32 - offset.
 
-Not adopted (eight differences, each pending an Intel 486 data point and an owner decision):
+Not adopted (eight differences, each open until an Intel 486 data point):
 todo item 168.
 
 ## The fork-first rule
@@ -107,7 +129,7 @@ CPU changes are made in the fork **first**, then re-vendored. Nothing lives only
   in the diff map. It is owed to the fork, and the next re-vendor should leave the map empty
   again.
 - The contract a change must keep or re-report with per-change attribution:
-  `bash tests/pc9821/run_z486_suite.sh` (338/338 at this vendoring; the runner floor is 309), Dhrystone
+  `bash tests/pc9821/run_z486_suite.sh` (378/378 at this vendoring; the runner floor is 378), Dhrystone
   `242611 cy / 121837 instr / CPI 1.991` (`docs/dhrystone-numbers.md`) and the boot golden
   (`CYCLES used=1706091`). A latency-visible change that costs cycles is raised in
   `docs/trade-candidates.md`.

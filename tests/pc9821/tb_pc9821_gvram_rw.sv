@@ -2,19 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GVRAM_RW: The GVRAM storage carries a CPU store's bytes to the plane lanes the byte enables name and returns them unchanged on a later read, at BOTH access pages and ALL FOUR plane windows, at byte, word (either half of a dword, and misaligned across lanes 1-2) and DWORD widths, each store writing exactly its own lanes over a seeded dword, at the start and the END of each plane (the last byte 0x7FFF, word 0x7FFE and dword 0x7FFC), and a one-plane byte or dword store preserves the other three planes -- all of it through the real arbiter on the block-RAM array (pc9821_gvram_mem).
-//
-// WHY THIS EXISTS. A CPU read-after-write of GVRAM
-// was NEVER tested in this tree: the map bench checked only the SDRAM address translation, and the
-// gvram benches observed a stubbed backend rather than the bytes that came back. That gap is
-// exactly the operation the authentic ITF performs at POST stage 0x1B - fill a plane, read it back
-// - and it is the operation a MiSTer HUNG ON: the CPU sat in a rep stosd fill of 32 KiB at
-// ES=0xA800 while the watchdog reported 'W' every 200 ms. This bench drives the real GVRAM
-// datapath (pc9821_gvram_dut: the arbiter over the pc9821_gvram_mem block-RAM array) and reads
-// the bytes back through the CPU port: a store of any width must reach exactly the lanes its byte
-// enables name.
-//
-// IT DOES NOT COVER the plane decode, the GRCG, the EGC or the scanout fetch. Those are
-// tb_pc9821_gvram's, tb_pc9821_grcg's and tb_pc9821_egc's. This is the storage contract alone.
 
 module tb_pc9821_gvram_rw;
 
@@ -26,7 +13,6 @@ module tb_pc9821_gvram_rw;
 
   // ==== DUT ====
 
-  // ---- DUT ----
   reg        access_page = 0;
   reg  [1:0] win_plane = 0;
   reg [14:0] win_offset = 0;
@@ -54,8 +40,6 @@ module tb_pc9821_gvram_rw;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
 
-
-
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(100_000_000)) dut (
       .clk(clk), .reset(reset),
       .access_page(access_page),
@@ -75,7 +59,6 @@ module tb_pc9821_gvram_rw;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-
   integer errors = 0;
   integer checks = 0;
 
@@ -88,10 +71,6 @@ module tb_pc9821_gvram_rw;
 
   // ==== STIMULUS ====
   // ==== CHECKS ====
-  // A column's byte lives in lane `col[1:0]` of the dword at index col: the plain path forms
-  // c_col = {win_offset[14:2], c_lane}, and c_lane comes from the BYTE ENABLES - so a byte access
-  // must put the column's low two bits in BOTH win_offset and the enable, or it lands one dword
-  // down. That agreement is the whole reason these helpers exist.
   task automatic put_byte(input [1:0] plane, input page, input [14:0] col,
                           input [7:0] val);
     begin
@@ -137,7 +116,6 @@ module tb_pc9821_gvram_rw;
     end
   endtask
 
-  // Put one plane's byte at a column and read it back through the same window.
   task automatic check_byte(input [1:0] plane, input page, input [14:0] col,
                             input [7:0] val);
     reg [7:0] got;
@@ -153,9 +131,6 @@ module tb_pc9821_gvram_rw;
     end
   endtask
 
-  // A store or read of any width inside one dword: `col` is the column of the dword's lane 0 plus
-  // the lowest enabled lane (win_offset carries the column, the enables the lanes - the plain path
-  // forms c_col = {win_offset[14:2], c_lane}), `be` the lanes and `dw` the dword image on the bus.
   task automatic put_be(input [1:0] plane, input page, input [14:0] col, input [3:0] be,
                         input [31:0] dw);
     begin
@@ -189,9 +164,6 @@ module tb_pc9821_gvram_rw;
     end
   endtask
 
-  // The plane is a byte array (NP2kai's grph planes are byte arrays): a store of width w at a
-  // column writes exactly those w bytes and no other, so the dword that holds them reads back as
-  // the seed with the enabled lanes replaced.
   task automatic check_wide(input [1:0] plane, input page, input [14:0] col, input [3:0] be,
                             input [31:0] dw, input [31:0] seed);
     reg [31:0] got, want;
@@ -220,13 +192,10 @@ module tb_pc9821_gvram_rw;
     reset = 0;
     repeat (4) @(posedge clk);
 
-    // CHK-1/CHK-2: every plane, both pages, a BYTE written and read back through that plane's
-    // window. The window selects the plane, and the access page selects the storage.
     for (p = 0; p < 4; p = p + 1) begin
       check_byte(p[1:0], 0, 15'h0010 + p[14:0], 8'h11 + p[7:0]);
       check_byte(p[1:0], 1, 15'h0010 + p[14:0], 8'h22 + p[7:0]);
     end
-    // Page 1 must not alias page 0: the two stores above landed in different storage.
     get_byte(2'd0, 0, 15'h0010, b0);
     get_byte(2'd0, 1, 15'h0010, b1);
     checks = checks + 1;
@@ -235,8 +204,6 @@ module tb_pc9821_gvram_rw;
       errors = errors + 1;
     end
 
-    // CHK-3: a one-plane store leaves the other three lanes alone. Write a distinct value to each
-    // plane at ONE column, then read all four back and require the underived bytes.
     put_byte(2'd0, 0, 15'h0100, 8'hA0);
     put_byte(2'd1, 0, 15'h0100, 8'hB1);
     put_byte(2'd2, 0, 15'h0100, 8'hC2);
@@ -251,16 +218,12 @@ module tb_pc9821_gvram_rw;
       errors = errors + 1;
     end
 
-    // CHK-4: the FIRST and LAST column of each plane's 32 KiB page, so a fold or an off-by-one at
-    // the boundary cannot pass on interior addresses.
     for (p = 0; p < 4; p = p + 1) begin
       check_byte(p[1:0], 0, 15'h0000, 8'h5A + p[7:0]);
       check_byte(p[1:0], 0, 15'h7FFC, 8'h6B + p[7:0]);
       check_byte(p[1:0], 1, 15'h7FFC, 8'h7C + p[7:0]);
     end
 
-    // CHK-5: a run of byte stores and a read-back of every one - the shape the ITF's stage-0x1B
-    // fill-and-verify has, in the plane window the guest uses.
     for (k = 0; k < 256; k = k + 1)
       put_byte(2'd0, 0, 15'h0200 + k[14:0], k[7:0] ^ 8'h5A);
     for (k = 0; k < 256; k = k + 1) begin
@@ -273,10 +236,6 @@ module tb_pc9821_gvram_rw;
       end
     end
 
-    // CHK-7: WORD and DWORD widths and the plane's LAST byte. A word in the low and in the high
-    // half of a dword, a dword, a misaligned word straddling lanes 1-2, and the last byte (0x7FFF),
-    // last word (0x7FFE) and last dword (0x7FFC) of every plane on both pages: each store writes
-    // exactly its own lanes over a distinct seed, and the dword reads back as seed-plus-store.
     for (p = 0; p < 4; p = p + 1) begin
       check_wide(p[1:0], 0, 15'h0300, 4'b0011, 32'h0000BEEF ^ p, 32'h11223344);
       check_wide(p[1:0], 0, 15'h0302, 4'b1100, 32'hCAFE0000 ^ (p << 16), 32'h55667788);
@@ -287,7 +246,6 @@ module tb_pc9821_gvram_rw;
       check_wide(p[1:0], 0, 15'h7FFE, 4'b1100, 32'h13570000 ^ (p << 16), 32'h8796A5B4);
       check_wide(p[1:0], 1, 15'h7FFC, 4'b1111, 32'h2468ACE0 ^ p, 32'hC3D2E1F0);
     end
-    // A one-plane DWORD store leaves the other three planes' dwords alone.
     put_be(2'd0, 0, 15'h0600, 4'hF, 32'hA0A1A2A3);
     put_be(2'd1, 0, 15'h0600, 4'hF, 32'hB0B1B2B3);
     put_be(2'd2, 0, 15'h0600, 4'hF, 32'hC0C1C2C3);
@@ -302,9 +260,6 @@ module tb_pc9821_gvram_rw;
       errors = errors + 1;
     end
 
-    // CHK-6: the scanout's requester reads the SAME storage while the CPU writes it. Put a byte,
-    // let the scanout fetch the line that holds it, and require the assembled column to carry it.
-    // Column 0 of the scanout line at base 0x0200 is the same word the CPU just wrote.
     scan_page      = 0;
     scan_line_base = 15'h0200;
     scan_enable    = 1;
@@ -313,10 +268,8 @@ module tb_pc9821_gvram_rw;
     @(negedge clk);
     scan_line_tick = 0;
     while (!line_ready) @(posedge clk);
-    // The buffer the display reads is the one filled one tick ago; read column 0 of the buffer the
-    // fetch considers displayed.
     @(negedge clk);
-    scan_line_tick = 1;         // advance so the just-filled buffer becomes the displayed one
+    scan_line_tick = 1;
     @(negedge clk);
     scan_line_tick = 0;
     line_rd_sel = line_sel;

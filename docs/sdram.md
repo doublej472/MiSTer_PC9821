@@ -17,6 +17,7 @@ exclusions in user terms, without naming modules or chip markings; the hardware 
   every access's auto-precharge, which the datasheet does not lock out (`sdram.v`'s tRAS guards);
   the SDRAM benches check every Table 16 limit of the -7 (and -6) column from nanoseconds at
   their own clock.
+- CAS latency: builds below 100 MHz use CL2 and builds at 100 MHz and above use CL3 (`build_profile.py`; `sdram.v` `CAS_I`). The 10 ns CL2 clock period in the supported set above is the set's definition; this tree does not cite the AS4C32M16SB-7's own CL2 minimum clock period, so the CL3 cutover at 100 MHz rests on the hardware evidence alone (the `mediumoc` build at 100 MHz passed the hardware regression on both test cards, [`build.md`](build.md)'s profile table), not on a datasheet figure.
 - Margin is measured on hardware, not taken from the model: the SDC's I/O model gives the
   SDRAM_CLK phase, but the working phase window of each test card (a phase sweep under a RAM stress
   test, on each board type) decides whether a clock and phase ship. The target is at least 1 ns of

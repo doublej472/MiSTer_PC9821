@@ -86,7 +86,6 @@ module tb_pc9821_gdc2_figure_xe10;
       .line_rd_addr(7'd0), .line_rd_sel(1'b0)
   );
 
-  // The machine's rows (see tools/gen_gdc_draw_vectors.py for the encoding).
   `include "gdc_draw_xe10_vectors.svh"
 
   integer errors = 0, checks = 0, rows_done = 0, rows_trunc = 0;
@@ -121,9 +120,6 @@ module tb_pc9821_gdc2_figure_xe10;
     end
   endtask
 
-  // The GVRAM, straight through the byte-lane arrays (lane L = plane window L: 0 = B,
-  // 1 = R, 2 = G, 3 = E; the GDC's plane n is lane n-1 mod 4). A word W of the plane is
-  // bytes 2W (low) and 2W+1 (high) of page 0, in the CPU's own bit order.
   function automatic [1:0] lane_of(input [1:0] gdc_plane);
     lane_of = gdc_plane - 2'd1;
   endfunction
@@ -146,9 +142,7 @@ module tb_pc9821_gdc2_figure_xe10;
     endcase
   endfunction
 
-  // The expected GVRAM (all four lanes of page 0), built from the row's seeds and listed
-  // words - the machine's own columns.
-  reg [15:0] expv [0:65535];   // index {lane, word}
+  reg [15:0] expv [0:65535];
 
   // ==== CHECKS ====
   initial begin : replay
@@ -169,7 +163,7 @@ module tb_pc9821_gdc2_figure_xe10;
     repeat (4) @(negedge clk_sys);
 
     for (r = 0; r < GDX_N; r = r + 1) begin
-      c = GDX_CFG[r] >> 8;          // the low byte is the machine's raw CURD byte 2
+      c = GDX_CFG[r] >> 8;
       curd_b2 = GDX_CFG[r][7:0];
       pitch = c[282:275]; dgd = c[274]; mask_ffff = c[273];
       cmd = c[272:265]; p1 = c[264:257]; dc = c[256:243]; d = c[242:229];
@@ -179,7 +173,6 @@ module tb_pc9821_gdc2_figure_xe10;
       choff = c[79:64]; nch = c[63:56]; sdoff = c[55:40]; nseed = c[39:32];
       curd_ead = c[31:16]; curd_mask = c[15:0];
 
-      // ---- the GVRAM before the row: zero, plus the row's seeded old words ----
       for (l = 0; l < 4; l = l + 1)
         for (w = 0; w < 16384; w = w + 1) begin
           mem_wr(l[1:0], w[13:0], 16'h0000);
@@ -195,25 +188,23 @@ module tb_pc9821_gdc2_figure_xe10;
         expv[{lane_of(e[31:30]), e[29:16]}] = e[15:0];
       end
 
-      // ---- the row's program ----
-      io_a2(8'h47); io_a0(pitch);            // PITCH (40, the reset value, except GDPIT)
-      io_a2(8'h28 | {6'd0, rop});            // the WRITE family's ROP (no data byte)
-      io_a2(8'h78);                          // TEXTW: PRAM RA8..RA15
+      io_a2(8'h47); io_a0(pitch);
+      io_a2(8'h28 | {6'd0, rop});
+      io_a2(8'h78);
       for (k = 0; k < 8; k = k + 1) io_a0(ra[63 - 8*k -: 8]);
-      io_a2(8'h46); io_a0({4'd0, zoom});     // ZOOM
-      io_a2(8'h49); io_a0(ead[7:0]); io_a0(ead[15:8]); io_a0({dad, 4'd0});   // CSRW
-      if (mask_ffff) begin io_a2(8'h4A); io_a0(8'hFF); io_a0(8'hFF); end     // MASK FFFF
-      io_a2(8'h4C);                          // FIGS
+      io_a2(8'h46); io_a0({4'd0, zoom});
+      io_a2(8'h49); io_a0(ead[7:0]); io_a0(ead[15:8]); io_a0({dad, 4'd0});
+      if (mask_ffff) begin io_a2(8'h4A); io_a0(8'hFF); io_a0(8'hFF); end
+      io_a2(8'h4C);
       io_a0(p1);
-      io_a0(dc[7:0]); io_a0({1'b0, dgd, dc[13:8]});   // P3 bit 6: DGD
+      io_a0(dc[7:0]); io_a0({1'b0, dgd, dc[13:8]});
       io_a0(d[7:0]);  io_a0({2'd0, d[13:8]});
       io_a0(d2[7:0]); io_a0({2'd0, d2[13:8]});
       io_a0(d1[7:0]); io_a0({2'd0, d1[13:8]});
       io_a0(dm[7:0]); io_a0({2'd0, dm[13:8]});
-      io_a2(cmd);                            // FIGD / GCHRD / WDAT
-      if ((cmd & 8'hE0) == 8'h20) begin io_a0(8'hFF); io_a0(8'hFF); end   // WDAT's data word
+      io_a2(cmd);
+      if ((cmd & 8'hE0) == 8'h20) begin io_a0(8'hFF); io_a0(8'hFF); end
 
-      // ---- the guest's wait: poll 0xA0 until DRAWING (bit 3) clears ----
       drawing_seen = 0; polls = 0;
       io_read(8'hA0, st);
       while (st[3] && polls < 4000000) begin
@@ -227,13 +218,8 @@ module tb_pc9821_gdc2_figure_xe10;
         errors = errors + 1;
       end
 
-      // The engine's last store is ACCEPTED (posted) when DRAWING drops; the arbiter commits
-      // it to the array within one access period. A guest read is ordered behind it by the
-      // arbiter itself, but this bench peeks at the array directly, so it lets the period
-      // pass (the read period, 478 ns, is the longest: 24 clk_sys here) before looking.
       repeat (64) @(negedge clk_sys);
 
-      // ---- the cursor: CSRR's EAD bytes, and the mask ----
       io_a2(8'hE0);
       io_read(8'hA2, b0);
       io_read(8'hA2, b1);
@@ -248,7 +234,6 @@ module tb_pc9821_gdc2_figure_xe10;
         errors = errors + 1;
       end
 
-      // ---- the GVRAM after the row ----
       checks = checks + 1;
       if (complete) begin
         k = 0;
@@ -279,7 +264,7 @@ module tb_pc9821_gdc2_figure_xe10;
         end
         nchanged = 0;
         for (w = 0; w < 16384; w = w + 1)
-          if (mem_rd(2'd1, w[13:0]) !== 16'h0000) nchanged = nchanged + 1;   // plane R
+          if (mem_rd(2'd1, w[13:0]) !== 16'h0000) nchanged = nchanged + 1;
         if (nchanged != n_changed) begin
           $display("MISMATCH %0s: %0d R-plane words changed, machine %0d",
                    id_str(GDX_ID[r]), nchanged, n_changed);

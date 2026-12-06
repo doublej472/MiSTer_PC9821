@@ -26,8 +26,7 @@ to the template's RAM pages post through the direct store port, as without windo
 
 The reference anchor is **~680 Dhrystone/s/MHz on a real 486** (~0.387 DMIPS/MHz, with
 1757 Dhrystone/s = 1 DMIPS). The loop is 568 instructions per iteration; the per-iteration
-cycle slope of the current core has not been re-fitted with the two-point run above (an earlier,
-slower core measured 1464 cycles/iteration = 683 Dhrystone/s/MHz, about the real-486 anchor).
+cycle slope of the current core has not been fitted with the two-point run above.
 
 ## On the card, against a real Xe10
 
@@ -70,13 +69,11 @@ ignores the board's memory latency in core cycles, timing margin and I/O.
 `int sdram_first_latency = 5;`, `int sdram_write_busy = 3;`) returns a read's first beat 5 cycles
 after the request and is busy for 3 cycles after a store. The board's SDRAM controller
 (`src/memory/sdram.v` at 90 MHz, ADQM, behind `sdram_sync_bridge`) is slower on reads: a read's
-first beat arrives about 8-9 cycles after the accept. Stores used to be slower too: a single-dword
-store occupied it for 8 cycles (ACT, tRCD, two 16-bit halves, the write recovery), so 94 % of the
-run's stores were accepted exactly 8 cycles apart and the real-controller run took 289,477 cycles
-(+19 %; the harness reproduced it within 1 % with `+sdram_first_latency=8 +sdram_write_busy=6`,
-287,101). The write exit trim (8 -> 7 cycles per store) brings it to 271,807. A same-row write
-chain (a store presented in the row its predecessor left open is written without an ACT or a
-precharge, 4 cycles apart; item 143) would bring it to 240,330; it is not in this tree.
+first beat arrives about 8-9 cycles after the accept, and a single-dword store occupies it for
+7 cycles (ACT, tRCD, two 16-bit halves, the write recovery), so the real-controller run takes
+271,807 cycles. A same-row write chain (a store presented in the row its predecessor left open
+is written without an ACT or a precharge, 4 cycles apart; trade T90) would bring it to 240,330; it
+is not in this tree.
 
 ## The second line: Dhrystone on the real controller
 
@@ -95,9 +92,8 @@ the new value with attribution, as a CPU change does for the first line.
 
 | controller | real-controller Dhrystone |
 |---|---|
-| before the 21 ns tRCD/tRP, the tRAS guards and the second chip's init (cycle-identical at 90 MHz) | 289,477 |
-| + write exit trim (this tree, the pin) | 271,807 |
-| + same-row write chain (item 143, pending: not merged) | 240,330 |
+| this tree (the pin) | 271,807 |
+| + same-row write chain (trade T90, pending: not merged) | 240,330 |
 
 So **242611 is a contract for the CPU plus an idealised memory**, not the board's speed: it
 isolates the CPU from the memory system and keeps every earlier CPU change comparable. A memory
@@ -108,31 +104,5 @@ its effect on this number.
 
 242611 / 121837 / 1.991 (from 246199 / 2.021) came from three upstream CPU changes taken by the
 fork: a 32-bit DSP multiply in two cycles (-400), IMUL r,r/m(,imm) retiring straight from the
-DSP product (-1000), and microcode reads probing the L1 from any microcode step (-2188). The
-instruction count has not changed since the port was added.
-
-The re-vendor to the fork's `d5d0974` (the todo item 160 outlier cuts: a misaligned direct
-load inside one line, CLI/STI and LOOP-not-taken without the refetch, the real-mode
-far-transfer tail, real-mode interrupt delivery) leaves it at exactly 242611 / 121837 / 1.991,
-after each of its four commits: the gcc Dhrystone loop runs none of those paths.
-The re-vendor to `9a40dcd` (IDIV r8 missed overflow, #DB pushing RF=0, #SS(new SS) for a
-privilege switch's new stack) leaves it at exactly 242611 / 121837 / 1.991, and the real-
-controller line at 271807: the loop runs no IDIV r8, debug exception or privilege switch.
-The re-vendor to `03cbac7` (IDIV r16/r32 missed overflow, test-only corrections) leaves both
-lines unchanged too (242611 / 121837 / 1.991, 271807): no divide in the loop is out of range,
-the only case the change touches.
-The re-vendor to `8b8fceb` (DR6 bit 12, REP CMPS/SCAS fault flags, the 2-byte error-code
-write, DR6.Bn for enabled breakpoints only) leaves both lines unchanged (242611 / 121837 /
-1.991, 271807): the loop takes no fault, debug exception or MOV DR6.
-The re-vendor to `bbe0e95` (testbench only: tb_dhrystone, tb_z486 and tb_test386 preload the
-GPRs by forcing `data_unit`'s registers, the bench rule in `docs/testing.md`) leaves both lines
-unchanged (242611 / 121837 / 1.991, 271807) under Verilator 5.052, and restores them under 5.054,
-where the old preload missed ESP and the run timed out at the first CALL.
-The re-vendor to `d5cf5bd` (IDTR and GDTR reset to limit FFFFh, `docs/probes/KIT1-XE10-CFG0.TXT:78`)
-leaves both lines unchanged (242611 / 121837 / 1.991, 271807): the bench forces the IDTR and GDTR
-before the loop, so it cannot see a reset value.
-The re-vendor to `fc27b19` (SAL by a count of one writes OF as SHL does, the paging unit's
-three lookup-slot wait states removed, a folded Jcc check, test and runner corrections) leaves
-both lines unchanged (242611 / 121837 / 1.991, 271807), and the boot golden at 1706091 and
-1706106 (real controller), all measured on the re-vendored tree. The loop runs no SAL by one; the
-paging change moved no cycle count in either line.
+DSP product (-1000), and microcode reads probing the L1 from any microcode step (-2188); none of
+them changes the instruction count.

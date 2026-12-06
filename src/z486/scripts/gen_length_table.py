@@ -57,6 +57,12 @@ def opcode_side(rows, has_0f, opcode, data32, addr32, f67_hi) -> tuple[int, int]
     ctl = pla_lookup(rows, has_0f, opcode)
     bit = lambda i: (ctl >> i) & 1
     has_modrm = bit(2) & (bit(0) ^ 1)
+    if has_modrm and has_0f and (opcode >> 3) == 0b00100:
+        # MOV CR/DR/TR (0F 20-27): the mod field is ignored, the ModR/M byte
+        # names two registers (Intel SDM vol. 2, MOV-Move to/from Control
+        # Registers: "The 2 bits in the mod field are ignored"): no
+        # displacement or SIB byte follows, whatever mod holds.
+        return 0, 2
     if has_modrm:
         s_len = 2
         sel = (ctl >> 10) & 3

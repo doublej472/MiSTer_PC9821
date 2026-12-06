@@ -1,0 +1,83 @@
+# SNDTEST on the Xe10 with the PC-9801-86: the -86 PCM against the FM, and the board's balance rows
+#   transcript: docs/probes/SNDTEST-XE10-PCM.TXT (SNDTEST.COM sha256 426fa0cd, the binary the core ran
+#   for docs/probes/core/SNDTEST-CORE-r6-c3ef0e7b-s5.TXT; sndtest_check.py: all 52 segments agree)
+#   recording: the board's line out, unprocessed, 44100 Hz s16 stereo, one file holding the whole
+#   run (sha256 e1b448175a41bf6a3dc6c5f4cdaf6a3de062fe1790758936b5a42993050ff4b9, 597.217 s);
+#   measured on its first 240 s (sha256 8232a1e6a17c6db1dbc588fc5615647990c69b7bf16c85828a179a53c3805677,
+#   240.001 s), which hold SNDTEST from its start marker to SNDTEST DONE; the whole file gives the
+#   same PCM rows. Neither file is committed. Peaks: L -1.63 dBFS, R -1.91 dBFS (no clipping).
+#   Produced by: python3 tools/sndtest_balance.py xe10-kit6/sndtest.wav (the mono mix), then
+#   --channel L and --channel R for the PCM rows per channel.
+
+## SSG(max)/FM(max), the board's SSG:FM summing ratio (dB)
+   each ratio is taken INSIDE one recording, so the recorders' gains cancel
+recording                                 SSG07/FM01   SSWP/FSWP    SSG07     FM01
+xe10-kit6/sndtest.wav                          -8.79       -8.74   -30.36   -21.57
+
+## the FM TL sweep (SNDTEST SEG 01..06, nominal -6.02 dB per TL step)
+recording                                TL0  TL8  TL16 TL24 TL32 TL48
+xe10-kit6/sndtest.wav                     -21.57  -27.58  -33.60  -39.62  -45.62  -57.55
+   steps:
+xe10-kit6/sndtest.wav                      -6.01   -6.02   -6.02   -6.00  -11.92
+
+## the SSG volume sweep (SNDTEST SEG 07,08,09,0A; die table -8.07/-11.45/-11.66 dB)
+recording                                  vol15   vol12   vol08   vol04
+xe10-kit6/sndtest.wav                     -30.36  -38.67  -50.01  -61.63
+xe10-kit6/sndtest.wav                      -8.31  -11.34  -11.62
+
+## the frequency sweeps, dBFS relative to each side's own 100 Hz row
+recording                                side      100     250     500    1000    2000    4000    8000   10000
+xe10-kit6/sndtest.wav                    FM      +0.00   +0.07   +0.11   +0.13   +0.11   -0.00   -0.54   -1.00
+xe10-kit6/sndtest.wav                    SSG     +0.00   +0.05   +0.05   +0.01   -0.09   -0.32   -0.90   -1.13
+
+## the 3rd-harmonic test behind the SINE/SQUARE split (dB below the fundamental)
+   a pure OPN FM carrier is a sine (~-80 dB); an SSG square is -9.5 dB
+  xe10-kit6/sndtest.wav                    FM vol-sweep rows:  -71.5  -67.4  -67.2  -67.7  -56.3  -49.3 | SSG vol-sweep rows:  -10.5  -10.6   -9.6  -10.7
+                                           FSWP rows:         -66.2  -66.1  -68.2  -77.9  -66.3  -66.9 -117.4 -109.4 | SSWP rows:          -9.5  -10.2   -9.6   -9.6  -23.1  -10.1    n/a    n/a
+
+## the FM TL00 reference, three ways (a correct answer must not depend on which)
+  xe10-kit6/sndtest.wav                    SEG01= -21.57  FSWP100= -21.66  delta=+0.09
+
+## the PC-9801-86 PCM against the FM (SEG 2D-33; tone amplitudes, dB)
+   PCM86/FM = the 689 Hz PCM sine at 0xA466=A0 over SEG 2D's 440 Hz FM sine at TL 0
+recording                                 PCM86/FM  vs ref2   FM ref   PCM A0 ref2-ref
+xe10-kit6/sndtest.wav                       +15.31   +15.31   -18.53    -3.22    +0.00
+
+## the 0xA466 volume steps against A0 (NP2kai's linear law in brackets)
+recording                                            A1             A4             A8
+xe10-kit6/sndtest.wav                     -0.93 (-0.60)  -5.44 (-2.69) -15.54 (-6.62)
+
+## SEG 32, FM and PCM together: each tone against its own solo row (0 = linear sum)
+  xe10-kit6/sndtest.wav                    FM  +0.00  PCM  +0.00
+
+######## --channel L
+## the PC-9801-86 PCM against the FM (SEG 2D-33; tone amplitudes, dB)
+   PCM86/FM = the 689 Hz PCM sine at 0xA466=A0 over SEG 2D's 440 Hz FM sine at TL 0
+recording                                 PCM86/FM  vs ref2   FM ref   PCM A0 ref2-ref
+xe10-kit6/sndtest.wav                       +15.37   +15.36   -18.42    -3.05    +0.00
+
+## the 0xA466 volume steps against A0 (NP2kai's linear law in brackets)
+recording                                            A1             A4             A8
+xe10-kit6/sndtest.wav                     -0.93 (-0.60)  -5.42 (-2.69) -15.49 (-6.62)
+
+## SEG 32, FM and PCM together: each tone against its own solo row (0 = linear sum)
+  xe10-kit6/sndtest.wav                    FM  +0.00  PCM  +0.00
+
+######## --channel R
+## the PC-9801-86 PCM against the FM (SEG 2D-33; tone amplitudes, dB)
+   PCM86/FM = the 689 Hz PCM sine at 0xA466=A0 over SEG 2D's 440 Hz FM sine at TL 0
+recording                                 PCM86/FM  vs ref2   FM ref   PCM A0 ref2-ref
+xe10-kit6/sndtest.wav                       +15.25   +15.25   -18.64    -3.39    +0.00
+
+## the 0xA466 volume steps against A0 (NP2kai's linear law in brackets)
+recording                                            A1             A4             A8
+xe10-kit6/sndtest.wav                     -0.93 (-0.60)  -5.46 (-2.69) -15.60 (-6.62)
+
+## SEG 32, FM and PCM together: each tone against its own solo row (0 = linear sum)
+  xe10-kit6/sndtest.wav                    FM  +0.00  PCM  +0.00
+
+## plateau checks (each PCM row's 1.46 s plateau cut in thirds, per channel)
+   every row's tone amplitude is the same in all three thirds to 0.01 dB on L and on R; the
+   PCM 2nd harmonic is -43 dB at A0, A1 and A8 (-64 dB at A4) and the 3rd -67..-72 dB, the same
+   at A0 as at the quieter rows, so the full-scale row is not compressed; SEG 2D and SEG 33 (the
+   FM reference before and after the PCM rows) agree to 0.00 dB on each channel.

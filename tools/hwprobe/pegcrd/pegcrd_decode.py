@@ -40,7 +40,6 @@ import sys
 
 ROW = re.compile(
     r"^(16|256|ALIAS16)\s+ENTRY=([0-9A-F]{2})\s+"
-    # pegcrd.s prints the G and B fields bare (`msg_g: " G="`); the prefixed form is accepted too.
     r"WROTE_R=([0-9A-F]{2})\s+(?:WROTE_)?G=([0-9A-F]{2})\s+(?:WROTE_)?B=([0-9A-F]{2})\s+"
     r"READ_R=([0-9A-F]{2})\s+(?:READ_)?G=([0-9A-F]{2})\s+(?:READ_)?B=([0-9A-F]{2})\s*$")
 MODE = re.compile(
@@ -49,8 +48,6 @@ MODE = re.compile(
 
 
 def classify(w, r):
-    # A zero write/zero read is "zero", not "byte": it cannot prove the port
-    # returns the written byte, so it is excluded from the verdict below.
     if r == (0, 0, 0):
         return "zero"
     if r == w:
@@ -60,9 +57,6 @@ def classify(w, r):
     return "other"
 
 
-# ALIAS16: each 16-entry marker written at 0A/05 is read back after the 5A/A5 write. With a
-# 4-bit index the aliased write lands on it (the read is 5A's/A5's low nibbles); with an 8-bit
-# index the marker survives.
 ALIAS_SOURCE = {0x0A: 0x5A, 0x05: 0xA5}
 
 
@@ -152,8 +146,6 @@ def main(argv):
                   "not their own - the 256 rows are the index-width test.)")
 
     print("\n== verdict ==")
-    # Did each mode actually take? The 0x9A0 query is the independent witness:
-    # 0x04 is the 16-colour bit, 0x0A is GDCANALOG_256.
     last = {}
     for t in modes:
         if t[1]:
@@ -169,8 +161,6 @@ def main(argv):
     for mode in ("16", "256"):
         if not rows[mode]:
             continue
-        # A written-zero entry cannot discriminate byte from zero; 5A/A5 alias
-        # 0A/05 in the 16-entry table and test the alias, not the readback.
         considered = [r for r in rows[mode] if r[1] != (0, 0, 0)]
         if mode == "16":
             considered = [r for r in considered if r[0] < 0x10]
@@ -197,8 +187,6 @@ def main(argv):
         else:
             print("  256-colour: not a clean byte-or-zero answer; the printed "
                   "rows are the new evidence.")
-    # 8-bit index test: 5A/A5 read back their own values only if the index is
-    # unmasked; with a 4-bit index they alias 0A/05.
     if rows["256"]:
         d = {entry: (w, r) for entry, w, r, _ in rows["256"]}
         if 0x5A in d and 0xA5 in d:

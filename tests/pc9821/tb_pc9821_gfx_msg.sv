@@ -3,16 +3,6 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GFX_MSG:
 // The graphics telemetry record reports what its eight inputs mean and is one line: the four GVRAM path counters (the GRCG RMW walk, the GRCG TDW walk, the EGC, and the plain plane-window write) print the values pc9821_gvram computed, the DEVICE wait counts exactly the cycles an I/O request was outstanding and unaccepted and NOT a memory request, the frame and interrupt counters advance one per pulse, and the JIS row-cache walker's skipped-walk counter is printed as the value pc9821_gdc_text produced (it is a passthrough here, like the GVRAM counters) - all driven cycle by cycle and read back out of the record, so it cannot claim a split the handshake does not support. The record is also a SNAPSHOT: its digits are the fields' values at the report's accept (snap), held while the record is read, so moving every input after the snapshot and re-reading reprints the same bytes and a paced emission can never splice two counter values into one field (a telemetry tear); a NEW snapshot takes the new values.
-//
-// WHY THE COUNTERS ARE CHECKED HERE AND NOT ONLY THE BYTES. The record's whole claim is "this
-// interval spent N cycles in the GRCG RMW walk, M waiting on a device, and F frames passed"; every
-// part of that is arithmetic on an edge. A byte-level golden would pass with the wrong edge (an
-// accepted request counted, a memory request counted as a device wait, a held level counted once
-// instead of per cycle), so the bench drives each shape and asserts the delta it must produce.
-//
-// It also asserts the newline shape the decoder requires: exactly one 0x0A, as the last byte, and no
-// 0x0D anywhere - a CR comes back as a second newline through a tty's ICRNL, which is the blank
-// line between records the record was rewritten to remove.
 
 module tb_pc9821_gfx_msg;
 
@@ -37,8 +27,6 @@ module tb_pc9821_gfx_msg;
     .idx(idx), .ch(ch)
   );
 
-  // The record's map, which is also what tools/decode_telemetry.py parses: "GFX", then eight
-  // 12-byte fields (space, 2-char label, '=', 8 hex digits), then one LF. 100 bytes.
   localparam [6:0] REC_LEN  = 7'd100;
   localparam [6:0] GR_DIG0  = 7'd7;
   localparam [6:0] GT_DIG0  = 7'd19;
@@ -71,7 +59,6 @@ module tb_pc9821_gfx_msg;
     hexval = (c >= "A") ? (c - 8'h37) : (c - 8'h30);
   endfunction
 
-  // The eight hex digits of one field, MOST significant first, as the record lays them out.
   function [31:0] rec_val(input integer dig0);
     integer k;
     begin
@@ -81,22 +68,16 @@ module tb_pc9821_gfx_msg;
     end
   endfunction
 
-  // One clk_sys: the handshakes are combinational inputs sampled on the edge, so a cycle of
-  // stimulus is set up and then one edge is taken.
   task automatic cycle; begin
     @(posedge clk);
     #1;
   end endtask
 
-  // IDLE BEFORE READING. read_rec takes 100 ns of simulated time, during which the clock keeps
-  // running: a request or a pulse left asserted would be counted while the bench is reading the
-  // record, and the delta it then checks would be the reading's own cost rather than the stimulus.
   task automatic idle; begin
     cpu_req = 1'b0; cpu_ack = 1'b0; cpu_io = 1'b0;
     vsync = 1'b0; irq = 1'b0;
   end endtask
 
-  // A request shape: outstanding, accepted or not, and I/O or memory.
   task automatic req(input valid, input ack, input io); begin
     vsync = 1'b0; irq = 1'b0;
     cpu_req = valid; cpu_ack = ack; cpu_io = io;
@@ -104,7 +85,7 @@ module tb_pc9821_gfx_msg;
 
   task automatic sample; begin
     idle;
-    snap = 1'b1; cycle; snap = 1'b0;   // the record's SNAPSHOT: one pulse at its accept
+    snap = 1'b1; cycle; snap = 1'b0;
     read_rec;
     gr = rec_val(GR_DIG0);
     gt = rec_val(GT_DIG0);
@@ -129,7 +110,6 @@ module tb_pc9821_gfx_msg;
     reset = 1'b0;
     cycle;
 
-    // 1. The record's shape: prefix, labels in order, the separators, one LF at the end, no CR.
     read_rec;
     if ({rec[0], rec[1], rec[2]} !== "GFX")
       $fatal(1, "the record does not start GFX: %c%c%c", rec[0], rec[1], rec[2]);
@@ -160,8 +140,6 @@ module tb_pc9821_gfx_msg;
       end
     end
 
-    // 2. The four GVRAM path counters are printed as the values pc9821_gvram computed. They are
-    //    INPUTS here, so this is the record's passthrough, not counter arithmetic.
     sample;
     if (gr !== 32'h1234_5678 || gt !== 32'h0BAD_F00D || eg !== 32'h00C0_FFEE || pw !== 32'h0000_0007)
       $fatal(1, "the GVRAM fields read GR=%08x GT=%08x EG=%08x PW=%08x, not the driven values",
@@ -169,8 +147,6 @@ module tb_pc9821_gfx_msg;
     if (dw !== 0 || fr !== 0 || ir !== 0 || wk !== 0)
       $fatal(1, "the counters start at DW=%0d FR=%0d IR=%0d WK=%0d, not all zero", dw, fr, ir, wk);
 
-    // 3. The DEVICE wait counts a cycle with an I/O request OUTSTANDING AND NOT ACCEPTED, and only
-    //    that: an accepted I/O request is not waiting, and a memory request is not a device wait.
     dw_prev = dw;
     req(1'b1, 1'b0, 1'b1);
     cycle; cycle; cycle;
@@ -178,33 +154,28 @@ module tb_pc9821_gfx_msg;
     if (dw - dw_prev != 3)
       $fatal(1, "3 cycles of an unaccepted I/O request moved DW by %0d, not 3", dw - dw_prev);
     dw_prev = dw;
-    req(1'b1, 1'b1, 1'b1);              // accepted: it completes, so it is not a wait
+    req(1'b1, 1'b1, 1'b1);
     cycle; cycle;
     sample;
     if (dw != dw_prev)
       $fatal(1, "an ACCEPTED I/O request added %0d to DW: completion is not waiting", dw - dw_prev);
     dw_prev = dw;
-    req(1'b1, 1'b0, 1'b0);              // outstanding and unaccepted, but MEMORY not I/O
+    req(1'b1, 1'b0, 1'b0);
     cycle; cycle;
     sample;
     if (dw != dw_prev)
       $fatal(1, "an unaccepted MEMORY request added %0d to DW: DW is the I/O subset only", dw - dw_prev);
 
-    // 4. FR and IR advance one per PULSE, and a pulse is one clk_sys wide - the contract the
-    //    emitters meet (a vsync edge gated by the pixel enable, and an INTA edge).
     fr_prev = fr; ir_prev = ir;
     cpu_req = 1'b0; cpu_ack = 1'b0; cpu_io = 1'b0;
     vsync = 1'b1; irq = 1'b1;
-    cycle; cycle;                       // two one-cycle pulses each
+    cycle; cycle;
     sample;
     if (fr - fr_prev != 2)
       $fatal(1, "2 vsync pulses moved FR by %0d, not 2", fr - fr_prev);
     if (ir - ir_prev != 2)
       $fatal(1, "2 interrupt pulses moved IR by %0d, not 2", ir - ir_prev);
 
-    // 5. The digits are the value's, most significant first, and leading zeros are PRINTED: the
-    //    counters are free-running and read as deltas, so a dropped digit would silently shrink
-    //    the interval a reader computes.
     if (dw != 32'd3 || fr != 32'd2 || ir != 32'd2)
       $fatal(1, "the record reads DW=%0d FR=%0d IR=%0d after 3 device-wait cycles and 2+2 pulses",
              dw, fr, ir);
@@ -221,9 +192,6 @@ module tb_pc9821_gfx_msg;
     if (rec[GR_DIG0] !== "1" || rec[GR_DIG0 + 1] !== "2")
       $fatal(1, "GR's top two digits are %c%c for 0x12345678", rec[GR_DIG0], rec[GR_DIG0 + 1]);
 
-    // 5b. WK is a passthrough, like the GVRAM counters: the record prints the walker's own
-    //     saturating skip count. Driven to 0x0012, it must read back as such, with the top six
-    //     digits zero (the counter is 16 bits, so the field is zero-extended).
     wk_skips = 16'h0012;
     sample;
     if (wk !== 32'h0000_0012)
@@ -234,24 +202,15 @@ module tb_pc9821_gfx_msg;
                i, rec[WK_DIG0 + i], wk_skips);
     wk_skips = 16'h0000;
 
-    // 6. Past the record the formatter answers NUL, which is the arm the watchdog's own case has.
     idx = REC_LEN;     #1; if (ch !== 8'h00) $fatal(1, "idx 100 answered %02x, not NUL", ch);
     idx = 7'd127;      #1; if (ch !== 8'h00) $fatal(1, "idx 127 answered %02x, not NUL", ch);
 
-    // 7. THE SNAPSHOT: a record's digits are the fields' values at the report's accept, HELD
-    //    while the record is read. Eight live reads of a free-running counter sample eight
-    //    different times, and a carry crossing between two of them splices two values into one
-    //    torn field (the telemetry tear - this record is the report's paced
-    //    TAIL, so every digit byte lands ~87 us apart in a real capture). Snapshot once, move
-    //    EVERY input, re-read with no new snapshot: every byte must reprint unchanged. On a
-    //    formatter that reads live this fails deterministically (the digits follow the inputs);
-    //    a NEW snapshot must then take the new values.
     sample;
     for (i = 0; i < 100; i = i + 1) rec_hold[i] = rec[i];
     gvram_gr = 32'hDEAD_BEEF; gvram_gt = 32'h4321_1234;
     gvram_eg = 32'h8000_0001; gvram_pw = 32'hFFFF_FFF8;
     wk_skips = 16'hBEEF;
-    req(1'b1, 1'b0, 1'b1);          // DW free-runs while the held record is re-read
+    req(1'b1, 1'b0, 1'b1);
     repeat (4) cycle;
     read_rec;
     for (i = 0; i < 100; i = i + 1)
@@ -259,7 +218,7 @@ module tb_pc9821_gfx_msg;
         $fatal(1, "record byte %0d moved under the snapshot: %02x -> %02x (the digits must be the report's accept instant)",
                i, rec_hold[i], rec[i]);
     idle;
-    sample;                         // a NEW snapshot takes the new inputs
+    sample;
     if (gr !== 32'hDEAD_BEEF || gt !== 32'h4321_1234 || eg !== 32'h8000_0001 ||
         pw !== 32'hFFFF_FFF8 || wk !== 32'h0000_BEEF)
       $fatal(1, "a new snapshot did not take the new inputs: GR=%08x GT=%08x EG=%08x PW=%08x WK=%08x",
@@ -272,7 +231,6 @@ module tb_pc9821_gfx_msg;
     $finish;
   end
 
-  // A bench that stops making progress names itself instead of hanging the runner.
   initial begin
     #1_000_000;
     $fatal(1, "the graphics-record bench did not finish in 1 ms of simulated time");

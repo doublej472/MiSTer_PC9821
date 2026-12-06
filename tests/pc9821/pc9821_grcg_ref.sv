@@ -1,26 +1,6 @@
 `default_nettype none
 
-// pc9821_grcg_ref -- the GOLDEN GRCG, a behavioural reference for the differential
-// bench tb_pc9821_grcg_ops.sv. A direct transcription of NP2kai:
-//
-//   io/crtc.c      crtc_o7c (mode, tile-pointer reset), crtc_o7e (tile byte, both
-//                  byte halves), crtc_i7c (the modereg read-back)
-//   vram/vram.h    the operating-mode decode: VOPBIT_GRCG bit2 = mode bit 6,
-//                  bit3 = mode bit 7, and i386c/cpumem.c vacctbl[] selecting
-//                  memvram (plain), memrmw (RMW write), memtdw (TDW write) and
-//                  memtcr (the tile-compare READ), or memegc when the EGC gate wins.
-//   mem/memvram.c  VRAMRD/WR8/16/32, RMWWR8/16, TDWWR8/16, TCRRD8/16
-//
-// The plane store is [page][plane][offset in the 32 KiB window]: NP2kai's
-// mem[LOW15(a) + p*VRAM_STEP + VRAM_x] with the four VRAM bases dropped, so
-// page 0/1 is memvram0/memvram1 and the addressed plane is the window's own.
-//
-// The store side is atomic. The tile register's second byte half (b[1]) is written
-// by crtc_o7e but read only by TCRRD16 through .w, so CPU writes see b[0] alone.
-//
-// The register READ side (crtc_i7c returning modereg) is modelled for the record;
-// the RTL has none by design (both ports read 0xFF on the machine), so the bench
-// records it as a deviation rather than driving it.
+// Reference model after NP2kai mem/memvram.c, memegc.c; bench tb_pc9821_grcg_ops.sv.
 
 /* verilator lint_off WIDTHEXPAND */
 /* verilator lint_off WIDTHTRUNC */
@@ -31,13 +11,10 @@ module pc9821_grcg_ref #(
 
   reg [7:0] mem [0:1][0:3][0:32767];
 
-  reg [7:0] r_mode;        // grcg.modereg
-  reg [7:0] r_tile [0:3];  // grcg.tile[i].b[0]
-  reg [1:0] r_cnt;         // grcg.counter
+  reg [7:0] r_mode;
+  reg [7:0] r_tile [0:3];
+  reg [1:0] r_cnt;
 
-  // The bench's SDRAM backend is initialised with this same function of the SDRAM
-  // byte address, so DUT and reference start from identical memory and no seeding
-  // store can itself be the thing under test.
   function [7:0] grcg_pat(input [31:0] a);
     grcg_pat = a[7:0] ^ {2'b0, a[13:8]} ^ {4'b0, a[19:16]} ^ 8'hA5;
   endfunction
@@ -55,7 +32,6 @@ module pc9821_grcg_ref #(
     end
   endtask
 
-  // io/crtc.c crtc_o7c: store the mode and restart the tile pointer.
   task automatic set_mode(input [7:0] v);
     begin
       r_mode = v;
@@ -63,7 +39,6 @@ module pc9821_grcg_ref #(
     end
   endtask
 
-  // io/crtc.c crtc_o7e: the next of four tile bytes, B,R,G,E; the pointer wraps mod 4.
   task automatic w_tile(input [7:0] v);
     begin
       r_tile[r_cnt] = v;
@@ -71,8 +46,6 @@ module pc9821_grcg_ref #(
     end
   endtask
 
-  // One CPU access. `plane` is the addressed window (ignored by a GRCG store, which
-  // reaches all four planes); `off` is the LOW15 plane offset.
   task automatic op(input pg, input [1:0] plane, input [14:0] off,
                     input [31:0] din, input [3:0] be, input wr,
                     output [31:0] dout);
@@ -81,15 +54,10 @@ module pc9821_grcg_ref #(
     begin
       dout = 32'hFFFF_FFFF;
       if (!wr) begin
-        // memvram0/1_rd8/16/32: the addressed window's plane, byte k at off+k for each
-        // enabled CPU byte lane. A read with the GRCG armed at mode 0x80 is NP2kai's
-        // memtcr (the tile-compare read), modelled by tcr_read() below; the bench sends
-        // those reads there (tb_pc9821_grcg_ops.sv run_rd_tcr), so this is the plain path.
         for (k = 0; k < 4; k = k + 1)
           dout[8 * k +: 8] = be[k] ? mem[pg][plane][off + k] : 8'h00;
       end else begin
         if (r_mode[7] && r_mode[6]) begin
-          // memvram.c RMWWR: (old & ~data) | (tile & data), enabled planes only.
           for (k = 0; k < 4; k = k + 1)
             if (be[k]) begin
               d = din[8 * k +: 8];
@@ -98,14 +66,12 @@ module pc9821_grcg_ref #(
                   mem[pg][p][off + k] = (mem[pg][p][off + k] & ~d) | (r_tile[p] & d);
             end
         end else if (r_mode[7]) begin
-          // memvram.c TDWWR: the tile byte, the CPU datum ignored.
           for (k = 0; k < 4; k = k + 1)
             if (be[k])
               for (p = 0; p < 4; p = p + 1)
                 if (!(r_mode & (8'h01 << p)))
                   mem[pg][p][off + k] = r_tile[p];
         end else begin
-          // memvram.c VRAMWR: the window's plane.
           for (k = 0; k < 4; k = k + 1)
             if (be[k]) mem[pg][plane][off + k] = din[8 * k +: 8];
         end
@@ -117,11 +83,7 @@ module pc9821_grcg_ref #(
     peek = mem[pg][plane][off];
   endfunction
 
-  // NP2kai's memtcr0_rd8/16/32 -- the tile-compare read the mode bit7|bit6 = 10 dispatch
-  // (vacctbl index 8/9) selects. A 16-bit unit compares 16-bit WORDS and tile[].w is
-  // {tile,tile} because crtc_o7e writes both byte halves; an 8-bit unit compares bytes
-  // and returns one. memtcr*_rd32 is two rd16 halves (mem/memvram.c:240-243). The bench's
-  // section 9 asserts the RTL's TCR reads against this, byte for byte.
+  // NP2kai memtcr0_rd8/16/32; rd32 is two rd16 halves (mem/memvram.c:240-243).
   task automatic tcr_read(input pg, input [1:0] plane, input [14:0] off,
                           input [3:0] be, output [31:0] dout);
     integer k, p;
@@ -156,7 +118,6 @@ module pc9821_grcg_ref #(
     end
   endtask
 
-  // io/crtc.c crtc_i7c: the mode read-back. The RTL has no read side.
   function [7:0] read_mode();
     read_mode = r_mode;
   endfunction

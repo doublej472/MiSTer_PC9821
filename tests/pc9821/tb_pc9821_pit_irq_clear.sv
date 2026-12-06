@@ -2,22 +2,13 @@
 
 // ==== WHAT THIS PROVES ====
 // A masked IRQ0 request does NOT stay latched: the master IRR bit 0 follows the PIT channel-0 OUT pin and clears on the falling edge (pc9821_pic's WD_MASK), so the STEELGUN master-IRR falling-edge poll terminates. Expected from the real Xe10 (docs/probes/IRQWD.TXT: with ch0 forced to mode 3, 'IRQ0 masked poll ... falls 2826 rises 2826') and NP2kai's masked-timer clear (io/pic.c:217-225, :240-252). FAIL-FIRST: the pre-change pure edge latch never fell. The positive control delivers IRQ0 (vector 0x08) when unmasked, and a request latched while masked is delivered when the mask opens, once per rising edge.
-//
-// ---- where the expectation comes from ----
-//   docs/probes/IRQWD.TXT - the real Xe10: while IRQ0 is masked the master IRR
-//     bit 0 toggles with the PIT OUT pin (2826 falls / 2826 rises, ch0 mode 3).
-//   STEELGUN's startup freeze is the game that needed it.
-//   NP2kai io/pic.c picmask / pic_setirq - the software reference's masked-timer
-//     clear (io/pic.c:217-225, :240-252).
-// The positive control (unmasked, one delivery, vector 0x08) is the firmware's
-// own master ICW2 = 0x08.
 
 `default_nettype none
 
 module tb_pc9821_pit_irq_clear;
 
   reg clk = 0;
-  always #10 clk = ~clk;                 // 50 MHz, the shipped SYS_FREQ
+  always #10 clk = ~clk;
   reg reset_n = 0;
 
   reg  io_wr = 0, io_rd = 0;
@@ -94,7 +85,6 @@ module tb_pc9821_pit_irq_clear;
     end
   endtask
 
-  // One x86 acknowledge is two INTA assertions, as the bridge's state machine needs.
   task automatic one_inta;
     integer inta_guard;
     begin
@@ -110,7 +100,6 @@ module tb_pc9821_pit_irq_clear;
     end
   endtask
 
-  // Wait for IRQ0 to reach the CPU, acknowledge it, EOI, and return the vector.
   task automatic service_irq(output [7:0] vec, output bit ok);
     integer guard;
     begin
@@ -121,7 +110,7 @@ module tb_pc9821_pit_irq_clear;
       if (ok) begin
         one_inta(); one_inta();
         vec = cpu_inta_din[7:0];
-        write_port(16'h0000, 8'h20);       // master non-specific EOI
+        write_port(16'h0000, 8'h20);
         repeat (4) @(posedge clk);
       end
     end
@@ -137,13 +126,11 @@ module tb_pc9821_pit_irq_clear;
     reset_n = 1;
 
     reset_all();
-    init_master(8'hFF);                    // IRQ0 masked: watch the IRR only
-    write_port(16'h0077, 8'h36);           // ch0, LSB then MSB, mode 3 (square wave)
-    write_port(16'h0071, 8'h40);           // divisor 0x40 -> half period ~671 clk_sys
+    init_master(8'hFF);
+    write_port(16'h0077, 8'h36);
+    write_port(16'h0071, 8'h40);
     write_port(16'h0071, 8'h00);
 
-    // ---- 1. the STEELGUN poll: while masked, the IRR bit 0 must FALL ----
-    // Sample dbg_irr[0] across several PIT periods and count its transitions.
     begin
       reg prev;
       integer falls, rises, i;
@@ -162,10 +149,6 @@ module tb_pc9821_pit_irq_clear;
       $display("ok       steelgun_poll_falls falls=%0d rises=%0d", falls, rises);
     end
 
-    // ---- 2. the follow: while masked (and never in service) the IRR bit 0
-    //         tracks the PIT channel-0 OUT pin. Allow a 1-cycle registration
-    //         delay: dbg_irr[0] must equal the OUT pin state sampled one cycle
-    //         earlier. ----
     begin
       reg out_q;
       integer bad, i;
@@ -181,33 +164,25 @@ module tb_pc9821_pit_irq_clear;
       else $display("ok       irq0_masked_tracks_out");
     end
 
-    // ---- 3. positive control: unmask, deliver exactly one IRQ0 (vector 0x08) ----
     reset_all();
     init_master(8'hFF);
     write_port(16'h0077, 8'h36);
     write_port(16'h0071, 8'h40);
     write_port(16'h0071, 8'h00);
-    write_port(16'h0002, 8'hFE);            // unmask IRQ0 only
+    write_port(16'h0002, 8'hFE);
     service_irq(rv, iok);
     if (!iok) fail("an unmasked IRQ0 did not reach the CPU");
     else if (rv !== 8'h08) fail("IRQ0 vector not 0x08 (master ICW2 0x08 + 0)");
 
-    // ---- 4. unmask while pending: a request latched while IRQ0 was MASKED is
-    //         delivered as soon as the mask opens, with no new OUT0 edge, and
-    //         the still-held level does not request a second interrupt after
-    //         the EOI. 8259A rule: INT follows IRR & ~IMR, and an edge-triggered
-    //         IR line needs a new rising edge to request again (NP2kai io/pic.c
-    //         pic_setirq sets IRR on the edge; the IMR write re-evaluates). ----
+    // 8259A: INT follows IRR & ~IMR; an edge IR needs a new rising edge (NP2kai io/pic.c pic_setirq).
     reset_all();
-    init_master(8'hFF);                     // IRQ0 masked
+    init_master(8'hFF);
     write_port(16'h0077, 8'h36);
     write_port(16'h0071, 8'h40);
     write_port(16'h0071, 8'h00);
     begin
       integer guard, lat, hold;
       bit second;
-      // align to the START of an OUT0 high half, so the whole ~671-cycle half
-      // period is left for the checks below
       guard = 0;
       while (pit_out0 !== 1'b0 && guard < 20000) begin @(posedge clk); guard = guard + 1; end
       while (pit_out0 !== 1'b1 && guard < 20000) begin @(posedge clk); guard = guard + 1; end
@@ -216,7 +191,7 @@ module tb_pc9821_pit_irq_clear;
       else if (dbg_irr[0] !== 1'b1) fail("the masked IRQ0 rising edge did not latch IRR bit 0");
       else if (cpu_intr) fail("a MASKED IRQ0 reached the CPU");
       else begin
-        write_port(16'h0002, 8'hFE);        // unmask IRQ0 while its request is pending
+        write_port(16'h0002, 8'hFE);
         lat = 0;
         while (!cpu_intr && lat < 32) begin @(posedge clk); lat = lat + 1; end
         if (!cpu_intr)
@@ -227,7 +202,6 @@ module tb_pc9821_pit_irq_clear;
           service_irq(rv, iok);
           if (!iok || rv !== 8'h08)
             fail("the pending IRQ0 did not deliver vector 0x08 after the unmask");
-          // the level is still high (same half period): no second request
           second = 0;
           hold = 0;
           while (pit_out0 === 1'b1 && hold < 200000) begin
@@ -252,9 +226,6 @@ module tb_pc9821_pit_irq_clear;
     else $fatal(1, "TB_PC9821_PIT_IRQ_CLEAR: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog: the run takes well under 1 ms of simulated time, so a stalled
-  // INTA bridge or a frozen OUT0 ends here with a named failure, not at the runner's
-  // wall-clock timeout.
   initial begin
     #20_000_000;
     $fatal(1, "TB_PC9821_PIT_IRQ_CLEAR: FAIL (watchdog)");

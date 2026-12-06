@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stamp_decode.py - boot times from the kit's BOOTLOG.TXT (STAMP lines; todo item 181).
+"""stamp_decode.py - boot times from the kit's BOOTLOG.TXT (STAMP lines; todo item 94).
 
     stamp_decode.py BOOTLOG.TXT
     stamp_decode.py --selftest

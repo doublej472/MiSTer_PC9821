@@ -1,24 +1,17 @@
 #!/usr/bin/env python3
 """check_iobus_hit_equiv.py -- prove pc9821_iobus's predecoded hit[] lines equal the full compares.
 
-pc9821_iobus decodes every SYSTEM port as `hit[HX_HHLL] = (hb_HH && lb_LL)` over shared byte
-compares of port_addr. The form before that was the full compare `hit[HX_HHLL] = (port_addr ==
-16'hHHLL)`, which every line's own name spells. The default proof needs only the working tree: it
-rebuilds every line as a yosys expression over ONE free 16-bit port_addr (and MPU_EN) and runs a
-SAT proof that each equals the full compare its name spells, for every port and both MPU_EN
-values, and that no two lines can be set by one port (at most one-hot: the predicate the
-parallel_case in the same file rests on).
+pc9821_iobus decodes every SYSTEM port as `hit[HX_HHLL] = (hb_HH && lb_LL)`. The default proof
+(working tree only) rebuilds every line over ONE free 16-bit port_addr (and MPU_EN) and proves
+by SAT that each equals the full compare its name spells and that no two lines are set by one
+port (the one-hot predicate the parallel_case rests on).
 
---history adds the record of the cut, against the revision whose lines were still the full
-compares (--old REV, default FULL_REV below): every line both revisions name is proved equal to the
-old revision's text, and the set the working tree no longer names must be EXACTLY that revision's
-device half (the P5 structural refactor moved those 85 lines to pc9821_device_select's
-`dev_bus_cs`, which `tb_pc9821_device_select` sweeps), taken from its own `pc9821_ports_pkg.sv`, so
-the deletion cannot have taken a system port with it. A clone without that revision (a squashed
-release) exits 2 (SKIP), never a pass.
+--history adds the record of the cut against FULL_REV (--old REV): every line both revisions name
+equals the old text, and the lines the tree no longer names are exactly the old device half
+(DEVICE_HALF lines, now pc9821_device_select's `dev_bus_cs`). Without that revision it exits 2 (SKIP).
 
---selftest plants a wrong low byte in one line and requires the proof to FAIL; with --history it
-also requires the history check to refuse a dropped system line.
+--selftest plants a wrong low byte and requires the proof to FAIL; with --history it also
+requires a dropped system line to be refused.
 
   python3 tools/check_iobus_hit_equiv.py [--selftest] [--history [--old REV]]
 """
@@ -31,8 +24,8 @@ import tempfile
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = "src/pc9821/core/pc9821_iobus.sv"
 PKG = "src/pc9821/core/pc9821_ports_pkg.sv"
-FULL_REV = "6304b310"   # the last revision whose hit[] lines were the full `port_addr == 16'h....` compares
-DEVICE_HALF = 85        # the pre-P5 split: hit[0..84] were the device ports, hit[85..193] the system ones
+FULL_REV = "6304b310"
+DEVICE_HALF = 85
 LINE = re.compile(r"^\s*assign hit\[(HX_\w+)\] = (.*);\s*$", re.M)
 
 
@@ -48,19 +41,16 @@ def helpers(text):
 
 
 def git_show(rev, path):
-    """The text of path at rev, or None when this clone does not carry rev."""
     r = subprocess.run(["git", "show", "%s:%s" % (rev, path)], cwd=REPO,
                        capture_output=True, text=True)
     return None if r.returncode else r.stdout
 
 
 def spelled(names):
-    """name -> the full compare its name spells: the reference every line is proved against."""
     return {n: "(port_addr == 16'h%s)" % n[3:] for n in names}
 
 
 def build(ref, new, names):
-    """A miter of each line of new against ref[name], plus the one-hot predicate on new."""
     ln = lines(new)
     v = ["module m(input wire [15:0] port_addr, input wire MPU_EN, output wire mismatch, output wire multi);"]
     v.append(helpers(new))
@@ -88,13 +78,11 @@ def prove(ref, new, names):
 
 
 def name_problems(new):
-    """Every line's name must spell a port: that is the reference it is proved against."""
     return ["hit[%s] spells no port to prove it against" % n
             for n in lines(new) if not re.fullmatch(r"HX_[0-9A-F]{4}", n)]
 
 
 def device_names(old_pkg, old):
-    """The names the OLD revision called device ports, from its own package's indices."""
     idx = {m.group(1): int(m.group(2))
            for m in re.finditer(r"(HX_[0-9A-F]{4}) = (\d+)", old_pkg)}
     dev = {k for k, v in idx.items() if v < DEVICE_HALF}
@@ -102,7 +90,6 @@ def device_names(old_pkg, old):
 
 
 def history_problems(old, old_pkg, new):
-    """The cut's record: what the working tree dropped is exactly the old device half."""
     lo, ln = lines(old), lines(new)
     dropped = set(lo) - set(ln)
     dev = device_names(old_pkg, old)
@@ -113,8 +100,6 @@ def history_problems(old, old_pkg, new):
 
 
 def history_ref(old, new):
-    """The old revision's text for every line both name; a line added since keeps the full
-    compare its name spells."""
     ref = spelled(lines(new))
     ref.update({n: e for n, e in lines(old).items() if n in ref})
     return ref
@@ -167,7 +152,8 @@ def main():
         if not m:
             sys.exit("selftest anchor moved")
         planted = new.replace(m.group(0), "assign hit[HX_0044] = (hb_00 && lb_42);")
-        pok, _ = prove(spelled(names), planted, names)
+        pok, plog = prove(spelled(names), planted, names)
+        pok = pok or "proof did fail" not in plog
         print("  plant (wrong low byte) %s" % ("NOT caught" if pok else "caught"))
         bad += pok
         renamed = new.replace("assign hit[HX_0044]", "assign hit[HX_SYS44]")
@@ -175,7 +161,6 @@ def main():
         print("  plant (a line whose name spells no port) %s" % ("caught" if caught else "NOT caught"))
         bad += 0 if caught else 1
         if history:
-            # a dropped SYSTEM line must be refused by the same function main() runs
             gone = new.replace(m.group(0) + "\n", "")
             refused = bool(history_problems(old, old_pkg, gone))
             print("  plant (a system line dropped) %s" % ("caught" if refused else "NOT caught"))

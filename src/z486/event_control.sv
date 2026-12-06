@@ -105,6 +105,7 @@ module event_control
     output logic gate_detect_now,
     output logic gate_detect_cond,
     output logic double_fault_start,
+    output logic fault_begin_r,           // registered: a fault delivery began last cycle
 
     // Macro-instruction lifecycle and delivery state
     output logic uc_active,
@@ -135,6 +136,7 @@ localparam logic [1:0] FAULT_DOUBLE     = 2'd2;
 reg  [1:0] fault_delivery_state;
 reg        fault_seen_r;
 reg        fault_combine_active;
+reg        pf_delivery_r;           // the delivery in progress is a #PF
 reg        gp_fault_double_r;
 wire       fault_start = any_fault && !fault_seen_r;
 // Either fetch-side fault replaces the next instruction at its boundary.
@@ -317,11 +319,11 @@ always_comb begin
     if (ifetch_limit_fault) begin
         seq_fault_redirect.valid = 1'b1;
         seq_fault_redirect.target = double_fault_start
-                                  ? UADDR_DOUBLE_FAULT : UADDR_GENERAL_FAULT1;
+                                  ? UADDR_DOUBLE_FAULT : UADDR_GENERAL_FAULT_FETCH;
     end
     if (page_fault) begin
         seq_fault_redirect.valid = 1'b1;
-        seq_fault_redirect.target = double_fault_start
+        seq_fault_redirect.target = (double_fault_start && pf_delivery_r)
                                   ? UADDR_DOUBLE_FAULT : UADDR_PAGE_FAULT;
     end
     // A microcode-started delivery that re-enters the entry cluster while its
@@ -369,11 +371,18 @@ always_ff @(posedge clk) begin
     if (!reset_n) begin
         fault_delivery_state <= FAULT_IDLE;
         fault_seen_r <= 1'b0;
+        fault_begin_r <= 1'b0;
         fault_combine_active <= 1'b0;
+        pf_delivery_r <= 1'b0;
         gp_fault_double_r <= 1'b0;
         triple_fault_reset <= 1'b0;
     end else begin
         fault_seen_r <= any_fault;
+        // The events that start a delivery (below), one cycle late.  Not the
+        // delivery state itself: a failing LAR/LSL/VERR/VERW probe also lands
+        // in the entry cluster (uc 86E) and leaves that state set until the
+        // next delivery completes.
+        fault_begin_r <= fault_start || microcode_fault_entry;
         triple_fault_reset <= 1'b0;
 
         if (gp_fault_trigger)
@@ -383,15 +392,29 @@ always_ff @(posedge clk) begin
             fault_combine_active <= 1'b1;
 
         if (fault_start || (microcode_fault_entry && !microcode_double_fault_r)) begin
+            pf_delivery_r <= fault_start && page_fault;
             case (fault_delivery_state)
                 FAULT_IDLE: begin
                     fault_delivery_state <= FAULT_DELIVERING;
-                    fault_combine_active <= 1'b0;
+                    // i486 PRM (1992) Table 9-4 (p. 9-17): Divide Error is a
+                    // contributory exception.  Its redirect squashes the
+                    // entry's first word, 824h SCNTFF.
+                    fault_combine_active <= div_overflow;
                 end
                 FAULT_DELIVERING: begin
-                    if (fault_combine_active) begin
+                    // i486 PRM (1992) 9.9.8 (p. 9-17): "If a benign or
+                    // contributory exception is followed by a page fault,
+                    // the two events can be handled in succession."
+                    if (fault_combine_active &&
+                        !(fault_start && page_fault && !pf_delivery_r)) begin
                         fault_delivery_state <= FAULT_DOUBLE;
                         fault_combine_active <= 1'b0;
+                    end else begin
+                        // No delivery raises #DE, so a #DE here meets the
+                        // state a failing selector probe left set (see
+                        // fault_begin_r): it takes its contributory mark as
+                        // from IDLE.
+                        fault_combine_active <= div_overflow;
                     end
                 end
                 default:          triple_fault_reset <= 1'b1;
@@ -401,6 +424,7 @@ always_ff @(posedge clk) begin
         if (fault_delivery_done && !any_fault) begin
             fault_delivery_state <= FAULT_IDLE;
             fault_combine_active <= 1'b0;
+            pf_delivery_r <= 1'b0;
         end
     end
 end
@@ -496,11 +520,15 @@ always_ff @(posedge clk) begin
 
         if (i_issue) begin
             uc_active <= 1'b1;
-            tf_active_r <= EFLAGS[8];
+            // i486 PRM (1992) 9.3.4 (p. 9-5): MOV/POP SS inhibits "debug
+            // exceptions, and single-step trap exceptions"; 11.3.1.2
+            // (p. 11-7): a data breakpoint traps "after executing the
+            // instruction which accesses the breakpointed memory location".
+            tf_active_r <= EFLAGS[8] &&
+                !(i_bus.boundary_action == BOUNDARY_ACTION_SOFT_INT) &&
+                !((i_bus.boundary_action == BOUNDARY_ACTION_INTO) && EFLAGS[11]);
             tf_trap_suppress_r <=
-                (i_bus.boundary_action == BOUNDARY_ACTION_LOAD_SS) ||
-                (i_bus.boundary_action == BOUNDARY_ACTION_SOFT_INT) ||
-                ((i_bus.boundary_action == BOUNDARY_ACTION_INTO) && EFLAGS[11]);
+                (i_bus.boundary_action == BOUNDARY_ACTION_LOAD_SS);
             instr_eip_written <= 1'b0;
             gate_in_progress <= 1'b0;
         end
@@ -578,6 +606,10 @@ always_ff @(posedge clk) begin
             interrupt_hw <= 1'b0;
             external_event <= 1'b0;
         end
+        // IRQ/NMI/#DB entry can precede the first fault-handler instruction.
+        // Clear stale error-code state so the new entry cannot push an extra word.
+        if (interrupt_entry)
+            error_code_flag <= 1'b0;
         if (uc_exec) begin
             case (uc_aluop)
                 ALUJMP_SMISC1: misc1_flag <= 1'b1;

@@ -73,16 +73,12 @@ import sys
 
 ARTIC_HZ = 307_200.0
 
-# Every row kind the emitter prints (pegcwatch.s's message table, msg_begin..msg_usage4).
-# report() names any other kind it meets, so a row the emitter gained (or a garbled one)
-# is not silently ignored.
 KINDS = ("BEGIN", "USAGE", "BASE", "POST", "CMD", "HOOK", "MEM", "MODE", "MODES",
          "I18", "PLANE", "PLREG", "SAMP", "RUN", "VEC", "NOFAIL", "FAIL",
          "WARN", "END")
 KIND_WORD = re.compile(r"^[A-Z0-9]+$")
 
-# 0x9A0 index -> what the bit means (NP2kai io/gdc.c gdc_i9a0; the same table is
-# in this core's pc9821_iobus.sv gdc_ff2_query).
+# 0x9A0 index -> what the bit means (NP2kai io/gdc.c gdc_i9a0).
 A9A0 = {
     "A0A": "0x9A0 idx 0x0A = analog-256 (the PEGC/256-colour mode bit)",
     "A04": "0x9A0 idx 0x04 = mode2 bit 0 (the analog-16 select)",
@@ -94,7 +90,6 @@ A9A0 = {
     "M68": "port 0x68 = MODE FF1",
 }
 
-# The ten sampled window offsets, split by what they are evidence FOR.
 WINDOW_GROUP = {
     0x0004: "PPM bank A8 (0xA8000-0xAFFFF) - window paging, the cheap half",
     0x0006: "PPM bank B0 (0xB0000-0xB7FFF) - window paging, the cheap half",
@@ -129,7 +124,7 @@ def clean(s: str) -> str:
     s = ANSI.sub("", s)
     out: list[str] = []
     for ch in s:
-        if ch == "\x08":      # overstriking: print, backspace, print again
+        if ch == "\x08":
             if out:
                 out.pop()
             continue
@@ -142,13 +137,6 @@ class Capture:
         self.path = path
         self.text = text
         self.rows: list[tuple[str, dict[str, str], str]] = []
-        # ROWS ARE FOUND BY SCANNING FOR THE MARKER, NOT BY SPLITTING INTO LINES. The machine's
-        # console can lose a row's line terminator, and the real DOOM capture has exactly that:
-        # `PEGCWATCH NOFAILPEGCWATCH END V=1` arrived as ONE physical line, so line-anchored matching
-        # read a single row named `NOFAILPEGCWATCH` and the END marker vanished - a COMPLETE run
-        # reported as `TORN CAPTURE`, which is the worst direction for the error to point. Splitting
-        # on the marker makes each occurrence start a row, so a lost newline costs nothing; a row's
-        # payload still ends at its own line break.
         for part in re.split(r"PEGCWATCH\s+", text)[1:]:
             seg = clean(part.split("\n", 1)[0].split("\r", 1)[0]).strip()
             if not seg:
@@ -217,7 +205,6 @@ def report(cap: Capture, show_rows: bool) -> int:
         if kv:
             print(f"  {label} T={kv.get('T', '?')}  {fmt_state(cap_state(kv))}")
 
-    # --- the timeline -----------------------------------------------------
     print()
     print("TRANSITIONS OBSERVED (MODE rows; T in ARTIC ticks = 1/307200 s)")
     if not modes:
@@ -235,7 +222,6 @@ def report(cap: Capture, show_rows: bool) -> int:
               f"P6A={kv.get('P6A')} A0A={kv.get('A0A')} A04={kv.get('A04')} "
               f"W54D={kv.get('W54D')}{note}")
 
-    # --- the INT 18h calls ------------------------------------------------
     print()
     print(f"INT 18h CALLS (the BIOS graphics entry): {len(i18)} recorded, "
           f"{samp.get('I18', '0')} delivered")
@@ -255,7 +241,6 @@ def report(cap: Capture, show_rows: bool) -> int:
               f"PRE(6A={kv.get('PRE6A')},A0A={kv.get('PREA0A')}) "
               f"POST(6A={kv.get('POST6A')},A0A={kv.get('POSTA0A')}){flag}")
 
-    # --- the plane/PPM sample --------------------------------------------
     print()
     viewon = hexint(samp, "VIEWON", 0)
     print(f"PLANE/PPM REGISTER SAMPLE (VIEWON={hexint(samp, 'VIEWON', 0)} of "
@@ -264,7 +249,7 @@ def report(cap: Capture, show_rows: bool) -> int:
         print(f"  ever-non-zero bitmask NZ={plane.get('NZ')}")
     nz_rows: list[tuple[int, int, int]] = []
     for kv in plreg:
-        addr = hexint(kv, "ADDR")             # printed as 0E<off>
+        addr = hexint(kv, "ADDR")
         last = hexint(kv, "LAST")
         nz = hexint(kv, "NZ")
         if addr is None or last is None or nz is None:
@@ -283,7 +268,6 @@ def report(cap: Capture, show_rows: bool) -> int:
             nz_rows.append((off, last, nz))
         print(f"  0E{off:04X}  LAST={last:02X}  NZ={nz}  {grp}{mark}")
 
-    # --- coverage and self-checks ---------------------------------------
     print()
     if samp:
         m256t = samp.get("MODE256T", "FFFFFFFF")
@@ -310,7 +294,6 @@ def report(cap: Capture, show_rows: bool) -> int:
         print("   Everything up to the last row is still evidence; re-run UNREDIRECTED")
         print("   to see which row stopped it (the child's own screen is its own).")
 
-    # --- the verdict -----------------------------------------------------
     print()
     a0a_seen = post and (cap_state(post)["A0A"] & 1)
     if not a0a_seen:

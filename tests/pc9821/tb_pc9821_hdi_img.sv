@@ -1,14 +1,7 @@
-// tb_pc9821_hdi_img - HDI (Anex86/FDI) hard-disk images through the real disk path.
-//
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_HDI_IMG: An HDI (Anex86/FDI, 4096-byte front header: reserved 0, HeaderSize 4096, DataSize 34816, 512 bytes/sector, 17/2/2 geometry) and a fixed VHD (Microsoft Virtual PC: the same 68 payload sectors at offset 0 plus a 512-byte big-endian 'conectix' footer whose current size is 34816) both mount on the real pc9821_ata -> pc9821_hdd_image -> pc9821_block_share stack as drives whose IDENTIFY pages and every guest READ SECTORS sector are IDENTICAL to the same 68 sectors mounted raw, with capacity cylinders x heads x sectors for HDI (NP2kai fdd/sxsihdd.c totals; the file is 76 sectors), every guest LBA translated by HeaderSize/512 for reads AND writes (a write of guest LBA 5 lands at file LBA 13 and the header bytes 0..4095 are never read or written as guest data), capacity current size/512 for VHD (the file is 69 sectors), offset 0 there (a write of guest LBA 5 lands at file LBA 5, and the footer's sector 68 is refused by the drive and never exposed), the drive held not-ready until the mount probes have read sector 0 and, for VHD, the last sector through the block port, a queued guest request served after the probes with its offset, a remount during a probe discarding that probe and re-reading, a raw PC-98 image (first DWORD the IPL, not 0) NOT detected as either, and every header NP2kai's reader refuses (sectors/track, heads or cylinders 0, or sectors/track or heads >= 256 or cylinders >= 65536, a bound broken in the DWORD's high word included) or this ATA cannot serve (bytes/sector 256), or that content detection cannot tell from a raw disk (reserved != 0, HeaderSize < 32, HeaderSize not a multiple of 512), and every corrupt VHD footer (bad cookie, bad checksum, disk type 3 with a cxsparse header at offset 512, current size with no room for the footer, data offset not all-ones) falling back to the raw image byte for byte; while the headers NP2kai mounts although the file is not exactly header + DataSize (a DataSize that disagrees, a geometry past the file or short of DataSize, trailing padding) mount as HDI with the header's offset and NP2kai's capacity, cylinders x heads x sectors clamped to the sectors the file holds after the header.
+// TB_PC9821_HDI_IMG: An HDI (Anex86/FDI, 4096-byte front header: reserved 0, HeaderSize 4096, DataSize 34816, 512 bytes/sector, 17/2/2 geometry) and a fixed VHD (Microsoft Virtual PC: the same 68 payload sectors at offset 0 plus a 512-byte big-endian 'conectix' footer whose current size is 34816) both mount on the real pc9821_ata -> pc9821_hdd_image -> pc9821_block_share stack as drives whose IDENTIFY pages and every guest READ SECTORS sector are IDENTICAL to the same 68 sectors mounted raw, with capacity cylinders x heads x sectors for HDI (NP2kai fdd/sxsihdd.c totals; the file is 76 sectors), every guest LBA translated by HeaderSize/512 for reads AND writes (a write of guest LBA 5 lands at file LBA 13 and the header bytes 0..4095 are never read or written as guest data), capacity current size/512 for VHD (the file is 69 sectors), offset 0 there (a write of guest LBA 5 lands at file LBA 5, and the footer's sector 68 is refused by the drive and never exposed), the drive held not-ready until the mount probes have read sector 0 and, for VHD, the last sector through the block port, a queued guest request served after the probes with its offset, a remount during a probe discarding that probe and re-reading and answering the request queued for the replaced image with an error (as an eject answers it), the request after it served on the new image, a raw PC-98 image (first DWORD the IPL, not 0) NOT detected as either, and every header NP2kai's reader refuses (sectors/track, heads or cylinders 0, or sectors/track or heads >= 256 or cylinders >= 65536, a bound broken in the DWORD's high word included) or this ATA cannot serve (bytes/sector 256), or that content detection cannot tell from a raw disk (reserved != 0, HeaderSize < 32, HeaderSize not a multiple of 512), and every corrupt VHD footer (bad cookie, bad checksum, disk type 3 with a cxsparse header at offset 512, current size with no room for the footer, data offset not all-ones) falling back to the raw image byte for byte; while the headers NP2kai mounts although the file is not exactly header + DataSize (a DataSize that disagrees, a geometry past the file or short of DataSize, trailing padding) mount as HDI with the header's offset and NP2kai's capacity, cylinders x heads x sectors clamped to the sectors the file holds after the header.
 //
-// Reference: https://www.pc98.org/project/doc/hdi.html (the header's eight little-endian
-// DWORDs), NP2kai fdd/sxsihdd.h (`HDIHDR`: dummy, hddtype, headersize, hddsize, sectorsize,
-// sectors, surfaces, cylinders) and fdd/sxsihdd.c (every access at `pos * size + headersize`;
-// geometry bounds `surfaces >= 256`, `cylinders >= 65536`, `sectors >= 256` rejected).
-// The payload bytes are a function of the payload offset, so an expected sector is never read
-// out of this core's own RTL.
+// HDI header: https://www.pc98.org/project/doc/hdi.html; NP2kai fdd/sxsihdd.h `HDIHDR`, fdd/sxsihdd.c (offset `pos * size + headersize`; surfaces/cylinders/sectors >= 256/65536/256 rejected).
 
 `timescale 1ns / 1ps
 
@@ -20,24 +13,18 @@ module tb_pc9821_hdi_img;
   integer errors = 0;
 
   // ==== the image ====
-  // 68 sectors of payload: 512 * 17 * 2 * 2 = 34816 bytes. The HDI file is that plus a
-  // 4096-byte header (76 sectors), so an HDI mount and a raw mount differ in capacity if the
-  // detector does not subtract the header.
   localparam integer SEC_BYTES  = 512;
   localparam integer DATA_SECT  = 68;
-  localparam integer DATA_BYTES = DATA_SECT * SEC_BYTES;   // 34816
+  localparam integer DATA_BYTES = DATA_SECT * SEC_BYTES;
   localparam integer HDR_BYTES  = 4096;
-  localparam integer HDI_BYTES  = HDR_BYTES + DATA_BYTES;  // 38912
+  localparam integer HDI_BYTES  = HDR_BYTES + DATA_BYTES;
   localparam integer HOST_MAX   = 65536;
   localparam [31:0]  CAP_DATA   = 32'd68;
   localparam [31:0]  CAP_RAW_HDI = 32'd76;
-  localparam integer VHD_BYTES   = DATA_BYTES + 512;       // 35328, a 512-byte footer at the end
+  localparam integer VHD_BYTES   = DATA_BYTES + 512;
   localparam [31:0]  CAP_RAW_VHD = 32'd69;
-  localparam integer PAD_BYTES   = 4096;   // variant 7: trailing padding after the payload
+  localparam integer PAD_BYTES   = 4096;
 
-  // NP2kai's HDI capacity (fdd/sxsihdd.c: `totals = (FILEPOS)cylinders * sectors *
-  // surfaces;`, DataSize never read), clamped to the sectors the file holds after the header
-  // (this core's rule: no guest LBA past the file).
   function automatic [31:0] np2_hdi_cap(input integer file_bytes);
     integer t, f;
     begin
@@ -47,8 +34,6 @@ module tb_pc9821_hdi_img;
     end
   endfunction
 
-  // One byte of payload: every offset names a different byte, and offset 0 is 0x5A so a raw
-  // image's first DWORD is nonzero (an IPL, not an HDI header).
   function automatic [7:0] pbyte(input integer off);
     begin
       pbyte = 8'((off * 7 + (off >> 8) * 3 + 8'h5A) & 8'hFF);
@@ -66,13 +51,11 @@ module tb_pc9821_hdi_img;
   integer   host_bytes;
   integer   k;
 
-  // The header DWORDs, little-endian: reserved, type/MB, HeaderSize, DataSize,
-  // bytes/sector, sectors/track, heads, cylinders.
   reg [31:0] hf [0:7];
   task automatic hdr_defaults;
     begin
       hf[0] = 32'd0;
-      hf[1] = 32'd32;        // capacity in MB (a hint; never tested)
+      hf[1] = 32'd32;
       hf[2] = 32'd4096;
       hf[3] = DATA_BYTES;
       hf[4] = 32'd512;
@@ -91,31 +74,29 @@ module tb_pc9821_hdi_img;
     end
   endtask
 
-  // The file stays the same shape (4096-byte header area, then payload); only the header's
-  // fields change, so every corrupt variant is the SAME bytes with one field broken.
   task automatic build_image(input integer variant);
     integer i;
     begin
       hdr_defaults;
       case (variant)
-        1: hf[0] = 32'd1;                       // reserved != 0
-        2: hf[3] = DATA_BYTES + 512;            // DataSize does not add up to the file size
-        3: hf[7] = 32'd3;                       // geometry (102 sectors) past the file's 68
-        4: begin hf[2] = 32'd16; hf[3] = HDI_BYTES - 16; end   // HeaderSize < 32
-        5: begin hf[2] = 32'd4097; hf[3] = HDI_BYTES - 4097; end // not a sector multiple
-        6: hf[4] = 32'd256;                     // bytes/sector != the ATA's 512
-        7: ;                                    // exact header, file padded (PAD_BYTES below)
-        8: hf[7] = 32'd1;                       // geometry (34 sectors) short of DataSize
+        1: hf[0] = 32'd1;
+        2: hf[3] = DATA_BYTES + 512;
+        3: hf[7] = 32'd3;
+        4: begin hf[2] = 32'd16; hf[3] = HDI_BYTES - 16; end
+        5: begin hf[2] = 32'd4097; hf[3] = HDI_BYTES - 4097; end
+        6: hf[4] = 32'd256;
+        7: ;
+        8: hf[7] = 32'd1;
         9: hf[6] = 32'd0;                       // heads 0 (NP2kai: surfaces == 0)
         10: hf[6] = 32'd256;                    // heads 256 (NP2kai: surfaces >= 256)
         11: hf[5] = 32'd0;                      // sectors 0 (NP2kai: sectors == 0)
         12: hf[5] = 32'h0000_0111;              // sectors 273 (NP2kai: sectors >= 256), low byte non-zero
-        13: hf[5] = 32'h0001_0011;              // sectors >= 256 in the DWORD's high word
+        13: hf[5] = 32'h0001_0011;
         14: hf[7] = 32'd0;                      // cylinders 0 (NP2kai: cylinders == 0)
         15: hf[7] = 32'h0001_0002;              // cylinders 65538 (NP2kai: cylinders >= 65536), low word non-zero
-        16: hf[6] = 32'h0001_0002;              // heads >= 256 in the DWORD's high word
+        16: hf[6] = 32'h0001_0002;
         17: hf[6] = 32'h0000_0102;              // heads 258 (NP2kai: surfaces >= 256), low byte non-zero
-        default: ;                              // 0 = a valid HDI
+        default: ;
       endcase
       for (i = 0; i < HOST_MAX; i = i + 1) host_img[i] = 8'h00;
       for (i = 0; i < 8; i = i + 1) put_dword(i * 4, hf[i]);
@@ -131,7 +112,6 @@ module tb_pc9821_hdi_img;
     end
   endtask
 
-  // ---- fixed VHD: a 512-byte big-endian footer at the end of the file ----
   task automatic be32(input integer a, input [31:0] v);
     begin
       vfoot[a + 0] = v[31:24];
@@ -148,9 +128,6 @@ module tb_pc9821_hdi_img;
     end
   endtask
 
-  // variant 0 = a valid fixed VHD; 1 bad cookie; 2 bad checksum; 3 dynamic (type 3 +
-  // "cxsparse" at offset 512); 4 current size leaves no room for the footer; 5 data offset
-  // is not the fixed disk's all-ones.
   task automatic build_vhd(input integer variant);
     integer i;
     reg [31:0] sum;
@@ -158,34 +135,31 @@ module tb_pc9821_hdi_img;
       for (i = 0; i < HOST_MAX; i = i + 1) host_img[i] = 8'h00;
       for (i = 0; i < DATA_BYTES; i = i + 1) host_img[i] = pbyte(i);
       for (i = 0; i < 512; i = i + 1) vfoot[i] = 8'h00;
-      // cookie "conectix" (bytes, in order)
       vfoot[0] = 8'h63; vfoot[1] = 8'h6F; vfoot[2] = 8'h6E; vfoot[3] = 8'h65;
       vfoot[4] = 8'h63; vfoot[5] = 8'h74; vfoot[6] = 8'h69; vfoot[7] = 8'h78;
-      be32(8,  32'h0000_0002);              // features
-      be32(12, 32'h0001_0000);              // file format version
-      be64(16, 64'hFFFF_FFFF_FFFF_FFFF);    // data offset: fixed
-      be32(24, 32'h0000_0000);              // timestamp
-      vfoot[28] = "q"; vfoot[29] = "e"; vfoot[30] = "m"; vfoot[31] = "u";   // creator app
-      be32(32, 32'h0005_0003);              // creator version
-      vfoot[36] = "W"; vfoot[37] = "i"; vfoot[38] = "2"; vfoot[39] = "K";   // creator host OS
-      be64(40, 64'(DATA_BYTES));            // original size
-      be64(48, 64'(DATA_BYTES));            // current size
-      be32(56, {16'd2, 8'd2, 8'd17});       // geometry: 2 cylinders, 2 heads, 17 sectors
-      be32(60, 32'd2);                      // disk type: fixed
+      be32(8,  32'h0000_0002);
+      be32(12, 32'h0001_0000);
+      be64(16, 64'hFFFF_FFFF_FFFF_FFFF);
+      be32(24, 32'h0000_0000);
+      vfoot[28] = "q"; vfoot[29] = "e"; vfoot[30] = "m"; vfoot[31] = "u";
+      be32(32, 32'h0005_0003);
+      vfoot[36] = "W"; vfoot[37] = "i"; vfoot[38] = "2"; vfoot[39] = "K";
+      be64(40, 64'(DATA_BYTES));
+      be64(48, 64'(DATA_BYTES));
+      be32(56, {16'd2, 8'd2, 8'd17});
+      be32(60, 32'd2);
       case (variant)
-        1: vfoot[0] = 8'h43;                         // 'C': bad cookie
+        1: vfoot[0] = 8'h43;
         3: begin
-             be32(60, 32'd3);                        // dynamic: unsupported
-             // the dynamic image's own "cxsparse" header sits at offset 512
+             be32(60, 32'd3);
              host_img[512 + 0] = "c"; host_img[512 + 1] = "x"; host_img[512 + 2] = "s";
              host_img[512 + 3] = "p"; host_img[512 + 4] = "a"; host_img[512 + 5] = "r";
              host_img[512 + 6] = "s"; host_img[512 + 7] = "e";
            end
-        4: be64(48, 64'(VHD_BYTES));         // current size == the file: no footer room
-        5: be64(16, 64'd0);                  // not the fixed disk's all-ones data offset
+        4: be64(48, 64'(VHD_BYTES));
+        5: be64(16, 64'd0);
         default: ;
       endcase
-      // checksum: one's complement of the sum of all 512 bytes with bytes 64..67 zero
       sum = 32'd0;
       for (i = 0; i < 512; i = i + 1)
         if (i < 64 || i > 67) sum = sum + {24'd0, vfoot[i]};
@@ -198,8 +172,6 @@ module tb_pc9821_hdi_img;
   endtask
 
   // ==== the one image the host serves ====
-  // hps_io's side: a read is served with a latency, one slot at a time, over the shared
-  // sd_buff bus; a write reads the drive's buffer out at the addresses the host presents.
   reg        a_ack = 0;
   reg        sd_buff_wr = 0;
   reg [12:0] sd_buff_addr = 0;
@@ -210,7 +182,7 @@ module tb_pc9821_hdi_img;
   integer    rd_n, wr_n;
   integer    hblk, hi2, hslot_w;
   reg [31:0] h_lba;
-  reg [2:0]  h_state = 3'd0;   // 0 idle, 1 read stream, 2 write stream
+  reg [2:0]  h_state = 3'd0;
 
   function automatic [15:0] host_word(input [31:0] lba, input [7:0] w);
     integer base;
@@ -261,8 +233,6 @@ module tb_pc9821_hdi_img;
   end
 
   // ==== DUT ====
-  // the real ATA, the detector and the shared engine, plus a detector alone for the
-  // mount-race cases the ATA cannot reach
   reg io_rd = 0, io_wr = 0;
   reg [15:0] io_addr = 0;
   reg [7:0]  io_din = 0;
@@ -294,7 +264,6 @@ module tb_pc9821_hdi_img;
   wire sd_rd, sd_wr;
   wire [15:0] sd_din;
 
-  // the host model's view of whichever slot requested
   wire        wire_rd  = sd_rd;
   wire        wire_wr  = sd_wr;
   wire [31:0] wire_lba = sd_lba;
@@ -321,7 +290,7 @@ module tb_pc9821_hdi_img;
 
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_hdd_image hdi (
-      .clk(clk), .rst_n(rst_n),
+      .clk(clk), .rst_n(rst_n), .ata_reset(1'b0),
       .img_mounted(img_mounted), .img_readonly(img_readonly), .img_size(img_size),
       .mounted(hdd_mounted), .readonly(hdd_readonly), .capacity(hdd_capacity),
       .req_read(ata_block_read), .req_write(ata_block_write), .req_lba(ata_block_lba),
@@ -359,10 +328,6 @@ module tb_pc9821_hdi_img;
   /* verilator lint_on PINCONNECTEMPTY */
 
   // ==== the detector alone, for the mount-race cases the ATA cannot reach ====
-  // The ATA is held not-ready during a probe, so a guest command cannot be queued in that
-  // window through it; this second instance drives the drive-side request port directly
-  // against a block-port stub and pins the one-deep hold and the remount-during-probe
-  // discard.
   reg        r_img_mounted = 0;
   reg [63:0] r_img_size = 0;
   reg        r_req_read = 0;
@@ -434,7 +399,6 @@ module tb_pc9821_hdi_img;
     end
   end
 
-  // r_* request ports for the race DUT: one-cycle read pulses, ATA-style.
   task automatic race_request;
     begin
       @(negedge clk);
@@ -445,7 +409,6 @@ module tb_pc9821_hdi_img;
   endtask
 
   // ==== CHECKS ====
-  // guest task-file helpers (the Linux/98 driver's sequence)
   task automatic fail(input [8*160-1:0] m);
     begin
       $display("  FAIL: %0s @ %0t", m, $time);
@@ -499,8 +462,8 @@ module tb_pc9821_hdi_img;
 
   task automatic select_drive;
     begin
-      tf_write(16'h0432, 8'h00);       // bank 0, the disk's fixed position
-      tf_write(16'h064C, 8'hE0);       // LBA mode, master
+      tf_write(16'h0432, 8'h00);
+      tf_write(16'h064C, 8'hE0);
     end
   endtask
 
@@ -524,7 +487,6 @@ module tb_pc9821_hdi_img;
     end
   endtask
 
-  // A READ SECTORS of `count` sectors from guest LBA `lba`, checked against the payload.
   task automatic read_payload(input [31:0] lba, input [7:0] count, input [8*48-1:0] what);
     reg [7:0] st;
     reg [15:0] w;
@@ -557,7 +519,6 @@ module tb_pc9821_hdi_img;
     end
   endtask
 
-  // A READ SECTORS at an LBA the drive must refuse: STATUS.ERR, no DRQ, no data.
   task automatic read_expect_abort(input [31:0] lba, input [8*48-1:0] what);
     reg [7:0] st;
     begin
@@ -573,7 +534,6 @@ module tb_pc9821_hdi_img;
     end
   endtask
 
-  // A one-sector WRITE SECTORS of a pattern that names the guest LBA.
   function automatic [15:0] wpat(input [31:0] lba, input integer w);
     begin
       wpat = {lba[7:0] ^ 8'hA5, 8'(w)};
@@ -592,8 +552,6 @@ module tb_pc9821_hdi_img;
       wait_not_busy(st);
       if (!st[3] || st[0]) fail("WRITE SECTORS did not arm its data phase");
       for (i = 0; i < 256; i = i + 1) write_word(wpat(lba, i));
-      // The block write is still streaming to the host: BSY clears only when the engine has
-      // taken the sector and acknowledged it.
       wait_not_busy(st);
       tf_read(16'h064E, st);
     end
@@ -638,7 +596,7 @@ module tb_pc9821_hdi_img;
     // ================================================================ A: HDI mounted
     mount(64'(HDI_BYTES));
     wait_mounted;
-    repeat (200) @(negedge clk);         // let the ATA's geometry divider fold capacity in
+    repeat (200) @(negedge clk);
     if (hdd_capacity !== CAP_DATA)
       fail("A: capacity is not DataSize/512 (the header's sectors were not subtracted)");
 
@@ -650,16 +608,12 @@ module tb_pc9821_hdi_img;
     read_payload(32'd3,  8'd2, "A: HDI read of guest LBA 3..4");
     read_payload(32'd67, 8'd1, "A: HDI read of guest LBA 67 (the last payload sector)");
 
-    // The header sector (file LBA 0..7) must have been read exactly once, by the probe, and
-    // never as guest data.
     n = 0;
     for (i = 0; i < rd_n; i = i + 1) if (rd_lba[i] < 8) n = n + 1;
     if (n != 1) fail("A: the header's sectors were read as data (the probe alone may read LBA 0)");
-    // Every guest read is offset: no read below the header after the probe.
     for (i = 1; i < rd_n; i = i + 1)
       if (rd_lba[i] < 8) fail("A: a guest read named a header sector");
 
-    // Write guest LBA 5: it must land at file LBA 5 + 8 and leave the header intact.
     for (i = 0; i < HDR_BYTES; i = i + 1) hdr_copy[i] = host_img[i];
     write_sector(32'd5, st0);
     if (st0 !== 8'h50) fail("A: WRITE SECTORS did not complete READY|DSC");
@@ -672,13 +626,8 @@ module tb_pc9821_hdi_img;
     for (i = 0; i < HDR_BYTES; i = i + 1)
       if (host_img[i] !== hdr_copy[i]) fail("A: the write touched the HDI header");
 
-    // A remount goes NOT READY while its header sector is read: a guest probing in this
-    // window sees STATUS 0x00, never the previous image's stale ready.
     mount(64'(HDI_BYTES));
     tf_read(16'h064E, st0);
-    // While the probe runs the drive is not present, so the task file answers 0xFF (the
-    // ATA's own "no drive on this channel" value, pc9821_ata.sv:555) rather than a ready
-    // status for an image whose header has not been checked yet.
     if (st0 !== 8'hFF) fail("A: STATUS was not the no-drive 0xFF while a remount's probe ran");
     wait_mounted;
     repeat (200) @(negedge clk);
@@ -712,9 +661,6 @@ module tb_pc9821_hdi_img;
     if (wr_lba[0] !== 32'd5) fail("C: a raw guest write of LBA 5 landed at the wrong file LBA");
 
     // ================================================================ D: fixed VHD
-    // The same 68 payload sectors with a 512-byte big-endian footer appended. Data is at
-    // file offset 0, so a write lands at the guest LBA; the footer's sector is beyond the
-    // virtual disk and must never be a guest LBA.
     build_vhd(0);
     rd_n = 0; wr_n = 0;
     mount(64'(VHD_BYTES));
@@ -731,17 +677,13 @@ module tb_pc9821_hdi_img;
     for (i = 0; i < 256; i = i + 1) id_vhd[i] = id_w[i];
     for (i = 0; i < 256; i = i + 1)
       if (id_vhd[i] !== id_hdi[i]) fail("D: the VHD mount's IDENTIFY page differs from the raw/HDI one");
-    // The two probes are the whole file's first and last sectors; no guest access is one.
     if (rd_n < 2) fail("D: the front and tail probes did not both run");
     if (rd_lba[0] !== 32'd0) fail("D: the VHD's front probe was not LBA 0");
     if (rd_lba[1] !== 32'd68) fail("D: the VHD's tail probe was not the file's last LBA");
     read_payload(32'd0,  8'd1, "D: VHD read of guest LBA 0");
     read_payload(32'd3,  8'd2, "D: VHD read of guest LBA 3..4");
     read_payload(32'd67, 8'd1, "D: VHD read of guest LBA 67");
-    // LBA 68 is the footer's sector: the drive must refuse it (capacity 68), so the footer is
-    // never data.
     read_expect_abort(32'd68, "D: VHD footer as guest data");
-    // A write at guest LBA 5 lands at FILE LBA 5 (offset 0) and leaves the footer alone.
     for (i = 0; i < 512; i = i + 1) vfoot_copy[i] = host_img[DATA_BYTES + i];
     write_sector(32'd5, st0);
     if (st0 !== 8'h50) fail("D: VHD WRITE SECTORS did not complete READY|DSC");
@@ -769,13 +711,6 @@ module tb_pc9821_hdi_img;
     end
 
     // ================================================================ F: corrupt headers are raw
-    // Only the headers NP2kai's sxsihdd.c would refuse (a zero or too large geometry field, a
-    // sector size this ATA cannot serve), plus the two the content detection needs in place of
-    // NP2kai's extension test (reserved == 0, a whole-sector HeaderSize).
-    // NP2kai fdd/sxsihdd.c:286-288 refuses `(surfaces == 0) || (surfaces >= 256) ||
-    // (cylinders == 0) || (cylinders >= 65536) || (sectors == 0) || (sectors >= 256)` on the
-    // header's full DWORDs, so each bound is driven once (variants 9-17), with a non-zero low
-    // byte/word where the bound is in the upper bits, and the high-word cases included.
     for (i = 1; i <= 17; i = i + 1) if (i != 2 && i != 3 && i != 7 && i != 8) begin
       build_image(i);
       host_bytes = HDI_BYTES;
@@ -785,17 +720,12 @@ module tb_pc9821_hdi_img;
       repeat (50) @(negedge clk);
       if (hdd_capacity !== CAP_RAW_HDI)
         fail("F: a corrupt header was treated as HDI (capacity is not the file's own)");
-      // Guest LBA 0 is the file's first sector - header bytes and all - so no offset was
-      // applied. Word 0 of the file is reserved's low half; word 1 is reserved's high half.
       read_payload_file0(i);
       mount(64'd0);
       repeat (20) @(negedge clk);
     end
 
     // ================================================================ H: NP2kai's HDIs
-    // Headers NP2kai mounts as HDI although the file is not exactly header + DataSize +
-    // geometry: a DataSize that disagrees, a geometry past the file or short of DataSize, and a
-    // file with trailing padding. Each mounts with the header's offset and NP2kai's capacity.
     for (i = 2; i <= 8; i = i + 1) if (i == 2 || i == 3 || i == 7 || i == 8) begin
       build_image(i);
       host_bytes = HDI_BYTES + ((i == 7) ? PAD_BYTES : 0);
@@ -814,29 +744,30 @@ module tb_pc9821_hdi_img;
     end
 
     // ================================================================ G: the race DUT
-    // Image 1 (68 payload sectors), then image 2 (40) mounted while the first probe is still
-    // in flight; a guest request is pulsed during the probe.
     begin : race
       integer w1;
-      // image 1's header words: HeaderSize 4096, DataSize 34816, 512, 17, 2, 2.
       w1 = 0;
       stub_set(32'd4096, DATA_BYTES, 32'd512, 32'd17, 32'd2, 32'd2);
       r_img_size = 64'(HDI_BYTES);
       @(negedge clk); r_img_mounted = 1'b1; @(negedge clk); r_img_mounted = 1'b0;
-      race_request;                       // queued while the probe is in flight
+      race_request;
       if (r_mounted) fail("G: the drive reported ready during the probe");
-      // image 2: 5*2*4*512 = 20480 bytes, 40 sectors, also a 4096-byte header.
       stub_set(32'd4096, 32'd20480, 32'd512, 32'd5, 32'd2, 32'd4);
       r_img_size = 64'(4096 + 20480);
       @(negedge clk); r_img_mounted = 1'b1; @(negedge clk); r_img_mounted = 1'b0;
       w1 = 0;
       while (!r_req_done && w1 < 100000) begin @(negedge clk); w1 = w1 + 1; end
-      if (!r_req_done) fail("G: the queued guest request was never completed");
-      if (r_req_error) fail("G: the queued guest request completed with an error");
+      if (!r_req_done) fail("G: the request queued for the replaced image was never completed");
+      if (!r_req_error) fail("G: the request queued for the replaced image completed without an error");
+      w1 = 0;
+      while (!r_mounted && w1 < 100000) begin @(negedge clk); w1 = w1 + 1; end
       if (!r_mounted) fail("G: the drive was not ready after the second probe");
+      race_request;
+      w1 = 0;
+      while (!r_req_done && w1 < 100000) begin @(negedge clk); w1 = w1 + 1; end
+      if (!r_req_done) fail("G: the request after the remount was never completed");
+      if (r_req_error) fail("G: the request after the remount completed with an error");
       if (r_capacity !== 32'd40) fail("G: the remount-during-probe kept the first image's capacity");
-      // The stub saw: probe image 1 (lba 0, window LOW), probe image 2 (lba 0, window LOW),
-      // the guest request (lba 9 + 8, window HIGH).
       if (stub_n != 3) fail("G: the stub did not see exactly two probes and one guest request");
       if (stub_lba_log[0] !== 32'd0 || stub_win_log[0] !== 1'b0) fail("G: first probe was not LBA 0 with the window off");
       if (stub_lba_log[1] !== 32'd0 || stub_win_log[1] !== 1'b0) fail("G: the re-issued probe was not LBA 0 with the window off");
@@ -851,7 +782,6 @@ module tb_pc9821_hdi_img;
       $fatal(1, "TB_PC9821_HDI_IMG: FAIL (%0d errors)", errors);
   end
 
-  // The corrupt-header read: guest LBA 0 is the file's own first sector.
   task automatic read_payload_file0(input integer variant);
     reg [7:0] st;
     reg [15:0] w;
@@ -880,12 +810,11 @@ module tb_pc9821_hdi_img;
     end
   endtask
 
-  // Pack a header into the race stub's 16 words (and the same DWORDs the image builder uses).
   task automatic stub_set(input [31:0] hsize, input [31:0] dsize, input [31:0] bps,
                           input [31:0] spt, input [31:0] heads, input [31:0] cyls);
     begin
-      stub_hdr[0]  = 16'd0;               stub_hdr[1]  = 16'd0;              // reserved
-      stub_hdr[2]  = 16'd32;              stub_hdr[3]  = 16'd0;              // type
+      stub_hdr[0]  = 16'd0;               stub_hdr[1]  = 16'd0;
+      stub_hdr[2]  = 16'd32;              stub_hdr[3]  = 16'd0;
       stub_hdr[4]  = hsize[15:0];         stub_hdr[5]  = hsize[31:16];
       stub_hdr[6]  = dsize[15:0];         stub_hdr[7]  = dsize[31:16];
       stub_hdr[8]  = bps[15:0];           stub_hdr[9]  = bps[31:16];

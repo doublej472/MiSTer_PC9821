@@ -169,6 +169,15 @@ reg     irq_zero_en, irq_brdy_en, irq_eos_en,
 reg [6:0] up_opreg; // hot-one encoding. tells which operator register gets updated next
 reg [2:0] up_chreg; // hot-one encoding. tells which channel register gets updated next
 reg up_keyon;
+// LOCAL CHANGE (SCH, PC-98 core): the YM2608's 0x29 bit 7. While it is clear a 0x28 key's
+// channel bit 2 does not count, so a key naming channel 4-6 reaches channel 1-3 and channels 4-6
+// take no key at all (YM2608-LLE fmopna_impl.c:940-944 `reg_kon_match` ANDs the key's bit 2
+// with reg_sch; :603-606 a 0x29 write loads it from bit 7; :482 reset clears it). Channels 4-6
+// otherwise run as before: their registers take writes and a voice already keyed keeps
+// sounding. The Xe10 plays a 0x28 <- F4 key with 0x29 = 00 as channel 1 alone, at channel 1's
+// level and pan, and with 0x29 = 80 as channel 4 (docs/probes/RHYEN-XE10.TXT f_off, f_on).
+reg sch;
+wire kon_bit2 = (use_adpcm != 2) || sch;
 
 localparam  REG_TESTYM  =   8'h21,
             REG_LFO     =   8'h22,
@@ -256,6 +265,7 @@ always @(posedge clk) begin : memory_mapped_registers
         fast_timers <= 0;
         // irqmask
         irq_mask    <= 5'b11111;
+        sch         <= 1'b0;    // LOCAL CHANGE (SCH)
         // LFO
         lfo_freq    <= 0;
         lfo_en      <= 0;
@@ -300,7 +310,12 @@ always @(posedge clk) begin : memory_mapped_registers
         end
         aeg_b       <= 8'hff;
         pscale_b    <= 0;
-        alimit_b    <= 0;
+        // LOCAL FIX (PC-98 core, ADPCM-B limit reset): the limit resets wide open, so a
+        // memory stream that never writes 0x10C/0x10D runs to its stop address (ymfm
+        // ymfm_adpcm.cpp adpcm_b_registers::reset `m_regdata[0x0c] = m_regdata[0x0d] = 0xff;`,
+        // NP2kai sound/adpcmc.c adpcm_reset `STOREINTELWORD(ad->reg.limit, 0xffff);`).
+        // Upstream reset it to 0, a wrap after the first 32 bytes (x8) or 4 (x1).
+        alimit_b    <= 16'hFFFF;
         // Original test features
         eg_stop     <= 0;
         pg_stop     <= 0;
@@ -343,7 +358,7 @@ always @(posedge clk) begin : memory_mapped_registers
                 ch_din <= din;
                 if( selected_register == REG_KON && !part && !addr[1] ) begin
                     up_keyon <= 1;
-                    op_din   <= din;
+                    op_din   <= {din[7:3], din[2] & kon_bit2, din[1:0]};   // LOCAL CHANGE (SCH)
                 end else begin
                     up_keyon <= 0;
                 end
@@ -367,8 +382,10 @@ always @(posedge clk) begin : memory_mapped_registers
                               enable_irq_B, enable_irq_A,
                               load_B, load_A } <= din[5:0];
                             end
-                        // IRQMASK[7] SCH is ignored
-                        REG_IRQMASK: {irq_mask} <= {din[4:0]};
+                        REG_IRQMASK: begin
+                            irq_mask <= din[4:0];
+                            sch      <= din[7];     // LOCAL CHANGE (SCH)
+                        end
                         `ifndef NOLFO                   
                         REG_LFO:    { lfo_en, lfo_freq } <= din[3:0];
                         `endif

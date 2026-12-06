@@ -69,7 +69,7 @@ def text(p):
     return p['frm'] + '|' + '|'.join(el for *_, el in p['chain']) + '|' + p['to']
 
 
-ENDPOINT_FIRST = [  # a NEW block's own endpoints are its cone whatever the path crossed on the way
+ENDPOINT_FIRST = [
     ('S2 SDRAM ctrl (clk_sys)', r'sdram:ctrl'),
     ('TB throttle bridge/gate', r'u_cpu_bridge|u_cpu_throttle|u_cpu_clk'),
     ('CD ATAPI', r'atapi'),
@@ -108,7 +108,7 @@ def parser_key():
 
 def load(fn):
     import os, pickle
-    pk = fn + '.pkl'   # parse cache beside the (git-ignored) report
+    pk = fn + '.pkl'
     ps, key = None, parser_key()
     if os.path.exists(pk) and os.path.getmtime(pk) > os.path.getmtime(fn):
         try:
@@ -124,7 +124,7 @@ def load(fn):
             with open(pk, 'wb') as f:
                 pickle.dump({'parser': key, 'paths': ps}, f)
         except OSError:
-            pass    # a read-only report directory: parse every time
+            pass
     if not ps:
         raise SystemExit(f"census: {fn} holds no timing paths")
     for p in ps:
@@ -253,7 +253,6 @@ def mdtable(fns):
 
 
 COMMANDS = {
-    # name: (minimum arguments after the command, runner)
     'table': (1, lambda a: table(a)),
     'ladder': (1, lambda a: ladder(a)),
     'skew': (1, lambda a: skew(a)),

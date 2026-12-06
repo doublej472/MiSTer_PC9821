@@ -2,26 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDD_MOUNT_HOLD: pc9821_fdd_media LATCHES a mount that arrives while the module is held in reset and applies it, with the image size that came with it, when the module is released - so the HPS boot mount, whose single-cycle img_mounted pulse lands before the firmware pack download finishes, is no longer discarded. The module's reset term is pc9821_system's `reset || !cpu_run` and cpu_run is low for the whole pack download, so the pre-change tree took that pulse into the reset branch and never mounted: the guest booted with no floppy. FAIL-FIRST: the same mount with the module released (the control) is present, and with cpu_run held low across the pulse the pre-change tree answered present=0. The bench covers the ordering that matters - the image is listed before the pack finishes - and the second hazard in the same window: hps_io's img_size is valid only while img_mounted is asserted, so the size is latched with the request and a foreign disk-sized value arriving after the pulse cannot change the medium that mounts (that arm mounts a RAW image while held, overwrites img_size with 8000000, releases, and requires present=1 and the raw image's sector bytes; the pre-latch tree parsed with the foreign size and answered present=0).
-//
-// WHY THE RESET TERM IS MODELLED HERE. The D88 bench (tb_pc9821_fdd_media_d88) wires the
-// module's reset to the platform reset alone and mounts after the reset has lifted, so it
-// cannot see this: the whole finding lives in the `!cpu_run` half of the term, which the
-// integration adds (pc9821_system wires `.reset(reset || !cpu_run)` into the floppy medium).
-// This harness therefore drives that same term from its own `cpu_run` register, so the only
-// variable between its arms is WHEN the mount pulse arrives relative to cpu_run.
-//
-// REFERENCES (external). hps_io's `img_mounted` is a single-cycle pulse and its `img_size` is
-// "valid only for active bit in img_mounted" - sys/hps_io.sv:145 "size of image in bytes" -
-// which is why both are latched together; `pc9821_block_share` - the shared adapter this module's fetches go
-// through - latches each slot's size at the same pulse for the same reason (its a_capacity/
-// b_capacity arm). The D88 layout and the sector walk are the ones tb_pc9821_fdd_media_d88
-// pins against NP2kai's own readers; this bench reuses a minimal instance of it so the
-// mount's RESULT is checked (present AND the medium's bytes), not just the flag.
-//
 // ==== DUT ====
-// The real pair: pc9821_fdd_media + the shared block adapter, exactly as pc9821_system wires
-// them, with the host side a model of the MiSTer block reader (sd_ack held for the transfer,
-// one 16-bit word per clk at sd_buff_addr, (sd_blk_cnt+1) sectors per handshake).
 `define IMGMAX 1310720
 
 module tb_pc9821_fdd_mount_hold;
@@ -31,10 +12,8 @@ module tb_pc9821_fdd_mount_hold;
   reg reset = 1;
 
   // ==== the image: a synthetic D88 laid out byte by byte ====
-  // 0x2B0 header, then track 0 with two sectors (R=1 and R=2, both 1024 B). fd_size is the
-  // exact end of track 0.
-  localparam integer T0_OFF = 688;                                    // 0x2B0
-  localparam integer IMG_BYTES = T0_OFF + 16 + 1024 + 16 + 1024;       // 2768
+  localparam integer T0_OFF = 688;
+  localparam integer IMG_BYTES = T0_OFF + 16 + 1024 + 16 + 1024;
 
   reg [7:0] img [0:`IMGMAX-1];
 
@@ -46,8 +25,8 @@ module tb_pc9821_fdd_mount_hold;
     integer t, j;
     begin
       for (j = 0; j < 688; j = j + 1) img[j] = 8'h00;
-      img[8'h1B] = 8'h20;                     // fd_type: DISKTYPE_2HD (major 2)
-      img[8'h1C] = IMG_BYTES[7:0];            // fd_size, little-endian 32-bit
+      img[8'h1B] = 8'h20;
+      img[8'h1C] = IMG_BYTES[7:0];
       img[8'h1D] = IMG_BYTES[15:8];
       img[8'h1E] = IMG_BYTES[23:16];
       img[8'h1F] = IMG_BYTES[31:24];
@@ -57,7 +36,7 @@ module tb_pc9821_fdd_mount_hold;
         img[8'h20 + 4*t + 2] = 8'h00;
         img[8'h20 + 4*t + 3] = 8'h00;
       end
-      img[8'h20 + 0] = T0_OFF[7:0];           // track 0 -> 0x2B0
+      img[8'h20 + 0] = T0_OFF[7:0];
       img[8'h20 + 1] = T0_OFF[15:8];
     end
   endtask
@@ -79,7 +58,6 @@ module tb_pc9821_fdd_mount_hold;
     end
   endtask
 
-  // The D88 used by the control and the held-mount arms.
   task automatic build_d88;
     begin
       put_d88_header;
@@ -90,18 +68,13 @@ module tb_pc9821_fdd_mount_hold;
     end
   endtask
 
-  // A RAW image: 154 half-tracks x 8 sectors x 1024 B = NP2kai's fdd_xdf row
-  // {0,154,8,3,2HD,0}. Its first 0x2B0 bytes are the C0H0R1 sector's own data, which is
-  // what makes the D88 container test reject it (fd_type's major nibble is neither 2
-  // (DISKTYPE_2HD) nor the tolerated 3) - the
-  // same construction tb_pc9821_fdd_media_d88's D7 arm uses.
   localparam integer RAW_BYTES = 1261568;
   task automatic build_raw;
     integer i;
     begin
       for (i = 0; i < `IMGMAX; i = i + 1) img[i] = 8'h00;
-      for (i = 0; i < 1024; i = i + 1) img[0 + i]        = secpat(8'h01, i);   // C0 H0 R1
-      for (i = 0; i < 1024; i = i + 1) img[7*1024 + i]   = secpat(8'h02, i);   // C0 H0 R8
+      for (i = 0; i < 1024; i = i + 1) img[0 + i]        = secpat(8'h01, i);
+      for (i = 0; i < 1024; i = i + 1) img[7*1024 + i]   = secpat(8'h02, i);
     end
   endtask
 
@@ -139,8 +112,6 @@ module tb_pc9821_fdd_mount_hold;
         wtotal <= ({7'd0, sd_blk_cnt} + 13'd1) * 13'd256 - 13'd1;
       end
     end else begin
-      // The LAST word needs its own cycle with the handshake still up - dropping sd_ack on
-      // the same edge would cancel the presentation before the adapter ever saw the word.
       sd_buff_wr   <= 1'b1;
       sd_buff_addr <= widx;
       sd_buff_dout <= img_word(hlba + {19'd0, widx[12:8]}, widx[7:0]);
@@ -169,16 +140,13 @@ module tb_pc9821_fdd_mount_hold;
 
   wire        blk_rd, blk_busy, blk_done;
 
-  wire        blk_error;   // the adapter's completion verdict (pc9821_fdd_media's blk_err)
+  wire        blk_error;
   wire [15:0] blk_lba;
   wire        blk_fill_we;
   wire [ 7:0] blk_fill_addr;
   wire [15:0] blk_fill_data;
   wire [31:0] dbg_hps_cycles;
 
-  // THE INTEGRATION'S OWN RESET TERM, and the arms' one variable: cpu_run is
-  // pc9821_memory_subsystem's pack-present signal (rom_ready && !load_error &&
-  // !selected_download), LOW for the whole pack download while the HPS mounts the image.
   reg cpu_run = 1'b1;
 
   pc9821_fdd_media dut (
@@ -195,13 +163,11 @@ module tb_pc9821_fdd_mount_hold;
   );
 
   pc9821_block_share share (
-      // Slot D (the second hard disk): unmounted; every disk request is for slot A.
 
 
 
 
       .clk(clk), .rst_n(!reset),
-      // the hard disk's slot: unmounted, no requests
       .a_img_mounted(1'b0), .a_img_readonly(1'b1), .a_img_size(64'd0),
       .a_mounted(), .a_readonly(), .a_capacity(),
       .a_req_read(1'b0), .a_req_write(1'b0), .a_req_lba(32'd0),
@@ -210,7 +176,6 @@ module tb_pc9821_fdd_mount_hold;
       .a_buf_rd_addr(), .a_buf_rd_data(16'd0),
       .a_sd_lba(), .a_sd_blk_cnt(), .a_sd_rd(), .a_sd_wr(), .a_sd_ack(1'b0),
       .a_sd_buff_din(),
-      // the floppy's slot
       .b_img_mounted(img_mounted), .b_img_readonly(1'b1), .b_img_size(img_size),
       .b_req_read(blk_rd), .b_req_lba(blk_lba),
       .b_req_done(blk_done), .b_req_error(blk_error),
@@ -237,9 +202,6 @@ module tb_pc9821_fdd_mount_hold;
     end
   endtask
 
-  // One mount pulse with the module in whatever state the caller left it, then let the
-  // header walk finish. `cpu_run` is deliberately NOT touched here: it is the arms' one
-  // variable.
   task automatic pulse_mount(input [63:0] size);
     begin
       img_size = size;
@@ -250,7 +212,6 @@ module tb_pc9821_fdd_mount_hold;
     end
   endtask
 
-  // One request; then wait for the answer level.
   task automatic do_req(input integer hdr, input [7:0] c, hh, r, nn, idx);
     begin
       n = 0;
@@ -271,8 +232,6 @@ module tb_pc9821_fdd_mount_hold;
     end
   endtask
 
-  // Drain until the module is idle again. NOT `while (rdy)`: a block fetch in flight drops
-  // rdy for hundreds of cycles mid-sector, which is the transfer PAUSING, not finishing.
   task automatic drain_bytes(input integer maxb);
     begin
       n = 0;
@@ -319,9 +278,6 @@ module tb_pc9821_fdd_mount_hold;
     reset = 0;
     repeat (2) @(negedge clk);
 
-    // ---------------- H0: CONTROL - a mount with the module released ------------------
-    // The same harness, the same pulse: with cpu_run already high the module is NOT held,
-    // so the mount must be taken. If this arm fails the harness is broken, not the DUT.
     cpu_run = 1'b1;
     build_d88;
     pulse_mount(IMG_BYTES);
@@ -334,19 +290,7 @@ module tb_pc9821_fdd_mount_hold;
     expecti(nget, 1024, "H0 a 1024-byte sector");
     check_sector(8'h01, 1024);
 
-    // ---------------- H1: the mount lands while !cpu_run holds the module ------------
-    // The integration's reset term is `reset || !cpu_run`; hps_io's img_mounted is a
-    // single-cycle pulse that arrives BEFORE the pack finishes. Model exactly that: hold
-    // cpu_run low, pulse, then raise cpu_run and check whether the medium ever mounts.
-    // PRE-CHANGE: the pulse is taken into the reset branch and present stays 0.
-    //
-    // THE DRIVE IS EJECTED FIRST, so `present` reads 0 before the hold and the mid-hold
-    // check means what it says - the pending mount has not been applied yet (the module is
-    // held) - rather than measuring the old side effect in which the hold's reset CLEARED a
-    // previous parse (the mount-across-reset fix made the parsed metadata survive `reset`, so
-    // a drive that was mounted when the hold began now stays presented through it; the
-    // deferral this arm proves is unchanged).
-    pulse_mount(64'd0);                    // an eject: a sub-sector mount clears present
+    pulse_mount(64'd0);
     expecti(present, 0, "H1 the eject did not clear present");
     cpu_run = 1'b0;
     repeat (4) @(negedge clk);
@@ -361,7 +305,6 @@ module tb_pc9821_fdd_mount_hold;
     $display("PROBE H1 present after a mount pulse taken while !cpu_run held the module: %0d",
              present);
     expect_present("H1 the boot mount was discarded by the reset term");
-    // ... and the medium is USABLE, not merely flagged present: its bytes come out.
     do_req(0, 8'h00, 8'h00, 8'h01, 8'h03, 8'h00);
     expecti(err, 0, "H1 no error after the held mount");
     drain_bytes(4096);
@@ -371,14 +314,6 @@ module tb_pc9821_fdd_mount_hold;
     drain_bytes(4096);
     check_sector(8'h02, 1024);
 
-    // ---------------- H2: the SIZE is latched with the request ------------------------
-    // hps_io holds ONE img_size for whichever slot mounted LAST, and both slots share it
-    // (the disk's `.img_size` and the floppy's `.fdd_size` are the same register), so a
-    // disk mount between this pulse and the release must not re-point the medium. Mount a
-    // RAW floppy while held, overwrite img_size with a disk-sized foreign value, then
-    // release: the module must still parse the RAW image at 1261568 bytes.
-    // PRE-CHANGE (a request latch without the size latch): present=0, because ST_PARSE
-    // tests 8000000 against the geometry rows and finds no row.
     cpu_run = 1'b0;
     repeat (4) @(negedge clk);
     build_raw;
@@ -386,7 +321,7 @@ module tb_pc9821_fdd_mount_hold;
     @(negedge clk); img_mounted = 1;
     @(posedge clk);
     @(negedge clk); img_mounted = 0;
-    img_size = 64'd8_000_000;                  // the other slot's mount overwrites it
+    img_size = 64'd8_000_000;
     repeat (4) @(negedge clk);
     cpu_run = 1'b1;
     repeat (4000) @(negedge clk);
@@ -401,8 +336,6 @@ module tb_pc9821_fdd_mount_hold;
     drain_bytes(4096);
     check_sector(8'h02, 1024);
 
-    // A mount that arrives while the module is RUNNING still works after all of that
-    // (the latch must not have eaten the live path).
     cpu_run = 1'b1;
     build_d88;
     pulse_mount(IMG_BYTES);
@@ -419,8 +352,6 @@ module tb_pc9821_fdd_mount_hold;
     else $fatal(1, "TB_PC9821_FDD_MOUNT_HOLD: FAIL (%0d errors)", fails);
   end
 
-  // In-bench watchdog: every wait here is cycle-bounded, so this only fires if the
-  // DUT stops responding altogether.
   initial begin
     #400_000_000;
     $fatal(1, "TB_PC9821_FDD_MOUNT_HOLD: TIMEOUT (no verdict reached)");

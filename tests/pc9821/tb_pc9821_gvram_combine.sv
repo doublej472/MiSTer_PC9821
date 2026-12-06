@@ -2,13 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GVRAM_COMBINE: the plane-write shapes a sprite put/restore makes, on the REAL pc9821_gvram datapath over its block-RAM array (no SDRAM controller is in this bench): four single-lane stores to one column, four 16-bit stores to one column and the single-plane DWORD fill each complete stores through the plane windows (their plane-byte rate is MEASURED and REPORTED, not asserted - the plain client's own accept cadence bounds it); a line painted one plane lane at a time reads back through the plane windows with all four bytes of each of its first 8 columns (read-after-write) and reaches the SCANOUT's line fetch as the four plane bytes of every one of its 80 columns; and Phase E, TH01's CROSS-PAGE restore shape - four plane lanes per column re-written over the same words with the access page (0xA6) toggled per column-visit, eight rounds - leaves the restored bytes of both pages and the scanout's view of both pages exactly what was written. Phases A-C fail only if a shape completes no store at all; no backend transaction is counted (there is no backend).
-//
-// HISTORY. This bench was written to measure a word-keyed write-combining buffer in front of an
-// SDRAM-backed GVRAM (a one-lane store on a DQM-less module was a ~13 clk_sys read-modify-write)
-// and to assert its backend transaction counts. The GVRAM moved to block RAM and the buffer was
-// removed, so each store is its own access and there is nothing to count; what survives, and is
-// asserted, is the data path in the shapes the buffer was built for (phases D and E) and that each
-// measurement phase still completes stores. The MB/s figures are reported only.
 
 `default_nettype none
 
@@ -54,7 +47,6 @@ module tb_pc9821_gvram_combine;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
 
-
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
       .access_page(access_page),
@@ -74,12 +66,6 @@ module tb_pc9821_gvram_combine;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  // ---- The real controller, at the built configuration, against the chip model ----
-
-  
-
-  
-
   // ==== STIMULUS ====
   integer errors = 0;
   task automatic fail(input [8*160-1:0] what);
@@ -89,12 +75,6 @@ module tb_pc9821_gvram_combine;
     end
   endtask
 
-  // ---- The plane writers, on the client port ----
-  // drv_mode 0: four SINGLE-LANE stores to one column   (1 plane byte/access, 1 word/column)
-  // drv_mode 1: four 16-BIT stores to one column        (2 plane bytes/access, 2 words/column)
-  // drv_mode 2: the single-plane DWORD fill             (4 plane bytes/access, 4 FRESH words/store)
-  // Modes 0 and 1 write the SAME words from four plane windows, which is the coalescer's case;
-  // mode 2 writes four different words, which it cannot merge.
   reg        drv_on = 1'b0;
   reg  [1:0] drv_mode = 2'd0;
   reg  [1:0] drv_plane = 2'd0;
@@ -145,7 +125,6 @@ module tb_pc9821_gvram_combine;
     end
   endtask
 
-  // One CPU plane-window store of ONE lane, at a column whose low bits ride the byte enable.
   task automatic put_lane(input [1:0] plane, input [14:0] col, input [7:0] val);
     begin
       @(negedge clk);
@@ -164,7 +143,6 @@ module tb_pc9821_gvram_combine;
     end
   endtask
 
-  // One CPU plane-window load of one column, dword lanes.
   task automatic get_col(input [1:0] plane, input [14:0] col, output [7:0] val);
     reg [31:0] d;
     begin
@@ -189,8 +167,6 @@ module tb_pc9821_gvram_combine;
   reg [7:0] got, want;
   reg [31:0] lw;
 
-  // One CPU plane-window store of ONE lane at a chosen ACCESS PAGE (port 0xA6's register): the same
-  // store put_lane makes above, with the page of the request chosen per call.
   task automatic put_lane_pg(input pageno, input [1:0] plane, input [14:0] col, input [7:0] val);
     begin
       @(negedge clk);
@@ -210,7 +186,6 @@ module tb_pc9821_gvram_combine;
     end
   endtask
 
-  // One plane-window column load at a chosen access page (get_col above, with the page).
   task automatic get_col_pg(input pageno, input [1:0] plane, input [14:0] col, output [7:0] val);
     reg [31:0] d;
     begin
@@ -247,9 +222,6 @@ module tb_pc9821_gvram_combine;
       st  = drv_stores - s0;
       mbps = (st * bytes_per_store) * (FREQ / 1_000_000.0) / (cyc - c0);
       drv_on = 1'b0;
-      // The driver owns the port while dron is up, so its last `cpu_valid`/`cpu_write` would
-      // otherwise stay asserted and the plain path would keep re-issuing the stale request while
-      // the correctness phase drives the port by hand. Release it before the tasks take over.
       cpu_valid  = 1'b0;
       cpu_write  = 1'b0;
       cpu_be     = 4'hF;
@@ -265,31 +237,18 @@ module tb_pc9821_gvram_combine;
     reset = 1'b0;
     repeat (20) @(posedge clk);
 
-
-    // ---- PHASE A: FOUR single-lane stores to one column. Four stores carry four plane bytes into
-    // ONE word, and the buffer must merge them: the read-modify-write the same four bytes cost
-    // before the combiner existed is FOUR backend transactions.
     run_phase(2'd0, 40000, a_st1, multi_mbps, 1.0);
     $display("NOTE gvram_combine: A four single-lane stores to ONE column: %0d stores in %0d clk_sys = %0.1f MB/s of plane bytes",
              a_st1, 40000, multi_mbps);
 
-    // ---- PHASE B: FOUR 16-bit stores to one column. The same coalescing, two plane bytes per
-    // access - the shape th01/formats/ptn_main.cpp's ptn_put_quarter_8 actually issues.
     run_phase(2'd1, 40000, w_st1, word_mbps, 2.0);
     $display("NOTE gvram_combine: B four 16-bit stores to one column: %0d stores in %0d clk_sys = %0.1f MB/s of plane bytes",
              w_st1, 40000, word_mbps);
 
-    // ---- PHASE C: the single-plane DWORD fill. Four FRESH words per store, which the combiner
-    // cannot merge: it must read each word for its other three planes and write it back once.
-    // This is the measured baseline shape (3.8 MB/s, 52 clk_sys/store, 4 transactions).
     run_phase(2'd2, 40000, b_st1, fill_mbps, 4.0);
     $display("NOTE gvram_combine: C single-plane DWORD fill (four fresh words per store): %0d stores in %0d clk_sys = %0.1f MB/s of plane bytes",
              b_st1, 40000, fill_mbps);
 
-    // ---- PHASE D: the coalesced bytes must reach the SCANOUT, and a plane read must forward ----
-    // Paint a line at 0x2000 through the four plane windows, ONE lane at a time, so every column
-    // arrives as four stores to the same word - the coalescer's case. Column c carries
-    // {E=c^C0, G=c^30, R=c^0C, B=c^03}.
     for (ci = 0; ci < LINE_COLS; ci = ci + 1) begin
       put_lane(2'd0, 15'h2000 + ci[14:0], ci[7:0] ^ 8'h03);
       put_lane(2'd1, 15'h2000 + ci[14:0], ci[7:0] ^ 8'h0C);
@@ -297,8 +256,6 @@ module tb_pc9821_gvram_combine;
       put_lane(2'd3, 15'h2000 + ci[14:0], ci[7:0] ^ 8'hC0);
     end
 
-    // READ-AFTER-WRITE FORWARDING: a plane-window read of the column just written in all four
-    // planes must return all four bytes (the held word, not the SDRAM content behind it).
     for (ci = 0; ci < 8; ci = ci + 1) begin
       for (pi = 0; pi < 4; pi = pi + 1) begin
         want = (pi == 0) ? ((ci[7:0]) ^ 8'h03) :
@@ -312,8 +269,6 @@ module tb_pc9821_gvram_combine;
       end
     end
 
-    // The SCANOUT reads SDRAM on its own requester, so the buffer must have FLUSHED the word
-    // before the fetch. One line tick, then the 80 columns must be the pattern.
     scan_enable    = 1'b1;
     scan_page      = 1'b0;
     scan_line_base = 15'h2000;
@@ -333,15 +288,6 @@ module tb_pc9821_gvram_combine;
     end
     scan_enable = 1'b0;
 
-    // ---- PHASE E: the CROSS-PAGE restore ----
-    // TH01's sprite background-restore walks its columns with the access page (port 0xA6) toggled
-    // between the source and destination halves, so a restore comes round the same words
-    // repeatedly with the page changing under it. The shape below is that pattern in miniature:
-    // TWO columns x two pages, each column's four plane lanes in four stores, the four-word set
-    // re-visited eight times with the page toggling once per column-visit. It asserts the restored
-    // bytes of both pages through the plain path and the scanout's view of both pages. (When the
-    // GVRAM sat behind a write-combining buffer this phase also counted the buffer's write-backs on
-    // a page change; that instrument went with the buffer.)
     begin : phase_e
       integer e_round, e_col, e_pg, e_lane, e_visits;
       reg [7:0]  e_got, e_want, e_base;
@@ -359,11 +305,9 @@ module tb_pc9821_gvram_combine;
         end
       end
 
-      // The scanout's view of both pages: a line fetch of each page after the restore must read
-      // exactly the bytes written to that page.
       for (e_pg = 0; e_pg < 2; e_pg = e_pg + 1) begin
         scan_enable = 1'b0;
-        repeat (4) @(posedge clk);          // the scanout off is what clears line_ready
+        repeat (4) @(posedge clk);
         scan_enable    = 1'b1;
         scan_page      = e_pg[0];
         scan_line_base = 15'h3000;
@@ -390,7 +334,6 @@ module tb_pc9821_gvram_combine;
       $display("NOTE gvram_combine: E cross-page restore: %0d column-visits (2 columns x 2 access pages x 8 rounds)",
                e_visits);
 
-      // The restored bytes, page by page, through the plain path.
       for (e_pg = 0; e_pg < 2; e_pg = e_pg + 1) begin
         for (e_col = 0; e_col < 2; e_col = e_col + 1) begin
           for (e_lane = 0; e_lane < 4; e_lane = e_lane + 1) begin
@@ -406,10 +349,6 @@ module tb_pc9821_gvram_combine;
       end
     end
 
-    // ---- CHECKS: the path still completed its stores ----
-    // The coalescer's transaction-count instruments are gone with the write-combining buffer
-    //: in block RAM each store IS its own access, so the only tripwire left is that
-    // every measurement phase actually completed stores and that the bytes are correct (above).
     if (a_st1 == 0 || w_st1 == 0 || b_st1 == 0)
       fail("a measurement phase completed no store: the write path is wedged");
 

@@ -2,23 +2,17 @@
 # zclick.py - a uinput mouse on the MiSTer (runs ON the MiSTer; tools/mister_regress.py copies it to
 # /tmp/zreg/ and deletes it afterwards): an optional relative move (dx dy), then a left click.
 # Usage: zclick.py [options] [dx dy]
-#   dx dy         relative move in mickeys, in --steps steps of dx//steps, dy//steps each (default 10
-#                 steps, so the total is steps*(dx//steps): `-114 -76` moves -120 -80, as it always has)
-#   --home        first a large up-left move in many small steps, so the guest's mouse driver clamps the
-#                 cursor to the top-left corner of its range
-#   --to X Y      --home, then move to the absolute pixel (X, Y): X*SX, Y*SY mickeys, split exactly into
-#                 steps of at most 4 mickeys (or into --steps steps)
-#   --scale SX SY mickeys per pixel for --to (default 1 1; measure it per driver with cursor probes)
+#   dx dy         relative move in mickeys, in --steps steps of dx//steps, dy//steps each (default 10)
+#   --home        first a large up-left move in many small steps (clamps the guest cursor to the corner)
+#   --to X Y      --home, then move to the absolute pixel (X, Y): X*SX, Y*SY mickeys, steps of at most 4
+#   --scale SX SY mickeys per pixel for --to (default 1 1)
 #   --move-only   no click        --right   right button        --double   two clicks
 #   --hold MS     button hold time (default 120)
 #   --steps N     number of steps for the move
 #   --dry         print the event stream instead of opening /dev/uinput (no device needed)
 #   --selftest    check the event streams of a few command lines (runs anywhere, no device)
-#
-# THE MiSTer IS 32-BIT ARM, so `struct input_event` is `@llHHi` (16 bytes); a 64-bit `qq` timeval makes
-# Main_MiSTer silently ignore every event. Wait ~1.5 s after UI_DEV_CREATE before the first event.
-# Moves are sent as many small steps with a short sleep between them: a big per-event delta can hit a
-# guest driver's acceleration, and the bus mouse latches at most +-127 per read (src/pc9821/input/pc9821_mouse.sv).
+# The MiSTer is 32-bit ARM: `struct input_event` is `@llHHi`; a 64-bit timeval makes Main_MiSTer ignore
+# every event. Wait ~1.5 s after UI_DEV_CREATE. The bus mouse latches at most +-127 per read.
 import fcntl, os, struct, sys, time
 UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT, UI_DEV_CREATE, UI_DEV_DESTROY = 0x40045564, 0x40045565, 0x40045566, 0x5501, 0x5502
 EV_SYN, EV_KEY, EV_REL = 0, 1, 2
@@ -89,7 +83,7 @@ def selftest():
     P = lambda s: plan(parse(s.split()))
     assert totals(P('')) == (0, 0, [(BTN_LEFT, 1), (BTN_LEFT, 0)])
     assert totals(P('400 120')) == (400, 120, [(BTN_LEFT, 1), (BTN_LEFT, 0)])
-    assert totals(P('-114 -76'))[:2] == (-120, -80)                    # the legacy floor stepping, kept
+    assert totals(P('-114 -76'))[:2] == (-120, -80)
     assert totals(P('--move-only 10 10'))[2] == []
     assert totals(P('--right --double'))[2] == [(BTN_RIGHT, 1), (BTN_RIGHT, 0)] * 2
     h = HOME_MICKEYS // HOME_STEP * HOME_STEP

@@ -44,14 +44,14 @@ import sys
 import zlib
 
 ARTIC_HZ = 307_200
-TICK_NS = 1e9 / ARTIC_HZ             # 3255.208 ns
-NOM_RATIO = 8.0                      # PIT counts per ARTIC tick at 2.4576 MHz
+TICK_NS = 1e9 / ARTIC_HZ
+NOM_RATIO = 8.0
 NOM_FRAMES = (5445.0, 4384.7)        # ARTIC ticks per frame: 24 kHz (CRT31K.TXT), 31 kHz
 STAMP_MARK = b"XE10T-STAMP-V1:#"
-STAMP_LEN = 24                       # 16 sha hex + 8 crc hex
+STAMP_LEN = 24
 
 SECTIONS = ("SELFTEST DRY ID CAL CPU GVRAM GRCG EGC PEGC TEXT IO PAL IRQ OPNA PCM86 IDE FDC FDC2 "
-            "CD OPNA2 BIOS RASTER OPNA3 AUDIT OPNA4 AUDIT2 MISAL MISAL2 RDLAT PKAB CELLS K3M RESTORE").split()
+            "CD OPNA2 BIOS RASTER OPNA3 AUDIT OPNA4 AUDIT2 MISAL MISAL2 RDLAT PKAB CELLS K3M K1I K1S K1C GDCM PEGCR RAST2 GVST GDCRUN RSTV MARKB MARKE PCMFMT ADPB ENVF ENVS BEEP IDEK IDEKI FDPORT DMAK FDW OPNK PCMK IRQS IOK KBDK MPU2 CALSET OPNIRQ RESTORE").split()
 # /RASTER's raster geometry: the 24 kHz SYNC block is 400 active lines + 7 front porch + 8
 # VSYNC + 25 back porch = 440 lines, VSYNC rising after line 406 (NP2kai io/gdc.c defsyncm24
 # {0x10,0x4e,0x07,0x25,0x07,0x07,0x90,0x65}: VS 8, VFP 7, AL 400, VBP 25), and an 848-dot
@@ -68,7 +68,6 @@ def last_row(sec):
     it before the row runs, so in a section cut off by a hang it names the culprit."""
     rows = [l for l in sec["lines"] if l.text.startswith("ROW ")]
     return (" (last %s, line %d)" % (rows[-1].text, rows[-1].no)) if rows else ""
-# flags that make the capture (or a row) unusable as evidence -> exit 1
 ERRORS = {"TRUNCATED", "SUM-BAD", "ROWS-MISMATCH", "DONE-MISSING", "DONE-BAD", "IMAGE-CORRUPT",
           "GRAMMAR", "NESTING", "CONTROL-MISMATCH", "RESTORE-FAIL", "WATCHDOG", "CAL-FAIL",
           "GARBAGE", "PHASE-MISALIGNED", "HEADER-MISSING"}
@@ -79,7 +78,6 @@ DONE_RE = re.compile(r"^XE10T DONE sections=(\d+) sum=([0-9a-fA-F]{8})$")
 END_RE = re.compile(r"^END:(\S+) rows=(\d+) sum=([0-9a-fA-F]{4})$")
 
 
-# ----------------------------------------------------------------------------- checksums
 def crc16(data, crc=0xFFFF):
     """CRC-16/CCITT-FALSE: poly 0x1021, init 0xFFFF, no reflection, no xorout."""
     for b in data:
@@ -104,7 +102,6 @@ def crc_ok(raw, want, fn):
     return b"\r" not in raw and fn(to_crlf(raw)) == want
 
 
-# ----------------------------------------------------------------------------- stamp
 def stamp_fields(img):
     i = img.find(STAMP_MARK)
     if i < 0 or img.find(STAMP_MARK, i + 1) >= 0:
@@ -112,8 +109,6 @@ def stamp_fields(img):
     j = i + len(STAMP_MARK)
     zeroed = img[:j] + b"0" * STAMP_LEN + img[j + STAMP_LEN:]
     sha = hashlib.sha256(zeroed).hexdigest()[:16]
-    # the CRC covers the constant part only: the little-endian word after the digits is its
-    # length (the program's mutable variables follow it, so a run-time CRC can match)
     n = int.from_bytes(img[j + STAMP_LEN:j + STAMP_LEN + 2], "little")
     if not 0 < n <= len(img):
         n = len(img)
@@ -135,7 +130,6 @@ def do_stamp(path):
     return 0
 
 
-# ----------------------------------------------------------------------------- parsing
 def num(v):
     """An int field; '-' (unmeasured) or a missing/garbled value -> None."""
     try:
@@ -171,13 +165,13 @@ class Capture:
     def __init__(self, name):
         self.name = name
         self.header = None
-        self.flags = []            # (lineno, code, detail)
-        self.sections = []         # dicts: name, begin, end, lines, closed
-        self.rows = []             # parsed measurement / info rows
+        self.flags = []
+        self.sections = []
+        self.rows = []
         self.done = None
         self.cal = {}
         self.untrusted = False
-        self.analysed = {}         # analyser name -> its (text, expect) result, see analyser()
+        self.analysed = {}
 
     def flag(self, no, code, detail=""):
         self.flags.append((no, code, detail))
@@ -241,13 +235,14 @@ def parse_row(cap, ln, sec):
             return None
         row["tag"] = t[2]
         row["kv"] = kv(t[3:])
+        row["text"] = ln.text
     else:
         row["tag"] = t[2] if len(t) > 2 and "=" not in t[2] else ""
         row["kv"] = kv(t[2:])
         row["text"] = ln.text
-    if kind == "SELF":                       # SELF <check> <OK|FAIL>: no section word
+    if kind == "SELF":
         row["sec"], row["tag"] = sec, t[1] if len(t) > 1 else ""
-    if row["sec"] != sec and kind != "PLAN":   # PLAN <SEC> names the planned section
+    if row["sec"] != sec and kind != "PLAN":
         cap.flag(ln.no, "GRAMMAR", "row section %s inside %s" % (row["sec"], sec))
     if kind == "R":
         d = row["kv"]
@@ -320,7 +315,7 @@ def parse(data, name="capture"):
             if nm not in SECTIONS:
                 cap.flag(no, "GRAMMAR", "unknown section " + nm)
             cur = {"name": nm, "begin": ln, "lines": [], "closed": False, "fault": False,
-                   "pass": sum(1 for x in cap.sections if x["name"] == nm)}   # XE10Y /REP n
+                   "pass": sum(1 for x in cap.sections if x["name"] == nm)}
             cap.sections.append(cur)
             continue
         if text.startswith("END:"):
@@ -331,7 +326,7 @@ def parse(data, name="capture"):
                 continue
             cur["closed"] = True
             cur["end"] = ln
-            if "wd_test" in cur:            # a SELFTEST watchdog with no SELF WATCHDOG OK
+            if "wd_test" in cur:
                 cap.flag(cur["wd_test"], "WATCHDOG", "SELFTEST watchdog without SELF OK")
             body = data[cur["begin"].end:start]
             if not crc_ok(body, int(m.group(3), 16), crc16):
@@ -363,7 +358,7 @@ def parse(data, name="capture"):
             cap.flag(no, "FAULT", text)
         elif kind == "WATCHDOG":
             if cur["name"] == "SELFTEST":
-                cur["wd_test"] = no         # the self-test's intended watchdog: needs SELF OK
+                cur["wd_test"] = no
             else:
                 cap.flag(no, "WATCHDOG", text)
         elif kind == "TIMEOUT":
@@ -383,8 +378,6 @@ def parse(data, name="capture"):
     elif cap.header["crc"].upper() != cap.header["imgcrc"].upper():
         cap.flag(cap.header["line"], "IMAGE-CORRUPT",
                  "crc=%s imgcrc=%s" % (cap.header["crc"], cap.header["imgcrc"]))
-    # /REP n (XE10Y): every analysis reads the first pass (cap.rows); cap.all_rows keeps every
-    # pass for the spread table (rep_spread) and the sections that read across passes
     cap.all_rows = cap.rows
     cap.rows = [r for r in cap.all_rows if r["pass"] == 0]
     if cap.done is None:
@@ -400,7 +393,6 @@ def parse(data, name="capture"):
     return cap
 
 
-# ----------------------------------------------------------------------------- analysis
 def analyse(cap):
     cal_calibrate(cap)
     for r in getattr(cap, "all_rows", cap.rows):
@@ -437,7 +429,7 @@ def cal_calibrate(cap):
         d = r["kv"]
         art, edges = num(d.get("art")), num(d.get("edges"))
         if r["tag"] == "PITEDGE" and edges and art:
-            per = art / edges          # edges = full periods between first and last edge
+            per = art / edges
             c["pitedge_ticks"] = per
             c["pitedge_mod"] = per * c.get("ratio", NOM_RATIO)
         elif r["tag"] == "VSYNC" and edges and art:
@@ -451,9 +443,6 @@ def cal_calibrate(cap):
                 c["vsync_tsc_mhz"] = ts / (art / ARTIC_HZ) / 1e6
         elif r["tag"] == "TSC" and art and num(d.get("tsc")):
             c["tsc_mhz"] = num(d["tsc"]) / (art / ARTIC_HZ) / 1e6
-    # A window that does not hold `edges` whole periods (an arbitrary-phase start: the probe2
-    # W5 fencepost) shows as a ticks/period off the frame by more than 0.5%, or off another
-    # VSYNC row of the same capture by more than 0.5%.
     for r, art, edges, tpf in vs:
         nom = min(NOM_FRAMES, key=lambda f: abs(f - tpf))
         others = [t for q, _, _, t in vs if q is not r]
@@ -488,10 +477,6 @@ def r_row(cap, r):
     ratio = ratio_of(cap)
     pu = unwrap(cap, a[1], r["pit"][1])
     r["pit_ns"] = pu * 1e9 / (ratio * ARTIC_HZ) / n
-    # The two time bases are compared on the body-minus-control difference: each window's
-    # ARTIC column starts on an edge and its PIT column a few microseconds later (the reads
-    # are sequential), a constant offset that cancels in the difference. Tolerance: 0.1 %
-    # of a long window, else 2 ARTIC ticks (each column quantizes to one tick).
     pc = unwrap(cap, c[1], r["ctl_pit"][1])
     r["ctl_pit_ns"] = pc * 1e9 / (ratio * ARTIC_HZ) / n
     d_art, d_pit = a[1] - c[1], pu - pc
@@ -510,7 +495,7 @@ def r_row(cap, r):
         f.append("POLL-TIMEOUT")
     i1 = r.get("if1")
     if i1 is not None and abs(i1 - a[1]) > max(0.02 * a[1], 1):
-        f.append("IF1-NOISE")                # the IF=1 window differs from the cli median
+        f.append("IF1-NOISE")
     if r["nop"] == 0:
         r["net_ns"] = (a[1] - c[1]) * TICK_NS / n
         if a[1] - c[1] < -1:
@@ -547,7 +532,7 @@ def fit_sweep(points):
             res["knee"] = points[over[-1] + 1][0]
             pg = [points[i][1] for i in over]
             if max(pg) - min(pg) > 2 * max(0.02 * res["period"], max(tol[i] for i in over)):
-                res["flag"] = "PLATEAU-NOT-FLAT"     # gross climbs with k: no device period
+                res["flag"] = "PLATEAU-NOT-FLAT"
         model = [max(res["period"], c + e) for _, _, c, _ in points]
     else:
         res.update(period=statistics.median(g for _, g, _, _ in points), flag="KNEE-NOT-FOUND")
@@ -621,7 +606,6 @@ RASTER_LOOK = {
 }
 
 
-# ----------------------------------------------------------------------------- /OPNA2
 # Reference facts the /OPNA2 verdicts use (the probe records raw values only):
 #  * register 0xFF: YM2608 answers 01, YMF288 02, YM2203 has no ID register and answers 0
 #    above 0x0F (ymfm src/ymfm_opn.cpp ym2608::read_data `// FF: ID code` result = 1,
@@ -635,9 +619,9 @@ RASTER_LOOK = {
 #  * timer A counts 72 master clocks of 3.9936 MHz per step = 18.029 us (NP2kai
 #    sound/opntimer.c `l = 18 * (1024 - ...)` in us units), timer B 16 times that = 288.46 us
 #    (`l = 288 * (256 - opna->s.reg[0x26])`).
-O2_TA_US = 72e6 / 3_993_600          # 18.029 us per timer-A count
-O2_TB_US = 16 * O2_TA_US             # 288.46 us per timer-B count
-AU_SAMP_TICKS = 30720               # /AUDIT's IRR sampling window (sec_audit.inc AU_SAMP)
+O2_TA_US = 72e6 / 3_993_600
+O2_TB_US = 16 * O2_TA_US
+AU_SAMP_TICKS = 30720
 O2_POLL_BINS = ("1", "2", "3", "4", "5-8", "9-16", "17-32", "33-64", "65+")
 
 
@@ -713,7 +697,6 @@ def opna2(cap):
     def X(tag):
         return [r for r in rows if r["kind"] == "X" and r["tag"] == tag]
 
-    # 1. identity per base
     for idr in X("ID"):
         d = idr["kv"]
         b = d.get("b", "?")
@@ -754,7 +737,6 @@ def opna2(cap):
             if f:
                 txt.append("  %s: %s med %.2f us" % (tag, "busy" if "busy_pit" in r["fields"] else
                                                     "start-to-flag", f[1] * us))
-    # ADPCM-B
     w = X("ADB_W")
     if w:
         brdy = [r for r in w if num(r["kv"].get("reads")) is not None and num(r["kv"]["reads"]) < 4096
@@ -778,10 +760,8 @@ def opna2(cap):
                    (first, len(fr), pits[len(pits) // 2] * us))
         exp.append(("OPNA2.FR_ADB.first_read_clear", "%d/%d" % (first, len(fr)), "trials",
                     fr[0]["line"], "count"))
-    # 2. BUSY classes
     for tag in [t for t in T if t.startswith("BUSY_")]:
         busy_class("OPNA2", tag, T[tag], X(tag), us, txt, exp)
-    # back to back
     b2 = X("B2B_SSG")
     if b2:
         ok = sum(1 for r in b2 if r["kv"].get("r0b") == r["kv"].get("v1") and
@@ -789,7 +769,6 @@ def opna2(cap):
         txt.append("B2B SSG pair: both writes landed in %d/%d" % (ok, len(b2)))
         exp.append(("OPNA2.B2B_SSG.both_landed", "%d/%d" % (ok, len(b2)), "trials", b2[0]["line"],
                     "count"))
-    # The timer A fit (section 4's rows) times the B2B trials from their own start write.
     fa = o2_timer_fit(T, us, "TMRA_", 1024)
     for tag in ("B2B_TMR", "B2B_TMR3"):
         b = X(tag)
@@ -799,8 +778,8 @@ def opna2(cap):
         for r in b:
             t_us = (num(r["kv"].get("art")) or 0) * TICK_NS / 1000
             if not (hx(r["kv"].get("st")) or 0) & 0x01:
-                n = 0           # the poll ran to its 30 ms bound: no flag (the start lost)
-            elif t_us < 2000:   # short: 6 or 8 counts
+                n = 0
+            elif t_us < 2000:
                 # The row's clock starts BEFORE the two load writes, and on B2B_TMR the
                 # 0x27 start is BUSY-polled, so a write delayed by BUSY (about 29 us on the
                 # machine for a quarter of its data writes) adds its wait to pit= and reads
@@ -813,7 +792,7 @@ def opna2(cap):
                 else:
                     n_est = (num(r["kv"].get("pit")) or 0) * us / O2_TA_US
                 n = min((6, 8), key=lambda c: abs(c - n_est))
-            else:               # long: 1022 or 1024 counts, or neither
+            else:
                 # Nominal counts: the fit's slope comes from 1-64 counts and its poll-phase
                 # spread does not extrapolate to 1024 (the machine's 1024-count trials read
                 # 18.05 us/count against the fit's 17.94).
@@ -829,7 +808,6 @@ def opna2(cap):
             for k, v in sorted(cls.items(), key=lambda kv: abs(kv[0])))))
         exp.append(("OPNA2.%s.both_landed" % tag, "%d/%d" % (cls.get(6, 0), len(b)), "trials",
                     b[0]["line"], "count"))
-    # 3. flag reset
     for tag, mask in (("FR_TMRA", 1), ("FR_TMRB", 2)):
         f = X(tag)
         if not f:
@@ -854,7 +832,6 @@ def opna2(cap):
         if "irr_pit" in tr:
             exp.append(("OPNA2.%s.irq_drop_us" % tag, "%.2f" % (tr["irr_pit"][1] * us), "us",
                         T[tag]["line"], "median"))
-    # 4. timer start: least squares of the start-to-flag medians on the count
     for kind, per, base in (("TMRA_", O2_TA_US, 1024), ("TMRB_", O2_TB_US, 256)):
         f = o2_timer_fit(T, us, kind, base)
         if not f:
@@ -868,7 +845,6 @@ def opna2(cap):
     return txt, exp
 
 
-# ----------------------------------------------------------------------------- /OPNA3
 # /OPNA3 writes the rhythm instrument levels 0x18-0x1D the way MDRV2 3.4F does (one BUSY poll,
 # select, data, next). The rows are raw; what decides the question the section was written for
 # (does the chip keep every one of six back-to-back level writes?) is the /LISTEN phases, by
@@ -963,6 +939,7 @@ def opna3(cap):
                 r["kv"].get("keys", "?")))
             txt.append("  listen: %s" % O3_LISTEN_LOOK[tag])
     o3_sweep(cap, us, X("SWEEP"), txt, exp)
+    o3_sweepn(cap, us, X("SWEEPN"), txt, exp)
     return txt, exp
 
 
@@ -1035,7 +1012,70 @@ def o3_sweep(cap, us, rows, txt, exp):
         txt.append("  steps short of their target: %s" % ",".join(map(str, bad)))
 
 
-# ----------------------------------------------------------------------------- /AUDIT
+def o3_sweepn(cap, us, rows, txt, exp):
+    """/OPNA3 /SWEEP /NOBUSY: per trial the preset 0x18 <- 80 (L only, level 0), 0x19 <- 00
+    (off), the pair 0x18 <- DF, the gap with no BUSY wait, 0x19 <- 5F (R only, level 1F), then
+    a bass-drum hit (t, ARTIC ticks from the sweep's start) and a snare hit (sd ticks later).
+    `b19` is the one status read before the 0x19 select: bit 7 set = the select went in while
+    the chip held BUSY. Step 0 is the references: ref=1 the pair 200 us apart (both kept),
+    ref=2 the preset alone (both lost). The text log holds the timing; which write the chip
+    kept is in the recording (xauto_audio.py --sweepn)."""
+    if not rows:
+        return
+    plan = [r for r in cap.rows if r["sec"] == "OPNA3" and r["kind"] == "I"
+            and r["tag"] == "SWEEPN_PLAN"]
+    pk = plan[0]["kv"] if plan else {}
+    refs = [r for r in rows if r["kv"].get("step") == "0"]
+    steps = [r for r in rows if r["kv"].get("step") not in (None, "0")]
+    txt.append("SWEEPN: %d reference and %d gap trials (plan from=%s to=%s, %s trials a gap, "
+               "ratio_x1000=%s); the 0x19 select with no BUSY wait; gap = 0x18 data to 0x19 "
+               "data = select to select" % (len(refs), len(steps), pk.get("from", "?"),
+                                            pk.get("to", "?"), pk.get("trials", "?"),
+                                            pk.get("ratio_x1000", "?")))
+    for r in refs:
+        d = r["kv"]
+        txt.append("  ref=%s trial %s: %s; t=%s sd=%s" % (
+            d.get("ref", "?"), d.get("trial", "?"),
+            "pair 200 us apart (expect both kept)" if d.get("ref") == "1"
+            else "preset alone (expect bass drum L only, quiet; snare silent)",
+            d.get("t", "?"), d.get("sd", "?")))
+    txt.append("  step trial target_us actual_us  pit  tgt  n5f tries fit  p18  b19 busy19   pa pa_us")
+    per = {}
+    for r in steps:
+        d = r["kv"]
+        step, trial, gap, pit, tgt = (num(d.get(k)) for k in ("step", "trial", "gap_us", "pit", "tgt"))
+        if None in (step, trial, gap, pit, tgt) or d.get("b19") is None or d.get("t") is None:
+            cap.flag(r["line"], "GRAMMAR", "SWEEPN row without step/trial/gap_us/pit/tgt/b19/t")
+            continue
+        try:
+            b19 = int(d["b19"], 16)
+        except ValueError:
+            cap.flag(r["line"], "GRAMMAR", "SWEEPN b19 not hex")
+            continue
+        papit = num(d.get("pa_pit"))
+        txt.append("  %4d %5d %9s %9.2f %4d %4d %4s %5s %3s %4s   %02X %6s %4s %5s%s" % (
+            step, trial, "MIN" if gap == 0 else str(gap), pit * us, pit, tgt, d.get("n5f", "?"),
+            d.get("tries", "?"), d.get("fit", "?"), d.get("p18", "?"), b19,
+            "yes" if b19 & 0x80 else "no", d.get("pa", "?"),
+            "%.2f" % (papit * us) if papit is not None else "?",
+            "  SHORT of the target" if pit < tgt else ""))
+        per.setdefault(step, []).append((pit, b19))
+    for step in sorted(per):
+        v = per[step]
+        exp.append(("OPNA3.SWEEPN.step%02d.gap_us" % step,
+                    "%.2f" % (sorted(p for p, _ in v)[len(v) // 2] * us), "us",
+                    rows[0]["line"], "median"))
+        exp.append(("OPNA3.SWEEPN.step%02d.busy19" % step,
+                    "%d/%d" % (sum(1 for _, b in v if b & 0x80), len(v)), "trials",
+                    rows[0]["line"], "count"))
+    if per:
+        floor = min(p for v in per.values() for p, _ in v)
+        txt.append("  the smallest gap made: %.2f us (%d PIT counts)" % (floor * us, floor))
+    txt.append("  listen (or xauto_audio.py --sweepn): bass drum L+R loud = 0x18 kept; L only "
+               "and quiet = 0x18 lost; snare R = 0x19 kept, silent = 0x19 lost; bass drum R "
+               "only = the 0x19 data went to 0x18; snare L+R = the 0x18 data went to 0x19")
+
+
 # NP2kai's word-read table (io/iocore16.tbl; applied by io/iocore.c iocore_inp16 only when
 # `!(port & 0x0c00)`, to `port & 0xff`; `(port & 0xfffc) == 0x005c` is the ARTIC's own word
 # read). The probe records raw bytes; this is the reference prediction printed beside them.
@@ -1050,8 +1090,8 @@ for _c, _ps in (("2588", (0x01, 0x03, 0x05, 0x07, 0x09, 0x0B, 0x0D, 0x0F, 0x15, 
                 ("AH=08", (0x20, 0x22, 0x24, 0x26))):
     for _p in _ps:
         AU_NP2_TERM[_p] = _c
-AU_PIT_SPAN = 0x100                  # counts a /AUDIT PIT row can take (a few us at 2.4576 MHz)
-AU_MAGIC_AH = 0xC3                   # EAX = A55AC33C before every wide read
+AU_PIT_SPAN = 0x100
+AU_MAGIC_AH = 0xC3
 
 
 def au_np2(port):
@@ -1120,8 +1160,6 @@ def audit(cap):
             txt.append("%s reads %s (again %s)" % (tag, d["v"], d["v2"]))
             exp.append(("AUDIT.%s.v" % tag, d["v"].upper(), "hex", ln, "raw"))
         elif tag in ("P0070", "P0071"):
-            # ch0 runs from a known count (sec_audit.inc AU_PITKNOWN 0x80F0), so the latch's
-            # two bytes differ and both candidates cannot fit within AU_PIT_SPAN counts
             v0, v1 = pair(h["a0"], h["a1"]), h["v1"]
             lo = h["w"] & 0xFF if tag == "P0071" else h["w"] >> 8
             cand = {"untouched": pair(h["x1"], h["x2"]), "consumed": pair(lo, h["x1"])}
@@ -1169,7 +1207,7 @@ def audit(cap):
             exp.append(("AUDIT.IRQ0OUT.rises", d["rises"], "count", ln, "count"))
         elif tag == "IRQ0SLOW":
             dly, n, win, cnt = int(d["dly"]), int(d["n"]), int(d["win"]), int(d["cnt"])
-            p = cnt / ratio                      # one period in ARTIC ticks
+            p = cnt / ratio
             periods = win / p
             held = periods if dly < p else periods * p / dly
             wdr = held if dly <= 1.5 * p else periods / 2
@@ -1232,8 +1270,6 @@ def audit(cap):
     return txt, exp
 
 
-# ----------------------------------------------------------------------------- output
-# ----------------------------------------------------------------------------- /FDC2
 # Each X FDC2 row's fields against three expectations: NP2kai io/fdc.c (the primary software
 # reference, for a raw HDM/XDF image), the core's RTL (src/pc9821/storage/pc9821_fdc.sv, read and
 # confirmed by the core capture of the same binary) and the uPD765A datasheet / MAME upd765.cpp
@@ -1259,7 +1295,7 @@ def fdc2_expect(tag, d):
         if d.get("cls") == "D":
             E["recal_st0"] = ((hd(0x20), hd(0x20)), (hd(0x20), hd(0x20)), (hd(0x20), hd(0x20)))
             E["st3_spun"] = ((hd(0x38), hd(0x38)), (hd(0x38), hd(0x38)), (hd(0x38), hd(0x38)))
-        else:   # an equipped, powered, empty drive (item 59)
+        else:
             E["recal_st0"] = ((hd(0x28) + " SE|NR", hd(0x28)), (hd(0x28), hd(0x28)),
                               (hd(0x20) + " RDY pulled up", hd(0x20)))
             E["st3_spun"] = ((hd(0x18), hd(0x18)), (hd(0x18), hd(0x18)),
@@ -1367,7 +1403,6 @@ def fdc2(cap):
     return txt, exp
 
 
-# ----------------------------------------------------------------------------- XE10U: /OPNA4, /AUDIT2
 # The machine's 1-count start-to-flag bounds from an idle chip, PIT counts:
 # docs/probes/XE10T-XE10-OPNA2.TXT `T OPNA2 TMRA_3FF trials=8 start_pit=70/78/101` and
 # `T OPNA2 TMRB_FF trials=8 start_pit=101/105/751`.
@@ -1387,7 +1422,6 @@ def opna4(cap):
     if not T and not X:
         return [], []
     txt, exp = [], []
-    # the read maps (items 187): per register, the closed and open answers
     maps = {}
     for r in X:
         if r["tag"] in ("RMAP_C", "RMAP_O"):
@@ -1558,7 +1592,6 @@ def audit2(cap):
             exp.append(("AUDIT2.%s.class" % tag, "|".join(shapes), "class", ln, "bytes vs word"))
         elif tag.startswith("T") and len(tag) == 5:
             b, w = int(d.get("b", "0")), int(d.get("w", "0"))
-            # the controls: 0x60 one bus cycle (minus_term, /AUDIT W0060), 0x0A two (split)
             ctl = {x["tag"]: int(x["kv"].get("w", "0")) - int(x["kv"].get("b", "0")) for x in rows
                    if x["tag"] in ("T0060", "T000A")}
             dd = w - b
@@ -1573,13 +1606,6 @@ def audit2(cap):
     return txt, exp
 
 
-# ----------------------------------------------------------------------------- XE10V: /MISAL
-# /MISAL's windows (sec_misal.inc): _A starts MS_ADELAY ARTIC ticks after the VSYNC fall, _V at
-# the VSYNC rise. The raster is the 24 kHz SYNC block RASTER_LINES cites: from the rise, 8 lines
-# of VSYNC and the 25-line back porch are blank (33 lines); from the fall, 25 blank lines, then
-# the 400 active ones. The core's Xe10 store table (pc9821_gvram_arb.sv) prices a misaligned
-# word one period inside a dword and two across a dword boundary: MS_TABLE is that prediction,
-# printed beside the measured ratio; the capture, not this constant, is the evidence.
 MS_ADELAY = 614
 MS_VBLANK_LINES = 8 + 25
 MS_ACTIVE_END_LINES = 25 + 400
@@ -1628,7 +1654,6 @@ def misal(cap):
             if (num(r["kv"]["sync_to"]) or 0) > 0:
                 cap.flag(r["line"], "SYNC-TIMEOUT", "sync_to=%s: some windows started unsynced" %
                          r["kv"]["sync_to"])
-    # the windows against the raster
     for r in R:
         ph = r["tag"].rsplit("_", 1)[-1]
         longest = max(r["art"][2], r["ctl_art"][2])
@@ -1685,7 +1710,6 @@ def misal(cap):
                     mode, ph, b0, b1, b1 / b0))
                 exp.append(("%s.bl0_ns_per_word" % base, "%.1f" % b0, "ns", w["BL0"][1], "pit/20"))
                 exp.append(("%s.bl1_ns_per_word" % base, "%.1f" % b1, "ns", w["BL1"][1], "pit/20"))
-    # graphics on against off, per shape
     for mode in MS_MODES:
         for k in ("W0", "W1", "W3", "B0", "D0", "SW1", "MW1"):
             o, a, v = (val("%s_%s_%s" % (mode, k, ph)) for ph in ("O", "A", "V"))
@@ -1695,11 +1719,6 @@ def misal(cap):
     return txt, exp
 
 
-
-# ----------------------------------------------------------------------------- XE10W: /MISAL2
-# /MISAL2's tags are <FAMILY>_<K>[_<PHASE>] (sec_misal2.inc): K is the access's byte offset, the
-# K = 0 row (IOOW: K = 4, the aligned word OUT) is the family's base. What the core charges for
-# each class is the same row of a core capture of this binary: in a comparison both are printed.
 M2_TAG = re.compile(r"^([A-Z]+)_(\d+)(?:_([OAV]))?$")
 M2_BASE = {"IOOW": 4, "IOOB": None, "IOIB": None, "BLSS": None}
 M2_WHAT = {
@@ -1776,18 +1795,6 @@ def misal2(cap):
     return txt, exp
 
 
-# ----------------------------------------------------------------------------- XE10X: /RDLAT
-# /RDLAT's tags are <FAMILY>_<MODE><PHASE> (sec_rdlat.inc): MODE 24 = 640x400 at 24 kHz, 31 = 640x400
-# at 31 kHz, 48 = the 640x480 256-colour mode; PHASE as /MISAL. Every swept row is a nop sweep; the
-# question is whether the CPU work between two accesses ADDS to the access (latency: the CPU waits
-# for each access) or HIDES inside it (rate: the next access waits out a period the work overlaps).
-# With g(k) the ns per access at nop k (PIT median) and c(k) the control's, the work added by the
-# nops is c(k) - c(0) and the part of it the access hid is h(k) = (c(k) - c(0)) - (g(k) - g(0)).
-# A latency access hides nothing (h = 0 at every k); a rate access hides the work up to its period
-# (h climbs with k until the knee, then stays at the period less the shell and the issue cost).
-# hidden_frac is the largest h over the access's own cost a0 = g(0) - c(0): about 0 for latency,
-# towards 1 for rate. The verdict bands are wide on purpose: the two models differ by the whole
-# access (hundreds of ns against a PIT resolution of 0.8 ns per access at n = 512).
 RD_TAG = re.compile(r"^([A-Z]+)_(24|31|48)([OAV])$")
 # Raster geometry per mode: (lines per frame, blank lines from the VSYNC rise = VS + VBP, lines
 # from the VSYNC fall to the last active line = VBP + AL), from the BIOS's GDC SYNC blocks as
@@ -1797,8 +1804,6 @@ RD_TAG = re.compile(r"^([A-Z]+)_(24|31|48)([OAV])$")
 #   48  gdcslavesync "31-H" {0x02,0x4e,0x4b,0x0c,0x83,0x06,0xe0,0x95}: VS 2, VFP 6, AL 480, VBP 37
 #       (the master's "31-480:25" block, AL 475 VFP 11 VBP 37, ends its VSYNC on the same line)
 RD_GEOM = {"24": (440, 33, 425), "31": (449, 36, 434), "48": (525, 39, 517)}
-# ARTIC ticks per frame: the measured 24 and 31 kHz frames (NOM_FRAMES), 525 lines at the 31 kHz
-# line rate for 48.
 RD_FRAME = {"24": NOM_FRAMES[0], "31": NOM_FRAMES[1], "48": NOM_FRAMES[1] * 525 / 449}
 RD_WHAT = {
     "GRW": "GVRAM word load", "GRD": "GVRAM dword load", "GW": "GVRAM word store",
@@ -1807,7 +1812,7 @@ RD_WHAT = {
     "XCW": "text code store, off-screen", "XCRS": "text code load, on screen",
     "XCWS": "text code store, on screen", "XARS": "text attr load, on screen",
     "XAWS": "text attr store, on screen", "PKR": "PEGC packed word load", "PKW": "PEGC packed word store"}
-RD_LAT, RD_RATE = 0.2, 0.5            # hidden_frac at or below: LATENCY; at or above: RATE
+RD_LAT, RD_RATE = 0.2, 0.5
 
 
 def rd_shape(pts):
@@ -1896,7 +1901,6 @@ def rdlat(cap):
                    "hid %6.1f ns at k%d, %.2f of the access -> %s" % (
                        fam, mode, ph, RD_WHAT.get(fam, ""), sh["g0"], sh["a0"], sh["kmax"], sh["gmax"],
                        sh["cmax"], sh["h"], sh["hk"], sh["frac"], sh["verdict"]))
-    # the raster penalty: on the active lines against the blank, per mode; each mode against 24
     for fam in RD_WHAT:
         parts = []
         for mode in ("24", "31", "48"):
@@ -1910,8 +1914,7 @@ def rdlat(cap):
     return txt, exp
 
 
-# ----------------------------------------------------------------------------- XE10Y (kit 3)
-REP_BAND = 0.03                      # a row whose passes spread more than this is flagged
+REP_BAND = 0.03
 
 
 @analyser
@@ -1956,7 +1959,7 @@ def _state_rows(cap, sec):
     return out
 
 
-PK_FACTOR_BAND = 0.05                # two figures that differ by more than this differ
+PK_FACTOR_BAND = 0.05
 
 
 def _k0(cap, sec, tag):
@@ -2018,7 +2021,6 @@ def pkab(cap):
         a, b = st["PKW_0_M1"][0], st["PKW_R1"][0]
         dif = [k for k in a if k not in ("row", "since_pegc") and a.get(k) != b.get(k)]
         txt.append("M and R state before their PKW rows differs in: %s" % (", ".join(dif) or "nothing"))
-    # the verdict
     v = []
     pm, pr = m.get("PKW_0_M"), m.get("PKW_R")
     if pm and pr:
@@ -2039,8 +2041,6 @@ def pkab(cap):
     if fl and fh and _differ(fl, fh):
         v.append("THE DESTINATION: DI=0 %.1f, DI=4000 %.1f" % (fl, fh))
     c, n, d = m.get("PKW_C"), m.get("PKW_N"), m.get("PKW_D")
-    # with CR0.CD set the loop's own code is fetched uncached too and shares the bus with the
-    # stores, so the cache-off figure is compared on the net (the row less its control) as well
     def k0net(tag):
         return _mean([r["pit_ns"] - r["ctl_pit_ns"] for r in getattr(cap, "all_rows", cap.rows)
                       if r["sec"] == "PKAB" and r["kind"] == "R" and re.fullmatch(tag + r"\d", r["tag"])
@@ -2075,12 +2075,12 @@ def pkab(cap):
 
 
 CELLS_TAG = re.compile(r"^([A-Z]+)_(31|2P|3P|48)([AV])$")
-CELLS_MODE = {"31": "31", "2P": "24", "3P": "31", "48": "48"}     # the raster geometry each runs on
+CELLS_MODE = {"31": "31", "2P": "24", "3P": "31", "48": "48"}
 
 
 @analyser
 def cells(cap):
-    """/CELLS (item 197): per row FAM_<MODE><PH> the nop-0 ns, the net and the sweep's shape
+    """/CELLS (item 151): per row FAM_<MODE><PH> the nop-0 ns, the net and the sweep's shape
     (rd_shape, as /RDLAT), the X B8 and X APER rows."""
     R = [r for r in cap.rows if r["sec"] == "CELLS" and r["kind"] == "R" and not r.get("refused")]
     X = [r for r in cap.rows if r["sec"] == "CELLS" and r["kind"] in ("X", "P")]
@@ -2242,12 +2242,9 @@ def k3m(cap):
             if d.get("w54"):
                 txt.append("IDENT cmd=%s: current geometry (words 53-56) %s cyl %d heads %d sectors %d" % (
                     d.get("cmd"), d.get("w53"), int(d["w54"], 16), int(d["w55"], 16), int(d["w56"], 16)))
-    # PIT retention: the one-byte write's time against its two candidate counts' controls
     for case, keep, zero, what in (("L1234_56", "C1256", "C0056", "an LSB-only write"),
                                    ("M12F0_01", "C01F0", "C0100", "an MSB-only write")):
         if case in pit and keep in pit and zero in pit:
-            # the read-back status's OUT bit when the PIT answers the read-back command, else
-            # the master IRR bit 0 (both polled in the same loop; 65535 = not seen in 10 ms)
             src = 0 if all(pit[c][0] not in (None, 0xFFFF) for c in (case, keep, zero)) else 1
             t, k, z = pit[case][src], pit[keep][src], pit[zero][src]
             if None in (t, k, z) or 0xFFFF in (t, k, z):
@@ -2257,6 +2254,579 @@ def k3m(cap):
             txt.append("PIT %s: %s ticks (%s) against %s (kept) and %s (zeroed) -> %s" % (
                 what, t, "OUT" if src == 0 else "IRR", k, z, verdict))
             exp.append(("K3M.PIT.%s" % case, verdict.split()[0], "class", pit[case][3], "X PIT"))
+    return txt, exp
+
+
+def oq_samples(v):
+    """/OPNIRQ s= -> [{ext, w29, w27, w110, st, xs, irr, isr}] (a shadow never written: None)."""
+    out = []
+    for tok in (v or "").split(","):
+        if ":" not in tok:
+            continue
+        sh, rd = tok.split(":", 1)
+        a, b = sh.split("."), rd.split(".")
+        if len(a) != 4 or len(b) != 4:
+            raise ValueError("OPNIRQ sample %r" % tok)
+        d = {"ext": int(a[0])}
+        for k, x in zip(("w29", "w27", "w110"), a[1:]):
+            d[k] = None if x == "--" else int(x, 16)
+        for k, x in zip(("st", "xs", "irr", "isr"), b):
+            d[k] = int(x, 16)
+        out.append(d)
+    return out
+
+
+def oq_rows(cap):
+    rows = {}
+    for r in cap.rows:
+        if r["sec"] == "OPNIRQ" and r["kind"] == "X":
+            d = dict(r["kv"])
+            d["S"] = oq_samples(d.get("s"))
+            d["line"] = r["line"]
+            rows.setdefault(r["tag"], []).append(d)
+    return rows
+
+
+def oq_ir(smp, i):
+    """IRQ12's level in sample i (the slave IRR bit 4); None when the row has no such sample."""
+    return None if i >= len(smp) else bool(smp[i]["irr"] & 0x10)
+
+
+def oq_verdicts(rows):
+    """(key, verdict, why) for each question /OPNIRQ separates; see sec_opnirq.inc."""
+    out = []
+
+    def ns(tag):
+        return [num(d.get("n")) for d in rows.get(tag, [])]
+
+    def got(tag):                       # every trial entered (n >= 1)
+        v = ns(tag)
+        return bool(v) and all(x is not None and x >= 1 for x in v)
+
+    def none(tag):
+        v = ns(tag)
+        return bool(v) and all(x == 0 for x in v)
+
+    def st(tag):
+        return "/".join("-" if x is None else str(x) for x in ns(tag))
+
+    tv = ("00", "01", "02", "03", "08", "1C", "1F")
+    if all("T" + v in rows for v in tv):
+        on, off = ("01", "03", "1F"), ("00", "02", "08", "1C")
+        why = " ".join("29=%s:n=%s" % (v, st("T" + v)) for v in tv)
+        if all(got("T" + v) for v in on) and all(none("T" + v) for v in off):
+            out.append(("tagate", "GATE", "0x29 bit 0 gates timer A's request (YM2608-LLE, ymfm, qemu-pc98); " + why))
+        elif all(got("T" + v) for v in tv):
+            out.append(("tagate", "NO-GATE", "timer A interrupts whatever 0x29 (NP2kai); " + why))
+        else:
+            out.append(("tagate", "MIXED", why))
+    if all(t in rows for t in ("CA", "CB", "CC", "CO")):
+        why = "CA=%s CB=%s CC=%s CD=%s CO=%s" % (st("CA"), st("CB"), st("CC"), st("CD"), st("CO"))
+        if none("CO"):
+            v = "CLOSED-BLOCKS"
+        elif got("CA") and none("CB") and none("CC"):
+            v = "DROPPED"
+        elif none("CA") and got("CB") and none("CC"):
+            v = "TAKEN"
+        elif all(got(t) for t in ("CA", "CB", "CC")):
+            v = "NO-GATE"
+        else:
+            v = "MIXED"
+        out.append(("closed29", v, "0x29 written closed: " + why))
+        if "CD" in rows:
+            out.append(("reopen29", "NOT-REPLAYED" if got("CD") else "REPLAYED" if none("CD") else "MIXED",
+                        "a closed 0x29 <- 00 after 1F, then reopened: n=%s" % st("CD")))
+    if "TM1D" in rows and "T1F" in rows:
+        sts = [d["S"][1]["st"] if len(d["S"]) > 1 else None for d in rows["TM1D"]]
+        v = ("MASKS" if none("TM1D") and all(x is not None and not x & 1 for x in sts) else
+             "NO-MASK" if got("TM1D") else "MIXED")
+        out.append(("tm110", v, "0x110 = 1D (timer A's mask bit) with 0x29 = 1F: n=%s st=%s (1C: n=%s)" % (
+            st("TM1D"), "/".join("-" if x is None else "%02X" % x for x in sts), st("T1F"))))
+    if "SE0" in rows:
+        lv = [oq_ir(d["S"], 2) for d in rows["SE0"]]
+        v = ("FLAG-HOLDS" if all(lv) and got("SE0") else
+             "ENABLE-GATES" if not any(lv) and none("SE0") else "MIXED")
+        out.append(("enable27", v, "timer A's flag up, then 0x27 <- 00: line %s n=%s (0x27 <- 04: n=%s)" % (
+            "/".join(str(int(bool(x))) for x in lv), st("SE0"), st("SE4"))))
+    if "SG" in rows:
+        a = [oq_ir(d["S"], 1) for d in rows["SG"]]
+        b = [oq_ir(d["S"], 2) for d in rows["SG"]]
+        if all(a):
+            v = "NO-GATE"
+        elif not any(a) and all(b):
+            v = "LEVEL"
+        elif not any(a) and not any(b):
+            v = "NO-RISE"
+        else:
+            v = "MIXED"
+        out.append(("gatelate", v, "flag up with 0x29 = 00 (line %s), then 0x29 <- 01 (line %s), n=%s" % (
+            "/".join(str(int(bool(x))) for x in a), "/".join(str(int(bool(x))) for x in b), st("SG"))))
+    if "SR" in rows:
+        sts = [d["S"][2]["st"] if len(d["S"]) > 2 else None for d in rows["SR"]]
+        v = ("RESETS-TA" if all(x is not None and not x & 1 for x in sts) else
+             "KEEPS-TA" if all(x is not None and x & 1 for x in sts) else "MIXED")
+        out.append(("reset110", v, "0x110 <- 80 with timer A's flag up: st=%s n=%s" % (
+            "/".join("-" if x is None else "%02X" % x for x in sts), st("SR"))))
+    ta_gated = any(k == "tagate" and v == "GATE" for k, v, _ in out)
+    for tag in ("RN29", "R29", "R08", "R1F", "R03", "RM08", "RM1C", "RE29", "RE1F"):
+        if tag not in rows:
+            continue
+        cls = []
+        for d in rows[tag]:
+            S = d["S"]
+            if len(S) < 3:
+                cls.append("SHORT")
+                continue
+            xs, op, cl = S[1]["xs"], oq_ir(S, 1), oq_ir(S, 2)
+            rise, n0, n = d.get("rise") not in (None, "-"), num(d.get("n0")), num(d.get("n"))
+            if tag == "R08" and ta_gated:
+                cls.append("HOLD" if op and cl else "H1" if op else
+                           "NOT-ON-LINE" if xs & 0x08 else "H2")
+            elif tag in ("R03", "RM08", "RM1C"):        # controls: BRDY not enabled or masked
+                cls.append("LOW" if not op and not cl and rise else "HELD")
+            elif op and cl and not rise and n == 0:
+                cls.append("HOLD")
+            elif op and not cl and rise:
+                cls.append("H1")
+            elif not op and not xs & 0x08 and rise:
+                cls.append("H2")
+            elif not op and xs & 0x08 and rise:
+                cls.append("NOT-ON-LINE")
+            elif op and cl and rise:
+                cls.append("H4")
+            else:
+                cls.append("OTHER")
+        v = cls[0] if len(set(cls)) == 1 else "MIXED"
+        d0 = rows[tag][0]["S"]
+        out.append(("brdy." + tag, v, "%s: xs_open=%s line open/closed=%s/%s n0=%s rise=%s n=%s (%s)" % (
+            tag, "%02X" % d0[1]["xs"] if len(d0) > 1 else "-",
+            int(bool(oq_ir(d0, 1))), int(bool(oq_ir(d0, 2))), rows[tag][0].get("n0"),
+            rows[tag][0].get("rise"), rows[tag][0].get("n"), "/".join(cls))))
+    if "RO29" in rows:
+        d = rows["RO29"]
+        v = ("HOLD" if all(x.get("rise") == "-" for x in d) and none("RO29") else
+             "EDGE" if all(x.get("rise") != "-" for x in d) and got("RO29") else "MIXED")
+        out.append(("brdy.RO29", v, "extension open throughout: line open=%s rise=%s n=%s" % (
+            "/".join(str(int(bool(oq_ir(x["S"], 1)))) for x in d), "/".join(x.get("rise", "-") for x in d), st("RO29"))))
+    if "HRE" in rows:
+        d = rows["HRE"]
+        re_ = [oq_ir(x["S"], 4) for x in d]
+        v = "CLOSE-DROPS" if all(re_) else "CLOSE-KEEPS" if not any(re_) else "MIXED"
+        out.append(("closedrop", v, "after an EOI-only entry, closed then reopened: line at reopen %s" % (
+            "/".join(str(int(bool(x))) for x in re_))))
+    if "RV08" in rows:
+        v = ("CLEARED" if all(x == 1 for x in ns("RV08")) else
+             "RETURNS" if all(x is not None and x >= 32 for x in ns("RV08")) else "MIXED")
+        out.append(("brdyidle", v, "idle BRDY on the line, the handler's 0x110 <- 80 each entry: n=%s" % st("RV08")))
+    return out
+
+
+GV_SEED = ("A55A", "C33C", "6996")      # /PSEED, planes 0-2 in byte order (sec_gvst.inc gs_seed)
+
+
+def gv_dump(d):
+    """X GVST PAT/EGC row -> (planes 0-3 as bytes, the dump at 0x0F04-05 of planes 0-2 in byte order)."""
+    pl = [bytes.fromhex(d["p%d" % p]) for p in range(4)]
+    if any(len(x) != 16 for x in pl):
+        raise ValueError("a plane is not 16 bytes")
+    return pl, tuple(pl[p][4:6].hex().upper() for p in range(3))
+
+
+def gv_site(p, off):
+    """The fill's two bytes at 0x0F00+off of plane p (sec_gvst.inc gs_fill: p*40h+i)."""
+    return bytes((p * 0x40 + off, p * 0x40 + off + 1)).hex().upper()
+
+
+def gv_name(dump):
+    """Name a dump: the fill offset all three planes were loaded from, the seed, or per plane."""
+    for off in range(15):
+        if all(dump[p] == gv_site(p, off) for p in range(3)):
+            return "site+%X" % off
+    if dump == GV_SEED:
+        return "seed"
+    out = []
+    for p in range(3):
+        w = dump[p]
+        nm = next(("+%X" % o for o in range(15) if w == gv_site(p, o)), None)
+        out.append(nm or ("zero" if w == "0000" else "ones" if w == "FFFF" else w))
+    return "/".join(out)
+
+
+GV_ASK = {
+    "PW8": ("site+8", "a write with ope[9:8]=10 loads the destination", "does NOT load the destination"),
+    "PWC": ("site+C", "the load follows the latest store's address", "does not follow the store's address"),
+    "PRC": ("site+A", "a compare read (ope 3100) loads all planes", "a compare read does NOT load all planes"),
+    "PR00": ("site+8", "a read with ope[9:8]=00 does not load", "a read with ope[9:8]=00 LOADS"),
+    "PW11": ("site+8", "ope[9:8]=11 does not load on a write", "ope[9:8]=11 LOADS on a write"),
+    "PR11": ("site+8", "ope[9:8]=11 does not load on a read", "ope[9:8]=11 LOADS on a read"),
+    "PEM": ("site+8", "the EGC off and on keeps the register", "the EGC off and on CHANGES the register"),
+    "P6A": ("site+8", "0x6A 04/05 keeps the register", "0x6A 04/05 CHANGES the register"),
+    "P7C": ("site+8", "0x7C 00/80 keeps the register", "0x7C 00/80 CHANGES the register"),
+    "PFG0": ("site+8", "FG written while fgbg 14:13=00 leaves the register", "FG written while 00 CHANGES the register"),
+    "PBG0": ("site+8", "BG written while 00 leaves the register", "BG written while 00 CHANGES the register"),
+    "PFG2": ("site+8", "the old G00 FG/BG setup leaves the register", "the old G00 FG/BG setup CHANGES the register"),
+    "PMK": ("site+8", "MASK written while 11 leaves the register", "MASK written while 11 CHANGES the register"),
+    "PAC": ("site+8", "0x4A0/0x4AC/0x4AE writes leave the register", "0x4A0/0x4AC/0x4AE writes CHANGE the register"),
+    "PPRS": ("site+8", "NP2kai's reset values written leave the register", "the reset values written CHANGE the register"),
+}
+
+
+@analyser
+def gvst(cap):
+    """/GVST pattern register rows (X GVST PAT) and the preloaded EGC G00 row."""
+    X = [r for r in cap.rows if r["sec"] == "GVST" and r["kind"] == "X"]
+    pat = [r for r in X if r["tag"] == "PAT"]
+    txt, exp = [], []
+    dumps = {}
+    for r in pat:
+        cfg = r["kv"]["cfg"]
+        pl, dump = gv_dump(r["kv"])
+        dumps.setdefault(cfg, (dump, pl, r["line"]))
+        nm = gv_name(dump)
+        exp.append(("GVST.PAT.%s" % cfg, "/".join(dump), "bytes", r["line"], "X PAT p0-p2 0x0F04"))
+        note = ""
+        if cfg in GV_ASK:
+            want, yes, no = GV_ASK[cfg]
+            note = yes if nm == want else no
+        elif cfg == "PWB":
+            ok = all(dump[p] == gv_site(p, 8)[:2] + gv_site(p, 10)[2:] for p in range(3))
+            note = ("a byte write at an odd address loads the high lane only" if ok else
+                    "a byte write at 0x0F0B does not load its lane alone")
+        elif cfg == "PRB":
+            ok = all(dump[p] == gv_site(p, 8)[:2] + gv_site(p, 10)[2:] for p in range(3))
+            note = ("a byte compare read loads its lane only" if ok else
+                    "a byte compare read at 0x0F0B does not load its lane alone")
+        elif cfg == "PWM":
+            before = nm == "site+C"
+            after = all(dump[p] in (gv_site(p, 8)[:2] + gv_site(p, 0xC)[2:],
+                                    gv_site(p, 0xC)[:2] + gv_site(p, 8)[2:]) for p in range(3))
+            note = ("a write loads before the operation (MASK 00FF left the fill)" if before else
+                    "a write loads AFTER the operation (one lane holds the earlier register)" if after else
+                    "a write under MASK 00FF does NOT load" if nm == "site+8" else
+                    "a write under MASK 00FF: neither before, after nor no load")
+        elif cfg in ("PFG1", "PBG1"):
+            col = ("FFFF", "0000", "0000") if cfg == "PFG1" else ("0000", "FFFF", "FFFF")
+            note = ("%s written while selected leaves the register" % cfg[1:3] if nm == "site+8" else
+                    "%s written while selected LOADS the register with its colour" % cfg[1:3] if dump == col else
+                    "%s written while selected CHANGES the register" % cfg[1:3])
+        elif cfg == "PRN1":
+            sel = (dump[0] == gv_site(0, 8) and dump[1] == gv_site(1, 0xC) and dump[2] == gv_site(2, 8))
+            note = ("a normal read loads only the selected plane (1), as EGCREAD.CSV RD02_PAT_S1" if sel else
+                    "a normal read loads ALL planes (NP2kai egc_readword)" if nm == "site+C" else
+                    "a normal read: neither the selected plane nor all planes")
+        if cfg in ("PW8", "PWC"):
+            off = 8 if cfg == "PW8" else 0xC
+            after = tuple(pl[p][off:off + 2].hex().upper() for p in range(3))
+            fill = tuple(gv_site(p, off) for p in range(3))
+            note += "; the store left %s (%s)" % ("/".join(after), "load before the operation, NP2kai "
+                                                  "egc_writeword" if after == fill else "NOT the fill: the "
+                                                  "store wrote the earlier register")
+            exp.append(("GVST.PAT.%s.store_left" % cfg, "/".join(after), "bytes", r["line"], "X PAT"))
+        txt.append("PAT %-5s dump %s -> %s%s" % (cfg, "/".join(dump), nm, ("  " + note) if note else ""))
+    if "AF1" in dumps:
+        af = dumps["AF1"][0]
+        v = ("SEED (the /PSEED value: nothing since that run cleared the register)" if af == GV_SEED else
+             "ZERO" if af == ("0000",) * 3 else gv_name(af))
+        txt.append("VERDICT as found: %s" % v)
+        exp.append(("GVST.PAT.asfound", v.split()[0], "class", dumps["AF1"][2], "X PAT AF1"))
+        if "G00A" in dumps:
+            same = dumps["G00A"][0] == af
+            txt.append("VERDICT the old G00 shape (FG/BG first) %s the as-found register" %
+                       ("reads" if same else "does NOT read"))
+    if "AF2" in dumps and "PPRS" in dumps:
+        txt.append("VERDICT a dump %s the register (AF2 %s PPRS)" % (
+            "keeps" if dumps["AF2"][0] == dumps["PPRS"][0] else "CHANGES",
+            "=" if dumps["AF2"][0] == dumps["PPRS"][0] else "!="))
+    for r in X if pat else []:
+        if r["tag"] == "EGC" and "G00" in r["text"].split()[3:4]:
+            _, dump = gv_dump(r["kv"])
+            nm = gv_name(dump)
+            txt.append("EGC G00 after the 0x0F08 load: %s -> %s (%s)" % (
+                "/".join(dump), nm, "the pattern feed writes the register" if nm == "site+8" else
+                "NOT the loaded register"))
+            exp.append(("GVST.EGC.G00", "/".join(dump), "bytes", r["line"], "X EGC G00"))
+    return txt, exp
+
+
+def drs_hist(v):
+    """`len:count,...` or `-` -> {len: count}"""
+    if v in ("", "-"):
+        return {}
+    out = {}
+    for t in v.split(","):
+        a, b = t.split(":")
+        out[int(a)] = int(b)
+    return out
+
+
+@analyser
+def opnirq(cap):
+    """/OPNIRQ: the -86 board's interrupt line (sec_opnirq.inc); the IRQS LAT_IRQ12 timeout and OPNAXG."""
+    rows = oq_rows(cap)
+    if not rows:
+        return [], []
+    txt, exp = [], []
+    if "COLD" in rows:
+        d = rows["COLD"][0]
+        S = d["S"]
+        txt.append("COLD: closed st=%s line=%s; open xs=%s; after 0x110 <- 80 st=%s xs=%s; timer flags back "
+                   "after wa=%s wb=%s ticks; LAT_IRQ12 closed: rise=%s n0=%s" % (
+                       "%02X" % S[0]["st"] if S else "-", int(bool(oq_ir(S, 0))),
+                       "%02X" % S[1]["xs"] if len(S) > 1 else "-", "%02X" % S[2]["st"] if len(S) > 2 else "-",
+                       "%02X" % S[2]["xs"] if len(S) > 2 else "-", d.get("wa"), d.get("wb"),
+                       d.get("rise"), d.get("n0")))
+        if len(S) > 1:
+            exp.append(("OPNIRQ.COLD.xs_open", "%02X" % S[1]["xs"], "hex", d["line"], "X COLD s[1]"))
+        exp.append(("OPNIRQ.COLD.lat_rise", "no" if d.get("rise") == "-" else "yes", "class", d["line"], "X COLD rise"))
+    for key, v, why in oq_verdicts(rows):
+        txt.append("%-14s %-12s %s" % (key, v, why))
+        tag = key.split(".", 1)[1] if "." in key else None
+        line = rows[tag][0]["line"] if tag in rows else min(r[0]["line"] for r in rows.values())
+        exp.append(("OPNIRQ.verdict." + key, v, "class", line, "oq_verdicts"))
+    for tag, ds in rows.items():
+        exp.append(("OPNIRQ.%s.n" % tag, "/".join(d.get("n", "-") for d in ds), "count", ds[0]["line"], "X n"))
+        exp.append(("OPNIRQ.%s.line" % tag, "".join(str(int(bool(s["irr"] & 0x10))) for s in ds[0]["S"]),
+                    "bits", ds[0]["line"], "X s irr bit 4, trial 1"))
+    return txt, exp
+
+
+@analyser
+def rast2(cap):
+    """/RAST2: the H60/HA0 run totals and the DRS spacing sweep of status bit 0."""
+    X = [r for r in cap.rows if r["sec"] == "RAST2" and r["kind"] == "X"]
+    txt, exp = [], []
+    for r in X:
+        if r["tag"] in ("H60_1", "H60_0", "HA0_1", "HA0_0"):
+            h = drs_hist(",".join(t for t in r["text"].split()[3:]))
+            n = sum(h.values())
+            txt.append("%s: %d runs, %s of length 1" % (r["tag"], n, "%.3f" % (h.get(1, 0) / n) if n else "-"))
+    groups = {}
+    for r in X:
+        if r["tag"] != "DRS":
+            continue
+        d = r["kv"]
+        key = (d["cfg"], d["port"], d["ph"])
+        reads, art, pit, tr = int(d["reads"]), int(d["art"]), int(d["pit"]), int(d["tr"])
+        h1, h0 = drs_hist(d["h1"]), drs_hist(d["h0"])
+        groups.setdefault(key, []).append(dict(reads=reads, art=art, pit=pit, tr=tr, h1=h1, h0=h0,
+                                               raw=d.get("raw", ""), line=r["line"]))
+    res = {}
+    for key, ws in groups.items():
+        cfg, port, ph = key
+        reads = sum(w["reads"] for w in ws)
+        ns = sum(w["art"] for w in ws) * TICK_NS / reads
+        pit_ns = sum(w["pit"] for w in ws) * 1e9 / (ratio_of(cap) * ARTIC_HZ) / reads
+        runs = {}
+        for w in ws:
+            for h in (w["h1"], w["h0"]):
+                for k, c in h.items():
+                    runs[k] = runs.get(k, 0) + c
+        n = sum(runs.values())
+        tr = [w["tr"] for w in ws]
+        if all(t == 0 for t in tr):
+            cls, mean = "CONSTANT", None
+        elif n and set(runs) == {1} and all(t == w["reads"] - 1 for t, w in zip(tr, ws)):
+            cls, mean = "PER-READ", 1.0
+        else:
+            mean = sum(k * c for k, c in runs.items()) / n if n else None
+            cls = "RUNS"
+        res[key] = (cls, mean, ns)
+        tag = "RAST2.DRS.%s.p%s.ph%s" % (cfg, port, ph)
+        line = ws[0]["line"]
+        exp.append((tag + ".class", cls, "class", line, "X DRS tr/h1/h0"))
+        exp.append((tag + ".ns_per_read", "%.1f" % ns, "ns", line, "art/reads"))
+        if mean is not None:
+            exp.append((tag + ".mean_run", "%.3f" % mean, "reads", line, "h1+h0"))
+        txt.append("DRS %s port=%s ph=%s: %.1f ns a read (PIT %.1f), tr=%s, %s%s" % (
+            cfg, port, ph, ns, pit_ns, "/".join(str(t) for t in tr), cls,
+            "" if mean is None or cls != "RUNS" else " mean run %.2f reads = %.0f ns half period" % (mean, mean * ns)))
+    nop = [res[k] for k in sorted(res) if k[0].startswith("N") and k[1] == "0060" and k[2] == "0"]
+    if nop:
+        d = res.get(("D00", "0060", "0"))
+        if all(c == "PER-READ" for c, _, _ in nop) and d and d[0] == "CONSTANT":
+            v = "READ-TRIGGERED"
+            why = ("bit 0 flips on every read of 0x60 at every spacing, and an unrecorded read between "
+                   "two recorded ones leaves it constant")
+        elif all(c == "PER-READ" for c, _, _ in nop):
+            v = "PER-READ-UNEXPLAINED"
+            why = "runs of 1 at every spacing, but the double read is %s" % (d[0] if d else "absent")
+        elif any(c == "RUNS" for c, _, _ in nop):
+            hp = sorted(m * ns for c, m, ns in nop if c == "RUNS" and m and m >= 1.5)
+            if len(hp) == len(nop) and hp[-1] <= 1.5 * hp[0]:
+                v = "TIMED"
+                why = ("the run length follows the spacing: half period %.0f ns (median over %d spacings, "
+                       "%.0f-%.0f)" % (hp[len(hp) // 2], len(hp), hp[0], hp[-1]))
+                exp.append(("RAST2.DRS.half_period_ns", "%.0f" % hp[len(hp) // 2], "ns", 0, "median mean_run*ns"))
+            else:
+                v = "ALIASED"
+                why = ("bit 0 changes, but mean run x read interval is not one half period across the "
+                       "spacings (%s): it toggles faster than or near the read rate; fit the per-spacing "
+                       "histograms" % ("%.0f-%.0f ns over %d of %d spacings" % (hp[0], hp[-1], len(hp), len(nop))
+                                        if hp else "no spacing gave runs of 1.5 or more"))
+        else:
+            v, why = "CONSTANT", "bit 0 did not change at any spacing"
+        between = "".join("; %s between: %s" % (w, res[(c, "0060", "0")][0])
+                          for c, w in (("S00", "a read of 0xA0"), ("F00", "an out to 0x5F"),
+                                       ("I00", "a read of 0x02"))
+                          if (c, "0060", "0") in res)
+        txt.append("VERDICT status bit 0: %s (%s)%s" % (v, why, between))
+        exp.append(("RAST2.DRS.verdict", v, "class", 0, "N00-N16 D00"))
+    return txt, exp
+
+
+IDEKI_WIN = 3072                        # sec_idekirq.inc NKI_WIN
+IDEKI_TAG = re.compile(r"^(EC|RD|RNX|EF|U1)_([01])([MIS])$")
+
+
+def ideki_sample(v):
+    """'350' -> (IRR bit 1, 0x0433 bits 0-1, status) or None for '-'."""
+    if not v or v == "-" or len(v) != 3:
+        return None
+    n = int(v[0], 16)
+    return n & 1, (n >> 1) & 3, int(v[1:], 16)
+
+
+def ideki_trial(d):
+    """One X IDEKI trial's kv -> the derived facts (times in ARTIC ticks from the command write)."""
+    pre = d.get("pre", "").split(".")
+    seq = []
+    for t in d.get("seq", "").split(","):
+        if "@" in t:
+            sv, at = t.split("@", 1)
+            smp = ideki_sample(sv)
+            if smp and at.isdigit():
+                seq.append((smp, int(at)))
+    pts = [ideki_sample(v) for v in d.get("pts", "").split(",")]
+    win = [x for x, _ in seq] + [x for x in pts if x]
+    stale = bool(int(d.get("irr1", "0"), 16) & 2)
+    p433_0 = len(pre) == 5 and bool(int(pre[3], 16) & 3)
+
+    def rise(k, low0):
+        # a 0 -> 1 edge inside the window; the first sample counts when the value was low before
+        prev = 0 if low0 else 1
+        for x, t in seq:
+            if x[k] and not prev:
+                return t
+            prev = x[k]
+        return None
+
+    def first(f):
+        return next((t for x, t in seq if f(x)), None)
+    s1, n1, n2 = ideki_sample(d.get("s1")), ideki_sample(d.get("n1")), ideki_sample(d.get("n2"))
+    t_irr, t_433 = rise(0, not stale), rise(1, not p433_0)
+    end = pts[-1] if pts else None
+    return {
+        "pre_irr": len(pre) == 5 and bool(int(pre[0], 16) & 2),
+        "stale": stale,
+        "irr": t_irr is not None or (not stale and any(x[0] for x in win)),
+        "p433": t_433 is not None or (not p433_0 and any(x[1] for x in win)),
+        "high": any(x[0] for x in win) or any(x[1] for x in win),
+        "irr_end": end[0] if end else None,
+        "t_irr": t_irr, "t_433": t_433,
+        "t_nb": first(lambda x: not x[2] & 0x80),
+        "ent": int(d.get("ent", "0")), "tent": num(d.get("tent")),
+        "s1_irr": s1[0] if s1 else None,
+        "n_irr": (n1[0] | (n2[0] if n2 else 0)) if n1 else None,
+        "n_433": (n1[1] | (n2[1] if n2 else 0)) if n1 else None,
+        "st": d.get("st"), "err": d.get("err"),
+    }
+
+
+def _med(v):
+    v = sorted(x for x in v if x is not None)
+    return v[len(v) // 2] if v else None
+
+
+@analyser
+def ideki(cap):
+    """/IDEKI: per command, nIEN and mode, whether INTRQ reached 0x0433 and the slave IRR in the
+    window (no status read in M and I), when against BSY's fall, the INT entry (I), what the
+    status read leaves (s1), what clearing nIEN leaves (n1); the S rows poll 0x064E as the old
+    /IDEK rows did, and VERDICT <cmd> status-poll compares S with M."""
+    rows = {}
+    for r in cap.rows:
+        if r["sec"] == "IDEKI" and r["kind"] == "X" and (IDEKI_TAG.match(r["tag"]) or r["tag"] == "FIN"):
+            rows.setdefault(r["tag"], []).append((r["line"], ideki_trial(r["kv"])))
+    if not rows:
+        return [], []
+    txt, exp, res = [], [], {}
+    for tag, trs in rows.items():
+        line, tr = trs[0][0], [t for _, t in trs]
+        seen = [t["irr"] or t["p433"] for t in tr]
+        m = IDEKI_TAG.match(tag)
+        if all(seen):
+            v = "yes"
+        elif not any(seen):
+            if m and m.group(2) == "1" and all(t["stale"] and t["high"] for t in tr):
+                v = "line-high"
+            elif any(t["stale"] for t in tr):
+                v = "undecided"
+            else:
+                v = "no"
+        else:
+            v = "mixed"
+        irr_n, p433_n = sum(t["irr"] for t in tr), sum(t["p433"] for t in tr)
+        held_n = sum(1 for t in tr if t["irr_end"] and not t["stale"])
+        t_irr, t_433, t_nb = (_med(t[k] for t in tr) for k in ("t_irr", "t_433", "t_nb"))
+        res[tag] = {"intrq": v, "irr_n": irr_n, "held_n": held_n, "n": len(tr)}
+        parts = ["%-6s intrq=%s (IRR %d/%d, 0x0433 %d/%d)" % (tag, v, irr_n, len(tr), p433_n, len(tr))]
+        if t_irr is not None or t_433 is not None:
+            parts.append("t_irr=%s t_433=%s t_notbusy=%s" % (t_irr, t_433, t_nb))
+            if t_irr is not None and t_nb is not None:
+                parts.append("(IRR %s BSY's fall by %d)" % ("after" if t_irr > t_nb else "at/before",
+                                                         abs(t_irr - t_nb)))
+        nst = sum(t["stale"] for t in tr)
+        if nst:
+            parts.append("IRR STILL HIGH before the command in %d/%d" % (nst, len(tr)))
+        if m and m.group(3) == "I":
+            # in the window (tent < IDEKI_WIN) or after it (the nIEN clear, the hold)
+            ents = [bool(t["ent"]) and t["tent"] is not None and t["tent"] < IDEKI_WIN for t in tr]
+            late = [bool(t["ent"]) and not w for t, w in zip(tr, ents)]
+            ev = "yes" if all(ents) else "no" if not any(ents) else "mixed"
+            lv = "yes" if all(late) else "no" if not any(late) else "mixed"
+            parts.append("INT entry in the window %s, after it %s, tent=%s" % (ev, lv, _med(t["tent"] for t in tr)))
+            exp.append(("IDEKI.%s.entry" % tag, ev, "class", line, "X ent tent"))
+            exp.append(("IDEKI.%s.entry_after" % tag, lv, "class", line, "X ent tent"))
+        s1 = sorted(set(t["s1_irr"] for t in tr if (t["irr"] or t["p433"]) and t["s1_irr"] is not None))
+        if s1:
+            parts.append("IRR after the status read=%s" % "/".join(map(str, s1)))
+            exp.append(("IDEKI.%s.irr_after_status" % tag, "/".join(map(str, s1)), "bit", line, "X s1"))
+        if m and m.group(2) == "1":
+            pend = [bool(t["n_irr"] or t["n_433"]) for t in tr if t["n_irr"] is not None]
+            pv = "yes" if pend and all(pend) else "no" if not any(pend) else "mixed"
+            parts.append("INTRQ when nIEN cleared before the status read: %s" % pv)
+            exp.append(("IDEKI.%s.pend_at_nien_clear" % tag, pv, "class", line, "X n1"))
+        parts.append("st=%s err=%s" % (tr[0]["st"], tr[0]["err"]))
+        txt.append(" ".join(parts))
+        exp.append(("IDEKI.%s.intrq" % tag, v, "class", line, "X pts/seq"))
+        for k, val in (("t_irr_med", t_irr), ("t_433_med", t_433), ("t_notbusy_med", t_nb)):
+            if val is not None:
+                exp.append(("IDEKI.%s.%s" % (tag, k), val, "ticks", line, "X seq"))
+        exp.append(("IDEKI.%s.st" % tag, tr[0]["st"], "hex", line, "X st"))
+    for c in ("EC", "RD", "RNX", "EF", "U1"):
+        m, s = res.get(c + "_0M"), res.get(c + "_0S")
+        if not m or not s:
+            continue
+        if m["intrq"] == "yes" and s["held_n"] == s["n"]:
+            vv, why = "SEES", ("the IRR stays high to the window's end through the 0x064E reads in %d/%d: "
+                               "the IRR holds the request" % (s["held_n"], s["n"]))
+        elif m["intrq"] == "yes" and s["irr_n"] == 0:
+            vv, why = "HIDES", ("INTRQ reaches the IRR with only the alternate status polled (%s_0M); "
+                                "polling 0x064E shows no IRR rise in %d trials" % (c, s["n"]))
+        elif m["intrq"] == "yes" and s["held_n"] == 0:
+            vv, why = "WITHDRAWN", ("polling 0x064E shows the IRR rise in %d/%d, never held to the window's "
+                                    "end: the status read withdraws INTRQ and the IRR follows it, so a poll "
+                                    "sees it only when its IRR read falls between the rise and the next "
+                                    "status read" % (s["irr_n"], s["n"]))
+        elif m["intrq"] == "yes":
+            vv, why = "UNDECIDED", ("the IRR is held to the window's end in %d/%d trials under polling"
+                                    % (s["held_n"], s["n"]))
+        elif m["intrq"] == "no":
+            vv, why = "NO-INTRQ", "no INTRQ at 0x0433 or the IRR, no status read, the whole window"
+        else:
+            vv, why = "UNDECIDED", "the M row is %s" % m["intrq"]
+        txt.append("VERDICT %s status-poll: %s (%s)" % (c, vv, why))
+        exp.append(("IDEKI.%s.status_poll" % c, vv, "class", rows[c + "_0M"][0][0], "M vs S"))
     return txt, exp
 
 
@@ -2323,14 +2893,11 @@ def fmt_t(cap, name, v):
     return "%s=%d/%d/%d" % (name, v[0], v[1], v[2])
 
 
-# The per-section analysers: name -> fn(cap) -> (text lines, expect tuples). report() prints each
-# one's text under its section and expect_lines() merges every one's tuples, in this order, from
-# this one list (they were a report() if-chain and a hand-kept expect list that had lost PKAB,
-# CELLS and K3M). rep_spread (the /REP passes, not a section) is added after them.
 SECTION_ANALYSERS = (
     ("OPNA2", opna2), ("OPNA3", opna3), ("AUDIT", audit), ("FDC2", fdc2), ("OPNA4", opna4),
     ("AUDIT2", audit2), ("MISAL", misal), ("MISAL2", misal2), ("RDLAT", rdlat), ("PKAB", pkab),
-    ("CELLS", cells), ("K3M", k3m),
+    ("CELLS", cells), ("K3M", k3m), ("OPNIRQ", opnirq), ("GVST", gvst), ("RAST2", rast2),
+    ("IDEKI", ideki),
 )
 
 
@@ -2354,7 +2921,7 @@ def report(cap, out=None):
         w("-- %s%s%s\n" % (s["name"], " (pass %d)" % (s["pass"] + 1) if s.get("pass") else "",
                            "" if s["closed"] else "  ** TRUNCATED (no END) **"))
         if s.get("pass"):
-            continue                        # a later /REP pass: the spread table below reads it
+            continue
         rs = [r for r in cap.rows if r["section"] is s]
         if any(r["kind"] == "R" for r in rs):
             w("   %-14s %4s %6s %10s %10s %10s %10s  %s\n" %
@@ -2445,7 +3012,7 @@ def expect_lines(cap):
             sw = cap.sweeps.get((r["sec"], r["tag"]))
             if r["nop"] == 0:
                 add(base + ".gross_ns", "%.1f" % r["gross_ns"], "ns", r["line"], "gross")
-                if not sw:      # R1: a net figure only for blocking (unswept) rows
+                if not sw:
                     add(base + ".net_ns", "%.1f" % r["net_ns"], "ns", r["line"], "net")
             if sw and r["line"] == sw["line"]:
                 if sw["flag"] not in ("NO-PLATEAU", "PLATEAU-NOT-FLAT"):
@@ -2513,8 +3080,19 @@ def compare(a, b, band, force, out=None):
     out.write("%d quantities outside +-%g%%\n" % (marked, band))
     fdc2_compare(a, b, out)
     x_compare(a, b, "AUDIT2", out)
+    x_compare(a, b, "OPNIRQ", out)
+    x_compare(a, b, "GVST", out)
+    x_compare(a, b, "RAST2", out)
+    for nm, fn in (("GVST", gvst), ("RAST2", rast2)):
+        ta, tb = fn(a)[0], fn(b)[0]
+        for x, y in zip(ta, tb):
+            out.write("%s A %s\n%s B %s%s\n" % (nm, x, nm, y, "" if x == y else "  *"))
     for t in opna4(a)[0] + opna4(b)[0]:
         out.write("OPNA4 %s\n" % t)
+    ia, ib = dict((e[0], e[1]) for e in ideki(a)[1]), dict((e[0], e[1]) for e in ideki(b)[1])
+    for k in list(ia) + [k for k in ib if k not in ia]:
+        x, y = ia.get(k, "-"), ib.get(k, "-")
+        out.write("IDEKI %-40s %10s %10s%s\n" % (k, x, y, "" if str(x) == str(y) else "  *"))
     ma, mb = misal(a), misal(b)
     m2a, m2b = misal2(a), misal2(b)
     rda, rdb = rdlat(a), rdlat(b)
@@ -2527,7 +3105,6 @@ def compare(a, b, band, force, out=None):
     return 0
 
 
-# ----------------------------------------------------------------------------- selftest
 def synth(sections, sha="0123456789abcdef", crc="DEADBEEF", imgcrc=None, args="/ALL",
           bad_sum=None, bad_done=False, done=True):
     """Build a capture with correct CRCs. sections: [(name, [body lines])]."""
@@ -2604,7 +3181,6 @@ def selftest():
           any(l.startswith("IO.R0060.net_ns 82") for l in exp))
     check("expect: source line cited", all(":%d " % 0 not in l for l in exp if "GVRAM" in l))
 
-    # ROW lines: legal, not counted as rows; a hang after one is reported with it
     rw = synth([("CAL", CAL_OK), ("IO", ["ROW IO R8_0060 port=0060"] + io +
                                   ["ROW IO R8_04A1 port=04A1"])])
     check("ROW lines: no flags, not counted", parse(rw).flags == [])
@@ -2612,30 +3188,24 @@ def selftest():
     tr = parse(rw[:cutr], "HANG.TXT")
     check("truncation names the last ROW (R8_04A1)",
           any(f[1] == "TRUNCATED" and "R8_04A1" in f[2] for f in tr.flags))
-    # truncated mid-section
     cut = clean.index(b"BEGIN:IO") + 40
     t = parse(clean[:cut] + b"\x1a\x00\x00", "TRUNC.TXT")
     check("truncation reported at IO", any(f[1] == "TRUNCATED" and "IO" in f[2] for f in t.flags)
           and "DONE-MISSING" in codes(t))
     check("truncated capture keeps earlier sections", any(s["name"] == "GVRAM" and s["closed"]
                                                            for s in t.sections))
-    # bad section sum, bad done
     check("bad section sum flagged", "SUM-BAD" in codes(parse(synth(base, bad_sum="GVRAM"))))
     check("bad DONE crc flagged", "DONE-BAD" in codes(parse(synth(base, bad_done=True))))
     check("LF-converted capture still verifies",
           parse(clean.replace(b"\r\n", b"\n")).flags == [])
-    # control mismatch
     cm = parse(synth([("IO", [rrow("IO", "R0062", 1024, 0, 900, 80, shell="1111",
                                     bshell="2222")])]))
     check("CONTROL-MISMATCH refused", "CONTROL-MISMATCH" in codes(cm) and
           all(r.get("refused") for r in cm.rows if r["kind"] == "R"))
-    # no plateau / knee not found
     np_ = parse(synth([("CAL", CAL_OK), ("GVRAM", sweep_rows("HIDDEN", 50.0, 100.0, 10.0))]))
     check("NO-PLATEAU flagged", "NO-PLATEAU" in codes(np_))
     kn = parse(synth([("CAL", CAL_OK), ("GVRAM", sweep_rows("SLOW", 1000.0, 100.0, 10.0))]))
     check("KNEE-NOT-FOUND flagged", "KNEE-NOT-FOUND" in codes(kn))
-    # the access's own issue cost: past the knee gross follows control + issue, not control
-    # (a core capture, 2026-11-01: W16 145.8 ns flat to k=8, then ctl + 33.4 ns)
     ic = parse(synth([("CAL", CAL_OK), ("GVRAM", sweep_rows("ISSUE", 145.8, 20.7, 11.1, issue=33.4))]))
     isw = ic.sweeps.get(("GVRAM", "ISSUE"))
     check("issue cost: period 145.8 ns, knee nop=8, no flag",
@@ -2647,18 +3217,15 @@ def selftest():
                        for k, c, e in ((0, 22.3, 39.7), (2, 44.5, 40.5), (4, 66.8, 40.5),
                                        (8, 110.5, 38.1), (16, 199.5, 33.4), (32, 377.5, 33.4))])]))
     check("excess wobble above the issue line: PLATEAU-NOT-FLAT", "PLATEAU-NOT-FLAT" in codes(sl))
-    # side by side refuses a different binary
     other = parse(synth(base, sha="fedcba9876543210"))
     import io as _io
     sink = _io.StringIO()
     check("side by side refuses different sha", compare(cap, other, 10, False, sink) == 2)
     check("side by side runs on same sha", compare(cap, parse(synth(base)), 10, False, sink) == 0)
-    # CAL FAIL
     cf = [l.replace("verdict=OK why=-", "verdict=FAIL why=ratio") for l in CAL_OK]
     cfc = parse(synth([("CAL", cf), ("GVRAM", gv)]))
     check("CAL FAIL marks rows untrusted", "CAL-FAIL" in codes(cfc) and
           all("UNTRUSTED" in r["flags"] for r in cfc.rows if r["kind"] == "R"))
-    # phase-misaligned VSYNC window (the probe2 W5 fencepost: 63.2 frames reported as 64)
     pm = [l if not l.startswith("P CAL VSYNC") else
           "P CAL VSYNC edges=64 art=%d pit=0 tsc=-" % round(63.2 * 5445) for l in CAL_OK]
     check("phase-misaligned VSYNC flagged", "PHASE-MISALIGNED" in codes(parse(synth([("CAL", pm)]))))
@@ -2669,7 +3236,6 @@ def selftest():
     check("'-' for an unmeasured CAL value tolerated", dc.flags == [] and dc.cal["mod"] == 65536)
     sfx = parse(synth([("EGC", [rrow("EGC", "EGCWP1", 4096, 0, 300, 100).replace("unit=w", "unit=grp")])]))
     check("suffixed tag and free unit word parsed", sfx.flags == [] and sfx.rows[0]["tag"] == "EGCWP1")
-    # image corrupt, watchdog, restore fail, fault
     check("IMAGE-CORRUPT flagged", "IMAGE-CORRUPT" in codes(parse(synth(base, imgcrc="00000000"))))
     wd = parse(synth([("EGC", ["WATCHDOG EGC elapsed=3072000",
                                "RESTORE EGC 006A was=00 now=04 kind=readback FAIL"]),
@@ -2677,12 +3243,10 @@ def selftest():
     check("WATCHDOG / RESTORE FAIL / FAULT reported",
           {"WATCHDOG", "RESTORE-FAIL", "FAULT"} <= codes(wd) and
           all("AFTER-FAULT" in r["flags"] for r in wd.rows if r["kind"] == "R"))
-    # PIT unwrap on a window longer than one PIT period
     long_ = parse(synth([("CAL", CAL_OK), ("EGC", [rrow("EGC", "RD", 16384, 0, 900, 100)])]))
     lr = [r for r in long_.rows if r["kind"] == "R"][0]
     check("PIT unwrapped past the modulus", "PIT-DISAGREE" not in lr["flags"] and
           abs(lr["pit_ns"] - lr["gross_ns"]) / lr["gross_ns"] < 0.001)
-    # stamp round trip
     img = b"\x90" * 100 + STAMP_MARK + b"0" * STAMP_LEN + (190).to_bytes(2, "little") + b"\xc3" * 50
     s1, sha, crc = stamp_bytes(img)
     s2, sha2, crc2 = stamp_bytes(s1)
@@ -2692,9 +3256,6 @@ def selftest():
     check("stamp = sha256/crc32 of the zeroed image",
           sha == hashlib.sha256(zeroed).hexdigest()[:16] and crc == "%08X" % crc32(zeroed[:190])
           and s1[j:j + 24] == (sha + crc).encode())
-    # /RASTER: the visual section's P rows. 300 frames, the split 2722 ticks after the edge
-    # (half of 5445: 220 lines, display line (407 + 220) % 440 = 187), the toggle band
-    # 1024 outs in 330 ticks (1074.2 us; 1049 ns per out = 22.1 dots)
     rs = ["STATE RASTER visual q04=00 lines_per_frame=440 vsync_line=407",
           "P RASTER SPLIT frames=300 to=0 target=2722 at_min=2722 at_max=2724 at_sum=%d "
           "dur_min=1 dur_max=2 dur_sum=450 outs=1024" % (300 * 2722 + 300),
@@ -2717,11 +3278,8 @@ def selftest():
     rx = expect_lines(rc)
     check("expect: RASTER.TOGGLE.dots_per_out 22.09",
           any(l.startswith("RASTER.TOGGLE.dots_per_out 22.09 dots") for l in rx))
-    # garbage after a valid run is tolerated only as trailing ^Z/NUL
     check("trailing ^Z/NUL tolerated", parse(clean + b"\x1a\x00", "Z").flags == [])
-    # /OPNA2: synthetic records of a YM2608 at 0x188, nothing at 0x288, a YM2203-like
-    # device at 0x088 (no ID register), timers at 18.029 us/count with a 5 us start latency
-    pc = lambda t_us: round(t_us * 2.4576)          # PIT counts at the nominal 8.000 ratio
+    pc = lambda t_us: round(t_us * 2.4576)
     o2 = ["STATE OPNA2 a460=40 imr_s=75 imr_m=00 vec60=00603673 builtin=see-run-notes",
           "X OPNA2 ID b=0188 st=00 st2=00 d=00 e=FF f=FF"]
     for e, s4 in (("0", "FF"), ("1", "00")):
@@ -2740,10 +3298,6 @@ def selftest():
            "T OPNA2 BUSY_FM30 trials=128 busy_pit=11/13/73 polls=1/1/29"]
     o2 += ["X OPNA2 B2B_SSG i=%d v1=%02X v2=%02X st=00 r0b=%02X r0c=%02X" % (
         i, 0x11 + i, 0x22 + i, 0x11 + i, 0x22 + i if i else 0x00) for i in range(8)]
-    # B2B_TMR: six trials land both loads but wait out a 29 us BUSY before the polled start
-    # (their whole-trial time is nearer 8 counts than 6: the old decoder called them
-    # "0x25 lost"; the flag-poll reads, 0.25 us each in the TMRA rows below, time 6 counts
-    # from the start write), one genuine 8-count trial and one 1022-count one.
     o2 += ["X OPNA2 B2B_TMR i=%d reads=%d pit=%d art=%d st=01" % (
         i, round((6 * 18.029 + 5) / 0.25), pc(6 * 18.029 + 5 + 29 + 4),
         round((6 * 18.029 + 38) / 3.2552)) for i in range(6)]
@@ -2800,9 +3354,6 @@ def selftest():
           any(l.startswith("OPNA2.BASE0188.id 01 hex") for l in oe) and
           any(l.startswith("OPNA2.FR_TMRA.irq_drop_us ") for l in oe) and
           any(l.startswith("OPNA2.BUSY_FM30.busy_pit_med 13 ") for l in oe))
-    # /OPNA3: BUSY_RHY18, MDRV2's six level writes back to back (the 0x18 write busy for 72
-    # PIT counts in trials 0-7, every other write clear at the first poll, writes 40 counts
-    # apart), the key pairs never busy, and the three /LISTEN phase rows.
     o3 = ["STATE OPNA3 a460=40 st=00 listen=1 vec60=00603673"]
     o3 += ["X OPNA3 BUSY_RHY18 i=%d dly=%d polls=1 pit=12" % (i, i * 37 & 127) for i in range(32)]
     o3 += ["X OPNA3 BUSY_RHY18 i=H polls_h=96,0,0,0,0,0,32,0,0 pit_h=0,96,0,0,0,0,0,0,32,0,0,0,0,0,0,0",
@@ -2850,8 +3401,6 @@ def selftest():
     check("OPNA3: expect lines carry the B2B counts and the T medians",
           any(l.startswith("OPNA3.B2B_RHYLVL.busy_writes 8/192 writes") for l in l3) and
           any(l.startswith("OPNA3.B2B_RHYLVL.busy_pit_med 12 ") for l in l3))
-    # /OPNA3 /SWEEP: steps 1-3 of the plan, the first BUSY-lengthened (fit=2), the third
-    # short of its target (fit=0); 1 PIT count = 0.4069 us at the nominal ratio.
     sw = ["STATE OPNA3 a460=40 st=00 listen=0 sweep=1 vec60=00603673",
           "I OPNA3 SWEEP_PLAN ratio_x1000=8000 from=1 to=3 gaps_us=0,4,6",
           "ROW OPNA3 SWEEP port=0188",
@@ -2887,13 +3436,41 @@ def selftest():
     sw1 = [sw[0].replace("sweep=1", "sweep=1 sd5f=1")] + sw[1:]
     sw1c = parse(synth([("CAL", CAL_OK), ("OPNA3", sw1)], args="/OPNA3 /SWEEP"), "SWEEP1.TXT")
     js1 = "\n".join(opna3(sw1c)[0])
+    swn = ["STATE OPNA3 a460=40 st=00 listen=0 sweep=1 sd5f=1 nobusy=1 vec60=00603673",
+           "I OPNA3 SWEEPN_PLAN ratio_x1000=8000 from=1 to=2 trials=3 gaps_us=0,7",
+           "X OPNA3 SWEEPN step=0 trial=1 ref=1 t=100 sd=76800 keys=2",
+           "X OPNA3 SWEEPN step=0 trial=1 ref=2 t=200000 sd=76800 keys=2",
+           "X OPNA3 SWEEPN step=1 trial=1 gap_us=0 tgt=0 pit=15 n5f=0 tries=1 fit=1 p18=1 b19=83 "
+           "pa=26 pa_pit=64 t=400000 sd=76801 keys=2",
+           "X OPNA3 SWEEPN step=1 trial=2 gap_us=0 tgt=0 pit=16 n5f=0 tries=1 fit=1 p18=1 b19=03 "
+           "pa=26 pa_pit=64 t=600000 sd=76801 keys=2",
+           "X OPNA3 SWEEPN step=1 trial=3 gap_us=0 tgt=0 pit=15 n5f=0 tries=1 fit=1 p18=1 b19=83 "
+           "pa=26 pa_pit=64 t=800000 sd=76801 keys=2",
+           "X OPNA3 SWEEPN step=2 trial=1 gap_us=7 tgt=18 pit=17 n5f=2 tries=3 fit=0 p18=1 b19=83 "
+           "pa=26 pa_pit=64 t=1000000 sd=76801 keys=2",
+           "X OPNA3 SWEEPN step=2 trial=2 gap_us=7 tgt=18 pit=19 t=1200000 keys=2",
+           "RESTORE OPNA3 PA460 was=40 now=40 kind=readback OK",
+           "RESTORE OPNA3 OPNA3_REGS was=- now=00 kind=default OK"]
+    swnc = parse(synth([("CAL", CAL_OK), ("OPNA3", swn)], args="/OPNA3 /SWEEP /NOBUSY"), "SWEEPN.TXT")
+    tn, en = opna3(swnc)
+    jn = "\n".join(tn)
+    end = dict((e[0], e[1]) for e in en)
+    check("OPNA3 SWEEPN: header, references and the trial table",
+          "SWEEPN: 2 reference and 5 gap trials (plan from=1 to=2, 3 trials a gap" in jn and
+          "ref=1 trial 1: pair 200 us apart" in jn and "ref=2 trial 1: preset alone" in jn and
+          "     1     2       MIN      6.51   16    0    0     1   1    1   03     no" in jn and
+          "     2     1         7      6.92   17   18" in jn and "SHORT of the target" in jn)
+    check("OPNA3 SWEEPN: a row without b19 is a grammar flag",
+          any("SWEEPN row without" in f[2] for f in swnc.flags))
+    check("OPNA3 SWEEPN: expect lines (median gap, BUSY at the 0x19 select)",
+          end.get("OPNA3.SWEEPN.step01.gap_us") == "6.10" and
+          end.get("OPNA3.SWEEPN.step01.busy19") == "2/3" and
+          end.get("OPNA3.SWEEPN.step02.busy19") == "1/1")
+    check("OPNA3 SWEEPN: the smallest gap and the listening guide",
+          "the smallest gap made: 6.10 us (15 PIT counts)" in jn and "0x19 data went to 0x18" in jn)
     check("OPNA3 SWEEP: sd5f=1 decodes, the rows as before",
           sw1c.flags == [] and "select-to-data: 1 `out 5Fh`" in js1 and "PRE-FIX" not in js1 and
           "     2         4      6.10   15   10" in js1)
-    # /AUDIT: synthetic records (a word read that splits, one that terminates as NP2kai's
-    # table, a PIT latch consumed by `in ax,70h`, a DMA flip-flop toggled, an unmasked IRQ0
-    # request withdrawn at every OUT0 fall, the slow handler losing it, a calendar that
-    # raises one request per tick, the master IR7 withdrawn after the slave mask)
     au = ["STATE AUDIT imr_m=7D imr_s=75 pit_order=0 magic=A55AC33C",
           "ROW AUDIT B1480 port=1480", "X AUDIT B1480 v=FF v2=FF",
           "X AUDIT W0060 b0=04 b1=FF w1=0004 w2=0004 d=FFFFFF04 b2=04",
@@ -3020,15 +3597,13 @@ def selftest():
     check("AUDIT2: in ax,7Ch two cycles, in ax,60h one",
           a2e.get("AUDIT2.T007C.cycles") == "two-cycles" and a2e.get("AUDIT2.T0060.cycles") == "one-cycle")
     check("AUDIT2: 0x72 word read AH=00 is NP2kai's minus_term", a2e.get("AUDIT2.W0072.class") == "AH=00")
-    # /MISAL (XE10V): the misaligned-word ratios, the odd-DI string row against the W1/W3
-    # mean, Rusty's row per word, and a vertical-blank window that outlasts the blank
     ms = ["STATE MISAL as_found bda054C=4F bda054D=50 p31=FF adelay=614",
           "P MISAL RASTER_G frames=8 art=43560 hi=792 to=0"]
     for tag, ns in (("RMW_W0_O", 256.0), ("RMW_W1_O", 384.0), ("RMW_W2_O", 256.0),
                     ("RMW_W3_O", 512.0), ("RMW_SW1_O", 450.0), ("RMW_BL0_O", 20 * 260.0),
                     ("RMW_BL1_O", 20 * 390.0), ("RMW_W0_A", 300.0)):
         ms.append(rrow("MISAL", tag, 50 if "BL" in tag else 1024, 0, ns, 20.0))
-    ms.append(rrow("MISAL", "RMW_W3_V", 4096, 0, 512.0, 20.0))   # 644 ticks > 33 lines
+    ms.append(rrow("MISAL", "RMW_W3_V", 4096, 0, 512.0, 20.0))
     ms.append("I MISAL sync_to=0")
     mc = parse(synth([("CAL", CAL_OK), ("MISAL", ms)]), "XE10V.TXT")
     mtxt, mexp = misal(mc)
@@ -3038,7 +3613,6 @@ def selftest():
             return abs(float(me.get(k, "nan")) - want) <= tol
         except ValueError:
             return False
-    # rrow quantizes each window to whole ARTIC ticks: 1024 stores give 3.2 ns per tick
     check("MISAL: W1/W0 and W3/W0 in periods", near_("MISAL.RMW.O.w1_over_w0", 1.5, 0.02) and
           near_("MISAL.RMW.O.w3_over_w0", 2.0, 0.02))
     check("MISAL: the odd-DI string row against the W1/W3 mean",
@@ -3049,7 +3623,6 @@ def selftest():
           me.get("MISAL.RASTER_G.frame_ticks") == "5445.0" and me.get("MISAL.RASTER_G.vsync_lines") == "8.00")
     check("MISAL: a _V window past the blank is flagged, the others are not",
           [f[1] for f in mc.flags] == ["PAST-BLANK"])
-    # /MISAL2 (XE10W): the per-family ratio to the base offset, the I/O base (K = 4)
     m2 = []
     for tag, n, ns in (("RLWH_0", 4096, 10.0), ("RLWH_1", 4096, 20.0), ("GRW_0_A", 512, 500.0),
                        ("GRW_3_A", 512, 1000.0), ("IOOW_4", 1024, 800.0), ("IOOW_3", 1024, 1600.0)):
@@ -3061,9 +3634,6 @@ def selftest():
           abs(d2.get("MISAL2.RLWH.-.k1_over_k0", 0) - 2.0) < 0.35 and
           abs(d2.get("MISAL2.GRW.A.k3_over_k0", 0) - 2.0) < 0.05 and
           abs(d2.get("MISAL2.IOOW.-.k3_over_k4", 0) - 2.0) < 0.05 and c2.flags == [])
-    # /RDLAT (XE10X): a latency-shaped read (the work adds), a rate-shaped one (the work hides
-    # until the knee), a raster row per mode, a mode whose frame is not the mode's, and a _V
-    # window that outlasts the 31 kHz blank
     rl = ["P RDLAT RASTER_24 frames=8 art=43560 hi=792 to=0",
           "P RDLAT RASTER_31 frames=8 art=35078 hi=160 to=0",
           "P RDLAT RASTER_48 frames=8 art=43560 hi=160 to=0"]
@@ -3086,7 +3656,6 @@ def selftest():
     check("RDLAT: a mode not set and a window past the 31 kHz blank are flagged",
           sorted(set(f[1] for f in rc.flags) - {"PLATEAU-NOT-FLAT", "KNEE-NOT-FOUND", "NO-PLATEAU"}) ==
           ["MODE-NOT-SET", "PAST-BLANK"] and any("RASTER_48" in f[2] for f in rc.flags if f[1] == "MODE-NOT-SET"))
-    # XE10Y (kit 3): /REP passes, the /PKAB verdict, /CELLS shapes, /K3M rows
     pk = []
     for rd in (1, 2, 3):
         pk += [rrow("PKAB", "PKW_0_M%d" % rd, 512, 0, 145.0, 13.0, shell="BDFC"),
@@ -3133,22 +3702,128 @@ def selftest():
     check("K3M: IDIV AX, the LSB-only write kept, the blank fraction",
           ke.get("K3M.IDIV.ax") == "F880" and ke.get("K3M.PIT.L1234_56") == "KEEPS" and
           abs(float(ke.get("K3M.HBL.0060.high_frac", "0")) - 0.24) < 0.01)
-    # --emit-expect carries every analyser's tuples (PKAB, CELLS, K3M and the /REP spread were
-    # computed and dropped), from the one SECTION_ANALYSERS list report() also prints from
     def expect_has(c, prefix):
         return any(l.startswith(prefix) for l in expect_lines(c))
+    def gvx(head, dump, site=None):
+        pl = []
+        for p in range(4):
+            b = bytearray(0xFF for _ in range(16)) if p == 3 else bytearray(p * 0x40 + i for i in range(16))
+            if p < 3:
+                b[4:6] = bytes.fromhex(dump[p])
+                if site:
+                    b[site[0]:site[0] + 2] = bytes.fromhex(site[1][p])
+            pl.append(b.hex().upper())
+        return "X GVST %s p0=%s p1=%s p2=%s p3=%s" % (head, *pl)
+    s8 = ("0809", "4849", "8889")
+    gl = [gvx("PAT cfg=AF1", ("0000",) * 3), gvx("PAT cfg=G00A", ("0000",) * 3),
+          gvx("PAT cfg=PW8", s8), gvx("PAT cfg=PRN1", ("0809", "4C4D", "8889")),
+          gvx("PAT cfg=PFG0", ("0000", "0000", "FFFF")), gvx("PAT cfg=PEM", s8),
+          gvx("PAT cfg=PWC", ("0C0D", "4C4D", "8C8D"), (12, s8)),
+          gvx("PAT cfg=PWM", ("080D", "484D", "888D"), (12, ("080D", "484D", "888D"))),
+          gvx("PAT cfg=PFG1", ("FFFF", "0000", "0000")), gvx("PAT cfg=PBG1", s8),
+          gvx("EGC G00 k=0", s8), "I GVST pat_asfound=0000/0000/0000 pseed=0",
+          "RESTORE GVST EGC_PAT0 was=0000 now=0000 kind=readback OK"]
+    gc = parse(synth([("CAL", CAL_OK), ("GVST", gl)]), "GVST.TXT")
+    gt = gvst(gc)[0]
+    ge = dict((e[0], e[1]) for e in gvst(gc)[1])
+    check("GVST PAT: as found zero, load on write, selected-plane read, FG-while-00 named",
+          ge.get("GVST.PAT.asfound") == "ZERO" and ge.get("GVST.PAT.PW8") == "0809/4849/8889" and
+          any("only the selected plane" in t for t in gt) and
+          any(t.startswith("PAT PFG0") and "CHANGES" in t and "0000/0000/FFFF" in t for t in gt) and
+          any(t.startswith("PAT PEM") and "keeps" in t for t in gt) and
+          any(t.startswith("PAT PWC") and "the earlier register" in t for t in gt) and
+          any(t.startswith("PAT PWM") and "AFTER the operation" in t for t in gt) and
+          any(t.startswith("PAT PFG1") and "LOADS the register" in t for t in gt) and
+          any(t.startswith("PAT PBG1") and "leaves the register" in t for t in gt) and
+          ge.get("GVST.EGC.G00") == "0809/4849/8889" and gc.flags == [])
+    gs = parse(synth([("CAL", CAL_OK), ("GVST", [gvx("PAT cfg=AF1", GV_SEED)])]), "GVST2.TXT")
+    check("GVST PAT: the /PSEED seed is recognised as found",
+          dict((e[0], e[1]) for e in gvst(gs)[1]).get("GVST.PAT.asfound") == "SEED")
+
+    def drs(cfg, h1, h0, tr, art=13, port="0060", ph=0):
+        return ["X RAST2 DRS cfg=%s w=%d port=%s ph=%d reads=4096 art=%d pit=%d tr=%d raw=4544 h1=%s h0=%s" % (
+            cfg, w, port, ph, art, art * 8, tr, h1, h0) for w in range(3)]
+    pr = []
+    for n in range(17):
+        pr += drs("N%02d" % n, "1:2047", "1:2048", 4095, art=13 + n // 4)
+    pr += drs("D00", "-", "-", 0, art=26) + drs("S00", "1:2047", "1:2048", 4095)
+    rc_ = parse(synth([("CAL", CAL_OK), ("RAST2", pr + ["X RAST2 H60_1 1:8191", "X RAST2 H60_0 1:8192"])]), "R2.TXT")
+    re2 = dict((e[0], e[1]) for e in rast2(rc_)[1])
+    check("RAST2 DRS: runs of 1 at every spacing and a constant double read -> READ-TRIGGERED",
+          re2.get("RAST2.DRS.verdict") == "READ-TRIGGERED" and
+          re2.get("RAST2.DRS.N00.p0060.ph0.class") == "PER-READ" and
+          any(t.startswith("H60_1: 8191 runs, 1.000") for t in rast2(rc_)[0]))
+    tm = []
+    for n in range(17):
+        k = 3 + (n > 8)
+        tm += drs("N%02d" % n, "%d:1000" % k, "%d:1000" % k, 2000, art=13)
+    tm += drs("D00", "2:1000", "2:1000", 2000, art=26)
+    tc_ = parse(synth([("CAL", CAL_OK), ("RAST2", tm)]), "R2T.TXT")
+    te = dict((e[0], e[1]) for e in rast2(tc_)[1])
+    check("RAST2 DRS: run lengths that follow the spacing -> TIMED with a half period",
+          te.get("RAST2.DRS.verdict") == "TIMED" and
+          abs(float(te.get("RAST2.DRS.half_period_ns", "0")) - 3 * 13 * TICK_NS / 4096) < 1)
+    al_ = []
+    for n in range(17):
+        al_ += drs("N%02d" % n, "1:900,5:50" if n % 2 else "2:700", "1:900,5:50" if n % 2 else "2:700", 1900)
+    al_ += drs("D00", "1:1000", "1:1000", 2000, art=26) + drs("I00", "1:2047", "1:2048", 4095)
+    ac_ = parse(synth([("CAL", CAL_OK), ("RAST2", al_)]), "R2A.TXT")
+    ae = dict((e[0], e[1]) for e in rast2(ac_)[1])
+    check("RAST2 DRS: run means that disagree across spacings -> ALIASED, no half period",
+          ae.get("RAST2.DRS.verdict") == "ALIASED" and "RAST2.DRS.half_period_ns" not in ae and
+          any("a read of 0x02 between: PER-READ" in t for t in rast2(ac_)[0]))
     check("expect: PKAB, CELLS, K3M and REP rows reach the .expect file",
           expect_has(pc, "PKAB.") and expect_has(cc, "CELLS.TCRWM.31A.shape LATENCY ") and
           expect_has(kc, "K3M.IDIV.ax F880 ") and expect_has(rc2, "REP.RDLAT.GRW_24A.k0.spread "))
+    def ik(tag, t, seq, n1="0D0", s1="050", irr1="10", ent=0, tent="-", pts=None, n2=None, pre433="00"):
+        return ("X IDEKI %s t=%d dev=A0 pre=10.00.00.%s.50 dr=0 irr1=%s pts=%s seq=%s ent=%d tent=%s "
+                "eat=00.00.00 w433=00 n1=%s n2=%s x1=- x2=- st=50 err=00 s1=%s s2=%s late=- words=256 "
+                "st0=50 irrf=10 clr=50 pdr=0 to=0" % (tag, t, pre433, irr1, pts or ",".join(["0D0"] * 12),
+                                                      seq, ent, tent, n1, n2 or n1, s1, s1))
+    held = ",".join(["0D0"] * 11 + ["158"])
+    mach = [ik("EC_0M", t, "0D0@3,358@300", n1="358") for t in range(3)]
+    mach += [ik("EC_0S", t, "0D0@3,058@300") for t in range(3)]
+    mach += [ik("EC_0I", t, "0D0@3,058@300", n1="058", ent=1, tent="301") for t in range(3)]
+    mach += [ik("EC_1M", t, "0D0@3,058@300", n1="058", n2="358") for t in range(3)]
+    mach += [ik("EC_1I", t, "0D0@3,058@300", n1="358", ent=1, tent="3080") for t in range(3)]
+    mach += [ik("U1_0M", t, "000@3", irr1="12") for t in range(3)]
+    mach += [ik("RD_0M", t, "1D0@3,0D0@20,358@300", irr1="12", n1="358") for t in range(3)]
+    mach += [ik("RD_0S", t, "0D0@3,158@300,058@301") for t in range(3)]
+    mach += [ik("RD_1M", t, "1D0@3", irr1="12") for t in range(3)]
+    core = [ik("EC_0M", t, "0D0@3,358@4", n1="358", s1="150") for t in range(3)]
+    core += [ik("EC_0S", t, "0D0@3,158@4", pts=held) for t in range(3)]
+    core += [ik("EC_1M", t, "0D0@3,058@4", n1="058") for t in range(3)]
+    im = parse(synth([("CAL", CAL_OK), ("IDEKI", mach)], args="/IDEKI"), "IDEKI-M.TXT")
+    ic = parse(synth([("CAL", CAL_OK), ("IDEKI", core)], args="/IDEKI"), "IDEKI-C.TXT")
+    em, ec = dict((e[0], e[1]) for e in ideki(im)[1]), dict((e[0], e[1]) for e in ideki(ic)[1])
+    check("IDEKI: INTRQ with no status read, hidden by 0x064E polling",
+          em.get("IDEKI.EC_0M.intrq") == "yes" and em.get("IDEKI.EC.status_poll") == "HIDES" and
+          em.get("IDEKI.EC_0M.t_irr_med") == 300 and em.get("IDEKI.EC_0M.t_notbusy_med") == 300)
+    check("IDEKI: the INT entry in the window, nIEN holds INTRQ, pending at the clear (n2 too)",
+          em.get("IDEKI.EC_0I.entry") == "yes" and em.get("IDEKI.EC_0I.entry_after") == "no" and
+          em.get("IDEKI.EC_1M.intrq") == "no" and em.get("IDEKI.EC_1M.pend_at_nien_clear") == "yes" and
+          em.get("IDEKI.EC_0M.irr_after_status") == "0")
+    check("IDEKI: an entry after the window (the nIEN clear) is not an entry in it",
+          em.get("IDEKI.EC_1I.entry") == "no" and em.get("IDEKI.EC_1I.entry_after") == "yes")
+    check("IDEKI: an IRR still high before the command is undecided, not no; a later rise is INTRQ",
+          em.get("IDEKI.U1_0M.intrq") == "undecided" and em.get("IDEKI.RD_0M.intrq") == "yes" and
+          em.get("IDEKI.RD_0M.t_irr_med") == 300)
+    check("IDEKI: IRR high before the command with nIEN set and no rise is line-high",
+          em.get("IDEKI.RD_1M.intrq") == "line-high")
+    check("IDEKI: polling sees the rise but the IRR is not held: WITHDRAWN, not SEES",
+          em.get("IDEKI.RD.status_poll") == "WITHDRAWN")
+    check("IDEKI: an IRR held through the polls is SEES, no pending at the nIEN clear",
+          ec.get("IDEKI.EC.status_poll") == "SEES" and ec.get("IDEKI.EC_0M.irr_after_status") == "1" and
+          ec.get("IDEKI.EC_1M.pend_at_nien_clear") == "no" and im.flags == [] and ic.flags == [] and
+          expect_has(im, "IDEKI.EC.status_poll HIDES "))
     check("every report() section analyser is in SECTION_ANALYSERS",
           {n for n, _ in SECTION_ANALYSERS} == {"OPNA2", "OPNA3", "AUDIT", "FDC2", "OPNA4", "AUDIT2",
-                                                "MISAL", "MISAL2", "RDLAT", "PKAB", "CELLS", "K3M"})
-    # an analyser runs once per capture: report() then expect_lines() must not flag twice
+                                                "MISAL", "MISAL2", "RDLAT", "PKAB", "CELLS", "K3M",
+                                                "OPNIRQ", "GVST", "RAST2", "IDEKI"})
     import io as _io
     report(mc, _io.StringIO())
     expect_lines(mc)
     check("MISAL: report + expect_lines flag PAST-BLANK once", [f[1] for f in mc.flags] == ["PAST-BLANK"])
-    # a malformed row costs its section, not the report
     bad = parse(synth([("CAL", CAL_OK), ("K3M", ["X K3M HBL port=0060 polls=2048 art=503 runs=1x,"]),
                        ("CELLS", cl)]), "BAD.TXT")
     buf = _io.StringIO()
@@ -3160,7 +3835,6 @@ def selftest():
     check("CELLS B8: a row without on_rb2 is incomplete, not 'no plane store lands'",
           any("row incomplete" in t for t in cells(b8)[0]) and
           not any("no plane store lands" in t for t in cells(b8)[0]))
-    # two captures: an integrity flag on either side is exit 1; one-capture options refused
     import os as _os
     import tempfile as _tf
     good = synth([("CAL", CAL_OK), ("CELLS", cl)])
@@ -3176,7 +3850,6 @@ def selftest():
             r_opt = main([pa, pa, "--emit-expect", _os.path.join(td, "x.expect")])
     check("two captures: clean 0, a torn one 1, --emit-expect refused 2",
           (r_same, r_torn, r_opt) == (0, 1, 2))
-    # O4_BOUNDS are copied from a capture: they must still be its T rows' min and max
     import pathlib as _pl
     src_path = _pl.Path(__file__).resolve().parents[3] / O4_BOUNDS_SRC[0]
     got = {}
@@ -3187,11 +3860,36 @@ def selftest():
             if m:
                 got[k] = (int(m.group(1)), int(m.group(2)))
     check("O4_BOUNDS match %s's start_pit min/max" % O4_BOUNDS_SRC[0], got == O4_BOUNDS)
+    def oq(tag, smp, n, rise="-", n0="-"):
+        return ["X OPNIRQ %s t=%d s=%s tf=1 rise=%s n0=%s hk=- n=%s hv=- bto=0 wa=- wb=-" % (
+            tag, t, ",".join(smp), rise, n0, n) for t in (1, 2, 3)]
+    b0 = "1.00.30.1F:00.00.00.00"
+    hi, lo = "1.29.30.00:00.08.10.00", "1.29.30.00:00.08.00.00"
+    chi, clo = "0.29.30.00:00.FF.10.00", "0.29.30.00:00.FF.00.00"
+    core_q = (sum((oq("T" + v, [b0, "1.%s.15.1C:01.01.10.00" % v], 1) for v in
+                   ("00", "01", "02", "03", "08", "1C", "1F")), []) +
+              oq("R29", [b0, hi, chi, clo], 0, "-", 1) + oq("R03", [b0, lo, clo, clo], 1, "2", 0) +
+              oq("RV08", [b0, hi, hi], 32) + oq("SE0", [b0, hi, lo], 0))
+    mach_q = (sum((oq("T" + v, [b0, "1.%s.15.1C:01.01.%s.00" % (v, "10" if v in ("01", "03", "1F") else "00")],
+                      1 if v in ("01", "03", "1F") else 0) for v in ("00", "01", "02", "03", "08", "1C", "1F")), []) +
+              oq("R29", [b0, hi, clo, clo], 1, "3", 0) + oq("R08", [b0, hi, clo, clo], 0, "-", 0) +
+              oq("RV08", [b0, hi, hi], 1) +
+              oq("SE0", [b0, hi, hi], 1))
+    vq = {}
+    for nm, rows_ in (("core", core_q), ("mach", mach_q)):
+        c = parse(synth([("CAL", CAL_OK), ("OPNIRQ", rows_)]), nm)
+        vq[nm] = dict((e[0], e[1]) for e in opnirq(c)[1]) if not c.flags else {}
+    check("OPNIRQ: the core rows read NO-GATE, HOLD, R03 LOW, RETURNS, ENABLE-GATES",
+          [vq["core"].get("OPNIRQ.verdict." + k) for k in ("tagate", "brdy.R29", "brdy.R03", "brdyidle", "enable27")]
+          == ["NO-GATE", "HOLD", "LOW", "RETURNS", "ENABLE-GATES"])
+    check("OPNIRQ: gated, H1, cleared, flag-holds rows read so; n and line per tag reach .expect",
+          [vq["mach"].get("OPNIRQ.verdict." + k) for k in ("tagate", "brdy.R29", "brdy.R08", "brdyidle", "enable27")]
+          == ["GATE", "H1", "H1", "CLEARED", "FLAG-HOLDS"] and vq["mach"].get("OPNIRQ.T00.n") == "0/0/0" and
+          vq["mach"].get("OPNIRQ.R29.line") == "0100")
     print("SELFTEST %s" % ("PASS" if not fails else "FAIL (%d)" % len(fails)))
     return 0 if not fails else 1
 
 
-# ----------------------------------------------------------------------------- main
 def check_source(path):
     """The build's forward-.equ guard (R14): GAS assembles an Intel-syntax operand naming a
     symbol that is not yet defined as a MEMORY operand, so `add si, SIZE` before
@@ -3267,7 +3965,6 @@ def main(argv):
             for f in c.errors():
                 print("%s: line %d %s %s" % (c.name, *f))
         rc = compare(caps[0], caps[1], float(opts["band"]), opts.get("force", False))
-        # an integrity or trust flag on either side is exit 1, as for one capture
         return rc if rc else (1 if any(c.errors() for c in caps) else 0)
     cap = caps[0]
     if "binary" in opts:

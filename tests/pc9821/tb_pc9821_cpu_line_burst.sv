@@ -1,42 +1,26 @@
 `timescale 1ns/1ps
-`include "sdram_sync_bench.svh"   // the SDRAM bench clock: the controller on clk_sys
+`include "sdram_sync_bench.svh"
 
 // ==== WHAT THIS PROVES ====
 // What the CPU's cache-line fill ACTUALLY issues: the real z486 L1 data cache (src/z486/l1_cache.sv), through the real SDRAM bridge (the controller on clk_sys) and the real src/memory/sdram.v controller against the chip model, fills its 16-byte line as ONE 4-dword BURST -- a single request carrying burst_cnt=4, accepted as ONE SDRAM transaction (one BankActivate, one auto-precharged row), returning all four dwords correctly -- where the same 16 bytes read as four single-word requests is FOUR accepted transactions. The fill is therefore already the authentic 486 burst and already the minimum number of SDRAM slots, so the earlier 'already batched, nothing left' is pinned here rather than asserted, and the premise -- that the fill might be several shorter requests -- is refuted by measurement.
-//
-// ---- where each expectation comes from ----
-//  * ONE REQUEST, burst_cnt = 4: src/z486/l1_cache.sv's S_FILL arm sets mem_addr line-aligned
-//    and mem_burstcount = 4 for a demand miss; the L1 line is 16 bytes = 4 dwords.
-//  * ONE TRANSACTION: src/memory/sdram.v's READ state issues 2*burst_cnt halfword CAS reads in
-//    ONE burst off ONE BankActivate, auto-precharging the last. The bridge hands the request to
-//    the controller on the same clock and returns one resp_valid beat per dword.
-//  * THE PLATFORM PRESERVES IT: pc9821_memory_map.sv passes cpu_burstcount straight to
-//    mem_burstcount (and cpu_line_read to mem_line_read), and split_sdram_backend forwards it to
-//    the controller, so the L1's 4 is the number the controller sees.
-//  * FREQ = clk_sys (`TB_SDRAM_FREQ, sdram_sync_bench.svh): the controller runs on clk_sys in
-//    every build, and the timing table takes the CAS_I = 2 branch the design uses (below 100 MHz).
 
 `default_nettype none
 
 module tb_pc9821_cpu_line_burst;
-  localparam integer SYS_NS   = 20;      // 50 MHz clk_sys
-  localparam integer CAS      = 2;       // CAS_I = 2 below 100 MHz
-  // One single transaction retires well inside this; a fixed settle is used instead of a
-  // busy-based wait that could sample before busy rises.
+  localparam integer SYS_NS   = 20;
+  localparam integer CAS      = 2;
   localparam integer SETTLE   = 40;
 
   // ==== DUT ====
   reg clk_sys = 0;
   always #(SYS_NS/2) clk_sys = ~clk_sys;
 
-  reg reset  = 1;      // active high: the L1 cache
-  reg resetn = 0;      // active low: the backend
+  reg reset  = 1;
+  reg resetn = 0;
 
   integer cyc = 0;
   always @(posedge clk_sys) cyc <= cyc + 1;
 
-  // The fill's memory-side port is muxed so the bench can preload the line and later issue the
-  // reference serialized reads itself, through the SAME backend the fill uses.
   reg        tb_drive = 1'b0;
   reg        tb_valid = 1'b0, tb_write = 1'b0;
   reg [26:0] tb_addr = 27'd0;
@@ -44,7 +28,6 @@ module tb_pc9821_cpu_line_burst;
   reg  [3:0] tb_be = 4'hF;
   reg  [3:0] tb_burst = 4'd1;
 
-  // CPU side of the real L1 data cache.
   reg  [31:0] cpu_addr = 32'd0, cpu_din = 32'd0;
   reg   [3:0] cpu_be = 4'hF;
   reg         cpu_valid = 1'b0, cpu_write = 1'b0;
@@ -91,9 +74,7 @@ module tb_pc9821_cpu_line_burst;
       .snoop_addr(32'd0), .snoop_valid(1'b0), .cache_enable(1'b1)
   );
 
-  // The backend is the REAL controller behind the REAL bridge, on clk_sys: one port-0 request is
-  // accepted once and the controller serves it as one burst.
-  reg  [1:0] sdram_size = 2'd2;    // 64 MB, the DE10 default shape
+  reg  [1:0] sdram_size = 2'd2;
   wire [15:0] DQ;
   wire [12:0] SDRAM_A;
   wire [1:0]  SDRAM_BA, SDRAM_DQM;
@@ -119,10 +100,6 @@ module tb_pc9821_cpu_line_burst;
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
   );
 
-  // Port-0 ACCEPTS and response BEATS, counted on clk_sys. `ready` is a one-cycle registered
-  // pulse (the bridge's ack), so counting it is race-free where `valid & ready` is not: the
-  // requester deasserts valid on the ready edge and the two processes can be ordered either way.
-  // `clr` zeroes both at a phase boundary so each phase's count is exact.
   integer accepts = 0, beats = 0;
   reg [7:0] last_burst = 8'd0;
   reg       clr = 1'b0;
@@ -148,7 +125,6 @@ module tb_pc9821_cpu_line_burst;
     end
   endtask
 
-  // Zero the phase counters between clocks so the clear samples cleanly on the next posedge.
   task automatic zero_counts;
     begin
       @(negedge clk_sys);
@@ -159,7 +135,6 @@ module tb_pc9821_cpu_line_burst;
     end
   endtask
 
-  // Wait out the controller's power-on JEDEC sequence.
   task automatic wait_init;
     integer g;
     begin
@@ -168,7 +143,6 @@ module tb_pc9821_cpu_line_burst;
     end
   endtask
 
-  // One single-word write through the bridge: the shape a serialized access presents.
   task automatic tb_write_word(input [26:0] a, input [31:0] d);
     begin
       @(negedge clk_sys);
@@ -220,17 +194,15 @@ module tb_pc9821_cpu_line_burst;
     repeat (4) @(posedge clk_sys);
     reset  = 1'b0;
     resetn = 1'b1;
-    repeat (60) @(posedge clk_sys);      // let the L1 finish its reset-init sweep
-    repeat (30000) @(posedge clk_sys);   // 600 us: past the controller's 200 us JEDEC init
+    repeat (60) @(posedge clk_sys);
+    repeat (30000) @(posedge clk_sys);
     wait_init;
 
-    // ---- Preload one 16-byte line (line 0x40) through the bridge ----
     tb_write_word(27'h000_0040, 32'h4433_2211);
     tb_write_word(27'h000_0044, 32'h8877_6655);
     tb_write_word(27'h000_0048, 32'hCCBB_AA99);
     tb_write_word(27'h000_004C, 32'h00FF_EEDD);
 
-    // ---- Reference: the SAME 16 bytes as FOUR single-word reads ----
     zero_counts;
     tb_read_word(27'h000_0040, got);
     if (got !== 32'h4433_2211) fail("reference read of 0x40 was wrong");
@@ -243,12 +215,10 @@ module tb_pc9821_cpu_line_burst;
     repeat (8) @(posedge clk_sys);
     ref_accepts = accepts;
 
-    // ---- The L1 demand miss: ONE 4-dword burst ----
     tb_drive = 1'b0;
     repeat (SETTLE) @(posedge clk_sys);
     zero_counts;
-    cache_read(32'h0000_0040, 32'h4433_2211);   // miss + line fill
-    // The other three dwords of the SAME line must now hit, issuing no transaction.
+    cache_read(32'h0000_0040, 32'h4433_2211);
     cache_read(32'h0000_0044, 32'h8877_6655);
     cache_read(32'h0000_0048, 32'hCCBB_AA99);
     cache_read(32'h0000_004C, 32'h00FF_EEDD);
@@ -256,7 +226,6 @@ module tb_pc9821_cpu_line_burst;
     fill_accepts = accepts;
     b1 = beats;
 
-    // ---- A SECOND, different line: a fresh fill is again exactly one burst ----
     tb_drive = 1'b1;
     repeat (SETTLE) @(posedge clk_sys);
     tb_write_word(27'h000_0080, 32'h1122_3344);
@@ -266,7 +235,7 @@ module tb_pc9821_cpu_line_burst;
     tb_drive = 1'b0;
     repeat (SETTLE) @(posedge clk_sys);
     zero_counts;
-    cache_read(32'h0000_008C, 32'hDDEE_FF00);   // miss at the LAST dword of the line
+    cache_read(32'h0000_008C, 32'hDDEE_FF00);
     repeat (8) @(posedge clk_sys);
     fill2_accepts = accepts;
 
@@ -295,7 +264,6 @@ module tb_pc9821_cpu_line_burst;
     end
   end
 
-  // Watchdog: the bench must finish. 400k clk_sys = 8 ms, well past the 200 us init.
   initial begin
     repeat (400000) @(posedge clk_sys);
     $fatal(1, "TB_PC9821_CPU_LINE_BURST: FAIL (the bench did not finish)");

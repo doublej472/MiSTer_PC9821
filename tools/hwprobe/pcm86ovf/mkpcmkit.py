@@ -4,13 +4,10 @@ no-recording probes (PICROT, IDE640, PCMOVF stage 1, OPNAX /G, SHBANK, then OPNA
 that asks for input), and a second batch for PCMOVF stage 2 (the line-out recording).
 
     mkpcmkit.py --base BASE.img --out KIT.img
-
-BASE.img is an earlier kit's raw CF image (the Xe10 IDE BIOS layout: 8 heads x 17 sectors x 512
-bytes, the DOS volume at byte 69632, the user's own NEC MS-DOS 6.20 with \\DOS), for example the
-XE10Z kit's image (tools/hwprobe/xe10z/mkxe10z.py). Every top-level folder except DOS is removed,
-and CONFIG.SYS/AUTOEXEC.BAT are replaced by plain ones (no HIMEM, no EMM386, no sound driver).
-The image holds NEC's DOS, so it is NEVER committed. The .COM files are taken from the tree
-(`make -C tools/hwprobe` first). The same image boots on the core (run there first).
+BASE.img is an earlier kit's raw CF image (Xe10 IDE BIOS layout, DOS volume at byte 69632, NEC MS-DOS
+6.20 with \\DOS, e.g. tools/hwprobe/xe10z/mkxe10z.py's). Every top-level folder except DOS is removed
+and CONFIG.SYS/AUTOEXEC.BAT are replaced by plain ones. The image holds NEC's DOS: NEVER committed.
+The .COM files come from `make -C tools/hwprobe`.
 """
 from __future__ import annotations
 
@@ -33,7 +30,7 @@ CONFIG = 'FILES=20\nBUFFERS=8\nSHELL=A:\\COMMAND.COM A:\\ /P\n'
 AUTOEXEC = r'''@ECHO OFF
 PATH A:\;A:\DOS
 CD \PCMKIT
-ECHO PCMKIT. Type RUN (about 1 minute; one step at the end asks for the joystick).
+ECHO PCMKIT. Type RUN (about 2.5 minutes; one step at the end asks for the joystick).
 ECHO Then, with the recorder ready, type RUNA (the audio recording, about 1 minute).
 ECHO The steps are in README.TXT (TYPE README.TXT).
 '''
@@ -41,7 +38,7 @@ ECHO The steps are in README.TXT (TYPE README.TXT).
 README = r'''PCMKIT (v1): built-in sound (PCM FIFO, OPNA), interrupt controller,
 ROM bank and IDE checks. One boot; two batches.
 
-PART 1 - RUN (about 1 minute; the last step needs the joystick pad)
+PART 1 - RUN (about 2.5 minutes; the last step needs the joystick pad)
 1. Boot this CF card to plain DOS (its own CONFIG.SYS and AUTOEXEC.BAT
    load no drivers). Connect the joystick pad to joystick port 1 if you
    have one.
@@ -71,7 +68,7 @@ headphones at full volume.
    without saving), and set the input level so the loudest parts peak
    around -6 dB (never 0 dB / clipping). The level must then stay fixed.
 4. The take: start recording, type RUNA, press a key at its PAUSE, and
-   let it run until RUNA prints "finished" (about 60 s); wait 2 more
+   let it run until RUNA prints "finished" (about 70 s); wait 2 more
    seconds, then stop. Do not touch the machine while it plays.
 5. Name the file PCMAUD-XE10.WAV (if you record more than one take:
    PCMAUD-XE10-2.WAV, ...).
@@ -110,7 +107,7 @@ def main() -> int:
             return 1
         shutil.copy(p, os.path.join(kd, dos))
         sums[dos] = hashlib.sha256(open(p, 'rb').read()).hexdigest()
-    for name in ('RUN.BAT', 'RUNJ.BAT', 'RUNA.BAT'):       # the batches beside this script
+    for name in ('RUN.BAT', 'RUNJ.BAT', 'RUNA.BAT'):
         with open(os.path.join(HERE, name)) as f:
             open(os.path.join(kd, name), 'wb').write(crlf(f.read()))
     open(os.path.join(kd, 'README.TXT'), 'wb').write(crlf(README))

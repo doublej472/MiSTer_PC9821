@@ -16,15 +16,11 @@ boots FreeDOS(98), whose XMS driver it replaces). They are copied to the root of
 each image's own AUTOEXEC.BAT ran them, and each game step uses that image's CONFIG.SYS lines
 (VEM486 /U for UMBs, VEMEMM for Riql's EMS).
 
-THE KIT RUNS ITSELF, as kit 1 did. AUTOEXEC.BAT stamps the boot (STAMP B) and calls RUN.BAT, a
-state machine over the steps below: the first step whose flag file Snn.FLG does not exist is
-run. Before its flag is written, RUN.BAT makes sure the CONFIG.SYS the step needs is the one the
-machine booted with (a marker file C_<tag>.ON names it); if not, it copies KIT2\\CFG_<tag>.SYS to
-A:\\CONFIG.SYS, moves the marker and reboots in software (RBOOT /Y) without marking the step,
-so a step that hangs and is power-cycled still gets its own CONFIG next time. A step's batch
-ends with a time stamp and the software reboot, or with a POWER-CYCLE prompt (the risky steps),
-or, for a game, the game never returns: GTIMER (tools/hwprobe/gtimer) reboots after a fixed
-time. A step that hangs is skipped after a power-cycle (its flag already exists).
+THE KIT RUNS ITSELF as kit 1 did: the first step whose flag file Snn.FLG does not exist is run,
+after RUN.BAT has made the CONFIG.SYS the step needs the booted one (a marker file C_<tag>.ON names
+it; otherwise it copies KIT2\\CFG_<tag>.SYS to A:\\CONFIG.SYS and reboots without marking the step).
+A step ends with a stamp and RBOOT /Y, a POWER-CYCLE prompt, or, for a game, GTIMER
+(tools/hwprobe/gtimer) rebooting after a fixed time.
 DEL A:\\KIT2\\S*.FLG starts the sequence again.
 """
 from __future__ import annotations
@@ -38,9 +34,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HW = os.path.dirname(HERE)
-OFF = 69632                      # the DOS partition's byte offset in the image
+OFF = 69632
 
-COMS = {  # DOS name -> built file (relative to tools/hwprobe)
+COMS = {
     'SPEED.COM': 'speed/speed.com',
     'RISKY.COM': 'risky/risky.com',
     'TXTMODE.COM': 'txtmode/txtmode.com',
@@ -52,28 +48,21 @@ COMS = {  # DOS name -> built file (relative to tools/hwprobe)
     'SELFMOD.COM': 'selfmod/selfmod.com',
 }
 
-GAME_SECS = 150                  # how long each game runs before GTIMER reboots
-# GTIMER's own PIT tick ends Olivia's Mystery and Riql (neither calls a wrapped vector often enough:
-# core runs gt*/r2); Metajo goes black under the tick (core run gtm) and runs with /N (wrapped vectors
-# only, core run m2), where it calls INT 18h/21h/1Bh throughout.
+GAME_SECS = 150
 
-# CONFIG.SYS per tag (CRLF added on write). PLAIN is kit 1's.
 PLAIN = 'FILES=30\nBUFFERS=10\nSHELL=A:\\COMMAND.COM A:\\ /P\n'
 GAMEBASE = 'FILES=30\nBUFFERS=10\nSHELL=A:\\COMMAND.COM A:\\ /P /E:1024\n'
 CONFIGS = {
     'PLN': PLAIN,
-    # the packager's CONFIG.SYS of the Olivia's Mystery / Fanta Angel images: VEM486 /U
     'VEM': GAMEBASE + 'DOS=HIGH,UMB\nDEVICE=A:\\TOOLS\\VEM486.EXE /U\n',
-    # the Riql image's: VEM486 /U plus its EMS driver
     'VEMS': GAMEBASE + 'DOS=HIGH,UMB\nDEVICE=A:\\TOOLS\\VEM486.EXE /U\nDEVICEHIGH=A:\\TOOLS\\VEMEMM.SYS\n',
-    # Metajo: its image's FreeDOS CONFIG loads an XMS driver and DOS=HIGH; NEC DOS's HIMEM here
     'XMS': GAMEBASE + 'DEVICE=A:\\DOS\\HIMEM.SYS\nDOS=HIGH\n',
 }
 
 CFG = 'XE10T DONE'
-SOFT = 'soft'      # end: stamp + software reboot
-POWER = 'power'    # end: stamp + POWER-CYCLE prompt (held; a key does nothing)
-GAME = 'game'      # the game never returns; GTIMER reboots
+SOFT = 'soft'
+POWER = 'power'
+GAME = 'game'
 STOP = 'stop'
 
 
@@ -95,7 +84,6 @@ def banner(*lines: str) -> str:
 
 
 def game(title: str, look: str, run_lines: str, gt: str = '') -> str:
-    # drivers (LH lines) load before GTIMER, so GTIMER can wrap the mouse driver's INT 33h
     return (banner(f'GAME: {title}', f'It runs {GAME_SECS} s, then the machine reboots by itself.',
                    'Do not press any key. Keep filming.', look)
             + 'CALL WAIT5\n' + ''.join(ln + '\n' for ln in run_lines.splitlines() if ln.startswith('LH '))
@@ -103,7 +91,6 @@ def game(title: str, look: str, run_lines: str, gt: str = '') -> str:
             + ''.join(ln + '\n' for ln in run_lines.splitlines() if not ln.startswith('LH ')))
 
 
-# (title, CONFIG tag, body, how it ends, why)
 STEPS = [
     ('cold boot: XE10CFG /FD (BDA, VFO corner), SPEED (the gate Dhrystone, timing loops)', 'PLN',
      run('XE10CFG /FD', 'FD0.TXT', 'XE10CFG DONE') + run('SPEED', 'SPEED.TXT', 'END:SPEED'), SOFT,
@@ -111,7 +98,7 @@ STEPS = [
     ('XE10U /OPNA4 (silent), RSTDTR (IDTR/GDTR after a CPU reset)', 'PLN',
      'XE10U /OPNA4 /O OPNA4.TXT\n' + check(CFG, 'OPNA4.TXT') + run('RSTDTR', 'RSTDTR.TXT', 'END:RSTDTR'), SOFT,
      'first-touch OPNA state; leaves timers set; RSTDTR makes a CPU-only reset (item 53)'),
-    ('XE10U /AUDIT2, XE10CFG /CG (CG rows for the video lane), SELFMOD /2 (item 141)', 'PLN',
+    ('XE10U /AUDIT2, XE10CFG /CG (CG rows for the video lane), SELFMOD /2 (trade T83)', 'PLN',
      'XE10U /AUDIT2 /O AUDIT2.TXT\n' + check(CFG, 'AUDIT2.TXT') + run('XE10CFG /CG', 'CG2.TXT', 'XE10CFG DONE')
      + run('SELFMOD /2', 'SM2.TXT', 'END:SELFMOD'),
      SOFT, 'writes real ports (restored); /CG only reads'),
@@ -130,7 +117,7 @@ STEPS = [
     ('GAME 3: Metajo SP', 'XMS',
      game('Metajo SP (intro, R-FORCE logo, then?)', 'Look for: what follows the R-FORCE logo.',
           'CD \\METAJO\nMTJ\n', ' /N'), GAME, 'its own CONFIG (HIMEM)'),
-    ('XE10CFG /IDE2: the IDE bank select states and CHECK POWER MODE (items 21, 27)', 'PLN',
+    ('XE10CFG /IDE2: the IDE bank select states and CHECK POWER MODE (item 27)', 'PLN',
      banner('STOP FILMING.') + run('XE10CFG /IDE2', 'IDE2.TXT', 'XE10CFG DONE'), SOFT,
      'moves the IDE bank select the CF sits behind (restored in every row)'),
     ('RISKY 1: 0x989x write/read (item 35)', 'PLN',
@@ -161,7 +148,7 @@ def step_bat(i: int, title: str, body: str, end: str) -> str:
         if 'GOTO SKIP' in body:
             t += f':SKIP\nECHO    nothing to resume\nSTAMP SK{i}\nRBOOT /Y\n'
     elif end == GAME:
-        t += f'STAMP GX{i}\nRBOOT /Y\n'    # the game returned to DOS: note it, go on
+        t += f'STAMP GX{i}\nRBOOT /Y\n'
     return t
 
 
@@ -185,7 +172,6 @@ SETCFG = ('@ECHO OFF\nREM SETCFG tag: CFG_tag.SYS becomes A:\\CONFIG.SYS, then a
           'CD \\KIT2\nCOPY CFG_%1.SYS A:\\CONFIG.SYS > NUL\nIF EXIST C_*.ON DEL C_*.ON\n'
           'ECHO %1 > C_%1.ON\nECHO CONFIG %1 >> RUNLOG.TXT\nSTAMP CF%1\nRBOOT /Y\n')
 
-# WAIT5: about 5 s so the banner is on the video before the game takes the screen
 WAIT5 = '@ECHO OFF\nSTAMP W\nSTAMP W\nSTAMP W\nSTAMP W\nSTAMP W\n'
 
 
@@ -276,13 +262,8 @@ def sh(*a, **k):
 
 
 
-# ---- game folders: copied with their 8.3 names byte for byte -------------------------------
-# The games keep Shift-JIS file names (Fanta Angel's 第１話.GRA, Riql's ｱﾄﾘOZ.DOC). mtools reads them
-# as code page 850 text (mtools' default) and, writing them back, upper-cases the "letters" and adds a VFAT long
-# name - a different 8.3 name, so the game cannot open the file (seen on the core: "File:第１話.GRA
-# が読み込み出来ません", then a fault). Such a file is copied under a plain placeholder name and its
-# directory entry's 11 name bytes are then written raw (the cp850 encoding of the name mtools
-# printed is the original byte string; checked against the source images' raw entries).
+# mtools reads Shift-JIS file names as cp850, upper-cases them and adds a VFAT long name, so the 8.3
+# name changes; such a file is copied under a placeholder and its 11 name bytes are written raw.
 
 def _plain(name: str) -> bool:
     stem, _, ext = name.partition('.')
@@ -295,7 +276,7 @@ def _raw83(name: str) -> bytes:
     b = stem.encode('cp850').ljust(8, b' ') + ext.encode('cp850').ljust(3, b' ')
     if len(b) != 11:
         raise SystemExit(f'{name!r}: not an 8.3 name')
-    return b'\x05' + b[1:] if b[0] == 0xE5 else b     # FAT stores a leading 0xE5 as 0x05
+    return b'\x05' + b[1:] if b[0] == 0xE5 else b
 
 
 class Fat12:
@@ -349,7 +330,6 @@ class Fat12:
 
 
 def copy_game_dir(img: str, src: str, env: dict) -> int:
-    """mcopy SRC (a folder) to the image root, keeping every 8.3 name byte for byte."""
     top = os.path.basename(src.rstrip('/'))
     fix = []
     for root, dirs, files in os.walk(src):

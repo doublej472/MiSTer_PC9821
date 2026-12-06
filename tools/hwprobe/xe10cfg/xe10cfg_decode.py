@@ -22,7 +22,7 @@ Facts used (docs/bios-setup.md): the configuration record is CG code 0x2056 rows
 zero (BANK3@0x21CB-0x21EC: row 0xA = -(rows 1..9)); rows 8/9 are AA 55 (BANK4@0x4677-0x46B5);
 record rows 0x13/0x14 are code 0x2156 rows 3/4; the software-DIP mirror is code 0x0156 rows
 0x00-0x0B (bank A) and 0x20-0x2B (bank B). The ITF writes the inverted record row 2 to port
-0x31 (BANK4@0x46A9); what the port does with it is item 94 (a)
+0x31 (BANK4@0x46A9); what the port does with it is item 94
 (docs/probes/XE10CFG-XE10-CFGWR.TXT).
 """
 from __future__ import annotations
@@ -30,7 +30,6 @@ from __future__ import annotations
 import re
 import sys
 
-# the probe's remaining line labels, longest first (each is followed by its values)
 OTHER_LABELS = ['MODE68OFF before/after-0E/after-0E-20ms/after-0F', 'MODE68 before/after-0D/after-0C', 'MODE68 before/after-0C', 'DC000 1E8E was/gate/back',
                 'DC000 asfound', 'DC000 gate81', 'DC000 marked', 'DC000 restored', 'MSW5 A3FF2',
                 'MSWCELLS', 'CGREGS']
@@ -139,8 +138,6 @@ def flat(d: dict) -> dict:
     if d['cpu']:
         for k, v in d['cpu'].items():
             out[f'CPU {k}'] = v
-    # the /CG, /CGWR, /IDE, /W4A0 and kit-2 families (--diff left them out, so two captures
-    # that differed only there read 'no differences')
     for fam in ('cgw', 'cgp'):
         for (code, h), v in d[fam].items():
             out[f'{fam.upper()} {code:04X} {h:02X}'] = v.hex().upper()
@@ -156,7 +153,6 @@ def flat(d: dict) -> dict:
         out[f'CGXRAW {key:04X}'] = v.hex().upper()
     for k, v in d['cgwr'].items():
         out[f'CGWR {k}'] = v.hex().upper() if isinstance(v, bytes) else ' / '.join(v)
-    # line families without a key of their own: each distinct line is present or absent
     for fam in ('ide', 'w4a0', 'kit2'):
         for ln in d[fam]:
             out[f'{fam.upper()} | {ln}'] = 'present'
@@ -309,9 +305,6 @@ def cg_report(d: dict, font: bytes | None = None) -> list[str]:
         port = d['cg'].get((0x2056, 0x00))
         if port:
             o.append('  the same rows through 0xA9 (default dump CG 2056 00): ' + ' '.join(f'{x:02X}' for x in port))
-    # The record is valid when rows 8/9 are AA55 and rows 1..0xA sum to 0 (the checks above). An
-    # invalid record means the store holds no state the ITF wrote (the kit-1 Xe10's backup battery
-    # is dead), so the length word beside it is power-up junk, not a saved table.
     rec_ok = rows is None or ((rows[8], rows[9]) == (0xAA, 0x55) and sum(rows[1:0x0B]) & 0xFF == 0)
     ln = d['cgs'].get((0x1056, 0x20))
     if ln is not None:
@@ -369,8 +362,6 @@ def cg_report(d: dict, font: bytes | None = None) -> list[str]:
             note = []
             if v.get('P20') == v.get('W20E') and v.get('P00') == v.get('W20O'):
                 note.append('window = port')
-            # the port's two halves (P20/P00) for every two-byte class that reads the font; the
-            # ver0.78 rows 0x09-0x0B answer 0 for one half, so they are left out
             if font and a1 and not (0x09 <= a3 < 0x0C) and (a3 & 0x7F) not in (0x56, 0x57):
                 base = core_jis_addr(a1, a3)
                 el, er = crc16(font[base:base + 16]), crc16(font[base + 16:base + 32])
@@ -472,7 +463,7 @@ XE10CFG DONE\r
 
 
 def kit2_report(d: dict) -> list[str]:
-    """The kit-2 rows: /FD (items 59, 190) and /6C (item 36); /IDE2 rows are listed with /IDE."""
+    """The kit-2 rows: /FD (items 59, 190) and /6C (the 0x6C latch); /IDE2 rows are listed with /IDE."""
     o = []
     for ln in d['kit2']:
         if ln.startswith('ROW'):
@@ -486,7 +477,7 @@ def kit2_report(d: dict) -> list[str]:
         m = re.match(r'P6C w=([0-9A-F]{2}) r=([0-9A-F]{2})', ln)
         if m:
             w, r = int(m[1], 16), int(m[2], 16)
-            o.append(f'  item 36: wrote {w:02X} read {r:02X}: ' + ('bits 7-4 latch, 3-0 read 0' if r == (w & 0xF0)
+            o.append(f'  0x6C: wrote {w:02X} read {r:02X}: ' + ('bits 7-4 latch, 3-0 read 0' if r == (w & 0xF0)
                                                                else 'reads FF (unattached)' if r == 0xFF else 'other'))
     return o
 
@@ -528,7 +519,6 @@ def selftest() -> int:
     check('rboot: 063C kept', re.search(r'063C .*KEPT', t) is not None)
     check('rboot: 1E8E as cold', re.search(r'1E8E .*as cold', t) is not None)
     check('rboot: F8E8F triple parsed', '57 04 00' in t)
-    # the 2026-11 kit lines
     rec = bytes([0x04, 0xC1, 0x0C, 0x80, 0xCF, 0xFF, 0x00, 0x00, 0xAA, 0x55, 0xE6, 0x86, 0x8A, 0xFF, 0, 0])
     font = bytes(range(256)) * 0x400
     a1, a3 = 0x1F, 0x10

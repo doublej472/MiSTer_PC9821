@@ -2,14 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // A READ DATA whose sector is not on the track, and a READ ID that finds no header, end at the controller's SECOND index pulse, as the uPD765A/uPD72065 searches the IDs (MAME src/devices/machine/upd765.cpp index_callback, SCAN_ID: `if(fi.counter == 2)`): from every starting angle of the spindle there is no interrupt for at least one revolution and the IC0/ND answer {0x40, 0x04, 0x00, C, H, R, N} comes with the interrupt by the end of the second - 360 rpm (1/6 s) on the 1 MB interface, 300 rpm (1/5 s) once port 0x04BE selects it for the unit - while the MSR shows the command busy (CB alone, 10: the real Xe10's READ DATA sets no drive-busy bit, docs/probes/XE10T-XE10-FDC2A.TXT DMA_MSR); so a guest that marks its command pending after the last parameter byte (Star Cruiser's IRQ0-stepped loader, 0060:1011 then `mov [0x100],3`) cannot lose the interrupt to an answer that comes before that store.
-//
-// WHY THIS EXISTS. The controller answered a missing sector in the cycle the medium said
-// "not there" - a few clk_sys after the command's last byte. Star Cruiser's loader sends its
-// copy-protection probe (READ DATA C=1 H=0 R=0xF4 N=4) from its IRQ0 handler with interrupts
-// enabled and only then stores "result pending" (3) into its state byte; the IRQ11 handler
-// clears that byte to 0 first, the late store re-arms it, and the loader polls the busy MSR
-// forever behind a black screen (hardware at 90 and 50 MHz, and the userdisk tier).
-//
 // EXPECTED VALUES. The chip: "If the FDC detects the Index Hole twice without finding the
 // right sector (indicated in R), then the FDC sets the ND (No Data) flag" (NEC uPD765A data
 // sheet, READ DATA; Intel 8272A identical), modelled by MAME upd765.cpp (counter == 2 ->
@@ -18,10 +10,6 @@
 // `fdc.rpm[...]`). The answer bytes: NP2kai readsector's missing-sector class (io/fdc.c
 // :417-427, fdcsend_error7 :98-119). NP2kai itself answers at once and only defers the
 // interrupt by 512 CPU clocks; the chip is followed (pc9821_fdc X_NDW records the divergence).
-//
-// The instance runs at SYS_CLOCK_HZ = 1.2 MHz so one revolution is 200,000 (360 rpm) or
-// 240,000 (300 rpm) cycles; the module derives both from the parameter, so the bench's
-// numbers are the module's real-time periods at that clock.
 
 // ==== DUT ====
 
@@ -32,8 +20,8 @@ module tb_pc9821_fdc_nd_search;
   reg reset = 1;
 
   localparam integer HZ      = 1_200_000;
-  localparam integer REV_360 = HZ / 6;     // 200,000 cycles: 1/6 s
-  localparam integer REV_300 = HZ / 5;     // 240,000 cycles: 1/5 s
+  localparam integer REV_360 = HZ / 6;
+  localparam integer REV_300 = HZ / 5;
 
   reg        cs = 0, wr = 0, rd = 0;
   reg  [2:0] addr = 0;
@@ -67,9 +55,6 @@ module tb_pc9821_fdc_nd_search;
       .dma_dout(media_dma_dout)
   );
 
-  // The medium: every request (data or header) is answered "not there", as
-  // pc9821_fdd_media does for a raw image's out-of-range R or a mismatched N (its `err`
-  // level, standing until the next request).
   always @(posedge clk)
     if (reset) sim_err <= 1'b0;
     else if (media_req) sim_err <= 1'b1;
@@ -124,20 +109,17 @@ module tb_pc9821_fdc_nd_search;
     end
   endtask
 
-  // One command that finds nothing, started `skew` cycles after the previous one ended, so
-  // the search begins at a different angle each time. t = clocks from the last parameter
-  // byte to the interrupt; the window is [one revolution, two revolutions].
   task automatic one(input integer readid, input integer rev, input integer skew,
                      input [8*48-1:0] what);
     begin
       repeat (skew) @(negedge clk);
       if (readid != 0) begin
-        wr8(3'd1, 8'h4A); wr8(3'd1, 8'h00);                      // READ ID (MFM), unit 0
+        wr8(3'd1, 8'h4A); wr8(3'd1, 8'h00);
       end else begin
-        wr8(3'd1, 8'h46);                                        // READ DATA (MFM)
-        wr8(3'd1, 8'h00); wr8(3'd1, 8'h01); wr8(3'd1, 8'h00);    // us/hd, C=1, H=0
-        wr8(3'd1, 8'hF4); wr8(3'd1, 8'h04); wr8(3'd1, 8'h08);    // R=F4, N=4, EOT
-        wr8(3'd1, 8'h35); wr8(3'd1, 8'hFF);                      // GPL, DTL
+        wr8(3'd1, 8'h46);
+        wr8(3'd1, 8'h00); wr8(3'd1, 8'h01); wr8(3'd1, 8'h00);
+        wr8(3'd1, 8'hF4); wr8(3'd1, 8'h04); wr8(3'd1, 8'h08);
+        wr8(3'd1, 8'h35); wr8(3'd1, 8'hFF);
       end
       t = 0;
       while (!irq && t < 3 * rev) begin @(negedge clk); t = t + 1; end
@@ -196,14 +178,11 @@ module tb_pc9821_fdc_nd_search;
       fails = fails + 1;
     end
 
-    // ---------------- 360 rpm: ten starting angles, READ DATA ----------------
     for (n = 0; n < 10; n = n + 1) one(0, REV_360, 1 + n * (REV_360 / 10), "360 rpm READ DATA");
-    // ---------------- READ ID that finds no header -----------------------------
     for (n = 0; n < 3; n = n + 1) one(1, REV_360, 7 + n * (REV_360 / 3), "360 rpm READ ID");
     busy_probe(REV_360);
 
-    // ---------------- 300 rpm: 0x04BE selects it for unit 0 --------------------
-    wr8(3'd3, 8'h11);                     // bit 4 = write the rpm bit, unit 0, bit 0 = 300 rpm
+    wr8(3'd3, 8'h11);
     for (n = 0; n < 10; n = n + 1) one(0, REV_300, 3 + n * (REV_300 / 10), "300 rpm READ DATA");
 
     // ==== VERDICT ====

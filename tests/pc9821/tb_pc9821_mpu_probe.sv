@@ -2,36 +2,16 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_MPU_PROBE: The DOS probe MPUTEST's /BYTES op script (tools/hwprobe/mputest, generated into mputest_bytes.svh), run through pc9821_system's real I/O bus with the probe's own access discipline (BUSY bit 6 polled before every command and data write, status bit 7 polled after every command, the ACK read and any further queued byte drained), is ACKed 0xFE for every command the reference ACKs (every intelligent-mode command, not the 0xFF that leaves UART mode, which the Roland MPU-401 manual does not ACK) and puts on the card's 31250-baud MIDI line exactly the byte stream NP2kai's cbus/mpu98ii.c produces for it - both 0xFF and 0x3F all-notes-off bursts, UART-mode bytes byte-exact including running status and a 140-byte SysEx, 0xFF in UART mode leaving it with no burst and no ACK, 0xD0 running status expanded to a full status byte and 0xDF SysEx passed - with no byte missing, extra or reordered; a blind burst (200 bytes written back to back in UART mode with no BUSY poll, once while the 0x3F burst is still going out and once 100 ms after 0x3F as the probe's /RAW does it) is MEASURED and REPORTED, not asserted.
-//
-// WHERE THE EXPECTED BYTES COME FROM. MPUTEST_WIRE and MPUTEST_ACK are computed by
-// tools/hwprobe/mputest/mputest_decode.py's reference model (class Card, model "manual"),
-// whose wire encodes NP2kai cbus/mpu98ii.c: sendmpureset's 16 x {B0+ch, 7B, 00} from both
-// mpucmd_ff and mpucmd_3f, UART-mode data written to the line as is (mpu98ii_o0), UART-mode
-// 0xFF leaving it with `mpu98.mode = 0;` and no burst, and sendmpumsg's running-status
-// expansion. Its ACKs are the Roland MPU-401 Technical Reference Manual's: every command but
-// the 0xFF that leaves UART mode (section 5.3, "The MPU-401 will not return an ACK ($FE) in
-// this one case."), which NP2kai ACKs and a real MPU-PC98 does not (todo item 173). This bench
-// never derives a byte from the RTL. The same script, byte for
-// byte, is what MPUTEST.COM runs on the core and on a real card (its capture carries the
-// tables' CRC-32), so a card's wire capture is compared against the same expectation.
-//
-// THE RAW REPORT. A real MPU-401-family card's DRR (status bit 6) is the only flow control a
-// host has; a writer that ignores it loses bytes on any card. How many this core loses is a
-// model property (TX queue depth 32, one parked byte), recorded here so a change to it is
-// visible; NP2kai has no loss on that path (mpu98ii_o0 hands each byte to the host's MIDI
-// out), and no capture of a real card exists yet, so there is nothing to assert.
-//
-// The CPU side is forced exactly as tb_pc9821_mpu_system does it (z486_stub, cpu_run forced).
 
 `default_nettype none
 
 module tb_pc9821_mpu_probe;
   reg clk_sys = 0;
-  always #10 clk_sys = ~clk_sys;           // 50 MHz
+  always #10 clk_sys = ~clk_sys;
   reg reset = 1;
   wire [55:0] rtc = 56'h05_26_09_12_12_34_56;
   integer errors = 0;
-  localparam integer BIT_CYCLES = 1600;    // 50_000_000 / 31250
+  localparam integer BIT_CYCLES = 1600;
 
   `include "mputest_bytes.svh"
 
@@ -45,7 +25,7 @@ module tb_pc9821_mpu_probe;
 
   pc9821_system #(.SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .MPU_EN(1'b1)) dut (
-      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .software_reset(),
+      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0), .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
       .joystick_ana_1(16'd0), .joystick_ana_2(16'd0), .joystick_mode(2'd0), .joystick_timed(2'd0),
       .ext_mem_busy(1'b0),
@@ -61,12 +41,6 @@ module tb_pc9821_mpu_probe;
       .mpu_present(1'b1), .mpu_uart_tx(mpu_line));
 
   initial begin
-    // cpu_run is forced at its DRIVER, the loader's register, not on pc9821_system's net: that
-    // net reaches pc9821_memory_subsystem through an output port, and IEEE 1800-2017 23.3.3.7
-    // makes both sides one net, but Verilator keeps them apart unless it inlines the module,
-    // so a force on the outer net left the subsystem's own copy at 0 (its open bus, windows
-    // and PEGC held in reset) under 5.054, which inlines after scoping. A force on the
-    // variable reaches every reader through the port assigns under any inlining.
     force dut.memory.loader.cpu_run = 1'b1;
     force dut.z_inta = 1'b0;
     force dut.z_io = 1'b1;
@@ -77,7 +51,6 @@ module tb_pc9821_mpu_probe;
     force dut.z_dout = cpu_din;
   end
 
-  // The line receiver: 8N1, LSB first, sampled mid-bit, for the whole run.
   reg  [7:0]  stream [0:1023];
   integer     stream_len = 0;
   integer     k;
@@ -134,8 +107,6 @@ module tb_pc9821_mpu_probe;
     end
   endtask
 
-  // MPUTEST's wait_ready: poll status until BUSY (bit 6) is clear. Bounded like the probe's
-  // 200 ms ARTIC deadline (10 M clk_sys at 50 MHz).
   task automatic wait_ready(output bit timed_out);
     reg [7:0] st;
     integer polls;
@@ -152,12 +123,8 @@ module tb_pc9821_mpu_probe;
   endtask
 
   integer cmd_idx = 0;
-  // The ACK expected for a command beyond the /BYTES script (the blind-burst sections below),
-  // set by the caller from the same rule the script's MPUTEST_ACK encodes.
   bit extra_ack = 1'b1;
 
-  // MPUTEST's do_cmd: ready, write the command, wait (bounded) for status bit 7 to clear,
-  // read the data port, drain whatever else is queued.
   task automatic do_cmd(input [7:0] c);
     reg [7:0] st, d;
     bit to;
@@ -212,7 +179,6 @@ module tb_pc9821_mpu_probe;
     reset = 0;
     repeat (200) @(negedge clk_sys);
 
-    // (1) the /BYTES script, op by op
     pc = 0;
     while (pc < MPUTEST_OPS_N && MPUTEST_OPS[pc] != 8'h00) begin
       case (MPUTEST_OPS[pc])
@@ -222,8 +188,8 @@ module tb_pc9821_mpu_probe;
           for (j = 0; j < n; j = j + 1) do_data(MPUTEST_OPS[pc+2+j]);
           pc = pc + 2 + n;
         end
-        8'h03: pc = pc + 3;                 // WAIT: time only, no bytes
-        8'h04: begin                         // LABEL: skip to the '$'
+        8'h03: pc = pc + 3;
+        8'h04: begin
           pc = pc + 1;
           while (MPUTEST_OPS[pc] != 8'h24) pc = pc + 1;
           pc = pc + 1;
@@ -232,7 +198,6 @@ module tb_pc9821_mpu_probe;
       endcase
     end
     if (cmd_idx != MPUTEST_CMD_N) fail($sformatf("ran %0d commands, the script has %0d", cmd_idx, MPUTEST_CMD_N));
-    // drain the line: done when no new byte has started for 4 byte times
     idle = 0;
     base = stream_len;
     while (idle < 4 * 10 * BIT_CYCLES) begin
@@ -252,14 +217,11 @@ module tb_pc9821_mpu_probe;
         break;
       end
 
-    // (2) the blind burst written at once after 0x3F, while its all-notes-off burst is still
-    //     going out, and (3) the probe's /RAW: the same 200 bytes once that burst has drained.
-    //     Both REPORTED: how many of F0 7D d.. F7 reached the line.
     for (q = 0; q < 2; q = q + 1) begin
-      extra_ack = 1'b1;                        // 0x3F: an intelligent-mode command, ACKed
+      extra_ack = 1'b1;
       do_cmd(8'h3F);
-      raw_start = stream_len + 48;             // past the 3F burst
-      if (q == 1) repeat (5_000_000) @(negedge clk_sys);   // 100 ms, as the probe waits
+      raw_start = stream_len + 48;
+      if (q == 1) repeat (5_000_000) @(negedge clk_sys);
       for (j = 0; j < 200; j = j + 1)
         io_byte(16'hE0D0, 1'b1, (j == 0) ? 8'hF0 : (j == 1) ? 8'h7D : (j == 199) ? 8'hF7 : 8'((j - 2) & 8'h7F), d8);
       idle = 0;
@@ -273,7 +235,7 @@ module tb_pc9821_mpu_probe;
       $display("  REPORT RAW %s: 200 bytes written blind in UART mode, %0d reached the line%s",
                (q == 0) ? "during the 0x3F burst" : "100 ms after 0x3F (MPUTEST /RAW)", raw_got,
                (raw_got > 0 && stream[stream_len-1] == 8'hF7) ? " (the closing F7 among them)" : "");
-      extra_ack = 1'b0;                        // 0xFF leaving UART mode: no ACK (the manual)
+      extra_ack = 1'b0;
       do_cmd(8'hFF);
     end
 

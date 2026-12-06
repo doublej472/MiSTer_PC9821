@@ -1,15 +1,8 @@
 #!/usr/bin/env bash
 # The DMA-snoop throttle tier: DMA writes the backend accepts in a gated (cpu_ce=0) CPU run
 # still invalidate every line they land in - one FDC byte held for the CPU's next enabled
-# edge, then two back-to-back software-request bytes accepted inside ONE disabled
-# run (the hold is one deep, so the platform back-pressures the DMAC's writes
-# until the CPU has taken the held snoop).
-#
 #   bash tests/pc9821/run_dma_snoop_throttle.sh                 build and run (TB_PC9821_DMA_SNOOP_THROTTLE: PASS)
 #   bash tests/pc9821/run_dma_snoop_throttle.sh --compile-only  elaborate the tier only, no run
-#
-# Like the boot/throttle tiers it is outside `tools/bench.py --all` (it builds the real
-# z486), so run_integrated_build.sh compiles it to catch a hierarchy rename.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
@@ -34,7 +27,6 @@ source tests/pc9821/z486_rtl.sh
 RTL=("${PC9821_Z486_RTL[@]}" tests/pc9821/tb_pc9821_dma_snoop_throttle.sv \
      tests/pc9821/sdram_backend_model.sv)
 
-# Bounded on purpose, not -j 0: the same variable and default as run_boot.sh.
 verilator --binary --timing -j "${VERILATOR_JOBS:-8}" -O2 -Wall -Wno-fatal \
   -Wno-PINMISSING -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
   -Wno-SYNCASYNCNET \

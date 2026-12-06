@@ -25,11 +25,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import markers  # noqa: E402  (tools/hwprobe/markers.py: the anchored BEGIN:/END: split)
+import markers  # noqa: E402
 
-# The 0x5F I/O-wait port is the machine's documented 600 ns / 30 clk_sys class
-# (the 0x5F wait as the machine documents it). Every other class's clk_sys is its excess over the
-# interleaved control, as a fraction of that same excess.
 WAIT_NS = 600
 WAIT_CLK = 30
 
@@ -85,9 +82,6 @@ def cmd_status(port: int, status: str) -> str:
     return " ".join(f"{n}={'1' if v & b else '0'}" for n, b in STATUS_BITS)
 
 
-# --------------------------------------------------------------------------
-# TIME
-# --------------------------------------------------------------------------
 TIME_RE = re.compile(
     r"^\s*(?P<label>\S+)\s+"
     r"port=(?P<port>[0-9A-Fa-f]{4})\s+"
@@ -169,9 +163,6 @@ def print_time(rows: list[dict], divisor: int | None) -> None:
         )
 
 
-# --------------------------------------------------------------------------
-# IDENTIFY
-# --------------------------------------------------------------------------
 IDKEY_RE = re.compile(r"IDKEY\s+(.*)$")
 KEY_RE = re.compile(r"(w\d+)=([0-9A-Fa-f]{4})")
 IDW_RE = re.compile(r"IDW\s+(\d+)\s+([0-9A-Fa-f]{4})")
@@ -272,9 +263,6 @@ def print_identify(ident: dict) -> None:
     )
 
 
-# --------------------------------------------------------------------------
-# RECAL
-# --------------------------------------------------------------------------
 RECAL_SEQ_RE = re.compile(
     r"RECAL poll\s+(\d+)\s+([0-9A-Fa-f]+)\s+BSY=(\d)\s+DRDY=(\d)\s+DSC=(\d)\s+DRQ=(\d)\s+ERR=(\d)"
 )
@@ -310,9 +298,6 @@ def print_recal(rec: dict) -> None:
         print("  (the status register never changed: 0x0E/0xFF means no drive answered)")
 
 
-# --------------------------------------------------------------------------
-# IRQ
-# --------------------------------------------------------------------------
 def parse_irq(lines: list[str]) -> dict:
     out: dict[str, object] = {}
     for line in lines:
@@ -379,9 +364,6 @@ def print_irq(irq: dict) -> None:
     )
 
 
-# --------------------------------------------------------------------------
-# main
-# --------------------------------------------------------------------------
 def decode(text: str) -> None:
     sec = sections(text)
     found, opens, closes = markers.sections(text)

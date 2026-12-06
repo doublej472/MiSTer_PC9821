@@ -2,10 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GVRAM_XE10_STORE: with OSD I/O timing = Xe10 (pc9821_gvram_arb's timing_xe10) a back-to-back GVRAM store stream is accepted at the real Xe10's sustained store period per class - the store's mode (GRCG RMW, GRCG TDW, plain), its width (one 16-bit GVRAM word, or two: a dword, or a word at dword offset 1, byte enables 0110) and the raster (on a graphics line or not) - and with Fast (timing_xe10 = 0) every class keeps the period it had before the field existed. Each shape is a stream in z486's own shape (the next store presented the cycle the previous one's ready is seen), timed accept to accept at 50 MHz, at 90 MHz (the base build's clk_sys) and at 100 MHz, and must sit within one clk_sys of the capture (docs/probes/XE10V-XE10-MISAL1.TXT and -MISAL2.TXT, XE10V /MISAL; ns = PIT counts x 406.9 / n): the GRCG RMW byte and word 299.5 ns on a graphics line (docs/probes/RWIPE-XE10.TXT, the logo wipe's fill) and 255.3 outside (docs/probes/XE10T-XE10.TXT:141 RMWSTOSW), the RMW two-word store 583.3 / 497.5 (MISAL1 RMW_D0_A, XE10T :135 RMW32) and the offset-1 word 580.1 / 493.5 (RMW_W1_A / _V), the TDW word 193.5 / 168.3 (TDW_W0_A, XE10T :145 TDW16), the TDW two-word 247.2 / 210.6 (TDW_D0_A, XE10T :157 TDW32) and offset-1 word 245.2 / 209.4 (TDW_W1_A / _V), the plain word 165.3 / 142 (PLN_W0_A, GVRAM_WR_HOLD), the plain two-word 321.9 / 280.9 (MISAL2 PLN_D0_A, XE10T :68 W32) and offset-1 word 322.3 / 279.7 (MISAL2 PLN_W1_A / _V); and a word across a dword boundary (two accesses, byte enables 1000 then 0001 at the next dword) costs two word periods per word in each mode and raster (RMW_W3_A 600.8 / _V 511.4, TDW_W3_A 389.8 / _V 337.4, PLN_W3_A 333.8 / _V 286.9); and a back-to-back Fast READ stream (each read presented after the previous response) keeps GVRAM_RD_HOLD's 478 ns per class (the plain and GRCG TCR one- and two-word reads; an Xe10 read is latency-shaped and is tb_pc9821_xe10_latency's). In Fast the GRCG RMW and TDW byte and word stores, on any line, read the GRCG period 103.9 ns (docs/probes/GFX2.TXT GRCG_RMW - CTRLGC), the GRCG two-word stores (walk-bound) are never under it, and the plain stores read the plain-write period 142 ns. Every shape's array-access count is asserted equal in the two tables (the walk is untouched, only its spacing moves) and a stored word is read back in both. FAIL-FIRST: on the tree before the MISAL table (the offset-1 word charged one word period, TDW and plain priced the same on a graphics line), the offset-1 rows (RMW 256 against 493.5) and the graphics-line TDW and plain rows (TDW 168 against 193.5) fail, while every Fast row passes; and at 90 MHz, with TDW on a graphics line priced at 194 ns (17 clk_sys, 188.9 ns), the TDW word across a dword on a graphics line reads 377 ns against 389.8 and fails.
-//
-// The DUT is pc9821_gvram_dut (the five GVRAM pieces) at three clocks in one simulation: the
-// sysclk-invariance rule's 50 / 100 MHz pair (a period is a real time, never a clk_sys count) and
-// the shipping 90 MHz, whose clk_sys (11.111 ns) is not a whole number of nanoseconds.
 
 `default_nettype none
 
@@ -28,8 +24,6 @@ module tb_pc9821_gvram_xe10_store;
   xe10_store_probe #(.HZ(100_000_000), .PS(10000)) p100 (.clk(clk100), .reset(reset), .done(done100), .errors(err100));
 
   // ==== CHECKS ====
-  // Each probe runs every shape and counts its failures (xe10_store_probe's near/floor_/same,
-  // below); the verdict reads the three counts.
   // ==== VERDICT ====
   initial begin
     wait (done50 && done90 && done100);
@@ -49,7 +43,7 @@ endmodule
 
 module xe10_store_probe #(
     parameter integer HZ = 50_000_000,
-    parameter integer PS = 20000       // ps per clk_sys
+    parameter integer PS = 20000
 ) (
     input  wire clk,
     input  wire reset,
@@ -116,10 +110,6 @@ module xe10_store_probe #(
     end
   endtask
 
-  // A stream of `n` stores, each presented the cycle its predecessor's ready is seen. The period
-  // is the accept-to-accept spacing over the stream's steady part: (last ready - second ready)
-  // / (n - 2), so the first store (never held) is not in it. Each store goes to the next word on
-  // the 80-byte pitch; `be` is the access's byte enables at its dword.
   localparam integer N = 34;
   task automatic stream(input [3:0] be, output integer ns_per, output integer accs);
     integer k, t1, tl, a0;
@@ -143,9 +133,6 @@ module xe10_store_probe #(
     end
   endtask
 
-  // A stream of `n` words ACROSS a dword boundary, each as z486 presents it: two accesses, byte
-  // enables 1000 at dword d and 0001 at dword d+1, each presented the cycle its predecessor's
-  // ready is seen. The period is per WORD (per pair), over the steady part as in `stream`.
   task automatic stream_pair(output integer ns_per, output integer accs);
     integer k, t1, tl, a0;
     begin
@@ -169,8 +156,6 @@ module xe10_store_probe #(
     end
   endtask
 
-  // A stream of `n` READS in z486's shape: the next read is presented after the previous one's
-  // response (a read is blocking). The period is the accept-to-accept spacing, as in `stream`.
   task automatic stream_rd(input [3:0] be, output integer ns_per, output integer accs);
     integer k, t1, tl, a0;
     begin
@@ -194,7 +179,6 @@ module xe10_store_probe #(
     end
   endtask
 
-  // One store's word read back through the plain path (GRCG off): no store may be lost.
   task automatic read_word(input [14:0] off, output [31:0] d);
     begin
       drain;
@@ -209,7 +193,6 @@ module xe10_store_probe #(
     end
   endtask
 
-  // within one clk_sys of the capture's ns (the conversion rounds to the nearest clk_sys)
   task automatic near(input [8*64-1:0] what, input integer got, input integer want_x10);
     integer diff;
     begin
@@ -247,11 +230,9 @@ module xe10_store_probe #(
     end
   endtask
 
-  // [mode][scan]: the stream's measured ns and access count, per shape
   integer ns_x, acc_x, ns_f, acc_f;
   reg [31:0] rd;
 
-  // Run one shape in both tables (and the given raster state) and assert both.
   task automatic shape(input [8*64-1:0] what, input [7:0] mode, input scan, input [3:0] be,
                        input integer xe10_x10, input integer fast_x10);
     begin
@@ -262,17 +243,12 @@ module xe10_store_probe #(
       near({what, " Xe10"}, ns_x, xe10_x10);
       timing_xe10 = 1'b0;
       stream(be, ns_f, acc_f);
-      // A Fast shape whose own walk outlasts its period (the GRCG dword: the RMW's four-lane
-      // read-merge-write, the TDW's two-pair burst) runs at the walk, so its row is a FLOOR (the
-      // period may never be undercut) rather than an equality; fast_x10 < 0 marks it.
       if (fast_x10 >= 0) near({what, " Fast"}, ns_f, fast_x10);
       else floor_({what, " Fast"}, ns_f, -fast_x10);
       same(what, acc_x, acc_f);
     end
   endtask
 
-  // The same for the word across a dword boundary (`stream_pair`): Xe10 against the capture,
-  // Fast at two word periods (each access is one word).
   task automatic pair_shape(input [8*64-1:0] what, input [7:0] mode, input scan,
                             input integer xe10_x10, input integer fast_x10);
     begin
@@ -288,9 +264,6 @@ module xe10_store_probe #(
     end
   endtask
 
-  // A read shape in FAST: mode 0x80 makes a GRCG read the TCR compare read, 0x00 a plain plane
-  // read. An Xe10 read is LATENCY-shaped (its response is held, not the next accept) and is
-  // tb_pc9821_xe10_latency's, which drives the work between reads that shape needs.
   task automatic rd_shape(input [8*64-1:0] what, input [7:0] mode, input scan, input [3:0] be,
                           input integer fast_x10);
     begin
@@ -306,11 +279,9 @@ module xe10_store_probe #(
     done = 1'b0; errors = 0;
     wait (!reset);
     repeat (10) @(posedge clk);
-    // the GRCG tiles B,R,G,I (any colour: the subject is the period, not the merge)
     grcg_w(8'h7C, 8'hC0);
     grcg_w(8'h7E, 8'hFF); grcg_w(8'h7E, 8'h00); grcg_w(8'h7E, 8'hFF); grcg_w(8'h7E, 8'h00);
 
-    //            what                            mode  scan  be       Xe10   Fast   (ns x10)
     shape("GRCG RMW word, graphics line",         8'hC0, 1'b1, 4'b0011, 2995, 1039);
     shape("GRCG RMW byte, graphics line",         8'hC0, 1'b1, 4'b0001, 2995, 1039);
     shape("GRCG RMW word, blank",                 8'hC0, 1'b0, 4'b0011, 2553, 1039);
@@ -330,14 +301,12 @@ module xe10_store_probe #(
     shape("plain offset-1 word, blank",           8'h00, 1'b0, 4'b0110, 2797, 1420);
     shape("plain offset-1 word, graphics line",   8'h00, 1'b1, 4'b0110, 3223, 1420);
     shape("plain dword, graphics line",           8'h00, 1'b1, 4'b1111, 3219, 1420);
-    // the word across a dword boundary: two word periods (MISAL1 *_W3_A / _W3_V)
     pair_shape("GRCG RMW word across a dword, blank",         8'hC0, 1'b0, 5114, 2078);
     pair_shape("GRCG RMW word across a dword, graphics line", 8'hC0, 1'b1, 6008, 2078);
     pair_shape("GRCG TDW word across a dword, blank",         8'h80, 1'b0, 3374, 2078);
     pair_shape("GRCG TDW word across a dword, graphics line", 8'h80, 1'b1, 3898, 2078);
     pair_shape("plain word across a dword, blank",            8'h00, 1'b0, 2869, 2840);
     pair_shape("plain word across a dword, graphics line",    8'h00, 1'b1, 3338, 2840);
-    // reads in Fast keep GVRAM_RD_HOLD (478 ns); the Xe10 reads are tb_pc9821_xe10_latency's
     rd_shape("plain word read, blank",            8'h00, 1'b0, 4'b0011, 4780);
     rd_shape("plain word read, graphics line",    8'h00, 1'b1, 4'b0011, 4780);
     rd_shape("plain offset-1 word read, blank",   8'h00, 1'b0, 4'b0110, 4780);
@@ -348,7 +317,6 @@ module xe10_store_probe #(
     rd_shape("GRCG TCR offset-1 read, graphics line", 8'h80, 1'b1, 4'b0110, 4780);
     shape("plain dword, blank",                   8'h00, 1'b0, 4'b1111, 2809, 1420);
 
-    // the plain dword stream's last word is in the array (the GRCG is off from the last shape)
     read_word(15'(15'h0400 + (N - 1) * 80), rd);
     if (rd != 32'h5AA5_C33C) begin
       $display("  FAIL @%0d MHz: the last stored dword reads %08h, not 5AA5C33C", HZ / 1_000_000, rd);

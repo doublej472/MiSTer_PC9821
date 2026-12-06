@@ -282,7 +282,6 @@ def selftest() -> int:
     if ok2:
         print('SELFTEST FAIL: a missing END was not flagged')
         return 1
-    # a second block of an item (a resumed run) adds its rows; the first block's are kept
     two = blocks('BEGIN:RISKY 989\nA\nEND:RISKY 989\nBEGIN:RISKY 989\nB\n')
     if two['989']['lines'] != ['A', 'B'] or two['989']['ended']:
         print('SELFTEST FAIL: a second block of an item dropped the first or kept its END', two)

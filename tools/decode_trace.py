@@ -37,12 +37,8 @@ import re
 import sys
 
 LINE_RE = re.compile(r"^([0-9A-Fa-f]{4}):([0-9A-Fa-f]{8}),([0-9A-Fa-f]{4})\s*$")
-# The stall context, printed once between the header and the first record. Every field is labelled
-# in the capture itself, so this parses what a human reads rather than a packing nobody can see.
 CTX_RE = re.compile(r"^CTX A=([0-9A-Fa-f]{8}) W=([01]) V=([01]) R=([01]) S=([01]) F=([01])\s*$")
 
-# The 0xF8000 window is bank-selected by port 0x043F, so its pack offset is not a constant. The
-# four ROM banks that can appear there live at these pack offsets (tools/pack_layout.py).
 WINDOW_BASE = 0xF8000
 WINDOW_SIZE = 0x8000
 BANK_OFFSET = {0: 0x31000, 1: 0x39000, 2: 0x41000, 3: 0x70000, 4: 0x00000}
@@ -85,10 +81,6 @@ def where_is(addr):
     if addr < 0x10000:
         return "an I/O PORT - the access never left the device fabric"
     if 0xA8000 <= addr <= 0xBFFFF:
-        # MATCH THE RTL'S DECODE EXACTLY: pc9821_memory_map takes bits [16:15] of the low 20 bits
-        # and subtracts one, which is the window number. A plain `addr >> 15` also carries bit 20,
-        # so 0xA8000 landed on plane 20 and printed "plane ?" - the same address the RTL calls
-        # plane 0. Masking to the two bits the mapper actually reads is what makes the two agree.
         plane = {0: "B (blue)", 1: "R (red)", 2: "G (green)"}.get(((addr >> 15) & 3) - 1, "?")
         return f"GVRAM plane {plane} - the graphics write/read path"
     if 0xE0000 <= addr <= 0xE7FFF:
@@ -103,8 +95,6 @@ def pack_offset(linear, bank):
     if WINDOW_BASE <= linear < WINDOW_BASE + WINDOW_SIZE:
         base = BANK_OFFSET.get(bank)
         return None if base is None else base + (linear - WINDOW_BASE)
-    # The E8000 lower shadow mirrors the same bank at the same offset, which is how the BIOS
-    # reads a selected bank as data.
     if 0xE8000 <= linear < 0xF0000:
         base = BANK_OFFSET.get(bank)
         return None if base is None else base + (linear - 0xE8000)
@@ -130,8 +120,6 @@ def main() -> int:
 
     context, entries = parse_trace(args.capture.read_text(errors="replace"))
 
-    # THE CONTEXT COMES FIRST, because it answers the question the records only narrow down: the
-    # ring says where the CPU HAD BEEN, and this says what it was WAITING FOR when it stopped.
     if context is not None:
         addr, wr, val, rdy, resp, fmem = context
         print("== what the CPU was waiting for, at the instant the detector fired")

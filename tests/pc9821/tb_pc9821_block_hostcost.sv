@@ -1,31 +1,17 @@
-// tb_pc9821_block_hostcost - the HOST-facing cost of a disk sector, in both directions.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_BLOCK_HOSTCOST: The host-facing cost of the disk path through the REAL stack the top level wires (pc9821_ata -> pc9821_block_share -> the shared pc9821_block_io engine) counted in the terms the ARM actually pays: HANDSHAKES per sector, 256-word transfers per sector and read-ahead window flushes, for seven realistic guest patterns (a 64-sector READ SECTORS, the DOS per-sector-command read loop, a 64-sector WRITE SECTORS, the per-sector-command write loop, an 8-page EMM386 swap pattern in both command shapes, and the per-sector read loop with a floppy read interleaved every four sectors), with a parameterised host model that charges the measured request-to-ack round trip, the ARM's per-word stream cost and -- for a write -- the FileSeek/FileWriteAdv the ARM performs AFTER its word loop (O_SYNC on the OSD's writable image, user_io.cpp:2151). It prints clk/sector, stall/sector, handshakes/sector and words/sector for every pattern, proves each sector's data is byte-exact in both directions, and pins that a sequential read stays at ~0.2 handshakes/sector, that the per-sector-command read loop keeps its read-ahead run across the EMM386 swap pattern's page writes (the bench FAILS at 24 read handshakes for 64 read sectors before that change and PASSES at 10), that a floppy read interleaved between every four disk sectors costs the disk NEITHER its read-ahead window NOR its handshake amortisation (the bench FAILS at 24 disk handshakes and 15 window losses before the window carried its image's tag, and PASSES at 6 with none), that a floppy-only sequential read is one handshake per block (the bench FAILS at 3 handshakes, 1 of them multi-block), and that the write direction is one host handshake per sector by construction - the drive's buffer holds one sector - with the ARM's own FileSeek/FileWriteAdv of the 512 bytes sitting between one handshake and the next, which the bench sweeps (wr_tail 0 / 1500 / 20000 clk) because that is the only term fewer, larger handshakes could remove. It also runs a BURST-WIDTH SWEEP: pc9821_block_io instances at BURST_SECTORS 1/2/4/8 execute the same 64-sector stream and a mid-tail pattern break under the same host model at word rates 1 and 18 clk/word (18 = 360 ns/word, the rate the 2.9 ms burst-tail claim rests on) and at a no-ARM-cache stress latency, pinning the handshake law 2 + ceil(62/width), the word law 256 x (2 + width x ceil(62/width)) and the pattern-break stall (width-1) x 256 words of tail at the word rate - the laws the width-16/32 [ESTIMATED] figures extrapolate from, because the engine width check refuses to build those.
 
-// The central difficulty this bench exists for: NO SIMULATION CAN SEE THE HOST. The HPS
-// round trip is a model here, so a bench can never say "the disk is slow" - what it CAN
-// say is how many host operations (handshakes) and how many 16-bit words each guest
-// pattern costs, and those are properties of the RTL. Every number this bench prints is
 // meant to be compared with the hardware measurement one
 // has to make (tools/hwprobe/idelat) to turn the modelled round trip into a real one.
-//
-// The host model is deliberately the ARM's own structure, taken from Main_MiSTer:
 //   * one `sd_rd`/`sd_wr` handshake per request, carrying `sd_blk_cnt+1` blocks
 //     (user_io.cpp:3247 "blks = ((c >> 9) & 0x3F) + 1;"), one poll iteration's latency
-//     (`hps_lat`) before `sd_ack`, then `sd_blk_cnt+1` sectors of words at `word_clk`
 //     clk_sys each -- the ARM's per-word cost is a memory write plus a strobe toggle in a
 //     tight loop over the HPS-FPGA bridge (fpga_io.cpp:747 fpga_spi_fast_block_read).
 //   * a read miss makes the ARM read its WHOLE 16 KiB buffer from the image
 //     (user_io.cpp:3440 "FileReadAdv(&sd_image[disk], buffer[disk], sizeof(buffer[disk]))")
-//     and cache 32 blocks, so the request-to-ack latency is the expensive part of a miss
-//     and a hit is cheap - modelled as `hps_lat` for the first fetch of a run and
-//     `hps_hit_lat` for a fetch the ARM's own 16 KiB window already covers.
-//   * a write makes the ARM read the sector's 256 words into `buffer[disk]` and THEN seek
-//     and write the file ("FileSeek(...); FileWriteAdv(...)"), which is what `wr_tail`
-//     charges between the last word and the ack fall.
 
 module tb_pc9821_block_hostcost;
 
@@ -87,7 +73,6 @@ module tb_pc9821_block_hostcost;
 
   // ==== DUT ====
   pc9821_ata ata (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk), .rst_n(rst_n),
       .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
@@ -102,10 +87,6 @@ module tb_pc9821_block_hostcost;
   );
 
   pc9821_block_share share (
-      // Slot D (the second hard disk): unmounted; every disk request is for slot A.
-
-
-
 
       .clk(clk), .rst_n(rst_n),
       .a_img_mounted(img_mounted), .a_img_readonly(img_readonly), .a_img_size(img_size),
@@ -134,29 +115,25 @@ module tb_pc9821_block_hostcost;
   );
 
   // ==== the HPS host model ====
-  // Word (L, i) of a sector is {L[7:0] ^ (2i+1), L[7:0] ^ (2i)}, a function of the block
-  // and the word, so a stale buffer, a wrong LBA or a cross-media window hit is a data
-  // mismatch rather than a silent pass.
   function [15:0] sector_word_for(input [31:0] lba, input [7:0] index);
     begin
       sector_word_for = {lba[7:0] ^ {index[6:0], 1'b1}, lba[7:0] ^ {index[6:0], 1'b0}};
     end
   endfunction
 
-  integer hps_lat     = 4600;   // a read MISS: the ARM's poll iteration + its 16 KiB read
-  integer hps_hit_lat = 200;    // a fetch the ARM's own 32-block window already covers
-  integer word_clk    = 1;      // clk_sys per 16-bit word on the HPS bridge
-  integer wr_tail     = 0;      // the ARM's FileSeek+FileWriteAdv after its word loop
+  integer hps_lat     = 4600;
+  integer hps_hit_lat = 200;
+  integer word_clk    = 1;
+  integer wr_tail     = 0;
 
   integer host_rd_reqs = 0, host_rd_blocks = 0, host_rd_words = 0;
-  integer host_fd_reqs = 0;     // the floppy's handshakes, counted apart from the disk's
-  integer fd_burst_reqs = 0;    // ... and of those, the ones that carried more than ONE block
+  integer host_fd_reqs = 0;
+  integer fd_burst_reqs = 0;
   integer host_wr_reqs = 0, host_wr_blocks = 0, host_wr_words = 0;
-  integer new_streams = 0;      // handshakes the ARM answered from the image (a miss)
+  integer new_streams = 0;
   integer h_rd_bad = 0, h_wr_bad = 0;
   integer fdd_words = 0;
 
-  // The ARM's own 32-block read window: a request inside [win_base, win_base+32) is a hit.
   reg [31:0] arm_win_base = 32'hFFFFFFFF;
   reg [5:0]  arm_win_blks = 6'd0;
   wire       arm_hit = (arm_win_blks != 6'd0) &&
@@ -166,8 +143,7 @@ module tb_pc9821_block_hostcost;
   integer hi, hk;
   reg [31:0] h_lba;
   reg [5:0]  h_blk;
-  reg [2:0]  h_state = 3'd0;     // 0 idle, 1 read stream, 2 write stream, 3 floppy read,
-                                 // 4 the ARM's file work between two handshakes
+  reg [2:0]  h_state = 3'd0;
   localparam H_IDLE = 3'd0, H_RD = 3'd1, H_WR = 3'd2, H_FD = 3'd3, H_WT = 3'd4;
 
   always @(negedge clk) begin
@@ -214,7 +190,6 @@ module tb_pc9821_block_hostcost;
       end
 
       H_RD: begin
-        // the ARM streams block k's 256 words at sd_buff_addr {k, word}
         if (hi < hk) begin
           sd_buff_wr   = 1;
           sd_buff_addr = hi[12:0];
@@ -231,9 +206,6 @@ module tb_pc9821_block_hostcost;
       end
 
       H_WR: begin
-        // the ARM reads the sector out of the drive's buffer at {0, word}: the address is
-        // presented for a whole cycle and sampled in the middle of it, so the combinational
-        // buffer read is settled
         if (hi < 256) begin
           sd_buff_addr = hi[12:0];
           host_wr_words = host_wr_words + 1;
@@ -247,26 +219,19 @@ module tb_pc9821_block_hostcost;
           repeat (word_clk - 1) @(negedge clk);
           hi = hi + 1;
         end else begin
-          // The host drops the request as soon as its word loop ends (hps_io clears sd_ack
           // when the ioctl goes inactive, and the ARM's `DisableIO()` is the instruction after
           // `spi_block_read(buffer[disk], fio_size, sz)`, Main_MiSTer/user_io.cpp:3358), and
-          // only THEN seeks and writes the file. That file work runs in the same
-          // single-threaded poll loop that serves the requests, so it delays the NEXT
-          // handshake rather than completing this one - which is why the write direction
-          // cannot be made faster in the RTL except by asking for FEWER, LARGER handshakes.
           a_ack   = 0;
           h_state = H_WT;
         end
       end
 
       H_WT: begin
-        // the ARM's FileSeek + FileWriteAdv of this sector, before it can serve again
         repeat (wr_tail) @(negedge clk);
         h_state = H_IDLE;
       end
 
       default: begin
-        // slot C is never requested by this bench: the floppy's two drives share port B
         if (hi < hk) begin
           sd_buff_wr   = 1;
           sd_buff_addr = hi[12:0];
@@ -283,17 +248,9 @@ module tb_pc9821_block_hostcost;
     endcase
   end
 
-  // Words the engine hands the floppy's one-block buffer (gate 2 keeps them out of the
-  // drive's, and this is how the bench knows the floppy's request was really served).
   always @(posedge clk) if (fdd_buf_we) fdd_words = fdd_words + 1;
 
   // ==== the engine's window: what a hand-over costs it ====
-  // TWO counters, because these stopped being the same event once the window carried its
-  // owner's tag (T19): `meta_loads` counts the hand-over's metadata load (the share's
-  // ARB_META), which is what the old hand-over DID to the window, and `win_losses` counts the
-  // window itself going from live to empty, read out of the engine's own register so it means
-  // the same thing on both revisions. The disk's read-ahead is destroyed exactly when the
-  // second one moves - which is the thing this bench measures.
   integer meta_loads = 0;
   integer win_losses = 0;
   reg meta_prev = 0;
@@ -308,11 +265,8 @@ module tb_pc9821_block_hostcost;
   end
 
   // ==== THE BURST-WIDTH SWEEP (PATTERN 9) ====
-  // FOUR pc9821_block_io engines, one per legal burst width, each with its own ARM host
   // model and its own stimulus (the `burstwidth_case` module below), running concurrently
   // and independently of the patterns above. The measured laws are what the report's
-  // width-16/32 [ESTIMATED] figures are extrapolated from; the engine's own
-  // gen_burst_width_check REFUSES to elaborate a width above 8, so those cannot be built.
   wire        bw0_done, bw1_done, bw2_done, bw8_done;
   wire [31:0] bw0_err, bw1_err, bw2_err, bw8_err;
   burstwidth_case #(.BURST_SECTORS(1)) bw0 (clk, rst_n, bw0_done, bw0_err);
@@ -335,10 +289,6 @@ module tb_pc9821_block_hostcost;
     if (irq && !irq_prev) irq_seen = irq_seen + 1;
   end
 
-  // The guest: the DOS driver's `insw`/`outsw` loop over the real port bytes. A 16-bit
-  // word is two byte-lane strobes paced to WORD_CYCLES clk_sys (pc9821_iobus charges
-  // 0x0640/0x0641 IO_MIN_HOLD = 4, tb_pc9821_ata_iowait measures 6 delivered per word),
-  // a task-file access is TF_CYCLES and the ISR around the 0x064E ack is INT_CYCLES.
   localparam WORD_CYCLES = 6;
   localparam TF_CYCLES   = 5;
   localparam INT_CYCLES  = 60;
@@ -402,11 +352,6 @@ module tb_pc9821_block_hostcost;
     end
   endtask
 
-  // The DOS driver's completion wait after a command's last sector: the ROM polls the
-  // status until BSY clears AND DRQ drops, and only then issues the next command. Its
-  // absence is not a fidelity choice - a command byte that arrives while a transfer is
-  // still in flight is dropped by the device's own BSY/state guard, which is how this
-  // bench first hung.
   task wait_command_end;
     reg [7:0] status;
     integer n;
@@ -474,7 +419,6 @@ module tb_pc9821_block_hostcost;
   integer p_stall, p_new_streams;
   integer rd_cycle_total, wr_cycle_total;
   integer rd_cycle_n, wr_cycle_n;
-  // the per-pattern figures the bounds below read (report_pattern() overwrites the p_* set)
   integer rd1_reqs, rd1_cycles, rd1_stall;
   integer rd2_reqs;
   integer raid_disk_reqs, raid_fd_reqs, raid_fd_bursts, raid_win_losses;
@@ -526,8 +470,6 @@ module tb_pc9821_block_hostcost;
     end
   endtask
 
-  // A multi-sector command drained sector by sector: DRQ poll, the boundary service
-  // (IRQ + 0x064E ack), then the sector's 256 words.
   task drain_read(input integer count, input [31:0] lba);
     integer s;
     begin
@@ -552,9 +494,6 @@ module tb_pc9821_block_hostcost;
     end
   endtask
 
-  // The floppy's request as pc9821_fdd_media presents it: a level held until the shared
-  // adapter has it (`b_busy`), completed once, and its one block's words land on the
-  // floppy's own fill port.
   task floppy_read(input [15:0] lba);
     integer k;
     begin
@@ -562,14 +501,6 @@ module tb_pc9821_block_hostcost;
       fdd_req_slot = 1'b0;
       @(negedge clk);
       fdd_req_read = 1'b1;
-      // Hold the level until the adapter's OWN ONE-DEEP ENTRY has it (`share.b_pend`), for at
-      // least one full clock. `fdd_busy` is NOT that signal: it is also high while the
-      // PREVIOUS transfer still holds ownership, and releasing on it left a request whose
-      // level was raised and dropped in the same time step - zero cycles wide, so the adapter
-      // never saw it and this task then waited forever (it bit the floppy-only pattern, where
-      // back-to-back requests meet a still-owned engine). The real pc9821_fdd_media holds
-      // blk_req_rd across a full cycle in that case, because its assert and its release are
-      // registered at different edges.
       @(negedge clk);
       k = 0;
       while (!share.b_pend && !fdd_req_done && k < 100000) begin @(negedge clk); k = k + 1; end
@@ -593,7 +524,7 @@ module tb_pc9821_block_hostcost;
     img_mounted = 0;
     while (ata.current_cylinders !== 16'd735) @(negedge clk);
     tf_write(16'h0432, 8'h00);
-    tf_write(16'h074C, 8'h02);   // nIEN: this bench polls 0x74C/0x64E, it does not run an ISR
+    tf_write(16'h074C, 8'h02);
 
     $display("PATTERN 1");
     // ==== 1. one READ SECTORS, 64 sectors ====
@@ -618,10 +549,6 @@ module tb_pc9821_block_hostcost;
 
     $display("PATTERN 3");
     // ==== 3. one WRITE SECTORS, 64 sectors ====
-    // `wr_tail` is the ARM's own post-stream work (FileSeek + FileWriteAdv of the sector's
-    // 512 bytes, against an O_SYNC image). 1,500 clk_sys = 30 us is a DELIBERATELY MODEST
-    // figure for it - an SD program cycle is orders of magnitude longer - and it is the
-    // amount of that work a write completion at the ack fall puts inside the guest's stall.
     wr_tail = 1500;
     begin_pattern;
     setup_command(8'd64, 32'h3000, 8'h30);
@@ -671,9 +598,6 @@ module tb_pc9821_block_hostcost;
     report_pattern("swap-8page-per-cmd", 64, 64);
     sw6_rd_reqs = p_rd_reqs; sw6_win_losses = p_win;
 
-    // The write direction's response to the ARM's file work: 16 single-sector write commands
-    // at three `wr_tail` values, the middle one being the modest 1,500 clk the rest of the
-    // bench runs at.
     for (tail_i = 0; tail_i < 3; tail_i = tail_i + 1) begin
       wr_tail = (tail_i == 0) ? 0 : (tail_i == 1) ? 1500 : 20000;
       begin_pattern;
@@ -693,9 +617,6 @@ module tb_pc9821_block_hostcost;
 
     $display("PATTERN 7");
     // ==== 7. the per-sector read loop with a floppy read every four sectors ====
-    // The floppy reads FORWARD (blocks 2, 3, 4 ...), which is what the FDC does as it walks a
-    // track: a constant LBA would hide its side of the engine's shared run detector behind a
-    // request that never continues a run.
     begin_pattern;
     for (sector_i = 0; sector_i < 32; sector_i = sector_i + 1) begin
       setup_command(8'd1, 32'h7000 + sector_i, 8'h20);
@@ -704,10 +625,6 @@ module tb_pc9821_block_hostcost;
     end
     @(negedge clk);
     report_pattern("read-32-per-cmd-floppy", 32, 0);
-    // `host_rd_reqs` counts the DISK's handshakes alone (the host model adds the floppy's to
-    // `host_fd_reqs` instead), so `raid_disk_reqs` needs no subtraction - the pre-fix report's
-    // "16 disk handshakes" was `p_rd_reqs - host_fd_reqs`, i.e. the floppy's own 8 taken off a
-    // counter that never held them. The measured pre-fix cost is 24.
     raid_disk_reqs    = p_rd_reqs;
     raid_fd_reqs      = host_fd_reqs - p_fd0;
     raid_fd_bursts    = fd_burst_reqs - p_fdb0;
@@ -715,12 +632,8 @@ module tb_pc9821_block_hostcost;
 
     $display("PATTERN 8");
     // ==== 8. the floppy's own sequential read, 8 blocks, no disk traffic ====
-    // The FDC walking a track. Its side of the shared engine is pinned here - ONE handshake
     // per block (docs/trade-candidates.md T7/T8: wall clock on the floppy is traded
     // for area, bounded by the machine's own capture) - because the shared engine's burst
-    // width is the DISK's, and a floppy burst is exactly what used to cost the disk its
-    // window. FAIL-FIRST: while the width was shared, the run detector fired on the floppy's
-    // third block and this cost 3 handshakes, two of them multi-block.
     begin_pattern;
     for (sector_i = 0; sector_i < 8; sector_i = sector_i + 1)
       floppy_read(16'h0020 + sector_i[15:0]);
@@ -739,11 +652,6 @@ module tb_pc9821_block_hostcost;
     if (fdd_words < 256) fail("the floppy's interleaved request never received its block");
 
     // ==== the bounds ====
-    // 1. A sequential read AMORTISES the handshake: the read-ahead window carries 8 sectors
-    //    per fetch, and only the two single-block fetches that earn a run are paid in full,
-    //    so 64 sectors cost 2 + 8 = 10 handshakes. The bound sits well above that and well
-    //    below the one-handshake-per-sector an unwindowed adapter pays, so a window that
-    //    stops working - or a gate that never opens - fails here.
     $display("BOUND read-64-one-cmd: %0d handshakes for 64 sectors (%0d/sector x100)",
              rd1_reqs, (rd1_reqs * 100) / 64);
     if (rd1_reqs > 16) begin
@@ -752,18 +660,6 @@ module tb_pc9821_block_hostcost;
       errors = errors + 1;
     end
 
-    // 2. The write direction is priced against the ARM's own per-handshake work, which is NOT
-    //    inside the guest's stall: the host drops the request when its word loop ends and only
-    //    then seeks and writes the file, in the same single-threaded poll loop that serves the
-    //    next handshake. The sweep below is that file work's cost per sector (wr_tail = one
-    //    FileSeek + the FileWriteAdv of the sector's 512 bytes on an O_SYNC image): the write
-    //    direction tracks it one for one, which is the measurement that says only FEWER,
-    //    LARGER handshakes can make writes faster.
-    // 3. The write direction is one host handshake per sector BY CONSTRUCTION - the drive's
-    //    buffer holds one sector, so a multi-block write would stream N*512 bytes out of a
-    //    one-sector buffer - and that count is pinned rather than bounded: 64 write sectors
-    //    must cost exactly 64 handshakes. Any change that reduces it is a write-batching
-    //    change and has to say what it holds unflushed (see the report's T12).
     if (host_wr_reqs_bounded != 64) begin
       $display("FAIL: one handshake per written sector expected: 64 sectors cost %0d",
                host_wr_reqs_bounded);
@@ -775,9 +671,6 @@ module tb_pc9821_block_hostcost;
       errors = errors + 1;
     end
 
-    // 4. The EMM386 swap pattern's READS must keep their run across the page writes that
-    //    separate them: with the read run reset by a write, every 8-sector page read pays
-    //    three fetches (two to earn the run, one window); with the run surviving, one or two.
     $display("BOUND swap-8page-per-cmd: %0d read handshakes for 64 read sectors (%0d/sector x100), %0d window loss(es)",
              sw6_rd_reqs, (sw6_rd_reqs * 100) / 64, sw6_win_losses);
     if (sw6_rd_reqs > 18) begin
@@ -786,18 +679,6 @@ module tb_pc9821_block_hostcost;
       errors = errors + 1;
     end
 
-    // 5. The shared engine's hand-over must not cost the disk its read-ahead. This pattern
-    //    puts a floppy read between every four disk sectors, and the disk's window may not be
-    //    touched by it: the disk must pay the SAME handshakes it pays with no floppy at all,
-    //    and its LIVE window must never be dropped (`win_losses` reads the engine's own
-    //    register, so a partially-filled window still counts). T19: before the window carried
-    //    its owner's tag the hand-over flushed it at every floppy read AND the floppy's LBA
-    //    polluted the disk's run, so the disk paid 24 handshakes per 32 sectors instead of 6
-    //    and lost its live window 15 times.
-    //    The floppy's own side is pinned too: it is served ONE block per handshake (T7/T8,
-    //    whose own bench died with its own engine instance at T9 - this is that guarantee at
-    //    the seat it moved to), because the FDC delivers the medium at its own rate and a
-    //    burst it cannot use is what was costing the disk its window.
     $display("BOUND read-32-per-cmd-floppy: %0d DISK read handshakes for 32 sectors with a floppy read every 4 (%0d floppy handshakes, %0d of them multi-block, %0d window loss(es)) - against %0d handshakes for the same 32 sectors with no floppy (read-32-per-cmd)",
              raid_disk_reqs, raid_fd_reqs, raid_fd_bursts, raid_win_losses, rd2_reqs);
     if (raid_disk_reqs > 10) begin
@@ -816,13 +697,6 @@ module tb_pc9821_block_hostcost;
       errors = errors + 1;
     end
 
-    // 6. The floppy's OWN sequential read, with no disk traffic to interleave: one handshake
-    //    per block and no multi-block handshake anywhere. This is where a shared burst width
-    //    shows up (the run detector fires on the floppy's third block) and where T7/T8's
-    //    trade lands: 8 handshakes instead of 3 for 8 blocks, each handshake's 4,600 clk of
-    //    modelled round trip hidden behind the FDC's own per-sector medium time, and the SAME
-    //    2,048 words either way - the floppy does not over-fetch, it just stops asking for
-    //    seven blocks it can only use after another request.
     $display("BOUND floppy-8-seq: %0d floppy handshakes for 8 blocks (%0d of them multi-block, %0d host blocks requested), %0d clk/sector in the host model",
              fd8_reqs, fd8_bursts, fd8_blocks, p_cycles / 8);
     if (fd8_reqs != 8) begin
@@ -837,10 +711,6 @@ module tb_pc9821_block_hostcost;
     end
 
     // ==== the burst-width sweep's verdict (PATTERN 9) ====
-    // Each case pins its own laws (the handshake/word arithmetic and the pattern-break
-    // stall) and counts its own FAILs into `errors`; the sum keeps ONE verdict for the
-    // whole file. The cases run concurrently with the patterns above and are done long
-    // before this point; the wait is the contract, not the expectation.
     wait (bw0_done && bw1_done && bw2_done && bw8_done);
     errors = errors + bw0_err + bw1_err + bw2_err + bw8_err;
 
@@ -860,25 +730,10 @@ module tb_pc9821_block_hostcost;
 endmodule
 
 // ==== THE BURST-WIDTH CASE (the sweep above instantiates four of these) ====
-// One pc9821_block_io engine at ONE legal burst width, its own ARM host model and its own
-// stimulus: a 64-sector sequential read stream (the cost per served sector) and a mid-tail
-// pattern break (the stall a queued miss pays while a burst tail streams). It prints one
-// WIDTHCOST row per word rate and one WIDTHBREAK row per word rate and counts its own
-// bound FAILs into `errors`, which the tb sums into its one verdict.
-//
-// WHY 1/2/4/8 AND NOT 16/32: the engine's gen_burst_width_check REFUSES to elaborate a
-// width above 8 (its slot decode is three bits and would alias slot k-8 onto slot k), so a
-// wider case cannot be built here at all. The laws this case pins are therefore what the
-// report extrapolates the width-16/32 figures from, tagged [ESTIMATED].
-//
-// The host model is the ARM's own structure (Main_MiSTer, ../Main_MiSTer at 915ca33): a
 // 32-block (16 KiB) file window per image (user_io.cpp:3235 "static uint8_t
 // buffer[16][UIO_BUFFER_SIZE];"), a FileSeek+whole-window FileReadAdv on a miss
 // (user_io.cpp:3437-3442), service from the window on a hit (user_io.cpp:3492), and the
 // forward refill when a served request exactly consumes the window (user_io.cpp:3506-3523)
-// folded into the next request's latency. `hps_lat`/`hps_hit_lat`/`word_clk` are the same
-// knobs the patterns above sweep, so every number this prints is model-side and the
-// handshakes/words/stall LAWS it pins are RTL-side.
 module burstwidth_case #(parameter BURST_SECTORS = 8) (
     input  wire        clk,
     input  wire        rst_n,
@@ -886,9 +741,8 @@ module burstwidth_case #(parameter BURST_SECTORS = 8) (
     output reg  [31:0] errors
 );
 
-  // ---- the engine under test: the REAL pc9821_block_io at this width ----
   reg         img_mounted = 0, img_readonly = 0;
-  reg  [63:0] img_size = 64'd512 * 64'd1000000;   // 1M blocks: the phase bases reach 0x90400
+  reg  [63:0] img_size = 64'd512 * 64'd1000000;
   reg         req_read = 0, req_write = 0, req_window = 0;
   reg  [31:0] req_lba = 0;
   wire        req_done, req_error;
@@ -928,10 +782,9 @@ module burstwidth_case #(parameter BURST_SECTORS = 8) (
     end
   endfunction
 
-  // ---- the ARM host model ----
-  integer hps_lat     = 4600;   // a read MISS: the poll iteration + the ARM's file seek/read
-  integer hps_hit_lat = 200;    // a fetch inside the ARM's own 32-block window
-  integer word_clk    = 1;      // clk_sys per 16-bit word on the HPS bridge
+  integer hps_lat     = 4600;
+  integer hps_hit_lat = 200;
+  integer word_clk    = 1;
 
   integer host_reqs = 0, host_words = 0, host_misses = 0;
   integer ack_cyc_max = 0;
@@ -980,14 +833,11 @@ module burstwidth_case #(parameter BURST_SECTORS = 8) (
     end
   end
 
-  // ---- the stimulus ----
   integer cyc = 0;
   always @(posedge clk) cyc = cyc + 1;
 
   integer t0, t1, last_cost;
 
-  // One read request at the engine's own contract (a pulse, accepted with no serve owed),
-  // costed accept -> completion exactly as the guest waits behind it.
   task do_read(input [31:0] lba, output integer cost);
     begin
       req_lba    = lba;
@@ -1017,9 +867,6 @@ module burstwidth_case #(parameter BURST_SECTORS = 8) (
       stream_hs  = host_reqs - stream_hs0;
       stream_w   = host_words - stream_w0;
       stream_m   = host_misses - stream_m0;
-      // the pinned laws: the run detector opens at the THIRD contiguous request and every
-      // later request of the run is served from the window, so a 64-sector stream costs
-      // two single-block fetches plus ceil(62/WIDTH) bursts of WIDTH blocks each.
       expect_bursts = (62 + BURST_SECTORS - 1) / BURST_SECTORS;
       expect_hs     = 2 + expect_bursts;
       expect_words  = 256 * (2 + BURST_SECTORS * expect_bursts);
@@ -1041,12 +888,6 @@ module burstwidth_case #(parameter BURST_SECTORS = 8) (
 
   integer brk_cost, idle_cost, tail_meas, expect_tail;
 
-  // The pattern break: the run opens (two singles plus one burst), the burst's SLOT 0
-  // completes, and the guest immediately asks for a far LBA the window does not hold - the
-  // worst alignment, because the whole background tail is still streaming. The queued miss
-  // waits for the fetch engine to go idle and only then takes its own handshake (the
-  // engine's S_WAIT arm: `else if (!fetch_active)`). The control is the same far-class
-  // request with the engine idle, so tail = break - idle is pure queueing.
   task run_break(input [31:0] base, input [31:0] far1, input [31:0] far2);
     integer cost;
     begin
@@ -1062,10 +903,6 @@ module burstwidth_case #(parameter BURST_SECTORS = 8) (
       expect_tail = (BURST_SECTORS - 1) * 256 * word_clk;
       $display("WIDTHBREAK w=%0d word=%0d: break_cyc=%0d idle_cyc=%0d tail=%0d expect_tail=%0d",
                BURST_SECTORS, word_clk, brk_cost, idle_cost, tail_meas, expect_tail);
-      // The stall is the tail's remaining words at the host's word rate plus a few cycles
-      // of fetch-engine hand-over (the bounds below allow the +-), and NOTHING else: a
-      // request that starts paying double, or that stops queueing behind the tail at all
-      // (tail ~ 0 at a width above 1), fails here.
       if ((tail_meas < expect_tail - 4) || (tail_meas > expect_tail + 40)) begin
         $display("FAIL: w=%0d word=%0d: the pattern-break stall is %0d clk, outside the pinned law (W-1) x 256 words x word_clk = %0d (+-40)",
                  BURST_SECTORS, word_clk, tail_meas, expect_tail);
@@ -1084,8 +921,6 @@ module burstwidth_case #(parameter BURST_SECTORS = 8) (
     img_mounted = 0;
     @(negedge clk);
 
-    // A/B: the stream at the ideal word rate and at 360 ns/word (18 clk at 50 MHz), both
-    // with the ARM's window hit priced at the model's 200 clk.
     word_clk = 1;  hps_lat = 4600; hps_hit_lat = 200;
     run_stream(32'h10000);
     word_clk = 18; hps_lat = 4600; hps_hit_lat = 200;
@@ -1094,7 +929,6 @@ module burstwidth_case #(parameter BURST_SECTORS = 8) (
     // window model off), which is the assumption the width-32 win arithmetic used.
     word_clk = 18; hps_lat = 4600; hps_hit_lat = 4600;
     run_stream(32'h30000);
-    // D/E: the pattern-break stall at 360 ns/word and at the ideal rate.
     word_clk = 18; hps_lat = 4600; hps_hit_lat = 200;
     run_break(32'h40000, 32'h80000, 32'h80400);
     word_clk = 1;  hps_lat = 4600; hps_hit_lat = 200;

@@ -6,6 +6,9 @@ after it is written past full.
     pcm86ovf_audio.py REC.WAV            the report, per rep and case
     pcm86ovf_audio.py --selftest         synthetic recordings rendered from each model
     pcm86ovf_audio.py --render MODEL OUT.WAV [--fs 44100]   one synthetic recording (a check)
+    pcm86ovf_audio.py --ring REC.WAV [--start S --dur D]   every case's whole played stream fitted
+                                         against each model, best first (RING-FIT below); S and D
+                                         (seconds) cut the stage-2 run out of a longer recording
 
 THE STIMULUS (the probe's, mirrored here; check_source() compares the tables with the .s file):
 16-bit stereo, big-endian frames (L high, L low, R high, R low) at 33075 / 8 = 4134.375 Hz.
@@ -15,11 +18,12 @@ THE STIMULUS (the probe's, mirrored here; check_source() compares the tables wit
          frames they are.
   M      the d bytes written past full: 70 00 90 00 90 00 70 00 repeating (L, R anti-phase).
   sync   three bursts of 1024 frames L = R = +/-0x7000, 0.5 s apart, at the start of each rep.
-  cases  d = 0 1 2 3 4 5 8 64 0, case k's playback starting 2.5 + 3.0 k s after the rep's sync.
+  cases  d = 0 1 2 3 4 5 8 64 0 1024, case k's playback starting 2.5 + 3.0 k s after the rep's sync.
 
 WHAT IS FITTED. Per case the recording is cut into frame-centre values per channel (the frame
 clock from the 2067 Hz alternation, a few samples averaged at each centre), and the played byte
-stream is searched as S[b0:32768] + M[0:m] (b0 = 0..80 bytes lost from the oldest end, m = 0..d
+stream is searched as S[b0:32768] + M[0:m] (b0 = 0..80 bytes lost from the oldest end, or the
+b0 a model predicts for the case (4 ceil(d/4), d), m = 0..d
 marker bytes kept at the newest end) plus "markers only" (WRAP) and "nothing", each rendered
 through a 3-tap per-channel response fitted on the rep's d = 0 case (gain, polarity, the output
 filter). b0 is chosen on the first 140 frames and m on the last 140. A byte slip that is not a
@@ -31,10 +35,20 @@ be heard, so models that give the same frames are listed together):
   KEEP-ALL         (0, d)               every byte plays: NP2kai (the extra bytes go to its rescue
                                         margin, realbuf, cbus/pcm86io.c pcm86_oa46c), or a FIFO
                                         larger than 32 KiB
-  CORE-SLIP4       (4 ceil(d/4), d)     the core: each byte at full drops the oldest 4-byte group
-                                        (src/pcm86/pc9821_pcm86.sv `count <= 16'h7FFD;`)
+  CORE-SLIP4       (4 ceil(d/4), d)     the core at fbd1d1a7: each byte at full drops the oldest
+                                        4-byte group (src/pcm86/pc9821_pcm86.sv at that commit,
+                                        `count <= 16'h7FFD;`); the core now plays RING32K
   OVERWRITE-OLDEST (d, d)               a ring whose new byte overwrites the oldest (a d-byte slip)
   WRAP             markers only         the count wrapped: only the d new bytes play
+  RING32K          M[0:d] + S[d:] + M[0:d]   a 32 KiB ring with a 16-bit count: the d bytes past
+                                        full overwrite the oldest d and play first and again last
+  RING32K-PAIR     M[0:e] + S[e:] + M[0:d], e = 2 floor(d/2)   RING32K with the RAM written in
+                                        2-byte pairs, a trailing odd byte counted but not stored
+
+RING-FIT (--ring). The search above only tries S[b0:] + M[0:m] heads, so it cannot name a stream
+that starts with marker bytes. --ring renders each model's whole stream through the rep's response
+and reports, per case, the residual over the played span and over its first 300 frames (head),
+smallest first; the d = 0 floor is the response fit's own residual.
 """
 from __future__ import annotations
 
@@ -51,18 +65,17 @@ FR = 33075 / 8.0
 NFR = 8192
 HEAD = 48
 FULL = 32768
-DEPTHS = (0, 1, 2, 3, 4, 5, 8, 64, 0)
+DEPTHS = (0, 1, 2, 3, 4, 5, 8, 64, 0, 1024)
 PRBS = bytes([0x1B, 0x4B, 0x77, 0xA6, 0xFA, 0x03, 0xC1, 0x50, 0x3C, 0xD1, 0x5C, 0xF9])
 MK = bytes([0x70, 0x00, 0x90, 0x00, 0x90, 0x00, 0x70, 0x00])
 SYNC_T = (0.0, 0.5, 1.0)
 CASE_T0, CASE_DT, CASE_START = 2.0, 3.0, 0.5
-REP_T = 29.0
+REP_T = 32.0
 B0_MAX = 80
 WIN = 140
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-# ---- the stimulus -----------------------------------------------------------------------------
 def prbs_bit(j: int) -> int:
     return (PRBS[j >> 3] >> (j & 7)) & 1
 
@@ -91,7 +104,7 @@ def m_bytes(d: int) -> bytes:
 def sync_bytes() -> bytes:
     out = bytearray()
     for i in range(1024):
-        v = 0x90 if i & 1 else 0x70     # the probe tests CX's bit 0 counting down from 1024
+        v = 0x90 if i & 1 else 0x70
         out += bytes([v, 0, v, 0])
     return bytes(out)
 
@@ -106,8 +119,11 @@ def frames(b: bytes) -> np.ndarray:
 def model_streams(d: int) -> dict:
     """model name -> the bytes it plays"""
     k = -(-d // 4)
+    e = 2 * (d // 2)
     return {"DROP-NEW": S, "KEEP-ALL": S + m_bytes(d), "CORE-SLIP4": S[4 * k:] + m_bytes(d),
-            "OVERWRITE-OLDEST": S[d:] + m_bytes(d), "WRAP": m_bytes(d) if d else S}
+            "OVERWRITE-OLDEST": S[d:] + m_bytes(d), "WRAP": m_bytes(d) if d else S,
+            "RING32K": m_bytes(d) + S[d:] + m_bytes(d),
+            "RING32K-PAIR": m_bytes(e) + S[e:] + m_bytes(d)}
 
 
 def check_source() -> list:
@@ -117,16 +133,15 @@ def check_source() -> list:
         src = open(os.path.join(HERE, "pcm86ovf.s")).read()
     except OSError:
         return ["pcm86ovf.s not found"]
-    for name, want in (("a_prbs", PRBS), ("a_mk", MK), ("a_dtab", bytes(DEPTHS))):
-        m = re.search(r"^%s:\s+\.byte\s+(.*)$" % name, src, re.M)
-        got = bytes(int(x, 0) for x in m.group(1).split(",")) if m else None
+    for name, want in (("a_prbs", tuple(PRBS)), ("a_mk", tuple(MK)), ("a_dtab", DEPTHS)):
+        m = re.search(r"^%s:\s+\.(?:byte|word)\s+(.*)$" % name, src, re.M)
+        got = tuple(int(x, 0) for x in m.group(1).split(",")) if m else None
         if got != want:
             errs.append("%s differs from the probe's" % name)
     return errs
 
 
-# ---- WAV I/O ----------------------------------------------------------------------------------
-def read_wav(path: str):
+def read_wav(path: str, start: float = 0.0, dur: float = 0.0):
     data = open(path, "rb").read()
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise ValueError("not a RIFF/WAVE file")
@@ -144,6 +159,10 @@ def read_wav(path: str):
     if fmt is None or raw is None:
         raise ValueError("no fmt or data chunk")
     tag, ch, fs, _, align, bits = fmt
+    if start or dur:
+        a0 = int(start * fs) * align
+        raw = raw[a0:a0 + int(dur * fs) * align] if dur else raw[a0:]
+        start = dur = 0.0
     if tag == 3:
         x = np.frombuffer(raw[:len(raw) // align * align], dtype="<f%d" % (bits // 8)).astype(np.float64)
     elif tag == 1 and bits in (16, 32):
@@ -171,7 +190,6 @@ def write_wav(path: str, fs: int, x: np.ndarray):
         f.write(b"data" + struct.pack("<I", n) + y.tobytes())
 
 
-# ---- rendering (the selftest's recordings) ----------------------------------------------------
 def render(model: str, fs: int = 44100, reps: int = 1, clk: float = 1.0002, gain: float = 0.35,
            invert: bool = False, cutoff: float = 15000.0, noise: float = 2e-4, seed: int = 1):
     """a recording of the probe on a machine whose FIFO follows MODEL"""
@@ -195,7 +213,6 @@ def render(model: str, fs: int = 44100, reps: int = 1, clk: float = 1.0002, gain
             b = model_streams(d)[model]
             if b:
                 put(base + CASE_T0 + k * CASE_DT + CASE_START + 0.0007, b)
-    # the output filter: a windowed-sinc low-pass, then AC coupling (a 40 ms mean removed)
     n = 63
     tt = np.arange(n) - (n - 1) / 2
     h = np.sinc(2 * cutoff / fs * tt) * np.hamming(n)
@@ -212,7 +229,6 @@ def render(model: str, fs: int = 44100, reps: int = 1, clk: float = 1.0002, gain
     return out
 
 
-# ---- analysis -----------------------------------------------------------------------------------
 def envelope_segments(x: np.ndarray, fs: int):
     blk = max(1, int(0.005 * fs))
     nb = len(x) // blk
@@ -333,7 +349,7 @@ def fit_response(v, m_on, xf):
         if hi - lo < len(xf) // 2:
             continue
         res = 0.0
-        for c in range(2):      # the alignment on the centre tap alone (side taps could absorb a shift)
+        for c in range(2):
             Ac = A[lo - o:hi - o, c, :][:, [1, 3]]
             h, *_ = np.linalg.lstsq(Ac, v[lo:hi, c], rcond=None)
             res += float(np.sum((Ac @ h - v[lo:hi, c]) ** 2))
@@ -370,10 +386,10 @@ def window_res(v, p, o, lo, hi, dc):
 def analyse_case(v, h, dc, d):
     m_on = onset(v)
     cands = {}
-    # stage A: the head (b0) and the alignment
     lo, hi = m_on - 8, m_on + WIN
     headA = []
-    for b0 in range(0, B0_MAX + 1):
+    k = -(-d // 4)
+    for b0 in sorted(set(range(0, B0_MAX + 1)) | {4 * k, d}):
         p = predict(frames(S[b0:b0 + 4 * (WIN + 16)]), h)
         for o in range(m_on - 5, m_on + 6):
             headA.append((window_res(v, p, o, lo, hi, dc), b0, o))
@@ -389,7 +405,6 @@ def analyse_case(v, h, dc, d):
         name = "WRAP" if cands["WRAP"] <= cands["NOTHING"] else "NOTHING"
         return {"b0": None, "m": None, "kind": name, "head_margin": None, "tail_margin": None,
                 "frames": frames(m_bytes(d)) if name == "WRAP" else frames(b"")}
-    # stage B: the tail (m), with b0 and the alignment fixed
     tail = []
     for m in range(0, d + 1):
         b = S[b0:] + m_bytes(m)
@@ -400,7 +415,6 @@ def analyse_case(v, h, dc, d):
         tail.append((window_res(v, p, po, o + n - WIN, o + n + 20, dc), m))
     tail.sort()
     rm, m = tail[0]
-    # an m that gives the same frames as a better one is the same answer
     same_frames = [mm for r, mm in tail if len(S[b0:] + m_bytes(mm)) // 4 == len(S[b0:] + m_bytes(m)) // 4]
     nxt = [r for r, mm in tail if mm not in same_frames]
     tail_margin = (nxt[0] / rm) if nxt and rm > 0 else float("inf")
@@ -465,7 +479,49 @@ def analyse(fs, x):
     return out, results
 
 
-# ---- selftest -------------------------------------------------------------------------------------
+def ring_report(fs, x):
+    """RING-FIT: per case, every model's whole stream against the recording, best first"""
+    out = []
+    segs = envelope_segments(x, fs)
+    reps = find_reps(segs)
+    out.append("WAV fs=%d length=%.1f s, %d rep(s) found (sync at %s s)" % (
+        fs, len(x) / fs, len(reps), ", ".join("%.2f" % r for r in reps)))
+    for ri, base in enumerate(reps):
+        h = None
+        for k, d in enumerate(DEPTHS):
+            ts = base + CASE_T0 + k * CASE_DT + CASE_START
+            cand = [sg for sg in segs if ts - 0.45 <= sg[0] <= ts + 0.45]
+            if not cand:
+                out.append("REP %d case %d d=%d no sound" % (ri + 1, k, d))
+                continue
+            s0 = cand[0][0]
+            s1 = max(sg[1] for sg in segs if s0 <= sg[0] <= ts + 2.4)
+            s1 = min(s1, s0 + (NFR + d // 4 + 40) / FR)
+            fr, phi, fc = frame_grid(x, fs, s0, s1)
+            v = frame_values(x, fs, fr, phi, fc, s0 - 0.02, s1 + 0.03)
+            if h is None:
+                if d != 0:
+                    out.append("REP %d: case 0 missing, no response fit" % (ri + 1))
+                    break
+                h, _ = fit_response(v, onset(v), frames(S))
+                continue
+            dc = h[:, 3]
+            m_on = onset(v)
+            res = []
+            for name, b in model_streams(d).items():
+                if name == "WRAP" and d:
+                    continue
+                p = predict(frames(b), h)
+                n = len(p)
+                whole = min(window_res(v, p, o, m_on - 8, m_on + n + 20, dc) for o in range(m_on - 6, m_on + 7))
+                head = min(window_res(v, p, o, m_on - 8, m_on + 300, dc) for o in range(m_on - 6, m_on + 7))
+                res.append((whole, head, name))
+            res.sort()
+            out.append("REP %d case %d d=%d " % (ri + 1, k, d) + "  ".join(
+                "%s=%.3g(head %.3g)" % (nm, r, hd) for r, hd, nm in res))
+    return out
+
+
 def selftest() -> int:
     bad = 0
     for e in check_source():
@@ -489,7 +545,6 @@ def selftest() -> int:
         for rep, k, d, names in results:
             ok = model in names
             if model == "WRAP" and d > 0:
-                # a few marker frames can fall under the envelope: NOTHING-PLAYED is the same answer
                 ok = "WRAP" in names or "NOTHING-PLAYED" in names
             if not ok:
                 print("selftest %s case %d d=%d: got %s" % (model, k, d, names))
@@ -505,6 +560,12 @@ def main(argv) -> int:
     if len(argv) >= 4 and argv[1] == "--render":
         fs = int(argv[argv.index("--fs") + 1]) if "--fs" in argv else 44100
         write_wav(argv[3], fs, render(argv[2], fs=fs, reps=2))
+        return 0
+    if len(argv) >= 3 and argv[1] == "--ring":
+        start = float(argv[argv.index("--start") + 1]) if "--start" in argv else 0.0
+        dur = float(argv[argv.index("--dur") + 1]) if "--dur" in argv else 0.0
+        fs, x = read_wav(argv[2], start, dur)
+        print("\n".join(ring_report(fs, x)))
         return 0
     if len(argv) != 2:
         print(__doc__)

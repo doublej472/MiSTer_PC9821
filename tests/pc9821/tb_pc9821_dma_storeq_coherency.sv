@@ -2,22 +2,12 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_DMA_STOREQ_COHERENCY: a CPU store still in the write-through store queue when an external (DMA) write lands in the same line stays coherent on the CPU's next read - the queue forwards the youngest store, the external-writer snoop invalidates the written set, and the final memory holds the CPU's store (it drains after the external write that overtook it) - while a drained cached line is invalidated by the same snoop, so its next read is the external writer's bytes; the pre-T24 whole-L1 walk drained the store queue before invalidating and the per-write snoop does not, so this pins the equivalence that drain used to provide, with expected values from the memory ordering and not from the RTL. It also pins the CR0.NW=1 case: the 486 ignores EADS# while its write-through policy is disabled, so the same snoop is suppressed and the drained cached line survives - a deliberate, reference-backed divergence from the pre-T24 walk, stated as such.
-//
-// A CPU store that is STILL IN the write-through store queue when an external (DMA)
-// write lands in the same line does not leave a stale or torn value on the CPU's next
-// read: the store queue forwards the youngest queued store over the line, the D$/I$
-// external snoop invalidates the written set, and the final memory holds the CPU's store
-// (it drains after the external write that overtook it).
-//
-// FAIL-FIRST / MUTANT: the second phase (a drained line, then an external write with the
-// snoop) is the snoop-necessity leg: tying the injected snoop off leaves the stale cached
-// line and the read returns it, so the bench goes red.
 
 `default_nettype none
 
 module tb_pc9821_dma_storeq_coherency;
   reg clk = 0;
-  always #5 clk = ~clk;   // 100 MHz
+  always #5 clk = ~clk;
   reg reset = 1;
 
   // ==== the CPU-side request port (dma_flush_coherency's harness) ====
@@ -43,7 +33,7 @@ module tb_pc9821_dma_storeq_coherency;
   // ==== the external-writer snoop (the machine's EADS#), injected directly ====
   reg         f3_snoop = 1'b0;
   reg  [31:0] f3_addr  = 32'h0;
-  reg         nw       = 1'b0;   // CR0.NW, driven to pin the EADS# gate
+  reg         nw       = 1'b0;
   wire        cf_busy, cf_done;
 
   // ==== DUT ====
@@ -141,8 +131,6 @@ module tb_pc9821_dma_storeq_coherency;
     begin mreq(a, 1'b0, 4'hF, 32'h0, d); end
   endtask
 
-  // A store that does NOT wait for the queue to drain: the D$ accept is the whole
-  // handshake (a write completes at the accept), so the store is left queued.
   task automatic store_queued(input [31:0] a, input [31:0] d);
     begin
       @(negedge clk);
@@ -155,7 +143,6 @@ module tb_pc9821_dma_storeq_coherency;
     end
   endtask
 
-  // One external byte-write to a cached line, with the snoop, as the DMA would raise it.
   task automatic dma_write_line(input [31:0] a, input [31:0] d);
     begin
       backend.mem[a[22:2]] = d;
@@ -205,8 +192,6 @@ module tb_pc9821_dma_storeq_coherency;
     repeat (4) @(negedge clk);
 
     // ================================================================ PHASE A
-    // a store still in the write-through store queue, overtaken by an external write
-    // to the same line: the CPU's next read must be coherent.
     wr_dword(X, STALE_A);
     rd_dword(X, rdv);
     chk(rdv, STALE_A, "phaseA stale cached dword");
@@ -217,9 +202,7 @@ module tb_pc9821_dma_storeq_coherency;
       $display("FAIL phaseA setup: the store had already drained - the queued-store case proves nothing");
       errors = errors + 1;
     end
-    // The external writer overtakes the still-queued store.
     dma_write_line(X, V_DMA);
-    // The CPU's next read: the queue forwards the youngest store; the store drains last.
     rd_dword(X, rdv);
     chk(rdv, V_CPU, "phaseA the read after the queued store + external write");
     repeat (200) @(posedge clk);
@@ -236,8 +219,6 @@ module tb_pc9821_dma_storeq_coherency;
     end
 
     // ================================================================ PHASE B
-    // a drained line, then an external write with the snoop: the read must be the
-    // external writer's value - the snoop-necessity leg (tying the snoop off fails here).
     wr_dword(Y, STALE_B);
     rd_dword(Y, rdv);
     chk(rdv, STALE_B, "phaseB stale cached dword");
@@ -247,10 +228,6 @@ module tb_pc9821_dma_storeq_coherency;
     chk(rdv, V_DMA2, "phaseB the read after the external write with the snoop");
 
     // ================================================================ PHASE C
-    // With CR0.NW=1 the 486 ignores EADS#, so the same external write does NOT
-    // invalidate a cached line and the read is the stale cached value. This pins the
-    // intended, reference-backed behaviour; it is a deliberate value change from the
-    // pre-T24 walk (which was not gated by NW).
     nw = 1'b0;
     wr_dword(Z, STALE_C);
     rd_dword(Z, rdv);

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """integ_selftest.py - EXECUTE integ.com against a model of DOS, with faults injected.
 
-INTEG exists to catch storage corruption, so a probe that cannot see a planted corruption
-is worse than none. This runs the REAL built .COM (not a Python port of its algorithm) in
+This runs the REAL built .COM (not a Python port of its algorithm) in
 Unicorn's 16-bit x86 emulation, with INT 21h / INT 2Fh answered by a small model of DOS and
 MSCDEX over an in-memory volume, and requires:
 
@@ -17,8 +16,7 @@ MSCDEX over an in-memory volume, and requires:
     through the lead-out (a data track 1, audio tracks 2-3 in the model), and stop it after;
   * the image is smaller than the buffers it must not overlap.
 
-The model is the documented DOS/MSCDEX surface; it is NOT evidence of what the Xe10's DOS
-does (that is the hardware run). Needs `unicorn` (pip install unicorn); without it the test
+Needs `unicorn` (pip install unicorn); without it the test
 SKIPs loudly (exit 2) and is never a silent pass.
 
 Usage: integ_selftest.py [--com PATH]       exit 0 = pass, 1 = fail, 2 = could not run
@@ -61,16 +59,15 @@ class Dos:
         self.exit_code = None
         self.free = free_bytes
         self.created, self.deleted, self.wrote = [], [], []
-        self.read_fault = None        # fn(path, offset, data)->data  applied to every read
-        self.write_fault = None       # fn(path, offset, data)->data  applied to every write
+        self.read_fault = None
+        self.write_fault = None
         self.max_file_chunk = None
         self.mscdex = True
-        self.requests = []            # every MSCDEX request header+body bytes
+        self.requests = []
         self.tracks = {1: (0x00, 0x02, 0, 0x40), 2: (0, 0x10, 0x05, 0x00), 3: (0, 0x30, 0x0A, 0x00)}
-        self.lead = (0, 0x00, 0x14)   # frame, sec, min
+        self.lead = (0, 0x00, 0x14)
         self.reads = 0
 
-    # -- helpers
     @staticmethod
     def cstr(uc, off):
         out = bytearray()
@@ -186,7 +183,7 @@ class Dos:
         cmd = req[2]
         self.requests.append((drive, bytes(req)))
         status = 0x0100
-        if cmd == 3:                       # IOCTL input
+        if cmd == 3:
             tptr_off, tptr_seg = struct.unpack_from('<HH', req, 14)
             tbase = (tptr_seg << 4) + tptr_off
             code = uc.mem_read(tbase, 1)[0]
@@ -213,9 +210,6 @@ def file_ok_rows(t: str) -> int:
     return sum(1 for ln in t.splitlines() if ln.startswith('FILE ') and ln.rstrip().endswith(' OK'))
 
 
-# Request header lengths per MSCDEX command, as integ.s builds them (integ.s:1305/1328 IOCTL
-# input 26, :1355 PLAY AUDIO 22, :1426 STOP AUDIO 13; MSCDEX 2.x device-driver request
-# layouts: a 13-byte static header, IOCTL input +13, PLAY AUDIO +9, STOP AUDIO none).
 REQ_LEN = {3: 26, 132: 22, 133: 13}
 
 
@@ -278,7 +272,6 @@ def main():
         v.update(extra or {})
         return v
 
-    # ---- V1: a clean volume
     d = Dos(vol())
     t = run(com, d, 'V')
     check(d.exit_code == 0 and 'INTEG END FAILS=0000' in t, "V clean: FAILS=0, exit 0", t)
@@ -286,13 +279,10 @@ def main():
     check(d.wrote == [] and d.created == [], "V writes nothing")
     check(getattr(d, 'vectors', {}).get(0x24) is not None, "INT 24h is hooked (a Not-ready drive must not block on Abort/Retry/Fail)")
 
-    # ---- V1b: one manifest for any drive letter ('*:' + /D:x)
     starman = im.manifest_text(((p, d_) for p, d_ in files.items()), '*:').encode()
     d = Dos(dict(vol(), **{'INTEG.MAN': starman}))
     t = run(com, d, 'V /D:C')
     check(d.exit_code == 0 and file_ok_rows(t) == 4 and 'FILE C:\\GAME\\BIG.DAT' in t, "V /D:C resolves '*:' paths to C:", t)
-    # the same with LF-only line ends: the '*' substitution must not lose the path's terminator
-    # (it used AL, so the LF that ended the path was forgotten and the next 'B' line skipped)
     lfman = starman.replace(b'\r\n', b'\n')
     d = Dos(dict(vol(), **{'INTEG.MAN': lfman}))
     t = run(com, d, 'V /D:C')
@@ -302,7 +292,6 @@ def main():
     t = run(com, d, 'V')
     check(d.exit_code != 0 and 'OPENFAIL' in t, "V with '*:' paths and no /D: fails loudly", t)
 
-    # ---- V2: planted corruption, as foreign words in a sector (offset 0x4203, 4 bytes)
     def fault(path, pos, data):
         if path == 'C:\\GAME\\BIG.DAT' and pos <= 0x4203 < pos + len(data):
             b = bytearray(data)
@@ -316,7 +305,6 @@ def main():
     check('BAD  C:\\GAME\\BIG.DAT OFF=00004200 BLK=00000021' in t, "V corrupt: BAD row names offset 0x4200 / block 0x21", t)
     check('DATA=' in t and 'FAIL' in t, "V corrupt: the block's bytes and a FAIL row are printed", t)
 
-    # ---- V3: many bad blocks are capped but counted
     def fault_all(path, pos, data):
         if path.endswith('BIG.DAT'):
             return bytes(b ^ 0xFF for b in data)
@@ -328,7 +316,6 @@ def main():
     check(nbad == 8, f"V all-bad: BAD rows capped at 8 (got {nbad})", t)
     check('BADBLK=00000089' in t, "V all-bad: 0x89 (137) bad blocks counted", t)
 
-    # ---- V4: short file, missing file
     v = vol()
     v['C:\\GAME\\BIG.DAT'] = v['C:\\GAME\\BIG.DAT'][:50000]
     del v['C:\\SMALL.TXT']
@@ -338,13 +325,11 @@ def main():
     check('C:\\SMALL.TXT OPENFAIL AX=0002' in t, "V missing file: OPENFAIL reported", t)
     check(d.exit_code == 2, "V short + missing: exit 2", t)
 
-    # ---- V5: a DOS that returns short reads (floppy/CD track-bounded reads) still verifies
     d = Dos(vol())
     d.max_file_chunk = 1000
     t = run(com, d, 'V')
     check(d.exit_code == 0, "V with 1000-byte reads: clean", t)
 
-    # ---- V6: truncated manifest (block list ends early)
     short = man.split(b'\r\nB ')
     trunc = b'\r\nB '.join(short[:2]) + b'\r\n'
     v = vol()
@@ -353,7 +338,6 @@ def main():
     t = run(com, d, 'V')
     check('MANIFEST-SHORT' in t and d.exit_code != 0, "V truncated manifest: reported", t)
 
-    # ---- W1: clean write/read-back
     d = Dos({}, free_bytes=4 << 20)
     t = run(com, d, 'W A: /K:64')
     check(d.exit_code == 0 and t.count(' OK') == 2, "W clean: two passes OK, exit 0", t)
@@ -361,7 +345,6 @@ def main():
     check(len(d.wrote) == 32 and all(w[0] == 'A:\\INTEGTMP.DAT' for w in d.wrote), "W: 2 passes x 16 chunks written, all to the scratch file")
     check('A:\\INTEGTMP.DAT' not in d.files, "W: the scratch file is gone")
 
-    # ---- W2: the medium returns different bytes than were written (a corrupt sector 5 of 128)
     def rfault(path, pos, data):
         if pos <= 5 * 512 + 8 < pos + len(data):
             b = bytearray(data)
@@ -374,7 +357,6 @@ def main():
     check(d.exit_code == 2 and 'BAD  C:\\INTEGTMP.DAT OFF=00000A08 BLK=00000005' in t, "W corrupt read-back: BAD row at offset 0xA08, block 5", t)
     check(t.count('BAD ') == 2 and 'BADBLK=00000001 FAIL' in t, "W corrupt: both passes caught", t)
 
-    # ---- W3: a write that lands wrong (the write path corrupts), caught on read-back of the pass
     def wfault(path, pos, data):
         if pos == 4096:
             b = bytearray(data)
@@ -386,7 +368,6 @@ def main():
     t = run(com, d, 'W B: /K:64')
     check('BAD  B:\\INTEGTMP.DAT OFF=00001064 BLK=00000008' in t, "W corrupt write: BAD row at 0x1064, block 8", t)
 
-    # ---- W4: no space / no drive
     d = Dos({}, free_bytes=8 << 10)
     t = run(com, d, 'W A:')
     check('WFAIL NOSPACE' in t and d.exit_code == 1, "W on a full disk: NOSPACE", t)
@@ -394,7 +375,6 @@ def main():
     t = run(com, d, 'W Q:')
     check('WFAIL NODRIVE' in t, "W on an absent drive: NODRIVE", t)
 
-    # ---- CD-DA
     d = Dos(vol())
     t = run(com, d, 'V /PLAY')
     plays = [r for _, r in d.requests if r[2] == 132]
@@ -404,7 +384,6 @@ def main():
         r = plays[0]
         start = struct.unpack_from('<I', r, 14)[0]
         n = struct.unpack_from('<I', r, 18)[0]
-        # track 2 starts 05:10:00? (frame 0, sec 0x10, min 5), lead-out 0x14 min
         want_start = bytes([0, 0x10, 5, 0])
         want_n = (0x14 * 4500) - (5 * 4500 + 0x10 * 75)
         check(r[0] == 22 and r[13] == 1 and r[14:18] == want_start and n == want_n,

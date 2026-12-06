@@ -35,19 +35,12 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 import profile_gen  # noqa: E402  (the video PLL settings the RTL programs: pc9821_vclk_pkg)
 
-# A register synthesis or the fitter retimed (`_OTERM`/`_NEW_REG`) is not the RTL register the
-# proof reads: a retimed chain can load every cycle from enabled neighbours (pc9821_crtc's s_lc80_r
-# on the sdc-32503923 fits), so such an end is never pure.
 RETIMED_RX = re.compile(r"_OTERM\d|_NEW_REG\d")
 RESET_RX = re.compile(r"reset_sync_r|rst_n|op_rst|release_sync|\|rst\b|reset|loader\|cpu_run|raster_cpu_run_d")
 
 
 def gens(f_hz):
     """(id, cone regex, extra registers allowed in a pure cone, N at f_hz, why, citation)."""
-    # pixel_ce: ce = (acc + NUM >= DEN), acc < NUM after a pulse, so the next pulse is
-    # floor(DEN / NUM) cycles on at least, at either select; NUM31 is the faster rate.
-    # The dot rate is half CLK_VIDEO at the 31 kHz setting (profile_gen.VCLK_SETTINGS, which
-    # profile_gen.vclk_pkg_problems holds equal to pc9821_vclk_pkg).
     dot31 = float(profile_gen.vclk_hz("31k")) / 2
     cen_step = (2 ** 32 * 7_987_200) // int(f_hz)
     opna = 2 ** 32 // cen_step
@@ -160,8 +153,6 @@ def main(argv):
                 excl["launched by the reset synchroniser"] += 1
                 continue
             if "<const>" in (r["fena"], r["tena"]):
-                # cen_census.tcl writes <const> for an ENA pin whose driver it could not walk
-                # back to: a tied pin, or one fed from a node -synch_edges does not traverse.
                 excl["an end whose ENA pin has no traced driver (<const>: tied, or not walked)"] += 1
                 continue
             if not has_ena(r["fena"]) or not has_ena(r["tena"]):

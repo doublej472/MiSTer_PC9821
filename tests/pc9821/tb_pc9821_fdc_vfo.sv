@@ -2,7 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDC_VFO: the floppy interface's VFO timer (0x94 bit 0 TTRG, bit 2 TMSK; undoc98 io_fdd.txt) raises the controller's interrupt line once, 90.6 ms after a write with TTRG set, as the real Xe10 does for the BIOS's hand-back 0x94 <- 09, 0C (docs/probes/XE10T-XE10-FDC2A.TXT and -FDC2C.TXT VFO rows: one rise at 28018 and 27649 ARTIC ticks, 91.2 and 90.0 ms, with SENSE INTERRUPT STATUS answering 80 - the controller has no status of its own), never before 89 ms nor after 91.5 ms; the line then STAYS high (irr_end=18, and the machine's later READ DATA completions raise no new edge) until a write with TMSK clear (the RST_M reset's 0x98, after which its drive-poll interrupt rises again), and a re-trigger (the BIOS IRQ11 handler's 0D, 0C, BANK7@0x7AC4-0x7ACA, whose motor-off countdown the captures' 0x0485 bytes show running) drops it and raises it again one period later; a trigger with TMSK clear raises nothing while TMSK stays clear, but its expiry is held: kit 2's FDVFO row (docs/probes/KIT2-XE10-FD0.TXT:4) - 0x94 <- 09, 08, 200 ms, then 0C - raises the line within 3 ARTIC ticks of the 0C, and SENSE INTERRUPT STATUS answers 80 and leaves it high, until a trigger drops it. FAIL-FIRST: the controller had no VFO timer, and the core's capture of the same row reads `t_irq_art=- rises=0` (docs/probes/core/XE10T-FDC2-CORE-A.TXT).
-//
 // THE EXPECTED VALUES:
 //   undoc98 io_fdd.txt (I/O 0094h/00CCh write): bit 2 TMSK "1 = timer interrupt enabled, 0 =
 //     masked ... the VFO's timer interrupt, triggered by TTRG (bit 0)"; bit 0 TTRG "writing
@@ -14,8 +13,6 @@
 //   THE BIOS (the Xe10's own, BANK7@0x7AAB-0x7AD1): its IRQ11 handler, finding no controller
 //     status, decrements the motor-off count 0x0485 and, while it is not zero, writes 0x94 <- 0D
 //     then 0C; at zero it writes 0x00. Each period is therefore a fresh request.
-// The DUT runs at its default SYS_CLOCK_HZ = 50 MHz: 1 ms is 50000 cycles.
-//
 // ==== DUT ====
 module tb_pc9821_fdc_vfo;
   reg clk = 0;
@@ -49,9 +46,9 @@ module tb_pc9821_fdc_vfo;
   integer fails = 0;
   integer i, t;
 
-  localparam integer MS       = 50000;          // cycles per ms at 50 MHz
-  localparam integer EARLIEST = 89 * MS;        // below the machine's 90.0 ms, one tick of slack
-  localparam integer LATEST   = 91 * MS + MS/2; // above its 91.2 ms
+  localparam integer MS       = 50000;
+  localparam integer EARLIEST = 89 * MS;
+  localparam integer LATEST   = 91 * MS + MS/2;
 
   initial begin
     #3_000_000_000;
@@ -93,7 +90,6 @@ module tb_pc9821_fdc_vfo;
     end
   endtask
 
-  // Cycles from now until the line rises, up to `lim` (t = lim + 1 when it never does).
   task automatic time_irq(input integer lim);
     begin
       t = 0;
@@ -101,7 +97,6 @@ module tb_pc9821_fdc_vfo;
     end
   endtask
 
-  // The line rises inside the machine's window after the trigger that was just written.
   task automatic in_window(input [8*80-1:0] what);
     begin
       time_irq(LATEST);
@@ -116,7 +111,6 @@ module tb_pc9821_fdc_vfo;
     end
   endtask
 
-  // The line stays low for `k` cycles.
   task automatic quiet(input integer k, input [8*80-1:0] what);
     begin
       time_irq(k);
@@ -126,7 +120,6 @@ module tb_pc9821_fdc_vfo;
     end
   endtask
 
-  // The line stays high for `k` cycles.
   task automatic held(input integer k, input [8*80-1:0] what);
     begin
       for (i = 0; i < k; i = i + 1) begin
@@ -144,13 +137,11 @@ module tb_pc9821_fdc_vfo;
     repeat (4) @(negedge clk);
     reset = 0; repeat (4) @(negedge clk);
 
-    // V1: the BIOS's hand-back, 0x94 <- 09 then 0C (the VFO row's own writes).
     wr8(3'd2, 8'h09);
     repeat (2) @(negedge clk);
     wr8(3'd2, 8'h0C);
     in_window("V1 0x94 <- 09, 0C: the VFO interrupt (VFO t_irq_art=28018/27649)");
 
-    // V2: the controller has no status of its own (VFO msr_end=80 sis=80), and the line holds.
     rd8(3'd0);
     check8(rd_val, 8'h80, "V2 MSR idle while the VFO holds the line (VFO msr_end=80)");
     wr8(3'd1, 8'h08);
@@ -158,8 +149,6 @@ module tb_pc9821_fdc_vfo;
     check8(rd_val, 8'h80, "V2 SENSE INTERRUPT STATUS = 80 (VFO sis=80)");
     held(300 * MS, "V2 the VFO line holds (VFO irr_end=18, rises=1)");
 
-    // V3: a write with TMSK clear drops it - the RST_M reset's 0x98 - and the reset's own
-    // drive-poll interrupt then rises as a new request (RST_M irr_pre=10 ... rises=1).
     wr8(3'd2, 8'h98);
     check_irq(1'b0, "V3 0x94 <- 98 (TMSK clear) drops the VFO line (RST_M irr_pre=10)");
     repeat (10) @(negedge clk);
@@ -183,18 +172,14 @@ module tb_pc9821_fdc_vfo;
     check_irq(1'b0, "V4 the re-trigger (0D) drops the line");
     wr8(3'd2, 8'h0C);
     in_window("V4 the next period after the BIOS's 0D, 0C");
-    wr8(3'd2, 8'h00);                                   // the BIOS's count-zero write
+    wr8(3'd2, 8'h00);
     check_irq(1'b0, "V4 0x94 <- 00 (the count reached zero) drops the line");
 
-    // V5: a trigger with TMSK clear raises nothing while TMSK stays clear, but its expiry is
-    // HELD: kit 2's FDVFO row (docs/probes/KIT2-XE10-FD0.TXT:4, `irr09-08 ... irr200ms/irr0C
-    // ... 90 98 ... irrdrain 98 rise=00000003 sis=80`): 0x94 <- 09, 08, 200 ms with IR11 clear,
-    // then 0x94 <- 0C (TMSK set, no trigger) raises the line within 3 ARTIC ticks (9.8 us), and a
-    // SENSE INTERRUPT STATUS answering 80 leaves it high.
+    // HELD: docs/probes/KIT2-XE10-FD0.TXT:4 (kit 2 FDVFO): 0x94 <- 09, 08, 200 ms, 0C raises the line within 3 ARTIC ticks; SENSE INTERRUPT STATUS answers 80 and leaves it high.
     wr8(3'd2, 8'h09); wr8(3'd2, 8'h08);
     quiet(200 * MS, "V5 a trigger with TMSK clear (09, 08) raises nothing for 200 ms (irr200ms=90)");
     wr8(3'd2, 8'h0C);
-    time_irq(490);                                      // 3 ARTIC ticks = 9.8 us = 490 cycles
+    time_irq(490);
     if (t > 490) begin
       $display("  FAIL: V5 0x94 <- 0C did not show the held expiry within 3 ARTIC ticks (rise=00000003)");
       fails = fails + 1;

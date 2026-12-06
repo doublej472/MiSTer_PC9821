@@ -3,22 +3,7 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_HDD_EJECT_REQ: pc9821_hdd_image answers every guest request with exactly one req_done whatever cycle an OSD eject of the requested drive lands on: an eject pulse (img_mounted with img_size < 512) swept from four cycles before to four cycles after a req_read or a req_write for that drive, with eject sizes 0, 1 and 511, the coincident cycle and the request's dispatch cycle included, never leaves the request unanswered or answers it twice - a request taken before the eject is served by the engine or answered with req_error, and one that arrives in the eject's own cycle or after it (a multi-sector command's next sector after the medium went away) is answered with req_error and never handed to the engine, as pc9821_block_io answers a request in its eject cycle or for an unmounted image - and in every alignment a following request for the OTHER drive reaches the engine and is served, so one drive's eject never blocks the other.
 //
-// EXPECTED VALUES. The contract is pc9821_ata's block handshake, one req_done pulse per request
-// (pc9821_hdd_image.sv's port comment "one req_done pulse per request with req_error beside it"),
-// which the ATA relies on to leave X_WAIT_BLOCK; and the engine's own eject rule for the same
-// alignment (pc9821_block_io.sv:553 "else if (req_read || req_write) complete(1'b1);"). Nothing
-// here is read out of the RTL under test.
-//
-// FAIL-FIRST, on the tree before the fix: an eject in the request's cycle or before it (offsets
-// -4..0) latched the request for a drive with no image, so it was never dispatched and never
-// answered, and the one-deep queue then refused drive 1's request too (no completion for either);
-// an eject in the dispatch cycle (offset 1) answered the queued request with an error AND handed it
-// to the engine, two completions for one request.
-//
 // ==== DUT ====
-// pc9821_hdd_image alone, its A port answered by a model engine: a probe (window 0) completes with
-// an error so each drive mounts as a raw image, and a guest request (window 1) completes with
-// success, each LAT cycles after its request pulse, streaming nothing.
 
 module tb_pc9821_hdd_eject_req;
 
@@ -43,7 +28,7 @@ module tb_pc9821_hdd_eject_req;
   reg         req_unit = 0;
 
   pc9821_hdd_image dut (
-      .clk(clk), .rst_n(rst_n),
+      .clk(clk), .rst_n(rst_n), .ata_reset(1'b0),
       .img_mounted(img_mounted), .img_mounted1(img_mounted1), .img_readonly(img_readonly),
       .img_size(img_size),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
@@ -61,7 +46,7 @@ module tb_pc9821_hdd_eject_req;
   integer pend_at = -1;
   reg     pend_err = 1'b0;
   integer cyc = 0;
-  integer guest_served = 0;          // guest requests the engine received
+  integer guest_served = 0;
   reg     last_guest_unit = 1'b0;
   always @(posedge clk) begin
     cyc <= cyc + 1;
@@ -83,7 +68,6 @@ module tb_pc9821_hdd_eject_req;
   end
 
   // ==== CHECKS ====
-  // The ATA side: count completions.
   integer ndone = 0, nerr = 0;
   always @(posedge clk) if (req_done) begin
     ndone = ndone + 1;
@@ -115,7 +99,6 @@ module tb_pc9821_hdd_eject_req;
   endtask
 
   // ==== STIMULUS ====
-  // One eject of drive 0 at `off` cycles after (positive) or before (negative) a request for it.
   integer off, c, served0, d0, e0, mode;
   reg wr;
   reg [63:0] ejsz;
@@ -125,9 +108,6 @@ module tb_pc9821_hdd_eject_req;
     rst_n = 1;
     mount(1'b1, 64'd8192);
     if (!mounted1) begin $display("  FAIL: drive 1 did not mount"); fails = fails + 1; end
-    // Each alignment for a READ and for a WRITE (an unanswered write wedges X_WAIT_BLOCK
-    // exactly as a read does), and for eject sizes 0, 1 and 511: every size under one sector
-    // is the unmount (pc9821_block_io's `eject = img_mounted && (img_size < 512)`).
     for (mode = 0; mode < 6; mode = mode + 1)
     for (off = -4; off <= 4; off = off + 1) begin
       wr   = mode[0];
@@ -157,7 +137,6 @@ module tb_pc9821_hdd_eject_req;
                  wr, ejsz, off, nerr - e0, guest_served - served0);
         fails = fails + 1;
       end
-      // drive 1 must still be served
       d0 = ndone; e0 = nerr; served0 = guest_served;
       @(negedge clk);
       if (wr) req_write = 1; else req_read = 1;

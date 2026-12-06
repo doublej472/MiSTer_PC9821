@@ -28,68 +28,33 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TB_DIR = ROOT / "tests/pc9821"
 
-# The verdict forms that are acceptable, and the one that is not.
 SILENT_PASS = re.compile(r'if\s*\(\s*errors\s*==\s*0\s*\)\s*\$display', re.S)
-# The same defect under another name: a verdict that prints its failure and then $finish,
-# so the process still exits 0. SILENT_PASS above keys on a counter called `errors`; this
-# pattern is the shape itself, whatever the counter is called: a FAIL $display followed
-# by $finish with no $fatal on that path. One `end` may sit between them (the same
-# verdict wrapped in begin/end; plain `\s*` cannot cross it). A shape like
-# `if (fails != 0) begin $display("FAIL"); $fatal(1, ...); end $finish;` is a correct verdict
-# and does not match, and the selftest below holds both sides of that line.
 SILENT_FINISH = re.compile(
     r'\$display\s*\(\s*"[^"]*FAIL[^"]*"[^;]*\)\s*;\s*\n'
     r'(?:\s*end\s*\n)?'
     r'\s*\$finish\s*;', re.S)
-# The other shape that returns 0 on failure: a verdict block that ends with a bare
-# trailing $fatal. Verilator's $finish returns from the process rather than aborting
-# it, so that $fatal also runs after a PASS and prints "FAIL (0 errors)". The correct
-# form has `else`.
 BARE_TRAILING_FATAL = re.compile(r"\$finish;\s*\n\s*end\s*\n\s*\$fatal\s*\(", re.S)
 HARD_FAIL = re.compile(r"\$fatal\s*\(\s*1\s*,", re.S)
 
-# The sections every bench must have. STIMULUS is expected but not required: a bench
-# with no helper tasks drives the DUT inline in its run block, and open_bus is one.
 SECTIONS = ["WHAT THIS PROVES", "DUT", "CHECKS", "VERDICT"]
 OPTIONAL_SECTIONS = ["STIMULUS"]
 
 def load_table():
-    """name -> (marker, claim). The unit benches come from the manifest; the three
-    integrated benches are declared with it and checked the same way."""
     spec = importlib.util.spec_from_file_location("gb", ROOT / "tools/gen_bench_sources.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     table = {n: (v[0], v[1]) for n, v in mod.BENCHES.items()}
     for n in mod.INTEGRATED:
-        table[n] = (None, None)          # marker/claim filled in below, from the file
+        table[n] = (None, None)
     return table
 
 
 def check_bench(name, marker, manifest_claim, src):
-    """Every problem with one bench, as (class, message) pairs.
-
-    The class is what the selftest keys on; the message is what a reader sees."""
     problems = []
 
-    # 1. claim banner
     if "==== WHAT THIS PROVES ====" not in src:
         problems.append(("banner-absent", "no 'WHAT THIS PROVES' banner"))
 
-    # 2. BOUNDED, which is not the same as "has a #delay watchdog". A bench is
-    #    bounded if a watchdog can fire, or if its run cannot outlast a cycle
-    #    count: boot uses `repeat (20_000_000) @(posedge clk_sys)` and userdisk a
-    #    cycle budget, and both terminate. Only accepting the watchdog form
-    #    reported those two as unbounded. Case-insensitive because calendar and
-    #    pic spell it "timeout".
-    #
-    #    BOTH FORMS WERE WIDENED after four benches read as unbounded that are not:
-    #    three end their run with a finite `for (i = 0; i < DIRECTED + 20000; ...)`
-    #    cycle loop and one carries a watchdog whose delay is an EXPRESSION
-    #    (`#(RESET_NS + WINDOW_NS + 20_000_000); $fatal(1, "timeout")`). The
-    #    loop form is accepted only for a CYCLE-SCALE trip count (a four-digit
-    #    numeric, or a parameter plus one) and only when the loop waits on a clock,
-    #    so the `for (w = 0; w < 4; ...)` stimulus loops inside benches cannot pass
-    #    for a bound.
     has_watchdog = re.search(r"#(?:[\d_]+|\([^;\n]*\))\s*;[\s\S]{0,240}?\$fatal",
                              src) is not None
     cycle_bounded = re.search(
@@ -102,21 +67,14 @@ def check_bench(name, marker, manifest_claim, src):
         r"[^)]*\)\s*@\s*\(", src) is not None
     if not (has_watchdog or cycle_bounded):
         problems.append(("bound", "no bound: neither a watchdog nor a cycle-limited run"))
-    # A bare `wait (...)` BEFORE the cycle bound is not bounded: the bound lives
-    # after it, so a regression that never satisfies the wait hangs until the
-    # runner's wall clock (lane 07 measured 30 minutes of that).
     code_only = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", src, flags=re.S))
     wait_pos = code_only.find("wait (")
     if wait_pos < 0:
         wait_pos = code_only.find("wait(")
     bounds = [m.start() for m in re.finditer(r"repeat\s*\(|tb_cycle\s*<", code_only)]
     bound_pos = bounds[-1] if bounds else -1
-    # Only meaningful when no `#delay` watchdog exists: a watchdog in its own
-    # initial block fires even while the stimulus is stuck in a wait, so pic (which
-    # has one) is bounded and boot/userdisk (which do not) are not.
     early_wait = wait_pos >= 0 and bound_pos >= 0 and wait_pos < bound_pos and not has_watchdog
 
-    # 3. cannot pass silently
     if BARE_TRAILING_FATAL.search(src):
         problems.append(("bare-trailing-fatal",
                          "verdict ends with a bare trailing $fatal: a PASS would also "
@@ -132,24 +90,14 @@ def check_bench(name, marker, manifest_claim, src):
         problems.append(("no-fatal",
                          "no $fatal(1, ...) anywhere: a failing run would not exit non-zero"))
 
-    # 4. marker matches the manifest
     if f'"{marker}: PASS"' not in src:
         problems.append(("marker", f"does not print the declared marker '{marker}: PASS'"))
 
-    # 4b. the stated claim is the manifest's claim, word for word, so the bench
-    #     and the manifest cannot drift apart about what is being proved.
-    #
-    #     NOTE the containment is over the RAW source with only whitespace
-    #     collapsed, so a claim wrapped across two `//` lines does NOT match (the
-    #     comment marker between them is a character, not whitespace). Write the
-    #     claim as ONE comment line at the top of WHAT THIS PROVES, the shape
-    #     tb_pc9821_gvram_decouple.sv and tb_pc9821_artic_word.sv use.
     if manifest_claim:
         body = re.sub(r"\s+", " ", src)
         if re.sub(r"\s+", " ", manifest_claim) not in body:
             problems.append(("claim", "its WHAT THIS PROVES text does not match the manifest's claim"))
 
-    # 5. sections, in order
     pos = [src.find(f"==== {s} ====") for s in SECTIONS]
     missing = [s for s, q in zip(SECTIONS, pos) if q < 0]
     if missing:
@@ -161,22 +109,12 @@ def check_bench(name, marker, manifest_claim, src):
     return problems, early_wait, no_stimulus
 
 
-# ---------------------------------------------------------------------------------------
-# THE SELFTEST: plant the verdict shapes rule 3 exists to reject, plus one correct verdict
-# that must be accepted. Every planted source is otherwise a whole well-formed bench --
-# bounded, bannered, marker and claim matching -- so the ONLY thing the checker can
-# complain about is the shape under test, and `check_bench` is called on the text exactly
-# as the real benches are. This is the audit's own method (plant a mutant, require the
-# guard to catch it, with a control that must pass) kept in the tool, because a scanner
-# whose regex silently stops matching passes forever -- which is what F1 was.
-# ---------------------------------------------------------------------------------------
 SELFTEST_MARKER = "TB_PC9821_SELFTEST"
 SELFTEST_CLAIM = "a planted bench: the claim line the checker must find verbatim"
 
 
 def _planted_bench(verdict: str, *, bound: bool = True, claim: bool = True,
                    sections: bool = True) -> str:
-    """A planted bench's text: well-formed except for what the flags remove."""
     watchdog = ("initial begin\n"
                 "  #(20_000_000);\n"
                 "  $fatal(1, \"timeout\");\n"
@@ -191,7 +129,6 @@ def _planted_bench(verdict: str, *, bound: bool = True, claim: bool = True,
 
 
 def _cases() -> list:
-    """(label, expected problem classes, verdict text, other planted flags) per shape."""
     marker = f'"{SELFTEST_MARKER}: PASS"'
     good = ("  // ==== VERDICT ====\n"
             f"  if (fails == 0) begin\n    $display({marker});\n  end else begin\n"
@@ -228,7 +165,6 @@ def _cases() -> list:
 
 
 def selftest() -> int:
-    """Every planted shape must be caught, the correct one accepted, then the real tree."""
     cases = _cases()
     failures = []
     for label, want, verdict, flags in cases:
@@ -285,11 +221,6 @@ def check_tree(table: dict, quiet: bool = False) -> int:
         for cls, msg in found:
             note(name, cls, msg)
         if early_wait:
-            # A NOTE, not a failure: this check cannot reason about `fork ... join_any`
-            # with a bounded sibling (boot's remaining waits are inside one) and it
-            # cannot tell code from comments without stripping them. It found three
-            # genuinely unbounded pack waits, which are now fixed; a human must judge
-            # what is left. Reporting it as a failure would be a false gate.
             NOTE.append(f"{name}: a `wait (` precedes the last cycle bound with no "
                         f"watchdog -- verify by reading that a bounded sibling covers it")
         if no_stimulus:

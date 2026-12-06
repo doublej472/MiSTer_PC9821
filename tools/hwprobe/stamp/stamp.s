@@ -1,4 +1,4 @@
-/* stamp.s - a time stamp for the kit's boot log: boot time without a stopwatch (todo item 181).
+/* stamp.s - a time stamp for the kit's boot log: boot time without a stopwatch (todo item 94).
  *
  *   STAMP tag          append `STAMP tag ...` to BOOTLOG.TXT (in the current directory)
  *   STAMP tag /R       the same, then print PRESS THE RESET BUTTON NOW and wait for it; Esc

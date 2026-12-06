@@ -37,8 +37,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-# The pin is taken ONLY from a labelled line, never from the first 40-hex token in the text:
-# a commit hash cited in prose must not become the baseline.
 PIN_RE = re.compile(r"^Pinned baseline: `?([0-9a-f]{40})`?\s*$", re.M)
 MAP_HEADER = "Verified diff map"
 MARKER_RE = re.compile(r"LOCAL PATCH|LOCAL CHANGE|LOCAL FIX|LOCAL ADD|PORT CONTRACT \(entry")
@@ -77,7 +75,7 @@ def read_doc(doc: Path) -> tuple[str, dict[str, str], set[str], set[str]]:
     explicit_none = False
     for line in lines[start + 1:]:
         if line.startswith("##"):
-            break   # the next section (## or ###): this map's table is over
+            break
         if not line.startswith("|"):
             if rows:
                 break
@@ -86,11 +84,8 @@ def read_doc(doc: Path) -> tuple[str, dict[str, str], set[str], set[str]]:
         if len(cells) < 2 or set(cells[0]) <= set("- :"):
             continue
         first, entries = cells[0], cells[1]
-        if first.lower().startswith("file"):        # the table header row
+        if first.lower().startswith("file"):
             continue
-        # An EXPLICIT no-delta row - `| (none) | ... |` - is how a map says the tree is a
-        # plain copy of its baseline. It must be written out: a map that merely parsed
-        # to nothing (a broken table, a renamed header) is still a failure below.
         if first.lower().strip("`()") == "none":
             explicit_none = True
             continue
@@ -181,7 +176,6 @@ def compare(upstream: Path, tree: Path, rows: dict[str, str], upstream_only: set
         if f not in missing_ven:
             problems.append(f"STALE map row: {f} is named as tree-only but is absent")
 
-    # Every local-patch marker must sit in a file the map names.
     for f, p in ven.items():
         if p.suffix not in (".sv", ".svh", ".py", ".hex", ".md", ".gitignore") and p.name != ".gitignore":
             continue
@@ -190,7 +184,7 @@ def compare(upstream: Path, tree: Path, rows: dict[str, str], upstream_only: set
         except OSError:
             continue
         if f in up and up[f].read_bytes() == p.read_bytes():
-            continue   # byte-identical to upstream: its markers are upstream's prose
+            continue
         if MARKER_RE.search(text) and f not in documented:
             problems.append(f"UNDOCUMENTED marker: {f} carries a LOCAL PATCH block and is not in the map")
     return problems
@@ -233,10 +227,6 @@ def selftest(upstream: Path, tree: Path, rows: dict[str, str], upstream_only: se
         else:
             print("  selftest B: FAILED to catch a marked-file delta"); failures += 1
 
-        # A map row removed for a file that really differs must be reported.
-        # The base map may be EMPTY (a drop-in re-vendor), so the differing file
-        # is planted (as A) and then documented; with its row removed the
-        # compare must report it.
         copy3 = Path(tmp) / "z486c"
         shutil.copytree(tree, copy3, ignore=shutil.ignore_patterns(*SKIP_DIRS))
         plant(copy3, victim_name, "\n// planted mutant\n")
@@ -252,7 +242,6 @@ def selftest(upstream: Path, tree: Path, rows: dict[str, str], upstream_only: se
         else:
             print("  selftest C: FAILED to catch a removed map row"); failures += 1
 
-        # A stale row (a file listed that does NOT differ) must be reported.
         extra = dict(rows)
         extra[victim_name] = "99"
         problems4 = compare(upstream, tree, extra, upstream_only, tree_only)
@@ -261,7 +250,6 @@ def selftest(upstream: Path, tree: Path, rows: dict[str, str], upstream_only: se
         else:
             print("  selftest D: FAILED to catch a stale map row"); failures += 1
 
-    # The pin comes from its labelled line only: a hash cited in prose is not a pin.
     with tempfile.TemporaryDirectory() as tmp:
         sha_a, sha_b = "a" * 40, "b" * 40
         body = (f"Prose citing commit {sha_a}.\n\n### {MAP_HEADER}\n\n| file | entries |\n"
@@ -314,8 +302,6 @@ def main() -> int:
             print(f"SKIP: no upstream checkout at {upstream} (set --upstream or $Z486_UPSTREAM). "
                   f"The map cannot be checked without one -- this is NOT a pass.")
             return 2
-        # --selftest needs no external material: the tree is its own baseline and the
-        # plants land in UNLISTED files, which is exactly the contract being proved.
         upstream = tree
         print("selftest: no upstream given - using the tree as its own baseline")
     else:

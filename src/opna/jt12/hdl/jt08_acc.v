@@ -56,10 +56,11 @@
 // shifter then rails at +-32768 (`ac_shifter_top = (chip->ac_fm_accm1[1] >> 15) & 7;`,
 // :5403). The die adds each carrier slot separately (`ac_fm_output_en =
 // chip->alg_output_l;`, :5351; each slot (op_output[2] & 0x1fff) >> 1, :5347), so its
-// FM bound is the same 24 x +-4096 = +-98,304 as ours. For every input THIS BUILD can
-// reach (ADPCM-B unwired: +-98,304 +-32,768 = -131,072..+131,047, exactly the signed-18
-// range) our clamp16 IS the die's rails; only an ADPCM-B contribution (ad_output << 2,
-// +-16,384, :5394) could push the die's sum past +-131,072 and wrap it where we clamp.
+// FM bound is the same 24 x +-4096 = +-98,304 as ours. For every input the PC-9801-86
+// can reach (its ADPCM-B memory lines read zero: +-98,304 +-32,768 = -131,072..+131,047,
+// exactly the signed-18 range) our clamp16 IS the die's rails; with the Speak Board's
+// sample RAM an ADPCM-B contribution (ad_output << 2, +-16,384, :5394) can push the die's
+// sum past +-131,072, where the die wraps and we clamp (todo item 243).
 // tb_pc9821_opna_junction_range pins the extremes.
 
 module jt08_acc(

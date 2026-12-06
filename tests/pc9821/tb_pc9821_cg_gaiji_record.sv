@@ -3,12 +3,10 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_CG_GAIJI_RECORD:
 // A user-defined character the guest writes into the CG store cells that also hold the configuration image (code 0x2056 - store 0x810..0x81D, the software-DIP record - and code 0x1256 row 7, store 0x0497) is what the text plane DRAWS for a cell carrying that code: with the configuration view ENABLED (cfg_seed_en = 1, as pc9821_system ties it), the machine's own INT 18h AH=1Ah sequence (A3=0x56, A1=DL, A5=0x00 then 0x20, 32 bytes through the 0xA4000 window - F000:EBD7 in the Xe10 BIOS) loading Flame Zapper Kotsujin's glyph 0 (CO2JIN.FNT, all zero - the game's SPACE, code 0x7620) must render a blank 16x16 pair, and a patterned glyph loaded at 0x7612 must render exactly the bytes written, row for row, in both halves. The CPU-side configuration view is unchanged: after the ITF's re-POST (cfg_seed_reload) the record still reads its static image through port 0xA9 (row 5 = 0xFF, row 8 = 0xAA). FAIL-FIRST: with the write gate suppressing guest stores to those twenty cells, the scanout drew the record bytes (04 C1 8C 81 CD FF 00 00 AA 55 67 86 8A FF) as the right half of every Kotsujin space - the red/yellow/white/pink garbage glyphs a GAME OVER screenshot showed.
-//
-// Expected values are the GUEST's bytes (the game's font file and a written pattern), not
-// this RTL's: the machine's CG store is guest-writable at these cells - the ITF's own
-// stage-1A KANJI CG-RAM test writes 0FFh/00h over the whole store and verifies it on the
-// machine (BANK4@0xF8061-0xF80F4), and the BIOS's AH=1Ah handler writes the window with no
-// code-range check.
+// Expected values are the GUEST's bytes (the game's font file and a written pattern), not this RTL's: the
+// machine's CG store is guest-writable at these cells - the ITF's own stage-1A KANJI CG-RAM test writes
+// 0FFh/00h over the whole store and verifies it on the machine (BANK4@0xF8061-0xF80F4), and the BIOS's
+// AH=1Ah handler writes the window with no code-range check.
 
 module tb_pc9821_cg_gaiji_record;
   reg clk_sys = 0;
@@ -40,7 +38,7 @@ module tb_pc9821_cg_gaiji_record;
   reg font_ld_we = 0;
   wire vsync_active, disp_on;
   wire [6:0] cfg_ram_mib = 7'd16;
-  wire       cfg_seed_en = 1'b1;        // the configuration view ON, as pc9821_system ties it
+  wire       cfg_seed_en = 1'b1;
   reg        cfg_seed_reload = 1'b0;
   wire gfx_disp;
   wire vsync_irq_arm = 1'b0;
@@ -74,7 +72,6 @@ module tb_pc9821_cg_gaiji_record;
   integer i, r, errors = 0;
   reg [7:0] value, obs_l, obs_r;
 
-  // A lit dot is any non-black pixel: attribute 0xE1 is white, visible.
   wire lit = text_opaque && (text_colour != 12'h000);
 
   // ==== STIMULUS ====
@@ -112,8 +109,6 @@ module tb_pc9821_cg_gaiji_record;
     end
   endtask
 
-  // One byte through the 0xA4000 window: window offset `ofs` is byte_sel {ofs[0], ofs[4:1]}
-  // (pc9821_window_responder: `assign byte_sel = {indexed_addr[0], indexed_addr[4:1]}`).
   task automatic win_write(input [4:0] ofs, input [7:0] data);
     begin
       @(negedge clk_sys);
@@ -123,11 +118,6 @@ module tb_pc9821_cg_gaiji_record;
     end
   endtask
 
-  // The Xe10 BIOS's INT 18h AH=1Ah body (F000:EBD7..EC11), byte for byte in effect:
-  //   out A3,lo ; out A1,hi ; out 68,0Bh ; out A5,00h ; rep movsw 16 words -> A400:0000
-  //   out A5,20h ; 16x { lodsw ; mov ah,al ; stosw }        (buffer rewound by 0x20)
-  // `left[r]`/`right[r]` are the font file's row bytes (CO2JIN.FNT: 2 bytes per row, left
-  // first), so the buffer word r is {right[r], left[r]}.
   reg [7:0] g_left [0:15];
   reg [7:0] g_right[0:15];
   task automatic bios_define_char(input [7:0] code_lo, input [7:0] code_hi);
@@ -148,7 +138,6 @@ module tb_pc9821_cg_gaiji_record;
     end
   endtask
 
-  // Sample the 16 dots of cells {2*pair, 2*pair+1} on text row 0, raster `raster`.
   task automatic sample_pair(input integer pair, input [3:0] raster,
                              output [7:0] o_l, output [7:0] o_r);
     integer k;
@@ -170,7 +159,6 @@ module tb_pc9821_cg_gaiji_record;
     repeat (4) @(posedge clk_sys);
     @(negedge clk_sys);
     rst_n_sys = 1;
-    // The machine-reset seed: the record and the DIP mirror are in the store, as at boot.
     cg_record_restore = 1'b1;
     repeat (2) @(posedge clk_sys);
     cg_record_restore = 1'b0;
@@ -178,8 +166,6 @@ module tb_pc9821_cg_gaiji_record;
     if (dut.u_cg.u_cg_ram.ram[13'h818] !== 8'hAA || dut.u_cg.u_cg_ram.ram[13'h819] !== 8'h55)
       fail("precondition: the record is not in the store at code 0x2056 (rows 8/9 != AA55)");
 
-    // The text plane: ANK spaces everywhere, then two gaiji pairs exactly as Kotsujin's
-    // put-char (COTSUJIN.COM 0xBFBF) writes them - [0x56,c] then [0xD6,c], attribute 0xE1.
     for (i = 0; i < 2000; i = i + 1) begin
       write_tram(i[13:0]*14'd2, 8'h20);
       write_tram(i[13:0]*14'd2 + 14'd1, 8'h00);
@@ -190,20 +176,16 @@ module tb_pc9821_cg_gaiji_record;
     write_tram(14'h0004, 8'h56); write_tram(14'h0005, 8'h12); write_tram(14'h2004, 8'hE1);
     write_tram(14'h0006, 8'hD6); write_tram(14'h0007, 8'h12); write_tram(14'h2006, 8'hE1);
 
-    // Glyph 0 of CO2JIN.FNT (GJLOAD's DX = 0x7620): 32 zero bytes - the game's SPACE.
     for (r = 0; r < 16; r = r + 1) begin g_left[r] = 8'h00; g_right[r] = 8'h00; end
     bios_define_char(8'h56, 8'h20);
-    // A patterned glyph at 0x7612 (store 0x0480..0x049F, which holds the CPU-mode cell
-    // 0x0497 = right half row 7): every row distinct in both halves.
     for (r = 0; r < 16; r = r + 1) begin
       g_left[r]  = 8'h11 * r[7:0] ^ 8'h80;
       g_right[r] = 8'h0F ^ (r[7:0] << 4) ^ 8'h01;
     end
     bios_define_char(8'h56, 8'h12);
-    write_io(8'h62, 8'h0D);   // BCTRL START
+    write_io(8'h62, 8'h0D);
 
     wait (frame_ends >= 3);
-    // Pair 0: Kotsujin's space must be blank in all 16 rows of both halves.
     for (r = 0; r < 16; r = r + 1) begin
       sample_pair(0, r[3:0], obs_l, obs_r);
       if (obs_l !== 8'h00 || obs_r !== 8'h00) begin
@@ -211,7 +193,6 @@ module tb_pc9821_cg_gaiji_record;
         errors = errors + 1;
       end
     end
-    // Pair 1: the patterned glyph, both halves, row for row.
     for (r = 0; r < 16; r = r + 1) begin
       sample_pair(1, r[3:0], obs_l, obs_r);
       if (obs_l !== (8'h11 * r[7:0] ^ 8'h80) || obs_r !== (8'h0F ^ (r[7:0] << 4) ^ 8'h01)) begin
@@ -221,7 +202,6 @@ module tb_pc9821_cg_gaiji_record;
       end
     end
 
-    // The CPU-side view is untouched: after the re-POST the record reads its static image.
     cfg_seed_reload = 1'b1;
     @(negedge clk_sys);
     cfg_seed_reload = 1'b0;

@@ -15,18 +15,23 @@ bit 1 (FIFO FULL) before each byte as the datasheet's protocol says. Nothing dep
 timer or on the machine's speed, so the picture is the same on every run.
 
 Usage: python3 tools/hwprobe/gdcfig/gdcfig_gen.py   (rewrites gdcfig.s next to it)
+       python3 tools/hwprobe/gdcfig/gdcfig_gen.py --xe10l
+                (rewrites tools/hwprobe/xe10t/sec_gdcrs.inc: the rows of XE10L's /GDCRUN)
 """
 
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "gdcfig.s"
+OUT_XE10L = HERE.parent / "xe10t" / "sec_gdcrs.inc"
 
 E, B, R, G = 0, 1, 2, 3          # the GDC's plane field (EAD bits 15:14): NP2kai gdcplaneseg
 OP_A2, OP_A0, OP_IDLE, OP_GRCG_MODE, OP_GRCG_TILE, OP_END = 1, 2, 3, 4, 5, 0
+OP_DELAY = 6                     # XE10L /GDCRUN only: wait value x 4 ARTIC ticks
 
 stream: list[tuple[int, int, str]] = []
 
@@ -63,13 +68,13 @@ def rop(r):
     cmd(0x20 | r, f"ROP {r} (WDAT mode, no data)")
 
 
-def textw(ra):                  # RA8..RA15
+def textw(ra):
     cmd(0x78, "TEXTW " + " ".join(f"{b:02X}" for b in ra))
     for b in ra:
         par(b)
 
 
-def pattern(p16):                # FIGD's line pattern: RA9:RA8
+def pattern(p16):
     textw([p16 & 0xFF, p16 >> 8, 0, 0, 0, 0, 0, 0])
 
 
@@ -111,8 +116,7 @@ def line(x0, y0, x1, y1, plane):
     cmd(0x6C, f"FIGD line ({x0},{y0})-({x1},{y1})")
 
 
-# The octant arcs of a circle: (start offset from the centre, octant). Octant n's axial step
-# is direction n (even) / n+1 (odd) - NP2kai gdcsub_vectc's eight cases.
+# NP2kai gdcsub_vectc's eight cases: direction n (even) / n+1 (odd).
 ARC_STARTS = {0: (-1, 0), 7: (1, 0), 3: (-1, 0), 4: (1, 0),
               1: (0, -1), 6: (0, -1), 2: (0, 1), 5: (0, 1)}
 
@@ -177,47 +181,39 @@ def char(x, y, z, direction=2, slant=False, plane=B):
 
 
 def build():
-    # ---- 1. a fan of 24 lines, every 15 degrees (plane R) ----
     rop(3)
     pattern(0xFFFF)
     for k in range(24):
         a = 2 * math.pi * k / 24
         line(160, 120, 160 + round(95 * math.cos(a)), 120 + round(95 * math.sin(a)), R)
-    # ---- 2. circles of radius 15, 40, 70, 95 from eight octant arcs (plane G) ----
     for r in (15, 40, 70, 95):
         circle(480, 120, r, G)
-    # partial arcs from a DM start (r sin 20 = 19 of 55), and a dashed circle (plane B)
     arc(480, 120, 55, 0, B, dm=19)
     arc(480, 120, 55, 1, B, dm=19)
     pattern(0xCCCC)
     circle(560, 330, 30, B)
-    # ---- 3. rectangles (plane B), straight and turned ----
     pattern(0xFFFF)
-    # direction 0 walks side A down first, then side B right: (x, y) is the top-left corner
     rect(30, 230, 60, 120, B)
     rect(45, 240, 40, 90, B)
     rect(230, 235, 40, 25, B, direction=1)
     rect(330, 290, 20, 30, B, direction=3)
     rect(250, 330, 30, 15, B, direction=5)
-    # ---- 4. an area fill and the ROPs across it (plane R) ----
     area(420, 230, 64, 32, R)
     pattern(0xFFFF)
     rop(1)
-    line(400, 240, 505, 255, R)          # COMPLEMENT: a gap through the fill, a line outside it
+    line(400, 240, 505, 255, R)
     rop(2)
-    line(410, 270, 500, 236, R)          # CLEAR: a gap through the fill only
+    line(410, 270, 500, 236, R)
     rop(0)
     pattern(0xF00F)
-    line(400, 250, 505, 250, R)          # REPLACE with a pattern: 0 bits clear, 1 bits set
+    line(400, 250, 505, 250, R)
     rop(3)
-    # ---- 5. patterned lines (plane B, SET) ----
     for i, p in enumerate((0xFFFF, 0xF0F0, 0xAAAA, 0xFF00, 0x8421)):
         pattern(p)
         line(30, 310 + 6 * i, 200, 310 + 6 * i, B)
     pattern(0xFFFF)
     for i in range(8):
         dot(30 + 4 * i, 345, G)
-    # ---- 6. graphics characters through the GRCG RMW in white (B, R, G tiles FF, E 00) ----
     idle()
     stream.append((OP_GRCG_MODE, 0xC0, "GRCG RMW, all planes"))
     for t in (0xFF, 0xFF, 0xFF, 0x00):
@@ -229,7 +225,6 @@ def build():
     char(360, 372, 2, direction=0)
     idle()
     stream.append((OP_GRCG_MODE, 0x00, "GRCG off"))
-    # ---- 7. two overlapping complemented area fills (plane G) ----
     rop(1)
     area(420, 300, 48, 40, G)
     area(444, 320, 48, 40, G)
@@ -372,7 +367,135 @@ def render() -> str:
     return "".join(L)
 
 
+# ---------------------------------------------------------------- XE10L /GDCRUN rows
+PLANE_SEG = {E: 0xE000, B: 0xA800, R: 0xB000, G: 0xB800}
+F_CSRR, F_CORNER = 1, 2
+
+
+def csrw_raw(ead, dad=0):
+    cmd(0x49, f"CSRW EAD={ead:05X} dAD={dad}")
+    par(ead & 0xFF)
+    par((ead >> 8) & 0xFF)
+    par(((ead >> 16) & 0x07) | (dad << 4))
+
+
+def mask(m):
+    cmd(0x4A, f"MASK {m:04X}")
+    par(m & 0xFF)
+    par(m >> 8)
+
+
+def wdat_word(w, mode=0):
+    cmd(0x20 | mode, f"WDAT word {w:04X} mode {mode}")
+    par(w & 0xFF)
+    par(w >> 8)
+
+
+def line_masked(x0, y, x1, plane, m):
+    """A horizontal line (line() above, dy = 0, x1 > x0) with MASK m after the CSRW."""
+    dx = x1 - x0
+    csrw(x0, y, plane)
+    mask(m)
+    figs(0x08 | 2, dc=dx, d=-dx, d2=-2 * dx, d1=0, dm=0x3FFF)
+    cmd(0x6C, f"FIGD line ({x0},{y})-({x1},{y}) MASK {m:04X}")
+
+
+def region(plane, x0, x1, y0, y1):
+    w0, w1 = max(x0, 0) >> 4, min(x1, 639) >> 4
+    y0, y1 = max(y0, 0), min(y1, 399)
+    return (PLANE_SEG[plane], y0 * 80 + 2 * w0, w1 - w0 + 1, y1 - y0 + 1)
+
+
+def build_xe10l():
+    global stream
+    rows = []
+
+    def row(tag, dumps, flags=0):
+        rows.append((tag, list(stream), dumps, flags))
+
+    cx, cy = 320, 200
+    for dval in (5, 20, 63, 127):
+        r = dval + 1
+        for o in range(8):
+            stream = []
+            rop(0)
+            pattern(0xFFFF)
+            arc(cx, cy, r, o, B)
+            idle()
+            row(f"ARC{dval}_{o}", [region(B, cx - r - 1, cx + r + 1, cy - r - 1, cy + r + 1)], F_CSRR)
+    for m in (0x00FF, 0x0F0F, 0x5555):
+        stream = []
+        rop(0)
+        csrw(80, 20, B)
+        mask(m)
+        figs(0x02, dc=7)
+        wdat_word(0xFFFF)
+        idle()
+        row(f"WDAT_M{m:04X}", [region(B, 64, 271, 20, 20)], F_CSRR)
+        stream = []
+        rop(0)
+        pattern(0xFFFF)
+        line_masked(80, 24, 207, B, m)
+        idle()
+        row(f"LINE_M{m:04X}", [region(B, 64, 271, 24, 24)], F_CSRR)
+    for ead, d in ((0x00001, 6), (0x00001, 2), (0x10001, 6), (0x3FFFE, 2), (0x7FFFE, 2), (0x7FFFE, 6)):
+        stream = []
+        rop(0)
+        csrw_raw(ead)
+        mask(0xFFFF)
+        figs(d, dc=3)
+        wdat_word(0xA55A)
+        idle()
+        row(f"EAD{ead:05X}_D{d}", [], F_CSRR | F_CORNER)
+    for tag, wait in (("GCH_D0", None), ("GCH_D104US", 8), ("GCH_D1MS", 77), ("GCH_IDLE", -1)):
+        stream = []
+        rop(3)
+        stream.append((OP_GRCG_MODE, 0xC0, "GRCG RMW, all planes"))
+        for t in (0xFF, 0xFF, 0xFF, 0x00):
+            stream.append((OP_GRCG_TILE, t, ""))
+        char(360, 372, 2, direction=0)
+        if wait == -1:
+            idle()
+        elif wait is not None:
+            stream.append((OP_DELAY, wait, f"wait {wait * 4} ARTIC ticks"))
+        stream.append((OP_GRCG_MODE, 0x00, "GRCG off"))
+        idle()
+        row(tag, [region(p, 320, 447, 330, 399) for p in (B, R, G)], F_CSRR)
+    return rows
+
+
+XE10L_HEAD = """/* sec_gdcrs.inc - GENERATED by tools/hwprobe/gdcfig/gdcfig_gen.py --xe10l (do not edit; run
+ * the generator): the rows of XE10L.COM's /GDCRUN (sec_gdcrun.inc). Each row: tag, stream
+ * ({op, value} pairs, gdcfig.s's ops plus 6 = wait value x 4 ARTIC ticks), dump regions
+ * ({segment, byte offset, words a line, lines}, 80 bytes a line), flags (1 CSRR after,
+ * 2 the plane-end dump). */
+"""
+
+
+def render_xe10l(rows) -> str:
+    L = [XE10L_HEAD, "gr_rows:\n"]
+    for i, (tag, _, _, flags) in enumerate(rows):
+        L.append(f"    .word   gr_t{i}, gr_s{i}, gr_d{i}, {flags}\n")
+    L.append("    .word   0\n")
+    for i, (tag, st, dumps, _) in enumerate(rows):
+        L.append(f'gr_t{i}: .asciz "{tag}"\n')
+        L.append(f"gr_s{i}:\n")
+        pairs = [f"{op}, 0x{val:02X}" for op, val, _ in st] + ["0, 0"]
+        for k in range(0, len(pairs), 8):
+            L.append("    .byte " + ", ".join(pairs[k:k + 8]) + "\n")
+        L.append(f"gr_d{i}:\n")
+        for seg, off, wpr, n in dumps:
+            L.append(f"    .word 0x{seg:04X}, 0x{off:04X}, {wpr}, {n}\n")
+        L.append("    .word 0\n")
+    return "".join(L)
+
+
 def main():
+    if "--xe10l" in sys.argv[1:]:
+        rows = build_xe10l()
+        OUT_XE10L.write_text(render_xe10l(rows))
+        print(f"wrote {OUT_XE10L} ({len(rows)} rows)")
+        return
     build()
     OUT.write_text(render())
     n = sum(1 for s in stream if s[0] in (OP_A2, OP_A0))

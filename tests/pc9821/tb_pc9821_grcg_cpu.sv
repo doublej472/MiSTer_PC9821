@@ -3,41 +3,30 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GRCG_CPU: the graphics-charger fill END TO END, driven by the REAL z486 executing the REAL guest clear sequence (FSMAIN.EXE @0xB1C: `out 0x7C,0x80`, four `out 0x7E,0`, then `rep stosw` through ES=0xA800 over 0x4000 words) through the REAL pc9821_memory_map plane-window decode into the REAL pc9821_gvram client and its GRCG, so the shape the CPU actually presents on the client port - the operand's byte enables, the DWORD-ALIGNED address, the datum and the store order - is what the GRCG's TDW burst classification keys on. The leaf benches (tb_pc9821_grcg / grcg_ops) drive that port by hand and prove a whole-pair TDW zero-fill expands to all four planes; what they cannot see is whether z486 PRESENTS those whole pairs for `rep stosw`, which is the seam this bench closes. Every window store the CPU issues is recorded as {addr, be, data}; the shapes are asserted to be whole column pairs (0011/1100/1111), the precondition the burst needs; and the guest-visible outcome is asserted through the CPU's own read path: the cleared page reads back zero in ALL FOUR planes, including sentinels at the plane's middle (0x4000) and last dword (0x7FFC) past the pre-filled first 1 KiB, while the OTHER access page, filled with a different pattern and not addressed by the clear, keeps it byte for byte - so a one-plane (blue-only) fill, a wrong-page fill or a dead read path cannot pass.
-//
-// Blind spots stated: the access page is 0 on the guest side, the EGC is gated off (Farland
-// Story never arms it: its only FF2 writes are num 0 and num 0x20, never num 2), and the
-// source is ONE 16-bit real-mode `rep stosw` - a 32-bit operand or an EGC-routed variant is
-// not covered. The guest's datum is 0xA800 (AX, which it also used for the segment), which
-// the TDW must IGNORE; the bench prints it and does not assert it.
 
 `default_nettype none
 
 module tb_pc9821_grcg_cpu;
 
-  // 10 ns = 100 MHz, matching pc9821_gvram_dut's SYS_CLOCK_HZ.
   reg clk = 0;
   always #5 clk = ~clk;
 
-  // The GVRAM DUT's active-HIGH reset and z486's active-LOW one. Separate because
-  // the GVRAM must be out of reset for the pre-fill, while the CPU is released after.
   reg reset       = 1'b1;
   reg reset_n_sys = 1'b0;
 
-  // ---------------- guest RAM: the program ----------------
-  localparam integer MEM_SIZE = 1 << 20;              // 1 MiB
+  localparam integer MEM_SIZE = 1 << 20;
   localparam [31:0]  MEM_MASK = MEM_SIZE - 1;
   reg [7:0] mem [0:MEM_SIZE-1];
 
   localparam [31:0] PACK_BASE = 32'h02F8_0000;
-  localparam [31:0] PROG_BASE = 32'h000C_0000;        // the DIRECT device aperture
+  localparam [31:0] PROG_BASE = 32'h000C_0000;
   localparam [15:0] PROG_SEG  = 16'hC000;
 
-  localparam [31:0] WIN_B = 32'h000A_8000;            // the guest B plane window
+  localparam [31:0] WIN_B = 32'h000A_8000;
   localparam [31:0] WIN_R = 32'h000B_0000;
   localparam [31:0] WIN_G = 32'h000B_8000;
-  localparam [31:0] WIN_E = 32'h000E_0000;            // the intensity window
+  localparam [31:0] WIN_E = 32'h000E_0000;
 
-  // ---------------- z486's external bus ----------------
   wire [31:2]  z_addr;
   wire  [3:0]  z_be;
   wire  [7:0]  z_burstcount;
@@ -50,29 +39,19 @@ module tb_pc9821_grcg_cpu;
   reg          z_resp_valid;
   reg          z_line_resp_valid;
 
-  // ---------------- the bench's own window master ----------------
-  // The plane pre-fill and the read-back drive the GVRAM client directly. z486 is
-  // in reset or halted for every one of those cycles, so the masters never overlap.
   reg         bench_valid = 1'b0, bench_write = 1'b0;
   reg  [31:0] bench_addr  = 32'd0, bench_din = 32'd0;
   reg  [3:0]  bench_be    = 4'hF;
 
-  // The CPU access page (port 0xA6), which shifts the whole aperture by one
-  // interleaved page. The guest clear runs on page 0; page 1 is the control.
   reg         access_page = 1'b0;
 
-  // The address the plane-window decode sees. z486's own is {z_addr, 2'b00}
-  // (z486.sv's address output is 30 bits, "Physical address [31:2]").
   wire [31:0] bus_addr = bench_valid ? bench_addr : {z_addr, 2'b00};
 
-  // ---------------- the REAL map's plane-window decode ----------------
   wire        gvram_window;
   wire [1:0]  gvram_win_plane;
   wire [14:0] gvram_win_offset;
 
   // ==== DUT ====
-  // The 16-colour select (port 0x6A FF2 num 0): 0 = the digital mode the machine resets to,
-  // where 0xE0000-0xE7FFF is open bus (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b0;
   wire       e_plane_nc;
   pc9821_memory_map map_dut (
@@ -88,8 +67,6 @@ module tb_pc9821_grcg_cpu;
       .gvram_win_offset(gvram_win_offset),
       .cpu_addr(bus_addr), .cpu_addr_raw(bus_addr), .xl_low20(1'b0), .xl_peg(1'b0), .cpu_din(32'd0), .cpu_dout(), .cpu_be(4'h0),
       .cpu_burstcount(8'd1), .cpu_line_read(1'b0),
-      // The map's own responder is unused here: the bench serves ordinary RAM
-      // itself and only wants this block's plane-window decode.
       .cpu_valid(1'b0), .cpu_write(1'b0),
       .cpu_ready(), .cpu_resp_valid(),
       .mem_addr(), .mem_din(), .mem_dout(32'd0), .mem_be(),
@@ -97,7 +74,6 @@ module tb_pc9821_grcg_cpu;
       .mem_ready(1'b1), .mem_resp_valid(1'b0)
   );
 
-  // ---------------- the GVRAM client + GRCG ----------------
   wire        gv_sel_z = z_valid && !z_io && gvram_window;
   wire        gv_sel   = gv_sel_z || bench_valid;
   wire [31:0] gv_din   = bench_valid ? bench_din   : z_dout;
@@ -109,7 +85,6 @@ module tb_pc9821_grcg_cpu;
   wire [31:0] gv_cpu_line_word;
   wire         gv_cpu_ready, gv_cpu_resp_valid, gv_cpu_line_word_valid;
 
-  // The GRCG's register port, driven by the I/O responder below.
   reg  [7:0] port_addr = 8'd0, port_din = 8'd0;
   reg        port_we   = 1'b0;
 
@@ -132,14 +107,7 @@ module tb_pc9821_grcg_cpu;
       .scan_line_base(15'd0), .line_rd_addr(7'd0), .line_rd_sel(1'b0),
       .line_data(), .line_sel(), .line_ready());
 
-  // ---------------- the I/O responder (the GRCG's 0x7C / 0x7E) ----------------
-  // z486 presents an I/O access as a DWORD-ALIGNED address with the operand's byte
-  // lane carried only in `be` (pc9821_system forms {z_addr, 2'b00}); pc9821_iobus
-  // steps `lane` = be's first set bit and forms the byte port as base_addr + lane
-  // (pc9821_iobus.sv:909-916, `port_addr = {base_addr[15:2], lane}`). The responder MUST do the same: without it
-  // `out 0x7E,al` (base 0x7C, lane 2) decodes as `out 0x7C,al` and every tile write
-  // lands on the mode register, so the GRCG is never armed - which is exactly the
-  // false failure this bench reported before the lane was modelled.
+  // iobus port_addr: pc9821_iobus.sv:428 `wire [15:0] port_addr = {base_addr[15:2], lane};`.
   reg  [1:0] io_lane;
   always_comb begin
     if      (z_be[0]) io_lane = 2'd0;
@@ -165,24 +133,17 @@ module tb_pc9821_grcg_cpu;
       io_resp_valid <= 1'b0;
       if (io_sel && io_ready) begin
         if (z_write) begin
-          // presented the cycle after the bus accept, as pc9821_iobus presents
-          // its device-bus write.
           port_we   <= 1'b1;
           port_addr <= io_port;
           port_din  <= io_wdata;
         end else begin
           io_resp_valid <= 1'b1;
-          io_dout       <= 32'hFFFF_FFFF;   // open bus
+          io_dout       <= 32'hFFFF_FFFF;
         end
       end
     end
   end
 
-  // ---------------- the RAM model (ordinary guest memory) ----------------
-  // Mirrors tb_pc98_map's external model: single-cycle ready when idle, one beat
-  // per cycle for a burst, writes applied by byte enable. The program sits in the
-  // DIRECT aperture so its fetches are single-beat too; the burst path is kept so
-  // a cacheable access would not hang.
   reg         ram_read_active    = 1'b0;
   reg  [31:0] ram_read_base      = 32'd0;
   reg   [7:0] ram_read_remaining = 8'd0;
@@ -244,15 +205,11 @@ module tb_pc9821_grcg_cpu;
     end
   end
 
-  // ---------------- z486's ready/data mux ----------------
   always_comb begin
     if (gv_sel_z) begin
       z_ready           = gv_cpu_ready;
       z_din             = gv_cpu_dout;
       z_resp_valid      = gv_cpu_resp_valid;
-      // The CPU's line ports are TIED OFF in the system (pc9821_system.sv's
-      // line_din(128'd0)/line_resp_valid(1'b0)): a fill is four word beats on
-      // z_resp_valid, which z486's L1 gathers. Nothing drives the line arm.
       z_line_resp_valid = 1'b0;
       z_line_din        = 128'd0;
     end else if (z_io) begin
@@ -270,7 +227,6 @@ module tb_pc9821_grcg_cpu;
     end
   end
 
-  // ---------------- the REAL z486 ----------------
   z486 #(
       `Z486_PC98_MAP_PARAMS
   ) cpu (
@@ -314,46 +270,42 @@ module tb_pc9821_grcg_cpu;
   );
 
   // ==== STIMULUS ====
-  // ---------------- the guest clear, byte for byte (FSMAIN.EXE @0xB1C) ----------------
-  // The 16-bit real-mode sequence is used verbatim, so the operand encoding -
-  // which is what decides the byte enables z486 presents - is the guest's own.
   task automatic load_program;
     begin
-      mem[PROG_BASE+0]  = 8'hB0;  // mov al,0x80
+      mem[PROG_BASE+0]  = 8'hB0;
       mem[PROG_BASE+1]  = 8'h80;
-      mem[PROG_BASE+2]  = 8'hE6;  // out 0x7C,al
+      mem[PROG_BASE+2]  = 8'hE6;
       mem[PROG_BASE+3]  = 8'h7C;
-      mem[PROG_BASE+4]  = 8'h32;  // xor al,al
+      mem[PROG_BASE+4]  = 8'h32;
       mem[PROG_BASE+5]  = 8'hC0;
-      mem[PROG_BASE+6]  = 8'hE6;  // out 0x7E,al   (0x7C's write reset the tile pointer)
+      mem[PROG_BASE+6]  = 8'hE6;
       mem[PROG_BASE+7]  = 8'h7E;
-      mem[PROG_BASE+8]  = 8'hE6;  // out 0x7E,al
+      mem[PROG_BASE+8]  = 8'hE6;
       mem[PROG_BASE+9]  = 8'h7E;
-      mem[PROG_BASE+10] = 8'hE6;  // out 0x7E,al
+      mem[PROG_BASE+10] = 8'hE6;
       mem[PROG_BASE+11] = 8'h7E;
-      mem[PROG_BASE+12] = 8'hE6;  // out 0x7E,al
+      mem[PROG_BASE+12] = 8'hE6;
       mem[PROG_BASE+13] = 8'h7E;
-      mem[PROG_BASE+14] = 8'hB8;  // mov ax,0xA800
+      mem[PROG_BASE+14] = 8'hB8;
       mem[PROG_BASE+15] = 8'h00;
       mem[PROG_BASE+16] = 8'hA8;
-      mem[PROG_BASE+17] = 8'h8E;  // mov es,ax
+      mem[PROG_BASE+17] = 8'h8E;
       mem[PROG_BASE+18] = 8'hC0;
-      mem[PROG_BASE+19] = 8'h33;  // xor di,di
+      mem[PROG_BASE+19] = 8'h33;
       mem[PROG_BASE+20] = 8'hFF;
-      mem[PROG_BASE+21] = 8'hB9;  // mov cx,0x4000
+      mem[PROG_BASE+21] = 8'hB9;
       mem[PROG_BASE+22] = 8'h00;
       mem[PROG_BASE+23] = 8'h40;
-      mem[PROG_BASE+24] = 8'hF3;  // rep stosw   (AX = 0xA800, which the TDW must ignore)
+      mem[PROG_BASE+24] = 8'hF3;
       mem[PROG_BASE+25] = 8'hAB;
-      mem[PROG_BASE+26] = 8'h32;  // xor al,al
+      mem[PROG_BASE+26] = 8'h32;
       mem[PROG_BASE+27] = 8'hC0;
-      mem[PROG_BASE+28] = 8'hE6;  // out 0x7C,al   (the guest disarms the GRCG here)
+      mem[PROG_BASE+28] = 8'hE6;
       mem[PROG_BASE+29] = 8'h7C;
-      mem[PROG_BASE+30] = 8'hF4;  // hlt
+      mem[PROG_BASE+30] = 8'hF4;
     end
   endtask
 
-  // ---------------- bench-side window master ----------------
   integer errors = 0;
   integer wd;
 
@@ -425,9 +377,6 @@ module tb_pc9821_grcg_cpu;
     end
   endtask
 
-  // Fill columns [0, FILL_COLS) of all four planes with `v`, through the plane
-  // windows, with the GRCG DISARMED and the CURRENT access page selected, so each
-  // store is a plain single-plane write of the page the guest later reads.
   localparam integer FILL_COLS = 16'h0400;
   task automatic fill_planes(input [7:0] v);
     integer c;
@@ -441,9 +390,6 @@ module tb_pc9821_grcg_cpu;
     end
   endtask
 
-  // One dword of all four planes at column `off` on the CURRENT access page: the sentinels past
-  // the pre-filled span, so a clear that stops short (the guest's 0x4000 words cover the whole
-  // 32 KiB plane, 0x0000-0x7FFF) leaves a non-zero byte behind.
   task automatic sentinel(input [14:0] off, input [31:0] v);
     begin
       bench_store(WIN_B + {17'd0, off}, v, 4'hF);
@@ -453,7 +399,6 @@ module tb_pc9821_grcg_cpu;
     end
   endtask
 
-  // Read the four planes' dword at column `off` on the CURRENT access page.
   task automatic read_planes(input [14:0] off, output [31:0] b, output [31:0] r,
                              output [31:0] g, output [31:0] e);
     begin
@@ -464,7 +409,6 @@ module tb_pc9821_grcg_cpu;
     end
   endtask
 
-  // ---------------- z486 reset, from the working z486 harness ----------------
   z486_pkg::seg_desc_t cs_desc;
   z486_pkg::seg_desc_t es_desc;
 
@@ -473,12 +417,8 @@ module tb_pc9821_grcg_cpu;
       reset_n_sys = 1'b0;
       #30;
 
-      // A 16-bit real-mode code segment at 0xC0000: the guest's own encoding, so
-      // the operand forms (and therefore the byte enables) are the guest's.
       cs_desc = z486_pkg::seg_desc_real_mode_code(PROG_SEG);
       force cpu.seg_unit.seg_init_cs = cs_desc;
-      // ES at the B window base, so the store target is 0xA8000 even before the
-      // program's own `mov es,ax` takes effect.
       es_desc = z486_pkg::seg_desc_real_mode(16'hA800);
       force cpu.seg_unit.seg_init_es = es_desc;
       force cpu.seg_unit.seg_init_ds = z486_pkg::seg_desc_real_mode(16'h0000);
@@ -491,9 +431,7 @@ module tb_pc9821_grcg_cpu;
       force cpu.ES  = 16'hA800;
       force cpu.SS  = 16'h0000;
       force cpu.EIP = 32'd0;
-      // pf_fetch_addr is the LINEAR prefetch address (prefetch.sv:98, `Next LINEAR cache-line address`), so it is
-      // CS.base + EIP, not the bare EIP (the z486 harness can pass EIP directly
-      // only because its CS base is 0).
+      // pf_fetch_addr is the linear address (prefetch.sv:101 `reg [31:0] pf_fetch_addr;`): CS.base + EIP.
       force cpu.prefetch_inst.pf_fetch_addr = PROG_BASE;
 
       #50;
@@ -528,7 +466,6 @@ module tb_pc9821_grcg_cpu;
         $fatal(1);
       end
       $display("PHASE_CYCLES %0s: %0d", name, c);
-      // Drain posted stores before sampling.
       c = 0;
       while (c < 4000 && !cpu.memory_inst.dcache_stores_drained) begin
         @(posedge clk);
@@ -538,8 +475,6 @@ module tb_pc9821_grcg_cpu;
     end
   endtask
 
-  // ---------------- store-shape recording ----------------
-  // 0x4000 word stores, plus headroom; the CPU never exceeds it.
   localparam integer MAX_STORES = 1 << 16;
   integer    n_stores = 0;
   reg [31:0] st_addr [0:MAX_STORES-1];
@@ -557,7 +492,6 @@ module tb_pc9821_grcg_cpu;
     end
   end
 
-  // ---------------- I/O write recording (the GRCG arming) ----------------
   localparam integer MAX_IOW = 32;
   integer   n_iow = 0;
   reg [7:0] iow_addr [0:MAX_IOW-1];
@@ -573,26 +507,23 @@ module tb_pc9821_grcg_cpu;
     end
   end
 
-  // ---------------- run ----------------
   integer    i;
   integer    n_pair = 0, n_other = 0;
   reg [31:0] b0, r0, g0, e0;
   reg [31:0] b1, r1, g1, e1;
   reg [31:0] b2, r2, g2, e2;
-  reg [31:0] p0, q0, s0, t0;      // page 1, column 0 (the control)
-  reg [31:0] p1, q1, s1, t1;      // page 1, column 0x0100
-  reg [31:0] b3, r3, g3, e3, b4, r4, g4, e4;   // page 0, columns 0x7FFC and 0x4000 (sentinels)
-  reg [31:0] p3, q3, s3, t3;      // page 1, column 0x7FFC
+  reg [31:0] p0, q0, s0, t0;
+  reg [31:0] p1, q1, s1, t1;
+  reg [31:0] b3, r3, g3, e3, b4, r4, g4, e4;
+  reg [31:0] p3, q3, s3, t3;
 
   initial begin
-    // 1. Hold both resets and load the program.
     reset       = 1'b1;
     reset_n_sys = 1'b0;
     access_page = 1'b0;
     load_program();
     repeat (8) @(posedge clk);
 
-    // 2. Release the GVRAM and pre-fill BOTH pages with different patterns.
     reset = 1'b0;
     repeat (8) @(posedge clk);
     access_page = 1'b0;
@@ -627,11 +558,9 @@ module tb_pc9821_grcg_cpu;
       errors = errors + 1;
     end
 
-    // 3. Reset and release z486, then run the guest clear (page 0).
     core_reset();
     run_to_hlt("grcg_cpu_clear");
 
-    // 4. The shapes the CPU presented on the window port.
     $display("== the CPU issued %0d window store(s) ==", n_stores);
     for (i = 0; i < (n_stores < MAX_STORES ? n_stores : MAX_STORES); i = i + 1) begin
       if (st_be[i] == 4'b0011 || st_be[i] == 4'b1100 || st_be[i] == 4'b1111)
@@ -656,8 +585,6 @@ module tb_pc9821_grcg_cpu;
     if (n_stores == 0)
       fail("the guest clear issued no window store at all - the store never reached the GVRAM route");
 
-    // 5. The guest-visible outcome. Page 0 is cleared in ALL FOUR planes; page 1,
-    //    which the clear never addresses, keeps its own pattern byte for byte.
     // ==== CHECKS ====
     access_page = 1'b0;
     read_planes(15'h0000, b0, r0, g0, e0);
@@ -710,7 +637,7 @@ module tb_pc9821_grcg_cpu;
   end
 
   initial begin
-    #80_000_000;   // 80 ms: the two-page pre-fill (~2k stores) plus the clear (16k)
+    #80_000_000;
     $fatal(1, "TB_PC9821_GRCG_CPU: TIMEOUT");
   end
 

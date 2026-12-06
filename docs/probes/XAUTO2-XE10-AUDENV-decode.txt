@@ -1,0 +1,123 @@
+# docs/probes/XAUTO2-XE10-AUDENV.TXT on xe10-2.wav (sha256 62dfbf4101fe9112..., not committed): tools/hwprobe/xe10t/xauto_audio.py xe10-2.wav XAUTO2-XE10-AUDENV.TXT; args=/ENVF /ENVS /MARK=22 /O AUDENV.TXT
+# alignment: id 22 at 0:34:49.086, recorder -251 ppm
+ENVF FREF peak=0.00 t_peak=0.429 attack3=0.000 l100=-0.29 l250=-0.08 rel20=0.004 rel40=0.014
+ENVF AR08 peak=0.00 t_peak=0.748 attack3=0.471 l100=-46.14 l250=-16.09 l500=-2.52 l1000=-0.73 rel20=0.004 rel40=0.014
+ENVF AR12 peak=0.00 t_peak=0.896 attack3=0.118 l100=-5.20 l250=-0.07 l500=-0.44 rel20=0.002 rel40=0.014
+ENVF AR16 peak=0.00 t_peak=0.118 attack3=0.032 l100=-0.33 l250=-0.06 l500=-0.47 rel20=0.002 rel40=0.014
+ENVF DR06 peak=-0.12 t_peak=0.004 attack3=0.000 l100=-0.74 l250=-1.27 l500=-2.85 l1000=-5.75 rel20=0.004 rel40=0.014 onset=0.000 dur20=1.501 dur40=1.503
+ENVF DR10 peak=-0.22 t_peak=0.002 attack3=0.000 l100=-2.13 l250=-4.96 l500=-10.44 rel20=0.002 rel40=0.014 onset=0.000 dur20=0.950 dur40=1.002
+ENVF SL04 peak=-0.19 t_peak=0.002 attack3=0.000 l100=-4.13 l250=-10.01 l500=-12.31 l1000=-12.67 rel20=0.002 rel40=0.014
+ENVF SR08 peak=-0.15 t_peak=0.002 attack3=0.000 l100=-4.16 l250=-10.05 l500=-14.50 l1000=-19.92 rel20=0.004 rel40=-
+ENVF RR03 peak=0.00 t_peak=0.273 attack3=0.000 l100=-0.33 l250=-0.05 rel20=- rel40=-
+ENVF RR07 peak=0.00 t_peak=0.273 attack3=0.000 l100=-0.35 l250=-0.04 rel20=0.184 rel40=0.371
+ENVF RR11 peak=0.00 t_peak=0.200 attack3=0.000 l100=-0.29 l250=-0.07 rel20=0.012 rel40=0.024
+ENVF KS0L peak=2.35 t_peak=0.006 attack3=0.002 l100=-7.73 l250=-10.30 l500=-5.73 l1000=-14.49 rel20=0.008 rel40=0.036
+ENVF KS0H peak=-0.53 t_peak=0.002 attack3=0.000 l100=-1.21 l250=-3.00 l500=-5.92 l1000=-11.90 rel20=0.002 rel40=0.004
+ENVF KS3L peak=2.17 t_peak=0.006 attack3=0.002 l100=-10.82 l250=-18.23 l500=-21.71 l1000=-45.99 rel20=- rel40=-
+ENVF KS3H peak=-2.05 t_peak=0.002 attack3=0.000 l100=-54.93 l250=-57.87 l500=-60.82 l1000=-59.31 rel20=- rel40=-
+ENVF AM0 peak=0.00 t_peak=0.888 rate=27.10 depth=0.01 lfo_hz=3.98
+ENVF AM1 peak=0.01 t_peak=0.036 rate=1.04 depth=0.01 lfo_hz=5.56
+ENVF AM2 peak=0.01 t_peak=1.437 rate=1.04 depth=0.01 lfo_hz=6.02
+ENVF AM3 peak=0.01 t_peak=1.117 rate=1.04 depth=0.01 lfo_hz=6.37
+ENVF AM4 peak=0.01 t_peak=1.191 rate=1.04 depth=0.01 lfo_hz=6.88
+ENVF AM5 peak=0.01 t_peak=0.651 rate=1.04 depth=0.01 lfo_hz=9.63
+ENVF AM6 peak=0.00 t_peak=0.724 rate=1.10 depth=0.02 lfo_hz=48.10
+ENVF AM7 peak=0.01 t_peak=0.651 rate=1.10 depth=0.02 lfo_hz=72.20
+ENVF PM3 peak=0.01 t_peak=1.117 rate=72.88 depth_cents=1.3 lfo_hz=6.37
+ENVF PM7 peak=0.00 t_peak=0.020 rate=85.08 depth_cents=1.4 lfo_hz=72.20
+ENVF OAM0 peak=-0.06 t_peak=0.363 rate=4.04 depth=10.58 lfo_hz=3.98
+ENVF OAM1 peak=-0.07 t_peak=0.078 rate=5.63 depth=10.54 lfo_hz=5.56
+ENVF OAM2 peak=-0.09 t_peak=0.724 rate=6.12 depth=10.81 lfo_hz=6.02
+ENVF OAM3 peak=-0.15 t_peak=0.994 rate=6.48 depth=10.76 lfo_hz=6.37
+ENVF OAM4 peak=-0.07 t_peak=0.347 rate=6.97 depth=10.82 lfo_hz=6.88
+ENVF OAM5 peak=-0.03 t_peak=0.954 rate=9.79 depth=10.78 lfo_hz=9.63
+ENVF OAM6 peak=-0.62 t_peak=0.257 rate=54.20 depth=9.38 lfo_hz=48.10
+ENVF OAM7 peak=-1.04 t_peak=0.249 rate=86.62 depth=10.37 lfo_hz=72.20
+ENVF OPM3 peak=0.14 t_peak=0.878 rate=6.47 depth_cents=151.8 lfo_hz=6.37
+ENVF OPM7 peak=0.12 t_peak=0.864 rate=86.67 depth_cents=115.3 lfo_hz=72.20
+ENVF OAS1 peak=-0.11 t_peak=0.527 rate=6.48 depth=1.33 lfo_hz=6.37
+ENVF OAS2 peak=-0.13 t_peak=0.684 rate=6.48 depth=5.36 lfo_hz=6.37
+ENVF OPS3 peak=0.00 t_peak=0.980 rate=6.47 depth_cents=19.6 lfo_hz=6.37
+ENVF OAMN peak=0.01 t_peak=0.020 rate=81.85 depth=0.00 lfo_hz=6.37
+ENVF OAMK peak=-0.01 t_peak=0.577 rate_a=1.22 depth_a=0.02 rate_b=6.36 depth_b=10.13 lfo_hz=6.37
+ENVF FREF peak=0.01 t_peak=0.020 attack3=0.000 l100=-0.52 l250=-0.01 rel20=0.004 rel40=0.014
+ENVS E0S peak=-1.12 t_peak=0.002 period=0.0100 acf=0.79 first=-4.12 last=-61.39
+ENVS E1S peak=-0.97 t_peak=0.002 period=0.0100 acf=0.80 first=-4.17 last=-60.66
+ENVS E2S peak=-1.11 t_peak=0.002 period=0.0100 acf=0.80 first=-4.15 last=-61.00
+ENVS E3S peak=-0.62 t_peak=0.000 period=0.0100 acf=0.79 first=-4.13 last=-61.62
+ENVS E4S peak=-3.28 t_peak=0.255 period=0.0100 acf=0.94 first=-52.29 last=-60.29
+ENVS E5S peak=-3.27 t_peak=0.255 period=0.0100 acf=0.93 first=-52.30 last=-60.91
+ENVS E6S peak=-3.32 t_peak=0.255 period=0.0100 acf=0.93 first=-51.96 last=-59.69
+ENVS E7S peak=-3.31 t_peak=0.255 period=0.0100 acf=0.93 first=-52.10 last=-61.61
+ENVS E8S peak=-0.62 t_peak=0.788 period=0.2634 acf=0.77 first=-4.14 last=-22.46
+ENVS E9S peak=-1.09 t_peak=0.002 period=0.0100 acf=0.80 first=-4.17 last=-60.45
+ENVS EAS peak=-0.84 t_peak=0.000 period=0.0100 acf=0.92 first=-4.14 last=-19.53
+ENVS EBS peak=-0.76 t_peak=0.263 period=0.0100 acf=0.94 first=-4.13 last=-3.34
+ENVS ECS peak=-3.23 t_peak=0.780 period=0.0100 acf=0.89 first=-30.18 last=-23.63
+ENVS EDS peak=-3.22 t_peak=0.287 period=0.0100 acf=0.97 first=-51.31 last=-3.34
+ENVS EES peak=-3.31 t_peak=0.794 period=0.0100 acf=0.97 first=-41.38 last=-24.60
+ENVS EFS peak=-3.29 t_peak=0.255 period=0.0100 acf=0.94 first=-50.34 last=-61.89
+ENVS E8F peak=-0.62 t_peak=0.148 period=0.0499 acf=0.87 first=-10.30 last=-12.96
+ENVS E9F peak=-0.71 t_peak=0.000 period=0.0100 acf=0.39 first=-10.13 last=-61.51
+ENVS EAF peak=-1.93 t_peak=0.000 period=0.0978 acf=0.83 first=-10.19 last=-7.66
+ENVS EBF peak=-0.92 t_peak=0.050 period=0.0100 acf=0.68 first=-10.22 last=-3.34
+ENVS ECF peak=-2.14 t_peak=0.196 period=0.0499 acf=0.87 first=-28.53 last=-10.01
+ENVS EDF peak=-2.30 t_peak=0.048 period=0.0100 acf=0.79 first=-30.39 last=-3.34
+ENVS EEF peak=-2.20 t_peak=0.148 period=0.0978 acf=0.83 first=-30.17 last=-23.28
+ENVS EFF peak=-3.07 t_peak=0.048 period=0.0100 acf=0.68 first=-30.07 last=-61.75
+ENVS N01 peak=-12.09 t_peak=0.800 centroid=9446 rms=-13.98
+ENVS N04 peak=-10.28 t_peak=0.002 centroid=7303 rms=-9.47
+ENVS N10 peak=-9.17 t_peak=0.000 centroid=2721 rms=-8.74
+ENVS N1F peak=-9.29 t_peak=0.000 centroid=1666 rms=-8.65
+ENVS DBD peak=-46.16 t_peak=0.002 onset=-0.020 dur20=- dur40=-
+ENVS DSD peak=-57.34 t_peak=0.114 onset=-0.020 dur20=- dur40=-
+ENVS DTOP peak=-56.85 t_peak=0.405 onset=-0.020 dur20=- dur40=-
+ENVS DHH peak=-57.63 t_peak=0.373 onset=-0.020 dur20=- dur40=-
+ENVS DTOM peak=-55.49 t_peak=0.445 onset=-0.020 dur20=- dur40=-
+ENVS DRIM peak=-56.37 t_peak=0.393 attack3=0.002 l100=-5.41 l250=-6.67 l500=-7.16 l1000=-4.76 rel20=- rel40=- onset=-0.020 dur20=- dur40=-
+ENVS DENSE peak=22.23 t_peak=0.615 peak_dbfs=-1.10 clip_frac=0.00306 crest=4.90
+ENVS GBD1 peak=17.94 t_peak=0.010 L=18.09 R=17.79 floor=-37.82 onset=0.002 dur20=0.024
+ENVS GSD1 peak=12.78 t_peak=0.004 L=12.96 R=12.65 floor=-57.98 onset=0.000 dur20=0.056
+ENVS GTOP1 peak=10.38 t_peak=0.002 L=10.74 R=10.43 floor=-58.72 onset=0.000 dur20=0.239
+ENVS GHH1 peak=10.66 t_peak=0.006 L=11.06 R=10.77 floor=-58.51 onset=0.000 dur20=0.050
+ENVS GTOM1 peak=13.77 t_peak=0.002 L=13.91 R=13.66 floor=-57.85 onset=0.000 dur20=0.060
+ENVS GRIM1 peak=11.91 t_peak=0.002 L=12.03 R=11.81 floor=-57.30 onset=0.000 dur20=0.028
+ENVS GBD2 peak=18.00 t_peak=0.010 L=18.15 R=17.84 floor=-58.39 onset=0.002 dur20=0.016
+ENVS GSD2 peak=12.81 t_peak=0.004 L=12.98 R=12.67 floor=-58.35 onset=0.000 dur20=0.056
+ENVS GTOP2 peak=10.33 t_peak=0.002 L=10.69 R=10.38 floor=-58.01 onset=0.000 dur20=0.239
+ENVS GHH2 peak=10.64 t_peak=0.006 L=11.08 R=10.72 floor=-58.39 onset=0.000 dur20=0.050
+ENVS GTOM2 peak=13.56 t_peak=0.002 L=13.71 R=13.45 floor=-58.28 onset=0.000 dur20=0.060
+ENVS GRIM2 peak=12.20 t_peak=0.002 L=12.32 R=12.10 floor=-58.56 onset=0.000 dur20=0.028
+ENVS GBD3 peak=18.03 t_peak=0.010 L=18.18 R=17.88 floor=-58.89 onset=0.002 dur20=0.016
+ENVS GSD3 peak=12.78 t_peak=0.004 L=12.95 R=12.64 floor=-57.91 onset=0.000 dur20=0.056
+ENVS GTOP3 peak=10.31 t_peak=0.002 L=10.68 R=10.36 floor=-57.61 onset=0.000 dur20=0.239
+ENVS GHH3 peak=10.83 t_peak=0.002 L=11.31 R=10.87 floor=-58.21 onset=0.000 dur20=0.050
+ENVS GTOM3 peak=13.77 t_peak=0.002 L=13.91 R=13.66 floor=-57.73 onset=0.000 dur20=0.060
+ENVS GRIM3 peak=11.91 t_peak=0.002 L=12.04 R=11.82 floor=-57.82 onset=0.000 dur20=0.028
+ENVS HBD peak=18.08 t_peak=0.010 L=18.23 R=17.92 floor=-57.75 onset=0.002 dur20=0.016
+ENVS HSD peak=12.80 t_peak=0.004 L=12.98 R=12.67 floor=-58.81 onset=0.000 dur20=0.056
+ENVS HTOP peak=10.31 t_peak=0.002 L=10.68 R=10.36 floor=-58.41 onset=0.000 dur20=0.239
+ENVS HHH peak=10.64 t_peak=0.006 L=11.05 R=10.75 floor=-58.20 onset=0.000 dur20=0.050
+ENVS HTOM peak=13.68 t_peak=0.002 L=13.82 R=13.57 floor=-58.84 onset=0.000 dur20=0.060
+ENVS HRIM peak=11.98 t_peak=0.000 L=12.18 R=11.83 floor=-58.00 onset=0.000 dur20=0.028
+ENVS LBD17 peak=12.10 t_peak=0.010 L=12.25 R=11.95 floor=-57.75 onset=0.002 dur20=0.016
+ENVS LBD0F peak=6.02 t_peak=0.010 L=6.17 R=5.86 floor=-58.79 onset=0.002 dur20=0.016
+ENVS LBDT37 peak=12.06 t_peak=0.010 L=12.21 R=11.91 floor=-58.24 onset=0.002 dur20=0.016
+ENVS CBD peak=-55.66 t_peak=0.591 L=-54.12 R=-52.84 floor=-58.41 onset=0.000 dur20=-
+ENVS ODENSE peak=22.21 t_peak=0.048 peak_dbfs=0.00 clip_frac=0.00046 crest=5.96
+ENVS GBD trials=3 L=18.14 R=17.83 spread=0.09
+ENVS GSD trials=3 L=12.97 R=12.65 spread=0.03
+ENVS GTOP trials=3 L=10.70 R=10.39 spread=0.07
+ENVS GHH trials=3 L=11.15 R=10.79 spread=0.24
+ENVS GTOM trials=3 L=13.84 R=13.59 spread=0.21
+ENVS GRIM trials=3 L=12.13 R=11.91 spread=0.29
+ENVS HBD vs_G dL=0.09 dR=0.09 class=as_G
+ENVS HSD vs_G dL=0.01 dR=0.01 class=as_G
+ENVS HTOP vs_G dL=-0.02 dR=-0.03 class=as_G
+ENVS HHH vs_G dL=-0.09 dR=-0.03 class=as_G
+ENVS HTOM vs_G dL=-0.02 dR=-0.02 class=as_G
+ENVS HRIM vs_G dL=0.05 dR=-0.09 class=as_G
+ENVS LBD17 vs_G dL=-5.89 dR=-5.89 class=other
+ENVS LBD0F vs_G dL=-11.97 dR=-11.97 class=other
+ENVS LBDT37 vs_G dL=-5.93 dR=-5.93 class=other
+ENVS CBD vs_G dL=-72.26 dR=-70.67 class=silent

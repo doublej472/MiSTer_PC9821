@@ -5,7 +5,7 @@
 
 module tb_pc9821_gdc2_write;
   reg clk_sys = 0;
-  always #10 clk_sys = ~clk_sys;   // 50 MHz: the harness's SYS_CLOCK_HZ default
+  always #10 clk_sys = ~clk_sys;
 
   reg rst_n_sys = 0;
   reg io_wr = 0, io_rd = 0;
@@ -14,14 +14,10 @@ module tb_pc9821_gdc2_write;
   wire [15:0] gfx_line_addr;
   wire gfx_disp;
 
-  // The GRCG's register port and gate (pc9821_gvram_dut's own).
   reg grcg_we = 0;
   reg [7:0] grcg_addr = 0, grcg_din = 0;
   wire grcg_expand;
 
-  // The EGC's dispatch gate and register file, straight into the harness the way
-  // pc9821_iobus drives them. This bench leaves the registers at their reset values
-  // (the EGC route's checks are differential), and raises the gate only in section 7.
   reg        egc_mem_gate_b = 0;
   wire [15:0] egc_access_v = 16'h0000;
   wire [15:0] egc_fgbg_v   = 16'h0000;
@@ -33,7 +29,6 @@ module tb_pc9821_gdc2_write;
   wire [15:0] egc_leng_v   = 16'hFFFF;
   wire       egc_shift_we_v = 1'b0;
 
-  // The CPU plane-window port.
   reg  [1:0]  win_plane = 0;
   reg  [14:0] win_offset = 0;
   reg  [31:0] cpu_din = 0;
@@ -43,7 +38,6 @@ module tb_pc9821_gdc2_write;
   wire [31:0] cpu_line_word;
   wire        cpu_ready, cpu_resp_valid, cpu_line_word_valid;
 
-  // The GDC draw engine's visit port (pc9821_gdc2's own).
   wire        gdc_mem_valid, gdc_mem_ready, gdc_mem_write;
   wire        gdc_mem_route_egc, gdc_mem_route_grcg, gdc_mem_page;
   wire [1:0]  gdc_mem_plane;
@@ -119,7 +113,6 @@ module tb_pc9821_gdc2_write;
     end
   endtask
 
-  // The device bus writes (0xA2 command, 0xA0 parameter) and the GRCG's own port.
   task automatic io_a2(input [7:0] b);
     begin
       @(negedge clk_sys);
@@ -148,9 +141,6 @@ module tb_pc9821_gdc2_write;
     end
   endtask
 
-  // The CPU's own plane-window word access, in the dword-lane convention the arb
-  // walks (byte lane k at plane offset {offset[14:2], k}): a word at byte offset O
-  // uses lanes O[1] ? 1100 : 0011 with the word in the matching half.
   task automatic cpu_wr_word(input [1:0] plane, input [14:0] off, input [15:0] data);
     begin
       @(negedge clk_sys);
@@ -181,9 +171,7 @@ module tb_pc9821_gdc2_write;
     end
   endtask
 
-  // The GDC command shapes this slice executes (NP2kai io/gdc_cmd.tbl): VECTW takes
-  // eleven parameter bytes, MASK two, CSRW three, and the WRITE family 0/1/2 data
-  // bytes by its width bits.
+  // The GDC command shapes this slice executes (NP2kai io/gdc_cmd.tbl):
   task automatic gdc_vectw(input [2:0] dir, input [15:0] dc);
     integer k;
     begin
@@ -200,8 +188,8 @@ module tb_pc9821_gdc2_write;
   endtask
   task automatic gdc_csrw(input [15:0] ead, input [7:0] b2);
     begin
-      // ead's bits 15:14 are the GDC plane (NP2kai gdcplaneseg[] = {E,B,R,G}), its
-      // low 14 bits the word in the plane; b2 bit 3 is CURS.WG.
+      // ead's bits 15:14 are the GDC plane (NP2kai gdcplaneseg[] = {E,B,R,G}), its low 14 bits the
+      // word in the plane; b2 bit 3 is CURS.WG.
       io_a2(8'h49); io_a0(ead[7:0]); io_a0(ead[15:8]); io_a0(b2);
     end
   endtask
@@ -215,7 +203,6 @@ module tb_pc9821_gdc2_write;
       io_a2(cmd); io_a0(d0);
     end
   endtask
-  // The engine drains its queue before the next observation.
   task automatic gdc_wait_idle;
     begin
       @(negedge clk_sys);
@@ -225,7 +212,6 @@ module tb_pc9821_gdc2_write;
       repeat (4) @(negedge clk_sys);
     end
   endtask
-  // The CSRR read-back's first two bytes (the raw_curd EAD the machine reports).
   task automatic csrr_ead(output [15:0] ead);
     reg [7:0] b0, b1;
     begin
@@ -245,19 +231,13 @@ module tb_pc9821_gdc2_write;
     end
   endtask
 
-  // A WDAT_WORD/GDCWG capture row replayed: seed the old word, program CSRW/MASK/
-  // WDAT exactly as the suite's `curd`/column bytes say, read the word back. CSRW goes
-  // FIRST: its third byte loads the mask with the dAD one-hot, so a MASK written before
-  // it is lost - the machine's MASK_THEN_CURS_* rows (GDCCURS, STRICT) - and the rows
-  // whose mask is not a one-hot (MASK_A55A ... ) are the suite's CURS-then-MASK order. The
-  // expected value is the CSV's `got` column - the machine's own, never this RTL's.
   task automatic w_case(input [1023:0] name, input [1:0] rop, input wg,
                         input [15:0] old, input [15:0] src, input [15:0] mask,
                         input [15:0] got);
     reg [15:0] w;
     begin
-      cpu_wr_word(2'd1, 15'h0100, old);         // plane R at word 0x0080
-      gdc_csrw(16'h8080, wg ? 8'h08 : 8'h00);   // plane R, word 0x0080, WG bit
+      cpu_wr_word(2'd1, 15'h0100, old);
+      gdc_csrw(16'h8080, wg ? 8'h08 : 8'h00);
       gdc_mask(mask);
       gdc_write2(8'h20 | {6'd0, rop}, src[7:0], src[15:8]);
       gdc_wait_idle;
@@ -266,9 +246,6 @@ module tb_pc9821_gdc2_write;
     end
   endtask
 
-  // A WDAT_STEP capture row replayed: one draw of dc+1 units from (ead, mask) along
-  // `dir`, checking each unit's painted word and the cursor write-back the machine's
-  // raw_curd reports. `exp_words` is the changed-words list in the CSV's `changes`.
   task automatic step_case(input [1023:0] name, input [2:0] dir, input [15:0] dc,
                            input [15:0] mask, input [15:0] ead,
                            input integer nwords, input [15:0] exp_off [0:3],
@@ -276,12 +253,11 @@ module tb_pc9821_gdc2_write;
     integer k;
     reg [15:0] w, rd_ead;
     begin
-      // Clear the painted region first (the rows are SET on old 0x0000).
       for (k = 0; k < nwords; k = k + 1) cpu_wr_word(2'd1, {exp_off[k][13:0], 1'b0}, 16'h0000);
-      gdc_csrw(ead, 8'h00);                     // WG = 0: the 7220 bit-0 replication
+      gdc_csrw(ead, 8'h00);
       gdc_mask(mask);
       gdc_vectw(dir, dc);
-      gdc_write2(8'h23, 8'hFF, 8'hFF);          // rop 3 = SET, WDAT = FFFF
+      gdc_write2(8'h23, 8'hFF, 8'hFF);
       gdc_wait_idle;
       for (k = 0; k < nwords; k = k + 1) begin
         cpu_rd_word(2'd1, {exp_off[k][13:0], 1'b0}, w);
@@ -292,8 +268,6 @@ module tb_pc9821_gdc2_write;
     end
   endtask
 
-  // The full CSRR answer: the EAD (bytes 0-1), byte 2 and the MASK (bytes 3-4) - the
-  // capture's `curd` column, e.g. `01-40-F0-FF-FF`.
   task automatic csrr_all(output [15:0] ead, output [7:0] b2, output [15:0] msk);
     reg [7:0] b [0:4];
     integer k;
@@ -314,12 +288,7 @@ module tb_pc9821_gdc2_write;
   endtask
 
   // A GDCADDR ADDR_BOUNDARY / ADDR_PITCH_CARRY row replayed (docs/probes/gdc-conformance/
-  // xe10-2.5MHz/GDCADDR.CSV): PITCH `pitch`, CSRW `ead` (dAD 3, WG 0), MASK `mask`, VECTW
-  // `dir` DC 1, WDAT SET FFFF - two units. The two painted words are the row's `changes`
-  // ({GDC plane, word}: E = 0, B = 1, R = 2, G = 3; every one 0000>FFFF, `total_words=2`),
-  // and the cursor is its `curd` column: the EAD's low 16 bits, MASK and - when `chk_b2` -
-  // CSRR byte 2. `stray` is a word the row leaves unchanged (the plane-local wrap target),
-  // checked still clear.
+  // xe10-2.5MHz/GDCADDR.CSV):
   task automatic addr_case(input [1023:0] name, input [7:0] pitch, input [2:0] dir,
                            input [15:0] mask, input [17:0] ead,
                            input [15:0] w0, input [15:0] w1, input [15:0] stray,
@@ -328,11 +297,11 @@ module tb_pc9821_gdc2_write;
     reg [15:0] w, rd_ead, rd_msk;
     reg [7:0]  rd_b2;
     begin
-      cpu_wr_word(w0[15:14] - 2'd1, {w0[13:0], 1'b0}, 16'h0000);   // GDC plane n = lane n-1
+      cpu_wr_word(w0[15:14] - 2'd1, {w0[13:0], 1'b0}, 16'h0000);
       cpu_wr_word(w1[15:14] - 2'd1, {w1[13:0], 1'b0}, 16'h0000);
       cpu_wr_word(stray[15:14] - 2'd1, {stray[13:0], 1'b0}, 16'h0000);
-      io_a2(8'h47); io_a0(pitch);                              // PITCH
-      io_a2(8'h49); io_a0(ead[7:0]); io_a0(ead[15:8]);         // CSRW, dAD 3, WG 0
+      io_a2(8'h47); io_a0(pitch);
+      io_a2(8'h49); io_a0(ead[7:0]); io_a0(ead[15:8]);
       io_a0({4'h3, 2'b00, ead[17:16]});
       gdc_mask(mask);
       gdc_vectw(dir, 16'd1);
@@ -360,18 +329,16 @@ module tb_pc9821_gdc2_write;
     rst_n_sys = 1;
     repeat (4) @(negedge clk_sys);
 
-    // ---- Section 1: the ITF's own GVRAM pattern test (BANK4@0xFA70F-0xFA757) ----
-    // Expected values: the ITF's own comparison constants (0x3333/0x5555, the words
-    // the machine passes its test with - BIOS054D=50 on the Xe10,
-    // docs/probes/KIT2-XE10-AUDIT2.TXT:6 `bda054D=50`) and NP2kai's withtdw (io/gdc_pset.c:51-61: the tile word to every
-    // enabled plane per drawn unit). FAIL-FIRST: on the pre-change pc9821_gdc2 no
-    // draw executes and both words read 0x0000, so this section fails there.
+    // ---- Section 1: the ITF's own GVRAM pattern test (BANK4@0xFA70F-0xFA757) ---- Expected values:
+    // the ITF's own comparison constants (0x3333/0x5555, the words the machine passes its test with
+    // - BIOS054D=50 on the Xe10, docs/probes/KIT2-XE10-AUDIT2.TXT:6 `bda054D=50`) and NP2kai's
+    // withtdw (io/gdc_pset.c:51-61: the tile word to every enabled plane per drawn unit).
     $display("CHECK 1: the ITF's VECTW/CSRW/WRITE pattern test (flamezap-egc 7.1)");
-    grcg_wr(8'h7C, 8'h80);            // TDW, all four planes (mode bits 3:0 active low)
-    grcg_wr(8'h7E, 8'h33);            // tile B
-    grcg_wr(8'h7E, 8'h55);            // tile R
-    grcg_wr(8'h7E, 8'h00);            // tile G
-    grcg_wr(8'h7E, 8'h00);            // tile E
+    grcg_wr(8'h7C, 8'h80);
+    grcg_wr(8'h7E, 8'h33);
+    grcg_wr(8'h7E, 8'h55);
+    grcg_wr(8'h7E, 8'h00);
+    grcg_wr(8'h7E, 8'h00);
     io_a2(8'h4C); io_a0(8'h00);                      // VECTW + 1 param (BANK4@0xFA723)
     gdc_csrw(16'h4000, 8'h08);                       // CSRW 00 40 08 (BANK4@0xFA72D)
     gdc_write2(8'h20, 8'hFF, 8'hFF);                 // WRITE + FF FF (BANK4@0xFA742)
@@ -382,11 +349,6 @@ module tb_pc9821_gdc2_write;
     cpu_rd_word(2'd1, 15'h0000, w);                  // es:0 [0xB000:0] (BANK4@0xFA76E)
     check16(w, 16'h5555, "ITF plane-R readback 0x5555");
 
-    // ---- Section 2: the ITF's FAIL PATH - no GRCG, the tile words must be absent ----
-    // The flamezap fix's second assertion: with the GRCG never armed the same GDC
-    // stream must NOT produce 0x3333/0x5555, so bit 6 stays clear exactly when the
-    // machine's own test would fail it. (What the words DO hold is capture-pending:
-    // the ITF only ever compares against the two tile words.)
     $display("CHECK 2: the ITF fail path - no GRCG, tile words absent");
     cpu_wr_word(2'd0, 15'h0000, 16'h0000);
     cpu_wr_word(2'd1, 15'h0000, 16'h0000);
@@ -401,9 +363,9 @@ module tb_pc9821_gdc2_write;
     checks = checks + 1;
     if (w === 16'h5555) fail("fail path: plane-R read 0x5555 with no GRCG");
 
-    // ---- Section 3: the machine's WDAT_WORD/GDCWG rows, fifteen vectors ----
-    // Every `got` is the CSV column of the row named, docs/probes/gdc-conformance/
-    // xe10-2.5MHz/GDCWDAT.CSV (STRICT) and GDCWG.CSV (WG1).
+    // ---- Section 3: the machine's WDAT_WORD/GDCWG rows, fifteen vectors ---- Every `got` is the
+    // CSV column of the row named, docs/probes/gdc-conformance/ xe10-2.5MHz/GDCWDAT.CSV (STRICT) and
+    // GDCWG.CSV (WG1).
     $display("CHECK 3: the WDAT_WORD/GDCWG capture vectors");
     w_case("W_0_0000_0001_0001", 2'd0, 1'b0, 16'h0000, 16'h0001, 16'h0001, 16'h0080);
     w_case("W_0_FFFF_0000_0001", 2'd0, 1'b0, 16'hFFFF, 16'h0000, 16'h0001, 16'hFF7F);
@@ -421,9 +383,6 @@ module tb_pc9821_gdc2_write;
     w_case("WG1_R0_O0000_S0001_MA55A", 2'd0, 1'b1, 16'h0000, 16'h0001, 16'hA55A, 16'h0000);
     w_case("WG1_R0_O0000_S0100_MFFFF", 2'd0, 1'b1, 16'h0000, 16'h0100, 16'hFFFF, 16'h8000);
 
-    // ---- Section 4: the WDAT_STEP rows - one dot along the direction per unit ----
-    // The painted words and the cursor write-back are the CSV's own `changes` and
-    // raw_curd EAD bytes (the machine's OBSERVED pixels; the suite claims no model).
     $display("CHECK 4: the WDAT_STEP advance along the VECTW direction");
     begin : step_rows
       reg [15:0] off0 [0:3];
@@ -446,10 +405,10 @@ module tb_pc9821_gdc2_write;
       off0[1] = 16'h0800; val0[1] = 16'h0001;
       step_case("STEP_DC01_D3", 3'd3, 16'h0001, 16'h0080, 16'h8800,
                 2, off0, val0, 16'h87B0);
-      // Directions 4-7, and the three-unit DC02 rows: the same
-      // capture holds them (docs/probes/gdc-conformance/xe10-2.5MHz, the WDAT_STEP rows
-      // STEP_DC01_D4..D7 and STEP_DC02_*), and with only directions 0-3 replayed a
-      // direction table that stepped dir 6 like dir 7 still passed this bench.
+      // Directions 4-7, and the three-unit DC02 rows: the same capture holds them (docs/probes/gdc-
+      // conformance/xe10-2.5MHz, the WDAT_STEP rows STEP_DC01_D4..D7 and STEP_DC02_*), and with only
+      // directions 0-3 replayed a direction table that stepped dir 6 like dir 7 still passed this
+      // bench.
       off0[0] = 16'h07D8; val0[0] = 16'h0001;
       off0[1] = 16'h0800; val0[1] = 16'h0001;
       step_case("STEP_DC01_D4", 3'd4, 16'h0001, 16'h0080, 16'h8800,
@@ -498,20 +457,17 @@ module tb_pc9821_gdc2_write;
                 3, off0, val0, 16'h8878);
     end
 
-    // ---- Section 5: a second draw queued while the first walks (the one-deep pend) ----
-    // Draw B's command bytes follow A's trigger at once, so B's job snapshot lands in
-    // the pending slot; both capture outcomes must appear and nothing may be dropped.
     $display("CHECK 5: a draw queued mid-draw lands, and nothing is dropped");
-    cpu_wr_word(2'd1, 15'h0100, 16'h0000);   // A's unit 0 (word 0x0080)
-    cpu_wr_word(2'd1, 15'h0150, 16'h0000);   // A's unit 1 (word 0x00A8)
-    cpu_wr_word(2'd1, 15'h0200, 16'h0000);   // B (word 0x0100)
-    gdc_csrw(16'h8080, 8'h00);            // A: plane R word 0x0080, WG 0
+    cpu_wr_word(2'd1, 15'h0100, 16'h0000);
+    cpu_wr_word(2'd1, 15'h0150, 16'h0000);
+    cpu_wr_word(2'd1, 15'h0200, 16'h0000);
+    gdc_csrw(16'h8080, 8'h00);
     gdc_mask(16'h0080);
-    gdc_vectw(3'd1, 16'h0001);            // A: dc=1 dir=1 (the STEP_DC01_D1 shape)
-    gdc_write2(8'h23, 8'hFF, 8'hFF);      // A's trigger
-    gdc_csrw(16'h8100, 8'h08);            // B: plane R word 0x0100, WG 1
-    gdc_mask(16'h0001);                   // B's setup, while A walks
-    gdc_write2(8'h20, 8'h01, 8'h00);      // B: W_0_0000_0001_0001's own row
+    gdc_vectw(3'd1, 16'h0001);
+    gdc_write2(8'h23, 8'hFF, 8'hFF);
+    gdc_csrw(16'h8100, 8'h08);
+    gdc_mask(16'h0001);
+    gdc_write2(8'h20, 8'h01, 8'h00);
     gdc_wait_idle;
     cpu_rd_word(2'd1, 15'h0100, w);
     check16(w, 16'h0001, "queued A unit 0 (STEP_DC01_D1)");
@@ -520,34 +476,30 @@ module tb_pc9821_gdc2_write;
     cpu_rd_word(2'd1, 15'h0200, w);
     check16(w, 16'h0080, "queued B (W_0_0000_0001_0001)");
 
-    // ---- Section 6: the GRCG-RMW route, differential against the CPU path ----
-    // NP2kai's withrmw (io/gdc_pset.c:63-77) merges (old & ~data) | (tile & data) at
-    // the painted bits; the SAME word must land when the CPU stores the paint through
-    // the GRCG's own RMW path (which tb_pc9821_grcg_rmw pins to that formula), so the
-    // expectation never comes from this RTL's draw engine.
+    // ---- Section 6: the GRCG-RMW route, differential against the CPU path ---- NP2kai's withrmw
+    // (io/gdc_pset.c:63-77) merges (old & ~data) | (tile & data) at the painted bits; the SAME word
+    // must land when the CPU stores the paint through the GRCG's own RMW path (which
+    // tb_pc9821_grcg_rmw pins to that formula), so the expectation never comes from this RTL's draw
+    // engine.
     $display("CHECK 6: the GRCG-RMW route is the CPU path's own merge");
-    // The datum 0x00FF is a bit-reversal palindrome (rev16(0x00FF) == 0x00FF), so the
-    // CPU path's own store and the GDC's painted word carry the SAME merge mask.
-    // Seeds go in with the GRCG OFF - armed, a CPU store is an RMW, not a seed.
-    cpu_wr_word(2'd0, 15'h0100, 16'h0F0F);   // seed B
-    cpu_wr_word(2'd1, 15'h0100, 16'h0F0F);   // seed R
+    cpu_wr_word(2'd0, 15'h0100, 16'h0F0F);
+    cpu_wr_word(2'd1, 15'h0100, 16'h0F0F);
     cpu_wr_word(2'd0, 15'h0140, 16'h0F0F);
     cpu_wr_word(2'd1, 15'h0140, 16'h0F0F);
-    grcg_wr(8'h7C, 8'hC0);                // RMW, all planes
-    grcg_wr(8'h7E, 8'hF0);                // tile B = F0F0
-    grcg_wr(8'h7E, 8'h0F);                // tile R = 0F0F
+    grcg_wr(8'h7C, 8'hC0);
+    grcg_wr(8'h7E, 8'hF0);
+    grcg_wr(8'h7E, 8'h0F);
     grcg_wr(8'h7E, 8'h00);
     grcg_wr(8'h7E, 8'h00);
-    cpu_wr_word(2'd0, 15'h0140, 16'h00FF);   // the CPU path's own RMW of 0x00FF
+    cpu_wr_word(2'd0, 15'h0140, 16'h00FF);
     cpu_wr_word(2'd1, 15'h0140, 16'h00FF);
-    cpu_rd_word(2'd0, 15'h0140, exp_cpu);    // B: the CPU-path result
+    cpu_rd_word(2'd0, 15'h0140, exp_cpu);
     begin : rmw_r
       reg [15:0] exp_r;
-      cpu_rd_word(2'd1, 15'h0140, exp_r);   // R: the CPU-path result
-      // The GDC's own draw of the same paint at word 0x0080.
-      gdc_csrw(16'h8080, 8'h08);          // WG 1: the WDAT word IS the paint
+      cpu_rd_word(2'd1, 15'h0140, exp_r);
+      gdc_csrw(16'h8080, 8'h08);
       gdc_mask(16'hFFFF);
-      gdc_write2(8'h20, 8'hFF, 8'h00);    // WDAT 0x00FF
+      gdc_write2(8'h20, 8'hFF, 8'h00);
       gdc_wait_idle;
       grcg_wr(8'h7C, 8'h00);
       cpu_rd_word(2'd0, 15'h0100, w);
@@ -556,30 +508,24 @@ module tb_pc9821_gdc2_write;
       check16(w, exp_r, "GRCG-RMW draw == CPU RMW (plane R)");
     end
 
-    // ---- Section 7: the EGC route, differential against the CPU path ----
-    // With the EGC gate raised AND the GRCG armed, the unit must take the EGC path
-    // (gdcpset_prepare: EGC first, io/gdc_pset.c:117-137) - the tile words must NOT
-    // appear - and the word that lands must equal the CPU's own store of the same
-    // datum through that same EGC.
+    // EGC first, io/gdc_pset.c:117-137) - the tile words must NOT appear - and the word that lands
+    // must equal the CPU's own store of the same datum through that same EGC.
     $display("CHECK 7: the EGC route (route latched per draw, EGC before GRCG)");
-    cpu_wr_word(2'd0, 15'h0140, 16'h0000);   // seeds with the GRCG off
+    cpu_wr_word(2'd0, 15'h0140, 16'h0000);
     cpu_wr_word(2'd0, 15'h0100, 16'h0000);
-    grcg_wr(8'h7C, 8'h80);                // TDW armed: a wrong route would paint tiles
+    grcg_wr(8'h7C, 8'h80);
     grcg_wr(8'h7E, 8'hF0);
     grcg_wr(8'h7E, 8'h0F);
     grcg_wr(8'h7E, 8'h00);
     grcg_wr(8'h7E, 8'h00);
     egc_mem_gate_b = 1'b1;
-    cpu_wr_word(2'd0, 15'h0140, 16'h5AA5);   // the CPU path's own EGC store
+    cpu_wr_word(2'd0, 15'h0140, 16'h5AA5);
     cpu_rd_word(2'd0, 15'h0140, exp_cpu);
-    gdc_csrw(16'h8080, 8'h08);            // WG 1: the WDAT word 5AA5 is the datum
+    gdc_csrw(16'h8080, 8'h08);
     gdc_mask(16'hFFFF);
     gdc_write2(8'h20, 8'hA5, 8'h5A);
     gdc_wait_idle;
     checks = checks + 1;
-    // Both route flags latch (the GRCG's bit 7 is armed here on purpose) and the
-    // DISPATCH priority picks the EGC - gdcpset_prepare's EGC-first order - so the
-    // assertion is on the EGC flag; the tile words' absence is the outcome check.
     if (dut_gdc2.mem_route_egc !== 1'b1)
       fail("the draw did not latch the EGC route with both gates up");
     cpu_rd_word(2'd0, 15'h0100, w);
@@ -587,31 +533,19 @@ module tb_pc9821_gdc2_write;
     egc_mem_gate_b = 1'b0;
     grcg_wr(8'h7C, 8'h00);
 
-    // ---- Section 8: WRITEs chained on the advancing cursor, a CURD behind them ----
-    // CSRW once, VECTW dir 0 DC 15, then THREE WDATs back to back with no CSRW between
-    // them, and a CURD (0xE0) right behind the third - every byte written while the first
-    // draw still walks. The chip queues those bytes in its FIFO and runs them in order
-    // after the draw (uPD7220), and NP2kai gdc_work runs each WRITE to completion before
-    // parsing the next byte (io/gdc.c:347-349 `if ((!(item->rcv)) && (id ==
-    // GDCWORK_SLAVE)` .. `gdcsub_write();`), so each WRITE starts on the cursor the last
-    // one left. Dir 0 steps one row (+40 words) per unit and the cursor ends one row past
-    // the last unit (WDAT_STEP STEP_DC00_D0: word 0x0800, cursor 0x0828; STEP_DC01_D0:
-    // cursor 0x0850), so the three draws paint ONE column of 48 rows from word 0x0800,
-    // each word reading 0x0001 (mask 0x0080, SET, WG 0 - the STEP rows' own value), and
-    // the CURD answers 0x8800 + 48 x 40 = 0x8F80.
+    // The uPD7220 FIFO runs queued bytes in order after the draw; NP2kai gdc_work runs each WRITE to completion (io/gdc.c:347-349).
     $display("CHECK 8: chained WRITEs run in order on the advanced cursor; CURD waits");
     begin : chain
       reg [15:0] ead8;
       reg        overlap;
       for (k = 0; k < 49; k = k + 1) cpu_wr_word(2'd1, (15'h1000 + 15'd80 * k[14:0]), 16'h0000);
-      gdc_csrw(16'h8800, 8'h00);            // plane R word 0x0800, WG 0
+      gdc_csrw(16'h8800, 8'h00);
       gdc_mask(16'h0080);
-      gdc_vectw(3'd0, 16'd15);              // 16 units, one row each
-      gdc_write2(8'h23, 8'hFF, 8'hFF);      // draw 1
-      gdc_write2(8'h23, 8'hFF, 8'hFF);      // draw 2, no CSRW
-      gdc_write2(8'h23, 8'hFF, 8'hFF);      // draw 3, no CSRW
-      io_a2(8'hE0);                         // CURD behind them
-      // The stimulus must really overlap the walk, or this section proves nothing.
+      gdc_vectw(3'd0, 16'd15);
+      gdc_write2(8'h23, 8'hFF, 8'hFF);
+      gdc_write2(8'h23, 8'hFF, 8'hFF);
+      gdc_write2(8'h23, 8'hFF, 8'hFF);
+      io_a2(8'hE0);
       overlap = (dut_gdc2.d_state !== 3'd0) || (dut_gdc2.pend_valid !== 1'b0);
       checks = checks + 1;
       if (!overlap) fail("chain: the CURD did not land while a draw was still walking");
@@ -636,19 +570,10 @@ module tb_pc9821_gdc2_write;
       check16(w, 16'h0000, "chain: the row past the last unit stays clear");
     end
 
-    // ---- Section 9: the GDCADDR boundary and PITCH rows (the Xe10, 2.5 MHz) ----
-    // docs/probes/gdc-conformance/xe10-2.5MHz/GDCADDR.CSV, the ADDR_BOUNDARY and
-    // ADDR_PITCH_CARRY rows, each `wdat ... dc=1` (two units, every word 0000>FFFF). The
-    // machine's three facts: (a) a full MASK FFFF stays FFFF along x and the EAD steps one
-    // whole word per unit (BND_04000_D2 paints B:0000 and B:0001, curd `02-40-F0-FF-FF`);
-    // (b) the EAD carries and borrows into the plane bits 15:14 (BND_03FFF_D2 paints E:3FFF
-    // then B:0000 and ends at 04001); (c) the y step is the PITCH command's value
-    // (VP_039_D0: E:3FF0 then B:0017 = 03FF0 + 39, ending 0403E). `stray` is the word a
-    // plane-local wrap or the reset PITCH 40 would paint instead; the row changes only its
-    // two words, so it stays clear. CSRR byte 2 is the row's own: its low bits follow the
-    // EAD's carry past bit 15 (every ADDR_BOUNDARY row is replayed).
+    // ---- Section 9: the GDCADDR boundary and PITCH rows (the Xe10, 2.5 MHz) ---- docs/probes/gdc-
+    // conformance/xe10-2.5MHz/GDCADDR.CSV, the ADDR_BOUNDARY and ADDR_PITCH_CARRY rows, each `wdat
+    // ... dc=1` (two units, every word 0000>FFFF).
     $display("CHECK 9: the GDCADDR boundary and PITCH rows");
-    //        name            pitch  dir  mask      ead       w0        w1        stray     EAD       MASK      b2?   b2
     addr_case("BND_03FFF_D2", 8'd40, 3'd2, 16'hFFFF, 18'h03FFF, 16'h3FFF, 16'h4000, 16'h0000, 16'h4001, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("BND_03FFF_D6", 8'd40, 3'd6, 16'hFFFF, 18'h03FFF, 16'h3FFE, 16'h3FFF, 16'h3FFD, 16'h3FFD, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("BND_04000_D2", 8'd40, 3'd2, 16'hFFFF, 18'h04000, 16'h4000, 16'h4001, 16'h4002, 16'h4002, 16'hFFFF, 1'b1, 8'hF0);
@@ -661,8 +586,6 @@ module tb_pc9821_gdc2_write;
     addr_case("BND_08000_D6", 8'd40, 3'd6, 16'hFFFF, 18'h08000, 16'h7FFF, 16'h8000, 16'hBFFF, 16'h7FFE, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("BND_0BFFF_D6", 8'd40, 3'd6, 16'hFFFF, 18'h0BFFF, 16'hBFFE, 16'hBFFF, 16'hBFFD, 16'hBFFD, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("BND_0C000_D2", 8'd40, 3'd2, 16'hFFFF, 18'h0C000, 16'hC000, 16'hC001, 16'hC002, 16'hC002, 16'hFFFF, 1'b1, 8'hF0);
-    // From here the EAD crosses 0x10000: CSRR byte 2's low bits carry and borrow with it
-    // (F1, F2, and F4 past 0x3FFFF - BND_3FFFF_D2 reads 01-00-F4, a bit 18).
     addr_case("BND_0FFFF_D2", 8'd40, 3'd2, 16'hFFFF, 18'h0FFFF, 16'hFFFF, 16'h0000, 16'hC000, 16'h0001, 16'hFFFF, 1'b1, 8'hF1);
     addr_case("BND_0FFFF_D6", 8'd40, 3'd6, 16'hFFFF, 18'h0FFFF, 16'hFFFE, 16'hFFFF, 16'hFFFD, 16'hFFFD, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("BND_10000_D2", 8'd40, 3'd2, 16'hFFFF, 18'h10000, 16'h0000, 16'h0001, 16'h0002, 16'h0002, 16'hFFFF, 1'b1, 8'hF1);
@@ -684,23 +607,17 @@ module tb_pc9821_gdc2_write;
     addr_case("VP_080_D4",    8'd80, 3'd4, 16'hFFFF, 18'h04010, 16'h3FC0, 16'h4010, 16'h7FC0, 16'h3F70, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("VP_255_D0",    8'd255,3'd0, 16'hFFFF, 18'h03FF0, 16'h3FF0, 16'h40EF, 16'h00EF, 16'h41EE, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("VP_255_D4",    8'd255,3'd4, 16'hFFFF, 18'h04010, 16'h3F11, 16'h4010, 16'h7F11, 16'h3E12, 16'hFFFF, 1'b1, 8'hF0);
-    io_a2(8'h47); io_a0(8'd40);   // PITCH back to its reset value
+    io_a2(8'h47); io_a0(8'd40);
 
-    // ---- Section 10: parameter pairs streamed under one WDAT ----
-    // GDCWDAT.CSV `WDAT_STREAM_3,WDAT_STREAM,INFO,OBS,0,word,0000,multi,FFFF,-,-,
-    // FFFF/0000/FFFF/0000,03-88-F0-FF-FF/08803/MFFFF/D-,three parameter pairs under one WDAT`:
-    // REPLACE, word transfer, old 0000, MASK FFFF; words R:0800..0803 read FFFF/0000/FFFF/0000
-    // and the cursor ends at 08803 - each pair after the WDAT is one more DC + 1 = 1 unit along
-    // dir 2 (a full mask steps a word per unit, CHECK 9). The pairs are FFFF, 0000, FFFF.
     $display("CHECK 10: three parameter pairs under one WDAT (WDAT_STREAM_3)");
     begin : stream
       reg [15:0] e10, m10;
       reg [7:0]  b10;
       for (k = 0; k < 4; k = k + 1) cpu_wr_word(2'd1, 15'h1000 + {k[13:0], 1'b0}, 16'h0000);
-      gdc_csrw(16'h8800, 8'h00);            // plane R word 0x0800, WG 0
+      gdc_csrw(16'h8800, 8'h00);
       gdc_mask(16'hFFFF);
-      gdc_vectw(3'd2, 16'd0);               // dir 2, DC 0
-      io_a2(8'h20);                         // WDAT, REPLACE, word
+      gdc_vectw(3'd2, 16'd0);
+      io_a2(8'h20);
       io_a0(8'hFF); io_a0(8'hFF);
       io_a0(8'h00); io_a0(8'h00);
       io_a0(8'hFF); io_a0(8'hFF);
@@ -725,8 +642,6 @@ module tb_pc9821_gdc2_write;
     end
   end
 
-  // The bound: the engine never stalls a unit longer than the GVRAM's own acceptance
-  // period, so this is many times any legitimate run.
   initial begin
     #4_000_000;
     $fatal(1, "TB_PC9821_GDC2_WRITE: TIMEOUT");

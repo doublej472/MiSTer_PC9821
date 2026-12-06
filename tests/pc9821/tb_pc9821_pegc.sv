@@ -4,26 +4,10 @@
 // TB_PC9821_PEGC: the PEGC register file at 0xE0000 answers as NP2kai's memvgaio byte store does, except where the machine's read-back differs - bank A at 0xE0004 and bank B at 0xE0006 keep bits 5-0 of the written byte (bits 7-6 read 0) and 0xE0005/0xE0007 read 0x00 whatever is written, as the real Xe10 answers (docs/probes/DMAROUTE-XE10.TXT case P4: B1 53 5A 5A reads back 31 00 1A 00 and EB 09 00 00 reads back 2B 00 00 00; NP2kai round-trips the whole byte), while the exported bank value is the low nibble, 0xE0100 keeps bit 0 only (the packed/plane mode select) while 0xE0102 keeps the whole written byte with bit 0 exported as the flat-aperture VRAM enable, the plane engine's control registers 0xE0104-0xE011F round-trip as plain bytes with no engine consuming them, every other offset in the 32 KiB window reads 0x00 with its stores dropped, a dword read composes the four byte answers in little-endian lane order, and the responder never accepts and answers in one cycle. FAIL-FIRST: the full-byte round-trip read 0xB1/0x53 and 0xEB/0x09 back where the machine reads 0x31/0x00 and 0x2B/0x00.
 
 // ==== DUT ====
-// pc9821_pegc alone: the register file and its registered responder, driven on the
-// dword-aligned byte-enable port pc9821_memory_subsystem will present.
-//
-// The expectations are NP2kai's memvgaio (mem/memvga.c) and the register map of
-// io/pegc.h, cross-checked against the machine's own capture
-// (docs/probes/PEGC.TXT: PPM bank A8 = 0xE0004 and PPM bank B0 = 0xE0006 are the
-// two bank registers; DOOM set 0xE0006 = 0x01 and never touched 0xE0004). Where a
-// reference disagrees it is named at the check and NOT asserted: MAME masks the
-// bank write to 4 bits (pc9821.cpp pegc_mmio_map `data & 0xf`) where NP2kai stores
-// the whole byte and masks at use, and MAME maps 0xE0100/0xE0102 write-only where
-// NP2kai reads them back. Both divergences are capture-pending; the hierarchy
-// default is NP2kai.
+// Expected values: NP2kai memvgaio (mem/memvga.c), io/pegc.h; docs/probes/PEGC.TXT (PPM bank A8 = 0xE0004, bank B0 = 0xE0006).
+// MAME masks the bank write to 4 bits (pc9821.cpp pegc_mmio_map `data & 0xf`) and maps 0xE0100/0xE0102 write-only: capture-pending, not asserted.
 
 // ==== STIMULUS ====
-// One CPU access per call on the responder's own protocol: hold valid until the
-// accept, then release. Reads complete on the response pulse; a write completes at
-// the accept. The address is DWORD-ALIGNED with byte enables, exactly the shape
-// pc9821_memory_subsystem presents (z486's {z_addr, 2'b00} + z_be): a byte access
-// to 0xE0006 is the dword 0xE0004 with be = 4'b0100, so the byte helpers below
-// convert an offset into that pair and nothing about the caller's view is assumed.
 
 module tb_pc9821_pegc;
 
@@ -52,14 +36,11 @@ module tb_pc9821_pegc;
 
   integer errors = 0;
 
-  // Bound: a route that stops answering is a FAIL, not a stall.
   initial begin
     #200_000;
     $fatal(1, "TB_PC9821_PEGC: FAIL watchdog (the stimulus did not finish)");
   end
 
-  // Accept and response in the same cycle is the z486 hazard the responder
-  // contract forbids: assert it on every cycle, not only at the checks.
   always @(posedge clk) begin
     if (!reset && cpu_ready && cpu_resp_valid)
       $fatal(1, "TB_PC9821_PEGC: accept and response in one cycle");
@@ -92,7 +73,6 @@ module tb_pc9821_pegc;
     end
   endtask
 
-  // A byte store/load at window offset `off`: the dword pair the requester sends.
   task automatic store_byte(input [14:0] off, input [7:0] dat);
     begin
       cpu_store(off & 15'h7FFC, {24'd0, dat} << (8 * (off & 2'd3)),
@@ -139,12 +119,7 @@ module tb_pc9821_pegc;
     @(negedge clk);
     reset = 0;
 
-    // ---- 1. the bank registers (NP2kai memvga.h PPM_BANK_A8/B0, memvga.c VGARD8) ----
-    // The machine's read-back (docs/probes/DMAROUTE-XE10.TXT case P4, 256-colour mode, the
-    // bytes stored at 0xE0004-0xE0007): bits 5-0 of 0xE0004/0xE0006 come back, bits 7-6 and
-    // 0xE0005/0xE0007 read 0 - the prefill B1 53 5A 5A reads `PRE=31001A00` and the sector's
-    // EB 09 00 00 reads `POST=2B000000`. It outranks NP2kai (a full-byte round-trip) and MAME
-    // (a 4-bit write mask). The exported bank is the low nibble (NP2kai VGARD8 `& 15`).
+    // NP2kai memvga.h PPM_BANK_A8/B0, VGARD8 `& 15`. Machine read-back (docs/probes/DMAROUTE-XE10.TXT case P4): bits 5-0 of 0xE0004/0xE0006 return, bits 7-6 and 0xE0005/0xE0007 read 0 (PRE=31001A00, POST=2B000000); it outranks NP2kai and MAME.
     cpu_store(15'h0004, 32'h5A5A_53B1, 4'hF);
     expect_rd(15'h0004, 32'h001A_0031, "P4 PRE: B1 53 5A 5A reads back 31 00 1A 00 (DMAROUTE-XE10)");
     cpu_store(15'h0004, 32'h0000_09EB, 4'hF);
@@ -197,29 +172,21 @@ module tb_pc9821_pegc;
       errors = errors + 1;
     end
 
-    // ---- 4. the engine's control registers: plain byte storage, no engine ----
     store_byte(15'h0104, 8'h5A);
     store_byte(15'h0118, 8'hA5);
     expect_byte(15'h0104, 8'h5A, "0xE0104 (plane inhibit) round-trips");
     expect_byte(15'h0118, 8'hA5, "0xE0118 (palette2) round-trips");
-    // A dword write hits four consecutive byte registers in lane order.
     cpu_store(15'h010C, 32'h1122_3344, 4'hF);
     expect_rd(15'h010C, 32'h1122_3344, "0xE010C (pixel mask) stores four lanes");
-    // A partial write moves only its own lane.
     cpu_store(15'h010C, 32'h0000_00EE, 4'b0001);
     expect_rd(15'h010C, 32'h1122_33EE, "byte-lane write touches one byte");
 
-    // ---- 5. a dword read composes the byte answers little-endian ----
     store_byte(15'h0004, 8'hAB);
     store_byte(15'h0005, 8'hCD);
     store_byte(15'h0006, 8'h05);
     expect_rd(15'h0004, 32'h0005_002B, "dword at 0xE0004 = {0, bank B, 0, bank A}");
 
-    // ---- 6. the recorded gaps and the dropped-store arms ----
-    // The pattern block 0xE0120-0xE019F is L3's (the engine's ROP source) and is
-    // NOT built: this answers 0x00 there (NP2kai's own uncovered-position
-    // answer). NP2kai's memvgaio would return its pattern view at the aligned
-    // positions - recorded as the L3 gap, not asserted as the machine's answer.
+    // 0xE0120-0xE019F answers 0x00 (NP2kai's uncovered-position answer); NP2kai memvgaio returns a pattern view there, not asserted.
     cpu_store(15'h0120, 32'h0000_0077, 4'h1);
     expect_rd(15'h0120, 32'h0000_0000, "pattern block is not built (L3, recorded gap)");
     // Every other offset: 0x00 reads, stores dropped (NP2kai memvgaio_rd8's
@@ -231,9 +198,6 @@ module tb_pc9821_pegc;
     store_byte(15'h01A0, 8'h99);
     expect_byte(15'h01A0, 8'h00, "0xE01A0 (past the pattern) reads 0x00");
 
-    // ---- 7. a line read is answered as FOUR word beats, not stalled (no hang for an
-    // ---- icache fill): each beat is the register file's dword, repeated (P3 deleted the
-    // ---- 128-bit `{4{cpu_dout}}` copy; the beats are the word response itself) ----
     @(negedge clk);
     cpu_addr = 15'h0004; cpu_be = 4'hF; cpu_write = 0; cpu_line_read = 1; cpu_valid = 1;
     begin : line_probe

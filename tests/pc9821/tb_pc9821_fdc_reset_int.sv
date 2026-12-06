@@ -2,7 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDC_RESET_INT: a controller reset through the 0x94 DOR, RELEASED (bit 7 falling) by a write with or without the motor bit 0x08 (the real Xe10 interrupts 1.07 ms after both, docs/probes/XE10T-XE10-FDC2A.TXT RST_M and RST_NM), is followed by the uPD765A's drive-poll interrupt at the first poll, within 1.024 ms (8192 clocks of the 8 MHz FDC) of the release and never before 100 us nor later than the machine's measured 1.07 ms (331 ARTIC ticks, so never at a second poll) - not NP2kai's 6-frame (100 ms) workaround - with ST0 = AI|unit (0xC0|u) pending for each READY drive, drained one per SENSE INTERRUPT STATUS down to the one-byte 0x80, one interrupt per reset; a status pending for a drive that is not ready survives the reset and follows the AI; no interrupt while bit 7 is held set or for a motor-on write with no reset; and a poll that falls inside a command is deferred to the next one; a later control write with bit 7 clear (a repeated 0x18, 0x1C, 0x08) neither cancels nor restarts the poll, which still interrupts at the first poll after the release (MAME upd765.cpp reset_w acts only on a change of the RESET level, NP2kai never cancels int_timer), while a write re-asserting bit 7 stops it until the next release. The stimulus is the Windows 95 floppy driver's own reset (HSFLOP.PDR 4.00.950, NEC build): SENSE DRIVE STATUS reads RDY, DOR 0x98, ten 0x5F waits, DOR 0x18, then it sleeps until the interrupt. FAIL-FIRST: the base controller raised no interrupt after a reset (the Windows 95 Explorer hang), the 6-frame model raised none within the datasheet's window, and NP2kai's motor-bit condition raised none for the 0x90/0x10 reset.
-//
 // THE EXPECTED VALUES:
 //   uPD765A datasheet, drive polling: after a reset every drive is taken as not ready; the
 //     controller polls the ready lines every 1.024 ms at 8 MHz while idle in the command phase,
@@ -18,8 +17,6 @@
 //     condition (`if(dat & 0x08)`) is what S2 rejects. The surviving status of a drive that is not
 //     ready (int_stat = stat) is NP2kai's;
 //     RECALIBRATE of an empty drive is SE|NR|u = 0x28|u (FDC_Recalibrate, `fdc.int_stat[fdc.us] |= FDCRLT_NR;`).
-// The DUT runs at its default SYS_CLOCK_HZ = 50 MHz, so 1.024 ms is 51200 cycles.
-//
 // ==== DUT ====
 module tb_pc9821_fdc_reset_int;
   reg clk = 0;
@@ -51,17 +48,12 @@ module tb_pc9821_fdc_reset_int;
   integer fails = 0;
   integer i, n, t;
 
-  // 1.024 ms at the DUT's 50 MHz (uPD765A: 8192 clocks of 8 MHz), and MAME's earliest poll.
+  // uPD765A: 8192 clocks of 8 MHz = 1.024 ms; MAME's earliest poll is 100 us.
   localparam integer POLL     = 51200;
-  localparam integer EARLIEST = 5000;     // 100 us
-  // The latest the machine interrupts: RST_M/RST_NM answer t_irq_art = 330 / 329 ARTIC ticks
-  // after the release (docs/probes/XE10T-XE10-FDC2A.TXT:63,65; the ARTIC counter runs at
-  // 307.2 kHz, 162.76 clk_sys at 50 MHz a tick), 1.07 ms - the datasheet's 1.024 ms poll plus
-  // the probe's own write-to-sample path. One tick of slack over the capture: 331 ticks.
-  localparam integer LATEST   = 53875;    // 331 x 162.76
+  localparam integer EARLIEST = 5000;
+  // Xe10: 1.07 ms after the release, docs/probes/XE10T-XE10-FDC2A.TXT:63,65 (ARTIC tick 3.255 us).
+  localparam integer LATEST   = 53875;
 
-  // A free-running cycle count, so S7 times the interrupt from the RELEASE and not from the
-  // later control write.
   integer cyc = 0, t0;
   always @(posedge clk) cyc <= cyc + 1;
 
@@ -145,7 +137,6 @@ module tb_pc9821_fdc_reset_int;
     end
   endtask
 
-  // Cycles from now until the line rises, up to `lim` (t = lim + 1 when it never does).
   task automatic time_irq(input integer lim);
     begin
       t = 0;
@@ -153,7 +144,6 @@ module tb_pc9821_fdc_reset_int;
     end
   endtask
 
-  // The line stays low for `k` cycles.
   task automatic quiet(input integer k, input [8*80-1:0] what);
     begin
       time_irq(k);
@@ -163,8 +153,6 @@ module tb_pc9821_fdc_reset_int;
     end
   endtask
 
-  // The line rises at the first poll after the release that just happened: no later than the
-  // machine's measured 1.07 ms (LATEST), so a second poll (2 x POLL) is a failure.
   task automatic in_window(input [8*80-1:0] what);
     begin
       time_irq(2 * POLL);
@@ -179,8 +167,6 @@ module tb_pc9821_fdc_reset_int;
     end
   endtask
 
-  // HSFLOP's reset (0x30079F): SENSE DRIVE STATUS, DOR 0x98, ten 0x5F waits, DOR 0x18.
-  // The release (0x18) is the last write; the caller times from there.
   task automatic hsflop_reset;
     begin
       wr8(3'd1, 8'h04); wr8(3'd1, 8'h00);
@@ -197,8 +183,6 @@ module tb_pc9821_fdc_reset_int;
     repeat (4) @(negedge clk);
     reset = 0; repeat (4) @(negedge clk);
 
-    // The driver's motor-on (0x3005A7): 0xBE |= 4, DOR 0x18. With 0xBE bit 2 set the motor bit's
-    // rise announces the ready drive 0 (fdc_o94's other arm); the driver's ISR drains it.
     wr8(3'd2, 8'h10);
     wr8(3'd4, 8'h07);
     wr8(3'd2, 8'h18);
@@ -207,8 +191,6 @@ module tb_pc9821_fdc_reset_int;
     sense_is(8'h80, "S0 nothing else pending");
     check_irq(1'b0, "S0 line low before the reset");
 
-    // S1: the reset with the motor on: the interrupt at the first poll, about 1 ms after the
-    // release, with no frame passing (the 6-frame model raises nothing here).
     hsflop_reset;
     in_window("S1 the reset's drive-poll interrupt");
     rd8(3'd0);
@@ -220,15 +202,11 @@ module tb_pc9821_fdc_reset_int;
     frames(8);
     repeat (3) @(negedge clk);
     check_irq(1'b0, "S1 nothing 6 frames after the reset either");
-    wr8(3'd1, 8'h03); wr8(3'd1, 8'hC1); wr8(3'd1, 8'h46);    // the driver's SPECIFY
+    wr8(3'd1, 8'h03); wr8(3'd1, 8'hC1); wr8(3'd1, 8'h46);
     rd8(3'd0);
     check8(rd_val, 8'h80, "S1 SPECIFY accepted after the reset");
 
-    // S2: a reset WITHOUT the motor bit (0x90 then 0x10) interrupts like one with it. THE
-    // MACHINE: docs/probes/XE10T-XE10-FDC2A.TXT:65 (`RST_NM da=90 w=90/10 irr_pre=10
-    // t_irq_art=329 rises=1 t_irq2_art=- sis=C000,80`, 1.07 ms, the same as RST_M's 330), drive
-    // 2's -FDC2C.TXT row alike (334 ticks, C100). NP2kai's arm needs dat & 0x08; the capture
-    // outranks it.
+    // Xe10: docs/probes/XE10T-XE10-FDC2A.TXT:65 RST_NM, -FDC2C.TXT alike (334 ticks); NP2kai's arm needs dat & 0x08.
     wr8(3'd2, 8'h10);
     wr8(3'd2, 8'h90);
     wr8(3'd2, 8'h10);
@@ -238,8 +216,6 @@ module tb_pc9821_fdc_reset_int;
     check_irq(1'b0, "S2 the line falls once the statuses drain");
     quiet(3 * POLL, "S2 one interrupt per reset (RST_NM t_irq2_art=-)");
 
-    // S3: bit 7 held set is a held reset: no poll runs until it falls. A motor-on with no
-    // reset raises nothing (0xBE bit 2 clear: no ready announcement).
     wr8(3'd4, 8'h03);
     wr8(3'd2, 8'h98);
     wr8(3'd2, 8'h98);
@@ -251,9 +227,7 @@ module tb_pc9821_fdc_reset_int;
     wr8(3'd2, 8'h10); wr8(3'd2, 8'h18);
     quiet(3 * POLL, "S3 a motor-on without a reset raises nothing");
 
-    // S4: a status pending for drive 1 (empty, so not ready) survives the reset and follows
-    // drive 0's AI.
-    wr8(3'd1, 8'h07); wr8(3'd1, 8'h01);                  // RECALIBRATE drive 1
+    wr8(3'd1, 8'h07); wr8(3'd1, 8'h01);
     time_irq(20000);
     check_irq(1'b1, "S4 RECALIBRATE of the empty drive 1 completes");
     wr8(3'd2, 8'h10);
@@ -265,10 +239,9 @@ module tb_pc9821_fdc_reset_int;
     sense_is(8'h80, "S4 then nothing");
     check_irq(1'b0, "S4 line low");
 
-    // S5: a poll that falls inside a command is skipped; the next poll takes the change.
     wr8(3'd2, 8'h10);
     hsflop_reset;
-    wr8(3'd1, 8'h03);                                     // SPECIFY, first byte only
+    wr8(3'd1, 8'h03);
     quiet(3 * POLL, "S5 no poll while a command is being written");
     wr8(3'd1, 8'hC1); wr8(3'd1, 8'h46);
     time_irq(POLL + 16);
@@ -278,7 +251,6 @@ module tb_pc9821_fdc_reset_int;
     sense_is(8'hC0, "S5 AI|0");
     sense_is(8'h80, "S5 then nothing");
 
-    // S6: both drives ready: one AI per drive.
     present = 4'b0011;
     wr8(3'd2, 8'h10);
     hsflop_reset;
@@ -288,19 +260,13 @@ module tb_pc9821_fdc_reset_int;
     sense_is(8'h80, "S6 then nothing");
     check_irq(1'b0, "S6 line low");
 
-    // S7: control-port writes AFTER the release do not cancel or restart the poll. Only the
-    // chip's RESET pin is wired to the latch (pc9801.cpp `m_fdc_2hd->reset_w(BIT(data, 7));`),
-    // and MAME upd765.cpp reset_w returns at once unless the level changes (`if(bool(state) ==
-    // !BIT(dor, 2)) return;`), so a write with bit 7 clear after the release leaves the poll
-    // timer end_reset started running; NP2kai fdc_o94 never cancels a loaded int_timer either.
-    // The interrupt therefore comes at the FIRST poll after the release (within POLL of it),
-    // not one interval after the later write, and not never.
+    // RESET is wired to the latch (MAME pc9801.cpp reset_w(BIT(data, 7))); MAME upd765.cpp reset_w ignores a write that keeps the level; NP2kai fdc_o94 never cancels a loaded int_timer.
     present = 4'b0001;
     wr8(3'd2, 8'h10);
     hsflop_reset;
     t0 = cyc;
-    repeat (1000) @(negedge clk);                         // 20 us into the window
-    wr8(3'd2, 8'h18);                                     // the same latch value again
+    repeat (1000) @(negedge clk);
+    wr8(3'd2, 8'h18);
     time_irq(2 * POLL);
     t = cyc - t0;
     if (!irq) begin
@@ -315,7 +281,6 @@ module tb_pc9821_fdc_reset_int;
     sense_is(8'hC0, "S7 AI|0 after a repeated 0x18");
     sense_is(8'h80, "S7 then nothing");
 
-    // S7b: a TMSK-bit write (0x1C) and then DMAE cleared (0x08) inside the window, the same rule.
     wr8(3'd2, 8'h10);
     hsflop_reset;
     t0 = cyc;

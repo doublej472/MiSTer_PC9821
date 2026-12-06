@@ -6856,7 +6856,7 @@ cal_head:
     ret
 
 /* cal_full: 52 bits out of the calendar. The ITF reads 48; 52 covers the
- * uPD4993A four-bit prefix our RTL models (pc9821_calendar.sv:256-259), so both
+ * uPD4993A four-bit prefix our RTL models (pc9821_calendar.sv:255 `sreg     <= {4'b0001, emit_payload};`), so both
  * alignments can be printed from one read and the prefix question is
  * settled by the capture. cli covers the whole sequence. */
 cal_full:

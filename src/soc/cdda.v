@@ -100,6 +100,12 @@ end endgenerate
 wire [31:0] bank_q [0:NBANK-1];
 reg   [1:0] read_bank_q = 0;            // the bank buffer_q was read from
 wire [31:0] buffer_q = bank_q[read_bank_q];
+// LOCAL CHANGE (PC-9821 core): head-write bypass. A write into the slot being read lands after
+// that read (the RAM's read port returns the old word), so the cycle after it takes the written
+// word itself: head_byp/head_byp_data are loaded beside the ring write, and the drain reads head_q.
+reg         head_byp = 0;
+reg  [31:0] head_byp_data = 0;
+wire [31:0] head_q = head_byp ? head_byp_data : buffer_q;
 
 cdc_vector_handshake_continuous #(
     .DATA_WIDTH(16*2)
@@ -159,6 +165,8 @@ always @(posedge CLK) begin
 	if(wr_req) write_addr <= write_addr_inc;
 
 	old_wr <= CDDA_WR;
+	head_byp      <= wr_req && (write_addr == read_addr);
+	head_byp_data <= CDDA_DATA;
 	clk_d1 <= clk_44100;
 	clk_d2 <= clk_d1;
 	// the 44.1 kHz tick: both sync stages agree and the toggle just fell
@@ -188,8 +196,8 @@ always @(posedge CLK) begin
 			end
 			else begin
 				rd_req <= 1;
-				audio_l <= buffer_q[15:0];
-				audio_r <= buffer_q[31:16];
+				audio_l <= head_q[15:0];
+				audio_r <= head_q[31:16];
 				read_addr <= read_addr_inc;
 			end
 		end

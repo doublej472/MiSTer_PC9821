@@ -1,7 +1,5 @@
 `timescale 1ns / 1ps
 
-// tb_pc9821_raster_hold — the raster runs through a held reset and a pack load, and the guest still starts on a restarted raster.
-//
 // ==== WHAT THIS PROVES ====
 // With the reset path as the top and pc9821_system wire it (reset_req through pc9821_reset_align, the three-stage synchroniser, a reset-copy stage, pc9821_raster_reseed, the real pc9821_dot_ce at 90 MHz and pc9821_crtc on its defsyncm24 raster, its configuration held by `reset || !cpu_run_crtc`), a core load (the reset request held for 12 frames from power-up while the pack loads, cpu_run_ld rising at an arbitrary dot), 12 keyboard-style holds of 1..6 frames, 12 OSD-style one-clock pulses and 4 second pack loads (cpu_run_ld falling and rising again) at arbitrary raster positions leave every frame the framework's resolution detector closes (sys/hps_io.sv video_calc: the first DE line's width and the DE lines outside VSYNC) at 640 x 400 and every frame's length within 10 clocks of the first (the low-latency HDMI PLL, sys/pll_hdmi_adj.vhd, steers from each frame's length), with one resolution report in all (the first); and on the guest's first clock out of every machine reset the position counter is at 0,0 and the dot accumulator at 0, and on cpu_run's rise and the clock after it the counter is at 0,0 - the restart a reset held the raster in (NP2kai pccore_reset). With the counter held through the reset (the wiring before this fix) a held reset stops the raster and closes a long frame, and with cpu_run not held to the frame end a pack load cuts one: both fail here.
 //
@@ -15,19 +13,19 @@ module tb_pc9821_raster_hold;
   always #5 clk_sys = ~clk_sys;
 
   // ==== THE RESET PATH (z486_mister.sv + pc9821_system.sv) ====
-  reg  req = 1'b0;          // reset_req
-  reg  platform = 1'b1;     // reset_async (power-up)
+  reg  req = 1'b0;
+  reg  platform = 1'b1;
   wire wrap, go, waiting;
-  reg [2:0] sync_r = 3'b111;   // the top's reset synchroniser
+  reg [2:0] sync_r = 3'b111;
   pc9821_reset_align #(.TIMEOUT(4_000_000)) align (.clk(clk_sys), .req(req), .wrap(wrap), .active(sync_r[1]), .go(go), .waiting(waiting));
   always @(posedge clk_sys or posedge platform)
     if (platform) sync_r <= 3'b111;
     else          sync_r <= go ? 3'b111 : {sync_r[1:0], 1'b0};
   wire reset = sync_r[2];
-  reg  rst_q = 1'b1;        // pc9821_reset_tree: one register per block
+  reg  rst_q = 1'b1;
   always @(posedge clk_sys) rst_q <= reset;
 
-  reg  cpu_run_ld = 1'b0;   // the loader's cpu_run
+  reg  cpu_run_ld = 1'b0;
   wire cpu_run, cpu_run_crtc, reseed_cnt, reseed_dot;
   pc9821_raster_reseed reseed (
     .clk(clk_sys), .reset(reset), .rst_q(rst_q), .cpu_run_ld(cpu_run_ld), .frame_end(wrap),
@@ -88,7 +86,6 @@ module tb_pc9821_raster_hold;
       calch <= 1'b1;
     end
   end
-  // THE GUEST'S START: the first clock out of each machine reset, cpu_run's rise and the clock after
   reg rst_q_d = 1'b1, run_d1 = 1'b0, run_d2 = 1'b0;
   integer starts = 0, runs = 0, start_bad = 0;
   always @(posedge clk_sys) begin
@@ -119,27 +116,26 @@ module tb_pc9821_raster_hold;
     seed = seed + 1;
   endtask
   initial begin
-    // the core load: the platform reset, then Main_MiSTer's reset bit held while the pack loads
     req = 1'b1;
     repeat (20) @(posedge clk_sys);
     platform = 1'b0;
     repeat (6 * FRAME_CLK + 12345) @(posedge clk_sys);
-    cpu_run_ld = 1'b1;                                   // the pack has landed
+    cpu_run_ld = 1'b1;
     repeat (6 * FRAME_CLK + 777) @(posedge clk_sys);
-    req = 1'b0;                                          // Main releases the reset bit
+    req = 1'b0;
     repeat (3 * FRAME_CLK) @(posedge clk_sys);
     for (i = 0; i < 28; i = i + 1) begin
       wait_rand(1000);
       k = i % 7;
-      if (k < 3) begin                                   // a held request (the keyboard combo)
+      if (k < 3) begin
         req = 1'b1;
         repeat (FRAME_CLK * (1 + i % 6) + 333 * i) @(posedge clk_sys);
         req = 1'b0;
-      end else if (k < 6) begin                          // the OSD's one-clock pulse
+      end else if (k < 6) begin
         req = 1'b1;
         @(posedge clk_sys);
         req = 1'b0;
-      end else begin                                     // a second pack load
+      end else begin
         cpu_run_ld = 1'b0;
         repeat (FRAME_CLK / 3 + 4321 * i) @(posedge clk_sys);
         cpu_run_ld = 1'b1;

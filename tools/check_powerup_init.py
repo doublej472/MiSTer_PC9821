@@ -73,7 +73,7 @@ def literal(e: str) -> int | None:
         e = e[1:-1].strip()
     m = re.fullmatch(r"'([01])", e)
     if m:
-        return -1 if m.group(1) == "1" else 0          # all ones / all zeros: width-free
+        return -1 if m.group(1) == "1" else 0
     m = re.fullmatch(r"(\d+)?\s*'\s*[sS]?([bBhHdDoO])\s*([0-9a-fA-F_xXzZ]+)", e)
     if m:
         digits = m.group(3).replace("_", "")
@@ -90,7 +90,7 @@ def literal(e: str) -> int | None:
 
 
 def same(a: int, b: int) -> bool:
-    if a == -1 or b == -1:                               # '1 against a sized all-ones value
+    if a == -1 or b == -1:
         other = b if a == -1 else a
         return other == -1 or (other != 0 and (other & (other + 1)) == 0)
     return a == b
@@ -116,9 +116,8 @@ def initialised(body: str, ports_only: bool = False) -> dict[str, tuple[int | No
         return out
     for m in DECL.finditer(body):
         decl = m.group(1)
-        if "(" in decl.split("=")[0]:                    # a function/port header, not a decl
+        if "(" in decl.split("=")[0]:
             continue
-        # split the declarators at top-level commas
         depth, cur, parts = 0, "", []
         for ch in decl:
             if ch in "({[":
@@ -135,16 +134,12 @@ def initialised(body: str, ports_only: bool = False) -> dict[str, tuple[int | No
             mm = re.fullmatch(r"\s*(\w+)\s*=\s*(.+?)\s*", p, re.S)
             if mm and mm.group(1) not in KW:
                 out[mm.group(1)] = (literal(mm.group(2)), mm.group(2).strip())
-    # output reg x = v in an ANSI port list
     for mm in re.finditer(r"\boutput\s+(?:reg|logic)\b(?:\s+signed)?\s*(?:\[[^\]]*\]\s*)?(\w+)\s*=\s*"
                           r"([^,;)\n]+)", body):
         out[mm.group(1)] = (literal(mm.group(2)), mm.group(2).strip())
     return out
 
 
-# A statement start: after `;`, `:`, a newline, `begin`, `else` or a closing `)` (an if/case
-# condition) - never after `(`, so `if (a <= b)` is a comparison, not a write. Lookbehinds, so a
-# match does not consume the `;` the next statement starts after.
 _START = r"(?:^|(?<=[;:\n])|(?<=begin)|(?<=else)|(?<=\)))"
 ASSIGN = re.compile(_START + r"\s*([A-Za-z_]\w*)\s*(\[[^\]]*\])?\s*(<=|=)\s*([^;]+);", re.M)
 CONCAT_LHS = re.compile(_START + r"\s*\{([^}]*)\}\s*<?=", re.M)
@@ -159,18 +154,17 @@ def writers(body: str, name: str) -> list[int | None]:
             continue
         pre = body[max(0, m.start(1) - 40):m.start(1)]
         if re.search(r"\b(reg|logic|bit|wire|localparam|parameter|integer|genvar)\b[^;]*$", pre):
-            continue                                     # the declaration itself
+            continue
         if re.search(r"\bassign\s*$", pre) or re.search(r"\bfor\s*\([^)]*$", pre):
             vals.append(None)
             continue
-        if m.group(2):                                   # a bit/part select: partial write
+        if m.group(2):
             vals.append(None)
             continue
         vals.append(literal(m.group(4)))
     for m in CONCAT_LHS.finditer(body):
         if re.search(r"\b%s\b" % re.escape(name), m.group(1)):
             vals.append(None)
-    # a module port connection or a task output also writes it; be conservative
     if re.search(r"\.\w+\s*\(\s*%s\s*\)" % re.escape(name), body):
         vals.append(None)
     return vals
@@ -291,7 +285,6 @@ def scan_source(paths: list[Path], tally: list | None = None) -> list[str]:
                     tally.append(f"{rel}: {mod}.{name}")
             for name, (init, itext) in initial_port_values(body).items():
                 w = [v for v in writers(body, name)]
-                # the initial block's own write is one of writers(); judge the others
                 w.remove(init) if init in w else None
                 const = bool(w) and all(v is not None for v in w) and all(same(v, w[0]) for v in w)
                 if init is None or init != 0:
@@ -348,7 +341,7 @@ def scan_map(rpt: str, idx: dict[str, tuple[Path, str]]) -> tuple[list[str], int
         base = re.sub(r"\[.*", "", leaf)
         base = re.sub(r"~\d+$", "", base)
         if "." in base:
-            continue                                     # a state-machine bit or struct field
+            continue
         f, body = idx[mod]
         init = initialised(body).get(base)
         if init is None or init[0] is None:

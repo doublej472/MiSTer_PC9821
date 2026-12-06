@@ -1,0 +1,54 @@
+# PCMVOL2 on the core (pc9821 9bebcb59 seed 8): the 0xA466 line selects from the HDMI audio
+#   transcript: docs/probes/core/PCMVOL2-CORE-9bebcb59-s8.TXT (PCMVOL2.COM sha256 1f904486, the kit-8
+#   image's binary; pcmvol2_decode.py --check: 153 segments match)
+#   recording: the core's HDMI audio through a capture card, 48000 Hz s16 stereo, 330.067 s
+#   (sha256 33c0349f3547d29434d6a42fbe603526637ed7f1867d09fa301a3350d3516812); not committed.
+#   The build modelled no line select but 101, and 101 only on the PCM: every row reads 0.000 dB,
+#   which validates the probe and the analysis, not the hardware. The rhythm sounds here
+#   (-24.89 dBFS) where it does not on the Xe10 from plain DOS (todo item 298).
+#   Produced by: python3 tools/hwprobe/pcmvol/pcmvol2_decode.py <transcript> <recording>
+
+## recording 33c0349f (330.067 s)
+   alignment: 41 onsets, recorder clock +25 ppm against the ARTIC, worst onset residual 4.5 ms
+   PCM references: L -0.90 dBFS (spread 0.000), R -0.90 dBFS (spread 0.000)
+   FM  references: L -18.98 dBFS (spread 0.000), R -18.98 dBFS (spread 0.000)
+   SSG references: L -28.65 dBFS (spread 0.000), R -28.65 dBFS (spread 0.000)
+   RHY references: L -24.89 dBFS (spread 0.001), R -24.89 dBFS (spread 0.001)
+
+## select 000 (0xA466 <- 0v): each source against its own references, dB
+   model = the L/R mean; tol = the larger of half |L-R| and the repeats' sd (FM: two passes); margin = over the silence floor at that source's frequency (RHY: broadband RMS)
+byte         FM L / R / model (n) margin          SSG L / R / model margin          RHY L / R / model margin
+01      -0.000   +0.000   -0.000 (2) 112.5  +0.000   -0.000   -0.000 (1) 102.6  +0.000   -0.000   -0.000 (1)  71.4
+02      -0.000   +0.000   -0.000 (2) 112.5  +0.000   -0.000   -0.000 (1) 102.6  -0.000   -0.000   -0.000 (1)  71.4
+03      -0.000   -0.000   -0.000 (2) 112.5  +0.000   +0.000   +0.000 (1) 102.6  +0.000   -0.000   -0.000 (1)  71.4
+04      -0.000   -0.000   -0.000 (2) 112.5  +0.000   -0.000   -0.000 (1) 102.6  -0.000   -0.000   -0.000 (1)  71.4
+05      -0.000   -0.000   -0.000 (2) 112.5  +0.000   +0.000   +0.000 (1) 102.6  -0.000   -0.000   -0.000 (1)  71.4
+06      +0.000   -0.000   +0.000 (2) 112.5  +0.000   +0.000   +0.000 (1) 102.6  +0.000   +0.000   +0.000 (1)  71.4
+07      +0.000   +0.000   +0.000 (2) 112.5  +0.000   -0.000   -0.000 (1) 102.6  -0.000   +0.000   -0.000 (1)  71.4
+08      +0.000   -0.000   +0.000 (2) 112.5  -0.000   -0.000   -0.000 (1) 102.6  -0.000   +0.000   -0.000 (1)  71.4
+09      +0.000   +0.000   +0.000 (2) 112.5  -0.000   +0.000   -0.000 (1) 102.6  +0.000   +0.000   +0.000 (1)  71.4
+0A      -0.000   +0.000   +0.000 (2) 112.5  +0.000   -0.000   -0.000 (1) 102.6  -0.000   -0.000   -0.000 (1)  71.4
+0B      -0.000   -0.000   -0.000 (2) 112.5  +0.000   +0.000   +0.000 (1) 102.6  -0.001   -0.000   -0.000 (1)  71.4
+0C      -0.000   -0.000   -0.000 (2) 112.5  +0.000   +0.000   +0.000 (1) 102.6  -0.000   -0.000   -0.000 (1)  71.4
+0D      +0.000   +0.000   +0.000 (2) 112.5  -0.000   +0.000   +0.000 (1) 102.6  -0.000   -0.000   -0.000 (1)  71.4
+0E      -0.000   +0.000   +0.000 (2) 112.5  +0.000   +0.000   +0.000 (1) 102.6  -0.000   -0.000   -0.000 (1)  71.4
+0F      -0.000   +0.000   -0.000 (2) 112.5  +0.000   +0.000   +0.000 (1) 102.6  -0.000   -0.000   -0.000 (1)  71.4
+   PCM at 08: L +0.000 R -0.000 dB
+   PCM at 0F: L +0.000 R -0.000 dB
+
+## the other selects at attenuation 8 and F: the L/R mean against each source's references, dB
+byte          FM       SSG       RHY       PCM  max |L-R|
+28        +0.000    -0.000    -0.000        --      0.000
+2F        +0.000    +0.000    -0.000    -0.000      0.000
+48        -0.000    +0.000    -0.000        --      0.000
+4F        -0.000    +0.000    -0.000    -0.000      0.000
+68        -0.000    -0.000    -0.000        --      0.000
+6F        -0.000    +0.000    +0.000    -0.000      0.000
+88        +0.000    -0.000    +0.000        --      0.000
+8F        +0.000    +0.000    -0.000    -0.000      0.000
+A8        +0.000    +0.000    +0.000        --      0.000
+AF        +0.000    +0.000    +0.000        --      0.000
+C8        +0.000    +0.000    +0.000        --      0.000
+CF        -0.000    +0.000    -0.000    +0.000      0.000
+E8        -0.000    +0.000    +0.000        --      0.000
+EF        -0.000    +0.000    +0.000    -0.000      0.000

@@ -14,7 +14,6 @@ module tb_pc9821_gdc2_figure;
   wire [15:0] gfx_line_addr;
   wire gfx_disp;
 
-  // pixel_ce: one enable every `pce_div` clk_sys (1 = every cycle).
   integer pce_div = 1, pce_cnt = 0;
   reg pixel_ce = 1'b1;
   always @(posedge clk_sys) begin
@@ -107,8 +106,6 @@ module tb_pc9821_gdc2_figure;
   endtask
 
   // ==== THE BUS ====
-  // The guest's writer: like the datasheet's protocol it waits while the FIFO is FULL
-  // (status bit 1) before each byte.
   reg [7:0] st_last;
   task automatic io_read(input [7:0] a, output [7:0] d);
     begin
@@ -136,8 +133,6 @@ module tb_pc9821_gdc2_figure;
       @(negedge clk_sys);
     end
   endtask
-  // Wait for DRAWING to clear with the FIFO empty, then let the last posted store commit
-  // (the bench peeks at the array, which a guest read never does).
   task automatic wait_done;
     reg [7:0] st;
     integer n;
@@ -174,7 +169,7 @@ module tb_pc9821_gdc2_figure;
   endtask
 
   // ==== THE GVRAM (byte lanes; lane = GDC plane - 1) ====
-  task automatic mem_wr(input [15:0] ea, input [15:0] v);   // ea = {GDC plane, word}
+  task automatic mem_wr(input [15:0] ea, input [15:0] v);
     reg [1:0] lane;
     reg [15:0] bo;
     begin
@@ -204,15 +199,14 @@ module tb_pc9821_gdc2_figure;
   endfunction
 
   // ==== THE REFERENCE MODEL ====
-  // refm[] is the expected GVRAM in the CPU's own bit order, indexed by the GDC's
-  // {plane, word} EAD. The cursor (r_ead, r_mask) is the uPD7220's internal one: bit 0 of the
-  // mask is the leftmost dot, which lands per-byte bit-reversed in CPU order (the Xe10's
-  // GDCCURS MASK_0001 reads expected-cpu=0080).
+  // The cursor (r_ead, r_mask) is the uPD7220's internal one: bit 0 of the mask is the leftmost dot,
+  // which lands per-byte bit-reversed in CPU order (the Xe10's GDCCURS MASK_0001 reads expected-
+  // cpu=0080).
   reg [15:0] refm [0:65535];
   reg [15:0] r_ead, r_mask, r_pat;
   reg [1:0]  r_rop;
-  integer    r_route;      // 0 plain, 1 GRCG TDW, 2 GRCG RMW
-  reg [7:0]  r_tile [0:3]; // B, R, G, E
+  integer    r_route;
+  reg [7:0]  r_tile [0:3];
 
   function automatic [15:0] rev16(input [15:0] w);
     integer q;
@@ -224,9 +218,9 @@ module tb_pc9821_gdc2_figure;
     end
   endfunction
 
-  // A dot (MAME write_vram's ROP of the pattern's bit through the mask, the Xe10's
-  // FIGD_ROP rows; NP2kai gdcpset_prepare's GRCG/EGC routes paint only a 1 bit).
-  integer model_dots = 0;   // dots the model painted with a 1 (a check cannot pass vacuously)
+  // A dot (MAME write_vram's ROP of the pattern's bit through the mask, the Xe10's FIGD_ROP rows;
+  // NP2kai gdcpset_prepare's GRCG/EGC routes paint only a 1 bit).
+  integer model_dots = 0;
   task automatic r_plot(input bit_v);
     reg [15:0] m, col, old;
     integer p;
@@ -243,10 +237,9 @@ module tb_pc9821_gdc2_figure;
           default: refm[r_ead] = old | (col & m);
         endcase
       end else if (bit_v) begin
-        // NP2kai gdc_pset.c withtdw (`*(UINT16 *)(ptr + VRAM_B) = grcg.tile[0].w` ...) and
-        // withrmw (`ptr[VRAM_B] &= mask; ptr[VRAM_B] |= data & grcg.tile[0].b[0]` ...), at
-        // the word the cursor addresses in every plane. Planes here are GDC planes:
-        // 1 = B, 2 = R, 3 = G, 0 = E.
+        // NP2kai gdc_pset.c withtdw (`*(UINT16 *)(ptr + VRAM_B) = grcg.tile[0].w` ...) and withrmw
+        // (`ptr[VRAM_B] &= mask; ptr[VRAM_B] |= data & grcg.tile[0].b[0]` ...), at the word the
+        // cursor addresses in every plane.
         for (p = 0; p < 4; p = p + 1) begin
           old = refm[{p[1:0], r_ead[13:0]}];
           if (r_route == 1)
@@ -335,7 +328,7 @@ module tb_pc9821_gdc2_figure;
     begin
       dr = dir; di = 0;
       for (i = 0; i <= dc; i = i + 1) begin
-        row = ra[8 * (i % 8) +: 8];     // ra = {RA8 .. RA15}: RA15 first, m_ra[15 - (i & 7)]
+        row = ra[8 * (i % 8) +: 8];
         p = {row, row};
         for (z = 0; z <= zoom; z = z + 1) begin
           for (j = 0; j < dv; j = j + 1) begin
@@ -353,8 +346,8 @@ module tb_pc9821_gdc2_figure;
       end
     end
   endtask
-  // NP2kai gdcsub_vectc's circle, exact: at step i the dot sits i along the octant's axis
-  // and s_i = round(r - sqrt(r^2 - i^2)) across it, r = D + 1; dots from step DM on.
+  // NP2kai gdcsub_vectc's circle, exact: at step i the dot sits i along the octant's axis and s_i =
+  // round(r - sqrt(r^2 - i^2)) across it, r = D + 1; dots from step DM on.
   function automatic integer arc_s(input integer r, input integer i);
     real x;
     begin
@@ -367,9 +360,9 @@ module tb_pc9821_gdc2_figure;
     reg [2:0] ax, dg;
     begin
       r = dv + 1;
-      // NP2kai's eight cases: octant 0 (x+s, y+i), 1 (x+i, y+s), 2 (x+i, y-s), 3 (x+s, y-i),
-      // 4 (x-s, y-i), 5 (x-i, y-s), 6 (x-i, y+s), 7 (x-s, y+i): the axial step is direction
-      // oct (even) / oct+1 (odd), the axial-plus-across step the other one.
+      // NP2kai's eight cases: octant 0 (x+s, y+i), 1 (x+i, y+s), 2 (x+i, y-s), 3 (x+s, y-i), 4 (x-s,
+      // y-i), 5 (x-i, y-s), 6 (x-i, y+s), 7 (x-s, y+i): the axial step is direction oct (even) /
+      // oct+1 (odd), the axial-plus-across step the other one.
       ax = oct[0] ? oct + 3'd1 : oct;
       dg = oct[0] ? oct : oct + 3'd1;
       for (i = 0; i <= dc; i = i + 1) begin
@@ -382,7 +375,7 @@ module tb_pc9821_gdc2_figure;
 
   // ==== RUN ONE FIGURE AND COMPARE ====
   integer seeded_rand = 0;
-  task automatic fill(input integer mode);   // 0 = zero, 1 = random
+  task automatic fill(input integer mode);
     integer e;
     reg [15:0] v;
     begin
@@ -416,8 +409,6 @@ module tb_pc9821_gdc2_figure;
     end
   endtask
 
-  // One figure: program it, run the model, wait, compare. `fig`: 0 dot, 1 line, 2 arc,
-  // 3 rect, 4 char.
   task automatic figure(input [1023:0] what, input integer fig, input [2:0] dir,
                         input [13:0] dc, input [13:0] d, input [13:0] d2, input [13:0] d1,
                         input [13:0] dm, input [15:0] ead, input [3:0] dad,
@@ -501,7 +492,6 @@ module tb_pc9821_gdc2_figure;
         end
       end
     end
-    // a start step DM and a rotating pattern (dots before DM paint nothing and rotate nothing)
     figure("arc DM", 2, 3'd1, 14'd60, 14'd99, 14'd198, 14'h3FFF, 14'd25,
            16'h8000 + 16'd200 * 40 + 16'd20, 4'd3, 64'hA53C_0000_0000_0000, 4'd0, 2'd3, 1'b0);
     figure("arc DM oct 6", 2, 3'd6, 14'd30, 14'd49, 14'd98, 14'h3FFF, 14'd9,
@@ -509,7 +499,6 @@ module tb_pc9821_gdc2_figure;
 
     check(model_dots > 900, "the arcs painted dots");
 
-    // ---- 2: random figures on random GVRAM, all four ROPs ----
     $display("CHECK 2: random lines, rectangles, characters and dots");
     for (k = 0; k < 96; k = k + 1) begin
       fill(1);
@@ -532,9 +521,6 @@ module tb_pc9821_gdc2_figure;
       endcase
     end
 
-    // ---- 3: a figure walks off its plane into the next one ----
-    // The Xe10's runaway rectangles (GDCDRAW RECT_1x1_*) change exactly the word counts a
-    // 16-bit {plane, word} walk predicts; the model carries the same way.
     $display("CHECK 3: plane carry");
     fill(0);
     model_dots = 0;
@@ -566,10 +552,9 @@ module tb_pc9821_gdc2_figure;
     grcg_wr(8'h7C, 8'h00);
     r_route = 0;
 
-    // ---- 5: FIGD resets the FIGS block (NP2kai gdc_vectreset): a WRITE after it is one unit ----
+    // FIGD resets the FIGS block (NP2kai gdc_vectreset): a WRITE after it is one unit ----
     $display("CHECK 5: FIGS defaults after a figure");
     fill(0);
-    // (a dot ignores DC: programming DC = 7 shows the reset clears it, not the program)
     figure("dot before the reset check", 0, 3'd2, 14'd7, 14'd8, 14'd8, 14'h3FFF, 14'h3FFF,
            16'h8800, 4'd0, 64'hFFFF_0000_0000_0000, 4'd0, 2'd3, 1'b0);
     check({dut_gdc2.gdc2_vect[2], dut_gdc2.gdc2_vect[1]} == 16'h0000, "FIGS DC reset to 0");
@@ -577,14 +562,13 @@ module tb_pc9821_gdc2_figure;
     check({dut_gdc2.gdc2_vect[6], dut_gdc2.gdc2_vect[5]} == 16'h0008, "FIGS D2 reset to 8");
     check({dut_gdc2.gdc2_vect[8], dut_gdc2.gdc2_vect[7]} == 16'hFFFF, "FIGS D1 reset to all ones");
     check({dut_gdc2.gdc2_vect[10], dut_gdc2.gdc2_vect[9]} == 16'hFFFF, "FIGS DM reset to all ones");
-    io_a2(8'h4A); io_a0(8'hFF); io_a0(8'hFF);        // MASK FFFF
-    io_a2(8'h23); io_a0(8'hFF); io_a0(8'hFF);        // WRITE SET FFFF: DC = 0, ONE word
+    io_a2(8'h4A); io_a0(8'hFF); io_a0(8'hFF);
+    io_a2(8'h23); io_a0(8'hFF); io_a0(8'hFF);
     wait_done;
-    // the cursor is at 0x8800 + one dot right (the dot's own advance); one unit paints it
     check(mem_rd(16'h8800) == 16'hFFFF, "the WRITE painted its word");
     check(mem_rd(16'h8801) == 16'h0000, "the WRITE painted ONE word (DC reset to 0)");
 
-    // ---- 6: GCHRD without GC draws its FIGS figure with RA15 doubled (NP2kai textdraw) ----
+    // GCHRD without GC draws its FIGS figure with RA15 doubled (NP2kai textdraw) ----
     $display("CHECK 6: GCHRD with a line flag");
     fill(0);
     prog(8'h68, 8'h0A, 14'd31, 14'h3FE1, 14'h3FC2, 14'd0, 14'h3FFF, 16'h8000 + 16'd50 * 40,
@@ -594,21 +578,17 @@ module tb_pc9821_gdc2_figure;
     wait_done;
     compare("GCHRD line, pattern RA15:RA15");
 
-    // ---- 7: CSRW's dAD reloads the mask after a MASK (Xe10 GDCCURS MASK_THEN_CURS_05) ----
     $display("CHECK 7: CSRW reloads the one-hot mask");
     io_a2(8'h4A); io_a0(8'h5A); io_a0(8'hA5);
     check({dut_gdc2.gdc2_mask[1], dut_gdc2.gdc2_mask[0]} == 16'hA55A, "MASK A55A");
     io_a2(8'h49); io_a0(8'h00); io_a0(8'h88); io_a0(8'h50);
     check({dut_gdc2.gdc2_mask[1], dut_gdc2.gdc2_mask[0]} == 16'h0020, "CSRW dAD 5 -> mask 0020");
 
-    // ---- 8: the command FIFO keeps order, with its status bits ----
     $display("CHECK 8: the command FIFO");
     fill(0);
-    // figure A: a long horizontal line; figure B's whole program is written while A draws
     prog(8'h6C, 8'h0A, 14'd400, 14'h3E70, 14'h3CE0, 14'd0, 14'h3FFF, 16'h8000 + 16'd20 * 40,
          4'd0, 64'hFFFF_0000_0000_0000, 4'd0, 2'd3);
     saw_full = 0; saw_notempty = 0; saw_drawing = 0;
-    // 16 bytes behind the draw: a TEXTW block (9) and a CSRW (4) and 3 of FIGS...
     for (k = 0; k < 16; k = k + 1) begin
       @(negedge clk_sys); io_addr = (k == 0 || k == 9 || k == 13) ? 8'hA2 : 8'hA0;
       io_din = (k == 0) ? 8'h78 : (k == 9) ? 8'h49 : (k == 13) ? 8'h4C :
@@ -625,11 +605,8 @@ module tb_pc9821_gdc2_figure;
     check(saw_drawing, "DRAWING (bit 3) while A draws");
     check(saw_notempty, "FIFO EMPTY (bit 2) clear with bytes queued");
     check(saw_full, "FIFO FULL (bit 1) at 16 queued bytes");
-    // ...and the rest of B's program, the writer waiting on FULL
-    // (FIGS so far: P1 = 0x08, a line in direction 0, and DC's low byte 0.) The other nine.
     for (k = 0; k < 9; k = k + 1) io_a0(8'h00);
     io_a2(8'h6C);
-    // the model: A, then B (a one-dot line, dir 0, at 0x8200 dAD 0, the all-ones pattern)
     r_ead = 16'h8000 + 16'd20 * 40; r_mask = 16'h0001; r_rop = 2'd3; r_pat = 16'hFFFF;
     r_line(3'd2, 14'd400, 14'h3E70, 14'd0, 14'h3CE0);
     r_ead = 16'h8200; r_mask = 16'h0001; r_pat = 16'hFFFF;
@@ -637,9 +614,7 @@ module tb_pc9821_gdc2_figure;
     wait_done;
     compare("figure B after A, through the FIFO");
 
-    // ---- 9: one step per 14 dot clocks, independent of clk_sys ----
-    // A 64-dot line timed in pixel_ce enables at two pixel_ce / clk_sys ratios. The pace is
-    // FIG_PACE + 1 = 14 dot clocks a step: faster than the Xe10's 29.5 (GDCTIME) and
+    // The pace is FIG_PACE + 1 = 14 dot clocks a step: faster than the Xe10's 29.5 (GDCTIME) and
     // NP2kai's 15.2 (calc_gdcslavewait 0.72 us at 21.0526 MHz).
     $display("CHECK 9: the step pace in dot clocks");
     begin : timing
@@ -649,7 +624,6 @@ module tb_pc9821_gdc2_figure;
         fill(0);
         prog(8'h6C, 8'h0A, 14'd63, 14'h3FC1, 14'h3F82, 14'd0, 14'h3FFF, 16'h8000 + 16'd30 * 40,
              4'd0, 64'hFFFF_0000_0000_0000, 4'd0, 2'd3);
-        // count pixel_ce enables while DRAWING is up (from the FIGD on)
         pc0 = 0;
         @(negedge clk_sys);
         while (dut_gdc2.gdc2_drawing) begin

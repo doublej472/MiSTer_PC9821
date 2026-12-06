@@ -2,10 +2,7 @@
 // PLANT: (a[3:0] <= 4'd13) => (a[3:0] <= 4'd14)
 // PLANT: {1'b1, 1'b0, a[3:0]} + 6'd6 => {1'b1, 1'b0, a[3:0]} + 6'd7
 // PLANT: 13'h0497: cfg_seed_dec = {1'b1, 5'd0}; => 13'h0498: cfg_seed_dec = {1'b1, 5'd0};
-// Combinational proof: pc9821_cg's configuration-image decode (a range-and-offset decode of the
-// twenty seeded CG-RAM cells) answers exactly what the compare-against-each-address priority form
-// did: for every read address, seed enable, written-mark vector, model, RAM size and RAM datum the
-// byte the CPU reads is the same, and for every write address the same cell's mark is set.
+// Equivalence: pc9821_cg configuration-image seed decode, range-and-offset against per-address priority.
 module m(input [12:0] rd_addr, input [12:0] wr_addr, input seed_en, input [19:0] written,
          input model_xe, input [6:0] cfg_ram_mib_eff, input [7:0] ram_q, output mismatch);
   localparam [12:0] CG_RECORD_ADDR = 13'h810;
@@ -96,7 +93,6 @@ module m(input [12:0] rd_addr, input [12:0] wr_addr, input seed_en, input [19:0]
   endfunction
 
 
-  // ---- old form
   reg [CFG_SEED_LEN-1:0] o_match;
   reg [4:0] j;
   always @(*) begin
@@ -121,7 +117,6 @@ module m(input [12:0] rd_addr, input [12:0] wr_addr, input seed_en, input [19:0]
     for (k = 5'd0; k < CFG_SEED_LEN; k = k + 5'd1)
       if (wr_addr == cfg_seed_addr(k)) o_set[k] = 1'b1;
   end
-  // ---- new form
   function automatic [5:0] cfg_seed_dec(input [12:0] a);
     begin
       if ((a[12:4] == CG_RECORD_ADDR[12:4]) && (a[3:0] <= 4'd13))

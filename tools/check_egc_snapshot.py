@@ -1,33 +1,19 @@
 #!/usr/bin/env python3
 """check_egc_snapshot.py -- the observation lemma behind pc9821_egc's narrowed snapshot (C3).
 
-pc9821_egc latches the EGC's eight configuration registers at each access's S_IDLE accept
-(`acc_*`, so a guest write landing mid-op cannot change the op). The image used to be 128 flops
-(the eight guest words); it now keeps only the bits a cone decodes - 91 flops instead of 128, in
-five of the eight registers (acc_fg/acc_mask/acc_bg are untouched). This tool is the proof that
-the narrowing is unobservable. It has three parts, and each one FAILS when the RTL moves away from
-the claim:
+pc9821_egc latches the eight EGC configuration registers at each access's S_IDLE accept (`acc_*`),
+keeping only the bits a cone decodes (91 flops instead of 128). Three parts, each failing when the
+RTL moves away from the claim:
 
-1. THE WRITERS. Each narrowed register has exactly two procedural assignments: the reset arm's
-   constant and S_IDLE's accept from the `reg_*` port. A third writer is the one change a
-   mapping proof cannot see, so it is refused here.
+1. THE WRITERS: each narrowed register has exactly two procedural assignments (reset constant,
+   S_IDLE accept from the `reg_*` port).
+2. THE READS: every read of a narrowed register selects bits inside the declared vector.
+3. THE MAPPING, BY SAT: a yosys harness generated from the file's own text proves every consumer
+   of the narrowed field equals the consumer fed the full-width field for every 16-bit guest
+   value, plus a one-step induction over the snapshot's two writers.
 
-2. THE READS. Every read of a narrowed register in the file selects bits inside the declared
-   vector. (Verilator's SELRANGE also makes a dropped-bit read a build error; this names it and
-   covers the reads Verilator would silently widen.)
-
-3. THE MAPPING, BY SAT. A harness generated from the file's OWN text - the accept expressions,
-   the reset constants, the fence's retained-slice projections and every consumer expression -
-   is proved by yosys for EVERY 16-bit guest value: each consumer of the narrowed field equals
-   the same consumer fed the full-width field, at the bit the guest wrote. A second harness is
-   the one-step induction over the snapshot's only two writers: assuming the invariant in the
-   previous state, it holds after reset, after an accept (for ALL guest values) and after a
-   hold. The harness text is extracted from pc9821_egc.sv by anchored search, so a change to
-   any of those expressions enters the proof instead of stepping around it.
-
-What this does NOT prove: the module's other state or its sequence. The `ifdef VERILATOR` fence
-at the end of pc9821_egc.sv runs the same equality in every cycle of every bench that builds the
-module, and the EGC benches are the behavioural pin.
+Not proved: the module's other state or sequence (the `ifdef VERILATOR` fence at the end of
+pc9821_egc.sv and the EGC benches cover that).
 
   python3 tools/check_egc_snapshot.py
   python3 tools/check_egc_snapshot.py --selftest     # plants seven defects; each must be caught
@@ -42,11 +28,6 @@ import tempfile
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EGC = "src/pc9821/core/pc9821_egc.sv"
 
-# (register, declared width, the guest-visible reset image of the FULL-width field - NP2kai
-#  egc_reset, the values the pre-C3 snapshot held - and the projection the VERILATOR fence
-#  compares the narrowed register against). The reset constants and the accept expressions are
-#  NOT copied here: they are extracted from pc9821_egc.sv below and enter the proof as the
-#  file's own text, with the shadow's reset pinned to the full-width image.
 SNAP = [
     ("access", 4, "16'hFFF0", "acc_ref_access[3:0]"),
     ("fgbg", 4, "16'h00FF", "{acc_ref_fgbg[9:8], acc_ref_fgbg[14:13]}"),
@@ -55,10 +36,6 @@ SNAP = [
     ("leng", 12, "16'h000F", "acc_ref_leng[11:0]"),
 ]
 
-# (name, the anchored form the file writes, the guest bit the consumer must still read). The
-# expression itself is EXTRACTED from the file (never copied into this tool), so the SAT below
-# proves the file's own consumer against the pre-narrowing guest bit: a slid index, a swapped
-# field or a wrong packing fails the proof, it does not just disagree with a table here.
 CONSUMERS = [
     ("fgbg_sel", "wire [1:0]  fgbg_sel   = %s;", "x_fgbg[14:13]"),
     ("read_plane", "wire [1:0]  read_plane = %s;", "x_fgbg[9:8]"),
@@ -73,10 +50,7 @@ CONSUMERS = [
     ("rop_needs_dst", "wire rop_needs_dst = %s;",
      "|((x_ope[7:0] ^ (x_ope[7:0] >> 2)) & 8'h33)"),
 ]
-# The plane enables are four assigns over acc_access[0..3].
 PLANE_EN = "assign plane_en[%d] = !%s;"
-# The ROP table's ternary index is the one consumer whose INDEX is data; it must still be the
-# 8-entry table table (a leading constant 0), and it must select the same guest bit.
 ROP_INDEX = "assign rop_b[gb] = acc_ope[%s];"
 
 
@@ -94,7 +68,6 @@ class LemmaError(Exception):
 
 
 def find_one(text, pattern, what):
-    """The single match of an anchored pattern, or a failure naming the claim it lost."""
     hits = re.findall(pattern, text)
     if len(hits) != 1:
         raise LemmaError("%s: expected exactly one match of %r, found %d"
@@ -103,7 +76,6 @@ def find_one(text, pattern, what):
 
 
 def capture(text, template, what, *args):
-    """The captured expression in `template`, where `%s` is the capture and `args` fill the rest."""
     pre, suf = template.split("%s")
     if args:
         pre = pre % args
@@ -111,7 +83,6 @@ def capture(text, template, what, *args):
 
 
 def writers(text, name):
-    """(the reset constant, the accept expression) as the file writes them, or a LemmaError."""
     got = [x.strip() for x in re.findall(r"\b%s\s*<=\s*([^;]+);" % name, strip_comments(text))]
     const = [g for g in got if re.fullmatch(r"\d+'h[0-9a-fA-F_]+", g)]
     port = [g for g in got if "reg_" in g]
@@ -122,7 +93,6 @@ def writers(text, name):
 
 
 def check_writers(text):
-    """Part 1: two writers per register, and the shadow's reset is the guest-visible image."""
     problems = []
     for reg, _w, full_rst, _proj in SNAP:
         for name in ("acc_%s" % reg, "acc_ref_%s" % reg):
@@ -141,21 +111,18 @@ def check_writers(text):
 
 
 def check_reads(text):
-    """Part 2: every read selects inside the declared vector."""
     body = strip_comments(text)
     problems = []
     widths = {r: w for r, w, *_ in SNAP}
-    # The declaration lines and every assignment LHS are not reads.
     body = re.sub(r"reg\s*\[[^\]]*\]\s*acc_[a-z]+;", "", body)
     body = re.sub(r"acc_(?:access|fgbg|ope|sft|leng)\s*<=", "", body)
     body = re.sub(r"acc_ref_[a-z]+\s*<=", "", body)
     for m in re.finditer(r"\bacc_(access|fgbg|ope|sft|leng)\b(\s*\[([^\]]+)\])?", body):
         reg, idx = m.group(1), m.group(3)
         if idx is None:
-            continue                      # the whole vector: every declared bit is retained
+            continue
         rng = re.fullmatch(r"\s*(\d+)\s*(?::\s*(\d+)\s*)?", idx)
         if rng is None:
-            # A data-dependent index: the ROP table's, bounded by its leading constant 0.
             if not re.search(r"acc_ope\[\{\s*1'b0\s*,", body):
                 problems.append("%s: data-dependent index %r with no leading constant 0"
                                 % (reg, idx))
@@ -169,7 +136,6 @@ def check_reads(text):
 
 
 def mapping_harness(text):
-    """Part 3a: the consumers, fed from the accept expressions, against the guest's own bits."""
     body = text
     lines = []
     for reg, w, _rst, _proj in SNAP:
@@ -199,7 +165,6 @@ def mapping_harness(text):
 
 
 def induction_harness(text):
-    """Part 3b: the invariant survives the snapshot's two writers and a hold."""
     body = text
     ports, nxt_n, nxt_w, assume, asserts = [], [], [], [], []
     ports.append("input rst, take")
@@ -216,10 +181,8 @@ def induction_harness(text):
         nxt_w.append("  wire [15:0] qr_%s = rst ? %s : take ? %s : r_%s;"
                      % (reg, ref_rst, ref_acc.replace("reg_", "x_"), reg))
         asserts.append("    assert (q_%s == %s);   // %s" % (reg, proj_n.replace("r_", "qr_"), reg))
-        # the shadow's reset is the guest-visible image; the narrowed one must pack it
         asserts.append("    assert (!rst || qr_%s == %s);   // %s's reset image"
                        % (reg, full_rst, reg))
-    # The fence's projection is the retained-slice claim; it must still be the one the file has.
     for reg, _w, _r, proj in SNAP:
         find_one(body, r"if \(acc_%s !== " % reg, "fence compare of %s" % reg)
         if ("acc_%s !== %s)" % (reg, proj)) not in body:
@@ -246,7 +209,6 @@ def yosys_prove(srctext, top):
 
 
 def run(text):
-    """Every problem the file has against the lemma, at the strongest available proof."""
     problems = check_writers(text) + check_reads(text)
     if problems:
         return problems        # a structural failure invalidates the harness extraction
@@ -264,7 +226,6 @@ def run(text):
     return problems
 
 
-# (name, plant): each must be caught. Substitutions are on the WHOLE file text.
 PLANTS = [
     ("a third writer", "      acc_leng   <= reg_leng[11:0];",
      "      acc_leng   <= reg_leng[11:0];\n      acc_leng   <= reg_leng[11:1];"),

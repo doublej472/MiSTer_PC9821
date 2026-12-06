@@ -1,30 +1,4 @@
 // tb_pc9821_ata_bankwindow - the 0x0432 bank window covers the task file's SIDE
-// EFFECTS and the data port, not only the values they answer with.
-//
-// The machine's window is measured in the write direction (the machine's probe results,
-// "ATA and the task file": on the probed Xe10, whose disk is a CF card in the CD connector,
-// 0x0432 = 0x00 floats the whole block and 0x0432 = 0x01 answers; the core's layout is fixed
-// with the hard disk on bank 0, so here 0x00 answers and 0x01 floats) and asserted for the read values and the task-file writes by
-// tb_pc9821_ata_blockmap. This bench covers what was left running at ANY bank:
-//
-//   A. a status poll (0x064E) at a floating bank must not swallow a pending interrupt.
-//      NP2kai drops the whole access when getidedrv() is NULL and never calls
-//      pic_resetirq in that arm (cbus/ideio.c:1421-1442), so only the bank the
-//      interface answers at is an acknowledge.
-//   B. an ERROR read (0x0642) at a floating bank must not clear the drive's ERR
-//      snapshot (NP2kai ideio_i642 clears IDESTAT_ERR only inside its drv != NULL
-//      arm, cbus/ideio.c:1324-1338).
-//   C. a 16-bit data write (0x0640/0x0641) at a floating bank must not enter the
-//      sector buffer and must not move the word pointer, in either direction: a
-//      stray write spliced two bytes of another value into the sector the adapter is
-//      about to write to the image, and a stray read during a read phase advances the
-//      byte serializer by a word (NP2kai ideio_w16 requires both drv and IDEDIR_OUT,
-//      cbus/ideio.c:1503-1515).
-//
-// The reachability warrant is the machine's own ROM: its ISR re-selects the bank
-// around its 0x0642/0x064E reads (BANK3 file offset 0x1A17-0x1A24) and the data phase
-// runs inside that bracket, so an access at the wrong bank is a live case, not a
-// theoretical one.
 
 `timescale 1ns / 1ps
 
@@ -59,7 +33,6 @@ module tb_pc9821_ata_bankwindow;
 
   // ==== DUT ====
   pc9821_ata dut (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk),
       .rst_n(rst_n),
@@ -107,9 +80,6 @@ module tb_pc9821_ata_bankwindow;
       @(posedge clk);
       @(negedge clk);
       io_wr = 0;
-      // The guest's next access comes at least five clk_sys after a command's (pc9821_iobus
-      // S_BYTE -> S_REPLY -> S_HOLD -> S_IDLE -> S_IOWAIT -> S_BYTE), and a media command
-      // dispatches pc9821_ata's MEDIA_WAIT cycles after its write: look no sooner than the bus.
       if (addr == 16'h064E) repeat (4) @(negedge clk);
     end
   endtask
@@ -142,9 +112,6 @@ module tb_pc9821_ata_bankwindow;
     end
   endtask
 
-  // Sector byte N is LBA[7:0] XOR N[7:0]; word i is {LBA ^ (2i+1), LBA ^ (2i)}. The same
-  // synthetic map tb_pc9821_ata and tb_pc9821_ata_readahead use, so a word that entered
-  // the buffer from anywhere else is visible as a mismatch.
   function [15:0] sector_word_for(input [31:0] lba, input [7:0] index);
     begin
       sector_word_for = {
@@ -155,8 +122,6 @@ module tb_pc9821_ata_bankwindow;
   endfunction
 
   // ==== the block adapter ====
-  // One request / one completion pulse; a short fetch latency so the transfer is not the
-  // bench's bottleneck, and a write drain that checks the sector against the same map.
   reg        ad_active = 0;
   reg [31:0] ad_lba = 0;
   integer    ad_wait = 0;
@@ -212,17 +177,12 @@ module tb_pc9821_ata_bankwindow;
     end
   endtask
 
-  // The interface bank, byte for byte as tb_pc9821_ata_blockmap pins it (bank 0, the hard
-  // disk's; the machine reads 0x064E = 0x50 at its live bank, the machine's probe results).
   task select_interface_bank;
     begin
       write_byte(16'h0432, 8'h00);
     end
   endtask
 
-  // A bank with no interface behind it: the machine floats the whole task file at
-  // 0x0E there (probes/JOY.TXT, probes/WIN.TXT, probes/R10.TXT, at the machine's empty bank);
-  // here bank 1, empty without the CD.
   task select_floating_bank;
     begin
       write_byte(16'h0432, 8'h01);
@@ -236,10 +196,9 @@ module tb_pc9821_ata_bankwindow;
     rst_n = 1;
     while (dut.current_cylinders !== 16'd735) @(negedge clk);
     select_interface_bank;
-    read_byte(16'h064E, value);           // clear any pending interrupt
+    read_byte(16'h064E, value);
 
-    // ---- A. a poll at a floating bank must not swallow a pending interrupt ----
-    write_byte(16'h064E, 8'h40);          // READ VERIFY: completes at once and raises
+    write_byte(16'h064E, 8'h40);
     if (!irq) fail("A: READ VERIFY did not raise the interrupt");
     select_floating_bank;
     read_byte(16'h064E, value);
@@ -250,8 +209,6 @@ module tb_pc9821_ata_bankwindow;
     if (value !== 8'h50) fail("A: the interface bank did not answer READY|DSC");
     if (irq) fail("A: the 0x064E read at the interface bank did not acknowledge");
 
-    // ---- B. an ERROR read at a floating bank must not clear STATUS.ERR ----
-    // An unimplemented command is the cheapest latch of the drive's ERR snapshot.
     write_byte(16'h064E, 8'h9A);
     if (dut.error_reg !== 8'h04 || dut.status_reg[0] !== 1'b1)
       fail("B: the rejected command did not latch ABRT with STATUS.ERR");
@@ -268,19 +225,17 @@ module tb_pc9821_ata_bankwindow;
     if (dut.status_reg[0] !== 1'b1)
       fail("B: the 0x0642 read at the interface bank cleared STATUS.ERR (machine keeps it)");
 
-    // ---- C. a 16-bit write at a floating bank must not enter the sector buffer ----
     write_byte(16'h0644, 8'd1);
     write_byte(16'h0646, LBA_W[7:0]);
     write_byte(16'h0648, LBA_W[15:8]);
     write_byte(16'h064A, LBA_W[23:16]);
-    write_byte(16'h064C, 8'hE0);          // LBA mode, drive 0
-    write_byte(16'h064E, 8'h30);          // WRITE SECTORS
-    // X_PIO_WRITE is xfer_state 3'd4 (pc9821_ata's localparam list).
+    write_byte(16'h064C, 8'hE0);
+    write_byte(16'h064E, 8'h30);
     if (!dut.status_reg[3] || dut.xfer_state !== 3'd4)
       fail("C: WRITE SECTORS did not arm the data phase");
     select_floating_bank;
-    write_byte(16'h0640, 8'hAB);          // the stray word's low byte
-    write_byte(16'h0641, 8'hCD);          // ...and its high byte
+    write_byte(16'h0640, 8'hAB);
+    write_byte(16'h0641, 8'hCD);
     if (dut.pio_byte !== 9'd0)
       fail("C: a 16-bit write at a floating bank moved the word pointer");
     select_interface_bank;
@@ -300,19 +255,18 @@ module tb_pc9821_ata_bankwindow;
     if (write_errors != 0)
       fail("C: the drained sector is not the guest's - a stray word entered the buffer");
 
-    // ---- C2. a stray 16-bit READ at a floating bank must not step the pointer ----
     select_interface_bank;
-    read_byte(16'h064E, value);           // acknowledge the write transfer's interrupt
+    read_byte(16'h064E, value);
     write_byte(16'h0644, 8'd1);
     write_byte(16'h0646, LBA_R[7:0]);
     write_byte(16'h0648, LBA_R[15:8]);
     write_byte(16'h064A, LBA_R[23:16]);
     write_byte(16'h064C, 8'hE0);
-    write_byte(16'h064E, 8'h20);          // READ SECTORS
+    write_byte(16'h064E, 8'h20);
     wait_drq;
     select_floating_bank;
-    read_byte(16'h0640, value);           // the stray 16-bit in's first lane...
-    read_byte(16'h0641, value);           // ...and its second
+    read_byte(16'h0640, value);
+    read_byte(16'h0641, value);
     if (dut.pio_byte !== 9'd0)
       fail("C2: a 16-bit read at a floating bank stepped the word pointer");
     select_interface_bank;
@@ -322,7 +276,7 @@ module tb_pc9821_ata_bankwindow;
       if (word_value !== sector_word_for(LBA_R, w[7:0]))
         fail("C2: the sector is misaligned after the stray read");
     end
-    read_byte(16'h064E, value);           // the transfer's own ack
+    read_byte(16'h064E, value);
     if (dut.status_reg !== 8'h50) fail("C2: READ SECTORS did not complete READY|DSC");
     if (irq) fail("C2: the final ack left the interrupt pending");
 

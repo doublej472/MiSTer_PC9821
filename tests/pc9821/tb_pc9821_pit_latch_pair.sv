@@ -1,26 +1,15 @@
-// tb_pc9821_pit_latch_pair - a counter-latch command freezes BOTH bytes of the count.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PIT_LATCH_PAIR: a counter-latch command on an LSB+MSB channel freezes the WHOLE 16-bit count, not just the byte read first: with the channel counting down through 0x0102 and the latch issued there, the low byte read ~600 clk_sys later still comes from the latched value (0x00..0x05, not the live ~0xDD) and the high byte read another ~600 clk_sys later is the latched 0x01 although the live counter's high byte has fallen to 0x00 by then, so a second byte served from the running counter (a high byte that disagrees with the low byte it pairs with) fails here.
 
-// ---- where the expectation comes from ----
-//   8254 datasheet (Intel 231164), "Counter Latch Command": the count is latched into the
-//     output latch "until it is read by the CPU (or until the counter is reprogrammed)"; a
-//     two-byte count is read as the latched low byte then the latched high byte.
-//   NP2kai io/pit.c latchcmd(): stores the count once and the following
-//     reads of the pair serve that stored word (RL=3: low byte, then high byte).
-//   The programmed count (0x0105) and the delay are chosen so the live high byte (0x01 at
-//   the latch) is 0x00 by the time the second byte is read; the expected bytes are therefore
-//   fixed by the latch semantics alone, independent of the counter's exact tick phase.
-// FAIL-FIRST: a model that serves the second byte of a latched pair from the live counter
-// returns 0x00 for the high byte here (mutant: drop read_latch_2nd from the read mux).
+// 8254 datasheet (Intel 231164) "Counter Latch Command": the count is held until read; a two-byte count reads low then high. NP2kai io/pit.c latchcmd() serves the stored word.
 
 module tb_pc9821_pit_latch_pair;
 
   reg clk = 0;
-  always #10 clk = ~clk;   // 50 MHz
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, wr = 0, rd = 0;
   reg  [1:0] addr = 0;
@@ -65,12 +54,12 @@ module tb_pc9821_pit_latch_pair;
     rst_n = 1;
     repeat (5) @(posedge clk);
 
-    write_pit(2'd3, 8'hB0);           // ch2, LSB+MSB, mode 0
+    write_pit(2'd3, 8'hB0);
     write_pit(2'd2, 8'h05);
-    write_pit(2'd2, 8'h01);           // count 0x0105
-    repeat (70) @(posedge clk);       // ~3 PIT clocks: the count is about 0x0102
-    write_pit(2'd3, 8'h80);           // counter latch, ch2
-    repeat (600) @(posedge clk);      // ~29 PIT clocks: the live count is about 0x00E5
+    write_pit(2'd2, 8'h01);
+    repeat (70) @(posedge clk);
+    write_pit(2'd3, 8'h80);
+    repeat (600) @(posedge clk);
     read_pit(2'd2, lo);
     repeat (600) @(posedge clk);
     read_pit(2'd2, hi);

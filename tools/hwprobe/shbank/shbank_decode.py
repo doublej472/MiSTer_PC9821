@@ -52,7 +52,7 @@ def writes_of(s: str):
 
 
 def predict(writes, fix: bool) -> str:
-    st = "TOP"                      # the as-found state at a DOS prompt (SHADOWW.TXT st01)
+    st = "TOP"
     for port, v in writes:
         if port == "043D":
             if v in (0x00, 0x10, 0x18):
@@ -104,7 +104,6 @@ def report(cap) -> list:
     return out
 
 
-# ---- selftest ---------------------------------------------------------------------------------------
 SIGS = {"TOP": ("A1 00 00 00 00 00 00 00", "1234", "00", "04"),
         "ITF": ("EB 00 00 00 00 00 00 00", "5678", "B0", "57")}
 
@@ -143,7 +142,6 @@ def selftest() -> int:
             if want not in ln.rsplit(" -> ", 1)[1]:
                 print("selftest %s: %s" % (want, ln))
                 bad += 1
-    # the two models must disagree somewhere, or the probe could not tell them apart
     a = [ln.rsplit(" -> ", 1)[1] for ln in report(parse(plant(True))) if " -> " in ln]
     if all("core-old" in x for x in a):
         print("selftest: no row separates core-fix from core-old")

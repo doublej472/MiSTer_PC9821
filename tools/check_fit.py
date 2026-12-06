@@ -1,42 +1,22 @@
 #!/usr/bin/env python3
-"""Check a Quartus fit for the failure mode that is invisible until it is fatal.
+"""Check a Quartus fit for the failure mode that is invisible until it is fatal: a memory array that
+stops being inferred as block RAM becomes registers (`cg_ram`: 64 Kb became 65,536 registers).
 
-A memory array that stops being inferred as block RAM becomes registers, and the
-design then either fails to fit or silently eats the whole device. `cg_ram` did
-exactly that: two read addresses on one clock, 64 Kb of inferred memory turned into
-65,536 registers, 41,910/41,910 ALMs, 0 RAM blocks.
-
-This reads the reports a fit already produces and says so. It needs no build of its
-own, so it can be run after any fit:
+Reads the reports a fit already produces; needs no build of its own:
 
     tools/check_fit.py [--scratch DIR | --reports DIR] [--tree DIR]
     tools/check_fit.py --write-attribution DIR --tree TREE --rtl-hash H   (container_build.sh)
     tools/check_fit.py --rtl-hash-of TREE
     tools/check_fit.py --selftest
 
-WHICH TREE A FIT BELONGS TO. A fit report does not name its source, and this check
-used to default its scratch to one fixed path, so run in a checkout that had never
-been built it silently read some OTHER tree's fit and printed PASS for it. That is
-the worst kind of guard - one that is trusted and wrong. So a fit must now carry its
-own provenance and this refuses to give a verdict without it:
+A fit must carry its provenance: tools/container_build.sh calls `--write-attribution` after the
+fit, which writes `fit-source.sha256` (tree path, sha256 of every RTL source). The normal mode
+re-hashes those files in the named tree and FAILs on a change; an absent attribution REFUSES
+(exit 2). A fit that did not finish is a FAIL: the fit report must carry "Fitter Status ;
+Successful" and every REQUIRED_FIT_ROWS row, and the map report its RAM Summary table.
 
-  * tools/container_build.sh calls `--write-attribution` after the fit, which writes
-    `fit-source.sha256` beside the reports: the tree path, and the sha256 of every
-    RTL source the fit was built from.
-  * the normal mode reads that file and re-hashes the same files in the tree it
-    names. A file that has changed since the fit makes this FAIL and says which,
-    because that fit does not describe that tree any more.
-  * if the attribution is ABSENT this REFUSES (exit 2). Absent is not "probably
-    fine" - absent is the bug. Re-fit, or point --reports at a fit that has one.
-
-Exit status: 0 the fit closed and every array expected in block RAM is in it;
-1 the fit or its attribution is wrong; 2 this check could not attribute the fit
-to a tree at all, so it has no verdict to give.
-
-A FIT THAT DID NOT FINISH IS A FAIL, not a PASS on no evidence: the fit report must carry
-"Fitter Status ; Successful" and every resource summary row (REQUIRED_FIT_ROWS), and the
-map report must be present with its RAM Summary table. Each of those used to be skipped
-when absent, so a truncated fit, or one whose map report was not copied, printed PASS.
+Exit status: 0 the fit closed and every expected array is in block RAM; 1 the fit or its
+attribution is wrong; 2 the fit could not be attributed to a tree, so there is no verdict.
 """
 from __future__ import annotations
 
@@ -48,28 +28,7 @@ import pathlib
 import re
 import sys
 
-# Arrays this design intends to be block RAM. Membership in the map report's RAM
-# Summary table is the evidence: an inferred array appears by name, and one that fell
-# into registers does not appear at all.
-#
-# EACH KEY NAMES ONE ARRAY, by its instance path down to the inferred altsyncram
-# (`<module>:<instance>|...|altsyncram:<array>`), and is matched against the Name column
-# of that table only, at hierarchy boundaries (ram_summary_names, ram_key_present). A key
-# that stops at a module instance asserted nothing about any one array in it: the old
-# "pc9821_cg:u_cg" was satisfied by cg_blkm, u_ank or u_jis_cache with u_cg_ram gone, and
-# because the text was searched from the report's table of contents rather than from the
-# table, a State Machine entry under the module satisfied it too.
 EXPECTED_RAM = {
-    # NOT LISTED, AND DELIBERATELY: pc9821_watchdog_msg's message table is ~43 ALUTs of what
-    # should be memory, and it does NOT infer. The cause was found with a ten-candidate
-    # minimal repro: ONLY a synchronous read infers; every async form fails, including an
-    # unguarded one and two with write ports, whose 4096 bits land in registers. The fix
-    # costs one clk_sys cycle of latency in a 24 ms message, so it is cheap - but the array
-    # is deliberately left out of this list rather than added, because adding it would fail
-    # EVERY fit until the RTL is changed, and a guard that is always red is a guard nobody
-    # reads. Whichever change makes the ROM synchronous should add its entry here in the same
-    # commit, and then the guard will mean what it says.
-    # c48ef091 moved the text VRAM into pc9821_text_mem, so the key moved with it.
     "pc9821_text_mem:u_text_mem|pc9821_dpram:u_tram|altsyncram:ram": "the text VRAM planes",
     "pc9821_cg:u_cg|pc9821_dpram:u_ank|altsyncram:ram": "the character generator (the ANK table; the JIS font is SDRAM-backed)",
     "pc9821_cg:u_cg|pc9821_dpram:u_cg_ram|altsyncram:ram": "the CG store (cg_ram)",
@@ -79,105 +38,31 @@ EXPECTED_RAM = {
        f"the z486 instruction cache ({kind} way {way})"
        for kind in ("data", "tag") for way in range(4)},
     "pc9821_ata:ata|altsyncram:sector_buf": "the ATA sector buffer",
-    # The scanout line buffer is the array the global SYNTH_RESOURCE_AWARE_INFERENCE_FOR_BLOCK_RAM
-    # OFF rescues: without that setting Quartus demotes its 8,192 bits to registers. It has no
-    # in-tree per-module guard (the out-of-tree EGC resource harness proves only the EGC), so it is listed
-    # here: a fit that loses the inference is caught by this check.
     "pc9821_gvram_scan:u_gvram_scan|altsyncram:line_buf": "the scanout line buffer",
-    # The PC-9801-86 86-PCM block's 32 KiB sample buffer MOVED TO SDRAM
-    # (sdram-offload: src/pcm86/pc9821_pcm86_buf.sv is the memory controller's
-    # third port). It is no longer a dpram, so it is DELIBERATELY absent here:
-    # it is expected to be SDRAM-backed, not RAM-inferred, and keeping the old
-    # pc9821_dpram:u_buf entry would fail every fit.
 }
 
-# WHAT A FIT IS MADE OF, stated once. Both the recorded provenance and the "is this
-# still the same tree?" verdict are built from this set, and tools/container_build.sh
-# now asks for its summary hash through --rtl-hash-of rather than keeping its own copy
-# of the rule.
-#
-# IT HAD ITS OWN COPY, AND THE TWO DRIFTED. The summary hash gained the root level
-# while the VERIFIED FILE LIST did not, so a change to z486_mister.sv - the top of the
-# design - still passed as the same tree: the exact failure the provenance exists to
-# prevent. Worse, the summary hash was never recomputed or compared anywhere (it is
-# recorded "for humans"), so only the file list ever decided anything, and the file
-# list was the half that had not been fixed.
-#
-# The set deliberately covers more than .sv/.v/.vhd:
-#   * .svh  - Verilog headers the HDL `include`s. z486's PLA and platform definitions
-#             are .svh, so a change there changes the CPU.
-#   * .mif, .hex - memory contents. src/z486/ucode.mif is the CPU's microcode and the
-#             x87 tables are .mif; the fitted logic changes with no HDL edit at all.
-#   * .qip, .qsf, .sdc - what gets compiled and under what constraints.
-#             sys/pll_q17.qip is how the design's `pll` instance is defined at all.
-# The root level is included because z486_mister.sv and the project .qsf are there.
-#
-# AND WHAT IS EXCLUDED, each with the reason it is excluded:
-#   * build_id.v - Quartus generates it, it is gitignored, and its content is a build
-#             timestamp. Including it would fail every fit its own attribution.
-#   * the generated main PLL (rtl/pll.qip, rtl/pll.v, rtl/pll/pll_0002.v) - also
-#             gitignored, and also present or absent depending on how the tree was last
-#             built: a fresh checkout has none, build_profile.py generates them into the
-#             tree, and tools/build.py generates them into its scratch. A file that comes
-#             and goes would fail a fit's attribution for a reason that is not the design.
-#             What they are generated FROM is still covered: z486_mister.qsf carries the
-#             whole build configuration as its '# Active config' JSON record (clk_sys -
-#             the SDRAM's clock too - the SDRAM phase, every compile-time knob) and is hashed below, and
-#             the PLL template is hashed as an EXTRA_FILES entry; build_profile.py --check
-#             reads the generated PLL back against that record before every fit.
-#             The other sys/pll*.v are tracked sources and are NOT excluded - the
-#             names here are exact, so pll_hdmi.v and pll_audio_0002.v stay in.
-#   * src/z486/tests/ - z486's own test harness. Nothing there is compiled into the
-#             design, and running the suite MATERIALISES .hex images in that directory
-#             (tests/pla_entry_rom.hex and tests/pla_group_entry.hex are untracked, so
-#             they appear and disappear with the tests), which would make a fit's
-#             provenance depend on whether the suite had been run since the fit.
 RTL_DIRS = ("rtl", "src", "sys")
 SOURCE_SUFFIXES = (".sv", ".v", ".vhd", ".svh", ".mif", ".hex")
 BUILD_SUFFIXES = (".qip", ".qsf", ".sdc")
 DESIGN_SUFFIXES = SOURCE_SUFFIXES + BUILD_SUFFIXES
 EXCLUDE_PREFIXES = ("src/z486/tests/",)
 EXCLUDE_NAMES = ("build_id.v", "pll.qip", "pll.v", "pll_0002.v")
-# The two templates the generated PLL and SDC come from (tools/profile_gen.py). They are not
-# under RTL_DIRS, but a change to either changes what is fitted, so they are design inputs.
 EXTRA_FILES = ("tools/profile/pll_template.v", "tools/profile/z486_mister.sdc.in")
 
 ATTRIBUTION_NAME = "fit-source.sha256"
 
 
 def repo_root() -> pathlib.Path:
-    """The checkout this script lives in - not the scratch, which is a copy."""
     return pathlib.Path(__file__).resolve().parents[1]
 
 
 def default_scratch(repo: pathlib.Path) -> pathlib.Path:
-    """Where a build in `repo` writes its reports.
-
-    THIS MUST MATCH tools/container_build.sh, and it now cannot fail to: both use this
-    one rule, the scratch is .build/quartus inside the checkout, and a lane therefore
-    gets its own copy with no naming convention to remember. A lane that has not been
-    built has no reports here, which is the point - it must not silently read the
-    central tree's fit instead.
-
-    IT USED TO SAY /tmp/pc9821_z486_quartus[_<lane>] HERE WHILE THE BUILDER HAD ALREADY
-    MOVED TO .build/quartus, and the comment above went on claiming the two matched.
-    So this looked in a directory the builder no longer wrote, and where a lane's old
-    /tmp scratch still existed it read a STALE fit and printed a verdict for it - the
-    precise failure that comment warns about, in the function that warns about it. Old
-    /tmp/pc9821_z486_quartus_* trees from those builds are still on disk.
-    """
     if os.environ.get("QUARTUS_SCRATCH"):
         return pathlib.Path(os.environ["QUARTUS_SCRATCH"])
     return repo / ".build" / "quartus"
 
 
 def rtl_files(tree: pathlib.Path) -> list[pathlib.Path]:
-    """Every file a fit is built from, as paths relative to tree, sorted.
-
-    The root level is scanned one deep rather than recursively, so this cannot walk
-    into .build/ (which holds the build's own scratch copy of the tree) or into a
-    lane's neighbours.
-    """
     found: set[pathlib.Path] = set()
     for d in RTL_DIRS:
         base = tree / d
@@ -196,12 +81,6 @@ def rtl_files(tree: pathlib.Path) -> list[pathlib.Path]:
 
 
 def rtl_hash(tree: pathlib.Path) -> str:
-    """A short summary hash of every file a fit is built from.
-
-    Derived from rtl_files(), so the hash a build records and the file list this check
-    verifies can no longer disagree about what the design is. Paths are hashed with the
-    contents so that a rename or a move is visible, not just an edit.
-    """
     h = hashlib.sha256()
     for rel in rtl_files(tree):
         h.update(str(rel).encode())
@@ -220,7 +99,6 @@ def sha256_of(path: pathlib.Path) -> str:
 
 
 def active_config_record(tree: pathlib.Path) -> str | None:
-    """The qsf's '# Active config:' JSON record (build_profile.py), verbatim, or None."""
     qsf = tree / "z486_mister.qsf"
     if not qsf.is_file():
         return None
@@ -229,15 +107,6 @@ def active_config_record(tree: pathlib.Path) -> str | None:
 
 
 def active_profile_and_clock(tree: pathlib.Path) -> tuple[str | None, int | None]:
-    """The profile named in the qsf, and the clock z486_mister.sv declares.
-
-    THE CLOCK RATE HAS TWO HOMES and the artifact cannot otherwise say which one it obeys.
-    The '# Active profile:' marker decides the generated main PLL, which is the clock the
-    design really runs at. CLOCK_RATE_HZ in z486_mister.sv is what the RTL believes. Both
-    are recorded here so a bitstream's clock is READABLE rather than recoverable only by
-    diffing two artifacts; build_profile.py --check refuses to fit when they disagree.
-    Neither is added to rtl_files(), which already hashes both files.
-    """
     profile: str | None = None
     clock: int | None = None
     qsf = tree / "z486_mister.qsf"
@@ -255,7 +124,6 @@ def active_profile_and_clock(tree: pathlib.Path) -> tuple[str | None, int | None
 
 
 def write_attribution(out_dir: pathlib.Path, tree: pathlib.Path, rtl_hash: str) -> int:
-    """Write the provenance of the fit whose reports are in out_dir."""
     files = rtl_files(tree)
     if not files:
         sys.exit(f"refusing to write an attribution with no RTL found under {tree}")
@@ -301,7 +169,6 @@ def read_attribution(path: pathlib.Path) -> dict:
 
 
 def verify_attribution(att: dict, tree: pathlib.Path) -> list[str]:
-    """Every problem that makes this fit NOT a fit of `tree`."""
     problems: list[str] = []
     expected = att["files_map"]
     actual = {str(r): None for r in rtl_files(tree)}
@@ -317,7 +184,6 @@ def verify_attribution(att: dict, tree: pathlib.Path) -> list[str]:
 
 
 def refuse(msg: str) -> int:
-    """No verdict can be given, as distinct from a verdict of FAIL (exit 1)."""
     print(msg, file=sys.stderr)
     return 2
 
@@ -337,19 +203,12 @@ def parse_fit(text: str) -> dict:
     return out
 
 
-# The fit summary rows the verdict is built from. A fit report without all of them did not
-# finish (or is not a fit report), so it is a FAIL rather than a PASS on no evidence.
 REQUIRED_FIT_ROWS = ("ALMs", "LABs", "RAM blocks", "registers", "memory bits")
 FITTER_SUCCESS = re.compile(r"^; Fitter Status\s*;\s*Successful", re.MULTILINE)
 RAM_SUMMARY_TITLE = "; Analysis & Synthesis RAM Summary"
 
 
 def ram_summary_names(map_text: str) -> list[str] | None:
-    """The Name column of the map report's RAM Summary TABLE, or None without one.
-
-    The title also appears in the report's table of contents, hundreds of KB before the
-    table, so the table is found by its "; <title>" row and read up to its closing border.
-    """
     lines = map_text.splitlines()
     for i, line in enumerate(lines):
         if line.startswith(RAM_SUMMARY_TITLE):
@@ -362,7 +221,7 @@ def ram_summary_names(map_text: str) -> list[str] | None:
     for line in lines[i + 1:]:
         if line.startswith("+"):
             borders += 1
-            if borders >= 3:      # title border, header border, then the closing one
+            if borders >= 3:
                 break
             continue
         if not line.startswith(";"):
@@ -377,18 +236,11 @@ def ram_summary_names(map_text: str) -> list[str] | None:
 
 
 def ram_key_present(key: str, names: list[str]) -> bool:
-    """Whether one row of the RAM Summary is the array `key` names.
-
-    The key must start at a hierarchy boundary and its array name may carry only the
-    suffixes Quartus adds to an inferred array (_rtl_N, __N), so data_way0 is not
-    satisfied by a data_way0x, nor u_cg by u_cg_ram.
-    """
     pattern = re.compile(r"(?:^|\|)" + re.escape(key) + r"(?:_rtl_\d+)?(?:__\d+)?\|")
     return any(pattern.search(name) for name in names)
 
 
 def judge(text: str, map_text: str | None) -> tuple[list[str], list[str]]:
-    """(report lines, failures) for a fit report and its map report (None if absent)."""
     report: list[str] = []
     bad: list[str] = []
     res = parse_fit(text)
@@ -411,10 +263,6 @@ def judge(text: str, map_text: str | None) -> tuple[list[str], list[str]]:
                    "finish")
     if "Can't fit design in device" in text:
         bad.append("the fit did not close at all")
-    # ALMs at 100% is the registers-for-RAM failure this check exists for (cg_ram: 41,910 of
-    # 41,910). LABs at 100% is this design's NORMAL result: the fitter spreads logic over every
-    # LAB once ALM use is high (AGENTS.md: "LABs bind"; a good fit reads 4,191 / 4,191), so it
-    # is reported, never a verdict - only a real fit's timing and ALM count judge area.
     v = res.get("ALMs")
     if v and len(v) == 2 and v[0] >= v[1]:
         bad.append("ALMs are at 100% of the device")
@@ -423,10 +271,6 @@ def judge(text: str, map_text: str | None) -> tuple[list[str], list[str]]:
         report.append("  LABs at 100%  informational: the normal result for this design "
                       "(LABs bind), not a failure")
 
-    # A design with this much inferred memory that fits with NO block RAM has had its
-    # arrays turned into registers: that is what a port-count problem looks like from
-    # here (64 Kb of CG store became 65,536 flip-flops while the map report still listed
-    # the M10K). Checking the map report alone missed it, so check the fit's own use.
     rb = res.get("RAM blocks")
     bits = res.get("memory bits")
     if rb and len(rb) == 2:
@@ -450,13 +294,6 @@ def judge(text: str, map_text: str | None) -> tuple[list[str], list[str]]:
         return report, bad
     missing = [f"{n} ({why})" for n, why in EXPECTED_RAM.items()
                if not ram_key_present(n, names)]
-    # An array absent from the RAM summary is a defect only when the design CONTAINS the
-    # module that should hold it. A report from a tree that predates a feature has neither,
-    # and calling that "not inferred as RAM" is a false accusation: it sent a lane chasing a
-    # block that was not in the tree it had fitted, and the lane correctly spent its time
-    # disproving me instead of fixing anything. The check still FAILS in both cases - a
-    # stale report should be re-fitted, not trusted - but it now says WHICH case it is,
-    # because the two call for opposite actions.
     not_inferred = [m for m in missing if m.split(":")[0] in map_text]
     absent = [m for m in missing if m not in not_inferred]
     if not missing:
@@ -474,7 +311,6 @@ def judge(text: str, map_text: str | None) -> tuple[list[str], list[str]]:
 
 
 def selftest() -> int:
-    """Plants for judge(): each must FAIL a synthetic fit that a real fit would pass."""
     fit_good = "\n".join((
         "; Fitter Status                   ; Successful - Sat Jan 01 00:00:00 2000       ;",
         "; Logic utilization (ALMs needed / total ALMs on device)      ; 30,000 / 41,910 ; 72 % ;",
@@ -489,7 +325,6 @@ def selftest() -> int:
     border = "+" + "-" * 40 + "+"
     rows = [f"; emu:emu|pc9821_system:core|{key}_rtl_0|altsyncram_x:auto_generated|ALTSYNCRAM ; M10K ;"
             for key in EXPECTED_RAM]
-    # the CG module also holds other arrays, which must not stand in for u_cg_ram
     rows += ["; emu:emu|pc9821_system:core|pc9821_cg:u_cg|altsyncram:cg_blkm_rtl_0|"
              "altsyncram_x:auto_generated|ALTSYNCRAM ; M10K ;",
              "; emu:emu|pc9821_system:core|pc9821_cg:u_cg|pc9821_dpram:u_jis_cache|"
@@ -502,7 +337,6 @@ def selftest() -> int:
 
     cg_row = next(r for r in rows if "u_cg_ram|" in r)
     cases: list[tuple[str, str, str | None, str | None]] = [
-        # (name, fit text, map text, a substring the failure must contain; None = PASS)
         ("a complete fit passes", fit_good, map_report(rows), None),
         ("LABs at 100% (this design's normal fit) passes",
          fit_good.replace("3,500 / 4,191", "4,191 / 4,191"), map_report(rows), None),
@@ -596,9 +430,6 @@ def main() -> int:
                       f"  (build first with tools/container_build.sh, or pass --reports DIR;\n"
                       f"   a lane has its own scratch, so {root} is empty until it has built)")
 
-    # The attribution gate, BEFORE any verdict is printed. Absent is not "probably
-    # fine": this check cannot tell which tree a fit belongs to without it, and
-    # guessing is what made it report another tree's fit as PASS.
     att_path = root / ATTRIBUTION_NAME
     if not att_path.exists():
         return refuse(f"REFUSING TO GUESS: no {ATTRIBUTION_NAME} in {root}\n"
@@ -619,8 +450,6 @@ def main() -> int:
     print(f"reports: {root}")
     print(f"fit source: {att_tree}  (rtl-hash {att.get('rtl-hash', '?')}, "
           f"built {att.get('built', '?')}, {att.get('files', '?')} files)")
-    # The clock the bitstream runs at is not in the RTL hash and never was: a profile switch
-    # rewrites both the localparam and the generated PLL. Print it, so nobody has to infer it.
     print(f"  profile {att.get('profile', '(none recorded - this fit predates the field)')}, "
           f"clock {att.get('clock', '?')} Hz")
     if att.get("config"):

@@ -8,12 +8,9 @@
 module tb_pc9821_pegc_scan_dot;
 
   reg clk = 0;
-  always #10 clk = ~clk;      // 50 MHz, the core's clk_sys
+  always #10 clk = ~clk;
   reg reset = 1;
 
-  // The core's pixel enable: round(PIXEL_HZ * 2^24 / SYS_FREQ) as pc9821_system computes
-  // it (PIXEL_HZ 21.0526 MHz from a 50 MHz clk_sys), so the dot lengths here are the
-  // machine's - 2 or 3 clk, in the pattern the real accumulator produces.
   localparam [23:0] PIXEL_CE_INC = 24'd7064080;
   reg  [23:0] ce_acc = 24'd0;
   wire [24:0] ce_sum = {1'b0, ce_acc} + PIXEL_CE_INC;
@@ -23,11 +20,6 @@ module tb_pc9821_pegc_scan_dot;
     else       ce_acc <= ce_sum[23:0];
   end
 
-  // The raster's dot counter, exactly as pc9821_crtc builds it: one dot per pixel enable,
-  // HTOTAL per line, h_active for the first HACTIVE of them (pc9821_crtc.sv's
-  // `h_active = (hdot < HACTIVE)`, with pix_dot = hdot). The machine's power-on SYNC block
-  // is 848x440 / 640x400 (pc9821_video_mixer's header), and the enable's phase against the
-  // dot boundaries is what this bench is about, so both counters take the same enable.
   localparam integer HTOTAL = 848;
   localparam integer HACTIVE = 640;
   reg [9:0] hdot = 10'd0;
@@ -38,15 +30,9 @@ module tb_pc9821_pegc_scan_dot;
   end
 
   // ==== DUT ====
-  // The packed scan on the same port-3 contract the subsystem wires it to. The line
-  // store under it is a behavioural stand-in for the SDRAM fetch (whose burst order and
-  // content are tb_pc9821_pegc_scanout's subject, not this bench's): every byte of the
-  // line is its own offset, so the byte a dot displays names the dot it came from.
   localparam [31:0] PEG_BASE = 32'h0200_0000;
   reg  [31:0] line_mem [0:159];
   integer     m;
-  // Each lane is masked to its own byte: an unmasked 32-bit term in the concatenation
-  // keeps only the last one (the bench's own trap - it served 0x00000004 for dword 1).
   function automatic [31:0] ramp_dword(input integer d);
     begin
       ramp_dword = {8'((d*4 + 3) & 255), 8'((d*4 + 2) & 255),
@@ -67,8 +53,6 @@ module tb_pc9821_pegc_scan_dot;
   wire        p_valid, p_write, p_ready, p_resp_valid;
   wire [31:0] p_dout;
 
-  // The mixer's read address, exactly as pc9821_video_mixer drives it:
-  // `line_rd_addr = h_active ? dot_x[9:3] : 0`, `line_rd_sel = line_sel`.
   wire  [6:0] rd_col = h_active ? hdot[9:3] : 7'd0;
 
   pc9821_pegc_scan dut (
@@ -86,7 +70,6 @@ module tb_pc9821_pegc_scan_dot;
       .mem_ready(p_ready), .mem_dout(p_dout), .mem_resp_valid(p_resp_valid)
   );
 
-  // The line store's READ side: one accept, then one response per beat of the burst.
   reg        ld_busy = 1'b0;
   reg  [8:0] ld_left = 9'd0;
   reg  [8:0] ld_w = 9'd0;
@@ -110,9 +93,6 @@ module tb_pc9821_pegc_scan_dot;
   assign p_dout       = line_mem[ld_w[7:0]];
 
   // ==== THE MIXER, on its packed arm ====
-  // The real pc9821_video_mixer, so the 256-colour palette's REGISTERED read (the whole
-  // point of this bench) is in the path. Its table is written to entry v -> {v,v,v}, so
-  // the sampled red byte IS the palette index the dot carried.
   wire [7:0]  r_out, g_out, b_out;
   reg  [7:0]  p256_widx = 8'd0;
   reg  [1:0]  p256_wchan = 2'd0;
@@ -137,15 +117,11 @@ module tb_pc9821_pegc_scan_dot;
 
   integer errors = 0;
 
-  // Bound: a bench that never finishes is a FAIL, not a stall.
   initial begin
     #2_000_000;
     $fatal(1, "TB_PC9821_PEGC_SCAN_DOT: FAIL watchdog (the run did not finish)");
   end
 
-  // The framework's own latch rule (sys/scanlines.v: `always @(posedge clk) if (ce_in)`):
-  // at the pixel enable, capture the value present during the cycle the enable ends, and
-  // the dot the counter is on during that same cycle.
   reg [7:0]  samp_r = 8'd0;
   reg [9:0]  samp_dot = 10'd0;
   reg        samp_hit = 1'b0;
@@ -161,17 +137,12 @@ module tb_pc9821_pegc_scan_dot;
   end
 
   // ==== CHECKS ====
-  // The byte of line offset x is the pixel for dot x (NP2kai's mapping: `vramex + vc*8 +
-  // 0..7` lands at the surface row's bytes 0..7 in order, byte 0 leftmost), and the ramp
-  // makes that byte's VALUE x itself - so the palette index the mixer presents on dot x
-  // must be x's low byte, and any shift or reorder shows up as a value that names a
-  // different offset. Sampling the whole active window also proves the window was driven:
-  // a bench that samples nothing cannot pass.
+  // NP2kai mapping: `vramex + vc*8 + 0..7` lands at the surface row's bytes 0..7, byte 0 leftmost.
   integer bad = 0;
   integer first_bad_dot = -1;
   integer samples = 0;
   integer shown = 0;
-  reg [HACTIVE-1:0] seen = '0;   // which active dots the window sampled
+  reg [HACTIVE-1:0] seen = '0;
   integer dups = 0;
 
   always @(posedge clk) begin
@@ -195,25 +166,21 @@ module tb_pc9821_pegc_scan_dot;
   integer k;
   integer guard;
   initial begin
-    // The 256-colour table: entry v -> {R,G,B} = {v,v,v} (chan 0 = G, 1 = R, 2 = B, the
-    // mixer's own channel order), so the sampled red byte IS the index the dot carried.
     reset = 1'b1;
     @(negedge clk);
     reset = 1'b0;
     repeat (4) @(posedge clk);
     for (k = 0; k < 256; k = k + 1) begin
       p256_widx = 8'(k);
-      p256_wchan = 2'd1; p256_wdata = 8'(k); p256_we = 1'b1;   // R
+      p256_wchan = 2'd1; p256_wdata = 8'(k); p256_we = 1'b1;
       @(negedge clk);
-      p256_wchan = 2'd0;                                       // G
+      p256_wchan = 2'd0;
       @(negedge clk);
-      p256_wchan = 2'd2;                                       // B
+      p256_wchan = 2'd2;
       @(negedge clk);
     end
     p256_we = 1'b0;
 
-    // Two line ticks: the first starts the fetch, the second swaps the ping-pong so the
-    // fetched (ramp) line is the displayed one.
     @(negedge clk);
     scan_line_tick = 1'b1;
     @(negedge clk);
@@ -226,8 +193,6 @@ module tb_pc9821_pegc_scan_dot;
     @(negedge clk);
     scan_line_tick = 1'b0;
 
-    // Sample one whole raster line's active dots: wait for the line start (hdot 0), arm the
-    // sampler, and hold it until the counter comes back round.
     guard = 0;
     while ((hdot != 10'd0) && guard < 9000) begin @(negedge clk); guard = guard + 1; end
     @(negedge clk);

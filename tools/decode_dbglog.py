@@ -53,7 +53,6 @@ from dataclasses import dataclass, field
 BANNER = b"Z386 start\r\n"
 SYNC = 0xA5
 
-# Total record length by type. THE TABLE: pc9821_dbg_mux.sv's dbg_rec_len holds the same numbers.
 LEN = {
     0x01: 8, 0x02: 16, 0x03: 12, 0x04: 18, 0x05: 9, 0x06: 9, 0x07: 5, 0x08: 5, 0x09: 5, 0x0A: 5,
     0x0B: 12,
@@ -63,7 +62,6 @@ LEN = {
     0x43: 15, 0x44: 13,
     **{t: 7 for t in range(0x50, 0x57)}, 0x5E: 7, 0x5F: 7,
 }
-# Types whose last byte is 0x5A (a framing check the decoder applies).
 TAIL5A = {0x20, 0x21, 0x43, 0x44}
 
 CD_NAMES = {1: "CMD", 2: "CDB", 3: "DATA", 4: "DONE", 5: "MOUNT", 6: "READY", 7: "DEVCTL",
@@ -74,7 +72,6 @@ OPS = {0x00: 'TEST UNIT READY', 0x03: 'REQUEST SENSE', 0x12: 'INQUIRY', 0x1B: 'S
        0x47: 'PLAY AUDIO MSF', 0x4B: 'PAUSE/RESUME', 0x4E: 'STOP PLAY', 0x55: 'MODE SELECT',
        0x5A: 'MODE SENSE', 0xBD: 'MECHANISM STATUS', 0xBE: 'READ CD', 0xB9: 'READ CD MSF'}
 GDC_PORTS = [0x60, 0x62, 0xA0, 0xA2, 0x68, 0x6A, 0xA4, 0xA6, 0x09A8]
-# The sampler's byte map (pc9821_dbg_cpu's header): name -> byte offset.
 SAMPLE_FIELDS = ["irq0", "irq1", "irq2", "mOth", "irq9", "irq13", "sOth", "vsirq", "w64", "imr",
                  "irr", "isr", "ata", "flags", "rdA0", "intr", "irq12", "simr", "sisr", "ud"]
 
@@ -95,11 +92,11 @@ def source_of(t: int) -> str:
 
 @dataclass
 class Rec:
-    off: int                 # byte offset in the (banner-stripped) capture
+    off: int
     type: int
     src: str
-    t: float                 # seconds on the record's own time base (unwrapped)
-    p: bytes                 # the whole record
+    t: float
+    p: bytes
     f: dict = field(default_factory=dict)
 
 
@@ -136,8 +133,6 @@ def parse(data: bytes, clk_mhz: float = 80.0) -> Capture:
     banners = data.count(BANNER)
     data = data.replace(BANNER, b"")
     recs, skipped, i, n = [], 0, 0, len(data)
-    # the 16-bit ms stamps and the FDC's 24-bit 10 us stamp: 256 counts of tolerance (256 ms,
-    # 2.56 ms); the snoop's 32-bit cycle counter keeps the half-range rule
     uw = {"ms_cd": Unwrap(16, 256), "ms_gdc": Unwrap(16, 256), "ms_cpu": Unwrap(16, 256),
           "cyc": Unwrap(32), "t_fdc": Unwrap(24, 256)}
     clk_hz = clk_mhz * 1e6
@@ -184,15 +179,12 @@ def parse(data: bytes, clk_mhz: float = 80.0) -> Capture:
                            eip=int.from_bytes(p[6:10], "big"), sp=int.from_bytes(p[10:12], "big"),
                            flags=int.from_bytes(p[12:14], "big"))
             else:
-                # stage byte {tag[3:0], 0, last, stage[1:0]} (pc9821_dbg_cpu rec_g)
                 r.f = dict(stage=p[2] & 3, last=(p[2] >> 2) & 1, tag=p[2] >> 4,
                            addr=int.from_bytes(p[3:7], "big"), data=int.from_bytes(p[7:11], "big"),
                            be=p[11] & 0xF)
         recs.append(r)
         i += ln
     cap = Capture(recs, skipped, banners, n)
-    # time bases of different sources are each from power-up; the capture's own zero is the first
-    # record of any kind, which is the only common reference the stream carries
     return cap
 
 
@@ -413,7 +405,6 @@ def cmd_trace(cap: Capture) -> None:
 
 def cmd_snoop_check(cap: Capture, dumps, limit: int) -> int:
     ev = [r for r in cap.recs if r.type in (0x30, 0x31)]
-    # the collision swap reorders by at most one cycle: order by stamp, a read beat first on a tie
     ev.sort(key=lambda r: (r.f["cyc"], 0 if r.f["read"] else 1))
     samples = [r for r in cap.recs if r.src == "cpu"]
     print(f"{len(samples)} samples, {len(ev)} snoop events, "
@@ -484,9 +475,6 @@ def cmd_attrmap(cap: Capture, at_ms: int) -> None:
         print(f"# {row:2d} " + " ".join("..".rjust(2) if a2[row * 80 + c] is None else f"{a2[row * 80 + c]:02x}" for c in range(80)))
 
 
-# ------------------------------------------------------------------------------------------
-# --selftest: an ENCODER written from the record definitions (not from parse()), round-tripped
-# ------------------------------------------------------------------------------------------
 def _encode_all() -> tuple[bytes, list]:
     out, want = bytearray(), []
 
@@ -495,18 +483,18 @@ def _encode_all() -> tuple[bytes, list]:
         out.extend(rec)
         want.append((rec[1], expect))
     ms = lambda v: v.to_bytes(2, "big")
-    for t in range(1, 12):                                    # the CD log: 4-byte header + payload
+    for t in range(1, 12):
         add(bytes([SYNC, t]) + ms(1000 + t) + bytes(range(1, LEN[t] - 3)), t=(1000 + t) / 1000)
-    for n in range(9):                                        # display port writes
+    for n in range(9):
         add(bytes([SYNC, 0x10 + n]) + ms(2000 + n) + (123 + n).to_bytes(2, "big") + bytes([0x70 + n]),
             port=GDC_PORTS[n], line=123 + n, val=0x70 + n)
     add(bytes([SYNC, 0x19]) + ms(2100) + (79).to_bytes(2, "big") + (80).to_bytes(2, "big") + bytes([0xE1]),
         prev=79, start=80, val=0xE1)
     add(bytes([SYNC, 0x1E]) + ms(2101) + (0).to_bytes(2, "big") + bytes([7]), val=7)
     add(bytes([SYNC, 0x1F]) + ms(2102) + (0).to_bytes(2, "big") + bytes([0x5A]), val=0x5A)
-    for t in (0x20, 0x21):                                    # samples
+    for t in (0x20, 0x21):
         fields = bytearray(range(1, 21))
-        fields[13] = 0xA0                                     # the flags byte (offset 21 of the record)
+        fields[13] = 0xA0
         add(bytes([SYNC, t]) + ms(3000 + t) + (0xF800).to_bytes(2, "big") + (0x1234).to_bytes(2, "big")
             + bytes(fields) + (0xBEEF).to_bytes(2, "big") + (0x0102).to_bytes(2, "big") + bytes([77, 0x5A]),
             cs=0xF800, ip=0x1234, lost=(t == 0x21), seq=77, udcs=0xBEEF, udip=0x0102, pe=1, vm=0, **{"if": 1})
@@ -518,16 +506,14 @@ def _encode_all() -> tuple[bytes, list]:
     add(bytes([SYNC, 0x32]) + (cyc + 9).to_bytes(4, "big") + (3).to_bytes(2, "big"), lost=3, cyc=cyc + 9)
     add(bytes([SYNC, 0x43]) + (5).to_bytes(2, "big") + (0x1234).to_bytes(2, "big") + (0x5678).to_bytes(4, "big")
         + (0xFFFE).to_bytes(2, "big") + (0x0202).to_bytes(2, "big") + bytes([0x5A]), idx=5, cs=0x1234, eip=0x5678, sp=0xFFFE, flags=0x202)
-    # the last entry of a 2^12 ring (--dbg-trace-aw 12): the index is 16 bits, here a V86 segment
     add(bytes([SYNC, 0x43]) + (4095).to_bytes(2, "big") + (0xFD80).to_bytes(2, "big") + (0x1A82).to_bytes(4, "big")
         + (0x0FFE).to_bytes(2, "big") + (0x0246).to_bytes(2, "big") + bytes([0x5A]), idx=4095, cs=0xFD80, eip=0x1A82, sp=0x0FFE, flags=0x246)
-    t10 = lambda v: v.to_bytes(3, "big")                     # the floppy log's 10 us time
+    t10 = lambda v: v.to_bytes(3, "big")
     for n, t in enumerate(list(range(0x50, 0x57)) + [0x5E, 0x5F]):
         add(bytes([SYNC, t]) + t10(0x123400 + n) + bytes([0x40 + n, 0x80 + n]),
             t=(0x123400 + n) / 100000.0, a=0x40 + n, b=0x80 + n)
     add(bytes([SYNC, 0x44, 2]) + (0x3D950).to_bytes(4, "big") + (0xDEADBEEF).to_bytes(4, "big") + bytes([0xF, 0x5A]),
         stage=2, addr=0x3D950, data=0xDEADBEEF, be=0xF, last=0, tag=0)
-    # an io: trigger in the last-occurrence mode: OUT 0x0F to port 0x92, the 7th match
     add(bytes([SYNC, 0x44, 0x45]) + (0x92).to_bytes(4, "big") + (0x70F).to_bytes(4, "big") + bytes([0x0, 0x5A]),
         stage=1, addr=0x92, data=0x70F, be=0, last=1, tag=4)
     return bytes(out), want
@@ -550,7 +536,6 @@ def selftest() -> int:
                 print(f"SELFTEST FAIL {label}: type {t:02x}: {diffs or ('decoded as %02x' % r.type)}")
                 bad += 1
     check("plain", parse(data), want)
-    # a reset banner landing INSIDE a record, line noise before the stream, and a 16-bit time wrap
     cut = data[:20] + BANNER + data[20:]
     check("banner inside a record", parse(b"\x00\xA5\x99" + cut), want, skipped=3)
     cap = parse(b"\x00\xA5\x99" + cut)
@@ -562,28 +547,23 @@ def selftest() -> int:
     if ts != [65.530, (65536 + 5) / 1000, (65536 + 40) / 1000]:
         print(f"SELFTEST FAIL: ms wrap: {ts}")
         bad += 1
-    # a sparse stream: 49 s, then a wrap 35.5 s later (a step back of only 30000 < 32768), then a
-    # 2 ms reorder that is not a wrap
     sparse = b"".join(bytes([SYNC, 0x07]) + ms.to_bytes(2, "big") + b"\x00"
                       for ms in (1000, 50000, 20000, 19998))
     ts = [r.t for r in parse(sparse).recs]
     if ts != [1.0, 50.0, (65536 + 20000) / 1000, (65536 + 19998) / 1000]:
         print(f"SELFTEST FAIL: a sparse ms stream's wrap: {ts}")
         bad += 1
-    # --from/--to are measured from each source's first record, not its power-up clock
     cap = parse(sparse)
     base = first_times(cap.recs)
     if [r.t for r in cap.recs if in_range(r, 0.5, None, base)] != ts[1:]:
         print("SELFTEST FAIL: --from is not measured from the source's first record")
         bad += 1
-    # a 5A tail that is missing is not a record
     broken = bytearray(data)
     off = next(r.off for r in parse(data).recs if r.type == 0x20)
     broken[off + 33] = 0x00
     if any(r.type == 0x20 and r.off == off for r in parse(bytes(broken)).recs):
         print("SELFTEST FAIL: a sample without its 0x5A tail was accepted")
         bad += 1
-    # the table agrees with the RTL's, when the tree is here
     try:
         import check_dbglog_contract as c
         problems = c.table_problems()

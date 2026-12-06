@@ -1,0 +1,140 @@
+81 segments: the transcript matches the scripts
+
+## BRDY (0x18C bit 3), from the logged reads; ticks are ARTIC (307200 Hz), one byte = 44.31 ticks = 144.2 us
+   SEG 03-04:
+      idle (START clear) after the set-up 08; flag reset: first read 00, BRDY back after 7 ticks; masked no BRDY, unmasked 08
+      START: first read 28; flag reset in playback: first read 28, BRDY back after 3 ticks; masked no BRDY, unmasked 28; stopped (0x100 = 00) 08, then a flag reset 00
+      before the writes 28; after each data write (first read, BRDY at): 28/3 ticks, 28/2 ticks, 28/2 ticks, 28/2 ticks, 28/3 ticks, 28/3 ticks
+      write then flag reset: 28/3 ticks, 28/2 ticks, 28/2 ticks, 28/2 ticks; flag reset: 28/3 ticks, 28/2 ticks, 28/2 ticks, 28/3 ticks; then the write: 28/3 ticks, 28/2 ticks, 28/3 ticks, 28/3 ticks
+      cons flag reset, then write: 48 steps (BRDY already set), 0 timed out; to BRDY 0-1 ticks, median 1; period 3.35 ticks (91755.6/s) over 47 intervals
+      cons write, then flag reset: 48 steps (BRDY already set), 0 timed out; to BRDY 0-1 ticks, median 1; period 3.31 ticks (92682.7/s) over 47 intervals
+      cons flag reset only: 48 steps (BRDY already set), 0 timed out; to BRDY 0-1 ticks, median 1; period 1.74 ticks (176454.2/s) over 47 intervals
+      cons write only: 32 steps (BRDY already set), 0 timed out; to BRDY 0-1 ticks, median 1; period 1.73 ticks (177271.7/s) over 31 intervals
+      rule: level. START sets BRDY: yes; a data write clears it: no (first read clear after 0 of 6 single writes); the flag reset clears it: no (after 0 of 5 resets); set again by the take: no (period none, against 44.31); mask: hides
+   SEG 4F-50:
+      idle (START clear) after the set-up 08; flag reset: first read 00, BRDY back after 7 ticks; masked no BRDY, unmasked 08
+      START: first read 08; flag reset in playback: first read 28, BRDY back after 2 ticks; masked no BRDY, unmasked 28; stopped (0x100 = 00) 08, then a flag reset 00
+      before the writes 28; after each data write (first read, BRDY at): 28/3 ticks, 28/2 ticks, 28/3 ticks, 28/2 ticks, 28/2 ticks, 28/2 ticks
+      write then flag reset: 28/3 ticks, 28/2 ticks, 28/2 ticks, 28/3 ticks; flag reset: 28/3 ticks, 28/3 ticks, 28/3 ticks, 28/3 ticks; then the write: 28/3 ticks, 28/3 ticks, 28/3 ticks, 28/3 ticks
+      cons flag reset, then write: 48 steps (BRDY already set), 0 timed out; to BRDY 0-1 ticks, median 1; period 3.35 ticks (91777.9/s) over 47 intervals
+      cons write, then flag reset: 48 steps (BRDY already set), 0 timed out; to BRDY 0-1 ticks, median 1; period 3.31 ticks (92716.1/s) over 47 intervals
+      cons flag reset only: 48 steps (BRDY already set), 0 timed out; to BRDY 0-1 ticks, median 1; period 1.74 ticks (176460.1/s) over 47 intervals
+      cons write only: 32 steps (BRDY already set), 0 timed out; to BRDY 0-1 ticks, median 1; period 1.73 ticks (177171.0/s) over 31 intervals
+      rule: level. START sets BRDY: yes; a data write clears it: no (first read clear after 0 of 6 single writes); the flag reset clears it: no (after 0 of 5 resets); set again by the take: no (period none, against 44.31); mask: hides
+   the BRDY rule: level
+
+## Timer A against the ARTIC (tcal)
+   64 periods over 362969 ticks (intervals 5671-5672): one byte = 44.3077 ticks, 6933.33 bytes/s; the chip's clock against the ARTIC -1 ppm; TIMED used this period
+
+## the feeds (each ADPCM line; pace = bytes/s between the first and last write, against 6933.3)
+   BRDY          1 feeds, 199813.1-199813.1 bytes/s (fast); BRDY found set 11112 of 11113 writes; timed out/late 0; BUSY at the write 0; 0 stalled; polls/byte 1.0
+   TIMED         21 feeds, 6933.3-6933.3 bytes/s (paced); BRDY found set 233373 of 233373 writes; timed out/late 0; BUSY at the write 0; 0 stalled; polls/byte 1.0; lock 0-1 ticks (21 of 21)
+   RESET-AFTER   21 feeds, 101604.5-101774.1 bytes/s (fast); BRDY found set 233352 of 233373 writes; timed out/late 0; BUSY at the write 0; 0 stalled; polls/byte 1.0
+   RESET-BEFORE  21 feeds, 109543.9-109547.4 bytes/s (fast); BRDY found set 233352 of 233373 writes; timed out/late 0; BUSY at the write 0; 0 stalled; polls/byte 1.0
+
+## adpb2-core.wav
+   alignment: 8 onsets, recorder clock +27 ppm against the ARTIC, worst onset residual 2.4 ms
+
+## per segment (dBFS; FM at 440.104 Hz, ADPCM-B at 866.67 Hz; pur = the tone over the rest of 100 Hz-6 kHz)
+   SEG 00 mark       
+   SEG 01 floor      band L  -98.08 R  -97.54  100-6k -104.45  at 440 L -140.48 R -136.27  at 867 L -139.99 R -126.84
+   SEG 02 tcal       
+   SEG 03 b_idle     
+   SEG 04 b_write    
+   SEG 05 fmref   10 L   -18.98  R   -18.98
+   SEG 06 aref    10 L  -138.26  R  -137.41  pur  -57.6  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 07 astep   11 L  -136.43  R  -134.91  pur  -54.7  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 08 astep   12 L  -133.03  R  -141.29  pur  -54.9  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 09 astep   13 L  -148.00  R  -136.28  pur  -58.5  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 0A aref    10 L  -133.18  R  -143.82  pur  -58.4  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 0B astep   14 L  -146.30  R  -135.85  pur  -55.8  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 0C astep   15 L  -140.08  R  -139.01  pur  -52.2  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 0D astep   16 L  -154.24  R  -141.71  pur  -58.2  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 0E aref    10 L  -142.08  R  -140.04  pur  -60.9  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 0F astep   17 L  -134.02  R  -150.25  pur  -49.9  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 10 astep   18 L  -140.40  R  -139.52  pur  -45.1  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 11 astep   19 L  -148.26  R  -142.63  pur  -47.9  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 12 aref    10 L  -140.38  R  -137.41  pur  -58.9  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 13 astep   1A L  -140.56  R  -140.84  pur  -41.0  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 14 astep   1B L  -138.79  R  -148.24  pur  -41.6  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 15 astep   1C L  -142.49  R  -145.17  pur  -40.9  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 16 aref    10 L  -143.30  R  -137.56  pur  -60.2  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 17 astep   1D L  -148.02  R  -143.66  pur  -42.3  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 18 astep   1E L  -168.65  R  -151.31  pur  -56.1  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 19 astep   1F L  -153.60  R  -143.77  pur  -46.4  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 1A aref    10 L  -143.13  R  -143.71  pur  -63.2  TIMED 11113 bytes  6933.3/s rdy 11113 tmo 0 stall 0
+   SEG 1B fm08    10 L   -34.22  R   -34.22
+   SEG 1C floor      band L -107.63 R  -98.36  100-6k -112.47  at 440 L -240.00 R -141.50  at 867 L -183.00 R -147.32
+   SEG 1D fmref   20 L   -18.98  R   -18.98
+   SEG 1E aref    20 L  -123.81  R  -130.67  pur  -55.6  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 1F astep   21 L  -138.16  R  -158.52  pur  -78.4  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 20 astep   22 L  -132.58  R  -133.58  pur  -59.4  RESET-AFTER 11113 bytes 101659.0/s rdy 11112 tmo 0 stall 0
+   SEG 21 astep   23 L  -134.66  R  -148.23  pur  -65.7  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 22 aref    20 L  -134.73  R  -131.46  pur  -61.6  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 23 astep   24 L  -131.37  R  -139.23  pur  -58.2  RESET-AFTER 11113 bytes 101659.0/s rdy 11112 tmo 0 stall 0
+   SEG 24 astep   25 L  -143.72  R  -132.51  pur  -59.0  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 25 astep   26 L  -133.73  R  -133.70  pur  -52.3  RESET-AFTER 11113 bytes 101659.0/s rdy 11112 tmo 0 stall 0
+   SEG 26 aref    20 L  -131.51  R  -129.82  pur  -59.1  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 27 astep   27 L  -127.90  R  -131.36  pur  -45.7  RESET-AFTER 11113 bytes 101640.8/s rdy 11112 tmo 0 stall 0
+   SEG 28 astep   28 L  -120.87  R  -124.28  pur  -35.8  RESET-AFTER 11113 bytes 101659.0/s rdy 11112 tmo 0 stall 0
+   SEG 29 astep   29 L  -113.48  R  -113.52  pur  -24.0  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 2A aref    20 L  -126.41  R  -146.94  pur  -65.6  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 2B astep   2A L  -113.43  R  -112.53  pur  -21.0  RESET-AFTER 11113 bytes 101659.0/s rdy 11112 tmo 0 stall 0
+   SEG 2C astep   2B L  -121.93  R  -122.09  pur  -27.6  RESET-AFTER 11113 bytes 101604.5/s rdy 11112 tmo 0 stall 0
+   SEG 2D astep   2C L  -129.59  R  -135.35  pur  -36.6  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 2E aref    20 L  -143.35  R  -127.32  pur  -63.1  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 2F astep   2D L  -120.26  R  -120.36  pur  -22.5  RESET-AFTER 11113 bytes 101604.5/s rdy 11112 tmo 0 stall 0
+   SEG 30 astep   2E L  -139.83  R  -143.11  pur  -36.0  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 31 astep   2F L  -136.58  R  -153.53  pur  -35.8  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 32 aref    20 L  -135.40  R  -143.84  pur  -67.2  RESET-AFTER 11113 bytes 101774.1/s rdy 11112 tmo 0 stall 0
+   SEG 33 fm08    20 L   -34.22  R   -34.22
+   SEG 34 floor      band L -102.43 R -104.94  100-6k -111.99  at 440 L -174.31 R -180.48  at 867 L -138.45 R -169.96
+   SEG 35 fmref   30 L   -18.98  R   -18.98
+   SEG 36 aref    30 L  -126.85  R  -138.44  pur  -60.6  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 37 astep   31 L  -136.70  R  -137.84  pur  -64.2  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 38 astep   32 L  -132.70  R  -132.89  pur  -59.0  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 39 astep   33 L  -137.30  R  -129.15  pur  -58.1  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 3A aref    30 L  -144.63  R  -134.78  pur  -67.8  RESET-BEFORE 11113 bytes 109547.4/s rdy 11112 tmo 0 stall 0
+   SEG 3B astep   34 L  -136.62  R  -168.67  pur  -72.3  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 3C astep   35 L  -140.65  R  -138.52  pur  -60.2  RESET-BEFORE 11113 bytes 109547.4/s rdy 11112 tmo 0 stall 0
+   SEG 3D astep   36 L  -137.09  R  -134.83  pur  -54.5  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 3E aref    30 L  -128.37  R  -139.96  pur  -62.6  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 3F astep   37 L  -135.55  R  -133.57  pur  -50.6  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 40 astep   38 L  -124.04  R  -120.81  pur  -35.7  RESET-BEFORE 11113 bytes 109547.4/s rdy 11112 tmo 0 stall 0
+   SEG 41 astep   39 L  -113.43  R  -113.76  pur  -24.1  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 42 aref    30 L  -143.27  R  -137.80  pur  -69.3  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 43 astep   3A L  -112.33  R  -112.65  pur  -20.5  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 44 astep   3B L  -122.99  R  -118.91  pur  -26.5  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 45 astep   3C L  -136.47  R  -136.56  pur  -40.6  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 46 aref    30 L  -129.45  R  -132.03  pur  -59.2  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 47 astep   3D L  -121.42  R  -121.88  pur  -23.8  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 48 astep   3E L  -145.42  R  -145.55  pur  -39.9  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 49 astep   3F L  -157.16  R  -140.33  pur  -39.5  RESET-BEFORE 11113 bytes 109547.4/s rdy 11112 tmo 0 stall 0
+   SEG 4A aref    30 L  -127.67  R  -131.84  pur  -58.1  RESET-BEFORE 11113 bytes 109543.9/s rdy 11112 tmo 0 stall 0
+   SEG 4B fm08    30 L   -34.22  R   -34.22
+   SEG 4C floor      band L -103.90 R -102.41  100-6k -109.03  at 440 L -179.98 R -142.51  at 867 L -158.04 R -148.88
+   SEG 4D fmref   00 L   -18.98  R   -18.98
+   SEG 4E aref    00 L  -129.16  R  -133.22  pur  -59.6  BRDY 11113 bytes 199813.1/s rdy 11112 tmo 0 stall 0
+   SEG 4F b_idle     
+   SEG 50 b_write    
+
+   floor: band RMS -97.8 dBFS, 100 Hz-6 kHz -104.4; at 440 Hz -136.3, at 866.67 Hz -126.8 dBFS
+   the FM at 08 in this run: -15.235, -15.235, -15.235 dB (B1 FM -15.605)
+
+## verdicts
+   the BRDY rule: level (the BRDY section)
+   BRDY feed: pace: fast (the feeds section)
+   TIMED feed: pace: paced (the feeds section)
+   RESET-AFTER feed: pace: fast (the feeds section)
+   RESET-BEFORE feed: pace: fast (the feeds section)
+   BRDY feed: the tone: garbled (tone -130.7 dBFS (floor -126.8), 100 Hz-6 kHz -74.8 dBFS (floor -104.4), tone over the rest -59.6 dB (median of 1))
+   TIMED feed: the tone: garbled (tone -135.8 dBFS (floor -126.8), 100 Hz-6 kHz -83.2 dBFS (floor -104.4), tone over the rest -59.5 dB (median of 6))
+   RESET-AFTER feed: the tone: garbled (tone -126.0 dBFS (floor -126.8), 100 Hz-6 kHz -74.7 dBFS (floor -104.4), tone over the rest -62.4 dB (median of 6))
+   RESET-BEFORE feed: the tone: garbled (tone -129.3 dBFS (floor -126.8), 100 Hz-6 kHz -74.7 dBFS (floor -104.4), tone over the rest -61.6 dB (median of 6))
+   the ADPCM-B level against the FM (valid feeds): none (no valid feed)
+   select 000 on the ADPCM-B (valid feeds): none (no valid feed)
+
+## the models
+   latched: differs at rule, p2, p3, t1, t2, t3, adlev, sel000
+   ymfm: differs at rule, p0, p2, p3, t0, t1, t2, t3, adlev, sel000
+   core: differs at t0, t1, t2, t3

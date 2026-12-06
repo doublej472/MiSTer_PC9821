@@ -2,35 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_RASTER_PALETTE: an analogue palette write reaches the raster lines scanned after it, not the next frame: the raster split a game makes (its VSYNC handler writes palette A in the vertical blank, a PIT one-shot writes palette B in the horizontal blank of raster line 105 and palette C in that of line 346, all sixteen entries each time through 0xA8/0xAA/0xAC/0xAE), run on the REAL pc9821_gdc_text, pc9821_gvram line buffer and pc9821_video_mixer for three frames, shows palette A on raster lines 0-104, B on lines 107-345 and C on lines 348-399 at entry 0 and entry 9 in the last frame, as NP2kai draws it (io/gdc.c gdc_setanalogpal logs each write with its frame clock and vram/scrndraw.c rasterdraw applies it from the next line pair) and as MAME does (src/mame/nec/pc9801.cpp pc9801rs_a0_w: update_partial at the write's vpos); the two lines after each write, where the references' line quantisation differs, are not asserted. An analogue write made INSIDE a line reaches the dots after it in that line, as the real Xe10 shows it (XE10T /RASTER's TOGGLE phase, docs/probes/XE10T-XE10-RASTER.TXT:27 `P RASTER TOGGLE frames=283`, the blue channel toggled mid-line and filmed as dashes): with entry 0 grey (4,4,4), 0xAE written F at dot 100 and 0 at dot 400 of raster line 250 in each of three frames, the last frame's line 250 shows 444444 at dot 60, 4444FF at dot 300 and 444400 at dot 600. And an 8-colour DIGITAL palette write reaches the dots after it inside its own line, as the real Xe10 shows it (XE10T /RASTER's DTOGGLE phase, docs/probes/XE10T-XE10-RASTER.TXT:28 `P RASTER DTOGGLE frames=283`, filmed as staggered blue/black dashes about one `out` long), not at the next frame as both references draw it: with 0x6A = 00 and 0xAE written 0x14 at dot 100 and 0x04 at dot 400 of raster line 200 in each of three frames, the last frame's line 200 shows digital entry 0 black at dot 60, blue at dot 300 and black at dot 600.
-//
-// ---- the bench's own account of where each expectation comes from ----
-// THE SHAPE IS A GAME'S. Lemmings' VSYNC handler (int 0Ah) writes its level palette at the
-// start of the vertical blank, then arms PIT channel 0 as a one-shot; the timer IRQ writes a
-// second palette at raster line ~105 (the briefing) or ~346 (the in-level panel). Logged in
-// NP2kai with the raster line of every 0xA8-0xAE access. Both splits are made here in one
-// frame, every entry written each time, in the order the ITF ROM's palette loop uses
-// (`out 0xA8` index, `out 0xAA` G, `out 0xAC` R, `out 0xAE` B).
-//
-// WHAT THE REFERENCES DRAW. NP2kai: gdc_setanalogpal (io/gdc.c) records a write made outside
-// the vertical blank as an event carrying its time in the frame (`event->clock =
-// g_nevent.item[NEVENT_FLAMES].clock - ...`); rasterdraw (vram/scrndraw.c) starts the frame
-// from the palette in force at display start (pal_eventclear copies gdc.anapal there) and walks
-// the frame in line pairs (`for (y=2; y<maxy; y+=2)`, `clk -= 2 * gdc.rasterclock`), drawing
-// the lines before an event's time with the old table and the rest with the event applied. A
-// write in the vertical blank (`palevent.vsyncpal = 1`) holds for the whole next frame. MAME
-// (src/mame/nec/pc9801.cpp pc9801rs_a0_w) updates the pen and calls
-// `m_screen->update_partial(m_screen->vpos())` with the comment "lemmings raster effects":
-// one scanline of granularity. So, with the writes in the horizontal blank AFTER line L's
-// active dots, both references show the old table on every line before L and the new one
-// on every line from L+2; lines L and L+1 are where their quantisation (one line, a line
-// pair) differs. The real DAC takes a write at once, mid-line (XE10T /RASTER's TOGGLE phase,
-// docs/probes/XE10T-XE10-RASTER.TXT:27 `P RASTER TOGGLE frames=283`); those two lines are
-// still not asserted here (the writes land in the horizontal blank, after the line's dots).
-//
-// The three tables differ in every channel of entries 0 and 9 (A = {R=k, G=3, B=15-k},
-// B = {15-k, 12, k}, C = {k^5, 7, k}), so a frame shown in one table where another is due is
-// a wrong colour, not a plausible one. Entry 0 is the whole screen (GVRAM is zero) and entry 9
-// is column 3 of every line (planes B and E set), so the 4-bit index reaches the table too.
 
 `default_nettype none
 
@@ -39,7 +10,6 @@ module tb_pc9821_raster_palette;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // The system's pixel enable: 21.0526 MHz from a 50 MHz clk (pc9821_system.sv).
   localparam [23:0] PIXEL_CE_INC = 24'd7063303;
   reg  [23:0] ce_acc = 24'd0;
   wire [24:0] ce_sum = {1'b0, ce_acc} + PIXEL_CE_INC;
@@ -50,8 +20,6 @@ module tb_pc9821_raster_palette;
   end
 
   // ==== DUT ====
-  // The raster GDC, clocked exactly as pc9821_system clocks it (clk_vid = clk_sys gated
-  // by the pixel enable). It owns the raster, the line origin and the palette snapshot.
   wire clk_sys    = clk;
   wire clk_vid    = clk;
   wire clk_vid_ce = pixel_ce;
@@ -62,7 +30,7 @@ module tb_pc9821_raster_palette;
   wire [7:0] io_dout;
   wire gfx_access_page;
   wire [15:0] gfx_line_addr;
-  wire        gfx_walk_page;   // the packed walk's page bit; parked here so (.*) stays complete
+  wire        gfx_walk_page;
   reg  [13:0] tram_cpu_addr = 0;
   reg  [ 7:0] tram_cpu_din = 0;
   reg         tram_cpu_we = 0;
@@ -80,11 +48,11 @@ module tb_pc9821_raster_palette;
   wire        font_word_valid = 1'b0;
   wire [31:0] font_word_data = 32'h0;
   reg         cg_record_restore = 0;
-  reg [3:0] bios_set = 4'd0;   // the record's model field: 0 = Xe10 (entry 0)
+  reg [3:0] bios_set = 4'd0;
   wire        vsync_active;
   wire        vsync_irq_arm = 1'b0;
   wire        vsync_irq;
-  wire        vsync_edge;   // the frame boundary the vblank IRQ rises on; parked for (.*)
+  wire        vsync_edge;
   wire        disp_on;
   wire        gfx_disp;
   wire        gfx_egc_gate;
@@ -94,14 +62,13 @@ module tb_pc9821_raster_palette;
   wire [15:0] dbg_sad;
   wire  [7:0] dbg_pitch;
   wire        dbg_col40, dbg_disp;
-  wire [15:0] dbg_wk_skips;   // the walker's skipped-walk counter
+  wire [15:0] dbg_wk_skips;
   wire        text_opaque, text_cell;
   wire [11:0] text_colour;
   wire  [9:0] pix_dot;
   wire        pix_h_active, pix_v_active;
   wire        gfx_mode16;
   wire [31:0] gfx_dig;
-  // The analogue palette table's CPU write port.
   wire        pal_wr_en;
   wire [3:0]  pal_wr_idx;
   wire [1:0]  pal_wr_chan;
@@ -109,20 +76,11 @@ module tb_pc9821_raster_palette;
   wire        hs_out, vs_out, de_out;
 
   wire cg_rd_hold, cg_win_byte_hold;
-  // Parked: the 200-line interleave's odd-line output (pc9821_crtc's seam; this bench
-  // does not check it - tb_pc9821_interleave_200 does).
   wire gfx_odd_line;
-  // The ONE OSD hardware-switch field, as a LIST POSITION at ENTRY 0 - the measured
-  // machine's own boot/FDD nibble (0x00). pc9821_crtc decodes and latches it and seeds its
-  // TRAM tail at machine reset; it is declared so the wildcard `.*` instance below connects
-  // it rather than leaving the port at zero. The base memory is hardcoded to 640 KB inside
-  // pc9821_crtc.
   reg [2:0] cfg_fdd_mode = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
-  // The line tick, as pc9821_system builds it (one clk_sys pulse at the last dot of the
-  // line, from a counter clocked by the pixel enable).
   reg  [9:0] gvram_h_count;
   reg        gvram_h_last;
   wire       gvram_at_last = (gvram_h_count == 10'd847);
@@ -137,8 +95,6 @@ module tb_pc9821_raster_palette;
   end
   wire scan_line_tick = gvram_at_last & ~gvram_h_last;
 
-  // The scanout: the four planes and their per-line fetch into the ping-pong line
-  // buffer, wired to the raster exactly as pc9821_system wires them.
   reg  [1:0]  win_plane = 2'd0;
   reg  [14:0] win_offset = 15'd0;
   reg  [31:0] cpu_din = 32'd0;
@@ -174,14 +130,7 @@ module tb_pc9821_raster_palette;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  
-
-  // The pixel pipeline: fold -> graphics palette -> compositor, the graphics arm only. The
-  // analogue table's CPU write port comes from pc9821_gdc_text, exactly as pc9821_system
-  // wires it.
   wire [7:0] r_out, g_out, b_out;
-  // The PEGC arm's inputs: tied off in the
-  // 16-colour benches; tb_pc9821_video_mixer drives them.
   reg        mix_pegc_256 = 1'b0;
   reg        mix_pal256_wr_en = 1'b0;
   reg  [7:0] mix_pal256_wr_idx = 8'd0, mix_pal256_wr_data = 8'd0;
@@ -203,8 +152,6 @@ module tb_pc9821_raster_palette;
       .r_out(r_out), .g_out(g_out), .b_out(b_out)
   );
 
-
-
   // ==== STIMULUS ====
   integer errors = 0;
 
@@ -219,7 +166,6 @@ module tb_pc9821_raster_palette;
     end
   endtask
 
-  // A CPU store through a plane window, exactly what pc9821_memory_map emits.
   task automatic cpu_store(input [1:0] plane, input [14:0] off,
                            input [31:0] data, input [3:0] be);
     begin
@@ -250,7 +196,6 @@ module tb_pc9821_raster_palette;
     end
   endtask
 
-  // The three tables, {R,G,B} nibbles for entry k.
   function automatic [11:0] pal_a(input [3:0] k);
     pal_a = {k, 4'd3, 4'd15 - k};
   endfunction
@@ -269,8 +214,6 @@ module tb_pc9821_raster_palette;
     expand8 = { {c[11:8], c[11:8]}, {c[7:4], c[7:4]}, {c[3:0], c[3:0]} };
   endfunction
 
-  // All sixteen entries, in the ITF palette loop's port order. 64 writes of two clk_sys
-  // each: 128 clk_sys, about 27 dots, inside a 208-dot horizontal blank.
   task automatic write_table(input [1:0] which);
     integer k;
     reg [11:0] e;
@@ -285,11 +228,10 @@ module tb_pc9821_raster_palette;
     end
   endtask
 
-  // The two split points and the vertical-blank write, by raster position.
   localparam [9:0] SPLIT_B = 10'd105;
   localparam [9:0] SPLIT_C = 10'd346;
   localparam [9:0] VBL     = 10'd400;
-  localparam [9:0] HBL     = 10'd640;   // the first dot after the active 640
+  localparam [9:0] HBL     = 10'd640;
 
   task automatic wait_at(input [9:0] line, input [9:0] dot);
     begin
@@ -297,9 +239,6 @@ module tb_pc9821_raster_palette;
     end
   endtask
 
-  // The capture: entry 0's colour at dot 4 (column 0) and entry 9's at dot 28 (column 3) of
-  // every active line, where the framework latches a dot. cap_n counts the frame each line
-  // was last captured in, so a stale line cannot pass.
   reg [23:0] cap0 [0:399];
   reg [23:0] cap9 [0:399];
   reg [7:0]  cap_f [0:399];
@@ -315,11 +254,9 @@ module tb_pc9821_raster_palette;
     if (pixel_ce && u_gdc.u_crtc.frame_end) frame_no <= frame_no + 8'd1;
   end
 
-  // The digital phase's capture: entry 0's colour at three dots of raster line DLINE (columns
-  // 7, 37 and 75), each tagged with the frame it was taken in.
   localparam [9:0] DLINE = 10'd200;
-  localparam [9:0] DW_ON = 10'd100;   // the dot the 0xAE = 0x14 write is issued at
-  localparam [9:0] DW_OFF = 10'd400;  // the dot the 0xAE = 0x04 write is issued at
+  localparam [9:0] DW_ON = 10'd100;
+  localparam [9:0] DW_OFF = 10'd400;
   reg [23:0] dcap [0:2];
   reg [7:0]  dcap_f [0:2];
   always @(posedge clk) begin
@@ -330,8 +267,6 @@ module tb_pc9821_raster_palette;
     end
   end
 
-  // The analogue mid-line phase's capture (the machine's TOGGLE shape): entry 0 at the same
-  // three dots of raster line ALINE.
   localparam [9:0] ALINE = 10'd250;
   reg [23:0] acap [0:2];
   reg [7:0]  acap_f [0:2];
@@ -354,8 +289,6 @@ module tb_pc9821_raster_palette;
     reset <= 1'b0;
     repeat (4) @(posedge clk);
 
-    // 640x400 16-colour analogue graphics, as tb_pc9821_scanout_pipeline programs it:
-    // BCTRL on, 0x6A = 01 (16-colour), GDC2 START, SCROLL {0, 400}.
     write_io(8'h62, 8'h0D);
     write_io(8'h68, 8'h08);
     write_io(8'h6A, 8'h01);
@@ -370,14 +303,11 @@ module tb_pc9821_raster_palette;
     write_io(8'hA0, 8'h00);
     write_io(8'hA0, 8'h00);
 
-    // Column 3 of every line folds to index 9 (planes B and E); everything else is 0.
     for (l = 0; l < 400; l = l + 1) begin
       put_byte(2'd0, 15'(l * 80 + 3), 8'hFF);
       put_byte(2'd3, 15'(l * 80 + 3), 8'hFF);
     end
 
-    // Three frames of the game's split: A in the vertical blank, B after line 105's active
-    // dots, C after line 346's.
     for (f = 0; f < 3; f = f + 1) begin
       wait_at(VBL, 10'd0);
       write_table(2'd0);
@@ -386,7 +316,6 @@ module tb_pc9821_raster_palette;
       wait_at(SPLIT_C, HBL);
       write_table(2'd2);
     end
-    // Let the last frame's lines 347-399 be scanned.
     wait_at(VBL, 10'd0);
     last_frame = cap_f[399];
 
@@ -417,12 +346,6 @@ module tb_pc9821_raster_palette;
     // ---- the 16-colour ANALOGUE palette written mid-line, the machine's TOGGLE shape ----
     // The probe's TOGGLE phase sets entry 0 to grey (4,4,4) and then toggles its blue channel
     // alone (`out 0xAE`) inside a band of lines; the Xe10 shows dashes of (4,4,F) and (4,4,0)
-    // along each line, each one `out` long (docs/probes/XE10T-XE10-RASTER.TXT:27
-    // `P RASTER TOGGLE frames=283`; tools/hwprobe/xe10t/README.md: on the Xe10 "both palettes
-    // take a write at once"). So with entry 0 grey, B = F written at dot 100 of line ALINE and
-    // B = 0 at dot 400 (grey restored in the horizontal blank), the last frame's line ALINE
-    // shows grey 444444 at dot 60, 4444FF at dot 300 and 444400 at dot 600. A line-latched
-    // analogue palette shows grey at dot 300; a frame-latched one, grey everywhere.
     write_io(8'hA8, 8'h00);
     write_io(8'hAA, 8'h04);
     write_io(8'hAC, 8'h04);
@@ -455,16 +378,6 @@ module tb_pc9821_raster_palette;
       errors = errors + 1;
     end
 
-    // ---- the 8-colour DIGITAL palette, the machine's DTOGGLE shape ----
-    // 0x6A = 00 selects the digital mode; GVRAM is zero outside column 3, so every captured dot
-    // is digital entry 0, whose colour is 0xAE's bits 6-4 ({G,R,B} = bits 6/5/4). In each of
-    // three frames 0xAE is written 0x14 (entry 0 blue, entry 4 green - the probe's pair) at dot
-    // 100 of line 200 and 0x04 (entry 0 black) at dot 400 of the same line. The real Xe10 shows
-    // such a write inside the line it lands in (docs/probes/XE10T-XE10-RASTER.TXT:28
-    // `P RASTER DTOGGLE frames=283`, filmed as staggered blue/black dashes about one `out`
-    // long), so in the last frame dot 300 of line 200 is blue and dots 60 and 600 black. A
-    // frame-latched digital palette shows black at all three (the frame-boundary value is the
-    // last write, 0x04); a line-latched one shows black at dot 300 too.
     write_io(8'h6A, 8'h00);
     write_io(8'hAE, 8'h04);
     for (f = 0; f < 3; f = f + 1) begin
@@ -501,7 +414,6 @@ module tb_pc9821_raster_palette;
       $fatal(1, "TB_PC9821_RASTER_PALETTE: FAIL (%0d errors)", errors);
   end
 
-  // 800 plane stores and eight frames at 440 x 848 dots (about 18 ms each): far below 400 ms.
   initial begin
     #400_000_000;
     $fatal(1, "TB_PC9821_RASTER_PALETTE: TIMEOUT");

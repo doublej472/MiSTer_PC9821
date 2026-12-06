@@ -2,19 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // The FDC's own diagnostics reach the stall record's storage fields end to end: FST packs {IRQ, DRQ, st[2:0], x_st[2:0]} and reads 0x00 after reset, 0x08 mid-parameter, 0x01 waiting on the media's answer, 0x42 with a sector byte waiting on the DMA engine and 0x98 in the result phase with the interrupt raised; FCM carries the command byte's {MT, opcode}; FRS carries {res0, res1, res2, exec_st0} and reads the missing-sector error7 answer 40040000 (ST0 IC0 with ST1 ND, NP2kai readsector fdc.c:417-427); and FCH names the sector in flight {C, H, R, N} from the command's parameters 1..4, so a capture says where a floppy transfer stopped and why it stopped.
-//
-// WHY IT EXISTS. The FDC had NO telemetry at all: pc9821_fdc exported no diagnostic
-// output, so a floppy transfer that failed left nothing in a serial capture but the
-// generic IO/DR/IV port latch. The requirement is that when a floppy access misbehaves
-// the bitstream says WHY, so this bench pins the whole hop: the controller's real state
-// -> the new dbg taps -> pc9821_watchdog_msg's new FST/FCM/FRS/FCH record fields. The
-// state encodings asserted here are the module's own localparams (ST_IDLE..ST_RESULT,
-// X_IDLE..X_XFER) read out of the record, so a field that renders the wrong sub-field
-// fails here rather than decoding as a device fault months later.
-//
-// The record indices are read BY INDEX on purpose - FST_DIG0 and friends are held to
-// the formatter's ROM by tools/check_telemetry_contract.py, the same coordinate check
-// tb_pc9821_io_trace's IO= field carries.
+
 
 module tb_pc9821_fdc_dbg;
 
@@ -23,7 +11,7 @@ module tb_pc9821_fdc_dbg;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // The FDC: cs/addr/wr/rd are the 0x90/0x92/0x94 window, win_2dd = 0 (2HD door).
+
   reg cs = 0, wr = 0, rd = 0;
   reg [2:0] addr = 0;
   reg [7:0] din = 0;
@@ -41,7 +29,7 @@ module tb_pc9821_fdc_dbg;
   wire dma_drq;
   wire [7:0] dma_dout;
 
-  // The four taps this bench exists for.
+
   wire [7:0]  fdc_dbg_state;
   wire [7:0]  fdc_dbg_cmd;
   wire [31:0] fdc_dbg_result;
@@ -51,9 +39,9 @@ module tb_pc9821_fdc_dbg;
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(strap_2hd),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
-      // Unit 0 has media; the media ANSWER levels are this bench's stimulus.
+
       .media_present(4'b0001), .writeprotect(4'b0001),
-      // No media-change tag: this bench's mounts are not ready changes (pc9821_fdc's media_chg).
+
       .media_chg(4'd0), .frame_tick(1'b0),
       .media_req(media_req), .media_req_hdr(media_req_hdr),
       .media_unit(media_unit),
@@ -69,9 +57,7 @@ module tb_pc9821_fdc_dbg;
       .dbg_result(fdc_dbg_result), .dbg_chrn(fdc_dbg_chrn)
   );
 
-  // The watchdog formatter, fed ONLY the FDC taps; every other field is tied to zero
-  // (they are other benches' subjects). The record is a snapshot: the bench pulses
-  // snap and then reads the bytes, exactly pc9821_dbg_record's report accept.
+
   reg        msg_snap = 0;
   reg [15:0] msg_idx = 0;
   wire [7:0] msg_ch;
@@ -99,15 +85,13 @@ module tb_pc9821_fdc_dbg;
       .ch(msg_ch)
   );
 
-  // The record indices of the four fields' FIRST digit, in the 351-byte record. These
-  // are coordinates in two files (this bench and the formatter's ROM), so
-  // tools/check_telemetry_contract.py holds FST_DIG0 to the ROM's " FST=" anchor.
+
   localparam [15:0] FST_DIG0 = 16'd287;
   localparam [15:0] FCM_DIG0 = 16'd294;
   localparam [15:0] FRS_DIG0 = 16'd301;
   localparam [15:0] FCH_DIG0 = 16'd314;
 
-  // The bound: a stuck DUT cannot outlast this.
+
   initial begin
     #500_000_000;
     $fatal(1, "TB_PC9821_FDC_DBG: TIMEOUT (no verdict reached)");
@@ -121,25 +105,22 @@ module tb_pc9821_fdc_dbg;
     end
   endtask
 
-  // A READ DATA command's eight parameters (NP2kai's get_hdus/get_chrn):
-  // p0 = {hd, us}, p1..p4 = C, H, R, N, p5 = EOT, p6 = GPL, p7 = DTL. CHK-2 writes the
-  // command and the first two parameters; params_tail continues THAT command with the
-  // remaining six (the FSM counts eight total), and read_data_params starts a fresh one.
+  // READ DATA parameters (NP2kai get_hdus/get_chrn): p0 = {hd, us}, p1..p4 = C, H, R, N, p5 = EOT, p6 = GPL, p7 = DTL.
   task read_data_params_tail;
     begin
-      wr8(3'd1, 8'h00);   // H  = 0x00
-      wr8(3'd1, 8'h03);   // R  = 0x03
-      wr8(3'd1, 8'h02);   // N  = 0x02  (128 << N = 512-byte sector)
-      wr8(3'd1, 8'h03);   // EOT
-      wr8(3'd1, 8'h00);   // GPL
-      wr8(3'd1, 8'hFF);   // DTL
+      wr8(3'd1, 8'h00);
+      wr8(3'd1, 8'h03);
+      wr8(3'd1, 8'h02);
+      wr8(3'd1, 8'h03);
+      wr8(3'd1, 8'h00);
+      wr8(3'd1, 8'hFF);
     end
   endtask
 
   task read_data_params;
     begin
-      wr8(3'd1, 8'h00);   // us = 0, hd = 0
-      wr8(3'd1, 8'h12);   // C  = 0x12
+      wr8(3'd1, 8'h00);
+      wr8(3'd1, 8'h12);
       read_data_params_tail;
     end
   endtask
@@ -151,8 +132,7 @@ module tb_pc9821_fdc_dbg;
     end
   endtask
 
-  // Read n hex digits starting at dig0 and compare. Fail-fast: the first wrong digit
-  // names the field and the byte index, which is the coordinate the gate holds.
+
   task expect_field(input [15:0] dig0, input integer n, input [31:0] exp,
                     input [8*40-1:0] what);
     integer k;
@@ -173,8 +153,7 @@ module tb_pc9821_fdc_dbg;
     end
   endtask
 
-  // The labels sit at fixed indices too; a field that moved without its label would
-  // leave the two reading different bytes.
+
   task expect_lit(input [15:0] i, input [7:0] exp, input [8*40-1:0] what);
     begin
       msg_idx = i; #1;
@@ -191,7 +170,7 @@ module tb_pc9821_fdc_dbg;
     reset = 0;
     repeat (2) @(negedge clk);
 
-    // CHK-0: the labels are where the contract puts them (the four fields' names).
+
     expect_lit(16'd282, " ",  "FST label");
     expect_lit(16'd283, "F",  "FST label");
     expect_lit(16'd284, "S",  "FST label");
@@ -203,19 +182,14 @@ module tb_pc9821_fdc_dbg;
     expect_lit(16'd311, "C",  "FCH label");
     expect_lit(16'd312, "H",  "FCH label");
 
-    // CHK-1: the RESET state. st and x_st are both X_IDLE, no IRQ and no DRQ; the
-    // command byte is 0; the result word is res[0]=0x80 (the model's reset status,
-    // the empty SENSE INTERRUPT answer) with res[1..2] and exec_st0 zero; and no
-    // sector is in flight.
+
     snap;
     expect_field(FST_DIG0, 2, 32'h00, "reset: {IRQ,DRQ,st,x_st}");
     expect_field(FCM_DIG0, 2, 32'h00, "reset: {MT, opcode}");
     expect_field(FRS_DIG0, 8, 32'h80000000, "reset: {res0,res1,res2,exec_st0}");
     expect_field(FCH_DIG0, 8, 32'h00000000, "reset: {C,H,R,N}");
 
-    // CHK-2: MID-PARAMETER. A READ DATA with MT (0x86: MT=1, opcode 6) and two of its
-    // eight parameters in: the command byte is captured whole and the state byte shows
-    // ST_PARAM (1) with the data path still X_IDLE (0).
+
     wr8(3'd1, 8'h86);
     wr8(3'd1, 8'h00);
     wr8(3'd1, 8'h12);
@@ -223,12 +197,7 @@ module tb_pc9821_fdc_dbg;
     expect_field(FST_DIG0, 2, 32'h08, "mid-parameter: st=ST_PARAM, x_st=X_IDLE");
     expect_field(FCM_DIG0, 2, 32'h86, "mid-parameter: {MT=1, READ DATA}");
 
-    // CHK-3: AWAITING THE MEDIA. The last parameter takes the reference data path
-    // (media present): the command FSM drops to ST_IDLE and the data path sits in
-    // X_REQ until the media answers. The CHRN word carries the sector the command
-    // named, C/H/R/N from parameters 1..4, exactly the values on the media request
-    // pins (media_c/media_h/media_r/media_n).
-    // read_data_params_tail's six bytes are parameters 3..8 of the command CHK-2 opened.
+
     read_data_params_tail;
     repeat (3) @(negedge clk);
     snap;
@@ -239,31 +208,20 @@ module tb_pc9821_fdc_dbg;
       $fatal(1, "TB_PC9821_FDC_DBG: media request pins C=%02x R=%02x N=%02x, want 12/03/02",
              media_c, media_r, media_n);
 
-    // CHK-4: THE DMA-STALL SIGNATURE. The media says the byte is ready and nobody
-    // takes it: x_st moves to X_XFER and dma_drq rises, so the state byte reads 0x42
-    // - a floppy read that hangs on a DMA engine that never strobes shows EXACTLY
-    // this in a capture.
+
     media_rdy = 1;
     repeat (2) @(negedge clk);
     snap;
     expect_field(FST_DIG0, 2, 32'h42, "byte waiting on DMA: drq=1, x_st=X_XFER");
 
-    // CHK-5: the DOR controller reset (the machine's own recovery path, NP2kai
-    // fdcstatusreset) drops both FSMs back to idle: 0x00 again.
+    // NP2kai fdcstatusreset.
     wr8(3'd2, 8'h80);
     media_rdy = 0;
     repeat (2) @(negedge clk);
     snap;
     expect_field(FST_DIG0, 2, 32'h00, "DOR reset: both FSMs idle");
 
-    // CHK-6: THE ERROR RESULT. A fresh READ DATA (MT clear this time), then the media
-    // answers media_err (the missing-sector class): the model builds error7
-    // {ST0 = us|hd<<2|IC0 = 0x40, ST1 = ND = 0x04, ST2 = 0} (NP2kai readsector
-    // :417-427 / fdcsend_error7 :98-119) and raises the interrupt with the result
-    // phase. FRS reads 40040000 and FST reads 0x98 = {IRQ=1, DRQ=0, ST_RESULT=3,
-    // X_IDLE=0}.
-    // The answer comes at the controller's second index pulse (pc9821_fdc X_NDW): up to two
-    // revolutions of the 300 rpm spindle, 2/5 s of the module-default 50 MHz SYS_CLOCK_HZ.
+    // NP2kai readsector :417-427 / fdcsend_error7 :98-119: error7 {ST0 = 0x40, ST1 = ND = 0x04, ST2 = 0}.
     wr8(3'd1, 8'h06);
     read_data_params;
     media_err = 1;

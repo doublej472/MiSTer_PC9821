@@ -1,28 +1,14 @@
 `timescale 1ns/1ps
 
-// tb_pc9821_pcm86_irq_rearm - an acknowledged-then-refilled 86-PCM interrupt fires again.
-
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_PCM86_IRQ_REARM: an 86-PCM buffer-low interrupt that is acknowledged (0xA468 written with bit 4 clear) while the buffer is STILL at or below the 0xA46A threshold - so the flag re-latches, as NP2kai's pcm86_oa468 forces it - and then refilled, raises a NEW interrupt edge when the buffer drains back to the threshold: every armed threshold event is a fresh request, as NP2kai delivers it (sound/pcm86c.c pcm86_cb: `pcm86->irqflag = 1; ... pic_setirq(pcm86->irq);` once per write-armed reqirq), instead of the line staying high from the re-latch so the edge-triggered PIC never sees the next one and playback stalls; a first event from a low line still gives exactly one edge.
-//
-// ---- where the expectation comes from ----
-//   NP2kai cbus/pcm86io.c pcm86_oa468: the clear `if ((!(val & 0x10))) g_pcm86.irqflag = 0;`
-//     is followed by the Policenauts force `if (g_pcm86.virbuf <= g_pcm86.fifosize)
-//     g_pcm86.irqflag = 1;` - an acknowledge at a low level leaves the flag set.
-//   NP2kai sound/pcm86c.c pcm86_cb: each write-armed `reqirq` that finds
-//     `virbuf <= fifosize` does `pcm86->irqflag = 1; ... pic_setirq(pcm86->irq);` - a new
-//     PIC request per event, whatever irqflag already held.
-//   pc9821_pic.sv: `ir_set = ir_in & ~ir_prev` - only a rising edge requests.
-// FAIL-FIRST: before the fix the line stayed high from the re-latch through the refill and
-// the next threshold crossing, so the second interrupt never reached the PIC (1 edge, not 2).
+// TB_PC9821_PCM86_IRQ_REARM: the 86-PCM buffer-low flag (0xA468 bit 4) follows the real Xe10's IRQX L sequence (docs/probes/XAUTO2-XE10-PCMOVF.TXT IRQX L ia=98 c0=A0 c100=A0 c1ms=A0 w0..w10ms=A0 r0=B0 r1=A0 t2=23769): set as the draining count passes threshold-1 (one edge), a bit-4-clear write with the buffer still below the threshold clears it and it STAYS clear while the drain goes on and while a few bytes are written that keep the count below the threshold (NP2kai's re-latch, cbus/pcm86io.c:122-127, has no machine basis), bytes written while playing that carry the count up across threshold-1 set it again (a second edge), and after a clear the drain passing threshold-1 again sets it once more (a third edge); a set while the flag is still latched is a fresh request on the line (NP2kai sound/pcm86c.c pcm86_cb: `pcm86->irqflag = 1; ... pic_setirq(pcm86->irq);` per event), a one-cycle drop and a fourth edge, so the edge-triggered PIC sees every event.
 
 module tb_pc9821_pcm86_irq_rearm;
 
-  // 50 MHz, matching the core's SYS_FREQ (tb_pc9821_pcm86_bufrst's harness).
   localparam integer CLK_HZ = 50_000_000;
 
   reg clk = 0;
-  always #10 clk = ~clk;          // 20 ns period = 50 MHz
+  always #10 clk = ~clk;
 
   reg         reset = 1;
   reg  [15:0] io_addr = 0;
@@ -35,8 +21,6 @@ module tb_pc9821_pcm86_irq_rearm;
   wire        irq;
   wire [15:0] dbg_count;
 
-  // The sample buffer's SDRAM side (src/pcm86/pc9821_pcm86_buf.sv): the third
-  // port of the memory controller, which the bench stands in for.
   wire        sdram_valid, sdram_ready, sdram_write, sdram_resp_valid;
   wire [31:0] sdram_addr, sdram_din, sdram_dout;
   wire  [3:0] sdram_be;
@@ -73,8 +57,6 @@ module tb_pc9821_pcm86_irq_rearm;
     end
   endtask
 
-  // One device write. io_wr is high across exactly one posedge, which is the
-  // cycle the block samples.
   task automatic wr(input [15:0] portnum, input [7:0] data);
     begin
       @(negedge clk);
@@ -85,8 +67,6 @@ module tb_pc9821_pcm86_irq_rearm;
     end
   endtask
 
-  // Reads are answered from registers on the address alone (io_rd_wait is
-  // tied low), so sampling io_dout after the address settles is the read.
   task automatic rd(input [15:0] portnum, output [7:0] data);
     begin
       @(negedge clk);
@@ -97,13 +77,6 @@ module tb_pc9821_pcm86_irq_rearm;
     end
   endtask
 
-  // ---- the IRQ wire monitor -----------------------------------------------
-  // The wire is the interrupt the edge-latched PIC consumes (pc9821_pic.sv:178
-  // ir_set = ir_in & ~ir_prev), so the bench counts its RISING EDGES. The
-  // discipline that keeps both sides race-free: this monitor acts ONLY at
-  // posedges, while the stimulus drives the ports and reads the counter ONLY at
-  // negedges - every repeat(N)-then-assert block below re-aligns to a negedge
-  // first.
   localparam [15:0] P_FIFO = 16'h0A468;
   localparam [15:0] P_DAC  = 16'h0A46A;
   localparam [15:0] P_DATA = 16'h0A46C;
@@ -133,32 +106,52 @@ module tb_pc9821_pcm86_irq_rearm;
     reset = 0;
     repeat (50) @(posedge clk);
 
-    wr(P_FIFO, 8'h20);                     // IRQ enable, playback off, rate 0 (44.1 kHz)
-    wr(P_DAC, 8'h00);                      // threshold (0+1)<<7 = 128 bytes
-    wr(P_FIFO, 8'h00);                     // back to the DAC meaning, IRQ off
-    wr(P_DAC, 8'h32);                      // 16-bit stereo: 4 bytes per frame
-    fill(200);                             // above the threshold, arms the IRQ
+    wr(P_FIFO, 8'h20);
+    wr(P_DAC, 8'h00);
+    wr(P_FIFO, 8'h00);
+    wr(P_DAC, 8'h32);
+    fill(200);
     r0 = irq_rises;
-    wr(P_FIFO, 8'hA0);                     // play + IRQ enable, bit 4 clear
+    wr(P_FIFO, 8'hA0);
     // ==== CHECKS ====
     wait (irq === 1'b1);
     repeat (5) @(posedge clk);
     if (irq_rises - r0 != 1) fail("REARM_FIRST_EVENT: the first threshold crossing must give exactly one edge");
+    if (dbg_count > 16'd127) fail("REARM_FIRST_EVENT: the flag rose before the count passed 127");
 
-    // The ISR: acknowledge FIRST (the buffer is still at the threshold, so the flag
-    // re-latches), then refill above the threshold.
     wr(P_FIFO, 8'hA0);
     rd(P_FIFO, rb);
-    if (rb[4] !== 1'b1) fail("REARM_RELATCH: 0xA468 bit 4 did not re-latch at a low level (NP2kai force)");
+    if (rb[4] !== 1'b0 || irq !== 1'b0) fail("REARM_CLEAR_HOLDS: the clear below the threshold did not hold (IRQX L c0=A0)");
+    repeat (3 * 1134) @(posedge clk);
+    rd(P_FIFO, rb);
+    if (rb[4] !== 1'b0) fail("REARM_CLEAR_HOLDS: the flag returned while draining below the threshold (IRQX L c1ms=A0)");
+    fill(8);
+    if (dbg_count >= 16'd127) fail("REARM_SETUP: the short write lifted the buffer to the threshold");
+    rd(P_FIFO, rb);
+    if (rb[4] !== 1'b0) fail("REARM_WRITES_BELOW: bytes kept below the threshold set the flag (IRQX L w0=A0)");
+    if (irq_rises - r0 != 1) fail("REARM_WRITES_BELOW: an edge without a crossing");
+
     fill(200);
     if (dbg_count <= 16'd128) fail("REARM_SETUP: the refill did not lift the buffer over the threshold");
+    rd(P_FIFO, rb);
+    if (rb[4] !== 1'b1 || irq_rises - r0 != 2)
+      fail("REARM_WRITES_ACROSS: writes carrying the count over threshold-1 while playing did not set the flag (IRQX L r0=B0)");
+    wr(P_FIFO, 8'hA0);
+    rd(P_FIFO, rb);
+    if (rb[4] !== 1'b0) fail("REARM_WRITES_ACROSS: the clear above the threshold did not hold (IRQX L r1=A0)");
 
-    // Drain back to the threshold: a second request must reach the PIC as an edge.
-    wait (dbg_count <= 16'd128);
+    wait (dbg_count <= 16'd127);
     repeat (20) @(posedge clk);
-    if (irq_rises - r0 != 2) begin
+    if (irq_rises - r0 != 3) begin
       $display("edges seen: %0d", irq_rises - r0);
-      fail("REARM_SECOND_EVENT: the refilled buffer's next threshold crossing gave no new interrupt edge");
+      fail("REARM_DRAIN_AGAIN: the drain passing threshold-1 after the clear gave no new interrupt edge (IRQX L t2)");
+    end
+
+    fill(200);
+    repeat (5) @(posedge clk);
+    if (irq !== 1'b1 || irq_rises - r0 != 4) begin
+      $display("edges seen: %0d", irq_rises - r0);
+      fail("REARM_SET_WHILE_LATCHED: a crossing with the flag still latched was not a fresh edge");
     end
 
     // ==== VERDICT ====
@@ -176,11 +169,6 @@ module tb_pc9821_pcm86_irq_rearm;
 
 endmodule
 
-
-// pcm86_sdram_model: the SDRAM third-port handshake and a 32 KiB byte store, for the PCM86
-// benches. The buffer moved out of block RAM (src/pcm86/pc9821_pcm86_buf.sv), so each bench
-// supplies the SDRAM side. The real controller answers a read after its CAS latency; this
-// answers after one wait cycle, which is enough to exercise the request/valid handshake.
 module pcm86_sdram_model (
   input  wire        clk, reset,
   input  wire        valid,

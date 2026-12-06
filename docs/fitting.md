@@ -62,21 +62,62 @@ snapshot and argument logic. The `pll_hdmi` deploy gate (`--min-other-setup`, `-
 `--min-seeds`) is forwarded to the sweep on the host AND applied to the report fetched back, and
 the run exits nonzero when either fails, so a remote sweep is judged exactly like a local one.
 Needs keys-only ssh, python3, rsync and the container runtime on the
-host (`--remote-env CONTAINER_RUNTIME=docker`). Local fits obey the machine ceiling the same way:
+host (`--remote-env CONTAINER_RUNTIME=docker`).
+
+When both machines mount the same network directory at the same path, `--shared-dir <dir>` (or
+`FIT_SHARED_DIR`) puts the run in `<dir>/<run-id>/`: the snapshot becomes a local copy into
+`<dir>/<run-id>/tree` (still the run's own frozen tree), the host fits into `<dir>/<run-id>/sweep`,
+and fetch copies nothing: `.build/remote-fit/<run-id>` becomes a symlink to that sweep, so every
+tool that reads seeds there works unchanged, and the same deploy-file check runs on it. Before
+copying, `run` writes a token into the run directory and stops unless the host reads it back,
+so a path the host does not share fails before any fit starts. Local fits obey the machine ceiling the same way:
 `FIT_SLOT_DIR=<dir> FIT_SLOT_MAX=3 python3 tools/seed_sweep.py ...`.
 
 ## Timing and area facts
 
 [`docs/timing.md`](timing.md) records where the clk_sys critical paths are (the CPU's
-datapath; the platform cones sit behind it), the landed zero-cycle cuts and why no further one is
+datapath; the platform cones sit behind it), the zero-cycle cuts taken and why no further one is
 worth taking, and the path-census tools (`tools/timing/`, run as `QUARTUS_POST_STA_TCL` in a fit).
 
-- **Every build runs past timing closure.** The worst cones carry ~17.2-17.8 ns of data, about
-  54-55 MHz of real closure, and `base` runs at 90 MHz. On the current tree the 90 MHz build's
-  clk_sys slack lands at -4.85 to -5.90 ns over 6 seeds (2026-10-28 sweep); 95 MHz seeds were
+- **Every build runs past timing closure.** `base` runs at 90 MHz (11.11 ns) and its clk_sys
+  slack lands at -5.31 to -5.72 ns over the 11 placed seeds of the round-4 sweep
+  (`z486-round4-37551534`): the slowest paths need
+  16.4-16.8 ns, about 59-61 MHz of real closure. 95 MHz seeds were
   hardware-clean but closer to the margin, and 100 MHz is seed-dependent (one of its seeds
   GP-faults a game). Past about -8 ns a sweep's STA ranking is a shortlist for hardware testing, not a
   verdict.
+- **Fit against the real period; a fitter-only target in either direction is worse.** Two
+  12-seed sweeps of one tree (seeds 1-12) kept `quartus_sta`
+  on the real 90 MHz and changed only what `quartus_fit` saw, through an SDC block guarded by
+  `$::TimeQuestInfo(nameofexecutable) eq "quartus_fit"`. Against the plain fit (clk_sys mean
+  -5.049 ns, median -5.119, 11/12 seeds above the `pll_hdmi` floor): clk_sys -> clk_sys held to
+  16.0 ns (`set_max_delay`, a reachable target) gave mean -5.300, median -5.31, 8/12 above the
+  floor, worse on 10 of 12 seeds; 1.0 ns of added setup uncertainty (`set_clock_uncertainty
+  -add`, about 99 MHz) gave mean -5.759, median -5.346, 8/12 above the floor, worse on 10 of 12,
+  with two seeds at -7.4 and -9.1 ns. The placer already pulls the critical cones as tight as the
+  full device allows at 90 MHz; less pressure lets them spread, and more pressure costs clk_sys
+  and the `pll_hdmi` margin together. Runs `tim-relax-1300327c-20261123-155247` and `tim-over-834b54ef-20261123-175257`.
+- **A small logic change can move clk_sys by placement alone.** One z486 re-vendor (`ba69b96`,
+  three lockstep fixes) moved the 8-seed clk_sys mean from -5.03 to -5.57 ns (median
+  -5.11 to -5.56). Synthesis adds only 56 ALUTs and 33 registers; the rest of the fitted growth
+  is register duplication. A path census of the worst 4000 clk_sys paths contains no logic of
+  the three fixes: the worst paths are the same `data_unit` cones as before (shifter, sigma, the
+  GPR write merge, the EFLAGS forward). Taking out one fix at a time recovers 0.1-0.3 ns of the
+  mean, and no single fix accounts for the loss. At ~97 % fill the extra logic moves the
+  placement of the existing critical cones. The remedy is the pipelining and area work in
+  [`trade-candidates.md`](trade-candidates.md), not undoing the fixes.
+- **Register retiming is off** (`PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF` in every profile).
+  The fitter's retiming pass gains nothing on this design and can cost the device: on one netlist
+  it reported 0 ps and moved 186 registers, and on the next (the MT32-Pi link, ~240 ALMs of new
+  logic) it reported 85 ps and moved ~4,900 registers inside the unchanged CPU (synthesis
+  identical: 8,013 CPU registers in both), taking the fit from ~40,000 to ~41,550 ALMs (99 %).
+  Three of six seeds then did not fit and none cleared the `pll_hdmi` floor
+  (`rc-mt32-d243eada-20261204-121707`). The same tree with retiming off
+  (`rc-mt32-noret-f04c09d1-20261204-150850`) fitted 6/6 at 40,080-40,914 ALMs, 5/6 above the
+  floor, clk_sys median -5.573 ns against -5.711 for the previous tree's six seeds, and no check
+  worse at any corner. `PRESERVE_REGISTER` on the CPU, the per-entity alternative, does not fit
+  (136,233 combinational nodes against the device's 83,820): it also stops synthesis removing
+  the CPU's redundant registers.
 - **Never quote a single fit.** The placer's noise floor is about 1 ns of WNS and ~30-50 LABs
   over seeds of unchanged source, so a small area or timing question needs a seed sweep per side.
   A one-fit delta must be labelled as such.
@@ -92,6 +133,10 @@ worth taking, and the path-census tools (`tools/timing/`, run as `QUARTUS_POST_S
   - **`pll_hdmi` TNS < -5 ns is a caution.** The one hardware-confirmed wedge is TNS -23.1, but
     a WNS inside the floor can still carry a failing cluster (-0.333/TNS -11.0 has never been
     hardware-tested). Prefer a seed with TNS 0; do not quote TNS as a proven mechanism.
+  - **The floor is read at the slow 100 C model** (`metrics.json`, the STA summary). The slow
+    -40 C model is up to ~0.3 ns worse on `pll_hdmi` (a seed at +0.264 ns reads -0.014 ns there,
+    and four seeds at -0.17 to -0.30 ns read -0.45 to -0.54 ns). The board runs at room
+    temperature with the FPGA cooled, and the project keeps the device's full operating range.
   - **Judge a change on 6 seeds per side minimum**, same profile/clock, both sides fitted in
     the same session on the same host: accept it only if mean and worst `other_setup` are within
     0.2 ns of the baseline, the count clearing the floor does not drop, and no new seed falls
@@ -121,8 +166,7 @@ worth taking, and the path-census tools (`tools/timing/`, run as `QUARTUS_POST_S
   0-wedge control sat at -0.088 (four-corner STA separated none of them). Among seeds that clear
   the floor, deploy only one that passes `tools/mister_load_loop.py --build X=<rbf> --build
   B=<known-good rbf> --loads 10 --block 1 --menu-every 2 --reboot-on-wedge --go` on each of two
-  cards with 0 wedges in X's 20 loads. This is a stability check, not a wedge-rate measurement (the
-  maintainer's standard since 2026-10-30): a 2.5 % build still passes it 60 % of the time, so a build
+  cards with 0 wedges in X's 20 loads. This is a stability check, not a wedge-rate measurement: a 2.5 % build still passes it 60 % of the time, so a build
   suspected of wedging (a floor-marginal `pll_hdmi`, or a wedge seen in use) gets a longer screen,
   e.g. `--loads 50` per card (8 % for that build). A
   regression run loads a core a few times and cannot see this fault. A wedge is a verdict on the RBF

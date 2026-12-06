@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Shared ordered source list for Verilator full-system PC-9821 benches.
-# The caller must run from the repository root.
-#
-# src/z486 is vendored with the local patch already applied.
 Z=src/z486
 X=$Z/x87
 PC9821_Z486_RTL=(
@@ -72,9 +68,9 @@ PC9821_Z486_RTL=(
   src/pc9821/core/pc9821_raster_reseed.sv
   src/pc9821/core/pc9821_system.sv
   src/pc9821/audio/pc9821_snd86_join.sv
-  # PC-9801-86 sound (vendored YM2608 OPNA + glue).
+  src/pc9821/audio/pc9821_mt32pi_link.sv
+  src/pc9821/audio/pc9821_adpcmb_ram.sv
   src/opna/pc9821_opna.sv
-  # PC-9801-86 sound: the 86-PCM block, the card's other device.
   src/pcm86/pc9821_pcm86.sv
   src/pcm86/pc9821_pcm86_buf.sv
   src/opna/jtopna.v

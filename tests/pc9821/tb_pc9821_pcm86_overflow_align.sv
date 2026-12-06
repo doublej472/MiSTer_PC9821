@@ -1,27 +1,14 @@
 `timescale 1ns/1ps
 
-// tb_pc9821_pcm86_overflow_align - an overfilled 86-PCM buffer stays frame-aligned.
-
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_PCM86_OVERFLOW_ALIGN: overfilling the 86-PCM's 32 KiB buffer by a byte count that is not a whole frame keeps the drain FRAME-ALIGNED: the read pointer slips in NP2kai's 4-byte groups (cbus/pcm86io.c pcm86_oa46c: `g_pcm86.realbuf -= 4; g_pcm86.readpos = (g_pcm86.readpos + 4) & PCM86_BUFMSK;`), a multiple of every format's frame size, so after a 16-bit-stereo buffer is overfilled by 2 bytes every played frame still takes its left sample from a frame's first two bytes and its right sample from its last two - never the 1-byte slip that swaps channels and splits samples for the rest of the session.
-//
-// ---- where the expectation comes from ----
-//   NP2kai cbus/pcm86io.c pcm86_oa46c: on `realbuf >= PCM86_REALBUFSIZE` it does
-//     `g_pcm86.realbuf -= 4; g_pcm86.readpos = (g_pcm86.readpos + 4) & PCM86_BUFMSK;` (the
-//     comment on its disabled twin says "align4"): the read side drops whole 4-byte groups.
-//   NP2kai sound/pcm86g.c pcm86stereo16: a frame is PCM86GET16 left then PCM86GET16 right,
-//     high byte first.
-// FAIL-FIRST: before the fix the read pointer slipped ONE byte per overflow write, so after a
-// 2-byte overfill the left output took the right sample of one frame (0x21xx) and the right
-// output the left sample of the next.
+// TB_PC9821_PCM86_OVERFLOW_ALIGN: bytes written to the 86-PCM FIFO past full overwrite the OLDEST unplayed bytes of its 32 KiB ring and play FIRST, and again LAST once the ring wraps, as on the real PC-9821Xe10's line out (docs/probes/XAUTO2-XE10-PCMAUD-ring.txt: RING32K fits d = 2, 4, 8, 64 and 1024 at the d = 0 floor, both reps, every other model's head residual 20x or more above it): in 16-bit stereo (0xA46A = B0, 4134 Hz in the capture) 32768 bytes S then d bytes M play as M[0:d] + S[d:] + M[0:d], whole frames only: for d = 64 the 8208 frames are the 16 marker frames, frames 16..8191 of S and the 16 marker frames again, every left word from a frame's first two bytes and every right word from its last two; for d = 2 the first frame is the new left word with S's own right word and the next 8191 are S's frames 1..8191 (the 2 bytes left over never make a frame). FAIL-FIRST: NP2kai's 4-byte slip at full (cbus/pcm86io.c pcm86_oa46c) plays S[4 ceil(d/4):] + M (CORE-SLIP4) and fails both rows. Odd d is a known gap: the capture's RING32K-PAIR fit (d = 1, 3, 5) shows a trailing odd byte counted but not stored, which the core does not model.
 
 module tb_pc9821_pcm86_overflow_align;
 
-  // 50 MHz, matching the core's SYS_FREQ (tb_pc9821_pcm86_bufrst's harness).
-  localparam integer CLK_HZ = 50_000_000;
+  localparam integer CLK_HZ = 4_000_000;
 
   reg clk = 0;
-  always #10 clk = ~clk;          // 20 ns period = 50 MHz
+  always #125 clk = ~clk;
 
   reg         reset = 1;
   reg  [15:0] io_addr = 0;
@@ -34,8 +21,6 @@ module tb_pc9821_pcm86_overflow_align;
   wire        irq;
   wire [15:0] dbg_count;
 
-  // The sample buffer's SDRAM side (src/pcm86/pc9821_pcm86_buf.sv): the third
-  // port of the memory controller, which the bench stands in for.
   wire        sdram_valid, sdram_ready, sdram_write, sdram_resp_valid;
   wire [31:0] sdram_addr, sdram_din, sdram_dout;
   wire  [3:0] sdram_be;
@@ -72,8 +57,6 @@ module tb_pc9821_pcm86_overflow_align;
     end
   endtask
 
-  // One device write. io_wr is high across exactly one posedge, which is the
-  // cycle the block samples.
   task automatic wr(input [15:0] portnum, input [7:0] data);
     begin
       @(negedge clk);
@@ -84,8 +67,6 @@ module tb_pc9821_pcm86_overflow_align;
     end
   endtask
 
-  // Reads are answered from registers on the address alone (io_rd_wait is
-  // tied low), so sampling io_dout after the address settles is the read.
   task automatic rd(input [15:0] portnum, output [7:0] data);
     begin
       @(negedge clk);
@@ -96,38 +77,12 @@ module tb_pc9821_pcm86_overflow_align;
     end
   endtask
 
-  // ---- the IRQ wire monitor -----------------------------------------------
-  // The wire is the interrupt the edge-latched PIC consumes (pc9821_pic.sv:178
-  // ir_set = ir_in & ~ir_prev), so the bench counts RISING EDGES, falling
-  // edges, and high cycles inside a stimulus-opened mask window. The
-  // discipline that keeps both sides race-free: this monitor acts ONLY at
-  // posedges, while the stimulus drives the ports, opens/closes mask_window
-  // and reads these counters ONLY at negedges - every repeat(N)-then-assert
-  // block below re-aligns to a negedge first.
   localparam [15:0] P_FIFO = 16'h0A468;
   localparam [15:0] P_DAC  = 16'h0A46A;
   localparam [15:0] P_DATA = 16'h0A46C;
 
-  reg     irq_q = 1'b0;
-  reg     mask_window = 1'b0;
-  integer irq_rises = 0, irq_falls = 0, masked_high = 0;
-  always @(posedge clk) begin
-    if (irq && !irq_q) irq_rises = irq_rises + 1;
-    if (!irq && irq_q) irq_falls = irq_falls + 1;
-    // masked_high is PER WINDOW: zero while the window is shut (the stimulus
-    // opens it at a negedge, after the masking write has settled), so it counts
-    // only cycles the wire is high INSIDE the current window.
-    if (!mask_window) masked_high = 0;
-    else if (irq)     masked_high = masked_high + 1;
-    irq_q <= irq;
-  end
+  integer n, f, nfr;
 
-
-  integer n;
-  integer f;
-
-  // A 0xA46C byte the way pc9821_iobus delivers it: the access is HELD while the buffer's
-  // write FIFO back-pressures (io_wr_wait), so no byte is lost to a full FIFO.
   task automatic wr_data(input [7:0] data);
     begin
       @(negedge clk);
@@ -140,6 +95,63 @@ module tb_pc9821_pcm86_overflow_align;
     end
   endtask
 
+  // S frame f: L = 0x2000 | f, R = 0x4000 | f; M frame m: L = 0xC000 | m, R = 0xE000 | m.
+  task automatic fill_s;
+    begin
+      for (f = 0; f < 8192; f = f + 1) begin
+        wr_data({3'b001, f[12:8]}); wr_data(f[7:0]);
+        wr_data({3'b010, f[12:8]}); wr_data(f[7:0]);
+      end
+    end
+  endtask
+
+  function automatic [7:0] m_byte(input integer j);
+    reg [15:0] w;
+    begin
+      w = (j % 4 < 2) ? (16'hC000 | 16'(j / 4)) : (16'hE000 | 16'(j / 4));
+      m_byte = (j % 2 == 0) ? w[15:8] : w[7:0];
+    end
+  endfunction
+
+  // the frames played, in order, until 0xA466 reads empty
+  reg [15:0] got_l [0:8299];
+  reg [15:0] got_r [0:8299];
+  reg        mon = 1'b0;
+  integer    got_n = 0;
+  always @(posedge clk) begin
+    if (mon && dut.dstate == 2'd3 && got_n < 8300) begin
+      #1;
+      got_l[got_n] = snd_l;
+      got_r[got_n] = snd_r;
+      got_n = got_n + 1;
+    end
+  end
+
+  task automatic play_all;
+    reg [7:0] st;
+    begin
+      got_n = 0;
+      mon = 1'b1;
+      wr(P_FIFO, 8'h80);
+      st = 8'h00;
+      n = 0;
+      while (!st[6] && n < 1_200_000) begin rd(16'h0A466, st); n = n + 2; end
+      repeat (200) @(posedge clk);
+      mon = 1'b0;
+      wr(P_FIFO, 8'h00);
+    end
+  endtask
+
+  task automatic expect_frame(input integer k, input [15:0] l, input [15:0] r);
+    begin
+      if (got_l[k] !== l || got_r[k] !== r) begin
+        if (errors < 8)
+          $display("frame %0d: L=%04x R=%04x, the Xe10 plays L=%04x R=%04x", k, got_l[k], got_r[k], l, r);
+        errors = errors + 1;
+      end
+    end
+  endtask
+
   // ==== STIMULUS ====
   initial begin
     repeat (3) @(posedge clk);
@@ -147,26 +159,33 @@ module tb_pc9821_pcm86_overflow_align;
     reset = 0;
     repeat (50) @(posedge clk);
 
-    wr(P_FIFO, 8'h00);                     // playback off, IRQ off, rate 0
-    wr(P_DAC, 8'h32);                      // 16-bit stereo
-    wr(16'h0A466, 8'hA0);                  // volume 15 (vol5 = ~0)
-    // 8192 frames fill the 32 KiB buffer exactly, then 2 more bytes overfill it.
-    for (f = 0; f < 8192 + 1; f = f + 1) begin
-      wr_data(8'h11); wr_data(f[7:0]);          // left  = 0x11xx
-      if (f < 8192) begin
-        wr_data(8'h21); wr_data(f[7:0]);        // right = 0x21xx
-      end
-    end
-    wr(P_FIFO, 8'h80);                     // play
-
+    // d = 64
+    wr(P_FIFO, 8'h00); wr(P_FIFO, 8'h08); wr(P_FIFO, 8'h00);
+    wr(P_DAC, 8'hB0);
+    fill_s();
+    for (n = 0; n < 64; n = n + 1) wr_data(m_byte(n));
+    play_all();
     // ==== CHECKS ====
-    for (n = 0; n < 6; n = n + 1) begin
-      repeat (1200) @(posedge clk);
-      if (snd_l[15:12] !== 4'h1 || snd_r[15:12] !== 4'h2) begin
-        $display("frame %0d: L=%04x R=%04x", n, snd_l, snd_r);
-        fail("OVERFLOW_ALIGN: a played frame is not frame-aligned after the overfill");
-      end
+    if (got_n != 8208) begin
+      $display("d=64: %0d frames played, the Xe10 plays 8208", got_n);
+      fail("OVERFLOW_ALIGN d=64: the frame count is not 8192 + 64/4");
     end
+    for (n = 0; n < 16; n = n + 1) expect_frame(n, 16'hC000 | 16'(n), 16'hE000 | 16'(n));
+    for (n = 16; n < 8192; n = n + 1) expect_frame(n, 16'h2000 | 16'(n), 16'h4000 | 16'(n));
+    for (n = 0; n < 16; n = n + 1) expect_frame(8192 + n, 16'hC000 | 16'(n), 16'hE000 | 16'(n));
+
+    // d = 2
+    wr(P_FIFO, 8'h00); wr(P_FIFO, 8'h08); wr(P_FIFO, 8'h00);
+    wr(P_DAC, 8'hB0);
+    fill_s();
+    wr_data(8'hC0); wr_data(8'h00);
+    play_all();
+    if (got_n != 8192) begin
+      $display("d=2: %0d frames played, the Xe10 plays 8192", got_n);
+      fail("OVERFLOW_ALIGN d=2: the frame count is not 8192");
+    end
+    expect_frame(0, 16'hC000, 16'h4000);
+    for (n = 1; n < 8192; n = n + 1) expect_frame(n, 16'h2000 | 16'(n), 16'h4000 | 16'(n));
 
     // ==== VERDICT ====
     if (errors == 0) begin
@@ -177,7 +196,7 @@ module tb_pc9821_pcm86_overflow_align;
   end
 
   initial begin
-    #50_000_000;
+    #2_000_000_000;
     $fatal(1, "TB_PC9821_PCM86_OVERFLOW_ALIGN: TIMEOUT");
   end
 

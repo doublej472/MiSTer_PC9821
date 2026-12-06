@@ -2,21 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_EGC_CACHE_FUZZ: a seeded, reproducible fuzz (seed 0xC0DEC0DE, 200 sequences of 16-64 steps, xorshift32) of the GVRAM's three CPU clients - the posted EGC write, the GRCG and the plain plane path - and the GVRAM's per-word fallback walk, over the block-RAM GVRAM array (the 8-slot write-combining buffer this bench was written for is gone). It drives randomized sequences of non-overlapping EGC, GRCG and plain reads and writes (each step waits for every client to go idle, so the ORDER is randomized, not the overlap) over random page-0/page-1 addresses with random byte enables, widths and posted-write-then-read-own-word shapes, checks every plain and GRCG read against a byte-exact golden image as it returns, holds every EGC store to NP2kai's WS_CPU datum (the CPU byte or word on every plane, memegc.c egc_opeb/egc_opew default) through both the EGC and the plain reader, requires the stream to enter the fallback walk (u_arb.m_mode), and after EVERY sequence compares the WHOLE 256 KiB GVRAM array against that golden, so a lost or misplaced write cannot hide.
-//
-// WHY THIS EXISTS. An earlier review probed the GVRAM's write-combining buffer with 17 hand-named
-// cases and found zero mismatches; this bench was the adversarial half of that result, a seeded
-// random stream that mixes the clients and the widths. The buffer has since been removed (the
-// GVRAM is block RAM, each store its own access) and the buffer-era shapes (dirty eviction, stale
-// over-fetch, buffer seed) went with it. NOTE THE SCOPE: op() waits for every client to go idle
-// before the next step, so the accesses never overlap in time - the fuzz randomizes the ORDER,
-// widths, lanes and clients of non-overlapping accesses. Reproducibility is the contract - the seed
-// is printed, the RNG is xorshift32, and a mismatch dumps every op of the failing sequence with the
-// expected-vs-actual bytes.
-//
-// THE ORACLE. Plain and GRCG writes have a deterministic byte effect and drive the golden exactly.
-// The EGC stores are WS_CPU stores with every plane enabled and a full mask, whose datum NP2kai
-// fixes (memegc.c egc_opeb/egc_opew `default`: the CPU byte or word on every plane), so they drive
-// the golden exactly too, and both the EGC reader and the plain reader are held to it.
+// Oracle: NP2kai mem/memegc.c egc_opeb/egc_opew `default` (WS_CPU store writes the CPU byte or word on every plane).
 
 `default_nettype none
 
@@ -25,7 +11,7 @@ module tb_pc9821_egc_cache_fuzz;
   localparam integer ACCEPT_LAT = 2;
   localparam integer WRITE_LAT  = 2;
   localparam [31:0] SEED        = 32'hC0DE_C0DE;
-  localparam integer NSEQ       = 200;   // randomized sequences
+  localparam integer NSEQ       = 200;
   localparam integer MIN_STEPS  = 16;
   localparam integer MAX_STEPS  = 64;
 
@@ -63,7 +49,6 @@ module tb_pc9821_egc_cache_fuzz;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
 
-
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
       .access_page(access_page),
@@ -83,9 +68,6 @@ module tb_pc9821_egc_cache_fuzz;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  
-
-  // ---- the golden image: the plane byte at (page, plane, plane offset) ----
   reg [7:0] gold [0:262143];
   function integer gi(input integer pg, input integer pl, input integer off);
     gi = ((pg * 32768) + off) * 4 + pl;
@@ -93,8 +75,6 @@ module tb_pc9821_egc_cache_fuzz;
 
   integer errors = 0;
   integer checks = 0;
-  // Entries into the GVRAM's per-word fallback walk (u_arb.m_mode rising): the claim names the walk,
-  // so a stream that never reaches it fails rather than passing vacuously.
   integer walk_entries = 0;
   reg     m_mode_q = 1'b0;
   always @(posedge clk) begin
@@ -102,7 +82,6 @@ module tb_pc9821_egc_cache_fuzz;
     m_mode_q <= dut.u_arb.m_mode;
   end
 
-  // ---- the reproducible PRNG: xorshift32, seeded once; every step is a function of it ----
   reg [31:0] rng;
   function [31:0] rnd;
     begin
@@ -113,7 +92,6 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endfunction
 
-  // ---- the failing sequence's log, so a mismatch is reproducible from the seed ----
   integer cur_seq = 0, cur_step = 0, cur_op = 0;
   integer log_n = 0, log_op [0:127], log_pg [0:127], log_pl [0:127], log_off [0:127];
   reg [31:0] log_dat [0:127];
@@ -160,21 +138,15 @@ module tb_pc9821_egc_cache_fuzz;
   endtask
 
   // ==== STIMULUS ====
-  // One CPU access. `egc` routes it to the EGC (a SHIFT_CPU load when it is a load, a WS_CPU
-  // store when it is a store); otherwise the plain path owns it. The handshake is the real one.
-  // The load's mode is SHIFT_CPU (0x0400) rather than COMPAREREAD (0x2000): NP2kai returns
-  // `mem[ad + planead[pl]]` for it (mem/memegc.c:1091-1098), the same plane datum this bench
-  // checks against the plain reader -- whereas the machine compares in the PAT mode too, so
-  // COMPAREREAD returns a colour-key MASK and cannot observe a plane at all (EGCREAD.CSV
-  // RD22_PATSEL; pc9821_egc.sv's ope_cmprd). The read-plane selector follows the window so the
-  // datum is the plane the access addressed.
+  // The load is SHIFT_CPU, not COMPAREREAD: NP2kai mem/memegc.c:1091-1098 returns `mem[ad + planead[pl]]`; COMPAREREAD
+  // in PAT mode returns a colour-key mask (EGCREAD.CSV RD22_PATSEL).
   task automatic op(input pg, input [1:0] plane, input [14:0] off, input [31:0] din,
                     input [3:0] be, input wr, input egc, output [31:0] dout);
     begin
       @(negedge clk);
       access_page = pg;
       egc_gate    = egc;
-      egc_ope     = wr ? 16'h0000 : 16'h0400;   // WS_CPU store / SHIFT_CPU load
+      egc_ope     = wr ? 16'h0000 : 16'h0400;
       egc_fgbg    = {6'h00, plane[1:0], 6'h00, plane[1:0]};
       win_plane   = plane;
       win_offset  = off;
@@ -183,12 +155,6 @@ module tb_pc9821_egc_cache_fuzz;
       cpu_write   = wr;
       cpu_valid   = 1'b1;
       while (!cpu_ready) @(negedge clk);
-      // Released at the ready edge (z486's shape, src/z486/bus_unit.sv:348-350 `ext_valid_r <= 1'b0`),
-      // before the pipelined produce's response cycle - held into it, the S_IDLE accept
-      // takes the request twice. Read values are unchanged (EGCREAD.CSV / the machine vectors).
-      // `egc_gate` is the machine's EGC arming level (0x6A num 2 AND 0x7C bit 7), not a per-access
-      // signal: it is held through the response and released after it.
-      // The negedge below is the old release's own wait, kept so the +1 stays in the cadence.
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'hF;
       dout = 32'd0;
       if (!wr) begin
@@ -197,12 +163,6 @@ module tb_pc9821_egc_cache_fuzz;
       end
       @(negedge clk);
       egc_gate = 1'b0;
-      // THE DEVICE IS DONE when it will take the NEXT access: every owner back in its idle state
-      // AND the GVRAM's own acceptance period spent. pc9821_gvram_arb's GVRAM_PERIODS prices a
-      // GVRAM access at the machine's own per-operation TIME, so a step that returned while the
-      // period was still running would leave that operation's array work to land in the NEXT
-      // step's window - which is exactly what the sequence-end image check saw (the
-      // accept-and-decouple is unaffected: the store's ready still pulses at its accept).
       while ((dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) || (dut.u_arb.gstate != 3'd0) ||
              dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) || (dut.u_grcg.gstate != 4'd0) ||
              (dut.u_arb.hold_left != 16'd0)) @(negedge clk);
@@ -210,7 +170,6 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  // One plain-path byte store/load at a column (the shape every plane window uses).
   task automatic put_byte(input integer pg, input [1:0] pl, input [14:0] off,
                           input [7:0] val);
     reg [31:0] d;
@@ -229,8 +188,6 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  // A partial plain store with an arbitrary byte-enable: lane k writes plane pl at base+k. This
-  // is the partial-store shape.
   task automatic plain_write_be(input integer pg, input [1:0] pl, input [14:0] base,
                                 input [31:0] dat, input [3:0] be);
     reg [31:0] sink;
@@ -267,8 +224,6 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  // A line load: 16 consecutive plane offsets of ONE plane, gathered from the route's four
-  // word beats in order (beat N = line word N).
   task automatic line_read(input integer pg, input [1:0] pl, input [14:0] base,
                            input [8*70-1:0] tag);
     integer k;
@@ -286,8 +241,6 @@ module tb_pc9821_egc_cache_fuzz;
       @(negedge clk);
       cpu_valid = 1'b0; cpu_line_read = 1'b0;
       #1;
-      // The four word beats stream through the walk (P3): gather them in order, beat N into
-      // line word N exactly as the L1 does.
       d = 128'd0;
       for (k = 0; k < 4; k = k + 1) begin
         while (!cpu_line_word_valid) begin @(posedge clk); #1; end
@@ -300,13 +253,7 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  // An EGC store's DATUM is NP2kai's: the stores here run WS_CPU (ope 0x0000, so ope&0x1800 is
-  // neither 0x0800 nor 0x1000) with every plane enabled (0x4A0 = 0x0000) and mask 0xFFFF, and
-  // memegc.c's egc_opeb / egc_opew `default` case then writes the CPU byte / word itself to every
-  // plane (pc9821_egc_ref.sv egc_opeb/egc_opew `default:` dqw[p] = value; the word's mask2 ANDs a
-  // srcmask the re-arm just reset to 0xFFFF). So the golden is set to that datum FIRST and both
-  // readers are held to it: the EGC reader (behind the posted store) and then the plain reader.
-  // A dropped, misplaced or wrong-datum EGC store fails here, not only a reader disagreement.
+  // Golden datum: NP2kai memegc.c egc_opeb/egc_opew `default` writes the CPU byte/word to every plane.
   task automatic egc_store_chk(input integer pg, input [1:0] pl, input [14:0] off,
                                input [7:0] want, input [8*70-1:0] tag);
     reg [31:0] d;
@@ -383,7 +330,6 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  // An EGC word store (be 0011 at a dword base): the CPU word lands on every plane.
   task automatic egc_put_word(input integer pg, input [14:0] off, input [15:0] data);
     reg [31:0] d;
     integer pp;
@@ -397,8 +343,6 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  // A GRCG store with a PARTIAL plane mask (active-high enable): only the enabled planes take the
-  // tile, the partial-byte / full-word-hit store shape.
   task automatic grcg_put_mask(input integer pg, input [14:0] off, input [7:0] tile,
                                input [3:0] pmask);
     reg [31:0] d;
@@ -426,7 +370,6 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  // A GRCG TDW store: mode bit 7 set, all four planes enabled -> ONE full-word store per CPU lane.
   task automatic grcg_put(input integer pg, input [15:0] addr_off, input [7:0] tile);
     reg [31:0] sink;
     integer k;
@@ -457,9 +400,6 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  // A GRCG RMW store: the GRCG READS the column first - through the GVRAM's own read path - and
-  // writes back (old & ~data) | (tile & data). A stale read
-  // corrupts the merge, so the golden is computed byte by byte from the current golden.
   task automatic grcg_rmw(input integer pg, input [14:0] off, input [7:0] tile,
                           input [3:0] pmask, input [7:0] din);
     reg [31:0] d;
@@ -487,7 +427,6 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  // A raster line tick between sequences (the write-combining buffer it once flushed is gone).
   task automatic line_tick;
     begin
       @(negedge clk); scan_line_tick = 1'b1; @(negedge clk); scan_line_tick = 1'b0;
@@ -495,9 +434,6 @@ module tb_pc9821_egc_cache_fuzz;
     end
   endtask
 
-  // The whole GVRAM array against the golden model.
-  // The GVRAM array is four byte-lane M10K arrays (a synthesis decision), so a word's
-  // byte `pl` is lane `pl` of the word at `w`.
   function [7:0] gvmem_byte(input [15:0] w, input [1:0] pl);
     case (pl)
       2'd0: gvmem_byte = dut.u_gmem.mem0[w];
@@ -530,8 +466,6 @@ module tb_pc9821_egc_cache_fuzz;
   integer win_base_i;
   reg [14:0] win_base, win_mask;
 
-  // One randomized step. Every parameter is drawn ONCE into a named variable and the op uses that
-  // variable, so the logged step (op, pg, pl, off, dat) reproduces it exactly from the seed.
   task automatic do_step(input integer sx);
     integer o, pg, pl, offi;
     reg [31:0] dat;
@@ -567,8 +501,6 @@ module tb_pc9821_egc_cache_fuzz;
         13: egc_get_word(pg, pl[1:0], offi[14:0] & 15'h7FFE, "EGC word read");
         14: egc_put(pg, offi[14:0], val);
         15: egc_put_word(pg, offi[14:0] & 15'h7FFC, dat[15:0]);
-        // posted write then read its own word: the EGC store is posted on the accept, so a read of
-        // the same word lands behind it and must return the new value on the EGC, plain and line.
         16: begin egc_put_raw(pg, offi[14:0], val);
                   for (k = 0; k < 4; k = k + 1)
                     egc_store_chk(pg, k[1:0], offi[14:0], val, "posted: the CPU byte on every plane");

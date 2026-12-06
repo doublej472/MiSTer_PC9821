@@ -1,35 +1,10 @@
 #!/usr/bin/env python3
 """check_storebuf_head_inv.py -- prove the C5-head cut (docs/timing.md) cycle-identical, by
-induction over the REAL pc9821_pegc_storebuf.
+induction over the REAL pc9821_pegc_storebuf (yosys sat -tempinduct, every input free).
 
-The cut replaces three combinational terms of the drain decision and the merge window:
-  * pair_ok's `win_addr[1] == win_addr[0] + 1` by the registered pair fact nx_adj[rp];
-  * grp_run's `rowkey(win_addr[gi]) == rowkey(win_addr[0])` by the registered same-row facts
-    nx_row[rp + gi - 1] along the prefix;
-  * the merge window's pres_cnt by post_cnt (pres_cnt with pass_req = 0), read only under a post.
-The tool pastes into a COPY of the module (the tree is never edited) the EARLIER expressions,
-computed from the same window, and asserts that each new term equals its old one wherever the old
-one is read: pair_ok and grp_run in every cycle, the match (and so can_combine) whenever the
-request is postable. Strengthening invariants make the step inductive: wp == rp + count with
-count <= 8, last_addr == ent_addr[wp-1] while the buffer is not empty, every held pair's facts
-equal its addresses' relations, and a presented drain carries no more than the held entries.
-yosys `sat -tempinduct` proves them from a reset with every input free (sdram_size included, at
-every value), so the module's state and outputs are the earlier module's in every cycle.
-
-A second proof covers the C5-free cut (the slot at wp written on every post, not only on an
-allocation): a MITER of the module at FREE_BASE and the working tree's, sharing every input, proves
-by induction that the control state, the pair facts and every HELD entry (addr, data, enables, age)
-stay equal, and that every output the controller reads is equal: in_ready, mem_valid, mem_write,
-mem_burstcount, mem_gath and busy always; mem_addr/mem_din/mem_be while mem_valid; mem_din_hi on a
-pair drain; and gather entry j only for j < the drain's entry count (src/memory/sdram_sync_bridge.sv
-gath0_extra_used is the same mask). Only a FREE slot may differ, and nothing reads one.
-
-The first proof holds on the working tree and is the default run. The second compares against the
-earlier revision FREE_BASE, so it is a record of that cut, valid only until the module next changes;
-`--history` runs it, and exits 2 (SKIP) in a clone without FREE_BASE.
-
---selftest plants defects that must each make the proofs FAIL (the miter plants only with
---history).
+Default run: the registered pair/same-row/post_cnt facts equal the earlier combinational terms.
+--history: the C5-free miter against revision FREE_BASE; exits 2 (SKIP) without that commit.
+--selftest: planted defects must each make the proofs FAIL.
 
   python3 tools/check_storebuf_head_inv.py [--selftest] [--history]
 """
@@ -95,8 +70,6 @@ PROP = r"""
   end
 """
 
-# The same properties written for the FULL-WIDTH buffer (25-bit entry addresses): the miter pastes
-# them into the older side.
 PROP_FULL = r"""
   // ---- check_storebuf_head_inv.py (pasted into a copy; never in the tree) ----
   // the earlier terms, from the same head window
@@ -153,20 +126,12 @@ PROP_FULL = r"""
 PROP_NARROW = PROP
 
 PLANTS = [
-    # the adjacency fact taken against the wrong neighbour
-    # (since the pair facts are compared from registers the cycle after the allocation: last_addr
-    # against prev_addr, its value before the allocation)
-    ("  wire        fresh_adj = ({1'b0, last_addr} == ({1'b0, prev_addr} + 18'd1));   // 18 bits, as at the allocation",
+    ("  wire        fresh_adj = ({1'b0, last_addr} == ({1'b0, prev_addr} + 18'd1));",
      "  wire        fresh_adj = (last_addr == prev_addr);"),
-    # the fresh fact stored into the wrong entry
     ("    nx_fresh_i <= 3'(wp - 3'd1);", "    nx_fresh_i <= wp;"),
-    # the newest-dword register not updated by the allocation
     ("      last_addr    <= alloc_now ? in_addr[18:2] : last_addr;\n", ""),
-    # the run read at the wrong slot
     ("((gi == 0) || nx_row[3'(rp + 3'(gi - 1))])", "((gi == 0) || nx_row[3'(rp + 3'(gi))])"),
-    # the merge window without the drain's commit
     ("  wire [3:0] post_cnt   = post_drain ? post_n : 4'd0;", "  wire [3:0] post_cnt   = 4'd0;"),
-    # C5-A: the count mux select is inverted, so the adder picks the wrong side
     ("      count <= alloc_now ? (cnt_base + 4'd1) : cnt_base;",
      "      count <= alloc_now ? cnt_base : (cnt_base + 4'd1);"),
 ]
@@ -194,7 +159,7 @@ def prove(plant=None):
         if src.count(a) != 1:
             sys.exit("plant anchor must occur exactly once: %r" % a)
         src = src.replace(a, b)
-    src = strip_ifdef_verilator(src)   # the simulation-only checks ($fatal/$countones)
+    src = strip_ifdef_verilator(src)
     k = src.rindex("endmodule")
     src = src[:k] + PROP + src[k:]
     os.makedirs(os.path.join(REPO, ".build"), exist_ok=True)
@@ -208,10 +173,9 @@ def prove(plant=None):
     return r.returncode == 0, r.stdout[-4000:] + r.stderr[-1500:]
 
 
-FREE_BASE = "6304b310"   # the store buffer with full-width (25-bit) entry addresses
-WINDOW_HI = "8'hA5"      # the one 512 KiB window the miter drives every request into (byte address [26:19])
+FREE_BASE = "6304b310"
+WINDOW_HI = "8'hA5"
 
-# pasted into each side of the miter: the state the induction holds equal (held entries masked)
 DBG_PORT = "    output wire        busy\n);"
 DBG_TEXT = r"""
   // ---- check_storebuf_head_inv.py miter tap (pasted into a copy; never in the tree) ----
@@ -299,10 +263,8 @@ endmodule
 """
 
 FREE_PLANTS = [
-    # the free-slot write lands on the slot BEFORE wp (a held entry)
     ("        ent_addr[wp] <= in_addr[18:2];",
      "        ent_addr[3'(wp - 3'd1)] <= in_addr[18:2];"),
-    # the age of the slot reset on a post one entry late
     ("        if (post_accept && (3'(i) == wp))\n          ent_age[i] <= {AGE_W{1'b0}};",
      "        if (post_accept && (3'(i) == 3'(wp + 3'd1)))\n          ent_age[i] <= {AGE_W{1'b0}};"),
 ]
@@ -314,7 +276,6 @@ def tapped(src, name, narrow):
     src = src.replace(DBG_PORT, "    output wire        busy,\n    output wire [%s-1:0] dbg_state\n);" % DBG_W)
     src = strip_ifdef_verilator(src).replace("module pc9821_pegc_storebuf", "module " + name, 1)
     k = src.rindex("endmodule")
-    # each side's own inductive invariants (PROP) strengthen the miter's step
     dbg = DBG_TEXT % ({"FULL_ENT": "{hi_r, ent_addr[di]}", "FULL_LAST": "{hi_r, last_addr}",
                        "HELD_HI_LAST": "hi_r", "HELD_HI_ENT": "hi_r", "HI": WINDOW_HI} if narrow else
                       {"FULL_ENT": "ent_addr[di]", "FULL_LAST": "last_addr",
@@ -366,11 +327,13 @@ def main():
         bad += not fok
     if "--selftest" in sys.argv:
         for p in (FREE_PLANTS if history else []):
-            pok, _ = prove_free(p)
+            pok, plog = prove_free(p)
+            pok = pok or "proof did fail" not in plog
             print("  free plant %s: %s" % ("NOT caught" if pok else "caught", p[1].strip()[:70]))
             bad += pok
         for p in PLANTS:
-            pok, _ = prove(p)
+            pok, plog = prove(p)
+            pok = pok or "proof did fail" not in plog
             print("  plant %s: %s" % ("NOT caught" if pok else "caught", (p[1].strip() or "(removed) " + p[0].strip())[:70]))
             bad += pok
         print("check_storebuf_head_inv: selftest %s" % ("FAIL" if bad else "PASS"))

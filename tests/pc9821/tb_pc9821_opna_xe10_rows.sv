@@ -41,15 +41,13 @@
 //     value of the run's `STATE OPNA2 imr_s=75`) for the whole section.
 //
 // ==== DUT ====
-// pc9821_opna (the board glue and the vendored YM2608) and the real pc9821_interrupts pair,
-// wired as pc9821_system wires them (the board's line on the slave's IR4,
-// tb_pc9821_opna_timers' harness).
 
+// pc9821_opna (the board glue and the vendored YM2608) and the real pc9821_interrupts pair, wired as pc9821_system wires them (the board's line on the slave's IR4, tb_pc9821_opna_timers' harness).
+//
 module tb_pc9821_opna_xe10_rows;
   localparam integer SYS_CLOCK_HZ = 50_000_000;
   localparam real    CLK_NS       = 1_000_000_000.0 / SYS_CLOCK_HZ;
-  // The machine's fastest IRR drop after the reset write: 26 PIT counts at 2.4576 MHz.
-  localparam real    MACH_IRR_DROP_MIN_NS = 26.0 * 1_000_000_000.0 / 2_457_600.0;  // 10579.4
+  localparam real    MACH_IRR_DROP_MIN_NS = 26.0 * 1_000_000_000.0 / 2_457_600.0;
   localparam integer MACH_FLAG_READS_MAX  = 3;
 
   reg clk = 0;
@@ -59,7 +57,7 @@ module tb_pc9821_opna_xe10_rows;
   reg [15:0] io_addr = 16'h0188;
   reg        io_wr = 0, io_rd = 0;
   reg  [7:0] io_din = 8'h00;
-  reg        extend = 1'b0;    // the run's as-found 0xA460 = 40: closed
+  reg        extend = 1'b0;
   wire [7:0] io_dout;
   wire       io_rd_wait, io_rd_hold, io_wr_wait;
   wire       irq;
@@ -76,7 +74,6 @@ module tb_pc9821_opna_xe10_rows;
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
-  // The 8259 pair, on its own bus (pc9821_opna selects itself from io_addr[2] alone).
   reg  [15:0] pic_addr = 16'h0000;
   reg         pic_wr = 0, pic_rd = 0;
   reg  [7:0]  pic_din = 8'h00;
@@ -113,7 +110,6 @@ module tb_pc9821_opna_xe10_rows;
   endtask
 
   // ==== STIMULUS: the probe's port helpers ====
-  // One `out` to a board port: a one-clk write strobe, as pc9821_iobus presents it.
   task automatic p_out(input [15:0] port, input [7:0] data);
     begin
       @(negedge clk); io_addr = port; io_din = data; io_wr = 1;
@@ -122,7 +118,6 @@ module tb_pc9821_opna_xe10_rows;
       repeat (2) @(negedge clk);
     end
   endtask
-  // One `in` from a board port: the strobe, held while the glue asks for its wait/hold.
   task automatic p_in(input [15:0] port, output [7:0] data);
     begin
       @(negedge clk); io_addr = port; io_rd = 1;
@@ -132,7 +127,6 @@ module tb_pc9821_opna_xe10_rows;
       repeat (2) @(negedge clk);
     end
   endtask
-  // o2_wait: poll the base status until bit 7 clears.
   task automatic o2_wait;
     reg [7:0] s;
     begin
@@ -140,7 +134,6 @@ module tb_pc9821_opna_xe10_rows;
       while (s[7]) p_in(16'h0188, s);
     end
   endtask
-  // o2_put: BUSY-polled select and data.
   task automatic o2_put(input [7:0] r, input [7:0] d);
     begin
       o2_wait; p_out(16'h0188, r);
@@ -159,7 +152,6 @@ module tb_pc9821_opna_xe10_rows;
       pic_wr = 0; pic_master_cs = 0; pic_slave_cs = 0;
     end
   endtask
-  // o2_irr: OCW3 0x0A (read the IRR) to the slave's command port, then read it.
   task automatic o2_irr(output [7:0] data);
     begin
       pic_write(16'h0008, 8'h0A);
@@ -182,7 +174,6 @@ module tb_pc9821_opna_xe10_rows;
   endtask
 
   // ==== CHECKS ====
-  // One FR trial (o2_frtrial): msk = the timer's status bit, ctl = its control byte.
   task automatic fr_trial(input [7:0] msk, input [7:0] ctl, input [8*8-1:0] tag,
                           input integer i);
     reg [7:0] s, irr0, irr1;
@@ -221,7 +212,6 @@ module tb_pc9821_opna_xe10_rows;
     end
   endtask
 
-  // The FR row (o2_frl): the timer programmed and started, then four trials.
   task automatic fr_row(input timer_b);
     reg [7:0] msk, ctl;
     integer   k;
@@ -229,11 +219,11 @@ module tb_pc9821_opna_xe10_rows;
       o2_put(8'h27, 8'h30);
       if (!timer_b) begin
         msk = 8'h01; ctl = 8'h15;
-        o2_put(8'h24, 8'hFA);             // NA = 0x3E8: 24 counts
+        o2_put(8'h24, 8'hFA);
         o2_put(8'h25, 8'h00);
       end else begin
         msk = 8'h02; ctl = 8'h2A;
-        o2_put(8'h26, 8'hFE);             // NB = 0xFE: 2 counts
+        o2_put(8'h26, 8'hFE);
       end
       o2_put(8'h27, ctl);
       for (k = 0; k < 4; k = k + 1)
@@ -282,7 +272,6 @@ module tb_pc9821_opna_xe10_rows;
     end
   endtask
 
-  // One TMRx_ trial (o2_tmr) after `dly` clk: time from the 0x27 data write to the flag.
   task automatic tmr_trial(input timer_b, input integer dly, output realtime t_us);
     reg [7:0] s, msk, ctl;
     realtime  t0;
@@ -308,19 +297,14 @@ module tb_pc9821_opna_xe10_rows;
   endtask
 
   // ==== R3: timer writes behind a loaded write queue (item 155 b, owner 2026-11-01) ====
-  // A polling driver (PMD's opnset44: rdychk, select, data) streams FM operator writes; the
-  // glue shows BUSY only from 64 queued words, so `pairs` o2_put pairs leave the queue
-  // loaded with FM data writes that each drain behind a 27 us gap.
   task automatic fm_stream(input integer pairs, input [7:0] last_data);
     integer k;
     begin
       for (k = 0; k < pairs; k = k + 1)
-        o2_put(8'h40 + (k % 16), (k == pairs - 1) ? last_data : 8'h7F);   // TL: silent
+        o2_put(8'h40 + (k % 16), (k == pairs - 1) ? last_data : 8'h7F);
     end
   endtask
 
-  // The chip's register port, watched at jt12_mmr: data writes counted from `chip_dw_arm`,
-  // and the count at which a 0x27 data write with bit 6 set reached it.
   integer chip_dw = 0, mode_dw = -1;
   always @(posedge clk) begin
     if (!reset && dut.u_opna.u_jt08.u_jt12.u_mmr.write &&
@@ -368,11 +352,8 @@ module tb_pc9821_opna_xe10_rows;
     repeat (20) @(posedge clk);
     reset = 0;
     pic_rst_n = 1;
-    repeat (400) @(posedge clk);       // the glue's stretched chip reset and SSG sweep
+    repeat (400) @(posedge clk);
 
-    // Firmware ICWs (tb_pc9821_opna_timers section 10): master ICW2 0x08, cascade on IRQ7,
-    // ICW4 0x1D; slave ICW2 0x10, ICW3 0x07, ICW4 0x01. The master's IMR leaves only the
-    // cascade open; the slave's is the run's as-found 0x75 (IR4 = IRQ12 masked).
     pic_write(16'h0000, 8'h11); pic_write(16'h0002, 8'h08);
     pic_write(16'h0002, 8'h80); pic_write(16'h0002, 8'h1D);
     pic_write(16'h0002, 8'h7F);
@@ -380,11 +361,9 @@ module tb_pc9821_opna_xe10_rows;
     pic_write(16'h000A, 8'h07); pic_write(16'h000A, 8'h01);
     pic_write(16'h000A, 8'h75);
 
-    // ---- R0. IDC: the run found 0xA460 = 40 (extension closed), then opened it ----
     idc_row(1'b0, 8'hFF, 8'hFF, 8'hFF, 8'hFF);
     idc_row(1'b1, 8'h10, 8'h03, 8'h00, 8'h00);
 
-    // ---- R2. TMRA_3FF / TMRB_FF: the start acts no later than the machine's ----
     t_max = 0;
     for (n = 0; n < 8; n = n + 1) begin
       tmr_trial(1'b0, (n * 37 % 128) * 7, t_one);
@@ -400,9 +379,6 @@ module tb_pc9821_opna_xe10_rows;
     $display("  TMRB_FF max start-to-flag %0.2f us (machine max 305.58)", t_max);
     if (t_max > 305.58) fail("TMRB_FF: a 1-count timer B start reached its flag later than the machine's slowest trial");
 
-    // ---- R3. TMRQ: the same 1-count starts behind a polling driver's loaded FM queue ----
-    // The machine has no queue: its start acts at the write whatever FM traffic came
-    // before it, so the bound is still its slowest TMRA_3FF/TMRB_FF trial, not ~0.86 ms.
     t_max = 0; q_min = 9999;
     for (n = 0; n < 4; n = n + 1) begin
       tmrq_trial(1'b0, 40 + n * 3, t_one, q_n);
@@ -424,18 +400,14 @@ module tb_pc9821_opna_xe10_rows;
     if (q_min < 48) fail("TMRQ_B: the FM stream did not load the queue (setup)");
     if (t_max > 305.58) fail("TMRQ_B: a timer B start behind queued FM writes reached its flag later than the machine's slowest trial");
 
-    // ---- R4. TMRQ_RUN: a load written while timer A runs takes effect at its overflow ----
     // ymfm update_timer starts a timer only `if (enable && !m_timer_running[tnum])` and
     // engine_timer_expired reloads from the registers; NP2kai opna_settimer starts one only
-    // if (!nevent_iswork(...)) and set_fmtimeraevent re-reads 0x24/0x25 at each expiry. So
-    // NA = 0x3C0 (64 counts) started, then NA = 0x3FF and 0x27 = 0x15 (load kept) written
-    // mid-period, raise the flag at the 64-count period's end, not one count after the write.
     o2_put(8'h27, 8'h30);
     o2_put(8'h24, 8'hF0); o2_put(8'h25, 8'h00);
     o2_wait; p_out(16'h0188, 8'h27); o2_wait;
     t_run0 = $realtime;
     p_out(16'h018A, 8'h15);
-    repeat (32 * 18 * 50) @(negedge clk);           // about half the 1.15 ms period
+    repeat (32 * 18 * 50) @(negedge clk);
     o2_put(8'h24, 8'hFF); o2_put(8'h25, 8'h03);
     o2_put(8'h27, 8'h15);
     n = 0;
@@ -449,10 +421,6 @@ module tb_pc9821_opna_xe10_rows;
       fail("TMRQ_RUN: the running timer A overflowed late");
     o2_put(8'h27, 8'h30);
 
-    // ---- R5. TMRQ_MODE: 0x27's CH3-mode bits stay ordered with the queued FM writes ----
-    // They pick channel 3's per-operator F-numbers (jt12_mmr `effect`), an FM-side effect
-    // the machine applies in write order, so they must reach the chip after every FM write
-    // queued before them, and only then.
     while (dut.wrq_cnt != 0) @(negedge clk);
     repeat (20 * 6 * 50) @(negedge clk);
     chip_dw = 0; mode_dw = -1;
@@ -473,19 +441,15 @@ module tb_pc9821_opna_xe10_rows;
     o2_put(8'h27, 8'h30);
     while (dut.wrq_cnt != 0) @(negedge clk);
 
-    // ---- R1. FR_TMRA / FR_TMRB: IRQ12 leaves the IRR with the flag ----
     fr_row(1'b0);
     fr_row(1'b1);
 
-    // The guest-visible side: with the request withdrawn, restoring the IMR delivers nothing.
-    pic_write(16'h000A, 8'h65);        // IR4 open
+    pic_write(16'h000A, 8'h65);
     repeat (200) @(posedge clk);
     if (pic_cpu_intr)
       fail("restoring the slave IMR after the flag resets delivered an interrupt (the machine's IRR was clear)");
     pic_write(16'h000A, 8'h75);
 
-    // Positive control: a flag left set while masked keeps the request, and the unmask
-    // delivers exactly one interrupt (vector 0x14).
     o2_put(8'h26, 8'hFE);
     o2_put(8'h27, 8'h2A);
     n = 0;

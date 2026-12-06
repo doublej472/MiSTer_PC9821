@@ -9,39 +9,23 @@
     tools/remote_fit.py list                      # the runs this checkout has launched
     tools/remote_fit.py --selftest
 
-What `run` does, in order:
-  1. SNAPSHOT: the working tree = every tracked file as it is on disk now (uncommitted edits
-     included, files deleted on disk left out) plus untracked, not-ignored files under
-     --untracked-max-kb (default 1024; bigger ones are listed and skipped). It is rsync'd to
-     <remote-dir>/<run-id>/tree on the host. A run's tree is its own: a later run never changes
-     it, so a sweep that is still fitting cannot have its source swapped under it.
-  2. LAUNCH: tools/seed_sweep.py is started there in its own session (survives this launcher
-     and the ssh connection), with --dir <run>/sweep and a host_slots ceiling: every seed holds
-     one slot of --slot-dir (default ~/.fit-slots on the host, shared by every user of this
-     tool) while it fits, the ceiling is --slot-max (env FIT_SLOT_MAX, default 12), and
-     --slot-all (default on) also counts containers other launchers started, so a busy shared
-     machine is never pushed over its ceiling. --max-load waits while the host is loaded.
-  3. WAIT (unless --no-wait), then FETCH: rsync of <run>/sweep back to
-     <local-dir> (default .build/remote-fit/<run-id>): every seedNNN/ with its output_files,
-     summary.txt, metrics.json and logs, plus the sweep log. A fetch FAILS when rsync reports a
-     partial transfer (exit 23; 24, files vanished, is tolerated) or when a seed whose summary
-     says verdict=passed came back without output_files/*.rbf or output_files/sdram_io.txt, so a
-     report never ranks a seed it could not deploy. Nothing is ever deleted, locally or
-     on the host: the remote tree and sweep stay until you remove them by hand (an
-     output_files is that placement's only record).
+`run` snapshots the working tree (tracked files as on disk plus untracked files under
+--untracked-max-kb) to <remote-dir>/<run-id>/tree, starts tools/seed_sweep.py there in its own
+session under a host slot ceiling (--slot-dir, --slot-max, --slot-all, --max-load), waits (unless
+--no-wait), then fetches <run>/sweep to <local-dir> (default .build/remote-fit/<run-id>). A fetch
+fails on a partial rsync or a passed seed without its RBF or sdram_io.txt. Nothing is deleted
+locally or on the host.
 
-Resuming: `run --run-id ID` re-pushes the source into the same run and starts the sweep again;
-seed_sweep refuses to mix fits of different source (its identity check), so a changed tree needs
---restart-stale (passed through after `--`) or a new run id. The host needs python3, rsync and
-the container runtime (CONTAINER_RUNTIME, passed with --remote-env CONTAINER_RUNTIME=docker).
-The sweep arguments after `--` are seed_sweep.py's own (--dir is ours and refused).
+--shared-dir DIR (env FIT_SHARED_DIR): a directory both machines see at the same path; the run
+lives in DIR/<run-id> and fetch symlinks <local-dir> to its sweep.
 
-REMOTE AND LOCAL ARE JUDGED THE SAME WAY. The pll_hdmi deploy gate is forwarded to the sweep on
-the host AND applied to the report fetched back here, and this tool exits nonzero when either
-fails: `--min-other-setup NS` (the floor; seed_sweep's default is -0.35 ns, `none` disables),
-`--min-positive` (only seeds with pll_hdmi > 0 ns), `--min-seeds N` (refuse a verdict from
-fewer than N measured seeds) and `--min-sdram-io NS` (the SDRAM pin interface's worst slack over
-every corner; seed_sweep's default is 0 ns, `none` disables). Both `run` and `report` take them.
+`run --run-id ID` resumes; a changed tree needs --restart-stale (after `--`) or a new id. The host
+needs python3, rsync and the container runtime (--remote-env CONTAINER_RUNTIME=docker). Arguments
+after `--` are seed_sweep.py's own (--dir is ours).
+
+The deploy gates are forwarded to the sweep and applied to the fetched report; either failing
+exits nonzero: --min-other-setup NS, --min-positive, --min-seeds N, --min-sdram-io NS.
+
 """
 from __future__ import annotations
 
@@ -73,7 +57,6 @@ class Remote:
         return ["ssh", *self.opts, self.host, *cmd]
 
     def run(self, script: str, check: bool = True) -> subprocess.CompletedProcess:
-        """Run a shell script on the host (fed on stdin, so no quoting layers)."""
         r = sh(self.ssh_argv("sh", "-s"), input=script, capture_output=True)
         if check and r.returncode != 0:
             raise SystemExit(f"remote command failed ({r.returncode}) on {self.host}:\n"
@@ -85,7 +68,6 @@ class Remote:
 
 
 def snapshot_files(repo: Path, untracked_max_kb: int) -> tuple[list[str], list[str]]:
-    """(files to send, untracked files skipped for size). Paths are relative to repo."""
     def ls(*flags):
         out = subprocess.run(["git", "-C", str(repo), "ls-files", "-z", *flags],
                              capture_output=True, check=True).stdout
@@ -94,7 +76,7 @@ def snapshot_files(repo: Path, untracked_max_kb: int) -> tuple[list[str], list[s
     untracked = ls("--others", "--exclude-standard")
     send, skipped = [], []
     for p in tracked:
-        if os.path.lexists(repo / p):          # deleted-on-disk tracked files are left out
+        if os.path.lexists(repo / p):
             send.append(p)
     for p in untracked:
         fp = repo / p
@@ -122,7 +104,6 @@ def check_sweep_args(args: list[str]) -> list[str]:
 
 
 def add_gate_args(p: argparse.ArgumentParser) -> None:
-    """The seed_sweep.py deploy-gate flags (pll_hdmi and SDRAM I/O), on both `run` and `report`."""
     p.add_argument("--min-other-setup", default=None, metavar="NS",
                    help="forwarded to seed_sweep.py: the pll_hdmi setup-slack deploy floor "
                         "(seed_sweep's default is -0.35 ns; `none` disables it)")
@@ -136,12 +117,6 @@ def add_gate_args(p: argparse.ArgumentParser) -> None:
 
 
 def gate_args(args) -> list[str]:
-    """The pll_hdmi deploy-gate flags to forward to tools/seed_sweep.py.
-
-    They are the SAME decision remotely and locally: seed_sweep's --min-other-setup floor
-    (default -0.35 ns), --min-positive and --min-seeds N. Defaults here are None so an
-    unset flag leaves seed_sweep's own default in force.
-    """
     out: list[str] = []
     if getattr(args, "min_other_setup", None) is not None:
         out += ["--min-other-setup", str(args.min_other_setup)]
@@ -182,8 +157,20 @@ def resolve_run_id(args) -> str:
 
 
 def remote_paths(args, run_id: str) -> tuple[str, str]:
-    base = args.remote_dir.rstrip("/")
+    base = (getattr(args, "shared_dir", None) or args.remote_dir).rstrip("/")
     return base, f"{base}/{run_id}"
+
+
+def check_shared(rem: Remote, run_dir: str) -> None:
+    Path(run_dir).mkdir(parents=True, exist_ok=True)
+    token = f"{os.getpid()}-{time.time_ns()}"
+    tf = Path(run_dir) / ".shared-token"
+    tf.write_text(token + "\n")
+    r = rem.run(f"cat {shlex.quote(str(tf))} 2>/dev/null; true", check=False)
+    tf.unlink()
+    if r.stdout.strip() != token:
+        raise SystemExit(f"--shared-dir: {rem.host} does not see {run_dir} as this machine does "
+                         f"(token not read back; ssh {r.returncode}); not launching")
 
 
 def cmd_run(args, rem: Remote) -> int:
@@ -194,8 +181,6 @@ def cmd_run(args, rem: Remote) -> int:
     for p in skipped:
         print(f"  skipped (untracked, over {args.untracked_max_kb} KiB): {p}")
     print(f"==> run {run_id} on {rem.host}: {len(files)} files -> {run_dir}/tree")
-    # A live sweep in this run owns its tree: refuse to swap it.
-    # The reply is LIVE or IDLE; anything else (ssh itself failed) must not read as "not live".
     st = rem.run(f"if cd {shlex.quote(run_dir)} 2>/dev/null && [ -f pid ] && [ ! -f exit ] && "
                  f"kill -0 $(cat pid) 2>/dev/null; then echo LIVE; else echo IDLE; fi", check=False)
     live = live_reply(st.stdout)
@@ -204,10 +189,14 @@ def cmd_run(args, rem: Remote) -> int:
                          f"(ssh {st.returncode}); not touching its tree:\n{st.stderr}")
     if live:
         raise SystemExit(f"run {run_id} is still sweeping on {rem.host}; not touching its tree")
+    shared = bool(getattr(args, "shared_dir", None))
+    if shared:
+        check_shared(rem, run_dir)
     rem.run(f"mkdir -p {shlex.quote(run_dir)} && rm -rf {shlex.quote(run_dir)}/tree.new "
             f"{shlex.quote(run_dir)}/exit")
-    r = sh(["rsync", "-a", "-e", rem.rsync_e(), "--from0", "--files-from=-", f"{REPO}/",
-            f"{rem.host}:{run_dir}/tree.new/"], input="\0".join(files) + "\0")
+    dest = f"{run_dir}/tree.new/" if shared else f"{rem.host}:{run_dir}/tree.new/"
+    r = sh(["rsync", "-a", *([] if shared else ["-e", rem.rsync_e()]), "--from0",
+            "--files-from=-", f"{REPO}/", dest], input="\0".join(files) + "\0")
     if r.returncode != 0:
         raise SystemExit("rsync of the tree failed")
     rem.run(f"cd {shlex.quote(run_dir)} && rm -rf tree && mv tree.new tree")
@@ -218,8 +207,6 @@ def cmd_run(args, rem: Remote) -> int:
     cmd = sweep_command(args.remote_python, run_dir, sweep_args, slot_dir, args.slot_max,
                         not args.no_slot_all, max_load or None, gate_args(args))
     env = " ".join(f"export {shlex.quote(e)};" for e in args.remote_env)
-    # setsid + nohup: the sweep outlives this launcher and the ssh session. `exit` is written
-    # when the sweep ends (any way but SIGKILL), so a waiter never has to guess from a pid.
     script = (f"cd {shlex.quote(run_dir)} && {env} rm -f exit && "
               f"(setsid nohup sh -c {shlex.quote(cmd + '; echo $? > exit')} > log 2>&1 < /dev/null "
               f"& echo $! > pid) && echo LAUNCHED\n")
@@ -238,7 +225,6 @@ def cmd_run(args, rem: Remote) -> int:
 
 
 def live_reply(stdout: str) -> bool | None:
-    """The pre-launch LIVE check's reply: True live, False idle, None no reply (ssh failed)."""
     first = (stdout.splitlines() or [""])[0].strip()
     return {"LIVE": True, "IDLE": False}.get(first)
 
@@ -247,9 +233,6 @@ UNREACHABLE = "UNREACHABLE"
 
 
 def parse_status(stdout: str) -> int | None | str:
-    """The status script's verdict: an exit code, None while RUNNING, -1 for DEAD or MISSING
-    (a reply that says the sweep is gone), or UNREACHABLE when there is no recognised reply
-    (ssh itself failed: a network blip is not a finished sweep)."""
     lines = stdout.splitlines()
     state = lines[0].strip() if lines else ""
     if state.startswith("EXIT ") and state.split()[1:2] and state.split()[1].isdigit():
@@ -284,18 +267,10 @@ def cmd_status(args, rem: Remote) -> int:
     return 0
 
 
-# rsync exit codes a fetch accepts. 24 (source files vanished during the transfer) is the
-# sweep's own scratch coming and going under the excluded seed*/tree/, and the results it
-# copies are written once; 23 (partial transfer due to error: a file that could not be read
-# or written, a full local disk) means a result may be missing, so it is a failed fetch.
 RSYNC_OK = (0, 24)
 
 
 def missing_outputs(local: Path) -> list[str]:
-    """Every seed the report will count (summary.txt verdict=passed) whose deploy files are not
-    here: output_files/*.rbf, what is deployed, and output_files/sdram_io.txt, what the SDRAM
-    I/O floor was judged from. summary.txt is written last on the host (seed_sweep.py), so a
-    passed summary without them is an incomplete copy, and its seed must not rank."""
     problems = []
     for sd in sorted(local.glob("seed[0-9][0-9][0-9]")):
         summary = sd / "summary.txt"
@@ -309,11 +284,33 @@ def missing_outputs(local: Path) -> list[str]:
     return problems
 
 
+def link_shared(local: Path, sweep: Path) -> None:
+    if local.is_symlink():
+        if Path(os.readlink(local)) != sweep:
+            raise SystemExit(f"{local} links to {os.readlink(local)}, not {sweep}; not changing it")
+        return
+    if local.exists():
+        raise SystemExit(f"{local} exists and is not a link to {sweep}; not replacing it")
+    local.parent.mkdir(parents=True, exist_ok=True)
+    local.symlink_to(sweep, target_is_directory=True)
+
+
 def fetch(args, rem: Remote, run_id: str) -> Path:
     _, run_dir = remote_paths(args, run_id)
     local = Path(args.local_dir) if args.local_dir else RUNS_DIR / run_id
+    if getattr(args, "shared_dir", None):
+        sweep = Path(run_dir) / "sweep"
+        if not sweep.is_dir():
+            raise SystemExit(f"fetch: {sweep} does not exist (the sweep has not started?)")
+        link_shared(local, sweep)
+        n = len(list(local.glob("seed[0-9][0-9][0-9]")))
+        print(f"==> {n} seed dir(s) in {sweep} (linked as {local}; sweep log {run_dir}/log)")
+        missing = missing_outputs(local)
+        if missing:
+            raise SystemExit("fetch incomplete: a passed seed is missing what it would deploy or "
+                             "was judged from:\n  " + "\n  ".join(missing))
+        return local
     local.mkdir(parents=True, exist_ok=True)
-    # No --delete, no --remove-source-files: the remote copy stays, and a re-fetch only adds.
     r = sh(["rsync", "-a", "--exclude=seed*/tree/", "-e", rem.rsync_e(), f"{rem.host}:{run_dir}/sweep/", f"{local}/"])
     if r.returncode not in RSYNC_OK:
         raise SystemExit(f"fetch failed (rsync {r.returncode}): the local copy in {local} may be "
@@ -392,12 +389,12 @@ def selftest() -> int:
         (repo / ".gitignore").write_text("ign/\n")
         g("add", "-f", "a.sv", "gone.sv", ".gitignore")
         g("commit", "-qm", "x")
-        (repo / "a.sv").write_text("edited")                 # uncommitted edit: sent as on disk
-        (repo / "gone.sv").unlink()                          # deleted: left out
-        (repo / "new.sv").write_text("n")                    # untracked small: sent
-        (repo / "big.bin").write_bytes(b"x" * 3000)          # untracked big: skipped
+        (repo / "a.sv").write_text("edited")
+        (repo / "gone.sv").unlink()
+        (repo / "new.sv").write_text("n")
+        (repo / "big.bin").write_bytes(b"x" * 3000)
         (repo / "ign").mkdir()
-        (repo / "ign" / "z").write_text("z")                 # ignored: not sent
+        (repo / "ign" / "z").write_text("z")
         send, skipped = snapshot_files(repo, 1)
         assert send == [".gitignore", "a.sv", "new.sv"], send
         assert skipped == ["big.bin"], skipped
@@ -412,8 +409,6 @@ def selftest() -> int:
                       True, 40.0)
     assert "--slot-dir /s --slot-max 5 --slot-all --max-load 40.0 --profile base" in c, c
     assert "--dir /r/run1/sweep" in c
-    # The pll_hdmi deploy gate travels with the remote sweep, and the selftest proves it is
-    # forwarded rather than dropped (a remote run judged differently from a local one is the bug).
     g = gate_args(argparse.Namespace(min_other_setup="-0.3", min_positive=True, min_seeds=6,
                                      min_sdram_io="0.1"))
     assert g == ["--min-other-setup", "-0.3", "--min-positive", "--min-seeds", "6",
@@ -421,7 +416,6 @@ def selftest() -> int:
     assert gate_args(argparse.Namespace()) == [], "unset flags must leave seed_sweep defaults"
     c = sweep_command("python3", "/r/run1", ["--profile", "base"], "/s", 5, True, 40.0, g)
     assert c.endswith("--min-other-setup -0.3 --min-positive --min-seeds 6 --min-sdram-io 0.1"), c
-    # A failed ssh (empty or foreign reply) is UNREACHABLE, never a finished sweep (-1).
     assert parse_status("") == UNREACHABLE and parse_status("ssh: connect refused\n") == UNREACHABLE
     assert parse_status("RUNNING\nseeds: 0 done / 1 started\n") is None
     assert parse_status("EXIT 0\n") == 0 and parse_status("EXIT 3\n") == 3
@@ -429,9 +423,7 @@ def selftest() -> int:
     assert parse_status("EXIT\n") == UNREACHABLE
     assert live_reply("LIVE\n") is True and live_reply("IDLE\n") is False
     assert live_reply("") is None, "a failed ssh must not read as idle"
-    # rsync 23 (partial transfer due to error) is a failed fetch; 24 (vanished files) is not.
     assert 23 not in RSYNC_OK and 24 in RSYNC_OK and 0 in RSYNC_OK
-    # Every passed seed must have come back with its RBF and its SDRAM I/O record.
     with tempfile.TemporaryDirectory() as t:
         local = Path(t)
 
@@ -442,14 +434,41 @@ def selftest() -> int:
             for f in files:
                 (sd / "output_files" / f).write_text("x")
         seed("seed001", "passed", "z486_mister.rbf", "sdram_io.txt")
-        seed("seed002", "failed")                                   # failed: not counted
-        seed("seed003.stale-1", "passed")                           # moved aside: not counted
+        seed("seed002", "failed")
+        seed("seed003.stale-1", "passed")
         assert missing_outputs(local) == [], missing_outputs(local)
         seed("seed004", "passed", "sdram_io.txt")
         seed("seed005", "passed", "z486_mister.rbf")
         assert missing_outputs(local) == ["seed004: no output_files/*.rbf",
                                           "seed005: no output_files/sdram_io.txt"], \
             missing_outputs(local)
+    ns = argparse.Namespace(remote_dir="/srv/fits", shared_dir="/mnt/shared/fits/")
+    assert remote_paths(ns, "r1") == ("/mnt/shared/fits", "/mnt/shared/fits/r1")
+    assert remote_paths(argparse.Namespace(remote_dir="/srv/fits", shared_dir=None), "r1")[1] \
+        == "/srv/fits/r1"
+    with tempfile.TemporaryDirectory() as t:
+        sweep = Path(t) / "run" / "sweep"
+        sweep.mkdir(parents=True)
+        local = Path(t) / "remote-fit" / "r1"
+        link_shared(local, sweep)
+        assert local.is_symlink() and local.resolve() == sweep.resolve()
+        link_shared(local, sweep)
+        other = Path(t) / "other"
+        other.mkdir()
+        for bad in (other,):
+            try:
+                link_shared(local, bad)
+            except SystemExit:
+                continue
+            raise AssertionError("a link to another sweep must be refused")
+        plain = Path(t) / "remote-fit" / "r2"
+        plain.mkdir()
+        try:
+            link_shared(plain, sweep)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("an existing directory must not be replaced")
     r = Remote("h", ["-p", "2222"])
     assert r.ssh_argv("true")[-2:] == ["h", "true"] and "-p" in r.ssh_argv("true")
     print("remote_fit selftest: PASS")
@@ -464,6 +483,9 @@ def main() -> int:
     ap.add_argument("--remote-dir", default=os.environ.get("FIT_REMOTE_DIR", "fits"),
                     help="directory on the host holding the runs (default ~/fits; env "
                          "FIT_REMOTE_DIR)")
+    ap.add_argument("--shared-dir", default=os.environ.get("FIT_SHARED_DIR") or None,
+                    help="absolute directory both machines see at the same path; runs live there "
+                         "and fetch links instead of copying (env FIT_SHARED_DIR)")
     ap.add_argument("--ssh-opt", action="append", default=[], help="one extra ssh argument per use, e.g. --ssh-opt=-p --ssh-opt=2222")
     ap.add_argument("--run-id", help="the run to act on (default: the last launched)")
     ap.add_argument("--local-dir", help="where fetch puts the seeds (default "
@@ -511,8 +533,9 @@ def main() -> int:
     if not args.host:
         ap.error("--host (or FIT_HOST) is required")
     rem = Remote(args.host, args.ssh_opt)
-    # Relative remote paths would resolve against whatever directory a command cd'd into.
     args.remote_home = rem.run("echo $HOME").stdout.strip()
+    if args.shared_dir and not args.shared_dir.startswith("/"):
+        ap.error("--shared-dir must be an absolute path (the same on both machines)")
     if not args.remote_dir.startswith("/"):
         args.remote_dir = f"{args.remote_home}/{args.remote_dir}"
     if args.cmd == "run":

@@ -1,26 +1,11 @@
 #!/usr/bin/env python3
-"""Block until this tree's build finishes, then exit with its verdict.
+"""Block until this tree's build finishes, then exit with its verdict (0: the RBF was produced, 1: not).
 
-This replaces the shell wait script of the old tooling (out of tree now). That script was already
-the right idea -- track the build PROCESS rather than sleeping a guessed number of
-seconds -- and this keeps it, with the two things the shell could not do reliably:
+Tracks the owning pid in .build/quartus.status.json; a dead pid with state "running" exits 1.
 
-  * THE VERDICT IS THE EXIT CODE. wait_build.sh printed a grep of the log and always
-    exited 0, so a caller that trusted it waited correctly and then passed a failed
-    build. Here exit 0 means the build produced its RBF and 1 means it did not, which
-    is the same verdict tools/build.py recorded in .build/quartus.status.json.
-
-  * A DEAD BUILD IS REPORTED, NOT WAITED FOR FOREVER. The status file names the owning
-    pid; if that pid is gone while the state is still "running" -- the build was
-    killed -- this says so and exits 1 instead of polling a log that will never grow.
-
-  * IT WAITS ONLY FOR THIS TREE'S BUILD. The status lives inside the checkout, so worktrees
-    building in parallel never observe each other.
-
-Background pattern (start, do other work, then block for the result):
   tools/build.py --detach
-  ... write the doc, run the gate ...
-  tools/wait_build.py            # blocks, then exits 0 (pass) or 1 (fail)
+  tools/wait_build.py
+
 """
 
 from __future__ import annotations
@@ -72,8 +57,6 @@ def wait(tree: Path, start_timeout: float, interval: float, deadline: float | No
             if record.get("state") != "running":
                 break
             if not pid_alive(pid):
-                # The build may have written its final status and exited between the read above
-                # and this check: re-read once before calling it killed.
                 fresh = read_status(status_path)
                 if fresh is not None:
                     record = fresh
@@ -81,14 +64,14 @@ def wait(tree: Path, start_timeout: float, interval: float, deadline: float | No
                     break
                 print("wait_build: the build process is gone while still marked running "
                       "- it was killed before it could finish")
-                _report(record, Path(str(record.get("log", ""))))
+                _report(record, _log_of(record))
                 return 1
             if deadline is not None and time.monotonic() - start > deadline:
                 eprint(f"wait_build: still running after {deadline:.0f}s; giving up "
                        f"(the build itself is untouched)")
                 return 3
 
-    log = Path(str(record.get("log", "")))
+    log = _log_of(record)
     state = record.get("state")
     _report(record, log)
     if state == "passed":
@@ -105,19 +88,60 @@ def _duration(record: dict) -> str:
         return "duration unknown"
 
 
-def _report(record: dict, log: Path) -> None:
+def _log_of(record: dict) -> Path | None:
+    """The record's log path, None when the record has none (a build that failed before it opened one)."""
+    return Path(str(record["log"])) if record.get("log") else None
+
+
+def _report(record: dict, log: Path | None) -> None:
     print(f"=== build {record.get('state')} ({record.get('started_at')}) ===")
     if record.get("rbf"):
         print(f"RBF:    {record['rbf']}")
         print(f"sha256: {record.get('sha256')}")
+    if log is None:
+        print("  (the status record names no log)")
+        return
     summary = summarize(log)
     for line in summary:
         print("  " + line)
-    if not summary and log and not log.exists():
+    if not summary and not log.exists():
         print(f"  (log {log} not found)")
 
 
+def selftest() -> int:
+    """A status record without a log reports the failure instead of crashing; one with a log still summarizes it."""
+    import contextlib
+    import io
+    import tempfile
+    fails = []
+    with tempfile.TemporaryDirectory() as d:
+        tree = Path(d)
+        (tree / ".build").mkdir()
+        status = tree / ".build" / "quartus.status.json"
+        for name, rec, want in (
+                ("no log key", {"state": "failed", "exit": 1}, "names no log"),
+                ("empty log", {"state": "failed", "exit": 1, "log": ""}, "names no log"),
+                ("missing log file", {"state": "failed", "exit": 1, "log": str(tree / "x.log")},
+                 "not found")):
+            status.write_text(json.dumps(rec))
+            buf = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf):
+                    rc = wait(tree, 0.0, 0.0, None)
+            except Exception as e:  # noqa: BLE001
+                fails.append(f"{name}: crashed with {e!r}")
+                continue
+            if rc != 1 or want not in buf.getvalue() or "BUILD: FAIL" not in buf.getvalue():
+                fails.append(f"{name}: rc {rc}, output {buf.getvalue()!r}")
+    for f in fails:
+        print("SELFTEST FAIL:", f)
+    print("wait_build selftest:", "PASS" if not fails else "FAIL (%d)" % len(fails))
+    return 1 if fails else 0
+
+
 def main(argv: list[str]) -> int:
+    if argv == ["--selftest"]:
+        return selftest()
     parser = argparse.ArgumentParser(description="Block until this tree's build finishes.")
     parser.add_argument("--tree", type=Path, default=REPO_ROOT,
                         help="the checkout whose build to wait for (default: this one)")

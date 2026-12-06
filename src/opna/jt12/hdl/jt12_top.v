@@ -56,6 +56,7 @@ module jt12_top (
     input   [ 7:0]  adpcma_data,  // Data from RAM
     output  [23:0]  adpcmb_addr,  // real hardware has 12 pins multiplexed through PMPX pin
     input   [ 7:0]  adpcmb_data,
+    input           adpcmb_rdy,   // LOCAL CHANGE (PC-98 core, ADPCM-B RAM ready): see jt08_adpcm_drvB.v
     output          adpcmb_roe_n, // ADPCM-B ROM output enable
     output          adpcmb_wr_n,  // ADPCM-B RAM write strobe
     output  [ 7:0]  adpcmb_dout,
@@ -82,11 +83,6 @@ module jt12_top (
     output  signed  [19:0] snd_left,  // FM+PSG
     output                 snd_sample,
     input           [ 5:0] ch_enable, // ADPCM-A channels
-    // LOCAL CHANGE (B-4, this repository): 0xA460 bit 0 dropping switches the
-    // FM to NP2kai's 3-channel mono configuration (cbus/board86.c:79-94): FM
-    // channels 3-5 are muted and channels 0-2 are forced to center. The board
-    // glue drives this from its `extend` latch; see pc9821_opna.sv.
-    input                 ch3_mono,
     // LOCAL CHANGE (flag-reset seam, this repository): the board glue's timer flag
     // reset, a one-clk pulse per flag ([0] timer A, [1] timer B) on the guest's data
     // write that resets it (0x27 bit 4/5, or 0x110 bit 7). The chip resets the flag at
@@ -110,6 +106,13 @@ module jt12_top (
     // 7-6 (the CH3 mode, jt12_mmr's `effect`/`csm`) stay on the register port, ordered
     // with the FM writes queued before them. Only use_adpcm == 2 takes it.
     input           [21:0] host_tmr,
+    // The same seam carries register 0x29's bits 4-0, the IRQ enables of timer A, timer B,
+    // EOS, BRDY and ZERO, as the glue applies them from the guest's write (pc9821_opna.sv
+    // irq_en): the chip gates its IRQ line at the write, and the queue would apply an enable
+    // or a disable up to its whole drain late. Bit 7 (jt12_mmr's sch) stays on the register
+    // port, ordered with the FM writes queued before it. Only use_adpcm == 2 takes it, in
+    // place of jt12_mmr's irq_mask.
+    input           [ 4:0] host_irq_mask,
     input           [ 7:0] debug_bus,
     output          [ 7:0] debug_view
 );
@@ -409,6 +412,7 @@ if( use_adpcm==2 ) begin: gen_adpcm
         // memory
         .addr       ( adpcmb_addr   ),
         .ram_din    ( adpcmb_data   ),
+        .ram_rdy    ( adpcmb_rdy    ),   // LOCAL CHANGE (PC-98 core, ADPCM-B RAM ready)
         .ram_dout   ( adpcmb_dout   ),
         .ram_oe_n   ( adpcmb_roe_n  ),
         .ram_wr_n   ( adpcmb_wr_n   ),
@@ -428,18 +432,12 @@ if( use_adpcm==2 ) begin: gen_adpcm
     assign adpcmb_flag = 1'b0;
     
     assign snd_sample   = zero;
-    // LOCAL CHANGE (B-4): 3-channel mono re-pans the FM at the accumulator's
-    // input: channels 0-2 become center (both outputs) and channels 3-5 become
-    // muted. The ADPCM-A/B inputs are not touched (the drum stop is a key-off
-    // register write injected by pc9821_opna, not an output mute).
-    wire [1:0] rl_3ch = ch3_mono ? ((cur_ch < 3'd3) ? 2'b11 : 2'b00) : rl;
-
     jt08_acc u_acc(
         .clk        ( clk           ),
         .clk_en     ( clk_en        ),
         .cen        ( cen           ),
         .op_result  ( op_result_hd  ),
-        .rl         ( rl_3ch        ),
+        .rl         ( rl            ),
         .zero       ( zero          ),
         .s1_enters  ( s2_enters     ),
         .s2_enters  ( s1_enters     ),
@@ -642,22 +640,23 @@ generate
             .overflow_A ( overflow_A    ),
             .irq_n      (               )
         );
-        // LOCAL CHANGE (flag-reset seam): the enables are the glue's (host_tmr).
-        // LOCAL CHANGE (0x29 timer IRQ, this repository): register 0x29 does not gate
-        // the timer IRQs; upstream ANDed irq_mask[0]/[1] into the Timer A/B terms. On a
-        // real Xe10 with the -86 board, Timer A interrupted 21 times per 0.2 s window
-        // with 0x29 = 1F, 03, 02 and 00 alike (docs/probes/YM29-XE10.TXT
-        // `IRQ  v29=00 n=21 st_end=00 st_isr=01 irr_end=88 ticks=61440`), where the
-        // gated core read n=0 at 02 and 00
-        // (docs/probes/core/YM29-CORE-rc-1a0b94ba-s4.TXT). NEC's -86
-        // SOUND.ROM writes 0x29 = 00 and then waits for a Timer A interrupt. Timer B
-        // is measured too: it interrupted 21 times per window with 0x29 = 03, 02, 01
-        // and 00 alike (docs/probes/YM29B-XE10.TXT
-        // `IRQB v29=00 n=21 st_end=00 st_isr=02 irr_end=80 ticks=61440`), as NP2kai has
-        // it (sound/opntimer.c fmport_a/fmport_b test only `reg[0x27] & 0x04` / `& 0x08`)
-        // and against the die model's reg_irq gate. irq_mask[4:2] still
-        // gates the ADPCM flags (EOS, BRDY, ZERO), which the capture does not cover.
-        assign irq_n = ~( (flag_A&host_tmr[2]&flag_mask[0]) | (flag_B&host_tmr[3]&flag_mask[1]) | (|(adpcmb_flag2[2:0]&flag_mask[4:2]&irq_mask[4:2])) );
+        // LOCAL CHANGE (0x27 enable and the IRQ line, this repository): the 0x27 enable bits do not
+        // gate the timer terms of the IRQ; upstream ANDed enable_irq_A/B into them. The enable gates
+        // only the flag's set (jt12_timers.v LOCAL CHANGE (A-2)); a flag already up keeps the line
+        // up after 0x27 <- 00. A real Xe10's -86 board takes the interrupt then
+        // (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT and -OPNIRQ2.TXT, xe10t_decode.py verdict
+        // `enable27 FLAG-HOLDS`), as the die model's line ORs only the status bits under 0x29
+        // (YM2608-LLE fmopna_impl.c:5630-5640 `if (chip->reg_irq[1] & 1) chip->o_irq_pull |=
+        // chip->status_timer_a;`, the enable at :702-705 gating only the status set) and ymfm
+        // (ymfm_fm.ipp engine_timer_expired sets the status under the enable). Register 0x29
+        // bits 0 and 1 gate the timer terms as upstream has them: on the Xe10 timer A interrupts
+        // with 0x29 = 01, 03, 1F and not with 00, 02, 08, 1C, its flag set in every case, and
+        // 0x29 <- 01 with the flag up raises the line (the same captures, verdicts `tagate
+        // GATE`, `gatelate LEVEL`). Timer B's bit-1 gate follows the die model (the same lines),
+        // ymfm and qemu; no capture measures it.
+        // LOCAL CHANGE (flag-reset seam): the enables are the glue's host_irq_mask (was
+        // jt12_mmr's queued irq_mask).
+        assign irq_n = ~( (flag_A&host_irq_mask[0]&flag_mask[0]) | (flag_B&host_irq_mask[1]&flag_mask[1]) | (|(adpcmb_flag2[2:0]&flag_mask[4:2]&host_irq_mask[4:2])) );
 
     end else begin
         jt12_timers #(.num_ch(num_ch)) u_timers (

@@ -2,16 +2,6 @@
 """iobus_formal.py -- the shared text front end of the yosys proofs over the REAL pc9821_iobus
 (tools/check_iobus_lane_inv.py, tools/check_win0_moved_inv.py).
 
-It turns the module's text into something yosys reads, never editing the tree: the package import
-moves to file scope, the `// synthesis translate_off` blocks and the power-up `initial` blocks are dropped
-(the proofs start from a reset), a property is pasted before `endmodule`, and every module
-pc9821_iobus instantiates is replaced by a stub built from its own port list, so the submodules'
-outputs are FREE (any value, any cycle) - a superset of the real behaviour.
-
-The submodules are found from the iobus text itself (every instantiation of a module defined
-under src/), and the port lists are parsed with comments and string literals masked, so a
-parenthesis inside a comment cannot unbalance the scan.
-
   python3 tools/iobus_formal.py --selftest
 """
 import glob
@@ -191,8 +181,6 @@ def prove_property(prop, plants=()):
         r = subprocess.run(["yosys", "-q", "-p", SAT_SCRIPT], cwd=tmp, capture_output=True,
                            text=True)
     log = r.stdout + r.stderr
-    # Only a failed proof is a FAIL; any other yosys error (a plant that breaks the parse, a
-    # missing module) would otherwise pass for a caught plant.
     if r.returncode and "proof did fail" not in log:
         sys.exit("yosys did not reach the proof:\n" + log[-3000:])
     return r.returncode == 0, log

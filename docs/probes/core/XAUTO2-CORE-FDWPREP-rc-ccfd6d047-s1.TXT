@@ -1,0 +1,24 @@
+FDWRITE v1 - write a .FDW floppy image through the DISK BIOS
+image SCRATCH.FDW: 20 tracks -> drive 1 (DA/UA 90), format + write + verify
+SENSE AH=01
+C00 H0 MFM 8x1024 ok
+C00 H1 MFM 8x1024 ok
+C01 H0 MFM 8x1024 ok
+C01 H1 MFM 8x1024 ok
+C02 H0 MFM 8x1024 ok
+C02 H1 MFM 8x1024 ok
+C03 H0 MFM 8x1024 ok
+C03 H1 MFM 8x1024 ok
+C04 H0 MFM 8x1024 ok
+C04 H1 MFM 8x1024 ok
+C05 H0 MFM 8x1024 ok
+C05 H1 MFM 8x1024 ok
+C06 H0 MFM 8x1024 ok
+C06 H1 MFM 8x1024 ok
+C07 H0 MFM 8x1024 ok
+C07 H1 MFM 8x1024 ok
+C08 H0 MFM 8x1024 ok
+C08 H1 MFM 8x1024 ok
+C09 H0 MFM 8x1024 ok
+C09 H1 MFM 8x1024 ok
+DONE: every track written and verified (20 tracks). END:FDWRITE

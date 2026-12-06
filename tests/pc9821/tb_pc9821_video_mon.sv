@@ -1,29 +1,20 @@
 `timescale 1ns/1ps
 
-// tb_pc9821_video_mon - the analog-picture monitor's UART line measures the raster it is fed.
-//
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_VIDEO_MON: The VIDEO_MON_EN monitor (pc9821_video_mon) prints, for a raster of 100-clock lines with a 10-clock hsync, 50-line frames and a 3-line vsync, the line length, hsync width, lines per frame and vsync width the raster has (L0064-0064 H00A-00A F032-032 V03-03), and the vsync leading edge's offset from the last hsync leading edge as clocks since that edge: O000-000 when vsync falls on an hsync leading edge (the core's sync generators move VSYNC on the HSYNC leading edge) and O007-007 when it falls seven clocks after one; the line is decoded off the UART pin.
-//
-// ---- where each expectation comes from ----
-// Every value is the bench's own raster, counted from the stimulus: the line, hsync, frame and
-// vsync lengths it drives, and the offset by which it places the vsync fall. The O field's
-// definition is the module header's ("the vsync leading edge's offset from the last hsync leading
-// edge, clocks"): an edge in the same clock is 0 clocks after it.
 
 `default_nettype none
 
 module tb_pc9821_video_mon;
   localparam integer LINE = 100, HSW = 10, LINES = 50, VSL = 3;
-  localparam integer WIN = 30_000;                 // VCLK_HZ: a window of six whole frames
-  localparam integer SYS_HZ = 921_600;             // 8 clk_sys clocks per bit at 115200
+  localparam integer WIN = 30_000;
+  localparam integer SYS_HZ = 921_600;
 
   reg clk_vid = 1'b0, clk_sys = 1'b0;
   always #5 clk_vid = ~clk_vid;
   always #3.5 clk_sys = ~clk_sys;
 
-  // two rasters: A's vsync falls on an hsync leading edge, B's seven clocks after one
-  integer pos = 0;                                 // clock within the frame
+  integer pos = 0;
   wire [15:0] col = 16'(pos % LINE);
   wire [15:0] lin = 16'(pos / LINE);
   wire hs   = !(col < HSW);
@@ -33,9 +24,6 @@ module tb_pc9821_video_mon;
   wire tx_a, tx_b;
 
   // ==== DUT ====
-  // NOT COVERED: de and fifo_ev are tied low, so the line's E (FIFO events) and D (DE) fields
-  // only ever read their zero (E0000 D0000 below): a stuck or never-counting E/D counter passes
-  // this bench. The claim is the L/H/F/V/O fields.
   pc9821_video_mon #(.VCLK_HZ(WIN), .SYS_HZ(SYS_HZ)) mon_a (
     .clk_vid(clk_vid), .ce(1'b1), .hs(hs), .vs(vs_a), .de(1'b0), .fifo_ev(1'b0),
     .clk_sys(clk_sys), .tx(tx_a));
@@ -44,7 +32,6 @@ module tb_pc9821_video_mon;
     .clk_sys(clk_sys), .tx(tx_b));
 
   // ==== STIMULUS ====
-  // The UART receivers: 8 clk_sys per bit, sampled mid-bit; each collects lines up to LF.
   localparam integer BIT = SYS_HZ / 115200;
   reg [8*80-1:0] line_a [0:3];
   reg [8*80-1:0] line_b [0:3];
@@ -92,7 +79,6 @@ module tb_pc9821_video_mon;
   endtask
 
   initial begin
-    // three windows: the first starts mid-raster (no previous edge), the second and third are whole
     wait (nl_a >= 3 && nl_b >= 3);
     expect_line("raster A (vsync on an hsync edge)", line_a[2],
                 "VM L0064-0064 H00A-00A F032-032 V03-03 O000-000 N06 E0000 D0000");

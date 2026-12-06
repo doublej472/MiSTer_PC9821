@@ -7,17 +7,15 @@
 `default_nettype none
 
 module tb_pc9821_stripe_repro;
-  // pc9821_memory_subsystem's pack-download hold: no boot-ROM download under the OSD Reset
-  // level here (tb_pc9821_boot0_load drives that), so the level is low and the hold unread.
   wire hps_apply_reset = 1'b0;
   wire pack_load_hold;
   localparam integer CYCLE_SYS_NS   = 20;
   localparam integer CAS = 2;
   localparam integer LINE_COLS = 80;
-  localparam integer PF_BASE   = 3200;   // the page-change trial's line (clear of the other trials)
+  localparam integer PF_BASE   = 3200;
 
   reg clk = 0;
-  always #(CYCLE_SYS_NS/2)   clk = ~clk;      // 50 MHz: the subsystem AND the SDRAM controller
+  always #(CYCLE_SYS_NS/2)   clk = ~clk;
   reg reset = 1;
 
   integer cyc = 0;
@@ -27,15 +25,13 @@ module tb_pc9821_stripe_repro;
   reg [3:0]  top_bank = 4'd8;
   reg        ide_rom_enable = 0;
   reg        ide_ram_gate = 1;
-    // 0x1E8E's IDE work-RAM gate: held ON so nothing here sees the gated
-    // shape - tb_pc9821_memory_subsystem and tb_pc9821_memory_map pin it.
   reg        bios_ram_gate = 0;
   reg [7:0]  win0_sel = 8'h08;
-  wire       win0_sel_moved = (win0_sel != 8'h08);   // pc9821_iobus's registered compare
+  wire       win0_sel_moved = (win0_sel != 8'h08);
   reg        top_shadow_en = 0;
-  reg  soft_reboot = 1'b0;   // no reboot strobe in this bench
+  reg  soft_reboot = 1'b0;
   reg        sys16m_en = 1'b1;
-  reg [31:0] pack_base = 32'h01F8_0000;
+  reg [31:0] pack_base = 32'h0200_0000;
   reg [31:0] guest_ram_bytes = 32'h0200_0000;
   reg        gvram_access_page = 0;
 
@@ -43,8 +39,7 @@ module tb_pc9821_stripe_repro;
   reg [7:0]  grcg_addr = 0;
   reg [7:0]  grcg_din = 0;
   wire       grcg_expand;
-  wire       grcg_expand_nx;   // mode[7]'s next state (opt-video VID-1); unused here
-
+  wire       grcg_expand_nx;
 
   reg        egc_enable = 0;
   reg [15:0] egc_access = 16'hFFF0;
@@ -65,7 +60,7 @@ module tb_pc9821_stripe_repro;
 
   reg        scan_enable = 0;
 
-  reg        gvram_timing_xe10 = 0, gvram_gfx_scan_on = 0, gvram_crt31k = 0;   // OSD I/O timing Fast
+  reg        gvram_timing_xe10 = 0, gvram_gfx_scan_on = 0, gvram_crt31k = 0;
   reg        scan_line_tick = 0;
   reg        scan_page = 0;
   reg        scan_walk_page = 0;
@@ -120,11 +115,7 @@ module tb_pc9821_stripe_repro;
 
   wire [1:0] ems_state = 2'd0;
 
-  // The subsystem's port-0 bus, into the real SDRAM bridge.
   wire [31:0] mem_addr, mem_din, mem_din_hi, mem_dout;
-  // The G3 gather session's qualifier and entries (the subsystem's mem_gath* outputs,
-  // carried into the bridge; the store buffer groups its drains with them) and the
-  // geometry its row key needs.
   wire        mem_gath;
   wire [440:0] mem_gath_extra;
   wire  [1:0] sdram_size = 2'd2;
@@ -140,34 +131,23 @@ module tb_pc9821_stripe_repro;
   wire        nWE, nRAS, nCAS, nCS, CKE;
   wire        busy;
   wire [127:0] dbg_gfx_stats;
-  wire dbg_walk_start, dbg_walk_cycle;   // the GVRAM's walk pulses, same reason
-  wire dbg_egc_txn, dbg_egc_unit, dbg_grcg_store;   // the EGC/GRCG operation pulses, same reason
-  // The GRCG's and the EGC's per-cycle ownership pulses; this bench does not count
-  // them, but (.*) needs every port named.
+  wire dbg_walk_start, dbg_walk_cycle;
+  wire dbg_egc_txn, dbg_egc_unit, dbg_grcg_store;
   wire dbg_gr_owned, dbg_eg_owned;
-  // The page-coincidence probe's two page levels; this bench does not read them,
-  // but (.*) needs every port named.
   wire dbg_access_page, dbg_scan_page_q;
 
-  // Backend transaction counters: what the WCB actually issued.
   integer n_pair_wr = 0, n_single_wr = 0, n_rd = 0;
-  integer n_wb4 = 0;   // the EGC/GRCG TWO-WORD WRITE burst (B_WB4)
-  // The WCB forwarding / write-back counters are gone with the write-combining buffer:
-  // the scanout reads the M10K array directly and sees every store on the clk_sys it commits, so
-  // the stripe this bench reproduced (a fetch reading behind a pending write-back) cannot arise.
+  integer n_wb4 = 0;
   // ==== DUT ====
   wire cg_win_byte_hold = 1'b0;
-  // Tied off: the 200-line interleave's odd-line fetch-skip input (400-line traffic
-  // here; tb_pc9821_interleave_200 drives it).
   wire gfx_odd_line = 1'b0;
-  // ---- pc9821_memory_subsystem's DMA bus-master port, tied off (see the iobus block) ----
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;
-  wire [31:0] dma_snoop_addr;   // the DMA byte's post-map name, for the external snoop (unused here)
-  wire [31:0] dma_addr_nx = 32'd0;   // the DMAC's address load (idle here)
+  wire [31:0] dma_snoop_addr;
+  wire [31:0] dma_addr_nx = 32'd0;
   wire        dma_load    = 1'b0;
-  wire        dma_load_write = 1'b0;   // the loading byte's direction (pc9821_dmac mem_load_we)
+  wire        dma_load_write = 1'b0;
   wire [31:0] dma_din  = 32'd0;
   wire [3:0]  dma_be   = 4'd0;
   wire        dma_valid = 1'b0;
@@ -175,8 +155,6 @@ module tb_pc9821_stripe_repro;
   wire        dma_ready, dma_resp_valid;
   wire [31:0] dma_dout;
 /* verilator lint_on UNUSEDSIGNAL */
-  // The GDC draw engine's visit (the GDC2 WRITE slice) is not this bench's subject: tied
-  // off, so the CPU side permanently owns the GVRAM port share.
   wire        gdc_mem_valid = 1'b0;
   wire        gdc_mem_write = 1'b0;
   wire        gdc_mem_route_egc = 1'b0;
@@ -189,12 +167,7 @@ module tb_pc9821_stripe_repro;
   wire        gdc_mem_ready;
   wire        gdc_mem_resp;
   wire [31:0] gdc_mem_rdata;
-  // The PEGC view select (pc9821_crtc's mode2_256col):
-  // 0 = the pre-PEGC decode this bench drives; the PEGC arms are tb_pc9821_memmap_ref's.
   wire pegc_256 = 1'b0;
-  // PEGC packed scanout's fourth-requester port,
-  // tied off: pegc_256 is 0 here, so the packed fetch never runs and the fourth
-  // SDRAM requester stays idle (tb_pc9821_pegc_scanout drives this path).
   wire pegc_256e = 1'b0;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
@@ -206,29 +179,17 @@ module tb_pc9821_stripe_repro;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
-  // Not the packed dot phase's subject here: the one-clk-early address is inert
-  // (tb_pc9821_pegc_scan_dot owns it).
   wire scan_dot_ce = 1'b0;
   wire scan_dot_act = 1'b1;
 
-  // The plain-window client's ownership pulse (pc9821_memory_subsystem's dbg_pw_owned,
-  // added 2026-10-03 so the page-coincidence counter covers plain stores too). `.*` needs a
-  // matching net here; this bench does not read it.
   wire dbg_pw_owned;
 
-  // 0x063C bank select into the 0xD8000 window: 0 = the IDE option ROM, the reset bank.
-
   reg  [1:0] d8_bank = 2'b00;
-  // The 16-colour mode (the guest's OUT 0x6A,0x01, FF2 num 0): this bench reaches the E plane at
-  // 0xE0000-0xE7FFF, which the machine maps only in that mode (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b1;
 
+  wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
   pc9821_memory_subsystem dut (.*);
 
-  // The bridge: port 0 = the subsystem's mem_* bus (the CPU + loader), port 2 = the scanout line
-  // fetch (the subsystem's mem3_* bus). The bridge has three ports; port 2 was
-  // the 86-PCM buffer in the SoC and is idle here, so the subsystem's scanout route (mem3_*) is
-  // wired to it. The controller's fourth port is tied idle inside the bridge.
   sdram_sync_bridge #(
       .FREQ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)
   ) bridge (
@@ -248,7 +209,6 @@ module tb_pc9821_stripe_repro;
       .SDRAM_nWE(nWE), .SDRAM_nRAS(nRAS), .SDRAM_nCAS(nCAS), .SDRAM_nCS(nCS),
       .SDRAM_CKE(CKE)
   );
-  // The line form has no producer in the built design (z486_mister.sv ties it off).
   assign mem_line_resp_valid = 1'b0;
 
   sdram_chip_model #(.CAS(CAS), .T_RP(`TB_CHIP_TRP), .T_WR(`TB_CHIP_TWR)) chip (
@@ -257,7 +217,6 @@ module tb_pc9821_stripe_repro;
   );
 
   // ==== THE MODEL: word o carries {P3,P2,P1,P0}; the plane's byte at plane offset o is
-  // exp_word[o][plane*8 +: 8]. One word == one 8-pixel column of the four planes.
   localparam integer NW = 4096;
   reg [31:0] exp_word [0:NW-1];
 
@@ -271,7 +230,6 @@ module tb_pc9821_stripe_repro;
   endtask
 
   // ==== STIMULUS through the subsystem's CPU port ====
-  // Plane p (0..2) lives at 0xA8000 + p*0x8000, the intensity plane (3) at 0xE0000.
   function [31:0] plane_base(input [1:0] p);
     begin
       plane_base = (p == 2'd3) ? 32'h000E_0000 : (32'h000A_8000 + (p * 32'h0000_8000));
@@ -288,9 +246,6 @@ module tb_pc9821_stripe_repro;
       cpu_write = wr;
       cpu_valid = 1'b1;
       while (!cpu_ready) @(negedge clk);
-      // Released at the ready edge (z486's shape, src/z486/bus_unit.sv:348-350 `ext_valid_r <= 1'b0`),
-      // before the pipelined produce's response cycle - held into it, the S_IDLE accept
-      // takes the request twice. Read values are unchanged (EGCREAD.CSV / the machine vectors).
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'hF;
       if (!wr) begin
         while (!cpu_resp_valid) @(negedge clk);
@@ -300,7 +255,6 @@ module tb_pc9821_stripe_repro;
     end
   endtask
 
-  // A 16-bit plane store at plane byte offset `off` (even), plane `plane`, value `v`.
   task automatic word_wr(input [1:0] plane, input [14:0] off, input [15:0] v);
     reg [31:0] d;
     begin
@@ -317,7 +271,6 @@ module tb_pc9821_stripe_repro;
     end
   endtask
 
-  // TRIAL 4's page-1 source: a distinct pattern per plane (plane 0 keeps the trial's old one).
   function [15:0] egc_src_word(input integer plane, input integer off);
     egc_src_word = (16'hA500 ^ 16'(plane * 16'h1B3C)) ^ {8'd0, 8'(off)};
   endfunction
@@ -369,8 +322,6 @@ module tb_pc9821_stripe_repro;
 
   localparam integer NT = 24;
 
-  // One plane-window row: 40 16-bit stores at plane offsets wbase..wbase+79 on plane p. The last
-  // one is a single byte (the right-edge column the symptom shows).
   task automatic put_row(input [1:0] plane, input integer wb, input [7:0] seed);
     begin
       for (c = 0; c < 40; c = c + 1) begin
@@ -409,9 +360,6 @@ module tb_pc9821_stripe_repro;
     end
   endtask
 
-  // The game's own sprite shape (ptn_put_quarter_8): for each of 16 rows and each of the four
-  // planes, read the plane's 16-bit word at the sprite offset and `or es:[di],ax` it back. The
-  // model follows the RMW, so the check is the final value, not the delta.
   localparam integer SPR_ROWS = 16;
   localparam integer SPR_STRIDE = LINE_COLS;
   task automatic put_sprite(input integer base, input [7:0] seed);
@@ -429,9 +377,6 @@ module tb_pc9821_stripe_repro;
     end
   endtask
 
-  // A continuous-cadence stream: the CPU keeps `cpu_valid` high and re-points the request in the
-  // ACCEPT cycle, so the plain client sees a back-to-back `rep movsw` stream with no idle cycle
-  // between accesses (the shape tb_pc9821_plain_write's driver uses).
   task automatic stream_row(input [1:0] plane, input integer wb, input [7:0] seed);
     integer c2, loff2;
     reg [31:0] d2;
@@ -458,7 +403,6 @@ module tb_pc9821_stripe_repro;
     integer row2;
     begin
       check_row(2'd0, base, label);
-      // rows are LINE_COLS apart; check each row pair of every plane
       for (row2 = 0; row2 < SPR_ROWS; row2 = row2 + 1)
         for (p = 0; p < 4; p = p + 1) begin
           word_rd(p[1:0], 15'(base + row2 * SPR_STRIDE), got);
@@ -484,8 +428,6 @@ module tb_pc9821_stripe_repro;
     end
   endtask
 
-  // Fetch one line with the CPU idle and compare the assembled ping-pong buffer against the
-  // model: the scanout must see exactly the plane data the CPU left behind.
   task automatic check_line(input integer base, input [8*24-1:0] label);
     integer c2, g2;
     begin
@@ -524,6 +466,13 @@ module tb_pc9821_stripe_repro;
       @(posedge clk);
       ioctl_wr = 0;
       repeat (2) @(posedge clk);
+      while (ioctl_wait) @(posedge clk);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
+      ioctl_wr = 1;
+      @(posedge clk);
+      ioctl_wr = 0;
+      repeat (2) @(posedge clk);
       ioctl_download = 0;
       guard = 0;
       while (!rom_ready && guard < 20000) begin @(posedge clk); guard = guard + 1; end
@@ -531,7 +480,6 @@ module tb_pc9821_stripe_repro;
     end
   endtask
 
-  // The GRCG's register port (0x7C mode, 0x7E tiles), as the games write it.
   task automatic grcg_w(input [7:0] a, input [7:0] d);
     begin
       @(negedge clk); grcg_we = 1'b1; grcg_addr = a; grcg_din = d;
@@ -539,8 +487,6 @@ module tb_pc9821_stripe_repro;
     end
   endtask
 
-  // A GRCG TDW 16-bit store at plane offset off (mode 0x80): the burst writes the tile to BOTH
-  // covered columns of every plane. The model follows.
   task automatic grcg_tdw_row(input integer wb, input [7:0] t);
     integer c2, loff2;
     reg [31:0] d2;
@@ -559,7 +505,6 @@ module tb_pc9821_stripe_repro;
     end
   endtask
 
-  // Every plane: the TDW store writes the tile to all four (the model holds {t,t,t,t}).
   task automatic check_tdw_row(input integer wb, input [8*24-1:0] label);
     integer tp;
     begin
@@ -596,7 +541,6 @@ module tb_pc9821_stripe_repro;
     scan_enable = 1'b0;
     bad = 0; fails = 0;
 
-    // ---- TRIAL 1: control, no scanout, one row per plane. ----
     for (p = 0; p < 4; p = p + 1) begin
       put_row(p[1:0], 8, 8'h11);
       check_row(p[1:0], 8, "ctrl");
@@ -604,13 +548,9 @@ module tb_pc9821_stripe_repro;
     if (bad != 0) fail("control (no scanout): the plane row did not read back");
     $display("NOTE stripe_repro: control row read back %0d mismatches", bad);
 
-    // ---- TRIAL 2: the row stream with the scanout fetching concurrently, sweeping the raster
-    // phase relative to the CPU's store cadence (a fixed phase can step over the alignment). ----
     for (trials = 0; trials < 24; trials = trials + 1) begin
       tick_period = 20 + trials * 16;
       bad = 0;
-      // Straddle the 512-dword SDRAM row boundary so the two-word write-back's split
-      // (WRITE_BURST_ACT) is driven, as well as ordinary interior rows.
       case (trials % 6)
         0: wbase = 16;
         1: wbase = 168;
@@ -628,7 +568,6 @@ module tb_pc9821_stripe_repro;
       settle;
       for (p = 0; p < 4; p = p + 1)
         check_row(p[1:0], wbase, "concurrent");
-      // The scanout's own view of the line must match too (only lines the model covers).
       if ((wbase + LINE_COLS) <= NW) begin
         scan_enable = 1'b1;
         check_line(wbase, "concurrent-line");
@@ -640,7 +579,6 @@ module tb_pc9821_stripe_repro;
     end
     if (fails != 0) fail("a concurrent plane row did not read back");
 
-    // ---- TRIAL 3: the sprite RMW shape, concurrent with the scanout. ----
     fails = 0;
     for (trials = 0; trials < 12; trials = trials + 1) begin
       tick_period = 24 + trials * 32;
@@ -659,18 +597,12 @@ module tb_pc9821_stripe_repro;
     end
     if (fails != 0) fail("a concurrent sprite RMW did not read back");
 
-    // ---- TRIAL 4: the EGC copy (page 1 -> page 0), concurrent with the scanout. ----
-    // The music room's dominant shape. Page 1's FOUR planes are painted through the plain path,
-    // each with its own pattern (a 16-bit word per EVEN offset, so each unit is one dword lane
-    // pair), the EGC copies the 16-bit unit down a run - the 0x3100 compare read captures all four
-    // planes from one read (EGCREAD.CSV RD17_P_*) and the write stores all four - and page 0's
-    // four planes are read back and compared against the source.
+    // The 0x3100 compare read captures all four planes from one read (EGCREAD.CSV RD17_P_*).
     fails = 0;
     for (trials = 0; trials < 8; trials = trials + 1) begin
       tick_period = 40 + trials * 40;
       bad = 0;
       wbase = 8 + (trials % 4) * 8;
-      // paint page 1's four planes, one 16-bit word per even offset
       for (p = 0; p < 4; p = p + 1)
         for (c = 0; c < SPR_ROWS; c = c + 1) begin
           gvram_access_page = 1'b1;
@@ -682,7 +614,6 @@ module tb_pc9821_stripe_repro;
       scan_line = 0; scan_lines = 0;
       scan_enable = 1'b1;
       scan_run = 1'b1;
-      // the EGC unit: the 0x3100 copy the game's library issues
       egc_enable = 1'b1;
       egc_access = 16'hFFF0;
       egc_fgbg   = 16'h00FF;
@@ -699,7 +630,6 @@ module tb_pc9821_stripe_repro;
       egc_enable = 1'b0;
       scan_run = 1'b0;
       settle;
-      // verify: each page-0 plane carries the same page-1 plane's pattern
       for (p = 0; p < 4; p = p + 1)
         for (c = 0; c < SPR_ROWS; c = c + 1) begin
           gvram_access_page = 1'b0;
@@ -717,9 +647,6 @@ module tb_pc9821_stripe_repro;
     end
     if (fails != 0) fail("a concurrent EGC copy did not land");
 
-    // ---- TRIAL 5: a long continuous-cadence stream across many lines, concurrent with the
-    // scanout. This is the graphics library's rep movsw plane run: thousands of back-to-back
-    // 16-bit stores, so the WCB evicts and pairs for a long stretch while the raster fetches. ----
     fails = 0;
     for (trials = 0; trials < 4; trials = trials + 1) begin
       tick_period = 30 + trials * 50;
@@ -742,7 +669,6 @@ module tb_pc9821_stripe_repro;
     end
     if (fails != 0) fail("a concurrent plane stream did not read back");
 
-    // ---- TRIAL 6: the GRCG TDW store (a solid box row), concurrent with the scanout. ----
     fails = 0;
     for (trials = 0; trials < 10; trials = trials + 1) begin
       tick_period = 26 + trials * 36;
@@ -761,17 +687,11 @@ module tb_pc9821_stripe_repro;
     end
     if (fails != 0) fail("a concurrent GRCG TDW row did not land");
 
-    // ---- TRIAL 7 (DETERMINISTIC, fail-first): the scanout's fetch must see a CPU store that
-    // landed in the write-combining buffer AFTER the line tick's flush. The tick flushes what is
-    // dirty THEN, but the CPU keeps writing during the line's fetch, and a fetch burst that read
-    // SDRAM behind such a store would put the column's PREVIOUS value on the line - the reported
-    // "short strip from elsewhere in the picture". ----
     begin : stale_line
       integer lc;
       reg [31:0] want64;
       bad = 0;
       wbase = 240;
-      // (a) paint the line (both planes' byte lanes) with the OLD image and let it reach SDRAM
       for (c = 0; c < 40; c = c + 1)
         for (p = 0; p < 4; p = p + 1) begin
           v = 16'h1234 ^ {8'd0, c[7:0]};
@@ -780,19 +700,15 @@ module tb_pc9821_stripe_repro;
           exp_word[wbase + 2*c + 1][p*8 +: 8] = v[15:8];
         end
       settle;
-      // (b) tick the line, let the tick's flush land, then store NEW to one column WHILE the
-      // fetch is still running: the store is in the buffer when the burst covering that column
-      // is read from SDRAM.
       scan_enable = 1'b1;
       tick(wbase);
       g = 0;
       while (1'b0 && (g < 4000)) begin @(posedge clk); g = g + 1; end
       lc = wbase + 64;
-      got = 0;  // unused here
+      got = 0;
       d = {24'd0, 8'h5A};
       cpu_op(plane_base(2'd0) + {17'd0, 15'(lc)}, d, 4'b0001, 1'b1, d);
       exp_word[lc][0*8 +: 8] = 8'h5A;
-      // (c) let the fetch finish and compare the assembled line to the model
       g = 0;
       while (!(!dut.u_gvram_scan.fetch_active && !dut.u_gvram_scan.fetch_req_d) && (g < 8000)) begin
         @(posedge clk); g = g + 1;
@@ -808,22 +724,10 @@ module tb_pc9821_stripe_repro;
                dut.u_gvram_scan.line_buf[{dut.u_gvram_scan.wr_sel, 7'd64}], want64);
       if (bad != 0) fail("the scanout fetched a column behind a pending write-back");
     end
-    // ---- TRIAL 7: a DISPLAY PAGE CHANGE while a line fetch is in flight. TH05's music room and
-    // Rusty flip the display page at the frame boundary, so the first lines' fetches are the ones
-    // in flight when scan_page moves. The burst must keep its OWN page; a forwarding tag built
-    // from the LIVE page takes the other page's write-combining word onto the line - the reported
-    // "short strip from elsewhere in the picture". ----
     begin : page_flip
       integer pf_k, pf_c, pf_pl, pf_g, pf_mid, pf_bad;
       reg [31:0] pf_want [0:1][0:LINE_COLS-1];
       reg [15:0] pf_v;
-      // The two pages carry DIFFERENT pictures on the fetched line (every plane), so a beat taken
-      // from the wrong page is visible in the assembled line. Each fetch is ticked on page
-      // pf_k[0], the page is flipped to the other one while that fetch is still running, and when
-      // the fetch finishes the line buffer must hold exactly the page latched at ITS tick: the
-      // fetch latches scan_page_q and line_base_q at the line tick, and the flip takes effect
-      // only at the next tick (tb_pc9821_gdc_text.sv's page flip: the display page applies at
-      // once, i.e. from the next fetched line).
       for (pf_pl = 0; pf_pl < 2; pf_pl = pf_pl + 1)
         for (p = 0; p < 4; p = p + 1)
           for (pf_c = 0; pf_c < LINE_COLS; pf_c = pf_c + 2) begin
@@ -842,7 +746,7 @@ module tb_pc9821_stripe_repro;
         tick(PF_BASE);
         repeat (1 + (pf_k % 24)) @(posedge clk);
         if (dut.u_gvram_scan.fetch_active || dut.u_gvram_scan.fetch_req_d) pf_mid = pf_mid + 1;
-        scan_page = !pf_k[0];                   // the flip, mid-fetch
+        scan_page = !pf_k[0];
         pf_g = 0;
         while ((dut.u_gvram_scan.fetch_active || dut.u_gvram_scan.fetch_req_d) && (pf_g < 8000)) begin
           @(posedge clk); pf_g = pf_g + 1;

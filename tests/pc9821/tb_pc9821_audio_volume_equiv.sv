@@ -4,20 +4,10 @@
 // The ten-channel volume stage's area rewrite (each consumed channel's product captured once per epoch into its own field instead of shifted through a ten-deep output chain, and the sample and volume selects built over the consumed channels only) delivers, on every valid strobe, the same samples_out fields as the pre-rewrite stage (pc9821_audio_volume_ref.sv, the module as of 3b134fe4) for every consumed channel, and the same valid strobe on every clock: over random 20-bit samples and random volume codes that change on EVERY clock (so the instants each channel is sampled at are pinned, not only the values), for the all-channels-consumed configuration (every field) and for the configuration z486_mister.sv instantiates (master, -86 and CD fields).
 //
 // ==== DUT ====
-// pc9821_audio_volume (src/pc9821/audio/pc9821_audio_volume.sv) with USED all ones and with
-// USED = 10'h3CC (channels 2, 3, 6, 7, 8, 9: cd_r/cd_l, snd86_r/l, master_r/l) vs
-// pc9821_audio_volume_ref (tests/pc9821/pc9821_audio_volume_ref.sv), same inputs. The reference is
-// the pre-change text, not a model of the hardware; the stage's law is pinned by
-// tb_pc9821_audio_volume_table and tb_pc9821_audio_mix.
 //
 // ==== CHECKS ====
-// CHK-1 valid equal on every clock, for both configurations.
-// CHK-2 on every valid, every consumed field of samples_out equal (all ten, then the six).
-// CHK-3 the run was not vacuous: many valid strobes, and the fields were not all equal to zero.
 //
 // ==== VERDICT ====
-// PASS when no check differs; FAIL names the first differing clock.
-//
 `timescale 1ns/1ps
 module tb_pc9821_audio_volume_equiv;
   localparam integer NUM_CH = 10, SW = 20;
@@ -45,7 +35,6 @@ module tb_pc9821_audio_volume_equiv;
   always @(posedge clk) begin
     cyc <= cyc + 1;
     g <= {g[30:0], g[31] ^ g[21] ^ g[1] ^ g[0]};
-    // new inputs on every clock
     smp <= {g[19:0] ^ {cyc[7:0], 12'h0}, ~g[19:0], g[15:0] * 20'd7, {4{g[7]}}, g[15:0],
             g[11:0] ^ 12'hABC, 8'h0, g[31:20], g[23:4], 20'sh7FFFF, 20'sh80000, ~g[27:8]};
     vol <= {g[4:0], g[9:5], g[14:10], g[19:15], g[24:20], g[29:25], g[3:0], g[8], g[13:9], g[18:14]}

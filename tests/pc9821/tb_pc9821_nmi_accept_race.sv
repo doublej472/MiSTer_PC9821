@@ -5,23 +5,6 @@
 
 // ==== WHAT THIS PROVES ====
 // The z486 interrupt_controller's NMI latch folds its set and the boundary-accept clear into ONE next-state: an NMI edge landing in the accept cycle while the boundary consumes an OLDER pending NMI is deferred into the latch (set wins, never eaten), while an edge that IS the accepted request is consumed exactly once and not re-latched (a plain set-wins latch would deliver one edge twice through nmi_request_active's combinational path). FAIL-FIRST against the old clear-wins fold, which lost the colliding edge entirely.
-//
-// The z486 interrupt_controller's NMI latch folds its set and the boundary-accept
-// clear into ONE next-state. Before the fix the set was guarded by
-// `!nmi_accept_boundary` and the clear ran unconditionally, so an NMI EDGE in the
-// accept cycle was neither latched nor re-queued whenever the boundary was
-// consuming a DIFFERENT request (an older pending NMI): one NMI gone with no way
-// for the edge source to re-request (the same S2 shape as the PIC's ir_set/ir_clr
-// collision, docs/single-cycle-event-discipline.md R3). After the fix the accept consumes EXACTLY ONE
-// request - the pending latch if it has one (a same-cycle edge is then a NEW
-// event and is deferred - set wins - never eaten), or the same-cycle edge itself
-// when the latch is empty (the combinational nmi_request_active path has already
-// delivered it to this very accept). S1 is the FAIL-FIRST case; S2 pins that the
-// fix does not deliver one edge TWICE (a plain set-wins latch would re-latch the
-// edge its own accept already delivered).
-//
-// THE SAME-CYCLE MEANS ONE POSEDGE: the task drives nmi and nmi_accept_boundary
-// so both are stable across the SAME clk posedge the DUT samples.
 
 module tb_pc9821_nmi_accept_race;
 
@@ -63,8 +46,6 @@ module tb_pc9821_nmi_accept_race;
     end
   endtask
 
-  // A one-cycle NMI edge (rise then fall), with the rising edge in the cycle
-  // that ends at the next posedge.
   task nmi_edge_pulse;
     begin
       @(negedge clk);
@@ -74,8 +55,6 @@ module tb_pc9821_nmi_accept_race;
     end
   endtask
 
-  // THE COLLISION: an NMI rising edge and the NMI accept boundary, both stable
-  // across the same clk posedge.
   task nmi_edge_with_accept;
     begin
       @(negedge clk);
@@ -104,42 +83,24 @@ module tb_pc9821_nmi_accept_race;
     reset_n = 1;
     repeat (2) @(negedge clk);
 
-    // ---------------------------------------------------------------
-    // S1 (FAIL FIRST). A pending NMI is latched; a NEW NMI edge lands in the
-    // exact clk the boundary accepts. The accept consumes the pending request;
-    // the new edge is a second NMI and must be DEFERRED into the latch (set
-    // wins over the clear), not eaten. Pre-fix the guard suppresses the set and
-    // the clear empties the latch: one NMI lost.
-    // ---------------------------------------------------------------
-    nmi_edge_pulse;                              // latch NMI #1
+    nmi_edge_pulse;
     if (nmi_request_active !== 1'b1)
       fail("S1 setup: a plain NMI edge did not latch");
-    nmi_edge_with_accept;                        // accept #1 + edge #2 in one clk
+    nmi_edge_with_accept;
     @(negedge clk);
     if (nmi_request_active !== 1'b1)
       fail("S1: the NMI edge coincident with the accept was eaten (defer it, set-wins)");
 
-    // Drain the deferred request so S2 starts from an empty latch.
     accept_only;
     @(negedge clk);
     if (nmi_request_active !== 1'b0)
       fail("S1 drain: the deferred NMI edge was not delivered by the next accept");
 
-    // ---------------------------------------------------------------
-    // S2. With an EMPTY latch, an NMI edge coincident with the accept IS the
-    // request being accepted (the combinational nmi_request_active path delivers
-    // it to this very accept): it must be CONSUMED, not re-latched, or one edge
-    // delivers twice. This pins the exactly-once half of the discipline.
-    // ---------------------------------------------------------------
     nmi_edge_with_accept;
     @(negedge clk);
     if (nmi_request_active !== 1'b0)
       fail("S2: the accepted NMI edge was re-latched (one edge would deliver twice)");
 
-    // ---------------------------------------------------------------
-    // S3. The plain paths: an edge alone latches and holds; an accept alone
-    // consumes it.
-    // ---------------------------------------------------------------
     nmi_edge_pulse;
     repeat (2) @(negedge clk);
     if (nmi_request_active !== 1'b1)
@@ -150,8 +111,6 @@ module tb_pc9821_nmi_accept_race;
       fail("S3: a plain accept did not consume the pending NMI");
 
     // ==== VERDICT ====
-    // A failing run must exit non-zero: $fatal, not $finish, which returns from
-    // the process with status 0 and would make a failure look like no verdict.
     if (errors == 0) begin
       $display("TB_PC9821_NMI_ACCEPT_RACE: PASS");
       $finish;

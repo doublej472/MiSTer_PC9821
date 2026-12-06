@@ -8,15 +8,15 @@ BASE.img is an earlier kit's raw CF image (the Xe10 IDE BIOS layout, 8 heads x 1
 partition at byte 69632, the user's own NEC MS-DOS 6.20). Every top-level folder of it except DOS
 is removed. The image holds NEC's DOS, so it is NEVER committed.
 
-THE STEPS of --run 1, the first image (--run 2, the default, is STEPS2 below) (KIT3\\RUN.BAT; each writes its flag Snn.FLG before it runs, so a step that hangs is
-skipped after a RESET; DONE.FLG ends the sequence, DEL A:\\KIT3\\*.FLG starts it again):
+THE STEPS of --run 1 (--run 2, the default, is STEPS2 below; KIT3\\RUN.BAT writes each step's Snn.FLG
+before it runs; DEL A:\\KIT3\\*.FLG starts the sequence again):
   S00  XE10Y /SELFTEST                       SELF.TXT   the harness checks
   S01  XE10Y /K3M                            K3M.TXT    PIT one-byte writes (first: the boot's own
                                                         PIT state), IDIV B0F8h/1Eh, 0xE0000 in the
                                                         16-colour mode, the GDC blank in the line,
                                                         IDENTIFY DEVICE / PACKET task-file read-back
   S02  XE10Y /PKAB                           PKAB.TXT   the PEGC store A/B (three rounds)
-  S03  XE10Y /CELLS                          CELLS.TXT  item 197's class-table cells
+  S03  XE10Y /CELLS                          CELLS.TXT  item 151's class-table cells
   S04  XE10Y /MISAL2 /RDLAT /REP 2           REP.TXT    both earlier kits' sections in one binary,
                                                         twice, interleaved (the /REP spread)
   S05  XE10CG3 /CG                           CG.TXT     the CG window, read-only (XE10CFG with
@@ -68,8 +68,6 @@ DONE = r'''
 
 
 def done_txt(steps) -> str:
-    """DONE.TXT with the restart instruction naming this run's result files: a *.TXT wildcard
-    would delete DONE.TXT and README.TXT too, and RUN.BAT ends with TYPE DONE.TXT."""
     names = sorted({res for _, _, res, _ in steps})
     rows, row = [], ''
     for n in names:
@@ -108,12 +106,6 @@ STEPS1 = [
     ('XE10X', '/RDLAT', 'RDOLD.TXT', 'the RDLAT kit binary again'),
 ]
 
-# --run 2 (the default): the Xe10 froze at run 1's S02 before XE10Y /PKAB printed or wrote anything
-# (no header on the card, the screen still on the S02 banner), straight after /K3M. Run 2 leaves
-# out S00/S01 (captured), puts the A/B's safe part first, every risky part in a step of its own
-# with the riskiest last, and ends with run 1's /K3M -> next-program order to reproduce the freeze.
-# XE10Y now writes, commits (AH=68h) and flushes DOS's buffers (AH=0Dh) after every row and
-# before every case, and the screen names each case as it starts.
 STEPS2 = [
     ('XE10Y', '/PKAB /AB', 'PKAB_AB.TXT', 'the PEGC store A/B: both sequences and the factor rows'),
     ('XE10W', '/MISAL2', 'M2OLD.TXT', 'the MISAL2 kit binary again'),
@@ -128,11 +120,7 @@ STEPS2 = [
     ('XE10Y', '/SELFTEST', 'SELF2.TXT', 'the program after /K3M (run 1 froze here)'),
 ]
 
-# --run 3: run 2 found the cause (the CF card resets to its default 16 x 63 translation on IDENTIFY
-# PACKET; docs/probes/XE10Y-XE10-K3M2.TXT) and that the aperture rows had set 0x043B bit 2, which
-# puts plain RAM at 0xF00000 on the Xe10. Two short steps: the aperture with 0x043B as found, and
-# /K3M /ATA (INITIALIZE DEVICE PARAMETERS after IDENTIFY PACKET), then a program that must still
-# load from the card.
+# --run 3: the CF card resets to its default translation on IDENTIFY PACKET (docs/probes/XE10Y-XE10-K3M2.TXT).
 STEPS3 = [
     ('XE10Y', '/CELLS /APER', 'APER2.TXT', 'the 0xF00000 aperture, 0x043B as found'),
     ('XE10Y', '/K3M /ATA', 'KATA.TXT', 'IDENTIFY, IDENTIFY PACKET, the drive geometry put back'),

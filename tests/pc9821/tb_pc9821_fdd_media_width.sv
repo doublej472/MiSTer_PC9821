@@ -14,14 +14,13 @@ module tb_pc9821_fdd_media_width;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // ==== the image: bytes as a function of the file offset ====
-  reg [7:0]  hdr [0:687];     // the D88 header being tested
-  reg        raw_mode = 0;    // a raw body: every byte past the (zero) head is the pattern
+  reg [7:0]  hdr [0:687];
+  reg        raw_mode = 0;
   // The unit's 0x04BE rpm bit: a raw 18- or 21-sector row is a 1.44 MB medium, served only at
   // rpm 1 (NP2kai fdd_xdf.c rows HD4/DMF carry rpm 1; fdd_seeksector_common `fdc.rpm[fdc.us] !=
   // fdd->inf.xdf.rpm` -> failure).
   reg        b_rpm = 0;
-  integer    sec_off = 0;     // the one D88 sector header's file offset
+  integer    sec_off = 0;
   reg [7:0]  sechdr [0:15];
   wire [31:0] alias_off = (sec_off[31:0] & 32'h001FFFFF) < 32'd688 ? 32'h7FFFFFFF : (sec_off[31:0] & 32'h001FFFFF);
 
@@ -31,9 +30,6 @@ module tb_pc9821_fdd_media_width;
       else if (a < 32'd688) byte_at = hdr[a];
       else if (a >= sec_off[31:0] && a < sec_off[31:0] + 32'd16) byte_at = sechdr[a - sec_off[31:0]];
       else if (a >= sec_off[31:0] + 32'd16 && a < sec_off[31:0] + 32'd528) byte_at = `PAT(a);
-      // The same sector again where a pointer wrapped at 2^21 would land: a pointer of 2^21+688
-      // read as its low 21 bits would FIND a sector (and serve the wrong bytes) instead of
-      // answering not-found, so the fixture makes that aliasing observable.
       else if (a >= alias_off && a < alias_off + 32'd16) byte_at = sechdr[a - alias_off];
       else if (a >= alias_off + 32'd16 && a < alias_off + 32'd528) byte_at = ~`PAT(a);
       else byte_at = 8'h00;
@@ -48,7 +44,6 @@ module tb_pc9821_fdd_media_width;
     end
   endfunction
 
-  // ==== the HPS block reader ====
   reg        sd_ack = 0, sd_buff_wr = 0;
   reg [12:0] sd_buff_addr = 0;
   reg [15:0] sd_buff_dout = 0;
@@ -203,7 +198,6 @@ module tb_pc9821_fdd_media_width;
     end
   endtask
 
-  // ---- a D88 with extent `fdsz`, first-track pointer `p0`, the track-2 pointer `p2` ----
   task automatic build_d88(input [31:0] fdsz, input [31:0] p0, input [31:0] p2);
     integer j;
     begin
@@ -214,7 +208,6 @@ module tb_pc9821_fdd_media_width;
       hdr[8'h1C] = fdsz[7:0]; hdr[8'h1D] = fdsz[15:8]; hdr[8'h1E] = fdsz[23:16]; hdr[8'h1F] = fdsz[31:24];
       hdr[8'h20] = p0[7:0];   hdr[8'h21] = p0[15:8];   hdr[8'h22] = p0[23:16];   hdr[8'h23] = p0[31:24];
       hdr[8'h28] = p2[7:0];   hdr[8'h29] = p2[15:8];   hdr[8'h2A] = p2[23:16];   hdr[8'h2B] = p2[31:24];
-      // the sector C=1 H=0 R=1 N=2 (512 bytes) of track 2, wherever p2 puts it
       sec_off = p2;
       sechdr[0] = 8'd1; sechdr[1] = 8'd0; sechdr[2] = 8'd1; sechdr[3] = 8'd2;
       sechdr[4] = 8'd1; sechdr[5] = 8'd0; sechdr[6] = 8'h00;   // mfm_flg 0x00 = MFM, the mode req_mf names (0x40 = FM, NP2kai searchsector_d88)
@@ -223,7 +216,6 @@ module tb_pc9821_fdd_media_width;
     end
   endtask
 
-  // The sector of track 2 reads back byte-exact (want_ok) or is answered not-found.
   task automatic read_trk2(input [255:0] what, input want_ok);
     begin
       do_req(8'd1, 8'd0, 8'd1, 8'd2);
@@ -257,7 +249,6 @@ module tb_pc9821_fdd_media_width;
     end
   endtask
 
-  // ---- a raw body: the row's size mounts; its last sector reads back from the farthest offset ----
   task automatic raw_case(input [255:0] what, input [31:0] size, input integer tracks,
                           input integer sects, input integer nn);
     integer tr, off, len;
@@ -298,7 +289,6 @@ module tb_pc9821_fdd_media_width;
     reset = 0;
     repeat (2) @(negedge clk);
 
-    // ---- the D88 extent: D88_MAX_EXTENT is in, everything over it is out ----
     d88_case("extent 2,000,000",      32'd2000000, 64'd2000000, 32'd688, 32'd1999000, 1, 1);
     d88_case("extent 2,000,000 big file", 32'd2000000, 64'd3000000, 32'd688, 32'd1999000, 1, 1);
     d88_case("extent 2,000,001",      32'd2000001, 64'd2000001, 32'd688, 32'd1999000, 0, 0);
@@ -308,12 +298,10 @@ module tb_pc9821_fdd_media_width;
     d88_case("extent 2^31",           32'h80000000, 64'd3000000, 32'd688, 32'd1999000, 0, 0);
     d88_case("extent 0xFFFFFFFF",     32'hFFFFFFFF, 64'd3000000, 32'd688, 32'd1999000, 0, 0);
     d88_case("extent 687",            32'd687, 64'd5000, 32'd688, 32'd688, 0, 0);
-    // the extent against the file
     d88_case("extent 5,000, file 4,999", 32'd5000, 64'd4999, 32'd688, 32'd688, 0, 0);
     d88_case("extent 5,000, file 5,000", 32'd5000, 64'd5000, 32'd688, 32'd688, 1, 1);
     d88_case("extent 5,000, file 3,000,000", 32'd5000, 64'd3000000, 32'd688, 32'd688, 1, 1);
 
-    // ---- the track pointers ----
     d88_case("pointer = extent",      32'd2000000, 64'd2000000, 32'd688, 32'd2000000, 1, 0);
     d88_case("pointer = extent-1",    32'd2000000, 64'd2000000, 32'd688, 32'd1999999, 1, 0);
     d88_case("pointer 2^21+688",      32'd2000000, 64'd2000000, 32'd688, 32'h00200000 + 32'd688, 1, 0);
@@ -325,7 +313,6 @@ module tb_pc9821_fdd_media_width;
     d88_case("first pointer 2^24",    32'd2000000, 64'd2000000, 32'h01000000, 32'd1999000, 0, 0);
     d88_case("first pointer 0",       32'd2000000, 64'd2000000, 32'd0, 32'd1999000, 0, 0);
 
-    // ---- raw rows: the size is the whole test, and the widest row's far end must be reachable ----
     raw_case("raw 15x512 (1,228,800)",  32'd1228800, 160, 15, 2);
     raw_case("raw 21x512 (1,720,320)",  32'd1720320, 160, 21, 2);
     raw_case("raw 26x256 (1,025,024)",  32'd1025024, 154, 26, 1);

@@ -1,32 +1,9 @@
 // tb_pc9821_ata_cmd_race - a COMMAND write landing in the SAME clk_sys cycle as
-// the `block_done` completion that clears BSY must not vanish against the stale
-// transfer state.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// A0x64E COMMAND write landing in the SAME clk as the block_done completion that retires the old transfer must not vanish against the stale transfer state: the dispatch guard reads pre-update BSY/xfer_state, so post-fix the dispatch takes over against the POST-retire device exactly as if the completion had been observed a cycle earlier (the serialized NP2kai order), while a command write in a NON-completing transfer cycle is still ignored. The retiring handler's read-ahead re-issue is folded out of the takeover so the adapter serves exactly the requests the surviving transfers own.
-//
-// The 0x64E dispatch guard reads `status_reg[7]`/`xfer_state` - pre-update
-// values - so a command write colliding with the very completion that retires
-// the old transfer was judged against the STALE transfer state and silently
-// rejected (counted only in dbg_cmd_cnt): the command byte vanished. A guest
-// pacing on interrupts rather than polling BSY could lose a command outright.
-// After the fix the dispatch takes over against the POST-retire device when the
-// completion is retired in the same clk (`block_done_retire_now`), exactly as if
-// the completion had been observed one cycle earlier - the same serialized order
-// NP2kai's software model always sees. The retiring handler's read-ahead
-// re-issue is folded out of the takeover (`command_takeover`) so the adapter
-// serves the NEW transfer's request rather than an orphaned prefetch whose
-// completion would then land on the new transfer's state.
-//
-// The collision is driven with xfer_state == X_WAIT_BLOCK (the confirm case) and
-// a0x64E IDENTIFY (0xEC) write: the IDENTIFY data must replace the retiring
-// transfer's presentation. FAIL-FIRST: pre-fix 0x640 keeps returning the fetched
-// sector's buffer and xfer_state stays X_PIO_READ.
-//
-// THE SAME-CYCLE MEANS ONE POSEDGE: the task drives io_wr and block_done so
-// both are stable across the SAME clk posedge the DUT samples.
+// A0x64E COMMAND write landing in the SAME clk as the block_done completion that retires the old transfer must not vanish against the stale transfer state: the dispatch guard reads pre-update BSY/xfer_state, so post-fix the dispatch takes over against the POST-retire device exactly as if the completion had been observed a cycle earlier (the serialized NP2kai order), while a command write in a NON-completing busy cycle waits for the outstanding sector, reading 0xD0, and then replaces the READ with no further sector requested (the Xe10's docs/probes/XAUTO-XE10-IDEK.TXT C2B_EC: one IDENTIFY page, no sector). The retiring handler's read-ahead re-issue is folded out of the takeover so the adapter serves exactly the requests the surviving transfers own.
 
 module tb_pc9821_ata_cmd_race;
 
@@ -56,7 +33,6 @@ module tb_pc9821_ata_cmd_race;
 
   // ==== DUT ====
   pc9821_ata dut (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk),
       .rst_n(rst_n),
@@ -136,8 +112,6 @@ module tb_pc9821_ata_cmd_race;
     end
   endtask
 
-  // THE COLLISION: a task-file COMMAND write to 0x064E (`data`) and the
-  // transfer's block_done completion, both stable across the same clk posedge.
   task cmd_write_with_done(input [7:0] data);
     begin
       @(negedge clk);
@@ -178,9 +152,6 @@ module tb_pc9821_ata_cmd_race;
     end
   endtask
 
-  // Wait (bounded, 16 clk) for the media command's block request to reach the adapter, then
-  // one clk more for the FSM to settle in X_WAIT_BLOCK: the dispatch latency (MEDIA_WAIT) is
-  // not guest-visible, so the setup does not pin it. The callers judge ad_reqs.
   task wait_issued;
     integer k;
     begin
@@ -193,7 +164,6 @@ module tb_pc9821_ata_cmd_race;
     end
   endtask
 
-  // Wait (bounded, 16 clk) for the FSM to reach a state; the caller judges it.
   task poll_state(input [2:0] want);
     integer k;
     begin
@@ -205,7 +175,6 @@ module tb_pc9821_ata_cmd_race;
     end
   endtask
 
-  // Drain one presented sector: 256 word reads (0x640 lo, 0x641 hi advances).
   task drain_sector;
     integer w;
     begin
@@ -224,23 +193,11 @@ module tb_pc9821_ata_cmd_race;
     repeat (4) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
-    // ---------------------------------------------------------------
-    // S1 (FAIL FIRST). The X_WAIT_BLOCK confirm case: the sector fetch's
-    // completion lands in the exact clk the guest writes IDENTIFY (0xEC). The
-    // guard sees the pre-update X_WAIT_BLOCK state and used to drop the byte.
-    // Post-fix the dispatch executes against the post-retire device: IDENTIFY
-    // data replaces the presentation (word 0 low byte = 0x4A at 0x640) and the
-    // retiring handler's prefetch re-issue is suppressed (the adapter must
-    // report exactly one MORE request in total: the old transfer's first fetch
-    // plus nothing else - the takeover issues no request for IDENTIFY).
-    // ---------------------------------------------------------------
     read_sectors_lba(8'h02, 8'h10);
     wait_issued;
     if (ad_reqs != 1) fail("S1 setup: the READ never reached the block adapter");
     if (dut.xfer_state !== 3'd1) fail("S1 setup: expected X_WAIT_BLOCK");
-    cmd_write_with_done(8'hEC);            // THE COLLISION
-    // Bounded poll, not a fixed clk: the dispatch latency is not guest-visible. A dropped
-    // byte never reaches X_PIO_IDENTIFY (the retired READ presents its sector, X_PIO_DATA).
+    cmd_write_with_done(8'hEC);
     poll_state(3'd2);
     if (dut.xfer_state !== 3'd2)
       fail("S1: the IDENTIFY command write was dropped against the stale transfer state");
@@ -250,35 +207,34 @@ module tb_pc9821_ata_cmd_race;
     if (ad_reqs != 1)
       fail("S1: the takeover let the retiring handler's read-ahead re-issue out");
 
-    // ---------------------------------------------------------------
-    // S2. A command write in a NON-completing transfer cycle is still ignored
-    // (real hardware ignores a command write while BSY): the guard's original
-    // behaviour must not widen.
-    // ---------------------------------------------------------------
     reset_drive;
     read_sectors_lba(8'h02, 8'h30);
     wait_issued;
-    write_byte(16'h064E, 8'hEC);           // mid X_WAIT_BLOCK, no completion
-    // Long enough for any dispatch latency to have taken the command, were it accepted.
+    // A command written while a READ is busy replaces it once the outstanding sector is in:
+    // docs/probes/XAUTO-XE10-IDEK.TXT C2B_EC (`c2_over=D0`, one IDENTIFY page, no sector).
+    write_byte(16'h064E, 8'hEC);
     repeat (8) @(negedge clk);
-    if (dut.xfer_state !== 3'd1)
-      fail("S2: a command write mid-transfer must still be ignored while BSY");
-    fire_done;                             // the transfer completes normally
-    repeat (3) @(negedge clk);
-    if (dut.xfer_state !== 3'd3)
-      fail("S2: the ignored command left the transfer unable to present its sector");
+    read_byte(16'h074C, value);
+    if (value !== 8'hD0)
+      fail("S2: a command write mid-transfer does not read the busy 0xD0");
+    if (ad_reqs != 1)
+      fail("S2: a command write mid-transfer sent a request before the outstanding sector");
+    fire_done;
+    poll_state(3'd2);
+    if (dut.xfer_state !== 3'd2)
+      fail("S2: the command written while BSY did not replace the READ");
+    read_byte(16'h0640, value);
+    if (value !== 8'h4A)
+      fail("S2: 0x640 does not present the IDENTIFY word after the busy");
+    if (ad_reqs != 1)
+      fail("S2: the replaced READ requested another sector");
 
-    // ---------------------------------------------------------------
-    // S3. The serialized order still works end to end: a completion observed,
-    // THEN a command write - and the drive still answers the IDENTIFY and the
-    // next READ SECTORS.
-    // ---------------------------------------------------------------
     reset_drive;
     read_sectors_lba(8'h01, 8'h50);
     wait_issued;
     fire_done;
     repeat (3) @(negedge clk);
-    drain_sector;                          // the sector retires to X_IDLE
+    drain_sector;
     if (dut.xfer_state !== 3'd0) fail("S3 setup: the drained transfer did not retire");
     write_byte(16'h064E, 8'hEC);
     poll_state(3'd2);
@@ -291,8 +247,6 @@ module tb_pc9821_ata_cmd_race;
     if (ad_reqs != 1) fail("S3: READ SECTORS after the takeover path did not issue");
 
     // ==== VERDICT ====
-    // A failing run must exit non-zero: $fatal rather than a bare FAIL line and a
-    // $finish, which returns from the process with status 0.
     if (errors == 0) begin
       $display("TB_PC9821_ATA_CMD_RACE: PASS");
       $finish;
@@ -300,8 +254,6 @@ module tb_pc9821_ata_cmd_race;
     else $fatal(1, "TB_PC9821_ATA_CMD_RACE: FAIL (%0d errors)", errors);
   end
 
-  // A DUT that never answers (a wait above that never ends) fails with a verdict here rather
-  // than hanging until the runner's outer timeout. Far above the bench's own run time.
   initial begin
     #10_000_000;
     $fatal(1, "TB_PC9821_ATA_CMD_RACE: TIMEOUT");

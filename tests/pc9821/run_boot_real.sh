@@ -1,16 +1,8 @@
 #!/usr/bin/env bash
 # The integrated boot tier on the REAL SDRAM controller (tb_pc9821_boot.sv with BOOT_REAL_SDRAM):
 # the same diagnostic-pack boot as run_boot.sh, with every memory access through the core's SDRAM
-# backend (split_sdram_backend over sdram_sync_bridge over src/memory/sdram.v) and sdram_chip_model
-# checking every protocol, -7 AC and tREFI rule, so a controller change shows up as a cycle count
-# here where the boot golden (run_boot.sh, a fixed-latency model) cannot see it.
-#
 #   bash tests/pc9821/run_boot_real.sh                 build and run
 #   bash tests/pc9821/run_boot_real.sh --compile-only  elaborate only
-#
-# The count is pinned by BOOT_CYCLES_REAL_SDRAM in the bench (CYCLES used=1706106): any other
-# count is fatal there, and this script also requires the bench's "CYCLES ASSERTED" line. Its own
-# object directory (obj_boot_real), but still a heavy job: run it beside no other boot tier.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD

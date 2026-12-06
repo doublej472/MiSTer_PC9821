@@ -3,22 +3,6 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PERF_MSG:
 // The per-interval performance record reports what its TWENTY-ONE fields mean and is one line: a cycle with a CPU memory request outstanding and unaccepted is a memory-wait cycle and one with the same request accepted is not, a transaction on the main SDRAM port counts once when it is ACCEPTED, split read from write, the other three SDRAM requester ports (font/PCM/scanout) count their own accepts (S1/S2/S3) and the scanout port's present-but-unaccepted cycles are counted separately (W3), the GVRAM walk's two pulses count walks started and walk cycles and neither counter sees the other one, the EGC transaction and unit pulses and the GRCG store pulse each count their own events and nothing else (so EG/ET and EG/EU split many operations from long operations), the GRCG's and the EGC's OWNERSHIP pulses count into GV/EV only while the raster is on a visible line (so a visible sprite-store cycle - one the beam can catch - is distinguishable from one in blanking), PD is a GAUGE that restarts at the vblank edge and tracks the last GRCG store's position in the frame (the sprite pass's wall-clock), PC counts a GRCG store IN FLIGHT while the access page EQUALS the page the scanout's line fetch is latched on (the page-coincidence leak: correct double-buffering keeps the two pages OPPOSITE, so a nonzero PC is a store the beam can catch) with SP and AP carrying the two page bits themselves, and CY advances every cycle - all driven cycle by cycle and read back out of the record, so it cannot claim a rate the handshake does not support. The record is also a SNAPSHOT: its digits are the counters' values at the report's accept (snap), held while the record is read, so moving the stimulus after the snapshot and re-reading reprints the same bytes and a paced emission can never splice two counter values into one field (a telemetry tear); a NEW snapshot takes the new values.
-//
-// WHY THE COUNTERS ARE CHECKED HERE AND NOT ONLY THE BYTES. The record's whole claim is
-// "this interval spent N cycles waiting on memory and issued R reads and W writes", and every
-// part of that claim is arithmetic: the wrong edge (a request that was ACCEPTED and not one that
-// was merely present), a write counted as a read, a wait cycle counted while the request was
-// being answered. A byte-level golden would pass with all of them wrong, so the bench drives the
-// handshake shapes and the event pulses and asserts the deltas each one must produce.
-//
-// THE 256-BYTE RECORD AND ITS NUL CHECKS. The two NUL checks read REC_LEN and REC_LEN + 1, the
-// first indices past the record; the indices are derived from REC_LEN and the stride rather than
-// written as literals, so a field added or removed cannot leave a check asserting that a real hex
-// digit is NUL.
-//
-// It also asserts the newline shape the decoder requires: exactly one 0x0A, as the last byte, and no
-// 0x0D anywhere - a CR comes back as a second newline through a tty's ICRNL, which is the blank
-// line between records the record was rewritten to remove.
 
 module tb_pc9821_perf_msg;
 
@@ -57,14 +41,11 @@ module tb_pc9821_perf_msg;
     .idx(idx), .ch(ch)
   );
 
-  // The record's map, which is also what tools/decode_telemetry.py parses: "PRF", then
-  // TWENTY-ONE 12-byte fields (space, 2-char label, '=', 8 hex digits), then one LF. 256 bytes.
-  //   prefix [0..2], field f at 3 + 12f: ' ' at +0, label at +1..+2, '=' at +3, digits at +4..+11
   localparam integer NFIELDS = 21;
   localparam [8:0] REC_LEN = 9'd256;
-  localparam [8:0] F0      = 9'd3;      // the first field's delimiter
+  localparam [8:0] F0      = 9'd3;
   localparam [8:0] STRIDE  = 9'd12;
-  localparam [8:0] DIG0    = 9'd7;      // the first field's first hex digit
+  localparam [8:0] DIG0    = 9'd7;
   localparam [8:0] REC_LF  = REC_LEN - 9'd1;
 
   reg [7:0] rec [0:255];
@@ -90,7 +71,6 @@ module tb_pc9821_perf_msg;
     hexval = (c >= "A") ? (c - 8'h37) : (c - 8'h30);
   endfunction
 
-  // The eight hex digits of one field, MOST significant first, as the record lays them out.
   function [31:0] rec_val(input integer dig0);
     integer k;
     begin
@@ -100,10 +80,6 @@ module tb_pc9821_perf_msg;
     end
   endfunction
 
-  // ONE field's value read with the stimulus HELD, the way SP/AP must be read: they are LIVE status
-  // bits, not registered counters, so idling before the read (as sample does) drives them to 0 and
-  // a crossed wire would pass. This walks the eight digits without touching the inputs between. It
-  // is a TASK, not a function: it waits on simulation time, which a function may not do.
   task automatic read_field(output [31:0] v, input integer fld);
     integer k;
     begin
@@ -116,19 +92,11 @@ module tb_pc9821_perf_msg;
     end
   endtask
 
-  // One clk_sys: the handshakes are combinational inputs sampled on the edge, so a cycle of
-  // stimulus is set up and then one edge is taken.
   task automatic cycle; begin
     @(posedge clk);
     #1;
   end endtask
 
-  // IDLE BEFORE READING. read_rec takes 100 ns of simulated time, during which the clock keeps
-  // running: a request or a pulse left asserted would be counted while the bench is reading the
-  // record, and the delta it then checks would be the reading's own cost rather than the
-  // stimulus's. CY cannot be isolated this way at the COUNTER - it advances every cycle by
-  // definition - but the record reads its snapshot, so the value a check sees is the snap
-  // instant's and the CY delta check below stays a bound over the snaps.
   task automatic idle; begin
     cpu_req = 1'b0; cpu_ack = 1'b0;
     sd_valid = 1'b0; sd_ready = 1'b0; sd_write = 1'b0;
@@ -151,9 +119,6 @@ module tb_pc9821_perf_msg;
     sd_valid = valid; sd_ready = ready; sd_write = wr;
   end endtask
 
-  // ONE cycle of exactly these operation pulses: the pulses are set up before the edge and dropped
-  // after it, so a pulse left high for two cycles would count twice, which is what the independent
-  // drive below checks against.
   task automatic op_cycle(input p_et, input p_eu, input p_gs); begin
     idle;
     dbg_egc_txn = p_et; dbg_egc_unit = p_eu; dbg_grcg_store = p_gs;
@@ -163,7 +128,7 @@ module tb_pc9821_perf_msg;
 
   task automatic sample; begin
     idle;
-    snap = 1'b1; cycle; snap = 1'b0;   // the record's SNAPSHOT: one pulse at its accept
+    snap = 1'b1; cycle; snap = 1'b0;
     read_rec;
     cy = rec_val(DIG0 + 0 * STRIDE);
     mw = rec_val(DIG0 + 1 * STRIDE);
@@ -198,7 +163,6 @@ module tb_pc9821_perf_msg;
     reset = 1'b0;
     cycle;
 
-    // 1. The record's shape: prefix, labels in order, the separators, one LF at the end, no CR.
     sample;
     if ({rec[0], rec[1], rec[2]} !== "PRF")
       $fatal(1, "the record does not start PRF: %c%c%c", rec[0], rec[1], rec[2]);
@@ -272,9 +236,6 @@ module tb_pc9821_perf_msg;
     if (cy == 0)
       $fatal(1, "CY is still zero after the reset sequence: it must advance every clk_sys");
 
-    // 2. A cycle with a request OUTSTANDING AND NOT ACCEPTED is a memory-wait cycle; a cycle with
-    //    the same request accepted is NOT. This is the pair pc9821_wdg_trigger calls
-    //    "completed", driven as a level, one cycle at a time.
     sample;
     mw_prev = mw; cy_prev = cy;
     wait_cpu(1'b1, 1'b0);
@@ -283,21 +244,19 @@ module tb_pc9821_perf_msg;
     if (mw - mw_prev != 3)
       $fatal(1, "3 cycles of an outstanding unaccepted request moved MW by %0d, not 3", mw - mw_prev);
     mw_prev = mw;
-    wait_cpu(1'b1, 1'b1);            // the request is accepted: it completes, so it is not a wait
+    wait_cpu(1'b1, 1'b1);
     cycle; cycle;
     sample;
     if (mw != mw_prev)
       $fatal(1, "an ACCEPTED request added %0d to MW: completion is not waiting", mw - mw_prev);
-    wait_cpu(1'b0, 1'b1);            // accepted with nothing outstanding: still no wait
+    wait_cpu(1'b0, 1'b1);
     cycle;
     sample;
     if (mw != mw_prev)
       $fatal(1, "an accept with no request outstanding added %0d to MW", mw - mw_prev);
 
-    // 3. A transaction on the main port counts when it is ACCEPTED, once, and a write is not a
-    //    read. A request that is present but not accepted counts nothing.
     mw_prev = mw; rd_prev = rd; wr_prev = wr;
-    txn(1'b1, 1'b0, 1'b0);           // present, not accepted, a read
+    txn(1'b1, 1'b0, 1'b0);
     cycle; cycle;
     sample;
     if (rd != rd_prev || wr != wr_prev)
@@ -315,21 +274,13 @@ module tb_pc9821_perf_msg;
     if (wr - wr_prev != 3 || rd != rd_prev)
       $fatal(1, "3 accepted writes moved WR by %0d (want 3) and RD by %0d (want 0)", wr - wr_prev, rd - rd_prev);
     rd_prev = rd; wr_prev = wr;
-    txn(1'b1, 1'b0, 1'b1);           // present but not accepted, a write this time
+    txn(1'b1, 1'b0, 1'b1);
     cycle; cycle;
     sample;
     if (wr != wr_prev)
       $fatal(1, "an unaccepted WRITE moved WR by %0d", wr - wr_prev);
     if (mw != mw_prev) $fatal(1, "the transaction stimulus moved MW by %0d", mw - mw_prev);
 
-    // 4. CY advances on EVERY clk_sys and is the interval every other field is a fraction of. The
-    //    deltas below are taken between two reads of the record, and reading it takes simulated
-    //    time of the bench's own, so the check is a lower bound (the cycles driven) and an upper
-    //    one (those cycles plus the scans) rather than an equality that would encode the read
-    //    timing. The scan is REC_LEN cycles of 1 ns each, so the bound moves with the record's
-    //    length (256 bytes, about 26 clk_sys) instead of being a literal that has to be bumped whenever
-    //    a field is added. The lower bound is the property that matters: an interval counter that
-    //    skipped a cycle would shrink every percentage in the capture.
     cy_prev = cy;
     idle;
     cycle; cycle; cycle; cycle; cycle;
@@ -339,11 +290,6 @@ module tb_pc9821_perf_msg;
     if (cy - cy_prev > REC_LEN + 8)
       $fatal(1, "5 driven clk_sys advanced CY by %0d: CY advanced while idle", cy - cy_prev);
 
-    // 7. The GVRAM walk's two pulses: a walk STARTS on dbg_walk_start and is IN FLIGHT
-    //    on dbg_walk_cycle, and the two are counted by their own counters, so a capture can read
-    //    GC/GW as the mean walk. The stimulus drives the two INDEPENDENTLY - which the module
-    //    never does - so a crossed wire or a shared counter shows up as the wrong number in the
-    //    wrong field rather than as a plausible mean.
     gw_prev = gw; gc_prev = gc;
     idle; dbg_walk_start = 1'b1; cycle;
     idle; dbg_walk_start = 1'b1; cycle;
@@ -353,7 +299,7 @@ module tb_pc9821_perf_msg;
       $fatal(1, "2 walk starts and 3 walk cycles moved GW/GC by %0d/%0d, want 2/3",
              gw - gw_prev, gc - gc_prev);
     gw_prev = gw; gc_prev = gc;
-    idle; sd1_valid = 1'b1; sd1_ready = 1'b1; cycle; idle;   // a font-port accept is not a walk
+    idle; sd1_valid = 1'b1; sd1_ready = 1'b1; cycle; idle;
     sample;
     if (gw != gw_prev || gc != gc_prev)
       $fatal(1, "a font-port accept moved GW/GC by %0d/%0d: the walk counters are crossed with the port counters",
@@ -364,11 +310,6 @@ module tb_pc9821_perf_msg;
     if (gw != gw_prev || gc - gc_prev != 1)
       $fatal(1, "one walk-cycle pulse moved GW/GC by %0d/%0d, want 0/1", gw - gw_prev, gc - gc_prev);
 
-    // 8. The EGC/GRCG operation pulses: ET, EU and GS each count their own pulse and
-    //    nothing else, so the record cannot report a cycles-per-transaction or cycles-per-unit
-    //    figure the engines did not produce. The three are driven INDEPENDENTLY - which the EGC
-    //    never does (a unit implies a transaction) - so a crossed wire shows up as the wrong number
-    //    in the wrong field rather than as a plausible mean.
     et_prev = et; eu_prev = eu; gs_prev = gs;
     op_cycle(1'b1, 1'b0, 1'b0);
     op_cycle(1'b1, 1'b0, 1'b0);
@@ -389,26 +330,21 @@ module tb_pc9821_perf_msg;
       $fatal(1, "a walk-start pulse moved ET/EU/GS by %0d/%0d/%0d: the operation counters are crossed with the walk",
              et - et_prev, eu - eu_prev, gs - gs_prev);
     et_prev = et; eu_prev = eu; gs_prev = gs;
-    idle; sd2_valid = 1'b1; sd2_ready = 1'b1; cycle; idle;   // a PCM-port accept is not an EGC transaction
+    idle; sd2_valid = 1'b1; sd2_ready = 1'b1; cycle; idle;
     sample;
     if (et != et_prev || eu != eu_prev || gs != gs_prev)
       $fatal(1, "a PCM-port accept moved ET/EU/GS by %0d/%0d/%0d: the operation counters are crossed with the port counters",
              et - et_prev, eu - eu_prev, gs - gs_prev);
 
-    // 8.5 The other three SDRAM requester ports. S1/S2/S3 count ACCEPTS on exactly RD/WR's rule
-    //     (one per valid/ready handshake), and W3 counts the scanout port's PRESENT-but-unaccepted
-    //     cycles - the line fetch waiting for the bus. The properties: an unaccepted request
-    //     counts nothing toward its accept, a wait on a DIFFERENT port does not move W3, and an
-    //     accepted scanout request is not a wait.
     s1_prev = s1; s2_prev = s2; s3_prev = s3; w3_prev = w3;
-    idle; sd1_valid = 1'b1; sd1_ready = 1'b1; cycle;          // font: accept 1
-    sd1_ready = 1'b0; cycle; cycle;                           // present, not accepted: nothing
-    sd1_ready = 1'b1; cycle;                                  // font: accept 2
-    idle; sd2_valid = 1'b1; sd2_ready = 1'b1; cycle;          // PCM: accept 1
-    idle; sd3_valid = 1'b1; sd3_ready = 1'b0; cycle; cycle; cycle;   // scanout waiting: W3 +3
-    sd3_ready = 1'b1; cycle;                                  // scanout: accept 1
-    sd3_ready = 1'b0; cycle;                                  // scanout waiting: W3 +1
-    sd3_ready = 1'b1; cycle;                                  // scanout: accept 2
+    idle; sd1_valid = 1'b1; sd1_ready = 1'b1; cycle;
+    sd1_ready = 1'b0; cycle; cycle;
+    sd1_ready = 1'b1; cycle;
+    idle; sd2_valid = 1'b1; sd2_ready = 1'b1; cycle;
+    idle; sd3_valid = 1'b1; sd3_ready = 1'b0; cycle; cycle; cycle;
+    sd3_ready = 1'b1; cycle;
+    sd3_ready = 1'b0; cycle;
+    sd3_ready = 1'b1; cycle;
     idle;
     sample;
     if (s1 - s1_prev != 2)
@@ -420,9 +356,9 @@ module tb_pc9821_perf_msg;
     if (w3 - w3_prev != 4)
       $fatal(1, "4 present-but-unaccepted scanout cycles moved W3 by %0d, want 4", w3 - w3_prev);
     w3_prev = w3; s3_prev = s3; s1_prev = s1;
-    idle; sd1_valid = 1'b1; sd1_ready = 1'b0; cycle; cycle;   // FONT waiting: W3 must stay put
+    idle; sd1_valid = 1'b1; sd1_ready = 1'b0; cycle; cycle;
     idle;
-    sd3_valid = 1'b1; sd3_ready = 1'b1; cycle; idle;          // an accept is not a wait either
+    sd3_valid = 1'b1; sd3_ready = 1'b1; cycle; idle;
     sample;
     if (w3 != w3_prev)
       $fatal(1, "2 unaccepted FONT-port cycles moved W3 by %0d: W3 is the scanout port's alone", w3 - w3_prev);
@@ -431,9 +367,6 @@ module tb_pc9821_perf_msg;
     if (s3 - s3_prev != 1)
       $fatal(1, "an accepted scanout request moved S3 by %0d, want 1", s3 - s3_prev);
 
-    // 9. The digits are the value's, most significant first, and leading zeros are PRINTED: the
-    //    counters are free-running and read as deltas, so a dropped digit would silently shrink
-    //    the interval a reader computes. The values here are the ones the stimulus above earned.
     if (mw != 32'd3 || rd != 32'd2 || wr != 32'd3)
       $fatal(1, "the record reads MW=%0d RD=%0d WR=%0d after 3 wait cycles, 2 accepted reads and 3 accepted writes",
              mw, rd, wr);
@@ -443,11 +376,6 @@ module tb_pc9821_perf_msg;
     if (et != 32'd2 || eu != 32'd3 || gs != 32'd3)
       $fatal(1, "the record reads ET=%0d EU=%0d GS=%0d after 2 EGC transactions, 3 EGC units and 3 GRCG stores",
              et, eu, gs);
-    // PD is EXEMPT from this loop: it is a GAUGE, and before section 11 drives it its value is a
-    // frame position thousands of cycles in, so its leading digits are legitimately nonzero. Its
-    // digits are checked in section 11, where the value is controlled. GV/EV/PC are still zero
-    // here (no GRCG ownership pulse has been driven yet) and SP/AP read 0 because idle drives the
-    // two page bits low, so every other field's leading zeros must be printed.
     for (f = 1; f < NFIELDS; f = f + 1)
       if (f != 11)
         for (i = 0; i < 7; i = i + 1)
@@ -471,25 +399,13 @@ module tb_pc9821_perf_msg;
     if (rec[DIG0 + 8*STRIDE + 7] !== "3")
       $fatal(1, "GS's low digit is %c for %0d GRCG stores", rec[DIG0 + 8*STRIDE + 7], gs);
 
-    // 10. Past the record the formatter answers NUL, which is the arm the watchdog's own case has.
-    //     The first two indices past the record (REC_LEN and REC_LEN + 1).
     idx = REC_LEN;     #1; if (ch !== 8'h00) $fatal(1, "idx %0d answered %02x, not NUL", REC_LEN, ch);
     idx = REC_LEN + 1; #1; if (ch !== 8'h00) $fatal(1, "idx %0d answered %02x, not NUL", REC_LEN + 1, ch);
 
-    // 11. The visible-region pair and the pass gauge (report section 5.1.2). GV/EV count a
-    //     graphics-owned cycle ONLY while v_active is high - a store the beam can catch - and the
-    //     GATE is the property: the SAME ownership pulse with v_active low must count nowhere, or
-    //     the record would report blanking-time work as visible spill. PD is the GAUGE: it restarts
-    //     at the vblank edge and holds the LAST store's position in the frame, so it is a per-frame
-    //     wall-clock and not a running total. This is the LAST section on purpose - it spends one
-    //     more GRCG store, so section 9's exact operation counts are already asserted. NB the two
-    //     GRCG-owned cycles driven in BLANKING below still move PC: PC is NOT gated by
-    //     v_active, and idle holds both page bits at 0, so they are EQUAL. PC is checked in section
-    //     12, which counts them as part of its own baseline.
     gv_prev = gv; ev_prev = ev; gs_prev = gs;
-    idle; v_active = 1'b1; dbg_gr_owned = 1'b1; cycle; cycle; cycle; idle;   // 3 VISIBLE GRCG cycles
-    idle; v_active = 1'b1; dbg_eg_owned = 1'b1; cycle; cycle;       idle;   // 2 VISIBLE EGC cycles
-    idle;                  dbg_gr_owned = 1'b1; cycle; cycle;       idle;   // in blanking: nowhere
+    idle; v_active = 1'b1; dbg_gr_owned = 1'b1; cycle; cycle; cycle; idle;
+    idle; v_active = 1'b1; dbg_eg_owned = 1'b1; cycle; cycle;       idle;
+    idle;                  dbg_gr_owned = 1'b1; cycle; cycle;       idle;
     idle;                  dbg_eg_owned = 1'b1; cycle;              idle;
     sample;
     if (gv - gv_prev != 3)
@@ -502,7 +418,6 @@ module tb_pc9821_perf_msg;
     if (gv != gv_prev || ev != ev_prev)
       $fatal(1, "a GRCG STORE pulse with the ownership line low moved GV/EV by %0d/%0d: the fields are crossed",
              gv - gv_prev, ev - ev_prev);
-    // PD: the vblank edge restarts the count, the last store latches it.
     idle; vsync_edge = 1'b1; cycle; idle;
     repeat (5) cycle;
     idle; dbg_grcg_store = 1'b1; cycle; idle;
@@ -511,17 +426,10 @@ module tb_pc9821_perf_msg;
       $fatal(1, "PD reads %0d after one vblank edge, 5 idle cycles and one GRCG store, want 5", pd);
     if (gs - gs_prev != 2)
       $fatal(1, "the two GRCG-store pulses above moved GS by %0d, want 2", gs - gs_prev);
-    // A store IN the edge's own cycle belongs to the NEW frame and reads 0, not the whole previous
-    // frame's pass - the guard that keeps the first store after a wrap from reporting 886,160.
     idle; vsync_edge = 1'b1; dbg_grcg_store = 1'b1; cycle; idle;
     sample;
     if (pd != 32'd0)
       $fatal(1, "a GRCG store IN the vblank-edge cycle left PD at %0d, want 0", pd);
-    // The new fields' digits, at a point where the values are known and small (the exemption in
-    // section 9 covers PD; GV/EV/PC and the SP/AP statuses are checked here too so their digits are
-    // covered on their own values rather than on the zeros they held earlier). PC is 5 here - the 3
-    // visible and 2 blanking GRCG-owned cycles above, both with the pages EQUAL (idle holds both
-    // page bits at 0) - so its leading digits are zero and its low digit is 5.
     for (f = 9; f < NFIELDS; f = f + 1)
       for (i = 0; i < 7; i = i + 1)
         if (rec[DIG0 + f*12 + i] !== "0")
@@ -533,26 +441,14 @@ module tb_pc9821_perf_msg;
       $fatal(1, "EV's low digit is %c for %0d visible EGC cycles", rec[DIG0 + 10*STRIDE + 7], ev);
     if (rec[DIG0 + 11*STRIDE + 7] !== "0")
       $fatal(1, "PD's low digit is %c for a gauge of %0d", rec[DIG0 + 11*STRIDE + 7], pd);
-    // PC is 8 here, and the decomposition is the check: section 11 drove 3 visible GRCG cycles
-    // + 2 GRCG cycles in BLANKING (PC is not v_active-gated - the scan page is a level, and the
-    // old form never gated it either) + 2 visible EGC + 1 blanking EGC. All 8 have both
-    // page bits 0 (EQUAL). BEFORE the 2026-10-03 widening this read 5: the EGC's 3 counted
-    // nowhere, which is the blindness the change removes.
     if (rec[DIG0 + 12*STRIDE + 7] !== "8")
       $fatal(1, "PC's low digit is %c for %0d page-coincident cycles", rec[DIG0 + 12*STRIDE + 7], pc);
 
-    // 12. The page-coincidence probe: PC counts a clk_sys the GRCG OWNS the array
-    //     (the same ownership pulse GV counts) AND the access page EQUALS the page the scanout's
-    //     line fetch is latched on - the leak's own signature, since correct double-buffering keeps
-    //     the two pages OPPOSITE. SP/AP are the two page LEVELS, read LIVE into the record. The
-    //     EQUALITY is the property: the SAME ownership pulse with the pages opposite must count
-    //     nowhere, or the field would flag every store as a leak, and a coincidence with NO store in
-    //     flight must count nowhere either.
     pc_prev = pc;
-    idle; dbg_gr_owned = 1'b1; dbg_access_page = 1'b0; dbg_scan_page_q = 1'b0; cycle; idle;  // equal
-    idle; dbg_gr_owned = 1'b1; dbg_access_page = 1'b1; dbg_scan_page_q = 1'b1; cycle; idle;  // equal
-    idle; dbg_gr_owned = 1'b1; dbg_access_page = 1'b0; dbg_scan_page_q = 1'b1; cycle; idle;  // OPPOSITE
-    idle; dbg_gr_owned = 1'b1; dbg_access_page = 1'b1; dbg_scan_page_q = 1'b0; cycle; idle;  // OPPOSITE
+    idle; dbg_gr_owned = 1'b1; dbg_access_page = 1'b0; dbg_scan_page_q = 1'b0; cycle; idle;
+    idle; dbg_gr_owned = 1'b1; dbg_access_page = 1'b1; dbg_scan_page_q = 1'b1; cycle; idle;
+    idle; dbg_gr_owned = 1'b1; dbg_access_page = 1'b0; dbg_scan_page_q = 1'b1; cycle; idle;
+    idle; dbg_gr_owned = 1'b1; dbg_access_page = 1'b1; dbg_scan_page_q = 1'b0; cycle; idle;
     sample;
     if (pc - pc_prev != 2)
       $fatal(1, "2 page-coincident GRCG-store cycles moved PC by %0d, want 2 (the OPPOSITE pair must count nothing)", pc - pc_prev);
@@ -561,33 +457,22 @@ module tb_pc9821_perf_msg;
     sample;
     if (pc != pc_prev)
       $fatal(1, "a page coincidence with NO GRCG store in flight moved PC by %0d: PC is the store-in-flight AND the equality", pc - pc_prev);
-    // ...AND THE PLAIN CLIENT'S ARM, which is the whole reason this counter was widened
-    // (2026-10-03): Farland Story's page-to-page copies are PLAIN plane-window stores, so a
-    // GRCG-only probe reads 0 through the very leak it was read for. The EQUALITY is still the
-    // property - the same plain-write ownership with the pages OPPOSITE must count nowhere.
     pc_prev = pc;
-    idle; dbg_pw_owned = 1'b1; dbg_access_page = 1'b0; dbg_scan_page_q = 1'b0; cycle; idle;  // equal
-    idle; dbg_pw_owned = 1'b1; dbg_access_page = 1'b1; dbg_scan_page_q = 1'b0; cycle; idle;  // OPPOSITE
+    idle; dbg_pw_owned = 1'b1; dbg_access_page = 1'b0; dbg_scan_page_q = 1'b0; cycle; idle;
+    idle; dbg_pw_owned = 1'b1; dbg_access_page = 1'b1; dbg_scan_page_q = 1'b0; cycle; idle;
     sample;
     if (pc - pc_prev != 1)
       $fatal(1, "1 page-coincident PLAIN-window store cycle moved PC by %0d, want 1 (the OPPOSITE arm must count nothing)", pc - pc_prev);
-    // ...and the EGC's arm, in the union for the same reason: a leak through an EGC-driven
-    // redraw is a leak too.
     pc_prev = pc;
-    idle; dbg_eg_owned = 1'b1; dbg_access_page = 1'b1; dbg_scan_page_q = 1'b1; cycle; idle;  // equal
+    idle; dbg_eg_owned = 1'b1; dbg_access_page = 1'b1; dbg_scan_page_q = 1'b1; cycle; idle;
     sample;
     if (pc - pc_prev != 1)
       $fatal(1, "1 page-coincident EGC-owned cycle moved PC by %0d, want 1", pc - pc_prev);
-    // ...and a coincidence with NO write owner at all is not a store in flight. A READ walks
-    // the array too (the plain client's read arm, a TCR read) and writes nothing, so the
-    // counter is the union of the three WRITE owners and not of every walk.
     pc_prev = pc;
     idle; dbg_access_page = 1'b0; dbg_scan_page_q = 1'b0; cycle; idle;
     sample;
     if (pc != pc_prev)
       $fatal(1, "a page coincidence with NO write owner in flight moved PC by %0d", pc - pc_prev);
-    // SP/AP are LIVE levels, not counters, so the read must HOLD the page bits: idling first (as
-    // sample does) drives both to 0 and a wire that never reports the page at all would pass.
     idle; dbg_access_page = 1'b1; dbg_scan_page_q = 1'b0;
     read_field(sp, 13); read_field(ap, 14);
     if (sp !== 32'd0)
@@ -601,11 +486,7 @@ module tb_pc9821_perf_msg;
     if (ap !== 32'd0)
       $fatal(1, "AP reads %0d for an access page of 0", ap);
     sample;
-    // 12.5 The CPU's LAST page fault (PF/PA). These are LIVE statuses - the core's own latches,
-    //      not counters - so the read must report whatever the core is driving, and the two
-    //      fields must be the code and the address rather than crossed. Driven here, after the
-    //      leading-zero loops above, so their zeros were checked before and their values now.
-    pf_code = 3'd6;                       // present=0, write=1, user=1
+    pf_code = 3'd6;
     pf_addr = 32'hDEAD_BEEF;
     sample;
     if (pf !== 32'd6)
@@ -614,35 +495,25 @@ module tb_pc9821_perf_msg;
       $fatal(1, "PA reads %08x for a faulting linear address of DEADBEEF", pa);
     pf_code = 3'd0; pf_addr = 32'd0;
     sample;
-    // PC is 12 now: the 8 section 11 left (both page bits 0, EQUAL - 5 GRCG cycles + 3 EGC), the
-    // 2 GRCG-store cycles above, and the 2 added arms (one plain-window store and one EGC-owned
-    // cycle, each at equality). Its low digit is therefore C - the record's digits are HEX.
     if (pc != 32'd12)
       $fatal(1, "PC reads %0d after the page-coincidence stimulus, want 12", pc);
     if (rec[DIG0 + 12*STRIDE + 7] !== "C")
       $fatal(1, "PC's low digit is %c for %0d page-coincident cycles", rec[DIG0 + 12*STRIDE + 7], pc);
 
-    // 13. THE SNAPSHOT (the telemetry tear fix): a record's digits are the counters' values at
-    //     the report's accept, HELD while the record is read. Eight live reads of a free-running
-    //     counter sample eight different times, and a carry crossing between two of them splices
-    //     two values into one torn field (a telemetry tear). Snapshot once,
-    //     move the stimulus, re-read with no new snapshot: every byte must reprint unchanged -
-    //     on a formatter that reads live this fails deterministically (CY alone has moved past
-    //     the snapshotted digits). A NEW snapshot then takes the new counters exactly.
     sample;
     for (i = 0; i < REC_LEN; i = i + 1) rec_hold[i] = rec[i];
     mw_prev = mw; gc_prev = gc; cy_prev = cy;
     wait_cpu(1'b1, 1'b0);
-    cycle; cycle; cycle;               // 3 memory-wait cycles move MW
+    cycle; cycle; cycle;
     idle; dbg_walk_cycle = 1'b1;
-    cycle; cycle;                      // 2 walk cycles move GC, CY moves regardless
-    idle;                              // SP/AP stay LIVE by contract: hold the pages for the compare
+    cycle; cycle;
+    idle;
     read_rec;
     for (i = 0; i < REC_LEN; i = i + 1)
       if (rec[i] !== rec_hold[i])
         $fatal(1, "record byte %0d moved under the snapshot: %02x -> %02x (the digits must be the report's accept instant)",
                i, rec_hold[i], rec[i]);
-    sample;                            // a NEW snapshot takes the new counters
+    sample;
     if (mw - mw_prev != 3)
       $fatal(1, "the new snapshot read MW moved by %0d over 3 wait cycles, want 3", mw - mw_prev);
     if (gc - gc_prev != 2)
@@ -658,7 +529,6 @@ module tb_pc9821_perf_msg;
     $finish;
   end
 
-  // A bench that stops making progress names itself instead of hanging the runner.
   initial begin
     #1_000_000;
     $fatal(1, "the perf-record bench did not finish in 1 ms of simulated time");

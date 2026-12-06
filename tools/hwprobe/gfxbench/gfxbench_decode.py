@@ -34,12 +34,8 @@ import argparse
 import re
 import sys
 
-NS_PER_TICK = 1e9 / 307_200   # the ARTIC tick, machine-confirmed.
-# PIT-strap exemption: this decoder is ARTIC-only (gfxbench never touches the
-# PIT), so there is no PIT_HZ strap to cross-check and no sub-tick PIT column.
+NS_PER_TICK = 1e9 / 307_200
 
-# The legacy anchor every report quotes: 13.8 MB/s plain GRCG-off fill read as
-# 0.145 us/word (2-byte words, decimal MB).  Kept as the comparison target.
 ANCHOR_US_PER_WORD = 0.145
 
 LINE_RE = re.compile(

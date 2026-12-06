@@ -1,31 +1,6 @@
-// tb_pc9821_cg_win_seed - the CG window read path's one-cycle mux/seed flops.
-//
 // ==== WHAT THIS PROVES ====
 // The CG window read path's one-cycle mux/seed flops come up at 0: win_rd_d, cfg_seed_hit_q and cfg_seed_read_q are seeded, so cg_rd_win and the shared cg_ram/ANK port-A address are real addresses from the first cycle and a window read issued as the very first transaction after reset answers the same byte as the settled path instead of X (run under iverilog for the fail-first X-lock).
-//
-// The CG window's read mux register `win_rd_d` and the configuration-seed
-// compare registers `cfg_seed_hit_q` / `cfg_seed_read_q` come up at 0, so:
-//   - `cg_rd_win = cg_win_rd | win_rd_d` is NEVER X, so the shared cg_ram/ANK
-//     port-A address `cg_rd_addr` is a real address from the first cycle - with
-//     win_rd_d unseeded the OR is X before the first window access and the
-//     ADDRESS mux is X, poisoning the registered read for that cycle;
-//   - a configuration-seed window read (the ITF's 0xA400-window reads of
-//     0x0497 / 0x1CA7 / 0x1C6x) that lands in the first cycle returns the
-//     SEEDED byte and not X.
-// The bench asserts the X-freedom of the whole first-transaction chain and that
-// a window read issued as the very first transaction after reset returns the
-// SAME byte as an identical settled read.
-//
 // ==== THE 4-STATE RUN ====
-// tools/bench.py --all runs Verilator, which is 2-STATE and zero-initialised, so no seed's
-// X-freedom is part of what the gate proves. The backing run is
-// `python3 tools/check_4state_xlock.py cg_win_seed` (iverilog, 4-state, by hand, outside
-// the build path). Its `--selftest` ablates each seed and REQUIRES the run to FAIL
-// (win_rd_d, and cfg_seed_hit_q/cfg_seed_read_q: both are caught).
-// THE X CHECK IS ONLY LIVE BEFORE THE FIRST CLK EDGE. Sampled at the first negedge - where
-// it used to be - an unseeded build PASSES: win_rd_d has by then been loaded from
-// cg_win_rd = 0 and the compare from a real address. It now runs at #1 with no clock yet,
-// where those three flops are the one piece of state a seeded build defines.
 
 `timescale 1ns / 1ps
 
@@ -40,7 +15,6 @@ module tb_pc9821_cg_win_seed;
   wire [7:0] cg_win_dout;
 
   // ==== DUT ====
-  // The scanout and font-loader sides are idle; only the CPU-side views move.
   pc9821_cg dut (
       .clk_sys(clk_sys),
       .rst_n_sys(rst_n_sys),
@@ -61,8 +35,8 @@ module tb_pc9821_cg_win_seed;
       .font_ld_data(16'd0),
       .font_ld_we(1'b0),
       .cg_record_restore(1'b0),
-      // The OSD configuration at the measured machine's values (pc9821_iobus's setup_cfg:
-      // port 0x31 = 0xF3, docs/probes/MEMSW.TXT; 0x871E = 0x3E, docs/probes/PORTS.TXT:258).
+      // The OSD configuration at the measured machine's values (pc9821_iobus's setup_cfg: port 0x31 = 0xF3,
+      // docs/probes/MEMSW.TXT; 0x871E = 0x3E, docs/probes/PORTS.TXT:258).
       .setup_cfg(24'h763EF3),
       .cfg_ram_mib(7'd5),
       .cfg_seed_en(1'b1),
@@ -91,8 +65,6 @@ module tb_pc9821_cg_win_seed;
     end
   endtask
 
-  // One window read: presented for 2 clks (the window holds its byte select for
-  // the whole access), the response sampled on the second.
   task window_read(input [4:0] byte_sel, output [7:0] data);
     begin
       @(negedge clk_sys);
@@ -109,16 +81,6 @@ module tb_pc9821_cg_win_seed;
 
   initial begin
     // ==== THE SEED REGISTERS' OWN WINDOW ====
-    // The three seeded flops have no reset: their declaration initialisers ARE
-    // their power-up values. Everything else in the module is reset only by the
-    // FIRST clk_sys posedge (t = 10), so before that edge the seeds are the one
-    // piece of state that is defined in a seeded build and X in an unseeded one.
-    // Sampled with NO clock yet: the seeded build reads 00/0, the unseeded X.
-    // This is the whole window in which the claim below is falsifiable - after
-    // the first edge the input register has been loaded from cg_win_rd = 0 and
-    // the compare from a real address, so an unseeded build passes every later
-    // check in this file. Verilator (2-state) cannot fail any of it; the
-    // 4-state companion run is tools/check_4state_xlock.py.
     #1;
     if ($isunknown(dut.win_rd_d) || $isunknown(dut.cfg_seed_hit_q) ||
         $isunknown(dut.cfg_seed_read_q)) begin
@@ -137,7 +99,6 @@ module tb_pc9821_cg_win_seed;
     // ==== THE FIRST TRANSACTION AFTER RESET is a window read ====
     rst_n_sys = 1'b1;
     #1;
-    // Sample the chain while the very first read is in flight.
     cg_win_byte_sel = 5'd03;
     cg_win_rd = 1'b1;
     for (i = 0; i < 2; i = i + 1) begin

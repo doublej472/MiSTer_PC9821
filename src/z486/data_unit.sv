@@ -45,6 +45,8 @@ module data_unit
     input  logic        any_fault,
     input  logic        clear_rf,
     input  logic        fault_set_rf,     // fault delivery: the pushed FLAGS image carries RF=1
+    input  logic        wr_fault_capture, // a demand write is handed to paging (z486.sv wr_restart_eip)
+    input  logic        wr_fault_restore, // a data write #PF: TMPeIP/TMPeSP rewind to that writer
     input  logic        gate_detect,
     output logic        flags_backup_active,
 
@@ -120,6 +122,7 @@ module data_unit
     input  logic [15:0] tr,
     input  logic [2:0]  seg_reg_sel,
     input  logic [31:0] desc_raw_hi,
+    input  logic        accessed_or_annul,      // 8FE ORs 0, not the Accessed bit (z486.sv)
     input  logic [31:0] slctr,
     input  logic [31:0] protun,
     input  logic        pe,
@@ -701,7 +704,7 @@ function automatic logic [31:0] read_alu_source(input logic [5:0] field);
         ALUSRC_EDI: read_alu_source = read_gpr_load_forwarded(3'd7, 2'd2);
         ALUSRC_IMM8: read_alu_source = instr.has_modrm ? instr.immediate : instr.displacement;
         ALUSRC_IMM: read_alu_source = instr.immediate;
-        ALUSRC_CONST_100: read_alu_source = 32'h100;
+        ALUSRC_CONST_100: read_alu_source = {23'h0, !accessed_or_annul, 8'h0};
         ALUSRC_TMPB: read_alu_source = tmpb;
         ALUSRC_TMPC: read_alu_source = tmpc;
         ALUSRC_TMPD: read_alu_source = tmpd;
@@ -1654,7 +1657,7 @@ always_ff @(posedge clk) begin
     end else begin
         if (instr_start)
             uc_flags <= {eflags[31:17], eflags[16] && !clear_rf, eflags[15:0]};
-        if (flag2_ucflags_p) begin
+        if (flag2_ucflags_p && (!instr_start || flag2_eflags_p)) begin
             uc_flags[0]  <= flag2_cf_r;
             uc_flags[4]  <= flag2_af_r;
             uc_flags[11] <= flag2_of_r;
@@ -1827,12 +1830,48 @@ always_ff @(posedge clk) begin
     end
 end
 
+// A posted demand write can fault after its instruction's last word, once a
+// successor has issued and taken its own backup (a hardwired RMW recipe ends
+// on its store word, 046, and the successor issues beside it).  z486.sv
+// rewinds EIP/ESP to the writer (wr_restart_eip/esp); the flags image must
+// rewind with them: a fault leaves the state from before the faulting
+// instruction (i486 PRM chapter 9: a fault is restarted; 9.8.14: the saved
+// CS:EIP point to the instruction that faulted), so the frame carries
+// the writer's backup and the restarted ADC/SBB sees the carry it began with.
+// wr_flags_backup follows the writer's backup while the writer is current
+// and freezes at the next boundary; a write fault after that restores it.
+logic [31:0] wr_flags_backup;
+logic        wr_writer_current_r;    // the last demand write belongs to the current instruction
+wire         wr_writer_current = wr_fault_capture || wr_writer_current_r;
+always_ff @(posedge clk) begin
+    if (!reset_n) begin
+        wr_writer_current_r <= 1'b0;
+        wr_flags_backup <= 32'd0;
+    end else begin
+        // In the cycle after the writer's issue its backup is still due
+        // its refresh (flags_backup_refresh, below); a successor issuing in
+        // that cycle takes the backup branch instead, so sample what the
+        // refresh would have written.
+        if (wr_writer_current)
+            wr_flags_backup <= flags_backup_refresh ? eflags_fwd : flags_backup;
+        wr_writer_current_r <= wr_writer_current && !(instr_start && !halted);
+    end
+end
+wire wr_fault_older = wr_fault_restore && !wr_writer_current_r;
+
 always_ff @(posedge clk) begin
     flags_backup_refresh <= reset_n && instr_start && !halted && !interrupt_entry;
     if (!reset_n) begin
         flags_backup_refresh <= 1'b0;
         flags_backup_active <= 1'b0;
         flags_backup <= 32'd0;
+    end else if (wr_fault_older) begin
+        // The faulting write is an older instruction's: the successor's
+        // backup (and its pending refresh) belongs to an instruction that
+        // never happened.
+        flags_backup_refresh <= 1'b0;
+        flags_backup_active <= 1'b1;
+        flags_backup <= wr_flags_backup;
     end else if (ifetch_page_fault) begin
         flags_backup_active <= 1'b1;
         flags_backup <= eflags;

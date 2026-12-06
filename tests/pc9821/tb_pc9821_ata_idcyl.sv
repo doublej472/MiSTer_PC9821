@@ -6,7 +6,6 @@
 // TB_PC9821_ATA_IDCYL:
 // The IDENTIFY geometry words across every capacity class that separates implementations: each capacity is set, IDENTIFY is issued, the whole 256-word block is consumed through the task file and word 1 (the factory-default 16-head/63-sector cylinder count floor(capacity/1008)) and word 54 (the current 8-head/17-sector count floor(capacity/136)) are compared against the bench's own integer division, each clamped at 0xFFFF - the clamp boundary 136*65536 and its neighbours, a capacity whose quotient is exactly 0xFFFF, and capacities up to 2^32 whose quotient the 16-bit field cannot hold. The module computes both with a free-running two-pass 32-clock shift-and-subtract divider that publishes a changed capacity within 96 clocks and the bench waits 160 after each change; the bench passes against either arithmetic, so it pins the answer rather than the divider.
 
-
 module tb_pc9821_ata_idcyl;
 
   reg clk = 0;
@@ -31,7 +30,6 @@ module tb_pc9821_ata_idcyl;
 
   // ==== DUT ====
   pc9821_ata dut (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk),
       .rst_n(rst_n),
@@ -102,10 +100,6 @@ module tb_pc9821_ata_idcyl;
   endtask
 
   // What the machine defines each word to be (docs/probes/IDE.TXT): word 1 is the
-  // FACTORY default 16-head/63-sector count (capacity/1008), word 54 is the
-  // CURRENT 8-head/17-sector count (capacity/136). Both fields are 16 bits, so a
-  // quotient that does not fit saturates. These are the bench's own exact integer
-  // divisions, never a value read out of the RTL.
   function [15:0] want_default_cylinders(input [31:0] cap);
     reg [31:0] q;
     begin
@@ -125,8 +119,6 @@ module tb_pc9821_ata_idcyl;
   endfunction
 
   // ==== CHECKS ====
-  // The capacity classes that separate implementations, plus a random spread. The random
-  // entries are fixed constants, not an LFSR, so a failure names the same capacity twice.
   localparam integer NCAP = 18;
   reg [31:0] caps [0:NCAP-1];
   reg [15:0] exp_default, exp_current;
@@ -140,34 +132,30 @@ module tb_pc9821_ata_idcyl;
     caps[4]  = 32'd137;
     caps[5]  = 32'd1000;
     caps[6]  = 32'd4096;
-    caps[7]  = 32'd8_911_896;      // 136 * 65536 - 92000 : a plain quotient
-    caps[8]  = 32'd8_912_759;      // 136 * 65535: quotient exactly 0xFFFF, one below the clamp
-    caps[9]  = 32'd8_912_760;      // quotient 0x10000: the clamp's first capacity
-    caps[10] = 32'd8_912_896;      // 136 * 65536
-    caps[11] = 32'd16_777_215;     // 2^24 - 1
-    caps[12] = 32'd16_777_216;     // 2^24
+    caps[7]  = 32'd8_911_896;
+    caps[8]  = 32'd8_912_759;
+    caps[9]  = 32'd8_912_760;
+    caps[10] = 32'd8_912_896;
+    caps[11] = 32'd16_777_215;
+    caps[12] = 32'd16_777_216;
     caps[13] = 32'd16_777_217;
-    caps[14] = 32'd16_843_576;     // 136 * 123_849: quotient 123_849
-    caps[15] = 32'd268_435_456;    // 2^28
+    caps[14] = 32'd16_843_576;
+    caps[15] = 32'd268_435_456;
     caps[16] = 32'd2_147_483_647;
     caps[17] = 32'd4_294_967_295;
 
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    write_byte(16'h0432, 8'h00);   // select the bank the interface is on
+    write_byte(16'h0432, 8'h00);
 
     for (i = 0; i < NCAP; i = i + 1) begin
       capacity = caps[i];
-      // The divider free-runs in 32-clock passes, alternating the two divisors, and a pass that
-      // started before the capacity changed publishes the old value: the worst case for a word
-      // is that pass, one pass of the other divisor, then its own = 96 clocks. 160 covers it.
       repeat (160) @(posedge clk);
       exp_default = want_default_cylinders(caps[i]);
       exp_current = want_current_cylinders(caps[i]);
 
-      write_byte(16'h064E, 8'hEC);   // IDENTIFY DEVICE
-      // The word pointer only advances, so the whole block is consumed to reach word 54.
+      write_byte(16'h064E, 8'hEC);
       for (w = 0; w < 256; w = w + 1) begin
         read_word(word_value);
         if (w == 0 && word_value !== 16'h044A)

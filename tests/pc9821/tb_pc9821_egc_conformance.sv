@@ -3,19 +3,7 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_EGC_CONFORMANCE: a DIFFERENTIAL conformance suite for the EGC. The REAL pc9821_egc (through the REAL pc9821_gvram client and its on-chip plane store, tests/pc9821/pc9821_gvram_dut.sv) and the behavioural REFERENCE model tests/pc9821/pc9821_egc_ref.sv - a function-for-function transcription of NP2kai's mem/memegc.c and io/egc.c - are driven through the same matrix of registers and CPU accesses and must agree BYTE FOR BYTE on the resulting GVRAM and on every read datum. Each case gets its own 16-byte window on both pages. The matrix covers the three write modes (WS_CPU 0x0000, WS_ROP 0x0800/0x0B00/0x0CF0, WS_PATREG 0x1000/0x1400), all 256 ROP codes, the read modes (COMPAREREAD 0x2000, SHIFT_CPU 0x0400, RL_MEMREAD 0x0100), the colour-quad selects, the plane-enable register (each plane disabled alone, and all four enabled), the mask register, byte/word/dword and odd-word accesses over every byte-enable set, the shift register (both directions, moved and byte-aligned sub-byte shifts, srcbit >= 8), and the shape already bit by an optimization: a posted write followed by a same-word read. It does NOT measure timing or column counts; those are tb_pc9821_egc.sv's sections 12-14, 16 and 17 and tb_pc9821_egc_xe10_pace.sv.
 //
-// Two regressions sit outside that matrix: section 0 is the NO-ARM-AFTER-
-// RESET store (F1) - the very first EGC op after reset, with the registers at their
-// power-up image and no 0x4AC/0x4AE write, must store bit-exactly (NP2kai's egc_reset
-// arms remain = 16); section 9 is the MISALIGNED 16-BIT SPLIT (F2) - memegc_wr16/rd16 at
-// an odd address runs its two byte operations HIGH-byte-first when sft bit 12 is set, so
-// the be = 0110 walk must follow that direction order in both feeding modes.
-//
-// Two more cases sit outside
-// the matrix for the same reason: section 10 drives the 3-BYTE UNALIGNED BEATS
-// in a feeding mode, where merging the even lane pair into one word
-// unit diverges from memegc_wr32's four byte operations; section 11 pins the
-// STACK-GATED FEED's ring write, which the CPU-visible surface cannot
-// reach (see the section header), so the check reads the ring itself against gold.ebuf.
+// Gold: pc9821_egc_ref.sv transcribes NP2kai mem/memegc.c (dispatch :1379-1424); beat splits are z486_pkg.sv:1205 `calc_be(`, :1262 `calc_be_first(`, :1278 `calc_be_second(`.
 
 `default_nettype none
 
@@ -78,12 +66,12 @@ module tb_pc9821_egc_conformance;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  // The golden. One node per bench invocation; its tasks are called hierarchically.
+
   pc9821_egc_ref gold();
 
   integer errors = 0;
   integer cases  = 0;
-  integer pin_cases = 0;   // synthetic-be self-consistency pins (excluded from the conformance count)
+  integer pin_cases = 0;
 
   task automatic fail(input [8*200-1:0] what);
     begin
@@ -92,7 +80,7 @@ module tb_pc9821_egc_conformance;
     end
   endtask
 
-  // ---- one CPU access through the gvram, gate on (the EGC) or off (the plain path) ----
+
   task automatic access_op(input pg, input [1:0] plane, input [14:0] off,
                            input [31:0] din, input [3:0] be, input wr, input egc,
                            output [31:0] dout);
@@ -107,16 +95,7 @@ module tb_pc9821_egc_conformance;
       cpu_write   = wr;
       cpu_valid   = 1'b1;
       while (!cpu_ready) @(negedge clk);
-      // Release at the ready edge (z486's own shape, src/z486/bus_unit.sv:348-350 `ext_valid_r <= 1'b0`):
-      // the pipelined produce registers the read response one cycle after the ready -
-      // the read values are unchanged and still the machine's own (docs/probes/egc-conformance/xe10/
-      // EGCREAD.CSV), and the +1 stays under the machine's measured read cost (GFX2-rerun.TXT
-      // EGC3100SP) - so a request held into the response cycle is taken twice by the S_IDLE accept.
-      // `egc_gate` is NOT released with the request: it is the machine's EGC arming level (0x6A
-      // num 2 AND 0x7C bit 7, the register pair NP2kai's io/egc.c drives), not a per-access signal,
-      // and the response is routed to the owner the latch holds through it.
-      // The negedge below is the old release's own wait, kept so the op retires one cycle after its
-      // data and the +1 stays visible in the cadence.
+      // Read values stay the machine's own (docs/probes/egc-conformance/xe10/EGCREAD.CSV).
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'hF;
       if (!wr) begin
         while (!cpu_resp_valid) @(negedge clk);
@@ -129,10 +108,7 @@ module tb_pc9821_egc_conformance;
     end
   endtask
 
-  // ---- section 1's plane-enable sweep. A SET low-nibble bit of 0x4A0 DISABLES that plane
-  //      (NP2kai mem/memegc.c writes plane p only when !(egc.access & (1 << p)), the rule
-  //      pc9821_egc_ref.sv transcribes), so a = 0..3 disables plane a alone and a = 4 is the
-  //      all-planes-enabled baseline 0xFFF0. ----
+  // A SET low-nibble bit of 0x4A0 disables that plane (NP2kai mem/memegc.c writes plane p only when !(egc.access & (1 << p))).
   function [15:0] pe_access(input integer a);
     pe_access = (a == 4) ? 16'hFFF0 : (16'hFFF0 | 16'(1 << a));
   endfunction
@@ -141,8 +117,7 @@ module tb_pc9821_egc_conformance;
             : ((a & 1) ? 16'h5555 : 16'h0F0F);
   endfunction
 
-  // ---- the register file, mirrored into DUT latches and into the reference, in the
-  //      io/egc.c order: fgbg before the gated mask, sft then leng with the re-arm pulse ----
+  // Register order follows NP2kai io/egc.c: fgbg before the gated mask, sft then leng with the re-arm pulse.
   task automatic cfg(input [15:0] c_access, c_fgbg, c_ope, c_fg, c_mask, c_bg,
                      input [15:0] c_sft, c_leng);
     begin
@@ -170,7 +145,7 @@ module tb_pc9821_egc_conformance;
     end
   endtask
 
-  // ---- the per-case window: window `idx` is 16 bytes at 0x1000 + 16*idx on BOTH pages ----
+
   function [14:0] win_base(input integer idx);
     win_base = 15'h1000 + 15'((idx & 16'h03FF) * 16);
   endfunction
@@ -179,7 +154,7 @@ module tb_pc9821_egc_conformance;
     seedval = 8'((pg * 8'h5B) + (plane * 8'h71) + (off * 8'h1D) + ((off >> 3) * 8'h29) + 8'hA5);
   endfunction
 
-  // Seed window idx on both pages, all four planes, and in both memories.
+
   task automatic seed_win(input integer idx);
     integer pg, p, k;
     reg [31:0] d, sink;
@@ -196,7 +171,7 @@ module tb_pc9821_egc_conformance;
     end
   endtask
 
-  // Compare window idx, all four planes, byte for byte.
+
   task automatic cmp_win(input integer idx, input [8*60-1:0] tag);
     integer p, k, b;
     reg [31:0] d;
@@ -215,17 +190,10 @@ module tb_pc9821_egc_conformance;
     end
   endtask
 
-  // ---- one occurring x86 SHAPE, driven as its logical access into the gold and as the
-  //      z486 beat split into the DUT. The gold takes memegc's own
-  //      dispatch VERBATIM (pc9821_egc_ref op8/op16/op32 = memegc.c:1379-1424) at the
-  //      access's byte address; the DUT sees the beats calc_be/calc_be_first/
-  //      calc_be_second issue for it (src/z486/z486_pkg.sv:1169/:1226/:1242), lane L of
-  //      the dword carrying din[8*L +: 8] (shift_write_data's mapping). No beat-level
-  //      rule is consulted on the gold side at all, so the comparison is DUT-vs-NP2kai,
-  //      not DUT-vs-a-rule-derived-from-the-DUT.
+  // The gold takes memegc's own dispatch verbatim (pc9821_egc_ref op8/op16/op32 = memegc.c:1379-1424); the DUT sees the z486 beats (calc_be/calc_be_first/calc_be_second).
   task automatic shape_op(input integer idx, input [8*40-1:0] tag,
-                          input integer kind,   // 0 = byte, 1 = word, 2 = dword
-                          input integer aa,     // the access's addr[1:0], at win_base+4+aa
+                          input integer kind,
+                          input integer aa,
                           input [31:0] v);
     reg [31:0] sink, b0, b1, d32;
     reg [15:0] d16;
@@ -262,7 +230,7 @@ module tb_pc9821_egc_conformance;
     end
   endtask
 
-  // ---- one EGC op, driven into both, with the read datum compared ----
+
   task automatic egc_op(input integer idx, input [8*40-1:0] tag,
                         input pg, input [1:0] plane, input [14:0] off,
                         input [31:0] din, input [3:0] be, input wr);
@@ -285,8 +253,7 @@ module tb_pc9821_egc_conformance;
   integer cidx;
 
   // ==== CHECKS ====
-  // Sections 1-8 drive the matrix; each egc_op compares its read datum and cmp_win compares the
-  // case's whole 16-byte window on all four planes, so a mismatch is counted once per wrong byte.
+
   initial begin
     reset  = 1'b1;
     repeat (8) @(posedge clk);
@@ -296,14 +263,7 @@ module tb_pc9821_egc_conformance;
     repeat (20) @(posedge clk);
     gold.rst();
 
-    // ============================================================
-    // 0. THE NO-ARM-AFTER-RESET STORE. The FIRST EGC op after
-    //    reset, with the register file at its power-up image (as egc_reset leaves it,
-    //    io/egc.c:69-80) and NO 0x4AC/0x4AE write: NP2kai's egc_reset ends in egcshift()
-    //    at leng 0x000F, so remain is 16 and the first store is masked 0xFFFF/0xFFFF.
-    //    This runs before any other EGC op because the corruption is exactly one unit
-    //    per reset (a producing read would burn the bad unit first).
-    // ============================================================
+    // egc_reset ends in egcshift() at leng 0x000F, so remain is 16 (io/egc.c:69-80).
     begin : no_arm_store
       egc_access = 16'hFFF0; egc_fgbg = 16'h00FF; egc_ope = 16'h0000;
       egc_fg = 16'h0000; egc_mask = 16'hFFFF; egc_bg = 16'h0000;
@@ -315,26 +275,7 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 0 no-arm-after-reset store - 1 case");
     end
 
-    // ============================================================
-    // 1. WS_CPU (ope 0x0000): the CPU datum, all widths, every byte-enable set,
-    //    every plane-enable register, the mask register.
-    //    A 16-bit unit in this mode feeds the shifter (memegc.c egc_opew default
-    //    `EGCOPE_SHIFTW2`); a byte unit does not (egc_opeb default).
-    //
-    //    PROVENANCE: the be-set walk is re-derived from NP2kai's
-    //    dispatch (mem/memegc.c:1379-1424) + the z486 beat split (z486_pkg.sv:1169
-    //    calc_be / :1226 calc_be_first / :1242 calc_be_second), NOT from the DUT-side
-    //    rule it used to mirror -- see pc9821_egc_ref's op() header for
-    //    the per-set derivation. The sweep is split:
-    //      * CONFORMANCE (counted): the 10 byte-enable sets an x86 access generates.
-    //      * SELF-CONSISTENCY PIN (NOT counted): the 5 synthetic hole sets (0101, 1001,
-    //        1010, 1011, 1101) -- calc_be* never emits them and memegc has no
-    //        counterpart; they pin the lane walk against itself only.
-    //    The occurring shapes are then re-driven as their LOGICAL accesses (shape_op:
-    //    gold = memegc dispatch verbatim, DUT = the beat pair z486 splits them into),
-    //    including the unaligned-dword halves 1110+0001 and 1000+0111 as WHOLE
-    //    accesses -- the shapes the old rule was circular on.
-    // ============================================================
+    // A 16-bit unit feeds the shifter (memegc.c egc_opew default EGCOPE_SHIFTW2); a byte unit does not (egc_opeb default).
     begin : ws_cpu
       integer b, a, kind, aa;
       cidx = 0;
@@ -344,8 +285,7 @@ module tb_pc9821_egc_conformance;
           cfg(pe_access(a), 16'h00FF, 16'h0000, 16'h0000, pe_mask(a), 16'h0000,
               16'h0000, 16'h000F);
           if ((b == 5) || (b == 9) || (b == 10) || (b == 11) || (b == 13)) begin
-            // A synthetic hole set: a pin of the lane walk against itself, not a
-            // conformance case (no x86 shape generates this byte-enable set).
+
             egc_op(cidx, "ws_cpu be PIN synthetic", 1'b0, 2'd0, win_base(cidx) + 4,
                    32'hA1B2_C3D4, b[3:0], 1'b1);
             pin_cases = pin_cases + 1;
@@ -356,16 +296,11 @@ module tb_pc9821_egc_conformance;
           cidx = cidx + 1;
         end
       end
-      // The occurring x86 shapes as their LOGICAL accesses (gold = memegc dispatch
-      // verbatim, DUT = the z486 beat split): byte at each lane, aligned/misaligned
-      // words and crossing words at aa=3 (1000+0001), aligned dwords and the crossing
-      // dword at aa=2 (1100+0011), and the unaligned dwords at aa=1 (1110+0001) and
-      // aa=3 (1000+0111). One window per shape per plane-enable/mask config.
+
       for (a = 0; a < 5; a = a + 1) begin
         for (kind = 0; kind <= 2; kind = kind + 1) begin
           for (aa = 0; aa < 4; aa = aa + 1) begin
-            // A byte at aa=3 needs no pair; the sweep above already covered the lone
-            // single-beat sets -- these cases are about the DISPATCH split, so all run.
+
             seed_win(cidx);
             cfg(pe_access(a), 16'h00FF, 16'h0000, 16'h0000, pe_mask(a), 16'h0000,
                 16'h0000, 16'h000F);
@@ -375,7 +310,7 @@ module tb_pc9821_egc_conformance;
           end
         end
       end
-      // The mask register (0x4A8), full and partial, at a dword write.
+
       for (m = 0; m < 8; m = m + 1) begin
         seed_win(cidx);
         case (m)
@@ -391,11 +326,7 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 1 WS_CPU - %0d cases (%0d synthetic-be pins excluded from the conformance count)", cidx, pin_cases);
     end
 
-    // ============================================================
-    // 2. WS_ROP (ope 0x0C00 | rop): all 256 ROP codes, SHIFT_CPU feeding the
-    //    shifter from the CPU word, the colour quad as the pattern term and the
-    //    seeded destination as the dst term, so pat, src and dst are independent.
-    // ============================================================
+
     begin : ws_rop
       integer base;
       base = 0;
@@ -407,7 +338,7 @@ module tb_pc9821_egc_conformance;
         cmp_win(rop, "rop w");
       end
       base = 256;
-      // The same 256 codes as a 16-bit unit on lanes 2:3, which is where the games put them.
+
       for (rop = 0; rop < 256; rop = rop + 1) begin
         seed_win(base + rop);
         cfg(16'hFFF0, 16'h40FF, 16'h0C00 | rop[15:0], 16'h000A, 16'hFFFF, 16'h0000,
@@ -419,10 +350,7 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 2 WS_ROP - 512 cases");
     end
 
-    // ============================================================
-    // 3. WS_PATREG (ope 0x1000/0x1400/0x2000/0x3100): the colour quads and the
-    //    pattern register, all widths, both colour selects and the fgbg = 0 case.
-    // ============================================================
+
     begin : ws_patreg
       integer b;
       for (b = 0; b < 12; b = b + 1) begin
@@ -445,11 +373,7 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 3 WS_PATREG - 12 cases");
     end
 
-    // ============================================================
-    // 4. The 0x3100 page copy: read the source page (which latches the pattern
-    //    register from the source, COMPAREREAD returns the window plane), then
-    //    write the destination page. Word and dword, several masks.
-    // ============================================================
+
     begin : copy_3100
       integer b, k, w;
       reg [31:0] r;
@@ -458,13 +382,13 @@ module tb_pc9821_egc_conformance;
         cfg(16'hFFF0, 16'h00FF, 16'h3100, 16'h0000,
             (b[0]) ? 16'hFFFF : ((b[1]) ? 16'h00FF : 16'hF0F0), 16'h0000,
             16'h0000, 16'h000F);
-        // Read the source on page 1 at the window's third dword, in the width under test.
+
         if (b[2]) begin
           egc_op(2048 + b, "3100 rd", 1'b1, 2'd0, win_base(2048 + b) + 4, 32'd0, 4'hF, 1'b0);
         end else begin
           egc_op(2048 + b, "3100 rd", 1'b1, 2'd0, win_base(2048 + b) + 4, 32'd0, 4'b0011, 1'b0);
         end
-        // Store at the same offset on page 0, the same width.
+
         if (b[2]) egc_op(2048 + b, "3100 wr", 1'b0, 2'd0, win_base(2048 + b) + 4,
                          32'h1122_3344, 4'hF, 1'b1);
         else      egc_op(2048 + b, "3100 wr", 1'b0, 2'd0, win_base(2048 + b) + 4,
@@ -474,13 +398,7 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 4 0x3100 copy - 8 cases");
     end
 
-    // ============================================================
-    // 5. THE READ MODES. COMPAREREAD returns the addressed window plane
-    //    (memegc.c egc_readword `return(LOADINTELWORD(mem + addr))`); SHIFT_CPU
-    //    returns the read plane's memory (`mem[ad + planead[pl]]`, pl = fgbg[9:8]);
-    //    the plain read returns the shifter's read plane. All four read planes are
-    //    checked against the same window.
-    // ============================================================
+    // COMPAREREAD returns the addressed window plane (memegc.c egc_readword `return(LOADINTELWORD(mem + addr))`); SHIFT_CPU returns `mem[ad + planead[pl]]`.
     begin : read_modes
       integer rp, mode, wi;
       wi = 3072;
@@ -499,15 +417,7 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 5 read modes - %0d cases", wi - 3072);
     end
 
-    // ============================================================
-    // 6. THE SHIFTER. A read with SHIFT_CPU clear feeds the source quad and returns
-    //    the shifted output (egc_readword), and a 0x0CF0 ROP F0 write feeds the CPU
-    //    word through the same shifter (EGCOPE_SHIFTW, gated by SHIFT_CPU). Each
-    //    config is a stream of 8 word reads (2 per dword) on the source page, then a
-    //    fresh arm and a stream of 4 dword writes on the destination; every read datum
-    //    and the whole destination window are compared. sft 0 and the byte-bit addresses
-    //    8 (srcbit/dstbit) and the moved cases, in both directions, with leng 8/16/64.
-    // ============================================================
+    // egc_readword feeds the source quad and returns the shifted output; 0x0CF0 ROP F0 is EGCOPE_SHIFTW, gated by SHIFT_CPU.
     begin : shift
       integer s, k;
       reg [15:0] ss [0:13];
@@ -544,13 +454,7 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 6 the shifter - 14 cases");
     end
 
-    // ============================================================
-    // 7. THE ROP WRITE MODES 0x0800 and 0x0B00, with SHIFT_CPU CLEAR: the shifter is
-    //    armed by a source READ and never fed again, so the ROP's source is the
-    //    shifter's STALE output -- the shape that exposed the byte-PATREG feed. 0x0B00
-    //    is the same path (its bits 8:9 match neither egc.c's 0x0100 nor 0x0200). The
-    //    ROP table's classes are all 16 codes.
-    // ============================================================
+    // 0x0B00 bits 8:9 match neither io/egc.c's 0x0100 nor 0x0200, so it is the same path as 0x0800.
     begin : rop_stale
       integer r, c;
       reg [15:0] rp16 [0:15];
@@ -583,13 +487,7 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 7 ROP 0x0800/0x0B00 (stale src) - 272 cases");
     end
 
-    // ============================================================
-    // 8. ALL FOUR WINDOW PLANES, the plane-enable register, and the posted-write then
-    //    same-word read. The 0x3100 read latches the pattern register from the addressed
-    //    (window) plane, the write stores it, and the third access READS THE JUST-WRITTEN
-    //    WORD back through the EGC (COMPAREREAD returns the addressed plane): the posted
-    //    write's data must be visible to that read.
-    // ============================================================
+
     begin : planes
       integer wp, b2;
       for (wp = 0; wp < 4; wp = wp + 1) begin
@@ -610,16 +508,7 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 8 window planes + same-word read - 16 cases");
     end
 
-    // ============================================================
-    // 9. THE MISALIGNED 16-BIT SPLIT. NP2kai's memegc_wr16/rd16 at
-    //    an ODD address is two byte operations, and with sft bit 12 (descending) set
-    //    they run HIGH-byte-first (memegc.c:1379-1413): the two source bytes enter the
-    //    ring in REVERSE order. be = 0110 is exactly that misaligned word on this bus
-    //    (z486's calc_be), so both feeding modes - the SHIFT_CPU-clear READ feed and
-    //    the 0x0CF0 SHIFT_CPU write feed - are run at sft 0x0002/0x000A (ascending) and
-    //    0x1002/0x100A (descending). The gold's op() splits the pair per memegc_wr16/
-    //    rd16's direction order, not in lane order, so a lane-order walk shows up here.
-    // ============================================================
+    // NP2kai memegc_wr16/rd16 at an odd address with sft bit 12 run HIGH-byte-first (memegc.c:1379-1413).
     begin : odd_split
       integer s, k;
       reg [15:0] ss [0:3];
@@ -629,10 +518,7 @@ module tb_pc9821_egc_conformance;
       ss[2]=16'h1002; sl[2]=16'h000F;
       ss[3]=16'h100A; sl[3]=16'h003F;
       for (s = 0; s < 4; s = s + 1) begin
-        // The read feed: four misaligned word reads on the source page feeding the
-        // shifter, then a dword store draining the stream to the destination. `off` is
-        // the DWORD base (section 1's convention); be = 0110 is the misaligned word at
-        // base+1, lanes 1:2.
+
         seed_win(2560 + s);
         cfg(16'hFFF0, 16'h00FF, 16'h0000, 16'h0000, 16'hFFFF, 16'h0000, ss[s], sl[s]);
         for (k = 0; k < 4; k = k + 1)
@@ -641,17 +527,14 @@ module tb_pc9821_egc_conformance;
         egc_op(2560 + s, "odd blit wr", 1'b0, 2'd0, win_base(2560 + s) + 4,
                32'h9E3B_71C4, 4'hF, 1'b1);
         cmp_win(2560 + s, "odd read feed");
-        // The write feed: four misaligned word stores in the 0x0CF0 form.
+
         seed_win(2568 + s);
         cfg(16'hFFF0, 16'h00FF, 16'h0CF0, 16'h0000, 16'hFFFF, 16'h0000, ss[s], sl[s]);
         for (k = 0; k < 4; k = k + 1)
           egc_op(2568 + s, "odd wr feed", 1'b0, 2'd0, win_base(2568 + s) + 4 * k,
                  32'hC33C_5A69, 4'b0110, 1'b1);
         cmp_win(2568 + s, "odd write feed");
-        // Single-byte feeds: a descending byte unit's produce must read the ring at the
-        // FIRST step's position (egcsftb_dnl_sub moves outptr first, memegc.c:331-369),
-        // the same path without the odd split. Four single-byte ops over ONE dword's
-        // four lanes (section 1's convention: off is the dword base, the lane is be).
+        // egcsftb_dnl_sub moves outptr first (memegc.c:331-369).
         seed_win(2576 + s);
         cfg(16'hFFF0, 16'h00FF, 16'h0000, 16'h0000, 16'hFFFF, 16'h0000, ss[s], sl[s]);
         egc_op(2576 + s, "byte rd feed", 1'b1, 2'd0, win_base(2576 + s),
@@ -669,29 +552,12 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 9 misaligned word split + byte produce - 12 cases");
     end
 
-    // ============================================================
-    // 10. THE 3-BYTE UNALIGNED BEATS IN A FEEDING MODE. The z486
-    //     splits a dword at addr 1 / addr 3 into the beat pairs 1110+0001 / 1000+0111
-    //     (z486_pkg.sv:1226 calc_be_first / :1242 calc_be_second); NP2kai decomposes
-    //     the SAME logical access into FOUR byte operations - memegc_wr32 is two
-    //     memegc_wr16s (memegc.c:1421-1424), both at odd addresses, each two byte ops
-    //     (memegc.c:1397-1413). Merging the even lane pair of a 3-byte beat into ONE
-    //     word unit diverges wherever the bit length re-arms between the two lanes: at
-    //     ope 0x1400 (WS_PATREG|SHIFT_CPU), fgbg 0x0000, sft 0x0000, leng 0x000F
-    //     NP2kai's second byte op ends with remain = 0 and egcshift() re-arms
-    //     (memegc.c:372-381), so bytes 3-4 produce under a fresh srcmask 0xFFFF and all
-    //     four bytes are written; the merged word produce runs egcsftw's skip-high rule
-    //     (produce_hi false when pr_remain_1 == 0, mirroring memegc.c:397-401) and
-    //     leaves the high lane unwritten. The gold takes the logical op32 dispatch
-    //     verbatim and the DUT the beat pair (shape_op's split), so every case here is
-    //     DUT vs memegc_wr32. Expected FAIL on the merged walk. ope 0x0B00 (the WS_ROP
-    //     stale-src form) is driven beside 0x1400.
-    // ============================================================
+    // z486 splits a dword at addr 1/3 into 1110+0001 / 1000+0111 (z486_pkg.sv:1262 `calc_be_first(`, :1278 `calc_be_second(`); NP2kai runs four byte ops (memegc_wr32 -> memegc_wr16, memegc.c:1421-1424, :1397-1413) and egcshift() re-arms at remain = 0 (:372-381).
     begin : beat3_feeding
       integer a, c;
       reg [15:0] oos [0:1];
-      oos[0] = 16'h1400;   // WS_PATREG | SHIFT_CPU: the byte path feeds from the CPU
-      oos[1] = 16'h0B00;   // WS_ROP | 0x0300: the stale-src ROP form (feeds only with bit 10)
+      oos[0] = 16'h1400;
+      oos[1] = 16'h0B00;
       for (c = 0; c < 2; c = c + 1)
         for (a = 0; a < 2; a = a + 1) begin
           seed_win(3840 + c*2 + a);
@@ -703,40 +569,19 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 10 3-byte beats in feeding modes - 4 cases");
     end
 
-    // ============================================================
-    // 11. THE STACK-GATED FEED'S RING WRITE. NP2kai's EGCOPE_SHIFTB/
-    //     SHIFTW write the feed data at egc.inptr BEFORE shiftinput_* runs
-    //     (memegc.c:639-706); only the pointer/stack/srcbit updates sit behind
-    //     `if (egc.stack <= 16)` (memegc.c:590-637). The pre-fix RTL dropped the ring
-    //     write itself on a gated feed (feed_commit && feed_gate), so the frozen inptr
-    //     slot keeps whatever was there instead of the feed's data (last writer wins).
-    //     The gate IS reachable: at sft 0x0090 (dstbit 9, srcbit 0) NP2kai's byte
-    //     produce gate `stack < (UINT)(8 - dstbit)` wraps to a huge unsigned and every
-    //     produce stays gated (memegc.c:385-390), so each byte feed adds its 8 bits and
-    //     the FOURTH feed sees stack 24 > 16 and is gated.
-    //     The dropped write is NOT CPU-observable: a produce can only read the frozen
-    //     slot once the write trail has re-opened and overwritten it (the stack counts
-    //     the unread bytes, so the trail re-opens before the read trail catches up),
-    //     which is why this check reads the ring ITSELF - row 3 (the frozen inptr) must
-    //     hold the last gated feed's byte exactly as gold.ebuf does.
-    // ============================================================
+    // NP2kai writes the feed data at egc.inptr before shiftinput_* (memegc.c:639-706); only pointer/stack updates sit behind `egc.stack <= 16` (:590-637). At sft 0x0090 the byte produce gate wraps unsigned (:385-390), so the fourth feed is gated.
     begin : gated_feed
       integer k, p;
       reg [31:0] dw;
       reg [7:0]  want;
-      // (a) a DETERMINISTIC stale: four byte feeds at sft 0x0000 (the gate stays open;
-      //     leng 0x03FF so no re-arm moves the pointers) fill ring rows 0-3 with
-      //     0x30..0x33 in both models.
+
       seed_win(3904);
       cfg(16'hFFF0, 16'h00FF, 16'h1400, 16'h0000, 16'hFFFF, 16'h0000,
           16'h0000, 16'h03FF);
       for (k = 0; k < 4; k = k + 1)
         egc_op(3904, "f2 stale fill", 1'b0, 2'd0, win_base(3904) + 4,
                (32'h0000_0030 + k[31:0]) << (8*k), 4'b0001 << k, 1'b1);
-      // (b) the gated feeds: rows 0-2 take 0xE0..0xE2 from the un-gated feeds, and the
-      //     gated feeds leave 0xE6 - the LAST writer - at row 3 in NP2kai (memegc.c
-      //     :639-645 writes before the :590-608 gate). The pre-fix RTL leaves the
-      //     0x33 stale from (a).
+
       cfg(16'hFFF0, 16'h00FF, 16'h1400, 16'h0000, 16'hFFFF, 16'h0000,
           16'h0090, 16'h000F);
       for (k = 0; k < 7; k = k + 1)
@@ -772,7 +617,7 @@ module tb_pc9821_egc_conformance;
     end
   end
 
-  // In-bench watchdog.
+
   initial begin
     #400_000_000;
     $fatal(1, "TB_PC9821_EGC_CONFORMANCE: TIMEOUT");

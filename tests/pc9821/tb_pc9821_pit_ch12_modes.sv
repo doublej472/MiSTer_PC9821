@@ -2,24 +2,12 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PIT_CH12_MODES: the real pc9821_interrupts PIT's channels 1 and 2 (the beeper and the RS-232C clock, ports 0x73/0x75) in modes 1, 4 and 5 - the modes tb_pc9821_pit_ref does not drive - answer the uPD71054 read-back command and the counter latch as NP2kai io/pit.c does, and count at the machine's measured 2.4576 MHz (docs/probes/IDELAT-clean.TXT RATES pit_hz=2457600): for each channel and mode (control words 0x72/0x78/0x7A and 0xB2/0xB8/0xBA, LSB+MSB, binary) a status-only read-back (0xE4 for channel 1, 0xE8 for channel 2) returns the control word's low six bits with NULL COUNT (bit 6) set after the control word (pit_setflag: (value & 0x3f) | PIT_STAT_CMD), still set after the count's first byte and clear after its second (pit_setcount); a combined read-back (0xC4/0xC8) returns the status byte first and then the latched count low byte, high byte (pit_getstat: PIT_FLAG_S before the latch); one read-back naming both channels (0xEC) latches both statuses, each read from its own port; and a counter latch (0x40/0x80) taken a known time after the load freezes a count that is the loaded 0x4000 less the 2.4576 MHz ticks elapsed (within 2 counts), and a counter latch taken later holds the count of its own instant (read 500 clk_sys, 24 ticks, after the latch, it must equal the earlier count less the ticks between the two latches, within 2).
-//
-// WHY THIS BENCH EXISTS. tb_pc9821_pit_ref drives channel 0's read-back and the mode 0/2/3
-// periods; channels 1 and 2 in modes 1, 4 and 5, and the read-back command on those two
-// channels, had no test. No machine capture reaches these modes (the PIT captures,
-// docs/probes/PIT-fixed.TXT, PITPH.TXT and KIT1-XE10-PIT.TXT, read channel 0's byte phase and
-// divisor only), so the expected status bytes come from NP2kai io/pit.c and the count rate
-// from the machine's own measured PIT clock. The gate is not modelled (NP2kai has none, and
-// pc9821_pit counts modes 1 and 5 from the load as NP2kai's event model does), so the counts
-// asserted are those of a counter that runs from its load; OUT (status bit 7) is not
-// asserted here, since NP2kai hard-wires it low and pit_ref owns the live-OUT case.
 
 `default_nettype none
 
 module tb_pc9821_pit_ch12_modes;
 
   reg clk = 0;
-  // 50 MHz, the frequency the system instantiates, so the PIT's divider matches
-  // the shipped configuration (tb_pc9821_pit uses the same clock).
   always #10 clk = ~clk;
   reg reset_n = 0;
 
@@ -59,8 +47,6 @@ module tb_pc9821_pit_ch12_modes;
     end
   endtask
 
-  // A case where NP2kai's own model diverges from the datasheet and this RTL follows
-  // the hardware: PRINT the RTL/NP2kai bytes and count a waiver, do not assert either.
   task automatic waive(input [8*40-1:0] name, input [15:0] rtl, input [15:0] np2);
     begin
       cases = cases + 1;
@@ -103,11 +89,10 @@ module tb_pc9821_pit_ch12_modes;
     begin
       @(negedge clk);
       io_addr = portnum; set_selects(portnum); io_rd = 1;
-      #1 data = io_dout;                  // sample the first byte before the next posedge consumes it
+      #1 data = io_dout;
       @(negedge clk); io_rd = 0;
     end
   endtask
-
 
   task automatic reset_all;
     begin
@@ -120,7 +105,7 @@ module tb_pc9821_pit_ch12_modes;
 
   // ==== CHECKS ====
   localparam integer TICK_NUM = 2_457_600;   // the machine's PIT clock (IDELAT-clean.TXT RATES)
-  localparam integer SYS_HZ   = 50_000_000;  // this bench's clk (20 ns)
+  localparam integer SYS_HZ   = 50_000_000;
   integer ch, mi, t_load, t_latch, t_latch2, ticks, expect_cnt, c1, c2;
   reg [7:0] cw, st, lo, hi, lo2, hi2;
   reg [7:0] modes [0:2];
@@ -131,32 +116,28 @@ module tb_pc9821_pit_ch12_modes;
     modes[0] = 8'd1; modes[1] = 8'd4; modes[2] = 8'd5;
     for (ch = 1; ch <= 2; ch = ch + 1) begin
       port_data = (ch == 1) ? 16'h0073 : 16'h0075;
-      rb_status = (ch == 1) ? 8'hE4 : 8'hE8;   // 11 1 0 CNT2 CNT1 CNT0 0: status only
+      rb_status = (ch == 1) ? 8'hE4 : 8'hE8;
       for (mi = 0; mi < 3; mi = mi + 1) begin
         reset_all();
         cw = {ch[1:0], 2'b11, modes[mi][2:0], 1'b0};
-        // ---- control word: NULL COUNT set, bits 5:0 the control word's ----
         write_port(16'h0077, cw);
         write_port(16'h0077, rb_status);
         read_port(port_data, st);
         check($sformatf("ch%0d mode%0d status after control word", ch, modes[mi]),
               {8'h00, st[6:0]}, {8'h00, 1'b1, cw[5:0]});
-        // ---- the count's first byte: still NULL ----
         write_port(port_data, 8'h00);
         write_port(16'h0077, rb_status);
         read_port(port_data, st);
         check($sformatf("ch%0d mode%0d NULL after the first byte", ch, modes[mi]),
               {15'd0, st[6]}, 16'd1);
-        // ---- the second byte completes the load: NULL clear ----
-        write_port(port_data, 8'h40);           // count 0x4000
+        write_port(port_data, 8'h40);
         t_load = cyc;
         write_port(16'h0077, rb_status);
         read_port(port_data, st);
         check($sformatf("ch%0d mode%0d status after the load", ch, modes[mi]),
               {8'h00, st[6:0]}, {8'h00, 1'b0, cw[5:0]});
-        // ---- combined read-back: status first, then the latched count ----
         repeat (400) @(negedge clk);
-        write_port(16'h0077, rb_status & 8'hDF);   // D5 = 0: latch the count too
+        write_port(16'h0077, rb_status & 8'hDF);
         t_latch = cyc;
         read_port(port_data, st);
         read_port(port_data, lo);
@@ -172,11 +153,10 @@ module tb_pc9821_pit_ch12_modes;
                    ch, modes[mi], c1, expect_cnt, ticks);
           errors = errors + 1;
         end else $display("ok       ch%0d mode%0d read-back count %04x", ch, modes[mi], c1);
-        // ---- counter latch (control word with RL = 00), read twice apart ----
         repeat (2000) @(negedge clk);
         write_port(16'h0077, {ch[1:0], 6'b000000});
         t_latch2 = cyc;
-        repeat (500) @(negedge clk);             // the latch holds while the counter runs
+        repeat (500) @(negedge clk);
         read_port(port_data, lo2);
         read_port(port_data, hi2);
         c2 = {hi2, lo2};
@@ -190,12 +170,11 @@ module tb_pc9821_pit_ch12_modes;
       end
     end
 
-    // ---- one read-back naming both channels: each status from its own port ----
     reset_all();
-    write_port(16'h0077, 8'h78);           // ch1 mode 4
-    write_port(16'h0077, 8'hBA);           // ch2 mode 5
-    write_port(16'h0073, 8'h10); write_port(16'h0073, 8'h00);   // ch1 loaded: NULL clear
-    write_port(16'h0077, 8'hEC);           // status only, CNT1 + CNT2
+    write_port(16'h0077, 8'h78);
+    write_port(16'h0077, 8'hBA);
+    write_port(16'h0073, 8'h10); write_port(16'h0073, 8'h00);
+    write_port(16'h0077, 8'hEC);
     read_port(16'h0073, st);
     check("both: ch1 status (loaded, mode 4)", {8'h00, st[6:0]}, 16'h0038);
     read_port(16'h0075, st);

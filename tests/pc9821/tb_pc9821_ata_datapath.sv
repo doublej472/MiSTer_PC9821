@@ -6,9 +6,6 @@
 // TB_PC9821_ATA_DATAPATH:
 // The IDE sector data path end to end through the real block adapter: a full 512-byte PIO sector read and write are byte-exact against a synthetic disk image, the CHS and LBA28 forms translate to the reference's LBA and the read-ahead presents each sector once, the 16-bit data port assembles the sector word little-endian across 0x640/0x641 while the DRQ/data-phase handshake and the task-file advance follow NP2kai, and the per-sector cost is reported (not asserted, beyond a 2.5 MB/s floor on the 16-sector read-ahead run) in clk_sys and MB/s with the data-port word priced at the 9 clk_sys tb_pc9821_ata_iowait measures through the real pc9821_iobus, so the data phase is 2,304 clk_sys (11.1 MB/s) and the sector stays fetch-bound behind the measured 4600-clk HPS round trip.
 
-// The DUT is the shipped pair: pc9821_ata wired to pc9821_block_io exactly as
-// pc9821_system wires them, driven on the guest side through the task-file ports
-// and on the host side through an hps_io-shaped block model. Every expectation
 // names its reference: NP2kai cbus/ideio.c is primary (read first), qemu
 // hw/ide is the cross-check, MAME pc9801.cpp maps 0x640-0x64F as a word region.
 
@@ -18,7 +15,6 @@ module tb_pc9821_ata_datapath;
   always #5 clk = ~clk;
   reg rst_n = 0;
 
-  // ---- guest task-file ports ----
   reg        io_rd = 0, io_wr = 0;
   reg [15:0] io_addr = 0;
   reg [7:0]  io_din = 0;
@@ -27,7 +23,6 @@ module tb_pc9821_ata_datapath;
   wire [7:0]  dbg_state;
   wire [31:0] dbg_cmd;
 
-  // ---- hps_io host side ----
   reg         img_mounted = 0, img_readonly = 0;
   reg  [63:0] img_size = 0;
   wire        mounted, readonly;
@@ -40,7 +35,6 @@ module tb_pc9821_ata_datapath;
   wire [15:0] sd_buff_din;
   wire        busy;
 
-  // ---- ATA <-> block adapter ----
   wire        ata_block_read, ata_block_write;
   wire [31:0] ata_block_lba;
   wire        ata_block_done, ata_block_error;
@@ -52,7 +46,6 @@ module tb_pc9821_ata_datapath;
 
   // ==== DUT ====
   pc9821_ata ata (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk), .rst_n(rst_n),
       .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
@@ -72,8 +65,6 @@ module tb_pc9821_ata_datapath;
       .img_mounted(img_mounted), .img_readonly(img_readonly), .img_size(img_size),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .req_read(ata_block_read), .req_write(ata_block_write), .req_lba(ata_block_lba),
-      // The sole owner of its engine: the window is its own, and a mount replaces the image
-      // the window's blocks came from (pc9821_block_io's header).
       .req_window(1'b1), .win_flush(img_mounted),
       .req_done(ata_block_done), .req_error(ata_block_error),
       .buf_we(ata_buf_we), .buf_addr(ata_buf_addr), .buf_data(ata_buf_data),
@@ -89,9 +80,6 @@ module tb_pc9821_ata_datapath;
   integer n, i, s;
 
   // ==== STIMULUS ====
-  // The synthetic disk image: byte n of sector L is a function of both, so a
-  // buffer filled with the wrong sector, or shifted by one byte, is a byte
-  // mismatch. The host synthesizes it; the guest is compared against it.
   function [7:0] image_byte(input [31:0] lba, input [7:0] n);
     image_byte = (lba[7:0] + n * 32'd7 + 8'h5A) & 8'hFF;
   endfunction
@@ -102,6 +90,16 @@ module tb_pc9821_ata_datapath;
 
   // A reference case: NP2kai's answer is the expectation. A different byte prints
   // the exact case and counts as a mismatch.
+  task automatic check_machine(input [8*44-1:0] name, input [31:0] got, input [31:0] want);
+    begin
+      cases = cases + 1;
+      if (got !== want) begin
+        $display("MISMATCH %0s: rtl=0x%08x machine=0x%08x", name, got, want);
+        errors = errors + 1;
+      end else $display("ok       %0s = 0x%08x", name, got);
+    end
+  endtask
+
   task automatic check(input [8*44-1:0] name, input [31:0] got, input [31:0] want);
     begin
       cases = cases + 1;
@@ -119,9 +117,6 @@ module tb_pc9821_ata_datapath;
     end
   endtask
 
-  // A documented divergence from the primary reference: the case is printed and counted, but
-  // not asserted, because the module boundary cannot carry the distinction it tests (see the
-  // byte-read waiver below).
   task automatic waive(input [8*44-1:0] name, input [31:0] got, input [31:0] np2kai);
     begin
       cases   = cases + 1;
@@ -137,10 +132,6 @@ module tb_pc9821_ata_datapath;
       @(posedge clk);
       @(negedge clk);
       io_wr = 0;
-      // One idle cycle: separate I/O accesses on the real bus are at least five clk_sys apart
-      // (pc9821_iobus S_BYTE -> S_REPLY -> S_HOLD -> S_IDLE -> S_IOWAIT -> S_BYTE), and the ATA's
-      // CHS range check is two stages behind the task file (pc9821_ata u_chs, u_lba_room), so a
-      // command two cycles after a task-file write is a spacing the bus never produces.
       @(negedge clk);
     end
   endtask
@@ -156,8 +147,6 @@ module tb_pc9821_ata_datapath;
     end
   endtask
 
-  // The guest's 16-bit data-register access: the machine's I/O bus walks the two
-  // byte lanes low (0x640) then high (0x641), which is what a `in ax, 0x640` does.
   task automatic read_word(output [15:0] data);
     reg [7:0] l, h;
     begin
@@ -174,12 +163,7 @@ module tb_pc9821_ata_datapath;
     end
   endtask
 
-  // The same word access priced at the cost tb_pc9821_ata_iowait MEASURES through the real
-  // pc9821_iobus: 0x0640/0x0641 sit at the class floor (IO_MIN_HOLD = 4) and a 16-bit word
-  // is ONE access that walks two lanes, each paying its class, so the word is delivered in
-  // 9 clk_sys (8 of them stalled). read_byte is 2 cycles, so PIO_GAP completes the word.
-  // Earlier values here (28, then 2 = a 6-clk word) were superseded class models.
-  localparam WORD_CYCLES = 9;                // tb_pc9821_ata_iowait: delivered = 9
+  localparam WORD_CYCLES = 9;
   localparam PIO_GAP = WORD_CYCLES - 4;
   task automatic read_word_class(output [15:0] data);
     reg [7:0] l, h;
@@ -212,8 +196,6 @@ module tb_pc9821_ata_datapath;
     end
   endtask
 
-  // Poll the ALTERNATE status so the poll does not acknowledge the IRQ: the
-  // pending-interrupt cases need that latch intact.
   task automatic wait_drq;
     begin
       n = 0;
@@ -237,10 +219,6 @@ module tb_pc9821_ata_datapath;
     end
   endtask
 
-  // The command's first status, once it has dispatched: poll (bounded) for the bit the
-  // command enters, then the caller pins the whole byte. The dispatch latency itself (a media
-  // command is held MEDIA_WAIT clk, pc9821_ata.sv) is not guest-visible -- the guest's next
-  // access is at least five clk_sys after the write -- so a sample at a fixed clk would pin it.
   task automatic wait_status_bit(input integer bitn);
     integer k;
     begin
@@ -255,12 +233,10 @@ module tb_pc9821_ata_datapath;
   task automatic settle;
     begin
       wait_idle;
-      read_byte(16'h064E, value);   // acknowledge any pending IRQ
+      read_byte(16'h064E, value);
     end
   endtask
 
-  // Guest-side drain of one sector; every word is compared byte-exact to the
-  // synthetic image. A wrong sector, a one-word shift or a byte swap all count.
   integer data_bad = 0;
   integer cycle = 0;
   always @(posedge clk) cycle = cycle + 1;
@@ -282,9 +258,6 @@ module tb_pc9821_ata_datapath;
     end
   endtask
 
-  // The host side of pc9821_block_io: an hps_io-shaped SD transaction. SD_LAT is
-  // the card's own latency before the 256-word burst, exactly the round trip the
-  // machine pays; the guest's word class is modelled above.
   integer SD_LAT = 0;
   localparam HS_IDLE = 0, HS_LAT = 1, HS_READ = 2, HS_WRITE = 3;
   integer host_state = HS_IDLE;
@@ -328,13 +301,11 @@ module tb_pc9821_ata_datapath;
         sd_buff_wr   = 1;
         sd_buff_addr = host_addr[12:0];
         sd_buff_dout = image_word(host_lba[31:0], host_addr[7:0]);
-        if (host_short && host_addr == 2) host_state = HS_IDLE;  // short block -> req_error
+        if (host_short && host_addr == 2) host_state = HS_IDLE;
         else if (host_addr == 255) host_state = HS_IDLE;
         else host_addr = host_addr + 1;
       end
       HS_WRITE: begin
-        // sd_buff_din follows sd_buff_addr combinationally; sample the address
-        // presented last cycle before advancing.
         if (host_addr > 0) begin
           if (sd_buff_din !== image_word(host_lba[31:0], (host_addr - 1) & 255))
             write_bad = write_bad + 1;
@@ -363,10 +334,9 @@ module tb_pc9821_ata_datapath;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    // 200000 sectors of image so every LBA below is in range.
     mount(64'd200000 * 64'd512, 1'b0);
     while (ata.current_cylinders !== 16'd1470) @(negedge clk);
-    write_byte(16'h0432, 8'h00);           // the bank the built-in interface is on
+    write_byte(16'h0432, 8'h00);
 
     // ---- (a) full 512-byte PIO sector read, byte-exact ----
     // READ SECTORS (NP2kai ideio_o64e case 0x20 -> readsec) presents the sector the
@@ -374,7 +344,8 @@ module tb_pc9821_ata_datapath;
     set_lba28(32'h00001234, 8'h01);
     write_byte(16'h064E, 8'h20);
     wait_status_bit(7);
-    check("read_command_status_bsy", ata.status_reg, 8'h80);
+    // The Xe10 reads 0xD0 there, not NP2kai's 0x80: docs/probes/XAUTO2-XE10-IDEKI.TXT RD_0M.
+    check_machine("read_command_status_bsy", ata.status_reg, 8'hD0);
     read_one_sector(32'h00001234);
     check("read_sector_byte_exact", data_bad, 0);
     check("read_final_status", ata.status_reg, 8'h50);
@@ -383,9 +354,6 @@ module tb_pc9821_ata_datapath;
     check("read_block_lba", last_req_lba, 32'h00001234);
     settle;
 
-    // ---- (a) full 512-byte PIO sector write, byte-exact ----
-    // WRITE SECTORS (case 0x30 -> writeinit); ideio_w16 stores the guest's two
-    // bytes and hands the buffer to the card at the last word.
     write_bad = 0;
     set_lba28(32'h00002000, 8'h01);
     write_byte(16'h064E, 8'h30);
@@ -401,9 +369,6 @@ module tb_pc9821_ata_datapath;
     settle;
 
     // ---- (b) CHS translation: NP2kai getcursec = (cy*surfaces + hd)*sectors + sn-1 ----
-    // Default geometry is the platform's 8 heads x 17 sectors. The LBA the card is
-    // asked for is checked after the request is in flight, since the request rides
-    // block_read -> pc9821_block_io -> sd_lba in the cycle after the command.
     set_chs(16'd0, 4'd0, 8'd1, 8'h01);  write_byte(16'h064E, 8'h20);
     read_one_sector(32'd0);
     check("chs_0_0_1_lba", last_req_lba, 32'd0);
@@ -439,34 +404,29 @@ module tb_pc9821_ata_datapath;
     // NP2kai case 0x91 stores surfaces = hd + 1, sectors = sc; the CHS translation
     // must follow the adopted geometry, not the power-on one.
     write_byte(16'h0644, 8'd17);
-    write_byte(16'h064C, 8'hA3);          // heads - 1 = 3
+    write_byte(16'h064C, 8'hA3);
     write_byte(16'h064E, 8'h91);
     set_chs(16'd1, 4'd1, 8'd1, 8'h01); write_byte(16'h064E, 8'h20);
     read_one_sector(32'd85);
     check("idp_adopted_chs_lba", last_req_lba, 32'd85);
     settle;
-    // restore the platform geometry
     write_byte(16'h0644, 8'd17);
     write_byte(16'h064C, 8'hA7);
     write_byte(16'h064E, 8'h91); settle;
 
-    // ---- (b) 16-bit vs 8-bit PIO ----
-    // A word access is low (0x640) then high (0x641) and must assemble the sector
     // word little-endian. NP2kai attaches only the 16-bit handlers (ideio_w16/
     // ideio_r16); a byte read at 0x640/0x641 falls through to definp8 = 0xFF. qemu
-    // registers an 8-bit handler that returns ide_data_readw & 0xff, i.e. the LOW
     // byte, and advances a whole word. MAME maps 0x640-0x64F as one word region.
     data_bad = 0;
     set_lba28(32'h00003000, 8'h01); write_byte(16'h064E, 8'h20); wait_drq;
-    read_byte(16'h0640, lo);                       // low byte of word 0
-    read_byte(16'h0640, hi);                       // 0x640 again: must NOT advance
+    read_byte(16'h0640, lo);
+    read_byte(16'h0640, hi);
     check("pio_word0_low_byte", lo, image_byte(32'h3000, 8'd0));
     check("pio_640_does_not_advance", hi, lo);
-    read_byte(16'h0641, hi);                       // high byte of word 0, advances
+    read_byte(16'h0641, hi);
     check("pio_word0_high_byte", hi, image_byte(32'h3000, 8'd1));
-    read_byte(16'h0640, lo);                       // now word 1's low byte
+    read_byte(16'h0640, lo);
     check("pio_641_advances_word", lo, image_byte(32'h3000, 8'd2));
-    // Drain the rest of the sector from the bytes just presented (words 1..255).
     for (i = 0; i < 255; i = i + 1) begin
       read_byte(16'h0640, lo);
       read_byte(16'h0641, hi);
@@ -477,12 +437,6 @@ module tb_pc9821_ata_datapath;
     settle;
 
     // A BARE byte read of the data register with DRQ set. NP2kai attaches only the 16-bit
-    // handlers, so a byte read of 0x640/0x641 falls through to definp8 = 0xFF. WAIVED here:
-    // the module boundary carries no word/byte distinction (rs/addr/din/dout only), so the
-    // one-address byte read the word path uses is indistinguishable from a lone byte read.
-    // The real distinction is the iobus's - a lone 0x640 lane is open bus, a two-lane word is
-    // the serialized data port - and the byte-serialized word path is pinned by ata_regs,
-    // ata_conform and ata_readahead. Asserting 0xFF here would break all three.
     set_lba28(32'h00003001, 8'h01); write_byte(16'h064E, 8'h20); wait_drq;
     read_byte(16'h0640, lo);
     waive("data_byte_read_640", lo, 8'hFF);        // NP2kai definp8
@@ -494,13 +448,10 @@ module tb_pc9821_ata_datapath;
     end
     settle;
 
-    // ---- (c) DRQ / data-phase handshake and the pending IRQ ----
-    // readsec raises the interrupt when the data is READY (sector start), and only
-    // a 0x064E read calls pic_resetirq; the end of the transfer does not lower it.
     set_lba28(32'h00004000, 8'h01);
-    read_byte(16'h064E, value);                   // clear anything pending first
+    read_byte(16'h064E, value);
     write_byte(16'h064E, 8'h20);
-    check("read_irq_at_data_ready_pending", {31'b0, irq}, 32'd0);  // BSY first
+    check("read_irq_at_data_ready_pending", {31'b0, irq}, 32'd0);
     wait_drq;
     check("read_irq_at_data_ready", {31'b0, irq}, 32'd1);
     check("read_drq_status", ata.status_reg, 8'h58);
@@ -511,7 +462,7 @@ module tb_pc9821_ata_datapath;
     // NP2kai: the interrupt readsec raised is STILL pending until 0x064E is read.
     check("read_irq_pending_after_last_word", {31'b0, irq}, 32'd1);
     check("read_status_after_last_word", ata.status_reg, 8'h50);
-    read_byte(16'h064E, value);                   // acknowledge it
+    read_byte(16'h064E, value);
     check("read_status_read_clears_irq", {31'b0, irq}, 32'd0);
     settle;
 
@@ -526,8 +477,6 @@ module tb_pc9821_ata_datapath;
     read_byte(16'h064E, value);
     settle;
 
-    // Write data phase: writeinit sets DRDY|DSC|DRQ with NO interrupt; the card
-    // raises one per completed sector (writesec / setintr at the last word).
     read_byte(16'h064E, value);
     set_lba28(32'h00005000, 8'h01);
     write_byte(16'h064E, 8'h30);
@@ -555,15 +504,12 @@ module tb_pc9821_ata_datapath;
     check("data_read_during_write_undisturbed", write_bad, 0);
     settle;
 
-    // ---- (b) read-ahead across a multi-sector READ SECTORS ----
-    // 3 sectors: the card sees one request per LBA in order, each sector's data is
-    // byte-exact, and exactly one interrupt is raised per sector.
     data_bad = 0; host_reads = 0;
     set_lba28(32'h00006000, 8'h03);
     write_byte(16'h064E, 8'h20);
     for (s = 0; s < 3; s = s + 1) begin
       read_one_sector(32'h00006000 + s);
-      read_byte(16'h064E, value);                // one IRQ per sector
+      read_byte(16'h064E, value);
     end
     check("multi_read_byte_exact", data_bad, 0);
     check("multi_read_requests", host_reads, 3);
@@ -586,7 +532,6 @@ module tb_pc9821_ata_datapath;
     check("write_advances_lba_sector", ata.sector_number, 8'h21);
     settle;
 
-    // CHS carry: a read at sector 17, head 7, cylinder 1 (LBA 271) rolls to 1/0/2.
     set_chs(16'd1, 4'd7, 8'd17, 8'h01);
     write_byte(16'h064E, 8'h20); read_one_sector(32'd271);
     check("chs_advance_sector", ata.sector_number, 8'h01);
@@ -595,29 +540,24 @@ module tb_pc9821_ata_datapath;
     settle;
 
     // ---- (a)/(c) a failed block read aborts the command ----
-    // NP2kai readsec's read_err -> cmdabort: status DRDY|ERR (0x41), error ABRT.
+    // NP2kai readsec's read_err -> cmdabort: status DRDY|ERR (0x41), error ABRT; the Xe10's aborts read
+    // 0x51 (docs/probes/XAUTO2-XE10-IDEKI.TXT EF_0M, docs/probes/XAUTO-XE10-IDEK.TXT SETMULT).
     // A short block makes the real adapter complete with req_error.
     sd_abort_next = 1;
     set_lba28(32'h00007000, 8'h01);
     write_byte(16'h064E, 8'h20);
-    wait_status_bit(7);                    // dispatched (BSY), then wait for the abort
+    wait_status_bit(7);
     wait_idle;
-    check("block_error_abort_status", ata.status_reg, 8'h41);
+    check_machine("block_error_abort_status", ata.status_reg, 8'h51);
     check("block_error_abort_error", ata.error_reg, 8'h04);
     settle;
 
-    // ---- (d) THROUGHPUT ----
-    // The core's own budget: a 16-bit word costs the 9 clk_sys tb_pc9821_ata_iowait measures
-    // on the data port (2,304 clk_sys per sector), and the HPS round trip costs the measured
-    // ~4600 cycles before the burst. Reported, not asserted, beyond the 2.5 MB/s floor.
-    // The measured figure is the sector cost at 50 MHz, so MB/s is 512*50/cycles.
     begin : throughput
       integer t0, t1, elapsed, per_sector_x100, mbps_x100;
       integer one_cycles, one_mbps_x100;
       data_bad = 0;
       SD_LAT = 4600;
 
-      // One sector: the round trip is fully exposed (no read-ahead).
       set_lba28(32'h00008000, 8'h01);
       t0 = cycle;
       write_byte(16'h064E, 8'h20);
@@ -631,8 +571,6 @@ module tb_pc9821_ata_datapath;
                one_cycles, one_mbps_x100 / 100.0);
       settle;
 
-      // 16 sectors: the read-ahead overlaps sector N+1's fetch with sector N's
-      // drain, so the per-sector cost is the drain, not drain + round trip.
       set_lba28(32'h00009000, 8'd16);
       t0 = cycle;
       write_byte(16'h064E, 8'h20);

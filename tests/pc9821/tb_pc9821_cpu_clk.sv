@@ -2,25 +2,12 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_CPU_CLK: the gated CPU clock gives the CPU exactly the edges the platform's cpu_ce names - at a 90 MHz clk_sys, for Full, 33, 25, 16 and 8 MHz, the CPU's clock rises at the end of a clk_sys cycle if and only if the gate's cpu_ce was high in that cycle, the edge count is the selected rate (within one edge) and Full is every clk_sys edge - and this holds with the enable's route into the clock-control block (modelled as the falling-edge register the Cyclone V block is, after a route delay) anywhere from 0 to 10.5 ns, i.e. beyond HALF a clk_sys period: the enable path into the block is a full-period path, so the placement of the throttle's register cannot move the CPU's edges off the bridge's cycles (FAIL-FIRST: the unstaged enable, the throttle's rising-edge register straight into the block, puts the CPU's edges one cycle late at a 6.0 ns route).
-//
-// ---- where the expected values come from ----
-// [contract] src/z486/cpu_throttle.sv's header: "cpu_ce is a REGISTERED enable: cpu_ce high
-// during a clk cycle means the CPU gets the clock edge that ENDS this cycle", and
-// src/pc9821/core/pc9821_cpu_clk.sv:7-21 (what the platform owes the CPU): the bridge holds
-// every handshake against that same cpu_ce, so an edge in any other cycle loses a beat.
-// [the block] the Cyclone V clock-control block registers `ena` on the FALLING edge of its
-// input clock (pc9821_cpu_clk.sv, `.ena_register_mode("falling edge")`); the model is that
-// register ANDed with the clock, as the block's output is.
-// [the route] the hardware failure (docs/clock-domains.md, "The enable into the clock-control block"): placements whose
-// enable route to the block exceeds half a 90 MHz period (5.56 ns) never boot below Full.
-// [the rates] cpu_throttle's rate_khz() table (33000/25000/16000/8000 kHz at positions 1, 2,
-// 3, 5), which tools/check_osd_contract.py ties to the OSD labels.
 
 `default_nettype none
 
 module tb_pc9821_cpu_clk;
   localparam integer SYS_KHZ = 90000;
-  localparam realtime HALF = 5.5555;          // 90 MHz
+  localparam realtime HALF = 5.5555;
   localparam integer NROUTE = 5;
   localparam integer ROUTE_PS [NROUTE] = '{0, 3000, 6000, 9000, 10500};
 
@@ -52,8 +39,6 @@ module tb_pc9821_cpu_clk;
   integer cycles = 0;
   integer i;
 
-  // At each rising clk edge: the cycle that ends here had ce[g] (read before the edge's
-  // updates); one sample later the CPU edge count must have moved by exactly that.
   reg [NROUTE-1:0] ce_before;
   always @(posedge clk) begin
     ce_before = ce;
@@ -82,7 +67,6 @@ module tb_pc9821_cpu_clk;
     integer n0 [NROUTE];
     integer exp, k;
     begin
-      // a platform reset with the new setting, as an OSD change reaches the CPU
       @(negedge clk); reset_n = 0; speed_sel = sel[3:0];
       repeat (20) @(negedge clk);
       reset_n = 1;

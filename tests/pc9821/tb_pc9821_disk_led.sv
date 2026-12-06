@@ -1,21 +1,7 @@
-// tb_pc9821_disk_led - the access lamps light on data transfers, never on polls.
-
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_DISK_LED: The access lamp (pc9821_disk_led's led_disk, MiSTer LED_DISK, the lamp the I/O board shows) lights on the drives' DATA TRANSFERS with their images and on nothing else, as ao486 drives its lamps from the HPS block requests alone (ao486.sv `led hdd_led(clk_sys, |mgmt_req[5:0], LED_DISK[0]);`): with the REAL pc9821_ata (a mounted disk behind a block-engine model), the REAL pc9821_atapi (a mounted ISO behind an hps_io slot model) and the REAL pc9821_fdc (unit 0 with media, a DMA model), both lamps stay dark through a status-poll storm, IDENTIFY DEVICE and CHECK POWER MODE on the disk, TEST UNIT READY, GET EVENT STATUS NOTIFICATION, INQUIRY and REQUEST SENSE (the last two with a data phase) on the CD drive and SENSE DRIVE STATUS and SENSE INTERRUPT STATUS on the floppy controller; led_disk is lit in every cycle a two-sector READ SECTORS has a block request out at the engine, a CD READ(10) has its sector request out at the host, and a floppy READ DATA runs from its last parameter byte to its result interrupt, and goes out 50 ms of clk after the last of these ends (a second READ SECTORS inside the hold restarts it); the floppy lamp (led_fdd, MiSTer LED_USER) lights for the floppy READ DATA alone, with the same hold.
-//
-// The expected behaviour is observed from the HOST's side, never from the RTL's own state: a
-// transfer is in progress from the cycle the bench's block engine / hps_io model sees the request
-// to the cycle it answers the last word (block_done; sd_ack dropped), and for the floppy from the
-// command's last parameter byte to the result interrupt. The hold is the design constant HOLD_MS
-// = 50 at the bench's CLK_HZ = 100 kHz: 5000 clk.
-//
-// FAIL-FIRST: before this change the lamp followed BSY|DRQ (ATA DASP-) and the FDC's MSR CB, so
-// every polling command lit it and the floppy lamp was on LED_USER only; this bench, run against
-// that tree with its ports adapted (led_ide for led_disk, `active` for `xfer`, the FDC's st beside
-// x_st), fails at the poll checks and at the floppy READ DATA's led_disk check. The mutations in
-// tests/pc9821/mutations.json each fail it.
 
 module tb_pc9821_disk_led;
 
@@ -25,9 +11,8 @@ module tb_pc9821_disk_led;
   integer errors = 0;
 
   localparam integer CLK_HZ = 100_000;
-  localparam integer HOLD   = (CLK_HZ / 1000) * 50;   // 50 ms of clk
+  localparam integer HOLD   = (CLK_HZ / 1000) * 50;
 
-  // cyc counts clk edges; every timing below is in these units.
   integer cyc = 0;
   always @(posedge clk) cyc <= cyc + 1;
 
@@ -129,7 +114,6 @@ module tb_pc9821_disk_led;
   endtask
 
   // ==== the block engine: 400 clk of latency, then 256 words, then one done ====
-  // b_active is the HOST's view of a sector transfer: from the request it sees to its done.
   reg     b_active = 0;
   integer b_wait = 0, b_index = 0, b_done_cyc = 0;
   always @(negedge clk) begin
@@ -153,13 +137,13 @@ module tb_pc9821_disk_led;
     dbyte = 8'((i ^ (i >> 8) * 29) + l * 13 + 1);
   endfunction
   byte    img [];
-  reg     h_active = 0;      // the host is serving a request (request seen .. ack dropped)
+  reg     h_active = 0;
   integer h_sec_reqs = 0, h_end_cyc = 0;
   always @(negedge clk) begin : host
     reg [31:0] lba; integer words;
     if (sd_rd && !sd_ack) begin
       lba = sd_lba; words = (sd_blk_cnt + 1) * 256;
-      h_active = (lba != 0);  // LBA 0 is the mount's header fetch, not a guest read
+      h_active = (lba != 0);
       if (lba != 0) h_sec_reqs = h_sec_reqs + 1;
       repeat (6) @(negedge clk);
       sd_ack = 1;
@@ -178,8 +162,6 @@ module tb_pc9821_disk_led;
   end
 
   // ==== the floppy medium (pc9821_fdd_media's seam) and the DMA engine (pc9821_dmac's) ====
-  // The medium answers a data request with a 1024-byte sector (N = 3) on the next clock; `adv`
-  // consumes a byte. The DMA engine strobes one byte per DRQ, TC with the final strobe.
   always @(posedge clk) begin
     if (!rst_n) begin m_xfer <= 1'b0; m_ptr <= 16'd0; end
     else begin
@@ -203,9 +185,6 @@ module tb_pc9821_disk_led;
   end
 
   // ==== the lamp monitor ====
-  // dark: every lamp sample must be 0. disk_want / fdd_want: the lamp must be lit while the
-  // host-side transfer marks above say a transfer is under way (two clk of slack from its start:
-  // the drive's own state register, then the lamp's).
   reg     dark = 0, f_busy = 0;
   integer dark_disk_lit = 0, dark_fdd_lit = 0, disk_gaps = 0, fdd_gaps = 0;
   integer f_from = 0;
@@ -246,8 +225,6 @@ module tb_pc9821_disk_led;
     end
   endtask
 
-  // The transfer has ended at `t_end` (the host's last answer): the lamp must go out between lo
-  // and hi clk after t_end, and stay out for a while.
   task automatic expect_hold(input bit is_fdd, input integer t_end, input integer lo,
                              input integer hi, input string what);
     integer off_at;
@@ -272,7 +249,6 @@ module tb_pc9821_disk_led;
     end
   endtask
 
-  // ---- the hard disk (bank 0) ----
   task automatic ata_wait_ready(input string what);
     reg [7:0] s; integer k;
     begin
@@ -281,7 +257,6 @@ module tb_pc9821_disk_led;
       if (s[7]) $fatal(1, "TB_PC9821_DISK_LED: FAIL - %s: BSY never cleared", what);
     end
   endtask
-  // A command answered from the drive's own state with a 256-word data phase (IDENTIFY).
   task automatic ata_pio_in(input [7:0] c, input string what);
     reg [7:0] s, lo, hi;
     begin
@@ -294,7 +269,6 @@ module tb_pc9821_disk_led;
       if (s !== 8'h50) begin errors++; $display("FAIL: %s: ended with status %02x, want 50", what, s); end
     end
   endtask
-  // READ SECTORS (0x20), polled on the alternate status, every data word read.
   task automatic read_sectors(input [7:0] lba, input integer n);
     reg [7:0] s, lo, hi; integer k;
     begin
@@ -312,7 +286,6 @@ module tb_pc9821_disk_led;
     end
   endtask
 
-  // ---- the CD drive (bank 1): a packet command, polled, every data phase read ----
   integer rlen;
   reg [7:0] pk_status;
   task automatic packet(input byte c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, input string what);
@@ -343,9 +316,6 @@ module tb_pc9821_disk_led;
     end
   endtask
 
-  // ---- the floppy controller ----
-  // A command with a result phase and no data: the command byte, its parameters, every result
-  // byte, then the MSR back at idle.
   task automatic fdc_sense(input [7:0] c, input integer nparam, input string what);
     reg [7:0] m, r; integer k;
     begin
@@ -358,8 +328,6 @@ module tb_pc9821_disk_led;
       if (m !== 8'h80) begin errors++; $display("FAIL: %s: MSR after the result %02x, want 80", what, m); end
     end
   endtask
-  // READ DATA (0x46 = MF, unit 0) of C0 H0 R1 N3 EOT8, ended by the DMA engine's TC after one
-  // 1024-byte sector. Returns the cycle the result interrupt rose.
   task automatic fdc_read_data(output integer t_end);
     reg [7:0] m, r; integer k;
     begin
@@ -367,7 +335,7 @@ module tb_pc9821_disk_led;
       fwr(2'd1, 8'h46);
       fwr(2'd1, 8'h00); fwr(2'd1, 8'h00); fwr(2'd1, 8'h00); fwr(2'd1, 8'h01);
       fwr(2'd1, 8'h03); fwr(2'd1, 8'h08); fwr(2'd1, 8'h1B);
-      fwr(2'd1, 8'hFF);                 // the last parameter: the command executes
+      fwr(2'd1, 8'hFF);
       f_from = cyc + 3; f_busy = 1;
       k = 0;
       while (!f_irq && k < 2_000_000) begin @(posedge clk); #1; k = k + 1; end
@@ -396,23 +364,21 @@ module tb_pc9821_disk_led;
     repeat (4) @(negedge clk);
     rst_n = 1;
     repeat (50) @(negedge clk);
-    // the CD's mount: one hps_io img_mounted pulse, then its header fetch
     img_size = img.size();
     @(negedge clk); img_mounted = 1; @(negedge clk); img_mounted = 0;
     repeat (20000) @(negedge clk);
     repeat (HOLD + 100) @(negedge clk);
 
-    // ---- 1. polling every drive: both lamps dark throughout ----
     dark = 1;
-    wr(16'h0432, 8'h00);                             // bank 0: the hard disk
-    for (int i = 0; i < 1000; i++) rd(16'h074C, s);  // a status-poll storm
+    wr(16'h0432, 8'h00);
+    for (int i = 0; i < 1000; i++) rd(16'h074C, s);
     rd(16'h064E, s);
     if (s !== 8'h50) begin errors++; $display("FAIL: the disk is not ready (%02x)", s); end
     ata_pio_in(8'hEC, "IDENTIFY DEVICE");
-    wr(16'h064E, 8'hE5);                              // CHECK POWER MODE
+    wr(16'h064E, 8'hE5);
     ata_wait_ready("CHECK POWER MODE");
     rd(16'h064E, s);
-    wr(16'h0432, 8'h01); wr(16'h064C, 8'hA0);         // bank 1: the CD drive
+    wr(16'h0432, 8'h01); wr(16'h064C, 8'hA0);
     for (int i = 0; i < 4; i++)
       packet(8'h00, 0, 0, 0, 0, 0, 0, 0, 0, 0, "TEST UNIT READY");
     if (pk_status !== 8'h50) begin errors++; $display("FAIL: TEST UNIT READY status %02x, want 50", pk_status); end
@@ -438,7 +404,6 @@ module tb_pc9821_disk_led;
     end
     if (h_sec_reqs != 0) fail("a polling command fetched a CD sector");
 
-    // ---- 2. READ SECTORS, two sectors: lit while a block is out, out HOLD after the last ----
     wr(16'h0432, 8'h00);
     read_sectors(8'h05, 2);
     if (disk_gaps != 0) begin
@@ -447,7 +412,6 @@ module tb_pc9821_disk_led;
     if (led_fdd !== 1'b0) fail("the floppy lamp lit for a hard-disk transfer");
     expect_hold(1'b0, b_done_cyc, HOLD - 4, HOLD + 4, "READ SECTORS");
 
-    // ---- 3. re-trigger: a second READ SECTORS inside the hold restarts it ----
     read_sectors(8'h07, 1);
     t1 = b_done_cyc;
     repeat (HOLD / 2) @(negedge clk);
@@ -456,7 +420,6 @@ module tb_pc9821_disk_led;
     if (b_done_cyc - t1 >= HOLD) fail("the second READ SECTORS did not land inside the first's hold");
     expect_hold(1'b0, b_done_cyc, HOLD - 4, HOLD + 4, "the re-triggered hold");
 
-    // ---- 4. CD READ(10), one sector ----
     wr(16'h0432, 8'h01); wr(16'h064C, 8'hA0);
     disk_gaps = 0;
     packet(8'h28, 0, 0, 0, 0, 8'd3, 0, 0, 8'd1, 0, "READ(10)");
@@ -470,7 +433,6 @@ module tb_pc9821_disk_led;
     if (led_fdd !== 1'b0) fail("the floppy lamp lit for a CD transfer");
     expect_hold(1'b0, h_end_cyc, HOLD - 4, HOLD + 4, "READ(10)");
 
-    // ---- 5. floppy READ DATA: both lamps ----
     disk_gaps = 0;
     fdc_read_data(t1);
     if (disk_gaps != 0) begin

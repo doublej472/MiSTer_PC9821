@@ -10,7 +10,7 @@
  *   /CGWR (the CG window write half): writes code 0x7E57 (JIS 0x777E, both halves) through the window
  *     at every offset 0..0x1F, reads every offset and both halves through 0xA9, puts the saved
  *     bytes back, and proves the whole user-CG store is unchanged against a snapshot.
- *   /IDE (items 21, 27): 0x0432 sweep, 0x074E with the slave selected, 0x0433 with an IDE
+ *   /IDE (item 27): 0x0432 sweep, 0x074E with the slave selected, 0x0433 with an IDE
  *     interrupt pending (CHECK POWER MODE). Each row's ROW line is committed first.
  *   /W4A0 (item 82): the EGC word read `in ax,0x4A0`, the read that is suspected of freezing
  *     the machine once. FLAGGED: run it last, in its own batch, and power-cycle after it.
@@ -322,7 +322,7 @@ cg_store_dump:
  *                          (BANK4@0x4677: A5 bit 5 clear, [es:2*row+1]). Code 0x2056 A5=00 is
  *                          the record (rows 0..0xD), 0x2156 A5=00 rows 3/4 the record's 0x13/0x14,
  *                          0x1056 A5=20 rows 0/1 the ITF's saved-table length, 0x1256 A5=00 row 7
- *                          the mode byte, 0x1056.. A5=20 up the saved port table (item 181)
+ *                          the mode byte, 0x1056.. A5=20 up the saved port table (item 94)
  *   CGW aaaa hh <64 hex>   window offsets 0..0x1F, even and odd (the CG window read half)
  *   CGP aaaa hh <32 hex>   the same code through 0xA9 (A5 = hh | line, lines 0..15)
  *   CGREP aaaa hh diff=n first=xxxx   the 4 KiB window against its first 32 bytes
@@ -906,7 +906,7 @@ w4a0_mode:
     ret
 
 /* ---------------------------------------------------------------------------------------- */
-/* /IDE (items 21, 27)                                                                       */
+/* /IDE (item 27)                                                                       */
 /* ---------------------------------------------------------------------------------------- */
 /* Rows (a ROW line committed before each; IF = 0 and the slave IMR's IRQ9 bit (bit 1) masked
  * inside each, the as-found 0x0432 and 0x064C put back before sti):
@@ -1183,7 +1183,7 @@ ide_restore_report:
 
 
 /* ---------------------------------------------------------------------------------------- */
-/* /IDE2 (kit 2: items 21, 27, the ports-xe10 lane's rows)                                   */
+/* /IDE2 (kit 2: item 27, the ports-xe10 lane's rows)                                   */
 /* ---------------------------------------------------------------------------------------- */
 /* The CF the kit boots from sits behind the bank select, so: nothing but the command register
  * is written to a task file (CHECK POWER MODE 0xE5: no data, no medium access), the as-found
@@ -1431,7 +1431,7 @@ ide2_cpm_row:
     ret
 
 /* ---------------------------------------------------------------------------------------- */
-/* /6C (item 36): 0x6C <- 80, F0, FF, 70, each read back and held 3 s for the camera (MAME    */
+/* /6C: 0x6C <- 80, F0, FF, 70, each read back and held 3 s for the camera (MAME              */
 /* maps 0x6C as border_color_w: a border colour would show on the video), then 00 (the        */
 /* as-found read was 00, KIT1-XE10-CFGWR.TXT) and read again.                                 */
 /*   P6C w=vv r=rr   r6C asfound=rr / restored=rr                                             */

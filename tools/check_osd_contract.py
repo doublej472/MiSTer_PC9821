@@ -1,90 +1,34 @@
 #!/usr/bin/env python3
 """The OSD's option strings and the RTL that decodes them are one contract, stated twice.
 
-WHY THIS IS A PYTHON CHECK AND NOT A VERILATOR BENCH. The fact being checked is not a
-signal level - it is SOURCE TEXT. The user sees the option list in z486_mister.sv's
-CONF_STR; pc9821_osd.sv maps a LIST POSITION to a size code; pc9821_system.sv maps that
-code to a byte count. The failure this guards is those three drifting apart, and a
-Verilator bench cannot read a string literal or a case-statement, so the existing
-tb_pc9821_osd.sv necessarily restates all three in hand-written arrays and checks the
-module against a COPY of the intent. Its own comment even carries the option string,
-which is the tell: a comment is where a fact goes when nothing can check it.
+z486_mister.sv's CONF_STR, pc9821_osd.sv's position -> code map and pc9821_system.sv's code -> bytes
+table are parsed and compared; every expected value is read from the RTL, so a change to one fails
+until the others move with it. Checks:
 
-That is not a criticism of that bench, which is a good bench and pins things this check
-cannot reach (the permutation, the polarity, the default). It is a statement of what it
-cannot see: if the CONF_STR list is reordered and the module is not, the bench stays
-green and the OSD shows one size while the guest gets another. Which is the exact
-shape of the defect that reached a real card and froze it - a card with no config
-file passes 0 for every field, 0 meant 1 MB, and a 1 MB guest cannot boot the Xe10 BIOS.
+  1  every CONF_STR field naming status bits is parsed (scoped to the `localparam CONF_STR` block)
+  2  every declared `O` field's bits are read by the core
+  3  that read reaches a consumer: a module-port read is read inside the module declaring the port
+  4  no two declared fields (or a field and an `R`/`T` action) share a bit, none on a retired bit
+  5  position 0 is the registered default (FIELD_DEFAULT; docs/policies.md, "Defaults favour running
+     software"); a new field with no entry fails
+  6  the option count fits the field's width, every label is non-empty, and the RAM Size list, the
+     position -> code map and the code -> bytes table agree
+  7  `P{n}` sub-page tags agree with the pages: every page used is declared, every declared page
+     is used, and a tag written after the field it scopes is rejected
+  8  the root menu's layout is ROOT_LAYOUT's; every Mount has its Eject wired to its hps_io slot
+  9  each Mount entry offers the image formats its drive reads (MOUNT_EXTS)
+ 10  the Audio page: every level field wired into pc9821_osd's level ports is filed under it, in
+     order, with all eight positions and a label naming the gain code level_code maps it to
 
-So this parses the files and asserts they agree. Nothing here is a copy: every expected
-value is read out of the RTL, so a change to any one of them fails until the others move
-with it.
-
-WHAT IT COVERS NOW, AND WHY EVERY `O` FIELD RATHER THAN THE THREE THAT MATTERED.
-The first version of this file parsed three fields: RAM Size, VSync and the Machine
-(BIOS-set) field. `O[3]` - Enter BIOS setup (hold HELP) - was covered by NOTHING: not its
-label, not its two options, not that position 0 is Off, not that status[3] reaches a
-consumer. The only guard it had was tb_pc9821_osd.sv, which hand-copies the intent - the
-circularity this file was written to break. A gate with one field outside it is a gate
-that reports PASS about a contract nobody checked, so the coverage is now:
-
-  1. every CONF_STR field that names status bits is parsed, bracketed or not - the parse
-     is scoped to the `localparam CONF_STR = { ... };` block, because a quoted entry in a
-     COMMENT used to be parsed as a second field of the same kind (`S1,D88FDDHDMFDI,FDD0;`
-     beside the floppy wiring was a phantom root-menu member);
-  2. every declared `O` field's bits are READ by the core (a field wired to nothing is
-     declared-but-dead, and that is invisible to every Verilog tool);
-  3. that read REACHES a consumer: a read that is a module-port connection must be read
-     inside the module that declares the port, one hop - which is the check that would
-     have caught `O[3]` being wired to a port its module ignored;
-  4. no two declared fields share a bit (and no option field shares one with an `R`/`T`
-     action field) - the general form of the guard the Machine field once needed;
-  5. each field's POSITION 0 is the registered default, from a table that names its reason
-     (`FIELD_DEFAULT`; docs/policies.md, "Defaults favour running software": the value that
-     runs the most software, usually the measured machine's); a new field with no entry is a
-     FAILURE, not a silent pass, because position 0 is what a card with no config file gets;
-  6. the option count fits the field's width, every `O` field's label is non-empty, and
-     the RAM Size list, the position->code mapping and the code->bytes table still agree
-     (the original RAM Size contract, unchanged);
-  7. THE SUB-PAGE TAGS agree with the pages: a `P{#}` already belongs before the option
-     letter it scopes (`P1O[32]`, which is what Template_MiSTer and PCXT_MiSTer ship and
-     what the framework's own `d5P1o2` example states), and the complaint this
-     answers was about WHERE a setting appears, so the gate has to see the grouping: every page a field
-     or separator is filed under must be DECLARED by a `P{n},Title` entry, every declared
-     page must have something in it, page 0 (the root menu) is not a page, and a page tag
-     written AFTER the field it scopes is rejected rather than silently read as a field
-     with a tag in its name. The Field the parse produces keeps `bitspec` (the bits, which
-     is what FIELD_DEFAULT is keyed by) apart from `spec` (the entry as spelled), so moving
-     a field between pages cannot silently drop it out of the default table;
-  8. THE ROOT MENU'S LAYOUT is the one ROOT_LAYOUT states (the owner's order): the firmware
-     pack's Load first, then the drives - each Mount directly followed by its own Eject, HDD,
-     CD-ROM, FDD1, FDD2 - then IDE bank 1 (CD builds), RAM Size, CPU Speed, I/O timing and
-     Keyboard as one group, the DIP Switch and Audio pages, the
-     video options, and Reset last, each group set off by a separator. Every Mount has its
-     Eject, wired to that Mount's hps_io slot;
- 10. THE AUDIO PAGE (`P2,Audio`): every level field the top level wires into pc9821_osd's
-     level ports is filed under it, in the owner's order (PC-9801-86, Beeper, then CD audio
-     in a CD-audio build), each offers all eight positions of its 3-bit field, and each
-     label names the gain code pc9821_osd's level_code table maps its position to.
-
-WHAT IT DELIBERATELY DOES NOT DO. It does not require that every status bit the RTL reads
-be declared: this core reads a set of bits no OSD entry declares on purpose (the
-gameport's controls and the hot-swap flag among them), and a check that demanded it would fail on the
-honest tree. It also does not police the framework's own reserved bits ([3:1]'s menu
-background index, [4]'s palette bit): `sys/**` is frozen, the framework only writes those
-while `is_menu()` is true - i.e. while the MENU core, not this one, is loaded - and the
-house reference (ao486_MiSTer) declares fields on those same bits, so a blanket guard
-there would fail the reference.
+It does not require every status bit the RTL reads to be declared (the gameport controls and the
+hot-swap flag are deliberately not), nor police the framework's reserved bits ([3:1], [4]).
 
 Exit 0 when the contract holds; non-zero, naming the disagreement, when it does not.
 
 Usage:
   tools/check_osd_contract.py             check the tree; exit 1 on any violation
   tools/check_osd_contract.py --selftest  plant each class of violation in memory and
-                                          require every one to be rejected (a check that
-                                          cannot fail is the defect this file exists to
-                                          find, so the guard carries its own mutant set)
+                                          require every one to be rejected
 """
 
 from __future__ import annotations
@@ -98,35 +42,12 @@ ROOT = Path(__file__).resolve().parent.parent
 TOP = ROOT / "z486_mister.sv"
 OSD = ROOT / "src/pc9821/core/pc9821_osd.sv"
 SYSTEM = ROOT / "src/pc9821/core/pc9821_system.sv"
-# The ONE hardware-switch field's POSITION -> switch-field table. It lives at the point of
-# use (pc9821_text_mem, which owns the TRAM the cell sits in) and not in pc9821_osd, because the
-# field's port carries a LIST POSITION all the way down: position 0 has to mean the measured
-# machine there too, so that an undriven port is the captured machine. The 0xA3FEA base-memory
-# code is HARDCODED to 640 KB in pc9821_text_mem and has no OSD field, so it has no table here.
 CRTC = ROOT / "src/pc9821/core/pc9821_text_mem.sv"
-# The CPU Speed field's POSITION -> RATE table: cpu_throttle's rate_khz() in the vendored z486
-# (the fork owns it). The OSD labels are plain rates, so each label must name the rate its
-# position selects - the label-vs-rate drift the cpu-speed table checker guarded before the
-# field was withdrawn on 2026-09-27; it was deleted with the field.
 THROTTLE = ROOT / "src/z486/cpu_throttle.sv"
-# The Floppy mode field's POSITION -> SETUP value table (pc9821_iobus's fdmode_setup), at its
-# point of use for the same reason as CRTC above: the port carries the position downstream.
 IOBUS = ROOT / "src/pc9821/core/pc9821_iobus.sv"
 
-# Where a module-port consumer may be found. src/ is this core's RTL and sys/ the frozen
-# framework it sits in (hps_io is reached that way); build trees are never scanned.
 RTL_DIRS = (ROOT / "src", ROOT / "sys")
 
-# --- the one status-bit fact that is a table rather than a parse ------------------
-#
-# POSITION 0 IS THE CONFIG-LESS CARD. The framework passes option index 0 for a field
-# when the core has no stored config and CONF_STR has no syntax for a default, so position
-# 0 is the machine the core is when nobody has configured it. Each entry's default is the value
-# that runs the most software (docs/policies.md, "Defaults favour running software") - the
-# measured machine's where that serves, but one machine's factory setting alone is not a
-# reason (Floppy mode below). A field with no entry is a failure: a new field's default has to
-# be justified by whoever adds it, and an unregistered default is exactly the "nobody checked"
-# state this file exists to remove.
 FIELD_DEFAULT: dict[str, tuple[str, str]] = {
     "O[63:61]": (
         "16M",
@@ -223,6 +144,36 @@ FIELD_DEFAULT: dict[str, tuple[str, str]] = {
         "reached the mix at before the field existed, so a config-less card and a config saved "
         "before the Audio page sound as they did",
     ),
+    "O[85]": (
+        "On",
+        "a Pi that answers on the user port is the synth the owner attached; with none attached "
+        "the entries are hidden and the MIDI card follows UART mode alone",
+    ),
+    "O[88:86]": (
+        "0 dB",
+        "the Pi's I2S line at unity, as ao486_MiSTer mixes it (ao486.sv `mt32_i2s_l, mt32_i2s_r` "
+        "into its volume block)",
+    ),
+    "O[89]": (
+        "Munt",
+        "an MT-32 synth: the MPU-PC98II's PC-98 titles write MT-32 / CM-32L data; ao486_MiSTer's "
+        "default request (mt32_mode_req 0 = 0xA1)",
+    ),
+    "O[91:90]": (
+        "MT-32 v1",
+        "ao486_MiSTer's default Munt ROM request (mt32_rom_req 0)",
+    ),
+    "O[94:92]": (
+        "0",
+        "the first SoundFont on the Pi, ao486_MiSTer's default (mt32_sf_req 0)",
+    ),
+    "O[84]": (
+        "PC-9801-86",
+        "the PC-9821Xe10's own sound board (its SOUND.ROM is in the BIOS dumps, and the "
+        "machine's 0xA460 reads the -86 ID 0x40, docs/probes/KIT1-XE10-CFG0.TXT `PORT A460=40 40`), which far more software "
+        "drives than the Speak Board (todo item 243: four titles known to use the latter); the "
+        "boot golden and every -86 bench are pinned on it",
+    ),
     "O[78:76]": (
         "0 dB",
         "not a machine setting but the user's beeper level, on top of the 0x871E BEEPER VOLUME "
@@ -254,39 +205,18 @@ FIELD_DEFAULT: dict[str, tuple[str, str]] = {
     ),
 }
 
-# --- the option LABEL <-> encoded VALUE contracts that are tables, not parses ----------
-#
-# The checks below compare a field's POSITION->CODE table (pc9821_osd.sv) against the
-# user-facing label in z486_mister.sv. That comparison is the one thing no other check in
-# this file can make: the RAM Size block at the end of this file has done it for one field
-# since the 1 MB freeze, and these two carry the same contract for the hardware switches,
-# where a swapped pair of labels is a wrong MACHINE DESCRIPTION and not a preference.
-# Every value here comes from a reference, never from the RTL.
 
-# O[42:40],Boot order: the high nibble of the memory-switch cell 0xA3FF2 - the BOOT/FDD
-# nibble. Positions 0..2 keep the three values the authentic BIOS's boot helper distinguishes
-# (BANK7@0x5991-0x59A9: compare against 0x20 and 0x40, keep the controller's own mode
-# otherwise; NP2kai bios.c:254: `mem[MEMB_MSW5] & 0xf0`, "!= 0x20" is the 1 MB case, 0x20 the
-# 640 KB one). Positions 3..6 append NP2kai's boot-device codes for the same nibble
-# (bios1b.c:883-926 `switch (mem[MEMB_MSW5] & 0xf0)`: 0x60 MO, 0xa0 SASI 1, 0xb0 SASI 2,
-# 0xc0 SCSI) - the primary software reference's names for those switch positions. The real
-# Xe10's bootstrap uses the same codes (BANK7@0x7F7B-0x7FBA passes the nibble in AL to the FDD
-# boot, BIOS.ROM@0xF700C-0xF7046, and the IDE ROM's boot entry, BANK3@0x07E5-0x0841).
-# O[72:71],Floppy mode: each label against SETUP's own value number for the item, the 0x861E
-# bits 1:0 the reset walk seeds (docs/bios-setup.md, DIP switch 3, from the item table at
-# BANK3@0x20A5: 0 640K, 1 auto (640K), 2 1M, 3 auto (1M)). The Xe10 holds F7 / 76 / 75 / F4 at
-# auto (1M) / 1M / auto (640K) / 640K (docs/probes/XE10CFG-XE10-CFGF3/CFG0/CFGF1/CFGF0.TXT).
+# O[42:40] Boot order: high nibble of memory-switch cell 0xA3FF2. Positions 0..2: BANK7@0x5991-0x59A9,
+# NP2kai bios.c:254. Positions 3..6: NP2kai bios1b.c:883-926 (0x60 MO, 0xa0 SASI 1, 0xb0 SASI 2, 0xc0 SCSI);
+# the Xe10 bootstrap passes the nibble in AL: BANK7@0x7F7B-0x7FBA, BIOS.ROM@0xF700C-0xF7046, BANK3@0x07E5-0x0841.
+# O[72:71] Floppy mode: SETUP item table BANK3@0x20A5 (0 640K, 1 auto (640K), 2 1M, 3 auto (1M)), docs/bios-setup.md;
+# the Xe10 holds F7 / 76 / 75 / F4: docs/probes/XE10CFG-XE10-CFGF3/CFG0/CFGF1/CFGF0.TXT.
 FLOPPY_MODE: dict[str, int] = {"Auto (1M)": 3, "1M": 2, "Auto (640K)": 1, "640K": 0}
 
 FDD_NIBBLE: dict[str, int] = {
     "Auto": 0x0, "640K": 0x2, "1M": 0x4, "MO": 0x6, "SASI1": 0xa, "SASI2": 0xb, "SCSI": 0xc,
 }
 
-# THE AUDIO PAGE's levels (O[75:73] PC-9801-86, O[78:76] Beeper, O[66:64] CD audio): each
-# option's LABEL against the pc9821_audio_volume gain code pc9821_osd.sv's level_code maps its
-# position to. The code scale is that module's gain table, 0 dB at code 31 and 2 dB per code
-# (pc9821_audio_volume.sv's gain_lut), so "-N dB" is code 31 - N/2, and "Off" is code 0, the
-# table's exact zero. A label whose code is not this is a volume the menu misnames.
 def cd_volume_label_code(label: str) -> int | None:
     """'-6 dB' -> 28, '0 dB' -> 31, 'Off' -> 0; None for a label that names no gain step."""
     if label == "Off":
@@ -300,53 +230,24 @@ def cd_volume_label_code(label: str) -> int | None:
     return 31 - n // 2
 
 
-# THE DIP SWITCH PAGE. The requirement: all DIP/configuration
-# handling lives in the `P1,DIP Switch` sub-page. The ports below are the ones the top level
-# wires the DIP page's fields into - the status[] read at the connection (`osd_gdc_clock`,
-# the SETUP items `osd_text_lines`, `osd_floppy_mode` and
-# `osd_msw_keep`, and `cfg_fdd_mode` - the Boot
-# order, whose name only resembles it) or the port itself where the field's bits
-# are read straight off status[] (`bios_set`) - so a field that reaches one of them IS a DIP
-# field and must be filed under that page. A new switch field dropped into the root menu, or
-# an existing one moved out, is a contract change this catches. (`sdip_restore`/`sdip_zero`
-# left this list when the `Reset DIPs`/`Zero DIPs` actions were removed entirely, and
-# `cfg_base_mem` left when the base memory was hardcoded to 640 KB.)
 DIP_PAGE = 1
 DIP_PORTS = ("bios_set",
              "osd_gdc_clock", "osd_text_lines", "osd_msw_keep",
              "osd_floppy_mode", "cfg_fdd_mode")
 
-# THE AUDIO PAGE. The owner's specification: one page titled "Audio" holding one level per
-# source, in this order - the PC-9801-86 board, the beeper, CD audio (the last only in a build
-# with the CD drive's player). AUDIO_PORTS are pc9821_osd's level inputs, so a field wired to
-# one IS an audio level and must be filed under the page; AUDIO_ORDER is the page's field order
-# by bitspec (a `?` suffix marks a field only some builds declare). The title is short of the
-# side stripe's ~111-pixel limit (the DIP page's note below).
 AUDIO_PAGE = 2
 AUDIO_PAGE_TITLE = "Audio"
-AUDIO_PORTS = ("osd_snd86_level", "osd_beep_level", "osd_cd_volume")
-AUDIO_ORDER = ["O[75:73]", "O[78:76]", "O[66:64]?"]
-AUDIO_LABELS = {"O[75:73]": "PC-9801-86", "O[78:76]": "Beeper", "O[66:64]": "CD audio"}
+AUDIO_PORTS = ("osd_snd86_level", "osd_beep_level", "osd_cd_volume", "osd_mt32_level")
+AUDIO_ORDER = ["O[84]", "O[75:73]", "O[78:76]", "O[66:64]?", "O[85]", "O[88:86]", "O[89]", "O[91:90]", "O[94:92]"]
+AUDIO_LABELS = {"O[75:73]": "Board level", "O[78:76]": "Beeper", "O[66:64]": "CD audio", "O[88:86]": "MT32-pi level"}
 
-# STATUS BITS THAT ONCE CARRIED A FIELD AND ARE NOT REUSED. A saved config keeps whatever the
-# old field stored there, so a new field on such a bit would start from that stale value on
-# every card that ever set it. Each entry names the field it carried.
 RETIRED_BITS: dict[int, str] = {
     3: "Enter BIOS setup (hold HELP)",
     38: "FDD mode, Auto/Fixed (0x00BE bit 2, now part of Floppy mode)",
 }
 
-# THE LABELS THAT CARRY A USER-FACING WARNING. Every field on the DIP page is latched at
-# machine reset / reload (z486_mister.sv's CONF_STR comments: pc9821_iobus's straps, the FDD
-# mode POST reads, pc9821_crtc's memory-switch latch, the SETUP items' reset seed), so the page's
-# FIRST ROW is a `P1-,text` note saying a change needs a reset. The note is not in the title:
-# Main_MiSTer draws a page title as the OSD's side stripe, condensed, centred and cut at
-# OSDHEIGHT-8 pixels, and a page's bottom row covers the stripe's first 8 pixels with the scroll
-# arrow, so a 16-row OSD shows at most 111 condensed pixels of title ("DIP Switch" is 59; the
-# earlier "DIP Switch (reset to apply)" read "IP Switch (reset to" on a card). And only the
-# Xe10 firmware set boots (README "Hardware features"), so the Machine field's Xe entry is LABELLED as not working rather than hidden: a label moves
-# no status bit and no position, so a saved config keeps its meaning. A label that loses
-# either warning offers the user a setting that silently does nothing (or nothing yet).
+# Main_MiSTer draws a page title as the OSD side stripe, cut at OSDHEIGHT-8 pixels: a 16-row OSD shows at most
+# 111 condensed pixels of title.
 DIP_PAGE_TITLE = "DIP Switch"
 DIP_PAGE_NOTE = "Takes effect at next reset"
 MACHINE_FIELD = "O[31:28]"
@@ -359,7 +260,6 @@ def note(msg: str) -> None:
     problems.append(msg)
 
 
-# --- source text -------------------------------------------------------------------
 
 def slurp(path: Path) -> str | None:
     """The file's text, or None. A missing file is a failure, never a silent pass."""
@@ -370,59 +270,36 @@ def slurp(path: Path) -> str | None:
 
 
 def strip_comments(text: str) -> str:
-    """Comments removed, newlines kept so a reader's line still means the same line.
-
-    A DECLARED-BUT-UNREAD FIELD IS A FACT ABOUT THE RTL, NOT ABOUT ITS PROSE: this file's
-    own docstrings, the CONF_STR commentary and half the tree's module headers mention
-    `status[5]`/`status[6]` and would otherwise count as consumers.
-    """
+    """Comments removed, newlines kept so a reader's line still means the same line."""
     text = re.sub(r"/\*[\s\S]*?\*/", lambda m: "\n" * m.group(0).count("\n"), text)
     return re.sub(r"//[^\n]*", "", text)
 
 
-# --- CONF_STR: every entry, and the bits each one names ----------------------------
 
-# Every quoted string in CONF_STR is one entry (the last one may carry no `;`). The
-# framework also has entries that do NOT name status bits - the core name, `-` separators,
-# file slots (F0/S0), joystick bits (J), info text (I) - so only a field whose spec is a
-# single kind letter (optionally bracketed, optionally digit-suffixed) with a comma after
-# it is treated as a bit field.
 ENTRY = re.compile(r'"([^"]*)"')
 BRACKETED = re.compile(r"^([A-Za-z])\[(\d+)(?::(\d+))?\]$")
 DIGITS = re.compile(r"^([A-Za-z])(\d+)$")
 BARE = re.compile(r"^([A-Za-z])$")
 
-# THE SUB-PAGE TAG. `P{n}` is the framework's display grouping: `P2,Title` opens a page and
-# every entry whose spec carries the `P{n}` tag is listed under it. It moves NO status bit,
-# so it changes nothing this file checks about BITS - but it does change what the parser
-# sees, and a spec it cannot read is a field it would silently stop covering.
 PAGE_PREFIX = re.compile(r"^P(\d+)")
+MASK_PREFIX = re.compile(r"^(?:[HhDd][0-9A-Za-z])+(?=[A-Za-z])")
 PAGE_TAG = re.compile(r"P(\d+)")
-# The letters that introduce a real field or action inside a spec token. A `P{n}` tag that
-# follows one of them is the order the framework's own documentation calls INCORRECT
-# ("d5P1o2,..." is right, "P1d5o2,..." is not): the tag must come before the option/file
-# letter it scopes, though digit specs may precede it (Template.sv's "d0P1F1,BIN;").
+# Framework: the `P{n}` tag precedes the option/file letter ("d5P1o2" is right, "P1d5o2" is not; Template.sv "d0P1F1,BIN;").
 KIND_LETTERS = "OTRSFIJVH"
 
-# The kinds that name STATUS BITS, and the framework's spelling rule for them: a
-# BRACKETED field is read as written (`O[63:61]` is bits 61..63), an UNBRACKETED one is
-# per-digit and a LOWERCASE letter adds 32 (`oDE` is bits 45,46 - ao486's Scale field).
-# The kinds with no bits at all (F/S slots, J joystick bits, I info text, V version) are
-# listed here so the parser can ignore them on purpose rather than by accident.
+# Framework spelling: a bracketed `O[63:61]` is bits 61..63; an unbracketed one is per-digit and a lowercase letter adds 32 (`oDE` = bits 45,46).
 BIT_KINDS = "ORT"
 
 
 class Field:
     def __init__(self, spec: str, kind: str, bits: set[int], width_hi: int | None,
                  label: str, options: list[str], page: int | None = None) -> None:
-        self.spec = spec            # as CONF_STR spells it, page tag and all
+        self.spec = spec
         self.kind = kind
         self.bits = bits
         self.hi = width_hi
         self.label = label
         self.options = options
-        # The `P{n}` sub-page, or None for the root menu. DISPLAY GROUPING ONLY: the page
-        # is not part of the field's identity, so FIELD_DEFAULT is keyed by `bitspec`.
         self.page = page
 
     @property
@@ -446,36 +323,15 @@ class Field:
 CONF_BLOCK = re.compile(r"localparam\s+CONF_STR\s*=\s*\{(.*?)\n\};", re.S)
 
 
-# A profile-rewritten CONF_STR LINE: `localparam NAME = "...";` (CONF_STR_CD, CONF_STR_BANK1,
-# CONF_STR_CD_VOL, CONF_STR_VIDEO),
-# spliced into the block by name because a string cannot be built conditionally.
 STRING_PARAM = re.compile(r'^\s*localparam\s+(\w+)\s*=\s*"([^"]*)"\s*;', re.M)
-# The header is the framework's FIRST element (the core name and the UART/MIDI declaration),
-# not menu entries, so it is never spliced in as entries.
 NOT_ENTRIES = {"CONF_STR_HEADER"}
 
 
 def conf_str_region(text: str) -> str:
-    """The CONF_STR literal's own text - the block the framework reads.
-
-    THE PARSE IS SCOPED TO THIS BLOCK, NOT TO THE FILE. Every other quoted string in
-    z486_mister.sv is prose in a comment, and one of them quotes a real entry
-    ("S1,D88FDDHDMFDI,FDD0;" beside the floppy-slot wiring): parsed as CONF_STR it became a
-    SECOND S1 field, i.e. a phantom member of the root menu, and the page checks this file
-    now carries would report pages and fields the user never sees. The block is the
-    contract, so the block is what is parsed; the full text is still what `status_reads`
-    (comment-stripped) searches for the RTL side.
-    """
+    """The CONF_STR literal's own text - the block the framework reads."""
     m = CONF_BLOCK.search(text)
     region = m.group(1) if m else text
-    # COMMENTS ARE PROSE: a comment inside the block that quotes an entry (the profile-rewritten
-    # lines are described that way) would otherwise parse as a phantom entry of the menu.
     region = strip_comments(region)
-    # THE PROFILE-REWRITTEN LINES ARE PART OF THE MENU. A bare identifier in the block is a
-    # string localparam (CONF_STR_CD, CONF_STR_BANK1, CONF_STR_CD_VOL, CONF_STR_VIDEO); its value is spliced in one quoted
-    # entry per `;`, as the framework reads it, so the CD's mount and eject - which exist only
-    # in every preset since 2026-10-10 and are absent from a --no-cdrom build - are checked
-    # exactly as the tree is configured.
     params = {k: v for k, v in STRING_PARAM.findall(strip_comments(text))}
 
     def splice(mm: re.Match) -> str:
@@ -496,13 +352,7 @@ UNREADABLE_HINT = (
 
 
 def conf_str_fields(text: str) -> tuple[list[Field], list[str], dict[int, str]]:
-    """Every bit-naming CONF_STR field, the messages for what it could not read, and pages.
-
-    The pages come back as {number: title}. A `P{n},Title` entry DEFINES page n; a bare
-    `P{n}-` (with a label) is a separator inside it; a field's tag REFERENCES it. A page
-    reference with no definition, or a definition nothing is filed under, is a defect this
-    parser reports rather than a spelling it tolerates - the user sees the page either way.
-    """
+    """Every bit-naming CONF_STR field, the messages for what it could not read, and pages."""
     fields: list[Field] = []
     unreadable: list[str] = []
     pages: dict[int, str] = {}
@@ -513,13 +363,15 @@ def conf_str_fields(text: str) -> tuple[list[Field], list[str], dict[int, str]]:
             continue
         spec, rest = body.split(",", 1)
         spec = spec.strip().rstrip(";")
+        # Hide/disable prefixes (H/h/D/d + a menu-mask digit) come before the page tag: Main_MiSTer
+        # menu.cpp:1101 `while ((p[0] == 'H' || p[0] == 'D' || p[0] == 'h' || p[0] == 'd') && strlen(p) > 2)`.
+        spec = MASK_PREFIX.sub("", spec)
         if not spec:
             continue
         parts = [p.strip() for p in rest.split(",")]
         label = parts[0] if parts else ""
         options = parts[1:]
 
-        # --- the sub-page tag, which must precede the field it scopes ----------------
         page: int | None = None
         first_kind = min((spec.index(c) for c in KIND_LETTERS if c in spec), default=None)
         for tag in PAGE_TAG.finditer(spec):
@@ -542,7 +394,6 @@ def conf_str_fields(text: str) -> tuple[list[Field], list[str], dict[int, str]]:
                 )
                 continue
             if not spec:
-                # a page DEFINITION: "P2,Title;"
                 if not label:
                     unreadable.append(
                         f'"P{page}" declares sub-page {page} with no title, so the '
@@ -552,13 +403,9 @@ def conf_str_fields(text: str) -> tuple[list[Field], list[str], dict[int, str]]:
                 pages[page] = label
                 continue
             if spec == "-":
-                # a separator INSIDE the page: "P2-;" or "P2-, -=-;"
                 referenced[page] = label
                 continue
 
-        # F/S slots (and the other non-bit kinds) name an image or file SLOT INDEX, not a
-        # status bit: `S3` is hps_io disk slot 3 and moves nothing in status[]. Reading it as
-        # bit 3 made the second hard disk's slot collide with the BIOS-setup option O[3].
         km = re.match(r"^([A-Za-z])", spec)
         if km and km.group(1).upper() not in BIT_KINDS and (BRACKETED.match(spec) or DIGITS.match(spec)):
             continue
@@ -575,7 +422,7 @@ def conf_str_fields(text: str) -> tuple[list[Field], list[str], dict[int, str]]:
             bits = {int(d) + offset for d in dm.group(2)}
             fields.append(Field(spec, kind, bits, max(bits), label, options, page))
         elif BARE.match(spec):
-            continue  # a bare letter names no bit (V, J, I, A); nothing to check
+            continue
         else:
             unreadable.append(
                 f'CONF_STR entry "{(("P%d" % page) if page else "") + spec},..." names '
@@ -585,7 +432,6 @@ def conf_str_fields(text: str) -> tuple[list[Field], list[str], dict[int, str]]:
         if page is not None:
             referenced[page] = label
 
-    # Every page a separator or a field names must be one a `P{n},Title` entry opened.
     for number, _label in referenced.items():
         if number not in pages:
             unreadable.append(
@@ -603,12 +449,7 @@ def conf_str_fields(text: str) -> tuple[list[Field], list[str], dict[int, str]]:
 
 
 def status_reads(text: str) -> list[tuple[set[int], str, str | None]]:
-    """Every `status[...]` read in comment-stripped RTL.
-
-    Returns (bits, the text before the read on its line, the module port it feeds). The
-    port is None when the read is an expression rather than an instantiation connection
-    (`.osd_bios_setup(status[3]),` vs `ar <= status[23:22];`).
-    """
+    """Every `status[...]` read in comment-stripped RTL."""
     out: list[tuple[set[int], str, str | None]] = []
     for m in re.finditer(r"status\[(\d+)(?:\s*:\s*(\d+))?\]", text):
         hi = int(m.group(1))
@@ -621,7 +462,6 @@ def status_reads(text: str) -> list[tuple[set[int], str, str | None]]:
     return out
 
 
-# --- one hop: does the module a port feeds actually READ it? ------------------------
 
 def match_paren(text: str, open_paren: int) -> int:
     """The index of the `)` that closes the `(` at open_paren, or len(text)."""
@@ -639,14 +479,7 @@ def match_paren(text: str, open_paren: int) -> int:
 
 
 def module_bodies(text: str) -> list[tuple[str, str, str]]:
-    """(name, port-list text, body text) for every module in a file.
-
-    The port list is found by paren matching, and a `#( ... )` PARAMETER list is skipped
-    first: the tree's modules are parameterised (`pc9821_osd #(.SYS_CLOCK_HZ(...)) (`),
-    and stopping at the parameter list's close would put the whole port list in the BODY,
-    where every declared port then reads as a consumer of itself - which is exactly the
-    false pass the one-hop check exists to prevent.
-    """
+    """(name, port-list text, body text) for every module in a file."""
     out: list[tuple[str, str, str]] = []
     for m in re.finditer(r"\bmodule\s+(\w+)", text):
         i = m.end()
@@ -655,7 +488,6 @@ def module_bodies(text: str) -> list[tuple[str, str, str]]:
         if open_paren < 0:
             continue
         if 0 <= hash_pos < open_paren:
-            # the parameter list; the port list is the next paren group after it
             open_paren = text.find("(", match_paren(text, open_paren) + 1)
             if open_paren < 0:
                 continue
@@ -680,16 +512,7 @@ def rtl_sources() -> list[tuple[str, str]]:
 
 
 def port_consumers(port: str, sources: list[tuple[str, str]]) -> list[str]:
-    """The modules that both declare `port` and read it in their body.
-
-    One hop is what the contract needs: `status[3] -> .osd_bios_setup(...) -> the module
-    that owns the option` has to end in SOMETHING, and the failure this catches is a port
-    declared and never used (the port list is a promise; the body is the payment).
-
-    The SOURCES are passed in rather than read here so that --selftest runs against its
-    own mutated copies: a guard whose mutants cannot reach it is a guard that only proves
-    it can read the disk.
-    """
+    """The modules that both declare `port` and read it in their body."""
     found: list[str] = []
     pat = re.compile(r"\b" + re.escape(port) + r"\b")
     for _path, text in sources:
@@ -701,7 +524,6 @@ def port_consumers(port: str, sources: list[tuple[str, str]]) -> list[str]:
     return found
 
 
-# --- the checks ---------------------------------------------------------------------
 
 def check(top_text: str, osd_text: str, system_text: str,
           sources: list[tuple[str, str]], crtc_text: str = "",
@@ -720,9 +542,6 @@ def check(top_text: str, osd_text: str, system_text: str,
     conf_text = conf_str_region(top_text)
     fields, unreadable, pages = conf_str_fields(conf_text)
     for message in unreadable:
-        # Fail loud rather than skip: a spec this parser cannot read is a field this gate
-        # would silently stop covering, which is the state O[3] was in. The parser words
-        # these itself, close to the cause.
         note(message)
     option_fields = [f for f in fields if f.is_option]
     action_fields = [f for f in fields if not f.is_option]
@@ -730,7 +549,6 @@ def check(top_text: str, osd_text: str, system_text: str,
     if not option_fields:
         note("z486_mister.sv declares no O[...] option field at all")
 
-    # 6. the option count must fit the field's width.
     for f in fields:
         width = len(f.bits)
         if len(f.options) > 2 ** width:
@@ -739,7 +557,6 @@ def check(top_text: str, osd_text: str, system_text: str,
                 f"{2 ** width} option(s), but its CONF_STR entry offers {len(f.options)}"
             )
 
-    # 2. every declared option field must be read by the core.
     for f in option_fields:
         if not f.label:
             note(f"{f.spec} has no label in CONF_STR")
@@ -750,7 +567,6 @@ def check(top_text: str, osd_text: str, system_text: str,
                 f"nothing at status{missing}: the field is wired to nothing, so the "
                 "user can select an option that does nothing"
             )
-        # 3. one hop: a read that is a port connection must be read inside its module.
         for bits, prefix, port in reads:
             if port is None or not (bits & f.bits):
                 continue
@@ -761,7 +577,6 @@ def check(top_text: str, osd_text: str, system_text: str,
                     "option is wired to a port its module ignores"
                 )
 
-    # 4a. no declared field may sit on a retired bit (RETIRED_BITS).
     for f in fields:
         for bit in sorted(f.bits & set(RETIRED_BITS)):
             note(
@@ -770,19 +585,6 @@ def check(top_text: str, osd_text: str, system_text: str,
                 "value there, so the bit stays unused"
             )
 
-    # 4. no two declared fields may share a bit.
-    #
-    # THIS IS THE LIVE FORM OF A GUARD THAT HAD GONE DEAD. The Machine (BIOS-set) field
-    # once sat on status[5]/status[6], where the DDR framebuffer's fb_fmt
-    # assignment read the same bits, so selecting a BIOS set silently flipped BGR -> RGB.
-    # The old guard parsed that ONE expression; the framebuffer descriptor was deleted
-    # and the framework's FB_* pins are tied off, so the expression it
-    # parsed no longer exists and the guard could never fire again - a check that cannot
-    # fail. What replaced it is the general rule below, which fires on the shape a field
-    # collision can still take (one declared field's bits inside another's), and the
-    # remaining fact the old guard rested on - no framebuffer-format reader left to
-    # collide with - is a property of the RTL this file cannot miss (there is no fb_fmt
-    # assignment in z486_mister.sv).
     for i, a in enumerate(option_fields):
         for b in option_fields[i + 1:]:
             shared = sorted(a.bits & b.bits)
@@ -802,10 +604,6 @@ def check(top_text: str, osd_text: str, system_text: str,
                     "be read as a stored option value"
                 )
 
-    # 5. each field's position 0 is the measured machine's default.
-    #
-    # Keyed by bitspec, NOT by spec: the page tag is display grouping, so moving a field
-    # between pages must not silently make this table miss it.
     default_summary: list[str] = []
     for f in option_fields:
         entry = FIELD_DEFAULT.get(f.bitspec)
@@ -831,10 +629,6 @@ def check(top_text: str, osd_text: str, system_text: str,
         default_summary.append(f"{f.spec} = {f.options[0]}")
     summary["defaults"] = ", ".join(default_summary)
 
-    # 5c. THE DIP PAGE: every field the top level wires into the DIP sub-page's own ports is
-    #     filed under it. The requirement is that ALL DIP/configuration handling lives
-    #     in the `P1,DIP Switch` sub-page, and the failure this catches is a switch field left
-    #     in the root menu (or moved back there) where the user has to hunt for it.
     dip_members: list[str] = []
     for bits, _prefix, port in reads:
         if port is None or port not in DIP_PORTS:
@@ -852,15 +646,11 @@ def check(top_text: str, osd_text: str, system_text: str,
                 )
     summary["dip"] = ", ".join(sorted(set(dip_members))) if dip_members else "(none)"
 
-    # 5e. THE WARNING LABELS (DIP_PAGE_TITLE, MACHINE_LABELS): what the user reads is the only
-    #     place the reset rule and the Xe set's state reach the OSD.
     title = pages.get(DIP_PAGE, "").rstrip(";").strip()
     if title != DIP_PAGE_TITLE:
         note(f"the P{DIP_PAGE} page is titled {title!r}, want {DIP_PAGE_TITLE!r}: "
              "the page's side-stripe title shows at most ~111 condensed pixels (a longer one is "
              "cut off on a card), so the reset warning lives in the page's note row instead")
-    # The note row: the FIRST entry filed under the DIP page must be `P1-,<DIP_PAGE_NOTE>`,
-    # the unselectable text line Main_MiSTer's menu draws for a `-` entry with text.
     page_entries = [m.group(1) for m in ENTRY.finditer(conf_text)
                     if (pm := PAGE_PREFIX.match(m.group(1))) and int(pm.group(1)) == DIP_PAGE
                     and m.group(1)[pm.end():pm.end() + 1] != ","]
@@ -878,21 +668,8 @@ def check(top_text: str, osd_text: str, system_text: str,
                          + (f"{MACHINE_FIELD} {', '.join(machine[0].options)}" if machine
                             else f"{MACHINE_FIELD} absent"))
 
-    # 5d. THE HARDWARE-SWITCH FIELDS: each offered option's LABEL must be the value the code
-    #     pc9821_osd.sv maps that position to. This is the class the RAM Size block below has
-    #     covered for one field since the 1 MB freeze, applied to the two memory-switch fields,
-    #     where a swapped pair of labels is a wrong MACHINE DESCRIPTION: the cell is read by
-    #     the firmware and nothing checks the value the core writes there.
-    #
-    #     The unreachable positions (a 2-bit field offers 3 options, a 3-bit one offers 6)
-    #     must decode to the MEASURED machine rather than to a value nobody measured, so a
-    #     hand-edited config file cannot ask for a machine that was never captured.
     def switch_table(name: str) -> tuple[dict[int, int], int | None]:
-        """{position: code} from pc9821_osd.sv's `<name>` case arms, plus the default's code.
-
-        The arms are written `<w>'d<pos>: <name> = <w>'d<code>;` - the same spelling the RAM
-        Size table above uses - so one parse reads both fields.
-        """
+        """{position: code} from pc9821_osd.sv's `<name>` case arms, plus the default's code."""
         arms = {int(m.group(1)): int(m.group(2)) for m in re.finditer(
             r"\d+'d(\d+):\s*" + name + r"\s*=\s*\d+'d(\d+);", crtc_text)}
         dm = re.search(r"default:\s*" + name + r"\s*=\s*\d+'d(\d+);", crtc_text)
@@ -946,9 +723,6 @@ def check(top_text: str, osd_text: str, system_text: str,
                     f"{measured} (the measured nibble, entry 0): a position the list does not "
                     "offer must describe the captured machine, not another one"
                 )
-            # The positions the list does NOT offer are written out for exactly this reason:
-            # a hand-edited config file can pass any value the field's width allows, and it
-            # must land on the captured machine rather than on a nibble nobody measured.
             for pos in range(2 ** width if width else 0):
                 if pos < len(fdd_options) or pos not in arms or measured is None:
                     continue
@@ -962,8 +736,6 @@ def check(top_text: str, osd_text: str, system_text: str,
                                     for p, w in enumerate(fdd_options))
     summary["fdd"] = fdd_summary
 
-    # 5g. THE FLOPPY MODE: each label is the SETUP value pc9821_iobus's fdmode_setup maps its
-    #     position to (FLOPPY_MODE), and all four positions of the 2-bit field are offered.
     fm_options = conf_str_options(conf_text, "O[72:71]")
     fm_summary = "?"
     if fm_options is None:
@@ -993,10 +765,6 @@ def check(top_text: str, osd_text: str, system_text: str,
             fm_summary = ", ".join(f"{w}->{arms[p]}" for p, w in enumerate(fm_options))
     summary["floppy"] = fm_summary
 
-    # 5f. THE AUDIO PAGE (check 10): every field wired to a level port is on the page, in
-    #     AUDIO_ORDER, with its label; each offers all eight positions of its 3-bit field; and
-    #     each option's label is the gain code pc9821_osd.sv's level_code maps its position to
-    #     (cd_volume_label_code), so no saved value can land on an unlabelled or misnamed code.
     audio_members: list[str] = []
     for bits, _prefix, port in reads:
         if port is None or port not in AUDIO_PORTS:
@@ -1018,7 +786,8 @@ def check(top_text: str, osd_text: str, system_text: str,
                   if not e.endswith("?") or e.rstrip("?") in present]
     if on_page != want_order:
         note(f"the P{AUDIO_PAGE} {AUDIO_PAGE_TITLE!r} page holds {on_page}, want {want_order} "
-             "(the owner's order: PC-9801-86, Beeper, then CD audio with the CD drive's player)")
+             "(the owner's order: the sound board and its level, Beeper, then CD audio with the CD "
+             "drive's player)")
     arms = {int(m.group(1)): int(m.group(2)) for m in re.finditer(
         r"3'd(\d):\s*level_code\s*=\s*5'd(\d+);", osd_text)}
     dm = re.search(r"default:\s*level_code\s*=\s*5'd(\d+);", osd_text)
@@ -1051,25 +820,13 @@ def check(top_text: str, osd_text: str, system_text: str,
     summary["audio"] = (f"P{AUDIO_PAGE} {atitle!r} " + "; ".join(audio_summary)
                         + f" (wired: {', '.join(audio_members) or 'none'})")
 
-    # 5e. THE DRIVES: one Eject per Mount, wired to that mount's slot.
-    #     Every `S{n},<ext>,Mount <drive>` image slot has exactly one `T[b],Eject <drive>`
-    #     trigger, and the top level routes status[b] to pc9821_mount_eject's eject_req[n] - one
-    #     `assign eject_req[n] = status[b];` per slot - so an eject can never be offered for a
-    #     drive the menu cannot mount, nor land on another drive's slot (the CD-ROM's Eject was
-    #     the missing one: its slot passed hps_io's events straight through).
     drives_summary = check_drives(conf_text, top_code, fields)
     summary["drives"] = drives_summary
 
-    # 8. THE ROOT MENU'S LAYOUT (ROOT_LAYOUT): the order and grouping the user sees.
     summary["layout"] = check_layout(conf_text)
 
-    # 9. THE FORMATS EACH MOUNT ENTRY OFFERS (MOUNT_EXTS).
     summary["mount_exts"] = check_mount_exts(conf_text)
 
-    # 5b. THE SUB-PAGES, reported rather than checked for taste: which entries the user
-    #     now finds under which sub-menu. Every field's page is already known to be
-    #     declared (conf_str_fields rejects the alternatives), so this is the summary a
-    #     reader compares against PC-9821_z486_MiSTer's CONF_STR.
     page_summary: list[str] = []
     for number in sorted(pages):
         members = [f for f in fields if f.page == number]
@@ -1080,7 +837,6 @@ def check(top_text: str, osd_text: str, system_text: str,
     summary["pages"] = "; ".join(page_summary) if page_summary else "(none)"
     summary["root"] = ", ".join(root)
 
-    # --- 6 again: the original RAM Size contract, unchanged ------------------------
     ram_options = conf_str_options(conf_text, "O[63:61]")
 
     if ram_options is None:
@@ -1090,13 +846,6 @@ def check(top_text: str, osd_text: str, system_text: str,
     for m in re.finditer(r"3'd(\d):\s*ram_size_code\s*=\s*3'd(\d);", osd_text):
         pos_to_code[int(m.group(1))] = int(m.group(2))
 
-    # POSITION 7 IS WRITTEN AS `default:` rather than `3'd7:`, which is a real asymmetry in
-    # the module and is legal because osd_ram_size is 3 bits wide: positions 0..6 are
-    # explicit, so `default` can only ever be reached by 7. Deriving that from the declared
-    # width rather than from the comment is the point - a comment is not a contract. If the
-    # RTL ever lists all eight explicitly, `default` becomes unreachable and this stops
-    # attributing it to anything; if it ever left TWO positions to `default`, that is
-    # ambiguous and is reported as a failure rather than guessed at.
     default_m = re.search(r"default:\s*ram_size_code\s*=\s*3'd(\d);", osd_text)
     if default_m:
         uncovered = [p for p in range(8) if p not in pos_to_code]
@@ -1114,14 +863,8 @@ def check(top_text: str, osd_text: str, system_text: str,
     if set(pos_to_code) != set(range(8)) and pos_to_code:
         note(f"pc9821_osd.sv maps {sorted(pos_to_code)}, want positions 0..7")
 
-    # The VSync polarity check departed with the field: its whole content was which bit
-    # value meant which rate, and O[4] no longer exists now that the core keeps the guest's
-    # own raster as its only option.
 
     code_to_bytes: dict[int, int] = {}
-    # The assignment target is named guest_ram_bytes in pc9821_system.sv's own comment/name, but
-    # the table moved into the size_code_bytes() function so the same table can also produce the
-    # module-fixed pack base, so accept either name.
     for m in re.finditer(
         r"3'd(\d):\s*(?:guest_ram_bytes|size_code_bytes)\s*=\s*32'h([0-9a-fA-F_]+)\s*;",
         system_text,
@@ -1133,10 +876,6 @@ def check(top_text: str, osd_text: str, system_text: str,
     if set(code_to_bytes) != set(range(8)) and code_to_bytes:
         note(f"pc9821_system.sv maps {sorted(code_to_bytes)}, want codes 0..7")
 
-    # THE CONTRACT: every position of the OSD list must select the size its own label
-    # names. That single sentence is the whole of it: the label comes from the string the
-    # user reads, the position goes through the module, and the code goes through the
-    # system's table. If any of the three moves without the others, this fails.
     if ram_options is not None and pos_to_code and code_to_bytes:
         if len(ram_options) != len(pos_to_code):
             note(
@@ -1159,11 +898,6 @@ def check(top_text: str, osd_text: str, system_text: str,
                     continue
                 want = want_mib << 20
                 if got != want:
-                    # Name the FILE each side came from, because the two ways this fails need
-                    # opposite responses: a drifted string is fixed in z486_mister.sv, a drifted
-                    # mapping in pc9821_osd.sv, and a drifted table in pc9821_system.sv. A
-                    # message that only said "16 MiB != 8 MiB" would aim the reader at the
-                    # wrong file half the time.
                     note(
                         f'RAM Size position {pos}: the CONF_STR list in z486_mister.sv says '
                         f'"{word}" ({want_mib} MiB), but the position maps to size code {code} '
@@ -1171,9 +905,6 @@ def check(top_text: str, osd_text: str, system_text: str,
                         f"{got >> 20} MiB ({got} bytes)"
                     )
 
-        # THE PROJECT'S TWO MENU REQUIREMENTS, stated rather than inferred, and named here
-        # so a regression to either is unmistakable. A card with no config file passes 0 for
-        # every field, so position 0 is what such a card boots.
         if ram_options:
             default0 = mib_of(ram_options[0])
             if default0 == 1:
@@ -1185,13 +916,6 @@ def check(top_text: str, osd_text: str, system_text: str,
             elif default0 != 16:
                 note(f"RAM Size position 0 is {ram_options[0]}, want 16M (the project's default)")
 
-    # --- the BIOS-set wiring probe ---------------------------------------------------
-    #
-    # It reads the CONNECTION rather than a remembered bit number: a check that hardcoded
-    # 31:28 would pass the day someone rewired the port to a colliding field and kept the
-    # comment. What it adds over the generic field checks above is that this particular
-    # field has to exist at all and its option count has to fit - the contract stated
-    # when the BIOS set became selectable.
     bios_wire = re.search(r"\.bios_set\s*\(\s*status\[(\d+)(?:\s*:\s*(\d+))?\]\s*\)", top_code)
     bios_summary = "?"
     if not bios_wire:
@@ -1231,14 +955,7 @@ SPEED_LABEL = re.compile(r"^(\d+(?:\.\d+)?) MHz$")
 
 
 def check_cpu_speed(conf_text: str, top_code: str, sources: list[tuple[str, str]]) -> str:
-    """The CPU Speed labels against cpu_throttle's rate table; return the summary line.
-
-    The field is found by its CONNECTION (.cpu_speed_sel(status[..])), not a remembered bit
-    number. Position 0 must be Full (rate_khz's default arm, a strict no-op); every other
-    label must be `<rate> MHz` and equal the arm for its position; every arm cpu_throttle
-    defines must have a label (a rate the OSD cannot reach is a dead arm, and a label past
-    the table would select the reserved full-speed codes while claiming a rate).
-    """
+    """The CPU Speed labels against cpu_throttle's rate table; return the summary line."""
     wire = re.search(r"\.cpu_speed_sel\s*\(\s*status\[(\d+)\s*:\s*(\d+)\]\s*\)", top_code)
     if not wire:
         note("z486_mister.sv does not connect .cpu_speed_sel(...) to a status[hi:lo] field")
@@ -1285,7 +1002,7 @@ EJECT_ASSIGN = re.compile(r"assign\s+eject_req\s*\[\s*(\d+)\s*\]\s*=\s*status\s*
 
 def check_drives(conf_text: str, top_code: str, fields: list[Field]) -> str:
     """Check 5e (see the call site); return its summary line."""
-    mounts: dict[str, int] = {}            # drive -> hps_io slot
+    mounts: dict[str, int] = {}
     for m in MENU_ENTRY.finditer(conf_text):
         body = m.group(1).rstrip(";")
         parts = [p.strip() for p in body.split(",")]
@@ -1301,7 +1018,7 @@ def check_drives(conf_text: str, top_code: str, fields: list[Field]) -> str:
                 note(f'CONF_STR offers "Mount {drive}" twice (slots {mounts[drive]} and '
                      f"{sm.group(1)})")
             mounts[drive] = int(sm.group(1))
-    ejects: dict[str, int] = {}            # drive -> status bit
+    ejects: dict[str, int] = {}
     for f in fields:
         label = f.label.rstrip(";").strip()
         if f.kind == "T" and label.startswith("Eject "):
@@ -1312,7 +1029,7 @@ def check_drives(conf_text: str, top_code: str, fields: list[Field]) -> str:
             if len(f.bits) != 1:
                 note(f"{f.spec} ({f.label}) is a trigger on more than one status bit")
 
-    wired: dict[int, int] = {}              # slot -> status bit
+    wired: dict[int, int] = {}
     for slot, bit in EJECT_ASSIGN.findall(top_code):
         wired.setdefault(int(slot), int(bit))
     for drive, slot in mounts.items():
@@ -1335,21 +1052,6 @@ def check_drives(conf_text: str, top_code: str, fields: list[Field]) -> str:
     return ", ".join(f"S{slot} {d} <-> T[{ejects.get(d, '?')}]" for d, slot in by_slot)
 
 
-# THE ROOT MENU'S LAYOUT, the owner's order: the firmware pack (the BIOS ROM set) first, then
-# the drives - each Mount directly followed by its own Eject, HDD, HDD2, CD-ROM, FDD1, FDD2 -
-# then the machine (the IDE bank 1 layout - a setting, not a drive action, so below the
-# Mount/Eject section, the owner's order of 2026-11-01 - then RAM Size, CPU Speed and the
-# Keyboard layout, one group), the DIP Switch and Audio pages, the video options, and
-# Reset last. One inner list is one group, set off from the next by a `-` separator. An entry
-# is named by its spec (the text before the first comma); a `?` suffix marks an entry only
-# some builds declare (the CD-ROM's pair and the IDE bank 1 field with cdrom_en, the analog-video
-# fields with
-# vga_dbl_en: build_profile.py's rewritten lines), which the layout then expects exactly when
-# the build has it. Entries filed under a sub-page are that page's, not the root menu's, and
-# an entry this list does not name is left to the other checks (a new field's default, its
-# reader), so a new option fails here only once it is placed between the named ones wrongly.
-# DISPLAY ORDER ONLY: no status bit, slot index or F index depends on it (the CONF_STR
-# comments in z486_mister.sv cite the framework lines that make that so).
 ROOT_LAYOUT: list[list[str]] = [
     ["F0"],
     ["S0", "T[8]", "S3", "T[7]", "S4?", "T[11]?", "S1", "T[9]", "S2", "T[10]"],
@@ -1360,21 +1062,14 @@ ROOT_LAYOUT: list[list[str]] = [
 ]
 
 
-# 9. THE IMAGE FORMATS EACH DRIVE'S FILE BROWSER OFFERS: Main_MiSTer shows only files whose
-#    extension is in the entry's list (3-character groups), so a format the core reads but the
-#    entry omits cannot be mounted without renaming the file. The HDD reads raw, HDI and fixed VHD
-#    images by their content (pc9821_hdd_image.sv: the HDI header and the "conectix" footer).
 MOUNT_EXTS: dict[str, str] = {
-    "S0": "IMGHDIVHD",          # Mount HDD: raw, HDI, fixed VHD
-    "S3": "IMGHDIVHD",          # Mount HDD2: the same detector, per drive
-    "S1": "D88FDDHDMFDI",       # Mount FDD1: D88, raw (FDD/HDM), FDI (pc9821_fdd_media.sv)
-    "S2": "D88FDDHDMFDI",       # Mount FDD2
-    "S4": "ISOPCDBIN",          # Mount CD-ROM (CD builds only): ISO, PCD, raw 2352 BIN
+    "S0": "IMGHDIVHD",
+    "S3": "IMGHDIVHD",
+    "S1": "D88FDDHDMFDI",
+    "S2": "D88FDDHDMFDI",
+    "S4": "ISOPCDBIN",
 }
-# Main_MiSTer copies an F/S entry's extension list into a 13-byte buffer (menu.cpp
-# `static char fs_pFileExt[13] = "xxx";`, filled by `strcpy(fs_pFileExt, ext);`), so a list longer
-# than 12 characters - four 3-character extensions - overruns it. The floppy slots are at that
-# limit; a raw image with another name (.xdf, .2hd, ...) is mounted after a rename (docs/user/images.md, "Formats").
+# Main_MiSTer menu.cpp `static char fs_pFileExt[13]` takes an F/S extension list: more than 12 characters overruns it.
 MOUNT_EXT_MAX = 12
 
 
@@ -1407,7 +1102,7 @@ def root_groups(conf_text: str) -> list[list[str]]:
             continue
         pm = PAGE_PREFIX.match(spec)
         if pm and spec[pm.end():]:
-            continue            # a sub-page member (`P1O[32]`, `P1-`): not the root menu's
+            continue
         groups[-1].append(spec)
     return [g for g in groups if g]
 
@@ -1434,19 +1129,11 @@ def check_layout(conf_text: str) -> str:
 
 
 def conf_str_options(text: str, bits: str) -> list[str] | None:
-    """Return the option words of the CONF_STR entry for a bit field like 'O[63:61]'.
-
-    The entry is quoted:  "O[63:61],RAM Size,16M,32M,...;",
-    Returns None when the entry is absent, which the caller reports as a failure:
-    an option that vanished is a contract change, not a reason to skip a check.
-    """
-    # The `P{n}` tag is allowed before the bits (the sub-page that holds the field), so the
-    # regex tolerates it: "P1O[32],GDC Clock,...;" and "O[32],..." both answer.
+    """Return the option words of the CONF_STR entry for a bit field like 'O[63:61]'."""
     m = re.search(r'"(?:P\d+)?' + re.escape(bits) + r',([^;"]*);"', text)
     if not m:
         return None
     fields = [f.strip() for f in m.group(1).split(",")]
-    # fields[0] is the human label ("RAM Size", "VSync"); the rest are the options.
     return fields[1:]
 
 
@@ -1456,7 +1143,6 @@ def mib_of(word: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-# --- the run ------------------------------------------------------------------------
 
 def report(summary: dict[str, str]) -> None:
     print("OSD CONTRACT CHECK: PASS")
@@ -1505,15 +1191,9 @@ def main() -> int:
     return 0
 
 
-# --- selftest: every class of violation, planted and required to be rejected ---------
 
 def selftest() -> int:
-    """Plant one defect per class this gate claims to catch; each must be rejected.
-
-    The honest source is checked first: if it already fails, the mutants prove nothing,
-    so that is a failure of the selftest itself (the same rule check_tool_citations.py
-    and check_z486_patch_diff.py apply to their own guards).
-    """
+    """Plant one defect per class this gate claims to catch; each must be rejected."""
     texts = {}
     for key, path in (("top", TOP), ("osd", OSD), ("system", SYSTEM), ("crtc", CRTC),
                       ("throttle", THROTTLE), ("iobus", IOBUS)):
@@ -1547,15 +1227,6 @@ def selftest() -> int:
             print(f"  - {p}")
         return 1
 
-    # EVERY menu, made in memory the way build_profile.py writes them (its profile-rewritten
-    # CONF_STR_CD, CONF_STR_BANK1 and CONF_STR_CD_VOL lines), whichever one the tree is
-    # configured with: the CD build's (every preset's default since 2026-10-10) and the
-    # --no-cdrom opt-out's, so the CD's mount/eject pair is checked as a CD build has it and its
-    # absence as a build without the drive has it. Every CD build has the IDE bank 1 field first
-    # after the drives block's separator (CONF_STR_BANK1). A CD build with the drive's audio
-    # player also carries the Audio page's CD audio field, on CONF_STR_CD_VOL before the page
-    # group's closing separator; a data-only drive (--no-cdrom-audio) has the separator alone.
-    # Every build has the second hard disk's pair (slot 3).
     cdvol_entry = "P2O[66:64],CD audio,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;"
     cdvol_root = cdvol_entry[2:]
     bank1_entry = "O[67],IDE bank 1,CD-ROM,HDD2;"
@@ -1593,14 +1264,11 @@ def selftest() -> int:
                 print(f"  - {p}")
             return 1
 
-    # (The VSync entry that used to lead the profile-rewritten CONF_STR_VIDEO line left
-    # with the field, so the new-field plant anchors on the Scale entry, a plain quoted
-    # line of the block.)
     scale_line = '"O[46:45],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",'
     text_line = '"P1O[68],Text lines,25,20;"'
     page_line = '"P1,DIP Switch;"'
     audio_page = '"P2,Audio;"'
-    pk86_line = '"P2O[75:73],PC-9801-86,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;"'
+    pk86_line = '"P2O[75:73],Board level,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;"'
     beep_line = '"P2O[78:76],Beeper,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;"'
     note_line = '"P1-,Takes effect at next reset;"'
     cases: list[tuple[str, str, tuple]] = [
@@ -1648,7 +1316,6 @@ def selftest() -> int:
          (page_line, '"P1,"')),
         ("a page tag names the root menu", "top",
          ('"P1O[32],GDC Clock,2.5 MHz,5 MHz;"', '"P0O[32],GDC Clock,2.5 MHz,5 MHz;"')),
-        # --- the hardware-switch fields' own classes -------------------------------------
         ("a DIP field is moved out of the DIP sub-page", "top",
          ('"P1O[42:40],Boot order,Auto,640K,1M,MO,SASI1,SASI2,SCSI;"',
           '"O[42:40],Boot order,Auto,640K,1M,MO,SASI1,SASI2,SCSI;"')),
@@ -1683,7 +1350,6 @@ def selftest() -> int:
          ("3'd4:    msw_fdd_nib = 4'd10;", "3'd4:    msw_fdd_nib = 4'd6;")),
         ("an FDD position the list does not offer stops describing the machine", "crtc",
          ("3'd7:    msw_fdd_nib = 4'd0;", "3'd7:    msw_fdd_nib = 4'd2;")),
-        # --- the drives (5e): Mount/Eject pairs, their slot wiring, the layout ---------------
         ("a mounted drive has no Eject", "top",
          ('"T[9],Eject FDD1;",', '')),
         ("an Eject is named after a drive the menu does not mount", "top",
@@ -1706,14 +1372,12 @@ def selftest() -> int:
          ("assign eject_req[2] = status[10];", "assign eject_req[2] = 1'b0;")),
         ("an image slot's label is not Mount <drive>", "top",
          ('"S1,D88FDDHDMFDI,Mount FDD1;",', '"S1,D88FDDHDMFDI,FDD1;",')),
-        # --- the formats each Mount entry offers (9) ----------------------------------------
         ("the HDD Mount hides HDI and VHD images", "top",
          ('"S0,IMGHDIVHD,Mount HDD;",', '"S0,IMG,Mount HDD;",')),
         ("a floppy Mount hides FDI images", "top",
          ('"S1,D88FDDHDMFDI,Mount FDD1;",', '"S1,D88FDDHDM,Mount FDD1;",')),
         ("a CD build's Mount drops PCD images", "top-cd",
          (cd_line, cd_line.replace("ISOPCD", "ISO"))),
-        # --- the root menu's layout (8) ---------------------------------------------------
         ("an Eject sits above its Mount", "top",
          ('"S1,D88FDDHDMFDI,Mount FDD1;",\n\t"T[9],Eject FDD1;",',
           '"T[9],Eject FDD1;",\n\t"S1,D88FDDHDMFDI,Mount FDD1;",')),
@@ -1754,7 +1418,6 @@ def selftest() -> int:
         ("the CD audio field sits above the PC-9801-86 level on the Audio page", "top-cd",
          ((vol_line, novol_line),
           (pk86_line, '"' + cdvol_entry + '",\n\t' + pk86_line))),
-        # --- the Audio page (10) ---------------------------------------------------------------
         ("the Audio page is retitled", "top",
          (audio_page, '"P2,Sound;"')),
         ("the Audio page's title grows past what the side stripe shows", "top",
@@ -1772,11 +1435,18 @@ def selftest() -> int:
         ("the PC-9801-86 level loses its Off position", "top",
          (pk86_line, pk86_line.replace(",-12 dB,Off;", ",-12 dB;"))),
         ("the PC-9801-86 level is relabelled", "top",
-         (pk86_line, pk86_line.replace("PC-9801-86,", "FM,"))),
+         (pk86_line, pk86_line.replace("Board level,", "FM,"))),
         ("the Beeper level is wired to nothing", "top",
          (".osd_beep_level(status[78:76]),", ".osd_beep_level(3'd0),")),
         ("the Beeper level's decode is a constant", "osd",
          ("assign beep_level_code  = level_code(osd_beep_level);", "assign beep_level_code  = 5'd31;")),
+        ("the sound board field moves below the levels on the Audio page", "top",
+         (('"P2O[84],Sound board,PC-9801-86,Speak Board;",\n', ''),
+          (beep_line + ',', beep_line + ',\n\t"P2O[84],Sound board,PC-9801-86,Speak Board;",'))),
+        ("the sound board's default is the Speak Board", "top",
+         ('"P2O[84],Sound board,PC-9801-86,Speak Board;"', '"P2O[84],Sound board,Speak Board,PC-9801-86;"')),
+        ("the sound board field is wired to nothing", "top",
+         (".osd_sound_board(status[84]),", ".osd_sound_board(1'b0),")),
         ("the PC-9801-86 level overlaps the Floppy mode field's bits", "top",
          ((pk86_line, pk86_line.replace("O[75:73]", "O[72:70]")),
           (".osd_snd86_level(status[75:73]),", ".osd_snd86_level(status[72:70]),"))),
@@ -1801,7 +1471,6 @@ def selftest() -> int:
     for name, key, edit in cases:
         key, _, tag = key.partition("-")
         base = variants[tag] if tag else texts
-        # One (old, new) pair, or a tuple of them applied in order (a MOVE is two edits).
         edits = edit if isinstance(edit[0], tuple) else (edit,)
         source = base[key]
         for old, new in edits:

@@ -4,28 +4,10 @@
 // The 48 kHz output stage's area rewrite (the FIR MAC engine accumulating straight from the multiplier into a 34-bit DSP accumulator instead of through a 34-bit product register and a 42-bit logic adder) is cycle-for-cycle identical to the pre-rewrite stage (pc9821_audio_out_ref.sv, the three modules as of 3b134fe4 with the clamp's rail taken from the true sum's sign, as in the engine): over random, full-scale, impulse, step, tone and silent mixer streams with the right channel changing off the valid edge, AUDIO_L/R, the CIC's output strobe and samples, and the stage-B and stage-C start and done strobes match on every CLK_AUDIO cycle.
 //
 // ==== DUT ====
-// pc9821_audio_out (src/pc9821/audio/pc9821_audio_out.sv with the cic4 and fir_engine it
-// instantiates) vs pc9821_audio_out_ref (tests/pc9821/pc9821_audio_out_ref.sv), same inputs.
-// The reference is the pre-change text, not a model of the hardware: this bench proves the
-// rewrite did not change behaviour; the stage's response is pinned by tb_pc9821_audio_out_alias,
-// _rate and _timeline. The accumulator-width claim itself is proved by
-// tools/check_fir_acc_bound.py (|acc| <= 32768 * sum|coef| < 2^33 for every stage and phase).
 //
 // ==== CHECKS ====
-// CHK-1 out_l/out_r equal on every clock, in every stimulus class.
-// CHK-2 the CIC output strobe and samples, the stage-B done strobe and samples and the stage-C
-//       start strobe equal on every clock (the internal schedule did not move).
-// CHK-3 the run was not vacuous: each class produced presentations, the outputs were not all
-//       equal to one value, and the full-scale classes drove the saturating clamp's range -
-//       and drove it the right way: on every stage-B and stage-C done of the DUT, an
-//       accumulator above 2^32 - 1 gave exactly +32767 and one below -2^32 exactly -32768
-//       (the sign of the true sum; the accumulator is exact, tools/check_fir_acc_bound.py),
-//       and each direction was reached. A wrong rail is still a rail, so counting rail hits
-//       alone let the reference and the RTL agree on the same inverted clamp.
 //
 // ==== VERDICT ====
-// PASS when no clock differs in any class; FAIL names the first differing clock and class.
-//
 `timescale 1ns/1ps
 module tb_pc9821_audio_out_equiv;
   reg clk = 0;
@@ -45,17 +27,16 @@ module tb_pc9821_audio_out_equiv;
   wire d_cs = dut.c_start, r_cs = ref0.c_start;
 
   localparam integer NCLASS = 7;
-  localparam integer VALIDS = 12000;       // per class: 120 000 clk = 234 presentations
+  localparam integer VALIDS = 12000;
 
   integer errors = 0, cls = 0, cyc = 0, k = 0, n = 0;
   integer pres[0:NCLASS-1];
   reg signed [15:0] lt, rt;
   integer extreme_hits = 0;
   integer rail_pos = 0, rail_neg = 0, rail_bad = 0;
-  localparam signed [33:0] POSLIM = 34'sd4294967295;    //  2^32 - 1
-  localparam signed [33:0] NEGLIM = -34'sd4294967296;   // -2^32
+  localparam signed [33:0] POSLIM = 34'sd4294967295;
+  localparam signed [33:0] NEGLIM = -34'sd4294967296;
 
-  // CHK-3's rail direction: an overflowed sum saturates toward its own sign.
   task automatic rail(input signed [33:0] a, input signed [15:0] y);
     begin
       if (a > POSLIM) begin
@@ -83,7 +64,6 @@ module tb_pc9821_audio_out_equiv;
     end
   endtask
 
-  // one new mixer sample per 10 clk; class picks the value
   function automatic signed [15:0] sample(input integer c, input integer i, input integer chan);
     reg [31:0] r;
     begin
@@ -92,20 +72,19 @@ module tb_pc9821_audio_out_equiv;
       r = r * 32'h85EBCA6B;
       r = r ^ (r >> 13);
       case (c)
-        0: sample = r[15:0];                                  // white
-        1: sample = r[0] ? 16'sh7FFF : 16'sh8000;             // random full-scale
-        2: sample = (i % 97 == 0) ? 16'sh7FFF : 16'sd0;       // impulse train
-        3: sample = ((i / 700) % 2) ? 16'sh8000 : 16'sh7FFF;  // full-scale steps
+        0: sample = r[15:0];
+        1: sample = r[0] ? 16'sh7FFF : 16'sh8000;
+        2: sample = (i % 97 == 0) ? 16'sh7FFF : 16'sd0;
+        3: sample = ((i / 700) % 2) ? 16'sh8000 : 16'sh7FFF;
         4: sample = 16'($rtoi(24000.0 * $sin(6.2831853 * i * (chan ? 0.0113 : 0.0071))) + $signed({1'b0, r[7:0]}) - 128);
-        5: sample = ((i / 5) % 2) ? 16'sh8000 : 16'sh7FFF;    // near-Nyquist square, full scale
-        default: sample = 16'sd0;                             // silence
+        5: sample = ((i / 5) % 2) ? 16'sh8000 : 16'sh7FFF;
+        default: sample = 16'sd0;
       endcase
     end
   endfunction
 
   always @(posedge clk) begin
     cyc <= cyc + 1;
-    // compare BEFORE the new stimulus lands (values after this clock edge)
     if (d_l !== r_l || d_r !== r_r) fail("CHK-1 out_l/out_r differ");
     if (d_cv !== r_cv || (d_cv && (d_cl !== r_cl || d_cr !== r_cr))) fail("CHK-2 CIC strobe/sample differ");
     if (d_bd !== r_bd || (d_bd && (d_bl !== r_bl || d_br !== r_br))) fail("CHK-2 stage B differs");
@@ -121,8 +100,6 @@ module tb_pc9821_audio_out_equiv;
     end
   end
 
-  // stimulus: valid every 10th clock; in_l is set with valid, in_r sometimes one clock later
-  // (the CIC's asymmetric sampling) and sometimes with the valid.
   integer i = 0;
   integer slot = 0;
   reg late;
@@ -135,7 +112,7 @@ module tb_pc9821_audio_out_equiv;
       rt = sample(cls, i, 1);
       in_l <= lt;
       late = (cls == 0 || cls == 4) && (sample(0, i + 77777, 1) % 3 == 0);
-      if (late) in_r <= in_r;       // r changes next clock
+      if (late) in_r <= in_r;
       else in_r <= rt;
       i <= i + 1;
     end

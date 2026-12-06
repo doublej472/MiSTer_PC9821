@@ -3,30 +3,17 @@
 // tb_pc9821_audio_level_cdc - the OSD Audio page's level codes must reach CLK_AUDIO as whole words.
 //
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_AUDIO_LEVEL_CDC: the OSD Audio page's three 5-bit gain codes (PC-9801-86, Beeper, and CD audio on both channels) cross from clk_sys (90 MHz, base) to CLK_AUDIO (24.576 MHz) as one word through the held cdc_vector_handshake_continuous inside the real pc9821_audio_mix (level_cdc), so with every bit of the clk_sys source codes given its own routing delay (0.3 to 8.3 ns, inside one clk_sys period, the most a same-domain path may take) and each field stepped through every neighbouring pair of its eight entries (31/30/29/28/27/26/25/0, both directions, the 7-to-0 wrap included) hundreds of times at an incommensurate rate, alone and all three at once, the CLK_AUDIO side never holds a code that was not driven in any field - no 28-to-27 step ever shows 31 (0 dB) or 24, no 25-to-0 step a stray gain - a field that did not step never moves, the CD's L and R codes never differ, every driven code arrives, every CLK_AUDIO load of the handshake finds its clk_sys hold word stable for longer than that skew, the latency is bounded and printed, and from power-up until the first code crosses the -86 and beeper codes read 31 (0 dB, the level those sources had before the page) and the CD code 0 (Off, as its own crossing powered up).
+// TB_PC9821_AUDIO_LEVEL_CDC: the OSD Audio page's three 5-bit gain codes (PC-9801-86, Beeper, and CD audio on both channels) cross from clk_sys (90 MHz, base) to CLK_AUDIO (24.576 MHz) as one word through the held cdc_vector_handshake_continuous inside the real pc9821_audio_mix (level_cdc), so with every bit of the clk_sys source codes given its own routing delay (0.3 to 8.3 ns, inside one clk_sys period, the most a same-domain path may take) and each field stepped through every neighbouring pair of its eight entries (31/30/29/28/27/26/25/0, both directions, the 7-to-0 wrap included) hundreds of times at an incommensurate rate, alone and all three at once, the CLK_AUDIO side never holds a code that was not driven in any field - no 28-to-27 step ever shows 31 (0 dB) or 24, no 25-to-0 step a stray gain - a field that did not step never moves, the CD's L and R codes never differ, every driven code arrives, every CLK_AUDIO load of the handshake finds its clk_sys hold word stable for longer than that skew, the latency is bounded and printed, and from power-up until the first code crosses the -86 and beeper codes read 31 (0 dB, the level those sources had before the page) and the CD code 0 (Off, as its own crossing powered up). And the 0x871E BEEPER VOLUME (bits [3:2]) crosses in the same word: with its two bits 0.3 and 8.3 ns apart and stepped 300 times through changes that flip both bits (2 to 1, 3 to 0), the beeper amplitude every CLK_AUDIO edge loads is the old or the new volume's, never 0 or 3 times the step, and every step arrives - FAIL-FIRST, the raw 2-bit crossing loaded a mixed volume.
 //
-// ---- where each expectation comes from ----
-// The oracle is the stimulus itself: the bench drives only the eight codes of each field
-// (pc9821_osd's level_code table: entries 0..6 -> 31..25, entry 7 -> 0), one step at a time, so
-// ANY other value at the destination is a word assembled from two codes - the old/new bit mix
-// an unsynchronised multi-bit crossing produces when a CLK_AUDIO edge lands while the source
-// word is still settling. A 2-state zero-delay simulation cannot settle bits at different times
-// by itself, so the bench gives each bit its own transport delay on the wire into the module:
 // that is the skew real routing has, and it is legal inside clk_sys (STA guarantees each bit
 // settles within one clk_sys period, so every clk_sys capture is clean). Only a capture by the
 // OTHER clock can see the mix. The handshake captures the word on clk_sys and holds it stable
 // for the destination's whole capture window (data_hold_clk_in, loaded only while the 1-bit
-// new_value is low and held until the ack returns), so the destination never sees a settling
-// word. The power-up values are the handshake's all-zero output decoded: the -86 and beeper
-// fields cross inverted (pc9821_audio_mix), the CD field as is.
 //
-// FAIL-FIRST: the two mutations in tests/pc9821/mutations.json that turn the handshake back into
 // a raw crossing (the destination loading the live source word, or loading on every CLK_AUDIO
 // edge) make the INTERMEDIATE and STABLE-CAPTURE checks fail.
 
 module tb_pc9821_audio_level_cdc;
-  // clk_sys at the base profile's 90 MHz (build_profile.py base) and CLK_AUDIO at 24.576 MHz
-  // (sys/pll_audio.v): the real, incommensurate ratio.
   localparam real CYCLE_SYS_NS   = 11.1111;
   localparam real CYCLE_AUDIO_NS = 40.6901;
   localparam real MAX_SKEW_NS    = 8.3;
@@ -37,18 +24,21 @@ module tb_pc9821_audio_level_cdc;
   always #(CYCLE_AUDIO_NS/2) clk_audio = ~clk_audio;
 
   // ==== the source: the clk_sys codes and their per-bit routing delays ====
-  // Field f = 0 (PC-9801-86), 1 (Beeper), 2 (CD audio).
-  reg  [14:0] code_q = {5'd31, 5'd31, 5'd31};     // {cd, beep, 86}, the clk_sys registers
+  reg  [14:0] code_q = {5'd31, 5'd31, 5'd31};
   wire [14:0] code_wire;
   genvar gb;
   generate for (gb = 0; gb < 15; gb = gb + 1) begin : g_skew
-    // 0.3 ns .. 8.3 ns, each bit of a field on a different delay, interleaved across fields
     localparam real D = 0.3 + 8.0 * ((gb * 7) % 15) / 14.0;
     assign #(D) code_wire[gb] = code_q[gb];
   end endgenerate
 
+  // the BEEPER VOLUME (0x871E [3:2], clk_sys): its two bits with the extreme delays
+  reg  [1:0] bv_q = 2'd0;
+  wire [1:0] bv_wire;
+  assign #(0.3) bv_wire[0] = bv_q[0];
+  assign #(8.3) bv_wire[1] = bv_q[1];
+
   // ==== DUT ====
-  // The real mix; only its level crossing is observed.
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_audio_mix u_mix (
     .clk_sys     (clk_sys),
@@ -63,15 +53,14 @@ module tb_pc9821_audio_level_cdc;
     .vol_spk     (2'd3),
     .vol_en_cd   (2'b11),
     .sample_86_l (20'd0), .sample_86_r (20'd0),
-    .cdda_l      (16'd0), .cdda_r      (16'd0),
+    .vol_mt32(5'd0), .mt32_in_l(16'd0), .mt32_in_r(16'd0), .cdda_l      (16'd0), .cdda_r      (16'd0),
     .speaker     (1'b0),
-    .beep_vol    (2'd0),
+    .beep_vol    (bv_wire),
     .mix_dry_l   (),
     .mix_dry_r   (),
     .valid       ()
   );
   /* verilator lint_on PINCONNECTEMPTY */
-  // The CLK_AUDIO side of the crossing, decoded as the module decodes it.
   wire [4:0] a86  = u_mix.snd86_level_a;
   wire [4:0] abp  = u_mix.beep_level_a;
   wire [4:0] acdl = u_mix.vol_cd_l_a;
@@ -82,15 +71,12 @@ module tb_pc9821_audio_level_cdc;
 
   // ==== CHECKS ====
   integer errors = 0;
-  // The eight codes of each field, in list order.
   reg [4:0] codes [0:7];
   initial begin
     codes[0] = 5'd31; codes[1] = 5'd30; codes[2] = 5'd29; codes[3] = 5'd28;
     codes[4] = 5'd27; codes[5] = 5'd26; codes[6] = 5'd25; codes[7] = 5'd0;
   end
 
-  // Per field: the previous and the current code driven, the only two the destination may hold
-  // while a step is in flight. The monitor starts once the power-up word has crossed.
   reg [4:0] prev_c [0:2];
   reg [4:0] cur_c  [0:2];
   initial for (int f = 0; f < 3; f++) begin prev_c[f] = 5'd31; cur_c[f] = 5'd31; end
@@ -107,15 +93,8 @@ module tb_pc9821_audio_level_cdc;
       end
   end
 
-  // The handshake's OWN crossing path is data_hold_clk_in (clk_sys) -> data_out (CLK_AUDIO), and
-  // its wires have the same kind of skew. The zero-delay module cannot show a mix there, so the
-  // protocol property is checked directly: every CLK_AUDIO edge that loads a new data_out must
-  // find the hold word stable for longer than the largest per-bit delay above. The hold register
-  // is a clk_sys flop, so it changes only at a clk_sys rising edge: a change seen at the
-  // following falling edge happened half a period earlier. hc0/hc1 are the latest two change
-  // times.
   realtime hc0 = 0.0, hc1 = 0.0;
-  reg [19:0] hold_prev = 20'd0;
+  reg [26:0] hold_prev = 27'd0;
   always @(negedge clk_sys) begin
     if (u_mix.level_cdc.data_hold_clk_in !== hold_prev) begin
       hc1 = hc0; hc0 = $realtime - CYCLE_SYS_NS / 2;
@@ -124,11 +103,11 @@ module tb_pc9821_audio_level_cdc;
   end
   integer  unstable_capture = 0;
   realtime min_age = 1.0e9;
-  reg [19:0] out_prev = 20'd0;
+  reg [26:0] out_prev = 27'd0;
   always @(posedge clk_audio) begin
     automatic realtime p = $realtime;
     automatic realtime age;
-    #6;   // past this edge's update and the next clk_sys falling edge, which records a change at <= p
+    #6;
     if (check_on && u_mix.level_audio !== out_prev) begin
       age = p - ((hc0 <= p) ? hc0 : hc1);
       if (age < min_age) min_age = age;
@@ -137,13 +116,22 @@ module tb_pc9821_audio_level_cdc;
     out_prev = u_mix.level_audio;
   end
 
+  // the beeper amplitude the CLK_AUDIO speaker stage loads must be the old or the new volume's
+  reg  [1:0] bv_prev = 2'd0, bv_cur = 2'd0;
+  reg        bv_on = 0;
+  integer    bv_bad = 0, bv_steps = 0, bv_arrived = 0;
+  function automatic [17:0] bvg(input [1:0] b);
+    bvg = (b[0] ? {1'b0, u_mix.beep_gain} : 18'd0) + (b[1] ? {u_mix.beep_gain, 1'b0} : 18'd0);
+  endfunction
+  always @(posedge clk_audio) if (bv_on)
+    if (u_mix.beep_vg !== bvg(bv_prev) && u_mix.beep_vg !== bvg(bv_cur)) bv_bad = bv_bad + 1;
+
   // ==== STIMULUS ====
   integer steps = 0, arrived = 0, guard;
   real    t0, max_lat_ns = 0.0;
   function automatic bit all_arrived();
     all_arrived = (a86 === cur_c[0]) && (abp === cur_c[1]) && (acdl === cur_c[2]);
   endfunction
-  // Drive new codes on the fields `mask` selects (bit f = field f) on one clk_sys edge.
   task automatic drive(input [2:0] mask, input [4:0] c0, input [4:0] c1, input [4:0] c2);
     begin
       @(posedge clk_sys);
@@ -155,8 +143,6 @@ module tb_pc9821_audio_level_cdc;
       steps = steps + 1;
     end
   endtask
-  // Step and wait (bounded) for the CLK_AUDIO side to hold it, then a gap that is not a
-  // multiple of either period, so the step's phase against CLK_AUDIO walks the whole period.
   task automatic step_to(input [2:0] mask, input [4:0] c0, input [4:0] c1, input [4:0] c2,
                          input integer gap);
     begin
@@ -186,7 +172,6 @@ module tb_pc9821_audio_level_cdc;
   endtask
 
   initial begin
-    // power-up: before the first handshake completes, the decoded codes are 31/31/0
     #1;
     if (a86 !== 5'd31 || abp !== 5'd31 || acdl !== 5'd0 || acdr !== 5'd0) begin
       errors++;
@@ -198,8 +183,6 @@ module tb_pc9821_audio_level_cdc;
     check_on = 1;
     for (int r = 0; r < 20; r++) begin
       for (int f = 0; f < 3; f++) begin
-        // one field down the list and round the wrap (31 .. 25, 0, then 0 -> 31), then back up,
-        // the other two held at a code of their own
         for (int k = 1; k <= 8; k++)
           step_to(3'(1 << f), codes[k % 8], codes[k % 8], codes[k % 8], 7 + (r * 3 + k + f) % 11);
         for (int k = 7; k >= 0; k--)
@@ -208,7 +191,6 @@ module tb_pc9821_audio_level_cdc;
       end
     end
     for (int r = 0; r < 60; r++) begin
-      // all three fields step together, each to a different neighbour
       for (int k = 1; k <= 8; k++)
         step_free(3'b111, codes[k % 8], codes[(k + 3) % 8], codes[(k + 6) % 8],
                   32 + (r * 7 + k * 3) % 29);
@@ -217,7 +199,32 @@ module tb_pc9821_audio_level_cdc;
                   33 + (r * 11 + k * 5) % 31);
     end
 
+    // the beeper volume through the same crossing, at 0 dB so every code has its own amplitude:
+    // 2 -> 1 and 3 -> 0 flip both bits, so a raw crossing can show 0 or 3 for one sample
+    step_to(3'b010, codes[0], codes[0], codes[0], 40);
+    bv_on = 1;
+    for (int r = 0; r < 300; r++) begin
+      @(posedge clk_sys);
+      bv_prev = bv_cur;
+      case (r % 4)
+        0: bv_cur = 2'd2;
+        1: bv_cur = 2'd1;
+        2: bv_cur = 2'd3;
+        default: bv_cur = 2'd0;
+      endcase
+      bv_q <= bv_cur;
+      bv_steps = bv_steps + 1;
+      repeat (32 + (r * 13) % 37) @(posedge clk_sys);
+      if (u_mix.beep_vg === bvg(bv_cur)) bv_arrived = bv_arrived + 1;
+      bv_prev = bv_cur;
+    end
+    bv_on = 0;
+
     // ==== VERDICT ====
+    if (bv_bad != 0)
+      begin errors++; $display("FAIL audio_level_cdc: %0d CLK_AUDIO samples of the beeper amplitude at neither the old nor the new volume", bv_bad); end
+    if (bv_arrived != bv_steps)
+      begin errors++; $display("FAIL audio_level_cdc: %0d of %0d beeper volume steps arrived", bv_arrived, bv_steps); end
     if (intermediate != 0)
       begin errors++; $display("FAIL audio_level_cdc: %0d field samples held a code never driven (first %0d)",
                                intermediate, first_bad); end
@@ -230,6 +237,7 @@ module tb_pc9821_audio_level_cdc;
       begin errors++; $display("FAIL audio_level_cdc: %0d of %0d driven steps arrived", arrived, steps); end
     $display("TB_PC9821_AUDIO_LEVEL_CDC: %0d steps, %0d arrived, %0d CLK_AUDIO samples, %0d intermediate",
              steps, arrived, samples, intermediate);
+    $display("TB_PC9821_AUDIO_LEVEL_CDC: beeper volume %0d steps, %0d arrived, %0d mixed samples", bv_steps, bv_arrived, bv_bad);
     $display("TB_PC9821_AUDIO_LEVEL_CDC: the hold word was stable >= %0.1f ns before every load", min_age);
     $display("TB_PC9821_AUDIO_LEVEL_CDC: crossing latency <= %0.1f ns (%0.1f CLK_AUDIO cycles)",
              max_lat_ns, max_lat_ns / CYCLE_AUDIO_NS);

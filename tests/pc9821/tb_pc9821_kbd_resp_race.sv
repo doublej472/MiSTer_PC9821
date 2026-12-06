@@ -1,22 +1,6 @@
-// tb_pc9821_kbd_resp_race - a command response must not be lost to its own delivery.
-//
 // ==== WHAT THIS PROVES ====
 // A command response loaded in the exact clk the old response's last byte delivers must not be lost (defer-not-lose): the in-flight byte still reaches the guest, the new FA A0 83 of the 0x96 ID command is installed intact (resp_count 3, 0x83 at the shift top) instead of being clobbered by the deliver's bookkeeping, and the guest sees the whole ack sequence byte by byte.
-//
-// A guest command write that loads a new response in the exact clk the old
-// response's last byte delivers must keep the NEW response.
-// Before the fix the deliver arm (later in the same always block) shifted
-// `resp_shift` and decremented `resp_count` from the OLD response, so the fresh
-// FA A0 83 of the 0x96 keyboard-ID command was clobbered to a zero-length
-// response and the 0x9C/0x9D/0x96 protocol's FA ack never appeared.
-//
-// The fold is DEFER-NOT-LOSE: the in-flight byte still reaches the guest (the
-// collision delivers the OLD byte - deliver-first, which is the order the
-// expected resp_shift[23:16] == 8'h83 pins), and the deliver's bookkeeping
-// defers to the load so the command response is installed intact. A response
-// arriving mid-response replaces the unread remainder exactly as NP2kai does it:
-// keystat_ctrlsend -> keyboard_ctrl() clears keybrd.ctrls on the leading FA/FC
-// before queueing the new bytes (NP2kai io/serial.c keyboard_ctrl).
+// NP2kai io/serial.c keyboard_ctrl: keystat_ctrlsend clears keybrd.ctrls on the leading FA/FC before queueing new bytes.
 
 `timescale 1ns / 1ps
 
@@ -106,26 +90,16 @@ module tb_pc9821_kbd_resp_race;
     rst_n = 1;
     #1;
 
-    // The firmware's own init.
     write_port(1'b1, 8'h5E);
     write_port(1'b1, 8'h05);
 
-    // ==== THE COLLISION ====
-    // A junk command (0xEE -> the default one-byte FC response, no pending
-    // parameter) puts resp_count at 1; the load's NBA makes deliver_resp fire in
-    // the NEXT clk. The strobe is HELD across two consecutive posedges with only
-    // din changing, so the 0x96 write lands in exactly the clk deliver_resp
-    // fires with resp_count == 1. (The iobus floor keeps real accesses far
-    // apart; nothing inside this module asserts that pacing.)
     @(negedge clk);
-    a0 = 0; din = 8'hEE; cs = 1; wr = 1;   // strobe posedge A: load {FC}, count 1
+    a0 = 0; din = 8'hEE; cs = 1; wr = 1;
     @(negedge clk);
-    din = 8'h96;                           // strobe posedge A+1: deliver collides with the load
+    din = 8'h96;
     @(negedge clk);
     cs = 0; wr = 0;
 
-    // The delivered byte is the OLD response's (deliver-first order), and the
-    // NEW response is installed INTACT: 3 bytes, 0x83 at the shift top.
     repeat (2) @(negedge clk);
     if (dut.rx_latch !== 8'hFC) begin
       $display("FAIL: rx_latch = %02x want FC (the in-flight byte must still reach the guest)", dut.rx_latch);
@@ -140,10 +114,9 @@ module tb_pc9821_kbd_resp_race;
       errors = errors + 1;
     end
 
-    // And the guest actually SEES the ack sequence: the old FC, then FA A0 83.
-    read_byte(8'hFC);                      // the collided delivery (already in rx_latch)
-    read_byte(8'hFA);                      // the 0x96 response, byte 1
-    read_byte(8'hA0);                      // byte 2
+    read_byte(8'hFC);
+    read_byte(8'hFA);
+    read_byte(8'hA0);
     read_byte(8'h83);                      // byte 3 (NP2kai keystat_ctrlsend: FA A0 83)
 
     // ==== VERDICT ====

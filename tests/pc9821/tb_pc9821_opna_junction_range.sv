@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The FM + ADPCM-A junction never reaches the die's 18-bit wrap: driven at its extremes (all 24 FM operator slots at the 14-bit rails with the 16-bit wrapped six-drum bus at its rails, ADPCM-B unwired), jt08_acc's wide accumulator equals the die's 18-bit masked sum (YM2608-LLE fmopna_impl.c ac_fm_accm1 & 0x3ffff) -- +131047 and -131072 exactly, the 18-bit range's own ends -- and its output equals the die's output-shifter rail (+32767 / -32768), so the core's wide sum + clamp16 and the die's 18-bit wrap + shifter rail are the same function over every reachable input.
+// With the PC-9801-86 (ADPCM-B memory lines reading zero) the FM + ADPCM-A junction never reaches the die's 18-bit wrap: driven at its extremes (all 24 FM operator slots at the 14-bit rails with the 16-bit wrapped six-drum bus at its rails, ADPCM-B silent), jt08_acc's wide accumulator equals the die's 18-bit masked sum (YM2608-LLE fmopna_impl.c ac_fm_accm1 & 0x3ffff) -- +131047 and -131072 exactly, the 18-bit range's own ends -- and its output equals the die's output-shifter rail (+32767 / -32768), so the core's wide sum + clamp16 and the die's 18-bit wrap + shifter rail are the same function over every input the -86 can reach; with the Speak Board's sample RAM an ADPCM-B term can take the die past its wrap (todo item 243), which this bench does not drive.
 //
 // WHY. The question (a retired open-work item) was whether the die's 18-bit junction mask can wrap where the core's 20-bit
 // sum rails. Arithmetic from the die (fmopna_impl.c): each operator contributes
@@ -13,15 +13,17 @@
 // mask (:5321) is inert. The output shifter then rails on the top three bits of the 18-bit sum
 // (:5403 ac_shifter_top = (accm >> 15) & 7; clipl = top==6 || (top&6)==4, cliph = top==1 ||
 // (top&6)==2, :5460-5461), i.e. +-32768 -- the core's clamp. Only an ADPCM-B contribution
-// (ad_output << 2, +-16384, :5394-5396) could push the sum past the range, and ADPCM-B is
-// unwired in this core.
+// (ad_output << 2, +-16384, :5394-5396) could push the sum past the range: ADPCM-B is silent
+// with the PC-9801-86, whose memory lines read zero, and sounds with the Speak Board.
 //
 // THE EXPECTED VALUES ARE THE DIE'S. The model below re-implements the die's arithmetic from
 // the cited lines, with the 18-bit mask, and is compared with the shipped jt08_acc.
+//
 
 // ==== DUT ====
-// jt08_acc, the shipped FM+ADPCM-A junction, driven slot by slot.
 
+// jt08_acc, the shipped FM+ADPCM-A junction, driven slot by slot.
+//
 module tb_pc9821_opna_junction_range;
   reg clk = 0;
   always #5 clk = ~clk;
@@ -58,7 +60,6 @@ module tb_pc9821_opna_junction_range;
       if (o & 'h2000) die_op = die_op | 'h3f000;
     end
   endfunction
-  // 18-bit two's complement -> integer
   function automatic integer s18(input integer v);
     integer t;
     begin t = v & 'h3ffff; s18 = (t >= 'h20000) ? t - 'h40000 : t; end
@@ -74,7 +75,6 @@ module tb_pc9821_opna_junction_range;
       die_sum = s18(a);
     end
   endfunction
-  // the output shifter's rail, :5403 and :5460-5461
   function automatic integer die_rail(input integer sum18);
     integer top, t;
     begin
@@ -91,7 +91,6 @@ module tb_pc9821_opna_junction_range;
 
   localparam integer CH [0:5] = '{0, 1, 2, 4, 5, 6};
 
-  // one frame of 24 operator slots; zero marks slot {op0,ch0}
   task automatic frame(input integer op14, input integer drum16);
     integer s;
     begin
@@ -128,11 +127,11 @@ module tb_pc9821_opna_junction_range;
     repeat (4) @(negedge clk);
     check("all-max positive", 8191, 32767);     // die sum +131047, the top of the range
     check("all-max negative", -8192, -32768);   // die sum -131072, the 18-bit minimum exactly
-    check("FM high, drums low", 8191, -32768);  // +65512
-    check("FM low, drums high", -8192, 32767);  // -65537
-    check("just under +rail", 1000, 20700);     // +32700, between the rails (a rail set early shows here)
-    check("just over -rail", -1000, -20700);    // -32700
-    check("in range", 100, 1000);               // below the rails
+    check("FM high, drums low", 8191, -32768);
+    check("FM low, drums high", -8192, 32767);
+    check("just under +rail", 1000, 20700);
+    check("just over -rail", -1000, -20700);
+    check("in range", 100, 1000);
     // ==== VERDICT ====
     if (errors == 0) begin
       $display("TB_PC9821_OPNA_JUNCTION_RANGE: PASS");

@@ -2,17 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_TRACE:
-// The instruction trace records one ring entry per EIP transition carrying the cycles spent at that PC, commits the PC it is stuck on with a saturated dwell so the stall itself is in the ring, wraps without losing the newest transitions, and dumps it oldest-first as ASCII hex framed by a header, a labelled stall-context line, and a footer; and it arms its stall detector only after real transitions, so a reset is not mistaken for a wedge. The context line carries the address of the transaction the CPU was waiting on when the detector fired, with its write bit and the valid/ready/response flags beside it, and the font port's own request valid - the one thing a ring of past PCs cannot say, and the field a raw capture needs labelled because nothing else tells an operator what a bare hex run means.
-//
-// The DUT is driven with a synthetic instruction stream - a list of (CS, EIP) pairs held for a
-// known number of cycles - so every expected entry is computed from the stimulus alone and not
-// from the RTL. The readout is then decoded positionally: the header is 9 bytes, every record is
-// exactly 20 bytes and the footer is 13, so a shifted, dropped or reordered byte fails on an
-// offset rather than on a value.
-//
-// THE STALLED PC IS THE POINT. A record is normally written when the CPU LEAVES a PC, so the PC
-// it is stuck on would never be written at all; the last scenario holds one PC and requires the
-// ring to contain it with dwell 0xFFFF, which is the single record the whole module exists for.
+// The instruction trace records one ring entry per EIP transition carrying the cycles spent at that PC, commits the PC it is stuck on with a saturated dwell so the stall itself is in the ring, wraps without losing the newest transitions, and dumps it oldest-first as ASCII hex framed by a header, a labelled stall-context line, and a footer; and it arms its stall detector only after real transitions, so a reset is not mistaken for a wedge. The context line carries the address of the transaction the CPU was waiting on when the detector fired, with its write bit and the valid/ready/response flags beside it, and the font port's own request valid - the one thing a ring of past PCs cannot say, and the field a raw capture needs labelled because nothing else tells an operator what a bare hex run means. And a dump fired by the external trigger leaves the stall detector armed, so a wedge after it is still dumped with its stall record (FAIL-FIRST, every dump disarmed it).
 
 `default_nettype none
 
@@ -25,17 +15,12 @@ module tb_pc9821_trace;
   reg  [15:0] cs = 16'hF800;
   reg  [31:0] eip = 32'h0000_0100;
   reg         out_ready = 1'b1;
-  // The outstanding request the context line reports. Held constant, because the module LATCHES it
-  // at the stall and a moving stimulus would not test the latch.
   reg  [31:0] ctx_addr = 32'h000A_8000;
   reg         ctx_write = 1'b1;
   reg         ctx_valid = 1'b1;
   reg         ctx_ready = 1'b0;
   reg         ctx_resp_valid = 1'b0;
-  // The font port, the other requester into the same SDRAM controller. Driven to 1 in one scenario
-  // so the field is proved to carry its own value and not just mirror the flags beside it.
   reg         ctx_fmem_valid = 1'b0;
-  // The freeze request (pc9821_system trace_trig: a drawing burst's end or a page flip). Scenario 5.
   reg         trig = 1'b0;
 
   wire [7:0]  out_byte;
@@ -43,8 +28,6 @@ module tb_pc9821_trace;
 
   // ==== DUT ====
 
-  // 8 records, so the wrap happens inside a short scenario; 24 cycles to a stall, so the last
-  // scenario can hold one PC long enough without padding the run.
   pc9821_trace #(
       .AW(3),
       .STALL_CYCLES(24),
@@ -75,14 +58,12 @@ module tb_pc9821_trace;
   localparam integer LINE = 20;
   localparam integer HDRL = 9;
   localparam integer FTRL = 13;
-  // "CTX A=AAAAAAAA W=v V=v R=v S=v F=v" plus CR and LF. The context line sits between the header
-  // and the first record, so every record offset below is measured from HDRL + CTXL.
   localparam integer CTXL = 36;
 
   function [3:0] unhex(input [7:0] c);
     if (c >= "0" && c <= "9")      unhex = c - "0";
     else if (c >= "A" && c <= "F") unhex = c - "A" + 4'd10;
-    else                           unhex = 4'hF;   // an impossible nibble, so a bad byte is caught
+    else                           unhex = 4'hF;
   endfunction
 
   function [15:0] f16(input integer b);
@@ -94,7 +75,6 @@ module tb_pc9821_trace;
            unhex(cap[b+4]), unhex(cap[b+5]), unhex(cap[b+6]), unhex(cap[b+7])};
   endfunction
 
-  // The record at line i, as the three fields it carries.
   task automatic get_rec(input integer i, output [15:0] r_cs, output [31:0] r_eip,
                          output [15:0] r_dw);
     integer b;
@@ -106,8 +86,6 @@ module tb_pc9821_trace;
     end
   endtask
 
-  // The context line's labelled fields, read positionally like the records: the address is eight
-  // hex characters at offset 6, and the four flags are one nibble each after their label.
   function [31:0] ctx_addr_of(input integer b); ctx_addr_of = f32(b + 6); endfunction
   function [3:0]  ctx_wr_of  (input integer b); ctx_wr_of   = unhex(cap[b + 17]); endfunction
   function [3:0]  ctx_v_of   (input integer b); ctx_v_of    = unhex(cap[b + 21]); endfunction
@@ -136,7 +114,6 @@ module tb_pc9821_trace;
     end
   endtask
 
-  // Hold the current PC for `cycles` clock edges and let the recording counters run.
   task automatic hold(input integer cycles);
     integer k;
     begin
@@ -166,14 +143,12 @@ module tb_pc9821_trace;
   // ==== VERDICT ====
   initial begin
 
-    // ---- Scenario 1: one entry per transition, dwell = the cycles held minus the arrival cycle,
-    //      and the stalled PC committed with a saturated dwell.
     do_reset();
     set_pc(16'hF800, 32'h0000_0100); hold(5);
     set_pc(16'hF800, 32'h0000_0105); hold(5);
     set_pc(16'hF800, 32'h0000_0110); hold(5);
-    set_pc(16'hF800, 32'h0000_012B); hold(40);   // long enough to stall
-    hold(400);                                   // let the dump finish
+    set_pc(16'hF800, 32'h0000_012B); hold(40);
+    hold(400);
 
     check(cap[0] === 8'h0D && cap[1] === 8'h0A, "header starts with CR LF");
     check(cap[2] === "T" && cap[3] === "R" && cap[4] === "A" && cap[5] === "C" && cap[6] === "E",
@@ -181,7 +156,6 @@ module tb_pc9821_trace;
     check(cap[7] === 8'h0D && cap[8] === 8'h0A, "header ends with CR LF");
 
     // ==== THE CONTEXT LINE, and it is why this instrument exists: the ring says where the CPU had
-    // been, and this says what it was waiting for, which is what a wedge cannot otherwise tell you.
     check(cap[HDRL + 0] === "C" && cap[HDRL + 1] === "T" && cap[HDRL + 2] === "X",
           "the context line starts with CTX");
     check(cap[HDRL + 4] === "A" && cap[HDRL + 5] === "=", "the address field is labelled A=");
@@ -202,7 +176,6 @@ module tb_pc9821_trace;
     expect_line(0, 16'hF800, 32'h0000_0100, 16'd4);
     expect_line(1, 16'hF800, 32'h0000_0105, 16'd4);
     expect_line(2, 16'hF800, 32'h0000_0110, 16'd4);
-    // dwell 0xFFFF is the signature of a PC that was never left.
     expect_line(3, 16'hF800, 32'h0000_012B, 16'hFFFF);
 
     check(cap[HDRL + CTXL + 4*LINE + 0] === 8'h0D && cap[HDRL + CTXL + 4*LINE + 1] === 8'h0A,
@@ -212,14 +185,11 @@ module tb_pc9821_trace;
 
     $display("  scenario 1: one entry per transition, dwell carried, stalled PC committed");
 
-    // ---- Scenario 2: the ring wraps and keeps the NEWEST transitions.
     do_reset();
     for (i = 0; i < 12; i = i + 1) begin
       set_pc(16'hF800, 32'h0000_0200 + i * 4);
       hold(3);
     end
-    // Hold the last PC to stall. 12 distinct PCs give 11 leaving-commits plus the stall commit of
-    // the PC it stopped on = 12 records for 8 slots, so the ring must hold PC 4..11, oldest first.
     hold(40);
     hold(400);
 
@@ -238,8 +208,6 @@ module tb_pc9821_trace;
 
     $display("  scenario 2: the ring wrapped and the newest transitions survived");
 
-    // ---- Scenario 3: a reset PC alone must NOT look like a wedge. ARM_RECORDS is 3, so holding
-    //      one PC from reset with no transitions before it must produce no dump at all.
     do_reset();
     set_pc(16'hF800, 32'h0000_0300);
     hold(120);
@@ -248,16 +216,13 @@ module tb_pc9821_trace;
 
     $display("  scenario 3: the detector does not arm on a reset PC");
 
-    // ---- Scenario 4: the FONT field carries its own value. Scenario 1 drove it low and read F=0,
-    //      which a flag hard-wired to zero would also satisfy; this drives it HIGH and requires
-    //      F=1, so the field is proved to be a wire and not a constant that happens to agree.
     ctx_fmem_valid = 1'b1;
     do_reset();
     set_pc(16'hF800, 32'h0000_0100); hold(5);
     set_pc(16'hF800, 32'h0000_0105); hold(5);
     set_pc(16'hF800, 32'h0000_0110); hold(5);
-    set_pc(16'hF800, 32'h0000_012B); hold(40);   // long enough to stall
-    hold(400);                                   // let the dump finish
+    set_pc(16'hF800, 32'h0000_012B); hold(40);
+    hold(400);
 
     check(capn > HDRL + CTXL + FTRL, "scenario 4 produced a dump to inspect");
     check(ctx_f_of(HDRL) === 4'h1,
@@ -268,14 +233,9 @@ module tb_pc9821_trace;
 
     $display("  scenario 4: the font field is a real wire and not a constant");
 
-    // ---- Scenario 5: the TRIGGER freezes a ring that never stalls. The OOM screen the trigger
-    //      exists for keeps EIP moving (a timer ISR), so the stall can never fire there. A trig
-    //      before the detector has armed is ignored; one after it dumps at once (well inside the
-    //      24-cycle stall window), holding every transition up to and including the PC the CPU is
-    //      on, whose dwell is its real count - NOT the stall's saturated 0xFFFF.
     do_reset();
     set_pc(16'hF800, 32'h0000_0400); hold(5);
-    trig = 1'b1; @(posedge clk); trig = 1'b0;    // not armed yet: ignored
+    trig = 1'b1; @(posedge clk); trig = 1'b0;
     hold(2);
     check(capn == 0, "a trigger before the detector arms is ignored");
     set_pc(16'hF800, 32'h0000_0404); hold(5);
@@ -284,7 +244,10 @@ module tb_pc9821_trace;
     trig = 1'b1; @(posedge clk); trig = 1'b0;
     hold(3);
     check(capn > 0, "an armed trigger dumps at once, not after a stall window");
-    hold(400);
+    // The CPU keeps running through and after the dump, so the still-armed stall detector stays quiet.
+    for (i = 0; i < 100; i = i + 1) begin
+      set_pc(16'hF800, (i % 2) ? 32'h0000_0504 : 32'h0000_0500); hold(4);
+    end
     check(capn == HDRL + CTXL + 4*LINE + FTRL, "the triggered dump holds the four transitions");
     begin : trig_last
       reg [15:0] t_cs, t_dw;
@@ -298,10 +261,24 @@ module tb_pc9821_trace;
 
     $display("  scenario 5: the trigger freezes a moving ring");
 
+    // Scenario 6: a wedge after a triggered dump is still dumped by the stall detector.
+    capn = 0;
+    set_pc(16'hF800, 32'h0000_0410); hold(5);
+    set_pc(16'hF800, 32'h0000_0414); hold(5);
+    set_pc(16'hF800, 32'h0000_0418); hold(40);
+    hold(400);
+    check(capn > HDRL + CTXL + FTRL, "a wedge after a triggered dump produced no stall dump");
+    if (capn > HDRL + CTXL + FTRL) begin : stall_after_trig
+      reg [15:0] s_cs, s_dw;
+      reg [31:0] s_eip;
+      get_rec((capn - HDRL - CTXL - FTRL) / LINE - 1, s_cs, s_eip, s_dw);
+      check(s_eip === 32'h0000_0418 && s_dw === 16'hFFFF,
+            "the stall dump after a triggered dump ends on the stalled PC with the stall mark");
+    end
+    $display("  scenario 6: a triggered dump leaves the stall detector armed");
+
     if (errors != 0) begin
       $display("TB_PC9821_TRACE: FAIL (%0d error(s))", errors);
-      // $fatal with a CODE AND A MESSAGE: a bare $fatal(1) does not match the structure check,
-      // and the message is what makes a failing log say which bench failed.
       $fatal(1, "TB_PC9821_TRACE: FAIL (%0d error(s))", errors);
     end
 

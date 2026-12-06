@@ -2,13 +2,8 @@
 """Convert a PC-98 hard-disk image (SASI 256-byte or IDE 512-byte, any geometry) into an
 image the core's IDE BIOS boots: 512-byte sectors, 8 heads x 17 sectors per track.
 
-WHY. The core is a PC-9821Xe10 with one IDE drive. Its ROM IDE BIOS addresses the disk as 8
-heads x 17 sectors (NP2kai cbus/ideio.c turns the ROM IDE BIOS off for any other geometry:
-`if (sxsi->surfaces != 8 || sxsi->sectors != 17) {`), and the drive has 512-byte sectors. Most
-PC-98 HDI images are SASI disks (256-byte sectors, 4/6/8 heads x 33 sectors) or IDE disks laid
-out as 4 heads x 17 sectors; on the core the first stops at the BIOS "insert system disk"
-message and the second goes black, because the partition table's CHS addresses and the DOS
-boot sector's partition offsets are in the wrong geometry and sector size.
+The ROM IDE BIOS addresses the disk as 8 heads x 17 sectors, 512-byte sectors (NP2kai
+cbus/ideio.c: `if (sxsi->surfaces != 8 || sxsi->sectors != 17) {` turns it off otherwise).
 
 WHAT A PC-98 DISK HOLDS (verified on NEC MS-DOS 5.0/6.2 images; the IPL and boot-sector
 roles below are read from their code, which this tool never copies into itself):
@@ -123,7 +118,6 @@ class ConvertError(Exception):
     pass
 
 
-# ----------------------------------------------------------------------------- image I/O
 
 class Image:
     """A disk image's data area plus its geometry."""
@@ -163,11 +157,7 @@ def load_image(path, src_geometry=None):
     return Image(raw, ss, heads, spt, len(raw) // (ss * heads * spt), "raw")
 
 
-# An HDI's DataSize (+0x0C) is a 32-bit field: "DataSize + HeaderSize == file size" (the HDI
-# description src/pc9821/storage/pc9821_hdd_image.sv cites; NP2kai fdd/sxsihdd.h `HDIHDR`:
-# `UINT8 hddsize[4];`). NP2kai's newdisk_hdi_ex_CHS stores a larger size through
-# STOREINTELDWORD, which keeps its low 32 bits; such a field states a wrong size, so a disk
-# whose data does not fit is refused as an HDI here (a raw image holds it).
+# HDI DataSize (+0x0C) is 32 bits: NP2kai fdd/sxsihdd.h `UINT8 hddsize[4];`.
 HDI_DATA_MAX = 2 ** 32 - 1
 
 
@@ -181,7 +171,6 @@ def hdi_header(datasize, ss, spt, heads, cyls):
     return hdr + b"\0" * (HDI_HEADER - len(hdr))
 
 
-# ----------------------------------------------------------------------------- partitions
 
 class Part:
     def __init__(self, idx, raw):
@@ -240,7 +229,7 @@ class BPB:
                     and self.spc & (self.spc - 1) == 0 and self.nfat in (1, 2)
                     and self.rsv >= 1)
         self.ok = bool(shape_ok and self.spf > 0)
-        # FAT32 (Microsoft FAT spec, BPB_FATSz16 = 0 and BPB_FATSz32 at +0x24, root entries 0)
+        # FAT32: Microsoft FAT spec, BPB_FATSz16 = 0, BPB_FATSz32 at +0x24, root entries 0.
         self.spf32 = struct.unpack_from("<I", sec, 0x24)[0]
         self.fat32 = bool(shape_ok and self.spf == 0 and self.spf32 > 0 and self.rootent == 0)
 
@@ -279,7 +268,6 @@ class BPB:
         return self.total * self.bps
 
 
-# ----------------------------------------------------------------------------- FAT reader
 
 class Fat:
     """A minimal FAT12/16 reader over a partition's bytes (for --verify and the selftest)."""
@@ -352,7 +340,6 @@ class Fat:
         return out
 
 
-# ----------------------------------------------------------------------------- analysis
 
 def classify(img):
     """(class, notes) for one image, without converting it."""
@@ -430,7 +417,6 @@ def info(path, args):
     print("  class: %s %s" % (cls, " ".join(notes)))
 
 
-# ----------------------------------------------------------------------------- conversion
 
 def is_fat32_sid(sid):
     """0xE1 (bit 7 = active) is FAT32 in the PC-98 system id (FreeBSD diskpc98.h list above)."""
@@ -485,7 +471,6 @@ def convert(img, heads=8, spt=17, donor=None, log=print):
     total_cyls = next_cyl
     out = bytearray(total_cyls * cylb)
 
-    # System area: IPL sector, partition table, loader bytes.
     first_src = plan[0][1]
     if donor is not None:
         if donor.ss != 512:
@@ -573,7 +558,7 @@ def write_verified(src, dst_img, dst_path, fmt, log=print):
     umask = os.umask(0)
     os.umask(umask)
     try:
-        os.chmod(tmp, 0o666 & ~umask)     # mkstemp makes 0600; give DST the usual mode
+        os.chmod(tmp, 0o666 & ~umask)
         write_image(dst_img, tmp, fmt)
         back = load_image(tmp, None if fmt == "hdi" else (512, dst_img.heads, dst_img.spt))
         if back.data != dst_img.data:
@@ -618,7 +603,6 @@ def verify(src, dst, log=print):
     return not bad and len(a) > 0
 
 
-# ----------------------------------------------------------------------------- selftest
 
 def build_fat(bps, spc, files, total, rootent=64, media=0xF8):
     """A FAT12 filesystem image (bytes) holding `files` {name: bytes} in its root."""
@@ -697,7 +681,6 @@ def build_disk(ss, heads, spt, cyls, parts_spec):
     return Image(bytes(d), ss, heads, spt, cyls, "hdi")
 
 
-# ----------------------------------------------------------------------------- blank disk
 
 NEW_HEADS, NEW_SPT, NEW_SS = 8, 17, 512
 NEW_CYL_BYTES = NEW_HEADS * NEW_SPT * NEW_SS        # 69,632
@@ -816,7 +799,6 @@ def selftest_new(quiet):
             if fmt == "hdi" and struct.unpack_from("<8I", raw, 0) != (0, 0, 4096, 30 * 69632,
                                                                       512, 17, 8, 30):
                 fails.append("--new blank.hdi: HDI header fields")
-        # an existing DST is refused and kept; --force replaces it; nothing else is left behind
         dp = os.path.join(td, "blank.img")
         if main_quiet(["--new", "1", dp]) == 0:
             fails.append("--new over an existing file: not refused")
@@ -830,9 +812,6 @@ def selftest_new(quiet):
             fails.append("--new 4352: not refused")
         if main_quiet(["--new", "1", os.path.join(td, "geo.img"), "--heads", "16"]) == 0:
             fails.append("--new with --heads 16: not refused")
-        # an HDI's DataSize is a 32-bit field: 61,680 cylinders (4,294,901,760 bytes) is the
-        # largest HDI; one more, or 4351 MB, is refused with a message (not a traceback), and
-        # the same size as a raw image is not refused by the HDI limit
         try:
             hdi_header(HDI_MAX_CYLS * NEW_CYL_BYTES, 512, 17, 8, HDI_MAX_CYLS)
         except (ConvertError, struct.error, NameError) as e:
@@ -905,16 +884,13 @@ def selftest():
                 check(b.hidden == start // 512, label + ": BPB hidden sectors")
                 check(off == 0x3E, label + ": NEC +3E/+42/+44")
             check(classify(dst)[0] == "native-ok", label + ": converted image classifies native")
-        # idempotent: converting the output again changes nothing
         again = convert(dst, log=quiet)
         check(again.data == dst.data, label + ": second conversion is not a no-op")
-        # serialization round trip
         with tempfile.TemporaryDirectory() as td:
             p = os.path.join(td, "x.hdi")
             write_image(dst, p, "hdi")
             back = load_image(p)
             check(back.data == dst.data and back.cyls == dst.cyls, label + ": HDI round trip")
-    # planted defects the checks must catch
     fs, _ = build_fat(1024, 4, payload, 100)
     src = build_disk(256, 4, 33, 40, [(1, 30, fs, "DOS", True)])
     dst = bytearray(convert(src, log=quiet).data)
@@ -1062,7 +1038,6 @@ def selftest_fat32(payload, quiet):
         fails.append("FAT32 BPB under a FAT12/16 sid was not refused")
     except ConvertError:
         pass
-    # the CLI writes nothing for a refused image
     with tempfile.TemporaryDirectory() as td:
         sp, dp = os.path.join(td, "f32.hdi"), os.path.join(td, "out.hdi")
         write_image(as_fat32(cases["FAT16 + FAT32"][0], 1), sp, "hdi")
@@ -1111,12 +1086,15 @@ def selftest_safe_output(payload):
             os.unlink(ln)
         except (OSError, NotImplementedError):
             pass
-        os.link(sp, ln)
-        if main_quiet([sp, ln, "--force"]) == 0:
-            fails.append("DST hard link to SRC --force: not refused")
-        src_intact("DST hard link to SRC")
-        os.unlink(ln)
-        # a failed verify: nothing new under DST, an existing DST untouched
+        try:
+            os.link(sp, ln)
+        except OSError:
+            pass
+        else:
+            if main_quiet([sp, ln, "--force"]) == 0:
+                fails.append("DST hard link to SRC --force: not refused")
+            src_intact("DST hard link to SRC")
+            os.unlink(ln)
         real_verify = verify
         verify = lambda a, b, log=print: False
         try:
@@ -1136,7 +1114,6 @@ def selftest_safe_output(payload):
             verify = real_verify
         if sorted(os.listdir(td)) != ["old.img", "src.hdi"]:
             fails.append("failed verify: temporaries left: %s" % sorted(os.listdir(td)))
-        # success: exactly DST appears, it converts, and --force replaces old.img
         for name, extra in (("ok.hdi", []), ("old.img", ["--force"])):
             dp = os.path.join(td, name)
             if main_quiet([sp, dp] + extra) != 0:
@@ -1151,7 +1128,6 @@ def selftest_safe_output(payload):
     return fails
 
 
-# ----------------------------------------------------------------------------- main
 
 def parse_geometry(s):
     try:

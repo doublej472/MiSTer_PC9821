@@ -1,12 +1,9 @@
-// tb_pc9821_atapi_equiv - the ATAPI CD-ROM against its own pre-restructuring self, command by command.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATAPI_EQUIV:
 // The CD-ROM drive src/pc9821/storage/pc9821_atapi.sv answers every packet command with exactly the values the drive of 284a2442 answered (tests/pc9821/pc9821_atapi_ref.sv, a copy of it under another name with one mirrored behaviour change, the MSF converter past 99 minutes, marked SYNC; a golden model in the way pc9821_egc_ref.sv is): the same pseudo-random stream of ATA-level and packet commands is run through both drives, each behind its own hps_io slot model serving the same ISO, PCD or no medium, and after EVERY command the two traces must be equal - the packet-phase status, the interrupt-reason and byte-count registers of every data phase, every data byte, the completion STATUS, ERROR, sector count and cylinder registers. The stream covers TEST UNIT READY, REQUEST SENSE, INQUIRY, READ CAPACITY, READ(10) in and out of range, MODE SENSE(10) of every page code, 0x3F and an unknown one in both the default and the changeable form at allocation lengths from 0 to 255 (page 0x0F switching the drive to BCD MSF), READ TOC in formats 0 and 1 in LBA and MSF with every start track, READ SUB-CHANNEL, GET CONFIGURATION, START/STOP, SEEK, PLAY AUDIO(10) and MSF, PAUSE/RESUME, MODE SELECT, unknown opcodes, DEVICE RESET, EXECUTE DEVICE DIAGNOSTIC, IDENTIFY PACKET DEVICE and SRST, with the player held still (CDDA_REQ low) so its position is a function of the commands alone, plus plays of a few sectors run to completion with CDDA_REQ high whose streamed {R, L} samples must also be equal; the medium changes between the ISO, the PCD and an eject.
-//
-// It is an equivalence bench, not a conformance one: the expected value of every check is the previous drive's answer, which tb_pc9821_atapi pins against NP2kai. Its job is to let the drive be restructured for area with every guest-visible value held identical; a restructuring that changes one value of any command class above fails here.
 
 // ==== DUT ====
 module eq_side #(parameter REF = 0) (
@@ -33,11 +30,6 @@ module eq_side #(parameter REF = 0) (
   wire        log_we;
   byte img [];
 
-  // The new drive's read-ahead ports. CDDA_REQ4 low keeps it fetching one sector per request,
-  // as the previous drive did, so the fetched stream compares; its played position follows a
-  // ring that plays each sector the moment its last sample is written (CDDA_PLAYED one cycle
-  // after every 588th CDDA_WR since the last flush), so a play completes when the previous
-  // drive's did, a few cycles later, and every command sees the same position.
   wire       cdda_flush;
   reg  [9:0] pm_n = 0;
   reg        pm_played = 0;
@@ -79,7 +71,6 @@ module eq_side #(parameter REF = 0) (
   endgenerate
   /* verilator lint_on PINCONNECTEMPTY */
 
-  // ---- hps_io's side of slot 4 ----
   integer host_delay = 5;
   always @(negedge clk) begin : host
     reg [31:0] lba; integer words;
@@ -99,7 +90,6 @@ module eq_side #(parameter REF = 0) (
     end
   end
 
-  // ---- the CD-DA stream, folded ----
   integer cdda_n = 0;
   reg [31:0] cdda_sum = 0, cdda_xor = 0;
   always @(posedge clk) if (cdda_wr) begin
@@ -108,7 +98,6 @@ module eq_side #(parameter REF = 0) (
     cdda_xor <= cdda_xor ^ {cdda_data[15:0], cdda_data[31:16]} ^ cdda_n;
   end
 
-  // ---- the trace: every value the guest observed since the last clear ----
   byte unsigned trace [$];
   task automatic put(input [7:0] v);
     begin trace.push_back(v); end
@@ -117,7 +106,6 @@ module eq_side #(parameter REF = 0) (
     begin put(v[7:0]); put(v[15:8]); put(v[23:16]); put(v[31:24]); end
   endtask
 
-  // ---- port access (one strobe cycle, the iobus's shape) ----
   task automatic wr(input [15:0] a, input [7:0] d);
     begin
       @(negedge clk); io_addr = a; io_din = d; io_wr = 1;
@@ -139,7 +127,7 @@ module eq_side #(parameter REF = 0) (
     begin
       n = 0;
       do begin rd(16'h074C, s); n = n + 1; end while (s[7] && n < 20000);
-      put(s[7] ? 8'hEE : 8'h00);   // a drive that never clears BSY is itself a difference
+      put(s[7] ? 8'hEE : 8'h00);
     end
   endtask
 
@@ -168,7 +156,6 @@ module eq_side #(parameter REF = 0) (
     begin wr(16'h0432, 8'h01); wr(16'h064C, 8'hA0); end
   endtask
 
-  // A packet command, polled; every observed value goes to the trace.
   task automatic packet(input byte c0, c1, c2, c3, c4, c5, c6, c7, c8, c9);
     reg [7:0] s, ir, bl, bh; reg [15:0] w; integer cnt, phases;
     begin
@@ -199,7 +186,6 @@ module eq_side #(parameter REF = 0) (
     end
   endtask
 
-  // An ATA-level command written to the CD, with its status registers (and a data phase, if any).
   task automatic ata(input [7:0] cmd, input integer words);
     reg [7:0] s; reg [15:0] w;
     begin
@@ -219,7 +205,6 @@ module eq_side #(parameter REF = 0) (
     end
   endtask
 
-  // The streamed samples so far, as a trace entry.
   task automatic put_stream;
     begin put32(cdda_n); put32(cdda_sum); put32(cdda_xor); end
   endtask
@@ -248,13 +233,9 @@ module tb_pc9821_atapi_equiv;
     begin pick = rnd(0) % n; end
   endfunction
 
-  // the images (as tb_pc9821_atapi builds them)
-  // Big enough that the MSF arithmetic crosses minute boundaries (4500 frames, + the 150 offset), but
-  // only the first FILLED sectors carry data: the commands that read or stream sectors stay inside them.
-  // (the host model answers zeros past the end of `img`, so the DECLARED size can be far larger)
   integer iso_secs = 4400;
   integer pcd_secs = 6000;
-  integer cap = 0;      // the sector count of the medium now mounted
+  integer cap = 0;
   localparam integer FILLED   = 48;
   localparam integer TRK3     = 4400;
   function automatic [7:0] dbyte(input integer l, input integer i);
@@ -314,7 +295,6 @@ module tb_pc9821_atapi_equiv;
   endtask
 
   // ==== CHECKS ====
-  // ---- one operation on both drives, then the comparison ----
   task automatic compare(input string what);
     integer n;
     begin
@@ -355,12 +335,11 @@ module tb_pc9821_atapi_equiv;
     begin fork a.srst(); b.srst(); join compare("SRST"); end
   endtask
 
-  task automatic mount_both(input integer kind);   // 0 = eject, 1 = ISO, 2 = PCD
+  task automatic mount_both(input integer kind);
     longint sz;
     begin
       if (kind == 1) make_iso; else if (kind == 2) make_pcd; else img = new[0];
       a.img = img; b.img = img;
-      // the declared size: an ISO is its sector count; a PCD is a header sector plus its sectors
       sz = (kind == 1) ? longint'(iso_secs) * 2048 : (kind == 2) ? longint'(pcd_secs + 1) * 2352 : 0;
       cap = (kind == 1) ? iso_secs : (kind == 2) ? pcd_secs : 0;
       fork
@@ -370,7 +349,6 @@ module tb_pc9821_atapi_equiv;
     end
   endtask
 
-  // The short plays run to completion with the player's CDDA_REQ high; the stream must be equal.
   task automatic play_to_end(input integer start, input integer len, input bit msf, input bit bcd);
     integer f0, f1;
     begin
@@ -394,7 +372,6 @@ module tb_pc9821_atapi_equiv;
     end
   endtask
 
-  // A random LBA: mostly low, some around the minute boundaries (abs MSF = lba + 150), some anywhere.
   function automatic integer rlba(input integer dummy);
     integer m;
     begin
@@ -406,7 +383,6 @@ module tb_pc9821_atapi_equiv;
     end
   endfunction
 
-  // One random command.
   task automatic random_op;
     integer k, p, al, t;
     reg [7:0] pc;
@@ -472,7 +448,6 @@ module tb_pc9821_atapi_equiv;
         23: at(8'hA1, 256, "IDENTIFY PACKET DEVICE");
         24: srst_both;
         default: begin
-             // a sub-channel poll at a settled position, the way a game polls
              pk(8'h42, 8'h02, 8'h40, 8'h01, 0, 0, 0, 0, 8'd16, 0, "SUB-CHANNEL poll");
            end
       endcase
@@ -487,11 +462,9 @@ module tb_pc9821_atapi_equiv;
     repeat (8) @(negedge clk);
     fork a.sel_cd(); b.sel_cd(); join
 
-    // the power-on state, with no medium
     for (i = 0; i < 40; i++) random_op;
 
     for (e = 0; e < 10; e++) begin
-      // the media: PCD, ISO, PCD, eject, PCD ...
       case (e % 8)
         0: begin pcd_secs = 6000;   mount_both(2); end
         1: begin iso_secs = 4400;   mount_both(1); end
@@ -502,11 +475,8 @@ module tb_pc9821_atapi_equiv;
         6: begin iso_secs = 300000; mount_both(1); end
         default: begin pcd_secs = 1048575; mount_both(2); end
       endcase
-      // NEC mode on for half the epochs (MODE SENSE page 0x0F, length 24 - as NECCD.SYS asks)
       if (e % 2 == 0) pk(8'h5A, 0, 8'h0F, 0, 0, 0, 0, 0, 8'd24, 0, "MODE SENSE 0F (NEC mode)");
       for (i = 0; i < 120; i++) random_op;
-      // MODE SENSE swept: every page code, both value sets, allocation lengths across every boundary
-      // of the reply (the header, each page, the run of all four, and past the end)
       if (e < 2) for (int pg = 0; pg < 10; pg++) for (int ch = 0; ch < 2; ch++) for (int al2 = 0; al2 < 26; al2++) begin
         integer als;
         case (al2) 0: als = 0; 1: als = 1; 2: als = 2; 3: als = 3; 4: als = 4; 5: als = 5; 6: als = 7; 7: als = 8;
@@ -517,8 +487,6 @@ module tb_pc9821_atapi_equiv;
                   6: t = 8'h00; 7: t = 8'h02; 8: t = 8'h10; default: t = 8'h3E; endcase
         pk(8'h5A, 0, 8'(t | (ch << 6)), 0, 0, 0, 0, 8'(als >> 8), 8'(als), 0, "MODE SENSE sweep");
       end
-      // the minute boundaries of the MSF conversion, one frame either side (abs = pos + 150), and the
-      // decades of the BCD formatter (90..99, the 7-bit minute's 100, 127 and its wrap at 128)
       if (e % 8 != 3) for (i = 0; i < 22; i++) begin
         integer bp;
         case (i) 0: bp = 4349; 1: bp = 4350; 2: bp = 4351; 3: bp = 4424; 4: bp = 4425; 5: bp = 4426;
@@ -535,12 +503,11 @@ module tb_pc9821_atapi_equiv;
       end
       if (e % 8 != 3) for (i = 0; i < 8; i++) begin
         integer rl, rn;
-        rl = cap - 1 + (i / 3) * 1 - (i == 6 ? 1 : 0);   // cap-1, cap, cap+1 .. and cap-2
+        rl = cap - 1 + (i / 3) * 1 - (i == 6 ? 1 : 0);
         rn = 1 + (i % 3);
         pk(8'h28, 0, 8'(rl >> 24), 8'(rl >> 16), 8'(rl >> 8), 8'(rl), 0, 8'(rn >> 8), 8'(rn), 0, "READ(10) at the end");
       end
       if (e % 8 == 0 || e % 8 == 2 || e % 8 == 5 || e % 8 == 7) begin
-        // plays to completion, with the stream compared
         play_to_end(12, 3, 1, e % 2 == 0);
         play_to_end(10, 2, 0, 0);
         play_to_end(11, 4, 1, e % 2 == 0);

@@ -2,57 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // The 200-line graphics/text interleave as NP2kai renders it, driven as one scene through the REAL pc9821_gdc_text_dut (raster, MODE FF1, text render, GDC2 line origin) + the REAL pc9821_gvram line fetch + the REAL pc9821_video_mixer, wired exactly as pc9821_system wires them: with MODE FF1 bit 4 set, graphics appear on EVEN display lines only and ODD lines carry text only over BLACK - NP2kai fetches a display line only `if ((!(mg.liney & 1)) || (!(gdc.mode1 & 0x10)))` (vram/makegrph.c:155) and its p_2i draw paints the odd line of each pair as `(q[x] >> 4) + NP2PAL_TEXT` with the graphics plane absent (vram/sdraw.mcr:199-243, the interleave row selected on `gdc.mode1 & 0x10`, vram/scrndraw.c:227). The scene is line-uniform so every active dot has one expected colour: a bench-loaded full-block glyph (attr 0xE1 = colour 7 = white, pal_makeskiptable degpal1) on the even text rows, a bench-loaded space on the odd ones, and GVRAM filled so every dot folds to palette index 2 = the power-on table's red (itf.rom 0x042F / defanapal) - expected values from those references, never from our RTL. It also pins the FETCH side (makegrph.c:155): the gvram port-B beat count between line ticks is 0 for the interleave odd line and 80 otherwise (the tick at the end of raster line L feeds display line L+2 - tb_pc9821_video_frame's +2 pipeline - and +2 preserves parity), and pc9821_crtc's gfx_odd_line must equal MODE-FF1-bit-4 && vline[0] at every tick. Case 1 is the 400-line control (bit 4 clear): every line composite, so a fix that hid graphics unconditionally cannot pass. FAIL-FIRST: the space rows' odd lines must read black and the odd ticks must count zero fetches; the pre-fix scanout composites and fetches both raster lines of a doubled GDC line. The file drives the fix's new seam (crtc gfx_odd_line -> gvram/mixer), so it cannot BUILD on the pre-change tree; the fail-first run is this exact file against the fix's interface with the two behaviour terms at their pre-fix form (bit-identical behaviour to the pre-change tree). Not covered: the text plane's own 200-line programming (glyphs are bench-loaded) and the one-frame-pair residual when MODE FF1 bit 4 flips in the ticks that arm rows 0/1.
-//
-// The 200-line graphics/text interleave as NP2kai renders it. With MODE FF1 bit 4 (the
-// FF1 200-line flag, port 0x68) set, graphics appear on EVEN display lines only and ODD
-// lines carry TEXT ONLY over BLACK: NP2kai fetches a display line only
-// `if ((!(mg.liney & 1)) || (!(gdc.mode1 & 0x10)))` (vram/makegrph.c:155) and its p_2i
-// draw paints the odd line of each pair as `SDSETPIXEL(r, (q[x] >> 4) + NP2PAL_TEXT)`
-// with the graphics plane absent (vram/sdraw.mcr:199-243; the interleave draw row is
-// selected by `sdrawfn += 4` on `gdc.mode1 & 0x10`, vram/scrndraw.c:227). A doubled GDC
-// line is therefore NOT two copies of one picture line: the even raster line of the pair
-// shows graphics + text and the odd one text over black.
-//
-// The scene is driven end to end through the REAL modules wired exactly as
-// pc9821_system.sv wires them - pc9821_gdc_text_dut (raster, MODE FF1, text render,
-// GDC2 line origin) + pc9821_gvram_dut (line fetch + ping-pong buffer) +
-// pc9821_video_mixer (fold + palette + compositor) - over a LINE-UNIFORM scene so every
-// active dot of every line has one expected colour:
-//   - even text rows hold a full-block glyph (the bench loads ANK 'A' as all-on 8x16)
-//     with attribute 0xE1 = visible + colour 7: every dot of those lines is WHITE;
-//   - odd text rows hold a space (the bench loads ANK ' ' as all-off): every dot is
-//     the graphics colour where graphics show and BLACK on a 200-line odd line.
-// Expected values, all from NP2kai / the ITF ROM, none from our RTL:
-//   white  = the fixed 8-colour text table entry attr[7:5] = 7 = all bits (degal1[7],
-//            vram/palettes.c:93-101 pal_makeskiptable) -> 0xFFFFFF by nibble
-//            replication (anapal1[i] = i * 0x11, vram/palettes.c:102-106);
-//   red    = every GVRAM dot folds to palette index 2 ({E,G,R,B} = 0010, the red
-//            plane only) and the power-on analogue table's entry 2 is 12'h700
-//            (itf.rom 0x042F = NP2kai defanapal, io/gdc.c:55-56) -> 0x770000;
-//   black  = p_2i's `(q[x] >> 4) + NP2PAL_TEXT` with a transparent dot indexes
-//            NP2PAL_TEXT entry 0, which pal_maketext fills from degpal1[0] = black
-//            (vram/palettes.c:339-352).
-// It also pins the FETCH side (makegrph.c:155): the gvram port-B beat count between
-// line ticks must be 0 for the interleave odd line and 80 otherwise - the tick at the
-// end of raster line L feeds display line L+2 (the +2 pipeline tb_pc9821_video_frame
-// pins) and +2 preserves parity - and pc9821_crtc's gfx_odd_line output must agree with
-// the rule at every tick. Case 1 is the 400-line control (MODE FF1 bit 4 clear): every
-// line is the composite there, so a fix that hid graphics unconditionally cannot pass.
-//
-// FAIL-FIRST: the space rows of the 200-line case's odd lines must read black and the
-// odd ticks must count zero fetches; the pre-fix scanout composites graphics on both
-// raster lines of a doubled GDC line and fetches both. NOTE on the fail-first run: this
-// file drives the fix's new seam (pc9821_crtc gfx_odd_line -> pc9821_gvram_dut /
-// pc9821_video_mixer), so unlike the "connects no new port" benches it cannot BUILD on
-// the pre-change tree; the fail-first run is this exact
-// file against the fix's interface with the two behaviour terms at their pre-fix form
-// (grph_shown without `!gfx_odd_line`, fetch_active without it), which is bit-identical
-// behaviour to the pre-change tree.
-//
-// Not covered here (out of the finding's scope): the text plane's own 200-line
-// programming (the glyphs are bench-loaded so the text expectations come from the
-// loaded bitmap), and the one-frame-pair residual when MODE FF1 bit 4 flips in the two
-// ticks that arm display rows 0/1 (the same class as the accepted cfg-snap residual).
 
 `default_nettype none
 
@@ -61,7 +10,6 @@ module tb_pc9821_interleave_200;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // The system's pixel enable: 21.0526 MHz from a 50 MHz clk (pc9821_system.sv).
   localparam [23:0] PIXEL_CE_INC = 24'd7063303;
   reg  [23:0] ce_acc = 24'd0;
   wire [24:0] ce_sum = {1'b0, ce_acc} + PIXEL_CE_INC;
@@ -72,8 +20,6 @@ module tb_pc9821_interleave_200;
   end
 
   // ==== DUT ====
-  // The raster GDC trio, clocked exactly as pc9821_system clocks it. It owns the raster,
-  // MODE FF1, the text render and the GDC2 line origin.
   wire clk_sys    = clk;
   wire clk_vid    = clk;
   wire clk_vid_ce = pixel_ce;
@@ -84,7 +30,7 @@ module tb_pc9821_interleave_200;
   wire [7:0] io_dout;
   wire gfx_access_page;
   wire [15:0] gfx_line_addr;
-  wire        gfx_walk_page;   // the packed walk's page bit; parked here so (.*) stays complete
+  wire        gfx_walk_page;
   reg  [13:0] tram_cpu_addr = 0;
   reg  [ 7:0] tram_cpu_din = 0;
   reg         tram_cpu_we = 0;
@@ -102,11 +48,11 @@ module tb_pc9821_interleave_200;
   wire        font_word_valid = 1'b0;
   wire [31:0] font_word_data = 32'h0;
   reg         cg_record_restore = 0;
-  reg [3:0] bios_set = 4'd0;   // the record's model field: 0 = Xe10 (entry 0)
+  reg [3:0] bios_set = 4'd0;
   wire        vsync_active;
   wire        vsync_irq_arm = 1'b0;
   wire        vsync_irq;
-  wire        vsync_edge;   // parked for (.*)
+  wire        vsync_edge;
   wire        disp_on;
   wire        gfx_disp;
   wire        gfx_egc_gate;
@@ -121,8 +67,6 @@ module tb_pc9821_interleave_200;
   wire [11:0] text_colour;
   wire  [9:0] pix_dot;
   wire        pix_h_active, pix_v_active;
-  // The fix's seam: MODE FF1 bit 4 + the line's parity, produced by pc9821_crtc and
-  // consumed by the line fetch and the compositor exactly as pc9821_system wires them.
   wire        gfx_odd_line;
   wire        gfx_mode16;
   wire [31:0] gfx_dig;
@@ -133,17 +77,10 @@ module tb_pc9821_interleave_200;
   wire        hs_out, vs_out, de_out;
 
   wire cg_rd_hold, cg_win_byte_hold;
-  // The ONE OSD hardware-switch field, as a LIST POSITION at ENTRY 0 - the measured
-  // machine's own boot/FDD nibble (0x00). pc9821_crtc decodes and latches it and seeds its
-  // TRAM tail at machine reset; it is declared so the wildcard `.*` instance below connects
-  // it rather than leaving the port at zero. The base memory is hardcoded to 640 KB inside
-  // pc9821_crtc.
   reg [2:0] cfg_fdd_mode = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
-  // The line tick, as pc9821_system builds it (one clk_sys pulse at the last dot of the
-  // line, from a counter clocked by the pixel enable).
   reg  [9:0] gvram_h_count;
   reg        gvram_h_last;
   wire       gvram_at_last = (gvram_h_count == 10'd847);
@@ -158,7 +95,6 @@ module tb_pc9821_interleave_200;
   end
   wire scan_line_tick = gvram_at_last & ~gvram_h_last;
 
-  // The scanout: the four planes and their per-line fetch into the ping-pong line buffer.
   reg  [1:0]  win_plane = 2'd0;
   reg  [14:0] win_offset = 15'd0;
   reg  [31:0] cpu_din = 32'd0;
@@ -193,10 +129,7 @@ module tb_pc9821_interleave_200;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  // The pixel pipeline, exactly as pc9821_system wires it.
   wire [7:0] r_out, g_out, b_out;
-  // The PEGC arm's inputs: tied off in the
-  // 16-colour benches; tb_pc9821_video_mixer drives them.
   reg        mix_pegc_256 = 1'b0;
   reg        mix_pal256_wr_en = 1'b0;
   reg  [7:0] mix_pal256_wr_idx = 8'd0, mix_pal256_wr_data = 8'd0;
@@ -295,22 +228,22 @@ module tb_pc9821_interleave_200;
   function automatic [11:0] itf_entry(input [3:0] i);
     begin
       case (i)
-        4'h0: itf_entry = 12'h000;   // black
-        4'h1: itf_entry = 12'h007;   // blue       (B is bit 0)
-        4'h2: itf_entry = 12'h700;   // red        (R is bit 1, GREEN is bit 2)
-        4'h3: itf_entry = 12'h707;   // magenta
-        4'h4: itf_entry = 12'h070;   // green      (G alone reaches entry 4)
-        4'h5: itf_entry = 12'h077;   // cyan
-        4'h6: itf_entry = 12'h770;   // yellow
-        4'h7: itf_entry = 12'h777;   // white
-        4'h8: itf_entry = 12'h444;   // dark grey
-        4'h9: itf_entry = 12'h00F;   // bright blue
-        4'hA: itf_entry = 12'hF00;   // bright red
-        4'hB: itf_entry = 12'hF0F;   // bright magenta
-        4'hC: itf_entry = 12'h0F0;   // bright green
-        4'hD: itf_entry = 12'h0FF;   // bright cyan
-        4'hE: itf_entry = 12'hFF0;   // bright yellow
-        default: itf_entry = 12'hFFF; // bright white
+        4'h0: itf_entry = 12'h000;
+        4'h1: itf_entry = 12'h007;
+        4'h2: itf_entry = 12'h700;
+        4'h3: itf_entry = 12'h707;
+        4'h4: itf_entry = 12'h070;
+        4'h5: itf_entry = 12'h077;
+        4'h6: itf_entry = 12'h770;
+        4'h7: itf_entry = 12'h777;
+        4'h8: itf_entry = 12'h444;
+        4'h9: itf_entry = 12'h00F;
+        4'hA: itf_entry = 12'hF00;
+        4'hB: itf_entry = 12'hF0F;
+        4'hC: itf_entry = 12'h0F0;
+        4'hD: itf_entry = 12'h0FF;
+        4'hE: itf_entry = 12'hFF0;
+        default: itf_entry = 12'hFFF;
       endcase
     end
   endfunction
@@ -322,23 +255,18 @@ module tb_pc9821_interleave_200;
     end
   endfunction
 
-  // The scene is LINE UNIFORM: text row = vline >> 4, even rows are the full-block glyph
-  // (attribute 0xE1 = colour 7 = white on every dot) and odd rows the space (no lit dot).
   function automatic [23:0] want_rgb(input [8:0] L, input m200);
     begin
-      if (!L[4]) want_rgb = 24'hFFFFFF;              // block row: the lit glyph dot wins
-      else if (m200 && L[0]) want_rgb = 24'h000000;  // p_2i: odd line = text over black
-      else want_rgb = expand8(itf_entry(4'd2));      // graphics index 2 = red
+      if (!L[4]) want_rgb = 24'hFFFFFF;
+      else if (m200 && L[0]) want_rgb = 24'h000000;
+      else want_rgb = expand8(itf_entry(4'd2));
     end
   endfunction
 
-  // ---- the pixel checker: one sample per active dot at the pixel enable ----
-  // Sampled at the clk_sys edge where pixel_ce is high, reading hdot/vline/r_out as the
-  // pre-edge (current dot) values - tb_pc9821_scanout_pipeline's capture convention.
   integer pix_checked = 0;
   integer pix_errors = 0;
   reg     check_pixels = 1'b0;
-  reg     exp_200 = 1'b0;   // MODE FF1 bit 4 as THIS bench programmed it
+  reg     exp_200 = 1'b0;
   reg [23:0] want;
   always @(posedge clk) begin
     if (check_pixels && pixel_ce && pix_h_active && pix_v_active) begin
@@ -355,13 +283,6 @@ module tb_pc9821_interleave_200;
     end
   end
 
-  // ---- the fetch checker: the gvram port-B beats between line ticks ----
-  // The interval after the tick at the end of raster line L is the fetch that FEEDS
-  // display line L+2 (tb_pc9821_video_frame's +2 pipeline), so it must be skipped iff
-  // that display line is a 200-line interleave odd line - parity(L) = parity(L+2), which
-  // is what makes pc9821_crtc's gfx_odd_line (MODE FF1 bit 4 && vline[0]) the right
-  // sample at the tick. 80 beats per fetched line (80 four-plane columns, one per
-  // clk_sys), 0 for a skipped one.
   integer beats = 0;
   integer fetch_checked = 0;
   integer fetch_errors = 0;
@@ -381,7 +302,6 @@ module tb_pc9821_interleave_200;
                      armed_vline, beats, exp_beats, exp_200 ? "200" : "400");
         end
       end
-      // The seam itself: the flag + parity pc9821_crtc produces at the arming tick.
       if (check_fetches && (gfx_odd_line !== (exp_200 && u_gdc.u_crtc.vline[0]))) begin
         fetch_errors = fetch_errors + 1;
         $display("FAIL gfx_odd_line=%b at tick vline=%0d, expected %b (MODE FF1 bit 4 = %b)",
@@ -393,11 +313,6 @@ module tb_pc9821_interleave_200;
     end else if (u_gvram.u_scan.gmb_en) beats = beats + 1;
   end
 
-  // One frame of checking: pixels cover display lines 0..399 exactly (the window runs
-  // from vline 439 dot 800 to vline 400) and fetches cover 440 line-tick intervals - the
-  // window holds the opening tick (label 439) plus one whole frame of arming ticks
-  // (labels 0..438), and each interval's assertion is kept by armed_in_window even when
-  // it lands on the closing tick.
   task automatic check_frame;
     begin
       wait (u_gdc.u_crtc.vline == 9'd439 && u_gdc.u_crtc.hdot == 10'd800);
@@ -427,22 +342,16 @@ module tb_pc9821_interleave_200;
     reset <= 1'b0;
     repeat (4) @(posedge clk);
 
-    // GVRAM: every dot of every column folds to index 2 ({E,G,R,B} = 0010, plane 1 =
-    // red only), so a graphics pixel is itf_entry(2) = 12'h700 -> 0x770000 and a leaked
-    // one cannot be mistaken for the black background or the white text.
     for (i = 0; i < 32768; i = i + 1) begin
-      u_gvram.u_gmem.mem0[i] = 8'h00;   // plane 0 = blue
-      u_gvram.u_gmem.mem1[i] = 8'hFF;   // plane 1 = red
-      u_gvram.u_gmem.mem2[i] = 8'h00;   // plane 2 = green
-      u_gvram.u_gmem.mem3[i] = 8'h00;   // plane 3 = intensity
+      u_gvram.u_gmem.mem0[i] = 8'h00;
+      u_gvram.u_gmem.mem1[i] = 8'hFF;
+      u_gvram.u_gmem.mem2[i] = 8'h00;
+      u_gvram.u_gmem.mem3[i] = 8'h00;
     end
 
-    // Text: the whole plane is space cells (code 0x20, loaded all-off) EXCEPT the even
-    // cell rows, whose code 0x41 ('A', loaded all-on as a full block) draws every dot
-    // in attribute 0xE1's colour (visible, colour 7 = white).
     for (i = 0; i < 8; i = i + 1) begin
-      write_font(18'h208 + i[17:0], 16'hFFFF);   // ANK 'A' (code * 8 + word)
-      write_font(18'h100 + i[17:0], 16'h0000);   // ANK ' '
+      write_font(18'h208 + i[17:0], 16'hFFFF);
+      write_font(18'h100 + i[17:0], 16'h0000);
     end
     for (i = 0; i < 4096; i = i + 1) begin
       write_tram(i[13:0] * 2,           ((i / 80) & 1) ? 8'h20 : 8'h41);
@@ -450,9 +359,6 @@ module tb_pc9821_interleave_200;
       write_tram(14'h2000 + i[13:0] * 2, 8'hE1);
     end
 
-    // The mode-set shape: text GDC START, analogue palette, GDC2 START, and MODE FF1
-    // bit 4 CLEAR = the 400-line display (bit = (dat>>1)&7, on = dat&1; the power-on
-    // byte is 0x98 = FONTSEL|200LINE|DISP).
     write_io(8'h62, 8'h0D);
     write_io(8'h6A, 8'h01);
     write_io(8'hA2, 8'h0D);
@@ -460,27 +366,15 @@ module tb_pc9821_interleave_200;
     wait (u_gdc.u_crtc.vline == 9'd410);
     write_scroll(15'd0, 14'd400);
 
-    // Let the text row cache walk and the configuration latch.
     repeat (3) spin_frame;
 
-    // ---------------------------------------------------------------
-    // Case 1. 400-line mode (MODE FF1 bit 4 clear): every line is text over
-    //         graphics, even and odd alike. The control an unconditional
-    //         "hide graphics on odd lines" fix fails.
-    // ---------------------------------------------------------------
     exp_200 = 1'b0;
     check_frame;
 
-    // ---------------------------------------------------------------
-    // Case 2. 200-line mode (MODE FF1 bit 4 set) with the doubled line repeat
-    //         (slave CSRFORM lr-1 = 1) and a 200-line SCROLL: the NP2kai
-    //         interleave. Even lines composite, odd lines are text over black,
-    //         and the odd line's fetch does not run. THE FAIL-FIRST assertions.
-    // ---------------------------------------------------------------
     wait (u_gdc.u_crtc.vline == 9'd410);
-    write_io(8'h68, 8'h09);       // FF1 bit 4 SET
+    write_io(8'h68, 8'h09);
     write_io(8'hA2, 8'h4B);
-    write_io(8'hA0, 8'h01);       // lr-1 = 1: each GDC line on two raster lines
+    write_io(8'hA0, 8'h01);
     write_scroll(15'd0, 14'd200);
     exp_200 = 1'b1;
     repeat (3) spin_frame;
@@ -494,9 +388,6 @@ module tb_pc9821_interleave_200;
     else $fatal(1, "TB_PC9821_INTERLEAVE_200: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog: a frame is ~8.9 ms of simulated time and the run is about ten
-  // of them plus the TRAM fill; 200 ms leaves headroom (the sibling scanout bench's
-  // bound is 100 ms for six frames).
   initial begin
     #200_000_000;
     $fatal(1, "TB_PC9821_INTERLEAVE_200: TIMEOUT");

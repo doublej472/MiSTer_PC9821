@@ -15,13 +15,9 @@ Every record is 0xA5, a type, a 16-bit millisecond time (big-endian, wraps at 65
   10 ALIVE 0x5A, at power-up and after every core reset (the path works even with no CD traffic)
   11 PLAYER audio status (0x11 play/0x12 pause/0x13 done/0x14 medium gone/0x15 none), position, remaining length,
            engine-idle and cdda_req bits; on every status change and every 16th streamed audio sector
-  (8 BANK records were retired after 28bbd257: the guest's disk traffic flooded the ring)
 Bytes outside a record (the core's "Z386 start" banner, line noise) are skipped and counted.
 
-TIME. The record's 16-bit millisecond stamp wraps every 65.536 s; the decoder unwraps it (a stamp
-lower than the previous record's adds 65 536 ms), so the printed time only ever grows and an
-interval across a wrap is not mistaken for a ~65 s stall. A gap of 65.536 s or more with no record
-in it (or with records lost: see LOST) cannot be seen in a 16-bit stamp and is not counted.
+TIME. The 16-bit millisecond stamp is unwrapped, so the printed time only grows.
 """
 import sys
 

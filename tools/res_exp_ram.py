@@ -1,26 +1,17 @@
 #!/usr/bin/env python3
 """Read a Quartus map.rpt's synthesis-side RAM facts (also the parser tools/res_exp_map.py uses).
 
-A per-ENTITY table diff (ALUTs / regs / bits / DSP) cannot answer the question this tool
-is about: did a memory INFER, or was it built from LUTs?
-A memory missing from the Analysis & Synthesis RAM Summary is implemented in logic, and nothing
-in the entity table says which. This tool prints:
-
-  * `--ram`      every RAM Summary row whose hierarchy name matches a regex (the acceptance
-                 evidence for an inference -- an attribute is not evidence);
-  * `--totals`   the A&S Resource Usage Summary lines (device ALMs estimate, combinational
-                 ALUTs, registers, MLAB bits, block-memory bits, DSP), which is where an
-                 inferred memory's block bits appear;
-  * `--settings` A&S Settings rows (the "did the assignment actually take effect" check --
-                 Quartus silently ignores an invalid assignment name);
-  * two reports  a delta of every one of the above, so a before/after pair is one command.
+  --ram RE       every RAM Summary row whose hierarchy name matches RE
+  --totals       the A&S Resource Usage Summary lines
+  --settings RE  A&S Settings rows
+  two reports    a delta of every one of the above
 
 Usage:
   python3 tools/res_exp_ram.py NEW.map.rpt --compare BASE.map.rpt --ram 'pc9821_kbd|pc9821_crtc'
   python3 tools/res_exp_ram.py NEW.map.rpt --settings RESOURCE_AWARE
 
-Exit status is nonzero when a requested regex matches nothing (fail-loud), so "the row I
-expected is not there" cannot read as a pass.
+Exit status is nonzero when a requested regex matches nothing.
+
 """
 
 from __future__ import annotations
@@ -39,7 +30,6 @@ TOTALS = (
     "Total DSP Blocks",
 )
 
-# A report row is `; field ; field ; ... ;`, padded with spaces on both sides of the `;`.
 def _cells(line: str) -> list[str] | None:
     stripped = line.strip()
     if not stripped.startswith(";"):
@@ -52,13 +42,6 @@ def _cells(line: str) -> list[str] | None:
 
 
 def _table(lines: list[str], start: int) -> list[list[str]]:
-    """The rows after `lines[start]`, up to the end of the table.
-
-    A Quartus report table is bounded by `+---...+` rulings, not by `;`, and a ruling occurs
-    BOTH under the header and at the table's close -- so a ruling never ends the table and may
-    not be taken for a row either. What ends it is the blank line after the closing ruling, or
-    a single-cell `; <Section Title>` row (the next section's own heading).
-    """
     rows: list[list[str]] = []
     for line in lines[start + 1:]:
         if line.startswith("+"):
@@ -73,7 +56,6 @@ def _table(lines: list[str], start: int) -> list[list[str]]:
 
 
 def _section(lines: list[str], title: str) -> list[list[str]]:
-    """The rows of one `; <title>` report section, as cell lists."""
     for i, line in enumerate(lines):
         if line.lstrip("; ").startswith(title):
             return _table(lines, i)
@@ -87,8 +69,6 @@ def parse(path: Path) -> dict:
         cells = _cells(line)
         if cells and cells[0] in TOTALS and len(cells) >= 2:
             totals[cells[0]] = cells[1]
-    # The RAM Summary's header row is the last row of dashes before the memory rows; take
-    # every row after the first `Name ... Type ... Size ... MIF` header.
     ram: list[list[str]] = []
     for i, line in enumerate(text):
         cells = _cells(line)

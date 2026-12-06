@@ -2,13 +2,13 @@
 
 The core runs past timing closure in every preset ([`fitting.md`](fitting.md), "Timing and area facts"). This page
 records where the clk_sys critical paths are at the shipping 90 MHz, the tools that find them, which
-zero-cycle cuts have landed (the code cites them by the names below), and why no further zero-cycle
+zero-cycle cuts the design takes (the code cites them by the names below), and why no further zero-cycle
 cut is worth taking. The design is a single core clock: the platform, the SDRAM controller and,
 through a `cyclonev_clkena` gate, the CPU all run on clk_sys.
 
 ## Current numbers (`base`, 90 MHz)
 
-A six-seed fit of the current tree (2026-10-28):
+A six-seed fit:
 
 | | |
 |---|---|
@@ -17,7 +17,8 @@ A six-seed fit of the current tree (2026-10-28):
 | LABs | 4,125 of 4,191 (seed 4) |
 | ALMs needed | 37,355 (seed 4) |
 
-The worst cones carry about 17.2-17.8 ns of data, about 54-55 MHz of real closure. clk_sys hold
+At the 11.11 ns period that slack means the slowest paths need 16.0-17.0 ns, about 59-63 MHz of
+real closure (the round-4 sweep, `z486-round4-37551534`: -5.31 to -5.72 ns, about 59-61 MHz). clk_sys hold
 and the SDRAM pin I/O group are positive at every corner. A single fit is one placement draw: the
 placer's noise is about 1 ns of WNS and 30-50 LABs over seeds of unchanged source, so compare
 builds with a seed sweep per side ([`fitting.md`](fitting.md), "Seed sweeps").
@@ -39,7 +40,8 @@ corner can be up to ~0.3 ns worse.
 
 All of them run as `QUARTUS_POST_STA_TCL` (the script's absolute path) in a `tools/build.py` or
 `tools/seed_sweep.py` fit, against the fitted database, so their output lands in each seed's
-`output_files/`.
+`output_files/`. The clock-crossing and exception audits (`check_cdc_fit.py --fit`, `check_sdc_exceptions.py --fit`)
+gate a release candidate's sweep only; a lane's sweep runs without them (AGENTS.md, Releases).
 
 - `tools/timing/census.tcl` writes `output_files/census/`: one worst setup path per endpoint for the
   4,000 worst clk_sys endpoints at the worst corner (`ends_sys.rpt`), the worst hold endpoints
@@ -107,7 +109,7 @@ A family ladder (removing each family's paths cumulatively; mean WNS gained): sh
 mostly one bad draw. **Only a set of cuts could move WNS**, and every member of that set is a CPU
 cut.
 
-P0, the memory-map decode that once set WNS, is no longer a rung: `ext_addr_r -> the memory map`
+P0, the memory-map decode, is not a rung: `ext_addr_r -> the memory map`
 has no endpoint within 0.3 ns of WNS. V1, FD and S2 are 1.5-2 ns behind.
 
 ## The zero-cycle verdict
@@ -118,7 +120,7 @@ set, and WNS moves to the next family within 0.1-0.3 ns), picking SIGMA's next s
 together moved the mean by -0.10, -0.07 and +0.18 ns, against a per-seed spread of 0.3-0.4 ns, and
 each failed the `pll_hdmi` non-inferiority rule; the pair also cost +410 ALMs in the fit. Area does
 not buy slack either: turning the whole physical-synthesis stack off frees ~1,490 ALMs and loses
-0.5 ns; turning register retiming alone off is neutral. Quartus 17.0.2 Lite ignores
+0.5 ns; turning register retiming alone off is neutral (it is off: [`fitting.md`](fitting.md#timing-and-area-facts)). Quartus 17.0.2 Lite ignores
 `OPTIMIZATION_TECHNIQUE SPEED` as an instance assignment on the CPU, and the global setting is
 trade T40.
 
@@ -127,7 +129,7 @@ D1 direct launch (T65), the VIPT hit verdict (T66), re-opening a D2 pipeline sta
 presentation register (T28, T68). They are priced in [`trade-candidates.md`](trade-candidates.md),
 together with the zero-cycle CPU cuts measured as fit-neutral or negative (T69-T74).
 
-## Landed zero-cycle cuts
+## Zero-cycle cuts taken
 
 Each is cycle-identical (or, where stated, value-identical in every legal execution) and carries its
 proof. The RTL comments cite them by these names.
@@ -147,8 +149,7 @@ proof. The RTL comments cite them by these names.
   datum's per-byte 0x00/0xFF flags before its owner select (`tools/check_seq_equiv.py --pair`,
   `tools/check_arb_resp_inv.py`).
 - **TB.** The GVRAM arbiter's CPU response is routed by the response strobes themselves, not by the
-  live owner mux, so every term into `z_din` is a register. The one state where this differs from
-  the old mux (an EGC strobe after the owner has left the EGC) is unreachable under the bus
+  live owner mux, so every term into `z_din` is a register. The one state where this differs from a live-owner mux (an EGC strobe after the owner has left the EGC) is unreachable under the bus
   handshake: z486 holds its request through the ready edge and the throttle bridge's hold is
   registered (`tools/check_arb_resp_inv.py`; `tools/equiv/arb_resp_route.sv`;
   `tb_pc9821_egc_resp_owner`).
@@ -181,28 +182,25 @@ proof. The RTL comments cite them by these names.
   priority, S_FIN's fold, the CPU's raw writes), so S_FIRST's load into the subsystem's route decode
   starts from a flop, not from S_IDLE's `cur` through the channel mux (`check_seq_equiv --proof
   dmac_cur_addr`; a SIM-ONLY check holds the invariant in every DMA bench). That left the map itself,
-  `cur_addr_q` -> the memory map -> the load registers, 13-15 ns flop to flop; T89 (an owner-taken
-  trade, not zero-cycle) closes it with an S_SEL state, an address snapshot `ld_addr` written two
+  `cur_addr_q` -> the memory map -> the load registers, 13-15 ns flop to flop; T89 (a taken trade, not zero-cycle) closes it with an S_SEL state, an address snapshot `ld_addr` written two
   cycles before every load, and the `pc9821_mc_dmaaddr` multicycle on exactly that path.
 - **The HPS word stream, one stage in.** `pc9821_atapi` and `pc9821_block_io` (the engine behind the
   disks' and floppies' slots) take hps_io's read stream (`sd_ack`, `sd_buff_wr`, `sd_buff_addr`,
   `sd_buff_dout`) through one register stage, and every consumer reads the staged copy (the word
-  decode, the header and CD-DA captures, the buffer fills, the acknowledge and the completion), so
-  each module sees the sequence it saw, one clk_sys later; block_io's write-direction read port stays
+  decode, the header and CD-DA captures, the buffer fills, the acknowledge and the completion), so each module sees the sequence it would see unstaged, one clk_sys later; block_io's write-direction read port stays
   on the live address hps_io samples. Not zero-cycle, but host-side only: the handshake moves one
   clk_sys against an HPS round trip of microseconds, and nothing the guest reads moves
   (`check_seq_equiv --proof atapi_hps_stage` / `block_io_hps_stage`: each module is its previous self
   with exactly that stage on its input).
 - **C5-pair, the pair facts from registers.** `pc9821_pegc_storebuf`'s pair facts (`nx_adj`,
-  `nx_row_lg`, `nx_row_sm`) are no longer compared at the allocation from the live `in_addr` (the
+  `nx_row_lg`, `nx_row_sm`) are not compared at the allocation from the live `in_addr` (the
   CPU's `ext_addr_r` through the window decode): in the cycle after it both dwords of the new pair
   are registers (`last_addr`, `prev_addr`), so the compare runs then and is stored at the end of that
-  cycle, and the fact the allocation's entry reads in that one cycle is the compare itself. Every
-  reader sees the stored values the old compare produced, in the same cycle (`check_seq_equiv` against
+  cycle, and the fact the allocation's entry reads in that one cycle is the compare itself. Every reader sees the values an allocation-time compare would produce, in the same cycle (`check_seq_equiv` against
   the parent, proven with no strengthening; `check_storebuf_head_inv` over the same names).
 - **The download gate.** `cpu_run` is a register of `pc9821_rom_loader` (`rom_ready &&
   !load_error`, written from the two flags' next state), and `loader_owns` is
-  `load_valid || !rom_ready`; neither reads the live `ioctl_download` any more. The one cycle that
+  `load_valid || !rom_ready`; neither reads the live `ioctl_download`. The one cycle that
   changes: a reload started while the guest runs stops the machine one clk_sys after
   `ioctl_download` rises instead of in that cycle, which is the machine's answer to a download the
   host started one clk_sys later (the start is the HPS's, asynchronous to the guest). The first

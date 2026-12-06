@@ -2,34 +2,8 @@
 
 // ==== WHAT THIS PROVES ====
 // The mapped-read response-route queue (rt_beats/rt_left in pc9821_memory_subsystem) under a flood of outstanding reads: with the response side withheld, three reads are queued and their rt_beats slots read back as the ACCEPTED mem_burstcount sequence, the FOURTH read is REFUSED (map back-pressure at three outstanding) and the fifth with it, and when responses flow again each held read is accepted within 2 cycles of the head's RETIRE beat (back-pressure releases at rt_rd's advance, never at a counter expiry). Every owed beat reaches cpu_resp_valid exactly once, with its own tagged data, in accept order, and the queue drains to empty. FAIL-FIRST: on the pre-fix tree the 4th accept lands and the queue's 4th push fires the sim-only overflow guard (and 8 outstanding reads alias rt_wr == rt_rd so the queue reads EMPTY with 8 owed -- the delivered responses are gated off and the CPU deadlocks). The warrant is the responder contract in pc9821_memory_subsystem.sv itself plus r2-buffers F2's confirm-test shape; no magnitude comes from a capture.
-//
-// TB_PC9821_RT_QUEUE: the mapped-read RESPONSE-ROUTE QUEUE (rt_beats/rt_left in
-// pc9821_memory_subsystem) under a flood of outstanding reads. A read accept queues
-// its owed beat count and the response beats pop it; with the response side withheld
-// the bench drives FIVE reads back-to-back through the map route (the backend's
-// early-ack makes overlapping accepts legal) and asserts:
-//
-//   (1) NO SLOT IS OVERWRITTEN AND NOTHING ALIASES: three reads are queued, the
-//       rt_beats slots are read back against the ACCEPTED mem_burstcount sequence,
-//       and the FOURTH read is REFUSED (map back-pressure at three outstanding).
-//       FAIL-FIRST: on the pre-fix tree the 4th accept lands and the queue's 4th push
-//       hits the sim-only overflow $fatal at (rt_wr - rt_rd) == 3 (and 8 outstanding
-//       reads alias rt_wr == rt_rd so the queue reads EMPTY with 8 owed -- the
-//       responses are then GATED OFF and the CPU deadlocks).
-//   (2) SHORTEST-STALL RELEASE: with responses flowing again, the held read is
-//       accepted within 2 cycles of the head's RETIRE (the freeing response beat) --
-//       back-pressure releases at rt_rd's advance, never at a counter expiry.
-//   (3) EXACTLY-ONCE DELIVERY in accept order: every owed beat reaches cpu_resp_valid
-//       exactly once, with its own tagged data, and the queue drains to empty.
-//
-// The warrant is the responder contract in pc9821_memory_subsystem.sv itself
-// (accept-respond separation, the owed-beat QUEUE as the record that outlives the
-// accept) plus the deadlock's confirm test shape. No magnitude is taken from
-// a capture: the counts are the queue's own geometry (4 slots, 3-bit pointers).
 
 module tb_pc9821_rt_queue;
-  // pc9821_memory_subsystem's pack-download hold: no boot-ROM download under the OSD Reset
-  // level here (tb_pc9821_boot0_load drives that), so the level is low and the hold unread.
   wire hps_apply_reset = 1'b0;
   wire pack_load_hold;
   reg clk = 0;
@@ -38,24 +12,15 @@ module tb_pc9821_rt_queue;
   reg [3:0] top_bank = 4'd8;
   reg ide_rom_enable = 0;
   reg        ide_ram_gate = 1;
-    // 0x1E8E's IDE work-RAM gate: held ON so nothing here sees the gated
-    // shape - tb_pc9821_memory_subsystem and tb_pc9821_memory_map pin it.
   reg bios_ram_gate = 0;
-  // 0x043F's 0x8 nibble, latched in pc9821_iobus. Held off here: this bench is about
-  // load/arbitration, and the shadow's routing has its own bench (tb_pc9821_shadow_romsum).
   reg top_shadow_en = 0;
-  reg  soft_reboot = 1'b0;   // no reboot strobe in this bench
+  reg  soft_reboot = 1'b0;
   reg [7:0] win0_sel = 8'h08;
-  wire       win0_sel_moved = (win0_sel != 8'h08);   // pc9821_iobus's registered compare
-  // 0x043B bit 2, the 15-16 MiB system-space window. The machine's reset value is ON,
-  // so these benches drive the same state the card comes up in.
+  wire       win0_sel_moved = (win0_sel != 8'h08);
   reg  sys16m_en = 1'b1;
-  reg [31:0] pack_base = 32'h01F8_0000;
+  reg [31:0] pack_base = 32'h0200_0000;
   reg [31:0] guest_ram_bytes = 32'h0200_0000;
   reg gvram_access_page = 0;
-  // EGC: held disabled here. tb_pc9821_egc.sv is the bench that drives the
-  // engine; this one only has to keep the route off so its own expectations
-  // (plain translation) still hold.
   reg        egc_enable = 1'b0;
   reg [15:0] egc_access = 16'hFFF0;
   reg [15:0] egc_fgbg = 16'h00FF;
@@ -71,15 +36,11 @@ module tb_pc9821_rt_queue;
   reg [26:0] ioctl_addr = 0;
   reg [15:0] ioctl_dout = 0;
   wire ioctl_wait, rom_ready, load_error, cpu_run;
-  wire [17:0] font_addr;   // 18 bits: the whole FONT.ROM grid lives above the 2048 ANK words
+  wire [17:0] font_addr;
   wire [15:0] font_data;
   wire font_we;
 
-  // The JIS ku-bank sweep (see the check at the end): one code from each bank of the JIS
-  // grid, the region byte offset the scanout's decode implies for it, and FONT.ROM's own two
   // bytes at that offset (low byte = the even dump byte, bios/xe10/FONT.ROM). ku/ten are the
-  // code; rel = (ku-0x21)*0xC00 + (ten-0x20)*0x20. Banks: row 0, the hiragana row, and
-  // level-1/level-2's first, middle and last rows.
   localparam integer NJIS = 9;
   localparam [7:0]  jis_ku   [0:NJIS-1] = '{8'h21, 8'h24, 8'h30, 8'h40, 8'h4f, 8'h50, 8'h60, 8'h70, 8'h7c};
   localparam [7:0]  jis_ten  [0:NJIS-1] = '{8'h29, 8'h22, 8'h21, 8'h21, 8'h21, 8'h22, 8'h21, 8'h21, 8'h21};
@@ -108,8 +69,6 @@ module tb_pc9821_rt_queue;
   reg [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;
   wire cg_win_we;
-  // Glyph-region reader (the SDRAM's second port) and its request from the GDC:
-  // both parked, so the subsystem never sees a fetch here.
   reg [18:0] font_req_addr = 0;
   reg font_req = 0;
   wire font_word_valid;
@@ -128,8 +87,6 @@ module tb_pc9821_rt_queue;
   wire [7:0] mem_burstcount;
   wire mem_line_read, mem_valid, mem_write;
   reg mem_ready = 1, mem_resp_valid = 0, mem_line_resp_valid = 0;
-  // The GVRAM scanout's SDRAM requester. The wildcard instantiation needs every port
-  // named; nothing here drives the scanout, so it accepts and never answers.
   wire [31:0] mem3_addr, mem3_din;
   wire  [3:0] mem3_be;
   wire  [7:0] mem3_burstcount;
@@ -138,17 +95,15 @@ module tb_pc9821_rt_queue;
   reg         mem3_ready = 1, mem3_resp_valid = 0;
 
   // ==== DUT ====
-  // The GVRAM datapath's ports: the GRCG's device-bus bytes, and the
-  // scanout's read side. Unused here, but the wildcard instantiation needs them.
   reg        grcg_we = 0;
   reg  [7:0] grcg_addr = 0;
   reg  [7:0] grcg_din = 0;
-  wire       grcg_expand;   // the GRCG's CG-mode bit 7, fed back from the subsystem
-  wire       grcg_expand_nx;   // mode[7]'s next state (opt-video VID-1); unused here
+  wire       grcg_expand;
+  wire       grcg_expand_nx;
 
   reg        scan_enable = 0;
 
-  reg        gvram_timing_xe10 = 0, gvram_gfx_scan_on = 0, gvram_crt31k = 0;   // OSD I/O timing Fast
+  reg        gvram_timing_xe10 = 0, gvram_gfx_scan_on = 0, gvram_crt31k = 0;
   reg        scan_line_tick = 0;
   reg        scan_page = 0;
   reg        scan_walk_page = 0;
@@ -161,32 +116,22 @@ module tb_pc9821_rt_queue;
 
   wire [1:0] ems_state;
 
-  // The GVRAM write client's two-word payload; this bench's backend ignores it.
-
   wire [31:0] mem_din_hi;
 
-  // The graphics telemetry bus; this bench does not read it, but (.*) needs the name.
   wire [127:0] dbg_gfx_stats;
-  wire dbg_walk_start, dbg_walk_cycle;   // the GVRAM's walk pulses, same reason
-  wire dbg_egc_txn, dbg_egc_unit, dbg_grcg_store;   // the EGC/GRCG operation pulses, same reason
-  // The GRCG's and the EGC's per-cycle ownership pulses; this bench does not count
-  // them, but (.*) needs every port named.
+  wire dbg_walk_start, dbg_walk_cycle;
+  wire dbg_egc_txn, dbg_egc_unit, dbg_grcg_store;
   wire dbg_gr_owned, dbg_eg_owned;
-  // The page-coincidence probe's two page levels; this bench does not read them,
-  // but (.*) needs every port named.
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
-  // Tied off: the 200-line interleave's odd-line fetch-skip input (400-line traffic
-  // here; tb_pc9821_interleave_200 drives it).
   wire gfx_odd_line = 1'b0;
-  // ---- pc9821_memory_subsystem's DMA bus-master port, tied off (see the iobus block) ----
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;
-  wire [31:0] dma_snoop_addr;   // the DMA byte's post-map name, for the external snoop (unused here)
-  wire [31:0] dma_addr_nx = 32'd0;   // the DMAC's address load (idle here)
+  wire [31:0] dma_snoop_addr;
+  wire [31:0] dma_addr_nx = 32'd0;
   wire        dma_load    = 1'b0;
-  wire        dma_load_write = 1'b0;   // the loading byte's direction (pc9821_dmac mem_load_we)
+  wire        dma_load_write = 1'b0;
   wire [31:0] dma_din  = 32'd0;
   wire [3:0]  dma_be   = 4'd0;
   wire        dma_valid = 1'b0;
@@ -194,8 +139,6 @@ module tb_pc9821_rt_queue;
   wire        dma_ready, dma_resp_valid;
   wire [31:0] dma_dout;
 /* verilator lint_on UNUSEDSIGNAL */
-  // The GDC draw engine's visit (the GDC2 WRITE slice) is not this bench's subject: tied
-  // off, so the CPU side permanently owns the GVRAM port share.
   wire        gdc_mem_valid = 1'b0;
   wire        gdc_mem_write = 1'b0;
   wire        gdc_mem_route_egc = 1'b0;
@@ -208,12 +151,7 @@ module tb_pc9821_rt_queue;
   wire        gdc_mem_ready;
   wire        gdc_mem_resp;
   wire [31:0] gdc_mem_rdata;
-  // The PEGC view select (pc9821_crtc's mode2_256col):
-  // 0 = the pre-PEGC decode this bench drives; the PEGC arms are tb_pc9821_memmap_ref's.
   wire pegc_256 = 1'b0;
-  // PEGC packed scanout's fourth-requester port,
-  // tied off: pegc_256 is 0 here, so the packed fetch never runs and the fourth
-  // SDRAM requester stays idle (tb_pc9821_pegc_scanout drives this path).
   wire pegc_256e = 1'b0;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
@@ -225,19 +163,12 @@ module tb_pc9821_rt_queue;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
-  // Not the packed dot phase's subject here: the one-clk-early address is inert
-  // (tb_pc9821_pegc_scan_dot owns it).
   wire scan_dot_ce = 1'b0;
   wire scan_dot_act = 1'b1;
 
-  // The G3 gather session's qualifier/entries and the SDRAM geometry
-  // (pc9821_memory_subsystem's ports; (.*) binds them by name).
   wire        mem_gath;
   wire [440:0] mem_gath_extra;
   wire  [1:0] sdram_size = 2'd2;
-  // The plain-window client's ownership pulse (pc9821_memory_subsystem's dbg_pw_owned,
-  // added 2026-10-03 so the page-coincidence counter covers plain stores too). `.*` needs a
-  // matching net here; this bench does not read it.
   wire dbg_pw_owned;
 
   // 0x063C bank select into the 0xD8000 window: 0 = the IDE option ROM, the reset bank.
@@ -247,21 +178,15 @@ module tb_pc9821_rt_queue;
   // where 0xE0000-0xE7FFF is open bus (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b0;
 
+  wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
-  // THE GVRAM NOW READS THE SHARED BACKEND, so this bench's backend must answer a READ with a
-  // beat where every other route here answers only its own probe. pc9821_gvram's write-combining
-  // buffer reads the target word ONCE on a plane-window store miss (the three planes the store
-  // does not touch have to be carried into the merge), and a read miss prefetches up to
-  // `mem_burstcount` consecutive words, which src/memory/sdram.v answers with ONE BEAT PER WORD.
-  // The response is gated to the GVRAM's 256 KiB (gvram_base = pack_base + 1 MiB = 0x02080000, so
-  // bits [31:18] = 0x082), so the TRAM / mapped-RAM / line probes above keep driving
-  // mem_resp_valid themselves and this block never collides with them.
+  // The response is gated to the GVRAM's 256 KiB (gvram_base = pack_base + 1 MiB = 0x02100000, so
   reg [3:0] gv_rd_left = 4'd0;
-  reg [1:0] gv_rd_st   = 2'd0;   // 0 idle, 1 beating, 2 the one-cycle tail that drops the strobe
+  reg [1:0] gv_rd_st   = 2'd0;
   always @(posedge clk) begin
     case (gv_rd_st)
-      2'd0: if (mem_valid && mem_ready && !mem_write && (mem_addr[31:18] == 14'h082)) begin
+      2'd0: if (mem_valid && mem_ready && !mem_write && (mem_addr[31:18] == 14'h084)) begin
               mem_resp_valid <= 1'b1;
               mem_dout       <= 32'h0000_0000;
               gv_rd_st       <= (mem_burstcount <= 8'd1) ? 2'd2 : 2'd1;
@@ -281,9 +206,6 @@ module tb_pc9821_rt_queue;
   end
 
   integer errors = 0;
-  // Coverage evidence for the decode sweep: a sweep that never sees a route
-  // selected has proved nothing, so the sweep counts what it observed and the
-  // check after it fails if any route was never exercised.
   integer saw_tram = 0, saw_cg = 0, saw_open = 0, saw_gvram = 0;
   integer writes = 0;
   integer w0 = 0;
@@ -311,18 +233,11 @@ module tb_pc9821_rt_queue;
     end
   end
 
-  // THE GVRAM REACHES THE SHARED BACKEND AGAIN: its 256 KiB array is SDRAM-resident,
-  // so a plane store is observed at pc9821_gvram's D1 boundary rather than at the array's old
-  // port A, and mem_addr/mem_be on the backend are the same request one stage on.
   integer    gvram_writes = 0;
   reg [15:0] last_gvram_addr;
   reg [31:0] last_gvram_data;
-  reg [3:0]  last_gvram_lanes;  // the plain path's four byte enables, presented in ONE visit
-  reg [1:0]  last_gvram_plane;  // the plain path's plane byte lane
-  // The GVRAM's D1 accept, observed at the D1 boundary so the count is one per plane access
-  // whatever the SDRAM backend's latency. A plain plane-window access now presents the
-  // base word, the CPU's byte enables and the plane in ONE visit (the backend walks the lanes), so
-  // addr's low two bits are 0 and `lanes` carries what the old per-lane walk put in `be`.
+  reg [3:0]  last_gvram_lanes;
+  reg [1:0]  last_gvram_plane;
   always @(posedge clk) begin
     if (dut.u_gvram_arb.cc_ready && dut.u_gvram_arb.cc_write) begin
       gvram_writes     = gvram_writes + 1;
@@ -333,12 +248,6 @@ module tb_pc9821_rt_queue;
     end
   end
   // ==== ROUTE-OWNERSHIP MONITORS ====
-  // Whatever else changes, the mapper must never be told it was ACCEPTED while
-  // another route owns the request the backend is serving: it would then treat
-  // that route's completion as its own answer. The GVRAM was the historical firing
-  // of the old check here; its array is now SDRAM-resident and it reaches
-  // this backend again on its own ports, so it is an owner alongside the LOADER and
-  // the mapper, and the check below holds the LOADER half of that contract.
   always @(posedge clk) begin
     if (!reset) begin
       if (dut.map_ready && dut.loader_owns) begin
@@ -360,7 +269,6 @@ module tb_pc9821_rt_queue;
     end
   endtask
 
-  // The same bound for a GVRAM plane store, which no longer reaches the backend.
   integer gwn;
   task automatic wait_gvram_write(input integer base);
     begin
@@ -390,15 +298,11 @@ module tb_pc9821_rt_queue;
     end
   endtask
 
-  // The owed-beat sequence the accepts promised, and the delivery log.
   integer exp_n = 0;
   integer exp_burst [0:15];
   integer got_beats = 0;
   reg [31:0] got_tags [0:31];
 
-  // One mapped read, accepted within `guard` cycles (the early-ack backend: mem_ready
-  // is high while the request is presented and drops the cycle after the accept, so a
-  // held cpu_valid cannot be accepted twice).
   task automatic issue_read(input [31:0] addr, input [7:0] burst, input integer guard_lim,
                             input integer must_accept, output integer accepted);
     integer guard;
@@ -425,7 +329,6 @@ module tb_pc9821_rt_queue;
     end
   endtask
 
-  // One presented read that must stay REFUSED for `cycles` cycles (the back-pressure).
   task automatic expect_refused(input [31:0] addr, input [7:0] burst, input integer cycles);
     integer i;
     begin
@@ -442,7 +345,6 @@ module tb_pc9821_rt_queue;
     end
   endtask
 
-  // Deliver one response beat (tagged) and log what the CPU was answered.
   task automatic deliver_beat(input [31:0] tag);
     begin
       mem_dout = tag;
@@ -459,16 +361,12 @@ module tb_pc9821_rt_queue;
     end
   endtask
 
-  // The release-latency watch: `addr` is presented while beats are delivered; the
-  // accept must land within 2 cycles of the head's retire beat (the one this task is
-  // told is the retiring one). Returns the observed latency.
   integer release_latency;
   task automatic deliver_and_watch_release(input [31:0] tag, input [31:0] addr,
                                            input [7:0] burst, input is_retire);
     integer i, accepted, seen;
     begin
       @(negedge clk);
-      // the held read is presented alongside the beat
       cpu_addr = addr; cpu_burstcount = burst; cpu_be = 4'hF;
       cpu_write = 1'b0; cpu_line_read = 1'b0; cpu_valid = 1'b1;
       mem_ready = 1'b1;
@@ -513,10 +411,9 @@ module tb_pc9821_rt_queue;
     @(negedge clk);
     reset = 0;
 
-    // Bring the subsystem up the way tb_pc9821_memory_subsystem does: one pack word
-    // so rom_ready releases the CPU and the map route owns the backend.
     ioctl_download = 1;
     send_word(27'd0, 16'hBEEF);
+    send_word(27'h00F_FFFE, 16'hFFFF);
     repeat (2) @(posedge clk);
     ioctl_download = 0;
     repeat (3) @(posedge clk);
@@ -526,46 +423,33 @@ module tb_pc9821_rt_queue;
       errors = errors + 1;
     end
 
-    // ---- (1) THE FLOOD: five reads back-to-back, the response side withheld ----
-    // bursts 2,3,1,2,1 - non-trivial owed counts so a slot alias is visible in the
-    // read-back below. Pre-fix, the FOURTH accept's push fires the overflow $fatal;
-    // eight outstanding reads would alias the queue EMPTY and deadlock the CPU.
     issue_read(32'h0002_0000, 8'd2, 20, 1, acc);
     issue_read(32'h0002_0010, 8'd3, 20, 1, acc);
     issue_read(32'h0002_0020, 8'd1, 20, 1, acc);
     if (exp_n != 3) failq("flood phase accepted the wrong number of reads");
-    // No slot overwritten: the slots read back as the accepted mem_burstcount sequence.
     if ((dut.rt_beats[0] !== 8'd2) || (dut.rt_beats[1] !== 8'd3) || (dut.rt_beats[2] !== 8'd1))
       failq("rt_beats does not hold the accepted mem_burstcount sequence");
     if ((dut.rt_wr - dut.rt_rd) !== 3'd3)
       failq("the queue does not hold exactly 3 outstanding after 3 accepts");
-    // The fourth and fifth reads: REFUSED while three are outstanding.
     expect_refused(32'h0002_0030, 8'd2, 10);
     expect_refused(32'h0002_0040, 8'd1, 5);
 
-    // ---- (2)+(3): release at the retire, exactly-once delivery in accept order ----
-    // The head is R0 (2 beats). Its RETIRE is its second beat; the held read (R3,
-    // burst 2) must be accepted within 2 cycles of it.
-    deliver_beat(32'hD000_0000);                    // R0 beat 0 (rt_left 2 -> 1)
-    deliver_and_watch_release(32'hD000_0001, 32'h0002_0030, 8'd2, 1);  // R0 beat 1 = retire
+    deliver_beat(32'hD000_0000);
+    deliver_and_watch_release(32'hD000_0001, 32'h0002_0030, 8'd2, 1);
     if (release_latency > 2)
       failq("the held 4th read was not re-accepted within 2 cycles of the freeing beat");
-    // Three outstanding again (R1, R2, R3): the fifth read is refused...
     expect_refused(32'h0002_0040, 8'd1, 5);
-    // ...until R1 (3 beats) retires on its third beat.
     deliver_beat(32'hD100_0000);
     deliver_beat(32'hD100_0001);
-    deliver_and_watch_release(32'hD100_0002, 32'h0002_0040, 8'd1, 1);  // R1 beat 2 = retire
+    deliver_and_watch_release(32'hD100_0002, 32'h0002_0040, 8'd1, 1);
     if (release_latency > 2)
       failq("the held 5th read was not re-accepted within 2 cycles of the freeing beat");
 
-    // Everything still owed, in accept order: R2(1), R3(2), R4(1).
-    deliver_beat(32'hD200_0000);                    // R2 retire
+    deliver_beat(32'hD200_0000);
     deliver_beat(32'hD300_0000);
-    deliver_beat(32'hD300_0001);                    // R3 retire
-    deliver_beat(32'hD400_0000);                    // R4 retire
+    deliver_beat(32'hD300_0001);
+    deliver_beat(32'hD400_0000);
 
-    // ---- (3) exactly once, in accept order, and the queue drains to empty ----
     if (got_beats != 9)
       failq("the delivered beat count is not the owed count (5 reads, 9 beats)");
     if ((got_tags[0] !== 32'hD000_0000) || (got_tags[1] !== 32'hD000_0001) ||
@@ -588,7 +472,6 @@ module tb_pc9821_rt_queue;
     else $fatal(1, "TB_PC9821_RT_QUEUE: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog, as every bench in this tree carries.
   initial begin
     #20_000_000;
     $fatal(1, "TB_PC9821_RT_QUEUE: TIMEOUT");

@@ -1,19 +1,6 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GVRAM_CONTENTION: a CPU plane-window store completes while the scanout is fetching, because the two clients reach the planes on SEPARATE SDRAM requesters and the store must never wait on the scanout's line fetch -- the ITF's own boot code fills a whole 32 KiB plane with a rep stosd while the display fetches every line.
 //
-// The old contention was INSIDE pc9821_gvram: one shared client port served by an
-// arbiter whose fixed scanout priority could starve the CPU. The design removes the
-// sharing: the CPU's D1 accesses go on the memory_subsystem's mem_* requester and
-// the scanout's line fetch on the controller's fourth, so neither can hold the other
-// off. What is left to prove is that the CPU's client accesses still complete
-// promptly while the scanout issues a column every 8 clk_sys, which is what this
-// bench measures.
-//
-// The backend model reproduces the real store's shape: one transaction at a time, a
-// ready pulse at the accept, a read's data a few cycles later, and a byte-enabled
-// write. src/memory/sdram.v states its own timing ("T_RCD + CAS + 2*burst_cnt - 1
-// cycles from ACT to last data", sdram.v:7).
-//
 // The machine sets the requirement: on a real PC-9821 the CPU has the bus, and
 // the ITF's boot code (BANK4 file offset 0x007D writes port 0x68, 0x0118 sets
 // ES=0xA800, and 0x0128 is `rep stosd` with cx=0x2000 writing 0xFFFFFFFF across
@@ -55,10 +42,6 @@ module tb_pc9821_gvram_contention;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
 
-  // The GVRAM's two SDRAM requesters. The scanout and the CPU are on SEPARATE requesters now
-  //, so contention is the shared store + the model's single-transaction arbiter, which is
-  // the round-robin the controller runs.
-
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(100_000_000)) dut (
       .clk(clk), .reset(reset),
       .access_page(access_page),
@@ -78,12 +61,7 @@ module tb_pc9821_gvram_contention;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  // The backend model: a real accept latency, one transaction at a time, shared storage, and a
-  // byte-enabled write (so a one-plane store preserves the other lanes).
-
   // ==== STIMULUS ====
-  // The DUT is driven inline in the run block below; the helpers above are its
-  // two verbs - issue one CPU dword store, and deliver one scanout line tick.
 
   // ==== CHECKS ====
   integer errors = 0;
@@ -94,13 +72,6 @@ module tb_pc9821_gvram_contention;
     end
   endtask
 
-  // Issue one CPU dword store and return how many cycles it took to be accepted.
-  // A store needs four client-port accesses (one per enabled byte lane), so under
-  // contention the whole store is what must get through, not one access.
-  // A store is COMPLETE ON THE ACCEPT: z486's memory.sv completes an external write on
-  // `ready` and consumes `resp_valid` only for a read, so no response strobe follows a store
-  //. The request is released in the accept cycle, as z486 releases it -- holding it
-  // one cycle longer would present a second, identical access.
   localparam integer STORE_LIMIT = 4000;
   integer took;
   reg  [1:0] st_plane = 2'd0;
@@ -132,7 +103,6 @@ module tb_pc9821_gvram_contention;
         cpu_valid = 0; cpu_write = 0;
         disable cpu_store_timed;
       end
-      // The store completed on this accept. Release the request now, in the accept cycle.
       @(negedge clk);
       cpu_valid = 0;
       cpu_write = 0;
@@ -141,8 +111,6 @@ module tb_pc9821_gvram_contention;
     end
   endtask
 
-  // Deliver one scanout line: the tick starts a fetch of 80 columns, which the
-  // fetcher paces at one issue every 8 clk_sys.
   task automatic scan_line(input [14:0] base);
     begin
       @(negedge clk);
@@ -162,22 +130,15 @@ module tb_pc9821_gvram_contention;
     reset = 0;
     repeat (4) @(posedge clk);
 
-    // ---- CONTROL: with the scanout OFF, a store completes promptly. If this
-    // fails the bench is measuring the wrong thing, so it runs first.
     st_plane = 2'd0; st_off = 15'h0010; st_data = 32'hA5A5_5A5A; st_be = 4'hF;
     cpu_store_timed;
     if (took > 400)
       fail("CONTROL: a store with the scanout idle took longer than 400 cycles");
     $display("  control: a store with the scanout idle took %0d cycles", took);
 
-    // ---- THE CHECK: with the scanout fetching, the SAME store must still get
-    // through. The scanout issues a column every 8 clk_sys and needs 80 of them
-    // per line, so it wants the port for 640 cycles of every line; a fair arbiter
-    // leaves the CPU most of the rest, and four client accesses fit in a few tens
-    // of cycles. A store that cannot be accepted at all is the defect.
     scan_enable = 1;
     scan_line(15'h0000);
-    repeat (40) @(posedge clk);          // let the fetch be well under way
+    repeat (40) @(posedge clk);
 
     st_plane = 2'd0; st_off = 15'h0020; st_data = 32'h5A5A_A5A5; st_be = 4'hF;
     cpu_store_timed;
@@ -186,8 +147,6 @@ module tb_pc9821_gvram_contention;
     else
       $display("  contention: a store with the scanout fetching took %0d cycles", took);
 
-    // Run a burst -- the shape the ITF's rep stosd makes -- and require every one
-    // to complete. One slow store is the bug; a burst is what the boot does.
     for (i = 0; i < 16; i = i + 1) begin
       st_plane = 2'd0; st_off = 15'h0040 + i[14:0]; st_data = 32'hFFFF_FFFF; st_be = 4'hF;
     cpu_store_timed;
@@ -198,7 +157,6 @@ module tb_pc9821_gvram_contention;
     end
     $display("  burst: 16 back-to-back stores issued under contention");
 
-    // A line tick mid-burst must not lose the guest either.
     scan_line(15'h0080);
     st_plane = 2'd1; st_off = 15'h0030; st_data = 32'h1234_5678; st_be = 4'hF;
     cpu_store_timed;

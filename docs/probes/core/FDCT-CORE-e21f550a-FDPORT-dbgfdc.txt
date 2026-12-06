@@ -1,0 +1,153 @@
+# --dbg-fdc capture of XE10N /FDPORT on the core (build e21f550a4 with --dbg-fdc), XAUTO kit, a D88 in drive 1.
+# Decoded by tools/decode_dbglog.py --fdc (8854 floppy records, 0 LOST); time is the instrument's 10 us clock from the core load.
+# The probe's result rows of the same run (FDPORT.TXT):
+#   X FDPORT MC0 be=03 irr_pre=10 rises_off=0 rises_on=0 t_ir11=- t_ir10=- irr_on=10 sis=80FF irr_end=10
+#   X FDPORT MC4 be=07 irr_pre=10 rises_off=0 rises_on=2 t_ir11=135387 t_ir10=- irr_on=18 sis=C000,80FF irr_end=10
+#   STATE FDPORT imr_s=75 bda0480=DB bda0485=6D msr=80 p00be=FB bufparas=4000
+# The same run without a floppy: MC4 rises_on=0 sis=80FF, STATE bda0485=72.
+
+## A. The BIOS's last floppy command of the first boot, then its motor-off countdown on the VFO timer (0x94 bit 0 TTRG, bit 2 TMSK)
+   18.02140s  FDC WR 0094 <- 09
+   18.02140s  FDC WR 0094 <- 0c
+   18.02141s  FDC WR 0094 <- 08
+   18.02141s  FDC RD 00BE -> fb
+   18.02141s  FDC RD 0094 -> 44
+   18.02141s  FDC WR 04BE <- 20
+   18.02141s  FDC RD 04BE -> fe
+   18.02141s  FDC RD 00BE -> fb
+   18.02141s  FDC RD 0094 -> 44
+   18.02142s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   18.02142s  FDC WR 92 <- 0a  [.. PARAM/-]
+   18.02142s  FDC MSR    -> 90  (after 1 read(s) of the previous value)
+   18.02142s  FDC WR 92 <- 01  [.. EXEC/-]
+   18.02145s  FDC IRQ RISE   [I. RESULT/-]
+   18.02147s  FDC MSR    -> d0  (after 0 read(s) of the previous value)
+   18.02147s  FDC RD 92 -> 49  [I. RESULT/-]
+   18.02148s  FDC RD 92 -> 00  [I. RESULT/-]
+   18.02148s  FDC RD 92 -> 00  [I. RESULT/-]
+   18.02148s  FDC RD 92 -> 16  [I. RESULT/-]
+   18.02148s  FDC RD 92 -> 00  [I. RESULT/-]
+   18.02148s  FDC RD 92 -> 01  [I. RESULT/-]
+   18.02149s  FDC RD 92 -> 03  [.. IDLE/-]
+   18.02149s  FDC IRQ FALL   [.. IDLE/-]
+   18.02149s  FDC MSR    -> 80  (after 7 read(s) of the previous value)
+   18.02151s  FDC WR 92 <- 08  [.. RESULT/-]
+   18.02151s  FDC MSR    -> d0  (after 2 read(s) of the previous value)
+   18.02151s  FDC RD 92 -> 80  [.. IDLE/-]
+   18.02151s  FDC WR 0094 <- 09
+   18.02151s  FDC WR 0094 <- 0c
+   18.02153s  FDC RD 00BE -> fb
+   18.02155s  FDC RD 00BE -> fb
+   18.02156s  FDC RD 00BE -> fb
+   18.02157s  FDC RD 00BE -> fb
+   18.02161s  FDC RD 00BE -> fb
+   18.02162s  FDC RD 00BE -> fb
+   18.02163s  FDC RD 00BE -> fb
+   18.02165s  FDC RD 00BE -> fb
+   18.11211s  FDC IRQ RISE   [I. IDLE/-]
+   18.11214s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   18.11214s  FDC WR 92 <- 08  [I. RESULT/-]
+   18.11214s  FDC MSR    -> d0  (after 1 read(s) of the previous value)
+   18.11214s  FDC RD 92 -> 80  [I. IDLE/-]
+   18.11215s  FDC WR 0094 <- 0d
+   18.11215s  FDC IRQ FALL   [.. IDLE/-]
+   18.11215s  FDC WR 0094 <- 0c
+   18.20275s  FDC IRQ RISE   [I. IDLE/-]
+   18.20277s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   18.20277s  FDC WR 92 <- 08  [I. RESULT/-]
+   18.20277s  FDC MSR    -> d0  (after 1 read(s) of the previous value)
+   18.20277s  FDC RD 92 -> 80  [I. IDLE/-]
+   18.20278s  FDC WR 0094 <- 0d
+   18.20278s  FDC IRQ FALL   [.. IDLE/-]
+   18.20278s  FDC WR 0094 <- 0c
+   ... the same 8 lines every 90.6 ms ...
+
+## B. The probe: STATE read, SIS drain, MC0 (0xBE <- 03), MC4 (0xBE <- 07), the motor handed back (0x94 <- 09, 0C)
+   23.23596s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   23.23596s  FDC WR 92 <- 08  [I. RESULT/-]
+   23.23596s  FDC MSR    -> d0  (after 1 read(s) of the previous value)
+   23.23597s  FDC RD 92 -> 80  [I. IDLE/-]
+   23.23597s  FDC WR 0094 <- 0d
+   23.23597s  FDC IRQ FALL   [.. IDLE/-]
+   23.23597s  FDC WR 0094 <- 0c
+   23.25770s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   23.25773s  FDC RD 00BE -> fb
+   23.26502s  FDC RD 00BE -> fb
+   23.26502s  FDC RD 00BE -> fb
+   23.29247s  FDC RD 00BF -> ff
+   23.29247s  FDC RD 00BF -> ff
+   23.31777s  FDC MSR    -> ff  (after 6 read(s) of the previous value)
+   23.31777s  FDC MSR    -> 80  (after 1 read(s) of the previous value)
+   23.32657s  FDC IRQ RISE   [I. IDLE/-]
+   23.34281s  FDC RD 92 -> ff  [I. IDLE/-]
+   23.34281s  FDC RD 92 -> ff  [I. IDLE/-]
+   23.37194s  FDC RD 00CC -> ff
+   23.37194s  FDC RD 00CC -> ff
+   23.39736s  FDC RD 04BE -> fe
+   23.39737s  FDC RD 04BE -> fe
+   23.41386s  FDC WR 92 <- 08  [I. RESULT/-]
+   23.41390s  FDC MSR    -> d0  (after 14 read(s) of the previous value)
+   23.41391s  FDC RD 92 -> 80  [I. IDLE/-]
+   23.41392s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   23.41393s  FDC WR 00BE <- 03
+   23.41393s  FDC WR 0094 <- 00
+   23.41393s  FDC IRQ FALL   [.. IDLE/-]
+   24.41395s  FDC WR 0094 <- 08
+   25.41397s  FDC WR 92 <- 08  [.. RESULT/-]
+   25.41401s  FDC MSR    -> d0  (after 1 read(s) of the previous value)
+   25.41402s  FDC RD 92 -> 80  [.. IDLE/-]
+   25.41403s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   25.42309s  FDC WR 92 <- 08  [.. RESULT/-]
+   25.42313s  FDC MSR    -> d0  (after 1 read(s) of the previous value)
+   25.42313s  FDC RD 92 -> 80  [.. IDLE/-]
+   25.42315s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   25.42315s  FDC WR 00BE <- 07
+   25.42315s  FDC WR 0094 <- 00
+   26.42317s  FDC WR 0094 <- 08
+   26.42317s  FDC IRQ RISE   [I. IDLE/-]
+   27.42319s  FDC WR 92 <- 08  [.. RESULT/-]
+   27.42319s  FDC IRQ FALL   [.. RESULT/-]
+   27.42323s  FDC MSR    -> d0  (after 1 read(s) of the previous value)
+   27.42323s  FDC RD 92 -> c0  [.. RESULT/-]
+   27.42325s  FDC RD 92 -> 00  [.. IDLE/-]
+   27.42327s  FDC MSR    -> 80  (after 1 read(s) of the previous value)
+   27.42327s  FDC WR 92 <- 08  [.. RESULT/-]
+   27.42331s  FDC MSR    -> d0  (after 1 read(s) of the previous value)
+   27.42331s  FDC RD 92 -> 80  [.. IDLE/-]
+   27.42333s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   27.42386s  FDC WR 00BE <- 03
+   27.42411s  FDC WR 92 <- 08  [.. RESULT/-]
+   27.42415s  FDC MSR    -> d0  (after 1 read(s) of the previous value)
+   27.42415s  FDC RD 92 -> 80  [.. IDLE/-]
+   27.42417s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   27.42418s  FDC WR 92 <- 08  [.. RESULT/-]
+   27.42422s  FDC MSR    -> d0  (after 2 read(s) of the previous value)
+   27.42422s  FDC RD 92 -> 80  [.. IDLE/-]
+   27.42423s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   27.43424s  FDC WR 0094 <- 09
+   27.43424s  FDC WR 0094 <- 0c
+   27.52484s  FDC IRQ RISE   [I. IDLE/-]
+   27.52487s  FDC WR 92 <- 08  [I. RESULT/-]
+   27.52487s  FDC MSR    -> d0  (after 2 read(s) of the previous value)
+   27.52487s  FDC RD 92 -> 80  [I. IDLE/-]
+   27.52488s  FDC WR 0094 <- 0d
+   27.52488s  FDC IRQ FALL   [.. IDLE/-]
+   27.52488s  FDC WR 0094 <- 0c
+   ... the countdown again; reboot at 28.22 ...
+
+## C. The second boot's countdown ends: the 150th timer service after its last 0x94 <- 09 (39.68817 s) stops the motor
+   53.19211s  FDC IRQ RISE   [I. IDLE/-]
+   53.19214s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   53.19214s  FDC WR 92 <- 08  [I. RESULT/-]
+   53.19214s  FDC MSR    -> d0  (after 1 read(s) of the previous value)
+   53.19214s  FDC RD 92 -> 80  [I. IDLE/-]
+   53.19214s  FDC WR 0094 <- 0d
+   53.19214s  FDC IRQ FALL   [.. IDLE/-]
+   53.19214s  FDC WR 0094 <- 0c
+   53.28274s  FDC IRQ RISE   [I. IDLE/-]
+   53.28277s  FDC MSR    -> 80  (after 0 read(s) of the previous value)
+   53.28277s  FDC WR 92 <- 08  [I. RESULT/-]
+   53.28277s  FDC MSR    -> d0  (after 1 read(s) of the previous value)
+   53.28277s  FDC RD 92 -> 80  [I. IDLE/-]
+   53.28277s  FDC WR 0094 <- 00
+   53.28277s  FDC IRQ FALL   [.. IDLE/-]

@@ -1,19 +1,7 @@
 `timescale 1ns / 1ps
 
-// tb_pc9821_raster_reset_geom - a reset taken on a guest raster larger than the power-on one
-// does not run the position counter away.
-//
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_RASTER_RESET_GEOM: with the reset path wired as pc9821_system wires it (reset_req through pc9821_reset_align, the three-stage synchroniser, a reset-copy stage, pc9821_raster_reseed, the real pc9821_dot_ce at 90 MHz and pc9821_crtc), a guest raster LARGER than the power-on block - a 550-line frame (the hand-built block {10 4e 47 25 07 14 e0 a1}) and an 896-dot line (defsyncm15 {10 4e 07 25 0d 0f c8 94}, x = 112) - followed by a held machine reset (the keyboard combo, two frames) and by an OSD-style one-clock reset keeps the raster position counter inside the larger of the two rasters on every clock (vline below 550 and hdot below 896), the frame in which the reset is taken on the 550-line raster is no longer than the 550-line frame, and on the guest's first clock out of every reset the counter is at 0,0 and the dot accumulator at 0 (NP2kai pccore_reset's restart), so a counter that is not re-seeded when the reset drops the geometry to the power-on block - and runs on to 1023 before it can wrap - fails here.
-//
-// Expected values: the geometries are NP2kai's gdc_updateclock() figures for those blocks
-// (tb_pc9821_gdc_sync_raster cases 2 and 3: 848 x 550 and 896 x 400; the power-on defsyncm24 is
-// 848 x 440, NP2kai io/gdc.c:42); the dot enable is 400/19 MHz from 90 MHz (pc9821_dot_ce), a dot
-// every 4.275 clocks, so the 550-line frame is 848 x 550 x 4.275 = 1 993 860 clocks and the
-// 896-dot frame 896 x 400 x 4.275 = 1 532 160. The power-on block's own frame is 1 595 088.
-// FAIL-FIRST: before the counter is re-seeded on the reset's first clock, the reset taken on the
-// 550-line frame lets vline run 550..1023 (about 38 ms with no VSYNC) and the 896-dot one lets
-// hdot run 896..1023.
 
 module tb_pc9821_raster_reset_geom;
 
@@ -56,8 +44,7 @@ module tb_pc9821_raster_reset_geom;
   // ==== CHECKS ====
   integer errors = 0;
   integer hmax = 0, vmax = 0;
-  integer lim_h = 848, lim_v = 440;      // the larger raster of the case in progress
-  // the counter stays inside the larger raster on every clock
+  integer lim_h = 848, lim_v = 440;
   always @(posedge clk_sys) if (!platform) begin
     if (integer'(crtc.hdot) > hmax) hmax = integer'(crtc.hdot);
     if (integer'(crtc.vline) > vmax) vmax = integer'(crtc.vline);
@@ -68,11 +55,6 @@ module tb_pc9821_raster_reset_geom;
       errors = errors + 1;
     end
   end
-  // the frame the reset is taken in: VSYNC-to-VSYNC, no longer than the 550-line frame. Checked on
-  // the 550-line case only: there the guest's VSYNC (line 500) is later than the power-on one (407),
-  // so the frame that crosses the reset is shorter than either; defsyncm15's VSYNC rises on line
-  // 215, so its crossing frame is 185 of its lines plus 407 power-on ones (about 2 184 000 clocks)
-  // by geometry alone, and that case is judged by the counter bound above.
   reg frame_chk = 1'b0;
   wire vs = !vs_out;
   reg  old_vs = 0;
@@ -95,7 +77,6 @@ module tb_pc9821_raster_reset_geom;
       end
     end
   end
-  // the guest's first clock out of each machine reset
   reg rst_q_d = 1'b1;
   integer starts = 0;
   always @(posedge clk_sys) begin
@@ -131,7 +112,6 @@ module tb_pc9821_raster_reset_geom;
   endtask
 
   initial begin
-    // the core load: platform reset, Main's reset bit while the pack loads, then the guest
     req = 1'b1;
     repeat (20) @(posedge clk_sys);
     platform = 1'b0;
@@ -141,26 +121,25 @@ module tb_pc9821_raster_reset_geom;
     req = 1'b0;
     repeat (2 * FRAME_CLK) @(posedge clk_sys);
     for (c = 0; c < 2; c = c + 1) begin
-      if (c == 0) begin   // 550 lines (tb_pc9821_gdc_sync_raster case 3)
+      if (c == 0) begin
         sb[0] = 8'h10; sb[1] = 8'h4e; sb[2] = 8'h47; sb[3] = 8'h25;
         sb[4] = 8'h07; sb[5] = 8'h14; sb[6] = 8'he0; sb[7] = 8'hA1;
         lim_h = 848; lim_v = 550;
         frame_chk = 1'b1;
-      end else begin      // defsyncm15, x = 112 (case 2)
+      end else begin
         sb[0] = 8'h10; sb[1] = 8'h4e; sb[2] = 8'h07; sb[3] = 8'h25;
         sb[4] = 8'h0d; sb[5] = 8'h0f; sb[6] = 8'hc8; sb[7] = 8'h94;
         lim_h = 896; lim_v = 440;
         frame_chk = 1'b0;
       end
       for (r = 0; r < 2; r = r + 1) begin
-        // the guest programs its raster; give it three frames to land and run
         write_sync;
         repeat (3 * FRAME_CLK + 4321 * (r + 1)) @(posedge clk_sys);
-        if (r == 0) begin                  // a held request (the keyboard combo)
+        if (r == 0) begin
           req = 1'b1;
           repeat (2 * FRAME_CLK + 999) @(posedge clk_sys);
           req = 1'b0;
-        end else begin                     // the OSD's one-clock pulse
+        end else begin
           req = 1'b1;
           @(posedge clk_sys);
           req = 1'b0;

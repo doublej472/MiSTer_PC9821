@@ -1,0 +1,59 @@
+# PCMVOL2 on the Xe10 with the second PC-9801-86 board: the 0xA466 line selects against each source
+#   transcript: docs/probes/PCMVOL2-XE10-B2.TXT (PCMVOL2.COM sha256 1f904486, kit 8; the binary the core
+#   ran for docs/probes/core/PCMVOL2-CORE-9bebcb59-s8.TXT; pcmvol2_decode.py --check: 153 segments match)
+#   recording: the board's line out, unprocessed, 44100 Hz s16 stereo (sha256 1bb480aeba52f2813d895fbf41438f52a37558f6cafe15365635ee03b28fa62c, 221.681 s); not
+#   committed. Peaks: L -2.80 dBFS, R -2.91 dBFS (no clipping).
+#   Produced by: python3 tools/hwprobe/pcmvol/pcmvol2_decode.py docs/probes/PCMVOL2-XE10-B2.TXT <recording>
+#
+# THE RHY COLUMNS AND ROWS ARE INVALID: the rhythm did not sound in this run. Its references read
+# about -80 dBFS with spreads of 3-12 dB, the silence floor (the core's run of the same binary plays
+# them at -24.89 dBFS). The same holds for every plain-DOS SNDTEST run on this machine (no rhythm
+# transient in docs/probes/SNDTEST-XE10-PCM.TXT's recording, none in xe10/sndtest.wav of
+# docs/probes/SNDTEST-balance-2026-09-25.txt), while the run after a sound driver had loaded
+# (xe10-pmd/sndtest.wav there) played every drum: the board's rhythm needs an enable that plain DOS
+# does not give it (todo item 298). The FM, SSG and PCM rows are valid.
+
+## recording 1bb480ae (221.681 s)
+   alignment: 31 onsets, recorder clock -229 ppm against the ARTIC, worst onset residual 28.0 ms
+   PCM references: L -2.94 dBFS (spread 0.000), R -3.25 dBFS (spread 0.000)
+   FM  references: L -18.37 dBFS (spread 0.012), R -18.61 dBFS (spread 0.011)
+   SSG references: L -28.28 dBFS (spread 0.010), R -28.51 dBFS (spread 0.010)
+   RHY references: L -81.25 dBFS (spread 3.195), R -77.30 dBFS (spread 9.193)
+
+## select 000 (0xA466 <- 0v): each source against its own references, dB
+   model = the L/R mean; tol = the larger of half |L-R| and the repeats' sd (FM: two passes); margin = over the silence floor at that source's frequency (RHY: broadband RMS)
+byte         FM L / R / model (n) margin          SSG L / R / model margin          RHY L / R / model margin
+01      -0.930   -0.923   -0.926 (2)  98.1  -0.929   -0.922   -0.926 (1)  87.4  -0.443   +6.316   +2.937 (1)   0.8
+02      -2.055   -2.042   -2.048 (2)  96.9  -2.054   -2.040   -2.047 (1)  86.3  +3.145  +12.399   +7.772 (1)   4.4
+03      -3.449   -3.428   -3.438 (2)  95.5  -3.447   -3.426   -3.437 (1)  84.9  +6.622  +16.217  +11.419 (1)   7.9
+04      -5.233   -5.203   -5.218 (2)  93.8  -5.231   -5.201   -5.216 (1)  83.1  +9.934  +16.563  +13.248 (1)  10.6
+05      -7.337   -7.298   -7.318 (2)  91.7  -7.335   -7.294   -7.315 (1)  81.1 +12.733  +18.923  +15.828 (1)  13.4
+06      -9.595   -9.547   -9.571 (2)  89.4  -9.593   -9.545   -9.569 (1)  78.8 +14.480  +20.298  +17.389 (1)  15.1
+07     -12.096  -12.041  -12.069 (2)  86.9 -12.096  -12.038  -12.067 (1)  76.3 +14.280  +17.986  +16.133 (1)  16.0
+08     -14.994  -14.931  -14.962 (2)  84.0 -14.993  -14.933  -14.963 (1)  73.4 +15.741  +19.181  +17.461 (1)  17.5
+09     -18.039  -17.970  -18.004 (2)  81.0 -18.038  -17.970  -18.004 (1)  70.4 +16.441  +19.695  +18.068 (1)  18.2
+0A     -21.053  -20.980  -21.017 (2)  77.9 -21.050  -20.981  -21.016 (1)  67.4 +15.708  +18.275  +16.992 (1)  18.2
+0B     -24.160  -24.083  -24.122 (2)  74.8 -24.153  -24.082  -24.117 (1)  64.3 +16.514  +18.980  +17.747 (1)  19.0
+0C     -27.531  -27.448  -27.490 (2)  71.5 -27.528  -27.460  -27.494 (1)  60.9 +16.734  +19.142  +17.938 (1)  19.2
+0D     -36.030  -35.690  -35.860 (2)  63.0 -36.025  -35.672  -35.849 (1)  52.7 +16.240  +18.442  +17.341 (1)  19.1
+0E     -62.454  -62.210  -62.332 (2)  36.5 -62.397  -62.375  -62.386 (1)  26.0 +16.709  +18.998  +17.853 (1)  19.5
+0F     -86.280  -84.378  -85.329 (2)  12.4 -87.840  -83.922  -85.881 (1)   2.4 +16.474  +18.895  +17.685 (1)  19.3
+   PCM at 08: L +0.000 R +0.000 dB
+   PCM at 0F: L +0.000 R +0.000 dB
+
+## the other selects at attenuation 8 and F: the L/R mean against each source's references, dB
+byte          FM       SSG       RHY       PCM  max |L-R|
+28        -0.000    +0.000    -5.574        --      6.138
+2F        +0.000    +0.002    -5.475    +0.000      6.132
+48        +0.000    +0.002   +13.945        --      4.787
+4F        +0.000    +0.003   +16.178    -0.000      3.974
+68        +0.000    +0.000    -2.605        --      3.272
+6F        +0.000    +0.000    -2.503    +0.000      3.289
+88        -0.000    -0.000    -2.614        --      3.190
+8F        -0.000    -0.000    -2.620    +0.000      3.208
+A8        -0.000    +0.000   +21.010        --      7.795
+AF        -0.000    -0.000   +23.329        --      7.511
+C8        -0.000    -0.000    +6.604        --      5.683
+CF        +0.000    -0.000    +0.060    +0.000      0.054
+E8        -0.000    +0.000    -0.031        --      0.019
+EF        +0.000    +0.000    +0.069    +0.000      0.120

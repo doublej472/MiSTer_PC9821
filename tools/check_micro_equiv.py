@@ -11,7 +11,8 @@ tools/check_seq_equiv.py --pair template and is skipped here.
 A file may also prove the REAL source text rather than a copy of it: a line
 `// SPAN: <path> | <start text> | <end text>` pastes the source lines from the first one
 containing <start text> through the next one containing <end text> (e.g. a function and the
-localparams it reads) in place of the harness's `// SPAN-HERE` line.
+localparams it reads) in place of the harness's `// SPAN-HERE` line. Several SPAN lines fill as
+many `// SPAN-HERE` lines, in order.
 
   python3 tools/check_micro_equiv.py [--selftest]
 """
@@ -26,14 +27,16 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def expand(text):
-    m = re.search(r"^// SPAN: (.*?) \| (.*?) \| (.*?)$", text, re.M)
-    if not m:
+    spans = re.findall(r"^// SPAN: (.*?) \| (.*?) \| (.*?)$", text, re.M)
+    if not spans:
         return text
-    lines = open(os.path.join(REPO, m.group(1).strip())).read().splitlines()
-    a = next(i for i, ln in enumerate(lines) if m.group(2) in ln)
-    b = next(i for i in range(a, len(lines)) if m.group(3) in lines[i])
-    assert text.count("// SPAN-HERE") == 1, "SPAN needs exactly one // SPAN-HERE"
-    return text.replace("// SPAN-HERE", "\n".join(lines[a:b + 1]))
+    assert text.count("// SPAN-HERE") == len(spans), "each SPAN needs its own // SPAN-HERE"
+    for path, start, end in spans:
+        lines = open(os.path.join(REPO, path.strip())).read().splitlines()
+        a = next(i for i, ln in enumerate(lines) if start in ln)
+        b = next(i for i in range(a, len(lines)) if end in lines[i])
+        text = text.replace("// SPAN-HERE", "\n".join(lines[a:b + 1]), 1)
+    return text
 
 
 def prove(text):
@@ -51,10 +54,10 @@ def main():
     bad = 0
     for f in files:
         raw = open(f).read()
-        if "PAIR_MOD" in raw:   # a tools/check_seq_equiv.py --pair template, not a mismatch proof
+        if "PAIR_MOD" in raw:
             print("%-28s %s" % (os.path.basename(f), "SKIP (check_seq_equiv --pair template)"))
             continue
-        text = expand(raw)   # a PLANT may then target the pasted source text too
+        text = expand(raw)
         ok = prove(text)
         print("%-28s %s" % (os.path.basename(f), "PROVEN" if ok else "FAILED"))
         bad += not ok

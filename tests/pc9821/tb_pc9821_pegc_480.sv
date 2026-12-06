@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_PEGC_480: the PC-9821 256-colour 640x480 mode the Windows 95 PC-9821 display driver sets displays a packed 640x480x8 frame correctly on the 31 kHz raster: with clk_sys at 90 MHz (the shipped clock), the real pc9821_dot_ce (31 kHz dot clock), pc9821_crtc, pc9821_gdc2, pc9821_pegc_scan behind the real sdram_sync_bridge and src/memory/sdram.v (port 3) and pc9821_video_mixer wired as pc9821_system wires them, programmed through the GDC and mode ports with the firmware's 640x480 rows (INT 18h AH=30h BH=0x31: master SYNC 10 4E 4B 0C 03 0B DB 95 = 800 x 525 with AL 475, slave SYNC 02 4E 4B 0C 83 06 E0 95 = AL 480, slave PITCH 80, SCROLL 00 00 F0 7F, the 5 MHz clock 0x6A 0x83/0x85 - Xe10 BANK3@0x1E25-0x1E4D and 0x1F8E-0x1FA7, the same bytes as NP2kai bios/bios18.c gdcmastersync[4]/gdcslavesync[1]) and then the driver's own sequence (PEGCV8.DRV: 0x6A 07/21/69, slave PITCH 0x80, START), every one of the 307,200 active dots of a whole frame - all 480 lines - is the 256-colour palette entry of the packed byte at line*1024 + dot of the store (NP2kai vram/makegrex.c: the stride is PITCH words of 8 bytes at 5 MHz, `if (!(gdc.clock & 0x80)) mg.pitch <<= 1; mg.pitch &= 0xfe`, and the driver's own 0x0400-byte pitch), the displayed area is 480 lines a frame although the master's block has 475 (NP2kai dispsync_renewalvertical `scrnymax = MAX(grphymax, textymax)`) with the VSYNC still at the master's line 486 and 525 lines a frame, the frame holds while a saturating CPU cache-line stream competes for the SDRAM, and every packed line fetch completes inside the 31 kHz line (800 dots, 2860 clk_sys at 90 MHz), with every port-3 request held, payload unchanged, until the controller takes it (the bridge's contract, which a line tick during the mode set broke at 90 MHz before pc9821_pegc_scan deferred its restart); then, with the GDC clock returned to 2.5 MHz (0x6A 0x82/0x84) and slave PITCH 0x28, the doubled stride (0x50 units of 8 bytes, NP2kai makegrex.c) shows every one of the 307,200 dots of a frame re-stored at line*640 + dot; the read-backs of the state touched answer: the FF2 clock/256/256E latch bits on pc9821_crtc's gdc_ff2_state bus (the bits the 0x9A0 query reads; the query's own decode is not in this bench), and the slave's 0xA2 after PITCH (0xFF: PITCH queues no read-back, NP2kai gdc_ia2). FAIL-FIRST (each a recorded mutant of the shipped change): with the packed stride taken from the SCROLL im bit over a constant 40-word PITCH (the pre-change walk) 304,832 of the 307,200 dots are wrong, and so with the PITCH byte dropped; with the 5 MHz clock ignored (PITCH 0x80 doubled and masked to a stride of 0) 305,920; with the 2.5 MHz PITCH left undoubled the second leg shows 304,960 wrong; with the walker stepping on the line parity alone it misses the wrap of this ODD 525-line frame and shows every line below row 1 one raster line late (305,920 wrong - the 31 kHz 449-line block has the same odd wrap); and with the displayed lines limited to the master's window the frame shows 475 lines (304,000 dots).
+// TB_PC9821_PEGC_480: the PC-9821 256-colour 640x480 mode the Windows 95 PC-9821 display driver sets displays a packed 640x480x8 frame correctly on the 31 kHz raster: with clk_sys at 90 MHz (the shipped clock), the real pc9821_dot_ce (31 kHz dot clock), pc9821_crtc, pc9821_gdc2, pc9821_pegc_scan behind the real sdram_sync_bridge and src/memory/sdram.v (port 3) and pc9821_video_mixer wired as pc9821_system wires them, programmed through the GDC and mode ports with the firmware's 640x480 rows (INT 18h AH=30h BH=0x31: master SYNC 10 4E 4B 0C 03 0B DB 95 = 800 x 525 with AL 475, slave SYNC 02 4E 4B 0C 83 06 E0 95 = AL 480, slave PITCH 80, SCROLL 00 00 F0 7F, the 5 MHz clock 0x6A 0x83/0x85 - Xe10 BANK3@0x1E25-0x1E4D and 0x1F8E-0x1FA7, the same bytes as NP2kai bios/bios18.c gdcmastersync[4]/gdcslavesync[1]) and then the driver's own sequence (PEGCV8.DRV: 0x6A 07/21/69, slave PITCH 0x80, START), every one of the 307,200 active dots of a whole frame - all 480 lines - is the 256-colour palette entry of the packed byte at line*1024 + dot of the store (NP2kai vram/makegrex.c: the stride is PITCH words of 8 bytes at 5 MHz, `if (!(gdc.clock & 0x80)) mg.pitch <<= 1; mg.pitch &= 0xfe`, and the driver's own 0x0400-byte pitch), the displayed area is 480 lines a frame although the master's block has 475 (NP2kai dispsync_renewalvertical `scrnymax = MAX(grphymax, textymax)`) with the VSYNC still at the master's line 486 and 525 lines a frame, the frame holds while a saturating CPU cache-line stream competes for the SDRAM, and every packed line fetch completes inside the 31 kHz line (800 dots, 2860 clk_sys at 90 MHz), with every port-3 request held, payload unchanged, until the controller takes it (the bridge's contract, which a line tick during the mode set broke at 90 MHz before pc9821_pegc_scan deferred its restart); then, with the GDC clock returned to 2.5 MHz (0x6A 0x82/0x84) and slave PITCH 0x28, the doubled stride (0x50 units of 8 bytes, NP2kai makegrex.c) shows every one of the 307,200 dots of a frame re-stored at line*640 + dot; the read-backs of the state touched answer: the FF2 clock/256/256E latch bits on pc9821_crtc's gdc_ff2_state bus (the bits the 0x9A0 query reads; the query's own decode is not in this bench), and the slave's 0xA2 after PITCH (0xFF: PITCH queues no read-back, NP2kai gdc_ia2). FAIL-FIRST (each a mutant of the shipped change): with the packed stride taken from the SCROLL im bit over a constant 40-word PITCH (the pre-change walk) 304,832 of the 307,200 dots are wrong, and so with the PITCH byte dropped; with the 5 MHz clock ignored (PITCH 0x80 doubled and masked to a stride of 0) 305,920; with the 2.5 MHz PITCH left undoubled the second leg shows 304,960 wrong; with the walker stepping on the line parity alone it misses the wrap of this ODD 525-line frame and shows every line below row 1 one raster line late (305,920 wrong - the 31 kHz 449-line block has the same odd wrap); and with the displayed lines limited to the master's window the frame shows 475 lines (304,000 dots).
 
 `default_nettype none
 
@@ -9,15 +9,13 @@ module tb_pc9821_pegc_480;
 
   localparam integer SYS_HZ = 90_000_000;
   reg clk = 1'b0;
-  always #5.5556 clk = ~clk;            // 90 MHz (to the 1 ps step): the shipped clk_sys, the controller on it
+  always #5.5556 clk = ~clk;
   reg reset = 1'b1;
 
   // ==== DUT ====
-  // The video path, wired as pc9821_system wires it.
   wire pixel_ce;
   pc9821_dot_ce #(.SYS_FREQ(SYS_HZ)) dot_ce (.clk(clk), .reset(reset), .c31(1'b1), .ce(pixel_ce));
 
-  // The device I/O strobe both GDC blocks see (pc9821_system's gdc_cs fan-out).
   reg        io_wr = 1'b0, io_rd = 1'b0;
   reg  [7:0] io_addr = 8'h00, io_din = 8'h00;
   wire [7:0] crtc_io_dout, gdc2_io_dout;
@@ -86,12 +84,10 @@ module tb_pc9821_pegc_480;
       .gfx_line_addr(gfx_line_addr), .gfx_walk_page(gfx_walk_page),
       .gfx_disp(), .gfx_win_off(gfx_win_off), .gfx_grph_on(gfx_grph_on),
       .pegc_256(pegc_256),
-      .gdc_5m(gdc_ff2_state[7] && gdc_ff2_state[8])   // as pc9821_system wires it
+      .gdc_5m(gdc_ff2_state[7] && gdc_ff2_state[8])
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
-  // The line tick: pc9821_system's gvram_h_count / gvram_scan_line_tick, one clk_sys at the
-  // leading edge of the line's last dot.
   reg [9:0] h_count = 10'd0;
   reg       h_last = 1'b0;
   wire      at_last = (h_count == (o_htotal - 10'd1));
@@ -105,7 +101,6 @@ module tb_pc9821_pegc_480;
   end
   wire scan_line_tick = at_last & ~h_last;
 
-  // ---- the packed scanout on port 3 ----
   localparam [31:0] PEG_BASE = 32'h0200_0000;
   wire [6:0]  line_rd_addr;
   wire        line_rd_sel;
@@ -151,13 +146,11 @@ module tb_pc9821_pegc_480;
       .r_out(r_out), .g_out(g_out), .b_out(b_out)
   );
 
-  // ---- the SDRAM: the real bridge and controller, the deployed settings at 90 MHz ----
-  // Port 0 has two drivers, one at a time: the preload task (t_*) and the CPU stream (c_*).
   reg  [31:0] t_addr = 32'd0, t_din = 32'd0;
   reg         t_valid = 1'b0;
   reg  [31:0] c_addr = 32'd0;
   reg         c_valid = 1'b0;
-  integer     p0_mode = 0;          // 0 the preload task, 2 the CPU stream
+  integer     p0_mode = 0;
   wire        cpu_on   = (p0_mode == 2);
   wire [31:0] p0_addr  = cpu_on ? c_addr : t_addr;
   wire [31:0] p0_din   = t_din;
@@ -191,22 +184,16 @@ module tb_pc9821_pegc_480;
       .SDRAM_nWE(nWE), .SDRAM_nRAS(nRAS), .SDRAM_nCAS(nCAS), .SDRAM_nCS(nCS), .SDRAM_CKE(CKE)
   );
   /* verilator lint_on PINCONNECTEMPTY */
-  // sdram.v ns_to_cycles at 90 MHz: tRP ceil(20 ns x 0.09) = 2, tWR ceil(15 ns x 0.09) = 2.
   sdram_chip_model #(.CAS(2), .T_RP(2), .T_WR(2)) chip (
       .clk(clk), .DQ(DQ), .A(SDRAM_A), .BA(SDRAM_BA),
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
   );
 
   // ==== THE EXPECTED FRAME ====
-  // The packed byte at (dot x, line y): stored at line*1024 + x (the driver's 0x0400-byte pitch).
-  // Every line and every dot carries a different value pattern, so a wrong stride, a wrong
-  // line or a shifted dot reads a byte that is not the one expected.
   localparam integer PITCH_BYTES = 1024;
   function automatic [7:0] pix(input integer x, input integer y);
     pix = 8'((x * 5 + y * 37 + (y >> 8) * 101 + (x >> 8) * 13) & 255);
   endfunction
-  // The 256-colour palette the bench loads: three different functions of the index, so a
-  // channel swap or a wrong entry is a different colour.
   function automatic [7:0] pal_g(input integer i); pal_g = 8'(i); endfunction
   function automatic [7:0] pal_r(input integer i); pal_r = 8'(i) ^ 8'hA5; endfunction
   function automatic [7:0] pal_b(input integer i); pal_b = 8'((i * 7 + 3) & 255); endfunction
@@ -226,8 +213,6 @@ module tb_pc9821_pegc_480;
   end
 
   // ==== PORT 0: the preload, then a saturating CPU cache-line read stream ====
-  // The stream is the z486 L1 line-fill shape (4-dword reads, tb_pc9821_sdram_bw's CPU port),
-  // presented back to back, held to its ready, in the first MiB (away from the store).
   integer cpu_accepts = 0;
   always @(posedge clk) begin
     if (!cpu_on) c_valid <= 1'b0;
@@ -246,7 +231,7 @@ module tb_pc9821_pegc_480;
       @(negedge clk);
       t_addr = a; t_din = d; t_valid = 1'b1;
       g = 0;
-      while (!p0_ready && g < 100000) begin @(negedge clk); g = g + 1; end   // the first waits out sdram.v's power-up
+      while (!p0_ready && g < 100000) begin @(negedge clk); g = g + 1; end
       if (!p0_ready) $fatal(1, "TB_PC9821_PEGC_480: no accept for the preload store at %08x", a);
       @(negedge clk);
       t_valid = 1'b0;
@@ -269,7 +254,7 @@ module tb_pc9821_pegc_480;
       io_addr = port; io_rd = 1'b1;
       @(negedge clk);
       io_rd = 1'b0;
-      @(negedge clk);   // the device answers on the cycle after the strobe (device_rd_wait)
+      @(negedge clk);
       data = (port == 8'hA0 || port == 8'hA2) ? gdc2_io_dout : crtc_io_dout;
       repeat (2) @(negedge clk);
     end
@@ -288,7 +273,7 @@ module tb_pc9821_pegc_480;
   integer    de_lines = 0, max_y = -1;
   reg        de_seen_line = 1'b0;
   reg [9:0]  last_vline = 10'd0;
-  integer    lines_in_frame = 1;      // line 0, the line the window opens on
+  integer    lines_in_frame = 1;
   integer    vs_line = -1;
   reg        vs_d = 1'b0;
   always @(posedge clk) begin
@@ -300,7 +285,6 @@ module tb_pc9821_pegc_480;
         lines_in_frame = lines_in_frame + 1;
       end
       if (de_out) de_seen_line = 1'b1;
-      // The VSYNC status bit (0xA0 bit 5, the guest's view of the pulse) rises on its line.
       if (!vs_d && o_stat_vsync && vs_line < 0) vs_line = o_vline;
       vs_d = o_stat_vsync;
       if (pix_h_active && pix_v_active) begin
@@ -322,8 +306,6 @@ module tb_pc9821_pegc_480;
   end
 
   // ==== THE FETCH'S LINE TIME: tick to the line's last response beat ====
-  // Counted on port 3's own response beats (a line is 640 bytes = 160 dword beats), not on the
-  // scan FSM's private state: the line is complete at the 160th beat after its tick.
   integer fetch_start = 0, worst_fetch = 0, fetches = 0, cyc = 0, line_beats = 0;
   reg     measuring = 1'b0;
   always @(posedge clk) begin
@@ -335,7 +317,6 @@ module tb_pc9821_pegc_480;
       if (cyc - fetch_start > worst_fetch) worst_fetch = cyc - fetch_start;
     end
   end
-  // The 31 kHz line: 800 dots at 50 MHz x 78347/4096 / 38 (pc9821_vclk_pkg) = 31.787 us.
   localparam integer LINE31_SYS = int'((64'd800 * 38 * 4096 * (SYS_HZ / 1_000_000)) / (64'd50 * 78347));
 
   integer x, y, i, g;
@@ -346,18 +327,15 @@ module tb_pc9821_pegc_480;
     resetn = 1'b1;
     repeat (200) @(negedge clk);
 
-    // ---- the store: the frame at a 1024-byte pitch, written over the bridge's port 0 ----
     for (y = 0; y < 480; y = y + 1)
       for (x = 0; x < PITCH_BYTES; x = x + 4)
         store(PEG_BASE + 32'(y * PITCH_BYTES + x),
               {pix(x + 3, y), pix(x + 2, y), pix(x + 1, y), pix(x, y)});
     $display("  preload done: 480 lines x %0d bytes", PITCH_BYTES);
 
-    // ---- the mode: INT 18h AH=30h BH=0x31 as the firmware's 640x480 rows program it ----
-    out8(8'h68, 8'h0E);                                  // display off (PEGCV8.DRV seg 2 @0x0000)
-    out8(8'h6A, 8'h07); out8(8'h6A, 8'h21);              // the PEGC select (write enable, 256)
-    out8(8'h6A, 8'h83); out8(8'h6A, 8'h85);              // the 5 MHz GDC clock (the row's `83 85`)
-    // master: RESET, VSYNC master, SYNC (the 25-row 480 block: AL 475), PITCH 80, ZOOM, SCROLL
+    out8(8'h68, 8'h0E);
+    out8(8'h6A, 8'h07); out8(8'h6A, 8'h21);
+    out8(8'h6A, 8'h83); out8(8'h6A, 8'h85);
     cmd(8'h62, 8'h00, 0, 64'h0);
     cmd(8'h62, 8'h6F, 0, 64'h0);
     cmd(8'h62, 8'h0F, 8, 64'h10_4E_4B_0C_03_0B_DB_95);
@@ -365,7 +343,6 @@ module tb_pc9821_pegc_480;
     cmd(8'h62, 8'h47, 1, 64'h50);
     cmd(8'h62, 8'h46, 1, 64'h00);
     cmd(8'h62, 8'h70, 4, 64'h00_00_F0_3F);
-    // slave: RESET, VSYNC slave, SYNC (AL 480), CSRFORM, PITCH 80, ZOOM, SCROLL (im set)
     cmd(8'hA2, 8'h00, 0, 64'h0);
     cmd(8'hA2, 8'h6E, 0, 64'h0);
     cmd(8'hA2, 8'h0E, 8, 64'h02_4E_4B_0C_83_06_E0_95);
@@ -373,26 +350,22 @@ module tb_pc9821_pegc_480;
     cmd(8'hA2, 8'h47, 1, 64'h50);
     cmd(8'hA2, 8'h46, 1, 64'h00);
     cmd(8'hA2, 8'h70, 4, 64'h00_00_F0_7F);
-    // ---- PEGCV8.DRV's own sequence after the BIOS call (seg 2 @0x0B11-0x0B43) ----
     out8(8'h6A, 8'h07); out8(8'h6A, 8'h69); out8(8'h6A, 8'h06); out8(8'h6A, 8'h41);
-    cmd(8'hA2, 8'h47, 1, 64'h80);                        // PITCH 0x80
+    cmd(8'hA2, 8'h47, 1, 64'h80);
     in8(8'hA2, b);
     if (b !== 8'hFF) fail($sformatf("0xA2 after PITCH reads %02x, want FF (PITCH queues no read-back, NP2kai gdc_ia2)", b));
-    cmd(8'hA2, 8'h0D, 0, 64'h0);                         // INT 18h AH=40h: graphics START
-    // ---- the 256-colour palette (0xA8 index, 0xAA G, 0xAC R, 0xAE B) ----
+    cmd(8'hA2, 8'h0D, 0, 64'h0);
     for (i = 0; i < 256; i = i + 1) begin
       out8(8'hA8, 8'(i));
       out8(8'hAA, pal_g(i)); out8(8'hAC, pal_r(i)); out8(8'hAE, pal_b(i));
     end
-    out8(8'h68, 8'h0F);                                  // display on (seg 2 @0x0054)
+    out8(8'h68, 8'h0F);
 
-    // ---- read-back of the latches the mode set (the 0x9A0 query's bits, pc9821_crtc) ----
     if (gdc_ff2_state[7] !== 1'b1 || gdc_ff2_state[8] !== 1'b1)
       fail($sformatf("the FF2 GDC clock bits read %b%b, want 11 (0x6A 0x83 / 0x85)", gdc_ff2_state[8], gdc_ff2_state[7]));
     if (gdc_ff2_state[9] !== 1'b1) fail("the FF2 256-colour bit reads 0 after 0x6A 0x21");
     if (gdc_ff2_state[10] !== 1'b1) fail("the FF2 256E bit reads 0 after 0x6A 0x69");
 
-    // ---- run: two frames settle the block, then one whole frame is sampled under the CPU load ----
     p0_mode = 2;
     for (g = 0; g < 3; g = g + 1) begin
       @(posedge clk);
@@ -408,8 +381,6 @@ module tb_pc9821_pegc_480;
     sampling = 1'b0;
     measuring = 1'b0;
     if (de_seen_line) de_lines = de_lines + 1;
-    // Stop the stream at an ACCEPT: port 0 may not drop a presented request before its ready
-    // (sdram_sync_bridge's same-clock contract), and the 2.5 MHz leg below stores on it again.
     @(negedge clk);
     while (!(c_valid && p0_ready)) @(negedge clk);
     @(posedge clk); #1;
@@ -433,18 +404,13 @@ module tb_pc9821_pegc_480;
     if (worst_fetch >= LINE31_SYS) fail($sformatf("a packed line fetch took %0d clk_sys, past the 31 kHz line (%0d)", worst_fetch, LINE31_SYS));
     if (cpu_accepts < 1000) fail("the CPU stream was not served (the contention leg is vacuous)");
 
-    // ---- THE 2.5 MHz LEG: the doubled stride. With the GDC clock back at 2.5 MHz (0x6A 0x82 /
-    // 0x84 clear both gdc.clock bits, NP2kai io/gdc.c gdc_o6a) the packed walk steps by PITCH
-    // DOUBLED (NP2kai vram/makegrex.c `if (!(gdc.clock & 0x80)) mg.pitch <<= 1; mg.pitch &=
-    // 0xfe`, in units of 8 bytes: `vramex + (vc * 8)`), so slave PITCH 0x28 is a 0x50-unit,
-    // 640-byte line - the 640x400 packed games' stride. The frame is re-stored at 640 bytes a
-    // line and one whole frame sampled again against the same per-dot pattern. ----
+    // 2.5 MHz leg: NP2kai gdc_o6a (io/gdc.c) clears both gdc.clock bits; vram/makegrex.c `if (!(gdc.clock & 0x80)) mg.pitch <<= 1; mg.pitch &= 0xfe` (units of 8 bytes: `vramex + (vc * 8)`) doubles the packed stride.
     for (y = 0; y < 480; y = y + 1)
       for (x = 0; x < 640; x = x + 4)
         store(PEG_BASE + 32'(y * 640 + x),
               {pix(x + 3, y), pix(x + 2, y), pix(x + 1, y), pix(x, y)});
-    out8(8'h6A, 8'h82); out8(8'h6A, 8'h84);              // the 2.5 MHz GDC clock
-    cmd(8'hA2, 8'h47, 1, 64'h28);                        // slave PITCH 0x28: 0x50 x 8 = 640 bytes
+    out8(8'h6A, 8'h82); out8(8'h6A, 8'h84);
+    cmd(8'hA2, 8'h47, 1, 64'h28);
     if (gdc_ff2_state[7] !== 1'b0 || gdc_ff2_state[8] !== 1'b0)
       fail($sformatf("the FF2 GDC clock bits read %b%b after 0x6A 0x82 / 0x84, want 00", gdc_ff2_state[8], gdc_ff2_state[7]));
     for (g = 0; g < 3; g = g + 1) begin

@@ -21,7 +21,7 @@ def table(src: str, name: str) -> list[int]:
     m = re.search(r"localparam \[18\*(\d+)-1:0\] " + name + r" = \{(.*?)\};", src, re.S)
     v = [int(x, 16) for x in re.findall(r"18'sh([0-9a-f]+)", m.group(2))]
     v = [x - (1 << 18) if x >= 1 << 17 else x for x in v]
-    return v[::-1]  # index 0 is the lowest slice
+    return v[::-1]
 
 
 def check(eng: str, out: str) -> bool:
@@ -41,8 +41,6 @@ def check(eng: str, out: str) -> bool:
         fits = bound <= (1 << (accw - 1))
         ok &= fits
         print(f"{name:24s} sum|c|={s:7d}  bound={bound:.4g}  limit 2^{accw-1}={1 << (accw - 1):.4g}  {'ok' if fits else 'EXCEEDED'}")
-    # Stage A runs without the output clamp (SAT = 0): its accumulator must stay inside the
-    # 16-bit result window [-2^32, 2^32) (SHIFT+15 = 32), i.e. never reach +2^32.
     a_pos = 32767 * sum(x << 7 for x in h)
     a_neg = -32768 * sum(x << 7 for x in h)
     a_ok = a_pos < (1 << 32) and a_neg >= -(1 << 32)
@@ -52,7 +50,6 @@ def check(eng: str, out: str) -> bool:
 
 
 def inflate_c(out: str) -> str:
-    """COEFF_C with its first listed tap replaced by the largest positive 18-bit value."""
     i = out.index("COEFF_C = {")
     j = out.index("18'sh", i)
     k = j + len("18'sh") + len(re.match(r"[0-9a-f]+", out[j + 5:]).group(0))

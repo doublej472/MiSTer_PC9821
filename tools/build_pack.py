@@ -1,48 +1,24 @@
 #!/usr/bin/env python3
 """Build the native non-overlapping 1 MiB PC-98 firmware pack, or read one back.
 
-The layout, the dump directory's contents and the rhythm image's format are all stated
-in ONE place -- tools/pack_layout.py, which this is a command line over. `--list` prints
-that table rather than a copy of it.
+The layout is in tools/pack_layout.py; `--list` prints it.
 
     tools/build_pack.py --dumps DIR --out build/pc98pack.bin [--mem build/pc98pack.mem]
-
-ONE input, because one machine's dump directory already holds all of them: BANK4.BIN is
-the reset ITF and BANK3.BIN is the IDE option ROM, so naming --dumps names five things at
-once (see pack_layout.Dumps.discover). The pack it writes is the only firmware input the
-core has: the card loads the .bin and the benches drive the same ioctl interface.
-
     tools/build_pack.py --pack PCK --extract DIR     # a pack back to dump-shaped files
     tools/build_pack.py --list                       # the layout, from the one table
 
-The explicit form (--itf/--bios/--ide/--font/--banks) still works for anyone already
-using it, and is what --dumps resolves to.
+--dumps names the ITF, BIOS, IDE ROM, font and banks at once (pack_layout.Dumps.discover); the
+explicit --itf/--bios/--ide/--font/--banks form still works. --rhythm is the packed 8 KiB YM2608
+ADPCM-A image (OPNA_ADPCM.ROM in --dumps is used automatically); --sound is the PC-9801-86
+SOUND.ROM. Without a SOUND.ROM the window reads 0xFF, the machine's answer with no -86 fitted
+(docs/probes/SHADOW.TXT:150-199). --speak-rom is the Speak Board's option ROM (SPEAKBOARD.ROM in
+--dumps is used automatically), shown in the same window when the OSD selects that board;
+without one, that board's window serves the SOUND.ROM image.
 
-The rhythm ROM (--rhythm) is the one region with no dump: the six percussion samples the
-YM2608 keeps in its own mask ROM are Yamaha's data, so they are not committed here and
-the user supplies the packed 8 KiB image exactly as they supply the BIOS and the font.
-When --dumps names a directory that holds OPNA_ADPCM.ROM, that file is used
-automatically; a directory without it is diagnosed loudly rather than built quietly.
-
-The PC-9801-86's SOUND.ROM (--sound) is supplied the same way -- Yamaha's data, found
-beside OPNA_ADPCM.ROM in --dumps or named explicitly -- and fills the
-16 KiB the 0xCC000-0xCFFFF window serves. WITHOUT it the region is 0xFF, which is the
-machine's own answer when no -86 card is fitted (docs/probes/SHADOW.TXT:150-199), so
-that build is reported but is a valid state -- unlike the rhythm's zero fill below.
-
-AN ALL-ZERO RHYTHM IMAGE IS NOT SILENCE. This was believed ("all-zero ADPCM codes, which
-the decoder turns into silence") and a pack built without the image shipped that way,
-which is the harsh percussion pop heard on hardware. An ADPCM-A all-zero nibble is code 0 at step
-0, i.e. a +2 delta every 18.5 kHz sample, so the decoder's 12-bit accumulator RAMPS and
-wraps: the declared drum becomes a DC-carrying sawtooth ending in an abrupt cut, on
-every trigger, at every level. The real image decodes to a normal zero-mean percussion
-envelope. The region is still zero-filled when no image is named (so test packs can be
-built), but that build is reported as a warning with this consequence, not as a
-"graceful no-image state". A WIDTH=4 per-instrument .mif is refused with the reason
-(pack_layout.parse_mif).
-
-Nothing is committed to the tree: the ROMs are RUNTIME INPUTS, and the policy is stated
-in docs/pc9821-port-status.md.
+An all-zero rhythm image is NOT silence: an ADPCM-A all-zero nibble steps +2 per sample, so
+the accumulator ramps and every drum is a loud DC-carrying sawtooth. The region is still
+zero-filled when no image is named, with a warning. A WIDTH=4 per-instrument .mif is refused
+(pack_layout.parse_mif). The ROMs are runtime inputs and are never committed.
 """
 
 from __future__ import annotations
@@ -57,12 +33,7 @@ from pack_layout import Dumps
 
 
 def write_mem(pack: bytes, path: Path, with_banks: bool) -> None:
-    """The sparse 16-bit readmemh file the benches load.
-
-    Mirrors what was actually written: with the banks, the extended area and the whole
-    32 KiB option-ROM window hold data the loader also writes, so a fixed list would make
-    the benches simulate a different pack (pack_layout.mem_regions).
-    """
+    """The sparse 16-bit readmemh file the benches load (pack_layout.mem_regions)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="ascii") as stream:
         for start, end in pack_layout.mem_regions(with_banks):
@@ -136,6 +107,15 @@ def main() -> None:
                              "that holds SOUND.ROM, that file is used automatically. "
                              "WITHOUT an image the window answers 0xFF, which is the "
                              "machine's own 'no -86 fitted' state.")
+    parser.add_argument("--speak-rom", type=Path, nargs="+", metavar="FILE",
+                        help="the Speak Board's option ROM, served at 0xCC000-0xCFFFF when "
+                             "the OSD's Sound board is the Speak Board: one 16 KiB image, or "
+                             "the board's two 8 KiB EPROM dumps, the even-byte one (ic22) "
+                             "first. When --dumps names a directory that holds "
+                             "SPEAKBOARD.ROM, that file is used automatically. Without an "
+                             "image the window serves the PC-9801-86's SOUND.ROM when the "
+                             "pack has one, else answers 0xFF; only software that calls the "
+                             "board's BIOS needs it.")
     parser.add_argument("--pack", type=Path,
                         help="an existing pack, to extract its regions from (with "
                              "--extract)")
@@ -181,30 +161,33 @@ def main() -> None:
         if sound is not None:
             print(f"--dumps {args.dumps}: sound={sound.name} (found in the dump "
                   f"directory; pass --sound to override)")
+    speak = args.speak_rom
+    if speak is None and args.dumps is not None:
+        found = pack_layout.find_speak(args.dumps)
+        if found is not None:
+            speak = [found]
+            print(f"--dumps {args.dumps}: speak={found.name} (found in the dump "
+                  f"directory; pass --speak-rom to override)")
     if args.dumps is not None:
         print(f"--dumps {args.dumps}: ITF={dumps.itf.name} IDE={dumps.ide.name} "
               f"BIOS={dumps.bios.name} FONT={dumps.font.name}")
-    pack, built_notes = pack_layout.build(dumps, rhythm, sound)
-    # "Without an image the rhythm region is zero" is NOT a benign default: zero ADPCM-A
-    # codes ramp the decoder's accumulator, so the drums buzz and pop on every trigger.
-    # Say so on stderr (a diagnostic, like the notes below) rather than let a pack that
-    # makes the percussion sound broken leave the build looking successful.
+    pack, built_notes = pack_layout.build(dumps, rhythm, sound, speak)
     if not any(pack[pack_layout.RHYTHM_OFFSET:
                     pack_layout.RHYTHM_OFFSET + pack_layout.RHYTHM_SIZE]):
         print("WARNING: no rhythm image: the pack's ADPCM-A region is all zero, which "
               "is NOT silence -- zero ADPCM codes ramp and wrap, so every drum will "
               "buzz and pop. Pass --rhythm FILE, or put OPNA_ADPCM.ROM in --dumps.",
               file=sys.stderr)
-    # A missing SOUND.ROM is a valid state (the machine's own "no -86 fitted" answer),
-    # but say so: the reference Xe10 HAS the card, so a silent 0xFF window is usually a
-    # build that forgot the image rather than a deliberate choice.
     if all(byte == 0xFF for byte in pack[pack_layout.SOUND_OFFSET:
                                         pack_layout.SOUND_OFFSET + pack_layout.SOUND_SIZE]):
         print("note: no SOUND.ROM image: the 0xCC000-0xCFFFF window answers 0xFF, i.e. "
               "no PC-9801-86 fitted (a valid machine state). Pass --sound FILE, or put "
               "SOUND.ROM in --dumps, to expose the card's option ROM.", file=sys.stderr)
-    # Diagnostics, not results: a note says the supplied images disagree somewhere real,
-    # and on stdout it would be captured into a build log as though the build had said it.
+    if all(byte == 0xFF for byte in pack[pack_layout.SPEAK_OFFSET:
+                                        pack_layout.SPEAK_OFFSET + pack_layout.SPEAK_SIZE]):
+        print("note: no Speak Board ROM image and no SOUND.ROM: with the Speak Board "
+              "selected the 0xCC000-0xCFFFF window answers 0xFF. Pass --speak-rom FILE [FILE] "
+              "or --sound FILE, or put SPEAKBOARD.ROM or SOUND.ROM in --dumps.", file=sys.stderr)
     for note in notes + built_notes:
         print(note, file=sys.stderr)
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -216,7 +199,8 @@ def main() -> None:
           f"sha256={hashlib.sha256(pack).hexdigest()}")
     for region in pack_layout.REGIONS:
         if region.offset in (0x00000, 0x10000, 0x20000, 0x30000, 0x49000,
-                             0x70000, 0x80000, pack_layout.SOUND_OFFSET):
+                             0x70000, 0x80000, pack_layout.SOUND_OFFSET,
+                             pack_layout.SPEAK_OFFSET):
             print(f"  +0x{region.offset:05X} 0x{region.size:05X} {region.what}")
     reset = pack[0x7FF0:0x7FF5]
     print(f"reset vector: {reset.hex()} -> "

@@ -17,14 +17,11 @@ import struct
 import sys
 from dataclasses import dataclass
 
-# ---------------------------------------------------------------------------------------------
-# FAT12/16
-# ---------------------------------------------------------------------------------------------
 @dataclass
 class Entry:
-    path: str          # DOS path, '\\'-separated, no drive
+    path: str
     size: int
-    start: int         # first cluster / extent
+    start: int
     is_dir: bool
 
 
@@ -109,7 +106,6 @@ class Fat:
         x = e[8:11].decode('ascii', 'replace').rstrip()
         return n + ('.' + x if x else '')
 
-    # ---- lookup by path ----
     @staticmethod
     def _n83(name: str) -> bytes:
         n, _, x = name.upper().partition('.')
@@ -129,7 +125,6 @@ class Fat:
             raise SystemExit(f"not on the volume: {path}")
         return self.read_file(e, limit)
 
-    # ---- writing: FOR TEST COPIES ONLY ----
     def _write(self, off, data):
         self.f.seek(self.base + off)
         self.f.write(data)
@@ -187,7 +182,7 @@ class Fat:
             if e[:11] == name and not e[11] & 0x10:
                 target = off
                 break
-        if target is not None:                       # replace: release the old chain
+        if target is not None:
             old = struct.unpack('<H', self._read(target + 26, 2))[0]
             for c in list(self.chain(old)):
                 self._set_next(c, 0)
@@ -241,7 +236,6 @@ def locate_volume(f, partition, offset, skip):
     s0 = f.read(512)
     f.seek(skip + 512)
     if partition is None:
-        # a bare volume (a floppy image) starts with a jump and a plausible BPB
         bps = struct.unpack('<H', s0[11:13])[0]
         if bps in (256, 512, 1024, 2048) and s0[13] and s0[16]:
             return skip
@@ -254,9 +248,6 @@ def locate_volume(f, partition, offset, skip):
     return skip + struct.unpack('<I', e[8:12])[0] * 512
 
 
-# ---------------------------------------------------------------------------------------------
-# ISO 9660 (the CD), over an ISO, a PCD or a raw MODE1/2352 data track
-# ---------------------------------------------------------------------------------------------
 class Iso:
     def __init__(self, f, layout: str):
         self.f, self.layout = f, layout
@@ -274,7 +265,7 @@ class Iso:
             self.f.seek(n * 2048)
         elif self.layout == 'pcd':
             self.f.seek(2352 + n * 2352 + 16)
-        else:                                  # raw 2352, MODE1 user data at +16
+        else:
             self.f.seek(n * 2352 + 16)
         return self.f.read(2048)
 
@@ -283,7 +274,7 @@ class Iso:
         n = lba
         while len(out) < size:
             s = self.sector(n)
-            if len(s) < 2048:                  # past the end of a short or corrupt image
+            if len(s) < 2048:
                 raise SystemExit(f"ISO image ends inside the extent at sector {lba} "
                                  f"(sector {n} short, {len(out)} of {size} bytes read)")
             out += s
@@ -333,8 +324,6 @@ class Iso:
                 yield from self._walk((lba, size), prefix + name + '\\')
             else:
                 yield Entry(prefix + name, size, lba, False)
-
-
 
 
 def _iso_dirrec(lba: int, size: int, name: bytes, is_dir: bool) -> bytes:
@@ -389,7 +378,7 @@ def _iso_selftest() -> int:
     if fs.cat('a.bin') != a or fs.cat('sub/b.txt') != b or fs.find('NOPE.TXT') is not None:
         print("FAIL: iso: find/cat")
         rc = 1
-    short = Iso(io.BytesIO(bytes(img[:21 * 2048])), 'iso')   # A.BIN's second sector cut off
+    short = Iso(io.BytesIO(bytes(img[:21 * 2048])), 'iso')
     try:
         short.cat('A.BIN')
         print("FAIL: iso: a truncated extent was read without an error")
@@ -424,7 +413,7 @@ def selftest() -> int:
                 fs.put('INTEG.COM', blob[:4032])
                 fs.put('BIG.DAT', blob)
                 fs.put('SUB\\IN.DAT', blob[:777])
-                fs.put('BIG.DAT', blob[:5000])         # replace with a shorter file
+                fs.put('BIG.DAT', blob[:5000])
                 fs.put('EMPTY.TXT', b'')
             for dos, want in (('INTEG.COM', blob[:4032]), ('BIG.DAT', blob[:5000]),
                               ('SUB/IN.DAT', blob[:777]), ('EMPTY.TXT', b'')):

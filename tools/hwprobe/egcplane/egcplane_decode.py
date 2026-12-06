@@ -21,7 +21,6 @@ import sys
 NS_PER_TICK = 1e9 / 307_200
 ACCS_PER_UNIT = 16
 LINE_RE = re.compile(r"^EGCP\s+(\S+)\s+UNITS=(\d+)\s+ARTIC=(\d+)\s+CLK50=(\d+)\s+PER=(\d+)\s*$")
-# shape -> control tag (read+write shapes use CTRLER)
 SHAPES = {"EGC1400": "CTRLEW", "EGC0CF0": "CTRLEW",
           "EGC3100SP": "CTRLER", "EGC28F0SP": "CTRLER"}
 
@@ -88,8 +87,8 @@ def selftest():
         return f"EGCP {tag} UNITS={units} ARTIC={artic} CLK50={artic*50000000//307200} PER=0"
     lines = ["BEGIN:EGCPLANE", row("CTRLEW", 2000, 300), row("CTRLER", 2000, 500)]
     for n in (1, 2, 3, 4):
-        lines.append(row(f"EGC1400P{n}", 2000, 300 + 1000))        # flat
-        lines.append(row(f"EGC3100SPP{n}", 2000, 500 + 400 * n))   # serial
+        lines.append(row(f"EGC1400P{n}", 2000, 300 + 1000))
+        lines.append(row(f"EGC3100SPP{n}", 2000, 500 + 400 * n))
     lines.append("END:EGCPLANE")
     rows, ok = parse("\r\n".join(lines))
     assert ok and len(rows) == 10, rows

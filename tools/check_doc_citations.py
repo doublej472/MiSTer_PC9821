@@ -51,8 +51,6 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# THIS FILE NAMES THE RETIRED LABELS (in its rules and its account of why it exists), so it
-# is its own only exception, by name.
 SELF = "tools/check_doc_citations.py"
 SKIP_PREFIX = ("sys/", "src/z486/")
 SKIP_SUFFIX = {".rbf", ".sof", ".bin", ".png", ".jpg", ".gif", ".hex", ".mif", ".rpt",
@@ -61,11 +59,8 @@ SKIP_SUFFIX = {".rbf", ".sof", ".bin", ".png", ".jpg", ".gif", ".hex", ".mif", "
 
 MD = re.compile(r"(?<![\w/.-])((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\.md)(?![\w-])")
 URL = re.compile(r"https?://\S+")
-# A name broken across a comment line at a hyphen: `...event-\n  // discipline.md`.
 WRAP = re.compile(r"-\n[ \t]*(?://+|#+|;+|\*|--|REM\b)?[ \t]*(?=[A-Za-z0-9_])")
 
-# The retired corpus: labels of documents that are no longer in the tree. Each is a regex
-# with the reason it can never resolve.
 RETIRED_LABELS = (
     (r"\b[a-z0-9][a-z0-9-]*-REPORT\b", "a round/lane report (`<name>-REPORT`); the reports left the tree"),
     (r"\bFIX_REPORT\b", "a lane fix report; the reports left the tree"),
@@ -77,7 +72,6 @@ RETIRED_LABELS = (
 )
 LABELS = [(re.compile(p), why) for p, why in RETIRED_LABELS]
 
-# THE LEDGER: (citing file, cited text, kind, why).
 TOLERATED = (
     ("tests/pc9821/tb_pc9821_kbd_led.sv", "MkDocs_MiSTer/docs/developer/hps_io.md", "EXTERNAL",
      "MiSTer's developer documentation (MiSTer-devel/MkDocs_MiSTer), cited by its own path"),
@@ -93,7 +87,6 @@ TOLERATED = (
      "birdybro/SDRAMsim_MiSTer's guide, named with its repository"),
     ("src/opna/jt49/README.md", "doc/conn.md", "EXTERNAL",
      "upstream jt49's own README (vendored verbatim; the path is upstream's)"),
-    # PRINTED probe text (see the docstring): owed to the probe's owner with a rebuild.
     ("tools/hwprobe/idelat/idelat.s", "r13/215", "PRINTED",
      "the RATES banner and the 8:1 law lines; the fact is the PIT/ARTIC 8:1 ratio"),
     ("tools/hwprobe/idelat/idelat.s", "r13/219", "PRINTED", "the RATES banner"),
@@ -109,7 +102,6 @@ TOLERATED = (
     ("tools/hwprobe/probe2/probe2.s", "r12/02", "PRINTED", "a section header"),
     ("tools/hwprobe/probe2/probe2.s", "r5/03", "PRINTED", "a section header"),
     ("tools/hwprobe/probe2/probe2.s", "r6/08", "PRINTED", "a section header"),
-    # A FIXTURE: a file name the citing tool writes into its own temp tree in --selftest.
     ("tools/check_tool_citations.py", "artifacts.md", "FIXTURE",
      "the --selftest's planted citing file, created in a temp tree"),
 )
@@ -170,8 +162,6 @@ def findings(text: str, resolver: Resolver) -> list[tuple[str, str]]:
         for m in rx.finditer(text):
             if in_url(m.start()) or m.group(0) in seen:
                 continue
-            # `<name>-audit X1` is a label of a TRACKED audit when `<name>-audit.md` exists
-            # (src/z486/docs/coherency-audit.md's C-rows are cited that way).
             if rx.groups and resolver.ok(m.group(1) + ".md"):
                 continue
             seen.add(m.group(0))
@@ -251,7 +241,6 @@ def selftest() -> int:
         if hits:
             failures.append("the guard matched a ledger entry with an empty ledger")
 
-        # The ledger is site-scoped: it covers its own site, not another file's.
         ledger = (("tests/bare.sv", "aliases.md", "EXTERNAL", "a reason"),)
         violations, hits = scan(root, files, ledger)
         if [v for v in violations if v[0] == "tests/bare.sv"]:
@@ -260,7 +249,6 @@ def selftest() -> int:
         violations, _ = scan(root, files + ["tests/other.sv"], ledger)
         if not [v for v in violations if v[0] == "tests/other.sv"]:
             failures.append("a ledger entry covered a different file citing the same name")
-        # ...and shrink-only: a paid or ghost entry is stale.
         if not stale_ledger(root, (("tests/fine.sv", "aliases.md", "EXTERNAL", "r"),), ()):
             failures.append("a ledger entry whose site no longer cites it was not stale")
         if not stale_ledger(root, (("tests/ghost.sv", "aliases.md", "EXTERNAL", "r"),), ()):

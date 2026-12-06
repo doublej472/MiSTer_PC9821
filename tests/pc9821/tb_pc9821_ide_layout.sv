@@ -1,7 +1,5 @@
 `timescale 1ns / 1ps
 
-// tb_pc9821_ide_layout - the IDE layout is FIXED in both builds.
-//
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_IDE_LAYOUT: At the OSD IDE bank 1 field's default (the CD-ROM; tb_pc9821_ide_bank1_hdd covers the second hard disk) the built-in IDE layout is fixed in pc9821_system whatever the build and the media: in the build WITHOUT the CD (CDROM_EN 0) and in the build WITH it (CDROM_EN 1), the one hard disk (hps_io slot 0) answers as bank 0's master - 0x0432 = 0x00, 0x064C = 0xA0: STATUS 0x50, ERROR 0x01, cylinder 0x00/0x00 (an ATA, not a packet, signature) and 0x0433 = 0x00 with nothing pending - and the CD-ROM, when built, as bank 1's master - STATUS 0x00, 0x0642 = 0x01 and the 0x14/0xEB ATAPI signature the Xe10 IDE ROM's presence test reads - with bank 1 an empty connector without it (the measured empty-bank float: 0x064E = 0x064C = 0x0E, 0x074E = 0x0F); port 0xF0 reports exactly that, bit 5 = the hard disk (clear once it is mounted) and bit 6 = the CD drive (clear only in the CD build), so the Xe10 strap reads 0xE9 then 0xC9 without the CD and 0xA9 then 0x89 with it, the stock CD-equipped Xe10's 0x89; and in the CD build a disc mount and an eject move none of it. And a SOFTWARE REBOOT resets the drives in both builds: after INITIALIZE DEVICE PARAMETERS has left ERROR at 0x00, the SHUT0/SHUT1 BSR bytes and the BIOS reset entry's 0x534 toggle (BANK7@0xFD81F) bring back bank 0's post-reset signature (STATUS 0x50, ERROR 0x01) that the Xe10 IDE ROM's presence check requires, as NP2kai's ideio_basereset on its CPU reset (devinit `drv->error = IDEERR_AMNF`) and QEMU's armed-0x534 machine reset do; FAIL-FIRST, because the task file kept ERROR 0x00 and the re-POST after a Windows 95 restart found no disk.
 //
@@ -25,14 +23,6 @@
 //     IDE ROM's pre-reset presence test (BANK3@0x0D39), NP2kai's signature.
 //   * an empty bank floats 0x0E across 0x0642-0x064E and 0x0F at 0x074C/0x074E (the probed Xe10
 //     at its empty bank 0: probes/R10.TXT, JOY.TXT, WIN.TXT).
-//
-// FAIL-FIRST: before the layout was fixed the build without the CD put the disk on bank 1, so
-// bank 0 floated 0x0E there and port 0xF0 read 0xA9 with the disk mounted - the CD-off half fails.
-//
-// The CPU is tests/pc9821/z486_stub.sv; the bench FORCES its side of the I/O handshake (z_valid,
-// z_io, z_addr, z_be, z_write, z_dout; z_inta held low) and cpu_run (no pack is loaded), so every
-// access walks the REAL pc9821_iobus, device bus, pc9821_ata / pc9821_atapi and read mux of the
-// pc9821_system it builds - the layout under test is the system's own wiring, not a copy of it.
 
 `default_nettype none
 
@@ -44,7 +34,6 @@ module tb_pc9821_ide_layout;
   integer errors = 0;
 
   // ==== DUT ====
-  // the shared stimulus; each instance gets its own valid
   reg [31:2] cpu_addr = 30'd0;
   reg [3:0]  cpu_be = 4'd0;
   reg        cpu_write = 1'b0;
@@ -53,11 +42,7 @@ module tb_pc9821_ide_layout;
   reg        hdd_mount_hd = 1'b0, hdd_mount_cd = 1'b0;
   reg        cd_mount = 1'b0;
   reg [63:0] cd_size = 64'd0;
-  localparam [63:0] HDD_BYTES = 64'd4_194_304;   // an 8192-sector disk image
-  // Slot 0 (the hard disk): the mount detector reads the image's first and last sectors, so
-  // each instance needs hps_io's acknowledge and word stream. The words are zero, which is
-  // neither an HDI header nor a VHD footer, so the image mounts as raw - the layout this
-  // bench is about is unchanged.
+  localparam [63:0] HDD_BYTES = 64'd4_194_304;
   wire        img_lba_hd_u, img_rd_hd, img_wr_hd, img_lba_cd_u, img_rd_cd, img_wr_cd;
   wire [31:0] img_lba_hd, img_lba_cd;
   wire [5:0]  img_blk_hd, img_blk_cd;
@@ -65,10 +50,9 @@ module tb_pc9821_ide_layout;
   reg  [12:0] hd_buff_addr = 13'd0;
   reg         hd_buff_wr = 1'b0;
 
-  // the build WITHOUT the CD-ROM (build_profile.py --no-cdrom)
   pc9821_system #(.SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .CDROM_EN(1'b0), .CDROM_AUDIO_EN(1'b0)) dut_hd (
-      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .software_reset(),
+      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0), .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
       .joystick_ana_1(16'd0), .joystick_ana_2(16'd0), .joystick_mode(2'd0), .joystick_timed(2'd0),
       .ext_mem_busy(1'b0),
@@ -85,7 +69,6 @@ module tb_pc9821_ide_layout;
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7), .bios_set(4'd0));
 
-  // the build WITH the CD-ROM and its CD-DA player (every preset since 2026-10-10)
   wire        cd_rd;
   wire [31:0] cd_lba;
   wire [5:0]  cd_blk_cnt;
@@ -93,7 +76,7 @@ module tb_pc9821_ide_layout;
   reg  [12:0] cd_buff_addr = 13'd0;
   pc9821_system #(.SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .CDROM_EN(1'b1), .CDROM_AUDIO_EN(1'b1)) dut_cd (
-      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .software_reset(),
+      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0), .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
       .joystick_ana_1(16'd0), .joystick_ana_2(16'd0), .joystick_mode(2'd0), .joystick_timed(2'd0),
       .ext_mem_busy(1'b0),
@@ -111,8 +94,6 @@ module tb_pc9821_ide_layout;
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .ram_size(3'd5), .ram_size_max(3'd7), .bios_set(4'd0));
 
-  // hps_io's side of slot 0: serve each mount probe (first, then last sector) with 256 zero
-  // words, one slot at a time. The no-CD instance has only the disk.
   always @(negedge clk_sys) begin : hd_host
     integer words, w;
     if (img_rd_hd && !img_ack_hd) begin
@@ -129,9 +110,6 @@ module tb_pc9821_ide_layout;
     end
   end
 
-  // hps_io's side of slot 4 and of the same instance's slot 0: the CD's header fetch at a
-  // mount (zero words: an ISO whose first sectors are blank) and the disk's mount probes. The
-  // two never overlap in this bench; the CD wins if they ever do.
   always @(negedge clk_sys) begin : cd_host
     integer words, w;
     if (cd_rd && !cd_ack) begin
@@ -161,12 +139,6 @@ module tb_pc9821_ide_layout;
 
   // ==== THE CPU SIDE ====
   initial begin
-    // cpu_run is forced at its DRIVER, the loader's register, not on pc9821_system's net: that
-    // net reaches pc9821_memory_subsystem through an output port, and IEEE 1800-2017 23.3.3.7
-    // makes both sides one net, but Verilator keeps them apart unless it inlines the module,
-    // so a force on the outer net left the subsystem's own copy at 0 (its open bus, windows
-    // and PEGC held in reset) under 5.054, which inlines after scoping. A force on the
-    // variable reaches every reader through the port assigns under any inlining.
     force dut_hd.memory.loader.cpu_run = 1'b1;  force dut_cd.memory.loader.cpu_run = 1'b1;
     force dut_hd.z_inta = 1'b0;   force dut_cd.z_inta = 1'b0;
     force dut_hd.z_io = 1'b1;     force dut_cd.z_io = 1'b1;
@@ -184,7 +156,6 @@ module tb_pc9821_ide_layout;
     end
   endtask
 
-  // One byte access on one build (cd = 0: the build without the CD, 1: with it).
   task automatic io_byte(input bit cd, input [15:0] port, input bit wr, input [7:0] wdata,
                          output [7:0] rdata);
     integer waited;
@@ -226,7 +197,6 @@ module tb_pc9821_ide_layout;
     end
   endtask
 
-  // bank 0's master is the hard disk (when mounted)
   task automatic expect_hdd_on_bank0(input bit cd, input string when);
     begin
       wr(cd, 16'h0432, 8'h00); wr(cd, 16'h064C, 8'hA0);
@@ -238,7 +208,6 @@ module tb_pc9821_ide_layout;
     end
   endtask
 
-  // bank 1's master is the CD-ROM (CD build) or nothing (no-CD build)
   task automatic expect_bank1(input bit cd, input string when);
     begin
       wr(cd, 16'h0432, 8'h01); wr(cd, 16'h064C, 8'hA0);
@@ -262,13 +231,11 @@ module tb_pc9821_ide_layout;
     reset = 0;
     repeat (200) @(negedge clk_sys);
 
-    // (a) nothing mounted: bit 5 set in both builds; bit 6 set only where bank 1 is empty
     expect8(0, 16'h00F0, 8'hE9, "(a) port 0xF0 with no hard disk and no CD drive");
     expect8(1, 16'h00F0, 8'hA9, "(a) port 0xF0 with no hard disk, the CD drive built");
     expect_bank1(0, "(a)");
     expect_bank1(1, "(a)");
 
-    // (b) the hard disk mounted (hps_io slot 0's mount event)
     @(negedge clk_sys); hdd_mount_hd = 1; hdd_mount_cd = 1;
     @(negedge clk_sys); hdd_mount_hd = 0; hdd_mount_cd = 0;
     repeat (2000) @(negedge clk_sys);
@@ -280,7 +247,6 @@ module tb_pc9821_ide_layout;
     expect_bank1(1, "(b)");
     if (errors != 0) $fatal(1, "TB_PC9821_IDE_LAYOUT: FAIL - the fixed layout does not hold (%0d errors)", errors);
 
-    // (c) the CD build: a disc mount, then an eject (the size-0 event), move nothing
     @(negedge clk_sys); cd_size = 64'd2048 * 64'd300; cd_mount = 1;
     @(negedge clk_sys); cd_mount = 0;
     repeat (20000) @(negedge clk_sys);
@@ -299,21 +265,14 @@ module tb_pc9821_ide_layout;
     expect8(1, 16'h0648, 8'h14, "(c) ejected: bank 1's master signature low (ATAPI)");
     expect8(1, 16'h064A, 8'hEB, "(c) ejected: bank 1's master signature high (ATAPI)");
 
-    // (d) a SOFTWARE REBOOT resets the drives (both builds). A session's last command leaves
-    // ERROR at 0x00 (here INITIALIZE DEVICE PARAMETERS, 8 heads x 17 sectors); the reboot -
-    // SHUT0/SHUT1 set by the 0x37 BSR bytes, then the main BIOS's 0x534 toggle (BANK7@0xFD81F)
-    // - must bring back the post-reset signature, ERROR 0x01, which the Xe10 IDE ROM's
-    // presence check requires (BANK3 D800:0D7B reads 0x0642 and wants 0x01). References:
-    // NP2kai resets the IDE devices on its CPU reset (pccore.c `ideio_basereset(); // XXX:
-    // Win9x...`; cbus/ideio.c devinit `drv->error = IDEERR_AMNF;`) and QEMU's armed 0x534 is
-    // a machine reset. FAIL-FIRST: the task file kept ERROR 0x00 and the re-POST found no disk.
     for (int b = 0; b < 2; b++) begin
       wr(b, 16'h0432, 8'h00); wr(b, 16'h064C, 8'hA7); wr(b, 16'h0644, 8'h11);
       wr(b, 16'h064E, 8'h91);
       repeat (200) @(negedge clk_sys);
       expect8(b, 16'h0642, 8'h00, "(d) ERROR after INITIALIZE DEVICE PARAMETERS (the precondition)");
       wr(b, 16'h0037, 8'h0B); wr(b, 16'h0037, 8'h0F);
-      wr(b, 16'h0534, 8'h7F);   // the Xe10's 0x7E with bit 0 flipped
+      // Software reboot resets the drives: NP2kai pccore.c ideio_basereset, ideio.c devinit error = IDEERR_AMNF; Xe10 IDE ROM presence check BANK3 D800:0D7B wants ERROR 0x01.
+      wr(b, 16'h0534, 8'h7F);
       repeat (200) @(negedge clk_sys);
       expect_hdd_on_bank0(b, "(d) after the 0x534 software reboot");
     end

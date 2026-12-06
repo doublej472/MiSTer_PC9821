@@ -1,89 +1,36 @@
 `timescale 1ns/1ps
 
-// tb_pc9821_pcm86_underrun - the 86-PCM DAC on a STARVED buffer must output silence.
-//
 // ==== WHAT THIS PROVES ====
 // The 86-PCM DAC on a STARVED buffer outputs SILENCE, not the last frame: with playback enabled (0xA468 bit 7) and the count below the 0xA46A format's frame_bytes - the references' own 'effectively empty' level, pcm86_ia466's virbuf <= stepmask / qemu's count < frame_bytes - every sample period is exactly 0 on both channels. NP2kai zeroes smp/lastsmp on all four *_bufempty paths (sound/pcm86g.c:105-109,188-194,259-263,341-347) and qemu stores l = r = 0 as the DAC state (opna_pcm_consume, hw/audio/pc98-opna.c:289-325), so neither repeats the previous frame. FAIL-FIRST: it FIRST requires a frame to be observed at the output, so the starved window is measured against a live non-zero hold - the pre-fix RTL held that frame forever and fails by name. The frame-size boundary is covered too (one byte of a 2-byte 16-bit frame is silent even though count != 0), and the drain recovers when the frame completes.
-//
-// TB_PC9821_PCM86_UNDERRUN: when playback is enabled (0xA468 bit 7) and the sample buffer
-// cannot supply a whole frame for a sample period -- count < the 0xA46A format's
-// frame_bytes, the references' own "effectively empty" level -- the card's DAC outputs
-// ZERO for that period. It does NOT repeat the frame before it. The zero-order hold is
-// only for the gap BETWEEN frames: with playback left enabled and a drained buffer, a
-// held sample is a stuck DC level, which eats headroom on one rail at the machine's single
-// final clamp (pc9821_audio_mix's mix_dry) for as long as the guest leaves the DAC on.
-//
 // ==== WHERE THE EXPECTED VALUES COME FROM (never from this RTL) ====
-//   * NP2kai (PRIMARY) - each of the four generator paths abandons its sample state when the
-//     buffer runs short, so the following output periods are silent:
-//       pm16_bufempty   sound/pcm86g.c:105-109   (`smp = 0; lastsmp = 0;`)
-//       ps16_bufempty   sound/pcm86g.c:188-194   (`smp_l/r = 0; lastsmp_l/r = 0;`)
-//       pm8_bufempty    sound/pcm86g.c:259-263
-//       pm8_stereo8_bufempty sound/pcm86g.c:341-347
-//     and the level those paths guard is NP2kai's own "effectively empty": the generator
-//     takes a frame only when realbuf >= the frame size (a byte for 8-bit, two for 16-bit),
-//     the same condition pcm86_ia466 reports as the empty BIT (`virbuf <= stepmask`,
-//     cbus/pcm86io.c:288-295).
-//   * qemu - `opna_pcm_consume` leaves l = r = 0 when `pcm_count < frame_bytes` and stores
-//     those zeros as the DAC state (`pcm_last_l = l;` hw/audio/pc98-opna.c:289-325), so
-//     `opna_pcm_render` adds 0 for every following period (`:347-348`).
-//   BOTH references therefore put ZERO on the output, not the previous frame.
-//
-// ==== WHY IT IS FAIL-FIRST ====
-// The checks below FIRST require a frame to be played and observed at the output (so the
-// starved window is measured against a live, NON-ZERO hold), and only then require that the
-// starved periods read exactly 0. An implementation that holds the last frame instead (the
-// pre-fix RTL) passes the first part and fails the second, by name, with the held value
-// printed.
-//
+// NP2kai zeroes its sample state when the buffer runs short: pm16_bufempty sound/pcm86g.c:105-109, ps16_bufempty :188-194, pm8_bufempty :259-263, pm8_stereo8_bufempty :341-347;
+// the generator takes a frame only when realbuf >= frame size, as pcm86_ia466's empty bit (cbus/pcm86io.c:288-295).
+// qemu opna_pcm_consume: `pcm_last_l = l;` with l = 0 when pcm_count < frame_bytes (hw/audio/pc98-opna.c:289-325); opna_pcm_render adds 0 (:347-348).
 // ==== DUT ====
-// The real pc9821_pcm86 (its own ports and its own sample clock) with the SDRAM third-port
-// stand-in the buffer benches use. The bench drives the ports directly: 0xA466 volume,
-// 0xA468 mode/playback, 0xA46A format, 0xA46C data. It honours `io_wr_wait`, so no byte is
-// dropped by the write FIFO and the only thing under test is the DAC's starved behaviour.
-//
 // ==== CHECKS ====
-// CHK-1 playback DISABLED with a byte buffered: the output is 0 (the reference's contract
-//       for bit 7 clear), so CHK-2's zero cannot be an accident of the enable path.
-// CHK-2 ONE 8-bit frame played, then the buffer drained with playback still ENABLED: the
-//       frame is observed at the output (non-zero), and every sample period after it is
-//       exactly 0. Pre-fix the held frame stays forever.
-// CHK-3 the frame-size boundary: in 16-bit-left mode (2 bytes per frame) a single byte in
-//       the buffer is NOT a frame, so the period is silent even though `count != 0`; the
-//       completing byte then plays the frame. A fix that zeroed only at count == 0 fails
-//       here by holding the previous frame.
-// CHK-4 recovery: a frame written after a silent period plays, and it is played INSIDE the
-//       sample period the drain picks it up in (a ONE-period limit, not three), so a frame in
-//       flight is never the reason a period reads silent.
-//
 // ==== VERDICT ====
-// PASS when a starved period is exactly 0 on both channels after a frame has been observed,
-// and the drain resumes. FAIL naming the check and printing the held value.
 
 module tb_pc9821_pcm86_underrun;
 
   localparam integer CLK_HZ = 100_000_000;
 
   reg clk = 0;
-  always #5 clk = ~clk;             // 10 ns, so rate index 0 (44100 Hz) is 2267.6 clk/sample
+  always #5 clk = ~clk;
   reg reset = 1;
   integer errors = 0;
   integer cyc = 0;
   always @(posedge clk) cyc = cyc + 1;
 
-  // ---- host port ----------------------------------------------------------
   reg  [15:0] io_addr = 0;
   reg         io_wr   = 0;
   reg         io_rd   = 0;
   reg  [7:0]  io_din  = 0;
   wire [7:0]  io_dout;
   wire        io_rd_wait, io_wr_wait;
-  // ---- output + the buffer level the "effectively empty" rule is about ----
   wire signed [15:0] snd_l, snd_r;
   wire        irq;
   wire [15:0] count;
 
-  // ---- the buffer's SDRAM third port --------------------------------------
   wire        sdram_valid, sdram_ready, sdram_write, sdram_resp_valid;
   wire [31:0] sdram_addr, sdram_din, sdram_dout;
   wire  [3:0] sdram_be;
@@ -108,8 +55,6 @@ module tb_pc9821_pcm86_underrun;
     .resp_valid(sdram_resp_valid), .be(sdram_be)
   );
 
-  // The DUT's own sample strobe, so the bench waits in SAMPLE PERIODS rather than in a
-  // cycle count derived from the rate table.
   integer ticks = 0;
   always @(posedge clk) if (!reset && dut.sample_tick) ticks = ticks + 1;
 
@@ -120,8 +65,6 @@ module tb_pc9821_pcm86_underrun;
     end
   endtask
 
-  // A host write: one clk-wide request_write strobe, held off while the buffer's write
-  // FIFO back-pressures, exactly as pc9821_iobus holds the lane in S_BYTE.
   task automatic port_write(input [15:0] addr, input [7:0] data);
     begin
       @(negedge clk);
@@ -142,12 +85,7 @@ module tb_pc9821_pcm86_underrun;
     end
   endtask
 
-  // Poll the LEFT output for the value a played frame must produce, for up to `limit`
-  // sample periods. qemu's law is `sample * volume / 15` (hw/audio/pc98-opna.c:347-348) and
-  // the 0xA466 write 0xA0 is vol5 = 15, i.e. unity, so a played frame's level is the sample
-  // itself to within the implementation's one-LSB Q16 truncation (65535/65536, strictly
-  // below unity). The check is therefore `sample-1 <= out <= sample`, never an exact
-  // equality against this tree's arithmetic.
+  // The output is the DAC word, the frame itself (the 0xA466 attenuation acts past it, at the join).
   task automatic expect_frame(input signed [15:0] sample, input integer limit,
                               input [1023:0] what, output integer seen);
     integer target;
@@ -166,8 +104,6 @@ module tb_pc9821_pcm86_underrun;
     end
   endtask
 
-  // Watch both channels for `n` sample periods and return the largest magnitude seen. The
-  // starved expectation is exactly 0, so anything else is the held frame showing through.
   task automatic window_max_abs(input integer n, output integer peak);
     integer target;
     begin
@@ -183,10 +119,6 @@ module tb_pc9821_pcm86_underrun;
     end
   endtask
 
-  // The starved measurement. A frame legitimately occupies its OWN sample period, so the
-  // window has to start at the period boundary AFTER the state that should silence it: wait
-  // out the current period first, then measure `n` whole periods from the next one. Measuring
-  // immediately would count the frame's own period and cannot tell a hold from a play.
   task automatic expect_silence(input integer n, output integer peak);
     begin
       wait_ticks(1);
@@ -202,14 +134,12 @@ module tb_pc9821_pcm86_underrun;
     reset = 0;
     repeat (50) @(posedge clk);
 
-    // =====================================================================
-    // CHK-1: playback DISABLED with a byte buffered -> silence. Both
+    // Both
     // references gate the generator on 0xA468 bit 7 (NP2kai pcm86gen_getpcm,
     // sound/pcm86g.c:370-376; qemu opna_pcm_render, pc98-opna.c:333-335).
-    // =====================================================================
-    port_write(16'h0A466, 8'hA0);        // vol5 = ~0xA0 & 0xF = 15, i.e. unity
-    port_write(16'h0A46A, 8'h60);        // 8-bit LEFT: one byte per frame
-    port_write(16'h0A46C, 8'h7F);        // 0x7F00 signed, the frame CHK-2 will play
+    port_write(16'h0A466, 8'hA0);
+    port_write(16'h0A46A, 8'h60);
+    port_write(16'h0A46C, 8'h7F);
     if (count !== 16'd1)
       fail("the buffered byte did not land (0xA466/DAC path or the file is broken)");
     window_max_abs(2, peak);
@@ -219,12 +149,7 @@ module tb_pc9821_pcm86_underrun;
     end
     $display("  CHK-1 playback off, one byte buffered: peak=%0d (expected 0)", peak);
 
-    // =====================================================================
-    // CHK-2 (the fail-first): play the frame, then starve the buffer with
-    // playback STILL ENABLED. The frame must be observed, and every period
-    // after it must be exactly 0.
-    // =====================================================================
-    port_write(16'h0A468, 8'h80);        // playback enable, rate index 0 (44100 Hz)
+    port_write(16'h0A468, 8'h80);
     expect_frame(16'sh7F00, 3, "CHK-2 the buffered frame never played", seen);
     if (!seen) $display("       (nothing to starve: the first failure is above)");
     if (count !== 16'd0)
@@ -236,20 +161,15 @@ module tb_pc9821_pcm86_underrun;
       fail("CHK-2 a STARVED period is not silence: the DAC repeats the last frame");
     end
 
-    // =====================================================================
-    // CHK-3: the "effectively empty" boundary is a whole FRAME, not count == 0.
-    // 16-bit LEFT is 2 bytes per frame, so one byte in the buffer is not a
-    // frame and the period is silent; the second byte then plays the sample.
-    // =====================================================================
-    port_write(16'h0A468, 8'h08);        // playback off + buffer reset (bit 3 edge)
-    port_write(16'h0A46A, 8'h20);        // DAC ctrl: 16-bit LEFT (fmt 2)
-    port_write(16'h0A46C, 8'h12);        // frame 0x1234, high byte first
+    port_write(16'h0A468, 8'h08);
+    port_write(16'h0A46A, 8'h20);
+    port_write(16'h0A46C, 8'h12);
     port_write(16'h0A46C, 8'h34);
-    port_write(16'h0A468, 8'h80);        // playback enable again
+    port_write(16'h0A468, 8'h80);
     expect_frame(16'sh1234, 3, "CHK-3 the 16-bit frame never played", seen);
     if (count !== 16'd0)
       fail("CHK-3 the 16-bit frame did not drain");
-    port_write(16'h0A46C, 8'h56);        // ONE byte: fewer than a frame
+    port_write(16'h0A46C, 8'h56);
     if (count !== 16'd1)
       fail("CHK-3 the half-frame byte did not land");
     expect_silence(3, peak);
@@ -260,15 +180,7 @@ module tb_pc9821_pcm86_underrun;
       fail("CHK-3 a partial frame was played from the previous frame's held value");
     end
 
-    // =====================================================================
-    // CHK-4: recovery -- the completing byte plays the frame, so the zeroing
-    // did not wedge the drain engine. The 1-Period limit is also the drain's
-    // LATENCY bound: a frame that the buffer can supply is read (four SDRAM
-    // round trips at most) and latched INSIDE the same sample period, so a
-    // starved period is only ever the buffer being short, never the engine
-    // still working on the previous frame.
-    // =================================================================
-    port_write(16'h0A46C, 8'h78);        // completes the frame: 0x5678
+    port_write(16'h0A46C, 8'h78);
     expect_frame(16'sh5678, 1, "CHK-4 the drain never recovered after the under-run", seen);
     expect_silence(2, peak);
     $display("  CHK-4 recovery frame 0x5678 played, then starved again: peak=%0d", peak);
@@ -282,7 +194,6 @@ module tb_pc9821_pcm86_underrun;
     else $fatal(1, "TB_PC9821_PCM86_UNDERRUN: FAIL (%0d errors)", errors);
   end
 
-  // A hard stop, so a wedged handshake cannot hang the gate.
   initial begin
     #4_000_000;
     $fatal(1, "TB_PC9821_PCM86_UNDERRUN: TIMEOUT");
@@ -290,8 +201,6 @@ module tb_pc9821_pcm86_underrun;
 
 endmodule
 
-// pcm86_sdram_model: the SDRAM third-port handshake and a 32 KiB byte store, for the PCM86
-// (declared per bench, as the other PCM86 benches do).
 module pcm86_sdram_model (
   input  wire        clk, reset,
   input  wire        valid,

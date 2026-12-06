@@ -4,27 +4,10 @@
 // TB_PC9821_OSD_AUDIO_LEVELS:
 // The OSD Audio page's PC-9801-86 and Beeper fields, decoded: each of the eight list positions of each field (0 dB, -2 dB, -4 dB, -6 dB, -8 dB, -10 dB, -12 dB, Off) selects the pc9821_audio_volume gain code its label names (31,30,29,28,27,26,25,0: code 31 is 0 dB, each step down is -2 dB, code 0 is exact mute), so position 0 - what a card with no config file passes - is 0 dB, the unity level both sources had before the page existed; each field drives only its own code (moving one field leaves the other two codes where they were, the CD audio code included), and both fields decode the same way in a build without the CD drive's audio player (CD_AUDIO_EN 0), where only the CD code is held at 0.
 //
-// WHERE THE EXPECTED VALUES COME FROM. The option list and its order are the owner's
-// specification of the page (index 0 is the config-less default; each list descends from it in
-// 2 dB steps and ends at Off). Each label's code is derived here from its dB value, not copied
-// from the RTL: pc9821_audio_volume's gain_lut is 0 dB at code 31 and 2 dB per code
-// (src/pc9821/audio/pc9821_audio_volume.sv, `16'h804E, //  -6 dB`), so -N dB is 31 - N/2, and
-// Off is code 0, the table's exact zero.
-//
-// THE CHECKS:
-// CHK-1 both builds: every position of the PC-9801-86 field decodes to 31 - dB/2 (Off -> 0) on
-//       snd86_level_code, while the Beeper and CD codes hold their own fields' values.
-// CHK-2 the same for the Beeper field on beep_level_code.
-// CHK-3 every position's code is distinct (each level is reachable once).
-// CHK-4 CD_AUDIO_EN 0: the CD code stays 0 through every step of the other two fields.
-//
-// PASS when every position decodes to its label's code; FAIL naming the field, the position and
-// the code seen.
 
 module tb_pc9821_osd_audio_levels;
 
   // ==== DUT ====
-  // Two instances: the CD-audio build every preset ships and a build without the player.
   reg  [2:0] sel86 = 3'd0;
   reg  [2:0] selbp = 3'd0;
   reg  [2:0] selcd = 3'd0;
@@ -43,7 +26,7 @@ module tb_pc9821_osd_audio_levels;
     .kbd_layout_jis  (),
     .snd86_level_code(c86_on),
     .beep_level_code (cbp_on),
-    .cd_volume_code  (ccd_on)
+    .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code  (ccd_on)
   );
 
   pc9821_osd #(.CD_AUDIO_EN(1'b0)) dut_off (
@@ -58,15 +41,12 @@ module tb_pc9821_osd_audio_levels;
     .kbd_layout_jis  (),
     .snd86_level_code(c86_off),
     .beep_level_code (cbp_off),
-    .cd_volume_code  (ccd_off)
+    .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code  (ccd_off)
   );
 
   integer errors = 0;
 
   // ==== CHECKS ====
-  //   "P2O[75:73],PC-9801-86,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;"
-  //   "P2O[78:76],Beeper,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;"
-  // The attenuation each position's label names, in dB; -1 marks Off.
   integer want_db [0:7];
   function automatic [4:0] code_of(input integer pos);
     code_of = (want_db[pos] < 0) ? 5'd0 : 5'(31 - want_db[pos] / 2);
@@ -103,18 +83,17 @@ module tb_pc9821_osd_audio_levels;
   integer i;
 
   initial begin
-    want_db[0] = 0;    //  0 dB  <- the DEFAULT (unity, the pre-page level)
-    want_db[1] = 2;    // -2 dB
-    want_db[2] = 4;    // -4 dB
-    want_db[3] = 6;    // -6 dB
-    want_db[4] = 8;    // -8 dB
-    want_db[5] = 10;   // -10 dB
-    want_db[6] = 12;   // -12 dB
-    want_db[7] = -1;   // Off
+    want_db[0] = 0;
+    want_db[1] = 2;
+    want_db[2] = 4;
+    want_db[3] = 6;
+    want_db[4] = 8;
+    want_db[5] = 10;
+    want_db[6] = 12;
+    want_db[7] = -1;
     seen86 = 32'd0;
     seenbp = 32'd0;
 
-    // CHK-1: the -86 field walks its list; the beeper sits at -4 dB and the CD at -10 dB.
     selbp = 3'd2;
     selcd = 3'd5;
     for (i = 0; i < 8; i = i + 1) begin
@@ -127,7 +106,6 @@ module tb_pc9821_osd_audio_levels;
       seen86[c86_on] = 1'b1;
     end
 
-    // CHK-2: the beeper walks its list; the -86 sits at -12 dB and the CD at Off.
     sel86 = 3'd6;
     selcd = 3'd7;
     for (i = 0; i < 8; i = i + 1) begin
@@ -140,7 +118,6 @@ module tb_pc9821_osd_audio_levels;
       seenbp[cbp_on] = 1'b1;
     end
 
-    // position 0 on all three: the config-less card
     sel86 = 3'd0; selbp = 3'd0; selcd = 3'd0;
     expect_codes("CHK-1/2 all at position 0", 0, 5'd31, 5'd31, 5'd31);
 
@@ -152,7 +129,6 @@ module tb_pc9821_osd_audio_levels;
     else $fatal(1, "TB_PC9821_OSD_AUDIO_LEVELS: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog: the bench is combinational and must never hang.
   initial begin
     #1_000_000;
     $fatal(1, "TB_PC9821_OSD_AUDIO_LEVELS: TIMEOUT");

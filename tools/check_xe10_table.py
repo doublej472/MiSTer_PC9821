@@ -1,24 +1,11 @@
 #!/usr/bin/env python3
 """Re-derive every value of the Xe10 class table (tools/xe10_classes.csv) from its cited capture row.
 
-Each row names a capture (`source`), a line in it and a `quantity`; this check parses the capture
-with tools/hwprobe/xe10t/xe10t_decode.py (the decoder the probes are read with, so the arithmetic
-is that decoder's and not a second copy of it) and fails when:
-  * the cited line is not a timed row of the decoder's grammar (an R row, nop 0, not refused, no
-    CONTROL-MISMATCH), or not a capture row the class may come from: the row's tag must be one of
-    the class's families (GRW/GRD/TCRW... for the GVRAM, XCR/XCW... for the text RAM, PKR/PKW for
-    the PEGC packed bank), its raster phase the row's (the display-stopped `O` state stands for V)
-    and its display mode the row's (an XE10X /RDLAT tag carries 24/31/48; the older kits ran at 24);
-  * the value the decoder gives for the quantity, to one decimal, is not the row's `ns`:
-      pit   the PIT ns per unit (r["pit_ns"]);  art  the ARTIC ns per unit (r["gross_ns"]);
-      net   pit less the control loop's pit at the same nop (r["pit_ns"] - r["ctl_pit_ns"]): what
-            the access itself costs, the shell taken out (a latency class);
-      pair  pit / 2 of a word-across-a-dword row (a _W3 tag): one access of the pair;
-      rwipe docs/probes/RWIPE-XE10.TXT's STEP line: the logo wipe's 4000-word `rep stosw` fill,
-            (F - S) ARTIC ticks x 1e9 / 307200 / 4000;
-  * a latency class cites anything but `net`, or a rate class cites `net`;
-  * an XE10X /RDLAT sweep exists for the cited tag and the decoder's shape verdict for it is not
-    the class's (LATENCY for a read, RATE for a store): the table's shape column is the capture's.
+Each row's capture line is parsed with tools/hwprobe/xe10t/xe10t_decode.py; the check fails when the
+line is not a timed row of an allowed capture family, its phase or display mode is not the row's,
+the decoder's value for the quantity (pit/art/net/pair/rwipe) is not the row's `ns`, a latency
+class cites anything but `net` (or a rate class cites `net`), or the RDLAT shape verdict differs
+from the class's.
 
 Usage:
   tools/check_xe10_table.py              check the table (exit 1 on any failure)
@@ -40,9 +27,6 @@ import xe10t_decode as dec  # noqa: E402
 ARTIC_HZ = 307200
 RWIPE_WORDS = 4000
 
-# The capture families a class may cite: {(device, cls): {section: (tag regex, ...)}}. A /MISAL2
-# tag is FAM_K_PH (K the dword offset), a /MISAL tag FAM_xK_PH, an /RDLAT tag FAM_MODEPH, an XE10T
-# tag a bare name (its rows run with the display stopped).
 FAMILIES = {
     ("gvram", "rd_plain_1w"): {"RDLAT": ("GRW",), "MISAL2": ("GRW_0",), "CELLS": ("BRW",)},
     ("gvram", "rd_plain_2w"): {"RDLAT": ("GRD",), "MISAL2": ("GRD_0", "GRW_1"), "CELLS": ("BRD",)},
@@ -66,9 +50,6 @@ FAMILIES = {
     ("pegc", "wr"):           {"RDLAT": ("PKW",), "MISAL2": ("PKW_0", "PKD_0"), "CELLS": ("PKW",),
                                "PKAB": ("PKW", "PKW_0", "PKW1ST", "PKWAFT", "PKWLATE", "PKDF")},
 }
-# XE10Y /CELLS (kit 3) tags FAM_<MODE><PH>: 31 = 31 kHz with the 256-colour mode off; 3P = 31 kHz
-# 640x400 with it on and 48 = 640x480 with it on (both the table's mode 48); 2P = 24 kHz with it
-# on, the table's fourth column 24P (its text read differs: CELLS XCR_2PA 759.0 against 692.2).
 CELLS_MODE = {"31": "31", "3P": "48", "48": "48", "2P": "24P"}
 
 
@@ -101,7 +82,7 @@ def tag_cell(sec: str, tag: str):
         if not m:
             return None
         fam, mode, ph = m.group(1), CELLS_MODE[m.group(2)], m.group(3)
-    elif sec == "PKAB":      # XE10Y /PKAB: <tag>_<group><round>, every window at 24 kHz on the A place
+    elif sec == "PKAB":
         m = re.fullmatch(r"(.+)_(M|R|FA|FV|C|N|D)([1-9])", tag)
         if not m:
             return None
@@ -112,13 +93,12 @@ def tag_cell(sec: str, tag: str):
             return None
         fam, ph = m.groups()
         mode = "24"
-    else:   # XE10T's own sections: the prompt state, the display stopped
+    else:
         fam, mode, ph = tag, "24", "O"
     return fam, mode, "V" if ph == "O" else ph
 
 
 def derive(row: dict, caps: Captures) -> tuple[float | None, str | None]:
-    """-> (value, None) or (None, why)."""
     kind, obj = caps.get(row["source"])
     line = int(row["line"])
     q = row["quantity"]
@@ -172,7 +152,6 @@ def derive(row: dict, caps: Captures) -> tuple[float | None, str | None]:
 
 
 def rdlat_shape(row: dict, caps: Captures) -> tuple[str | None, str | None]:
-    """The decoder's LATENCY/RATE verdict for the cited RDLAT tag's sweep, or (None, None)."""
     kind, obj = caps.get(row["source"])
     if kind != "xe10t":
         return None, None
@@ -235,15 +214,15 @@ def selftest() -> int:
     expect("a drifted value (+0.5 ns) fails", r, True)
     r = copy.deepcopy(rows)
     i = next(k for k, x in enumerate(r) if x["name"] == "GV_RD_PLAIN_1W_24A")
-    r[i]["line"] = str(int(r[i]["line"]) + 1)          # the nop=2 row of the same sweep
+    r[i]["line"] = str(int(r[i]["line"]) + 1)
     expect("a citation moved to a nop>0 row fails", r, True)
     r = copy.deepcopy(rows)
     j = next(k for k, x in enumerate(r) if x["name"] == "GV_RD_PLAIN_1W_24V")
-    r[i]["line"], r[i]["ns"] = r[j]["line"], r[j]["ns"]   # an A row citing the V capture row
+    r[i]["line"], r[i]["ns"] = r[j]["line"], r[j]["ns"]
     expect("an A row citing a V capture row fails", r, True)
     r = copy.deepcopy(rows)
     k = next(k for k, x in enumerate(r) if x["name"] == "TX_RD_1W_24V")
-    r[k]["line"], r[k]["ns"] = r[j]["line"], r[j]["ns"]   # a text class citing a GVRAM row
+    r[k]["line"], r[k]["ns"] = r[j]["line"], r[j]["ns"]
     expect("a text RAM class citing a GVRAM row fails", r, True)
     r = copy.deepcopy(rows)
     r[i]["quantity"] = "pit"
@@ -261,9 +240,8 @@ def selftest() -> int:
     g = next(k for k, x in enumerate(r) if x["name"] == "TX_RD_1W_24PA")
     h = next(k for k, x in enumerate(r) if x["name"] == "TX_RD_1W_24A")
     for fld in ("ns", "source", "line"):
-        r[g][fld] = r[h][fld]                          # the 24P cell priced on a 24 kHz row
+        r[g][fld] = r[h][fld]
     expect("a measured 24P cell citing a 256-colour-off 24 kHz row fails", r, True)
-    # the kit-3 sections' tags (XE10Y /CELLS, /PKAB) map to the table's cells
     for sec, tag, want in (("CELLS", "TCRWM_31A", ("TCRWM", "31", "A")), ("CELLS", "XCWM_3PV", ("XCWM", "48", "V")),
                            ("CELLS", "PKW_2PA", ("PKW", "24P", "A")), ("CELLS", "BRW_48A", ("BRW", "48", "A")),
                            ("PKAB", "PKW_0_M2", ("PKW_0", "24", "A")), ("PKAB", "PKW1ST_FV3", ("PKW1ST", "24", "V")),

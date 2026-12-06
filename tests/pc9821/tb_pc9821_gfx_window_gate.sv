@@ -2,26 +2,8 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GFX_WINDOW_GATE: the GRCG/EGC engines' cpu_valid is gated by PLANE-WINDOW MEMBERSHIP, not only by the mode/direction owner decode. With GRCG mode bit 7 armed (0x7C = 0x80), an ordinary CPU access OUTSIDE the plane windows (a 0x0000_1000 RAM store and a 0x0000_1000 RAM read) must NOT be captured as a GRCG op: no dbg_grcg_store pulse, no grcg_cl_valid, no GVRAM array write (the phantom TDW/RMW walk into (addr & 0x7FFF)), and the read must return the RAM backend's own data (a pattern from a behavioural backend answering 20 clk_sys after the accept) with NO early cpu_resp_valid carrying TCR garbage and exactly ONE response strobe (the pre-fix steal also left a spurious second strobe when the map's real response landed). The same pair runs with the EGC gate on (egc_enable), whose owner decode is a pure direction term: no dbg_egc_txn / egc_cl_valid / busy cycles for a RAM access. The plane-window case is the positive control and must be unchanged: an armed store to 0xA8000 still captures exactly once and lands the tile bytes in the array, and a TCR read of 0xA8000 still answers 0x0000_00FF (the tile-compare match byte) on the engine's own strobe with no backend traffic. FAIL-FIRST: on the pre-fix pc9821_memory_subsystem (the engines' cpu_valid gated by gvram_own_{grcg,egc} alone) sections 1/2/5/6 fail by name; the fix ANDs gvram_select into those two gates and every section passes.
-//
-// TB_PC9821_GFX_WINDOW_GATE: the GRCG/EGC engines' cpu_valid is gated by PLANE-WINDOW
-// MEMBERSHIP, not only by the mode/direction owner decode. With GRCG mode bit 7 armed
-// (0x7C = 0x80), an ordinary CPU access OUTSIDE the plane windows (0x0000_1000 RAM) must
-// NOT be captured as a GRCG op: the store must produce no dbg_grcg_store pulse and no
-// GVRAM array write (the phantom TDW/RMW walk into (addr & 0x7FFF)),
-// and the read must come back from the RAM backend and NOT as an early cpu_resp_valid
-// carrying TCR garbage (which also left a spurious second strobe when the map's real
-// response landed). The same pair is asserted with the EGC gate on (egc_enable): the EGC's
-// pure direction decode (cc_owns_egc) must not capture a RAM access either. The
-// plane-window case is the POSITIVE control and must be unchanged on both trees: an armed
-// store to 0xA8000 still captures (one dbg_grcg_store, tile bytes land in the array) and a
-// TCR read of 0xA8000 still answers with the tile-compare byte on its own response strobe.
-// FAIL-FIRST: on the pre-fix pc9821_memory_subsystem (the engines' cpu_valid gated by
-// gvram_own_* alone) sections 1/2/5/6 fail by name; the fix ANDs gvram_select into those
-// two gates and every section passes.
 
 module tb_pc9821_gfx_window_gate;
-  // pc9821_memory_subsystem's pack-download hold: no boot-ROM download under the OSD Reset
-  // level here (tb_pc9821_boot0_load drives that), so the level is low and the hold unread.
   wire hps_apply_reset = 1'b0;
   wire pack_load_hold;
   reg clk = 0;
@@ -31,15 +13,13 @@ module tb_pc9821_gfx_window_gate;
   reg [1:0] ems_state = 2'd0;
   reg ide_rom_enable = 0;
   reg        ide_ram_gate = 1;
-    // 0x1E8E's IDE work-RAM gate: held ON so nothing here sees the gated
-    // shape - tb_pc9821_memory_subsystem and tb_pc9821_memory_map pin it.
   reg bios_ram_gate = 0;
   reg top_shadow_en = 0;
-  reg  soft_reboot = 1'b0;   // no reboot strobe in this bench
+  reg  soft_reboot = 1'b0;
   reg [7:0] win0_sel = 8'h08;
-  wire       win0_sel_moved = (win0_sel != 8'h08);   // pc9821_iobus's registered compare
+  wire       win0_sel_moved = (win0_sel != 8'h08);
   reg  sys16m_en = 1'b1;
-  reg [31:0] pack_base = 32'h01F8_0000;
+  reg [31:0] pack_base = 32'h0200_0000;
   reg [31:0] guest_ram_bytes = 32'h0200_0000;
   reg gvram_access_page = 0;
   reg        egc_enable = 1'b0;
@@ -101,11 +81,11 @@ module tb_pc9821_gfx_window_gate;
   reg  [7:0] grcg_addr = 0;
   reg  [7:0] grcg_din = 0;
   wire       grcg_expand;
-  wire       grcg_expand_nx;   // mode[7]'s next state (opt-video VID-1); unused here
+  wire       grcg_expand_nx;
 
   reg        scan_enable = 0;
 
-  reg        gvram_timing_xe10 = 0, gvram_gfx_scan_on = 0, gvram_crt31k = 0;   // OSD I/O timing Fast
+  reg        gvram_timing_xe10 = 0, gvram_gfx_scan_on = 0, gvram_crt31k = 0;
   reg        scan_line_tick = 0;
   reg        scan_page = 0;
   reg        scan_walk_page = 0;
@@ -122,12 +102,6 @@ module tb_pc9821_gfx_window_gate;
   wire dbg_access_page, dbg_scan_page_q;
 
   // ==== THE BEHAVIOURAL BACKEND ====
-  // Accepts every request with mem_ready tied high (the shape tb_pc9821_memory_subsystem
-  // already pins as one accept per request) and answers a READ RESP_LAT cycles later with
-  // a pattern derived from its address, so a response strobe that carries anything else
-  // was not this read's data. RESP_LAT is deliberately longer than a GRCG/EGC phantom
-  // walk (~4-8 clk_sys): the engine's TCR strobe then arrives BEFORE the real response,
-  // which is the ordering the F1 steal needs and what `early_resp` counts.
   localparam integer RESP_LAT = 20;
   function automatic [31:0] ram_pattern(input [31:0] a);
     ram_pattern = 32'hC0DE_0000 | (a & 32'h0000_FFFF);
@@ -153,17 +127,14 @@ module tb_pc9821_gfx_window_gate;
     end
   end
 
-  // Tied off: the 200-line interleave's odd-line fetch-skip input (400-line traffic
-  // here; tb_pc9821_interleave_200 drives it).
   wire gfx_odd_line = 1'b0;
-  // ---- pc9821_memory_subsystem's DMA bus-master port, tied off (see the iobus block) ----
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;
-  wire [31:0] dma_snoop_addr;   // the DMA byte's post-map name, for the external snoop (unused here)
-  wire [31:0] dma_addr_nx = 32'd0;   // the DMAC's address load (idle here)
+  wire [31:0] dma_snoop_addr;
+  wire [31:0] dma_addr_nx = 32'd0;
   wire        dma_load    = 1'b0;
-  wire        dma_load_write = 1'b0;   // the loading byte's direction (pc9821_dmac mem_load_we)
+  wire        dma_load_write = 1'b0;
   wire [31:0] dma_din  = 32'd0;
   wire [3:0]  dma_be   = 4'd0;
   wire        dma_valid = 1'b0;
@@ -171,8 +142,6 @@ module tb_pc9821_gfx_window_gate;
   wire        dma_ready, dma_resp_valid;
   wire [31:0] dma_dout;
 /* verilator lint_on UNUSEDSIGNAL */
-  // The GDC draw engine's visit (the GDC2 WRITE slice) is not this bench's subject: tied
-  // off, so the CPU side permanently owns the GVRAM port share.
   wire        gdc_mem_valid = 1'b0;
   wire        gdc_mem_write = 1'b0;
   wire        gdc_mem_route_egc = 1'b0;
@@ -185,12 +154,7 @@ module tb_pc9821_gfx_window_gate;
   wire        gdc_mem_ready;
   wire        gdc_mem_resp;
   wire [31:0] gdc_mem_rdata;
-  // The PEGC view select (pc9821_crtc's mode2_256col):
-  // 0 = the pre-PEGC decode this bench drives; the PEGC arms are tb_pc9821_memmap_ref's.
   wire pegc_256 = 1'b0;
-  // PEGC packed scanout's fourth-requester port,
-  // tied off: pegc_256 is 0 here, so the packed fetch never runs and the fourth
-  // SDRAM requester stays idle (tb_pc9821_pegc_scanout drives this path).
   wire pegc_256e = 1'b0;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
@@ -202,36 +166,21 @@ module tb_pc9821_gfx_window_gate;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
-  // Not the packed dot phase's subject here: the one-clk-early address is inert
-  // (tb_pc9821_pegc_scan_dot owns it).
   wire scan_dot_ce = 1'b0;
   wire scan_dot_act = 1'b1;
 
-  // The G3 gather session's qualifier/entries and the SDRAM geometry
-  // (pc9821_memory_subsystem's ports; (.*) binds them by name).
   wire        mem_gath;
   wire [440:0] mem_gath_extra;
   wire  [1:0] sdram_size = 2'd2;
-  // The plain-window client's ownership pulse (pc9821_memory_subsystem's dbg_pw_owned,
-  // added 2026-10-03 so the page-coincidence counter covers plain stores too). `.*` needs a
-  // matching net here; this bench does not read it.
   wire dbg_pw_owned;
 
-  // 0x063C bank select into the 0xD8000 window: 0 = the IDE option ROM, the reset bank.
-
   reg  [1:0] d8_bank = 2'b00;
-  // The 16-colour select (port 0x6A FF2 num 0): 0 = the digital mode the machine resets to,
-  // where 0xE0000-0xE7FFF is open bus (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b0;
 
+  wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
   // ==== MONITORS ====
-  // Everything a phantom capture leaves behind: the engine's capture pulses, the engine
-  // busy/valid levels, the array's port-A writes (the phantom TDW/RMW walk's proof) and
-  // every CPU response strobe with the data it carried and whether the map route's own
-  // response had already been delivered (`map_resp_seen` is set by mem_resp_valid BEFORE
-  // the strobe check runs, so the map's own coincident strobe is not counted early).
   integer errors = 0;
   integer grcg_store_pulses = 0, egc_txn_pulses = 0;
   integer gmem_writes = 0, grcg_cl_cycles = 0, egc_cl_cycles = 0;
@@ -244,7 +193,7 @@ module tb_pc9821_gfx_window_gate;
     if (dbg_grcg_store) grcg_store_pulses = grcg_store_pulses + 1;
     if (dbg_egc_txn)    egc_txn_pulses    = egc_txn_pulses    + 1;
     if (dut.u_gmem.a_en && dut.u_gmem.a_we) gmem_writes = gmem_writes + 1;
-    if (dut.u_gvram_arb.grcg_cl_valid) grcg_cl_cycles = grcg_cl_cycles + 1;   // the arbiter's rebuilt cl_valid
+    if (dut.u_gvram_arb.grcg_cl_valid) grcg_cl_cycles = grcg_cl_cycles + 1;
     if (dut.egc_cl_valid)  egc_cl_cycles  = egc_cl_cycles  + 1;
     if (dut.grcg_dbg_busy) grcg_busy_cycles = grcg_busy_cycles + 1;
     if (dut.egc_dbg_busy)  egc_busy_cycles  = egc_busy_cycles  + 1;
@@ -278,8 +227,6 @@ module tb_pc9821_gfx_window_gate;
     end
   endtask
 
-  // The GVRAM engines and the array walk drained, so a decoupled store from the previous
-  // section cannot be counted (or observed) in the next one.
   task automatic gfx_idle;
     begin
       guard = 0;
@@ -317,9 +264,6 @@ module tb_pc9821_gfx_window_gate;
     end
   endtask
 
-  // One CPU store. Bounded: a route that never answers fails by name instead of hanging.
-  // The ready is sampled after a delta (the selects settle from the address) and cpu_valid
-  // is held through the ready cycle and dropped after it, which is z486's own shape.
   task automatic cpu_write_acc(input [31:0] addr, input [31:0] data, input [3:0] be);
     begin
       @(negedge clk);
@@ -344,15 +288,10 @@ module tb_pc9821_gfx_window_gate;
       cpu_valid = 1'b0;
       cpu_write = 1'b0;
       gfx_idle;
-      repeat (8) @(negedge clk);   // the decoupled walk's tail, if any
+      repeat (8) @(negedge clk);
     end
   endtask
 
-  // One CPU read. cpu_valid is dropped after the accept (the responder contract's own
-  // shape: accept, then the response on a LATER cycle) and the whole accept->response
-  // window plus the backend latency is then watched, so a spurious EXTRA strobe (the map's
-  // real response arriving after a phantom engine one) is counted too. The strobe counts
-  // and the first strobe's data are left in the globals for the section checks.
   localparam integer READ_WATCH = RESP_LAT + 28;
   task automatic cpu_read_acc(input [31:0] addr, input [3:0] be);
     begin
@@ -393,8 +332,6 @@ module tb_pc9821_gfx_window_gate;
     @(negedge clk);
     reset = 0;
 
-    // The CPU must be held until the pack has loaded (the harness contract every
-    // subsystem bench starts from).
     cpu_valid = 1;
     cpu_addr  = 32'h0000_1000;
     #1;
@@ -406,6 +343,7 @@ module tb_pc9821_gfx_window_gate;
 
     ioctl_download = 1;
     send_word(27'd0, 16'hBEEF);
+    send_word(27'h00F_FFFE, 16'hFFFF);
     repeat (2) @(posedge clk);
     ioctl_download = 0;
     repeat (3) @(posedge clk);
@@ -414,10 +352,6 @@ module tb_pc9821_gfx_window_gate;
       errors = errors + 1;
     end
 
-    // ---- SECTION 1: GRCG armed (0x7C = 0x80), a RAM STORE outside the windows ----
-    // The F1 write side: the store must go to the RAM backend and nowhere else. On the
-    // pre-fix tree the G_IDLE capture turns it into a phantom TDW walk (a dbg_grcg_store
-    // pulse and real GVRAM array writes at (0x1000 & 0x7FFF) = 0x1000).
     $display("section 1: armed GRCG vs a non-window RAM store");
     grcg_reg(8'h7C, 8'h80);
     gfx_idle;
@@ -435,11 +369,6 @@ module tb_pc9821_gfx_window_gate;
     check_eq("S1 the RAM store still reaches the backend exactly once",
              ram_writes - n4, 1);
 
-    // ---- SECTION 2: GRCG armed (0x80, TCR), a RAM READ outside the windows ----
-    // The F1 read side: the read must return the BACKEND's data on the map route's own
-    // response. On the pre-fix tree the phantom TCR walk answers FIRST with tile-compare
-    // garbage (early_resp), the CPU latches that as its RAM data (first_resp_data), and
-    // the map's real response then lands as a spurious SECOND cpu_resp_valid (resp_count).
     $display("section 2: armed GRCG (TCR) vs a non-window RAM read");
     n0 = grcg_busy_cycles; n1 = gmem_writes; n2 = reads_accepted;
     cpu_read_acc(32'h0000_1000, 4'hF);
@@ -453,11 +382,6 @@ module tb_pc9821_gfx_window_gate;
     check_eq("S2 the RAM read reaches the backend exactly once",
              reads_accepted - n2, 1);
 
-    // ---- SECTION 3 (POSITIVE): the same armed GRCG, a WINDOW store ----
-    // The gate is window MEMBERSHIP, not an engine disable: 0xA8000 inside the blue
-    // plane window must still be captured exactly as before the fix. The tiles are
-    // B=0x12, R=0x34, G=0x56, E=0x78 (0x7E writes B,R,G,E in order) and the armed
-    // dword TDW store fills offsets 0..3 of every plane with them.
     $display("section 3: armed GRCG vs a plane-window store (positive control)");
     grcg_reg(8'h7C, 8'h80);
     grcg_reg(8'h7E, 8'h12);
@@ -475,10 +399,7 @@ module tb_pc9821_gfx_window_gate;
       errors = errors + 1;
     end
 
-    // ---- SECTION 4 (POSITIVE): the same armed GRCG, a WINDOW TCR read ----
-    // 0xA8000 offset 0 now holds {E,G,R,B} = the tile word in every plane, so the tile
-    // compare matches and the read answers 0xFF (NP2kai TCRRD's ~OR of enabled lanes) on
-    // the GRCG's own response strobe, with no backend traffic at all.
+    // Armed read answers 0xFF: NP2kai TCRRD, the ~OR of enabled lanes.
     $display("section 4: armed GRCG (TCR) vs a plane-window read (positive control)");
     n0 = reads_accepted; n1 = resp_count;
     cpu_read_acc(32'h000A_8000, 4'b0001);
@@ -488,10 +409,6 @@ module tb_pc9821_gfx_window_gate;
     check_eq("S4 the window read never touches the RAM backend",
              reads_accepted - n0, 0);
 
-    // ---- SECTION 5: EGC gate on, a RAM STORE outside the windows ----
-    // The EGC's owner decode is a pure direction term (cc_owns_egc = egc_gate &&
-    // !cpu_line_read): with the gate on, the pre-fix tree hands it EVERY write. Same
-    // contract as section 1, for the other engine.
     $display("section 5: EGC gate on vs a non-window RAM store");
     egc_enable = 1'b1;
     repeat (4) @(negedge clk);
@@ -508,7 +425,6 @@ module tb_pc9821_gfx_window_gate;
     check_eq("S5 the RAM store still reaches the backend exactly once",
              ram_writes - n4, 1);
 
-    // ---- SECTION 6: EGC gate on, a RAM READ outside the windows ----
     $display("section 6: EGC gate on vs a non-window RAM read");
     n0 = egc_txn_pulses; n1 = egc_busy_cycles;
     cpu_read_acc(32'h0000_1000, 4'hF);
@@ -521,7 +437,6 @@ module tb_pc9821_gfx_window_gate;
     check_eq("S6 the EGC engine must not engage for a RAM read (busy cycles)",
              egc_busy_cycles - n1, 0);
 
-    // ---- SECTION 7 (POSITIVE): EGC gate on, a WINDOW store ----
     $display("section 7: EGC gate on vs a plane-window store (positive control)");
     n0 = egc_txn_pulses; n1 = egc_busy_cycles;
     cpu_write_acc(32'h000A_8010, 32'h0000_0000, 4'hF);
@@ -541,7 +456,6 @@ module tb_pc9821_gfx_window_gate;
     else $fatal(1, "TB_PC9821_GFX_WINDOW_GATE: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog: a bench that blocks on a DUT signal with no bound would hang CI.
   initial begin
     #2_000_000;
     $fatal(1, "TB_PC9821_GFX_WINDOW_GATE: TIMEOUT");

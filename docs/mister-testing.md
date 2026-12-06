@@ -89,6 +89,27 @@ seed outside that band and hard-test the actual shipping bitstream: an unmodifie
 negative `pll_hdmi` - the failing band seen is about -0.6 ns (merges that landed at -0.02..-0.23 ns
 were not hardware-tested).
 
+## HDMI capture
+
+A screenshot shows the core's frame only; the OSD, the scaler's output and the audio need an HDMI
+capture card on the test computer.
+
+- **Capture in the card's lossless mode** (raw RGB/BGR, no chroma subsampling). YUYV, NV12 and
+  MJPEG modes subsample the chroma and blur the core's single-pixel detail.
+- **A raw BGR mode may deliver its rows bottom-up**, so every raw frame is upside down; flip it
+  (`vflip` in ffmpeg). An upside-down raw frame is never a core fault.
+- **The capture runs at 60 Hz, the core does not.** The MiSTer scaler shows the core's frames on a
+  60 Hz output by repeating about one frame in 16 (400-line mode, 21.0526 MHz / (848 x 440) =
+  56.42 Hz; 480-line mode 25.168 MHz / (800 x 525) = 59.92 Hz).
+  `tools/hdmi_native.py IN.mkv OUT.mkv --mode 400` keeps the first capture of each core frame and
+  writes the video at the core's own rate: `--mode 400|480` pins that rate, without it the rate is
+  fitted (moving content needed), `--lossless` keeps the pixels bit-exact, `--report FILE` writes
+  the frame accounting, and an FFV1 input is flipped upright (`--upright` for one already turned).
+  The 31 kHz 400-line mode (70.1 Hz) is faster than the capture: the scaler drops frames there and
+  they cannot be recovered.
+- The first frames of a capture can come out black; skip them. A capture shows one card: before
+  trusting one, put a distinct screen on the card under test and grab it.
+
 ## Typing keys and clicking the mouse
 
 The helpers in `tools/mister/` run ON the MiSTer and create a virtual input device through
@@ -231,8 +252,8 @@ created.
   nominal rate ratio (`src/z486/cpu_throttle.sv` `rate_khz()`); the detail gives each load's
   `LOOP` ns/iteration, its measured MHz and its Dhrystone/s. A load that booted but whose setting
   did not take effect FAILs. `--speeds` needs two or more different positions. A
-  speed below Full gates the CPU's clock, which a Full-speed run never exercises: fits whose
-  clock-gate enable route was too long booted at Full and stayed black at every lower speed
+  speed below Full gates the CPU's clock, which a Full-speed run never exercises: a fit whose
+  clock-gate enable route is too long boots at Full and stays black at every lower speed
   ([`clock-domains.md`](clock-domains.md), "The enable into the clock-control block"), so no other
   item sees that class.
 - Items (`--items`, comma-separated, default all but `boot-loop` and `crt31k`): `boot-loop`, `speeds`, `keymap`, `probe` (runs `INTEG.COM` from
@@ -286,10 +307,11 @@ created.
 
 Every title in [`user/compatibility.md`](user/compatibility.md) belongs to the **extended test set**: it was run
 on hardware and judged by eye from screenshots, and it is run again in an occasional sweep or when a
-change touches what it exercises. A release validates on a **representative sample** of it instead
-(the maintainer's standard since 2026-10-30): about 25 titles that cover every medium (hard disk, CD,
+change touches what it exercises. A release validates on a **representative sample** of it instead:
+about 30 titles that cover every medium (hard disk, CD,
 floppy), the mouse-driven and CD-audio titles, a 256-colour title, the titles a recent change could
-affect, every open lead, and Windows 95. Every run keeps all of its screenshots, a contact sheet and
+affect, every open lead, and Windows 95. The titles and the setup each needs are in
+[`game-sample.md`](game-sample.md) (`tools/check_game_sample.py` checks them against the compatibility list). Every run keeps all of its screenshots, a contact sheet and
 a thumbnail per title for review. A new title joins the extended set on its first run.
 
 ## Several MiSTers

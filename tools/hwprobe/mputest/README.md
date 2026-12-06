@@ -122,7 +122,7 @@ differs from NP2kai on that point and is silent on another:
 
 - **0xFF leaving UART mode.** The manual says "The MPU-401 will not return an ACK ($FE) in this
   one case." NP2kai ACKs it (`mpu98.mode = 0; setrecvdata(MPUMSG_ACK);`). The core follows the
-  manual and does not (todo item 173, an owner decision): DOSBox-X does not ACK it either, and
+  manual and does not (todo item 174, an owner decision): DOSBox-X does not ACK it either, and
   the owner's MPU-PC98 did not in 4 of 4 runs (`docs/probes/MPUTEST-XE10.TXT`,
   `MPUTEST-XE10-BYTES.TXT`). MPUTEST waits at most 100 ms and records `ack=--` if nothing comes.
   The decoder checks the CMD rows against the `manual` model and notes NP2kai's answer beside

@@ -2,8 +2,7 @@
 """Parse a Quartus report_timing -detail path_only/full_path .rpt into per-path chains.
 
 usage: pathchain.py RPT [--top N] [--sig] [--show K]
-  --sig   : group paths by their module-hop signature (sequence of distinct modules along the
-            data path) and print count / worst slack / mean levels per signature
+  --sig   : group paths by their module-hop signature, print count / worst slack / mean levels
   --show K: print the node chain of path K (1-based)
 """
 import re, sys, collections, argparse
@@ -56,7 +55,6 @@ def sig(p):
         if ty != 'CELL':
             continue
         m = modof(el)
-        # collapse to two trailing components
         m = '/'.join(m.split('/')[-2:])
         if not mods or mods[-1] != m:
             mods.append(m)

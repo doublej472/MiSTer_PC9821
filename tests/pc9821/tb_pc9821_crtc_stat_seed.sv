@@ -1,21 +1,5 @@
-// tb_pc9821_crtc_stat_seed - the GDC status byte's resample flops at reset.
-//
 // ==== WHAT THIS PROVES ====
-// The GDC status byte's resample family comes up at its reset state: the first two port-0x60 status reads after a reset return the reset raster's BLANK (bit 6) / NO-VSYNC (bit 5) values with bit 2 set and bit 0 a RESOLVED free-running toggle - stat_dr <= ~stat_dr is the same self-fed X-lock shape as audio_volume's channel counter and was X forever in 4-state sim - and the steady-state byte never goes X. The X-lock half is proven only under iverilog (tools/check_4state_xlock.py, run by hand): Verilator is 2-state, so the battery's run of this bench cannot see bit 0 go X and asserts the reset values alone.
-//
-// The vsync/blank/data-ready resample flops (`vs_sync_ff`, `de_ff`, `stat_dr`)
-// come up at their RESET state - 00/00 - so the first two GDC status reads
-// (port 0x60) after a reset return the reset raster's BLANK / NO-VSYNC values
-// with bit 0 a resolved free-running toggle, instead of X (the rest of the
-// stat_dr family). `stat_dr <= ~stat_dr` is the same self-fed
-// X-lock shape as pc9821_audio_volume's channel counter: unseeded it is X
-// forever in 4-state simulation and bit 0 of every status read is garbage. The
-// ITF polls this port early, which is why the first reads must be defined.
-//
-// Status byte (pc9821_crtc.sv's read mux, port_code 5'd0):
-//   {1'b0, ~de_ff[1], vs_sync_ff[1], 2'b00, 1'b1, 1'b0, stat_dr}
-// so bit 6 = blank, bit 5 = vsync, bit 2 = 1 (constant), bit 0 = the toggle.
-//
+// The GDC status byte's resample family comes up at its reset state: the first two port-0x60 status reads after a reset return the reset raster's BLANK (bit 6) / NO-VSYNC (bit 5) values with bit 2 set and bit 0 RESOLVED - stat_dr <= ~stat_dr is the same self-fed X-lock shape as audio_volume's channel counter and was X forever in 4-state sim - bit 0 holds over 8 clk_sys with no read and flips exactly once per one-clk_sys 0x60 read strobe (the Xe10 toggles it once per IN 0x60: docs/probes/XAUTO2-XE10-RAST2.TXT DRS), and the steady-state byte never goes X. The X-lock half is proven only under iverilog (tools/check_4state_xlock.py, run by hand): Verilator is 2-state, so the battery's run of this bench cannot see bit 0 go X and asserts the reset values alone.
 // ==== THE 4-STATE RUN ====
 // tools/bench.py --all runs Verilator, which is 2-STATE and zero-initialised, so the
 // self-fed-toggle half of the claim above is NOT part of what the gate proves. The backing
@@ -34,20 +18,21 @@ module tb_pc9821_crtc_stat_seed;
   reg rst_n_sys = 0;
 
   reg        io_wr = 0;
+  reg        io_rd = 0;
   reg  [7:0] io_addr = 8'h60;
   reg  [7:0] io_din = 0;
   wire [7:0] io_dout;
 
   // ==== DUT ====
-  // The scanout side is idle; only the CPU-side port read matters here.
   pc9821_crtc dut (
-      .crt31k(1'b0),   // 0x09A8 bit 0 clear: the 24 kHz monitor range
-      .gfx_win_on(1'b0),   // no slave window here
+      .crt31k(1'b0),
+      .gfx_win_on(1'b0),
       .clk_sys(clk_sys),
       .rst_n_sys(rst_n_sys),
       .rst_n_vid(rst_n_sys),
       .pixel_ce(1'b1),
       .io_wr(io_wr),
+      .io_rd(io_rd),
       .io_addr(io_addr),
       .io_din(io_din),
       .io_dout(io_dout)
@@ -69,14 +54,10 @@ module tb_pc9821_crtc_stat_seed;
   initial begin
     repeat (4) @(negedge clk_sys);
     @(negedge clk_sys);
-    rst_n_sys = 1;             // release
+    rst_n_sys = 1;
     #1;
 
     // ==== THE FIRST TWO READS AFTER RESET ====
-    // The flops hold their reset state 00/00 through the first read and track
-    // the raster two clks later, so the first two reads are BLANK (bit 6 = 1,
-    // ~de_ff[1] with de_ff = 0) / NO-VSYNC (bit 5 = 0) with bit 2 set and bit 0
-    // RESOLVED (the free-running toggle's seed).
     first_byte = io_dout;
     @(negedge clk_sys);
     second_byte = io_dout;
@@ -93,22 +74,31 @@ module tb_pc9821_crtc_stat_seed;
       errors = errors + 1;
     end
 
-    // ==== bit 0 is the FREE-RUNNING toggle: resolved and actually toggling ====
+    // ==== bit 0: resolved, held without a read, one flip per read strobe ====
     begin : toggle_watch
       reg prev;
-      reg saw_toggle;
       prev = io_dout[0];
-      saw_toggle = 0;
-      for (i = 0; i < 4; i = i + 1) begin
+      if ($isunknown(prev)) fail("stat_dr (status bit 0) is X: the self-fed toggle never resolves in 4-state");
+      for (i = 0; i < 8; i = i + 1) begin
         @(negedge clk_sys);
+        if (io_dout[0] !== prev) begin
+          fail("status bit 0 moved with no 0x60 read");
+          i = 8;
+        end
+      end
+      for (i = 0; i < 4; i = i + 1) begin
+        @(negedge clk_sys); io_rd = 1;
+        @(negedge clk_sys); io_rd = 0;
+        #1;
         if ($isunknown(io_dout[0])) begin
           fail("stat_dr (status bit 0) is X: the self-fed toggle never resolves in 4-state");
           i = 4;
+        end else if (io_dout[0] !== ~prev) begin
+          fail("status bit 0 did not flip exactly once on a one-clk_sys 0x60 read strobe");
+          i = 4;
         end
-        if (io_dout[0] !== prev) saw_toggle = 1;
         prev = io_dout[0];
       end
-      if (!saw_toggle) fail("status bit 0 did not toggle over 4 clks: the free-running toggle is stuck");
     end
 
     // ==== the steady-state byte has no X either ====

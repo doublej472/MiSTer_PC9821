@@ -1,5 +1,5 @@
-// PC-9801-86 board glue around the vendored YM2608 (OPNA): one chip behind a two-address
-// host port pair, banked by an A1 pin.
+// PC-9801-86 (or Speak Board, `spb`) glue around the vendored YM2608 (OPNA): one chip behind
+// a two-address host port pair, banked by an A1 pin.
 //   0x188 read chip status         | write register-select latch, low bank
 //   0x18A read SSG/register shadow | write the selected register
 //   0x18C read extended status     | write extended register-select
@@ -51,6 +51,32 @@ module pc9821_opna #(
 
     // 0xA460 bit 0: the -86's extension enable. Latched by pc9821_iobus.
     input  wire        extend,
+
+    // The Speak Board is selected instead of the PC-9801-86 (todo item 243; held for a whole
+    // reset epoch by pc9821_system). Three behaviours differ (NP2kai cbus/boardspb.c): 0x188
+    // reads the merged status, 0x18A/0x18E read back the register file (the shadow below), and
+    // the ADPCM-B memory bus reaches the sample RAM below. The pan bits reach the chip as the
+    // guest wrote them: NP2kai's OPNA_HAS_VR register swap (sound/opna.c `case 0x40: case 0x80:
+    // cData ^= 0xc0;`) is undone by its default output reverse (sound/fmboard.c `cross ^=
+    // pConfig->spb_x;`, spb_x = 1 in pccore.c's defaults, `soundmng_setreverse((pConfig->snd_x ^
+    // cross) & 0x1);`), and MAME routes the chip's outputs 1 and 2 to left and right
+    // (bus/pc98_cbus/speakboard.cpp `add_route(1, "speaker", 0.50, 0);`).
+    input  wire        spb,
+    // The ADPCM-B sample RAM (pc9821_adpcmb_ram), used only while spb is set.
+    output wire [17:0] ram_addr,
+    output wire        ram_oe,
+    output wire        ram_wr,
+    output wire  [7:0] ram_wdata,
+    input  wire  [7:0] ram_rdata,
+    input  wire        ram_rdy,
+    input  wire        ram_wr_room,
+    // The chip's start address as word indices, now and after the queued word fires, from the
+    // glue's chip-side shadow; and the RAM's answer that the words the chip can read next are
+    // resident (pc9821_adpcmb_ram).
+    output wire [15:0] ram_s_cur,
+    output wire [15:0] ram_s_nxt,
+    input  wire        ram_ready_next,
+    input  wire        ram_ready_start,
 
     // The board's joystick read: register 0x0E returns these six switch lines, active low
     // -- up, down, left, right, button 1, button 2. They are the 9-pin connector's, so they
@@ -182,12 +208,9 @@ module pc9821_opna #(
   // a 16-bit access as its own port and leaves it open bus, as NP2kai does).
   wire [1:0] op_addr   = {io_addr[2], io_addr[1]};
   wire       op_ext    = io_addr[2];
-  wire       op_sel    = !op_ext || extend;   // 0x18C/0x18E gated by 0xA460[0]
-
-  // B-4: 0xA460 bit 0 dropping reconfigures the FM to 3-channel mono (NP2kai
-  // extendchannel(0), cbus/board86.c:79-94). The matching drum key-off is the
-  // queue injection declared beside the queue below.
-  wire       ch3_mono  = ~extend;
+  // 0x18C/0x18E gated by 0xA460[0]: FM channel 4's TL written there closed is dropped
+  // (docs/probes/ADPCMB-XE10.TXT g_xw, both passes).
+  wire       op_sel    = !op_ext || extend;
 
   // 128 words = 64 select/data pairs. A polling guest sees BUSY only once this is half
   // full (wrq_busy, below), so the depth is what lets a burst run at the bus's own rate the
@@ -234,6 +257,12 @@ module pc9821_opna #(
   // latched one. Declared here because the buffer uses it above its writer.
   reg [7:0] sel_lo;      // last value written to 0x188: the register select
   reg [7:0] sel_hi;      // last value written to 0x18C: the EXTENDED select (addrh)
+  // With the Speak Board, the last byte written to extended 0x0F, which a 0x18E read of it
+  // answers (NP2kai cbus/boardspb.c spb_i18e -> sound/opna.c opna_readExtendedRegister
+  // `return opna->s.reg[nAddress + 0x100];`, stored by opna_writeExtendedRegister, cleared by
+  // opna_reset's `memset(&opna->s, 0, sizeof(opna->s));`).
+  reg [7:0] spb_r10f;
+  wire      reg_ok;      // the register shadow's reset sweep is over (at the shadow below)
 
   reg  [1:0]          dr_state;   // 0 = idle, 1 = present, 2 = wait
   reg  [7:0]          dr_gap;
@@ -266,7 +295,20 @@ module pc9821_opna #(
   // as `((addr == 2'b11) && (selected_register == 8'h08))` (its sel_ram_dat).
   reg                 chip_sel08;
   wire                dr_ramw = (dr_addr == 2'b11) && chip_sel08;
-  wire                dr_go = dr_fire && !host_rd && !io_wr && (!dr_ramw || cen);
+  // With the Speak Board the unit's memory cycles are real ones: a CPU memory cycle starts only
+  // from its idle state (jt08_adpcm_drvB.v `STATE_IDLE: ... if ((sel_ram) && (!acmd_on_b))`),
+  // and a write lasts six enables (STATE_WRITE, three of STATE_WRITE2, STATE_POST, back to
+  // idle), so a 0x108 byte the drain fires sooner is lost. mem_quiet holds a memory-data
+  // fire (and the 0x108 read below) until the unit is idle, and ram_wr_room until the RAM can
+  // take the byte. With the -86 neither applies.
+  wire                mem_quiet;
+  wire                ramw_ok = !spb || (mem_quiet && ram_wr_room);
+  // A control write (extended 0x00-0x03: mode and key-on, granularity, start address) fires only
+  // once the RAM holds every word the chip can read after it, the new start address's included.
+  wire                dr_ctl;
+  wire                ctl_ok  = !spb || !dr_ctl || ram_ready_start;
+  wire                dr_go = dr_fire && !host_rd && !io_wr && (!dr_ramw || (cen && ramw_ok)) &&
+                              ctl_ok;
   // The chip's data lines between fires hold the last fired byte: the ADPCM-B unit latches
   // a memory byte one enable AFTER it took the write (`STATE_WRITE: ... ram_dout <=
   // bus_din;`), and every other reader of the chip's din samples it only on a write.
@@ -278,10 +320,10 @@ module pc9821_opna #(
   // 0xA0-0xB6 through jt12_reg_ch, which also latches on the clock enable), on
   // either bank. 0x28 is not an operator slot, but it is the one register
   // jt12_mmr presents as a LEVEL - up_keyon, held until the next data write
-  // (jt12_mmr.v:333-339) - and jt12_kon samples it only at the clock enable
+  // (jt12_mmr.v:359-365) - and jt12_kon samples it only at the clock enable
   // (jt12_kon.v:70-78), so it needs the same hold to outlast the write behind
   // it. Only the BASE bank's 0x28 is key-on: jt12_mmr's REG_KON arm gates on
-  // !part && !addr[1] (jt12_mmr.v:333).
+  // !part && !addr[1] (jt12_mmr.v:359).
   //   The base bank's rhythm key (0x10) and instrument levels (0x18-0x1D) need the same
   // hold. The rhythm unit keeps ONE pending key word, taken once per turn of its channel
   // counter (jt08_adpcm_drvA.v:79 `if( up_aon ) aon_cmd_cpy <= aon_cmd;`), and ONE pending
@@ -308,42 +350,39 @@ module pc9821_opna #(
 
   // THE FLAG CLASS: the queued data writes whose effect a status read (0x188, 0x18C) or
   // the IRQ line still reports when they drain. A status read behind one waits for it
-  // (flg_pend below).
-  //   Base bank 0x29: the IRQ enables, which gate the IRQ line for the ADPCM flags (not
-  //   the timers: jt12_top.v's 0x29 LOCAL CHANGE, docs/probes/YM29-XE10.TXT).
+  // (flg_pend below), and a 0x29 enable written behind one waits for it (irq_en below).
   //   Extended bank 0x00 (ADPCM-B control 1: start, reset), 0x08 (the ADPCM-B memory
   //   data port, which clears BRDY on a CPU write: ymfm ymfm_adpcm.cpp
   //   adpcm_b_channel::write `m_status &= ~STATUS_BRDY;`) and 0x10 (flag control: the
   //   status masks, ymfm ymfm_opn.cpp read_status_hi `status &= ~(m_flag_control & 0x1f);`,
   //   and bit 7's ADPCM flag reset).
-  //   Not 0x24-0x27: the flag resets and the timer registers act at the guest's write
-  //   (host_clr_tmr, host_tmr below), and 0x27's queued CH3-mode bits touch no flag.
+  //   Not 0x24-0x27 and 0x29: the flag resets, the timer registers and the IRQ enables act
+  //   at the guest's write (host_clr_tmr, host_tmr, irq_en below), and the queued 0x27
+  //   CH3-mode bits and 0x29 bit 7 touch no flag.
   function automatic is_flag_register(input [0:0] bank, input [7:0] sel);
-    is_flag_register = bank ? ((sel == 8'h00) || (sel == 8'h08) || (sel == 8'h10))
-                            : (sel == 8'h29);
+    is_flag_register = bank && ((sel == 8'h00) || (sel == 8'h08) || (sel == 8'h10));
   endfunction
   wire                wrq_flagc = op_addr[0] &&
       is_flag_register(op_addr[1], op_addr[1] ? sel_hi : sel_lo);
-  // LOCAL CHANGE (B-4): NP2kai's extendchannel(0) keys off every rhythm drum by
-  // writing rhythm register 0x10 = 0xff when 0xA460 bit 0 drops (cbus/board86.c:79-94).
-  // That write is injected through the SAME queue as a host write - first the
-  // register select (0x10), then the data (0xff) - so the chip sees the key-off
-  // exactly as if software had written it. The board's sel_lo/last_data shadow is
-  // deliberately left alone: NP2kai's rhythm_setreg writes the rhythm unit
-  // directly, not the OPNA register shadow.
-  reg         ext_prev;
-  reg  [1:0]  ext_inj;       // 0 idle, 1 first word (select), 2 second word (data)
-  wire        ext_drop      = ext_prev && !extend;
-  wire        ext_inj_busy  = (ext_inj != 2'd0);
-  // The injected pair must not be split by a host write landing between its two
-  // words, so host writes wait (io_wr_wait below) and the injection yields to a
-  // host write already presented rather than racing it.
-  wire        inj_push      = ext_inj_busy && !wrq_cnt[WRQ_BITS] && !host_wr;
-  wire  [1:0] inj_addr      = (ext_inj == 2'd1) ? 2'b00 : 2'b01;
-  wire  [7:0] inj_data      = (ext_inj == 2'd1) ? 8'h10 : 8'hFF;
-  wire        wrq_push      = host_wr && !wrq_cnt[WRQ_BITS] && !ext_inj_busy;
+  // While 0xA460 bit 0 holds the extension closed the Xe10 drops base-bank data writes to the
+  // rhythm registers (0x10-0x1F), the LFO (0x22), 0x29 and the FM pan/LFO registers 0xB4-0xB7:
+  // the chip keeps the value written open (docs/probes/RHYEN-XE10.TXT, both passes: b_pan and
+  // b_tl play the pan and total level written open, c_key's cymbal keyed while closed never
+  // sounds, e_cw and e_store play the 0xB4 written open, f_store keys channel 1 as 0x29 = 00
+  // does after 0x29 <- 80 written closed; docs/probes/ADPCMB-XE10.TXT, both passes: l_store
+  // plays steady after 0x22 <- 0D written closed), and the same selects read FF while closed
+  // (reads_ff_closed). Closing keys nothing off and mutes nothing: a sounding cymbal closed
+  // 60 ms in measures as the reference in every window (d_close), a close/open cycle keeps the
+  // rhythm registers (c_cycle), FM channel 4 sounding at the close plays on at +0.0 dB and
+  // keyed (0x28 <- F4) while closed it sounds (ADPCMB g_close, g_keyc), and an LFO set open
+  // keeps modulating closed (l_closed; decoded in docs/probes/ADPCMB-steps-XE10.txt).
+  function automatic drops_closed(input [7:0] sel);
+    drops_closed = (sel[7:4] == 4'h1) || (sel == 8'h22) || (sel == 8'h29) ||
+                   (sel[7:2] == 6'b1011_01);
+  endfunction
+  wire        wr_closed     = !extend && (op_addr == 2'b01) && drops_closed(sel_lo);
+  wire        wrq_push      = host_wr && !wrq_cnt[WRQ_BITS] && !wr_closed;
   wire        wrq_pop       = dr_go;   // the pop moves only when the fire completes
-  wire        any_push      = wrq_push || inj_push;
 
   // THE TIMER FLAG RESET acts at the guest's bus write, not at the drain. The chip resets
   // a flag at the write (ymfm ymfm_fm.ipp engine_mode_write `set_reset_status(0, reset_mask);`
@@ -458,21 +497,17 @@ module pc9821_opna #(
   wire [21:0]         host_tmr     = {tmr_na, tmr_nb, tmr_ctl};
   wire [7:0]          wrq_din      = tmr_rst_27 ? (io_din & 8'hCF) : io_din;
 
-  // The injected key-off is rhythm register 0x10, which no status read reports, so it is
-  // never flag-class.
-  wire [11:0] push_word     = inj_push ? {2'b00, inj_addr, inj_data}
-                                        : {wrq_flagc, wrq_stretch, op_addr, wrq_din};
+  wire [11:0] push_word     = {wrq_flagc, wrq_stretch, op_addr, wrq_din};
   // The queue-full back-pressure. `wrq_push` keeps its !full guard as the last
   // resort (a master that ignores io_wr_wait - a bare bench driving this module -
   // still loses the write rather than corrupting the queue), but the iobus never
   // presents such a write: the lane waits in S_BYTE while this is high (pc9821_iobus
-  // `lane_wr_wait`) and its strobe fires once when it drops. The same
-  // wait also holds a host write while the two-word key-off injection is in
-  // flight, so the pair is atomic with respect to the chip.
-  assign                io_wr_wait = op_sel && (wrq_cnt[WRQ_BITS] || ext_inj_busy);
+  // `lane_wr_wait`) and its strobe fires once when it drops.
+  // With the Speak Board a write also waits out the register shadow's reset sweep (reg_ok).
+  assign                io_wr_wait = op_sel && (wrq_cnt[WRQ_BITS] || (spb && !reg_ok));
 
   // THE GUEST-VISIBLE BUSY (status bit 7 at 0x188 and 0x18C) is set while the queue is at
-  // least half full (64 words) or the two-word key-off injection holds the port. With an
+  // least half full (64 words). With an
   // idle queue it is clear at once, which is what the machine shows: on the Xe10 the FIRST status read after every
   // write class - the address write, FM data 0x30/0x40/0xA0/0xB0, SSG 0x08, rhythm 0x11,
   // ADPCM-B 0x00 - finds BUSY clear (docs/probes/XE10T-XE10.TXT /OPNA, every T row
@@ -502,7 +537,7 @@ module pc9821_opna #(
   // the lag; the flags are the one thing the chip reports that the lag can make stale,
   // and flg_pend below covers them.
   wire                wrq_half = wrq_cnt[WRQ_BITS] || wrq_cnt[WRQ_BITS-1];   // >= 64 words
-  wire                wrq_busy = wrq_half || ext_inj_busy;
+  wire                wrq_busy = wrq_half;
 
   // FLAG COHERENCE. A flag-class write (is_flag_register) acts on the chip at the bus
   // write; here it acts at its drain. A status read that the guest makes after it must
@@ -545,8 +580,6 @@ module pc9821_opna #(
       dr_state <= 2'd0;
       dr_gap   <= 8'd0;
       dr_fire  <= 1'b0;
-      ext_prev <= 1'b0;
-      ext_inj  <= 2'd0;
       flg_cnt  <= {(WRQ_BITS + 1){1'b0}};
       flg_fly  <= 1'b0;
     end else begin
@@ -556,16 +589,7 @@ module pc9821_opna #(
       // the two arms are different drain states, so they never meet.
       flg_fly <= flg_pop ? 1'b1 :
                  ((dr_state == 2'd2) && cen && (dr_gap == 8'd0)) ? 1'b0 : flg_fly;
-      if (any_push) wrq_wr <= wrq_wr + 1'b1;
-      // LOCAL CHANGE (B-4): on a 0xA460 bit-0 drop, arm the two-word rhythm
-      // key-off injection; it advances one word per queue push.
-      ext_prev <= extend;
-      case (ext_inj)
-        2'd0: if (ext_drop) ext_inj <= 2'd1;
-        2'd1: if (inj_push) ext_inj <= 2'd2;
-        2'd2: if (inj_push) ext_inj <= 2'd0;
-        default: ext_inj <= 2'd0;
-      endcase
+      if (wrq_push) wrq_wr <= wrq_wr + 1'b1;
       case (dr_state)
         // The word is already in dr_word (the read port below registers it every
         // clk), so entering the present state needs no load of its own.
@@ -591,9 +615,49 @@ module pc9821_opna #(
               end
         default: dr_state <= 2'd0;
       endcase
-      wrq_cnt <= wrq_cnt + {{WRQ_BITS{1'b0}}, any_push} - {{WRQ_BITS{1'b0}}, wrq_pop};
+      wrq_cnt <= wrq_cnt + {{WRQ_BITS{1'b0}}, wrq_push} - {{WRQ_BITS{1'b0}}, wrq_pop};
     end
   end
+
+  // THE IRQ ENABLES (0x29 bits 4-0: timer A, timer B, EOS, BRDY, ZERO) act at the guest's
+  // write too: the chip gates its IRQ line at the write (ymfm ymfm_opn.cpp
+  // ym2608::write_data `m_irq_enable = data;` `m_fm.set_irq_mask(...)`, which checks the
+  // interrupt at once, ymfm_fm.h `ymfm_sync_check_interrupts()`), and on the Xe10 0x29 <- 01 with timer A's flag up raises the line by the next samples
+  // (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT SG `1.01.04.1C:01.01.10.00`, verdict `gatelate
+  // LEVEL`). The glue latches them on the accepted write (a 0x29 write with the extension
+  // closed is not accepted: wr_closed) and drives the line's enables through the flag-reset
+  // seam (host_irq_mask); bit 7 (SCH) stays in the queued copy, ordered with the FM writes.
+  //   An ADPCM enable (bits 4-2) that a write sets while a flag-class write the guest made
+  // before it is still queued or settling (flg_cnt, flg_fly) is held off until that write
+  // has reached the chip (irq_hold), so the line never rises on a flag the guest has already
+  // reset or masked (a 0x110 = 80 queued behind an FM stream, then 0x29 <- 04: the chip
+  // resets EOS at the write, docs/probes/XAUTO2-XE10-OPNAXG2.TXT row 04 `irr_rst=00`). A
+  // cleared enable acts at once. The timer flags have no such lag: their resets and masks
+  // act at the write (host_clr_tmr).
+  //   Reset 1F, jt12_mmr's `irq_mask <= 5'b11111;`.
+  wire                irq_wr       = wrq_push && (op_addr == 2'b01) && (sel_lo == 8'h29);
+  reg  [4:0]          irq_reg;     // 0x29 bits 4-0 as last accepted
+  reg  [4:2]          irq_hold;    // ADPCM enables waiting for the flag-class writes before them
+  reg  [WRQ_BITS:0]   irq_ahead;   // flag-class words queued before the last 0x29 write, to pop
+  wire                irq_flg_pend = (flg_cnt != 0) || flg_fly;
+  always @(posedge clk) begin
+    if (reset) begin
+      irq_reg   <= 5'h1F;
+      irq_hold  <= 3'b000;
+      irq_ahead <= {(WRQ_BITS + 1){1'b0}};
+    end else if (irq_wr) begin
+      // A host write and a drain pop never share a cycle (flg_cnt below), so flg_cnt is the
+      // count of flag-class words ahead of this one.
+      irq_reg   <= io_din[4:0];
+      irq_hold  <= irq_flg_pend ? ((irq_hold | (io_din[4:2] & ~irq_reg[4:2])) & io_din[4:2])
+                                : 3'b000;
+      irq_ahead <= flg_cnt;
+    end else begin
+      if (flg_pop && (irq_ahead != 0)) irq_ahead <= irq_ahead - 1'b1;
+      if ((irq_ahead == 0) && !flg_fly) irq_hold <= 3'b000;
+    end
+  end
+  wire [4:0]          irq_en       = {irq_reg[4:2] & ~irq_hold, irq_reg[1:0]};
 
   // The chip-side shadows of the drain's fires (chip_sel08, dr_din_q: see dr_go). A
   // select resets with the chip to 0x00 (jt12_mmr `selected_register   <= 0;`).
@@ -607,10 +671,52 @@ module pc9821_opna #(
     end
   end
 
+  // The chip's ADPCM-B start address as the drain has written it: jt12_mmr decodes extended
+  // 0x01-0x03 on `addr[1] && part && selected_register[7:5]==3'b0` (`5'h1: {alr_b, ...,
+  // acmd_x8_b, acmd_rom_b}`, `5'h2: astart_b[7:0]`, `5'h3: astart_b[15:8]`), its select and part
+  // from the last address write (`selected_register <= din; part <= addr[1];`), all reset to 0.
+  // The byte address is jt08_adpcm_drvB's `astart` (`{astart_b, 5'h00}` with x8 or ROM, else
+  // `{3'h0, astart_b, 2'h0}`) within the 18 bits jtopna exports; here as a word index.
+  reg  [7:0]  chip_sel;
+  reg         chip_part;
+  reg  [1:0]  sh_gran;        // {x8, rom}
+  reg  [15:0] sh_start;
+  wire        dr_bdat = (dr_addr == 2'b11) && chip_part && (chip_sel[7:5] == 3'b000);
+  assign      dr_ctl  = dr_bdat && (chip_sel[4:2] == 3'b000);
+  always @(posedge clk) begin
+    if (reset) begin
+      chip_sel  <= 8'h00;
+      chip_part <= 1'b0;
+      sh_gran   <= 2'b00;
+      sh_start  <= 16'h0000;
+    end else if (dr_go) begin
+      if (!dr_addr[0]) begin
+        chip_sel  <= dr_data;
+        chip_part <= dr_addr[1];
+      end else if (dr_bdat) begin
+        case (chip_sel[4:0])
+          5'h01: sh_gran         <= dr_data[1:0];
+          5'h02: sh_start[7:0]   <= dr_data;
+          5'h03: sh_start[15:8]  <= dr_data;
+          default: ;
+        endcase
+      end
+    end
+  end
+  function automatic [15:0] start_word(input [1:0] gran, input [15:0] st);
+    start_word = (|gran) ? {st[12:0], 3'b000} : st;
+  endfunction
+  wire [1:0]  nx_gran  = (dr_bdat && (chip_sel[4:0] == 5'h01)) ? dr_data[1:0] : sh_gran;
+  wire [15:0] nx_start = (dr_bdat && (chip_sel[4:0] == 5'h02)) ? {sh_start[15:8], dr_data} :
+                         (dr_bdat && (chip_sel[4:0] == 5'h03)) ? {dr_data, sh_start[7:0]} :
+                                                                 sh_start;
+  assign ram_s_cur = start_word(sh_gran, sh_start);
+  assign ram_s_nxt = (dr_state == 2'd1) ? start_word(nx_gran, nx_start) : ram_s_cur;
+
   // The write port, in its own block so the array infers as one M10K rather than a
   // flip-flop file. wrq_wr is the write address register.
   always @(posedge clk)
-    if (any_push) wrq_mem[wrq_wr] <= push_word;
+    if (wrq_push) wrq_mem[wrq_wr] <= push_word;
 
   // The read port: the block's own registered output, so the drain's read stays one
   // clk deep exactly as the register array's dr_* load was. It reads every clk;
@@ -639,16 +745,35 @@ module pc9821_opna #(
   wire       st_rd    = host_rd && !op_addr[0];
   reg        rd_hold_q;
   reg        dr_go_q;   // simulation check only: the cycle before the hold drops
+  reg [15:0] ram_s_nxt_q;   // simulation check only: ram_s_nxt one cycle back
   always @(posedge clk) begin
     if (reset) begin
       rd_hold_q <= 1'b0;
       dr_go_q   <= 1'b0;
+      ram_s_nxt_q <= 16'h0000;
     end else begin
       rd_hold_q <= st_rd || (rd_hold_q && flg_pend);
       dr_go_q   <= dr_go;
+      ram_s_nxt_q <= ram_s_nxt;
     end
   end
-  assign io_rd_hold = rd_hold_q && flg_pend;
+  // THE 0x108 READ WITH THE SPEAK BOARD. The chip starts a memory read cycle on a data-port
+  // read with register 0x08 selected, at its clock enable and from idle (jt08_adpcm_drvB.v
+  // `else if (!rd_n) begin // (start READ sequence here)`), and answers the read with the byte
+  // of the previous cycle (`STATE_POST: ... bus_dout <= ram_din;`). The guest's read strobe is
+  // one clk, so here it is held (io_rd_hold) until the queue ahead of it has drained and the
+  // unit is idle, then presented to the chip on one enable (rr_fire); the byte the guest
+  // takes is the chip's data port at that moment. With the -86 the read goes straight to the
+  // chip, as before.
+  wire       ramrd_host = spb && host_rd && (op_addr == 2'b11) && (sel_hi == 8'h08);
+  reg        rr_pend;
+  wire       rr_fire    = rr_pend && cen && wrq_empty && (dr_state == 2'd0) && !dr_fire &&
+                          mem_quiet && !io_wr && ram_ready_next;
+  always @(posedge clk) begin
+    if (reset) rr_pend <= 1'b0;
+    else       rr_pend <= ramrd_host || (rr_pend && !rr_fire);
+  end
+  assign io_rd_hold = (rd_hold_q && flg_pend) || rr_pend;
 
   // synthesis translate_off
   // SIM-ONLY (R8): the flag-class count's two events never meet, and it never underflows
@@ -663,16 +788,77 @@ module pc9821_opna #(
         $fatal(1, "pc9821_opna: more flag-class words than queued words");
       if (rd_hold_q && !flg_pend && dr_go_q)
         $fatal(1, "pc9821_opna: a held status read released right after a drain fire");
+      if (ramrd_host && rr_pend)
+        $fatal(1, "pc9821_opna: a 0x108 read strobe while one is still held");
+      if (rr_fire && dr_go)
+        $fatal(1, "pc9821_opna: a 0x108 read and a drain fire in one cycle");
+      // ready_start is registered: a control write may fire only once ram_s_nxt has held for a
+      // cycle, so the RAM's answer is about the start word the write will make.
+      if (spb && dr_go && dr_ctl && (ram_s_nxt != ram_s_nxt_q))
+        $fatal(1, "pc9821_opna: a control write fired in the cycle its start word changed");
     end
   end
   // synthesis translate_on
 
   wire [7:0] op_dout;
   wire       op_irq_n;
+  // THE 0x188 READ'S BITS 3:2. On a real Xe10's -86 board a 0x188 read returns in bits 3:2 the
+  // EOS and BRDY bits of the last 0x18C read that reached the chip; a 0x18C read with the
+  // extension closed answers FF and leaves them (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT and
+  // -OPNIRQ2.TXT, every sample `<0x188>.<0x18C>` against the previous open 0x18C: 242 of 248
+  // consecutive pairs, the six others the RE rows, whose ADE step reads 0x18C between two
+  // samples; docs/probes/KIT1-XE10-OPNA.TXT `S3 B0 0110<-1F 0188=08 018C=00`, `S3 B1 +100ms
+  // 0188=00`). The die model drives only bits 7, 1 and 0 at that read (YM2608-LLE
+  // fmopna_impl.c:5660-5667). With the Speak Board 0x188 is the chip's extended status
+  // (chip_rd_addr below), so the latch stays out of it.
+  reg        xs_pend;
+  reg  [1:0] xs_eb_q;
+  wire [1:0] xs_eb = spb ? 2'b00 : xs_eb_q;
+  always @(posedge clk) begin
+    if (reset) begin
+      xs_pend <= 1'b0;
+      xs_eb_q <= 2'b00;
+    end else begin
+      xs_pend <= (host_rd && (op_addr == 2'b10)) || (xs_pend && io_rd_hold);
+      if (xs_pend && !io_rd_hold) xs_eb_q <= op_dout[3:2];
+    end
+  end
+
+  // The chip-side read: a held 0x108 read reaches the chip only as rr_fire. With the Speak
+  // Board a 0x188 read is the chip's A1 = 1 status (NP2kai cbus/boardspb.c spb_i188
+  // `return opna_readExtendedStatus(...)`, sound/opna.c:379-399: the timer flags OR the ADPCM
+  // flags), the byte 0x18C reads.
+  // With the Speak Board a 0x18E read of an extended select other than 0x08 answers a shadow
+  // (spb_i18e, at io_dout) and does not reach the chip, whose own select can be 0x08 from a 0x188
+  // write or while the guest's later select still waits in the queue (jt12_mmr `sel_ram_dat`),
+  // where the read would start a memory cycle.
+  wire       shadow_rd18e = spb && (op_addr == 2'b11) && (sel_hi != 8'h08);
+  wire       chip_rd      = host_rd && !ramrd_host && !shadow_rd18e;
+  wire [1:0] chip_rd_addr = (spb && (op_addr == 2'b00)) ? 2'b10 : op_addr;
   wire signed [19:0] fm_l, fm_r;
   wire [11:0] psg_snd;
   wire        op_adpcm_wr;     // the ADPCM-B unit's memory write strobe (active high)
   wire [7:0]  op_adpcm_dout;   // and the byte it drives on the memory data lines
+  wire [17:0] op_adpcm_addr;
+  wire        op_adpcm_roe;
+
+  assign ram_addr  = op_adpcm_addr;
+  assign ram_oe    = spb && op_adpcm_roe;
+  assign ram_wr    = spb && op_adpcm_wr;
+  assign ram_wdata = op_adpcm_dout;
+
+  // mem_quiet: no memory cycle has been fired or run for two clock enables (a cycle's strobe
+  // falls at STATE_POST and the unit reaches STATE_IDLE at the next enable).
+  reg  [1:0]  mem_hold;
+  always @(posedge clk) begin
+    if (reset)
+      mem_hold <= 2'd0;
+    else if (op_adpcm_roe || op_adpcm_wr || (dr_go && dr_ramw) || rr_fire)
+      mem_hold <= 2'd2;
+    else if (cen && (mem_hold != 2'd0))
+      mem_hold <= mem_hold - 2'd1;
+  end
+  assign mem_quiet = (mem_hold == 2'd0) && !op_adpcm_roe && !op_adpcm_wr;
 
   jtopna u_opna (
     .rst            (op_rst),
@@ -686,10 +872,10 @@ module pc9821_opna #(
     // gated with dr_go (S1): on a fire cycle the host claims, the chip sees the
     // host's own access alone and the write retries next cycle.
     .din            (dr_go ? dr_data : dr_din_q),
-    .addr           (dr_go ? dr_addr : op_addr),
-    .cs_n           (~(host_rd | dr_go)),
+    .addr           (dr_go ? dr_addr : chip_rd_addr),
+    .cs_n           (~(chip_rd | dr_go | rr_fire)),
     .wr_n           (~dr_go),
-    .rd_n           (~host_rd),
+    .rd_n           (~(chip_rd | rr_fire)),
     .dout           (op_dout),
     .irq_n          (op_irq_n),
     .IOA_in         (8'hFF),
@@ -699,19 +885,22 @@ module pc9821_opna #(
     .IOB_out        (),
     .IOA_oe         (),
     .IOB_oe         (),
-    // No ADPCM-B sample RAM is wired: the chip's memory data lines carry only what the
+    // The PC-9801-86 has no ADPCM-B sample RAM: the chip's memory data lines carry only what the
     // chip itself drives in its own write cycle, and read zero otherwise, so playback
-    // and RAM reads see zeros (open: todo item 38). The unit latches the lines into its
+    // and RAM reads see zeros (open: todo item 298). The unit latches the lines into its
     // +6 read byte at the end of every memory cycle, a write included (jt08_adpcm_drvB.v
     // `STATE_POST:` ... `bus_dout    <= ram_din;`, while its write strobe is still low),
     // so a 0x108 read after a memory write answers the byte just written, as the Xe10
     // does (docs/probes/XE10T-XE10-OPNA2.TXT `ADB_END st=0C s6=80` after 40 bytes of
     // 0x80; the core read `s6=00`, docs/probes/core/XE10T-CORE-opnasafe-OPNA2.TXT;
     // tb_pc9821_opna_adpcmb_mem). What a read returns after a write of a pattern is not
-    // captured (item 38's read-back half).
-    .adpcm_addr     (),
-    .adpcm_roe      (),
-    .adpcm_din      (op_adpcm_wr ? op_adpcm_dout : 8'h00),
+    // captured (item 298's read-back half).
+    // With the Speak Board the lines carry the RAM's byte outside a write cycle, and the
+    // chip waits for it (adpcm_rdy).
+    .adpcm_addr     (op_adpcm_addr),
+    .adpcm_roe      (op_adpcm_roe),
+    .adpcm_din      (op_adpcm_wr ? op_adpcm_dout : (spb ? ram_rdata : 8'h00)),
+    .adpcm_rdy      (!spb || ram_rdy),
     .adpcm_wr       (op_adpcm_wr),
     .adpcm_dout     (op_adpcm_dout),
     /* verilator lint_on PINCONNECTEMPTY */
@@ -721,9 +910,9 @@ module pc9821_opna #(
     .rhythm_we      (rhythm_we),
     .rhythm_waddr   (rhythm_waddr),
     .rhythm_wdata   (rhythm_wdata),
-    .ch3_mono       (ch3_mono),
     .host_clr_tmr   (host_clr_tmr),
-    .host_tmr       (host_tmr)
+    .host_tmr       (host_tmr),
+    .host_irq_mask  (irq_en)
   );
 
   // ------------------------------------------------------------------
@@ -732,7 +921,7 @@ module pc9821_opna #(
   reg [7:0] last_data;   // last byte written through any data port: NP2kai's s.data
 
   // ------------------------------------------------------------------
-  // The 16-byte SSG read shadow. It is ONE block RAM, not 128 flip-flops plus a
+  // The SSG read shadow (the Speak Board register file below). It is ONE block RAM, not 128 flip-flops plus a
   // 16:1 read mux: one write port and one registered read is a simple dual port,
   // and a block memory holds it for no logic ALMs at all -- where the flop array
   // costs 2.00 registers per ALM (a fit measured 256 flops = exactly 128 ALMs; the report is not kept in the tree)
@@ -759,7 +948,17 @@ module pc9821_opna #(
   // samples it and refreshes on the next clk, long before any access answers
   // from it (wrq_mem declares the same thing for the same reason).
   // ------------------------------------------------------------------
-  (* ramstyle = "M10K, no_rw_check" *) reg [7:0] ssg_reg [0:15];
+  // WITH THE SPEAK BOARD the array is the whole base-bank register file. NP2kai's Speak Board
+  // answers 0x18A from it (cbus/boardspb.c spb_i18a `return opna_readRegister(...,
+  // nAddress);`, sound/opna.c opna_readRegister `return opna->s.reg[nAddress];`, 0xFF reading
+  // 1), and a 0x18E read of any extended select but 0x08 and 0x0F (spb_r10f) from the entry the
+  // BASE select names (spb_i18e `return g_opna[opna_idx].s.reg[g_opna[opna_idx].s.addrl];`); its 0x188 and
+  // 0x18C writes leave s.data alone, so nothing it reads is an echo of the select. ymfm answers
+  // 0 for every register but 0x00-0x0F and 0xFF (ymfm_opn.cpp ym2608::read_data), a lower-ranked
+  // reference; the Xe10's select echo (kit 2's RMAP rows below) is the -86's. The entries
+  // 0x10-0xFF take guest writes only with the Speak Board and are read only with it; the array
+  // stays one M10K (256 x 8 of its 1024 x 8).
+  (* ramstyle = "M10K, no_rw_check" *) reg [7:0] ssg_reg [0:255];
 
   integer i;
 
@@ -793,19 +992,25 @@ module pc9821_opna #(
   // Register 0x0E is SHADOW-ONLY here - 0x18A answers it from the joystick
   // (opna_i18a, above), so this byte can never be read back - but NP2kai holds
   // 0xFF there and an exact shadow is the point of this block.
+  // The entries above 0x0F power up to NP2kai opna_reset's image (sound/opna.c `memset(opna->s.reg
+  // + (i * 0x100) + 0x30, 0xff, 0x60);`, `memset(opna->s.reg + (i * 0x100) + 0xb4, 0xc0, 0x04);`,
+  // `opna->s.reg[0xff] = 0x01;`, 0 elsewhere).
   initial begin
-    for (i = 0; i < 16; i = i + 1) ssg_reg[i] = 8'h00;   // incl. reg 7: the machine's 0x00
+    for (i = 0; i < 256; i = i + 1) ssg_reg[i] = 8'h00;   // incl. reg 7: the machine's 0x00
+    for (i = 48; i < 144; i = i + 1) ssg_reg[i] = 8'hFF;
+    for (i = 180; i < 184; i = i + 1) ssg_reg[i] = 8'hC0;
     ssg_reg[14] = 8'hFF;
     ssg_reg[15] = 8'hFF;
+    ssg_reg[255] = 8'h01;
   end
 
   reg [7:0] ssg_rd_q;
   // BYTE-IDENTICAL TO THE FORM THAT INFERS. The array's one read port stays exactly
-  // `ssg_rd_q <= ssg_reg[sel_lo[3:0]]`, with no reset and no power-up value on the register
+  // `ssg_rd_q <= ssg_reg[sel_lo]`, with no reset and no power-up value on the register
   // (a reset here, or an initial value there, is what silently puts a table back in LUTs -
   // the RAM-inference trap). Everything the reset fix needs lives on the READ MUX in
   // io_dout and on the write port below, not on this line.
-  always @(posedge clk) ssg_rd_q <= ssg_reg[sel_lo[3:0]];
+  always @(posedge clk) ssg_rd_q <= ssg_reg[sel_lo];
 
   // The reset a memory cannot take, written back through its OWN port: one entry per clk for
   // the 16 clk AFTER the reset lifts (during the reset the counter holds 0 and re-writes entry
@@ -831,34 +1036,44 @@ module pc9821_opna #(
   // Holding the guest off until the sweep finishes would not do: it only DEFERS a write, and a
   // write presented inside the window would still be clobbered (F2). The cost of this form is
   // ssg_ok's 16 flops; the 16-entry array and its inference are untouched.
-  function automatic [7:0] ssg_reset_byte(input [3:0] ad);
-    ssg_reset_byte = (ad >= 4'hE) ? 8'hFF : 8'h00;   // entries 14 and 15 carry 0xFF
+  //
+  // The Speak Board's entries 0x10-0xFF are swept on after entry 0x0F, 256 clk in all, and
+  // without ssg_ok: while the sweep runs, a Speak Board write through the board's ports waits
+  // (io_wr_wait), the 0x188 select included, so no read can name one of them before it ends.
+  function automatic [7:0] ssg_reset_byte(input [7:0] ad);
+    ssg_reset_byte = ((ad == 8'h0E) || (ad == 8'h0F) ||
+                      ((ad >= 8'h30) && (ad <= 8'h8F))) ? 8'hFF :
+                     ((ad >= 8'hB4) && (ad <= 8'hB7))   ? 8'hC0 :
+                     (ad == 8'hFF)                      ? 8'h01 : 8'h00;
   endfunction
 
-  reg  [4:0] ssg_seed;                       // 0..15 = the entry being restored; 16+ = done
+  reg  [8:0] ssg_seed;                       // 0..255 = the entry being restored; 256, 257 = done
   reg [15:0] ssg_ok;                         // entry's array word is this epoch's byte
-  wire       ssg_seed_we = (ssg_seed < 5'd16);
-  wire [3:0] ssg_seed_ad = ssg_seed[3:0];
+  wire       ssg_seed_we = !ssg_seed[8];
+  wire [7:0] ssg_seed_ad = ssg_seed[7:0];
   wire [7:0] ssg_seed_da = ssg_reset_byte(ssg_seed_ad);
-  // The guest's shadow write: 0x18A is the data port and only sel_lo < 0x10 names one of the
-  // sixteen shadow entries (0x18A answers everything at or above 0x10 from last_data).
+  wire       ssg_seed_lo = (ssg_seed_ad < 8'h10);
+  // reg_ok: the sweep is over and ssg_rd_q has read the array since its last sweep write.
+  assign     reg_ok      = (ssg_seed == 9'h101);
+  // The guest's shadow write: 0x18A is the data port; below 0x10 it names one of the sixteen
+  // SSG entries, and with the Speak Board every select names its entry.
   wire       ssg_guest_we = !reset && io_wr && op_sel && (op_addr == 2'b01) &&
-                            (sel_lo < 8'h10);
+                            ((sel_lo < 8'h10) || spb);
 
   always @(posedge clk) begin
     if (reset) begin
-      ssg_seed <= 5'd0;
+      ssg_seed <= 9'd0;
       ssg_ok   <= 16'd0;
     end else begin
       // The sweep visits every entry and skips the ones the guest already wrote; a
       // same-cycle collision leaves that entry's stale word in the array with ssg_ok
       // still low, so the read mux answers the reset image for it and the stale word is
       // never observable (and a later guest write to it sets ssg_ok and is read back).
-      if (ssg_seed_we) ssg_seed <= ssg_seed + 5'd1;
-      if (ssg_guest_we)
+      if (!reg_ok) ssg_seed <= ssg_seed + 9'd1;
+      if (ssg_guest_we && (sel_lo < 8'h10))
         ssg_ok[sel_lo[3:0]] <= 1'b1;
-      else if (ssg_seed_we && !ssg_ok[ssg_seed_ad])
-        ssg_ok[ssg_seed_ad] <= 1'b1;
+      else if (ssg_seed_we && ssg_seed_lo && !ssg_ok[ssg_seed_ad[3:0]])
+        ssg_ok[ssg_seed_ad[3:0]] <= 1'b1;
     end
   end
 
@@ -867,8 +1082,8 @@ module pc9821_opna #(
   // priority on the cycle it collides, and the sweep skips an entry it must not clobber.
   always @(posedge clk) begin
     if (ssg_guest_we)
-      ssg_reg[sel_lo[3:0]] <= io_din;
-    else if (ssg_seed_we && !ssg_ok[ssg_seed_ad])
+      ssg_reg[sel_lo] <= io_din;
+    else if (ssg_seed_we && !(ssg_seed_lo && ssg_ok[ssg_seed_ad[3:0]]))
       ssg_reg[ssg_seed_ad] <= ssg_seed_da;
   end
 
@@ -886,7 +1101,7 @@ module pc9821_opna #(
   always @(posedge clk) begin
     if (reset)
       ssg_insl <= 1'b1;
-    else if (ssg_guest_we && (sel_lo[3:0] == 4'hF))
+    else if (ssg_guest_we && (sel_lo == 8'h0F))
       ssg_insl <= io_din[6];
   end
 
@@ -895,6 +1110,7 @@ module pc9821_opna #(
       sel_lo    <= 8'h00;
       sel_hi    <= 8'h00;
       last_data <= 8'h00;
+      spb_r10f  <= 8'h00;
     end else begin
       // 0x188 sets the low-bank register latch AND the data shadow.
       // NP2kai's opna_o188 (cbus/board86.c:14-19) assigns BOTH s.addrl and
@@ -925,8 +1141,10 @@ module pc9821_opna #(
       // (cbus/board86.c:92-110) only reads the CHIP for addrh 0x08 and 0x0F;
       // every other extended address returns s.data. Answering the chip for all
       // of them is a wider read than the board gives.
-      if (io_wr && op_sel && (op_addr == 2'b11))
+      if (io_wr && op_sel && (op_addr == 2'b11)) begin
         last_data <= io_din;
+        if (sel_hi == 8'h0F) spb_r10f <= io_din;
+      end
     end
   end
 
@@ -939,11 +1157,20 @@ module pc9821_opna #(
                       (sel[7:2] == 6'b1011_01);
   endfunction
 
+  // The read of the shadow entry sel_lo names, through the sweep above: an entry below 0x10 this
+  // epoch's sweep has not restored (and the guest has not written) still holds its PRE-reset
+  // byte in the array, so the read answers the reset image instead; ssg_rd_q is the array's own
+  // plain registered read. An entry above 0x0F (the Speak Board's) needs no ssg_ok: sel_lo leaves its reset 0x00 only through a 0x188 write, which
+  // waits out the sweep.
+  wire [7:0] reg_rd = (sel_lo < 8'h10) ? (ssg_ok[sel_lo[3:0]] ? ssg_rd_q
+                                                               : ssg_reset_byte(sel_lo))
+                                       : ssg_rd_q;
+
   always @* begin
     case (op_addr)
       // Chip status: the chip's flags with BUSY replaced by the queue's back-pressure
       // (wrq_busy, see its declaration: the machine reads BUSY clear at the first poll).
-      2'b00: io_dout = {wrq_busy, op_dout[6:0]};    // chip status
+      2'b00: io_dout = {wrq_busy, op_dout[6:4], op_dout[3:2] | xs_eb, op_dout[1:0]};    // chip status
       // The board's joystick register, register 0x0E: the connector's six switch lines while
       // 0x0F bit 6 (INSL, ssg_insl above) is clear, released while it is set, active low (NP2kai fmboard_getjoy, which returns its result masked to 0x3F). The
       // two upper bits stay 1: NP2kai ORs the chip's own interrupt flags into them
@@ -968,23 +1195,21 @@ module pc9821_opna #(
       // (`RMAP_O r10=101112131415161718191A1B1C1D1E1F`, `RMAP_O rB0=B0B1B2B3B4B5B6B7B8B9`).
       2'b01: io_dout = (sel_lo == 8'h0E) ? {2'b11, ssg_insl ? 6'h3F : joystick} :
                        (sel_lo == 8'hFF) ? 8'h01 :    // the -86 chip ID
+                       spb ? reg_rd :
                        (!extend && reads_ff_closed(sel_lo)) ? 8'hFF :
-                       // The shadow read, through the sweep above: an entry this epoch's
-                       // sweep has not restored (and the guest has not written) still holds
-                       // its PRE-reset byte in the array, so the read answers the reset
-                       // image instead. ssg_rd_q is the array's own plain registered read.
-                       (sel_lo < 8'h10)  ? (ssg_ok[sel_lo[3:0]] ? ssg_rd_q
-                                                                 : ssg_reset_byte(sel_lo[3:0]))
-                                         : last_data;
+                       (sel_lo < 8'h10)  ? reg_rd : last_data;
       // Extended status. Bit 7 is the chip's BUSY (jt12_dout 2'b10: {busy, 0,
       // adpcmb_flag2, flag_B, flag_A}), replaced exactly as at 0x188 (the capture's
       // BUSY_ADPCMB00 row polls 0x188 after a 0x18C/0x18E write: polls=1/1/1).
       2'b10: io_dout = extend ? {wrq_busy, op_dout[6:0]} : 8'hFF;   // extended status
       // Extended data: the chip answers only for addrh 0x08 and 0x0F; every
-      // other extended register reads back the data shadow (NP2kai opna_o18e).
-      default: io_dout = extend ? ((sel_hi == 8'h08 || sel_hi == 8'h0F) ? op_dout
-                                                                       : last_data)
-                                : 8'hFF;
+      // other extended register reads back the data shadow (NP2kai opna_o18e), with the
+      // Speak Board the base-bank entry sel_lo names, and 0x0F the byte last written there
+      // (spb_i18e).
+      default: io_dout = !extend          ? 8'hFF :
+                         (sel_hi == 8'h08) ? op_dout :
+                         (sel_hi == 8'h0F) ? (spb ? spb_r10f : op_dout) :
+                         spb               ? reg_rd : last_data;
     endcase
   end
 

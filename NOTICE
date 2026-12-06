@@ -33,17 +33,28 @@ This project is built on, and redistributes, work by others:
    src/z486/LICENSE-SCOPE.md: the grant covers *.sv, *.svh, *.py and *.md only.
    ucode.hex is expressly excluded, and the other data files (the other *.hex
    images and the *.mif files) fall outside the grant as well.
+   Those data files (ucode.hex, the other *.hex images and the *.mif microcode
+   and table files, which the bitstream embeds) carry no licence statement of
+   their own: their licence is to be confirmed by their authors; until
+   then this project cannot license them.
    Two CPU test programs, src/z486/tests/programs/x87_qemu_exceptions.asm and
    x87_qemu_special.asm, are ported from QEMU's tests and carry their own
    header, SPDX GPL-2.0-or-later; they are test inputs, not in the bitstream.
+   src/z486/tests/lockstep/ is the fork's lockstep test harness (z486 against
+   the 86Box CPU model), GNU General Public License version 3
+   (src/z486/tests/lockstep/LICENSE), excluded from the Apache grant by
+   src/z486/LICENSE-SCOPE.md. It follows Tetrium's GPL-3 testbench; its build
+   script fetches Tetrium and 86Box at pinned commits, and neither is included
+   here. It is test-only: nothing in it is part of the synthesized core.
 
 --------------------------------------------------------------------------------
 2. MiSTer framework - sys/
 --------------------------------------------------------------------------------
    Template_MiSTer, https://github.com/MiSTer-devel/Template_MiSTer
    Copyright Alexey Melnikov (Sorgelig) and the MiSTer-devel contributors.
-   An unmodified copy of upstream commit 76dd8f5 (2026-10-28). GNU General
-   Public License: the repository's LICENSE is GPL version 2; per-file headers
+   An unmodified copy of upstream commit d6324f2 (2026-11-20). GNU General
+   Public License: the repository's LICENSE is GPL version 2 (its text, as
+   that commit carries it, is in LICENSES/GPL-2.0.txt); per-file headers
    say "either version 2 ... or (at your option) any later version", "either
    version 3 ... or any later version", or "GPL Licensed" without a version.
    See each file's header.
@@ -82,9 +93,15 @@ This project is built on, and redistributes, work by others:
        ao486 rtl/soc/sound/sound.v, module sb_volume)
      src/pc9821/audio/pc9821_audio_mix.sv (the volume concat, vol_en and the
        speaker shift follow ao486 rtl/soc/sound/sound.v)
+     src/pc9821/core/pc9821_gameport.sv (the game port's axis one-shot
+       formula, its shift-and-subtract form of 1000/255 and its 1.1 us tick,
+       from ao486 rtl/soc/joystick.v)
      tests/pc9821/cdda_ref.v, tests/pc9821/pc9821_audio_volume_ref.sv,
        tests/pc9821/pc9821_audio_mix_ref.sv
        (simulation-only copies of the three above)
+   Facts only, no ao486 code: src/pc9821/interrupts/pc9821_pic.sv follows
+   ao486 rtl/soc/pic/pic.v's behaviour of rotating the priorities on an
+   auto-EOI (a documented 8259A behaviour); the logic is written here.
 
    Copyright (c) 2014, Aleksander Osman
    Copyright (C) 2017-2020 Alexey Melnikov
@@ -180,7 +197,33 @@ This project is built on, and redistributes, work by others:
      for key codes 0x00-0x34, and the arrow keys of row 0x38) in
      tools/mister/ztype.py (BIOS_NORMAL, BIOS_SHIFT, ARROW_PC98, test data);
    - the PC-98 key numbers and the symbols the BIOS key table gives (keystat.tbl
-     names, bios/keytable.res) in tools/gen_keymap_table.py (PC98_KEYS).
+     names, bios/keytable.res) in tools/gen_keymap_table.py (PC98_KEYS);
+   - the FDC command parameter counts (FDCCMD_TABLE, io/fdc.c) in
+     src/pc9821/storage/pc9821_fdc.sv (cmd_params);
+   - the graphics-GDC and text-GDC command parameter counts (gdc_cmd.tbl,
+     `outdatas`) in src/pc9821/video/pc9821_crtc.sv;
+   - the raw floppy image geometry rows (supportxdf, diskimage/fd/fdd_xdf.c)
+     in src/pc9821/storage/pc9821_fdd_media.sv and its simulation reference
+     tests/pc9821/pc9821_fdd_media_ref.sv;
+   - the port sets of the word-read table (io/iocore16.tbl) in
+     tools/hwprobe/xe10t/xe10t_decode.py (AU_NP2_TERM) and
+     tools/hwprobe/xe10t/sec_audit.inc; src/pc9821/core/pc9821_iobus.sv's
+     termination classes (xe10_term_class) list ports of the same classes, with
+     the values the Xe10 capture gives (docs/probes/XE10T-XE10-AUDIT.TXT);
+   - the organisation of the EGC's ROP dispatch (the opefn[] classes of
+     mem/memegc.c, the 8-bit ROP code indexing the source, destination and
+     pattern bits) in src/pc9821/core/pc9821_egc.sv.
+
+   NP2kai functions transcribed, in the code or as simulation oracles:
+   - src/pc9821/video/pc9821_crtc.sv: the per-line text rows of maketext()
+     (vram/maketext.c);
+   - tests/pc9821/pc9821_egc_ref.sv and the EGC shifter and byte-queue models in
+     tests/pc9821/tb_pc9821_egc.sv and tests/pc9821/tb_pc9821_egc_shift.sv:
+     mem/memegc.c and io/egc.c (simulation only);
+   - tests/pc9821/tb_pc9821_gdc_sync_raster.sv and
+     tests/pc9821/tb_pc9821_video_reprogram.sv: gdc_updateclock() (io/gdc.c);
+     tests/pc9821/tb_pc9821_disp_lines.sv: dispsync_renewalvertical
+     (vram/dispsync.c) (simulation only).
 
    MIT License
 
@@ -212,8 +255,10 @@ This project is built on, and redistributes, work by others:
    their source is on record. No other Main_MiSTer code is copied.
 
    Other projects (NP2kai, qemu-pc98, MAME, ymfm, nukeykt's YM2608-LLE, ReC98)
-   are cited in comments as behavioural references; no other code is copied
-   from them.
+   are cited in comments as behavioural references. The tables, functions and
+   files named in this part and in part 4 are what this project took from them;
+   the other citations are behaviour and register values, and the reference
+   models in tests/ are written from the cited behaviour.
 
 --------------------------------------------------------------------------------
 9. Not included
@@ -237,4 +282,4 @@ The compiled bitstream
    LICENSE, the GPL version 2 text. No file in sys/ or src/opna/ states
    "version 2 only". See each file's header. The BSD (part 4) and MIT (part 8)
    parts are compatible with GPL version 3. Part 6 is used only in simulation
-   and is not in the bitstream. Parts 5 and 7 are described in their sections.
+   and is not in the bitstream. Part 5, part 7 and the data files of part 1 are described in their sections.

@@ -2,44 +2,16 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PORTS_SWEEP: every port the real PC-9821Xe10's own port sweep captured (docs/probes/PORTS.TXT BEGIN:PORTS, 218 ports: 0x0000-0x005B, 0x00F0-0x00FF, 0x0120-0x014B, 0x0180-0x018B, 0x01F0-0x01FF, 0x0431-0x043F, 0x053C-0x053F, 0x063D-0x0640, 0x0740-0x074B, 0x0F40-0x0F46 and the SDIP bytes 0x841E-0x931E and 0x8F1F) is read through the real pc9821_iobus straight out of reset, with no write first: the 194 ports the fabric answers itself read the machine's byte exactly, open-bus FF and fixed straps alike, 0x0033 reads it under a mask of its live calendar-data bit 0, the 18 device-bus ports (the 8259 pair, the calendar, the keyboard 8251, the OPNA, the IDE task file and its 0x074x mirror) are routed to the device bus rather than answered by the fabric (their bytes belong to those devices' benches), and the five rows whose captured byte is not a power-up value - 0x0025 (DOS's own uPD71071 programming), 0x00F2 (A20 opened by DOS), 0x0439 (the ITF's cold-start write), 0x053D (the firmware's writable-BIOS-copy bit) and 0x861E (the user's Floppy-mode SDIP setting, where the OSD default is 0xF7) - are named and printed, not asserted.
-//
-// WHY THIS BENCH EXISTS. tb_pc9821_open_ports asserts open bus at two sites, and
-// tb_pc9821_system_integration asserts the R10.TXT rows the core decodes; neither walks
-// the machine's whole sweep, so a wrong default or a stray decode arm at any other
-// captured port went unnoticed. This bench takes EVERY row of the capture: the table below
-// is PORTS.TXT's BEGIN:PORTS section transcribed row for row (port, byte; a port the probe
-// read twice read the same byte both times), and each row carries its class:
-//   A  the fabric answers it; assert the machine's byte exactly.
-//   M  the same, under a mask: 0x0033 bit 0 is the calendar's serial data line (CDAT),
-//      live at capture time and an input here (tb_pc9821_system_integration drives it).
-//   D  a device-bus port (pc9821_device_select names a device for it): assert it is
-//      ROUTED to the device bus (device_io_rd seen, the fabric's stub byte 0xC3 returned),
-//      so the fabric neither answers it itself nor drops it; the byte is the device's.
-//   S  the captured byte is the DOS prompt's STATE, not a power-up value, so it is
-//      printed beside the core's power-up byte and not asserted; each has its reason
-//      in state_reason() below and a bench that covers it with the state applied.
-// The capture is a DOS-prompt snapshot (the probe runs from DOS), so A is a claim that
-// the byte is the same at power-up and at the prompt: true for open bus, write-only
-// ports and straps, which is what these rows are. The ports the capture did not take
-// (0x0060-0x00EF, 0x0020) are outside this bench.
 
 module tb_pc9821_ports_sweep;
-  // System port C bit 3: the beeper's MUTE (pc9821_iobus, ANDed with the PIT's
-  // channel 2 in pc9821_system). This bench does not drive the beeper, but it
   reg [3:0]  bios_set = 4'd0;      // OSD BIOS set: 0 = PC-9821Xe10 (the default strap)
-  // The OSD GDC Clock field (port 0x31 bit 7: 0 = the measured 2.5 MHz strap, 1 = 5 MHz).
-  // Static here: this bench is not about the strap and an UNDRIVEN input is 0, which is
-  // the machine's own state - tb_pc9821_bios_select and tb_pc9821_userdisk own the field.
   reg  gdc_clock_5m = 1'b0;
-  reg  msw_hold = 1'b0;        // port 0x31 bit 4 at the measured machine's memory-switch init (0xF3)
-  reg  text_lines_20 = 1'b0;   // port 0x31 bit 3 at the measured 25 lines (0xF3)
-  reg  [1:0] floppy_mode = 2'd0;   // Auto (1M), 0x861E = 0xF7: the Floppy mode default
-  wire [23:0] setup_cfg;       // the OSD configuration pc9821_cg is built from (unread here)
-  // instantiates pc9821_iobus with (.*), which needs every port named -
-  // tools/check_wiring.py enforces that, and it caught exactly this when the
-  // port was added. tb_pc9821_beeper covers the behaviour.
+  reg  msw_hold = 1'b0;
+  reg  text_lines_20 = 1'b0;
+  reg  [1:0] floppy_mode = 2'd0;
+  wire [23:0] setup_cfg;
   wire        beep_mute;
-  wire [1:0]  beep_vol;   // 0x871E bits [3:2], the beeper volume (see pc9821_iobus)
+  wire [1:0]  beep_vol;
 
   reg clk = 0;
   always #5 clk = ~clk;
@@ -58,21 +30,16 @@ module tb_pc9821_ports_sweep;
   wire [3:0] top_bank;
   wire sound_extend;
   wire ide_rom_enable, bios_ram_gate;
-  wire ide_ram_gate;   // 0x1E8E's IDE work-RAM gate (the iobus drives it; unused here)
+  wire ide_ram_gate;
   wire [7:0] win0_sel;
-  wire       win0_sel_moved;   // pc9821_iobus's registered `win0_sel != 8'h08`
+  wire       win0_sel_moved;
   wire sys16m_en;
   wire a20_enable, cpu_reset_req;
   wire [15:0] unmapped_writes, unmapped_reads, last_unmapped_port;
   wire [7:0] post_code;
   wire post_write;
-  // The core's native whole-L1 flush handshake (iobus's cache_flush_req /
-  // cache_flush_busy / cache_flush_done), modelled here at ZERO LATENCY: this
-  // bench does not measure flush timing, and an unmodelled cache_flush_done
-  // would leave any flush-triggering write waiting in iobus's S_FLUSH forever.
-  // The real request/done contract is tb_pc9821_cache_flush's subject.
   wire cache_flush_req;
-  wire crt31k;   // 0x09A8 bit 0 (pc9821_iobus), named so .* binds it
+  wire crt31k;
   wire cache_flush_busy = 1'b0;
   wire cache_flush_done = cache_flush_req;
   wire [3:0] dbg_gate;
@@ -83,8 +50,6 @@ module tb_pc9821_ports_sweep;
   wire        dbg_last_io_rd;
   wire        dbg_last_io_wr;
   wire        dbg_last_io_stb;
-  // The FDC's debug taps: named because the DUT is (.*), not exercised here
-  // (tb_pc9821_fdc_dbg pins them).
   wire [7:0]  dbg_fdc_state;
   wire [7:0]  dbg_fdc_cmd;
   wire [31:0] dbg_fdc_result;
@@ -92,7 +57,7 @@ module tb_pc9821_ports_sweep;
   reg        cal_cdat = 0;
   wire [6:0] cfg_ram_mib = 7'd0;
   wire       cfg_seed_en = 1'b0;
-  wire       sdip_seed_pulse;   // the machine-reset seed's one-shot (pc9821_iobus)
+  wire       sdip_seed_pulse;
   reg        triple_fault_reset = 1'b0;
   reg        egc_gate = 1'b0;
   wire [15:0] egc_access, egc_fgbg, egc_ope, egc_fg, egc_mask, egc_bg,
@@ -100,73 +65,58 @@ module tb_pc9821_ports_sweep;
   wire        egc_shift_we;
   wire [1:0] ems_state;
   wire top_shadow_en;
-  wire soft_reboot;   // pc9821_iobus's reboot strobe (0x534)
+  wire soft_reboot;
   wire        fdc_irq;
-  wire        fdc_irq10;   // IRQ10: the same FDC interrupt at its 2DD port window
+  wire        fdc_irq10;
 
   // ==== DUT ====
   reg device_rd_hold = 1'b0;
-  reg device_wr_wait = 1'b0;   // write back-pressure: unused here (no device buffer is stressed), 0 = never stall
-  // The 0x9A0 query state input (pc9821_iobus): driven at 0 here - only
-  // tb_pc9821_readback_sysports exercises the query protocol.
+  reg device_wr_wait = 1'b0;
   reg [10:0] gdc_ff2_state = 11'd0;
-  // The bus mouse's IRQ13 line and hps_io's parsed mouse packet - the ports
-  // pc9821_iobus carries for pc9821_mouse; not exercised by this bench.
   wire        mouse_irq;
   reg  [24:0] ps2_mouse = 25'd0;
-  // ---- pc9821_iobus's Phase-1 port groups, tied off: this bench drives NO floppy ----
-  // The wildcard instantiation connects every port by name, so the floppy media seam and
-  // the uPD71071's bus-master port need a signal here even though nothing in this bench
-  // uses them (tools/check_wiring.py requires exactly that). With `fdd_present` clear the
-  // FDC never takes its media path, so the data path this seam feeds is unreachable.
 /* verilator lint_off UNUSEDSIGNAL */
   wire [3:0]  fdd_present = 4'd0;
-  wire [3:0]  fdd_chg = 4'd0;          // no media change: the FDC's ready-change tag
+  wire [3:0]  fdd_chg = 4'd0;
   wire        fdd_frame_tick = 1'b0;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
-  wire [7:0]  fdd_tc;   // pc9821_iobus's physical-track pair (pc9821_fdc media_tc/media_hd)
+  wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
-  wire        fdd_2hd;   // pc9821_iobus's media-mode pair (pc9821_fdc media_2hd/media_rpm)
+  wire        fdd_2hd;
   wire        fdd_rpm;
   wire        fdd_ready = 1'b1, fdd_rdy = 1'b0, fdd_hdrv = 1'b0, fdd_err = 1'b0;
   wire [31:0] dma_mem_addr, dma_mem_din;
-  wire [31:0] dma_mem_addr_nx;   // the address dma_mem_addr loads next, and its load cycle (unused here)
+  wire [31:0] dma_mem_addr_nx;
   wire        dma_mem_load;
-  wire        dma_mem_load_we;   // pc9821_iobus dma_mem_load_we (the loading byte is a store); unread here
+  wire        dma_mem_load_we;
   wire [3:0]  dma_mem_be;
   wire        dma_mem_req, dma_mem_we;
   wire        dma_mem_ready = 1'b0;
   wire [31:0] dma_mem_dout = 32'd0;
   wire        dma_mem_resp_valid = 1'b0;
 /* verilator lint_on UNUSEDSIGNAL */
-  // Stage A's write-protect seam. Declared because pc9821_iobus is instantiated with `.*`
-  // here, which requires every one of its ports to resolve (tools/check_wiring.py).
   wire [3:0] fdd_wp = 4'b0000;
-  wire       fdd_req_wr;   // pc9821_iobus's write leg (unused here: no write is issued)
+  wire       fdd_req_wr;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
   wire [1:0] d8_bank;   // 0x063C bits 1-0 (the 0xD8000 bank select); unused here
 
-  // P5: the device-bus chip selects are pc9821_iobus outputs now (its own one decode).
-  // This bench's own decode below is driven independently, so these are named for the
-  // wildcard instantiation and left unused.
   wire pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs,
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
-  // The OSD's I/O timing field (pc9821_iobus io_timing_xe10): Fast, the default table.
   wire io_timing_xe10 = 1'b0;
+  wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
   pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
-
 
   // ==== STIMULUS ====
   reg [15:0] probe_port = 16'h0000;
   reg  [7:0] got = 8'h00;
   reg        saw_device_rd = 1'b0;
-  integer    dev_rds = 0;          // device-bus read strobes seen, one writer
+  integer    dev_rds = 0;
   integer    dev_rds_before = 0;
   always @(posedge clk) if (device_io_rd) dev_rds <= dev_rds + 1;
 
@@ -178,7 +128,6 @@ module tb_pc9821_ports_sweep;
     end
   endtask
 
-  // One CPU byte read of probe_port, exactly as tb_pc9821_system_integration reads one.
   task automatic read_port;
     reg [1:0] lane;
     integer waited;
@@ -208,12 +157,11 @@ module tb_pc9821_ports_sweep;
       cpu_valid = 1'b0;
       cpu_be    = 4'b0;
       while (dut.state != 0) @(negedge clk);
-      @(negedge clk);   // dev_rds is registered
+      @(negedge clk);
       saw_device_rd = (dev_rds != dev_rds_before);
     end
   endtask
 
-  // docs/probes/PORTS.TXT BEGIN:PORTS, row for row: {port, the machine's byte, class}.
   localparam integer NROW = 218;
   typedef struct packed { logic [15:0] port; logic [7:0] machine; logic [7:0] cls; } row_t;
   localparam row_t ROWS [0:NROW-1] = '{
@@ -274,7 +222,6 @@ module tb_pc9821_ports_sweep;
     {16'h931E, 8'hFF, "A"}, {16'h8F1F, 8'hFF, "A"}
   };
 
-  // Why an S row's captured byte is not a power-up value, and where it is covered.
   function automatic [8*120-1:0] state_reason(input [15:0] port);
     case (port)
       16'h0025: state_reason = "DOS's own uPD71071 channel programming (R10.TXT's 0E); the chip resets 00 (tb_pc9821_system_integration)";

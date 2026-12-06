@@ -180,11 +180,11 @@ set_multicycle_path -from [get_ports SDRAM_DQ[*]] \
 #
 # -from ONLY. The WRITE into these words is a single-cycle path and stays timed: hps_io loads
 # them on io_strobe from io_din, selected by byte_cnt, and advances byte_cnt on the SAME strobe
-# edge (sys/hps_io.sv:339, `if(~&byte_cnt) byte_cnt <= byte_cnt + 1'd1;`). A strobe that reached
+# edge (sys/hps_io.sv:354, `if(~&byte_cnt) byte_cnt <= byte_cnt + 1'd1;`). A strobe that reached
 # a status bit's enable a cycle late would load the NEXT 16-bit field. An earlier `-to` cut on both
 # words hid exactly that path (gp_outr[17] -> io_strobe -> status: -7.4 ns when timed on the
 # h5b-5900c2a2 seed-3 fit, byte_cnt -> status -9.6 ns, placed with no constraint at all).
-# The guards are lower bounds (the fitted netlists keep 45 status bits and 2 sdram_sz bits; the
+# The guards are lower bounds (the fitted netlists keep 56 status bits and 2 sdram_sz bits; the
 # pattern also matches the fitter's ~DUPLICATE copies), so a rename that leaves the cut inert
 # fails the build instead.
 # This is not a CDC handshake: hps_io writes both words on clk_sys and the HPS
@@ -201,7 +201,7 @@ set_false_path -from $pc9821_status_regs
 set_false_path -from $pc9821_sdramsz_regs
 
 # hps_io's img_size[63:0] is TIMED: no exception. Its one reader is pc9821_mount_eject, which loads
-# it into its size stage on every clk_sys (pc9821_mount_eject.sv:108, `.clk(clk), .d((|issue) ? 65'd0 : {hps_readonly, hps_size}), .q({readonly_q, size_q}),`)
+# it into its size stage on every clk_sys (pc9821_mount_eject.sv:46, `.clk(clk), .d((|issue) ? 65'd0 : {hps_readonly, hps_size}), .q({readonly_q, size_q}),`)
 # through one mux. The consumers read mount_eject's registered size, never img_size itself. The
 # false path that stood here (from hygiene4) described the earlier topology, in which consumers
 # sampled img_size on their img_mounted pulse. Timed on all twelve sdc-32503923/sdc-3ae7832e fits,
@@ -222,13 +222,14 @@ set_false_path -from $pc9821_sdramsz_regs
 # crtc - pixel_ce (pc9821_dot_ce: `assign ce = (sum >= W'(DEN));`, acc < NUM after a pulse, so
 #   pulses are >= floor(DEN / NUM31) apart: 3 at 90 MHz; N is capped at 3, the shortest rst_n_sys
 #   assertion, because the sources also take their reset values on the edge it asserts). From the CRTC's SYNC-block roots
-#   s_x_r .. s_lc40_r and v_sync, loaded only in `end else if (pixel_ce && frame_end) begin`
-#   (pc9821_crtc.sv:561, reset by rst_n_sys), to the text-fetch registers loaded only in
-#   `end else if (pixel_ce) begin` (pc9821_crtc.sv:1833, the same rst_n_sys) and f_rowbase_r
-#   (`else if (pixel_ce) f_rowbase_r <= {6'd0, f_k} * {8'd0, v_pitch};`, pc9821_crtc.sv:1613).
+#   s_x_r .. s_lc40_r and v_sync, loaded only in
+#   pc9821_crtc.sv:284 `end else if (pixel_ce && frame_end) begin` (reset by rst_n_sys), to the
+#   text-fetch registers loaded only in pc9821_crtc.sv:1106 `end else if (pixel_ce) begin` (the same
+#   rst_n_sys) and f_rowbase_r
+#   (pc9821_crtc.sv:971 `else if (pixel_ce) f_rowbase_r <= {6'd0, f_k} * {8'd0, v_pitch};`).
 #   The raster counter hdot/vline is NOT a source: rst_n_vid re-seeds it on clocks that need not
 #   be pixel_ce clocks (pc9821_raster_reseed: the machine reset's last clock and the one after it,
-#   cpu_run's rise; pc9821_system.sv:2022, `wire rst_n_vid = !cpu_run_reseed;`), so it stays timed.
+#   cpu_run's rise; pc9821_system.sv:1314, `wire rst_n_vid = !cpu_run_reseed;`), so it stays timed.
 # jt12 - the OPNA cen (pc9821_opna.sv `cen           <= cen_sum[32];`, >= floor(2^32 / CEN_STEP)
 #   apart: 11 at 90 MHz). From the slot counter, loaded only on clk_en and never cleared
 #   (jt12_reg.v:199-201, `always @(posedge clk) begin : up_counter` / `if( clk_en ) begin`), to the
@@ -236,27 +237,33 @@ set_false_path -from $pc9821_sdramsz_regs
 #   and the two accumulators (jt12_single_acc.v `always @(posedge clk) if( clk_en ) begin`, its
 #   clk_en being jt08_acc.v's `assign int_clk_en = clk_en | (cen & cen_pcm_a) | (cen & cen_pcm_b) ;`).
 #   Every edge involved is a cen edge, so the cen spacing is the bound. The LFO's lfo_mod is NOT a
-#   source: it clears on `if( rst || !lfo_en )` (jt12_lfo.v:90), a guest register write.
+#   source: it clears on `if( rst || !lfo_en )` (jt12_lfo.v:94), a guest register write.
 # hpsio - io_strobe (sys/sys_top.v:256, `wire io_strobe = ~rack & io_clk;`; rack follows io_clk,
-#   so strobes are >= 2 clk_sys apart). hps_io loads its command (`cmd <= io_din;`,
-#   sys/hps_io.sv:342) and byte count (:339, and :561's gamma wrap) only on io_strobe, and the
-#   status word (:500-507) and img_size (:495, `'h1d: if(byte_cnt<5)`) only on a later io_strobe.
-#   Their one other change is the clear on ~io_enable (:330). That case rests on the HPS, not on the
+#   so strobes are >= 2 clk_sys apart). hps_io loads its command (sys/hps_io.sv:357 `cmd <= io_din;`)
+#   and byte count (sys/hps_io.sv:354 `if(~&byte_cnt) byte_cnt <= byte_cnt + 1'd1;`, and the gamma
+#   wrap, sys/hps_io.sv:589 `if (byte_cnt[1:0] == 3) byte_cnt <= 1;`) only on io_strobe, and the
+#   status word (sys/hps_io.sv:528-535 `status[15:00]   <= io_din;`) and img_size
+#   (sys/hps_io.sv:523 `'h1d: if(byte_cnt<5)`) only on a later io_strobe. Their one other change is
+#   the clear on ~io_enable (sys/hps_io.sv:345 `byte_cnt <= 0;`). That case rests on the HPS, not on the
 #   RTL: io_enable must not fall for one cycle and rise together with the next strobe, otherwise a
 #   relaxed capture could still see the old command and count. Main_MiSTer drives io_enable (the
 #   SPI select bits) and the strobe with separate register writes, so it is software-paced, not
 #   cycle-exact; the owner accepted it on that basis (2026-11-12). The strobe, io_enable and io_din
 #   paths stay timed: io_din's data bits cross the HPS gp register beside the strobe bit with no
 #   bound on their gap.
-# rhythm - the same strobe. hps_io's ioctl_addr changes only on io_strobe (sys/hps_io.sv:702, :706,
-#   :717), and its one use that matters is the rhythm loader's capture with we = 1
-#   (pc9821_rhythm_loader.sv:47-53, `we <= write;` / `waddr <= offset[12:1];`): `wr <= 1;` is set at
-#   a TX_DAT strobe S (:722, the edge that moves ioctl_addr), `ioctl_wr <= wr;` (:662) is high in
+# rhythm - the same strobe. hps_io's ioctl_addr changes only on io_strobe (sys/hps_io.sv:730
+#   `ioctl_addr <= 0;`, sys/hps_io.sv:734 `if(ioctl_download) ioctl_addr <= ioctl_addr`,
+#   sys/hps_io.sv:745 `if(!skip_add) ioctl_addr <= ioctl_addr`), and its one use that matters is the
+#   rhythm loader's capture with we = 1
+#   (pc9821_rhythm_loader.sv:32-37, `we <= write;` / `waddr <= offset[12:1];`): wr is set at a
+#   TX_DAT strobe S (sys/hps_io.sv:750 `wr <= 1;`, the edge that moves ioctl_addr), and
+#   sys/hps_io.sv:690 `ioctl_wr <= wr;` is high in
 #   [S+1, S+2), so the written word is captured at S+2, two cycles after its address. At S+1 we = 0
 #   and the RHYTHM_ROM write port ignores waddr/wdata. ioctl_download, ioctl_wr and ioctl_dout are
 #   not sources. Exact from the RTL.
 # sysio - the same strobe in sys_top. Its command byte counter `cnt` changes only on io_strobe
-#   (sys/sys_top.v:384, :413, :445; no clear on ~io_uio), and every register it indexes (acx, acy*,
+#   (sys/sys_top.v:384 `cnt <= 0;`, :413 `cnt <= cnt + 1'd1;`, :445 `cnt[2:0] <= 3'b100;`; no clear
+#   on ~io_uio), and every register it indexes (acx, acy*,
 #   arc*, cfg_custom_*, cfg_done, lowlat, vol_boost, LFB_*, PhaseInc) loads only inside the same
 #   `else if(io_strobe)` arm, so a cnt change is first used two cycles later. The constraint lives
 #   here, not in the frozen sys/sys_top.sdc. Exact from the RTL.
@@ -323,19 +330,21 @@ if {[get_collection_size [get_registers -nowarn {*cdda_inst|*}]] > 0} {
     set_false_path -from $pc9821_clk_audio -to $pc9821_cdda_sync1
 }
 
-# 2) HDMI TX vsync level. `hdmi_out_vs` (sys/sys_top.v:1300,1329) registers on
+# 2) HDMI TX vsync level. `hdmi_out_vs` (sys/sys_top.v:1329 `hdmi_out_vs <= vs;`) registers on
 #    hdmi_tx_clk, the clkselect mux of clk_vid (the video PLL's clock, see the video clock
 #    section above; it was clk_sys until 2026-10-15) and hdmi_clk_out (pll_hdmi)
-#    (sys/sys_top.v:1263-1271); both legs are real at runtime, so the source is asynchronous to
+#    (sys/sys_top.v:1263-1271 `cyclonev_clkselect hdmi_clk_sw`); both legs are real at runtime, so the source is asynchronous to
 #    clk_sys either way. The clk_sys side syncs it twice:
 #    vs_d0 -> vs_d1 -> vs_d2 with a stability filter on the raw level
-#    (sys/sys_top.v:544-548) and vsd -> vsd2 (sys/sys_top.v:1088-1093).
+#    (sys/sys_top.v:544-548 `vs_d0 <= HDMI_TX_VS;`) and vsd -> vsd2
+#    (sys/sys_top.v:1088-1093 `reg vsd, vsd2;`).
 #    vs_d0 and vsd are first stages. vs_d1 is named too: the filter's compare
-#    reaches its enable raw (:545), but the value it can load is only the
+#    reaches its enable raw (sys/sys_top.v:545 `if(vs_d0 == HDMI_TX_VS) vs_d1 <= vs_d0;`), but the value it can load is only the
 #    stage-1 sample, so the filter at worst advances/defers the level by one
 #    clk_sys. Clock-scoped: the clk_vid leg is bounded by the video clock section's max-delay
-#    instead (one clk_sys period, what it was held to while clk_vid was clk_sys). The clk_100 telemetry chains at
-#    sys/hps_io.sv:1014 and :1049 are deliberately NOT named here: frozen
+#    instead (one clk_sys period, what it was held to while clk_vid was clk_sys). The clk_100
+#    telemetry chains at sys/hps_io.sv:1037 `always @(posedge clk_100) begin` and
+#    sys/hps_io.sv:1073 `always @(posedge clk_100) begin` are deliberately NOT named here: frozen
 #    framework internals, covered by the same clock groups.
 set pc9821_clk_hdmi [get_clocks {pll_hdmi|pll_hdmi_inst|altera_pll_i|*[0]*|divclk}]
 if {[get_collection_size $pc9821_clk_hdmi] != 1} {

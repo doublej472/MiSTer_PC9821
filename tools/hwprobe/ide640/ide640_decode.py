@@ -42,7 +42,7 @@ def parse(text):
 def core_641(bank, dh, st, fix):
     if not fix:
         return "00"
-    dev0 = dh == "--" or not (int(dh, 16) & 0x10)      # "--": the as-found 064C (A0 or A3 here)
+    dev0 = dh == "--" or not (int(dh, 16) & 0x10)
     return "FF" if bank == "01" and dev0 and not (int(st, 16) & 0x88) else "00"
 
 

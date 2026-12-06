@@ -51,44 +51,25 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-# Where a citation can appear. src/ and tests/ are the RTL and the benches, tools/ and
-# docs/ the tooling and the documents about it; the repo root is scanned too, because the
-# SDC's own provenance notes cite the STA tools that produced them.
 SCAN_DIRS = ("src", "tests", "tools", "docs")
 ROOT_FILE_SUFFIXES = {".md", ".sv", ".sdc", ".qsf", ".qip", ".sh", ".py", ".tcl"}
 
-# A `tools/...` token is a citation when it ends in one of these. Fixed rather than
-# derived from the tools/ tree: `.tcl` and `.TXT` are cited here and would not be found by
-# a dynamic set, and a cited path that does not exist is the whole point.
 TOOL_EXTS = {".py", ".sh", ".tcl", ".s", ".md", ".txt", ".bat", ".com", ".cfg",
              ".ld", ".json", ".asm", ".mk"}
 
-# A binary or a build product cannot be a citing document.
 SKIP_CITING_SUFFIX = {".rbf", ".sof", ".bin", ".png", ".jpg", ".gif", ".hex", ".mif",
                       ".rpt", ".qpf", ".db", ".pyc", ".pickle", ".gz", ".zip", ".rom",
                       ".com", ".o", ".elf"}
-# THIS FILE NAMES THE MISSING PATHS -- in the ledger's reasons and in the account of what
-# it was written for -- so it is its own only exception, by NAME and not by directory, the
-# same way check_wiring.py excludes itself from its iverilog rule.
 SELF = pathlib.Path(__file__).name
 SKIP_PARTS = {".git", ".build", "output_files", "build", "__pycache__", "db",
               "incremental_db", "lanes", "mister_deploy", "node_modules", "scratch"}
-# Vendored trees: byte-identical copies of someone else's code, not ours to edit (and the
-# AGENTS contract makes an edit here a defect on its own).
 SKIP_PREFIX = ("sys/", "src/z486/", "src/opna/")
 
 CITATION = re.compile(r"(?<![\w/.-])tools/([A-Za-z0-9_][A-Za-z0-9_./-]*)")
 
-# A `.com` is built from the `.s` beside it by tools/hwprobe/Makefile (`$(1)/$(1).com:
-# $(1)/$(1).s`), and the binaries are not committed (tools/hwprobe/README.md: "The binaries are
-# not committed."). So the citation is checked against its source.
 ARTIFACT_SOURCE = {".com": ".s"}
 
-# THE TOLERATED LEDGER: (citing file, cited path, why it is still there, who owes the fix).
-# Nothing here is a tools/ file -- those are fixed, not tolerated.
 TOLERATED: tuple = (
-    # (the three probe banners that printed their pre-move path, idelat.s/ideprobe.s/ioprobe.s,
-    # now print tools/hwprobe/<tool>/<tool>.s: the ledger is empty)
 )
 
 
@@ -141,7 +122,7 @@ def citations_in(text: str) -> list[str]:
                 seen.append(token)
             continue
         if pathlib.PurePosixPath(token).suffix.lower() not in TOOL_EXTS:
-            continue                      # prose, not a citation (see the docstring)
+            continue
         if token not in seen:
             seen.append(token)
     return seen
@@ -154,7 +135,6 @@ def resolves(root: pathlib.Path, cited: str) -> bool:
         return target.is_dir()
     if target.exists():
         return True
-    # A cited build artifact is judged by the source it is built from (see the docstring).
     if target.suffix in ARTIFACT_SOURCE:
         return target.with_suffix(ARTIFACT_SOURCE[target.suffix]).exists()
     return False
@@ -224,7 +204,6 @@ def selftest() -> int:
         if hits:
             failures.append("the guard matched a ledger entry with an empty ledger")
 
-        # A .com is judged by its source: the build rule in tools/hwprobe/Makefile.
         (root / "tests" / "artifacts.md").write_text(
             "run tools/hwprobe/probe/probe.com after make -C tools/hwprobe\n")
         violations, _ = scan(root, ())
@@ -236,7 +215,6 @@ def selftest() -> int:
         if [v for v in violations if v[1].endswith("probe.com")]:
             failures.append("a .com whose .s exists was rejected")
 
-        # The ledger must not be a permission: a site that is NOT listed still fails.
         ledger = (("tests/other.sv", "tools/absent_tool.py", "a reason", "tests"),)
         (root / "tests" / "other.sv").write_text("// tools/absent_tool.py\n")
         violations, hits = scan(root, ledger)
@@ -244,17 +222,14 @@ def selftest() -> int:
             failures.append("a listed site was still reported as a violation")
         if not [h for h in hits if h[0] == "tests/other.sv"]:
             failures.append("a listed site was not matched to its ledger entry")
-        # A ledger entry whose citing file does not exist is stale...
         ghost = ledger + (("tests/ghost.sv", "tools/absent_tool.py", "a reason", "tests"),)
         if not stale_ledger(root, ghost, hits):
             failures.append("a ledger entry naming a file that does not exist was not stale")
-        # ...and so is one whose citation has been paid (the file no longer cites it).
         (root / "tests" / "paid.sv").write_text("// this file cites no tool any more\n")
         paid = (("tests/paid.sv", "tools/absent_tool.py", "a reason", "tests"),)
         if not stale_ledger(root, paid, ()):
             failures.append("a paid ledger entry was not reported stale")
 
-        # And the ledger must not cover a DIFFERENT file citing the same path.
         (root / "tests" / "third.sv").write_text("// tools/absent_tool.py\n")
         violations, _ = scan(root, ledger)
         if not [v for v in violations if v[0] == "tests/third.sv"]:

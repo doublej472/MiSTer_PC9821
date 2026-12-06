@@ -21,8 +21,14 @@
  *       is the wrap check.
  *   frequency sweeps on FM and SSG at 100/250/500/1k/2k/4k/8k/10k Hz - the
  *       board LPF heard on the machine, measured instead of assumed.
- *   a quiet/loud pair with IDENTICAL content, repeated last - limiter/AGC
+ *   a quiet/loud pair with IDENTICAL content, repeated - limiter/AGC
  *       detection (a level-dependent path changes the second pair's ratio).
+ *   the PC-9801-86 PCM against the FM (SEG 2D-33, after every OPNA segment so
+ *       those keep their output and timing): SEG 01's FM tone again, a
+ *       full-scale 689 Hz PCM sine at the 0xA466 volumes A0/A1/A4/A8, FM and
+ *       PCM together, and the FM tone once more. PCM86(max)/FM(max) inside one
+ *       recording is the board's PCM:FM join; the A1/A4/A8 rows are its volume
+ *       law. The PORTS and the feed are described at sec_pcm.
  * The 0.5 s silent gaps are the item-45 baseline (noise floor / DC).
  *
  * PORTS (pc9821_opna.sv's header; NP2kai cbus/board86.c and qemu fmopn.c agree):
@@ -65,7 +71,8 @@
  *                        = clock/8 at max fidelity with the FM resampler at
  *                        18:1 (ymfm_opn.cpp:1335-1400, ymfm_opn.h:519-524);
  *                        jt12 clocks the phase generator at cen/6 with one
- *                        operator scan per 24 enables (pc9821_opna.sv:166);
+ *                        operator scan per 24 enables
+ *                        (pc9821_opna.sv:229 "the scan visits each of its 24 slots");
  *                        NP2kai's own OPN core has the same shape
  *                        (`keynote = fn << (ratebit+blk+FREQ_BITS-21)`,
  *                        opngenc.c:571; `freq_inc = ((fc+detune)*multiple)>>1`,
@@ -136,7 +143,7 @@
  * TIMING. Nothing is paced by a CPU loop: the segment clock is the ARTIC
  * free-running counter at 005C/005F, 307200 Hz (QEMU pc98-sys.c TIMESTAMP_HZ
  * and NP2kai io/artic.c agree; machine-confirmed by the VSYNC/raster counts of
- * the probe2 captures; our pc9821_iobus.sv:1491-1492
+ * the probe2 captures; our pc9821_iobus.sv:896 `localparam [31:0] ARTIC_HZ = 32'd307200;`
  * models it). Every wait is a bounded poll of that counter, so the run is
  * identical on the core and needs no clk_sys assumption. The BIOS tick at
  * 0040:006C is read at both ends of every segment and printed as a cross-check;
@@ -145,7 +152,11 @@
  *
  * SAFETY.
  *   - Sound only. No disk access at all (INT 21h AH=02/09/4C only), no DMA, no
- *     write outside 0x188/0x18A and the 8259 slave IMR.
+ *     write outside 0x188/0x18A, the 8259 slave IMR and, from SEG 2E on, the
+ *     -86 PCM ports 0xA466/0xA468/0xA46A/0xA46C (never 0xA460). The PCM FIFO
+ *     interrupt is never enabled (0xA468 bit 5 stays 0), playback is stopped
+ *     and the FIFO reset after every PCM segment, and 0xA46A and 0xA468 are put
+ *     back as found at the end; the volume is left at its maximum A0.
  *   - 0x188/0x18A are the base-bank pair every PC-98 sound driver writes all
  *     day (master.lib, the -86 BIOS). The extended bank (0x18C/0x18E) and
  *     0xA460 bit 0 are never touched, so the board's extension state cannot
@@ -158,7 +169,7 @@
  *   - The OPNA clock-prescaler registers 0x2D/0x2E/0x2F are NOT written: the
  *     power-on default (FM clock = master/6, SSG = master/4) is ASSUMED and is
  *     printed in the manifest. Both the YM2608's reset state and our jt12's
- *     reset seed are that default (jt12_mmr.v:241, div_setting = 2'b10).
+ *     reset seed are that default (jt12_mmr.v:252 `div_setting         <= 2'b10;`).
  *   - Per-source levels are at/below a typical game's. The run does NOT ramp:
  *     the FIRST sound is the SSG's maximum (MARK, vol 15 = 0 dB) and the
  *     loudest state is the quiet/loud pair at the END (every source at
@@ -184,6 +195,12 @@
  *             0.5 s written silence that closes it (except the marker, whose
  *             tail is its own 1 s wait) - so a 1.500 s hold reads about
  *             614,400 ticks, not 460,800.
+ *             The PCM segments log each PCM port write as `P pppp dd` (not
+ *             the FIFO data bytes) and close with `PCM frames=... full=...
+ *             empty=... play=... feed=... drain=... bound=...`: frames written,
+ *             polls that found the FIFO full, polls that found it empty while
+ *             playing (an underrun), and the ARTIC offsets of the playback
+ *             start, the feed's end and the empty flag (FFFFFF: not seen).
  *   RESTORE   the write ledger and what was put back
  *
  * Only the SEGMENTS section makes sound. `SNDTEST DONE` is the last line.
@@ -209,6 +226,8 @@
     .equ T_1S,     307200
     .equ T_1200MS, 368640
     .equ T_1500MS, 460800
+    .equ T_1800MS, 552960
+    .equ T_2000MS, 614400
     .equ T_1MS,    307              /* drum key-off -> key-on settle */
     .equ WAIT_OUTER, 128            /* stuck-counter bound: 128 * 65536 polls */
 
@@ -231,6 +250,7 @@ _start:
     call    sec_sweep_fm
     call    sec_sweep_ssg
     call    sec_ql
+    call    sec_pcm
     call    sec_restore
 
     mov     dx, offset msg_done
@@ -622,6 +642,440 @@ ql_seg:
     mov     edi, T_500MS
     call    wait_ticks
     call    seg_end
+    ret
+
+/* ==================================================================
+ * PC-9801-86 PCM: the 86-PCM level against the FM, in the same take.
+ * ================================================================== */
+/* THE PORTS (NP2kai cbus/pcm86io.c; qemu-pc98 hw/audio/pc98-opna.c; the core
+ * src/pcm86/pc9821_pcm86.sv):
+ *   0xA466 write  the DAC volume, accepted when bits 7:5 = 101; bits 3:0 are an
+ *                 attenuation, NP2kai `vol5 = (~val) & 15` and
+ *                 `volume = pcm86cfg.vol * vol5` (pcm86io.c:47-55), so 0xA0 is
+ *                 the maximum. NP2kai's law is linear in vol5: 0xA1 = 14/15
+ *                 (-0.60 dB), 0xA4 = 11/15 (-2.69 dB), 0xA8 = 7/15 (-6.62 dB).
+ *          read   bit 7 FIFO full, bit 6 FIFO empty (pcm86_ia466).
+ *   0xA468        bit 7 playback, bit 5 FIFO interrupt enable (kept 0 here),
+ *                 bit 4 written 0 clears the interrupt flag, bit 3 FIFO reset
+ *                 (its 0->1 edge resets the buffer, pcm86io.c:66-85), bits 2:0
+ *                 the rate (0 = 44100 Hz).
+ *   0xA46A        with 0xA468 bit 5 clear, the DAC format: bits 6:4 = 0 11 is
+ *                 16-bit, left and right.
+ *   0xA46C        the FIFO data port; a 16-bit sample is sent high byte first.
+ * THE TONE: a 64-entry sine at 44100 Hz = 689.0625 Hz, an integer period, so
+ * nothing aliases; peak +32767 (7FFF), the same word on L and R. No other
+ * segment plays 689 Hz.
+ * THE FEED is polled: no interrupt is enabled. 4096 frames (16 KiB, 92.9 ms)
+ * go into the FIFO with playback stopped, then frames are added as the ARTIC
+ * says they are due (44100/307200 = 147/1024 frames per tick), each only after
+ * 0xA466 bit 7 reads 0. Every frame is 4 bytes and the FIFO starts empty, so a
+ * frame written while bit 7 reads 0 cannot pass 32768 bytes. Every loop is
+ * bounded by an ARTIC deadline and by PC_BOUND polls. The feed ends at the
+ * sine's zero crossing, 256 zero frames follow, the empty flag is awaited
+ * (deadline 1.8 s), then playback is stopped and the FIFO reset. */
+    .equ P_ID,       0xA460
+    .equ P_STAT,     0xA466
+    .equ P_CTL,      0xA468
+    .equ P_DAC,      0xA46A
+    .equ P_DATA,     0xA46C
+    .equ PC_PRE,     4096           /* prefill frames: 92.9 ms at 44100 Hz */
+    .equ PC_ZERO,    256            /* zero frames after the last sine period */
+    /* feed end = 1.5 s - the prefill's 28533 ticks - 319 tail frames' 2222 ticks,
+     * so the FIFO runs dry about 1.5 s after the segment starts */
+    .equ PC_FEED_END, 430045
+    .equ PC_BOUND,   0x00800000
+    .equ PC_CTL_STOP, 0x00          /* stopped, 44100 Hz, IRQ off, flag clear */
+    .equ PC_CTL_RST,  0x08
+    .equ PC_CTL_PLAY, 0x80
+
+sec_pcm:
+    /* the as-found state, read-only (0xA466 reads the status, not the volume) */
+    mov     dx, P_ID
+    in      al, dx
+    mov     [pa_a460], al
+    mov     dx, P_STAT
+    in      al, dx
+    mov     [pa_a466], al
+    mov     dx, P_CTL
+    in      al, dx
+    mov     [pa_a468], al
+    mov     dx, P_DAC
+    in      al, dx
+    mov     [pa_a46a], al
+    /* 16-bit stereo with the as-found bit 7 and low nibble (a low nibble F is one
+     * NP2kai refuses, pcm86io.c `(val & 0xf) == 0xf`, so it is cleared) */
+    and     al, 0x8F
+    mov     ah, al
+    and     ah, 0x0F
+    cmp     ah, 0x0F
+    jne     1f
+    and     al, 0xF0
+1:  or      al, 0x30
+    mov     [pc_dac], al
+    mov     dx, offset msg_pcm_found
+    call    puts
+    mov     al, [pa_a460]
+    call    puthex8
+    mov     dx, offset msg_pcm_a466
+    call    puts
+    mov     al, [pa_a466]
+    call    puthex8
+    mov     dx, offset msg_pcm_a468
+    call    puts
+    mov     al, [pa_a468]
+    call    puthex8
+    mov     dx, offset msg_pcm_a46a
+    call    puts
+    mov     al, [pa_a46a]
+    call    puthex8
+    mov     dx, offset msg_pcm_fmt
+    call    puts
+    mov     al, [pc_dac]
+    call    puthex8
+    call    putnl
+
+    /* SEG 2D: the in-take FM reference, SEG 01's program */
+    mov     dx, offset hd_45
+    call    fm_ref_seg
+    /* SEG 2E-31: the PCM tone at 0xA466 = A0, A1, A4, A8 */
+    mov     byte ptr [vf_i], 0
+pcv_loop:
+    mov     al, [vf_i]
+    mov     bx, offset pc_hdr
+    call    hdr_ptr
+    mov     dx, si
+    call    puts
+    mov     al, [vf_i]
+    mov     bx, offset pc_vol_list
+    call    idxb
+    mov     [pc_vol], al
+    call    seg_arm
+    call    pcm_tone
+    call    all_off
+    call    pcm_close
+    inc     byte ptr [vf_i]
+    cmp     byte ptr [vf_i], 4
+    jb      pcv_loop
+    /* SEG 32: FM and PCM together, both at their maximum */
+    mov     dx, offset hd_50
+    call    puts
+    mov     byte ptr [pc_vol], 0xA0
+    mov     byte ptr [fm_tl], 0x00
+    mov     byte ptr [fm_blk], 5
+    mov     word ptr [fm_fnum], 520
+    mov     byte ptr [fm_multi], 1
+    call    seg_arm
+    call    fm_prog
+    call    fm_on
+    call    pcm_tone
+    call    fm_off
+    call    all_off
+    call    pcm_close
+    /* SEG 33: the FM reference again, closing the PCM rows */
+    mov     dx, offset hd_51
+    call    fm_ref_seg
+
+    /* put back: stopped, FIFO reset, the format and then 0xA468 as found; the
+     * volume cannot be read, so it is left at the maximum A0 */
+    mov     dx, P_CTL
+    mov     al, PC_CTL_STOP
+    call    pcm_out
+    mov     al, PC_CTL_RST
+    call    pcm_out
+    mov     al, PC_CTL_STOP
+    call    pcm_out
+    mov     dx, P_DAC
+    mov     al, [pa_a46a]
+    call    pcm_out
+    mov     dx, P_CTL
+    mov     al, [pa_a468]
+    call    pcm_out
+    mov     dx, P_STAT
+    mov     al, 0xA0
+    call    pcm_out
+    mov     dx, offset msg_pcm_back
+    call    puts
+    mov     dx, P_CTL
+    in      al, dx
+    call    puthex8
+    mov     dx, offset msg_pcm_a46a
+    call    puts
+    mov     dx, P_DAC
+    in      al, dx
+    call    puthex8
+    mov     dx, offset msg_pcm_a466
+    call    puts
+    mov     dx, P_STAT
+    in      al, dx
+    call    puthex8
+    call    putnl
+    ret
+
+/* fm_ref_seg: DX = the header; SEG 01's exact program (440.104 Hz, TL 0,
+ * 1.5 s hold, 0.5 s silence). */
+fm_ref_seg:
+    call    puts
+    mov     byte ptr [fm_blk], 5
+    mov     word ptr [fm_fnum], 520
+    mov     byte ptr [fm_multi], 1
+    mov     byte ptr [fm_tl], 0x00
+    call    seg_arm
+    call    fm_prog
+    call    fm_on
+    mov     edi, T_1500MS
+    call    wait_ticks
+    call    fm_off
+    call    all_off
+    mov     edi, T_500MS
+    call    wait_ticks
+    call    seg_end
+    ret
+
+/* pcm_out: DX = port, AL = value; the write, logged as `  P pppp dd`. */
+pcm_out:
+    push    ax
+    push    dx
+    out     dx, al
+    mov     [cur_dat], al
+    mov     [pc_port], dx
+    mov     dx, offset msg_p
+    call    puts
+    mov     ax, [pc_port]
+    call    puthex16
+    mov     dl, ' '
+    call    putc
+    mov     al, [cur_dat]
+    call    puthex8
+    call    putnl
+    pop     dx
+    pop     ax
+    ret
+
+/* pcm_tone: one PCM tone of the segment armed by seg_arm, at [pc_vol]. */
+pcm_tone:
+    xor     eax, eax
+    mov     [pc_wr], eax
+    mov     [pc_full], eax
+    mov     [pc_empty], eax
+    mov     [pc_play], eax
+    mov     [pc_feed], eax
+    mov     byte ptr [pc_ph], 0
+    mov     byte ptr [pc_zero], 0
+    mov     byte ptr [pc_on], 0
+    mov     dword ptr [pc_bound], PC_BOUND
+    mov     dx, P_CTL
+    mov     al, PC_CTL_STOP
+    call    pcm_out
+    mov     al, PC_CTL_RST
+    call    pcm_out
+    mov     al, PC_CTL_STOP
+    call    pcm_out
+    mov     dx, P_DAC
+    mov     al, [pc_dac]
+    call    pcm_out
+    mov     dx, P_STAT
+    mov     al, [pc_vol]
+    call    pcm_out
+    /* the prefill, playback stopped; a full flag ends it early */
+    mov     cx, PC_PRE
+pt_pre:
+    call    pcm_try
+    jc      pt_pre_done
+    loop    pt_pre
+pt_pre_done:
+    mov     dx, P_CTL
+    mov     al, PC_CTL_PLAY
+    out     dx, al
+    call    artic_read
+    mov     [pc_t0], eax
+    sub     eax, [art_ref]
+    and     eax, 0x00FFFFFF
+    mov     [pc_play], eax
+    mov     byte ptr [pc_on], 1
+    /* the paced feed */
+    mov     edi, PC_FEED_END
+pt_feed:
+    call    pc_past
+    jc      pt_feed_done
+    call    artic_read
+    sub     eax, [pc_t0]
+    and     eax, 0x00FFFFFF
+    imul    eax, eax, 147
+    shr     eax, 10
+    add     eax, PC_PRE
+    cmp     eax, [pc_wr]
+    jbe     pt_feed
+    call    pcm_try
+    jmp     pt_feed
+pt_feed_done:
+    call    artic_read
+    sub     eax, [art_ref]
+    and     eax, 0x00FFFFFF
+    mov     [pc_feed], eax
+    /* the tail: on to the sine's zero crossing, then PC_ZERO zero frames */
+    mov     edi, T_1800MS
+pt_tail:
+    cmp     byte ptr [pc_ph], 0
+    je      pt_zero
+    call    pc_past
+    jc      pt_drain
+    call    pcm_try
+    jmp     pt_tail
+pt_zero:
+    mov     byte ptr [pc_zero], 1
+    mov     cx, PC_ZERO
+pt_z1:
+    call    pc_past
+    jc      pt_drain
+    call    pcm_try
+    jc      pt_z1
+    loop    pt_z1
+pt_drain:
+    mov     byte ptr [pc_zero], 0
+    mov     dword ptr [pc_drain], 0x00FFFFFF
+pt_d1:
+    call    pc_past
+    jc      pt_stop
+    mov     dx, P_STAT
+    in      al, dx
+    test    al, 0x40
+    jz      pt_d1
+    call    artic_read
+    sub     eax, [art_ref]
+    and     eax, 0x00FFFFFF
+    mov     [pc_drain], eax
+pt_stop:
+    mov     byte ptr [pc_on], 0
+    mov     dx, P_CTL
+    mov     al, PC_CTL_STOP
+    call    pcm_out
+    mov     al, PC_CTL_RST
+    call    pcm_out
+    mov     al, PC_CTL_STOP
+    call    pcm_out
+    ret
+
+/* pcm_close: the segment's PCM ledger, then the rest of the 2.0 s segment. */
+pcm_close:
+    mov     dx, offset msg_pcm_led
+    call    puts
+    mov     eax, [pc_wr]
+    call    puthex24
+    mov     dx, offset msg_pcm_full
+    call    puts
+    mov     eax, [pc_full]
+    call    puthex24
+    mov     dx, offset msg_pcm_empty
+    call    puts
+    mov     eax, [pc_empty]
+    call    puthex24
+    mov     dx, offset msg_pcm_play
+    call    puts
+    mov     eax, [pc_play]
+    call    puthex24
+    mov     dx, offset msg_pcm_feed
+    call    puts
+    mov     eax, [pc_feed]
+    call    puthex24
+    mov     dx, offset msg_pcm_drain
+    call    puts
+    mov     eax, [pc_drain]
+    call    puthex24
+    mov     dx, offset msg_pcm_bound
+    call    puts
+    mov     eax, [pc_bound]
+    call    puthex24
+    call    putnl
+    mov     si, offset art_ref
+    mov     edi, T_2000MS
+    call    wait_rel
+    call    seg_end
+    ret
+
+/* pc_past: CF = 1 once EDI ARTIC ticks have passed since the segment start, or
+ * once PC_BOUND polls are used up (a counter that does not move costs time, not
+ * a hang). */
+pc_past:
+    push    eax
+    cmp     dword ptr [pc_bound], 0
+    je      pp_yes
+    dec     dword ptr [pc_bound]
+    jz      pp_yes
+    call    artic_read
+    sub     eax, [art_ref]
+    and     eax, 0x00FFFFFF
+    cmp     eax, edi
+    jae     pp_yes
+    pop     eax
+    clc
+    ret
+pp_yes:
+    pop     eax
+    stc
+    ret
+
+/* pcm_try: read 0xA466; with bit 7 (full) set CF = 1 and nothing is written,
+ * otherwise one frame is written and CF = 0. Bit 6 (empty) while playing counts
+ * an underrun. */
+pcm_try:
+    push    ax
+    push    dx
+    mov     dx, P_STAT
+    in      al, dx
+    cmp     byte ptr [pc_on], 0
+    je      ptr_nf
+    test    al, 0x40
+    jz      ptr_nf
+    inc     dword ptr [pc_empty]
+ptr_nf:
+    test    al, 0x80
+    jz      ptr_w
+    inc     dword ptr [pc_full]
+    pop     dx
+    pop     ax
+    stc
+    ret
+ptr_w:
+    call    pcm_frame
+    pop     dx
+    pop     ax
+    clc
+    ret
+
+/* pcm_frame: one 16-bit stereo frame, high bytes first: the sine table's frame
+ * [pc_ph], or zero when [pc_zero] is set. */
+pcm_frame:
+    push    ax
+    push    bx
+    push    dx
+    mov     dx, P_DATA
+    cmp     byte ptr [pc_zero], 0
+    jne     pf_z
+    movzx   bx, byte ptr [pc_ph]
+    shl     bx, 2
+    add     bx, offset sine_tab
+    mov     al, [bx]
+    out     dx, al
+    mov     al, [bx + 1]
+    out     dx, al
+    mov     al, [bx + 2]
+    out     dx, al
+    mov     al, [bx + 3]
+    out     dx, al
+    inc     byte ptr [pc_ph]
+    and     byte ptr [pc_ph], 63
+    jmp     pf_done
+pf_z:
+    xor     al, al
+    out     dx, al
+    out     dx, al
+    out     dx, al
+    out     dx, al
+pf_done:
+    inc     dword ptr [pc_wr]
+    pop     dx
+    pop     bx
+    pop     ax
     ret
 
 /* ==================================================================
@@ -1317,6 +1771,24 @@ sg_vol:     .byte 0
 dr_il:      .byte 0
 dr_lvl:     .byte 0
 dr_mask:    .byte 0
+pa_a460:    .byte 0
+pa_a466:    .byte 0
+pa_a468:    .byte 0
+pa_a46a:    .byte 0
+pc_dac:     .byte 0
+pc_vol:     .byte 0
+pc_ph:      .byte 0
+pc_zero:    .byte 0
+pc_on:      .byte 0
+pc_port:    .word 0
+pc_t0:      .long 0
+pc_wr:      .long 0
+pc_full:    .long 0
+pc_empty:   .long 0
+pc_play:    .long 0
+pc_feed:    .long 0
+pc_drain:   .long 0
+pc_bound:   .long 0
 
 /* --- parameter tables, one entry per segment, in run order --- */
 fm_tl_list:       .byte 0x00, 0x08, 0x10, 0x18, 0x20, 0x30
@@ -1337,6 +1809,26 @@ fs_mul:           .byte 1, 1, 1, 1, 1, 2, 2, 2
 fs_hdr:           .word hd_25, hd_26, hd_27, hd_28, hd_29, hd_30, hd_31, hd_32
 ss_tp:            .word 1248, 499, 250, 125, 62, 31, 16, 12
 ss_hdr:           .word hd_33, hd_34, hd_35, hd_36, hd_37, hd_38, hd_39, hd_40
+pc_vol_list:      .byte 0xA0, 0xA1, 0xA4, 0xA8
+pc_hdr:           .word hd_46, hd_47, hd_48, hd_49
+/* round(32767 * sin(2 pi k / 64)), k = 0..63, each as L then R, high byte first */
+sine_tab:
+                  .byte 0x00, 0x00, 0x00, 0x00, 0x0C, 0x8C, 0x0C, 0x8C, 0x18, 0xF9, 0x18, 0xF9, 0x25, 0x28, 0x25, 0x28
+                  .byte 0x30, 0xFB, 0x30, 0xFB, 0x3C, 0x56, 0x3C, 0x56, 0x47, 0x1C, 0x47, 0x1C, 0x51, 0x33, 0x51, 0x33
+                  .byte 0x5A, 0x82, 0x5A, 0x82, 0x62, 0xF1, 0x62, 0xF1, 0x6A, 0x6D, 0x6A, 0x6D, 0x70, 0xE2, 0x70, 0xE2
+                  .byte 0x76, 0x41, 0x76, 0x41, 0x7A, 0x7C, 0x7A, 0x7C, 0x7D, 0x89, 0x7D, 0x89, 0x7F, 0x61, 0x7F, 0x61
+                  .byte 0x7F, 0xFF, 0x7F, 0xFF, 0x7F, 0x61, 0x7F, 0x61, 0x7D, 0x89, 0x7D, 0x89, 0x7A, 0x7C, 0x7A, 0x7C
+                  .byte 0x76, 0x41, 0x76, 0x41, 0x70, 0xE2, 0x70, 0xE2, 0x6A, 0x6D, 0x6A, 0x6D, 0x62, 0xF1, 0x62, 0xF1
+                  .byte 0x5A, 0x82, 0x5A, 0x82, 0x51, 0x33, 0x51, 0x33, 0x47, 0x1C, 0x47, 0x1C, 0x3C, 0x56, 0x3C, 0x56
+                  .byte 0x30, 0xFB, 0x30, 0xFB, 0x25, 0x28, 0x25, 0x28, 0x18, 0xF9, 0x18, 0xF9, 0x0C, 0x8C, 0x0C, 0x8C
+                  .byte 0x00, 0x00, 0x00, 0x00, 0xF3, 0x74, 0xF3, 0x74, 0xE7, 0x07, 0xE7, 0x07, 0xDA, 0xD8, 0xDA, 0xD8
+                  .byte 0xCF, 0x05, 0xCF, 0x05, 0xC3, 0xAA, 0xC3, 0xAA, 0xB8, 0xE4, 0xB8, 0xE4, 0xAE, 0xCD, 0xAE, 0xCD
+                  .byte 0xA5, 0x7E, 0xA5, 0x7E, 0x9D, 0x0F, 0x9D, 0x0F, 0x95, 0x93, 0x95, 0x93, 0x8F, 0x1E, 0x8F, 0x1E
+                  .byte 0x89, 0xBF, 0x89, 0xBF, 0x85, 0x84, 0x85, 0x84, 0x82, 0x77, 0x82, 0x77, 0x80, 0x9F, 0x80, 0x9F
+                  .byte 0x80, 0x01, 0x80, 0x01, 0x80, 0x9F, 0x80, 0x9F, 0x82, 0x77, 0x82, 0x77, 0x85, 0x84, 0x85, 0x84
+                  .byte 0x89, 0xBF, 0x89, 0xBF, 0x8F, 0x1E, 0x8F, 0x1E, 0x95, 0x93, 0x95, 0x93, 0x9D, 0x0F, 0x9D, 0x0F
+                  .byte 0xA5, 0x7E, 0xA5, 0x7E, 0xAE, 0xCD, 0xAE, 0xCD, 0xB8, 0xE4, 0xB8, 0xE4, 0xC3, 0xAA, 0xC3, 0xAA
+                  .byte 0xCF, 0x05, 0xCF, 0x05, 0xDA, 0xD8, 0xDA, 0xD8, 0xE7, 0x07, 0xE7, 0x07, 0xF3, 0x74, 0xF3, 0x74
 
 /* --- manifest header lines, one per segment (index is hex) --- */
 hd_00:  .ascii "SEG 00 class=MARK label=double-beep-2971Hz freq=2971.429Hz tp=0x02A vol=15 beep=100ms gap=150ms tail=1.000s\r\n$"
@@ -1384,13 +1876,20 @@ hd_41:  .ascii "SEG 29 class=QL   label=QUIET-1 fm_tl=0x20 fm_att=-24.08dB ssg_v
 hd_42:  .ascii "SEG 2A class=QL   label=LOUD-1  fm_tl=0x00 fm_att=-0.00dB ssg_vol=15 ssg=-0.00dB drum_il=0x1F drum=+0.00dB hits=2 spacing=0.900s hold=1.500s\r\n$"
 hd_43:  .ascii "SEG 2B class=QL   label=QUIET-2 fm_tl=0x20 fm_att=-24.08dB ssg_vol=8 ssg=-19.52dB drum_il=0x07 drum=-18.06dB hits=2 spacing=0.900s hold=1.500s\r\n$"
 hd_44:  .ascii "SEG 2C class=QL   label=LOUD-2  fm_tl=0x00 fm_att=-0.00dB ssg_vol=15 ssg=-0.00dB drum_il=0x1F drum=+0.00dB hits=2 spacing=0.900s hold=1.500s\r\n$"
+hd_45:  .ascii "SEG 2D class=FM   label=440Hz-TL00-ref freq=440.104Hz blk=5 fnum=0x208 mul=1 tl=0x00 atten=+0.000dB hold=1.500s\r\n$"
+hd_46:  .ascii "SEG 2E class=PCM86 label=689Hz-A0 freq=689.062Hz rate=44100 fmt=16bit-stereo peak=0x7FFF a466=0xA0 np2_lvl=+0.00dB hold=1.500s\r\n$"
+hd_47:  .ascii "SEG 2F class=PCM86 label=689Hz-A1 freq=689.062Hz rate=44100 fmt=16bit-stereo peak=0x7FFF a466=0xA1 np2_lvl=-0.60dB hold=1.500s\r\n$"
+hd_48:  .ascii "SEG 30 class=PCM86 label=689Hz-A4 freq=689.062Hz rate=44100 fmt=16bit-stereo peak=0x7FFF a466=0xA4 np2_lvl=-2.69dB hold=1.500s\r\n$"
+hd_49:  .ascii "SEG 31 class=PCM86 label=689Hz-A8 freq=689.062Hz rate=44100 fmt=16bit-stereo peak=0x7FFF a466=0xA8 np2_lvl=-6.62dB hold=1.500s\r\n$"
+hd_50:  .ascii "SEG 32 class=PCMFM label=FM440+PCM689 freq=440.104Hz blk=5 fnum=0x208 mul=1 tl=0x00 atten=+0.000dB pcm_freq=689.062Hz rate=44100 fmt=16bit-stereo peak=0x7FFF a466=0xA0 np2_lvl=+0.00dB hold=1.500s\r\n$"
+hd_51:  .ascii "SEG 33 class=FM   label=440Hz-TL00-ref2 freq=440.104Hz blk=5 fnum=0x208 mul=1 tl=0x00 atten=+0.000dB hold=1.500s\r\n$"
 
 /* --- messages --- */
 msg_banner:
     .ascii "SNDTEST: controlled OPNA (YM2608) audio-calibration stimulus, PC-9801-86.\r\n"
     .ascii "Run it from a FRESHLY BOOTED DOS prompt with the line-out recorder already\r\n"
     .ascii "rolling: the first sounds are the double-beep start marker (SEG 00).\r\n"
-    .ascii "Redirect it: SNDTEST > SNDTEST.TXT. Total run ~1.5-2 minutes, 45 segments.\r\n"
+    .ascii "Redirect it: SNDTEST > SNDTEST.TXT. Total run ~2 minutes, 52 segments.\r\n"
     .ascii "ASSUMPTIONS (the printed frequencies depend on them):\r\n"
     .ascii "  1. The OPNA clock prescalers 0x2D/0x2E/0x2F are NOT written: the power-on\r\n"
     .ascii "     default is assumed (FM clock = master/6, SSG clock = master/4).\r\n"
@@ -1407,7 +1906,8 @@ msg_banner:
     .ascii "= the segment's measured ARTIC and BIOS-tick deltas (the delta covers\r\n"
     .ascii "the hold PLUS the 0.5 s of written silence that closes it: a 1.500 s hold\r\n"
     .ascii "reads ~614400 ticks, not 460800).\r\n"
-    .ascii "SAFETY: no disk, no DMA, 0x188/0x18A only (plus the 8259 slave IMR, replayed).\r\n$"
+    .ascii "SAFETY: no disk, no DMA, 0x188/0x18A only (plus the 8259 slave IMR, replayed),\r\n"
+    .ascii "and from SEG 2E the -86 PCM 0xA466-0xA46C (playback stopped after each use).\r\n$"
 msg_done:
     .ascii "SNDTEST DONE\r\n$"
 
@@ -1435,13 +1935,42 @@ msg_endseg:
 msg_endseg_bio:
     .ascii " bio=$"
 
+msg_p:
+    .ascii "  P $"
+msg_pcm_found:
+    .ascii "PCM86 as found: A460=$"
+msg_pcm_a466:
+    .ascii " A466=$"
+msg_pcm_a468:
+    .ascii " A468=$"
+msg_pcm_a46a:
+    .ascii " A46A=$"
+msg_pcm_fmt:
+    .ascii " format written=$"
+msg_pcm_back:
+    .ascii "PCM86 put back: A468=$"
+msg_pcm_led:
+    .ascii "  PCM frames=$"
+msg_pcm_full:
+    .ascii " full=$"
+msg_pcm_empty:
+    .ascii " empty=$"
+msg_pcm_play:
+    .ascii " play=$"
+msg_pcm_feed:
+    .ascii " feed=$"
+msg_pcm_drain:
+    .ascii " drain=$"
+msg_pcm_bound:
+    .ascii " bound=$"
+
 msg_begin_restore:
     .ascii "BEGIN:RESTORE\r\n$"
 msg_restore_p1:
-    .ascii "SNDTEST: the COMPLETE write ledger. Written: 0x188 (the base-bank register select) and 0x18A (its data) only, to SSG 0x00-0x0A, rhythm 0x10/0x11/0x18-0x1D, and FM 0x22/0x27/0x28/0x30-0x9C/0xA0/0xA4/0xB0/0xB4. Left silent: FM keyed off, the SSG mixer off with all three volumes 0, all six drums keyed off, both OPNA timers stopped with both flags cleared (0x27 <- 00).\r\n$"
+    .ascii "SNDTEST: the COMPLETE write ledger. Written: 0x188 (the base-bank register select) and 0x18A (its data), to SSG 0x00-0x0A, rhythm 0x10/0x11/0x18-0x1D, and FM 0x22/0x27/0x28/0x30-0x9C/0xA0/0xA4/0xB0/0xB4. Left silent: FM keyed off, the SSG mixer off with all three volumes 0, all six drums keyed off, both OPNA timers stopped with both flags cleared (0x27 <- 00). The -86 PCM (SEG 2E-32): 0xA466 (volume, left at A0, the maximum: it cannot be read back), 0xA468 (stopped, FIFO reset, then put back as found), 0xA46A (the format, put back as found) and 0xA46C (the FIFO data); its interrupt was never enabled. The PCM86 put back line above reads them back.\r\n$"
 msg_restore_imr:
     .ascii "  8259 slave IMR (bit 4 = IRQ12, masked for the run) was -> now: $"
 msg_restore_cannot:
-    .ascii "  NOT touched: 0xA460 (so the -86 extension gate is exactly as found), 0x18C/0x18E (the extended bank is never selected), the 8259 master, the PIT, any DMA page/address register, and the disk (INT 21h AH=02/09/4C only). The OPNA clock prescalers 0x2D/0x2E/0x2F are NOT written, so the chip stays on its power-on default (FM master/6, SSG master/4) - the printed frequencies assume exactly that. The base-bank register-select latch has no readable form (a 0x188 read is the chip status), so the select the run ends on (0x27, timers off) cannot be replayed to the as-found byte; nothing reads it, so nothing observes it. End state of the two SSG bytes that are NOT the boot default on every machine: SSG register 7 is left at 0xBF (all tones and noise disconnected = silent; port B an output, port A an INPUT). That equals NP2kai's and our jt49's reset seed, but if this machine's own reset byte is 0xFF (both ports outputs, as fmgen seeds) the run leaves port A re-configured as an input - its I/O direction is the one piece of state this probe cannot read back, so it is named here rather than claimed restored (the -86 joystick path reads port B's DATA register, fmboard.c:56, whose direction this probe leaves alone). SSG register 6 (noise period) is also left at 0x1F rather than its reset 0x00. Neither is audible with the mixer disconnected.\r\n$"
+    .ascii "  NOT touched: 0xA460 (so the -86 extension gate is exactly as found; it is only read), 0x18C/0x18E (the extended bank is never selected), the 8259 master, the PIT, any DMA page/address register, and the disk (INT 21h AH=02/09/4C only). The OPNA clock prescalers 0x2D/0x2E/0x2F are NOT written, so the chip stays on its power-on default (FM master/6, SSG master/4) - the printed frequencies assume exactly that. The base-bank register-select latch has no readable form (a 0x188 read is the chip status), so the select the run ends on (0x27, timers off) cannot be replayed to the as-found byte; nothing reads it, so nothing observes it. End state of the two SSG bytes that are NOT the boot default on every machine: SSG register 7 is left at 0xBF (all tones and noise disconnected = silent; port B an output, port A an INPUT). That equals NP2kai's and our jt49's reset seed, but if this machine's own reset byte is 0xFF (both ports outputs, as fmgen seeds) the run leaves port A re-configured as an input - its I/O direction is the one piece of state this probe cannot read back, so it is named here rather than claimed restored (the -86 joystick path reads port B's DATA register, fmboard.c:56, whose direction this probe leaves alone). SSG register 6 (noise period) is also left at 0x1F rather than its reset 0x00. Neither is audible with the mixer disconnected.\r\n$"
 msg_end_restore:
     .ascii "END:RESTORE\r\n$"

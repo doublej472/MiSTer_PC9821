@@ -1,33 +1,17 @@
 `timescale 1ns/1ps
-`include "sdram_sync_bench.svh"   // the SDRAM bench clock: the controller on clk_sys
+`include "sdram_sync_bench.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PEGC_SCAN_WRAP: a packed (256-colour) scanout line that starts within 640 bytes of the end of the 512 KiB PEGC store wraps to offset 0 of the store, as NP2kai's packed walk does (vram/makegrex.c grphput_all: the 8-byte column counter wraps at 16 bits, `vc = LOW16(vc + 1);`, over `vramex + (vc * 8)`), so the line's byte n is store byte (line base + n) mod 0x80000 - at line starts 32, 8, 16, 400 (a burst that ends exactly at the end), 328 (the cut in the middle of the line) and 624 (the cut in the last burst) bytes before the end, through the REAL pc9821_pegc_scan, sdram_sync_bridge and src/memory/sdram.v on port 3 - and no port-3 request ever runs past the end of the store: the burst that would cross it is cut at the end and its remainder fetched from offset 0, and the line that ends exactly at the end is fetched with no cut. FAIL-FIRST: before the wrap the fetch read the SDRAM past peg_base + 0x80000 (the bench fills it with the complement of the wrapped bytes), so every wrapped byte mismatched and the straddling bursts ran past the end.
-//
-// THE REFERENCE. NP2kai builds a packed line in grphput_all/grphput_indirty
-// (vram/makegrex.c): `vc = vad;` then per 8-byte column `p[0] = *(UINT32 *)(vramex + (vc * 8) + 0);`,
-// `p[1] = *(UINT32 *)(vramex + (vc * 8) + 4);`, `vc = LOW16(vc + 1);`, eighty columns
-// (TEXTXMAX * 2 dwords) per line. vramex is the 512 KiB store and vc counts its 8-byte units in 16
-// bits, so the walk wraps from the store's last unit to unit 0. The expected byte here is that
-// walk's byte: store[(L + n) mod 0x80000] for the line start L (pc9821_pegc_scan's line_base_q,
-// {page, GDC line base[14:0], 3'b000}) and dot n. There is no real-hardware capture of a wrapping
-// line; NP2kai is the strongest reference that covers it (MAME's packed walk keeps the same
-// 16-bit wrap through `& 0xffff`, pc9821.cpp:104-113).
-//
-// THE STORE. The last and first 1 KiB of the store are preloaded with a byte pattern of the
-// store offset, and the 1 KiB PAST the end (peg_base + 0x80000, the SDRAM an unwrapped fetch
-// reads) with that pattern's complement at the wrapped offset, so a byte read past the end can
-// never pass for the wrapped one.
 
 // ==== DUT ====
 module tb_pc9821_pegc_scan_wrap;
 
   reg clk_sys = 0;
-  always #10 clk_sys = ~clk_sys;      // 50 MHz: the requesters AND the SDRAM controller
+  always #10 clk_sys = ~clk_sys;
   reg reset = 1;
   reg resetn = 0;
 
-  // ---- the scan side ----
   reg        scan_enable = 0, scan_line_tick = 0;
   reg        scan_page = 0, page_force_zero = 0, scan_walk_page = 0;
   reg [14:0] scan_line_base = 0;
@@ -38,7 +22,6 @@ module tb_pc9821_pegc_scan_wrap;
   wire       line_sel, line_ready;
   localparam [31:0] PEG_BASE = 32'h0200_0000;
 
-  // ---- the memory side: port 3 for the fetch, port 0 for the preload ----
   wire [31:0] p3_addr, p3_din;
   wire  [3:0] p3_be;
   wire  [7:0] p3_burst;
@@ -61,7 +44,7 @@ module tb_pc9821_pegc_scan_wrap;
       .scan_walk_page(scan_walk_page),
       .scan_line_base(scan_line_base),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
-      .dot_in_col(dot_in_col), .dot_ce(1'b0), .line_rd_act(1'b1),   // walked by hand here
+      .dot_in_col(dot_in_col), .dot_ce(1'b0), .line_rd_act(1'b1),
       .packed_idx(packed_idx), .line_sel(line_sel), .line_ready(line_ready),
       .peg_base(PEG_BASE),
       .mem_addr(p3_addr), .mem_valid(p3_valid), .mem_write(p3_write),
@@ -99,12 +82,9 @@ module tb_pc9821_pegc_scan_wrap;
 
   integer errors = 0;
   integer k;
-  // The request monitor's own counters (an always block below increments them, so they take
-  // their zero in the CHECKS block, not from a declaration initialiser).
   integer cut_reqs;
   integer bound_errs;
 
-  // Bound: a fetch that never completes is a FAIL, not a stall.
   initial begin
     #40_000_000;
     $fatal(1, "TB_PC9821_PEGC_SCAN_WRAP: FAIL watchdog (the run did not finish)");
@@ -123,8 +103,6 @@ module tb_pc9821_pegc_scan_wrap;
     end
   endtask
 
-
-  // The store's byte at offset o (19 bits), and the bytes past its end.
   function automatic [7:0] store_byte(input [18:0] o);
     begin
       store_byte = 8'h5A ^ o[7:0] ^ o[15:8] ^ {o[18:16], 5'b0};
@@ -137,7 +115,6 @@ module tb_pc9821_pegc_scan_wrap;
     end
   endfunction
 
-  // Every port-3 request the controller takes stays inside the store.
   always @(posedge clk_sys) begin
     if (!reset && p3_valid && p3_ready) begin
       if (p3_addr < PEG_BASE ||
@@ -146,8 +123,6 @@ module tb_pc9821_pegc_scan_wrap;
                  p3_addr, p3_burst, PEG_BASE + 32'h0008_0000);
         bound_errs = bound_errs + 1;
       end
-      // A burst shorter than the full 10 dwords is a wrap cut: it ends exactly at the end of
-      // the store, or it is the remainder and starts at offset 0. Nothing else is shortened.
       if (p3_burst != 8'd10) begin
         cut_reqs = cut_reqs + 1;
         if (!((p3_addr - PEG_BASE) + 32'(p3_burst) * 32'd4 == 32'h0008_0000 ||
@@ -160,13 +135,9 @@ module tb_pc9821_pegc_scan_wrap;
     end
   end
 
-  // One fetched line at {page, base} << 3 (the scanout bench's fetch_line).
   task automatic fetch_line(input page, input [14:0] base);
     integer g;
     begin
-      // Align to a negedge first so the dropped enable spans a whole posedge (the walk
-      // returns just after one): that clears line_ready, and the wait below then waits for
-      // THIS fetch rather than returning on the previous line's flag.
       @(negedge clk_sys);
       scan_enable = 1'b0;
       @(negedge clk_sys);
@@ -196,7 +167,7 @@ module tb_pc9821_pegc_scan_wrap;
         dot_in_col = 3'(n % 8);
         @(posedge clk_sys);
         #1;
-        o = L + 19'(n);              // 19 bits: wraps at 0x80000 as LOW16(vc + 1) * 8 does
+        o = L + 19'(n);
         if (packed_idx !== store_byte(o)) begin
           if (bad < 4)
             $display("FAIL %0s: byte %0d (store %05x) packed_idx=%02x want %02x",
@@ -212,8 +183,6 @@ module tb_pc9821_pegc_scan_wrap;
     end
   endtask
 
-  // One leg: the line at store offset L = {page, base, 000}, fetched twice so the ping-pong
-  // shows it at the seam (the scanout bench's convention), then walked.
   task automatic leg(input [18:0] L, input [8*24-1:0] what);
     begin
       fetch_line(L[18], L[17:3]);
@@ -229,7 +198,7 @@ module tb_pc9821_pegc_scan_wrap;
     @(negedge clk_sys);
     reset = 0; resetn = 1;
     repeat (4) @(posedge clk_sys);
-    repeat (30000) @(posedge clk_sys);   // 600 us: past the controller's 200 us JEDEC init
+    repeat (30000) @(posedge clk_sys);
 
     for (k = 0; k < 256; k = k + 1) begin
       port0_store(PEG_BASE + 32'h0007_FC00 + 32'(k * 4), store_dword(19'h7FC00 + 19'(k * 4)));
@@ -244,11 +213,6 @@ module tb_pc9821_pegc_scan_wrap;
     leg(19'h7FE70, "400 bytes: exact fit");
     leg(19'h7FEB8, "328 bytes: mid-line cut");
     leg(19'h7FD90, "624 bytes: last burst");
-    // The five cut legs (32/8/16/328/624 bytes) each cut one burst per completed fetch, a cut
-    // and its remainder, and every leg fetches twice: at least 20 short requests. (A fetch
-    // re-armed by this bench's enable edge and then by its tick can start a line twice, so a
-    // cut in the first bursts may be issued once more; the monitor above holds every short
-    // request to the cut's shape.) A wrap that never cut would leave this at 0.
     if (cut_reqs < 20) begin
       $display("FAIL %0d port-3 requests were wrap cuts, want at least 20 (5 legs x 2 fetches x cut + remainder)", cut_reqs);
       errors = errors + 1;

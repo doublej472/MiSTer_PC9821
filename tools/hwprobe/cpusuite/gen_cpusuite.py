@@ -46,23 +46,14 @@ ROOT = HERE.parent.parent.parent
 SUITE = ROOT / "src/z486/tests"
 PRELUDE = HERE / "prelude.inc"
 
-# The harness's engine page (cpusuite.asm ENG_PHYS). A protected-mode program that starts with
-# paging on is entered by a far jump executed in this page right after CR0.PG is set, so the
-# program's own page tables get one extra identity PTE for it (the bench needs none: it starts the
-# CPU at the program's first instruction directly).
 ENG_PHYS = 0x9F000
-# Memory the bench's 512 KiB model covers (tb_protected_mode.sv MEM_SIZE = 1 << 19); the harness
-# zeroes it before each program, as the bench starts from zeroed memory.
 MEM_SIZE = 0x80000
-# 0000:0404 holds the SS:SP the firmware's CPU-reset return loads (cpusuite.asm, "THE RETURN").
 SHUTDOWN_VEC = 0x404
 
 PACK_MAGIC = b"CPUSUIT1"
 REC_SIZE = 128
 NAME_LEN = 40
 
-# Bench devices the programs can talk to besides the verdict ports (tb_protected_mode.sv, the I/O
-# write/read decode): a program that needs one cannot run without the bench.
 BENCH_PORTS = {
     0xE8: "the bench's INTR/NMI injector (port 0xE8)",
     0xEC: "the bench's INTR/NMI injector (delay, port 0xEC)",
@@ -82,33 +73,28 @@ BENCH_PLUSARGS = {
     "intr_rerequest": "the bench's INTR re-request model",
     "intr_drop_delay": "the bench's slow-PIC INTR model",
     "fuzz_irq_period": "the bench's random INTR source",
+    "check_pf_irq_entry": "the bench's INTR raised on the #PF request (tb_protected_mode.sv)",
 }
 
-# Per-program decisions the rules above cannot see, each with its reason.
 MANUAL_EXCLUDE = {
     "v86_io_bitmap_iopl3": "its denied I/O is the status-port write itself (from V86, expecting #GP at "
                            "that instruction); the trap's ports are not the program's port",
     "ifetch_page_fault": "its fixed layout needs the out-of-line dispatch, whose section lands past the pages "
                          "the program maps (--simcheck: no trap, the bench times out)",
 }
-# Programs that write the bench's "running" marker (0) through a CONSTANT port: their constant-port
-# E0 writes check AL (with the stack) before trapping (prelude.inc CPUS_STATIC_E0_PROGRESS).
 STATIC_E0_PROGRESS = {"seg_paging"}
 
-RM_DATA_FLAGS = 0x2900   # tb_protected_mode.sv RM_DATA_FLAGS / RM_CODE_FLAGS
+RM_DATA_FLAGS = 0x2900
 RM_CODE_FLAGS = 0xA900
-SREGS = ("ES", "CS", "SS", "DS", "FS", "GS")   # x86 segment-register numbering 0-5
+SREGS = ("ES", "CS", "SS", "DS", "FS", "GS")
 
 
 def suite_module():
     sys.path.insert(0, str(SUITE))
-    import test_protected_mode as tpm   # noqa: E402  (the suite's own runner: tests + image layout)
+    import test_protected_mode as tpm   # noqa: E402
     return tpm
 
 
-# ---------------------------------------------------------------------------------------------
-# descriptors
-# ---------------------------------------------------------------------------------------------
 def descriptor(base: int, limit: int, flags: int, d_b=None) -> bytes:
     """A GDT descriptor whose LOADED cache equals the bench's build_seg_desc(base, limit[19:0],
     flags): type[15:12] S[11] DPL[10:9] P[8] D_B[7] G[6] A[5]. The accessed bit is set in the
@@ -123,9 +109,6 @@ def descriptor(base: int, limit: int, flags: int, d_b=None) -> bytes:
                        (base >> 24) & 0xFF)
 
 
-# ---------------------------------------------------------------------------------------------
-# classification
-# ---------------------------------------------------------------------------------------------
 _NUM = re.compile(r"^(0x[0-9a-fA-F]+|[0-9][0-9a-fA-F]*[hH]|\d+)$")
 
 
@@ -183,9 +166,6 @@ def classify(name: str, cfg: dict, src: str):
     return None, None
 
 
-# ---------------------------------------------------------------------------------------------
-# assembly and image
-# ---------------------------------------------------------------------------------------------
 def assemble(asm: Path, out: Path, defines=()):
     """Assemble with the prelude; inline dispatch first, the out-of-line form if a fixed layout
     (TIMES n-($-$$)) cannot take it. -> (ok, mode or error text)."""
@@ -198,6 +178,23 @@ def assemble(asm: Path, out: Path, defines=()):
             return True, mode
         errs.append(r.stderr.strip().splitlines()[0] if r.stderr.strip() else "nasm failed")
     return False, errs[-1]
+
+
+def check_code(name: str, code: bytes, mem: dict, code_phys: int):
+    """A program whose code is empty or absent from its image would run the harness's zero fill."""
+    if not code:
+        raise RuntimeError(f"{name}: nasm wrote an empty binary")
+    if not any(mem.get(code_phys + i, 0) for i in range(len(code))):
+        raise RuntimeError(f"{name}: no code at 0x{code_phys:X} in its image")
+
+
+def write_atomic(path: Path, data):
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    if isinstance(data, str):
+        tmp.write_text(data)
+    else:
+        tmp.write_bytes(data)
+    os.replace(tmp, path)
 
 
 def code_phys_of(cfg: dict) -> int:
@@ -222,7 +219,6 @@ def build_image(tpm, cfg: dict, code: bytes, pad: bool):
     for i, b in enumerate(code):
         mem[code_phys + i] = b
     if pad:
-        # one more PTE: linear ENG_PHYS -> physical ENG_PHYS, in the page table PDE 0 points at
         pd = cfg["cr3"] & 0xFFFFF000
         pde = int.from_bytes(bytes(mem.get(pd + i, 0) for i in range(4)), "little")
         if not pde & 1:
@@ -231,7 +227,7 @@ def build_image(tpm, cfg: dict, code: bytes, pad: bool):
             if lin <= ENG_PHYS < lin + n * 0x1000:
                 return mem, code_phys, "the program maps the harness's launch page itself"
         pte_addr = (pde & 0xFFFFF000) + ((ENG_PHYS >> 12) & 0x3FF) * 4
-        for i, b in enumerate(struct.pack("<I", ENG_PHYS | 0x23)):    # P RW A, supervisor
+        for i, b in enumerate(struct.pack("<I", ENG_PHYS | 0x23)):
             mem[pte_addr + i] = b
     hi = max(mem) if mem else 0
     if hi >= MEM_SIZE:
@@ -276,8 +272,6 @@ def entry_state(cfg: dict, code_phys: int):
         else:
             raise ValueError("a protected-mode start without seg_cache (the bench's 0x10000000 defaults)")
         if real:
-            # the harness sets the attributes in protected mode, then loads the selector in real mode,
-            # which sets base = selector << 4 and keeps the rest (z486 segmentation_unit.sv SEG_CMD_SBRM)
             if base != (s << 4):
                 raise ValueError(f"real-mode {r} base 0x{base:X} is not its selector 0x{s:X} << 4")
             if r == "CS" and d_init:
@@ -318,14 +312,13 @@ def record(name: str, st: dict, data_off: int, data_len: int, flags: int) -> byt
     return bytes(r)
 
 
-FLAG_TRIPLE = 1   # the program passes by triple-faulting (the bench's expect_triple_fault)
+FLAG_TRIPLE = 1
 
 
 def build(out: Path, only=None, jobs=8):
     tpm = suite_module()
     out.mkdir(parents=True, exist_ok=True)
-    work = out / "obj"
-    work.mkdir(exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="obj_", dir=out))
     names = sorted(tpm.TESTS)
     if only:
         names = [n for n in names if n in only]
@@ -347,15 +340,20 @@ def build(out: Path, only=None, jobs=8):
         except ValueError as e:
             return dict(name=name, run=False, category="entry-state", reason=str(e))
         pad = (not st["real"]) and bool(st["cr0"] & 0x80000000)
-        mem, code_phys, problem = build_image(tpm, cfg, binf.read_bytes(), pad)
+        code = binf.read_bytes()
+        mem, code_phys, problem = build_image(tpm, cfg, code, pad)
         if problem:
             return dict(name=name, run=False, category="memory", reason=problem)
+        check_code(name, code, mem, code_phys)
         return dict(name=name, run=True, mode=mode, st=st, mem=mem, code_phys=code_phys,
                     triple=bool(cfg.get("expect_triple_fault")), defines=defines,
                     note=("passes by triple-faulting" if cfg.get("expect_triple_fault") else ""))
 
-    with ThreadPoolExecutor(jobs) as ex:
-        res = list(ex.map(one, names))
+    try:
+        with ThreadPoolExecutor(jobs) as ex:
+            res = list(ex.map(one, names))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
     runs = [r for r in res if r["run"]]
     blob = bytearray()
@@ -370,7 +368,7 @@ def build(out: Path, only=None, jobs=8):
         recs.append(record(r["name"], r["st"], off, data_base + len(blob) - off,
                            FLAG_TRIPLE if r["triple"] else 0))
     pack = PACK_MAGIC + struct.pack("<II", len(runs), 16) + b"".join(recs) + blob
-    (out / "CPUSUITE.BIN").write_bytes(pack)
+    write_atomic(out / "CPUSUITE.BIN", pack)
     lst = [f"; CPUSUITE pack: {len(runs)} of {len(res)} z486 test configurations run (generated by "
            f"tools/hwprobe/cpusuite/gen_cpusuite.py)"]
     for r in res:
@@ -379,17 +377,14 @@ def build(out: Path, only=None, jobs=8):
                        f"{' outline' if r['mode'] == 'outline' else ''}{' ' + r['note'] if r['note'] else ''}")
         else:
             lst.append(f"EXCL {r['name']:32s} [{r['category']}] {r['reason']}")
-    (out / "CPUSUITE.LST").write_text("\n".join(lst) + "\n")
+    write_atomic(out / "CPUSUITE.LST", "\n".join(lst) + "\n")
     man = {"count": len(runs), "pack_bytes": len(pack),
            "run": [r["name"] for r in runs],
            "excluded": {r["name"]: {"category": r["category"], "reason": r["reason"]} for r in res if not r["run"]}}
-    (out / "manifest.json").write_text(json.dumps(man, indent=1) + "\n")
+    write_atomic(out / "manifest.json", json.dumps(man, indent=1) + "\n")
     return res, man
 
 
-# ---------------------------------------------------------------------------------------------
-# --simcheck: the PATCHED programs in z486's own bench
-# ---------------------------------------------------------------------------------------------
 def bench_command(tpm, cfg, hexf, code_phys, cycles):
     """The suite runner's own simulator command line (test_protected_mode.run_simulation builds
     it), captured instead of run, so the output can be streamed: +trace_mem is large."""
@@ -428,11 +423,11 @@ def simcheck(res, out: Path, jobs=8):
         subprocess.run(["make", "-C", str(SUITE), "obj_dir/Vtb_protected_mode"], check=True)
     os.environ["SIM_PLUSARGS"] = "+trace_io +trace_mem"
     cwd = os.getcwd()
-    os.chdir(SUITE)            # the bench reads its ROM images relative to the suite directory
+    os.chdir(SUITE)
     runs = [r for r in res if r["run"]]
     work = Path(tempfile.mkdtemp(prefix="cpus_", dir=out))
     cmds = {}
-    for r in runs:             # serially: bench_command swaps the runner module's subprocess
+    for r in runs:
         cfg = tpm.TESTS[r["name"]]
         hexf = work / f"{r['name']}.hex"
         hi = max(r["mem"])
@@ -483,13 +478,9 @@ def simcheck(res, out: Path, jobs=8):
     return got
 
 
-# The trap's EAX record: a probe program whose EAX at the verdict write is known, through each
-# dispatch form (`out dx, al` and `out 0xE0, al`), in real mode and in 32-bit protected mode. AH
-# and CH differ, so a dispatch that hands the trap the caller's CH in AH (the `mov al, cl` form the
-# CPUSUITE triage rows tri_div_edges, tri_cr3_race and tri_tss286_esp were captured with) fails.
-PROBE_EAX = 0x9ABC7E01      # AL = 01: the pass verdict
-PROBE_ECX = 0x00005A00      # CH = 5Ah != AH = 7Eh
-PROBE_DATA = 0x11223344     # the E4 record through DX, before the verdict
+PROBE_EAX = 0x9ABC7E01
+PROBE_ECX = 0x00005A00
+PROBE_DATA = 0x11223344
 PROBE_ASM = """BITS {bits}
 ORG 0
     mov eax, 0x{data:08X}
@@ -540,9 +531,6 @@ def trap_eax_probe(out: Path):
                 hexf.write_text("".join(f"{mem.get(a, 0):02X}\n" for a in range(max(mem) + 1)))
                 cmd = bench_command(tpm, cfg, hexf, code_phys, cfg["cycles"])
                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-                # The bench names the dword-aligned port and puts the byte on its lane: the
-                # records' writes (ports 01h, 01h, 03h, 03h; 05h, 05h, 07h, 07h) arrive as
-                # 0000h / 0004h on lanes 1, 1, 3, 3.
                 rec = {0x00: [], 0x04: []}
                 for m in io_re.finditer(r.stdout):
                     p, d = int(m.group(1), 16), int(m.group(2), 16)
@@ -564,7 +552,6 @@ def trap_eax_probe(out: Path):
     return got
 
 
-# ---------------------------------------------------------------------------------------------
 def selftest() -> int:
     fails = 0
 
@@ -573,23 +560,21 @@ def selftest() -> int:
         print(("ok   " if c else "FAIL ") + what)
         fails += 0 if c else 1
 
-    # descriptors: the bench's default flat code/data and real-mode flags
     check(descriptor(0x10000, 0xFFFFF, 0xA9E0) == bytes.fromhex("ffff0000019bcf00"), "flat 32-bit code at 0x10000")
     check(descriptor(0, 0xFFFFF, 0x29E0) == bytes.fromhex("ffff00000093cf00"), "flat 32-bit data (accessed set)")
     check(descriptor(0x10000, 0xFFFFF, 0xA9E0, d_b=0) == bytes.fromhex("ffff0000019b8f00"), "d_init=0 clears CS.D")
     check(descriptor(0, 0xFFFF, RM_DATA_FLAGS) == bytes.fromhex("ffff000000930000"), "real-mode data cache")
     check(descriptor(0x20000000, 0xFFFFFFFF, 0x29E0)[7] == 0x20, "a limit above 20 bits is truncated as the bench does")
-    # static port scan
     src = "STATUS_PORT equ 0xE0\nSIG equ 0E8h\n%define CY 0xFC\n mov dx, SIG\n out dx, al\n in eax, CY\n out 0x80, al ; out 0xC0, al\n"
     check(static_ports(src) == {0xE8, 0xFC, 0x80}, "static ports resolve EQU/%define and skip comments")
     check(classify("x", {"requires_x87": True}, "")[0] == "x87", "x87 programs are excluded")
     check(classify("x", {"sim_plusargs": ["xdma_trig=1"]}, "")[0] == "bench-device", "xdma programs are excluded")
+    check(classify("x", {"sim_plusargs": ["+check_pf_irq_entry", "+pf_irq_entry=768"]}, "")[0] == "bench-device",
+          "the #PF-entry INTR programs are excluded")
     check(classify("x", {}, "SIG equ 0xE8\n mov dx, SIG\n")[0] == "bench-device", "INTR-injector programs are excluded")
     check(classify("x", {}, "STATUS_PORT equ 0xE0\n out STATUS_PORT, al\n")[0] is None, "a plain program runs")
-    # chunks merge small gaps and drop zeros
     c = chunks({0: 1, 1: 0, 2: 3, 100: 4, 101: 5, 200: 0})
     check(c == [(0, bytearray([1, 0, 3])), (100, bytearray([4, 5]))], "chunks: zero-filled gaps, zero runs dropped")
-    # entry state
     st = entry_state({"start_mode": "real", "cr0": 0, "cr3": 0, "eip": 0, "initial_selectors": {}}, 0x10000)
     check(st["sel"][1] == 0x1000 and st["desc"][1] == descriptor(0x10000, 0xFFFF, RM_CODE_FLAGS, 0), "real start: CS=1000")
     pm = {"start_mode": "protected", "cr0": 1, "cr3": 0, "eip": 0,
@@ -602,10 +587,17 @@ def selftest() -> int:
         check(False, "a null selector with a non-zero base is refused")
     except ValueError:
         check(True, "a null selector with a non-zero base is refused")
-    # record layout (cpusuite.asm reads these offsets)
     rec = record("abc", entry_state(pm, 0x10000), 0x1234, 0x56, FLAG_TRIPLE)
     check(len(rec) == REC_SIZE and rec[:4] == b"abc\0" and struct.unpack_from("<II", rec, 40) == (0x1234, 0x56)
           and rec[48] == 1 and rec[49] == 1 and struct.unpack_from("<H", rec, 66)[0] == 8, "record layout")
+    for code, mem, what in ((b"", {}, "an empty binary"), (b"\x90", {0x1000: 0x90}, "code missing at its address")):
+        try:
+            check_code("x", code, mem, 0x10000)
+            check(False, f"{what} stops the build")
+        except RuntimeError:
+            check(True, f"{what} stops the build")
+    check_code("x", b"\x90", {0x10000: 0x90}, 0x10000)
+    check(True, "code at its address passes")
     print(f"selftest: {'PASS' if not fails else f'{fails} FAIL'}")
     return 1 if fails else 0
 

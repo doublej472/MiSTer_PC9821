@@ -1,34 +1,21 @@
 #!/usr/bin/env python3
 """Every `path:LINE` citation of a file in this repository must still point at its fact.
 
-docs/policies.md asks a `file:NNN` citation to quote a short fragment of the target line so a
-reader can check it by eye. A line number goes stale whenever the cited file moves, and
-nothing else in the gates reads a sentence, so this resolver does it:
-
-  * it finds every `path:LINE`, `path:A-B` and `path:N,M` / `path:N/M` citation in the
-    tracked files (a bare `:N` in backticks after a citation on the same line cites the
-    same file);
-  * it resolves `path` against the tracked files: an exact repository path, else the one
-    tracked file whose path ends in `/path`. A path no tracked file matches is EXTERNAL
-    (NP2kai, MAME, Quartus, ... are not vendored here) and is skipped, never failed;
-    a path several tracked files match is checked against each and passes if any fits;
-  * it requires every cited line to exist (and a range to run forwards);
-  * when the citation quotes a fragment right after it - `` `...` ``, "..." or (...),
-    with an optional `, ` between - it requires that fragment (whitespace collapsed; a
-    `...` inside it splits it into pieces that must each appear) on the cited lines or
-    within +-WINDOW lines of them. A parenthesised text counts as a fragment only when it
-    looks like code (holds one of CODE_CHARS), so prose in brackets is not a quote;
-  * it COUNTS the citations that quote no fragment (only the line's existence is checked for
-    them) and fails when the count passes UNQUOTED_CEILING, so new citations quote their line.
-
-Citing files: tracked text files outside the vendored trees (src/z486, sys, src/opna,
-which may be CITED) and outside docs/probes (raw captures, evidence, never edited).
+Finds `path:LINE`, `path:A-B`, `path:N,M` / `path:N/M` citations in the tracked files and resolves
+`path` against them (exact path, else the one tracked path ending in `/path`; a path no tracked
+file matches is EXTERNAL and skipped). A `:N` later on the citation's line, or on one of the
+CONT_LINES lines after it that cite no file themselves, cites the same file. Every cited line
+must exist. A fragment quoted right after the citation (or, when none follows, the backticked one
+right before it on the same line) must appear on the cited lines when it looks like code (one of
+EXACT_CHARS), or within +-WINDOW lines when it is prose. Citations that quote no fragment, sys/ targets included,
+are counted and may not pass UNQUOTED_CEILING. Citing files: tracked text files outside
+src/z486, sys, src/opna and docs/probes.
 
 Usage:
   tools/check_line_citations.py             check the tree; exit 1 on any failure
   tools/check_line_citations.py --list      every in-repo citation and its verdict
-  tools/check_line_citations.py --selftest  plant a bad line, an out-of-range line and a
-                                            wrong fragment, and require each to fail
+  tools/check_line_citations.py --selftest  plant bad lines, wrong fragments and stale `:N`
+                                            continuations; each must fail
 """
 from __future__ import annotations
 
@@ -41,24 +28,28 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 WINDOW = 3
+CONT_LINES = 2
 SKIP_CITING_PREFIX = ("sys/", "src/z486/", "src/opna/", "docs/probes/")
 SELF = "tools/check_line_citations.py"
-# Citations that quote no fragment are checked only for the line's existence, so they go stale
-# silently when the cited file moves. They are COUNTED: the count may not grow past this
-# ceiling (a new citation must quote its line); lower it as old ones are given a fragment.
-# Citations of raw captures (docs/probes) and of the frozen sys/ tree are exempt.
-UNQUOTED_CEILING = 87
-UNQUOTED_EXEMPT = ("docs/probes/", "sys/")
+UNQUOTED_CEILING = 31
+UNQUOTED_EXEMPT = ("docs/probes/",)
 SH_APOS = "'\"'\"'"   # a single quote inside a single-quoted shell string
 CODE_CHARS = set("=;[]<>_`'{}|&!") | {"(", "->", "::"}
+EXACT_CHARS = CODE_CHARS - {"="}   # a fragment with one of these is code and sits on its line
 
-# path:LINE, path:A-B, path:N,M,... / path:N/:M. The path ends in a name with an
-# extension; the extension starts with a letter so `1.5:2` is not a citation.
 CITE = re.compile(
     r"(?<![\w/.-])((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z][A-Za-z0-9]*)"
-    r":(\d+(?:-\d+)?(?:[,/]:?\d+(?:-\d+)?)*)(?![\w.:])")
-BARE = re.compile(r"`:(\d+(?:-\d+)?)`")
+    r":(\d+(?:-\d+)?(?:[,/]:?\d+(?:-\d+)?)*)(?![\w:]|\.\w)")
+# a `:N` continuation: not part of a word, a bit select, a ratio or a Verilog literal
+BARE = re.compile(r"(?<![\w:/.\-\[\]\)}'\"`])`?:(\d+(?:-\d+)?)`?(?![\w:']|\.\w)")
 FRAG = re.compile(r"""\A`?(?:,\s*|\s+)(?:`([^`]{1,200})`|"([^"]{1,200})"|\(([^()]{1,200})\))""")
+PATH = re.compile(r"(?<![\w/.-])((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*"
+                  r"\.[A-Za-z][A-Za-z0-9]*)(?![\w/]|:\d)")
+# naming another project moves a later `:N` to that project's file, outside this tree
+EXTERNAL = re.compile(r"\b(NP2kai|MAME|qemu|QEMU|ymfm|ReC98|Main_MiSTer|upstream)\b")
+SOURCE_EXT = {"sv", "v", "vh", "svh", "c", "cpp", "cc", "h", "hpp", "s", "asm", "py", "sh",
+              "md", "txt", "tcl", "sdc", "qsf", "json", "tsv", "cfg", "inc", "mk", "rs"}
+PRE = re.compile(r"`([^`]{1,200})`(?:\s*,)?\s*\(?\s*\Z")
 
 
 def tracked(root: pathlib.Path) -> list[str]:
@@ -86,8 +77,6 @@ class Resolver:
     def lines(self, f: str) -> list[str] | None:
         if f not in self.cache:
             try:
-                # split on LF only: str.splitlines() also breaks at \x1c-\x1e and
-                # \x85, which the raw probe captures hold as data bytes
                 text = (self.root / f).read_bytes().decode("utf-8", errors="replace")
                 self.cache[f] = [l.rstrip("\r") for l in text.split("\n")]
                 if self.cache[f] and self.cache[f][-1] == "":
@@ -113,6 +102,15 @@ def looks_like_code(s: str) -> bool:
     return any(c in s for c in CODE_CHARS)
 
 
+def exact(s: str) -> bool:
+    return any(c in s for c in EXACT_CHARS)
+
+
+def unescape(frag: str) -> str:
+    """The fragment as the cited file spells it: shell and Python string escapes undone."""
+    return frag.replace(SH_APOS, "'").replace("\\'", "'").replace('\\"', '"')
+
+
 def check_one(res: Resolver, target: str, ranges, frag: str | None) -> str | None:
     """None when the citation holds against `target`, else the reason it does not."""
     lines = res.lines(target)
@@ -129,13 +127,48 @@ def check_one(res: Resolver, target: str, ranges, frag: str | None) -> str | Non
     pieces = [norm(x) for x in frag.split("...") if norm(x).strip(" .")]
     if not pieces:
         return None
+    win = 0 if exact(frag) else WINDOW
     for a, b in ranges:
-        lo, hi = max(1, a - WINDOW), min(n, b + WINDOW)
+        lo, hi = max(1, a - win), min(n, b + win)
         text = norm(" ".join(lines[lo - 1:hi]))
         line_by_line = [norm(l) for l in lines[lo - 1:hi]]
         if all(p in text or any(p in l for l in line_by_line) for p in pieces):
             return None
+    if win == 0:
+        return f"code fragment {frag!r} not on the cited line(s)"
     return f"fragment {frag!r} not within {WINDOW} lines"
+
+
+def fragment_after(tail: str) -> str | None:
+    """The fragment quoted right after a citation, or None."""
+    fm = FRAG.match(tail)
+    if not fm:
+        return None
+    if fm.group(1) is not None:
+        frag = fm.group(1)
+    elif fm.group(2) is not None:
+        frag = fm.group(2)
+    else:
+        inner = re.search(r"`([^`]+)`", fm.group(3))
+        if inner:
+            frag = inner.group(1)
+        elif looks_like_code(fm.group(3)):
+            frag = fm.group(3)
+        else:
+            return None
+    if re.fullmatch(r":\d+(?:-\d+)?", frag) or CITE.search(frag) or BARE.match(frag):
+        return None  # the next citation, not a quote
+    return unescape(frag)
+
+
+def fragment_before(line: str, lo: int, hi: int) -> str | None:
+    """The backticked fragment in line[lo:hi] that ends right before the citation at hi
+    (`x`, f.sv:N), or None; lo is the end of the previous citation and its own fragment."""
+    pm = PRE.search(line, lo, hi)
+    if not pm or line[:pm.start()].count("`") % 2 or CITE.search(pm.group(1)) \
+            or BARE.fullmatch(pm.group(1)):
+        return None
+    return unescape(pm.group(1))
 
 
 def scan(root: pathlib.Path, files: list[str] | None = None):
@@ -152,55 +185,70 @@ def scan(root: pathlib.Path, files: list[str] | None = None):
         if b"\0" in raw[:4096]:
             continue
         text = raw.decode("utf-8", errors="replace")
+        carry: list[str] = []   # the file the last citing line named, for a following `:N`
+        carry_name = ""
+        carry_left = 0
         for ln, line in enumerate(text.split("\n"), 1):
-            last_targets: list[str] = []
-            spans = []
-            for m in CITE.finditer(line):
-                targets = res.resolve(m.group(1))
-                if not targets:
-                    last_targets = []
-                    continue
-                spans.append((m, targets))
-                last_targets = targets
-                tail = line[m.end():]
-                fm = FRAG.match(tail)
-                frag = None
-                if fm:
-                    if fm.group(1) is not None:
-                        frag = fm.group(1)
-                    elif fm.group(2) is not None:
-                        frag = fm.group(2)
-                    else:
-                        inner = re.search(r"`([^`]+)`", fm.group(3))
-                        if inner:
-                            frag = inner.group(1)
-                        elif looks_like_code(fm.group(3)):
-                            frag = fm.group(3)
-                if frag is not None and (re.fullmatch(r":\d+(?:-\d+)?", frag)
-                                         or CITE.search(frag)):
-                    frag = None  # the next citation, not a quote
-                if frag is not None:
-                    # a generated shell file (bench_sources.sh) single-quotes its text, so an
-                    # apostrophe inside a quoted fragment arrives as '"'"'
-                    frag = frag.replace(SH_APOS, "'")
-                ranges = parse_ranges(m.group(2))
+
+            def record(cite: str, targets: list[str], ranges, frag: str | None):
                 why = [check_one(res, t, ranges, frag) for t in targets]
                 verdict = None if any(w is None for w in why) else why[0]
-                results.append((f, ln, m.group(0) + (f" {frag!r}" if frag else ""),
-                                targets[0], verdict, frag is not None))
-                # a bare `:N` right after this one cites the same file
-                for bm in BARE.finditer(tail[:80]):
-                    rng = parse_ranges(bm.group(1))
-                    why = [check_one(res, t, rng, None) for t in targets]
-                    verdict = None if any(w is None for w in why) else why[0]
-                    results.append((f, ln, f"{m.group(1)}:{bm.group(1)}", targets[0],
-                                    verdict, False))
+                results.append((f, ln, cite + (f" {frag!r}" if frag else ""), targets[0],
+                                verdict, frag is not None))
+
+            def bare_run(seg: str, targets: list[str], name: str):
+                for bm in BARE.finditer(seg):
+                    record(f"{name}:{bm.group(1)}", targets, parse_ranges(bm.group(1)),
+                           fragment_after(seg[bm.end():]))
+
+            cites = [(m, res.resolve(m.group(1))) for m in CITE.finditer(line)]
+            # a path named with no line moves the file a later `:N` cites
+            spans = [(m.start(), m.end()) for m, _t in cites]
+            mentions = []
+            for pm in PATH.finditer(line):
+                if any(a <= pm.start() < b for a, b in spans):
+                    continue
+                t = res.resolve(pm.group(1))
+                if t or pm.group(1).rsplit(".", 1)[1].lower() in SOURCE_EXT:
+                    mentions.append((pm, t))
+            for em in EXTERNAL.finditer(line):
+                if not any(a <= em.start() < b for a, b in spans):
+                    mentions.append((em, []))
+            anchors = sorted([(m.start(), m.end(), m, t, True) for m, t in cites]
+                             + [(pm.start(), pm.end(), pm, t, False) for pm, t in mentions],
+                             key=lambda x: x[0])
+            cur, cur_name = (carry, carry_name) if carry_left > 0 else ([], "")
+            first = anchors[0][0] if anchors else len(line)
+            if cur:
+                bare_run(line[:first], cur, cur_name)
+            prev_end = 0
+            for i, (st, en, m, targets, is_cite) in enumerate(anchors):
+                tail = line[en:anchors[i + 1][0] if i + 1 < len(anchors) else len(line)]
+                lo, prev_end = prev_end, en
+                fm = FRAG.match(tail)
+                if fm:
+                    prev_end += fm.end()
+                cur, cur_name = targets, m.group(1)
+                if not targets:
+                    continue
+                if is_cite:
+                    frag = fragment_after(tail)
+                    if frag is None:
+                        frag = fragment_before(line, lo, st)
+                    record(m.group(0), targets, parse_ranges(m.group(2)), frag)
+                bare_run(tail, targets, m.group(1))
+            if anchors:
+                carry, carry_name, carry_left = cur, cur_name, (CONT_LINES if cur else 0)
+            elif not line.strip(" \t#/*;-|"):
+                carry, carry_left = [], 0
+            else:
+                carry_left -= 1
     return results
 
 
 def unquoted_of(results) -> list:
-    """The passing citations of editable files (not docs/probes, not sys/) that quote no
-    fragment: their line exists, but nothing says it still carries the fact."""
+    """The passing citations of editable files (not docs/probes) that quote no fragment: their
+    line exists, but nothing says it still carries the fact."""
     return [r for r in results
             if not r[4] and not r[5] and not r[3].startswith(UNQUOTED_EXEMPT)]
 
@@ -245,7 +293,8 @@ def selftest() -> int:
         root = pathlib.Path(d)
         (root / "src").mkdir()
         (root / "src" / "a.sv").write_text(
-            "module a;\n  reg foo_r;\n  always @(posedge clk) foo_r <= 1'b0;\nendmodule\n")
+            "module a;\n  reg foo_r;\n  always @(posedge clk) foo_r <= 1'b0;\nendmodule\n"
+            "// the reset branch sets the flag low\n")
         good = [
             "// `src/a.sv:3`, `foo_r <= 1'b0`",
             "// a.sv:2 (reg foo_r)",
@@ -254,17 +303,38 @@ def selftest() -> int:
             "// `a.sv:2`, `:3`",
             "// src/a.sv:3 (the reset branch)",
             "echo 'the reset a.sv:3 `foo_r <= 1'\"'\"'b0` in a shell string'",
+            "        'a.sv:3 `foo_r <= 1\\'b0` in a Python string',",
+            "// loaded in `always @(posedge clk) foo_r <= 1'b0;` (a.sv:3, the reset)",
+            "// a.sv:2 holds it, :3 `foo_r <= 1'b0` loads it",
+            "// prose quoted near its line: a.sv:3 \"sets the flag low\"",
+            "// a.sv:1 opens it\n//   and :2 `reg foo_r;` declares it",
+            "// a 4:3 ratio, x[7:0], x[:3], 1'b0 ? a :1'b1 and {a}:3 are not citations",
+            "// a.sv:2 `reg foo_r;`, a.sv:4",
+            "// a.sv:2, then other.c (:900) and ext/b.txt :40 are not a.sv",
+            "// a.sv:2; NP2kai fdc_reset :1159 is not a.sv",
         ]
-        # of the good citations, these quote no fragment: `a.sv:2` before `:3`, the bare
-        # `:3`, and the prose-bracketed src/a.sv:3
-        good_unquoted = 3
+        good_cites = 18
+        good_unquoted = 8
         planted = {
             "bad line": "// src/a.sv:0",
+            "sentence end": "// the reset is at src/a.sv:9.",
             "out of range": "// `src/a.sv:9`",
             "inverted range": "// src/a.sv:4-2",
             "wrong fragment": "// `src/a.sv:2`, `foo_r <= 1'b1`",
             "bare past end": "// `a.sv:2`, `:7`",
             "wrong shell fragment": "echo 'a.sv:3 `foo_r <= 1'\"'\"'b1`'",
+            # a code fragment one line off: the +-WINDOW tolerance is for prose only
+            "code fragment off by one": "// src/a.sv:2 `foo_r <= 1'b0`",
+            # the fragment before the citation names a line the citation does not point at
+            "wrong fragment before": "// (`reg foo_r;`, a.sv:3)",
+            "wrong fragment before, paren": "// `reg foo_r;` (a.sv:4, the reset)",
+            "wrong fragment before, second": "// a.sv:3 `foo_r <= 1'b0`, `reg foo_r;` (a.sv:3)",
+            # a plain `:N` continuation on the same line, past the end or quoting the wrong line
+            "plain continuation past end": "// a.sv:2 and its load (:9)",
+            "plain continuation wrong fragment": "// a.sv:2 and :2, `foo_r <= 1'b0`",
+            # a `:N` continuation on the next line keeps the file
+            "next-line continuation": "// a.sv:1 opens it\n//   and :3 `reg foo_r;` declares it",
+            "next-line continuation past end": "// a.sv:1 opens it, its fields\n//   (:12)",
         }
         cases = {"good": good, **{k: [v] for k, v in planted.items()}}
         failures = []
@@ -274,15 +344,15 @@ def selftest() -> int:
             nbad = sum(1 for r in res if r[4])
             ncite = sum(1 for r in res if r[0] == "t.txt")
             if name == "good":
-                if nbad or ncite != len(good):   # the external one is skipped, the bare `:3` added
+                if nbad or ncite != good_cites:   # the external one skipped, the `:N` ones added
                     failures.append(f"good: {nbad} failing, {ncite} found "
-                                    f"(want 0, {len(good)}): {res}")
+                                    f"(want 0, {good_cites}): {res}")
                 nq = len(unquoted_of(res))
                 if nq != good_unquoted:
                     failures.append(f"good: {nq} counted as unquoted, want {good_unquoted}: "
                                     f"{[r[2] for r in unquoted_of(res)]}")
             elif nbad == 0:
-                failures.append(f"{name}: not caught")
+                failures.append(f"{name}: not caught ({res})")
         for f in failures:
             print("SELFTEST FAIL:", f)
         if failures:
@@ -296,8 +366,8 @@ def main() -> int:
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--selftest", action="store_true")
     ap.add_argument("--unquoted", action="store_true",
-                    help="list citations of editable files (not docs/probes, not sys/) that "
-                         "quote no fragment, with the cited text, for review by eye")
+                    help="list citations of editable files (not docs/probes) that quote no "
+                         "fragment, with the cited text, for review by eye")
     a = ap.parse_args()
     if a.selftest:
         return selftest()

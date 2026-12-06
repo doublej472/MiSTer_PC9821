@@ -38,9 +38,9 @@ wire tx_clk;
 localparam TX_CLK_MAX = (clk_freq / uart_freq)-1;
 
 // THE COUNTER IS SIZED TO THE COUNTS IT HOLDS, not to two bits more. It only ever names
-// 0..TX_CLK_MAX, so $clog2(TX_CLK_MAX+1) bits carry it - 9 at the top level's 50 MHz/115200
-// (TX_CLK_MAX = 433), 11 at the MIDI card's 50 MHz/31250 - where a `+2` width would cost 11 and 13
-// respectively. The one-bit floor keeps the width legal for a parameter set whose ratio rounds
+// 0..TX_CLK_MAX, so $clog2(TX_CLK_MAX+1) bits carry it - 10 for the debug UART at the 90 MHz
+// clk_sys/115200 (TX_CLK_MAX = 780), 12 for the MIDI card's 90 MHz/31250 (2879) - where a `+2` width
+// would cost 12 and 14 respectively. The one-bit floor keeps the width legal for a parameter set whose ratio rounds
 // to zero or one, where $clog2 would return 0.
 localparam integer TX_CLK_BITS = ($clog2(TX_CLK_MAX + 1) < 1) ? 1 : $clog2(TX_CLK_MAX + 1);
 

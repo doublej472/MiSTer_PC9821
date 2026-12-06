@@ -2,10 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GRCG_TILE_ORDER: a GRCG store uses the tile registers in effect when the CPU issued it, never a tile written by a later OUT 0x7E. The GVRAM accepts a decoupled GRCG store only after the previous store's period (GVRAM_GR_HOLD, ns-derived, so more clk_sys at a faster clk_sys), and the guest's next instructions - four OUT 0x7E tile loads in Viper CTR's column RLE (SGS386 0040:0298) - run inside that wait; the walk latched the LIVE tile at the GVRAM accept and wrote the NEXT tile. Expected values: the 486 bus is in order (the OUT follows the store) and NP2kai memtdw/memrmw write grcg.tile at the store. Cases at the 100 MHz bench clock: a TDW byte store, a TDW 16-bit (pair-burst) store and a 16-bit RMW store, each issued right behind another GRCG store and followed at once by a full tile reload, then read back plane by plane; FAILS on the live-tile walk, PASSES with the tile captured with the store.
-//
-// The header above is the manifest claim VERBATIM (tools/check_tests.py holds the two together).
-// The DUT, its port drivers and the plain-path helpers are tb_pc9821_gvram_decouple's.
-//
 `default_nettype none
 
 module tb_pc9821_grcg_tile_order;
@@ -62,7 +58,6 @@ module tb_pc9821_grcg_tile_order;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  // The array's port A: one clk_sys enabled is one access. The scanout's port B is off all bench.
   integer acc_cnt = 0;
   always @(posedge clk) if (dut.gma_en) acc_cnt <= acc_cnt + 1;
   integer cyc_cnt = 0;
@@ -92,8 +87,6 @@ module tb_pc9821_grcg_tile_order;
     end
   endtask
 
-  // Every owner back to idle: the array FSM, the GRCG's sequencer, the EGC's produce and the
-  // plain client's column walk.
   task automatic drain;
     begin
       while ((dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) ||
@@ -101,7 +94,6 @@ module tb_pc9821_grcg_tile_order;
     end
   endtask
 
-  // A plain plane-window STORE, the shape z486 presents (dword-aligned, the enables in cpu_be).
   task automatic plain_store_be(input [1:0] plane, input [14:0] off, input [31:0] d, input [3:0] be);
     begin
       egc_gate = 0;
@@ -122,7 +114,6 @@ module tb_pc9821_grcg_tile_order;
     end
   endtask
 
-  // Plane p's byte at column c, through the PLAIN path (the GRCG and EGC disarmed).
   task automatic peek(input [1:0] p, input [14:0] c, output [7:0] v);
     reg [31:0] d;
     begin
@@ -141,13 +132,11 @@ module tb_pc9821_grcg_tile_order;
     end
   endtask
 
-
   // ==== CHECKS ====
   localparam [14:0] BASE = 15'h0900;
   reg [7:0] v;
   integer i;
 
-  // A GRCG store presented the way z486 presents it after a decoupled ready: no drain wait.
   task automatic grcg_store(input [14:0] off, input [31:0] d, input [3:0] be);
     begin
       @(negedge clk);
@@ -159,8 +148,6 @@ module tb_pc9821_grcg_tile_order;
     end
   endtask
 
-  // One tile reload issued the cycle after the store's ready (the OUTSB x4 that follows the
-  // game's stosb), one port write per clk_sys.
   task automatic tiles_now(input [7:0] b, input [7:0] r, input [7:0] g, input [7:0] e);
     begin
       grcg_addr = 8'h7E; grcg_din = b; grcg_we = 1; @(negedge clk);
@@ -171,8 +158,6 @@ module tb_pc9821_grcg_tile_order;
     end
   endtask
 
-  // The case: mode M, tile A; store #1 at BASE (arms the GVRAM period), store #2 at col right
-  // behind it, then tile B at once. Column col must hold store #2's merge with tile A.
   task automatic run_case(input [7:0] mode, input [14:0] col, input [31:0] d2, input [3:0] be2,
                           input [8*40-1:0] name);
     reg [7:0] ta [0:3];
@@ -184,9 +169,9 @@ module tb_pc9821_grcg_tile_order;
         plain_store_be(p[1:0], {col[14:2], 2'b00}, 32'h0000_0000, 4'hF);
       end
       port_w(8'h7C, mode); put_tiles(ta[0], ta[1], ta[2], ta[3]);
-      grcg_store(BASE, 32'hFFFF_FFFF, 4'h1);   // #1: occupies the GVRAM for its period
-      grcg_store(col, d2, be2);                // #2: captured, accepted only after the period
-      tiles_now(8'hEE, 8'hDD, 8'hBB, 8'h77);   // tile B, inside that wait
+      grcg_store(BASE, 32'hFFFF_FFFF, 4'h1);
+      grcg_store(col, d2, be2);
+      tiles_now(8'hEE, 8'hDD, 8'hBB, 8'h77);
       drain;
       port_w(8'h7C, 8'h00);
       for (l = 0; l < 4; l = l + 1) if (be2[l]) begin

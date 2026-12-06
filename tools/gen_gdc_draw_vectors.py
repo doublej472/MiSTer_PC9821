@@ -63,9 +63,9 @@ CAP = ROOT / "docs" / "probes" / "gdc-conformance" / "xe10-2.5MHz"
 OUT = ROOT / "tests" / "pc9821" / "gdc_draw_xe10_vectors.svh"
 
 FIGD, GCHRD = 0x6C, 0x68
-SLANT_RA = [0x81, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x81]   # RA8..RA15
-PLANES = {"E": 0, "B": 1, "R": 2, "G": 3}                      # EAD bits 15:14
-MAXCH = 32                                                     # listed words kept per row
+SLANT_RA = [0x81, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x81]
+PLANES = {"E": 0, "B": 1, "R": 2, "G": 3}
+MAXCH = 32
 
 
 def rows(name: str):
@@ -76,7 +76,6 @@ def rows(name: str):
         if not r:
             continue
         if len(r) < len(hdr):
-            # A short row is a truncated capture: refuse it rather than drop an oracle row.
             raise SystemExit(f"{name}: data row {k} has {len(r)} fields, the header {len(hdr)}")
         yield dict(zip(hdr, r))
 
@@ -108,7 +107,7 @@ def w14(v: int) -> int:
     return int(v) & 0x3FFF
 
 
-WDAT_SET = 0x23                                                # WDAT word, SET, data FFFF
+WDAT_SET = 0x23
 
 
 class Row:
@@ -124,7 +123,7 @@ class Row:
 
 def ra_line(pattern: int):
     ra = [0] * 8
-    ra[0], ra[1] = pattern & 0xFF, pattern >> 8          # RA8, RA9
+    ra[0], ra[1] = pattern & 0xFF, pattern >> 8
     return ra
 
 
@@ -148,8 +147,7 @@ def collect():
         rop, old, pat = int(r["rop"]), int(r["old"], 16), int(r["pattern"], 16)
         n, ch, complete = parse_changes(r["changes"])
         if cls == "FIGD_PATTERN_LINE":
-            # the 48-pixel canonical horizontal line from word 0x1000, dAD 0 (`curd` ends
-            # one word past it); every one of its three words is seeded with `old`.
+            # the 48-pixel canonical horizontal line from word 0x1000, dAD 0; its three words are seeded with `old`.
             p1, dc, d, d2, d1, dad = 0x0A, 47, -47, -94, 0, 0
             seeds = [(2, 0x1000 + k, old) for k in range(3)]
         else:

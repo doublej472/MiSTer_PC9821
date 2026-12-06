@@ -2,7 +2,9 @@
  * interrupts, bit by bit?
  *
  * v1 (Timer A only, 0x29 in {1F, 03, 02, 00}) read NO-GATE on the Xe10 with its -86 board
- * (docs/probes/YM29-XE10.TXT): 21 Timer A interrupts per window at 0x29 = 00, like 1F. v2
+ * (docs/probes/YM29-XE10.TXT): 21 Timer A interrupts per window at 0x29 = 00, like 1F, with
+ * 0xA460 bit 0 closed, where the Xe10 drops a 0x29 write (XAUTO2-XE10-OPNIRQ1.TXT rows CA, CB),
+ * so neither version measures the gate; XE10Q /OPNIRQ, written open, reads GATE. v2
  * adds Timer B and 0x29 = 01, so each bit is tested against each timer on its own: bit 0
  * against Timer A (0x29 = 02 and 00 clear it) and bit 1 against Timer B (01 and 00 clear
  * it), the other timer's bit set beside it as the control (03, 02, 01). v1's IRQ/POLL lines
@@ -14,7 +16,7 @@
  * from 0x00 to 0xB1 in its music init, 0x29 included (0x29 <- 00), then starts Timer A
  * (0x27 <- 0F), unmasks IRQ12 and waits for the Timer A interrupt. Cybernetic Hi-School's
  * opening (B:O.EXE) calls that init, and on the core it never gets the interrupt: the
- * screen stays black (the Xe10 answered NO-GATE: docs/probes/YM29-XE10.TXT). The references disagree on whether 0x29 = 00 stops
+ * screen stays black. The references disagree on whether 0x29 = 00 stops
  * a Timer A/B interrupt:
  *   YM2608-LLE fmopna_impl.c (die level): `reg_irq[0] = (data_bus2 & 31) ^ 31` on a 0x29
  *     write (data_bus2 is the inverted bus, so reg_irq = data & 31), reset 31; the IRQ pin

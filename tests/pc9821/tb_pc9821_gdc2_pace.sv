@@ -5,8 +5,6 @@
 
 `default_nettype none
 
-// One pc9821_gdc2 with both paces set, on its own clk_sys, with an always-ready GVRAM responder
-// (the visit protocol: ready one cycle after valid, a read's datum the cycle after the ready).
 module gdc2_pace_rig #(
     parameter integer SYS_HZ = 50_000_000,
     parameter real    HALF_NS = 10.0,
@@ -17,7 +15,6 @@ module gdc2_pace_rig #(
     output reg  [31:0] errors,
     output reg  [31:0] checks
 );
-  // The capture (GDCTIME.CSV mean_milliticks; the 2.4576 MHz PIT). Never our RTL.
   localparam real PIT_HZ = 2_457_600.0;
   localparam integer NW = 12;
   localparam integer NL = 13;
@@ -75,7 +72,6 @@ module gdc2_pace_rig #(
     end
   endtask
 
-  // The status read the guest polls (0xA0; io_dout is the addressed port's byte).
   function automatic [7:0] status;
     status = dut.io_dout;
   endfunction
@@ -88,7 +84,6 @@ module gdc2_pace_rig #(
     end
   endtask
 
-  // DRAWING's length from the command's last byte to its fall, in clk_sys cycles.
   task automatic busy_after_last(input [7:0] a, input [7:0] b, output integer cyc);
     begin
       @(negedge clk_sys); io_addr = a; io_din = b; io_wr = 1'b1;
@@ -101,8 +96,6 @@ module gdc2_pace_rig #(
     end
   endtask
 
-  // A WDAT_N row: CSRW (plane B word 0x0000, WG 1), MASK FFFF, VECTW dir 2 DC = n - 1, then
-  // WDAT 0x21 (word, complement) FF FF - the busy time runs from its last byte.
   task automatic wdat_busy(input integer n, output integer cyc);
     integer k;
     begin
@@ -116,8 +109,6 @@ module gdc2_pace_rig #(
     end
   endtask
 
-  // A LINE_N row: a horizontal line of n dots (FIGS line, dir 2, DC = n - 1, D = -(n - 1),
-  // D2 = -2(n - 1), D1 = 0, DM all ones), SET, then FIGD - the busy time runs from the FIGD.
   task automatic line_busy(input integer n, output integer cyc);
     integer dc, d, d2;
     begin
@@ -134,8 +125,6 @@ module gdc2_pace_rig #(
     end
   endtask
 
-  // Every row up to MAX_N: busy(n) - busy(1) against the capture's mean(n) - mean(1), to within
-  // one pace period; then the slope over the rows run against the capture's.
   task automatic rows(input bit fig);
     integer i, cnt, cyc, cyc1, cyc_last, n_last;
     real got_ns, exp_ns, cap_slope, got_slope, mt1, mt_last;
@@ -185,10 +174,6 @@ module gdc2_pace_rig #(
     $display("CHECK 2 [%0d MHz]: LINE_N - one dot per pace period", SYS_HZ / 1_000_000);
     rows(1'b1);
 
-    // ---- 3: bytes queue behind a paced WRITE until FIFO FULL ----
-    // A 64-word WDAT (89.6 us paced), then eight ZOOM commands (16 bytes) at one byte per
-    // microsecond: all sixteen wait in the FIFO while DRAWING is set, FULL comes up, and after
-    // the draw they replay in order (the last ZOOM's 0x07 lands).
     $display("CHECK 3 [%0d MHz]: the command FIFO fills behind a paced WRITE", SYS_HZ / 1_000_000);
     begin : fifo
       integer k, us;
@@ -219,15 +204,12 @@ module gdc2_pace_rig #(
   end
 endmodule
 
-
 module tb_pc9821_gdc2_pace;
   wire done_a, done_b;
   wire [31:0] err_a, err_b, chk_a, chk_b;
 
-  // 50 MHz (the unit benches' clock) at the round 1400 ns, over the rows it matches.
   gdc2_pace_rig #(.SYS_HZ(50_000_000), .HALF_NS(10.0), .PACE_NS(1400), .MAX_N(513))
       rig_a (.done(done_a), .errors(err_a), .checks(chk_a));
-  // The shipped 90 MHz at the capture's fitted 1401 ns, over every row.
   gdc2_pace_rig #(.SYS_HZ(90_000_000), .HALF_NS(5.5556), .PACE_NS(1401), .MAX_N(2049))
       rig_b (.done(done_b), .errors(err_b), .checks(chk_b));
 

@@ -2,24 +2,12 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_SDRAM_BRIDGE: split_sdram_backend - the module z486_mister.sv instantiates - carries every requester port's whole request into the controller at the deployed settings (90 MHz, ADQM=1, FAST_GRADE=0, a 128 MB two-chip module) against two sdram_chip_model instances (chip 0 on nCS low, chip 1 on nCS high, the -7 grade's AC checks on): a port-1, port-2 and port-3 read of a chip-1 address (bit 26 set) returns the word port 0 wrote THERE and not the different word at the same offset in chip 0, and a port-1 write to chip 1 lands there; a byte-masked store on ports 1, 2 and 3 changes exactly its enabled byte and leaves the dword's other three bytes as port 0 wrote them; and refresh_allowed reaches the controller - while it is low for three tREFI intervals no AUTO REFRESH reaches the pins, and within 100 clocks of its return both chips are refreshed.
-//
-// WHY. The controller's own benches drive sdram.v directly, and tb_pc9821_sdram_sync drives this
-// module only with a 64 MB module, full byte enables off port 0 and refresh_allowed tied high, so
-// three wiring defects in this file passed every bench: port 1's address losing bit 26 (the chip
-// select of a 128 MB module), port 2's byte enables forced to 4'hF, and refresh_allowed tied to 1.
-// Each is a one-token edit of a port connection; each is checked here by its observable effect
-// (the word read, the bytes kept, the refresh commands on the pins), not by reading the netlist.
-//
-// Expected values: the data are what this bench wrote (a memory returns what was stored at the
-// address); chip 1 is selected by address bit 26 on a 128 MB module (docs/sdram.md: two chips on
-// complementary chip selects); a masked store keeps the masked bytes (the DQM function, AS4C32M16SB
-// datasheet); a controller told not to refresh issues no AUTO REFRESH.
 
 `default_nettype none
 
 module tb_pc9821_sdram_bridge;
   localparam integer FREQ = 90_000_000;
-  localparam integer TREFI = FREQ / 128_000;        // 64 ms / 8192 rows, in clocks (703)
+  localparam integer TREFI = FREQ / 128_000;
 
   reg clk = 1'b0;
   always #(1000.0 / 90 / 2.0) clk = ~clk;
@@ -64,9 +52,6 @@ module tb_pc9821_sdram_bridge;
       .sdram_nwe(nWE), .sdram_nras(nRAS), .sdram_ncas(nCAS), .sdram_ncs(nCS), .sdram_cke(CKE)
   );
 
-  // The 128 MB module: two chips on complementary chip selects, each with its own command decode,
-  // refresh account and storage. The refresh-gap monitor is off here (this bench holds refresh
-  // off on purpose) and the bench counts the refreshes itself.
   sdram_chip_model #(.CAS(2), .FREQ_HZ(FREQ), .GRADE(7), .CHIP_SEL(0)) chip0 (
       .clk(clk), .DQ(DQ), .A(SDRAM_A), .BA(SDRAM_BA),
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
@@ -89,7 +74,6 @@ module tb_pc9821_sdram_bridge;
     end
   endtask
 
-  // AUTO REFRESH on the pins ({RAS#, CAS#, WE#} = 0,0,1), per chip select.
   integer aref [0:1];
   initial begin aref[0] = 0; aref[1] = 0; end
   always @(posedge clk)
@@ -102,7 +86,6 @@ module tb_pc9821_sdram_bridge;
     end
   endtask
 
-  // One request on port p, held until its one-cycle ready (the requester contract).
   task automatic issue(input integer p, input bit w, input [31:0] a, input [31:0] d, input [3:0] b);
     integer g;
     begin
@@ -153,9 +136,8 @@ module tb_pc9821_sdram_bridge;
     if (busy) $fatal(1, "TB_PC9821_SDRAM_BRIDGE: the controller never left its power-up init");
     settle(20);
 
-    // ---- every port reaches chip 1 (address bit 26) and not chip 0 ----
-    write(0, 32'h0000_0100, 32'hC0C0_0100, 4'hF);         // chip 0
-    write(0, 32'h0400_0100, 32'hC1C1_0100, 4'hF);         // chip 1, the same offset
+    write(0, 32'h0000_0100, 32'hC0C0_0100, 4'hF);
+    write(0, 32'h0400_0100, 32'hC1C1_0100, 4'hF);
     for (p = 1; p < 4; p = p + 1) begin
       read(p, 32'h0400_0100, w);
       chk(w, 32'hC1C1_0100, "port 1..3 read of a chip-1 address");
@@ -163,13 +145,12 @@ module tb_pc9821_sdram_bridge;
       chk(w, 32'hC0C0_0100, "port 1..3 read of the same chip-0 offset");
     end
     write(0, 32'h0000_0200, 32'h0C0C_0200, 4'hF);
-    write(1, 32'h0400_0200, 32'h1C1C_0200, 4'hF);         // port 1 writes chip 1
+    write(1, 32'h0400_0200, 32'h1C1C_0200, 4'hF);
     read(0, 32'h0400_0200, w);
     chk(w, 32'h1C1C_0200, "port 1 write lands in chip 1");
     read(0, 32'h0000_0200, w);
     chk(w, 32'h0C0C_0200, "port 1 write leaves chip 0's word alone");
 
-    // ---- every port's byte enables reach the controller ----
     for (p = 1; p < 4; p = p + 1) begin
       write(0, 32'h0000_0400 + p * 4, 32'h1122_3344, 4'hF);
       write(p, 32'h0000_0400 + p * 4, 32'h0000_AB00, 4'b0010);
@@ -177,9 +158,6 @@ module tb_pc9821_sdram_bridge;
       chk(w, 32'h1122_AB44, "port 1..3 byte store keeps the other three bytes");
     end
 
-    // ---- refresh_allowed reaches the controller ----
-    // Held low for three tREFI intervals: the controller may finish a refresh already on the pins,
-    // but must start none (sdram.v issues AUTO REFRESH only from IDLE with refresh_allowed set).
     @(negedge clk);
     refresh_allowed = 1'b0;
     settle(2);
@@ -199,7 +177,6 @@ module tb_pc9821_sdram_bridge;
                aref[0] - a0, aref[1] - a1);
       errors = errors + 1;
     end
-    // The memory survived the episode in the model's terms (no data was lost by the controller).
     read(1, 32'h0400_0100, w);
     chk(w, 32'hC1C1_0100, "chip-1 word after the refresh episode");
 

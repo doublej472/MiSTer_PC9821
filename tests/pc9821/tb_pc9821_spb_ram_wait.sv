@@ -1,0 +1,224 @@
+`timescale 1ns/1ps
+
+// ==== WHAT THIS PROVES ====
+// TB_PC9821_SPB_RAM_WAIT: the vendored ADPCM-B unit's RAM-ready wait (jt08_adpcm_drvB `LOCAL CHANGE (PC-98 core, ADPCM-B RAM ready)`, `if (waits[0] && ~sel_ram && ram_rdy)`) holds a memory read until the RAM answers: with the Speak Board glue and a sample RAM that raises ram_rdy 200 clk (2.2 us at 90 MHz) after each read strobe, far past the unit's fixed six-enable window (`RDWAIT = 4`, 751 ns), 48 bytes written in 8-bit mode at start 0x0010 read back through 0x108 in memory-read mode in order from the third read on (ymfm ymfm_adpcm.cpp read_ram's two dummy bytes, as tb_pc9821_spb_adpcmb_ram), and a block of the same bytes plays with every nibble the RAM's, in order from the start address (the unit's playback fetch waits as well), with no playback advance finding the previous fetch still owed (the unit's simulation assertion). pc9821_adpcmb_ram never makes the unit wait (its own assertion, tb_pc9821_spb_ram_stress), so this bench stands in a slow RAM model for it.
+// ==== DUT ====
+
+module tb_pc9821_spb_ram_wait;
+  localparam integer SYS_CLOCK_HZ = 90_000_000;
+  localparam real    CLK_NS       = 1_000_000_000.0 / SYS_CLOCK_HZ;
+  localparam integer RAM_DELAY    = 200;
+
+  reg clk = 0;
+  always #(CLK_NS/2.0) clk = ~clk;
+
+  reg        reset = 1;
+  reg [15:0] io_addr = 16'h0188;
+  reg        io_wr = 0, io_rd = 0;
+  reg  [7:0] io_din = 8'h00;
+  wire [7:0] io_dout;
+  wire       io_rd_wait, io_rd_hold, io_wr_wait, irq;
+  wire signed [19:0] snd_l, snd_r;
+  wire [17:0] ram_addr;
+  wire        ram_oe, ram_wr;
+  wire  [7:0] ram_wdata;
+  reg   [7:0] ram_rdata = 8'h00;
+  reg         ram_rdy = 1'b0;
+
+  pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
+    .clk(clk), .reset(reset),
+    .io_addr(io_addr), .io_wr(io_wr), .io_rd(io_rd),
+    .io_din(io_din), .io_dout(io_dout), .io_rd_wait(io_rd_wait),
+    .io_rd_hold(io_rd_hold), .io_wr_wait(io_wr_wait),
+    .extend(1'b1), .spb(1'b1),
+    .ram_addr(ram_addr), .ram_oe(ram_oe), .ram_wr(ram_wr), .ram_wdata(ram_wdata),
+    .ram_rdata(ram_rdata), .ram_rdy(ram_rdy), .ram_wr_room(1'b1),
+    /* verilator lint_off PINCONNECTEMPTY */
+    .ram_s_cur(), .ram_s_nxt(),
+    /* verilator lint_on PINCONNECTEMPTY */
+    .ram_ready_next(1'b1), .ram_ready_start(1'b1),
+    .joystick(6'b111111),
+    .snd_l(snd_l), .snd_r(snd_r), .irq(irq),
+    .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
+  );
+
+  // ==== THE SLOW RAM: a read answers RAM_DELAY clk after its strobe ====
+  reg  [7:0] mem [0:262143];
+  reg        oe_q = 1'b0, wr_q = 1'b0;
+  integer    rd_wait = -1;
+  always @(posedge clk) begin
+    oe_q <= ram_oe;
+    wr_q <= ram_wr;
+    if (ram_wr && !wr_q) mem[ram_addr] <= ram_wdata;
+    if (!ram_oe) begin
+      ram_rdy <= 1'b0;
+      rd_wait <= -1;
+    end else if (!oe_q) begin
+      ram_rdy <= 1'b0;
+      rd_wait <= RAM_DELAY;
+    end else if (rd_wait == 0) begin
+      ram_rdata <= mem[ram_addr];
+      ram_rdy   <= 1'b1;
+      rd_wait   <= -1;
+    end else if (rd_wait > 0) begin
+      rd_wait <= rd_wait - 1;
+    end
+  end
+
+  integer errors = 0;
+  task automatic fail(input [8*160-1:0] message);
+    begin
+      $display("FAIL: %0s @ %0t", message, $time);
+      errors = errors + 1;
+    end
+  endtask
+
+  // ==== STIMULUS: the board's ports, as the probe drives them ====
+  task automatic p_out(input [15:0] port, input [7:0] data);
+    begin
+      @(negedge clk); io_addr = port; io_din = data; io_wr = 1;
+      @(negedge clk); io_wr = 0; io_din = 8'h00;
+      while (io_wr_wait) @(negedge clk);
+      repeat (2) @(negedge clk);
+    end
+  endtask
+  task automatic p_in(input [15:0] port, output [7:0] data);
+    begin
+      @(negedge clk); io_addr = port; io_rd = 1;
+      @(negedge clk); io_rd = 0;
+      while (io_rd_hold) @(negedge clk);
+      #1 data = io_dout;
+      repeat (2) @(negedge clk);
+    end
+  endtask
+  task automatic o2_wait;
+    reg [7:0] s;
+    begin
+      p_in(16'h0188, s);
+      while (s[7]) p_in(16'h0188, s);
+    end
+  endtask
+  task automatic putx(input [7:0] r, input [7:0] d);
+    begin
+      o2_wait; p_out(16'h018C, r);
+      o2_wait; p_out(16'h018E, d);
+    end
+  endtask
+  task automatic brdy_poll(output [7:0] st);
+    integer polls;
+    begin
+      polls = 0;
+      do begin p_in(16'h018C, st); polls = polls + 1; end
+      while (!st[3] && polls < 4096);
+      if (!st[3]) fail("BRDY never followed a memory byte");
+    end
+  endtask
+  // Memory-write mode at start..stop (0x100 = 60), then n bytes through 0x108; the limit is
+  // written (0x10C/0x10D = FF) unless set_limit is clear.
+  reg set_limit = 1'b1;
+  task automatic mem_setup(input [7:0] ctl, input [7:0] mode2, input [15:0] start,
+                           input [15:0] stop);
+    begin
+      putx(8'h00, 8'h01);
+      putx(8'h10, 8'h80);
+      putx(8'h00, ctl);
+      putx(8'h01, mode2);
+      putx(8'h02, start[7:0]); putx(8'h03, start[15:8]);
+      putx(8'h04, stop[7:0]);  putx(8'h05, stop[15:8]);
+      if (set_limit) begin putx(8'h0C, 8'hFF); putx(8'h0D, 8'hFF); end
+      o2_wait; p_out(16'h018C, 8'h08);
+    end
+  endtask
+  task automatic mem_write(input [7:0] data);
+    reg [7:0] st;
+    begin
+      o2_wait; p_out(16'h018E, data);
+      brdy_poll(st);
+    end
+  endtask
+  task automatic mem_read(output [7:0] data);
+    reg [7:0] st;
+    begin
+      p_in(16'h018E, data);
+      brdy_poll(st);
+    end
+  endtask
+
+  // ==== CHECKS ====
+  wire        d_adv  = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.adv;
+  wire        d_cen  = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.cen;
+  wire        d_chon = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.chon;
+  wire        d_clr  = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.clr;
+  wire  [3:0] d_data = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_b.u_decoder.data_use;
+  reg  [3:0]  took [0:255];
+  integer     n_took = 0;
+  reg         recording = 1'b0;
+  always @(posedge clk)
+    if (recording && d_adv && d_cen && d_chon && !d_clr && n_took < 256) begin
+      took[n_took] <= d_data;
+      n_took <= n_took + 1;
+    end
+
+  reg [7:0] pat [0:63];
+  reg [7:0] rd;
+  reg [3:0] want;
+  integer   i, bad;
+
+  initial begin
+    repeat (8) @(negedge clk);
+    reset = 0;
+    repeat (400) @(negedge clk);
+    putx(8'h10, 8'h00);
+    for (i = 0; i < 64; i = i + 1) pat[i] = (i * 37 + 11) & 8'hFF;
+    mem_setup(8'h60, 8'h02, 16'h0010, 16'h0011);
+    for (i = 0; i < 48; i = i + 1) mem_write(pat[i]);
+    putx(8'h00, 8'h01);
+    mem_setup(8'h20, 8'h02, 16'h0010, 16'h0011);
+    bad = 0;
+    for (i = 0; i < 50; i = i + 1) begin
+      mem_read(rd);
+      if (i >= 2 && rd !== pat[i-2]) begin
+        if (bad < 4) $display("  read %0d = %02x, want %02x", i, rd, pat[i-2]);
+        bad = bad + 1;
+      end
+    end
+    $display("  slow RAM read-back: 50 reads, %0d wrong from the third on", bad);
+    if (bad != 0) fail("a memory read did not wait for the RAM's answer");
+    putx(8'h00, 8'h01);
+    // Play the first 32 bytes (start 0x0010, stop 0x0010) at delta-N 0xFFFF.
+    putx(8'h10, 8'h80);
+    putx(8'h01, 8'hC2);
+    putx(8'h02, 8'h10); putx(8'h03, 8'h00);
+    putx(8'h04, 8'h10); putx(8'h05, 8'h00);
+    putx(8'h09, 8'hFF); putx(8'h0A, 8'hFF);
+    putx(8'h0B, 8'hFF);
+    recording = 1'b1;
+    putx(8'h00, 8'hA0);
+    repeat (300_000) @(negedge clk);
+    recording = 1'b0;
+    bad = 0;
+    for (i = 0; i < 64; i = i + 1) begin
+      want = i[0] ? pat[i/2][3:0] : pat[i/2][7:4];
+      if (took[i] !== want) begin
+        if (bad < 4) $display("  nibble %0d taken %x, RAM %x", i, took[i], want);
+        bad = bad + 1;
+      end
+    end
+    $display("  slow RAM playback: %0d nibbles taken, %0d of the first 64 wrong", n_took, bad);
+    if (n_took < 64) fail("the block was not played through");
+    if (bad != 0) fail("a playback fetch did not wait for the RAM's answer");
+
+    // ==== VERDICT ====
+    if (errors == 0) begin
+      $display("TB_PC9821_SPB_RAM_WAIT: PASS");
+      $finish;
+    end
+    else $fatal(1, "TB_PC9821_SPB_RAM_WAIT: FAIL (%0d errors)", errors);
+  end
+
+  initial begin
+    #400_000_000;
+    $fatal(1, "TB_PC9821_SPB_RAM_WAIT: TIMEOUT");
+  end
+
+endmodule

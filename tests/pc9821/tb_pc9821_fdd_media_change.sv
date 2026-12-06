@@ -2,45 +2,27 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDD_MEDIA_CHANGE: a floppy is mounted, swapped and ejected while the core runs, without a reset, and the guest sees NP2kai's media change: every mount event of a drive leaves SENSE INTERRUPT STATUS = AI|NR|drv with the interrupt, an insert keeps the drive not ready for the 20-frame insert delay and then reports AI|drv with the interrupt, and the drive's READY (ST3 RDY) follows; an eject or swap UNDER a READ DATA is undefined for the guest, and what is pinned there is only that NOTHING HANGS - mid-DMA on channel 2 at 1, 511, 512, 700 and 1000 bytes, before the first byte and while the request is being issued, the controller recovers through the guest's own DOR reset to an idle MSR, the bytes moved before the change are the old image's, the other drive reads byte-exact across it, and a re-inserted or swapped-in image then reads byte-exact; a mount on the OTHER drive while a read is in flight lets the read finish with its own image's bytes; back-to-back mounts leave the LAST image mounted; a remount of the same image and an insert into an empty drive both read correctly; a mount level held for many cycles is one media change; and a request accepted while the OTHER drive's read-ahead of the same block index is still outstanding is served its own image's block, never the other drive's (the stale-block guard). FAIL-FIRST: the base tree finished the ejected read with success out of stale blocks and left READY standing until the deferred walk; the osd-mount tree raised no ready-change interrupt; with the stale-block guard removed, M7 reads drive 1's bytes on drive 0.
-//
 // THE CLASSES ARE NP2kai's: diskdrv_setfddex (fdd/
 // diskdrv.c:256-284) sets `fdc.stat[drv] = FDCRLT_AI | FDCRLT_NR | drv` and interrupts on every
 // change, arms DISK_DELAY = 20 frames for an insert (:15), and diskdrv_readyfddex (:225-249) sets
 // `FDCRLT_AI | drv` and interrupts when it runs out (gate open here: chgreg = 3 after reset).
-// tb_pc9821_fdc_ready_change pins the gate and the frame count at the controller alone; this
-// bench runs the same change through the real medium and the real adapter.
-// WHAT IS NOT PINNED: the answer of a command whose medium left under it (ejecting a
-// floppy during a read is undefined behaviour).
-//
-// THE PATH IS THE REAL ONE: pc9821_fdc, pc9821_fdd_media and pc9821_block_share (with its
-// pc9821_block_io engine), with a host model for both floppy slots and a uPD71071-shaped DMA
-// model that can be PAUSED at a byte count - which is how an eject is landed mid-DMA.
-//
 // ==== DUT ====
 `define IMGMAX 1310720
 
 module tb_pc9821_fdd_media_change;
 
   reg clk = 0;
-  always #5 clk = ~clk;   // 100 MHz, the same clk_sys the fit uses
+  always #5 clk = ~clk;
   reg reset = 1;
 
-  // ==== the images: two D88s with different tables, sizes and contents ====
-  // A (drive 0, slot 1): track 0 = R1 1024 B, R2 1024 B; track 1 = ONE header, R1 1024 B.
-  localparam integer A_T0 = 688;                                // 0x2B0
-  localparam integer A_T1 = A_T0 + 16 + 1024 + 16 + 1024;       // 0xAD0
-  localparam integer A_BYTES = A_T1 + 16 + 1024;                // 3808
-  // B (drive 1, slot 2): track 0 = R1 1024 B, R2 512 B STORED (the zero tail);
-  // track 1 = TWO headers, R1 and R3, both 1024 B; track 72 (C=36,H=0) and track 144
-  // (C=72,H=0) are one 1024 B sector each. Those two HIGH tracks are the range P1-a's
-  // 328-entry array bound did not cover for drive 1 (index {1,track} = 328 and 400).
+  localparam integer A_T0 = 688;
+  localparam integer A_T1 = A_T0 + 16 + 1024 + 16 + 1024;
+  localparam integer A_BYTES = A_T1 + 16 + 1024;
   localparam integer B_T0 = 688;
-  localparam integer B_T1 = B_T0 + 16 + 1024 + 16 + 512;        // 0x8D0
-  localparam integer B_T72 = B_T1 + 16 + 1024 + 16 + 1024;      // D88 track 72 (C=36,H=0)
-  localparam integer B_T144 = B_T72 + 16 + 1024;                // D88 track 144 (C=72,H=0)
+  localparam integer B_T1 = B_T0 + 16 + 1024 + 16 + 512;
+  localparam integer B_T72 = B_T1 + 16 + 1024 + 16 + 1024;
+  localparam integer B_T144 = B_T72 + 16 + 1024;
   localparam integer B_BYTES = B_T144 + 16 + 1024;
-  // C (drive 1's remount): a RAW body whose size is NP2kai's 154-half-track row
-  // (diskimage/fd/fdd_xdf.c:30-34), filled with a third pattern over its first 16 KiB.
   localparam integer C_BYTES = 1261568;
 
   reg [7:0] imgA [0:`IMGMAX-1];
@@ -53,8 +35,6 @@ module tb_pc9821_fdd_media_change;
   function automatic [7:0] pb(input [7:0] r, input [7:0] hh, input integer j);
     pb = (j * 11 + r * 29 + hh * 5 + 1) & 8'hFF;
   endfunction
-  // The RAW image's content is a function of the FILE OFFSET, because that is what the raw
-  // path serves: ((((C*2+H) * sects) + R-1) << (7+N)), fdd_read_xdf :348-352.
   function automatic [7:0] praw(input integer off);
     praw = (off * 3 + 7) & 8'hFF;
   endfunction
@@ -63,8 +43,6 @@ module tb_pc9821_fdd_media_change;
                                 input integer t0, input integer t1);
     integer t, j;
     begin
-      // Only THIS image's header area is cleared: the two images are built one after the
-      // other and each must survive the other's build.
       for (j = 0; j < 688; j = j + 1) begin
         if (which == 0) imgA[j] = 8'h00; else imgB[j] = 8'h00;
       end
@@ -86,8 +64,8 @@ module tb_pc9821_fdd_media_change;
         imgA[8'h1B] = 8'h20;
         imgA[8'h1C] = bytes[7:0];   imgA[8'h1D] = bytes[15:8];
         imgA[8'h1E] = bytes[23:16]; imgA[8'h1F] = bytes[31:24];
-        imgA[8'h20] = t0[7:0]; imgA[8'h21] = t0[15:8];         // trackp[0] -> track 0
-        imgA[8'h24] = t1[7:0]; imgA[8'h25] = t1[15:8];         // trackp[1] -> track 1
+        imgA[8'h20] = t0[7:0]; imgA[8'h21] = t0[15:8];
+        imgA[8'h24] = t1[7:0]; imgA[8'h25] = t1[15:8];
       end else begin
         imgB[8'h1B] = 8'h20;
         imgB[8'h1C] = bytes[7:0];   imgB[8'h1D] = bytes[15:8];
@@ -142,9 +120,6 @@ module tb_pc9821_fdd_media_change;
   task automatic build_d88_b;
     begin
       put_d88_header(1, B_BYTES, B_T0, B_T1);
-      // THE HIGH TRACKS P1-a's ARRAY BOUND MISSED. The table is addressed {drive, track},
-      // so drive 1's entries are indices 256..419; trackp[72] is the FIRST index past the
-      // old 328-entry bound and trackp[144] is deep inside the gap.
       imgB[8'h20 + 4*72  + 0] = B_T72[7:0];  imgB[8'h20 + 4*72  + 1] = B_T72[15:8];
       imgB[8'h20 + 4*144 + 0] = B_T144[7:0]; imgB[8'h20 + 4*144 + 1] = B_T144[15:8];
       put_sec_header(1, B_T0 + 0,    8'h00, 8'h00, 8'h01, 8'h03, 2, 1024);
@@ -169,17 +144,14 @@ module tb_pc9821_fdd_media_change;
     end
   endtask
 
-  // ==== DUT: the real controller, the real medium, the real shared adapter ====
   reg        cs = 0, wr = 0, rd = 0;
   reg  [2:0] addr = 0;
   reg  [7:0] din = 0;
   wire [7:0] dout;
   wire       irq;
 
-  wire [1:0]  fdd_present;         // one bit per DRIVE, from the media module
-  wire [1:0]  fdd_chg;             // [u] the medium's change tag (one toggle per mount event)
-  // The guest's frame: a short synthetic one (FRAME_CYC clocks) so the 20-frame insert delay is
-  // 20 * FRAME_CYC clocks of simulation, not 20 real frames.
+  wire [1:0]  fdd_present;
+  wire [1:0]  fdd_chg;
   localparam integer FRAME_CYC = 500;
   reg         ftick = 1'b0;
   integer     fcnt = 0;
@@ -187,11 +159,11 @@ module tb_pc9821_fdd_media_change;
     ftick <= (fcnt == FRAME_CYC - 1);
     fcnt  <= (fcnt == FRAME_CYC - 1) ? 0 : fcnt + 1;
   end
-  wire [1:0]  fdd_wp;     // [u] the media module's write-protect state, one bit per drive
+  wire [1:0]  fdd_wp;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx;
-  wire [7:0] fdd_tc;   // the physical track (pc9821_fdc's media_tc)
+  wire [7:0] fdd_tc;
   wire       fdd_hd;
   wire       fdd_mf;
   wire       fdd_2hd;
@@ -213,8 +185,6 @@ module tb_pc9821_fdd_media_change;
   pc9821_fdc fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
-      // The controller's per-unit presence vector: drive 0 is bit 0, drive 1 is bit 1,
-      // which is what gives an unmounted drive 1 its own no-media answer (U1/U5).
       .media_present({2'b00, fdd_present}), .writeprotect({2'b00, fdd_wp}),
       .media_chg({2'b00, fdd_chg}), .frame_tick(ftick),
       .media_req(fdd_req), .media_req_hdr(fdd_req_hdr), .media_unit(fdd_unit),
@@ -228,9 +198,6 @@ module tb_pc9821_fdd_media_change;
       .dma_dout(dma_dout)
   );
 
-  // The two drives' image slots, wired as pc9821_system wires them: `img_size` is ONE
-  // hps_io register feeding BOTH slots (sys/hps_io.sv:145 (output reg [63:0] img_size,     // size of image in bytes. v)), which is why this bench has one
-  // size register and two mount pulses - and why the mount tasks set it before each pulse.
   reg        mnt0 = 0, mnt1 = 0;
   reg [63:0] img_size = 0;
 
@@ -250,7 +217,6 @@ module tb_pc9821_fdd_media_change;
       .hdr_r(fdd_hr), .hdr_n(fdd_hn), .hdr_sects(fdd_hs)
   );
 
-  // ==== the HPS host model: both slots, one transfer at a time ====
   reg        sd_ack_b = 0, sd_ack_c = 0, sd_buff_wr = 0;
   reg [12:0] sd_buff_addr = 0;
   reg [15:0] sd_buff_dout = 0;
@@ -260,13 +226,8 @@ module tb_pc9821_fdd_media_change;
   wire [15:0] sd_buff_din_b, sd_buff_din_c;
 
   pc9821_block_share share (
-      // Slot D (the second hard disk): unmounted; every disk request is for slot A.
-
-
-
 
       .clk(clk), .rst_n(!reset),
-      // the hard disk's slot: unmounted, no requests
       .a_img_mounted(1'b0), .a_img_readonly(1'b1), .a_img_size(64'd0),
       .a_mounted(), .a_readonly(), .a_capacity(),
       .a_req_read(1'b0), .a_req_write(1'b0), .a_req_lba(32'd0),
@@ -275,8 +236,6 @@ module tb_pc9821_fdd_media_change;
       .a_buf_rd_addr(), .a_buf_rd_data(16'd0),
       .a_sd_lba(), .a_sd_blk_cnt(), .a_sd_rd(), .a_sd_wr(), .a_sd_ack(1'b0),
       .a_sd_buff_din(),
-      // the floppy's ONE device port: drive 0 is slot B and drive 1 is slot C, told apart
-      // by the drive tag the medium holds with its request (`blk_slot` -> b_req_slot)
       .b_img_mounted(mnt0), .b_img_readonly(1'b1), .b_img_size(img_size),
       .b_req_read(blk_rd), .b_req_lba(blk_lba), .b_req_slot(blk_slot),
       .b_req_done(blk_done), .b_req_error(blk_error), .b_busy(blk_busy),
@@ -292,15 +251,11 @@ module tb_pc9821_fdd_media_change;
       .dbg_hps_cycles(dbg_hps_cycles)
   );
 
-  // Which image a slot C handshake is answered from: 0 = imgB (the D88), 1 = imgC (the RAW
-  // remount). Set by the mount sequence, exactly as the OSD's mount would pick a file.
   reg c_is_raw = 0;
-  // Slot B's image for M7: 0 = imgA (the D88), 1 = imgC's bytes XOR 0x5A - a RAW body of the same
-  // geometry as slot C's but different content, so a block of one can never pass for the other.
   reg b_is_raw = 0;
 
   reg [12:0] widx, wtotal;
-  reg [15:0] hword_q;   // the word the host model is about to present (see its use)
+  reg [15:0] hword_q;
   reg [31:0] hlba;
   reg        hbusy, hlast;
   reg  [1:0] hwhich;
@@ -341,12 +296,6 @@ module tb_pc9821_fdd_media_change;
     end else begin
       sd_buff_wr   <= 1'b1;
       sd_buff_addr <= widx;
-      // The word is formed in a process-local variable and reaches the port through a
-      // NONBLOCKING assignment, like sd_buff_addr and sd_buff_wr beside it: hps_io drives
-      // all three from registers (sys/hps_io.sv:156 `output reg [DW:0] sd_buff_dout,`). A
-      // blocking write here is read by the adapter's own posedge process in the same time
-      // step, a race IEEE 1800-2017 4.7 leaves to the simulator's process order (Verilator
-      // 5.052 resolved it as the old word, 5.054 as the new one, one word early).
       word_for(hwhich, hlba + {19'd0, widx[12:8]}, widx[7:0], hword_q);
       sd_buff_dout <= hword_q;
       if (hlast) begin
@@ -363,10 +312,6 @@ module tb_pc9821_fdd_media_change;
     end
   end
 
-
-  // ==== the DMA model: one strobe per DRQ, TC coincident with the final one ====
-  // It can be PAUSED once `dm_n` reaches `dm_pause_at`: the strobes stop with DRQ still up,
-  // which is a DMA transfer interrupted mid-sector - the window the eject lands in.
   reg [15:0] dm_left;
   reg        dm_run;
   integer    dm_n;
@@ -402,7 +347,6 @@ module tb_pc9821_fdd_media_change;
     $fatal(1, "TB_PC9821_FDD_MEDIA_CHANGE: watchdog timeout (no verdict reached)");
   end
 
-  // A runaway failure is ended, not logged forever.
   always @(posedge clk)
     if (fails > 500) $fatal(1, "TB_PC9821_FDD_MEDIA_CHANGE: FAIL (more than 500 errors, stopped)");
 
@@ -424,10 +368,6 @@ module tb_pc9821_fdd_media_change;
     end
   endtask
 
-  // The byte the transfer moved at index k must be the one THAT drive's image holds there:
-  // a D88 read starts the stream at the matched sector's data (so index k is byte k of that
-  // sector), a sector whose stored size is short delivers zeroes after it (fdd_read_d88
-  // :427-443), and a RAW read is the image's bytes at the geometry's offset.
   task automatic check_sector(input integer which, input [7:0] r, hh,
                               input integer stored, input integer nb);
     reg [7:0] want;
@@ -442,7 +382,6 @@ module tb_pc9821_fdd_media_change;
         else                 want = praw((({15'd0, hh} * 16'd8) + {15'd0, r} - 16'd1) * 16'd1024
                                          + i);
         if (dm_bytes[i] !== want) begin
-          // BOUNDED: at most 8 lines per sector, so a wrong sector cannot flood the log.
           if (bad_lines < 8)
             $display("  FAIL: image %0d sector (H=%0d,R=%0d) byte %0d is %02x, that image holds %02x",
                      which, hh, r, i, dm_bytes[i], want);
@@ -453,7 +392,6 @@ module tb_pc9821_fdd_media_change;
     end
   endtask
 
-  // ==== the controller's port helpers (the iobus S_BYTE contract) ====
   task automatic wr8(input [2:0] a, input [7:0] d);
     begin
       @(negedge clk); cs = 1; addr = a; wr = 1; rd = 0; din = d;
@@ -516,8 +454,6 @@ module tb_pc9821_fdd_media_change;
     end
   endtask
 
-  // One drive's READ DATA of one 1024-byte sector (EOT = R, so the walk ends after it),
-  // with the seven-byte result and the DMA count around it.
   task automatic read_one(input [1:0] us, input hd, input [7:0] c, input [7:0] h,
                           input [7:0] r, input [8*48-1:0] what);
     begin
@@ -551,7 +487,6 @@ module tb_pc9821_fdd_media_change;
     end
   endtask
 
-  // SENSE INTERRUPT STATUS until the empty answer (bounded), recording whether `want` came.
   reg drained_want;
   task automatic drain_sense(input [7:0] want);
     integer d;
@@ -566,9 +501,6 @@ module tb_pc9821_fdd_media_change;
     end
   endtask
 
-  // A mount pulse on slot 1 (drive 0) or slot 2 (drive 1); `size` is the ONE hps_io
-  // img_size both slots read, set immediately before the pulse as the framework does. The
-  // insert is complete when NP2kai's two interrupts have come: the change, then the ready.
   task automatic mount0(input [63:0] size);
     begin
       img_size = size;
@@ -591,10 +523,6 @@ module tb_pc9821_fdd_media_change;
     end
   endtask
 
-
-  // A mount pulse of `w` cycles (hps_io holds img_mounted for the whole image-selection
-  // transaction, sys/hps_io.sv:334/:490), with no settle time after it: the caller decides
-  // whether to wait for the walk.
   task automatic pulse_mount(input integer which, input [63:0] size, input integer w);
     begin
       img_size = size;
@@ -605,7 +533,6 @@ module tb_pc9821_fdd_media_change;
     end
   endtask
 
-  // Wait (bounded) until drive `u`'s present bit reads `want`.
   task automatic wait_present(input integer u, input want, input integer maxc,
                               input [8*64-1:0] what);
     begin
@@ -629,18 +556,12 @@ module tb_pc9821_fdd_media_change;
     end
   endtask
 
-  // A CHANGE UNDER A READ IS UNDEFINED; NOTHING MAY HANG. The guest that loses a command to an
-  // eject times out and resets the controller (the DOR's bit-7 edge, NP2kai fdc_o94 ->
-  // fdcstatusreset, io/fdc.c:1093-1104), so that is what this does after a bounded wait with the
-  // DMA running again. Afterwards the controller must be idle, the change's AI|NR|drv must still
-  // be there for SENSE INTERRUPT STATUS (fdcstatusreset does not touch fdc.stat), and - checked by
-  // the caller - the medium must serve the next reads byte-exact. Whatever result, bytes or stall
-  // the aborted command produced is NOT checked.
+  // A stuck eject is cleared by the DOR bit-7 reset: NP2kai fdc_o94 -> fdcstatusreset (io/fdc.c:1093-1104).
   task automatic recover_after_change(input [1:0] us, input [8*48-1:0] what);
     begin
       dm_pause_at = 32'h7FFFFFFF;
       repeat (3000) @(negedge clk);
-      wr8(3'd2, 8'h80);                  // DOR bit 7 0->1: the controller reset
+      wr8(3'd2, 8'h80);
       wr8(3'd2, 8'h00);
       drain_sense(8'hC8 | {6'd0, us});
       if (!drained_want) begin
@@ -664,7 +585,6 @@ module tb_pc9821_fdd_media_change;
     reset = 1; repeat (6) @(negedge clk);
     reset = 0; repeat (4) @(negedge clk);
 
-    // ---------------- M0: insert into EMPTY drives at runtime --------------------
     $display("PHASE M0 at %0t", $time);
     st3_is(2'd1, 8'h19, "M0 unit 1 empty before any insert");
     mount0(A_BYTES);
@@ -674,10 +594,7 @@ module tb_pc9821_fdd_media_change;
     read_one(2'd1, 1'b0, 8'h00, 8'h00, 8'h01, "M0 drive 1 R1");
     check_sector(1, 8'h01, 8'h00, 1024, 1024);
 
-    // ---------------- M1: EJECT mid-DMA (channel 2), at several byte counts ----------
     $display("PHASE M1 at %0t", $time);
-    // 1 byte in, 511 (the last byte of the first block), 512 (the block boundary: the next
-    // fetch is the one the eject kills) and 1000. Each round re-inserts B first.
     for (k = 0; k < 4; k = k + 1) begin
       dm_pause_at = (k == 0) ? 1 : (k == 1) ? 511 : (k == 2) ? 512 : 1000;
       arm_dma(1024);
@@ -686,13 +603,11 @@ module tb_pc9821_fdd_media_change;
       while ((dm_n < dm_pause_at) && (n < 200000)) begin @(negedge clk); n = n + 1; end
     if (dm_n < dm_pause_at) $fatal(1, "TB_PC9821_FDD_MEDIA_CHANGE: the DMA never reached its park count");
       if (dm_n < dm_pause_at) $fatal(1, "TB_PC9821_FDD_MEDIA_CHANGE: the DMA never reached its park count");
-      repeat (50) @(negedge clk);           // the DMA is parked, DRQ up
+      repeat (50) @(negedge clk);
       expecti(dm_n, dm_pause_at, "M1 the DMA parked mid-sector");
-      pulse_mount(1, 64'd0, 1);             // EJECT: a mount with img_size 0
+      pulse_mount(1, 64'd0, 1);
       @(negedge clk);
       expecti(fdd_present[1], 0, "M1 READY drops on the eject edge");
-      // recover_after_change re-opens the DMA (dm_pause_at), so the parked count is taken first:
-      // a loop bounded by dm_pause_at after it ran to 2^31 (the OOM of 2026-10-08).
       parked = dm_pause_at;
       recover_after_change(2'd1, "M1 eject mid-DMA");
       nbad = 0;
@@ -705,20 +620,15 @@ module tb_pc9821_fdd_media_change;
           fails = fails + 1;
         end
       st3_is(2'd1, 8'h19, "M1 ST3 unit 1 not ready after the eject");
-      // Drive 0 is untouched by drive 1's eject.
       read_one(2'd0, 1'b0, 8'h00, 8'h00, 8'h02, "M1 drive 0 reads across drive 1's eject");
       check_sector(0, 8'h02, 8'h00, 1024, 1024);
-      // Re-insert: READY rises again and the image reads byte-exact.
       mount1(B_BYTES);
       st3_is(2'd1, 8'h79, "M1 unit 1 RDY again after the re-insert");
       read_one(2'd1, 1'b0, 8'h00, 8'h00, 8'h01, "M1 drive 1 R1 after the re-insert");
       check_sector(1, 8'h01, 8'h00, 1024, 1024);
     end
 
-    // ---------------- M2: EJECT before the first byte, and while the request is issued ----
     $display("PHASE M2 at %0t", $time);
-    // dm_pause_at = 0: DRQ is up with nothing taken. Then an eject the cycle after the
-    // command's last parameter byte - the request is still being handed to the medium.
     dm_pause_at = 0;
     arm_dma(1024);
     read_cmd(8'h46, 8'h01, 8'h00, 8'h00, 8'h01, 8'h03, 8'h01);
@@ -734,9 +644,7 @@ module tb_pc9821_fdd_media_change;
     recover_after_change(2'd1, "M2 eject while the request is issued");
     mount1(B_BYTES);
 
-    // ---------------- M3: SWAP mid-DMA (remount with a different image) -------------
     $display("PHASE M3 at %0t", $time);
-    // The read in flight ends with the change; the NEXT read answers the NEW image (raw C).
     dm_pause_at = 700;
     arm_dma(1024);
     read_cmd(8'h46, 8'h01, 8'h00, 8'h00, 8'h01, 8'h03, 8'h01);
@@ -754,24 +662,13 @@ module tb_pc9821_fdd_media_change;
     read_one(2'd1, 1'b0, 8'h00, 8'h00, 8'h01, "M3 drive 1 reads the NEW image");
     check_sector(2, 8'h01, 8'h00, 1024, 1024);
 
-    // THE RECOVERIES' CONTROLLER-RESET POLL. Each DOR reset above restarts the uPD765A's drive
-    // poll, which interrupts with AI|drv for every ready drive at its first hit with the
-    // controller idle (pc9821_fdc's rst_poll; docs/probes/XE10T-XE10-FDC2A.TXT RST_M, pinned by
-    // tb_pc9821_fdc_reset_int). It is not what this bench pins, and where it lands depends on how
-    // fast the phases above ran: it fell after the bench's end until the registered FDC handoff
-    // (owner decision 2026-11-12, docs/trade-candidates.md T84) slowed this bench's DMA model by a
-    // cycle per byte (the model samples DRQ in the cycle after its strobe, earlier than
-    // pc9821_dmac), which moved it into M6. Waiting for it and draining it here keeps its AI out
-    // of every phase below.
+    // Each DOR reset restarts the drive-ready poll: docs/probes/XE10T-XE10-FDC2A.TXT RST_M.
     n = 0;
     while (fdc.poll_arm && (n < 2000000)) begin @(negedge clk); n = n + 1; end
     if (fdc.poll_arm) $fatal(1, "TB_PC9821_FDD_MEDIA_CHANGE: the controller-reset poll never ran");
     drain_sense(8'hC0);
 
-    // ---------------- M4: a mount on the OTHER drive while a read is in flight -----------
     $display("PHASE M4 at %0t", $time);
-    // Drive 0 is mid-DMA; drive 1 is swapped back to B. Drive 1's READY drops at once (its
-    // walk waits for the engine), drive 0's read finishes with drive 0's own bytes.
     dm_pause_at = 300;
     arm_dma(1024);
     read_cmd(8'h46, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h01);
@@ -785,8 +682,6 @@ module tb_pc9821_fdd_media_change;
     expecti(fdd_present[1], 0, "M4 drive 1 READY drops on its own mount edge");
     expecti(fdd_present[0], 1, "M4 drive 0 READY untouched by drive 1's mount");
     dm_pause_at = 32'h7FFFFFFF;
-    // Drive 1's change interrupts NOW (AI|NR|1 is pending), so the read's end is found by its
-    // byte count, not by the interrupt line.
     n = 0;
     while ((dm_n < 1024) && (n < 400000)) begin @(negedge clk); n = n + 1; end
     repeat (50) @(negedge clk);
@@ -803,7 +698,6 @@ module tb_pc9821_fdd_media_change;
     read_one(2'd1, 1'b0, 8'h00, 8'h00, 8'h02, "M4 drive 1 reads B after the swap back");
     check_sector(1, 8'h02, 8'h00, 512, 1024);
 
-    // ---------------- M5: back-to-back mounts - the LAST one is the medium ----------
     $display("PHASE M5 at %0t", $time);
     c_is_raw = 1;
     pulse_mount(1, C_BYTES, 1);
@@ -816,9 +710,7 @@ module tb_pc9821_fdd_media_change;
     read_one(2'd1, 1'b1, 8'h00, 8'h01, 8'h03, "M5 drive 1 answers B (the last mount)");
     check_sector(1, 8'h03, 8'h01, 1024, 1024);
 
-    // ---------------- M6: remount of the SAME image, with a held mount level -------
     $display("PHASE M6 at %0t", $time);
-    // A 40-cycle level is one media change: READY drops, rises once, the image reads.
     pulse_mount(1, B_BYTES, 40);
     expecti(fdd_present[1], 0, "M6 READY is down while the held mount is being taken");
     wait_present(1, 1'b1, 20000, "M6 READY rises after the remount of the same image");
@@ -829,15 +721,7 @@ module tb_pc9821_fdd_media_change;
     read_one(2'd1, 1'b0, 8'h00, 8'h00, 8'h01, "M6 drive 1 R1 after the same-image remount");
     check_sector(1, 8'h01, 8'h00, 1024, 1024);
 
-    // ---------------- M7: THE STALE-BLOCK GUARD, across drives ----------------------
     $display("PHASE M7 at %0t", $time);
-    // A read ending at a block boundary leaves the medium's read-ahead of the NEXT block in flight
-    // (consume() asks for it at the wrap). Drive 1 (RAW C) reads R1 = blocks 0-1, so its
-    // read-ahead is block 2 of slot C; drive 0 (RAW C^0x5A) then reads R2, whose FIRST block is
-    // block 2 of slot B - the same index, accepted while slot C's fetch is still outstanding.
-    // That completion is drive 1's image; served to drive 0 it would read as C, not C^0x5A.
-    // Expected bytes are the images' own (check_sector), so this decides whether the guard
-    // (`bstale`, set when a request is accepted over an outstanding fetch) is load-bearing.
     b_is_raw = 1;
     mount0(C_BYTES);
     c_is_raw = 1;

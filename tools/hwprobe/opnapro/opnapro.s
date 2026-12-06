@@ -56,7 +56,7 @@
  *   EXT0F     the 0x18E/0x0F read-back question                    [(1) above]
  *   BASE08    the 0x18A read-back question
  *   STATUS2   the status-2 timer bits vs the 0x110 flag mask       [(2) above]
- *   STATUS3   (2026-11 kit, todo item 18 (c)) STATUS2 again with the Timer B flag HELD: the
+ *   STATUS3   (the 2026-11 kit) STATUS2 again with the Timer B flag HELD: the
  *             Xe10's STATUS2 control row read 48 (OPNA.TXT), so its masked row could not be told
  *             from a flag that had gone. Each row is read at once and again after 100 ms (the
  *             timer keeps running, ~37 ms a period, so a flag the mask only hides comes back
@@ -474,7 +474,7 @@ st2_seen_done:
     ret
 
 /* ==================================================================
- * section: STATUS3 - item 18 (c): the 0x110 mask with the Timer B flag held set
+ * section: STATUS3 - the 0x110 mask with the Timer B flag held set
  * ================================================================== */
 /* Rows (each `S3 <tag> 0188=xx 018C=xx`):
  *   A0   0x110 <- 00, Timer B (0x26 <- 00, 0x27 <- 2A) and the flag seen set: the unmasked read

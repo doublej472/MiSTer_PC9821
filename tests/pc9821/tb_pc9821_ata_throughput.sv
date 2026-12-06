@@ -1,28 +1,8 @@
-// tb_pc9821_ata_throughput — steady-state DOS file-read throughput, priced per cycle.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // The steady-state DOS file-read pipeline priced per cycle through the real pc9821_ata and pc9821_block_io with a parameterised HPS host model, for 32-sector reads at an insw cadence (one 16-bit word per 9 clk_sys and a task-file byte per 5, the costs tb_pc9821_ata_iowait measures through the real pc9821_iobus, + loop/INT overhead) under three cadences (one READ SECTORS, one READ MULTIPLE, a per-sector-command loop) x latency {0, 50, 200, 4600} x stream cost {1, 8} clk/word: every cycle is sorted into the per-word PIO handshake, the guest's inter-sector gap, the command's block-fetch stall or the mid-stream read-ahead stall, and the run reports clk/sector and KB/s at 50 MHz. It pins that a streaming read is DRAIN-bound even at the measured 4600-clk HPS latency: at each stream cost w the READ SECTORS run must land under the midpoint between the guest's own drain floor (256 x (9 + 2) = 2816 clk/sector) and the 4600 + 256 x w clk/sector a handshake-per-512-byte adapter is bound to (4856 at w=1, 6648 at w=8, the bench's own arithmetic), and that the interrupt cadence stays NP2kai's (one per sector for READ SECTORS, one per block for READ MULTIPLE) with every word byte-exact.
-//
-// The steady-state DOS file-read pipeline measured end to end -- the real pc9821_ata task
-// file and PIO serializer, the real pc9821_block_io adapter, and a parameterised HPS host
-// model (request->ack latency and a per-word stream cost) -- for a DOS-style read of MANY
-// sectors at a tight `insw` cadence (one 16-bit 0x0640/0x0641 word per 9 clk_sys, the class
-// table's cost measured through the real pc9821_iobus by tb_pc9821_ata_iowait
-// (delivered=9/stall=8 per word), plus the loop's per-word instruction overhead), with the
-// INT-service and per-boundary ack modelled and EVERY cycle sorted into exactly one bucket
-// of the breakdown: the per-word PIO handshake, the guest's cadence overhead (REP loop +
-// inter-sector INT/ack/poll gap), the command's block-fetch stall, and the mid-stream stall
-// where the guest outruns the read-ahead. Three cadences (one multi-sector READ SECTORS,
-// one READ MULTIPLE with a negotiated block, and the per-sector-command loop whose gap
-// carries the next command's task-file setup) cross a latency sweep (0/50/200 clk, the
-// realistic band, and 4600, the measured HPS round-trip bound) and two stream costs
-// (1 clk/word ideal, 8 clk/word "two uncached ARM stores per word"). The verdict is
-// effective KB/s at 50 MHz; the bounds pin that a streaming read is DRAIN-bound (the
-// backend's per-handshake latency amortised over the read-ahead window) rather than
-// fetch-bound -- on a one-handshake-per-512-byte adapter the same run is ~3x slower and
-// fails the bound.
 
 module tb_pc9821_ata_throughput;
 
@@ -65,7 +45,6 @@ module tb_pc9821_ata_throughput;
 
   // ==== DUT ====
   pc9821_ata ata (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk), .rst_n(rst_n),
       .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
@@ -84,8 +63,6 @@ module tb_pc9821_ata_throughput;
       .img_mounted(img_mounted), .img_readonly(img_readonly), .img_size(img_size),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .req_read(block_read), .req_write(block_write), .req_lba(block_lba),
-      // The sole owner of its engine: the window is its own, and a mount replaces the image
-      // the window's blocks came from (pc9821_block_io's header).
       .req_window(1'b1), .win_flush(img_mounted),
       .req_done(block_done), .req_error(block_error),
       .buf_we(block_buf_we), .buf_addr(block_buf_addr), .buf_data(block_buf_data),
@@ -99,19 +76,11 @@ module tb_pc9821_ata_throughput;
   );
 
   // ==== the HPS host model ====
-  // hps_io's block protocol: one sd_rd/sd_ack handshake carries (sd_blk_cnt+1) blocks of
-  // 256 words over one sd_buff_addr window. `hps_lat` is the request->ack round trip (the
-  // ARM's poll + file-read setup) and `word_clk` the per-word stream cost (the ARM writes
-  // each 16-bit word through the bridge). Both are VARIABLES, so one simulation sweeps the
-  // whole matrix.
   integer hps_lat = 0;
   integer word_clk = 1;
-  integer host_reqs = 0;          // sd handshakes taken (the amortisation metric)
-  integer host_blocks_total = 0;  // blocks carried by them
+  integer host_reqs = 0;
+  integer host_blocks_total = 0;
 
-  // The same synthetic sector map tb_pc9821_ata_iowait uses: byte n of sector L is
-  // L[7:0] ^ n, so word i is {L ^ (2i+1), L ^ (2i)} -- a stale buffer or a wrong LBA is a
-  // data mismatch, not a silent pass.
   function [15:0] sector_word_for(input [31:0] lba, input [7:0] index);
     begin
       sector_word_for = {
@@ -135,8 +104,6 @@ module tb_pc9821_ata_throughput;
         host_blocks_total = host_blocks_total + host_blocks;
         repeat (hps_lat) @(negedge clk);
         sd_ack = 1;
-        // one word per `word_clk` clk_sys: sd_buff_wr is a one-cycle pulse per word
-        // (hps_io's b_wr), so the stream rate is the interval between pulses.
         for (host_i = 0; host_i < host_words; host_i = host_i + 1) begin
           sd_buff_wr   = 1;
           sd_buff_addr = host_i[12:0];
@@ -147,7 +114,6 @@ module tb_pc9821_ata_throughput;
         end
         sd_ack = 0;
       end else if (sd_wr) begin
-        // write transfers stay one block (the adapter never asks for more)
         host_reqs = host_reqs + 1;
         host_blocks_total = host_blocks_total + 1;
         repeat (hps_lat) @(negedge clk);
@@ -166,7 +132,7 @@ module tb_pc9821_ata_throughput;
   integer cyc_pio = 0, cyc_rep = 0, cyc_int = 0,
           cyc_cmd = 0, cyc_wait_cmd = 0, cyc_wait_ra = 0, cyc_unacc = 0;
   integer run_cyc = 0;
-  integer overlap_cyc = 0;   // a host fetch in flight while the guest can read (DRQ set)
+  integer overlap_cyc = 0;
 
   always @(posedge clk) if (rst_n && measuring) begin
     run_cyc = run_cyc + 1;
@@ -200,22 +166,11 @@ module tb_pc9821_ata_throughput;
   endtask
 
   // ==== the guest: the DOS driver's `insw` loop over the real port bytes ====
-  // A PIO word is two byte-lane strobes (0x0640 low, 0x0641 high -- the iobus lane walk)
-  // paced to WORD_CYCLES clk_sys, the class cost per 16-bit word; a task-file access is
-  // TF_CYCLES. REP_EXTRA is the loop's per-word instruction overhead beyond the bus
-  // access; INT_CYCLES the ISR entry/exit around the 0x064E ack. All task waits are
-  // negedge-to-negedge, so one wait = one period = exactly one counted posedge and the
-  // bucket sum must equal the wall count.
-  // WORD_CYCLES and TF_CYCLES are tb_pc9821_ata_iowait's MEASURED delivered costs through
-  // the real pc9821_iobus (a 16-bit data word: 9 delivered / 8 stalled, each of its two
-  // lanes paying the class floor; a task-file byte: 5 / 4). A change to the class table
-  // moves iowait first, and these follow it.
   localparam WORD_CYCLES = 9;
   localparam TF_CYCLES   = 5;
   localparam REP_EXTRA   = 2;
   localparam INT_CYCLES  = 60;
 
-  // One byte-lane strobe of a PIO data word: 1 clk_sys (call sites sit on a negedge).
   task lane_read(input [15:0] addr, output [7:0] data);
     begin
       io_addr = addr;
@@ -226,7 +181,6 @@ module tb_pc9821_ata_throughput;
     end
   endtask
 
-  // A task-file byte read (0x064E/0x074C poll or ack): TF_CYCLES, the class cost.
   task tf_read(input [15:0] addr, output [7:0] data);
     begin
       io_addr = addr;
@@ -262,7 +216,7 @@ module tb_pc9821_ata_throughput;
     end
   endtask
 
-  task int_service;   // the ISR: entry, the 0x064E ack read, EOI, IRET
+  task int_service;
     reg [7:0] status;
     begin
       phase = P_INT;
@@ -271,9 +225,6 @@ module tb_pc9821_ata_throughput;
     end
   endtask
 
-  // Poll 0x074C until DRQ (never acknowledges, so the IRQ level stays honest). Every poll
-  // cycle lands in `bucket`: the command's own fetch wait, or the mid-stream wait where
-  // the guest outruns the read-ahead.
   task wait_drq(input [2:0] bucket);
     reg [7:0] status;
     integer n;
@@ -302,8 +253,6 @@ module tb_pc9821_ata_throughput;
     end
   endtask
 
-  // IRQ edges, for the cadence check (one per sector for READ SECTORS, one per block for
-  // READ MULTIPLE -- the NP2kai contract this model keeps).
   integer irq_seen = 0;
   reg irq_prev = 0;
   always @(posedge clk) begin
@@ -311,8 +260,6 @@ module tb_pc9821_ata_throughput;
     if (irq && !irq_prev) irq_seen = irq_seen + 1;
   end
 
-  // Drain `count` sectors presented back to back under one command: per sector, the DRQ
-  // poll, the boundary service (IRQ + ack where the cadence interrupts) and 256 words.
   task drain_sectors(input integer count, input integer irq_every,
                      input [31:0] lba, input integer first_is_cmd_wait);
     integer s, w;
@@ -344,12 +291,9 @@ module tb_pc9821_ata_throughput;
     end
   endtask
 
-  // One multi-sector command draining SECTORS sectors (READ SECTORS 0x20 or, with blk>1
-  // after SET MULTIPLE MODE, READ MULTIPLE 0xC4).
   task run_stream(input [7:0] cmd, input [7:0] blk, input [31:0] lba);
     begin
       if (blk != 8'd1) begin
-        // SET MULTIPLE MODE is setup, not the stream: account it out.
         phase = P_CMD;
         tf_write(16'h0644, blk);
         tf_write(16'h064E, 8'hC6);
@@ -363,10 +307,6 @@ module tb_pc9821_ata_throughput;
     end
   endtask
 
-  // The per-sector-command cadence: a fresh READ SECTORS (count 1) per 512 bytes, so each
-  // sector's gap carries the next command's task-file setup and its serialized fetch. A
-  // read-ahead cache serves the follow-up sectors without a round trip; a
-  // one-handshake-per-sector adapter pays the whole latency 32 times.
   task run_per_sector(input [31:0] lba);
     integer s;
     begin
@@ -380,13 +320,11 @@ module tb_pc9821_ata_throughput;
     end
   endtask
 
-  // The bound slots: the read-sectors stream at the measured HPS latency, at both stream
-  // costs (filled by report() below).
   integer ps_bound_w1 = 0, ps_bound_w8 = 0;
   localparam integer HPS_LAT_BOUND = 4600;
-  localparam integer DRAIN_FLOOR   = 256 * (WORD_CYCLES + REP_EXTRA);       // 2816
-  localparam integer PS_BOUND_W1   = (DRAIN_FLOOR + HPS_LAT_BOUND + 256 * 1) / 2;   // 3836
-  localparam integer PS_BOUND_W8   = (DRAIN_FLOOR + HPS_LAT_BOUND + 256 * 8) / 2;   // 4732
+  localparam integer DRAIN_FLOOR   = 256 * (WORD_CYCLES + REP_EXTRA);
+  localparam integer PS_BOUND_W1   = (DRAIN_FLOOR + HPS_LAT_BOUND + 256 * 1) / 2;
+  localparam integer PS_BOUND_W8   = (DRAIN_FLOOR + HPS_LAT_BOUND + 256 * 8) / 2;
 
   task report(input integer which, input integer lat, input integer wclk,
               input integer blk, input integer irqs);
@@ -402,8 +340,8 @@ module tb_pc9821_ata_throughput;
              (which == 1) ? "read-multiple" : "per-sector-cmd";
       ps = run_cyc / SECTORS;
       ps_x100 = (run_cyc * 100) / SECTORS;
-      kbs = (SECTORS * 512 * 50000) / run_cyc;        // KB/s at 50 MHz
-      mbps_x100 = (SECTORS * 512 * 50 * 100) / run_cyc;   // MB/s x 100
+      kbs = (SECTORS * 512 * 50000) / run_cyc;
+      mbps_x100 = (SECTORS * 512 * 50 * 100) / run_cyc;
       $display("TPRUN %0s lat=%0d word=%0d blk=%0d: cycles=%0d per_sector=%0d.%02d KBps=%0d MBps=%0d.%02d",
                name, lat, wclk, blk, run_cyc,
                ps_x100 / 100, ps_x100 % 100, kbs,
@@ -440,7 +378,6 @@ module tb_pc9821_ata_throughput;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    // mount the image (hps_io's single-cycle img_mounted pulse)
     @(negedge clk);
     img_mounted = 1;
     @(negedge clk);
@@ -449,7 +386,6 @@ module tb_pc9821_ata_throughput;
     phase = P_CMD;
     tf_write(16'h0432, 8'h00);
 
-    // the realistic latency band at an ideal 1 clk/word stream
     scenario(0, 0,   1, 8'd1);
     scenario(1, 0,   1, 8'd8);
     scenario(2, 0,   1, 8'd1);
@@ -459,8 +395,6 @@ module tb_pc9821_ata_throughput;
     scenario(0, 200, 1, 8'd1);
     scenario(1, 200, 1, 8'd8);
     scenario(2, 200, 1, 8'd1);
-    // the measured HPS bound (up to ~4600 clk per block round trip) and its
-    // pessimistic twin where the ARM spends 8 clk_sys per word on uncached stores
     scenario(0, 4600, 1, 8'd1);
     scenario(1, 4600, 1, 8'd8);
     scenario(2, 4600, 1, 8'd1);
@@ -469,16 +403,6 @@ module tb_pc9821_ata_throughput;
     scenario(2, 4600, 8, 8'd1);
 
     // ==== bounds: what this bench is about ====
-    // At the measured HPS latency a streaming read must be DRAIN-bound (the per-word PIO
-    // handshake is the bottleneck), not fetch-bound. The two regimes, per sector:
-    //   drain floor  the guest's own words, 256 x (WORD_CYCLES + REP_EXTRA) = 2816, before
-    //                any INT/ack/poll gap or exposed fetch;
-    //   fetch bound  one handshake per 512 bytes caps the stream at HPS_LAT + 256 x w (the
-    //                round trip plus the sector's stream): 4856 at w=1, 6648 at w=8.
-    // The read-ahead window amortises the handshake over its blocks, so a 32-sector stream
-    // lands near the drain floor (the warm-up fetches exposed at the head add a few hundred
-    // clk/sector); the bound is the MIDPOINT of the two regimes, so it moves with the
-    // constants and a lost amortisation (fetch-bound) or a lost overlap fails it.
     $display("BOUND read-sectors lat=4600: per_sector word=1 %0d (bound %0d) word=8 %0d (bound %0d)",
              ps_bound_w1, PS_BOUND_W1, ps_bound_w8, PS_BOUND_W8);
     if (ps_bound_w1 == 0 || ps_bound_w8 == 0) begin

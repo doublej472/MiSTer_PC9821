@@ -68,41 +68,24 @@ import argparse
 import re
 import sys
 
-NS_PER_TICK = 1e9 / 307_200          # 3255.208333 ns
-CLK50_PER_TICK = 50_000_000 / 307_200  # 162.7604 clk_sys per tick
+NS_PER_TICK = 1e9 / 307_200
+CLK50_PER_TICK = 50_000_000 / 307_200
 
-# --- the core's own numbers -------------------------------------------------
-# PROVENANCE. Measured on tip a62e97db (committed 2026-09-24), the first tip
-# carrying the GVRAM latency fix's per-operation GVRAM acceptance period.
-# STEP/FILL/BLIT
-# are the C3 steady-state step, the C1 fill and the C2 blit "accept" clk_sys of
-# a one-off research replay bench (not in the gate's manifest and not kept in
-# the tree), so treat them as dated. IO is the step's 406 GRCG-port writes + 2 page-flip
-# writes at pc9821_iobus's IO_MIN_HOLD = 4 clk_sys - an I/O-bus price, not a
-# GVRAM walk, so the fix did not move it (the replay's C4 note prints the same
-# law with a 408-write count; neither number is load-bearing here).
+# The core columns: measured on tip a62e97db by a one-off replay bench (not kept in the tree).
 CORE_STEP_SRC = "wipe-step replay bench @ a62e97db"
 CORE_STEP_CLK = 30_507
-CORE_STEP_NS = CORE_STEP_CLK * 20.0          # 610 140 ns (was 22 508 / 450 160)
-CORE_FILL_CLK = 19_995                       # was 11 999 before the fix
-CORE_BLIT_CLK = 9_997                        # unchanged: the blit reads anyway
+CORE_STEP_NS = CORE_STEP_CLK * 20.0
+CORE_FILL_CLK = 19_995
+CORE_BLIT_CLK = 9_997
 CORE_IO_CLK = 1_624
 CORE_FRAME_TICKS = 5_445.0                   # FLIP.TXT PERIOD=5445 (machine capture)
 CORE_FRAME_NS = CORE_FRAME_TICKS * NS_PER_TICK
 CORE_LINES = 440                             # FLIP.TXT, same capture
-# DERIVED, not measured by the replay: the row body and the ALU body are the
-# z486's instruction cost from the measured per-instruction rates applied to the
-# row's instruction mix (unsourced: the derivation was in a report that is no longer
-# kept in the tree; re-derive before quoting these). They are CPU
-# numbers, so a GVRAM-side change (like the fix above) does not move them.
-CORE_ROW_CLK = 890                           # per row body (derived; see above)
-CORE_ALU_CLK_PER_ITER = 9.0                  # 6 instr at the measured 1-2 clk
-CORE_RUN_LOGO_EDGES = 281.0                  # 151 + 65 + 65 frame units
+# DERIVED from the z486 per-instruction rates (unsourced; re-derive before quoting).
+CORE_ROW_CLK = 890
+CORE_ALU_CLK_PER_ITER = 9.0
+CORE_RUN_LOGO_EDGES = 281.0
 
-# The wall-clock decomposition this probe is meant to close (measured
-# totals): the un-synchronised T_draw is 2.0375 s on the machine and 1.0875 s on
-# the core, i.e. ~20.6 / ~11.0 ms per step IF the wipe carried it - the number
-# the reporting inherited and no static term could reproduce.
 T_DRAW_MACHINE_MS_PER_STEP = 20.6
 T_DRAW_CORE_MS_PER_STEP = 11.0
 
@@ -133,6 +116,14 @@ def ns(ticks: float) -> float:
 
 def ms(ticks: float) -> float:
     return ticks * NS_PER_TICK / 1e6
+
+
+def w5_bounds(frames: int, artic: int) -> tuple[float, float]:
+    """W5 counts `frames` VSYNC edges starting from an arbitrary raster phase, so the window
+    holds between frames-1 and frames whole frame periods: the period lies in [artic/frames,
+    artic/(frames-1)]. docs/probes/CRT31K.TXT (the XE10T /CAL timing) measures the machine's
+    frame at CORE_FRAME_TICKS (5445 ticks, 56.42 Hz, 440 lines)."""
+    return artic / frames, artic / max(frames - 1, 1)
 
 
 def verdict(ok: bool | None) -> str:
@@ -266,7 +257,6 @@ def decode(cap: Capture) -> int:
         print("  ** no ASFOUND row: the first-touch bytes are not in this capture")
         rc = 1
 
-    # ---- W1: the CPU term, measured --------------------------------------
     print()
     print("  W1  HYPOTHESIS: the CPU term is measurable, not derived (report 5.5's "
           "only soft number)")
@@ -319,7 +309,6 @@ def decode(cap: Capture) -> int:
               f"on the machine vs {ms(CORE_ROW_CLK*20*9900/NS_PER_TICK):.1f} ms in the core's "
               f"instructions (the CPU term points the WRONG WAY for a core-faster defect)")
 
-    # ---- W2..W4: the step replay ----------------------------------------
     print()
     print("  W2/W3/W4  HYPOTHESIS: the replica prices the machine's per-step work, and "
           "the display/interrupt state changes it")
@@ -348,7 +337,6 @@ def decode(cap: Capture) -> int:
               f"{ms(a['steady']):>11.3f}{ns(a['fill'])/1000:>9.1f}"
               f"{ns(a['rows'])/1000:>9.1f}{ns(a['flip'])/1000:>8.1f}"
               f"{st_ns/CORE_STEP_NS:>9.3f}")
-    # W2 verdict
     if "W2" in arms and arms["W2"]["phase_sum_ok"]:
         a = arms["W2"]
         st_ms = ms(a["steady"])
@@ -378,13 +366,11 @@ def decode(cap: Capture) -> int:
               f"(machine) / ~1.09 s (core), so the wipe carries "
               f"{run_m/2040*100:.1f}% of the machine's T_draw and "
               f"{core_ms*n_steps/1090*100:.1f}% of the core's")
-    # W3 verdict
     if all(k in arms and arms[k]["phase_sum_ok"] for k in ("W2", "W3", "W3B")):
         on = (arms["W2"]["steady"] + arms["W3B"]["steady"]) / 2.0
         off = arms["W3"]["steady"]
         drift = arms["W3B"]["steady"] - arms["W2"]["steady"]
         diff = on - off
-        # A contention cost is only real if it exceeds the run's own drift.
         ok = diff > abs(drift) and diff > 0.02 * on
         print(f"      W3 display contention: enabled {ms(on):.3f} ms vs blanked "
               f"{ms(off):.3f} ms -> {ns(diff)/1000:+.1f} us/step "
@@ -398,7 +384,6 @@ def decode(cap: Capture) -> int:
             if row:
                 print(f"      {tag} row: 0068 {row[0]} -> {row[1]} (read-back {row[2]})"
                       f"{'' if row[1] == row[2] else '  ** the write did not take'}")
-    # W4 verdict
     if all(k in arms and arms[k]["phase_sum_ok"] for k in ("W4A", "W4B", "W4C")):
         a, b, c = (arms[k]["steady"] for k in ("W4A", "W4B", "W4C"))
         irqs = int(cap.irq_end[3]) if cap.irq_end else 0
@@ -424,7 +409,6 @@ def decode(cap: Capture) -> int:
                   f"{cap.irq_imr[1]}, read-back {cap.irq_imr[2]}"
                   f"{'' if cap.irq_imr[1] == cap.irq_imr[2] else '  ** MISMATCH: the mask write did not take'}")
 
-    # ---- W5: the raster --------------------------------------------------
     print()
     print("  W5  HYPOTHESIS: a y=525 raster would make the logo's 281 edges 5.94 s "
           "instead of 4.98 s - the whole 0.95 s defect")
@@ -445,6 +429,12 @@ def decode(cap: Capture) -> int:
             print(f"      frame period = {per_frame:.1f} ticks = {ns(per_frame)/1e6:.4f} ms "
                   f"= {1e9/(ns(per_frame)):.3f} Hz  (core: {CORE_FRAME_TICKS:.0f} ticks = "
                   f"{CORE_FRAME_NS/1e6:.4f} ms = 56.423 Hz)")
+            lo, hi = w5_bounds(frames, artic)
+            print(f"      CAVEAT: the {frames} edges are counted from an arbitrary raster phase, so "
+                  f"the window holds {frames - 1} to {frames} frames and the period above is only "
+                  f"bounded to {lo:.1f}-{hi:.1f} ticks; the machine's own period is "
+                  f"{CORE_FRAME_TICKS:.0f} ticks (56.42 Hz, {CORE_LINES} lines: docs/probes/CRT31K.TXT, "
+                  f"XE10T /CAL)")
             print(f"      lines/frame from the bit-6 edges = {lines_per_frame:.1f} "
                   f"(core: {CORE_LINES})")
             print(f"      -> the logo's 281 edges = {logo_s:.3f} s on this machine vs "
@@ -477,7 +467,6 @@ def decode(cap: Capture) -> int:
                 print("      VERDICT INDETERMINATE: the bit-6 edge rate is neither "
                       "per-frame nor per-line; quote only the period")
 
-    # ---- W6: the mode-set timeline --------------------------------------
     print()
     print("  W6  HYPOTHESIS: the mode set is the largest priced non-wipe term "
           "(report: ~50-75 ms on the machine)")
@@ -497,7 +486,6 @@ def decode(cap: Capture) -> int:
               f"report's 50-75 ms band; the core prices the same sequence at "
               f"~35-50 ms (0x5F write 600 ns vs 1621 ns)")
 
-    # ---- the restore proof ----------------------------------------------
     print()
     print("  RESTORE LEDGER (the as-found -> read-back proof)")
     for p in sorted(cap.restore):
@@ -525,7 +513,29 @@ def decode(cap: Capture) -> int:
     return rc
 
 
+def selftest() -> int:
+    """W5's fencepost: the old capture's 64 edges over 344,230 ticks gave 5378.6 ticks (57.115 Hz)
+    and 434 lines; the machine's 5445 ticks per frame lies inside the [N, N-1] frame bounds."""
+    bad = []
+    frames, artic = 64, 344_230
+    lo, hi = w5_bounds(frames, artic)
+    if abs(307_200 / lo - 57.115) > 0.001:
+        bad.append(f"naive W5 rate {307_200 / lo:.3f} Hz, expected the old 57.115")
+    if not lo <= CORE_FRAME_TICKS <= hi:
+        bad.append(f"machine frame {CORE_FRAME_TICKS} ticks outside the W5 bounds {lo:.1f}-{hi:.1f}")
+    if abs(307_200 / CORE_FRAME_TICKS - 56.42) > 0.005:
+        bad.append("5445 ticks per frame is not 56.42 Hz")
+    if w5_bounds(1, 100) != (100.0, 100.0):
+        bad.append("one edge must not divide by zero")
+    for b in bad:
+        print("SELFTEST FAIL:", b)
+    print("wipe_decode selftest:", "FAIL" if bad else "PASS")
+    return 1 if bad else 0
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--selftest"]:
+        return selftest()
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("captures", nargs="+")

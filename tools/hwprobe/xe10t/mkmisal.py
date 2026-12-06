@@ -64,7 +64,6 @@ more than a minute, press RESET: the kit skips that step and goes on.
 '''
 
 
-# --kit misal2: the second kit (A:\MISAL2, XE10W.COM, results MIS2RUNn.TXT)
 DONE2 = r'''
  MISAL2 kit: all steps are done.
 
@@ -86,7 +85,6 @@ Do not change the SETUP or the switches. If the machine hangs on a step for
 more than a minute, press RESET: the kit skips that step and goes on.
 '''
 
-# --kit rdlat: the third kit (A:\RDLAT, XE10X.COM, results RDLATn.TXT)
 DONE3 = r'''
  RDLAT kit: all steps are done.
 

@@ -16,7 +16,6 @@ module tb_pc9821_scanout_write_race;
   localparam integer NW        = 80;
 
   // ==== DUT ====
-  // pc9821_gvram, its two SDRAM requesters, and the shared backend store.
   reg  [1:0]  win_plane = 2'd0;
   reg  [14:0] win_offset = 15'd0;
   reg  [31:0] cpu_din = 32'd0;
@@ -36,7 +35,6 @@ module tb_pc9821_scanout_write_race;
   reg         scan_page = 1'b0;
   reg [14:0]  scan_line_base = 15'd0;
 
-
   pc9821_gvram_dut #(.SYS_CLOCK_HZ(100_000_000)) u_gvram (
       .clk(clk), .reset(reset),
       .access_page(1'b0),
@@ -55,15 +53,9 @@ module tb_pc9821_scanout_write_race;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  
-
-  // The display read: the REAL mixer owns line_rd_addr and line_rd_sel exactly as
-  // pc9821_system wires them, and line_data is the gvram's registered answer.
   reg  [9:0] dot_x = 10'd0;
   reg        h_active = 1'b1, v_active = 1'b1;
   wire [7:0] r_out, g_out, b_out;
-  // The PEGC arm's inputs: tied off in the
-  // 16-colour benches; tb_pc9821_video_mixer drives them.
   reg        mix_pegc_256 = 1'b0;
   reg        mix_pal256_wr_en = 1'b0;
   reg  [7:0] mix_pal256_wr_idx = 8'd0, mix_pal256_wr_data = 8'd0;
@@ -95,9 +87,6 @@ module tb_pc9821_scanout_write_race;
     end
   endtask
 
-  // The OLD image: every plane byte carries its plane in bits 4-5 and the plane
-  // offset's low nibble in bits 0-3, so a fetched word names both its column and
-  // whether it is stale (0x10..0x4F) or rewritten by the GRCG (0xE0).
   function [31:0] old_word(input [14:0] off);
     reg [7:0] nib;
     begin
@@ -112,8 +101,6 @@ module tb_pc9821_scanout_write_race;
     end
   endfunction
 
-  // Paint a picture line's whole OLD image straight into the backend store. This is
-  // setup (the write paths have their own benches); the race under test is real.
   task automatic poke_old(input [14:0] base);
     begin
       for (c = 0; c < NW; c = c + 1) begin
@@ -125,7 +112,6 @@ module tb_pc9821_scanout_write_race;
     end
   endtask
 
-  // One raster line tick: the gvram takes the edge and starts fetching `base`.
   task automatic tick(input [14:0] base);
     begin
       scan_line_base = base;
@@ -138,7 +124,6 @@ module tb_pc9821_scanout_write_race;
   task automatic wait_fetch_start;
     begin
       g = 0;
-      // The fetch goes active the clk_sys after the tick; there is no SDRAM request to watch.
       while (!u_gvram.u_scan.fetch_active && (g < 2000)) begin @(negedge clk); g = g + 1; end
     end
   endtask
@@ -148,16 +133,12 @@ module tb_pc9821_scanout_write_race;
       g = 0;
       while (!u_gvram.u_scan.fetch_active && (g < 2000)) begin @(posedge clk); g = g + 1; end
       g = 0;
-      // The fill is complete when the last column's registered read has landed: fetch_req_d is
-      // the DUT's own one-clk_sys-deep in-flight flag.
       while (!(!u_gvram.u_scan.fetch_active && !u_gvram.u_scan.fetch_req_d) && (g < 4000)) begin
         @(posedge clk); g = g + 1;
       end
     end
   endtask
 
-  // Sample the DISPLAYED line through the mixer's own read port one cycle after each
-  // column's address, exactly the registered latency the pixel pipeline sees.
   reg [31:0] cap [0:NW-1];
   task automatic capture;
     begin
@@ -173,9 +154,6 @@ module tb_pc9821_scanout_write_race;
   // Classify the captured line against the old image and the GRCG's word. `alien` is a
   // byte that is neither, `mix` a word that mixes old and new bytes (the byte-tear).
   integer n_old, n_new, n_merge, n_mix, n_alien;
-  // A partial store is expected to be visible whole in the fetched line: the WCB merge
-  // writes the word back full, so `exp_off`'s byte carries the stored value and the
-  // other three carry the old word. Any other mixed word is a byte-tear.
   integer exp_off = -1;
   reg [7:0] exp_byte = 8'h00;
   function [31:0] merge_word(input [14:0] off, input [7:0] b);
@@ -227,7 +205,6 @@ module tb_pc9821_scanout_write_race;
     end
   endtask
 
-  // A partial store through a plane window: one byte lane of one column word.
   task automatic put_byte(input [1:0] plane, input [14:0] off, input [7:0] val);
     reg [31:0] d;
     begin
@@ -235,8 +212,6 @@ module tb_pc9821_scanout_write_race;
     end
   endtask
 
-  // The GRCG TDW store: mode bit 7 on, four tile bytes, then a full-word store per
-  // enabled CPU lane, so one grcg_store4 writes the four columns off..off+3, whole.
   task automatic grcg_begin(input [7:0] tile);
     begin
       @(negedge clk);
@@ -282,7 +257,6 @@ module tb_pc9821_scanout_write_race;
     end
     scan_enable = 1'b1;
 
-    // (0) baseline: a painted line fetches and displays byte-exact, no writer.
     base_a = bline(1);
     poke_old(base_a);
     tick(base_a); wait_fetch_done();
@@ -292,7 +266,6 @@ module tb_pc9821_scanout_write_race;
              n_old, n_new, n_mix, n_alien);
     if (n_old != NW) fail("baseline: the displayed line is not the whole old image");
 
-    // (a) a store to the CURRENTLY DISPLAYED line: not picked up mid-line.
     base_a = bline(2); base_b = bline(3);
     poke_old(base_a); poke_old(base_b);
     tick(base_a); wait_fetch_done();
@@ -319,7 +292,6 @@ module tb_pc9821_scanout_write_race;
              n_old, n_merge, n_new, n_mix, n_alien);
     if (cap[5][7:0] !== 8'h99) fail("(a) the write never appeared on the line's next fetch");
 
-    // (b) a store to the NEXT line AFTER its prefetch: the display shows the old line.
     base_a = bline(4); base_b = bline(5);
     poke_old(base_a);
     tick(base_a); wait_fetch_done();
@@ -340,13 +312,9 @@ module tb_pc9821_scanout_write_race;
              n_old, n_new, n_mix, n_alien);
     if (n_new != 8) fail("(b) the write did not appear as 8 new columns on the line's next fetch");
 
-    // (c) the WCB flush before the scanout: a dirty word reaches SDRAM before the fetch.
     base_a = bline(6); base_x = bline(7);
     poke_old(base_a);
     put_byte(2'd0, base_a + 7, 8'hA5);
-    // The array holds the store the instant its clk_sys edge passes, so the line's own fetch
-    // reads the NEW byte. There is no write-back window for the fetch to read behind, which is
-    // the old stripe defect by construction.
     if (u_gvram.u_gmem.mem0[base_a + 7] !== 8'hA5)
       fail("(c) the store did not reach the array immediately (read-after-write)");
     scan_line_base = base_a;
@@ -364,9 +332,6 @@ module tb_pc9821_scanout_write_race;
              n_old, n_merge, n_new, n_mix, n_alien, cap[7][7:0]);
     if (cap[7][7:0] !== 8'hA5) fail("(c) the fetched line does not carry the merged word");
 
-    // (d) a full-word GRCG write of ONE four-column group racing the line fetch, at every
-    //     group position: every fetched column word must be whole-old or whole-new, and the
-    //     report names any group the fetch caught part-written.
     trials = 0; all_old = 0; splits = 0; byte_tears = 0;
     for (t = 0; t < 20; t = t + 1) begin
       base_a = bline(10 + t);
@@ -404,7 +369,6 @@ module tb_pc9821_scanout_write_race;
     $display("NOTE scanout_write_race: (d) 4-column group position sweep: %0d trial(s), %0d all-old, %0d split, %0d byte-tear(s)",
              trials, all_old, splits, byte_tears);
 
-    // (d2) a WHOLE-LINE write racing the fetch: 20 groups released at the fetch start.
     base_a = bline(70); base_x = bline(60);
     poke_old(base_a);
     tick(base_a);
@@ -421,8 +385,6 @@ module tb_pc9821_scanout_write_race;
     if (n_new == NW)
       $display("NOTE scanout_write_race: (d2) the write stream completed before the fetch read any column");
 
-    // The byte-tear detector must fire on one mixed word; the DUT never presents one,
-    // so this is the only way the assertion is seen to be able to fail.
     base_a = bline(80);
     for (c = 0; c < NW; c = c + 1) cap[c] = old_word(base_a + c);
     cap[11] = {old_word(base_a + 11)[31:8], 8'hE0};

@@ -1,15 +1,5 @@
 `timescale 1ns/1ps
 
-// A TWO-REQUESTER guest-memory backend for the GVRAM benches: the same shape
-// sdram_backend_model.sv reproduces from src/memory/sdram.v, but with the two requesters the GVRAM
-// now has - the CPU's D1 accesses and the scanout's line fetch - against ONE store, so a
-// write through the CPU port is visible to a scanout read of the same word.
-//
-// It arbitrates the two ports (a request already in flight owns the store) and reproduces the
-// controller's timing: `ready` is a one-cycle pulse at the accept, a write is answered by the
-// accept alone, and a read answers one `resp_valid` beat per word after ACCEPT_TO_RESP cycles.
-// Storage is byte-enabled, so a one-plane store (be = a single lane) preserves the other lanes,
-// which is what sdram.v's own read-modify-write does on a DQM-less module.
 module sdram_2port_model #(
     parameter integer ACCEPT_TO_RESP = 2,
     parameter integer WRITE_BUSY     = 2,
@@ -19,22 +9,17 @@ module sdram_2port_model #(
     input  wire        clk,
     input  wire        reset,
 
-    // requester 0 (the CPU / mem_*)
     input  wire        valid0,
     output wire        ready0,
     input  wire        write0,
     input  wire [31:0] addr0,
     input  wire [31:0] din0,
-    // The GVRAM's opt-in TWO-WORD write: word 1 of a burstcount0 == 2
-    // write, at the NEXT dword. Ignored by every other requester and by reads.
     input  wire [31:0] din0_hi,
     input  wire  [3:0] be0,
     input  wire  [7:0] burstcount0,
     output reg  [31:0] dout0,
     output reg         resp_valid0,
 
-    // requester 1 (the scanout / mem3_*): a READ BURST of up to 15 dwords, one
-    // `resp_valid` beat per dword as sdram.v answers it.
     input  wire        valid1,
     output wire        ready1,
     input  wire        write1,
@@ -53,12 +38,12 @@ module sdram_2port_model #(
   reg [31:0] mem [0:WORDS-1];
 
   reg        r_ready0, r_ready1;
-  reg        a_owner;          // which requester owns the transaction in flight
+  reg        a_owner;
   reg        a_write;
   reg [31:0] a_delay;
-  reg [7:0]  a_burst;          // beats this read owes
-  reg [7:0]  a_n;              // beats emitted so far
-  reg [31:0] a_rd_addr;        // walks a burst's beats
+  reg [7:0]  a_burst;
+  reg [7:0]  a_n;
+  reg [31:0] a_rd_addr;
 
   assign ready0 = r_ready0;
   assign ready1 = r_ready1;
@@ -120,8 +105,6 @@ module sdram_2port_model #(
               if (be0[1]) mem[widx0][15:8]  <= din0[15:8];
               if (be0[2]) mem[widx0][23:16] <= din0[23:16];
               if (be0[3]) mem[widx0][31:24] <= din0[31:24];
-              // The pair's second column: word 1 rides din0_hi (the model's own widx0 is
-              // addr0 >> 2, so +1 dword is widx0 + 1 wrapping inside the array).
               if ((burstcount0 == 8'd2) && ((widx0 + 1) < WORDS)) begin
                 if (be0[0]) mem[widx0 + 1][7:0]   <= din0_hi[7:0];
                 if (be0[1]) mem[widx0 + 1][15:8]  <= din0_hi[15:8];
@@ -138,9 +121,6 @@ module sdram_2port_model #(
         S_BUSY: if (a_delay == 32'd0) state <= a_write ? S_DONE : S_BEAT;
                 else                 a_delay <= a_delay - 32'd1;
 
-        // One `resp_valid` pulse per dword of the burst, `a_burst` of them -- the
-        // shape sdram.v answers a read with, and the reason the scanout can fetch a
-        // whole 15-column run per grant.
         S_BEAT: begin
           if (a_owner) begin
             dout1       <= mem[a_rd_addr[WORDS_LOG2+1:2]];

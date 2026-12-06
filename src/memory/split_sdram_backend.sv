@@ -1,30 +1,15 @@
-// The MiSTer SDRAM backend: the machine's four requesters onto the memory controller.
-//
-// z486_mister.sv instantiates this as the guest's memory backend. The controller serves four
-// requesters ROUND-ROBIN: mem0 the guest memory port (the CPU, the DMA engine, the PEGC posted
-// store buffer's drains and the ROM loader, muxed in pc9821_memory_subsystem), mem1 the
-// font/glyph reader, mem2 the 86-PCM sample buffer, mem3 the PEGC 256-colour packed scanout's
-// line fetch (pc9821_pegc_scan, through pc9821_memory_subsystem's pmem_*; z486_mister.sv's
-// guest_mem3_*), the port sdram.v's scanout deadline protects. The ROM loader has no port
-// of its own: it shares mem0 and owns it (loader_owns) from a download until rom_ready. The name's
-// "split" is historical: the controller runs on clk_sys, one clock.
 `default_nettype none
 
 module split_sdram_backend #(
     parameter FREQ = 50_000_000,
     parameter ADQM = 1'b0,
     parameter FAST_GRADE = 1'b1,
-    // G3 gather sessions: the most entries one request carries. The PEGC store
-    // buffer's own GATHER_K must agree (z486_mister.sv passes both from one value).
     parameter integer GATHER_K = 4,
-    parameter DQ_IN_DDIO = 1'b0,   // sdram.v's DQ read-capture cell (its parameter note)
-    parameter OUT_DDIO = 1'b0,     // sdram.v's output-register cells (its parameter note)
-    parameter integer DBG_CL = 0,        // sdram.v's measurement overrides (its parameter note)
+    parameter DQ_IN_DDIO = 1'b0,
+    parameter OUT_DDIO = 1'b0,
+    parameter integer DBG_CL = 0,
     parameter integer DBG_TRCD_TRP = 0
 ) (
-    // The requesters' clk_sys, which is ALSO the controller's and its PHY's clock: the SDRAM
-    // runs on clk_sys in every build, so FREQ is clk_sys's rate and there is no clock-domain
-    // crossing.
     input         clk,
     input         reset,
     input         refresh_allowed,
@@ -34,18 +19,11 @@ module split_sdram_backend #(
     input         mem0_valid,
     output        mem0_ready,
     input         mem0_write,
-    /* verilator lint_off UNUSEDSIGNAL */   // bits [31:27] are above the 27-bit device address
+    /* verilator lint_off UNUSEDSIGNAL */
     input  [31:0] mem0_addr,
     /* verilator lint_on UNUSEDSIGNAL */
     input  [31:0] mem0_din,
-    // The two-word write's second dword (port 0's WRITE_BURST path, sdram.v's
-    // din0_hi). The PEGC posted store buffer (pc9821_pegc_storebuf) is the caller:
-    // two adjacent full dwords leave as one burstcount-2 write.
     input  [31:0] mem0_din_hi,
-    // Port 0's G3 gather-RMW session request (sdram.v's header): mem0_gath qualifies a
-    // write of mem0_burstcount (1..GATHER_K) same-row partial stores, entry 0 on
-    // mem0_addr/mem0_din/mem0_be and entries 1.. on mem0_gath_extra
-    // ({addr[26:0], din[31:0], be[3:0]} per entry).
     input         mem0_gath,
     input  [440:0] mem0_gath_extra,
     output [31:0] mem0_dout,
@@ -53,12 +31,10 @@ module split_sdram_backend #(
     input   [3:0] mem0_be,
     input   [7:0] mem0_burstcount,
 
-    // Font/glyph reader: one 8-dword burst per 32-byte glyph block, driven by
-    // pc9821_memory_subsystem's font arm. The ROM loader is NOT here; it shares mem0.
     input         mem1_valid,
     output        mem1_ready,
     input         mem1_write,
-    /* verilator lint_off UNUSEDSIGNAL */   // same: the 32-bit port carries a 27-bit address
+    /* verilator lint_off UNUSEDSIGNAL */
     input  [31:0] mem1_addr,
     /* verilator lint_on UNUSEDSIGNAL */
     input  [31:0] mem1_din,
@@ -67,14 +43,10 @@ module split_sdram_backend #(
     input   [3:0] mem1_be,
     input   [7:0] mem1_burstcount,
 
-    // THIRD requester: the memory controller has four ports, and this design used two until the
-    // 86-PCM sample buffer moved out of block RAM (src/pcm86/pc9821_pcm86_buf.sv). Wired here
-    // rather than tied off; the controller's own arbiter serves its requesters ROUND-ROBIN (the
-    // controller's fourth port was tied idle in the removed clock-domain bridge).
     input         mem2_valid,
     output        mem2_ready,
     input         mem2_write,
-    /* verilator lint_off UNUSEDSIGNAL */   // same 27-bit device address, low two bits ignored
+    /* verilator lint_off UNUSEDSIGNAL */
     input  [31:0] mem2_addr,
     /* verilator lint_on UNUSEDSIGNAL */
     input  [31:0] mem2_din,
@@ -83,13 +55,10 @@ module split_sdram_backend #(
     input   [3:0] mem2_be,
     input   [7:0] mem2_burstcount,
 
-    // FOURTH requester: the PEGC packed scanout's line fetch. The controller serves four requesters
-    // round-robin; this port was
-    // tied idle in the (since removed) clock-domain bridge until that lane wired it.
     input         mem3_valid,
     output        mem3_ready,
     input         mem3_write,
-    /* verilator lint_off UNUSEDSIGNAL */   // same 27-bit device address, low two bits ignored
+    /* verilator lint_off UNUSEDSIGNAL */
     input  [31:0] mem3_addr,
     /* verilator lint_on UNUSEDSIGNAL */
     input  [31:0] mem3_din,
@@ -109,9 +78,7 @@ module split_sdram_backend #(
     output        sdram_cke
 );
 
-/* verilator lint_off PINCONNECTEMPTY */   // burst_done is deliberately not exposed by the
-                                          // bridge; this machine has no consumer for it
-// The controller on clk_sys plus port 0's hold (sdram_sync_bridge).
+/* verilator lint_off PINCONNECTEMPTY */
 sdram_sync_bridge #(
     .FREQ(FREQ),
     .ADQM(ADQM),
@@ -178,18 +145,7 @@ sdram_sync_bridge #(
 );
 /* verilator lint_on PINCONNECTEMPTY */
 
-// CALLER CONTRACT: burstcount is 8 bits here and 4 at the controller, and a wider count truncates
-// SILENTLY. The controller caps a read burst at 15 dwords and defines burst_cnt == 0 as ONE, so a
-// caller asking for 16 got 16[3:0] == 0, was answered with a single word, and -- counting resp_valid
-// pulses -- WAITED FOREVER. burst_done, the signal that would report the burst finishing, is
-// deliberately unwired above, so nothing there can catch it. Two defences now, because a burst is a
-// contract and a silent truncation is the hardest kind to find: the port CLAMPS a count above 15 to
-// the cap so the built design answers something, and the simulation-only assertion below still
-// fails loudly, since a clamp is the wrong COUNT and must not be allowed to pass for the right one.
-// No live caller reaches the cap today (z486's L1 caches ask for 4 and 1, the font reader for 8,
-// the ROM loader and PCM buffer for 1), so the clamp is defence against a future caller.
 `ifdef VERILATOR
-// Ports 1-3 only: port 0's pair is legitimate (its second word is mem0_din_hi).
 wire [3:1] wr_two  = {mem3_write && (mem3_burstcount == 8'd2),
                       mem2_write && (mem2_burstcount == 8'd2),
                       mem1_write && (mem1_burstcount == 8'd2)};
@@ -202,13 +158,6 @@ always @(posedge clk) begin
         $fatal(1, "split_sdram_backend: mem2_burstcount=%0d exceeds the controller's maximum of 15; it would be truncated silently and the caller would wait forever", mem2_burstcount);
     if (mem3_valid && (mem3_burstcount > 8'd15))
         $fatal(1, "split_sdram_backend: mem3_burstcount=%0d exceeds the controller's maximum of 15; it would be truncated silently and the caller would wait forever", mem3_burstcount);
-    // THE TWO-WORD WRITE BELONGS TO PORT 0 ONLY, and port 0 now has a real caller
-    // (pc9821_pegc_storebuf's pair drain carries its second word on mem0_din_hi). A
-    // count of 2 on ports 1-3 is still a contract error rather than a burst: those
-    // ports have no upper payload word at all, so such a write would silently store
-    // four zero bytes at addr+4. What must not happen is a NON-port-0 caller reaching
-    // the controller's pair path without a payload; port 0 is covered by
-    // tb_pc9821_sdram_wburst and tb_pc9821_pegc_store_rate.
     if (|(wr_two[3:1] & {mem3_valid, mem2_valid, mem1_valid}))
         $fatal(1, "split_sdram_backend: port %0d issued a write with burstcount 2, but only port 0 has an upper payload word (din0_hi) -- the second dword would be written as zero",
                wr_two[3] ? 3 : wr_two[2] ? 2 : 1);

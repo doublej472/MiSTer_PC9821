@@ -17,18 +17,10 @@
 // davolume's default 128 (sdl/ini.c:704, wx/ini.cpp:237, x/ini.c:690), 20*log10(128/255) =
 // -5.99 dB. The real drive's level is still uncaptured (todo item 106).
 //
-// THE CHECKS:
-// CHK-1 CD_AUDIO_EN 1: all eight positions decode to 31 - dB/2 (Off -> 0).
-// CHK-2 every position's code is distinct (each of the eight levels is reachable once).
-// CHK-3 CD_AUDIO_EN 0: every position decodes to 0 (no CD audio, the channel stays muted).
-//
-// PASS when every position decodes to its label's code in both builds; FAIL naming the position,
-// the label and the code seen.
 
 module tb_pc9821_osd_cd_volume;
 
   // ==== DUT ====
-  // Two instances: the CD-audio build every preset ships and a build without the player.
   reg  [2:0] sel = 3'd0;
   wire [4:0] code_on;
   wire [4:0] code_off;
@@ -41,7 +33,7 @@ module tb_pc9821_osd_cd_volume;
     .ram_size_code (),
     .gdc_clock_5m  (),
     .kbd_layout_jis(),
-    .cd_volume_code(code_on)
+    .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code(code_on)
   );
 
   pc9821_osd #(.CD_AUDIO_EN(1'b0)) dut_off (
@@ -52,31 +44,28 @@ module tb_pc9821_osd_cd_volume;
     .ram_size_code (),
     .gdc_clock_5m  (),
     .kbd_layout_jis(),
-    .cd_volume_code(code_off)
+    .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code(code_off)
   );
 
   integer errors = 0;
 
   // ==== CHECKS ====
-  //   "O[66:64],CD audio volume,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;"
-  // The attenuation each position's label names, in dB; -1 marks Off.
   integer want_db [0:7];
   reg [4:0] want_code;
   reg [31:0] codes_seen;
   integer i;
 
   initial begin
-    want_db[0] = 0;    //  0 dB  <- the DEFAULT (unity, the pre-field level)
-    want_db[1] = 2;    // -2 dB
-    want_db[2] = 4;    // -4 dB
+    want_db[0] = 0;
+    want_db[1] = 2;
+    want_db[2] = 4;
     want_db[3] = 6;    // -6 dB  (NP2kai's default, davolume 128/255)
-    want_db[4] = 8;    // -8 dB
-    want_db[5] = 10;   // -10 dB
-    want_db[6] = 12;   // -12 dB
-    want_db[7] = -1;   // Off
+    want_db[4] = 8;
+    want_db[5] = 10;
+    want_db[6] = 12;
+    want_db[7] = -1;
     codes_seen = 32'd0;
 
-    // CHK-1 / CHK-2
     for (i = 0; i < 8; i = i + 1) begin
       sel = i[2:0];
       #1;
@@ -101,7 +90,6 @@ module tb_pc9821_osd_cd_volume;
       end
     end
 
-    // CHK-3
     for (i = 0; i < 8; i = i + 1) begin
       sel = i[2:0];
       #1;
@@ -119,7 +107,6 @@ module tb_pc9821_osd_cd_volume;
     else $fatal(1, "TB_PC9821_OSD_CD_VOLUME: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog: the bench is combinational and must never hang.
   initial begin
     #1_000_000;
     $fatal(1, "TB_PC9821_OSD_CD_VOLUME: TIMEOUT");

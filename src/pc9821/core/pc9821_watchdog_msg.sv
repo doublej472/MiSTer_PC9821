@@ -1,39 +1,12 @@
-// The stall-watchdog telemetry record: ONE line, one character at a time.
+// Stall-watchdog telemetry record: one LF-terminated line (no CR: a tty's ICRNL turns CR LF into two newlines).
 
-// THE SHAPE IS THE CONTRACT. One line, LF-terminated, 351 bytes, and the second-to-last
-// byte says which of three states this is. pc9821_wdg_trigger.sv selects it, pc9821_system.sv
-// substitutes it at the index below, tools/decode_telemetry.py reads this map:
-//   'W' a WEDGE: a request is OUTSTANDING and nothing COMPLETED for 200 ms. The machine stopped.
-//   'S' IDLE: no request at all for 200 ms - halted or in a long I/O wait, usually healthy.
-// 'P' the 2 s heartbeat, which a running machine emits too, so it proves NOTHING.
-// NO CARRIAGE RETURNS, AND THAT IS THE FIX FOR THE BLANK LINE: a tty's ICRNL maps CR to LF on the
-// way into a capture, so a CR LF break arrives as TWO newlines under a tty's ICRNL. A bare LF is
-// one newline under any line discipline.
-// 214 bytes are literal ROM text and 137 come from the selector below; a literal is never 0x00, so
-// the ROM's 0x00 marks a selector byte, and index 349 holds '?', the trigger's placeholder. NEW
-// FIELDS GO BEFORE T, NEVER AFTER IT: the trigger must stay the byte immediately after T=<2hex>
-// (tools/decode_telemetry.py's PATH_RE finds it there, and the '?' placeholder check compares its
-// offset to the T field's end), and appending ahead of T keeps every earlier field's index - the
-// two benches that read a field BY INDEX and this record's own coordinate check are then untouched
-// by an extension. HP (the last completed HPS block transfer's cycles) was added that way, and so
-// were the STORAGE fields: FST/FCM/FRS/FCH (the FDC's state, command, last result and sector in
-// flight, pc9821_fdc's dbg taps) and ALB/ASE (the ATA's transfer LBA and {sector_count,
-// error_reg}, pc9821_ata's dbg_lba/dbg_sec), the only devices whose failures were invisible in a
-// capture.
-//
-// THE FIELDS ARE A SNAPSHOT, taken at the report's accept (the `snap` input, shared with
-// pc9821_perf_msg/pc9821_gfx_msg): each field's digits are separate byte transfers on the same
-// paced FIFO the PRF/GFX records use, so read live they would sample different times and a carry
-// crossing between two digits of one field splices two values into a torn composite. `snap` latches every field once and the nib
-// selector reads the held copies, so the whole record is one instant however long the emission
-// waits.
 `default_nettype none
 
 module pc9821_watchdog_msg (
     input         clk,
-    input         snap,                 // one pulse at the report's accept: latch the fields
-    input  [ 8:0] idx,                  // 0..350: the message is 351 bytes, ONE record line
-    input  [15:0] cpu_cs, // W: the stall, the drive, the GDC window, the video and the ATA counters
+    input         snap,
+    input  [ 8:0] idx,
+    input  [15:0] cpu_cs,
     input  [31:0] cpu_eip,
     input  [7:0] io_debug_status,
     input         triple_fault_reset,
@@ -44,48 +17,41 @@ module pc9821_watchdog_msg (
     input  [7:0] hdd_req_cnt,
     input  [7:0] hdd_err_cnt,
     input         hdd_busy,
-    input  [31:0] hdd_hps_cycles,   // HP: the last completed HPS block transfer's cycles
+    input  [31:0] hdd_hps_cycles,
     input         vid_lit_seen,
     input  [7:0] vid_lit_cnt,
     input  [7:0] ata_dbg_state,
-    input  [31:0] ata_dbg_cmd,   // ATA: {aborts, last command, commands, reason} - all four parts
-    // ALB/ASE: the ATA's transfer context (pc9821_ata's dbg_lba/dbg_sec) - the LBA the
-    // in-flight or last transfer started at, and the task file's {sector_count, error_reg}.
+    input  [31:0] ata_dbg_cmd,
     input  [31:0] ata_dbg_lba,
     input  [15:0] ata_dbg_sec,
-    // FST/FCM/FRS/FCH: the FDC's own diagnostics (pc9821_fdc's dbg taps, through
-    // pc9821_iobus): {IRQ, DRQ, st, x_st}, the last command byte, the last result word
-    // {res0, res1, res2, exec_st0}, and the CHRN of the sector in flight.
     input  [7:0]  fdc_dbg_state,
     input  [7:0]  fdc_dbg_cmd,
     input  [31:0] fdc_dbg_result,
     input  [31:0] fdc_dbg_chrn,
     input  [3:0] io_dbg_gate,
     input         mounted_at_run,
-    input  [15:0] gdc_dbg_sad, // the GDC window the guest programmed
+    input  [15:0] gdc_dbg_sad,
     input  [7:0] gdc_dbg_pitch,
     input         gdc_dbg_col40,
     input         gdc_dbg_disp,
-    input  [7:0] kbd_dbg_events, // the keyboard chain
+    input  [7:0] kbd_dbg_events,
     input  [7:0] kbd_dbg_delivered,
     input  [7:0] kbd_dbg_rd_data,
     input  [7:0] kbd_dbg_wr_ctrl,
     input         kbd_dbg_rts,
     input         kbd_dbg_rx_en,
-    input         kbd_irq,       // reported ONCE, as IRQ
+    input         kbd_irq,
     input  [7:0] kbd_dbg_last_del,
     input  [7:0] kbd_dbg_ctrl0,
     input  [7:0] kbd_dbg_ctrl1,
-    input  [7:0] irq_dbg_imr, // the interrupt chain
+    input  [7:0] irq_dbg_imr,
     input  [7:0] irq_dbg_irr,
     input  [7:0] irq_dbg_isr,
     input  [7:0] inta_din,
-    input  [7:0] cpu_irq_state,  // CPU: {IF, 5'b0, INTR, 1'b0}; the CPU exports no other interrupt state
+    input  [7:0] cpu_irq_state,
     input  [7:0] inta_count,
-    input  [15:0] artic_hi,        // U: the ARTIC counter's upper half, the value the firmware polls
+    input  [15:0] artic_hi,
     input  [7:0] io_itf_stage,
-    // IO/DR/IV: the most recent I/O access, latched by pc9821_iobus so a freeze loop's polled
-    // port is in the capture.
     input  [15:0] last_io_addr,
     input  [ 7:0] last_io_data,
     input         last_io_rd,
@@ -93,17 +59,12 @@ module pc9821_watchdog_msg (
     output reg [7:0] ch
 );
 
-    /* verilator lint_off WIDTHEXPAND */   // a 4-bit nibble is zero-extended to add an ASCII base; the sum IS the character
+    /* verilator lint_off WIDTHEXPAND */
     function [7:0] wdg_hc(input [3:0] n);
         wdg_hc = (n < 4'd10) ? (8'h30 + n) : (8'h37 + n);
     endfunction
     /* verilator lint_on WIDTHEXPAND */
 
-    // THE RECORD'S FIELDS ARE ONE INSTANT (see the header): `snap` latches every diagnostic
-    // field once, at the report's accept, and the nib selector below reads the held copies - one
-    // instant for every field's digits however long the paced emission waits. A record is only
-    // read after its snap (pc9821_dbg_record starts emitting the cycle after the trigger's
-    // `start`, which IS the snap), so the copies need no reset; the benches snap first too.
     reg [15:0] cpu_cs_q, gdc_dbg_sad_q, artic_hi_q, last_io_addr_q;
     reg [31:0] cpu_eip_q, hdd_capacity_q, hdd_hps_cycles_q, ata_dbg_cmd_q;
     reg  [7:0] io_debug_status_q, vid_frame_cnt_q, hdd_req_cnt_q, hdd_err_cnt_q,
@@ -149,17 +110,6 @@ module pc9821_watchdog_msg (
         end
     end
 
-    // The message, byte for byte, in one literal run: the table is generated from the layout
-    // tools/decode_telemetry.py is written against, so a moved field shows as a decoder mismatch
-    // rather than as a silently shifted capture. A field byte is 8'h00 here (the nib selector below
-    // fills it); no literal byte is 0x00, so the marker is unambiguous. 512 deep, not 351: the index
-    // is 9 bits (`msg[idx[8:0]]`), so Quartus derives a 512-word memory and reports that the
-    // 351-word image does not match it; the table is declared as the index space it is addressed
-    // with, and entries above 350 are never read (idx is 0..350 by contract -
-    // pc9821_dbg_record.sv's WDG_MSG_LAST is 350 and the read is guarded).
-    // THE TABLE IS LUTs BECAUSE THE READ IS ASYNCHRONOUS - measured, not assumed. Quartus names
-    // the cause itself (Info 276007, "uninferred due to asynchronous read logic") and no
-    // ramstyle changes it (three shapes were priced).
     reg [7:0] msg [0:511];
     initial begin
         msg[  0] = "W";  msg[  1] = " ";  msg[  2] = "C";  msg[  3] = "S";
@@ -252,22 +202,12 @@ module pc9821_watchdog_msg (
         msg[348] = 8'h00;  msg[349] = "?";  msg[350] = 8'h0A;
     end
 
-    // An indexed read of the ROM, and a default arm (8'h00) for an index
-    // outside the message (the watchdog never produces one; the bench checks
-    // that it answers NUL).
     reg [7:0] lit;
     always @* begin
         if (idx > 16'd350) lit = 8'h00;
         else               lit = msg[idx[8:0]];
     end
 
-    // The selector and the ONE decoder. The 137 field bytes are, without exception, wdg_hc() of one
-    // nibble: a hex digit of a field, or a one-bit flag as the nibble {3'b000, flag} (rendered
-    // "0"/"1"). So this case picks the nibble each index formats and wdg_hc below -- called once --
-    // decodes it, so the byte map needs no per-byte wdg_hc() copies. An index
-    // absent here is literal (`lit` answers) or past the message. Index 349 is the trigger, the ROM
-    // '?' at msg[349] that pc9821_dbg_record.sv substitutes the report path byte into (the
-    // WDG_TRIG_IDX compare in its byte mux), not a field of this formatter's.
     reg [3:0] nib;
     always @* begin
         case (idx)
@@ -413,8 +353,8 @@ module pc9821_watchdog_msg (
     end
 
     always @* begin
-        if (idx > 16'd350)     ch = 8'h00;   // past the message: NUL, the arm this case replaced
-        else if (lit != 8'h00) ch = lit;     // a literal byte (a field byte is 0x00 in the ROM)
+        if (idx > 16'd350)     ch = 8'h00;
+        else if (lit != 8'h00) ch = lit;
         else                   ch = wdg_hc(nib);
     end
 

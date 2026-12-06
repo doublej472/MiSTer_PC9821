@@ -1,49 +1,15 @@
 #!/usr/bin/env python3
 """Every PAIR of memory routes that could act on one request must be named.
 
-pc9821_memory_subsystem.sv arbitrates its routes onto one shared backend, and the checks
-that catch two of them acting on one request are hand-written lists of PAIRS:
+pc9821_memory_subsystem.sv arbitrates its routes onto one shared backend; the checks that catch two
+routes acting on one request are hand-written lists of pairs, and a pair missing from a disjunction
+is invisible. This derives the C(n,2) pair set per vocabulary and fails on any pair not named:
 
-    if ((win_cpu_ready && open_cpu_ready) || ... )
-        $fatal(1, "PC9821 multiple memory routes accepted one request");
+  RESPONDERS       win/open/gvram/peg/map, signals <route>_cpu_ready / _cpu_resp_valid: 10 pairs
+  ADDRESS ROUTES   tram/cg_win/open/gvram/peg_reg overlap pairs plus map against each: 15 pairs
 
-A hand-written C(n,2) list is exactly the kind of thing that loses one, and losing one is
-invisible: the check still exists, the gate still passes, and it simply cannot see the one
-event it was written for.
-
-That has already happened here. The word form of the response check named all ten pairs;
-the line form named nine, missing `gvram && map`. Nothing in the tree could see the
-omission, because a missing term in a disjunction is not a failure - it is a smaller
-disjunction. (The line form itself is gone as of P3: a cache-line fill is four word beats
-answered on the routes' own `<route>_cpu_resp_valid`, so there is one response vocabulary
-and this check holds the two lists it still has - accept and word response.)
-
-TWO VOCABULARIES, because the merge of pc9821_tram_bridge and pc9821_cg_window into
-pc9821_window_responder changed what a "route" is at each level:
-
-  RESPONDERS - the modules that can ANSWER one request. Their signals are
-    <route>_cpu_ready / _cpu_resp_valid (a line read's beats are the word responses, so
-    there is no separate line signal). The TRAM bridge and the CG byte window are ONE
-    responder now (the same byte walk, and the route select guarantees they are never in
-    flight together), and the PEGC register file is a route of its own, so this is FIVE
-    routes: win/open/gvram/peg/map, C(5,2) = 10 pairs. Their lists are the accept and
-    respond checks.
-
-  ADDRESS ROUTES - the one-hot select side of the memory map. SIX routes, so the pair
-    contract is C(6,2) = 15: the route-overlap check names the pairs among
-    tram/cg_win/open/gvram/peg_reg, and the map-under-another-owner check names map against
-    each of them. This half is NOT optional after the merge - sharing one responder gives the
-    two windows a NEW way to be wrong, an address that selects both would hand one engine two
-    routes - so the tool checks it too rather than quietly dropping a route.
-
-Both vocabularies are named by their SIGNAL name per route rather than by a suffix
-convention, so a rename is a failure here instead of a silently smaller count.
-
-How a pair is "named": the check's condition is a disjunction of conjunctions. A pair (A,B)
-is covered if some term holds A's and B's signals as its CONJUNCTS - either directly as
-`A && B`, or through `A && (B || C)`, whose group is a set of alternatives and so names
-(A,B) and (A,C) but not (B,C). This walks that structure rather than counting terms or
-restating the text, so a grouped term and separate terms are treated the same way.
+A pair (A,B) is named by a term holding both as conjuncts: `A && B`, or `A && (B || C)`, which
+names (A,B) and (A,C) but not (B,C).
 
 Run: python3 tools/check_route_pairs.py [--selftest]
 """
@@ -52,27 +18,13 @@ import pathlib
 import re
 import sys
 
-# Anchored to the tool, not to the caller's cwd: a bare relative path made the check read
-# whatever happened to be here, and print a traceback instead of usage when run from
-# anywhere but the tree root. A check that only works from one directory is a check that is
-# not run.
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = ROOT / "src/pc9821/core/pc9821_memory_subsystem.sv"
 
-# The five modules that can ANSWER one request, as the prefix their signals carry. The TRAM
-# bridge and the CG window share the `win` prefix because they are one responder; the PEGC
-# register file's route is `peg` (pc9821_pegc).
 RESP_ROUTES = ["win", "open", "gvram", "peg", "map"]
-# A route's line response is its word response now (P3 deleted the 128-bit line form), so
-# there are two lists per route, not three.
 RESP_SUFFIXES = ["_cpu_ready", "_cpu_resp_valid"]
-# Signals that carry a responder suffix but are not responders of this level: the GRCG and the
-# EGC answer the GVRAM datapath (pc9821_gvram_arb's grcg_cpu_* / egc_cpu_* ports), whose own
-# answer is the `gvram` route. Anything else with the suffix is a route this check must know.
 NOT_RESP_ROUTES = {"grcg", "egc"}
 
-# The six ADDRESS routes, as the signal each is named by in its own pair lists. `map` is the
-# mapper's live request (its select is the complement, so it has no `<route>_select`).
 SELECT_SIGNALS = {
     "tram":    "tram_select",
     "cg_win":  "cg_win_select",
@@ -105,15 +57,7 @@ def split_top(text: str, sep: str) -> list:
 
 
 def assertion_region(text: str) -> str:
-    """The trailing `ifdef VERILATOR block, comments stripped, where every route check lives.
-
-    Starting from the LAST marker matters: the file has two VERILATOR blocks, and the
-    route-isolation checks are in the second one. Scoping also keeps a condition in the
-    ordinary RTL from being mistaken for a check, and stripping comments matters for the
-    same reason it always does here -- a comment sitting inside a disjunction becomes part
-    of the term text, and one that wraps a whole conjunction in parentheses defeats the
-    conjunct/alternative reading below.
-    """
+    """The trailing `ifdef VERILATOR block, comments stripped, where every route check lives."""
     at = text.rfind("`ifdef VERILATOR")
     region = text[at:] if at >= 0 else text
     region = re.sub(r"/\*.*?\*/", " ", region, flags=re.S)
@@ -135,13 +79,7 @@ def statement_after(text: str, at: int) -> str:
 
 
 def all_conditions(text: str, fatal_only: bool = True) -> list:
-    """Every paren-balanced `if (...)` condition in text, in source order.
-
-    The check bodies contain $display calls whose parentheses defeat a regex, so this
-    balances from each `if (` instead. With fatal_only (the default) only a CHECK counts: a
-    condition whose statement is `$fatal`. Any other `if` in the region (a counter, a trace
-    print) is not a check, and a pair it happens to mention is not a pair any check can see.
-    """
+    """Every paren-balanced `if (...)` condition in text; with fatal_only, only those whose statement is `$fatal`."""
     out = []
     for m in re.finditer(r"\bif \(", text):
         open_paren = m.end() - 1
@@ -160,12 +98,7 @@ def all_conditions(text: str, fatal_only: bool = True) -> list:
 
 
 def enclosing_condition(text: str, token: str) -> str | None:
-    """The last `if (...)` condition that mentions token.
-
-    The route signals appear first in the INSTANCES above the checks, so walking back to
-    the nearest `if (` finds the wrong thing; taking the LAST match, inside the assertion
-    region, finds the check.
-    """
+    """The last `if (...)` condition that mentions token."""
     found = [c for c in all_conditions(text) if token in c]
     return found[-1] if found else None
 
@@ -185,16 +118,7 @@ def routes_in(term: str, signals: dict) -> set:
 
 
 def covered_pairs(cond: str, signals: dict) -> set:
-    """Pairs of routes this condition can see, for one signal vocabulary.
-
-    A term is a conjunction that may hold a disjunctive GROUP, and the two name DIFFERENT
-    things: `A && B` names the pair (A,B); `A && (B || C)` names the pairs (A,B) and (A,C)
-    and NOT (B,C) -- B and C are alternatives there, never both. Expanding a group into
-    intra-group pairs (which a first version of this did) makes a grouped term cover
-    everything in it at once, and the check then passes on any subset: measured here, that
-    alone covered all ten address-route pairs from the single map-under-owner term, so
-    deleting a real pair term still passed.
-    """
+    """Pairs of routes this condition can see, for one signal vocabulary."""
     pairs = set()
     for term in split_top(cond, "||"):
         t = strip_outer(term)
@@ -202,8 +126,6 @@ def covered_pairs(cond: str, signals: dict) -> set:
             continue
         groups = [routes_in(g, signals) for g in re.findall(r"\(([^()]*)\)", t)
                   if "||" in g]
-        # the names OUTSIDE the disjunctive groups: a group's contents are alternatives,
-        # not conjuncts, so only the groups are blanked out
         top_text = t
         for g in re.findall(r"\(([^()]*)\)", t):
             if "||" in g:
@@ -239,7 +161,6 @@ def check(text: str) -> int:
     region = assertion_region(text)
     problems = []
 
-    # ---- the four responders: the accept / respond / respond-line pair lists ----
     for suffix in RESP_SUFFIXES:
         seen = {m for m in re.findall(r"\b([a-z_]+)" + re.escape(suffix) + r"\b", text)
                 if m not in NOT_RESP_ROUTES}
@@ -264,7 +185,6 @@ def check(text: str) -> int:
         else:
             print(f"  responder {label:14s} names all {len(all_pairs(RESP_ROUTES))} route pairs")
 
-    # ---- the five address routes: the select-side pair lists ----
     absent = [s for s in SELECT_SIGNALS.values() if not re.search(r"\b" + s + r"\b", text)]
     if absent:
         problems.append(f"address routes: select signal(s) {absent} not present at all")
@@ -311,10 +231,8 @@ def selftest() -> int:
 
     assert verdict(text) == 0, "the unmodified source must pass"
     at = text.rfind("`ifdef VERILATOR")
-    # a new responder whose name shares no prefix with a known one
     assert verdict(text[:at] + "  wire xyz_cpu_ready, xyz_cpu_resp_valid;\n" + text[at:]) == 1, \
         "a new route with a new name must fail"
-    # a select pair dropped from the overlap check, but mentioned by a non-$fatal `if`
     drop = "(peg_reg_select && gvram_select))"
     assert drop in text, "selftest anchor moved: re-point it"
     cut = text.replace(drop, "1'b0)", 1)

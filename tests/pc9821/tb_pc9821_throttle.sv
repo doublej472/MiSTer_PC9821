@@ -4,21 +4,6 @@
 // TB_PC9821_THROTTLE:
 // The OSD CPU Speed throttle slows the CPU and only the CPU, through the real CPU, bridge, memory and I/O path: at 8 MHz and at 1 MHz a 4096-iteration DEC/JNZ takes the clock ratio times its full-speed time (within 3%), a 12288-dword REP STOSD takes at least one throttled CPU edge per dword (the throttle acts inside the REP, which an instruction-boundary throttle cannot), every timed interval (the REP STOSD and the DEC/JNZ) is its CPU-edge count at the rate the OSD label names (8000 and 1000 kHz, hard-coded from CONF_STR, not read from cpu_throttle's rate table), and the guest's architectural results - a data-dependent checksum over the region re-read after a whole-L1 flush, and the region itself - are identical at every setting, with a CPU reset, an I/O read, burst line fills, the 0x043F flush and an INTA all crossing the gated-clock bridge on the way; and at every setting an IRQ0 the 8259 raises a few platform cycles after it acknowledges IRQ2 (its INT low for less than one throttled CPU clock) is still taken once the IRQ2 handler's IRET sets IF (a 486 samples INTR as a level, so INTR need not be seen low between two requests).
 
-// The guest is tests/pc9821/throttle_guest.s (its POST codes are listed there). Each run is a
-// platform reset with a new cpu_speed_sel; RAM survives it, as on an OSD reset. The expected
-// ratios come from the platform clock and the rate each OSD label names (8 MHz, 1 MHz:
-// hard-coded below from CONF_STR, not read from cpu_throttle's rate table), not from a
-// measurement of this RTL; the architectural results are compared against the full-speed run
-// of the same guest.
-//
-// CAN FAIL, proven by hand: this tier is outside tools/bench.py, so tools/mutate_bench.py cannot
-// run it and tests/pc9821/mutations.json holds no entry for it. The proof was a copy of the tree
-// (`git archive HEAD` into .build/) with src/z486/cpu_throttle.sv's `4'd11: rate_khz = 1000;`
-// changed to 1250, run through tests/pc9821/run_throttle.sh: it FAILS with three errors (the
-// 1 MHz DEC/JNZ ran 39.971x its full-speed time against the label's 50.000x, and both the REP
-// STOSD and the DEC/JNZ edge counts miss the requested rate). Repeat it the same way after
-// changing this bench: one build plus about 130 s of simulation.
-
 module tb_pc9821_throttle;
   localparam integer SYS_HZ  = 50_000_000;
   localparam integer SYS_KHZ = SYS_HZ / 1000;
@@ -56,7 +41,7 @@ module tb_pc9821_throttle;
       .SYS_FREQ(SYS_HZ), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .CDROM_EN(1'b1), .CDROM_AUDIO_EN(1'b1)
   ) dut (
-      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc),
+      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0),
       .ext_mem_busy(1'b0),
       .ext_mem0_addr(ext_mem0_addr), .ext_mem0_din(ext_mem0_din),
       .ext_mem0_dout(ext_mem0_dout), .ext_mem0_resp_valid(ext_mem0_resp_valid),
@@ -76,7 +61,6 @@ module tb_pc9821_throttle;
       .video_hsync(video_hsync), .video_vsync(video_vsync),
       .video_r(video_r), .video_g(video_g), .video_b(video_b)
   );
-  // The real-timing backend the boot tier uses (6 cycles accept-to-data, 3-cycle write busy).
   sdram_backend_model #(
       .ACCEPT_TO_RESP(4), .WRITE_BUSY(3), .LINE_RESP(0), .WORDS_LOG2(24)
   ) u_mem (
@@ -100,7 +84,6 @@ module tb_pc9821_throttle;
     end
   endtask
 
-  // Per-run measurements, keyed on the guest's POST codes.
   integer t_c0, t_c1, t_c2, e_c0, e_c1, e_c2;
   integer ce_count = 0;
   reg seen_c8, seen_c4, seen_c5, seen_cf;
@@ -120,17 +103,9 @@ module tb_pc9821_throttle;
   end
 
   // ==== THE RE-REQUEST LEG ====
-  // The guest's POST C6 arms it: IR0 (the PIT's out0 into the master's IR0) is held low,
-  // and RR_GAP platform cycles after the master acknowledges IRQ2 it is raised (a rising
-  // edge, so the edge-triggered master latches IRQ0). The master's INT drops at that
-  // acknowledge and returns for IRQ0, which outranks the in-service IRQ2, RR_GAP cycles
-  // later - shorter than one CPU clock period at 8 MHz and 1 MHz (6.25 and 50 platform
-  // cycles at 50 MHz). The CPU must then acknowledge IRQ0 once the IRQ2 handler's IRET sets
-  // IF; if it has not within RR_LIMIT platform cycles the run is the wedge: INTR high with
-  // IF set and no INTA ever started.
   localparam integer RR_GAP   = 3;
   localparam integer RR_LIMIT = 4_000_000;
-  integer rr_state = 0;   // 0 idle, 1 armed, 2 gap, 3 raised (waiting for IRQ0 in service), 4 done
+  integer rr_state = 0;
   integer rr_count = 0;
   always @(posedge clk_sys) begin
     if (reset) begin
@@ -170,18 +145,13 @@ module tb_pc9821_throttle;
   end
 
   function automatic integer rate_khz(input [3:0] sel);
-    // The rate each OSD list position NAMES, hard-coded from its label in z486_mister.sv's
-    // CONF_STR (`"O[17:14],CPU Speed,Full,33 MHz,25 MHz,16 MHz,12 MHz,8 MHz,...,1 MHz,..."`:
-    // position 5 = "8 MHz", position 11 = "1 MHz") - NOT read out of cpu_throttle's own
-    // rate_khz table, so a wrong entry there fails here instead of moving the expectation.
     case (sel)
       4'd5:    rate_khz = 8000;
       4'd11:   rate_khz = 1000;
-      default: rate_khz = SYS_KHZ;   // Full (the only other position this bench runs)
+      default: rate_khz = SYS_KHZ;
     endcase
   endfunction
 
-  // The architectural results of a run.
   reg [31:0] checksum [0:2];
   reg [31:0] region_hash [0:2];
   integer rep_t [0:2], loop_t [0:2], rep_e [0:2], loop_e [0:2];
@@ -213,7 +183,7 @@ module tb_pc9821_throttle;
       if (!seen_c4) $fatal(1, "speed %0d: no interrupt was taken", sel);
       if (!seen_c5 || rr_state != 4) $fatal(1, "speed %0d: the re-request leg did not complete (IRQ0 after the IRQ2 acknowledge)", sel);
       if (t_c0 < 0 || t_c1 < 0 || t_c2 < 0) $fatal(1, "speed %0d: a timing marker is missing", sel);
-      repeat (2000) @(posedge clk_sys);   // the last stores drain to the backend
+      repeat (2000) @(posedge clk_sys);
       rep_t[idx]  = t_c1 - t_c0;  rep_e[idx]  = e_c1 - e_c0;
       loop_t[idx] = t_c2 - t_c1;  loop_e[idx] = e_c2 - e_c1;
       checksum[idx] = u_mem.mem[32'h0610 >> 2];
@@ -227,9 +197,6 @@ module tb_pc9821_throttle;
     end
   endtask
 
-  // Debug aids, none of them a verdict: +BUSTRACE prints the bridge's events at speed
-  // +BUSTRACE_SEL (default 11), +ONLY_SLOW runs the 1 MHz leg alone, +BUDGET=<n> shortens the
-  // per-run cycle bound.
   reg bustrace = 1'b0;
   integer bustrace_sel = 11, bustrace_n = 0;
   always @(posedge clk_sys)
@@ -257,6 +224,7 @@ module tb_pc9821_throttle;
       send_word(run_i * 2, pack_words[run_i]);
     for (run_i = 0; run_i < 2048; run_i = run_i + 1)
       send_word(27'h0030000 + run_i * 2, pack_words[17'h18000 + run_i]);
+    send_word(27'h00F_FFFE, 16'hFFFF);
     ioctl_download = 0;
     begin : wait_for_pack
       integer pack_poll = 0;
@@ -271,9 +239,9 @@ module tb_pc9821_throttle;
       do_run(2, 4'd11);
       $fatal(1, "+ONLY_SLOW is a debug run, not a verdict");
     end
-    do_run(0, 4'd0);    // Full
-    do_run(1, 4'd5);    // 8 MHz
-    do_run(2, 4'd11);   // 1 MHz
+    do_run(0, 4'd0);
+    do_run(1, 4'd5);
+    do_run(2, 4'd11);
 
     if (rep_e[0] != rep_t[0] || loop_e[0] != loop_t[0]) begin
       $display("FAIL: at Full the CPU missed an edge (cpu_ce was not constant 1)");
@@ -294,8 +262,6 @@ module tb_pc9821_throttle;
                  sel_of[run_i], rep_t[run_i], $rtoi(N_DWORDS * want));
         errors = errors + 1;
       end
-      // Each interval is its CPU-edge count at the selected rate (the rate generator's
-      // Bresenham spread, measured from the edges the CPU actually got).
       edge_t = real'(rep_e[run_i]) * want;
       if (edge_t < real'(rep_t[run_i]) * 0.99 || edge_t > real'(rep_t[run_i]) * 1.01) begin
         $display("FAIL: speed %0d: %0d CPU edges in %0d clk is not the requested rate", sel_of[run_i], rep_e[run_i], rep_t[run_i]);

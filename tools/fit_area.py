@@ -69,7 +69,6 @@ MAP_ROWS = (
     ("map_aluts", r"Combinational ALUT usage for logic"),
     ("map_regs", r"Dedicated logic registers"),
 )
-# The metrics in print order. The psyn_* are derived (fit minus map).
 METRICS = ("map_alms", "map_aluts", "map_regs", "alms_needed", "psyn_alms", "psyn_aluts",
            "psyn_regs", "labs", "alms_placed", "alms_dense", "alms_unavail", "fit_aluts",
            "route_thru", "fit_regs")
@@ -395,7 +394,6 @@ def cmd_survey(args) -> int:
     return 0
 
 
-# ---------------------------------------------------------------- selftest ----
 
 def _plant(root: Path, name: str, alms: int, map_alms: int, rtl: str, extra_entity: int = 0) -> Path:
     of = root / name / "output_files"
@@ -464,7 +462,7 @@ def selftest() -> int:
         _plant(root / "base", "seed002", 37447, 35536, "aaaa")
         _plant(root / "cand", "seed001", 37100, 35300, "bbbb", extra_entity=7)
         _plant(root / "cand", "seed002", 37200, 35300, "bbbb", extra_entity=7)
-        (root / "cand" / "seed003").mkdir()          # a crashed seed: no output_files
+        (root / "cand" / "seed003").mkdir()
         r = fit_area(b1, entities=True)
         assert r["alms_needed"] == 37347 and r["map_alms"] == 35536, r
         assert r["psyn_alms"] == 37347 - 35536, r
@@ -487,13 +485,11 @@ def selftest() -> int:
         assert ent["|sys_top|kbd:kbd"] == 7, ent
         ent = {n: d for n, _, _, d, _ in entity_deltas(base, cand, "map_entities", "aluts", 2)}
         assert ent["|sys_top|kbd:kbd"] == -7, ent
-        # Depth filter: depth 1 excludes the kbd node.
         assert all(n.count("|") <= 1 for n, *_ in entity_deltas(base, cand, "fit_entities",
                                                                  "alms", 1))
         sv = survey(base + cand)
         assert sv["map_alms"][0] == 0.0 and sv["map_alms"][1] == 2, sv
         assert abs(sv["alms_needed"][0] - statistics.stdev([37347, 37447])) < 1e-9, sv
-        # A planted mixed side must be visible: map_alms not constant.
         _plant(root / "mixed", "seed001", 37347, 35536, "aaaa")
         _plant(root / "mixed", "seed002", 37347, 35000, "cccc")
         mixed, _ = side([root / "mixed"])

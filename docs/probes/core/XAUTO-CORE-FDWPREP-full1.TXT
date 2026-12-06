@@ -1,0 +1,5 @@
+FDWRITE v1 - write a .FDW floppy image through the DISK BIOS
+image SCRATCH.FDW: 20 tracks -> drive 1 (DA/UA 90), format + write + verify
+SENSE AH=01
+C00 H0 MFM 8x1024 [format AH=70 (write protected)] [format AH=70 (write protected)] [format AH=70 (write protected)] 
+STOP: 3 attempts failed on track 0 (C = track/2, H = track&1). Use a different disk; if every disk fails, note the AH code.

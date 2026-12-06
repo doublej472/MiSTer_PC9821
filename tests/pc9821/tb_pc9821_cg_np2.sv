@@ -1,35 +1,21 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The character generator's class table and page mapping are swept against NP2kai's own decoder -- io/cgrom.c cgwindowset (:11-53) for the 0xA4000 window and cgrom_ia9 (:189-226) for port 0xA9 -- over every one-byte code and a two-byte set that crosses each class boundary, using a font image that TAGS each byte with the class and row it came from, so the byte a read returns names the class and page the RTL chose; every agreement is asserted and every divergence is printed with its exact code, page and the NP2kai rule it breaks; The 20 configuration cells (the software-DIP record at store 0x810..0x81D and the six CPU/size cells) are a SANCTIONED divergence from NP2kai's writable-fontrom model (a deliberate requirement): NP2kai's cgwindowset/cgrom_ia9 answer a tagged store there, while the machine's battery-backed cells survive writes - the Xa7C9W runtime capture holds the record intact after its boot's stage-1A KANJI wipe (qemu-pc98 roms/pc98bios/memsw.inc), a machine capture that outranks the software reference - and the core models that as a static read-only view with a transient write-through read echo. A sweep read of one of those cells must answer the configuration byte captured after the tagged load (the transient read echo, cleared at the `out 0xF0` re-POST), and that check replaces the class check there; the cell VALUES are pinned against the dumps in tb_pc9821_cg_read_path. the window's only gate is the 0xA4000 address decode (port 0x53E is a read-only strap and the window-0 bank cannot move a 0xA4000 access), and the 16x16 JIS fetch is pinned to its FONT.ROM block (0x7C20 for code 0x4109, 0xCC20 for 0x2110).
-//
-// The character generator's class table and page mapping are swept against NP2kai's own decoder -- io/cgrom.c cgwindowset (:11-53) for the 0xA4000 window and cgrom_ia9 (:189-226) for port 0xA9 -- over every one-byte code and a two-byte set that crosses each class boundary, using a font image that TAGS each byte with the class and row it came from, so the byte a read returns names the class and page the RTL chose; every agreement is asserted and every divergence is printed with its exact code, page and the NP2kai rule it breaks, and the divergence set is PINNED AT ZERO so any departure fails - the pre-fix RTL diverged on the overlap codes with low byte 0x09-0x0B/0x89-0x8B (the port's masked ver0.78 test where cgrom_ia9:197 tests the full low byte, and the window's one-byte branch where cgwindowset:21-25 is the ANK page); the window's only gate is the 0xA4000 address decode (port 0x53E is a read-only strap and the window-0 bank cannot move a 0xA4000 access), and the 16x16 JIS fetch is pinned to its FONT.ROM block (0x7C20 for code 0x4109, 0xCC20 for 0x2110).
+// The character generator's class table and page mapping are swept against NP2kai's own decoder -- io/cgrom.c cgwindowset (:11-53) for the 0xA4000 window and cgrom_ia9 (:189-226) for port 0xA9 -- over every one-byte code and a two-byte set that crosses each class boundary, using a font image that TAGS each byte with the class and row it came from, so the byte a read returns names the class and page the RTL chose; every agreement is asserted and every divergence is printed with its exact code, page and the NP2kai rule it breaks; The 20 configuration cells (the software-DIP record at store 0x810..0x81D and the six CPU/size cells) are a SANCTIONED divergence from NP2kai's writable-fontrom model (a deliberate requirement): NP2kai's cgwindowset/cgrom_ia9 answer a tagged store there, while the machine's battery-backed cells survive writes - the Xa7C9W runtime capture holds the record intact after its boot's stage-1A KANJI wipe (qemu-pc98 roms/pc98bios/memsw.inc), a machine capture that outranks the software reference - and the core models that as a static read-only view with a transient write-through read echo. A sweep read of one of those cells must answer the configuration byte captured after the tagged load (the transient read echo, cleared at the `out 0xF0` re-POST), and that check replaces the class check there; the cell VALUES are pinned against the dumps in tb_pc9821_cg_read_path. the window's only gate is the 0xA4000 address decode (port 0x53E is a read-only strap and the window-0 bank cannot move a 0xA4000 access), and the 16x16 JIS fetch is pinned to its FONT.ROM block (0x7C20 for code 0x4109, 0xCC20 for 0x2110). The decoder's class is overridden in two places: a one-byte code 0x09-0x0B reads the ANK class through port 0xA9, as the Xe10 does (docs/probes/XE10CG3-XE10-CG.TXT:731 `CGX 0009 P20=0461 P00=0461`, :875 and :923 alike), where NP2kai reads its zeroed slot; and a two-byte code in rows 0x5D-0x7F, past FONT.ROM's last row 0x5C, reads 0x00 through both, NP2kai's zeroed fontrom there (font/fontv98.c copies rows to 0x5C).
 
 `default_nettype none
-
-// The timing tasks below carry the `no_inline_task` Verilator metacomment so each is
-// compiled ONCE rather than one copy per call site: the unrolled one-byte + two-byte
-// sweep calls check_code ~96 times, and inlining its whole check_window/check_port/
-// write_io/mem_read chain at every site emitted ~235 MB of C++ (~270 s to compile).
-// With the metacomments the same sweep compiles to ~2.2 MB (~14 s). The tasks touch
-// module-level tb regs and DUT nets through the same vlSelf pointer the inlined form
-// used (tools/bench.py waives IMPURE for this), and every case is still compared
-// byte-for-byte against NP2kai.
 
 module tb_pc9821_cg_np2;
   reg clk_sys = 0;
   always #10 clk_sys = ~clk_sys;
   reg reset = 1;
 
-  // ---- memory subsystem controls --------------------------------------
   reg [3:0] top_bank = 4'd8;
   reg ide_rom_enable = 0;
   reg bios_ram_gate = 0;
   reg [7:0] win0_sel = 8'h08;
-  // 0x043B bit 2, the 15-16 MiB system-space window. The machine's reset value is ON,
-  // so these benches drive the same state the card comes up in.
   reg  sys16m_en = 1'b1;
-  reg [31:0] pack_base = 32'h01F8_0000;
+  reg [31:0] pack_base = 32'h0200_0000;
   reg [31:0] guest_ram_bytes = 32'h0200_0000;
   reg gvram_access_page = 0;
   reg ioctl_download = 0, ioctl_wr = 0;
@@ -53,13 +39,11 @@ module tb_pc9821_cg_np2;
   wire [7:0] tram_din, tram_dout;
   wire tram_we;
 
-  // CG byte channel between the subsystem's window responder and the GDC.
   wire [4:0] cg_win_byte_sel;
   wire cg_win_rd;
   wire [7:0] cg_win_dout, cg_win_din;
   wire cg_win_we;
 
-  // Glyph fetch: the GDC's request, and the SDRAM's second port behind it.
   wire [18:0] font_req_addr;
   wire font_req, font_word_valid;
   wire [31:0] font_word_data;
@@ -70,7 +54,6 @@ module tb_pc9821_cg_np2;
   reg fmem_ready = 1, fmem_resp_valid = 0;
   reg [31:0] fmem_dout = 32'd0;
 
-  // Backend (SDRAM port 0) stub: the CPU's memory, unused here.
   wire [31:0] mem_addr, mem_din, mem_din_hi;
   reg [31:0] mem_dout = 32'hDEAD_BEEF;
   reg [127:0] mem_line_dout = 128'h0123_4567_89AB_CDEF_FEDC_BA98_7654_3210;
@@ -79,18 +62,10 @@ module tb_pc9821_cg_np2;
   wire mem_line_read, mem_valid, mem_write;
   reg mem_ready = 1, mem_resp_valid = 0, mem_line_resp_valid = 0;
 
-  // ---- the pack's TAGGED font model -----------------------------------
-  // Every JIS byte the fetch can ask for answers 0x20 + block-byte-index (0x20..0x2F left
-  // half, 0x30..0x3F right half of the 32-byte block), so a read byte names the half AND row
-  // it came from no matter what code the class table sent there; the ANK 4 KiB slice is
-  // loaded separately through the pack's ANK window with 0x90+row. The gaiji store, loaded by
-  // the bench's own 0xA9 writes, is 0x60+row. The three ranges are disjoint, so a read byte
-  // names the class, the half and the row.
   localparam [31:0] FONT_PACK_OFFSET = 32'h0008_0000;
   function automatic [7:0] font_byte(input [18:0] off);
     font_byte = 8'h20 + {3'b0, off[4:0]};
   endfunction
-  // ANK slice byte at byte-address A: word A>>1, byte A[0].
   function automatic [7:0] ank_byte(input [11:0] a);
     ank_byte = 8'h90 + {4'b0, a[3:0]};
   endfunction
@@ -98,10 +73,6 @@ module tb_pc9821_cg_np2;
   wire [31:0] fmem_font = fmem_addr - (pack_base + FONT_PACK_OFFSET);
   wire [18:0] fmem_off  = fmem_font[18:0];
 
-  // A burst's response is a STREAM: `fmem_burstcount` dwords, one resp_valid per dword in
-  // address order, the first the cycle after accept. This is the SDRAM's own shape (one
-  // dword per clk_sys) and the contract the font port now relies on for its 8-dword glyph
-  // fetch; a single-dword responder would leave the eighth beat owed forever.
   reg        fmem_stream = 1'b0;
   reg  [7:0] fmem_left   = 8'd0;
   reg [18:0] fmem_off_q  = 19'd0;
@@ -125,9 +96,6 @@ module tb_pc9821_cg_np2;
   end
 
   // ==== DUT ====
-  // Two blocks, wired exactly as pc9821_system.sv wires them.
-  // The GVRAM datapath's ports: the GRCG's device-bus bytes, and the
-  // scanout's read side. Unused here, but the instantiation needs them.
   reg        grcg_we = 0;
   reg  [7:0] grcg_addr = 0;
   reg  [7:0] grcg_din = 0;
@@ -141,8 +109,6 @@ module tb_pc9821_cg_np2;
   wire [31:0] line_data;
   wire        line_sel;
   wire        line_ready;
-  // The 16-colour select (port 0x6A FF2 num 0): 0 = the digital mode the machine resets to,
-  // where 0xE0000-0xE7FFF is open bus (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b0;
 
   pc9821_memory_subsystem dut_mem (
@@ -190,7 +156,6 @@ module tb_pc9821_cg_np2;
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready)
   );
 
-  // ---- GDC owning the class table, the stores and port 0xA9 -------------
   reg io_wr = 0, io_rd = 0;
   reg [7:0] io_addr = 0, io_din = 0;
   wire [7:0] io_dout;
@@ -202,15 +167,12 @@ module tb_pc9821_cg_np2;
   wire dbg_col40, dbg_disp;
   wire v_hs, v_vs, v_de;
 
-  // The configuration-image seed: a 32 MiB OSD selection, which is the size the tier and the
-  // card's own default both use. The values asserted below are the firmware's own decoder
-  // inverses for that size.
   reg [6:0] cfg_ram_mib = 7'd32;
   reg       cfg_seed_en = 1'b1;
 
   pc9821_gdc_text_dut dut_gdc (
       .clk_sys(clk_sys), .rst_n_sys(!reset),
-      .cfg_fdd_mode(3'd0),   // entry 0: the measured boot/FDD nibble
+      .cfg_fdd_mode(3'd0),
       .pixel_ce(1'b1), .cfg_ram_mib(cfg_ram_mib), .cfg_seed_en(cfg_seed_en),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
@@ -235,10 +197,8 @@ module tb_pc9821_cg_np2;
   integer i, k, l, r, w;
   reg [7:0] value;
   reg [7:0] store_before;
-  // The 20 configuration cells' bytes, captured BEFORE the tagged store load (below).
   reg [7:0] cfg_expect [0:19];
 
-  // The class a tag byte names. C_* values match np2_win/np2_port.
   localparam [2:0] C_DUMMY = 3'd0, C_ANK = 3'd1, C_JISL = 3'd2,
                    C_JISR  = 3'd3, C_STORE = 3'd4;
 
@@ -252,24 +212,27 @@ module tb_pc9821_cg_np2;
     endcase
   endfunction
 
-  // NP2kai cgwindowset + memtram read (:11-53, :13-31), as the class each page carries.
-  // page 0 = even (the reference's `low`), page 1 = odd (`high`). The reference's dummy
-  // low page (fontrom[0x7fff0], zeroed by font_load) is C_DUMMY, as is our 0x00/0x8F.
+  // NP2kai cgwindowset + memtram read (:11-53, :13-31), as the class each page carries. page 0 = even (the
+  // reference's `low`), page 1 = odd (`high`).
   function automatic [2:0] np2_win(input [15:0] code, input lr, input page);
     reg [6:0] c7;
     begin
       c7 = code[6:0];
       if (code[15:8] == 8'h00) begin
-        np2_win = page ? C_ANK : C_DUMMY;                     // ANK: high = the ANK table
+        np2_win = page ? C_ANK : C_DUMMY;
       end else if ((c7 == 7'h56) || (c7 == 7'h57)) begin
-        np2_win = page ? C_STORE : C_DUMMY;                   // gaiji: high = base + lr
+        np2_win = page ? C_STORE : C_DUMMY;
+      end else if (c7 >= 7'h5D) begin
+        // Rows past FONT.ROM's last row 0x5C: NP2kai's fontrom is zero there (font/font.c ZeroMemory,
+        // font/fontv98.c `v98knjcpy(fontrom, v98fnt, 0x58, 0x5d);`).
+        np2_win = C_DUMMY;
       end else if ((c7 >= 7'h09) && (c7 < 7'h0c)) begin
-        np2_win = (!lr && page) ? C_JISL : C_DUMMY;           // ver0.78: high = base, or dummy
+        np2_win = (!lr && page) ? C_JISL : C_DUMMY;
       end else if (((c7 >= 7'h0c) && (c7 < 7'h10)) ||
                    ((c7 >= 7'h58) && (c7 < 7'h60))) begin
-        np2_win = page ? (lr ? C_JISR : C_JISL) : C_DUMMY;    // wide: high = base + lr
+        np2_win = page ? (lr ? C_JISR : C_JISL) : C_DUMMY;
       end else begin
-        np2_win = page ? C_JISR : C_JISL;                     // JIS pair: low = left, high = right
+        np2_win = page ? C_JISR : C_JISL;
       end
     end
   endfunction
@@ -281,16 +244,14 @@ module tb_pc9821_cg_np2;
     begin
       t = code[7:0];
       c7 = code[6:0];
-      if ((t >= 8'h09) && (t < 8'h0c)) begin
-        // The ver0.78 branch is the FULL low byte tested FIRST (cgrom.c:197).
-        // Two-byte with the half clear names the slot base (C_JISL) and the half
-        // set falls out with no return (:198-207). ONE-BYTE codes name
-        // fontrom[0x90 + row], which font_load's ZeroMemory passes and no loader
-        // writes (font/font.c:145-151), so the returned BYTE is 0 whatever class
-        // the slot would name - and this bench tags by the byte.
-        np2_port = ((code[15:8] != 8'h00) && !lr) ? C_JISL : C_DUMMY;
+      if ((t >= 8'h09) && (t < 8'h0c) && (code[15:8] != 8'h00)) begin
+        // The ver0.78 branch is the FULL low byte tested FIRST (cgrom.c:197). For a ONE-byte code NP2kai
+        // reads a zeroed slot (font/font.c:145-151); the Xe10 reads the ANK glyph, the capture's override
+        // (docs/probes/XE10CG3-XE10-CG.TXT:731 `CGX 0009 P20=0461 P00=0461 ... W00O=0461`).
+        np2_port = !lr ? C_JISL : C_DUMMY;
       end else if (code[15:8] != 8'h00) begin
         if ((c7 == 7'h56) || (c7 == 7'h57)) np2_port = C_STORE;
+        else if (c7 >= 7'h5D)               np2_port = C_DUMMY;
         else                                np2_port = lr ? C_JISR : C_JISL;
       end else if (!line4) begin
         np2_port = C_ANK;
@@ -309,14 +270,6 @@ module tb_pc9821_cg_np2;
   endfunction
 
   // THE 20 CONFIGURATION CELLS ARE A SANCTIONED DIVERGENCE FROM NP2kai's DECODER MODEL.
-  // NP2kai backs every gaiji cell with writable
-  // fontrom (memtram_wr8), so a tagged store reads back there; the machine's battery-backed
-  // configuration cells do NOT take the store - the Xa7C9W runtime capture holds the record
-  // intact at code 0x2056 rows 0..0xD after its boot's stage-1A wipe (qemu-pc98
-  // roms/pc98bios/memsw.inc), a machine capture that outranks the software reference - and
-  // this core models that as a static read-only view. The cell VALUES are pinned against the
-  // dumps in tb_pc9821_cg_read_path; what this bench asserts is that the tagged load cannot
-  // move them. Returns the cell's index 0..19, or -1 for any other store address.
   function automatic integer cfg_index(input [12:0] addr);
     begin
       case (addr)
@@ -332,9 +285,6 @@ module tb_pc9821_cg_np2;
     end
   endfunction
 
-  // The store is reached only for the GAIJI class (pc9821_cg's cg_gaiji: a TWO-byte code
-  // whose low 7 bits are 0x56/0x57); any other code's read comes from ANK/JIS/dummy, and
-  // the address fold above means nothing there.
   function automatic is_gaiji(input [15:0] code);
     is_gaiji = (code[15:8] != 8'h00) &&
                ((code[6:0] == 7'h56) || (code[6:0] == 7'h57));
@@ -409,8 +359,6 @@ module tb_pc9821_cg_np2;
     end
   endtask
 
-  // The font fetch address of the code just selected: font_req_addr at the first
-  // font_req cycle is the block base cg_jis_addr computed.
   reg [18:0] last_font_addr = 19'd0;
   always @(posedge clk_sys) if (font_req) last_font_addr <= font_req_addr;
 
@@ -425,8 +373,6 @@ module tb_pc9821_cg_np2;
     end
   endtask
 
-  // One window read: set the half (0xA5 bit 5 clear -> lr = 1) and read the offset,
-  // whose page is offset[0] and whose row is offset[4:1]; compare the class.
   task automatic check_window(input [15:0] code, input lr, input page, input integer off);
     /* verilator no_inline_task */
     reg [7:0] b;
@@ -438,7 +384,6 @@ module tb_pc9821_cg_np2;
       ci = (off & 1) ? (is_gaiji(code)
                         ? cfg_index({code[14:8], code[0], lr, off[4:1]}) : -1) : -1;
       if (ci >= 0) begin
-        // The configuration cell: the post-load captured byte answers, not the class tag.
         if (b !== cfg_expect[ci]) begin
           findings = findings + 1;
           $display("CG-NP2 MISMATCH window cfg cell code=%04x lr=%0d off=%02x read %02x, the configuration byte is %02x",
@@ -466,7 +411,6 @@ module tb_pc9821_cg_np2;
       read_io(8'hA9, v);
       ci = is_gaiji(code) ? cfg_index({code[14:8], code[0], lr, row[3:0]}) : -1;
       if (ci >= 0) begin
-        // The configuration cell: the post-load captured byte answers, not the class tag.
         if (v !== cfg_expect[ci]) begin
           findings = findings + 1;
           $display("CG-NP2 MISMATCH port0xA9 cfg cell code=%04x lr=%0d row=%0d read %02x, the configuration byte is %02x",
@@ -484,9 +428,6 @@ module tb_pc9821_cg_np2;
     end
   endtask
 
-  // Capture the 20 configuration cells through the port the ITF itself uses, AFTER the
-  // tagged store load below: a covered cell now answers the byte the load wrote (the
-  // write-through read echo), and that is the sweep's expected value.
   task automatic capture_cfg_cells;
     /* verilator no_inline_task */
     integer a;
@@ -503,7 +444,6 @@ module tb_pc9821_cg_np2;
           5: addr = 13'h1C6F;
           default: addr = 13'h810 + (a - 6);
         endcase
-        // addr = {code[14:8], code[0], lr, row}: undo it for the 0xA9 select.
         write_io(8'hA1, {1'b0, addr[12:6]});
         write_io(8'hA3, {7'h2B, addr[5]});
         write_io(8'hA5, (addr[4] ? 8'h00 : 8'h20) | {4'd0, addr[3:0]});
@@ -517,8 +457,8 @@ module tb_pc9821_cg_np2;
     /* verilator no_inline_task */
     begin
       select_code(code[15:8], code[7:0]);
-      check_window(code, 1'b0, 1'b0, 0);     // page 0 (even), row 0
-      check_window(code, 1'b0, 1'b1, 1);     // page 1 (odd),  row 0
+      check_window(code, 1'b0, 1'b0, 0);
+      check_window(code, 1'b0, 1'b1, 1);
       check_window(code, 1'b1, 1'b0, 0);
       check_window(code, 1'b1, 1'b1, 1);
       check_port(code, 1'b0, 0);
@@ -527,8 +467,6 @@ module tb_pc9821_cg_np2;
     end
   endtask
 
-  // Fill the writable user-CG store for one gaiji code with 0x60+row in every
-  // (half,row) cell, so the store's byte names its row exactly as the font tag does.
   task automatic prep_gaiji(input [15:0] code);
     /* verilator no_inline_task */
     begin
@@ -549,21 +487,17 @@ module tb_pc9821_cg_np2;
     @(negedge clk_sys);
     reset = 0;
 
-    // Load the whole 4 KiB ANK slice into the pack's ANK window: word w holds the
-    // bytes for byte-addresses 2w and 2w+1.
     ioctl_download = 1;
     for (w = 0; w < 2048; w = w + 1)
       send_word(27'h0003_0000 + w[26:0] * 2,
                 {ank_byte(12'd2 * w + 12'd1), ank_byte(12'd2 * w)});
     send_word(27'd0, 16'hBEEF);
+    send_word(27'h00F_FFFE, 16'hFFFF);
     repeat (2) @(posedge clk_sys);
     ioctl_download = 0;
     repeat (3) @(posedge clk_sys);
     if (!cpu_run) fail("cpu_run never asserted after the pack download");
 
-    // ---- the code mapping: the fetch address IS the FONT.ROM block the code names.
-    //   code 0x4109 = ku 0x29 ten 0x41 -> FONT.ROM 0x1800 + 8*0xC00 + 0x21*0x20 = 0x7C20
-    //   code 0x2110 = ku 0x30 ten 0x21 -> FONT.ROM 0x1800 + 15*0xC00 + 0x01*0x20 = 0xCC20
     select_code(8'h41, 8'h09);
     i = last_font_addr;
     if (i !== 19'h7C20)
@@ -574,12 +508,6 @@ module tb_pc9821_cg_np2;
       fail("code 0x2110 did not fetch FONT.ROM 0xCC20");
     $display("CG-NP2 code mapping: 0x4109 -> FONT.ROM %05x, 0x2110 -> FONT.ROM %05x", i, k);
 
-    // ---- the user-CG store for the gaiji codes the sweep drives.
-    // The configuration cells are captured AFTER the tagged load: with the write-through
-    // read echo a guest store to a covered cell now answers
-    // the byte it just wrote, so the sweep's expectation is the post-load value. The STORED
-    // configuration stays static and the echo clears at cfg_seed_reload (`out 0xF0`) - pinned
-    // in tb_pc9821_cg_read_path; what this bench pins is the class/page decode around them.
     prep_gaiji(16'h1056); prep_gaiji(16'h1057); prep_gaiji(16'h2056);
     prep_gaiji(16'h2057); prep_gaiji(16'h4156); prep_gaiji(16'h4157);
     prep_gaiji(16'h7156); prep_gaiji(16'h7157); prep_gaiji(16'h8056);
@@ -587,7 +515,6 @@ module tb_pc9821_cg_np2;
     capture_cfg_cells;
 
     // ---- the class sweep vs NP2kai.
-    // One-byte codes: every 0x00XX the ANK and ver0.78 classes can take.
     check_code(16'h0000); check_code(16'h0001); check_code(16'h0008);
     check_code(16'h0009); check_code(16'h000A); check_code(16'h000B);
     check_code(16'h000C); check_code(16'h000F); check_code(16'h0010);
@@ -595,7 +522,6 @@ module tb_pc9821_cg_np2;
     check_code(16'h0057); check_code(16'h0058); check_code(16'h005F);
     check_code(16'h0060); check_code(16'h007F); check_code(16'h0089);
     check_code(16'h008A); check_code(16'h008B); check_code(16'h00FF);
-    // Two-byte codes: a high byte per class region crossed with each low-byte class.
     for (i = 0; i < 5; i = i + 1) begin
       case (i)
         0: begin check_code(16'h1009); check_code(16'h100A); check_code(16'h100B);
@@ -626,14 +552,9 @@ module tb_pc9821_cg_np2;
       endcase
     end
 
-    // ---- the divergences that are NOT class/page: the one-byte write gate, reported
-    // and ASSERTED, and the gaiji low page, reported.
-    // 1. The write gate. NP2kai's cgwindowset sets cgwindow.writable ONLY in the
-    //    two-byte branch, so a window store under a ONE-byte code 0x0056/0x0057 is
-    //    DROPPED. Read the cell the two-byte 0x8056 store occupies, write 0x5A through
-    //    the one-byte code, re-select 0x8056 and read the cell again: it must be
-    //    unchanged. Fails on a gate that ignores the code's high byte.
-    write_io(8'hA1, 8'h00); write_io(8'hA3, 8'h56); write_io(8'hA5, 8'h00);  // lr=1, row 0
+    // NP2kai's cgwindowset sets cgwindow.writable ONLY in the two-byte branch, so a window store under a ONE-
+    // byte code 0x0056/0x0057 is DROPPED.
+    write_io(8'hA1, 8'h00); write_io(8'hA3, 8'h56); write_io(8'hA5, 8'h00);
     select_code(8'h80, 8'h56);
     mem_read_byte(32'h000A_4001, value);
     store_before = value;
@@ -644,16 +565,13 @@ module tb_pc9821_cg_np2;
     if (value !== store_before)
       fail("a one-byte 0x0056 window store was NOT dropped: the 0x8056 cell moved");
     $display("CG-NP2 FINDING one-byte-0x0056 window store DROPPED: the 0x8056 cell stays %02x (NP2kai cgwindowset drops it)", value);
-    // 2. The gaiji even (low) page. NP2kai reads fontrom[0x7fff0] (0x00 after
-    //    font_load's ZeroMemory); the machine measured 0x8F (docs/probes/VRAM.TXT).
+    // NP2kai reads fontrom[0x7fff0] (0x00 after font_load's ZeroMemory); the machine measured 0x8F
+    // (docs/probes/VRAM.TXT).
     select_code(8'h20, 8'h56);
-    write_io(8'hA5, 8'h00);   // lr = 1
+    write_io(8'hA5, 8'h00);
     mem_read_byte(32'h000A_4000, value);
     $display("CG-NP2 FINDING gaiji low page reads %02x (NP2kai=00, machine 0x8F; our CG_LOW_DUMMY)", value);
 
-    // ---- the gate: the window answers at 0xA4000 with no register access at all,
-    //   and the window-0 bank cannot move a 0xA4000 access (win0_moved needs
-    //   0x80000-0x9FFFF), so neither it nor port 0x53E gates the window.
     select_code(8'h00, 8'h41);
     win0_sel = 8'h0C;
     mem_read_byte(32'h000A_4001, value);
@@ -666,13 +584,8 @@ module tb_pc9821_cg_np2;
 
     // ==== VERDICT ====
     $display("CG-NP2: %0d class/page divergences from NP2kai", findings);
-    // The divergence set is PINNED AT ZERO: both decoders now
-    // reproduce NP2kai exactly, so ANY divergence is a bug and cannot pass silently.
-    // The pre-fix RTL diverged only on the overlap codes whose low byte is 0x09-0x0B
-    // or 0x89-0x8B: the port's ver0.78 test masked bit 7 where cgrom_ia9 tests the full
-    // low byte (:197), and the window's one-byte branch answered the ver0.78 class
-    // where cgwindowset's is the ANK page (:21-25). No JIS text reaches those low
-    // bytes except 0x09-0x0B (ku 0x29-0x2B, the half-width rows).
+    // The divergence set is PINNED AT ZERO: both decoders now reproduce NP2kai exactly, so ANY divergence is a
+    // bug and cannot pass silently.
     if (findings !== 0)
       fail("the RTL diverges from NP2kai's cgwindowset/cgrom_ia9 decoders");
     if (errors == 0) begin

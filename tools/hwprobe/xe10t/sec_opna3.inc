@@ -52,6 +52,13 @@
  *    step 0x18 <- DF, a set gap, 0x19 <- C0, and 4 bass-drum hits; the screen names each step
  *    and its measured gap before its hits, and the ear finds the shortest gap at which the
  *    0x18 write survives (o3_sweep below has the method). /STEP n and /TO n pick the steps.
+ * 6. /SWEEP /NOBUSY (instead of 5; audible, about 45 s): the same pair with NO BUSY poll
+ *    between the 0x18 data write and the 0x19 select (one status read, logged as b19, no
+ *    wait), so the 0x19 select can land inside the 0x18 write's BUSY. The pair is
+ *    0x18 <- DF (L+R, level 1F) and 0x19 <- 5F (R only, level 1F) after a preset of
+ *    0x18 <- 80 (L only, level 0) and 0x19 <- 00 (off); each trial then keys the bass drum
+ *    and the snare, 250 ms apart, so the recording's pan and level tell which write the chip
+ *    kept (o3_sweepn below). Three trials per gap; reference trials first.
  *
  * RESTORE: the rhythm dumped (0x10 <- BF), its total level 0x11 <- 00 (/OPNA2's silent value),
  * the six levels 0x18-0x1D <- DF (write-only; ymfm adpcm_a_registers::reset "initialize the
@@ -106,6 +113,7 @@ o3_keyl:    .word 0xBF10, 0x0110, 0xBF10, 0x0810, 0xBF10, 0x3F10   /* dump/key p
 o3_c0:      .word 0xC018, 0xC019, 0xC01A, 0xC01B, 0xC01C, 0xC01D   /* L+R, level 0 */
 o3_fwd:     .word 0xDF18, 0xC019, 0xC01A, 0xC01B, 0xC01C, 0xC01D   /* bass drum first */
 o3_rev:     .word 0xC01D, 0xC01C, 0xC01B, 0xC01A, 0xC019, 0xDF18   /* bass drum last */
+o3_nbp:     .word 0x8018, 0x0019, 0xC01A, 0xC01B, 0xC01C, 0xC01D   /* /NOBUSY preset */
 o3_rs:      .word 0xBF10, 0x0011, 0xDF18, 0xDF19, 0xDF1A, 0xDF1B, 0xDF1C, 0xDF1D, 0xFFFF
 
 /* ---------------------------------------------------------------- helpers */
@@ -680,7 +688,7 @@ o3_fmt:
 /* o3_preset: the six levels <- C0 (L+R, level 0), each write then 200 us */
 o3_preset:
     pushad
-    mov     si, offset o3_c0
+    mov     si, word ptr [o3_plst]
     xor     di, di
     xor     cx, cx
     mov     byte ptr [o3_slow], 1
@@ -732,6 +740,11 @@ o3_pair:
     dec     si
     jnz     3b
 4:  xor     di, di
+    cmp     byte ptr [o3_nb], 0
+    je      5f
+    in      al, dx                      /* /NOBUSY: one status read, no wait */
+    mov     byte ptr [o3_b19], al
+    jmp     6f
 5:  in      al, dx                      /* BUSY before the 0x19 select */
     inc     di
     test    al, 0x80
@@ -746,8 +759,8 @@ o3_pair:
     dec     si
     jnz     13b
     add     dx, 2
-    mov     al, 0xC0
-    out     dx, al                      /* DATA 0x19 <- C0 */
+    mov     al, byte ptr [o3_d19]
+    out     dx, al                      /* DATA 0x19 <- C0 (/NOBUSY: 5F) */
     mov     al, 0x00
     out     0x77, al                    /* L1: the same two instructions after the data */
     in      al, 0x71
@@ -874,6 +887,29 @@ o3_fit:
 9:  popad
     ret
 
+/* o3_clamp: CX = steps; [o3_from] [o3_to] to 1..CX (0 = the first / the last), from <= to */
+o3_clamp:
+    mov     ax, word ptr [o3_from]
+    test    ax, ax
+    jnz     2f
+    inc     ax
+2:  cmp     ax, cx
+    jbe     3f
+    mov     ax, cx
+3:  mov     word ptr [o3_from], ax
+    mov     ax, word ptr [o3_to]
+    test    ax, ax
+    jnz     4f
+    mov     ax, cx
+4:  cmp     ax, cx
+    jbe     5f
+    mov     ax, cx
+5:  cmp     ax, word ptr [o3_from]
+    jae     6f
+    mov     ax, word ptr [o3_from]
+6:  mov     word ptr [o3_to], ax
+    ret
+
 /* o3_sweep: the steps [o3_from]..[o3_to] (1-based, defaults 1..O3_NSTEP), then the summary */
 o3_sweep:
     pushad
@@ -884,25 +920,8 @@ o3_sweep:
     jae     1f
     mov     eax, 8000
 1:  mov     dword ptr [o3_rt], eax
-    mov     ax, word ptr [o3_from]
-    test    ax, ax
-    jnz     2f
-    inc     ax
-2:  cmp     ax, O3_NSTEP
-    jbe     3f
-    mov     ax, O3_NSTEP
-3:  mov     word ptr [o3_from], ax
-    mov     ax, word ptr [o3_to]
-    test    ax, ax
-    jnz     4f
-    mov     ax, O3_NSTEP
-4:  cmp     ax, O3_NSTEP
-    jbe     5f
-    mov     ax, O3_NSTEP
-5:  cmp     ax, word ptr [o3_from]
-    jae     6f
-    mov     ax, word ptr [o3_from]
-6:  mov     word ptr [o3_to], ax
+    mov     cx, O3_NSTEP
+    call    o3_clamp
     /* the plan */
     mov     si, offset k_I
     call    info_start
@@ -1080,6 +1099,252 @@ sw_step:
     popad
     ret
 
+/* ---------------------------------------------------------------- /SWEEP /NOBUSY */
+/* The gap sweep without the BUSY wait. The Xe10's XAUTO /SWEEP capture read BUSY at every
+ * poll before the 0x19 select (p19 = 21-27 polls, pa_pit 60-67 PIT counts), so its gap never
+ * went below about 29 us; /LISTEN's B2B phase (docs/probes/XE10T-XE10-OPNA3-LISTEN.TXT) lost
+ * the 0x18 write at dd = 24 PIT counts, where the poll after it read clear at once. Here the
+ * 0x19 select follows the 0x18 data after the latch, N `out 5Fh` and one status read, so the
+ * gap reaches its floor (the N = 0 path). Each select is followed by the same O3_SD5F
+ * `out 5Fh` and its data, so the select-to-select gap is the measured data-to-data gap.
+ *
+ * Per trial: the preset 0x18 <- 80, 0x19 <- 00 (200 us apart, BUSY-polled), the pair
+ * 0x18 <- DF, the gap, 0x19 <- 5F, then 50 ms, the bass drum (0x10 <- 01, 200 ms, dump,
+ * 50 ms) and the snare (0x10 <- 02, the same). What each hit sounds like:
+ *   bass drum L+R loud, snare R loud     both writes kept
+ *   bass drum L only, quiet; snare R     the 0x18 write lost (replaced before it was taken)
+ *   bass drum L+R loud, snare silent     the 0x19 write lost
+ *   bass drum R only loud, snare silent  the 0x19 select lost, its data written to 0x18
+ * Reference trials first (step 0): ref=1 the pair written 200 us apart with BUSY polls,
+ * ref=2 the preset alone. */
+    .equ O3_NSN,   18
+    .equ O3_NTR,   3
+o3_gapn:    .word 0, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 35, 40
+tg_sweepn:  .asciz "SWEEPN"
+k_trial:    .asciz "trial"
+k_ref:      .asciz "ref"
+k_b19:      .asciz "b19"
+k_t:        .asciz "t"
+k_sd:       .asciz "sd"
+k_ntr:      .asciz "trials"
+con_nhead:  .asciz "\r\nOPNA3 SWEEP /NOBUSY: 0x18 <- DF, the gap (no BUSY wait), 0x19 <- 5F; bass drum, snare.\r\n"
+
+/* o3_now: EAX = ARTIC ticks since the sweep's origin (the 24-bit reads folded to 32 bits) */
+o3_now:
+    push    ebx
+    call    artic_read
+    mov     ebx, eax
+    sub     eax, dword ptr [o3_tlast]
+    and     eax, 0x00FFFFFF
+    add     dword ptr [o3_tacc], eax
+    mov     dword ptr [o3_tlast], ebx
+    mov     eax, dword ptr [o3_tacc]
+    pop     ebx
+    ret
+
+/* o3_hit: AX = key word (0x0110, 0x0210): the key, 200 ms, the dump, 50 ms */
+o3_hit:
+    push    eax
+    call    o2_put
+    mov     eax, T_100MS * 2
+    call    o3_spin
+    pop     eax
+    or      ah, 0x80
+    call    o2_put
+    mov     eax, T_10MS * 5
+    jmp     o3_spin
+
+/* o3_hits: 50 ms, the bass drum ([o3_tk] = its key time), the snare ([o3_tsd]) */
+o3_hits:
+    pushad
+    mov     eax, T_10MS * 5
+    call    o3_spin
+    call    o3_now
+    mov     dword ptr [o3_tk], eax
+    mov     ax, 0x0110
+    call    o3_hit
+    call    o3_now
+    mov     dword ptr [o3_tsd], eax
+    mov     ax, 0x0210
+    call    o3_hit
+    popad
+    ret
+
+/* o3_nrow: CX = step, BX = trial: `X OPNA3 SWEEPN step= trial=` */
+o3_nrow:
+    mov     si, offset tg_sweepn
+    call    o2_x
+    movzx   eax, cx
+    mov     si, offset k_step
+    call    out_kd
+    movzx   eax, bx
+    mov     si, offset k_trial
+    jmp     out_kd
+
+/* o3_ntail: ` t= sd= keys=2` and the end of the line */
+o3_ntail:
+    mov     eax, dword ptr [o3_tk]
+    mov     si, offset k_t
+    call    out_kd
+    mov     eax, dword ptr [o3_tsd]
+    sub     eax, dword ptr [o3_tk]
+    mov     si, offset k_sd
+    call    out_kd
+    mov     eax, 2
+    mov     si, offset k_keys
+    call    out_kd
+    jmp     out_nl
+
+o3_sweepn:
+    pushad
+    mov     si, offset con_nhead
+    call    con_s
+    mov     eax, dword ptr [c_ratio]    /* CAL's PIT:ARTIC ratio; 8.000 when CAL had none */
+    cmp     eax, 1000
+    jae     1f
+    mov     eax, 8000
+1:  mov     dword ptr [o3_rt], eax
+    mov     cx, O3_NSN
+    call    o3_clamp
+    mov     si, offset k_I
+    call    info_start
+    PS      "SWEEPN_PLAN"
+    mov     eax, dword ptr [o3_rt]
+    mov     si, offset k_rt
+    call    out_kd
+    movzx   eax, word ptr [o3_from]
+    mov     si, offset k_from
+    call    out_kd
+    movzx   eax, word ptr [o3_to]
+    mov     si, offset k_to
+    call    out_kd
+    mov     eax, O3_NTR
+    mov     si, offset k_ntr
+    call    out_kd
+    PS      " gaps_us="
+    xor     bx, bx
+2:  movzx   eax, word ptr [o3_gapn + bx]
+    call    out_d
+    add     bx, 2
+    cmp     bx, O3_NSN * 2
+    jae     3f
+    mov     al, ','
+    call    out_c
+    jmp     2b
+3:  call    out_nl
+    mov     byte ptr [o3_nb], 1
+    mov     byte ptr [o3_d19], 0x5F
+    mov     word ptr [o3_plst], offset o3_nbp
+    mov     ax, 0x3611                  /* rhythm total level 36 (MDRV2's REIMU value) */
+    call    o2_put
+    call    artic_read
+    mov     dword ptr [o3_tlast], eax
+    mov     dword ptr [o3_tacc], 0
+    mov     word ptr [o3_nn], 0
+    /* the references, step 0: ref=1 the pair 200 us apart, ref=2 the preset alone */
+    xor     cx, cx
+    mov     dl, 1
+4:  mov     bx, 1
+5:  call    artic_read                  /* the watchdog budget counts per trial */
+    mov     dword ptr [wd_t0], eax
+    call    o3_preset
+    cmp     dl, 1
+    jne     6f
+    mov     ax, 0xDF18
+    call    o2_put
+    mov     eax, O3_T200US
+    call    o3_spin
+    mov     ax, 0x5F19
+    call    o2_put
+    mov     eax, O3_T200US
+    call    o3_spin
+6:  call    o3_hits
+    push    dx
+    call    o3_nrow
+    pop     dx
+    movzx   eax, dl
+    mov     si, offset k_ref
+    call    out_kd
+    push    dx
+    call    o3_ntail
+    pop     dx
+    inc     bx
+    cmp     bx, O3_NTR
+    jbe     5b
+    push    dx
+    call    out_flush
+    pop     dx
+    inc     dl
+    cmp     dl, 2
+    jbe     4b
+    /* the steps */
+    mov     cx, word ptr [o3_from]
+7:  call    artic_read                  /* the watchdog budget counts per step */
+    mov     dword ptr [wd_t0], eax
+    mov     bx, cx
+    dec     bx
+    shl     bx, 1
+    movzx   eax, word ptr [o3_gapn + bx]
+    mov     word ptr [o3_gus], ax
+    imul    eax, eax, 3072              /* target = ceil(us * 3072 * ratio / 10^7) */
+    mul     dword ptr [o3_rt]
+    add     eax, 9999999
+    adc     edx, 0
+    push    ecx
+    mov     ecx, 10000000
+    div     ecx
+    pop     ecx
+    mov     word ptr [o3_tgt], ax
+    mov     bx, 1
+8:  call    o3_fit
+    call    o3_hits
+    call    o3_nrow
+    movzx   eax, word ptr [o3_gus]
+    mov     si, offset k_gapus
+    call    out_kd
+    movzx   eax, word ptr [o3_tgt]
+    mov     si, offset k_tgt
+    call    out_kd
+    movzx   eax, word ptr [o3_a]
+    mov     si, offset k_pit
+    call    out_kd
+    movzx   eax, word ptr [o3_nn]
+    mov     si, offset k_n5f
+    call    out_kd
+    movzx   eax, word ptr [o3_try]
+    mov     si, offset k_tries
+    call    out_kd
+    movzx   eax, byte ptr [o3_fitv]
+    mov     si, offset k_fit
+    call    out_kd
+    movzx   eax, word ptr [o3_p18]
+    mov     si, offset k_p18
+    call    out_kd
+    mov     al, byte ptr [o3_b19]
+    mov     si, offset k_b19
+    call    o2_kx
+    movzx   eax, word ptr [o3_pa]
+    mov     si, offset k_pa
+    call    out_kd
+    movzx   eax, word ptr [o3_tpa]
+    mov     si, offset k_papit
+    call    out_kd
+    call    o3_ntail
+    inc     bx
+    cmp     bx, O3_NTR
+    jbe     8b
+    call    out_flush
+    mov     eax, T_100MS * 4
+    call    o3_spin
+    inc     cx
+    cmp     cx, word ptr [o3_to]
+    jbe     7b
+    mov     byte ptr [o3_nb], 0
+    mov     byte ptr [o3_d19], 0xC0
+    mov     word ptr [o3_plst], offset o3_c0
+    popad
+    ret
+
 /* ---------------------------------------------------------------- the section */
 sec_opna3:
     mov     si, offset nm_opna3
@@ -1123,6 +1388,9 @@ sec_opna3:
     PS      " sd5f="
     mov     eax, O3_SD5F
     call    out_d
+    PS      " nobusy="
+    movzx   eax, byte ptr [m_nobusy]
+    call    out_d
     PS      " vec60="
     mov     eax, dword ptr [op_v60]
     call    out_x8
@@ -1145,7 +1413,11 @@ sec_opna3:
     sti
     cmp     byte ptr [m_sweep], 0
     je      21f
-    call    o3_sweep                    /* /SWEEP: the gap sweep only */
+    cmp     byte ptr [m_nobusy], 0
+    je      23f
+    call    o3_sweepn                   /* /SWEEP /NOBUSY: the pair without the BUSY wait */
+    jmp     22f
+23: call    o3_sweep                    /* /SWEEP: the gap sweep only */
     jmp     22f
 21:
     /* 1. one level write at swept phases */
@@ -1242,5 +1514,14 @@ o3_p19:     .word 0
 o3_pa:      .word 0
 o3_tpa:     .word 0
 o3_rt:      .long 0
+o3_tlast:   .long 0
+o3_tacc:    .long 0
+o3_tk:      .long 0
+o3_tsd:     .long 0
+o3_plst:    .word o3_c0
+o3_gus:     .word 0
 o3_fitv:    .byte 0
+o3_nb:      .byte 0
+o3_b19:     .byte 0
+o3_d19:     .byte 0xC0
     ENDVARS

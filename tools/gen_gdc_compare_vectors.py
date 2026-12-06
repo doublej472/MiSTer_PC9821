@@ -48,16 +48,12 @@ GROUPS = ("GDCADDR", "GDCCURS", "GDCDRAW", "GDCFIFO", "GDCGCHR", "GDCQUIRK",
           "GDCRDAT", "GDCRDX", "GDCRESET", "GDCROP", "GDCSTATE", "GDCTIME",
           "GDCWDAT", "GDCWG")
 
-# The five CURD read-back bytes' model, from the suite's own decoder at
-# GDCCURS.EXE+0x8B5: EAD = b0 | b1<<8 | (b2 & 3)<<16, MASK = b3 | b4<<8, and the
-# Xe10's b2 is a fixed 0xF0 in bits 7:2. The MASK relationship is the thing the
-# capture is checked against - it is the machine's column, not our guess.
+# CURD read-back bytes per the suite's decoder at GDCCURS.EXE+0x8B5: EAD = b0 | b1<<8 | (b2 & 3)<<16, MASK = b3 | b4<<8;
+# the Xe10's b2 is a fixed 0xF0 in bits 7:2.
 CURD_FMT = 0xF0
 
-# The CURS (0x49) three-parameter encoding the suite's helper at GDCCURS.EXE+0x618
-# sends for a cursor at (EAD, DAD): {EAD[7:0], EAD[15:8],
-# (EAD[15:8]) | (DAD<<4) | EAD[17:16]}. Documented in the README with the byte
-# layout; used here only to report which rows it cannot carry.
+# CURS (0x49) parameters as the suite's helper at GDCCURS.EXE+0x618 sends them:
+# {EAD[7:0], EAD[15:8], (EAD[15:8]) | (DAD<<4) | EAD[17:16]}.
 def curs_params(ead: int, dad: int) -> tuple[int, int, int]:
     b0 = ead & 0xFF
     b1 = (ead >> 8) & 0xFF
@@ -88,8 +84,6 @@ class Capture:
                 fields = [c.strip() for c in line.split(",")]
                 row = dict(zip(head, fields))
                 rid = row["case"]
-                # A case id is unique across the whole suite; a duplicate would
-                # make the two sides silently non-comparable.
                 if rid in self.rows:
                     raise SystemExit(f"{side}: duplicate case id {rid}")
                 self.rows[rid] = row
@@ -130,7 +124,7 @@ def gap_table(xe: Capture, mi: Capture) -> list[tuple]:
     tally: dict[str, list[int]] = {}
     for rid, row in xe.rows.items():
         cls = row.get("class", "?")
-        t = tally.setdefault(cls, [0, 0, 0, 0])   # gap, xe_pass, mi_pass, total
+        t = tally.setdefault(cls, [0, 0, 0, 0])
         t[3] += 1
         xp = row.get("outcome") == "PASS"
         mp = mi.rows[rid].get("outcome") == "PASS"
@@ -156,7 +150,6 @@ def check_curd(xe: Capture) -> tuple[int, list[str], list[str]]:
         if raw != curd_model(ead, dad):
             bad_model.append(f"{row['case']}: hardware {raw} != model "
                              f"{curd_model(ead, dad)}")
-        # the encoding the suite itself emits, from its own helper
         _, _, b2 = curs_params(ead, dad)
         if (b2 >> 4) != dad:
             blind.append(row["case"])

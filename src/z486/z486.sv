@@ -237,6 +237,7 @@ wire [31:0] protun_write_value;
 wire [15:0] cs_source_value;
 wire        uc_exec;
 wire        prot_is_ptovrr;
+wire        prot_gate_dest_test;
 wire [11:0] uc_addr;
 wire [6:0]  uc_dest;
 wire [5:0]  uc_source;
@@ -251,6 +252,8 @@ wire        uc_is_rpt;
 wire        cr3_write;
 wire [1:0]  pg_cpl;
 wire        seg_gp_fault;
+wire        seg_idt_limit_fault;    // PM IDT gate read beyond IDTR.limit (not a #GP(0))
+wire        seg_idt_gate_oob;
 wire [31:0] issue_ind_linear;
 wire [1:0]  issue_ind_linear_low;
 wire [31:0] issue_mem_linear;          // issuing instruction's memory address (stack, moffs, ModR/M)
@@ -453,6 +456,7 @@ always @(posedge clk)
 wire        page_fault;             // Page fault (declared fully at paging unit instantiation)
 wire        data_page_fault;
 wire [1:0]  prot_cpl;               // CPL for protection unit (declared fully near protection logic)
+wire        fault_begin_r;          // event_control: a fault delivery began last cycle
 
 // Paging and memory interconnect.
 wire        mem_servicing;          // memory request in flight
@@ -476,14 +480,18 @@ wire        pf_spec;
 wire [2:0]  pf_fault_code;
 wire [31:0] pf_fault_addr;
 wire        ifetch_page_fault;
-wire        ifetch_limit_fault;     // fetch beyond the CS limit: #GP(0) before the instruction
+wire        ifetch_limit_fault;     // fetch beyond the CS limit, or an instruction over 15 bytes: #GP(0) before it
 // A fetch-side fault (page fault, or #GP(0) for a CS-limit violation) replaces
 // the next instruction: both take the same boundary and sequencer gating.
 wire        frontend_fault;
 wire [5:0]  fetch_limit_rem;        // bytes from EIP through the CS limit (saturated)
+wire        xfer_limit_gp;          // a microcoded transfer's target is beyond the CS limit: #GP(0)
+wire        xfer_limit_rewind;      // a fetch-limit #GP at a hardwired transfer's target names the transfer
+reg         xfer_limit_gp_r;        // xfer_limit_gp, one cycle late
 wire [2:0]  ifetch_fault_code;
 wire [31:0] ifetch_fault_addr;
 wire        decoder_fetch_blocked;
+wire        decoder_len_fault;      // the oldest unissued instruction is over 15 bytes
 
 // Physical cache channels connect paging, memory arbitration, and x87.
 wire        dcache_req_valid;
@@ -719,6 +727,7 @@ wire        pf_spec_tlb_kill;
 wire        tlbt_done;               // a TR6 access has reached the TLB
 wire        prot_redirect_prev;
 wire        prot_redirect_taken;
+wire        prot_sel_limit_block;
 
 // Empty D2 may launch directly from D1. Otherwise the resident D2 skeleton
 // supplies a registered entry address when the current instruction ends.
@@ -733,7 +742,7 @@ wire       pb_issue_b23 = pb_valid && (i_rni_delay || ~uc_active) &&
 // D2 -> EX readiness.
 // Debug traps at an instruction boundary: the TF single-step trap and the
 // 486 data-breakpoint trap share the boundary; only TF sets DR6.BS.  MOV SS
-// and software-interrupt suppression applies to both.
+// suppression applies to both, software-interrupt suppression to TF only.
 wire       db_data_trap;           // an enabled data breakpoint matched this instruction
 wire       ibp_fault_now;          // instruction breakpoint fault in place of the D2 issue
 wire       ibp_issue_hold;         // instruction-breakpoint mode: issue only from a settled idle
@@ -1198,12 +1207,15 @@ prefetch prefetch_inst (
     .pf_fault_code(pf_fault_code),
     .pf_fault_addr(pf_fault_addr),
     // A retained fetch fault becomes precise once older instructions retire.
-    .fetch_blocked(decoder_fetch_blocked &&
+    // SDM Vol. 3A 6.9, Table 6-2: a debug trap, NMI or INTR taken at the
+    // boundary ranks above a fault from fetching the next instruction.
+    .fetch_blocked(decoder_fetch_blocked && !boundary_take &&
                    (!uc_active || (i_rni_delay && !stall))),
     .ifetch_fault(ifetch_page_fault),
     .ifetch_fault_code(ifetch_fault_code),
     .ifetch_fault_addr(ifetch_fault_addr),
     .fetch_limit_rem(fetch_limit_rem),
+    .len_fault(decoder_len_fault),
     .ifetch_limit_fault(ifetch_limit_fault),
     // Control
     .pf_suspend(page_fault),
@@ -1443,7 +1455,8 @@ decoder decoder_inst (
     .d1_issue_direct(d1_issue_direct),
     .d1_issue_entry(d1_issue_entry),
     .d2_branch_disp(d2_branch_disp),
-    .fetch_blocked(decoder_fetch_blocked)
+    .fetch_blocked(decoder_fetch_blocked),
+    .len_fault(decoder_len_fault)
 );
 
 // The local mode replicas lag architectural state by one cycle. A far
@@ -2072,12 +2085,15 @@ segmentation_unit seg_unit (
     .dir_seg_fault    (dir_seg_fault),
     .dir_rmw_fault    (dir_rmw_fault),
     .is_mem_op        (gp_fault_mem_op),
+    .uc_mem_op        (uc_is_mem_busop),
     .is_write         (gp_fault_wr_op),
     .seg_base_pending (seg_base_pending),
     .eff_mask_pending (eff_mask_pending),
     .seg_base_exec    (seg_base_exec),
     .eff_mask_exec    (eff_mask_exec),
     .seg_fault        (seg_gp_fault),
+    .idt_limit_fault  (seg_idt_limit_fault),
+    .idt_gate_oob     (seg_idt_gate_oob),
     .access_linear    (seg_access_linear),
     .access_dw_next   (seg_access_dw_next),
     .ac_check         (ac_check_mode),
@@ -2147,17 +2163,59 @@ always_ff @(posedge clk) begin
                uc_addr, uc_ind_ctrl[3:0]);
 end
 // The descriptor-cache writes (SBRM, SAR, SLIM, SLIM_TABLE, SBAS, SDEH, SDES,
-// SDEL, DESC) are keyed by the microcode command and target, not by
+// SDEL, SNULL, DESC) are keyed by the microcode command and target, not by
 // seg_cmd/seg_cmd_target (INIT_SEG in an issue cycle, which drops them). That
 // is exact only while no word carrying one executes in a D2 issue cycle.
 always_ff @(posedge clk) begin
     if (reset_n && uc_exec && i_issue &&
         ((uc_seg_cmd >= SEG_CMD_SBRM && uc_seg_cmd <= SEG_CMD_SDEL) ||
-         uc_seg_cmd == SEG_CMD_DESC))
+         uc_seg_cmd == SEG_CMD_SNULL || uc_seg_cmd == SEG_CMD_DESC))
         $fatal(1, "descriptor-cache write executes in a D2 issue cycle: uc_addr=%h seg_cmd=%0d",
                uc_addr, uc_seg_cmd);
 end
 // synthesis translate_on
+
+// An IRET with NT set reads its back-link TSS descriptor and takes the TSS
+// tail at 932 (scripts/ucode_optimize.py IRET_TSS_TAIL), whose JTSSLIM word
+// replaces the always-taken JDESCA of 5D3 and whose delay slot is 5D4's SDEH,
+// the first write of the new TSS into TR's descriptor cache.  When JTSSLIM is
+// taken (a TSS limit below its minimum: #TS in the old task's context, i486
+// PRM 9.9.10), that SDEH is annulled, so the old task keeps its TR cache.
+reg  tsslim_prev_r;                 // the last executed word was a JTSSLIM
+wire tsslim_annul;
+always_ff @(posedge clk) begin
+    if (!reset_n)
+        tsslim_prev_r <= 1'b0;
+    else if (uc_exec)
+        tsslim_prev_r <= (uc_aluop == ALUJMP_JTSSLIM);
+end
+
+// i486 PRM (1992) INT n (p. 26-167, 26-168) and CALL (p. 26-47): the new
+// instruction pointer is checked against the new CS limit ("else #GP(O)")
+// before the CS descriptor is loaded, the load that sets its Accessed bit
+// (5.1.3.1).
+wire [19:0] gate_cs_limit = {desc_raw_hi[19:16], TMPC[15:0]};
+wire        gate_off_beyond = desc_raw_hi[23] ? (TMPG[31:12] > gate_cs_limit)
+                                              : ((|TMPG[31:20]) || (TMPG[19:0] > gate_cs_limit));
+// i486 PRM (1992) Table 7-1 (p. 7-11), "Checks Made during a Task Switch",
+// has no check of the new EIP against the new CS limit.
+reg         task_cs_test_r;
+always_ff @(posedge clk) begin
+    if (!reset_n || fault_begin_r || i_issue)
+        task_cs_test_r <= 1'b0;
+    else if (uc_exec && uc_addr == 12'h7BB)
+        task_cs_test_r <= 1'b1;
+end
+wire        gate_xfer_test = prot_gate_dest_test && !task_cs_test_r;
+reg         gate_cs_a_annul_r;
+always_ff @(posedge clk) begin
+    if (!reset_n || fault_begin_r)
+        gate_cs_a_annul_r <= 1'b0;
+    else if (uc_exec && uc_addr == 12'h5DA)
+        gate_cs_a_annul_r <= gate_xfer_test && gate_off_beyond;
+    else if (uc_exec && uc_aluop == ALUJMP_OR && uc_alu_src == ALUSRC_CONST_100)
+        gate_cs_a_annul_r <= 1'b0;
+end
 
 // Execution-relocation view of the microcode segment command.
 always_comb begin
@@ -2195,8 +2253,10 @@ always_comb begin
                     uc_seg_cmd = SEG_CMD_SBAS;
             end
             BUSOP_SDEH: begin
-                if (pe && !gate_detect_cond)   // use cond, not _now (uc_exec already in valid)
-                    uc_seg_cmd = SEG_CMD_SDEH;
+                if (pe && !gate_detect_cond && !tsslim_annul)   // use cond, not _now (uc_exec already in valid)
+                    // i486 PRM (1992) RET, return to outer level (p. 26-249):
+                    // "set the register to null (selector <- AR <- 0)"
+                    uc_seg_cmd = (uc_dest == DEST_IRF) ? SEG_CMD_SNULL : SEG_CMD_SDEH;
             end
             BUSOP_SDES: begin
                 if (pe && !gate_detect_cond) begin
@@ -2313,7 +2373,8 @@ assign stall_cache_flush = cache_flush_active && !cache_flush_priv_fault &&
 // rejection re-enters the original routine, which owns precise fault delivery.
 assign gp_fault_trigger = (seg_gp_fault && !rd_fast_valid_r) ||
                           vipt_slow_seg_trigger ||
-                          invlpg_priv_fault || cache_flush_priv_fault;
+                          invlpg_priv_fault || cache_flush_priv_fault ||
+                          xfer_limit_gp;
 
 //=============================================================================
 // 486 debug breakpoints (DR0-DR3, DR7)
@@ -2475,24 +2536,119 @@ wire [31:0] pg_cr2_out = data_page_fault ? data_cr2_out : ifetch_fault_addr;
 assign page_fault = data_page_fault || ifetch_page_fault;
 assign frontend_fault = page_fault || ifetch_limit_fault;
 
-// CS limit for instruction fetch.  EIP is the pop cursor's offset (it names
-// the oldest unissued instruction), so the bytes still inside the code segment
-// are limit + 1 - EIP.  Saturate at 63: the prefetch queue holds 32 bytes.
-// limit + 1 reaches 2^32 for a 4 GB segment, so the difference needs 34 bits
-// (bit 33 is the sign).
+// CS limit for instruction fetch.  The bound is relative to the pop cursor's
+// offset, the oldest unissued instruction: normally EIP.  A redirect moves the
+// pop cursor before EIP names its target - a transfer's microcode PREF (far
+// JMP/CALL, RETF, IRET, INT n, JMP/CALL r/m) and the early CALL rel redirect
+// write EIP words later - and the target's bytes may already be decoding
+// (a code-cache hit).  Between the redirect and that EIP write the bound is
+// taken from the redirect's own offset (fetch_redir_off_r), so no byte beyond
+// the target's limit reaches D1/D2 (Intel486 PRM: an instruction any byte of
+// which lies beyond the code-segment limit raises #GP(0); JMP/CALL/RET/IRET/
+// INT n: "IF instruction pointer not within code segment limit THEN #GP(0)").
+// The CS descriptor is loaded before the PREF word in every such transfer
+// (e.g. INT n: uc 8D2-8D3 before 8D8), so cs_fetch_limit is already the new one.
+// Bytes inside the segment are limit + 1 - offset.  Saturate at 63: the
+// prefetch queue holds 32 bytes.  limit + 1 reaches 2^32 for a 4 GB segment,
+// so the difference needs 34 bits (bit 33 is the sign).
+reg         fetch_redir_v;          // the pop cursor is at fetch_redir_off_r, not EIP
+reg  [31:0] fetch_redir_off_r;
 wire [33:0] cs_fetch_limit = desc_cache[SEG_CS].G
                            ? {2'b0, desc_cache[SEG_CS].limit, 12'hFFF}
                            : {14'd0, desc_cache[SEG_CS].limit};
-wire [33:0] cs_fetch_rem_w = cs_fetch_limit + 34'd1 - {2'b0, EIP};
 // Saturation as a second carry chain instead of a 27-input OR over the
-// difference: rem >= 64  <=>  limit - 63 - EIP >= 0, so the "far" verdict is
-// the sign of a parallel chain and arrives with rem's own sign, one LUT ahead
-// of the old OR tree (this sat on the fitted EIP -> fetch_limit_rem ->
-// k1q_avail -> entry-ROM address cone).  Bit-identical for every input.
-wire [33:0] cs_fetch_far_w = cs_fetch_limit - 34'd63 - {2'b0, EIP};
-assign fetch_limit_rem = cs_fetch_rem_w[33]        ? 6'd0  :
-                         !cs_fetch_far_w[33]       ? 6'd63 :
-                         cs_fetch_rem_w[5:0];
+// difference: rem >= 64  <=>  limit - 63 - offset >= 0, so the "far" verdict
+// is the sign of a parallel chain and arrives with rem's own sign, one LUT
+// ahead of the old OR tree (this sat on the fitted EIP -> fetch_limit_rem ->
+// k1q_avail -> entry-ROM address cone).  Bit-identical for every input.  The
+// EIP and redirect-offset bounds are computed side by side and selected last.
+function automatic logic [5:0] cs_fetch_rem(input logic [33:0] lim,
+                                            input logic [31:0] off);
+    logic [33:0] rem_w, far_w;
+    rem_w = lim + 34'd1 - {2'b0, off};
+    far_w = lim - 34'd63 - {2'b0, off};
+    cs_fetch_rem = rem_w[33]  ? 6'd0  :
+                   !far_w[33] ? 6'd63 :
+                   rem_w[5:0];
+endfunction
+wire [5:0] fetch_limit_rem_eip   = cs_fetch_rem(cs_fetch_limit, EIP);
+wire [5:0] fetch_limit_rem_redir = cs_fetch_rem(cs_fetch_limit, fetch_redir_off_r);
+assign fetch_limit_rem = fetch_redir_v ? fetch_limit_rem_redir : fetch_limit_rem_eip;
+
+// A transfer to an offset beyond the CS limit is the transfer's own #GP(0)
+// (Intel486 PRM: JMP / CALL / RET / IRET / INT n "Instruction pointer must
+// be in code segment limit ELSE #GP(0)", checked before the transfer
+// completes; a fault leaves the registers as they were before the
+// instruction, 9.2).  The bound measured from the redirect offset is 0
+// exactly when that offset is beyond the limit, so this is
+// fetch_limit_rem_redir's own compare; nothing new is added on the fetch or
+// EIP path.
+//
+// Microcoded transfers: the PREF word redirects with the new CS descriptor
+// already loaded (fetch_limit_rem above).  In the cycle after it the bound
+// is read and, beyond the limit, the transfer takes #GP(0) as from a
+// microcode access fault: the word after the PREF still executes (scratch,
+// EIP or ESP, which the fault body rewinds; for an outer RET / IRET, 691h,
+// the return SS descriptor, which the fault body reloads from SS at 890h),
+// the words behind it are squashed (fault_suppress_delay_slot), so a later
+// push, CS / SS / segment-register load, ECX update or the frame writes of
+// INT n never happen.  An early CPL commit (the inner commit of an
+// interrupt or call gate, 62Bh; the outer commit of RET / IRET, 68Dh) is
+// given back by protection.sv's rollback record.  Excluded PREF words, which keep the
+// fetch-time #GP at the target: 7D1h (the end of a task switch: the PRM
+// checks the new task's EIP after the switch and faults in the new task),
+// 651h (IRET to V86, whose segment-register loads follow the PREF), and the
+// PREFs that refetch at the current EIP rather than transfer (20Dh RPTI
+// restart, 3D5h, 7EDh).
+wire xfer_pref_site = !((uc_addr == 12'h7D1) || (uc_addr == 12'h651) ||
+                        (uc_addr == 12'h20D) || (uc_addr == 12'h3D5) ||
+                        (uc_addr == 12'h7ED));
+// synthesis translate_off
+// Each excluded site must stay a PREF word: a microcode reshuffle that moves
+// one would otherwise turn its compare into a silent no-op.
+always_ff @(posedge clk)
+    if (reset_n && uc_exec && !xfer_pref_site && !uc_ctl_pref)
+        $fatal(1, "xfer_pref_site: excluded word %03x is not a PREF", uc_addr);
+// synthesis translate_on
+reg  xfer_pref_r;                   // last cycle's q_flush was a checked microcode PREF
+always_ff @(posedge clk or negedge reset_n)
+    if (!reset_n) xfer_pref_r <= 1'b0;
+    else          xfer_pref_r <= uc_exec && uc_ctl_pref && !uc_pref_suppress_prev &&
+                                 !early_redirected && xfer_pref_site;
+// Every mode.  Intel SDM vol. 2, JMP / CALL / RET / IRET Operation, applies
+// "IF tempEIP is not within code segment limit THEN #GP(0)" in real and V86
+// mode too, and a real Am486DX4 faults at the transfer there (PC-9821 core
+// docs/probes/CPUEDGE-XE10.TXT, rows A-RM-* and A-V86-*: near and far JMP /
+// CALL to offset 1F800h, the transfer's CS:IP pushed, a CALL pushes nothing).
+wire xfer_redir_beyond = (fetch_limit_rem_redir == 6'd0);
+assign xfer_limit_gp = xfer_pref_r && core_live && xfer_redir_beyond;
+// Aligned with event_control's fault_begin_r: a transfer-limit #GP gives back
+// an inner-level CPL commit as well (protection.sv, outer_rb_inner_r).
+always_ff @(posedge clk or negedge reset_n)
+    if (!reset_n) xfer_limit_gp_r <= 1'b0;
+    else          xfer_limit_gp_r <= xfer_limit_gp;
+
+// Hardwired transfers (JMP / Jcc rel, CALL rel, RET) retire before their
+// target is fetched, and change only EIP and ESP.  Their #GP stays the
+// fetch-limit fault at the target, but when no instruction has issued since
+// the redirect and the target offset itself is beyond the limit (bound 0,
+// not an instruction that merely straddles it) the fault keeps the
+// transfer's TMPeIP / TMPeSP, so the fault body's EIP / ESP rewind names the
+// transfer and undoes a CALL's push or a RET's pop of ESP.
+reg  xfer_hw_r;                     // the pop cursor is a hardwired redirect's target
+reg  fetch_limit_rem_zero_r;        // last cycle's bound was 0 (stable while no issue)
+always_ff @(posedge clk or negedge reset_n)
+    if (!reset_n) begin
+        xfer_hw_r <= 1'b0;
+        fetch_limit_rem_zero_r <= 1'b0;
+    end else begin
+        if (q_flush)
+            xfer_hw_r <= early_redirect;
+        else if (i_issue)
+            xfer_hw_r <= 1'b0;
+        fetch_limit_rem_zero_r <= (fetch_limit_rem == 6'd0);
+    end
+assign xfer_limit_rewind = xfer_hw_r && fetch_limit_rem_zero_r;
 
 // CR3 write detection for TLB flush
 assign cr3_write = uc_exec && uc_buscode == BUSOP_SPCR && uc_dest == DEST_PDBR;
@@ -2511,8 +2667,10 @@ wire iack_busop = uc_p_iack;        // IACK bus operation (interrupt acknowledge
 assign mem_op_eligible = core_live && !mem_servicing && !recipe_slot_stale && !stall_ucrd &&
                          !vipt_load_exec_block && !rmw_fallback_delay_r &&
                          !(i_rni_delay && (d2_vipt_candidate || d2_vipt_rmw_candidate));
-// A failed protection test blocks bus operations in its delay slots.
-wire uc_data_busreq = !prot_redirect_prev &&
+// A failed protection test blocks bus operations in its delay slots; a
+// selector beyond its descriptor table's limit also blocks the read issued in
+// the redirect cycle itself (the descriptor's, beyond the table).
+wire uc_data_busreq = !prot_redirect_prev && !prot_sel_limit_block &&
                       ((uc_is_mem_busop && !mem_is_io) ||
                        io_busop_rd || io_busop_wr);
 assign uc_busreq = uc_data_busreq || iack_busop;
@@ -2554,7 +2712,8 @@ reg         ss_fault_newstack_r;   // the #SS hit the new stack of a privilege s
 
 wire        mem_req_to_paging = (mem_op_eligible &&
                                  (uc_data_busreq || x87_direct_mem_req) &&
-                                 !gp_fault_trigger && !ucrd_route_pre && !st_route) ||
+                                 !gp_fault_trigger && !seg_idt_limit_fault &&
+                                 !ucrd_route_pre && !st_route) ||
                                 vipt_slow_submit || ucrd_slow_submit;
 
 wire        iack_req_to_paging = mem_op_eligible && iack_busop && !gp_fault_trigger;
@@ -2867,7 +3026,9 @@ data_access data_access_inst (
     .vipt_issue_load(vipt_issue_load),
     // Microsequencer and core control
     .any_fault(any_fault),
-    .gp_fault_trigger(gp_fault_trigger),
+    // Cancels a microcode read's direct probe: a segment fault, or a gate
+    // read beyond IDTR.limit (which is not a #GP(0) redirect).
+    .gp_fault_trigger(gp_fault_trigger || seg_idt_limit_fault),
     .i_ex(i),
     .i_first(i_first),
     .i_rni_delay(i_rni_delay),
@@ -3084,9 +3245,15 @@ wire prot_jump_valid;               // Status outputs retained for debug visibil
 wire prot_validation_ok;
 wire prot_result_valid;
 wire [15:0] selector_desc_end = {slctr_fwd[15:3], 3'b111};
-// The LDT limit is page-granular when its descriptor's G is set.
+// The LDT limit is page-granular when its descriptor's G is set.  A null
+// LDTR (as after reset, or LLDT 0) leaves no LDT: i486 PRM (240486) LLDT, "If
+// the source operand is 0, the LDTR is marked invalid and all descriptor
+// references (except by LAR, VERR, VERW or LSL) cause a #GP fault"; those
+// four report the selector invalid (ZF=0), as for one past the limit.
+wire ldt_null = (LDTR[15:3] == 13'h0);
 wire selector_oob_wire = slctr_fwd[2]
-    ? (seg_effective_limit(desc_cache[7]) < {16'h0, selector_desc_end})
+    ? (ldt_null ||
+       seg_effective_limit(desc_cache[7]) < {16'h0, selector_desc_end})
     : (gdt_limit[15:0] < selector_desc_end);
 
 wire [1:0]  prot_desc_dpl;
@@ -3110,6 +3277,7 @@ protection_unit protection_unit_inst (
     .selector_ti(slctr_fwd[2]),
     .selector_null(selector_null_wire),
     .selector_oob(selector_oob_wire),
+    .idt_gate_oob(seg_idt_gate_oob),
 
     .cpl(cpl),
     .transition_rpl(SLCTR[1:0]),
@@ -3123,6 +3291,10 @@ protection_unit protection_unit_inst (
     .cs_descriptor_exec(desc_cache[SEG_CS].seg_type[3]),
     .cs_descriptor_conforming(desc_cache[SEG_CS].seg_type[2]),
     .cs_selector_rpl(CS[1:0]),
+    .ss_descriptor_dpl(desc_cache[SEG_SS].DPL),
+    .entry_cpl_zero(pe_entry_cpl_zero),
+    .fault_begin(fault_begin_r),
+    .xfer_fault_begin(xfer_limit_gp_r),
 
     .test_mode(1'b0),
     .test_state_vector(10'h000),
@@ -3138,7 +3310,10 @@ protection_unit protection_unit_inst (
     .result_now(prot_result_now),
     .redirect_taken(prot_redirect_taken),
     .redirect_prev(prot_redirect_prev),
+    .sel_limit_block(prot_sel_limit_block),
     .is_ptovrr(prot_is_ptovrr),
+    .gate_dest_test(prot_gate_dest_test),
+    .gate_cs_a_restore(uc_exec && uc_addr == 12'h5FB && gate_xfer_test && gate_off_beyond),
     .effective_cpl(prot_cpl),
     .transition(prot_transition)
 );
@@ -3243,6 +3418,7 @@ event_control #(.ENABLE_X87(ENABLE_X87)) event_control_inst (
     .gate_detect_now(gate_detect_now),
     .gate_detect_cond(gate_detect_cond),
     .double_fault_start(double_fault_start),
+    .fault_begin_r(fault_begin_r),
     // Macro-instruction lifecycle and delivery state
     .uc_active(uc_active),
     .halted(halted),
@@ -3283,6 +3459,7 @@ assign uc_p_pure_dly     = uc[48];
 assign uc_p_rpt          = uc[49];
 assign uc_p_wio          = uc[50];
 wire       uc_jump_taken_prev;          // Jump taken last cycle (for RNi: terminate only in delay slot)
+assign tsslim_annul = tsslim_prev_r && uc_jump_taken_prev;
 
 reg [31:0] TMPeIP;                  // Saved EIP for RPTI (repeat instruction)
 reg [31:0] wr_restart_eip;          // TMPeIP at each demand-write issue, for late write faults
@@ -3290,6 +3467,11 @@ reg [31:0] ucrd_restart_eip;        // TMPeIP/TMPeSP when a microcode read probe
 reg [31:0] ucrd_restart_esp;        // fault after younger instructions have issued
 reg [31:0] wr_restart_esp;          // and the writer's instruction-start ESP
 reg [31:0] TMPeSP;                  // Saved ESP for fault handling
+// A demand write handed to paging, and a data write #PF that rewinds to it
+// (TMPeIP/TMPeSP here, the FLAGS backup in data_unit).
+wire       wr_fault_capture = mem_req_to_paging && (mem_write_now || paging_is_write_access) &&
+                              mem_accepted;
+wire       wr_fault_restore = page_fault && pg_fault_code[1];
 
 // Hardwired relative-branch target and microcode PREF restart (from IND).
 wire [31:0] pf_flush_ip = IND;
@@ -3312,6 +3494,28 @@ wire [31:0] pf_other_addr  = ret_redirect        ? (CS_base + vipt_load_wb_targe
                              pe_mode_toggle_now  ? (CS_base + EIP) :
                                                    (CS_base + pf_flush_ip);
 assign pf_flush_addr = branch_ustep_redirect ? pf_branch_addr : pf_other_addr;
+// The offset half of pf_flush_addr, same priority: the pop cursor's offset
+// after a redirect, until EIP is next written (fetch_limit_rem above).
+wire [31:0] pf_flush_off = branch_ustep_redirect ? ea_reg :
+                           ret_redirect          ? vipt_load_wb_target_r :
+                           early_call_redirect   ? br_target :
+                           pe_mode_toggle_now    ? EIP :
+                                                   pf_flush_ip;
+// Every EIP write (the EIP block below) that is not itself a redirect: from
+// then on EIP is the pop cursor's offset again.  eip_write_other's redirect
+// term (ret_redirect) is a q_flush, which takes priority.
+wire fetch_redir_clear = (i_issue && !halted) || eip_write_other;
+always_ff @(posedge clk or negedge reset_n) begin
+    if (!reset_n) begin
+        fetch_redir_v <= 1'b0;
+        fetch_redir_off_r <= 32'h0;
+    end else if (q_flush) begin
+        fetch_redir_v <= 1'b1;
+        fetch_redir_off_r <= pf_flush_off;
+    end else if (fetch_redir_clear) begin
+        fetch_redir_v <= 1'b0;
+    end
+end
 `ifdef Z486_DEBUG_BRANCH_TARGET
 // synthesis translate_off
 always @(posedge clk) begin
@@ -3753,11 +3957,22 @@ always_ff @(posedge clk) begin
             CS[1:0] <= prot_transition.copy_dpl;
             pe_entry_cpl_zero <= 1'b0;
         end
-
         // WRITE_RPL: write new CPL into SLCTR[1:0] from loaded CS descriptor's DPL
         if (prot_transition.write_rpl)
             SLCTR[1:0] <= desc_raw_hi[14:13];
 
+        end
+
+        // A privilege transition that faults before its CS load gives the
+        // early CPL commit back (protection.sv, outer_rb_*): the fault is
+        // raised at the old CPL with the old CS image.  The record fires in
+        // the cycle after the delivery begins, which is a squashed word
+        // (fault_suppress_delay_slot) when the fault came from a request
+        // rather than from a microcode entry, so it is not gated by uc_exec
+        // (as the SS DPL half in segmentation_unit is not).
+        if (prot_transition.rollback) begin
+            CS[1:0] <= prot_transition.rollback_cs_rpl;
+            pe_entry_cpl_zero <= prot_transition.rollback_entry_cpl_zero;
         end
 
     // MOV TRn,r (IND holds the value).  A TR6 write runs a TLB test command;
@@ -3778,9 +3993,14 @@ always_ff @(posedge clk) begin
     end
 
     // Hardware breakpoint status: the #DB redirect edge records B0-B3 before
-    // the delivery microcode reads DR6 (the TF entry ORs in BS next).
+    // the delivery microcode reads DR6 (the TF entry ORs in BS next).  A
+    // data-breakpoint #DB replaces B0-B3 with its own matches: on a real
+    // Am486DX4 the #DB taken on a #DB delivery's push leaves only that
+    // push's B0 (PC-9821 core docs/probes/CPUEDGE-XE10.TXT, R-DB-FRAME
+    // d6=FFFF0FF1); Intel SDM vol. 3, DR6: "Certain debug exceptions may
+    // clear bits 0-3".
     if (db_trap_taken && |db_data_hit_r)
-        DR6[3:0] <= DR6[3:0] | db_data_hit_r;
+        DR6[3:0] <= db_data_hit_r;
     else if (ibp_fault_taken)
         DR6[3:0] <= DR6[3:0] | (ibp_match_r & dr_exec_en);
 
@@ -3798,7 +4018,7 @@ always_ff @(posedge clk) begin
     // not that of a successor issued meanwhile. In the writer's first cycle
     // TMPeSP is still loading, so take ESP directly. A check-write (CW, e.g.
     // ENTER's probe of the new stack) faults with a write code too.
-    if (mem_req_to_paging && (mem_write_now || paging_is_write_access) && mem_accepted) begin
+    if (wr_fault_capture) begin
         wr_restart_eip <= TMPeIP;
         wr_restart_esp <= i_first ? ESP : TMPeSP;
     end
@@ -3806,7 +4026,7 @@ always_ff @(posedge clk) begin
         ucrd_restart_eip <= TMPeIP;
         ucrd_restart_esp <= i_first ? ESP : TMPeSP;
     end
-    if (page_fault && pg_fault_code[1]) begin
+    if (wr_fault_restore) begin
         TMPeIP <= wr_restart_eip;
         TMPeSP <= wr_restart_esp;
     end else if (data_page_fault && ucrd_slow_wait_r) begin
@@ -3819,10 +4039,11 @@ always_ff @(posedge clk) begin
         if (vipt_load_slow_r.restore_esp)
             TMPeSP <= vipt_load_slow_r.esp_restore;
     end
-    else if (ifetch_page_fault || ifetch_limit_fault) begin
+    else if (ifetch_page_fault || (ifetch_limit_fault && !xfer_limit_rewind)) begin
         // A cross-page (or past-the-limit) instruction can fault before i_issue
         // captures its restart state. The architectural registers still
-        // describe that boundary.
+        // describe that boundary.  A hardwired transfer beyond the limit
+        // keeps its own (xfer_limit_rewind above).
         TMPeIP <= EIP;
         TMPeSP <= ESP;
     end
@@ -3930,6 +4151,8 @@ data_unit data_unit_inst (
     .interrupt_entry(interrupt_entry),
     .any_fault(any_fault_r),
     .clear_rf(clear_rf),
+    .wr_fault_capture(wr_fault_capture),
+    .wr_fault_restore(wr_fault_restore),
     // Every fault pushes RF=1 except a debug exception: an instruction
     // breakpoint and the DR7.GD general detect push the EFLAGS image with
     // RF=0 (a real Am486DX4, CPUSUITE-XE10: fault_rf_gd's GD frame has RF=0,
@@ -4009,6 +4232,7 @@ data_unit data_unit_inst (
     .tr(TR),
     .seg_reg_sel(i.seg_reg_sel),
     .desc_raw_hi(desc_raw_hi),
+    .accessed_or_annul(gate_cs_a_annul_r),
     .slctr(SLCTR),
     .protun(PROTUN),
     .pe(pe),
@@ -4133,8 +4357,15 @@ x87_unit #(.ENABLE_X87(ENABLE_X87)) x87 (
 // Miscellaneous control modules
 //=============================================================================
 
+// The NMI is consumed only at a boundary that delivers it: a TF or data-
+// breakpoint trap pending at the same boundary wins (the boundary redirect in
+// event_control.sv), and the NMI stays latched for the next boundary.  SDM
+// Vol. 3A 6.9, Table 6-2: debug traps on the previous instruction rank above
+// NMI, and "lower priority interrupts are held pending"; test
+// nmi_tf_trap_pending.
 wire nmi_accept_boundary = i_rni_delay && !stall && !frontend_fault &&
-                           nmi_request_active && !single_step;
+                           nmi_request_active && !single_step &&
+                           !tf_trap_pending;
 
 interrupt_controller interrupts (
     .clk(clk),
@@ -4146,6 +4377,7 @@ interrupt_controller interrupts (
     .shadow_start(i_rni &&
                   ((i.boundary_action == BOUNDARY_ACTION_STI) ||
                    (i.boundary_action == BOUNDARY_ACTION_LOAD_SS))),
+    .shadow_ss(i.boundary_action == BOUNDARY_ACTION_LOAD_SS),
     .uc_exec(uc_exec),
     .uc_aluop(uc_aluop),
     .nmi_accept_boundary(nmi_accept_boundary),

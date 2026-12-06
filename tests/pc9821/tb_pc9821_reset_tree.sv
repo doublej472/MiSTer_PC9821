@@ -1,18 +1,5 @@
-// tb_pc9821_reset_tree - every block of pc9821_system is reset from its own registered copy.
-//
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_RESET_TREE: every block of the real pc9821_system (built with CDROM_EN, MPU_EN, SDRAM_PHASE_DYN and PERF_LOG_EN on, so every reset consumer exists; the CPU is tests/pc9821/z486_stub.sv) is reset from its own registered copy of the platform reset. In every clock from power-up - through reset pulses of 1 to 40 clocks with no firmware pack and with one loaded, and across a second pack download that drops and raises cpu_run - every copy of both reset trees (pc9821_system's and pc9821_memory_subsystem's) equals the reset input of the clock before, so all copies agree, and they power up in reset; and the reset port of each block (the CPU reset gate, the I/O bus, the calendar, the rhythm loader, the OPNA, the game port, the -86 PCM, the INT5 share, the interrupt block, the keyboard, both IDE devices, the HDI detector, the disk LED, the block share, the floppy media, the EGC memory gate, the CRTC's two resets, the GDC, the CG, the dot clock, the SDRAM phase instrument, the MPU, the telemetry blocks, and inside the memory subsystem the loader, the window responder, the open bus, the PEGC, the GVRAM share, arbiter and scan, the PEGC scan, the GRCG, the EGC and the store buffer) carries that copy with its own term applied after it (`|| !cpu_run`, `&& !pack_load_hold`, `|| soft_reboot`, `|| !mpu_present_r`) - never the raw reset input; the two raster restarts (the CRTC's position counter and the dot clock, pc9821_raster_reseed) are not reset levels at all but one-clock restarts: the copy's first clock (the input high while the copy is still low) and its last clock (the copy high while the input is already low) - the one place the raw input is read, to find those clocks - the clock after the last for the counter, and cpu_run's rise. FAIL-FIRST: before the tree there is no copy to hold, and with any block put back on the raw reset, a tree fed from another copy, or a copy left unregistered, this bench fails (tests/pc9821/mutations.json).
-//
-// The expected value is the contract the tree is built to (src/pc9821/core/pc9821_reset_tree.sv:
-// "q[k] in cycle t+1 is `reset` in cycle t, for every k, from power-up on"): the bench keeps its own
-// one-clock-late copy of the reset it drives and compares every port with it, so no RTL value is
-// the reference. The terms ORed after a copy (cpu_run, soft_reboot, pack_load_hold, mpu_present_r)
-// are read from the DUT, since they are not what this bench is about; cpu_run is driven through
-// both its edges by real pack downloads, so a block whose `|| !cpu_run` hid a raw reset while
-// the pack was absent is still exposed while it is present.
-//
-// The reset input is driven with arbitrary pulses, shorter than the platform synchroniser's
-// three-clock minimum too: the contract is per clock, whatever the waveform.
 
 `timescale 1ns / 1ps
 
@@ -32,7 +19,7 @@ module tb_pc9821_reset_tree;
   endtask
 
   // ==== THE RESET THIS BENCH DRIVES (pc9821_system's `reset` port) ====
-  reg reset = 1'b1;   // powers up in reset, as z486_mister.sv's reset_sync_r does
+  reg reset = 1'b1;
   wire pack_load_hold;
 
   // ==== THE BACKEND (the loader writes the pack through it) ====
@@ -47,7 +34,6 @@ module tb_pc9821_reset_tree;
   wire [127:0] unused_line;
   wire        unused_line_valid;
   wire [31:0] model_accepts, model_beats;
-  // The top level's controller reset as z486_mister.sv wires it: its own tree copy, then the hold.
   wire [0:0] rst_top;
   pc9821_reset_tree #(.N(1)) u_top_tree (.clk(clk_sys), .reset(reset), .q(rst_top));
   wire backend_reset = rst_top[0] && !pack_load_hold;
@@ -80,7 +66,7 @@ module tb_pc9821_reset_tree;
   ) dut (
       .clk_sys(clk_sys),
       .reset(reset), .hps_apply_reset(1'b0),
-      .rtc(rtc),
+      .rtc(rtc), .rtc_upd(1'b0),
       .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
       .joystick_ana_1(16'd0), .joystick_ana_2(16'd0),
@@ -107,25 +93,18 @@ module tb_pc9821_reset_tree;
       .mpu_present(1'b1),
       .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0),
       .trace_trig(),
-      // 1 MiB guest and module ceiling: pack_base = 1 MiB, inside the model's window.
       .ram_size(3'd0), .ram_size_max(3'd0),
       .bios_set(4'd0)
   );
 
   // ==== CHECKS ====
-  // pr: the reset this bench drove one clock ago - the value every copy must hold now. rd: the
-  // raster's delayed cpu_run (pc9821_raster_reseed's run_d); rel_d: the copy's last clock, one late.
   reg pr = 1'b1;
   reg rd = 1'b0;
   reg rel_d = 1'b0;
   integer cycles = 0, moved_run = 0, moved_norun = 0;
   wire cpu_run = dut.cpu_run;
-  wire run_rst = pr || !cpu_run;   // the `copy || !cpu_run` most blocks carry
-  // inside pc9821_memory_subsystem `cpu_run` is the loader's own (pc9821_system's is it with its rise
-  // held to the raster's frame end, pc9821_raster_reseed)
+  wire run_rst = pr || !cpu_run;
   wire run_rst_ld = pr || !dut.cpu_run_ld;
-  // the CRTC's own cpu_run: it rises with cpu_run and falls at the raster's next frame end
-  // (pc9821_raster_reseed's cpu_run_crtc); crd is it one clock late, so its fall is a restart
   wire run_rst_crtc = pr || !dut.cpu_run_crtc;
   reg  crd = 1'b0;
 
@@ -138,17 +117,13 @@ module tb_pc9821_reset_tree;
     end
   endtask
 
-  // Sampled on the rising edge, before this edge's updates: the copies hold what they loaded on
-  // the edge before, and so does pr.
   always @(posedge clk_sys) begin
     cycles = cycles + 1;
-    // every copy of both trees, and that they agree
     if ((&dut.u_reset_tree.q) !== pr || (|dut.u_reset_tree.q) !== pr)
       fail($sformatf("pc9821_system's reset tree reads %b, not every copy = %b", dut.u_reset_tree.q, pr));
     if ((&dut.memory.u_reset_tree.q) !== pr || (|dut.memory.u_reset_tree.q) !== pr)
       fail($sformatf("the memory subsystem's reset tree reads %b, not every copy = %b",
                      dut.memory.u_reset_tree.q, pr));
-    // pc9821_system's blocks
     want(dut.cpu_reset_gate.reset, pr, "cpu_reset_gate");
     want(dut.iobus.reset, run_rst, "iobus");
     want(dut.calendar.rst_n, !run_rst, "calendar (rst_n)");
@@ -171,9 +146,6 @@ module tb_pc9821_reset_tree;
       $display("FAIL: the CRTC's cpu_run is low while cpu_run is high @ %0t", $time);
       errors = errors + 1;
     end
-    // the raster's restarts (pc9821_raster_reseed): the copy's first clock (the input high, the copy
-    // still low), its last clock (the copy high, the input already low), the clock after that, and
-    // cpu_run's rise - never the reset level itself
     want(dut.u_crtc.rst_n_vid, !((reset && !pr) || (crd && !dut.cpu_run_crtc) || (pr && !reset) || rel_d || (cpu_run && !rd)), "crtc (rst_n_vid)");
     want(dut.u_gdc2.rst_n_sys, !run_rst, "gdc2 (rst_n_sys)");
     want(dut.u_cg.rst_n_sys, !run_rst, "cg (rst_n_sys)");
@@ -184,7 +156,6 @@ module tb_pc9821_reset_tree;
     want(dut.g_telemetry.u_perf_msg.reset, pr, "perf_msg");
     want(dut.g_telemetry.u_gfx_msg.reset, pr, "gfx_msg");
     want(dut.g_telemetry.u_dbg_record.reset, pr, "dbg_record");
-    // pc9821_memory_subsystem's blocks
     want(dut.memory.loader.reset, pr && !dut.memory.pack_load_hold_r, "rom_loader");
     want(dut.memory.u_window.reset, run_rst_ld, "window_responder");
     want(dut.memory.open_bus.reset, run_rst_ld, "open_bus");
@@ -196,9 +167,7 @@ module tb_pc9821_reset_tree;
     want(dut.memory.u_grcg.reset, run_rst_ld, "grcg");
     want(dut.memory.u_egc.reset, run_rst_ld, "egc");
     want(dut.memory.u_storebuf.reset, run_rst_ld, "pegc_storebuf");
-    // the top level's controller copy, modelled as z486_mister.sv wires it
     want(backend_reset, pr && !pack_load_hold, "SDRAM backend (modelled top)");
-    // coverage: a raw reset differs from its copy, with and without the pack
     if (reset !== pr) begin
       if (cpu_run) moved_run = moved_run + 1;
       else         moved_norun = moved_norun + 1;
@@ -229,12 +198,17 @@ module tb_pc9821_reset_tree;
         repeat (3) @(negedge clk_sys);
       end
       while (ioctl_wait) @(negedge clk_sys);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
+      ioctl_wr   = 1'b1;
+      @(negedge clk_sys);
+      ioctl_wr   = 1'b0;
+      while (ioctl_wait) @(negedge clk_sys);
       repeat (4) @(negedge clk_sys);
       ioctl_download = 1'b0;
     end
   endtask
 
-  // Reset pulses of pseudo-random width 1..40 and gap 1..60 (a fixed LFSR, so every run is the same).
   reg [15:0] lfsr = 16'hACE1;
   task automatic pulses(input integer n);
     integer k, w, g;
@@ -253,7 +227,6 @@ module tb_pc9821_reset_tree;
   endtask
 
   initial begin
-    // ---- power-up: every copy starts in reset, before the first edge ----
     #1;
     if ((&dut.u_reset_tree.q) !== 1'b1 || (&dut.memory.u_reset_tree.q) !== 1'b1 || rst_top[0] !== 1'b1)
       fail("a reset copy does not power up in reset");
@@ -261,14 +234,10 @@ module tb_pc9821_reset_tree;
     reset = 1'b0;
     repeat (20) @(negedge clk_sys);
 
-    // ---- A. no pack: cpu_run low ----
     pulses(30);
     if (cpu_run !== 1'b0) fail("cpu_run is up before any pack");
 
-    // ---- B. a pack loads (reset low): cpu_run rises ----
     download(1);
-    // cpu_run rises on the raster's next frame end after the load (pc9821_raster_reseed): bounded
-    // by one frame of the power-on raster (373 120 dots) at this SYS_FREQ's dot rate
     begin : wait_run_b
       integer n = 0;
       while (cpu_run !== 1'b1 && n < 2_000_000) begin @(negedge clk_sys); n = n + 1; end
@@ -276,13 +245,9 @@ module tb_pc9821_reset_tree;
     repeat (40) @(negedge clk_sys);
     if (cpu_run !== 1'b1) fail("the pack did not load (cpu_run low)");
 
-    // ---- C. the pack present: every block's copy is visible through its port ----
     pulses(60);
 
-    // ---- D. a second download: cpu_run falls and rises with reset low ----
     download(2);
-    // cpu_run rises on the raster's next frame end after the load (pc9821_raster_reseed): bounded
-    // by one frame of the power-on raster (373 120 dots) at this SYS_FREQ's dot rate
     begin : wait_run_d
       integer n = 0;
       while (cpu_run !== 1'b1 && n < 2_000_000) begin @(negedge clk_sys); n = n + 1; end

@@ -76,7 +76,6 @@ def summary(r: dict) -> dict:
     ex = r.get('EXEC', {})
     t0 = int(ex.get('T0', '0'), 16)
     t1 = int(ex.get('T1', '0'), 16)
-    # the logo program's own bracket: EXEC..EXIT events in /B, the wrapper's EXEC otherwise
     evs = [(int(e['T'], 16), CLS.get(int(e['CLS'], 16), e['CLS']), int(e['AX'], 16), e.get('NAME', ''))
            for e in r['ev']]
     c0, c1 = t0, t1
@@ -117,7 +116,6 @@ def summary(r: dict) -> dict:
 
 
 def op_summary(evs: list, oprow: dict) -> dict | None:
-    """OP.COM's milestones (/P): ms from its EXEC; the voice start/stop when present."""
     i0 = next((i for i, (t, c, ax, nm) in enumerate(evs) if c == 'EXEC' and nm == 'OP'), None)
     if i0 is None or oprow.get('SEEN') != '01':
         return None
@@ -132,7 +130,6 @@ def op_summary(evs: list, oprow: dict) -> dict | None:
     first = next((e for e in op if e[1] == 'D21'), None)
     if first:
         m.append(('first DOS call', rel(first[0]), f'AH={first[2] >> 8:02X}'))
-    # CHDIR calls and their returns (the next R21/R21C after each)
     cds = []
     for k, e in enumerate(op):
         if e[1] == 'D21' and e[2] >> 8 == 0x3B:
@@ -171,11 +168,10 @@ def op_summary(evs: list, oprow: dict) -> dict | None:
     if cg0 is not None and cg1 is not None:
         o['cg_ms'] = ms(d24(cg0, cg1))
     stop = next((t for t, c, ax, nm in op if c == 'I60' and ax >> 8 == 0x01), None)
-    if stop is None:   # /S: the driver check (INT 60h AH=09h, answered 'absent') is the stop's place
+    if stop is None:
         stop = next((t for t, c, ax, nm in op if c == 'S60' and ax >> 8 == 0x09), None)
     if stop is not None:
         o['stop_ms'] = rel(stop)
-    # disk BIOS calls by DA/UA: entry D1B, the next R1B/R1BC is its return
     disk, pend = {}, None
     for t, c, ax, nm in op:
         if c == 'D1B':
@@ -224,8 +220,6 @@ def show_op(s: dict, events: bool) -> None:
 
 
 def med(v: list, width: int, prec: int) -> str:
-    """The median of v formatted to width.prec, or n/a for a run with no STEP rows (a torn
-    capture, or a WIPE bracket logged without its steps)."""
     return f"{statistics.median(v):{width}.{prec}f}" if v else f"{'n/a':>{width}}"
 
 

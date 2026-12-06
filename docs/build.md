@@ -84,14 +84,14 @@ agree; `--selftest` plants disagreements and must catch each. `tools/build.py` a
 **The graphics GDC's draw pacing** is a compile-time knob, 0 (unpaced) in every preset:
 `--gdc-write-pace N` paces each WRITE unit and `--gdc-fig-pace N` each figure dot to N ns of real
 time (`GDC_WRITE_PACE_NS` / `GDC_FIG_PACE_NS`, `pc9821_gdc2`'s WRITE_PACE_NS / FIG_PACE_NS). The
-Xe10 takes about 1401 ns for both (GDCTIME); the default is an open owner decision (todo item 149).
+Xe10 takes about 1401 ns for both (GDCTIME); the default is open (`docs/trade-candidates.md` T98).
 
 ## SDRAM I/O registers
 
 **No SDRAM I/O register is a fabric register the fitter packs (and duplicates) into a pin.** The
-read capture (`sdram_dq_ddio`, on in every preset; `--no-sdram-dq-ddio` builds the old packed
+read capture (`sdram_dq_ddio`, on in every preset; `--no-sdram-dq-ddio` builds the packed
 register for an A/B): `sdram.v`'s `dq_r` is the rising-edge half of `altddio_in`, the same cell and
-cycle the qsf's `FAST_INPUT_REGISTER` used to pack a fabric register into. The outputs
+cycle into which the qsf's `FAST_INPUT_REGISTER` would pack a fabric register. The outputs
 (`sdram_out_ddio`, on in every preset; `--no-sdram-out-ddio` for the A/B): command, address, BA,
 DQM and DQ data leave from `altddio_out` cells with both halves equal (a single-rate rising-edge
 register), the DQ output enable from one `dont_merge` FABRIC register per pin, kept out of the I/O
@@ -103,9 +103,9 @@ crash on one seed of 12. `--check` forbids the atom and holds the qsf line, and
 `tools/check_sdram_pins.py`, run by every `tools/build.py` fit, fails a fit whose SDRAM pins are not
 driven by the intended registers in the intended place,
 each loaded with the FSM's NEXT value (`sdram.v` computes its state as `*_n` for that),
-so every pin changes on the same clk edge as before; the qsf's `FAST_OUTPUT_REGISTER` used to
-pack the fabric registers there, and `FAST_OUTPUT_ENABLE_REGISTER` duplicated the one `dq_oen` into
-all 16 pins. Both packed forms crash
+so every pin changes on the same clk edge as a packed register would; the qsf's `FAST_OUTPUT_REGISTER`
+would pack the fabric registers there, and `FAST_OUTPUT_ENABLE_REGISTER` would duplicate the one
+`dq_oen` into all 16 pins. Both packed forms crash
 Quartus 17.0.2's physical synthesis on some netlists (`Internal Error: Sub-system: DTM ...
 dtm_node.cpp, Line: 772`, in `visit_atom_stratixv_style_io_ibuf` and its output twin
 `visit_atom_stratixv_style_io_obuf`); which seeds crash moves with unrelated netlist changes, and

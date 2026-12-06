@@ -2,12 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_E_PLANE_MODE: the intensity (E) plane at 0xE0000-0xE7FFF is a 16-colour-mode window, switched by the guest with its own OUT 0x6A through pc9821_system: in the digital (8-colour) mode the machine resets to, a dword stored at 0xE0004 reads back 0xFFFFFFFF and is not kept, exactly as the real Xe10 answers (docs/probes/DMAROUTE-XE10.TXT case P4 view V1, `ORIG=FFFFFFFF PRE=FFFFFFFF POST=FFFFFFFF` under `9A0_04/07/08/0A=00 00 00 00`; docs/probes/VRAM2.TXT `E000wrote= 00 FF 55 AA` / `got= FF FF FF FF`; NP2kai i386c/cpumem.c installs memnc over the slot while VOPBIT_ANALOG is clear); after OUT 0x6A,0x01 (FF2 num 0, the 16-colour select) the same store round-trips through the plane; OUT 0x6A,0x00 hides the plane again (0xFF, the store dropped) and OUT 0x6A,0x01 shows it with the byte the analog-mode store left, untouched by the digital-mode store. FAIL-FIRST: the core mapped the E plane in every mode, so the digital-mode store read back.
-//
-// The CPU is tests/pc9821/z486_stub.sv; the bench FORCES its side of the bus (z_valid, z_io,
-// z_addr, z_be, z_write, z_dout, z_burstcount, z_line_read; z_inta held low) and the loader's
-// cpu_run (no pack is loaded), the pattern tb_pc9821_mpu_system uses, so the OUT 0x6A walks the
-// system's own iobus, device select and pc9821_crtc, and the memory access walks the system's
-// own subsystem, map and responders. Nothing between the port write and the map is forced.
 
 `default_nettype none
 
@@ -28,7 +22,7 @@ module tb_pc9821_e_plane_mode;
 
   pc9821_system #(.SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .MPU_EN(1'b0)) dut (
-      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .software_reset(),
+      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0), .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
       .joystick_ana_1(16'd0), .joystick_ana_2(16'd0), .joystick_mode(2'd0), .joystick_timed(2'd0),
       .ext_mem_busy(1'b0),
@@ -45,12 +39,6 @@ module tb_pc9821_e_plane_mode;
 
   // ==== THE CPU SIDE ====
   initial begin
-    // cpu_run is forced at its DRIVER, the loader's register, not on pc9821_system's net: that
-    // net reaches pc9821_memory_subsystem through an output port, and IEEE 1800-2017 23.3.3.7
-    // makes both sides one net, but Verilator keeps them apart unless it inlines the module,
-    // so a force on the outer net left the subsystem's own copy at 0 (its open bus, windows
-    // and PEGC held in reset) under 5.054, which inlines after scoping. A force on the
-    // variable reaches every reader through the port assigns under any inlining.
     force dut.memory.loader.cpu_run = 1'b1;
     force dut.z_inta = 1'b0;
     force dut.z_io = cpu_io;
@@ -70,7 +58,6 @@ module tb_pc9821_e_plane_mode;
     end
   endtask
 
-  // OUT port,data: one byte through the system's iobus.
   task automatic out8(input [15:0] port, input [7:0] data);
     integer waited;
     begin
@@ -94,7 +81,6 @@ module tb_pc9821_e_plane_mode;
     end
   endtask
 
-  // One dword memory access; a read returns its data.
   task automatic mem32(input [31:0] addr, input bit wr, input [31:0] wdata, output [31:0] rdata);
     integer waited;
     bit got_resp;
@@ -153,23 +139,19 @@ module tb_pc9821_e_plane_mode;
     reset = 0;
     repeat (200) @(negedge clk_sys);
 
-    // (a) the digital mode the machine resets to: the slot is open bus (P4 view V1)
     store32(32'h000E_0004, 32'h0000_09EB);
     expect32(32'h000E_0004, 32'hFFFF_FFFF, "(a) digital mode: 0xE0004 reads FF and keeps no store (P4 V1)");
     store32(32'h000E_0000, 32'hAA55_FF00);
     expect32(32'h000E_0000, 32'hFFFF_FFFF, "(a) digital mode: 0xE0000 `wrote 00 FF 55 AA got FF FF FF FF` (VRAM2)");
 
-    // (b) OUT 0x6A,0x01: the 16-colour select shows the E plane, which keeps a store
     out8(16'h006A, 8'h01);
     store32(32'h000E_0004, 32'h1234_5678);
     expect32(32'h000E_0004, 32'h1234_5678, "(b) 16-colour mode: the E plane round-trips the store");
 
-    // (c) OUT 0x6A,0x00: hidden again, and a store there is dropped
     out8(16'h006A, 8'h00);
     expect32(32'h000E_0004, 32'hFFFF_FFFF, "(c) back in digital mode: open bus");
     store32(32'h000E_0004, 32'hCAFE_F00D);
 
-    // (d) OUT 0x6A,0x01: the plane again, with the analog-mode byte and not the dropped one
     out8(16'h006A, 8'h01);
     expect32(32'h000E_0004, 32'h1234_5678, "(d) 16-colour mode again: the plane kept its byte, the digital store dropped");
 

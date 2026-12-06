@@ -1,30 +1,8 @@
-// tb_pc9821_ata_retire_race - the read-ahead `block_done` completion landing in
-// the SAME clk_sys cycle as the guest's last-word read must be consumed exactly
-// once.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // The read-ahead block_done completion landing in the SAME clk the guest reads the last word of the current sector is consumed by exactly ONE handler: the last-word handler owns the collision and the prefetch-latch arm stands down, so the old source-order outcome (two consumers, the latch surviving only because its NBA lost) becomes a folded decision. The completion's error record is written once per retire: after the collision prefetch_error equals block_error even when the completion errored (pre-fix abort_command's later clear erased the record), and the clean collision swaps exactly one sector (no phantom prefetch_valid, no double buffer flip).
-//
-// The prefetch-latch handler and the last-word handler BOTH used to fire on
-// `X_PIO_READ && prefetch_busy && block_done` in the last word's read cycle:
-// two consumers of one one-shot completion, with the outcome correct only
-// because the last-word handler is the later NBA (a source-order invariant,
-// docs/single-cycle-event-discipline.md R2). The latch's `prefetch_error <= block_error` record was NOT
-// overridden by the last-word success path - in the ERROR collision
-// abort_command's later clear erased it, so `prefetch_error` stopped equalling
-// the error of the completion just retired. After the fix the last-word handler
-// is the collision's single owner (the latch stands down), and the error record
-// is written once per retired completion: `prefetch_error == block_error`.
-//
-// S1 is the FAIL-FIRST case (the error collision asserts the record);
-// S2/S3 pin the swap and the plain latch against regression. The same file
-// builds against the pre-fix pc9821_ata and fails at S1.
-//
-// SIGNAL OWNERSHIP (as in tb_pc9821_ata_srst_race): the adapter's negedge block
-// only LATCHES requests; the tasks own block_done/io_* and clear ad_busy exactly
-// one negedge BEFORE the completion's posedge.
 
 module tb_pc9821_ata_retire_race;
 
@@ -54,7 +32,6 @@ module tb_pc9821_ata_retire_race;
 
   // ==== DUT ====
   pc9821_ata dut (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk),
       .rst_n(rst_n),
@@ -113,7 +90,6 @@ module tb_pc9821_ata_retire_race;
     end
   endtask
 
-  // ==== the block adapter, under the bench's full control ====
   reg     ad_busy = 0;
   integer ad_reqs = 0;
 
@@ -136,9 +112,6 @@ module tb_pc9821_ata_retire_race;
     end
   endtask
 
-  // THE COLLISION: the guest's HIGH-BYTE read of the last word (0x641 at
-  // pio_byte 510) and the in-flight read-ahead's block_done pulse, both stable
-  // across the same clk posedge.
   task last_word_read_with_done(input with_error, output [7:0] data);
     begin
       @(negedge clk);
@@ -167,7 +140,6 @@ module tb_pc9821_ata_retire_race;
     end
   endtask
 
-  // Drain one presented sector: 256 word reads (0x640 lo, 0x641 hi advances).
   task drain_sector;
     integer w;
     begin
@@ -178,7 +150,6 @@ module tb_pc9821_ata_retire_race;
     end
   endtask
 
-  // Drain 255 words so the NEXT 0x641 read is the sector's last word.
   task drain_to_last_word;
     integer w;
     begin
@@ -212,27 +183,17 @@ module tb_pc9821_ata_retire_race;
     repeat (4) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
-    // ---------------------------------------------------------------
-    // S1 (FAIL FIRST). The read-ahead for sector 2 completes WITH ERROR in the
-    // exact clk the guest consumes sector 1's last word. The last-word handler
-    // owns the completion (one consumer) and retires it: the command aborts
-    // with the error, and `prefetch_error` must record the retired completion's
-    // error (`prefetch_error == block_error`). Pre-fix the prefetch-latch arm's
-    // record NBA is erased by abort_command's later clear: 0 != 1, and the two
-    // handler arms double-consumed the one pulse (the latch only lost because
-    // its NBA was overridden - source order, R2).
-    // ---------------------------------------------------------------
     read_sectors_lba(8'h03, 8'h10);
-    fire_done(1'b0);                       // fetch #1 lands: X_PIO_READ + prefetch #2
+    fire_done(1'b0);
     repeat (3) @(negedge clk);
     if (dut.xfer_state !== 3'd3)    fail("S1 setup: first fetch did not present in X_PIO_READ");
     if (dut.prefetch_busy !== 1'b1) fail("S1 setup: no read-ahead was left in flight");
     drain_to_last_word;
-    last_word_read_with_done(1'b1, value); // THE COLLISION: completion with error
+    last_word_read_with_done(1'b1, value);
     @(negedge clk);
     if (dut.prefetch_error !== 1'b1)
       fail("S1: prefetch_error did not record the retired completion's error (== block_error)");
-    if (dut.prefetch_error !== 1'b1)        // == block_error, spelled out
+    if (dut.prefetch_error !== 1'b1)
       fail("S1: prefetch_error != block_error after the collision");
     if (dut.prefetch_valid !== 1'b0)
       fail("S1: sector swap AND prefetch_valid set - the completion was consumed twice");
@@ -241,12 +202,6 @@ module tb_pc9821_ata_retire_race;
     if (dut.xfer_state !== 3'd0)
       fail("S1: an errored read-ahead must abort the command to X_IDLE");
 
-    // ---------------------------------------------------------------
-    // S2. The same collision with a CLEAN completion: exactly one of
-    // {prefetch_valid set, sector swap} may occur - the swap - and the record
-    // equals block_error (0). The next read must see the NEW sector (the
-    // buffer flipped once, not twice).
-    // ---------------------------------------------------------------
     reset_drive;
     read_sectors_lba(8'h03, 8'h30);
     fire_done(1'b0);
@@ -265,29 +220,23 @@ module tb_pc9821_ata_retire_race;
     if (dut.status_reg[3] !== 1'b1)
       fail("S2: DRQ clear after the collision's swap");
 
-    // ---------------------------------------------------------------
-    // S3. The plain read-ahead latch (no collision): the completion is recorded
-    // once and the drain's last word swaps in the recorded sector.
-    // ---------------------------------------------------------------
     reset_drive;
     read_sectors_lba(8'h02, 8'h50);
-    fire_done(1'b0);                       // fetch #1 presents, prefetch #2 issued
+    fire_done(1'b0);
     repeat (3) @(negedge clk);
-    fire_done(1'b1);                       // prefetch #2 completes WITH ERROR mid-sector
+    fire_done(1'b1);
     @(negedge clk);
     if (dut.prefetch_valid !== 1'b1)
       fail("S3: the read-ahead completion was not latched");
     if (dut.prefetch_error !== 1'b1)
       fail("S3: the latch record != block_error");
     drain_to_last_word;
-    read_byte(16'h0641, value);            // the last word consumes the record: abort
+    read_byte(16'h0641, value);
     @(negedge clk);
     if (dut.xfer_state !== 3'd0)
       fail("S3: an errored latched read-ahead must abort at the boundary");
 
     // ==== VERDICT ====
-    // A failing run must exit non-zero: $fatal rather than a bare FAIL line and a
-    // $finish, which returns from the process with status 0.
     if (errors == 0) begin
       $display("TB_PC9821_ATA_RETIRE_RACE: PASS");
       $finish;
@@ -295,8 +244,6 @@ module tb_pc9821_ata_retire_race;
     else $fatal(1, "TB_PC9821_ATA_RETIRE_RACE: FAIL (%0d errors)", errors);
   end
 
-  // A DUT that never answers (a wait above that never ends) fails with a verdict here rather
-  // than hanging until the runner's outer timeout. Far above the bench's own run time.
   initial begin
     #10_000_000;
     $fatal(1, "TB_PC9821_ATA_RETIRE_RACE: TIMEOUT");

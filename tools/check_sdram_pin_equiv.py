@@ -1,24 +1,13 @@
 #!/usr/bin/env python3
 """check_sdram_pin_equiv.py -- src/memory/sdram.v against an earlier revision of itself, pin for pin.
 
-A zero-cycle rewrite of the SDRAM controller (a look-ahead register, a precomputed field) must leave
-every pin and every requester output identical on every clk cycle. tools/equiv/seq/tb_sdram_pin_equiv.sv
-runs the working tree's controller beside the one at REV (`git show REV:src/memory/sdram.v`, the module
-renamed sdram_ref) from one random stimulus - gathers, single and two-word writes, read bursts, row
-splits, refresh, the two-chip module - each against its own chip models, and fails on the first cycle
-any pin (A, BA, DQM, nCS, nRAS, nCAS, nWE, CKE, DQ with Z) or port output differs. The expected value
-is the earlier controller's own behaviour: this proves a rewrite changed nothing, not that the
-controller is right (the sdram benches and the real-controller gates do that).
-
-CONFIGS are the shipped wiring (ADQM=1 at 90 MHz on a 128 MB two-chip module, and with nce gating),
-the 64 MB geometry and the DQM-less RMW path. --selftest also builds each PLANT (a mutation of the
-working tree's controller) and requires the comparison to FAIL, so a harness that cannot see a
-defect is caught. Build output goes under .build/sdram-pin-equiv (git-ignored).
+tools/equiv/seq/tb_sdram_pin_equiv.sv runs the working tree's controller beside the one at REV
+(`git show REV:src/memory/sdram.v`, renamed sdram_ref) from one random stimulus and fails on the first
+cycle any pin or requester output differs. CONFIGS are the shipped wirings, the 64 MB geometry and the
+DQM-less RMW path; --selftest builds each PLANT (a mutation of the working tree's controller) and
+requires the comparison to FAIL. Build output goes under .build/sdram-pin-equiv (git-ignored).
 
   python3 tools/check_sdram_pin_equiv.py [--old REV] [--selftest]
-
-RECORDED: the S1-b pin look-ahead (docs/timing.md) is proven against its parent with --old <that
-commit>~; the default REV is HEAD.
 """
 import argparse
 import os
@@ -32,7 +21,6 @@ TB = "tools/equiv/seq/tb_sdram_pin_equiv.sv"
 CHIP = "tests/pc9821/sdram_chip_model.sv"
 WORK = os.path.join(REPO, ".build", "sdram-pin-equiv")
 
-# (name, ADQM, FREQ, sdram_size, nce gating)
 CONFIGS = [
     ("adqm1-90-128mb", "1'b1", "90_000_000", "2'd3", "0"),
     ("adqm1-90-128mb-nce", "1'b1", "90_000_000", "2'd3", "1"),
@@ -41,22 +29,15 @@ CONFIGS = [
     ("adqm1-50-32mb", "1'b1", "50_000_000", "2'd1", "0"),
 ]
 
-# (anchor, replacement, config) on the working tree's sdram.v: each must make the comparison FAIL.
-# Each also disarms the SIM-ONLY look-ahead check, so the comparison itself is what must see it.
 LA_CHECK = "    if (la_live && ("
 LA_OFF = "    if (1'b0 && ("
 PLANTS = [
-    # the READ column look-ahead loses its second-segment form (row splits read the wrong column)
     ("    la_rd_col16 <= rd_row2_n ? ({5'b0, rd_issued_n} - {5'b0, rd_seg_halfs_n})",
      "    la_rd_col16 <= 1'b0 ? ({5'b0, rd_issued_n} - {5'b0, rd_seg_halfs_n})", "adqm1-90-128mb"),
-    # WRITE_BURST's auto-precharge rides the half after the segment's last
     ("    la_wb_last  <= (la_h_n == ({2'b0, wr_seg_h_n} - 5'd1));",
      "    la_wb_last  <= (la_h_n == {2'b0, wr_seg_h_n});", "adqm1-90-128mb"),
-    # the gather write's slot test one slot late
     ("    la_gw       <= (gk_wc_n < gk_wtot);", "    la_gw       <= (gk_wc < gk_wtot);", "adqm1-90-128mb"),
-    # REFRESH's second AUTO REFRESH (two-chip module) read from the current cycle
     ("    la_crc      <= (cycle_n == T_RC);", "    la_crc      <= (cycle == T_RC);", "adqm1-90-128mb"),
-    # the DQM-less RMW read issues one cycle early
     ("    la_rmw_iss  <= (cycle_n >= rmw_c0_n) && (rmw_issued_n < rmw_total_reads_n);",
      "    la_rmw_iss  <= (cycle_n >= rmw_c0_n - 5'd1) && (rmw_issued_n < rmw_total_reads_n);", "adqm0-90-64mb"),
 ]

@@ -1,25 +1,13 @@
 #!/usr/bin/env python3
 """rtrace_diff.py A.bin B.bin [--show N] [--persist N]: diff two instruction-trace dumps.
 
-The debug-UART method's third step (docs/mister-testing.md, the debug UART):
-once the sampler has placed the stall and the snoop has shown which memory is involved, the same
-trigger is run twice - a good run and a bad one, or two builds - and the two frozen traces
-(pc9821_dbg_cpu's 0x43 records, from a capture of the debug UART) are compared HERE.
-
-The two instruction streams are aligned on (CS, EIP) with difflib, so a burst of extra
-instructions on one side is an insertion rather than a mismatch of everything after it. The tool
-reports
-
-  * the first PATH divergence (the first place the two runs executed different instructions), with
-    both windows around it, and
-  * the first aligned instruction whose SP or EFLAGS[15:0] differs and STAYS different for the next
-    --persist aligned issues (a one-issue difference is pipeline-lag noise).
-
-The trace carries {CS, next EIP, SP, EFLAGS[15:0]} per issue; the general registers are not in it
-(z486 exports no tap for them).
+Compares two frozen pc9821_dbg_cpu 0x43 traces (docs/mister-testing.md, the debug UART), aligned on
+(CS, EIP) with difflib. Reports the first path divergence with both windows, and the first aligned
+instruction whose SP or EFLAGS[15:0] differs and stays different for --persist issues.
 
 Usage:  rtrace_diff.py A.bin B.bin [--show 12] [--persist 3]
         rtrace_diff.py --selftest
+
 """
 from __future__ import annotations
 
@@ -42,7 +30,6 @@ def row(e) -> str:
 
 
 def diff(ta, ga, tb, gb, show=12, persist=3, out=print):
-    """Returns (first path divergence tuple or None, first register divergence tuple or None)."""
     out(f"A: {len(ta)} entries, trigger {ga};  B: {len(tb)} entries, trigger {gb}")
     ka = [(e["cs"], e["eip"]) for e in ta]
     kb = [(e["cs"], e["eip"]) for e in tb]

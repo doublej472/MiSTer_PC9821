@@ -1,45 +1,19 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_IRQ_SHARE: the PC-9801-86 board's INT5 line (IRQ12, the slave 8259's IR4) carries the OPNA's timer interrupt and the 86-PCM's buffer interrupt, and every OPNA timer event is its own request even while the 86-PCM holds the line: with 0xA468 = 0xA0 (the PCM interrupt enabled, the buffer empty - the state Metajo SP's PCML leaves after Riql's PCM driver) every Timer A overflow reaches the PIC and is answered with vector 0x14, as NP2kai raises each timer event itself (sound/opntimer.c fmport_a: `pic_setirq(opna->s.irq);`) and as the real PC-9821Xe10 behaves, which plays Metajo SP's timer-driven intro after Riql (docs/probes/KIT2-XE10-RUNLOG.TXT steps 06 and 07); a PCM event while the OPNA holds its flag is likewise a new request (sound/pcm86c.c pcm86_cb: `pic_setirq(pcm86->irq);`); an event from a low line reaches the PIC in the same cycle as before (no added latency); two events in one cycle are one request and an event hidden by the other source drops the line for exactly one cycle. FAIL-FIRST: with the two lines plainly ORed (the bench built with -DPRE_IRQ_SHARE, the system's wiring before the change) no Timer A overflow is delivered while the PCM line is high.
-//
+// TB_PC9821_IRQ_SHARE: the PC-9801-86 board's INT5 line (IRQ12, the slave 8259's IR4) carries the OPNA's timer interrupt and the 86-PCM's buffer interrupt, and every OPNA timer event is its own request even while the 86-PCM holds the line: with the 86-PCM's buffer flag latched and left set (playback started with the count on threshold-1, which sets it at once on the Xe10, docs/probes/XAUTO2-XE10-PCMOVF.TXT IRQX S n=8191 irq=3) every Timer A overflow reaches the PIC and is answered with vector 0x14, as NP2kai raises each timer event itself (sound/opntimer.c fmport_a: `pic_setirq(opna->s.irq);`) and as the real PC-9821Xe10 behaves, which plays Metajo SP's timer-driven intro after Riql (docs/probes/KIT2-XE10-RUNLOG.TXT steps 06 and 07); a PCM event while the OPNA holds its flag is likewise a new request (sound/pcm86c.c pcm86_cb: `pic_setirq(pcm86->irq);`); an event from a low line reaches the PIC in the same cycle as before (no added latency); two events in one cycle are one request and an event hidden by the other source drops the line for exactly one cycle. FAIL-FIRST: with the two lines plainly ORed (the bench built with -DPRE_IRQ_SHARE, the system's wiring before the change) no Timer A overflow is delivered while the PCM line is high.
 // ==== DUT ====
-// The real pc9821_opna (ports 0x188/0x18A), the real pc9821_pcm86 (0xA468/0xA46A) on a small
-// SDRAM model, pc9821_irq_share between them and the real pc9821_interrupts pair, wired as
-// pc9821_system.sv wires them (the shared line on slave_irq bit 4). The CPU's acknowledge is
-// the bench's inta_cycle: two INTA strobes, the cascade's.
-//
 // ==== CHECKS ====
-// 1. The 86-PCM's interrupt enabled with an empty buffer holds the line; its own first edge is
-//    one request and nothing more. 2. Four Timer A overflows under that held line: each reaches
-//    the PIC within a few cycles and is answered with vector 0x14. 3. With the PCM line low an
-//    OPNA event raises the shared line in its own cycle (no added latency). 4. The OPNA holding
-//    its flag, a PCM event is a new request. 5. The junction alone, driven from the bench: two
-//    rises in one cycle are one rise with no bubble; an event under the other source's level
-//    drops the line for exactly one cycle; a rise in the cycle the other source falls is still
-//    a fresh edge.
-//
 // ==== VERDICT ====
-// PASS when every check holds; each failure is named; $fatal on any.
-//
 // ==== WHERE THE EXPECTATIONS COME FROM ====
-// The machine: docs/probes/KIT2-XE10-RUNLOG.TXT runs step 06 (Riql) and then step 07 (Metajo SP)
-// after a CONFIG reboot; the real Xe10's kit-2 video shows Metajo SP playing its intro to the
-// title menu there (docs/user/compatibility.md's Metajo SP entry), so its FM driver's timer
-// interrupts arrive although Riql left the 86-PCM's interrupt enabled with nothing to play.
-// NP2kai's trace of the same sequence shows the state: Riql's last 0xA468 write is 0xB1 and
-// PCML's read-modify-write leaves 0xB9, 0xA1, 0xA3; NP2kai delivers each OPNA timer event with
-// its own pic_setirq (sound/opntimer.c fmport_a/fmport_b) and each 86-PCM event with its own
-// (sound/pcm86c.c pcm86_cb), whatever the other source is doing.
 module tb_pc9821_irq_share;
 
   localparam integer CLK_HZ = 50_000_000;
   reg clk = 0;
-  always #10 clk = ~clk;          // 50 MHz
+  always #10 clk = ~clk;
 
   reg reset = 1;
 
-  // ---- the OPNA ----
   reg  [15:0] o_addr = 16'h0188;
   reg         o_wr = 0, o_rd = 0;
   reg  [7:0]  o_din = 8'h00;
@@ -57,7 +31,6 @@ module tb_pc9821_irq_share;
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
-  // ---- the 86-PCM ----
   reg  [15:0] p_addr = 16'hA468;
   reg         p_wr = 0, p_rd = 0;
   reg  [7:0]  p_din = 8'h00;
@@ -90,10 +63,9 @@ module tb_pc9821_irq_share;
     .sdram_burstcount(sdram_burstcount)
   );
 
-  // ---- the shared line ----
   wire int5;
 `ifdef PRE_IRQ_SHARE
-  assign int5 = opna_irq | pcm86_irq;      // the system's wiring before the change
+  assign int5 = opna_irq | pcm86_irq;
 `else
   pc9821_irq_share share (
     .clk(clk), .reset(reset),
@@ -102,7 +74,6 @@ module tb_pc9821_irq_share;
   );
 `endif
 
-  // ---- the 8259 pair ----
   reg  [15:0] pic_addr = 16'h0000;
   reg         pic_wr = 0, pic_rd = 0;
   reg  [7:0]  pic_din = 8'h00;
@@ -129,7 +100,6 @@ module tb_pc9821_irq_share;
     .dbg_imr(pic_dbg_imr), .dbg_irr(pic_dbg_irr), .dbg_isr(pic_dbg_isr)
   );
 
-  // ---- a unit instance for the same-cycle cases, driven straight from the bench ----
   reg  ua = 0, ub = 0;
   wire uline;
 `ifdef PRE_IRQ_SHARE
@@ -146,7 +116,6 @@ module tb_pc9821_irq_share;
     end
   endtask
 
-  // OPNA register write through 0x188/0x18A (tb_pc9821_opna_timers' sound_o).
   task automatic sound_o(input [7:0] reg_index, input [7:0] data);
     begin
       @(negedge clk); o_addr = 16'h0188; o_din = reg_index; o_wr = 1;
@@ -158,7 +127,6 @@ module tb_pc9821_irq_share;
     end
   endtask
 
-  // 86-PCM register write: io_wr high across exactly one posedge.
   task automatic pcm_wr(input [15:0] portnum, input [7:0] data);
     begin
       @(negedge clk);
@@ -166,6 +134,19 @@ module tb_pc9821_irq_share;
       @(posedge clk);
       #1 p_wr = 1'b0;
       @(negedge clk);
+    end
+  endtask
+
+  task automatic pcm_raise;
+    integer j;
+    begin
+      pcm_wr(16'hA468, 8'h08);
+      pcm_wr(16'hA468, 8'h00);
+      pcm_wr(16'hA46A, 8'h60);
+      pcm_wr(16'hA468, 8'h20);
+      pcm_wr(16'hA46A, 8'h00);
+      for (j = 0; j < 127; j = j + 1) pcm_wr(16'hA46C, 8'h00);
+      pcm_wr(16'hA468, 8'hB0);
     end
   endtask
 
@@ -194,8 +175,6 @@ module tb_pc9821_irq_share;
     end
   endtask
 
-  // The guest's acknowledge of an INT5 interrupt: the two INTA cycles (the vector is the
-  // second's), then a specific EOI to the slave (IR4) and to the master (IR7, the cascade).
   task automatic take_int5(input [8*60-1:0] what);
     begin
       inta_cycle();
@@ -210,7 +189,6 @@ module tb_pc9821_irq_share;
     end
   endtask
 
-  // Wait for the PIC's INT, at most `limit` cycles; got = 1 if it came.
   task automatic wait_intr(input integer limit, output integer got);
     integer n;
     begin
@@ -228,8 +206,6 @@ module tb_pc9821_irq_share;
     @(negedge clk); reset = 0;
     repeat (2000) @(posedge clk);
 
-    // The PIC pair as the BIOS sets it: master ICW 11/08/80/1D, slave 11/10/07/01; only the
-    // cascade (master IR7) and the slave's IR4 open.
     pic_rst_n = 1;
     repeat (4) @(posedge clk);
     pic_write(16'h0000, 8'h11); pic_write(16'h0002, 8'h08);
@@ -241,25 +217,19 @@ module tb_pc9821_irq_share;
     repeat (8) @(posedge clk);
     if (pic_cpu_intr) fail("INT was up before either source raised the line");
 
-    // ---- 1. the 86-PCM holds the line: its interrupt enabled with the buffer empty ----
-    // Riql's last control byte 0xB1 and PCML's read-modify-write leave bit 5 (the interrupt
-    // enable) and bit 7 set with nothing written: 0xA8 resets the buffer, 0xA0 runs it.
-    pcm_wr(16'hA468, 8'hA8);
-    pcm_wr(16'hA468, 8'hA0);
-    pcm_wr(16'hA46A, 8'h72);                 // the threshold PCML writes
+    pcm_raise();
     repeat (20) @(posedge clk);
     if (pcm86_irq !== 1'b1)
-      fail("precondition: the 86-PCM line is not high with its interrupt enabled and the buffer empty");
+      fail("precondition: the 86-PCM line is not high with its buffer flag latched");
     wait_intr(200, got);
     if (!got) fail("the 86-PCM's own rising edge was not requested");
     else take_int5("the 86-PCM's first request");
     repeat (20) @(posedge clk);
     if (pic_cpu_intr) fail("INT is up again with no new event (the held PCM line re-requested)");
 
-    // ---- 2. OPNA Timer A overflows while the PCM line is held: each one is a request ----
-    sound_o(8'h24, 8'hFF);                   // NA = 1023: one count, ~18 us
+    sound_o(8'h24, 8'hFF);
     sound_o(8'h25, 8'h03);
-    sound_o(8'h27, 8'h15);                   // reset A's flag, enable its IRQ, start it
+    sound_o(8'h27, 8'h15);
     delivered = 0;
     for (k = 0; k < 4; k = k + 1) begin
       n = 0;
@@ -267,12 +237,12 @@ module tb_pc9821_irq_share;
       if (!opna_irq) begin
         fail("Timer A did not overflow");
       end else begin
-        wait_intr(8, got);                   // the event's edge plus the bubble: a few cycles
+        wait_intr(8, got);
         if (got) begin
           delivered = delivered + 1;
           take_int5("a Timer A overflow under the held PCM line");
         end
-        sound_o(8'h27, 8'h15);               // the driver's flag reset: the OPNA line falls
+        sound_o(8'h27, 8'h15);
       end
     end
     if (delivered != 4) begin
@@ -282,9 +252,8 @@ module tb_pc9821_irq_share;
     end else
       $display("  4 of 4 Timer A overflows delivered under the held PCM line");
 
-    // ---- 3. an event from a low line: the same cycle, no added latency ----
-    sound_o(8'h27, 8'h10);                   // stop Timer A, reset its flag
-    pcm_wr(16'hA468, 8'h80);                 // the PCM interrupt off: its line falls
+    sound_o(8'h27, 8'h10);
+    pcm_wr(16'hA468, 8'h80);
     repeat (20) @(posedge clk);
     if (pcm86_irq !== 1'b0 || opna_irq !== 1'b0 || int5 !== 1'b0)
       fail("precondition: both lines and the shared line low");
@@ -297,14 +266,11 @@ module tb_pc9821_irq_share;
     if (!got) fail("an OPNA event from a low line was not requested");
     else take_int5("a Timer A overflow from a low line");
 
-    // ---- 4. the OPNA holds its flag; a PCM event is its own request ----
-    // Timer A's flag stays set (no reset); its request is taken and ended above. The PCM
-    // interrupt enabled again with the buffer empty raises the PCM line: a new event.
-    sound_o(8'h27, 8'h04);                   // stop counting, keep the IRQ enable: flag held
+    sound_o(8'h27, 8'h04);
     repeat (20) @(posedge clk);
     if (opna_irq !== 1'b1) fail("precondition: the OPNA holds its line with its flag set");
     if (pic_cpu_intr) fail("INT is up with no new event (the held OPNA line re-requested)");
-    pcm_wr(16'hA468, 8'hA0);
+    pcm_raise();
     repeat (2) @(posedge clk);
     if (pcm86_irq !== 1'b1) fail("precondition: the PCM line rose");
     wait_intr(8, got);
@@ -313,10 +279,6 @@ module tb_pc9821_irq_share;
     sound_o(8'h27, 8'h10);
     pcm_wr(16'hA468, 8'h80);
 
-    // ---- 5. the unit's cycle shapes (SCED R4/R8: the colliding events fired together) ----
-    // (a) both sources rise in one cycle from low: one rise, no bubble.
-    // The sources change at a negedge; the PIC samples the line at the next posedge (the
-    // event's cycle) and a bubble shows in the cycle after it.
     @(negedge clk); ua = 1; ub = 1;
     #1;
     if (uline !== 1'b1) fail("unit: two rises in one cycle did not raise the line at once");
@@ -325,7 +287,6 @@ module tb_pc9821_irq_share;
     if (seen_low) fail("unit: two rises in one cycle dropped the line (one event, no bubble wanted)");
     @(negedge clk); ua = 0; ub = 0;
     repeat (3) @(posedge clk);
-    // (b) b holds, a rises: the line drops for exactly one cycle, then is high.
     @(negedge clk); ub = 1;
     repeat (3) @(posedge clk);
     @(negedge clk); ua = 1;
@@ -338,7 +299,6 @@ module tb_pc9821_irq_share;
     seen_low = 0;
     repeat (4) begin @(posedge clk); #1; if (uline !== 1'b1) seen_low = 1; end
     if (seen_low) fail("unit: more than one bubble for one event");
-    // (c) a rises in the same cycle b falls (b held the cycle before): still one bubble.
     @(negedge clk); ua = 0;
     repeat (3) @(posedge clk);
     @(negedge clk); ua = 1; ub = 0;
@@ -362,8 +322,6 @@ module tb_pc9821_irq_share;
 
 endmodule
 
-// The 86-PCM's sample buffer side: a 32 KiB byte memory with a one-cycle accept and a
-// two-cycle read (tb_pc9821_pcm86_irqmask's pcm86_sdram_model).
 module irq_share_sdram_model (
   input  wire        clk, reset,
   input  wire        valid,

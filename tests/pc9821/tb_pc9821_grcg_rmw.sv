@@ -45,7 +45,6 @@ module tb_pc9821_grcg_rmw;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
 
-
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
       .access_page(access_page),
@@ -65,15 +64,7 @@ module tb_pc9821_grcg_rmw;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  // ---- The real controller at the built configuration, against the chip model ----
-
-  
-
-  
-
   // ==== BACKEND TRANSACTION COUNTER ====
-  // The GVRAM is block RAM now, so there are no backend transactions to count: the
-  // counter the report prints stays at zero and the cost columns read as clk_sys/unit alone.
   integer cb_all = 0, cb_wr = 0, cb_rd = 0;
 
   integer errors = 0;
@@ -105,7 +96,6 @@ module tb_pc9821_grcg_rmw;
     end
   endtask
 
-  // A 16-bit plane-window word store/read at plane offset `off` (even), plane `plane`.
   task automatic word_wr(input [1:0] plane, input [14:0] off, input [15:0] v);
     reg [31:0] d;
     begin
@@ -128,7 +118,6 @@ module tb_pc9821_grcg_rmw;
     end
   endtask
 
-  // Plane p's byte at column c, through the PLAIN path (the GRCG disarmed).
   task automatic peek(input [1:0] p, input [14:0] c, output [7:0] v);
     reg [31:0] d;
     begin
@@ -146,7 +135,6 @@ module tb_pc9821_grcg_rmw;
   reg [31:0] dw;
 
   // ======================= TIMING PHASES =======================
-  // 16 rows x 1 word per "sprite"; 40 sprites per phase.
   localparam integer SPR_ROWS = 16;
   localparam integer N_SPR    = 40;
   localparam integer LINE_COLS = 80;
@@ -231,9 +219,6 @@ module tb_pc9821_grcg_rmw;
   endtask
 
   // ======================= CONFORMANCE =======================
-  // Seed FOUR consecutive plane byte offsets (c0..c0+3) of ALL FOUR planes through the plain
-  // path, so the RMW's read of the old value is visible at every lane and plane. A word store
-  // covers two columns of one plane, so a plane is two stores.
   task automatic seed_pair(input [1:0] p, input [14:0] off, input [7:0] v);
     reg [31:0] d;
     begin
@@ -274,21 +259,17 @@ module tb_pc9821_grcg_rmw;
     end
   endfunction
 
-  // Seed pattern so the RMW's read is visible: plane bytes differ from the tile.
   localparam [7:0] SEED_B = 8'h3C, SEED_R = 8'h5A, SEED_G = 8'hC3, SEED_E = 8'h7E;
 
   task automatic check_rmw(input [8*80-1:0] what, input [15:0] dat, input [7:0] tb, input [7:0] tr,
                            input [7:0] tg, input [7:0] te, input [3:0] plane_mask);
     integer k;
     begin
-      // Four consecutive columns of all four planes are seeded; the 16-bit store covers the
-      // first two columns, and columns 2 and 3 must be untouched.
       seed_cols(15'h0200, SEED_B, SEED_R, SEED_G, SEED_E);
       grcg_w(8'h7C, 8'hC0 | plane_mask);
       grcg_w(8'h7E, tb); grcg_w(8'h7E, tr); grcg_w(8'h7E, tg); grcg_w(8'h7E, te);
       word_wr(2'd0, 15'h0200, dat);
       grcg_w(8'h7C, 8'h00);
-      // The 16-bit store covers plane byte offsets 0x0200 and 0x0201 of the B window.
       for (k = 0; k < 2; k = k + 1) begin
         expect_byte(what, 2'd0, 15'(15'h0200 + k),
                     rmw_byte(SEED_B, dat[8*k +: 8], tb, ~plane_mask[0]));
@@ -299,7 +280,6 @@ module tb_pc9821_grcg_rmw;
         expect_byte(what, 2'd3, 15'(15'h0200 + k),
                     rmw_byte(SEED_E, dat[8*k +: 8], te, ~plane_mask[3]));
       end
-      // The two columns PAST the store are untouched (the second lane's old must be preserved).
       expect_byte(what, 2'd0, 15'h0202, SEED_B);
       expect_byte(what, 2'd1, 15'h0202, SEED_R);
     end
@@ -313,38 +293,31 @@ module tb_pc9821_grcg_rmw;
     reset = 1'b0;
     repeat (20) @(posedge clk);
 
-
-    // ---- A2: the GRCG RMW erase (16-bit), data 0xF0F0 (the read runs) ----
     mark(c0, t0);
     for (n = 0; n < N_SPR; n = n + 1) scene_rmw16(n, 16'hF0F0);
     mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
     report("A2 GRCG RMW erase, 16-bit, data F0F0", N_SPR * SPR_ROWS);
 
-    // ---- A3: the GRCG TDW tile clear (16-bit) ----
     mark(c0, t0);
     for (n = 0; n < N_SPR; n = n + 1) scene_tdw16(n);
     mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
     report("A3 GRCG TDW tile clear, 16-bit", N_SPR * SPR_ROWS);
 
-    // ---- A5: the GRCG TCR tile-compare read (16-bit) ----
     mark(c0, t0);
     for (n = 0; n < N_SPR; n = n + 1) scene_tcr16(n);
     mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
     report("A5 GRCG TCR read, 16-bit", N_SPR * SPR_ROWS);
 
-    // ---- A6: the GRCG TDW 32-bit store ----
     mark(c0, t0);
     for (n = 0; n < N_SPR; n = n + 1) scene_tdw32(n);
     mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
     report("A6 GRCG TDW store, 32-bit", N_SPR * SPR_ROWS);
 
-    // ---- A7: the GRCG RMW 32-bit store, data 0 (the read runs) ----
     mark(c0, t0);
     for (n = 0; n < N_SPR; n = n + 1) scene_rmw32(n, 32'h0000_0000);
     mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
     report("A7 GRCG RMW store, 32-bit, data 00000000", N_SPR * SPR_ROWS);
 
-    // ---- A8: the GRCG RMW 32-bit store, data FF (the read is skipped) ----
     mark(c0, t0);
     for (n = 0; n < N_SPR; n = n + 1) scene_rmw32(n, 32'hFFFF_FFFF);
     mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
@@ -352,16 +325,11 @@ module tb_pc9821_grcg_rmw;
 
     // ======================= CHECKS =======================
     // ======================= BYTE-EXACT CONFORMANCE =======================
-    // 1. RMW 16-bit, data 0xF0F0: the merge preserves the old LOW nibble and takes the tile HIGH.
     check_rmw("rmw16 data F0F0", 16'hF0F0, 8'hAA, 8'hBB, 8'hCC, 8'hDD, 4'h0);
-    // 2. RMW 16-bit, data 0xFFFF: the read is skipped and the result is exactly the tile.
     check_rmw("rmw16 data FFFF", 16'hFFFF, 8'h11, 8'h22, 8'h33, 8'h44, 4'h0);
-    // 3. RMW 16-bit, data 0x0000: a NO-OP (the merge returns the old bytes).
     check_rmw("rmw16 data 0000", 16'h0000, 8'hAA, 8'hBB, 8'hCC, 8'hDD, 4'h0);
-    // 4. The active-low plane mask: only B enabled (0x0E = 1110 low -> B on), tile 0x3C.
     check_rmw("rmw16 B-only", 16'hF0F0, 8'h3C, 8'h3C, 8'h3C, 8'h3C, 4'hE);
 
-    // 5. TDW 16-bit: the datum is ignored, every enabled plane gets its tile byte.
     begin : tdw_check
       integer k;
       seed_cols(15'h0300, SEED_B, SEED_R, SEED_G, SEED_E);
@@ -379,7 +347,6 @@ module tb_pc9821_grcg_rmw;
       expect_byte("tdw16 neighbour B", 2'd0, 15'h0302, SEED_B);
     end
 
-    // 6. RMW 32-bit, data 0: a NO-OP over all four columns.
     begin : rmw32_zero
       integer k;
       seed_cols(15'h0400, SEED_B, SEED_R, SEED_G, SEED_E);
@@ -396,7 +363,6 @@ module tb_pc9821_grcg_rmw;
       end
     end
 
-    // 7. RMW 32-bit, data FFFFFFFF: the whole four-column run becomes the tile.
     begin : rmw32_ff
       integer k;
       seed_cols(15'h0500, SEED_B, SEED_R, SEED_G, SEED_E);
@@ -413,7 +379,6 @@ module tb_pc9821_grcg_rmw;
       end
     end
 
-    // 8. The PARTIAL-LANE case: a byte store (be = 0010) touches column 0x0601 only.
     begin : partial_lane
       integer p;
       seed_cols(15'h0600, SEED_B, SEED_R, SEED_G, SEED_E);
@@ -428,13 +393,11 @@ module tb_pc9821_grcg_rmw;
         expect_byte("partial-lane column 0x0601", p[1:0], 15'h0601, 8'h77);
     end
 
-    // 9. The TCR read, 16-bit: per byte, ~(OR over enabled planes of (plane ^ tile)).
     begin : tcr_check
       integer p;
       reg [31:0] d;
       reg [7:0] want;
       seed_cols(15'h0700, 8'h0F, 8'h33, 8'h55, 8'hAA);
-      // Tiles equal to the seeds: every compare is 0, so both enabled lanes read 0xFF.
       grcg_w(8'h7C, 8'h80);
       grcg_w(8'h7E, 8'h0F); grcg_w(8'h7E, 8'h33);
       grcg_w(8'h7E, 8'h55); grcg_w(8'h7E, 8'hAA);
@@ -452,7 +415,6 @@ module tb_pc9821_grcg_rmw;
             errors = errors + 1;
           end
       end
-      // Flip ONE bit of the blue tile, so the compare is 0x01 and the read carries it.
       grcg_w(8'h7C, 8'h80);
       grcg_w(8'h7E, 8'h0E); grcg_w(8'h7E, 8'h33);
       grcg_w(8'h7E, 8'h55); grcg_w(8'h7E, 8'hAA);

@@ -1,7 +1,7 @@
 # Testing: gate rules, static checks and hand-run proofs
 
 The gate command list is in [`AGENTS.md`](../AGENTS.md#gates-run-before-declaring-a-change-done);
-this page holds the mutation rule and ledgers, what each static check proves, the proofs run by hand, and
+this page holds the mutation rule, the citation ledgers, what each static check proves, the proofs run by hand, and
 the userdisk instrument. Hardware testing is in [`mister-testing.md`](mister-testing.md).
 
 ## Mutation testing and ledgers
@@ -9,10 +9,12 @@ the userdisk instrument. Hardware testing is in [`mister-testing.md`](mister-tes
 **A bench must be able to FAIL.** `python3 tools/mutate_bench.py BENCH --file SRC --from OLD --to
 NEW` plants a defect in a COPY of one source and requires the bench to fail through the gate's own
 verdict rule (the unmutated control must pass first). Run it when you write or strengthen a bench,
-with a defect in the code path its claim covers. `tests/pc9821/mutations.json` is the record of
-mutants each named bench kills; `--plan tests/pc9821/mutations.json` re-runs it (slow: one build per
-bench plus one per mutant), and an entry whose `from` text no longer matches is re-pointed, not
-deleted. A bench `tools/bench.py` passes also prints no line opening with `FAIL` or `MISMATCH`.
+with a defect in the code path its claim covers; `--plan FILE` runs a JSON list of them from an
+untracked file under `.build/`. Mutants are not kept in the tree: a record that quotes source lines
+goes stale on every edit of those lines, and the gates that keep a bench strong are the bench itself
+(the battery), the boot golden, the CPU suite and the hardware regression. The commit that adds or
+strengthens a bench names the defects it was shown to catch. A bench `tools/bench.py` passes also
+prints no line opening with `FAIL` or `MISMATCH`.
 
 `tools/check_tool_citations.py` and `tools/check_doc_citations.py` carry visible, shrink-only
 ledgers: an entry that stops being true fails the check, so a ledger can only get shorter.
@@ -37,11 +39,10 @@ not simulator bugs:
   variable output port is a continuous assignment from the inner variable to the outer net
   (IEEE 23.3.3.2), so `force`/`release` on the outer net never reaches the register, and the
   release returns the net to its driver; a variable keeps its forced value on release until its
-  next procedural assignment (10.6.2). The fork's Dhrystone, `tb_z486` and `tb_test386` benches
-  preloaded ESP and the other GPRs through `dut.ESP`, a wire driven by `data_unit`'s `esp`: under
-  5.052 the inlined port aliased the two and the preload landed, under 5.054 ESP stayed at its
-  reset 0 and Dhrystone timed out at its first CALL (`Instructions: 2`, EIP 1), `test-simple`
-  passed 8/26. They now force `dut.data_unit_inst.esp`.
+  next procedural assignment (10.6.2). A preload of ESP through `dut.ESP`, a wire
+  driven by `data_unit`'s `esp`, lands under Verilator 5.052 (the inlined port aliases the two)
+  but not under 5.054 (ESP stays at its reset 0 and Dhrystone times out at its first CALL), so the
+  fork's Dhrystone, `tb_z486` and `tb_test386` benches force `dut.data_unit_inst.esp`.
 
 ## The static contract checks
 
@@ -66,7 +67,6 @@ python3 tools/gen_gdc_compare_vectors.py --check   # and the GDC conformance clu
 python3 tools/gen_gdc_draw_vectors.py --check      # and the GDC figure-drawing replay rows
 python3 tools/gen_keymap_table.py --check    # docs/user/input.md's key table is translate()'s, remap_slot() names
                                              # exactly the rows the two layouts differ in
-python3 tools/mutate_bench.py --plan tests/pc9821/mutations.json --check-plan   # the mutation record still applies
 python3 tools/check_dbglog_contract.py       # the debug-UART record table (+ --selftest)
 python3 tools/check_telemetry_contract.py    # the WDG/PRF/GFX telemetry records vs their decoder
 python3 tools/check_osd_contract.py          # CONF_STR vs pc9821_osd.sv vs pc9821_system.sv, and the
@@ -78,12 +78,15 @@ python3 tools/check_route_pairs.py           # every memory-route pair named in 
 python3 tools/check_shared_strobes.py        # every use of a shared strobe is qualified by its select (+ --selftest)
 python3 tools/check_cpu_domain.py            # every gated-CPU pulse input held, every hold back-pressured
                                              # (+ --selftest)
-python3 tools/check_mister_layout.py         # setname / config path / pack name agree
+python3 tools/check_mister_layout.py         # setname / config path / pack name agree, and the MGL slot
+                                             # table in docs/user/images.md matches CONF_STR
+python3 tools/check_game_sample.py           # docs/game-sample.md's titles are in the compatibility list,
+                                             # every sample category is covered (+ --selftest)
 python3 tools/check_dead_files.py            # every src/ file is named by a build list
 python3 tools/check_iobus_hit_equiv.py      # pc9821_iobus's predecoded hit[] lines == the full port compares
                                              # their names spell (yosys; --history: the cut's record, SKIP 2 without it)
 python3 tools/check_tool_citations.py        # every cited tools/ path exists (+ --selftest)
-python3 tools/check_line_citations.py        # every in-repo file:LINE citation resolves, its quote nearby; unquoted ones capped (+ --selftest)
+python3 tools/check_line_citations.py        # every in-repo file:LINE (and :N continuation) resolves, a code quote on its line; unquoted ones capped (+ --selftest)
 python3 tools/check_doc_citations.py         # every cited *.md is tracked; no retired report label is cited (+ --selftest)
 python3 tools/check_z486_patch_diff.py       # src/z486 vs the fork at the vendored commit (+ --selftest;
                                              # exit 2 = SKIP without --upstream/$Z486_UPSTREAM)
@@ -106,13 +109,24 @@ python3 tools/hwprobe/xe10t/xe10t_decode.py --selftest  # the XE10T capture deco
                                              # mismatch, sweep fits, CAL trust, the fencepost, compare refusal, the stamp
 python3 tools/hwprobe/mputest/mputest_decode.py --selftest  # the MPUTEST tables: generated includes current, the NP2kai
                                              # wire model, wire/message compare, truncation, build mismatch
+python3 tools/hwprobe/cpuedge/cpuedge_decode.py --selftest  # the CPUEDGE decoder: planted rows, the core capture
+                                             # decodes to its z486 table, the -EXPECT.txt is current
+python3 tools/sndtest_check.py --selftest    # the SNDTEST checker: planted PCM86 segment defects, the -86 volume law,
+                                             # the probe's sine table
+python3 tools/sndtest_balance.py --selftest  # the SNDTEST balance report: the PCM86/FM ratio, the volume steps
+python3 tools/hwprobe/pcmvol/pcmvol_decode.py --selftest  # the PCMVOL checker and analysis: planted transcript
+                                             # defects, a synthetic recording with a planted 0xA466 law, drift and crosstalk
+python3 tools/hwprobe/pcmvol/pcmvol2_decode.py --selftest # the PCMVOL2 checker and analysis: planted transcript
+                                             # defects, a synthetic recording with planted line-select effects per source
 python3 tools/check_win0_moved_inv.py        # iobus win0_sel_moved == (win0_sel != 8'h08) every cycle (+ --selftest)
 python3 tools/check_iobus_lane_inv.py        # iobus: in S_DEVWAIT the lane is the one S_BYTE presented (+ --selftest)
-python3 tools/check_arb_resp_inv.py          # the GVRAM arbiter's response-routing state invariants (+ --selftest)
+python3 tools/check_arb_resp_inv.py          # the GVRAM arbiter's response-routing and GRCG capture-arm state invariants (+ --selftest)
 python3 tools/check_gdc_egc_gate_inv.py      # the registered EGC memory gate == mode2_egc && GRCG mode[7] (+ --selftest)
 python3 tools/check_storebuf_head_inv.py     # the PEGC store buffer's registered head facts == the window compares
                                              # (+ --selftest)
 python3 tools/check_cpu_run_inv.py           # the loader's registered cpu_run == rom_ready && !load_error (+ --selftest)
+python3 tools/check_spb_ram_inv.py           # the Speak Board RAM: a fill's entry names its word from request to
+                                             # response; an owed write byte never meets the glue's quiet time (+ --selftest)
 python3 tools/check_micro_equiv.py           # each tools/equiv/*.sv rewrite == its earlier form, by SAT (+ --selftest)
 python3 tools/check_fir_acc_bound.py         # the FIR accumulator (ACCW) holds every stage's worst sum (+ --selftest)
 python3 tools/check_powerup_init.py          # no output-port initializer, nor `initial` block on an output port,
@@ -124,6 +138,16 @@ python3 tools/check_sdc_exceptions.py        # every timing exception in the SDC
                                              # checks each fit's counts, written by tools/timing/census.tcl,
                                              # and that its clk_sys <-> video crossing audit ran: XENDN
                                              # markers, or for a fit older than them XEND rows both ways)
+python3 tools/check_cdc_fit.py --selftest   # the clock-crossing judge on planted inputs; --fit <sweep or seed>
+                                             # judges each fit's tools/timing/cdc_audit.tcl output against
+                                             # tools/timing/cdc_baseline.json: the clock pairs and whether each
+                                             # is timed or cut, the synchroniser chains into the core
+                                             # (a ~DUPLICATE copy judged by its original's name; a
+                                             # synchroniser fed by a combinational cone baselined with
+                                             # each source Quartus reports for it, as lv_s1[1]),
+                                             # check_timing's counts, and every handshake's held-word routing
+                                             # delay under 10 ns (report_path: the clock groups cut those
+                                             # paths); --write re-baselines from one fit
 python3 tools/check_static_stage.py          # every free-running stage in the storage blocks is a
                                              # pc9821_static_stage (or listed with why it is not one), every
                                              # instance states .W/.DEPTH and a non-constant .chk_en strobe,
@@ -133,7 +157,7 @@ python3 tools/check_static_stage.py          # every free-running stage in the s
 
 The yosys proofs above are induction from a reset over the real module text (pasted into a copy)
 with every input free; each finishes in seconds under 1.1 GB, except `check_micro_equiv` (~95 s,
-many small proofs). Their `--selftest` runs take up to ~3.5 min and ~3.5 GB (`check_arb_resp_inv`).
+many small proofs). Their `--selftest` runs take up to ~5 min and ~3.5 GB (`check_arb_resp_inv`).
 Run a SAT proof under a memory cap (`systemd-run --user --scope -p MemoryMax=8G -p MemorySwapMax=0
 ...`): a proof that maps a large RAM into the SAT model can take tens of GB.
 
@@ -163,8 +187,9 @@ two-word writes, read bursts, row splits, refresh, nce gating, the two-chip modu
 Also by hand: the records of past cuts proven against their pre-cut revision. They need the full
 history (absent from a squashed clone) and hold only until the module next changes:
 `python3 tools/check_memmap_addr_equiv.py` (default `--old ac2538dc`), `python3
-tools/check_seq_equiv.py` (`--selftest`, `--proof all`, `--pair`; its `--pair` record against
-6b457f7f no longer matches the current GRCG/arbiter pair), and the `--history` parts of
+tools/check_seq_equiv.py` (`--selftest`, `--proof all`, `--pair`; `--pair` proves the working
+tree's GRCG/arbiter pair against the last revision that changed it, `--pair --old R --new C` a cut
+C against R, and `--selftest` re-proves the recorded C7 cuts at their own revisions), and the `--history` parts of
 `check_cpu_run_inv`, `check_storebuf_head_inv` and `check_gdc_egc_gate_inv` (exit 2 = SKIP when
 the revision is absent; the last one's crtc/grcg records no longer match either module).
 
@@ -201,7 +226,7 @@ python3 tools/dhrystone_real.py              # Dhrystone at 90 MHz: 271807 cycle
 
 Both are pinned gates (`BOOT_CYCLES_REAL_SDRAM` in `tests/pc9821/tb_pc9821_boot.sv`, `PINNED` in
 `tools/dhrystone_real.py`): any other count fails, as the boot golden does, and a controller change
-that moves one reports the new value with its attribution. The same-row write chain (item 143,
+that moves one reports the new value with its attribution. The same-row write chain (trade T90,
 not in this tree) would move both. The boot tier runs the controller at 50 MHz, where tWR is one
 clock and the trimmed write exit puts a store's next ACT three clocks (60 ns) after its
 auto-precharged WRITE; the chip model judges that from nanoseconds (Table 16: tWR + tRP = 35 ns),

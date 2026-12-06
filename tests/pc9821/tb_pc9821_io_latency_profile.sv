@@ -8,47 +8,23 @@
 module tb_pc9821_io_latency_profile;
 
   localparam integer CLK_HZ = 50_000_000;
-  // One clk_sys period in ns - the quantisation a ceil conversion can add, so a delivered
-  // access time may exceed the capture's by at most this much and never fall short of it.
   localparam integer CLK_NS = 1_000_000_000 / CLK_HZ;
 
-  // The machine's measured per-class access times, in ns: the `net_ns` column of the Xe10's
-  // XE10T /IO section (docs/probes/XE10T-XE10.TXT, decoded by tools/hwprobe/xe10t/xe10t_decode.py;
-  // each row is what ONE access instruction costs, the loop less a control without the access).
-  // NEVER derived from our RTL - the RTL is what this bench measures. Quoted rows:
-  //   R IO R8_0002 ... art=254/255/256 ...   (line 292)  -> 791.5 ns, the default read class
   localparam integer NS_DEF_R    = 792;
-  //   R IO W8_0000 ... art=264/265/266 ...   (line 402)  -> 823.3 ns, the default write class
   localparam integer NS_DEF_W    = 823;
-  //   R8_005F 788.4 (line 286): 0x5F reads at the default class
   localparam integer NS_5F_R     = 792;
-  // A 0x005F WRITE is posted in both tables (W8_005F's period stays 1744 ns from nop=0 to
-  // nop=32), so the CPU-visible access is the FSM floor; the bus time behind it is
-  // tb_pc9821_io_5f's and sysclk_invariance's.
-  //   R IO R8_006A ... art=116/117/117 ...   (line 316)  -> 349.7 ns, EGC named read
   localparam integer NS_EGC_R    = 350;
-  //   W8_006A 314.7, W8_007C/W8_007E/W8_0064 317.9, W8_00A4 314.7 (lines 408, 396, 389, 406,
-  //   398) and the EGC file's word write W16_04A8 314.7 (line 412): one fast write class
   localparam integer NS_FAST_W   = 318;
-  //   R IO R8_0060 ... art=135/136/136 ...   (line 308)  -> 413.3 ns, text GDC
   localparam integer NS_GDC1_R   = 414;
-  //   R IO R8_00A0 ... art=206/207/208 ...   (line 312)  -> 639.0 ns, graphics GDC
   localparam integer NS_GDC2_R   = 639;
-  //   R8_0071 791.5: the 8253 reads at the default class
   localparam integer NS_PIT_R    = 792;
   // The 8253 write is not an XE10T row; IO.TXT priced 0x77's write (PITCTL 861.5) at its own
   // default write class (the OPNA's 864.7/861.5), so it is the default write here.
   localparam integer NS_PIT_W    = 823;
-  //   R IO R8_04A0 ... art=1888/1890/1898 ... (line 322) -> 5989.1 ns, EGC file EVEN read
   localparam integer NS_EGCF_HI  = 5990;
-  //   R8_04A1 791.5 (line 324): the odd addresses read at the default class
   localparam integer NS_EGCF_LO  = 792;
-  //   R IO R8_09A0 / R8_09A8 ... art=116/117/117 ... (lines 372, 374) -> 352.9 ns
   localparam integer NS_9A0      = 353;
-  //   R IO R8_0FAA ... art=86/87/87 ...      (line 376)  -> 254.3 ns, the fastest port
   localparam integer NS_FAA      = 255;
-  // A 16-BIT access costs ONE class: R16_005C 791.5 (line 378) = R8_005C 791.5, R16_0188 788.4
-  // (line 380) = R8_0188 791.5, and W16_04A8 314.7 (line 412) = the byte writes' 314.7-317.9.
   localparam integer NS_W16_5C   = 792;
   localparam integer NS_W16_188  = 792;
   // Kit 2's SPEED, the same machine by a third method (docs/probes/KIT2-XE10-SPEED.TXT,
@@ -58,14 +34,6 @@ module tb_pc9821_io_latency_profile;
   localparam integer NS_SPEED_INA0 = 651;
   // XE10W /MISAL2's word I/O rows, the Xe10's net_ns (docs/probes/XE10W-XE10-MIS2RUN1.TXT and
   // -MIS2RUN2.TXT, decoded by xe10t_decode.py; n = 1024 accesses per row, both runs alike):
-  //   IOOW_4 `out dx,ax` at 0xA4      317.9 / 317.9  - an even pair: one fast write class
-  //   IOOW_5 `out dx,ax` at 0xA5      317.9 / 314.7  - lanes 1-2 (0xA5, 0xA6): STILL one class
-  //   IOOB_3 `out dx,al` 0xA3, inc dx, `out dx,al` 0xA4, dec dx   699.4 / 693.0
-  //   IOIW_0 `in ax,dx` at 0x30, IOIW_2 at 0x32   791.5 - one default read class each
-  //   IOIW_1 `in ax,dx` at 0x31       1455.9 / 1455.9 - lanes 1-2: two classes less 127.1
-  //   IOIB_3 `in al,dx` 0x33, inc dx, `in al,dx` 0x34, dec dx     1649.9 / 1653.0
-  // The 0xA3 byte write is IOOB_3 less W8_00A4 (314.7, XE10T) and the inc/dec, which IOIB_3
-  // prices at 1649.9 - 2 x 791.5 = 66.9: 699.4 - 314.7 - 66.9 = 317.8, the fast write class.
   localparam integer NS_IOOW_4 = 318;
   localparam integer NS_IOOW_5 = 318;
   localparam integer NS_A3_W   = 318;
@@ -73,29 +41,19 @@ module tb_pc9821_io_latency_profile;
   localparam integer NS_IOIW_2 = 792;
   localparam integer NS_IOIW_1 = 1456;
 
-  // THE CORE CPU'S OWN SHARE OF AN I/O INSTRUCTION, which the Xe10 table takes off the bus so
-  // the WHOLE instruction costs the machine's time. A measurement of THIS core, not a hardware
-  // fact: the same SPEED binary on the core in Fast (docs/probes/core/KIT2-CORE-SPEED.TXT at
-  // the base profile's 90 MHz: `IN02 188.90 ns/op net 133.34 ns` = 12 clk_sys for `in al,dx`)
-  // around a Fast access of IO_MIN_HOLD = 4: 12 - 4 = 8 clk_sys. The bench adds it back to
-  // what it measures at the bus, so every Xe10 check below is a whole-instruction time against
-  // the machine's.
   localparam integer CPU_CYC = 8;
 
-  // Fast's own values, which must not move (the gate's boot and Dhrystone goldens run Fast).
   localparam integer MIN_FLOOR = 4;
-  localparam integer MIN_PIT   = 21;      // ceil(one 2.4576 MHz PIT tick): the 8253 WRITE floor
+  localparam integer MIN_PIT   = 21;
   localparam integer MIN_PIT_R = MIN_FLOOR;
 
   // ==== DUT ====
   reg clk = 1'b0;
-  always #10 clk = ~clk;                  // 20 ns period = 50 MHz
+  always #10 clk = ~clk;
 
   reg reset = 1'b1;
 
-  localparam integer NM = 29;   // the measurement list in lat_probe (M_* below)
-  // ---- three DUTs at one clock: Fast (io_timing_xe10 tied 0), Xe10 (tied 1), and a third
-  // ---- whose input the bench FLIPS at run time, with no reset, between two measurement runs.
+  localparam integer NM = 29;
   wire [15:0] f_c [0:NM-1];
   wire [15:0] x_c [0:NM-1];
   wire [15:0] s_c [0:NM-1];
@@ -136,9 +94,6 @@ module tb_pc9821_io_latency_profile;
     end
   endfunction
 
-  // An Xe10 access: the bus cycles the probe counted PLUS the CPU's own share is the whole
-  // instruction, which must be the capture's time quantised up by at most `slack` clk_sys and
-  // never short of it. A class that fell back to Fast's floor reads 240 ns and fails here.
   task automatic check_x(input string which, input [15:0] cycles, input integer expected_ns,
                          input integer slack);
     integer got;
@@ -160,9 +115,6 @@ module tb_pc9821_io_latency_profile;
     end
   endtask
 
-  // The SPEED cross-check: the same instruction by a third method on the machine. XE10T and
-  // SPEED disagree by a few ns themselves, so the core may sit off SPEED by at most that
-  // disagreement plus one clk of quantisation.
   task automatic check_speed(input string which, input [15:0] cycles, input integer xe10t_ns,
                              input integer speed_ns);
     integer got, d, allowed;
@@ -186,8 +138,6 @@ module tb_pc9821_io_latency_profile;
     reset = 1'b0;
     f_go = 1'b1; x_go = 1'b1; s_go = 1'b1;
     wait (f_done && x_done && s_done);
-    // The run-time switch: the third DUT measured Fast; flip its input with NO reset and run
-    // the same list again. Its second run must be the Xe10 DUT's, access for access.
     begin : run_one
       reg [15:0] s_fast [0:NM-1];
       for (k = 0; k < NM; k = k + 1) s_fast[k] = s_c[k];
@@ -211,7 +161,7 @@ module tb_pc9821_io_latency_profile;
     check_cyc("Fast default read",  f_c[M_DEF_R],  MIN_FLOOR);
     check_cyc("Fast default write", f_c[M_DEF_W],  MIN_FLOOR);
     check_cyc("Fast 0x005F read",   f_c[M_5F_R],   MIN_FLOOR);
-    check_cyc("Fast 0x005F write",  f_c[M_5F_W],   MIN_FLOOR); // posted: the CPU goes on at once
+    check_cyc("Fast 0x005F write",  f_c[M_5F_W],   MIN_FLOOR);
     check_cyc("Fast EGC 0x6A read", f_c[M_EGC_R],  MIN_FLOOR);
     check_cyc("Fast EGC 0x6A write", f_c[M_EGC_W], MIN_FLOOR);
     check_cyc("Fast 0x007E write",  f_c[M_7E_W],   MIN_FLOOR);
@@ -226,7 +176,6 @@ module tb_pc9821_io_latency_profile;
     check_cyc("Fast 0x09A0 read",   f_c[M_9A0_R],  MIN_FLOOR);
     check_cyc("Fast 0x09A8 read",   f_c[M_9A8_R],  MIN_FLOOR);
     check_cyc("Fast 0x0FAA read",   f_c[M_FAA_R],  MIN_FLOOR);
-    // Fast sums its floors per lane (tb_pc9821_io_class): a word is two.
     check_cyc("Fast word read 0x5C", f_c[M_W16_5C],  2 * MIN_FLOOR);
     check_cyc("Fast word read 0x188", f_c[M_W16_188], 2 * MIN_FLOOR);
     check_cyc("Fast word write 0x4A8", f_c[M_W16_4A8_W], 2 * MIN_FLOOR);
@@ -235,7 +184,6 @@ module tb_pc9821_io_latency_profile;
     check_cyc("Fast 0x00A3 write",  f_c[M_A3_W],   MIN_FLOOR);
     check_cyc("Fast word write 0xA4", f_c[M_W16_A4_W], 2 * MIN_FLOOR);
     check_cyc("Fast word write 0xA5", f_c[M_W16_A5_W], 2 * MIN_FLOOR);
-    // 0x30's word read is terminated at 0x31 (its one walk cycle, no class), as in io_class.
     check_cyc("Fast word read 0x30", f_c[M_W16_30], MIN_FLOOR + 1);
     check_cyc("Fast word read 0x32", f_c[M_W16_32], MIN_FLOOR + 1);
     check_cyc("Fast word read 0x31", f_c[M_W16_31], 2 * MIN_FLOOR);
@@ -244,7 +192,7 @@ module tb_pc9821_io_latency_profile;
     check_x("default read",   x_c[M_DEF_R],  NS_DEF_R, 1);
     check_x("default write",  x_c[M_DEF_W],  NS_DEF_W, 1);
     check_x("0x005F read",    x_c[M_5F_R],   NS_5F_R, 1);
-    check_cyc("Xe10 0x005F write", x_c[M_5F_W], MIN_FLOOR);   // posted, as in Fast
+    check_cyc("Xe10 0x005F write", x_c[M_5F_W], MIN_FLOOR);
     check_x("EGC 0x6A read",  x_c[M_EGC_R],  NS_EGC_R, 1);
     check_x("EGC 0x6A write", x_c[M_EGC_W],  NS_FAST_W, 1);
     check_x("0x007E write",   x_c[M_7E_W],   NS_FAST_W, 1);
@@ -259,17 +207,11 @@ module tb_pc9821_io_latency_profile;
     check_x("0x09A0 read",    x_c[M_9A0_R],  NS_9A0, 1);
     check_x("0x09A8 read",    x_c[M_9A8_R],  NS_9A0, 1);
     check_x("0x0FAA read",    x_c[M_FAA_R],  NS_FAA, 1);
-    // A word: one class, plus the FSM's one walk cycle for its high lane - so up to two clk
-    // above the capture, and FAIL-FIRST against the per-lane sum, which costs two classes.
     check_x("word read 0x5C",  x_c[M_W16_5C],  NS_W16_5C, 2);
     check_x("word read 0x188", x_c[M_W16_188], NS_W16_188, 2);
     check_x("word write 0x4A8", x_c[M_W16_4A8_W], NS_FAST_W, 2);
     check_x("0x0002 read",    x_c[M_02_R],   NS_DEF_R, 1);
     check_x("0x00A0 read",    x_c[M_A0_R],   NS_GDC2_R, 1);
-    // XE10W /MISAL2: the CG latches 0xA3/0xA5 write at the fast class, a word write at lanes
-    // 1-2 costs one class like a pair, and a word read there costs two classes less the
-    // measured 127.1 ns overlap. FAIL-FIRST against the default-class 0xA3/0xA5 and the
-    // two-class odd word: 823 ns for 0xA3, 0xA5's 823 + 0xA6's 318 for IOOW_5, 2 x 792 for IOIW_1.
     check_x("0x00A3 write",      x_c[M_A3_W],     NS_A3_W, 1);
     check_x("word write 0xA4",   x_c[M_W16_A4_W], NS_IOOW_4, 2);
     check_x("word write 0xA5",   x_c[M_W16_A5_W], NS_IOOW_5, 2);
@@ -278,8 +220,6 @@ module tb_pc9821_io_latency_profile;
     check_x("word read 0x31",    x_c[M_W16_31],   NS_IOIW_1, 2);
     check_speed("in al,dx 0x02", x_c[M_02_R], NS_DEF_R, NS_SPEED_IN02);
     check_speed("in al,dx 0xA0", x_c[M_A0_R], NS_GDC2_R, NS_SPEED_INA0);
-    // Nothing in Xe10 is faster than Fast: the posted 0x5F write is the floor in both, and
-    // every other access is slower.
     for (k = 0; k < NM; k = k + 1)
       if (x_c[k] < f_c[k])
         fail($sformatf("Xe10 measurement %0d (%0d clk) is faster than Fast's (%0d clk)", k, x_c[k], f_c[k]));
@@ -307,13 +247,6 @@ module tb_pc9821_io_latency_profile;
 
 endmodule
 
-// ------------------------------------------------------------------
-// One pc9821_iobus at one I/O timing input, self-driving: on each rising `go` it measures the
-// class of every access this bench checks, ONE access at a time, and raises `done` (dropped
-// when `go` falls). The count is the io_class idiom (the request is presented on a negedge,
-// the count is the negedges waited), so the value stored is the access's whole bus time - the
-// FSM's three cycles included.
-// ------------------------------------------------------------------
 `default_nettype none
 module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
                    parameter integer NM = 29) (
@@ -334,17 +267,15 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
   wire [15:0] device_io_addr;
   wire [7:0]  device_io_din;
   reg  [7:0]  device_io_dout = 8'hC3;
-  // A device that presents its data in the strobe cycle, so the S_DEVWAIT cycle is never in
-  // the measurement: what is measured is the class table's own hold, which is the subject.
   reg         device_rd_wait = 1'b0;
   reg         device_rd_hold = 1'b0;
   reg         device_wr_wait = 1'b0;
   wire [3:0]  top_bank;
   wire        sound_extend;
   wire        ide_rom_enable, bios_ram_gate;
-  wire ide_ram_gate;   // 0x1E8E's IDE work-RAM gate (the iobus drives it; unused here)
+  wire ide_ram_gate;
   wire [7:0]  win0_sel;
-  wire       win0_sel_moved;   // pc9821_iobus's registered `win0_sel != 8'h08`
+  wire       win0_sel_moved;
   wire        sys16m_en;
   wire        beep_mute;
   wire [1:0]  beep_vol;
@@ -352,13 +283,8 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
   wire [15:0] unmapped_writes, unmapped_reads, last_unmapped_port;
   wire [7:0]  post_code;
   wire        post_write;
-  // The core's native whole-L1 flush handshake (iobus's cache_flush_req /
-  // cache_flush_busy / cache_flush_done), modelled here at ZERO LATENCY: this
-  // bench does not measure flush timing, and an unmodelled cache_flush_done
-  // would leave any flush-triggering write waiting in iobus's S_FLUSH forever.
-  // The real request/done contract is tb_pc9821_cache_flush's subject.
   wire cache_flush_req;
-  wire crt31k;   // 0x09A8 bit 0 (pc9821_iobus), named so .* binds it
+  wire crt31k;
   wire cache_flush_busy = 1'b0;
   wire cache_flush_done = cache_flush_req;
   wire [3:0]  dbg_gate;
@@ -368,8 +294,6 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
   wire [7:0]  dbg_last_io_data;
   wire        dbg_last_io_rd, dbg_last_io_wr;
   wire        dbg_last_io_stb;
-  // The FDC's debug taps: named because the DUT is (.*), not exercised here
-  // (tb_pc9821_fdc_dbg pins them).
   wire [7:0]  dbg_fdc_state;
   wire [7:0]  dbg_fdc_cmd;
   wire [31:0] dbg_fdc_result;
@@ -377,69 +301,59 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
   reg         cal_cdat = 1'b0;
   wire [6:0]  cfg_ram_mib = 7'd0;
   wire        cfg_seed_en = 1'b0;
-  wire       sdip_seed_pulse;   // the machine-reset seed's one-shot (pc9821_iobus)
+  wire       sdip_seed_pulse;
   reg         triple_fault_reset = 1'b0;
   reg         egc_gate = 1'b0;
   wire [15:0] egc_access, egc_fgbg, egc_ope, egc_fg, egc_mask, egc_bg, egc_sft, egc_leng;
   wire        egc_shift_we;
   wire [1:0]  ems_state;
   wire        top_shadow_en;
-  wire soft_reboot;   // pc9821_iobus's reboot strobe (0x534)
+  wire soft_reboot;
   wire        fdc_irq;
-  wire        fdc_irq10;   // IRQ10: the same FDC interrupt at its 2DD port window
+  wire        fdc_irq10;
   reg  [3:0]  bios_set = 4'd0;
-  // The OSD GDC Clock field (port 0x31 bit 7: 0 = the measured 2.5 MHz strap, 1 = 5 MHz).
-  // Static here: this bench is not about the strap and an UNDRIVEN input is 0, which is
-  // the machine's own state - tb_pc9821_bios_select and tb_pc9821_userdisk own the field.
   reg  gdc_clock_5m = 1'b0;
-  reg  msw_hold = 1'b0;        // port 0x31 bit 4 at the measured machine's memory-switch init (0xF3)
-  reg  text_lines_20 = 1'b0;   // port 0x31 bit 3 at the measured 25 lines (0xF3)
-  reg  [1:0] floppy_mode = 2'd0;   // Auto (1M), 0x861E = 0xF7: the Floppy mode default
-  wire [23:0] setup_cfg;       // the OSD configuration pc9821_cg is built from (unread here)
+  reg  msw_hold = 1'b0;
+  reg  text_lines_20 = 1'b0;
+  reg  [1:0] floppy_mode = 2'd0;
+  wire [23:0] setup_cfg;
   reg  [10:0] gdc_ff2_state = 11'd0;
   wire        mouse_irq;
   reg  [24:0] ps2_mouse = 25'd0;
-  // ---- pc9821_iobus's Phase-1 port groups, tied off: this probe drives NO floppy ----
 /* verilator lint_off UNUSEDSIGNAL */
   wire [3:0]  fdd_present = 4'd0;
-  wire [3:0]  fdd_chg = 4'd0;          // no media change: the FDC's ready-change tag
+  wire [3:0]  fdd_chg = 4'd0;
   wire        fdd_frame_tick = 1'b0;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
-  wire [7:0]  fdd_tc;   // pc9821_iobus's physical-track pair (pc9821_fdc media_tc/media_hd)
+  wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
-  wire        fdd_2hd;   // pc9821_iobus's media-mode pair (pc9821_fdc media_2hd/media_rpm)
+  wire        fdd_2hd;
   wire        fdd_rpm;
   wire        fdd_ready = 1'b1, fdd_rdy = 1'b0, fdd_hdrv = 1'b0, fdd_err = 1'b0;
   wire [31:0] dma_mem_addr, dma_mem_din;
-  wire [31:0] dma_mem_addr_nx;   // the address dma_mem_addr loads next, and its load cycle (unused here)
+  wire [31:0] dma_mem_addr_nx;
   wire        dma_mem_load;
-  wire        dma_mem_load_we;   // pc9821_iobus dma_mem_load_we (the loading byte is a store); unread here
+  wire        dma_mem_load_we;
   wire [3:0]  dma_mem_be;
   wire        dma_mem_req, dma_mem_we;
   wire        dma_mem_ready = 1'b0;
   wire [31:0] dma_mem_dout = 32'd0;
   wire        dma_mem_resp_valid = 1'b0;
 /* verilator lint_on UNUSEDSIGNAL */
-  // Stage A's write-protect seam. Declared because pc9821_iobus is instantiated with `.*`
-  // here, which requires every one of its ports to resolve (tools/check_wiring.py).
   wire [3:0] fdd_wp = 4'b0000;
-  wire       fdd_req_wr;   // pc9821_iobus's write leg (unused here: no write is issued)
+  wire       fdd_req_wr;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
+  wire [1:0] d8_bank;
 
-  wire [1:0] d8_bank;   // 0x063C bits 1-0 (the 0xD8000 bank select); unused here
-
-
-  // P5: the device-bus chip selects are pc9821_iobus outputs now (its own one decode).
-  // This bench drives no device select of its own, so they are named here for the wildcard
-  // instantiation and left unused.
   wire pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs,
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = xe10;
+  wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
   pc9821_iobus #(.SDIP_WRITES_ENABLED(1), .SYS_CLOCK_HZ(HZ)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
@@ -457,13 +371,13 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
         @(negedge clk);
         n = n + 1;
       end
-      cycles = n[15:0] - 16'd1;   // the FSM's own three cycles included (the io_class idiom)
+      cycles = n[15:0] - 16'd1;
       @(negedge clk);
       cpu_valid = 1'b0;
       cpu_write = 1'b0;
       cpu_be    = 4'd0;
       while (dut.state != 0) @(negedge clk);
-      repeat (200) @(negedge clk);   // any posted 0x5F bus time is over before the next one
+      repeat (200) @(negedge clk);
     end
   endtask
 
@@ -478,35 +392,35 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
     forever begin
       wait (!reset && go);
       @(negedge clk);
-      measure(16'h0EE0, be1(16'h0EE0), 1'b0, c[0]);   // unmapped -> the default class
+      measure(16'h0EE0, be1(16'h0EE0), 1'b0, c[0]);
       measure(16'h0EE0, be1(16'h0EE0), 1'b1, c[1]);
-      measure(16'h005F, be1(16'h005F), 1'b0, c[2]);   // the firmware's own I/O-wait port
-      measure(16'h005F, be1(16'h005F), 1'b1, c[3]);   // ...and its posted write
-      measure(16'h006A, be1(16'h006A), 1'b0, c[4]);   // EGC mode register
+      measure(16'h005F, be1(16'h005F), 1'b0, c[2]);
+      measure(16'h005F, be1(16'h005F), 1'b1, c[3]);
+      measure(16'h006A, be1(16'h006A), 1'b0, c[4]);
       measure(16'h006A, be1(16'h006A), 1'b1, c[5]);
-      measure(16'h007E, be1(16'h007E), 1'b1, c[6]);   // the GRCG tile register
-      measure(16'h0064, be1(16'h0064), 1'b1, c[7]);   // the CRT interrupt reset
-      measure(16'h00A4, be1(16'h00A4), 1'b1, c[8]);   // the display page
-      measure(16'h0060, be1(16'h0060), 1'b0, c[9]);   // text GDC
-      measure(16'h00A2, be1(16'h00A2), 1'b0, c[10]);  // graphics GDC
-      measure(16'h0071, be1(16'h0071), 1'b0, c[11]);  // the 8253
+      measure(16'h007E, be1(16'h007E), 1'b1, c[6]);
+      measure(16'h0064, be1(16'h0064), 1'b1, c[7]);
+      measure(16'h00A4, be1(16'h00A4), 1'b1, c[8]);
+      measure(16'h0060, be1(16'h0060), 1'b0, c[9]);
+      measure(16'h00A2, be1(16'h00A2), 1'b0, c[10]);
+      measure(16'h0071, be1(16'h0071), 1'b0, c[11]);
       measure(16'h0071, be1(16'h0071), 1'b1, c[12]);
-      measure(16'h04A0, be1(16'h04A0), 1'b0, c[13]);  // EGC register file, even address
-      measure(16'h04A1, be1(16'h04A1), 1'b0, c[14]);  // ...and odd
-      measure(16'h09A0, be1(16'h09A0), 1'b0, c[15]);  // the PEGC index/data query
-      measure(16'h09A8, be1(16'h09A8), 1'b0, c[16]);  // the 24/31 kHz select
-      measure(16'h0FAA, be1(16'h0FAA), 1'b0, c[17]);  // the accelerator index port
-      measure(16'h005C, 4'b0011, 1'b0, c[18]);        // `in ax,0x5C`: R16_005C
-      measure(16'h0188, 4'b0011, 1'b0, c[19]);        // `in ax,0x188`: R16_0188
-      measure(16'h04A8, 4'b0011, 1'b1, c[20]);        // `out 0x4A8,ax`: W16_04A8
-      measure(16'h0002, be1(16'h0002), 1'b0, c[21]);  // SPEED's IN02: the master PIC's mask
-      measure(16'h00A0, be1(16'h00A0), 1'b0, c[22]);  // SPEED's INA0: the graphics GDC status
-      measure(16'h00A3, be1(16'h00A3), 1'b1, c[23]);  // `out 0xA3,al`: the CG code-low latch
-      measure(16'h00A4, 4'b0011, 1'b1, c[24]);        // IOOW_4: `out dx,ax` at 0xA4
-      measure(16'h00A5, 4'b0110, 1'b1, c[25]);        // IOOW_5: `out dx,ax` at 0xA5 (0xA5, 0xA6)
-      measure(16'h0030, 4'b0011, 1'b0, c[26]);        // IOIW_0: `in ax,dx` at 0x30
-      measure(16'h0032, 4'b1100, 1'b0, c[27]);        // IOIW_2: `in ax,dx` at 0x32
-      measure(16'h0031, 4'b0110, 1'b0, c[28]);        // IOIW_1: `in ax,dx` at 0x31 (0x31, 0x32)
+      measure(16'h04A0, be1(16'h04A0), 1'b0, c[13]);
+      measure(16'h04A1, be1(16'h04A1), 1'b0, c[14]);
+      measure(16'h09A0, be1(16'h09A0), 1'b0, c[15]);
+      measure(16'h09A8, be1(16'h09A8), 1'b0, c[16]);
+      measure(16'h0FAA, be1(16'h0FAA), 1'b0, c[17]);
+      measure(16'h005C, 4'b0011, 1'b0, c[18]);
+      measure(16'h0188, 4'b0011, 1'b0, c[19]);
+      measure(16'h04A8, 4'b0011, 1'b1, c[20]);
+      measure(16'h0002, be1(16'h0002), 1'b0, c[21]);
+      measure(16'h00A0, be1(16'h00A0), 1'b0, c[22]);
+      measure(16'h00A3, be1(16'h00A3), 1'b1, c[23]);
+      measure(16'h00A4, 4'b0011, 1'b1, c[24]);
+      measure(16'h00A5, 4'b0110, 1'b1, c[25]);
+      measure(16'h0030, 4'b0011, 1'b0, c[26]);
+      measure(16'h0032, 4'b1100, 1'b0, c[27]);
+      measure(16'h0031, 4'b0110, 1'b0, c[28]);
       done = 1'b1;
       wait (!go);
       done = 1'b0;

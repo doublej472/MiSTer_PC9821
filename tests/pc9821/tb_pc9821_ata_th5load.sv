@@ -1,76 +1,5 @@
-// tb_pc9821_ata_th5load - Touhou 5's text-box disk pattern, replayed through the real
-// ATA engine, and the ROM's no-retry opcode stream served without aborts.
-//
-// ==== WHERE THE PATTERN COMES FROM (ReC98, the game's own code) ====
-// A TH5 in-game text box that changes the speaker's face runs op 0x02 of the .TX2
-// script (th05/main/dialog/dialog.cpp:34-50), which calls
-// dialog_face_load_unput_put_free_8 (ibid. :293-340); with EMS unavailable that is
-// cdg_load_single(CDG_DIALOG_FACE, faceset_fn, face_id) (th03/formats/cdg_load.cpp:27-38):
-//
-//   file_ropen(KAOx.CD2 / BSSx.CD2)          th05/shiftjis/fns.hpp:13-18,28
-//   file_read(&cdg, sizeof(CDG))             16 bytes at file offset 0
-//   file_seek(n * image_size, SEEK_CUR)
-//   file_read(alpha, bitplane_size)          2,048 bytes
-//   file_read(colors, 4 * bitplane_size)     8,192 bytes
-//   file_close()
-//
-// FACE_W = FACE_H = 128 (th04/sprites/main_cdg.h:24-25), so one bitplane is
-// 128/8 * 128 = 2,048 bytes and one CDG image (4 colours + alpha) is 10,240 bytes
-// (th03/formats/cdg.h:22-53). The images are packed back to back after the 16-byte
-// header (cdg_load.cpp:22-25 seeks n * image_size SEEK_CUR after that header read,
-// i.e. from the post-header position at offset 16), so image n lives at
-// file bytes [16 + n*10240, 16 + n*10240 + 10240) = disk sectors n*20 .. n*20+20:
-// 21 sectors per face change, of which sector +0 and +4 are read twice (once at each
-// edge of the 16-byte misalignment), i.e. 23 sectors through DOS per face. The .TX2
-// speech script itself (th05/formats/dialog.cpp:9-30) is one 10-byte tx2_header_t
-// read at offset 0 and one read of the playchar's slice at
-// header.offset_for[playchar]. Every one of these is a DOS INT 21h call
-// (libs/master.lib/file_read.asm: the AH=3Fh direct arm), so the machine's own IDE
-// option ROM (D800:0018, the machine's probe results "The IDE option ROM is
-// installed and owns the boot") turns each contiguous INT 1Bh read of N sectors into
-// ONE READ SECTORS with count = N, one IRQ per sector and one `rep insw` of 256 words
-// per sector (the IDE option ROM's disassembly, its register order). How many sectors the DOS kernel hands the BIOS per call is
-// IO.SYS-internal and unmeasured, so this bench replays BOTH granularities:
-//   CMD_PER_READ    one command per file_read (counts 1/5/17 per face + the singles)
-//   CMD_PER_SECTOR  one count=1 command per sector (the gap-immune single-sector path)
-//
-// ==== THE FIX THIS BENCH FAIL-FIRSTS ====
-// The ROM computes its command byte as `(flags & 0xF7) | table[class]`
-// (BANK3 file 0x1085-0x10A9 = linear 0x09085-0x090A9 minus 0x8000, by the
-// convention "BANKn file offset o = linear 0xD8000 + o"),
-// and flags
-// bit 0 is set from the INT 1Bh caller's fn bit 5 (BANK3 file 0x03B0-0x03B8:
-// `test [bp+0x1],0x20 / mov ch,1 / mov es:0x2001,ch`), so a block read/write issued
-// through the without-retry function variant reaches the device as opcode 0x21/0x31.
-// NP2kai - the primary register-behaviour reference - serves 0x21 exactly as 0x20 and
-// 0x31 exactly as 0x30 (cbus/ideio.c:902-923, `case 0x20: case 0x21:` -> readsec).
-// The model previously aborted them (reason 8), and an abort is not a cheap "no":
-// the ROM classifies the {ERROR,STATUS} snapshot and runs its recovery - SRST with
-// ARTIC delays (file 0x0B16), RECALIBRATE (file 0x0557, which calls the settle at
-// file 0x01F3), and the settle's own `delay(121*(0x28-[es:0x2060]))` ARTIC units
-// (file 0x020B-0x0222) = up to 4,840 units x 833 us = 4.03 s of emulated time, the
-// same pacing family earlier boot measurements found a boot walking
-// into. The fail-first check is therefore the TH5 replay itself driven with the
-// no-retry stream: byte-exact sectors, zero aborts, the same one-IRQ-per-sector
-// cadence and the same cycle profile as the 0x20/0x30 stream.
-//
-// ==== WHAT IT REPORTS ====
-// The TH5 pattern's latency in clk_sys and ns at 50 MHz, per command and per text box,
-// with every measured cycle in one of four buckets (task-file setup + command, the
-// DRQ/payload fetch wait, the PIO drain, the ISR bracket). The absolute machine target
-// is capture-pending (todo item 66, a hwprobe latency capture), so the numbers are
-// printed for that comparison and only the SEMANTIC checks are asserted.
-//
 // ==== WHAT THIS PROVES ====
 // TH5's text-box access pattern - one 128x128 dialog face = 21 sectors of CDG image in three file_read-shaped reads plus a scattered directory single and a .TX2 script slice (th05/main/dialog/dialog.cpp:293 + th03/formats/cdg_load.cpp:27, faces 128x128 = 10,240 B/image, th04/sprites/main_cdg.h:24), at both BIOS command granularities (count=1 per sector, count=N per file read) - is served byte-exact with one IRQ per sector and zero aborts by BOTH opcode streams the machine's own ROM generates for it: 0x20/0x30 and the without-retry variants 0x21/0x31, whose command byte the ROM computes as (flags & 0xF7)|table[class] with flags bit 0 from the INT 1Bh caller's fn bit 5 (BANK3 file 0x03B0-0x03B8), and which NP2kai serves exactly as 0x20/0x30 (cbus/ideio.c:902-923). The two streams must cost the same cycles - an abort routes the firmware into its multi-second recovery (SRST + RECALIBRATE + the BANK3 file 0x01F3 settle of 121*(0x28-[es:0x2060]) ARTIC units = up to 4.03 s) - and the run prices the whole scene per text box and per command in clk_sys and ns at 50 MHz for the machine-target comparison.
-//
-// TH5's text-box access pattern - one 128x128 dialog face = 21 sectors of CDG image in
-// three file_read-shaped reads plus a scattered directory single and a .TX2 script
-// slice, at both BIOS command granularities - is served byte-exact with one IRQ per
-// sector and zero aborts by BOTH opcode streams the machine's own ROM generates for it
-// (0x20/0x30 and the fn-bit-5 without-retry variants 0x21/0x31, NP2kai ideio.c:902-923
-// semantics), the two streams costing the same cycles, and the run prices the whole
-// scene per text box and per command in clk_sys and ns at 50 MHz.
 
 `timescale 1ns / 1ps
 
@@ -113,7 +42,6 @@ module tb_pc9821_ata_th5load;
 
   // ==== DUT ====
   pc9821_ata ata (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk), .rst_n(rst_n),
       .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
@@ -132,8 +60,6 @@ module tb_pc9821_ata_th5load;
       .img_mounted(img_mounted), .img_readonly(img_readonly), .img_size(img_size),
       .mounted(mounted), .readonly(readonly), .capacity(capacity),
       .req_read(block_read), .req_write(block_write), .req_lba(block_lba),
-      // The sole owner of its engine: the window is its own, and a mount replaces the image
-      // the window's blocks came from (pc9821_block_io's header).
       .req_window(1'b1), .win_flush(img_mounted),
       .req_done(block_done), .req_error(block_error),
       .buf_we(block_buf_we), .buf_addr(block_buf_addr), .buf_data(block_buf_data),
@@ -147,11 +73,7 @@ module tb_pc9821_ata_th5load;
   );
 
   // ==== the HPS host model (the tb_pc9821_ata_throughput shape) ====
-  // hps_lat is the request->ack round trip and word_clk the per-word stream cost. The
-  // write arm presents its address one cycle ahead of the sample (the drive's read
-  // port is a registered M10K) and compares every word against the synthetic map, so
-  // a wrong LBA or a dropped word is a mismatch.
-  integer hps_lat = 4600;   // the measured upward bound for one block round trip
+  integer hps_lat = 4600;
   integer word_clk = 1;
   integer host_reqs = 0;
   integer host_blocks_total = 0;
@@ -207,21 +129,17 @@ module tb_pc9821_ata_th5load;
   end
 
   // ==== the scene: TH5's face loads, quantified in the header ====
-  localparam [31:0] LBA_FACESET = 32'h1000;   // the faceset file's sector 0
-  localparam [31:0] LBA_DIR     = 32'h0020;   // a scattered directory/FAT single
-  localparam [31:0] LBA_TX2     = 32'h3000;   // the .TX2 speech script's sector 0
-  localparam integer FACES = 8;               // face changes = text boxes in the scene
-  localparam [7:0] TX2_SLICE_SECTORS = 8'd6;  // the playchar slice (~3 KB)
+  localparam [31:0] LBA_FACESET = 32'h1000;
+  localparam [31:0] LBA_DIR     = 32'h0020;
+  localparam [31:0] LBA_TX2     = 32'h3000;
+  localparam integer FACES = 8;
+  localparam [7:0] TX2_SLICE_SECTORS = 8'd6;
 
   // ==== the guest: the ROM's `insw` cadence (tb_pc9821_ata_throughput's model) ====
-  // WORD_CYCLES is the 16-bit data-port word tb_pc9821_ata_iowait MEASURES through the real
-  // pc9821_iobus (delivered in 9 clk_sys), as tb_pc9821_ata_throughput and _readahead use;
-  // REP_EXTRA is the loop's own per-word overhead beyond the bus. (An earlier 6-clk word was
-  // a superseded class model.)
   localparam WORD_CYCLES = 9;
   localparam TF_CYCLES   = 5;
   localparam REP_EXTRA   = 2;
-  localparam INT_CYCLES  = 60;   // ISR entry + the 0x0432 bracket + EOI/IRET
+  localparam INT_CYCLES  = 60;
 
   integer errors = 0;
   // ==== CHECKS ====
@@ -308,7 +226,7 @@ module tb_pc9821_ata_th5load;
     end
   endtask
 
-  task int_service;   // the ISR: the 0x0432 bracket, the 0x064E status read (the ack), EOI
+  task int_service;
     reg [7:0] status;
     begin
       phase = P_INT;
@@ -317,9 +235,6 @@ module tb_pc9821_ata_th5load;
     end
   endtask
 
-  // Poll 0x074C (alternate status, never acks) until DRQ. An ERR bit ends the wait at
-  // once with a named failure, so a pre-fix abort is one bounded line per command and
-  // not a poll timeout.
   task wait_drq;
     reg [7:0] status;
     integer n;
@@ -351,8 +266,6 @@ module tb_pc9821_ata_th5load;
     end
   endtask
 
-  // The ROM's per-command register order: cyl lo, cyl hi,
-  // drive/head, sector, count, then the opcode at 0x064E.
   task setup_command(input [7:0] count, input [31:0] lba, input [7:0] cmd);
     begin
       phase = P_CMD;
@@ -401,9 +314,6 @@ module tb_pc9821_ata_th5load;
     if (irq && !irq_prev) irqs_seen = irqs_seen + 1;
   end
 
-  // One face change's disk pattern: the CDG header sector, the alpha read (5 sectors
-  // from the 16-byte-misaligned start), the colors read (17 sectors from +4), and -
-  // for every face but the first - the directory single the file_ropen pays.
   task face_load(input integer n, input [7:0] cmd, input integer per_sector);
     integer k;
     begin
@@ -432,7 +342,6 @@ module tb_pc9821_ata_th5load;
   integer scene_reqs = 0;
   integer total_run = 0;
 
-  // The whole dialog: FACES face changes plus one script load.
   task run_scene(input [7:0] cmd, input integer per_sector);
     integer n;
     begin
@@ -460,8 +369,6 @@ module tb_pc9821_ata_th5load;
     integer kbs;
     begin
       c = cyc_total;
-      // (sectors * 512 * 50000) overflows 32-bit arithmetic at this scene size;
-      // scale both sides by 1000 instead (clk -> us), which cannot overflow.
       kbs = (sectors_in_scene * 512 * 50) / (c / 1000);
       $display("TH5RUN %0s opcode=%02x: cycles=%0d sectors=%0d cyc/sector=%0d ns@50MHz=%0d KB/s=%0d",
                name, opcode, c, sectors_in_scene, c / sectors_in_scene,
@@ -498,9 +405,7 @@ module tb_pc9821_ata_th5load;
       fail("TH5 scene (0x20) IRQ count is not NP2kai's one-per-sector cadence");
 
     // ==== the same scene as the ROM's fn-bit-5 without-retry stream (0x21) ====
-    // Identical bytes, identical cadence, identical cost: the pairs are one command in
-    // NP2kai (ideio.c:902-923). Before the fix every 0x21 aborts and the scene never
-    // transfers: this is the fail-first.
+    // 0x21 is 0x20 without retry: NP2kai ideio.c:902-923.
     run_scene(8'h21, 0);
     total_noretry = total_run;
     report("cmd_per_read", 8'h21, 0);

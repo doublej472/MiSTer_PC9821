@@ -16,7 +16,7 @@ module tb_pc9821_gdc_log;
   reg [9:0] vline = 10'd0;
   reg tram_we = 1'b0;
   reg [13:0] tram_addr = 14'd0;
-  reg [7:0] tram_din = 8'd0;   // a free-running raster stand-in: one line per 7 clocks
+  reg [7:0] tram_din = 8'd0;
   always @(posedge clk) vline <= (vline == 10'd439) ? 10'd0 : vline + 10'd1;
   wire [7:0] log_byte;
   wire log_we;
@@ -24,13 +24,11 @@ module tb_pc9821_gdc_log;
   wire log_accept = log_we && accept_en;
 
   // ==== DUT ====
-  // 10,000 Hz: one millisecond is ten clocks, so the time field visibly advances.
   pc9821_gdc_log #(.LOG_CLK_HZ(10_000)) dut (
       .clk(clk), .rst_n(rst_n), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .vline(vline),
       .tram_we(tram_we), .tram_addr(tram_addr), .tram_din(tram_din),
       .log_byte(log_byte), .log_we(log_we), .log_accept(log_accept));
 
-  // The captured stream.
   reg [7:0] cap [0:65535];
   integer ncap = 0;
   always @(posedge clk) if (log_accept) begin cap[ncap] <= log_byte; ncap <= ncap + 1; end
@@ -40,7 +38,6 @@ module tb_pc9821_gdc_log;
     begin $display("FAIL: %0s", m); errors = errors + 1; end
   endtask
 
-  // A guest OUT: one write strobe, then the bus idle for the rest of an I/O cycle.
   reg [9:0] last_line;
   task automatic out(input [15:0] a, input [7:0] d);
     begin
@@ -50,16 +47,14 @@ module tb_pc9821_gdc_log;
     end
   endtask
 
-  // The expected records (type, value), in order.
   reg [7:0] ex_t [0:255];
   reg [7:0] ex_v [0:255];
   reg [9:0] ex_l [0:255];
-  reg       ex_lc [0:255];   // check the line (port writes; not ALIVE)
+  reg       ex_lc [0:255];
   integer nex = 0;
   task automatic expect_rec(input [7:0] t, input [7:0] v);
     begin ex_t[nex] = t; ex_v[nex] = v; ex_lc[nex] = 1'b0; nex = nex + 1; end
   endtask
-  // OUT that must be logged as port code n.
   task automatic out_l(input [15:0] a, input [7:0] d, input [3:0] n);
     begin
       expect_rec({4'h1, n}, d); out(a, d);
@@ -71,7 +66,6 @@ module tb_pc9821_gdc_log;
     begin repeat (2000) @(negedge clk); end
   endtask
 
-  // Check the captured stream against the expectation from record `from`.
   task automatic check_stream(input integer from_rec, input integer upto);
     integer r, b;
     reg [15:0] t, tprev;
@@ -101,40 +95,33 @@ module tb_pc9821_gdc_log;
   initial begin
     repeat (5) @(negedge clk);
     rst_n = 1'b1;
-    // 1. power-up / reset: ALIVE (once: the power-up and the end of the first reset are one)
     expect_rec(8'h1F, 8'h5A);
     repeat (20) @(negedge clk);
-    // 2. a master.lib-style SCROLL on GDC2, one command per byte (Policenauts ITP's own shape)
     for (i = 0; i < 8; i = i + 1) begin
       out_l(16'h00A2, 8'h70 | i[7:0], 4'd3);
       out_l(16'h00A0, 8'h10 + i[7:0], 4'd2);
     end
-    // the firmware's whole-block SCROLL and its TEXTW clear (partitions 3/4)
     out_l(16'h00A2, 8'h70, 4'd3);
     for (i = 0; i < 16; i = i + 1) out_l(16'h00A0, i[7:0], 4'd2);
     out_l(16'h00A2, 8'h78, 4'd3);
     for (i = 0; i < 8; i = i + 1) out_l(16'h00A0, 8'h00, 4'd2);
-    // 3. the drawing traffic is dropped: CSRW + 3, MASK + 2, VECTW + 11, WRITE + 2
     out(16'h00A2, 8'h49); out(16'h00A0, 8'h12); out(16'h00A0, 8'h34); out(16'h00A0, 8'h00);
     out(16'h00A2, 8'h4A); out(16'h00A0, 8'hFF); out(16'h00A0, 8'hFF);
     out(16'h00A2, 8'h4C); for (i = 0; i < 11; i = i + 1) out(16'h00A0, i[7:0]);
     out(16'h00A2, 8'h20); out(16'h00A0, 8'hAA); out(16'h00A0, 8'h55);
-    // and on the text GDC: the cursor (CSRW) is dropped, SYNC/CSRFORM/PITCH/START are logged
     out(16'h0062, 8'h49); out(16'h0060, 8'h00); out(16'h0060, 8'h00); out(16'h0060, 8'h00);
     out_l(16'h0062, 8'h0E, 4'd1);
     for (i = 0; i < 8; i = i + 1) out_l(16'h0060, 8'h40 + i[7:0], 4'd0);
     out_l(16'h0062, 8'h4B, 4'd1); out_l(16'h0060, 8'h0F, 4'd0);
     out_l(16'h0062, 8'h47, 4'd1); out_l(16'h0060, 8'h50, 4'd0);
     out_l(16'h0062, 8'h0D, 4'd1);
-    out(16'h0060, 8'h99);   // a parameter after START: START takes none
+    out(16'h0060, 8'h99);
     out_l(16'h00A2, 8'h0C, 4'd3);
-    // 4. the register ports: logged on change only
     out_l(16'h00A4, 8'h01, 4'd6); out(16'h00A4, 8'h01); out_l(16'h00A4, 8'h00, 4'd6);
     out_l(16'h00A6, 8'h01, 4'd7); out(16'h00A6, 8'h01);
     out_l(16'h0068, 8'h08, 4'd4); out_l(16'h0068, 8'h09, 4'd4); out(16'h0068, 8'h09);
     out_l(16'h006A, 8'h07, 4'd5); out_l(16'h006A, 8'h05, 4'd5); out(16'h006A, 8'h05);
     out_l(16'h09A8, 8'h01, 4'd8); out(16'h09A8, 8'h01);
-    // unlogged ports
     out(16'h0064, 8'h00); out(16'h007C, 8'h80); out(16'h00A8, 8'h12);
     drain();
     check_stream(0, nex);
@@ -142,17 +129,14 @@ module tb_pc9821_gdc_log;
     t_first = {cap[2], cap[3]}; t_last = {cap[(nex-1)*7+2], cap[(nex-1)*7+3]};
     if (t_last <= t_first) fail($sformatf("the millisecond time did not advance (%0d -> %0d)", t_first, t_last));
 
-    // 5. a reset: ALIVE again, and the register dedupe restarts
     @(negedge clk); rst_n = 1'b0; repeat (4) @(negedge clk); rst_n = 1'b1;
     nrec_before = nex;
     expect_rec(8'h1F, 8'h5A);
     repeat (20) @(negedge clk);
-    out_l(16'h00A4, 8'h00, 4'd6);   // same value as before the reset: logged again
+    out_l(16'h00A4, 8'h00, 4'd6);
     drain();
     check_stream(nrec_before, nex);
 
-    // 6. the ring full: stall the UART, write until 400 records were attempted (a 2 KiB ring
-    // holds 291), then drain: the first ~291 come out, then a LOST record with the drop count
     nrec_before = ncap / 7;
     accept_en = 1'b0;
     for (i = 0; i < 400; i = i + 1) out_l(16'h00A0 + 16'h2, 8'h70, 4'd3);
@@ -160,8 +144,7 @@ module tb_pc9821_gdc_log;
     drain(); drain(); drain();
     begin : lostcheck
       integer kept, b;
-      // the drained ring: 1 record already in the output register plus the ring's capacity
-      kept = (ncap / 7) - nrec_before - 1;   // minus the LOST record
+      kept = (ncap / 7) - nrec_before - 1;
       b = (ncap / 7 - 1) * 7;
       if (cap[b] !== 8'hA5 || cap[b+1] !== 8'h1E)
         fail($sformatf("no LOST record at the end of the drain (type %02x)", cap[b+1]));
@@ -172,7 +155,6 @@ module tb_pc9821_gdc_log;
       else $display("ring: %0d kept, LOST %0d", kept, cap[b+6]);
     end
 
-    // 7. text-attribute runs: cells 0..79 = E1, 80..159 = 05, then 1680..1999 = 05 (a jump)
     begin : attrs
       integer c, p0;
       drain();
@@ -181,7 +163,7 @@ module tb_pc9821_gdc_log;
         if (c < 160 || c >= 1680) begin
           @(negedge clk); tram_addr = 14'h2000 + c[13:0] * 2; tram_din = (c < 80) ? 8'hE1 : 8'h05;
           tram_we = 1'b1;
-          @(negedge clk); tram_addr = tram_addr + 14'd1; tram_din = 8'h00;   // the odd byte
+          @(negedge clk); tram_addr = tram_addr + 14'd1; tram_din = 8'h00;
           @(negedge clk); tram_we = 1'b0;
           repeat (6) @(negedge clk);
         end

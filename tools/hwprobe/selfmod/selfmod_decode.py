@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""selfmod_decode.py - decode a SELFMOD capture (todo item 141).
+"""selfmod_decode.py - decode a SELFMOD capture (trade T83).
 
     selfmod_decode.py SELFMOD.TXT            per row: the first distance D at which the NEW
                                              immediate ran (the store was seen), per run

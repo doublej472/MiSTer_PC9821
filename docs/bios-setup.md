@@ -39,7 +39,7 @@ bank B `8f 80 80 ...`).
 
 | item | values | stored in | what the ITF does at POST | on this core |
 |---|---|---|---|---|
-| 16MB system space (１６ＭＢシステム空間) | 0 use (factory), 1 detach | record row 4 bit 3; 0x8F1E bit 0 | `BANK4@0x148A`, `@0x244E`: 0x8F1E bit 0 set -> `out 0x043B, 0x04` (the 15-16 MiB space is RAM); also the memory-size tables (`@0x1DCF`) | 0x043B bit 2 is modelled (`sys16m_en`; its polarity is item 98). Not an OSD field: what it would do rests on the unmeasured polarity. The store holds the factory "use" |
+| 16MB system space (１６ＭＢシステム空間) | 0 use (factory), 1 detach | record row 4 bit 3; 0x8F1E bit 0 | `BANK4@0x148A`, `@0x244E`: 0x8F1E bit 0 set -> `out 0x043B, 0x04` (the 15-16 MiB space is RAM); also the memory-size tables (`@0x1DCF`) | 0x043B bit 2 is modelled (`sys16m_en`; its polarity is measured, `docs/probes/KIT2-XE10-RISKY-43B.TXT`). Not an OSD field. The store holds the factory "use" |
 | Sound (サウンド) | 0 not used, 2 used (factory); value 1 "BIOS detached" is a string the Xe10 does not offer | record row 4 bit 1 (stored 1 = off); 0x841E bit 1 (BIOS detach); 0x881E bit 5 (1 = off) | `BANK4@0x293B-0x2A71`: programs the built-in PCM's decoder table through 0x0C24/0x0C2B/0x0C2D (0x0F40, 0xA460, 0x0F48), the codec at 0x0F40/0x0F44/0x0F45/0x0F48 and two chipset registers at 0x0B00/0x0B02; ON with the codec answering its register 0x19: `out 0xA460, 0x73` and 0x0C24 <- C2/C1/C0; OFF: no 0xA460 write and 0x0C24 <- 42/41/40 | not an OSD field: the record, 0x881E and its mirror say "not used" (record row 4 0xCF, 0x881E 0x7C), the Xe10 as found; no codec, so the ITF's codec check fails and it skips the rest (see "The built-in sound"); the -86 board is unaffected |
 | Sound interrupt channel (サウンド割り込みチャネル) | 0 INT0, 1 INT1, 2 INT41, 3 INT5 (factory) | record row 0x13 bits 5:4 | the codec's IRQ select in the 0x0F40 write; chipset register 0x5C bit 7 unless INT5 | no codec: no effect. It is not the -86 board's interrupt |
 | Microphone volume (マイクボリューム) | 0 OFF (factory), 1-15 | record row 0x13 bits 3:0 | codec registers 4/5 through 0x0F44/0x0F45 (table `BANK3@0x6227`: 0x88 = mute, then 0x12 down to 0x04); SETUP also writes them at once | no codec: no effect |
@@ -132,7 +132,7 @@ reads of code 0x2056 return 00 (item 172).
 Measured on the Xe10 (`docs/probes/XE10CFG-XE10-CFGSND.TXT`, `-CFGSNX.TXT`): with Sound "used"
 a codec answers at 0x0F40-0x0F48 (`20 FF FF 04 13 08 CC 7F A2`), 0xA460 reads 0x73 and 0x0C24
 0xDC, whether the PC-9801-86 board is installed or not; the -86 board's OPNA at 0x188/0x18A then
-reads FF and `sndtest` heard nothing (`SNDTEST-XE10-SND.TXT`, the owner's listening check). With
+reads FF and `sndtest` heard nothing (`SNDTEST-XE10-SND.TXT`, a listening check). With
 Sound "not used" (the machine as found) 0xA460 reads the -86 board's 0x40 and its OPNA plays. So
 this core, which has the -86 board and no codec, is the machine with Sound "not used".
 
@@ -167,8 +167,8 @@ answers with the -86 board removed too (`XE10CFG-XE10-CFGSNX.TXT`).
 
 ## The Xe10 as found
 
-The owner's machine, photographed in SETUP before the 2026-11-04 session (every page; values as
-the menu highlights them):
+The machine the captures come from, photographed in SETUP before any setting was changed (every
+page; values as the menu highlights them):
 
 | page | item | as found |
 |---|---|---|
@@ -197,7 +197,7 @@ the menu highlights them):
 Every item is the factory value except the GDC clock (factory 5 MHz) and Sound (factory
 "used"; 0x881E reads 0x7C, the factory 0xDC with bit 5 and the parity bit flipped). The SETUP changes of the
 same session and what each moved are in `docs/probes/README.md` and item 172. With text lines =
-20 the DOS prompt still showed 25 lines (owner's observation); the POST screen was not
+20 the DOS prompt still showed 25 lines (observed on the machine); the POST screen was not
 photographed.
 
 ## The OSD owns the configuration
@@ -222,7 +222,7 @@ power-saving timer and floppy motor control (no such hardware), CPU mode (port 0
 only; the OSD's CPU Speed slows the CPU instead), DMA clock (port 0xF4 is read-only), ROM BASIC
 (no reader found), the plasma display and graphics mode (port 0x42 is a constant on the core and
 their BIOS use is not traced), floppy drive numbering (internal drives only), terminal mode (no
-reader), the internal hard disk (the drive layout is fixed) and the 16MB system space (item 98).
+reader), the internal hard disk (the drive layout is fixed) and the 16MB system space.
 
 The fields are latched at the machine reset (the OSD Reset, a hard-disk mount or eject, a core
 load). pc9821_iobus builds the software-DIP seed and port 0x31 from those latches and passes
@@ -246,4 +246,61 @@ writes that table from code 0x5610 up (`BANK4@0x2136`) and keeps it while the le
 (`BANK4@0x1D34`). Every POST's KANJI CG-RAM test zeroes the part of the table past code 0x5620
 (`BANK4@0x0076`). With the length kept, the next boot failed the table check and installed the
 factory DIP image (`BANK4@0x47B2`) on every second reset. That gave the 1 MB floppy interface,
-port 0x31 = 73 and Sound "used" whatever the OSD said (item 181).
+port 0x31 = 73 and Sound "used" whatever the OSD said (item 94).
+
+## The record and mirror as the core seeds them
+
+The firmware facts behind `pc9821_cg.sv`'s record and mirror and the benches
+`tb_pc9821_setup_osd` and `tb_pc9821_setup_record`.
+
+**The record (code 0x2056 rows 0..0xD).**
+- The ITF validates it with two checks (`BANK4@0xFC677-0xFC6B5`, the same code at
+  `BANK4@0x4677-0x46B5`): rows 8/9 are the AA55 marker and rows 1..0xA sum to 0 mod 256.
+- Factory tables: Xe10 `BANK4@0x4924` `c1 8c 81 cd ff 00 00 aa 55 67`, Xe
+  `bios/xe/BANK4.BIN@0x48E8` `c1 8c 80 cd ff 00 00 aa 55 68`; they differ in row 3 and the
+  compensating row A. Rows 0xB/0xC are the ITF's own stores (`BANK4@0x489C`/`0x48A2` = 0x86/0x8A),
+  row 0xD is `BANK4@0xFD49F`'s 0xFF, row 0 (0x04) is the Xa7C9W capture's (qemu-pc98
+  `roms/pc98bios/memsw.inc` row code 0x20 line 0x00).
+- Row 2 is DIP switch 2 stored inverted (SETUP's accessors `not al`; the ITF writes it back
+  inverted to port 0x31, `BANK4@0x46A1-0x46AB`); bit 7 is the GDC clock (`BANK3@0x37A3` `call
+  0x20db / shr al,0x7 / and ax,0x1`, 1 = 2.5 MHz); factory 0x8C. Row 3 bits 1:0 are the floppy mode
+  (0 640K, 1 auto 640K, 2 1M, 3 auto 1M; factory 0x81 = ~2); the 0x861E byte per mode is SDIPA0
+  byte 2 of `docs/probes/XE10CFG-XE10-CFG0/CFGF3/CFGF1/CFGF0.TXT`.
+- Row 4 bit 1 is SETUP's Sound item, 1 = not used: `docs/probes/XE10CFG-XE10-CFG0.TXT` reads
+  0x881E = 0x7C (`SDIPA0 7C 02 76 3E 7C`) against 0xDC with the item used
+  (`XE10CFG-XE10-CFGSND.TXT`, `... 3E DC`). The sound POST is `in al,0xA9 / and al,0x2 / test
+  al,0x2 / jnz` (Xe10 `BANK4@0x2967`, Xe `BANK4.BIN@0x4BA4`), the codec check `BANK4@0x29CC`. The
+  capture's `CG 2056` rows read 00 (a probe limitation), so the core's row 4 is the factory 0xCD
+  with the item applied, 0xCF.
+
+**The mirror (store 0x40..0x5B).** The ITF copies it into the software-DIP ports
+(`BANK4@0xFC42D`, the bank-A copy of code 0x0156 rows 0x00-0x0B at `BANK4@0x4439-0x4465`; bank A
+from 0x50..0x5B, bank B from 0x40..0x4B); SETUP's accessors write port and cell together (table
+`BANK3@0x21ED-0x2321`, helper `BANK3@0x2322`); the ITF re-sync is `BANK4@0xFC824-0xFC87D`. Bank A:
+`docs/probes/PORTS.TXT:258`; bank B: `BANK4@0x4818`. Cell 0x51 (0x851E) is composed from port
+0x31, not from 0x851E: `BANK4@0x4839-0x4849` (`in al,dx / cmp dh,0x85 / jz` -> `in al,0x31 / test
+al,0xff / jpo / xor al,0x10 / mov [es:di],al`) and SETUP `BANK3@0x220B-0x221D`, bit 4 the
+odd-parity bit; qemu-pc98 `memsw.inc` `.byte 0x01, 0x01, 0x73` agrees, while the port reads 02
+(`XE10CFG-XE10-CFG0.TXT` `SDIPA0 7C 02`). Port 0x31 follows a bank-A 0x851E write's bits 7:5 and
+3:0 (`docs/probes/XE10CFG-XE10-CFGWR.TXT` `RT 851E was=02 wrote=12 got=12 p31=12`). With 02 in
+that cell the FC42D copy cleared port 0x31 bit 5 and the IDE ROM (`in al,0x31 / test al,0x20 /
+jnz`, `BANK3@0x2F5-0x2F9`; `and byte [0x55d],0xf0` at `BANK3@0x324`) detached the hard disks.
+
+**The saved-table length (store 0x400/0x401).** ITF writer `BANK4@0x2136-0x2192`, code map
+`BANK4@0x2195-0x21CA`, check `BANK4@0x1D34-0x1D64`; every POST's KANJI CG-RAM test
+(`BANK4@0x0076-0x00F4`) overwrites codes 0x5620-0x567F/0x5720-0x577F. The Xa7C9W table length is
+0x15A (`memsw.inc` `.byte 0x10, 0x20, 0x5a` / `.byte 0x10, 0x21, 0x01`). How the real machine's
+table survives its own test is not captured (item 94).
+
+**Port 0x31 and the reboot.**
+- Text lines: POST reads port 0x31 and calls the CRT mode set (`BANK7@0x5952-0x5968` `mov ah,4 /
+  in al,0x31 / test al,4 / jz / or ah,2 / test al,8 / jz / or ah,1 / mov al,ah / mov ah,0xa / int
+  0x18`; INT 18h AH=0Ah bit 0 = 20 lines); NP2kai `bios/bios.c` `bios_screeninit` uses the same
+  formula. Measured 0xF3 (`docs/probes/MEMSW.TXT` `0031=F3`).
+- Memory switch: DIP switch 2 bit 4 is written to 0x871E bit 5 (`BANK3@0x1581`/`@0x15F7`); NP2kai
+  `io/dipsw.c` turns it into port 0x31 bit 4 (`set = (value & 0x20) >> 1;`). The byte keeps odd
+  parity in bit 7: the ITF verifies 0x87 with `in al,dx / test al,0xff / out dx,al / jpo`
+  (`BANK4@0x46E2-0x46E9`); NP2kai's reader sets bit 7 on an even byte.
+- Reboot: SETUP exits through `out 0x37,0x0F / out 0x37,0x0B` and the 0x534 toggle
+  (`BANK4@0x256C-0x2574`); the BIOS reset entry with both SHUT bits set toggles 0x534 too
+  (`BANK7@0xFD81F`).

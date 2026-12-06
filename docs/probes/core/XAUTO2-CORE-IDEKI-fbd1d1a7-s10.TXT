@@ -1,0 +1,138 @@
+XE10T v1 sha=af8ac48fb86c3005 crc=5EF6F2C2 imgcrc=5EF6F2C2 size=33024 build=gas-xe10n args= /IDEKI /O IDEKI.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0030 cr0=00000030 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=C0 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00000040 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=D669
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6145 pit=49167
+P CAL PITWIN i=1 art=6147 pit=49169
+P CAL PITWIN i=2 art=6147 pit=49169
+P CAL PITWIN i=3 art=6146 pit=49168
+P CAL PITWIN i=4 art=6146 pit=49169
+P CAL PITWIN i=5 art=6146 pit=49168
+P CAL PITWIN i=6 art=6146 pit=49168
+P CAL PITWIN i=7 art=6146 pit=49168
+P CAL PITEDGE edges=19 art=155648 vmax=65535 vmin=0
+P CAL VSYNC edges=60 art=326675 pit=2587176 tsc=-
+I CAL pit_mod=65536 ratio_x1000=7999 vsync_x10=54445 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=E27D
+BEGIN:IDEKI
+STATE IDEKI bank432=00 imr_s=75 imr_m=7D p433=00 irr_s=10 isr_s=00 p64c_b0=A5 p64c_b1=A0 ast=50 vec11=D80019BC
+ROW IDEKI ID port=064E
+X IDEKI ID bank=00 w0=044A w47=0000 w49=0200 w59=0000 w60=4000 w61=0001 w82=4200 w83=0000 w85=0000 sum=D039 ok=17
+I IDEKI pts_at=2,4,8,16,32,64,128,256,512,1024,2048,3072 win=3072 hold=32
+ROW IDEKI EC_0M port=064E
+X IDEKI EC_0M t=0 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=358,358,358,358,358,358,358,358,358,358,358,358 seq=358@4 ent=0 tent=- eat=00.00.00 w433=01 n1=358 n2=358 x1=350 x2=350 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI EC_0M t=1 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=358,358,358,358,358,358,358,358,358,358,358,358 seq=358@3 ent=0 tent=- eat=00.00.00 w433=01 n1=358 n2=358 x1=350 x2=350 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI EC_0M t=2 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=358,358,358,358,358,358,358,358,358,358,358,358 seq=358@3 ent=0 tent=- eat=00.00.00 w433=01 n1=358 n2=358 x1=350 x2=350 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=98 clr=50 pdr=0 to=0
+ROW IDEKI EC_0I port=064E
+X IDEKI EC_0I t=0 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=258,258,258,258,258,258,258,258,258,258,258,258 seq=258@9 ent=1 tent=3 eat=02.01.58 w433=01 n1=258 n2=258 x1=250 x2=250 s1=050 s2=050 late=4 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI EC_0I t=1 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=258,258,258,258,258,258,258,258,258,258,258,258 seq=258@7 ent=1 tent=2 eat=02.01.58 w433=01 n1=258 n2=258 x1=250 x2=250 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI EC_0I t=2 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=258,258,258,258,258,258,258,258,258,258,258,258 seq=258@7 ent=1 tent=2 eat=02.01.58 w433=01 n1=258 n2=258 x1=250 x2=250 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+ROW IDEKI EC_0S port=064E
+X IDEKI EC_0S t=0 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=358,358,058,058,058,058,058,058,058,058,058,058 seq=358@4,058@9 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI EC_0S t=1 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=358,358,058,058,058,058,058,058,058,058,058,058 seq=358@3,058@8 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=98 clr=50 pdr=0 to=0
+X IDEKI EC_0S t=2 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=358,358,058,058,058,058,058,058,058,058,058,058 seq=358@3,058@7 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+ROW IDEKI RD_0M port=064E
+X IDEKI RD_0M t=0 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=080,080,080,080,080,080,080,080,080,080,358,358 seq=080@4,258@1210,358@1214 ent=0 tent=- eat=00.00.00 w433=01 n1=358 n2=358 x1=350 x2=350 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI RD_0M t=1 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,358,358,358,358,358,358,358,358,358,358 seq=058@3,358@7 ent=0 tent=- eat=00.00.00 w433=01 n1=358 n2=358 x1=350 x2=350 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI RD_0M t=2 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,358,358,358,358,358,358,358,358,358,358 seq=058@3,358@7 ent=0 tent=- eat=00.00.00 w433=01 n1=358 n2=358 x1=350 x2=350 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=90 clr=50 pdr=0 to=0
+ROW IDEKI RD_0I port=064E
+X IDEKI RD_0I t=0 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=080,080,080,080,080,080,080,080,080,258,258,258 seq=080@4,258@797 ent=1 tent=791 eat=02.01.58 w433=01 n1=258 n2=258 x1=250 x2=250 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI RD_0I t=1 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,258,258,258,258,258,258,258,258,258 seq=058@7,258@12 ent=1 tent=3 eat=02.01.58 w433=01 n1=258 n2=258 x1=250 x2=250 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI RD_0I t=2 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,258,258,258,258,258,258,258,258,258 seq=058@8,258@12 ent=1 tent=4 eat=02.01.58 w433=01 n1=258 n2=258 x1=250 x2=250 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+ROW IDEKI RD_0S port=064E
+X IDEKI RD_0S t=0 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=080,080,080,080,080,080,080,080,080,080,058,058 seq=080@4,358@1075,058@1079 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI RD_0S t=1 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=90 clr=50 pdr=0 to=0
+X IDEKI RD_0S t=2 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+ROW IDEKI RNX_0M port=064E
+X IDEKI RNX_0M t=0 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=341,341,341,341,341,341,341,341,341,341,341,341 seq=341@4 ent=0 tent=- eat=00.00.00 w433=01 n1=341 n2=341 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+X IDEKI RNX_0M t=1 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=341,341,341,341,341,341,341,341,341,341,341,341 seq=341@3 ent=0 tent=- eat=00.00.00 w433=01 n1=341 n2=341 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+X IDEKI RNX_0M t=2 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=341,341,341,341,341,341,341,341,341,341,341,341 seq=341@3 ent=0 tent=- eat=00.00.00 w433=01 n1=341 n2=341 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+ROW IDEKI RNX_0I port=064E
+X IDEKI RNX_0I t=0 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=241,241,241,241,241,241,241,241,241,241,241,241 seq=241@8 ent=1 tent=3 eat=02.01.41 w433=01 n1=241 n2=241 x1=- x2=- s1=041 s2=041 late=4 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+X IDEKI RNX_0I t=1 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=241,241,241,241,241,241,241,241,241,241,241,241 seq=241@7 ent=1 tent=2 eat=02.01.41 w433=01 n1=241 n2=241 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+X IDEKI RNX_0I t=2 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=241,241,241,241,241,241,241,241,241,241,241,241 seq=241@7 ent=1 tent=2 eat=02.01.41 w433=01 n1=241 n2=241 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+ROW IDEKI RNX_0S port=064E
+X IDEKI RNX_0S t=0 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=341,341,041,041,041,041,041,041,041,041,041,041 seq=341@4,041@8 ent=0 tent=- eat=00.00.00 w433=00 n1=041 n2=041 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+X IDEKI RNX_0S t=1 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=341,341,041,041,041,041,041,041,041,041,041,041 seq=341@3,041@8 ent=0 tent=- eat=00.00.00 w433=00 n1=041 n2=041 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+X IDEKI RNX_0S t=2 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=341,341,041,041,041,041,041,041,041,041,041,041 seq=341@3,041@7 ent=0 tent=- eat=00.00.00 w433=00 n1=041 n2=041 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+ROW IDEKI U1_0M port=064E
+X IDEKI U1_0M t=0 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@4 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI U1_0M t=1 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=18 clr=50 pdr=0 to=0
+X IDEKI U1_0M t=2 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=90 clr=50 pdr=0 to=0
+ROW IDEKI U1_0I port=064E
+X IDEKI U1_0I t=0 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@4 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI U1_0I t=1 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI U1_0I t=2 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+ROW IDEKI U1_0S port=064E
+X IDEKI U1_0S t=0 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@4 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=18 clr=50 pdr=0 to=0
+X IDEKI U1_0S t=1 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=90 clr=50 pdr=0 to=0
+X IDEKI U1_0S t=2 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+ROW IDEKI EC_1M port=064E
+X IDEKI EC_1M t=0 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI EC_1M t=1 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI EC_1M t=2 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=90 clr=50 pdr=0 to=0
+ROW IDEKI EC_1I port=064E
+X IDEKI EC_1I t=0 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@4 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI EC_1I t=1 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI EC_1I t=2 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+ROW IDEKI RD_1M port=064E
+X IDEKI RD_1M t=0 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=080,080,080,080,080,080,080,080,080,058,058,058 seq=080@4,058@811 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI RD_1M t=1 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=90 clr=50 pdr=0 to=0
+X IDEKI RD_1M t=2 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+ROW IDEKI RD_1I port=064E
+X IDEKI RD_1I t=0 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=080,080,080,080,080,080,080,080,080,058,058,058 seq=080@3,058@797 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI RD_1I t=1 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI RD_1I t=2 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=058,058,058,058,058,058,058,058,058,058,058,058 seq=058@3 ent=0 tent=- eat=00.00.00 w433=00 n1=058 n2=058 x1=050 x2=050 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+ROW IDEKI RNX_1M port=064E
+X IDEKI RNX_1M t=0 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=041,041,041,041,041,041,041,041,041,041,041,041 seq=041@3 ent=0 tent=- eat=00.00.00 w433=00 n1=041 n2=041 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+X IDEKI RNX_1M t=1 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=041,041,041,041,041,041,041,041,041,041,041,041 seq=041@3 ent=0 tent=- eat=00.00.00 w433=00 n1=041 n2=041 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+X IDEKI RNX_1M t=2 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=041,041,041,041,041,041,041,041,041,041,041,041 seq=041@3 ent=0 tent=- eat=00.00.00 w433=00 n1=041 n2=041 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+ROW IDEKI RNX_1I port=064E
+X IDEKI RNX_1I t=0 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=041,041,041,041,041,041,041,041,041,041,041,041 seq=041@4 ent=0 tent=- eat=00.00.00 w433=00 n1=041 n2=041 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+X IDEKI RNX_1I t=1 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=041,041,041,041,041,041,041,041,041,041,041,041 seq=041@3 ent=0 tent=- eat=00.00.00 w433=00 n1=041 n2=041 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+X IDEKI RNX_1I t=2 dev=E0 pre=10.00.00.00.50 dr=0 irr1=10 pts=041,041,041,041,041,041,041,041,041,041,041,041 seq=041@3 ent=0 tent=- eat=00.00.00 w433=00 n1=041 n2=041 x1=- x2=- s1=041 s2=041 late=3 words=0 st=41 err=04 st0=41 irrf=10 clr=D0 pdr=0 to=0
+ROW IDEKI U1_1M port=064E
+X IDEKI U1_1M t=0 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI U1_1M t=1 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=18 clr=50 pdr=0 to=0
+X IDEKI U1_1M t=2 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=90 clr=50 pdr=0 to=0
+ROW IDEKI U1_1I port=064E
+X IDEKI U1_1I t=0 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@4 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI U1_1I t=1 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+X IDEKI U1_1I t=2 dev=B0 pre=10.00.00.00.00 dr=0 irr1=10 pts=000,000,000,000,000,000,000,000,000,000,000,000 seq=000@3 ent=0 tent=- eat=00.00.00 w433=00 n1=000 n2=000 x1=- x2=- s1=000 s2=000 late=3 words=0 st=00 err=00 st0=50 irrf=10 clr=50 pdr=0 to=0
+ROW IDEKI FIN port=064E
+X IDEKI FIN t=0 dev=A0 pre=10.00.00.00.50 dr=0 irr1=10 pts=358,358,358,358,358,358,358,358,358,358,358,358 seq=358@4 ent=0 tent=- eat=00.00.00 w433=01 n1=358 n2=358 x1=350 x2=350 s1=050 s2=050 late=3 words=256 st=50 err=00 st0=50 irrf=90 clr=50 pdr=0 to=0
+RESTORE IDEKI P64C_B0 was=A5 now=A5 kind=readback OK
+RESTORE IDEKI P64C_B1 was=A0 now=A0 kind=readback OK
+RESTORE IDEKI NIEN was=00 now=00 kind=readback OK
+RESTORE IDEKI P432_BANK was=00 now=00 kind=readback OK
+RESTORE IDEKI IMR_S was=75 now=75 kind=readback OK
+RESTORE IDEKI VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE IDEKI IDENT_SUM was=D039 now=D039 kind=readback OK
+END:IDEKI rows=62 sum=761F
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD802369 now=FD802369 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=3E7D
+XE10T DONE sections=4 sum=FAE24DD2

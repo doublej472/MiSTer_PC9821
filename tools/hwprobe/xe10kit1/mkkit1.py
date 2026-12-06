@@ -9,26 +9,14 @@ the DOS partition at byte 69632, booting the user's own NEC MS-DOS 6.20; see
 tools/hwprobe/xe10kit/mkimg.sh). The image holds NEC's DOS, so it is NEVER committed; this
 script and the batch texts below are the kit's source.
 
-THE KIT RUNS ITSELF. AUTOEXEC.BAT stamps the boot (STAMP B) and calls RUN.BAT, a state machine
-over the steps below: the first step whose flag file Snn.FLG does not exist is marked started
-(the flag is written and closed BEFORE the step runs) and run; its batch ends with a time stamp
-and a software reboot (RBOOT /Y: the reset Windows 95 uses, measured on the Xe10 in
-docs/probes/RBOOT... captures, and the path the core's regression boot-loop uses), or, for
-the three steps that measure the RESET BUTTON, with STAMP's PRESS RESET prompt. A step that
-hangs is skipped after a power-cycle (its flag already exists). The owner powers on, watches,
-presses RESET three times when told, inserts the floppy once, moves it once, and films one
-block. DEL A:\\KIT1\\S*.FLG starts the sequence again.
+THE KIT RUNS ITSELF: AUTOEXEC.BAT stamps the boot (STAMP B) and calls RUN.BAT, a state machine over
+the steps below: the first step whose flag file Snn.FLG does not exist is run. A step ends with a
+stamp and RBOOT /Y, or with STAMP's PRESS RESET prompt for the steps that measure the RESET button.
+DEL A:\\KIT1\\S*.FLG starts the sequence again.
 
-Inputs that are build products of other lanes, copied as they are: XE10T.COM with /FDC2
-(lane/xe10kit-fdc2: its decoder compares only captures of the same binary) and FDWRITE.COM
-(lane/galf-xe10, the binary the Xe10 already ran); BLANK12.FDW is d88tofdw.py's container of a
-PC-98 1.2 MB disk (77 x 2 x 8 x 1024) as NEC FORMAT makes it (NEC FORMAT B:, type 2, on an
-empty 2HD D88 in NP2kai), with ONE byte changed: the boot sector's code entry (offset 0x3E,
-where its EB 3C jump lands) is CB, a far return. NEC FORMAT's own non-system IPL prints "No
-system files" and stops, so with that disk in drive 1 the machine would not boot the CF (seen on
-the core, which runs the Xe10's own BIOS ROM); the BIOS takes the return from an IPL as "try the
-next device" and boots the hard disk (the same core, the same ROM), so the floppy can stay in
-its drive through every reboot.
+BLANK12.FDW is a NEC FORMAT 1.2 MB disk with the boot sector's code entry (offset 0x3E) changed to
+CB, a far return: NEC FORMAT's own IPL prints "No system files" and stops, while the BIOS takes a
+return from an IPL as "try the next device", so the floppy can stay in drive 1 across reboots.
 The script builds the probes, writes KIT1/ (CRLF ASCII), copies BASE.img to KIT.img and with
 mtools removes the old kit folders (KIT, W95, YM29, GALF), adds KIT1\\, AUTOEXEC.BAT and
 MENU.TXT, and writes SHA256SUMS.TXT beside KIT.img.
@@ -44,9 +32,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HW = os.path.dirname(HERE)
-OFF = 69632                      # the DOS partition's byte offset in the image
+OFF = 69632
 
-COMS = {  # DOS name -> built file (relative to tools/hwprobe)
+COMS = {
     'XE10CFG.COM': 'xe10cfg/xe10cfg.com',
     'SELFMOD.COM': 'selfmod/selfmod.com',
     'YM29.COM': 'ym29/ym29.com',
@@ -75,17 +63,16 @@ def run(cmd: str, out: str, marker: str) -> str:
 
 
 CFG = 'XE10CFG DONE'
-SOFT = 'soft'      # end: stamp + software reboot
-RESET = 'reset'    # end: stamp + PRESS RESET prompt (Esc = software reboot)
-STOP = 'stop'      # end: nothing (the last step)
+SOFT = 'soft'
+RESET = 'reset'
+STOP = 'stop'
 
-# (title shown on screen, body, how the boot ends, why it is its own boot)
 STEPS = [
     ('cold power-on: the CG RAM first, then the stores and the CPU',
      run('XE10CFG /CG', 'CG0.TXT', CFG) + run('XE10CFG', 'CFG0.TXT', CFG) + run('SELFMOD', 'SM.TXT', 'END:SELFMOD'),
-     RESET, 'needs a cold power-on (items 94b/181: the CG RAM before any reset)'),
+     RESET, 'needs a cold power-on (item 94: the CG RAM before any reset)'),
     ('after RESET 1: the CG RAM', run('XE10CFG /CG', 'CGR1.TXT', CFG), RESET,
-     'item 181 asks what the RESET BUTTON does (all chips reset, not only the CPU)'),
+     'item 94 asks what the RESET BUTTON does (all chips reset, not only the CPU)'),
     ('after RESET 2: the CG RAM', run('XE10CFG /CG', 'CGR2.TXT', CFG), RESET, 'the same'),
     ('after RESET 3: the CG RAM', run('XE10CFG /CG', 'CGR3.TXT', CFG), SOFT, 'the same'),
     ('after a software reboot: the CG RAM, then the /WR round trips',

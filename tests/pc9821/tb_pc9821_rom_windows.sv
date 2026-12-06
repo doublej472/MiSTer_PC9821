@@ -4,69 +4,31 @@
 // TB_PC9821_ROM_WINDOWS: every firmware ROM window answers the dump bytes at the address and bank the machine puts them at - the 0xD8000 8 KiB option-ROM window reads BANK3.BIN from offset 0 (EIP = file offset, a verified site), 0xE8000-0xF7FFF reads the fixed lower BIOS (BANK5/BANK6), and 0xF8000-0xFFFFF reads each of the ten selections' own 32 KiB bank (the states 0x043F = 0xE0|bank<<1 and 0x043D install - the port decode itself is tb_pc9821_iobus's) from its first byte to the window's end, and the PC-9801-86's 16 KiB SOUND.ROM window at 0xCC000-0xCFFFF answers the machine-captured dump at all eight of SHADOW.TXT's sampled blocks (FAIL-FIRST: before the window this core answered 0xFF there), bounded above and below by the absent area's 0xFF and swallowing its stores like every other ROM window. The expected bytes are transcribed from bios/xe10/BANK*.BIN and SOUND.ROM - each BANK's first and last dwords, chosen because those pairs are unique across the eight banks - and cross-checked against docs/probes/SHADOW.TXT:150-199, never derived from the RTL. The 0xD8000 gate-off shape (0x053D bit 4 clear) is a recorded DIVERGE row, not a failure: QEMU non-PCI says 0xFF, QEMU's Xa7 class says a DRAM shadow, NP2kai has no gate at all, and the machine has never been read there (the owed probe: read 0xD8000 under 0x53D=0x02).
 
 // ==== WHY ====
-// Every ROM must be exposed CORRECTLY.
-// The memmap benches pin the TRANSLATION (window -> pack offset); this one pins the
-// CONTENT CHAIN end to end through the real pack download and the real responder: the
-// bytes a guest reads at each window are the dump's bytes of the bank the machine
-// puts there. A wrong window, a bank-select off-by-one (0xE2 landing on bank 2), a
-// truncated window or a mis-placed pack slot each make one of these rows read another
-// bank's tag and fail by name.
-//
-// EXPECTED VALUES, NEVER FROM OUR RTL. Each bank is tagged with its own first and last
-// dwords (bios/xe10/BANK*.BIN; the pairs are unique across the eight banks - BANK0 and
-// BANK3 share their first bytes but not their last, BANK1 and BANK2 the reverse):
-//   BANK0  CB9090CB 90CB9090 / C358665B 017C8357   (pack +0x31000)
-//   BANK1  0000001B 12750005 / FFFFFFFF FFFFFFFF   (pack +0x39000)
-//   BANK2  D88EC88C 0E0FBAFA / FFFFFFFF FFFFFFFF   (pack +0x41000)
-//   BANK3  CB9090CB 90CB9090 / FFFFFFFF 2FC6FFFF   (pack +0x70000)
-//   BANK4  E9902EEB ABE923D4 / D373FBFB 0000D5B5   (pack +0x00000, the ITF)
-//   BANK5  29EB22EB 01200685 / 89065F8D 3BC801F8   (pack +0x10000)
-//   BANK6  77186606 F3DE89D5 / 0A083E80 45017502   (pack +0x18000)
-//   BANK7  8B066CA1 04A0BADD / 00000000 51B40000   (pack +0x20000)
-// and the machine's own capture verifies two rows independently: SHADOW.TXT:149 reads
-// F8000:0000 = A1 at the DOS prompt = BANK7.BIN[0] (the bank-7 selection's first byte),
-// and SHADOW.TXT:150-199 samples all eight 2 KiB blocks of the 0xCC000 SOUND.ROM window
-// and matches bios/xe10/SOUND.ROM at every one:
-//   CC000 57561E06 1F165355   CC800 8ADB3300 3A03A785
-//   CD000 E80363E8 5E5B0404   CD800 7700063D 0063E812
-//   CE000 0000FF02 01010101   CE800 0300033B 0C0E0F00
-//   CF000 06B90000 BEDB3300   CF800 C38A0392 C88BE9F6   CFFFC 3C000000
-// The pack slots themselves are tools/pack_layout.py's BANK_OFFSET / SOUND_OFFSET; the
-// bench writes each bank's tags at its slot, so any bench-table / pack_layout / RTL
-// disagreement among the three makes a row read the wrong tag.
 
 // ==== DUT ====
-// pc9821_memory_subsystem (the whole responder chain: rom_loader, memory_map,
-// window_responder, open_bus) against sdram_backend_model at real sdram.v timing, the
-// same shape tb_pc9821_shadow_romsum drives. The pack arrives through the real ioctl
-// download path, so the loader's staging is exercised too. top_bank / ide_rom_enable are
-// driven directly (the port decode is tb_pc9821_iobus's contract, pinned there).
 
 module tb_pc9821_rom_windows;
   reg clk = 0;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // ---- the map's inputs ----
-  reg [3:0]  top_bank = 4'd8;            // 8 = the ITF bank, the reset selection
+  reg [3:0]  top_bank = 4'd8;
   reg        ide_rom_enable = 1;         // 0x053D bit 4: the option-ROM window's gate
   reg        ide_ram_gate = 1;
   reg        bios_ram_gate = 0;
   reg        top_shadow_en = 0;          // reads stay on the pack: the window's ROM layer
-  reg  soft_reboot = 1'b0;   // no reboot strobe in this bench
+  reg  soft_reboot = 1'b0;
   reg  [1:0] ems_state = 2'd0;
   reg  [7:0] win0_sel = 8'h08;
   reg [31:0] pack_base = 32'h0000_0000;
   reg [31:0] guest_ram_bytes = 32'h0100_0000;
 
-  // ioctl (the pack download).
   reg         ioctl_download = 0, ioctl_wr = 0;
   reg  [15:0] ioctl_index = 0;
   reg  [26:0] ioctl_addr = 0;
   reg  [15:0] ioctl_dout = 0;
   wire        ioctl_wait, rom_ready, load_error, cpu_run;
 
-  // CPU port.
   reg  [31:0] cpu_addr = 0, cpu_din = 0;
   reg  [3:0]  cpu_be = 4'hF;
   reg  [7:0]  cpu_burstcount = 8'd1;
@@ -75,7 +37,6 @@ module tb_pc9821_rom_windows;
   wire [31:0] cpu_line_word;
   wire        cpu_ready, cpu_resp_valid, cpu_line_word_valid;
 
-  // Parked ports (GVRAM/TRAM/CG/EGC/scanout/font-reader): not this bench's subject.
   reg         gvram_access_page = 0;
   reg         grcg_we = 0;  reg [7:0] grcg_addr = 0, grcg_din = 0;
   reg         egc_enable = 0;  reg [15:0] egc_access = 0, egc_fgbg = 0, egc_ope = 0,
@@ -97,7 +58,6 @@ module tb_pc9821_rom_windows;
   reg         fmem_ready = 0, fmem_resp_valid = 0;
   reg  [31:0] fmem_dout = 0;
 
-  // The memory backend.
   wire [31:0] mem_addr, mem_din, mem_din_hi, mem_dout;
   wire        mem_gath;
   wire [440:0] mem_gath_extra;
@@ -109,8 +69,6 @@ module tb_pc9821_rom_windows;
   wire [31:0] mem_accepts, mem_beats;
 
   // ==== DUT ====
-  // The 16-colour select (port 0x6A FF2 num 0): 0 = the digital mode the machine resets to,
-  // where 0xE0000-0xE7FFF is open bus (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b0;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (
       .mode2_16color(mode2_16color),
@@ -168,7 +126,6 @@ module tb_pc9821_rom_windows;
 
   // ==== CHECKS ====
 
-  // ---- stimulus helpers (the shadow_romsum shapes) ----
   task automatic send_word(input [26:0] addr, input [15:0] data);
     begin
       while (ioctl_wait) @(negedge clk);
@@ -181,8 +138,6 @@ module tb_pc9821_rom_windows;
     end
   endtask
 
-  // One dword of the synthetic pack: little-endian bytes b0..b3 at a dword-aligned
-  // pack offset (the loader stages words, so two words per dword).
   task automatic place_dword(input [26:0] addr, input [31:0] value);
     begin
       send_word(addr, value[15:0]);
@@ -190,13 +145,6 @@ module tb_pc9821_rom_windows;
     end
   endtask
 
-  // One CPU dword read through the responder chain, bounded so a wedged route fails
-  // by name rather than by runner timeout. THE PROTOCOL SHAPE: cpu_valid is dropped at
-  // the ACCEPT (the cycle after cpu_ready is seen), not at the response - holding it
-  // past the response re-accepts the same request when the backend returns to idle,
-  // and the extra response beat then collides with the next row's responder and trips
-  // the subsystem's route-overlap assertion (measured: hit exactly once, at the first
-  // open-route row after a map-route row).
   task automatic cpu_read(input [31:0] a, output [31:0] d);
     integer g;
     begin
@@ -228,7 +176,6 @@ module tb_pc9821_rom_windows;
 
   reg [31:0] rd;
 
-  // The row: the window address must answer the dump's dword.
   task automatic check_dword(input [31:0] a, input [31:0] want,
                              input [8*48-1:0] name, input [8*80-1:0] cited);
     begin
@@ -243,7 +190,6 @@ module tb_pc9821_rom_windows;
   endtask
 
   initial begin
-    // ---- COLD BOOT: stage the synthetic pack through the real loader ----
     repeat (3) @(posedge clk);
     @(negedge clk);
     reset = 0;
@@ -251,8 +197,6 @@ module tb_pc9821_rom_windows;
     ioctl_download = 1;
     @(negedge clk);
 
-    // Bank tags at each bank's pack slot (tools/pack_layout.py BANK_OFFSET); first
-    // dwords at the slot base, last dwords at slot+0x7FF8 (the window's top).
     place_dword(27'h000_3_1000, 32'hCB9090CB); place_dword(27'h000_3_1004, 32'h90CB9090);   // BANK0 first
     place_dword(27'h000_3_8FF8, 32'hC358665B); place_dword(27'h000_3_8FFC, 32'h017C8357);   // BANK0 last
     place_dword(27'h000_3_9000, 32'h0000001B); place_dword(27'h000_3_9004, 32'h12750005);   // BANK1 first
@@ -271,8 +215,6 @@ module tb_pc9821_rom_windows;
     place_dword(27'h000_2_0000, 32'h8B066CA1); place_dword(27'h000_2_0004, 32'h04A0BADD);   // BANK7 first
     place_dword(27'h000_2_7FF8, 32'h00000000); place_dword(27'h000_2_7FFC, 32'h51B40000);   // BANK7 last
 
-    // The PC-9801-86 SOUND.ROM window's eight machine-captured blocks at
-    // SOUND_OFFSET + 2 KiB*k (tools/pack_layout.py SOUND_OFFSET), and its end dword.
     place_dword(27'h000C_6800, 32'h57561E06); place_dword(27'h000C_6804, 32'h1F165355);
     place_dword(27'h000C_7000, 32'h8ADB3300); place_dword(27'h000C_7004, 32'h3A03A785);
     place_dword(27'h000C_7800, 32'hE80363E8); place_dword(27'h000C_7804, 32'h5E5B0404);
@@ -282,6 +224,7 @@ module tb_pc9821_rom_windows;
     place_dword(27'h000C_9800, 32'h06B90000); place_dword(27'h000C_9804, 32'hBEDB3300);
     place_dword(27'h000C_A000, 32'hC38A0392); place_dword(27'h000C_A004, 32'hC88BE9F6);
     place_dword(27'h000C_A7FC, 32'h3C000000);
+    send_word(27'h00F_FFFE, 16'hFFFF);
 
     ioctl_download = 0;
     repeat (12) @(posedge clk);
@@ -289,8 +232,6 @@ module tb_pc9821_rom_windows;
       $fatal(1, "TB_PC9821_ROM_WINDOWS: pack did not publish ready (ready=%b err=%b)",
              rom_ready, load_error);
 
-    // ---- 1. The 0xD8000 option-ROM window: 8 KiB of BANK3 from offset 0 ----
-    // The freeze lane's verified site: CS=D800, EIP = BANK3.BIN file offset.
     ide_rom_enable = 1;
     check_dword(32'h000D_8000, 32'hCB9090CB, "D8000 IDE ROM first",
                 "bios/xe10/BANK3.BIN[0]");
@@ -299,7 +240,6 @@ module tb_pc9821_rom_windows;
     check_dword(32'h000D_9FFC, 32'hE33DFF00, "D9FFC IDE ROM window end (8 KiB)",
                 "bios/xe10/BANK3.BIN[0x1FFC]; QEMU ide_rom 0x2000");
 
-    // ---- 2. The lower BIOS: the fixed 64 KiB at 0xE8000-0xF7FFF (BANK5/BANK6) ----
     check_dword(32'h000E_8000, 32'h29EB22EB, "E8000 lower BIOS (bank 5)",
                 "bios/xe10/BANK5.BIN[0] = BIOS.ROM[0]");
     check_dword(32'h000E_8004, 32'h01200685, "E8000 lower BIOS first+4",
@@ -311,9 +251,6 @@ module tb_pc9821_rom_windows;
     check_dword(32'h000F_7FFC, 32'h45017502, "F7FFC lower BIOS end",
                 "bios/xe10/BANK6.BIN[0x7FFC]");
 
-    // ---- 3. The 0xF8000 window: every selection's own 32 KiB bank ----
-    // Selection 8 = the ITF state (0x043D = 0x00/0x10/0x18; the reset state), 9 = the
-    // BIOS top (0x043D = 0x02/0x12), 0..7 = 0x043F = 0xE0|bank<<1.
     top_bank = 4'd8;
     check_dword(32'h000F_8000, 32'hE9902EEB, "bank 8 (ITF, 0x043D) first",
                 "bios/xe10/BANK4.BIN[0] = the ITF");
@@ -367,16 +304,12 @@ module tb_pc9821_rom_windows;
     check_dword(32'h000F_FFFC, 32'h45017502, "bank 6 window end",
                 "bios/xe10/BANK6.BIN[0x7FFC]");
 
-    // ---- 4. The top-of-4G alias of the window ----
     top_bank = 4'd8;
     check_dword(32'hFFFF_8000, 32'hE9902EEB, "FFFF8000 alias = bank 8 (ITF) first",
                 "QEMU top_mirror over lowmem[0xA0000..0x100000]");
     check_dword(32'hFFFF_8004, 32'hABE923D4, "FFFF8000 alias first+4",
                 "bios/xe10/BANK4.BIN[4]");
 
-    // ---- 5. The PC-9801-86 SOUND.ROM window: 16 KiB at 0xCC000 ----
-    // FAIL-FIRST: before the window this core answered 0xFF over the whole C-bus area,
-    // so every row below read FFFFFFFF and failed.
     check_dword(32'h000C_C000, 32'h57561E06, "CC000 SOUND.ROM block 0",
                 "SHADOW.TXT:150 +C000 row = bios/xe10/SOUND.ROM[0]");
     check_dword(32'h000C_C004, 32'h1F165355, "CC000 SOUND.ROM block 0 +4",
@@ -397,9 +330,6 @@ module tb_pc9821_rom_windows;
                 "SHADOW.TXT +F800 row = SOUND.ROM[0x3800]");
     check_dword(32'h000C_FFFC, 32'h3C000000, "CFFFC SOUND.ROM window end (16 KiB)",
                 "bios/xe10/SOUND.ROM[0x3FFC]");
-    // The window's exact extent: the absent area owns both neighbours (0xFF, the
-    // machine's own ffblocks=0028 rows), so a window one block wide in either
-    // direction fails here.
     check_dword(32'h000C_BFFC, 32'hFFFFFFFF, "CBFFC still the absent area",
                 "SHADOW.TXT REGION C0000..D7FFF ffblocks=0028");
     check_dword(32'h000D_0000, 32'hFFFFFFFF, "D0000 still the absent area",
@@ -417,12 +347,6 @@ module tb_pc9821_rom_windows;
       errors = errors + 1;
     end
 
-    // ---- 6. DIVERGE (recorded, not failed): 0xD8000 with the 0x053D bit-4 gate CLEAR ----
-    // The shape is UNMEASURED on the machine and the three references split three ways
-    // (QEMU non-PCI rom_empty = 0xFF, QEMU's Xa7 class = a DRAM shadow, NP2kai has no
-    // 0x053D at all and keeps the ROM visible). The owed probe: read 0xD8000 under
-    // 0x53D = 0x02 on the machine. Until it lands this row RECORDS the answer rather
-    // than pinning one.
     ide_rom_enable = 0;
     cpu_read(32'h000D_8000, rd);
     $display("DIVERGE  D8000 gate-off (0x053D bit 4 clear) reads %08x; MEAS capture-pending (probe: read 0xD8000 under 0x53D=0x02)   [QEMU non-PCI FF / Xa7 RAM / NP2kai ROM]", rd);
@@ -435,7 +359,6 @@ module tb_pc9821_rom_windows;
     end else $fatal(1, "TB_PC9821_ROM_WINDOWS: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog, so a hang is a named failure rather than a runner timeout.
   initial begin
     #4_000_000;
     $fatal(1, "TB_PC9821_ROM_WINDOWS: FAIL (watchdog: the bench did not finish)");

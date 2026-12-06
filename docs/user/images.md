@@ -14,15 +14,17 @@ lists at most four extensions per entry, so rename other names as noted.
 | hard disk | raw | `.img` | 512-byte sectors, laid out as 8 heads x 17 sectors (else [convert it](#converting-hard-disk-images)) |
 | | HDI | `.hdi` | 512-byte sectors; the header must be a whole number of 512-byte sectors (Anex86's default 4096-byte header works, a 32-byte one does not: convert it) |
 | | fixed VHD | `.vhd` | fixed disks only; dynamic and differencing VHDs are not supported |
-| floppy | D88 | `.d88` | 2DD and 2HD; read and written, but not formatted. Rename `.d98`, `.88d`, `.98d` to `.d88` |
+| floppy | D88 | `.d88` | 2DD and 2HD; read, written and formatted (a track only within the space it already takes: the image does not grow). Rename `.d98`, `.88d`, `.98d` to `.d88` |
 | | raw | `.hdm`, `.fdd` | the file size picks the layout ([sizes below](#raw-floppy-sizes)). Rename `.xdf`, `.2hd` and other headerless images to `.hdm`. A Virtual98 `.fdd` is not raw: [convert it](#converting-floppy-images), or the drive stays empty |
 | | FDI | `.fdi` | 2DD, 2HD or 1.44 MB; the header must be a whole number of 512-byte sectors and match the file size, else convert it |
 | CD-ROM | ISO | `.iso` | 2048-byte sectors, one data track |
 | | raw 2352 | `.iso`, `.bin` | raw 2352-byte MODE1 or MODE2 form 1 sectors, read as one data track |
 | | PCD | `.pcd` | data and CD audio tracks; made from CUE/BIN or CloneCD ([below](#converting-cd-images)) |
 
-Mounting or ejecting a hard disk restarts the machine; a floppy or a CD does not. An image over
-4 GiB needs an exFAT SD card.
+Mounting or ejecting a hard disk restarts the machine (HDD2 only while **IDE bank 1** is `HDD2`);
+a floppy or a CD does not. From the mount until that restart the drive answers every read and
+write with an error, so nothing the software running before the swap does can reach the new image.
+An image over 4 GiB needs an exFAT SD card.
 
 ### Raw floppy sizes
 
@@ -34,6 +36,37 @@ Bytes; cylinders x heads x sectors x bytes per sector. A size not listed leaves 
   (77x2x9x1024).
 - 2DD: 655,360 (80x2x8x512, 640 KB) and 737,280 (80x2x9x512, 720 KB). A BASIC 2DD image
   (80x2x16x256) has the 640 KB size and does not work.
+
+## Loading with an MGL
+
+An MGL file on the SD card starts the core with its settings and images already mounted (any
+folder, a name ending in `.mgl`; MiSTer lists it under the Computer menu or a launcher). Its file
+paths are relative to `games/PC9821/`. This example loads the BIOS pack, a hard disk and a CD:
+
+```
+<mistergamedescription>
+	<rbf>_Computer/PC9821Z486</rbf>
+	<setname>PC9821</setname>
+	<file delay="1" type="s" index="0" path="game.img"/>
+	<file delay="1" type="s" index="4" path="game.pcd"/>
+	<file delay="1" type="f" index="0" path="boot0.rom"/>
+</mistergamedescription>
+```
+
+The `<setname>` is the name of the settings file (`config/PC9821.CFG`). The pack is the `f` entry
+with index 0; each image is an `s` entry whose `index` is the drive's slot. This core's slots are
+not the usual ones, so an MGL written for another core mounts the wrong drive:
+
+| index | drive |
+|---|---|
+| 0 | HDD |
+| 1 | FDD1 |
+| 2 | FDD2 |
+| 3 | HDD2 |
+| 4 | CD-ROM |
+
+HDD2 is the second hard disk ([below](#a-second-hard-disk)); it is connected only while **IDE
+bank 1** is `HDD2`, and the CD-ROM only while it is `CD-ROM`.
 
 ## Converting images
 
@@ -110,8 +143,9 @@ The new disk is blank: partition and format it with NEC MS-DOS `FORMAT`
 
 The second IDE connector holds the CD-ROM drive by default, or a second hard disk:
 
-1. **Mount HDD2** the second image (same formats and 8 x 17 layout as the first).
-2. Set **IDE bank 1** to `HDD2` (this restarts the machine).
+1. **Mount HDD2** the second image (same formats and 8 x 17 layout as the first). While
+   **IDE bank 1** is `CD-ROM` this does not restart the machine.
+2. Set **IDE bank 1** to `HDD2` (this restarts the machine, once).
 
 DOS gives its partitions the letters after the first disk's. With `HDD2` selected there is no
 CD-ROM drive; set it back to `CD-ROM` to use CDs (the HDD2 image stays mounted, disconnected).

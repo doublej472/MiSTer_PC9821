@@ -33,7 +33,7 @@
  * The decoder (xe10t_decode.py pkab) prints every PKW figure per sequence, round and factor and
  * names the factor that moves it.
  *
- * /CELLS - item 197: the class-table cells no capture measures, by the /RDLAT method (n = 512
+ * /CELLS - item 151: the class-table cells no capture measures, by the /RDLAT method (n = 512
  * per window, DI += 4, every row swept at rd_ks's 0..64 nops, tags FAM_<MODE><PH>, PH A or V):
  *   MODE 31 (640x400 at 31 kHz, 256 colours off): the two-word classes - TCRWM (the TCR word
  *      read at DI = 1, /MISAL2's TCRW_1) and TCRD (dword), GWM and GD (plain store, word at
@@ -79,7 +79,7 @@
  *      Each to OUT: ARTIC ticks to the read-back status's OUT bit (0x77 <- E2h) and to the
  *      master IRR bit 0, polled; then channel 0 back to mode 0 with CAL's modulus (as /IRQ).
  *      Skipped when IRQ0 is unmasked as found.
- *   HBL (item 23): the master GDC's status (0x60) polled 2048 times under cli from the VSYNC
+ *   HBL (item 85): the master GDC's status (0x60) polled 2048 times under cli from the VSYNC
  *      rise, and the slave's (0xA0) the same, each window timed on the ARTIC: the run lengths of
  *      (VSYNC, HBLANK) give where the blank sits in the line against the VSYNC edge, in polls.
  */

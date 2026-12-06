@@ -125,12 +125,8 @@ SDC_NAME = "z486_mister.sdc"
 
 PROFILE_BLOCK_BEGIN = "# BEGIN build_profile.py settings"
 PROFILE_BLOCK_END = "# END build_profile.py settings"
-# The SDRAM DQ output enable of the cell build (sdram_out_ddio) stays a FABRIC register: no I/O-cell
-# OE register at all. sys/sys.tcl (sourced after the managed block) and the qsf's own pin section set
-# FAST_OUTPUT_ENABLE_REGISTER ON for SDRAM_DQ[*], and in Quartus the LAST assignment to a target
-# wins, so this line is kept as the qsf's final line (the crash lab's override position). Packed -
-# even one register per pin - the OE registers still hit the DTM io_obuf crash (dob-lane2 seed 11);
-# driven by a cyclonev_ddio_oe atom the build was black on hardware.
+# sys/sys.tcl sets FAST_OUTPUT_ENABLE_REGISTER ON for SDRAM_DQ[*] and the last assignment wins, so this stays the qsf's final line;
+# a cyclonev_ddio_oe OE atom was black on hardware.
 OE_FABRIC_COMMENT = ("# build_profile.py (sdram_out_ddio): the SDRAM DQ output enable is a fabric register "
                      "- keep this the LAST FAST_OUTPUT_ENABLE_REGISTER line")
 OE_FABRIC_LINE = "set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER OFF -to SDRAM_DQ[*]"
@@ -138,53 +134,25 @@ OE_ASSIGN_RE = re.compile(r"^\s*set_instance_assignment\s+-name\s+FAST_OUTPUT_EN
 CONFIG_RECORD_PREFIX = "# Active config: "
 
 FIT_TECHNIQUES = ("SPEED", "AREA", "BALANCED")
-# clk_sys IS the SDRAM controller's clock, so its range is the controller's: sdram.v derives its
-# timing up to 133 MHz, and the board's SDRAM part has a hard limit at about 120 MHz, which
-# heavyoc sits at.
+# The board's SDRAM part has a hard limit at about 120 MHz.
 CLK_SYS_MIN_HZ = 25_000_000
-# The Xe10 I/O timing's hold floor (pc9821_iobus, OSD I/O timing = Xe10, a RUNTIME choice, so every
-# build can take it). S_IOWAIT loads io_hold with each fetched lane's class less one, less
-# 2 + IO_XE10_CPU_CYC + 2 (`- 12'd2 - 12'(IO_XE10_CPU_CYC) - 12'd2`) in 12-bit unsigned arithmetic,
-# so an access whose class is under XE10_HOLD_TAKE cycles wraps to a ~4090-cycle stall per access.
-# The fastest class is 0x0FAA's 255 ns (IO_NS_FAA); every class is ceil(ns x clk_sys), so the
-# floor is the clock at which ceil(255 ns x clk_sys) reaches 13 cycles, about 47.06 MHz.
-# --selftest re-reads these three numbers from pc9821_iobus.sv so they cannot drift.
 XE10_FASTEST_CLASS_NS = 255
 XE10_CPU_CYC = 8
 XE10_HOLD_TAKE = 1 + 2 + XE10_CPU_CYC + 2
-# The PC-98 dot rate, 400/19 MHz (pc9821_dot_ce): clk_sys must exceed it (the dot enable's guard).
 PIXEL_HZ = 21_052_632
 CLK_SYS_MAX_HZ = 133_000_000
 SDRAM_PART_LIMIT_HZ = 120_000_000
-# The split-clock configuration's fields, removed on 2026-10-09.
-# The OSD Audio page's "CD audio" field, which CONF_STR_CD_VOL carries in a build with the CD
-# drive's audio player (the field that was "CD audio volume" on the main page: the same bits and
-# list, so a saved config keeps its level). Position 0 is 0 dB, the unity level shipped before the field existed (the owner's
-# choice, 2026-10-31: the clipping that had prompted a -6 dB default was a wrong-rail clamp in the
-# output FIR, tb_pc9821_audio_out_sat, not a level problem); NP2kai's default CD-DA level,
-# davolume 128/255 = -6 dB, stays a step. The list descends in 2 dB steps and ends at Off (the
-# owner's order, 2026-10-31). pc9821_osd maps each position to pc9821_audio_volume's
-# gain code, and tools/check_osd_contract.py holds the two together.
 CD_VOLUME_FIELD = "P2O[66:64],CD audio,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;"
-# The OSD's "IDE bank 1" field (status[67]), which CONF_STR_BANK1 carries in every build with the
-# CD drive: bank 1's master is the CD-ROM (entry 0, the stock layout) or the second hard disk
-# (slot 3). A build without the CD has no field (its bank 1 can only hold the second disk).
 IDE_BANK1_FIELD = "O[67],IDE bank 1,CD-ROM,HDD2;"
-# The second hard disk's Mount and Eject (hps_io slot 3, status[7]), in every build.
 HDD2_ENTRIES = "S3,IMGHDIVHD,Mount HDD2;T[7],Eject HDD2;"
 RETIRED_FIELDS = ("sdram_hz", "sdram_mhz", "sdram_sync")
 RETIRED_LOCALPARAMS = ("SDRAM_RATE_HZ", "SDRAM_SYNC")
-# SDRAM_DQ_DDIO's path from the top level to the cell it selects (sdram.v DQ_IN_DDIO): each file
-# must carry its hop, or the controller builds its default (the packed register) whatever the
-# record says, and the SDC then names a register the netlist does not have. sdram.v's DDIO arm must
-# instantiate the cell under the name the SDC's capture collection uses (pg.DQ_DDIO_INSTANCE).
 DQ_DDIO_WIRING = (
     (TOP_NAME, ".DQ_IN_DDIO(SDRAM_DQ_DDIO)"),
     ("src/memory/split_sdram_backend.sv", ".DQ_IN_DDIO(DQ_IN_DDIO)"),
     ("src/memory/sdram_sync_bridge.sv", ".DQ_IN_DDIO(DQ_IN_DDIO)"),
 )
 SDRAM_V = "src/memory/sdram.v"
-# The timing-table overrides' path to sdram.v (DBG_CL / DBG_TRCD_TRP): the same three hops.
 DBG_TIMING_WIRING = (
     (TOP_NAME, ".DBG_CL(SDRAM_DBG_CL)"), (TOP_NAME, ".DBG_TRCD_TRP(SDRAM_DBG_TRCD_TRP)"),
     ("src/memory/split_sdram_backend.sv", ".DBG_CL(DBG_CL)"),
@@ -192,31 +160,22 @@ DBG_TIMING_WIRING = (
     ("src/memory/sdram_sync_bridge.sv", ".DBG_CL(DBG_CL)"),
     ("src/memory/sdram_sync_bridge.sv", ".DBG_TRCD_TRP(DBG_TRCD_TRP)"),
 )
-# The graphics GDC's draw pacing to pc9821_gdc2 (WRITE_PACE_NS / FIG_PACE_NS): two hops, or the
-# engine builds its unpaced default whatever the record says.
 GDC_PACE_WIRING = (
     (TOP_NAME, ".GDC_WRITE_PACE_NS(GDC_WRITE_PACE_NS)"),
     (TOP_NAME, ".GDC_FIG_PACE_NS(GDC_FIG_PACE_NS)"),
     ("src/pc9821/core/pc9821_system.sv", ".WRITE_PACE_NS(GDC_WRITE_PACE_NS)"),
     ("src/pc9821/core/pc9821_system.sv", ".FIG_PACE_NS(GDC_FIG_PACE_NS)"),
 )
-# The pace a --gdc-*-pace value may take, in ns: 0 (unpaced) or a period between these.
 GDC_PACE_MIN_NS = 100
 GDC_PACE_MAX_NS = 100_000
 
 
-# sdram.v's timing table and its elaboration checks, at the grade z486_mister.sv builds (-7,
-# FAST_GRADE 0): a model, so validate() can refuse a clock or a measurement override the RTL
-# would refuse (Quartus may not stop on an `initial $error`), and so --selftest can sweep the
-# whole legal clock range. --selftest also elaborates sdram.v with Verilator at every MHz of that
-# range (and every override at the preset clocks) and requires the RTL's values and its fired
-# checks to equal this model's, so the model cannot drift from the file it describes.
 SDRAM_NS_7 = {"rcd": 21, "rp": 21, "rc": 68, "wr": 15, "ras": 42, "wr_ds": 14}
 
 
 def xe10_hold_problem(clk_hz: int) -> str | None:
     """Why pc9821_iobus's Xe10 hold would underflow at clk_hz, or None when it cannot."""
-    cycles = (clk_hz * XE10_FASTEST_CLASS_NS + 999_999_999) // 1_000_000_000   # IO_NS_FAA's ceil
+    cycles = (clk_hz * XE10_FASTEST_CLASS_NS + 999_999_999) // 1_000_000_000
     if cycles >= XE10_HOLD_TAKE:
         return None
     return (f"clk_sys {clk_hz:_} Hz makes pc9821_iobus's fastest Xe10 I/O class (0x0FAA, "
@@ -230,7 +189,6 @@ def xe10_hold_problem(clk_hz: int) -> str | None:
 
 def xe10_hold_min_hz() -> int:
     """The lowest clk_sys in Hz at which the Xe10 hold cannot underflow."""
-    # ceil(f x ns / 1e9) >= TAKE  <=>  f x ns > (TAKE - 1) x 1e9
     return (XE10_HOLD_TAKE - 1) * 1_000_000_000 // XE10_FASTEST_CLASS_NS + 1
 
 
@@ -353,8 +311,6 @@ def sdram_table_selftest() -> int:
         print(f"selftest: sdram.v elaborated at {len(points)} points (every MHz, every tRCD/tRP "
               "override at the preset clocks) equals the model, values and fired checks")
     return failures
-# SDRAM_OUT_DDIO's path to sdram.v OUT_DDIO, the same three hops; sdram.v's g_out_ddio arm must
-# instantiate the cells under the names the SDC's output-cell guard counts (pg.OUT_DDIO_INSTANCES).
 OUT_DDIO_WIRING = (
     (TOP_NAME, ".OUT_DDIO(SDRAM_OUT_DDIO)"),
     ("src/memory/split_sdram_backend.sv", ".OUT_DDIO(OUT_DDIO)"),
@@ -366,116 +322,34 @@ OUT_DDIO_WIRING = (
 class Config:
     name: str
     description: str
-    # The core clock, which the SDRAM controller and its PHY run on as well (one clock domain).
     clk_sys_hz: int
-    # None = derived from the I/O model for clk_sys (the default); an int pins it.
     sdram_phase_ps: int | None = None
-    # Rewrites TRACE_EN. False for every shipped profile: the shipped bitstream must not carry
-    # the trace's ring or its logic; True only for 'trace'.
     trace_en: bool = False
-    # Rewrites PERF_LOG_EN: the serial console's watchdog/PRF/GFX telemetry. 'trace' only.
     perf_log_en: bool = False
-    # Rewrites MPU_EN (and CONF_STR_HEADER, which follows it). ON in every preset except 'trace'
-    # (MIDI by default once it fits). Measured on 11a1e82c, seeds 2-5: base
-    # + MPU + ALSA 4,105 LABs mean / clk_sys -4.85 ns vs base 4,105 / -5.09; base + MPU alone
-    # 4,140 / -5.10 (LAB packing noise is ~40 per variant). --no-mpu is the opt-out.
     mpu_en: bool = True
-    # (`ide_disk2_en`, the second IDE hard disk, was RETIRED on 2026-10-08 with the disk itself:
-    # a record that still carries the key parses, the key is ignored, and `--check` then reports
-    # the block as not the one its record renders until the configuration is re-applied.)
-    # Rewrites CDROM_EN, and with it the CD's OSD entries (CONF_STR_CD) and hps_io's slot
-    # count (HPS_VDNUM): the CD-ROM's "S4" slot and its ATAPI drive (pc9821_atapi, bank 1's
-    # master; the hard disk is bank 0's master with or without it). ON in every preset;
-    # --no-cdrom is the opt-out.
     cdrom_en: bool = True
-    # Rewrites CDROM_AUDIO_EN: the CD drive's CD-DA player and the cdda ring behind it. It only
-    # means something with cdrom_en (the line is written as cdrom_en AND this), so the default
-    # True gives a full drive whenever the drive is on, and --no-cdrom-audio a data-only one.
     cdrom_audio_en: bool = True
-    # Rewrites CDROM_LOG_EN: a DEBUG INSTRUMENT, the drive's conversation as binary records on the
-    # debug UART (pc9821_atapi LOG_EN). Off in every preset; the
-    # line is written as cdrom_en AND this AND NOT perf_log_en (the telemetry owns that source).
     cdrom_log_en: bool = False
-    # The framework feature sys/sys_top.v compiles out under a VERILOG_MACRO. ALSA (the HPS
-    # Linux audio path: alsa.sv + its DDR reader + the audio_out mix input) is ON with the MIDI card
-    # (it fits), so MidiLink's software synths are
-    # audible; it was off from 2026-10-08 (docs/trade-candidates.md T31) when the design had no
-    # room. Measured in a fit: alsa -265 ALMs, plus its sys_top glue. The composite/S-Video
-    # encoder (yc_out) is TV-only and is ALWAYS off: MISTER_DISABLE_YC is set in every build (the
-    # 15 kHz TV converter that fed it was removed).
+    # sys/sys_top.v compiles the feature out under a VERILOG_MACRO.
     alsa_en: bool = True
-    # Rewrites VIDEO_DBL_EN (and CONF_STR_VIDEO, the OSD "Analog video" field that turns it on at run
-    # time). The line doubler (pc9821_line_doubler: 6 M10K) puts a 49.7 kHz, every-line-twice picture
-    # on the analog port for VGA monitors that cannot sync to the machine's 24.8 kHz. It needs clk_sys
-    # above 2 x 21.0526 MHz (validate()).
     vga_dbl_en: bool = True
-    # Rewrites SDRAM_DQ_DDIO (sdram.v DQ_IN_DDIO) and the SDC's DQ capture collection. On: the DQ
-    # read-capture register is the rising-edge half of an INSTANTIATED IOE input DDIO cell
-    # (altddio_in). Off: a fabric register the fitter packs into that cell (FAST_INPUT_REGISTER).
-    # The same register in the same cell on the same cycle; but the packed form crashes Quartus
-    # 17.0.2 at the start of physical synthesis on some netlists (`Internal Error: Sub-system: DTM,
-    # File: /quartus/ddb/dtm/dtm_node.cpp, Line: 772`, visit_atom_stratixv_style_io_ibuf), and which
-    # seeds crash moves with unrelated netlist changes. Off stays selectable for A/Bs.
+    # The packed form crashes Quartus 17.0.2 on some netlists (DTM dtm_node.cpp:772, visit_atom_stratixv_style_io_ibuf).
     sdram_dq_ddio: bool = True
-    # Rewrites SDRAM_OUT_DDIO (sdram.v OUT_DDIO) and the SDC's output-cell exception. On: every SDRAM
-    # output register (command, address, BA, DQM, DQ data) and the DQ output enable is an
-    # in its pin's I/O cell without a packed fabric register: instantiated altddio_out cells (both
-    # halves equal), and the DQ output enable one dont_merge FABRIC register per pin, never in the
-    # I/O cell (OE_FABRIC_LINE; a cyclonev_ddio_oe there was black on hardware, a packed one per pin
-    # still crashed the fitter), loaded with the
-    # FSM's next value. Off: the FSM's fabric registers, packed into those cells by the qsf's
-    # FAST_OUTPUT_REGISTER / FAST_OUTPUT_ENABLE_REGISTER. The same register on the same clk edge;
-    # but the packed form crashes Quartus 17.0.2 at the start of physical synthesis on some netlists
-    # (`Internal Error: Sub-system: DTM, File: /quartus/ddb/dtm/dtm_node.cpp, Line: 772`,
-    # visit_atom_stratixv_style_io_obuf). Off stays selectable for A/Bs.
+    # The packed form crashes Quartus 17.0.2 on some netlists (DTM dtm_node.cpp:772, visit_atom_stratixv_style_io_obuf).
     sdram_out_ddio: bool = True
-    # The framework's pll_hdmi clock (sys/ascal.vhd's output stage, the HDMI OSD) on a REGIONAL
-    # clock network (HDMI_RCLK_LINE). A fit-side PLACEMENT knob, not a feature: no RTL and no
-    # constant changes. See HDMI_RCLK_LINE for why; recorded in the '# Active config' JSON only
-    # when set.
     hdmi_rclk: bool = False
-    # With hdmi_rclk: the regional clock's control block is CLKCTRL_R29, whose region is the
-    # bottom-right quadrant (HDMI_RCLK_Q2_LINE), not the fitter's pick.
     hdmi_rclk_q2: bool = False
-    # Rewrites SDRAM_PHASE_DYN and generates the main PLL with its dynamic-phase-shift ports in use
-    # (tools/profile_gen.py PllRequest.dps): the run-time SDRAM_CLK phase instrument, a measurement
-    # build for the SDRAM window shmoo. OFF in every preset; recorded in the '# Active config' JSON
-    # only when set, so every record written before it existed means exactly what it meant.
     sdram_phase_dyn: bool = False
-    # Rewrite SDRAM_DBG_CL / SDRAM_DBG_TRCD_TRP (sdram.v DBG_CL / DBG_TRCD_TRP): MEASUREMENT
-    # overrides of the controller's timing table, off/0 in every preset and recorded only when set.
-    # dbg_sdram_cl2 also keeps the phase-shifted SDRAM_CLK structure (sdram_clk_ddio False) and the
-    # SDC's CL2 tAC at any clock, so a 100 MHz CL2 build is the pre-cutover structure.
     dbg_sdram_cl2: bool = False
     dbg_sdram_trcd: int = 0
-    # Rewrite GDC_WRITE_PACE_NS / GDC_FIG_PACE_NS (pc9821_gdc2 WRITE_PACE_NS / FIG_PACE_NS): the
-    # graphics GDC's draw pacing in ns per WRITE unit / figure dot. 0 in every preset (today's
-    # unpaced WRITE and 14-dot-clock figure step; the default is the owner's decision, todo item
-    # 149) and recorded only when set. The Xe10's GDCTIME rows give ~1401 ns for both.
     gdc_write_pace_ns: int = 0
     gdc_fig_pace_ns: int = 0
-    # The managed qsf block's OPTIMIZATION_TECHNIQUE. AREA in every preset since 2026-10-12
-    # (docs/trade-candidates.md T40): on the storage-pass tree, seeds 2-7 per side, AREA placed
-    # 38,947 ALMs / 4,170 LABs mean vs SPEED's 39,337 / 4,181, clk_sys slack mean -7.23 /
-    # worst -7.44 ns, and its seed-2 RBF passed the full hardware regression on two MiSTers. The
-    # design is LAB-bound, so the technique that frees LABs is the default. SPEED stays
-    # selectable (--fit-technique SPEED) for A/Bs.
     fit_technique: str = "AREA"
-    # Further qsf assignments over the SPEED stack, as sorted (NAME, VALUE) pairs (values
-    # unquoted; render_qsf_block quotes a multi-word one). Empty for every preset unless its
-    # entry says otherwise; recorded in the '# Active config' JSON only when non-empty, so a
-    # record written before the field existed means exactly what it meant then.
     qsf_set: tuple[tuple[str, str], ...] = ()
-    # The debug-UART instrument framework (pc9821_dbg_cpu / pc9821_gdc_log / pc9821_dbg_mux;
-    # docs/debug-instruments.md, docs/mister-testing.md "The debug UART"), as sorted (KEY, VALUE)
-    # pairs of normalize_dbg's keys. EMPTY for every preset: each part is a compile-time parameter
-    # that builds nothing when absent. Recorded in the '# Active config' JSON only when non-empty.
     dbg: tuple[tuple[str, object], ...] = ()
-    # The preset this configuration started from (None for a preset itself).
     preset: str | None = None
 
     def __post_init__(self) -> None:
-        # One canonical form (sorted, unquoted), so equal overrides are equal configurations.
         object.__setattr__(self, "qsf_set", normalize_qsf_set(self.qsf_set))
         object.__setattr__(self, "dbg", normalize_dbg(self.dbg))
 
@@ -687,8 +561,6 @@ class Config:
                                 f"{GDC_PACE_MAX_NS} ns per unit")
         if self.fit_technique not in FIT_TECHNIQUES:
             problems.append(f"fit_technique {self.fit_technique!r} is not one of {FIT_TECHNIQUES}")
-        # The CD drive's two options are folded into CDROM_AUDIO_EN / CDROM_LOG_EN as ANDs (see
-        # top_localparams), so a request the fold would drop is refused here, not built silently.
         if self.cdrom_audio_en and not self.cdrom_en:
             problems.append("cdrom_audio_en is the CD drive's CD-DA player; it needs cdrom_en")
         if self.cdrom_log_en and not self.cdrom_en:
@@ -710,8 +582,6 @@ class Config:
         return problems
 
 
-# The production fit's aggressive SPEED stack, used by EVERY configuration (no seed is pinned
-# here so the seed sweep can vary it); fit_technique replaces its OPTIMIZATION_TECHNIQUE row.
 SPEED_FIT_ASSIGNMENTS: tuple[tuple[str, str], ...] = (
     ("OPTIMIZE_POWER_DURING_FITTING", "OFF"),
     ("FINAL_PLACEMENT_OPTIMIZATION", "ALWAYS"),
@@ -724,7 +594,8 @@ SPEED_FIT_ASSIGNMENTS: tuple[tuple[str, str], ...] = (
     ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "ON"),
     ("PHYSICAL_SYNTHESIS_EFFORT", "EXTRA"),
     ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "ON"),
-    ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "ON"),
+    # OFF: see docs/fitting.md, "Register retiming is off".
+    ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "OFF"),
     ("OPTIMIZATION_TECHNIQUE", "SPEED"),
     ("MUX_RESTRUCTURE", "ON"),
     ("REMOVE_REDUNDANT_LOGIC_CELLS", "ON"),
@@ -732,9 +603,7 @@ SPEED_FIT_ASSIGNMENTS: tuple[tuple[str, str], ...] = (
     ("PHYSICAL_SYNTHESIS_COMBO_LOGIC_FOR_AREA", "ON"),
     ("ADV_NETLIST_OPT_SYNTH_WYSIWYG_REMAP", "ON"),
     ("SYNTH_GATED_CLOCK_CONVERSION", "ON"),
-    # OFF since 2026-10-09: ON crashed Quartus 17.0.2 (DTM
-    # dtm_node.cpp:772) on the CD, trace (AREA) and 80/100 split-clock netlists, and OFF reads
-    # ~40 fewer LABs on base and the 80/80 build with clk_sys no worse, over 5-8 seeds a side.
+    # ON crashed Quartus 17.0.2 (DTM dtm_node.cpp:772) on some netlists.
     ("PRE_MAPPING_RESYNTHESIS", "OFF"),
     ("ROUTER_CLOCKING_TOPOLOGY_ANALYSIS", "ON"),
     ("ECO_OPTIMIZE_TIMING", "ON"),
@@ -748,69 +617,20 @@ SPEED_FIT_ASSIGNMENTS: tuple[tuple[str, str], ...] = (
 CONTROLLED_ASSIGNMENTS = frozenset(name for name, _ in SPEED_FIT_ASSIGNMENTS)
 FIT_TECHNIQUE_ASSIGNMENT = "OPTIMIZATION_TECHNIQUE"
 
-# ---- the framework HDMI scaler clock's network (pll_hdmi on a REGIONAL clock) ----------------
-# sys/ascal.vhd's output stage and the HDMI OSD run on pll_hdmi (148.5 MHz); their setup margin is
-# thin framework logic whose outcome is placement-limited (docs/fitting.md, the pll_hdmi deploy gate).
-# The fitter picks the clock's network per seed. On a GLOBAL net it is free to place the 3.3k
-# registers anywhere, and in the bad draws it exiles them (to the top left of the die, or across
-# the HPS edge, 2.8k-5.8k LAB sites for the p5-p95 box); on a REGIONAL net they stay in one
-# quadrant (~600-900 sites). Over 304 archived fits the fitter's regional draws averaged
-# +0.018 ns (106/111 at or above -0.35) and its global ones -0.226 (129/193), +0.258 ns
-# within the 50 sweeps that drew both (2026-10-20). Forcing REGIONAL makes the
-# choice instead of the draw. LogicLock regions would be the general form, but the project's
-# Quartus 17.0.2 Lite strips them (Critical Warning 140003: "Current license file does not
-# support LogicLock regions"); GLOBAL_SIGNAL is honoured. The node is the PLL output counter,
-# the atom fit.rpt's clock-network table names.
+# Quartus 17.0.2 Lite strips LogicLock regions (Critical Warning 140003); GLOBAL_SIGNAL is honoured.
 PLL_HDMI_NODE = ("pll_hdmi:pll_hdmi|pll_hdmi_0002:pll_hdmi_inst|altera_pll:altera_pll_i|"
                  "altera_cyclonev_pll:cyclonev_pll|divclk[0]")
 HDMI_RCLK_LINE = ('set_instance_assignment -name GLOBAL_SIGNAL "REGIONAL CLOCK" '
                   f'-to "{PLL_HDMI_NODE}"')
-# A clock-network assignment belongs to the configuration: a re-apply strips every one, and
-# --check refuses a copy outside the managed block (it would decide a network whatever the record
-# says).
-# The forced regional clock may land in either bottom quadrant (the fit log's "Regional Clock
-# Region 1 from (0, 0) to (44, 36)" via CLKCTRL_R39, "Region 2 from (45, 0) to (89, 36)" via
-# CLKCTRL_R29). Region 1 is the CPU's area; Region 2 holds the HDMI pins and the DSP columns
-# sys/ascal.vhd uses. The location names the fitter-inserted clock buffer (~CLKENA0), as fit.rpt
-# prints it.
 HDMI_RCLK_Q2_LINE = f'set_location_assignment CLKCTRL_R29 -to "{PLL_HDMI_NODE}~CLKENA0"'
 CLKCTRL_LOCATION_LINE_RE = re.compile(r"^\s*set_location_assignment\s+CLKCTRL_")
 GLOBAL_SIGNAL_LINE_RE = re.compile(r"^\s*set_instance_assignment\s+-name\s+GLOBAL_SIGNAL\b")
 
-# ---- debug instruments: the debug-UART framework -------------------------------------------
-# Every part is a compile-time parameter of pc9821_system (z486_mister.sv's DBG_* localparams),
-# OFF in every preset, and the unselected part does not exist in the netlist. They share the
-# debug UART with pc9821_atapi's command log (cdrom_log_en, --dbg-cd) through pc9821_dbg_mux, which
-# interleaves them on record boundaries, and tools/decode_dbglog.py reads the one stream.
-#
-#   cpu        --dbg-cpu           pc9821_dbg_cpu's sampler: CS:EIP, INTA counts per vector, PIC
-#                                  state, VSYNC and port events, every sample_ms (default 10)
-#   snoop      --dbg-snoop LO:HI   its memory snoop: every CPU write into [LO, HI) and every read
-#                                  beat from it (physical addresses, hex)
-#   gdc        --dbg-gdc           pc9821_gdc_log: the display programming (alias --gdc-log)
-#   fdc        --dbg-fdc           pc9821_fdc_log: the floppy controller's port traffic, its interrupt
-#                                  line and the DMA channel-2 programming
-#   trig       --dbg-trig SPEC     its frozen instruction trace and the trigger that freezes it:
-#                                  pc:CS:EIP (first issue there), wr:ADDR (first CPU write covering
-#                                  that byte), reload:ADDR (a nonzero 16-bit word written after a
-#                                  zero one - the pn-stall stub-header reload) or io:PORT[:VAL] (the
-#                                  first CPU OUT of VAL to PORT, of any byte without VAL; packed
-#                                  into TRIG_ADDR as {7'b0, any, PORT[15:0], VAL[7:0]})
-#   trig2      --dbg-trig2 LO:HI   a second stage: the trigger only arms it, and the first CPU write
-#                                  into [LO, HI) after it freezes the trace
-#   arm_s      --dbg-arm-s N       nothing triggers before N seconds of uptime (boot traffic)
-#   post       --dbg-post N        issues recorded after the final trigger (default 32)
-#   last_ms    --dbg-last-ms N     the LAST occurrence instead of the first: every match re-arms,
-#                                  and the capture of the latest one is dumped after N ms with no
-#                                  further match (single stage; pc, wr or io; 0 = off, the default)
-#   trace_aw   --dbg-trace-aw N    the trace ring holds 2^N issues (4..12, default 9; the LAST mode
-#                                  keeps two such banks): a deeper capture costs M10K blocks only
-#   sample_ms  --dbg-sample-ms N   the sampler's period in ms (1..255, default 10)
 DBG_FLAGS = ("cpu", "gdc", "fdc")
 DBG_VALUES = ("snoop", "trig", "trig2", "sample_ms", "arm_s", "post", "last_ms", "trace_aw")
 DBG_DEFAULTS = {"sample_ms": 10, "arm_s": 0, "post": 32, "last_ms": 0, "trace_aw": 9}
 DBG_KINDS = {"pc": 1, "wr": 2, "reload": 3, "io": 4}
-DBG_IO_ANY = 1 << 24      # io:PORT without a byte: TRIG_ADDR[24] (pc9821_dbg_cpu io_hit)
+DBG_IO_ANY = 1 << 24
 
 
 def _hex(text: str, what: str) -> int:
@@ -972,14 +792,9 @@ def dbg_localparams(config) -> list[tuple[str, str, str]]:
     return out
 
 
-# ---- qsf_set: further fitter/synthesis assignments over the SPEED stack -------------------
-# The value that DROPS a stack row instead of setting it (Quartus's own default then applies).
 QSF_SET_DEFAULT = "@default"
 QSF_SET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]*")
-# One or more space-separated words; quoting is render_qsf_block's job, so no quote, no '#'.
 QSF_SET_VALUE_RE = re.compile(r"[A-Za-z0-9_.+\-]+(?: [A-Za-z0-9_.+\-]+)*")
-# Names a configuration may not carry: each has an owner of its own, or is project structure
-# rather than a fit setting (a wrong one would build a different design, not a different fit).
 QSF_SET_FORBIDDEN = {
     "OPTIMIZATION_TECHNIQUE": "set it with fit_technique (--fit-technique)",
     "SEED": "the seed belongs to tools/build.py --seed and the sweeps",
@@ -991,7 +806,7 @@ QSF_SET_FORBIDDEN = {
     "SEARCH_PATH": "project structure", "TIMEQUEST_MULTICORNER_ANALYSIS":
         "it changes what the timing summary reports, so fits would not be comparable",
 }
-QSF_SET_FORBIDDEN_SUFFIXES = ("_FILE",)    # VERILOG_FILE, SDC_FILE, QIP_FILE, ...
+QSF_SET_FORBIDDEN_SUFFIXES = ("_FILE",)
 
 
 def qsf_set_problems(pairs) -> list[str]:
@@ -1102,17 +917,10 @@ def quartus_check_qsf_set(pairs, *, project_dir: Path = PROJECT_DIR) -> list[str
     return [f"qsf_set: Quartus 17.0.2 refuses {n}={v}: {verdicts[f'{n}={v}']}"
             for n, v in pairs if verdicts[f"{n}={v}"] != "ok"]
 
-# The framework feature macros the configuration owns: (Config field, macro sys/sys_top.v tests
-# with `ifndef`). A feature that is OFF is one `VERILOG_MACRO "<macro>=1"` line in the managed
-# block; ON is no line. No such line may exist outside the block (--check), because sys_top only
-# asks whether the macro is DEFINED - a stray copy elsewhere in the qsf would compile the feature
-# out whatever the record says.
+# sys/sys_top.v tests each macro with `ifndef`: OFF is one VERILOG_MACRO line in the block, ON is none.
 FRAMEWORK_MACROS: tuple[tuple[str, str], ...] = (
     ("alsa_en", "MISTER_DISABLE_ALSA"),
 )
-# The composite/S-Video encoder is TV-only and ALWAYS off now: the 15 kHz TV converter that fed it
-# was removed, so its macro is written unconditionally rather than
-# following a knob.
 YC_MACRO = "MISTER_DISABLE_YC"
 MACRO_LINE_RE = re.compile(r'^\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+"?([A-Za-z0-9_]+)')
 
@@ -1124,14 +932,6 @@ def framework_macro_lines(config: "Config") -> list[str]:
     return lines
 
 
-# EVERY preset runs the SDRAM on clk_sys: the split-clock configuration was removed. The 80/80
-# build was hardware-verified as the shipping build: DOOM, PCM, Touhou 5,
-# Rusty and Flame Zapper with the Xe10 firmware pack.
-# 80 MHz is PAST timing closure (the ao486/MiSTer convention: the tools' Fmax is a worst-case-PVT
-# number and real boards at room temperature run faster); docs/fitting.md ("Timing and area facts")
-# holds the measured slack band and the hardware bound.
-# 90 MHz since 2026-10-19, for margin across boards (95 MHz was close to marginal): CL2 (the CL3
-# cutover is at 100 MHz).
 _BASE_HZ = 90_000_000
 _BASE_DESCRIPTION = ("90 MHz clk_sys, SDRAM on clk_sys (90/90, CL2), production AREA fit (no seed) - "
                      "the default and shipping build (past timing closure)")
@@ -1146,22 +946,18 @@ PROFILES: dict[str, Config] = {
         description="100 MHz clk_sys, SDRAM on clk_sys (100/100) - NORMAL overclock (past timing closure)",
         clk_sys_hz=100_000_000,
     ),
-    # 120 MHz is AT the board SDRAM part's hard limit (about 120 MHz).
+    # 120 MHz is the board SDRAM part's hard limit.
     "heavyoc": Config(
         name="heavyoc",
         description="120 MHz clk_sys, SDRAM on clk_sys (120/120, AT the SDRAM part's ~120 MHz limit) - HEAVY overclock (past timing closure)",
         clk_sys_hz=120_000_000,
     ),
-    # The instruction trace: IDENTICAL to base in clock and PLL, so the trace runs at exactly the
-    # clock the shipped core does. THE DEBUG PROFILE. It asked for OPTIMIZATION_TECHNIQUE AREA
-    # first (2026-09-27); every preset has used AREA since 2026-10-12 (see Config.fit_technique).
     "trace": Config(
         name="trace",
         description="90 MHz clk_sys, SDRAM on clk_sys (clock/PLL identical to base) + the instruction trace ring and perf log, fit with OPTIMIZATION_TECHNIQUE AREA (the debug build)",
         clk_sys_hz=_BASE_HZ,
         trace_en=True,
         perf_log_en=True,
-        # The debug build keeps its room for the trace ring: no MIDI card, no HPS audio.
         mpu_en=False,
         alsa_en=False,
         fit_technique="AREA",
@@ -1169,9 +965,6 @@ PROFILES: dict[str, Config] = {
 }
 
 
-# ---------------------------------------------------------------------------------------
-# Resolving a configuration from a preset, a profile file and CLI overrides
-# ---------------------------------------------------------------------------------------
 
 PROFILE_FILE_KEYS = {
     "name", "description", "preset", "clk_sys_hz", "clk_sys_mhz",
@@ -1370,7 +1163,6 @@ def resolve_config(preset_name: str | None, ns: argparse.Namespace) -> Config:
                 "sdram_phase_dyn", "dbg_sdram_cl2", "dbg_sdram_trcd", "gdc_write_pace_ns",
                 "gdc_fig_pace_ns"):
         take(key, data.get(key))
-    # qsf_set merges name by name: the preset's, then the file's table, then each --qsf-set.
     qsf_set = dict(preset.qsf_set)
     if "qsf_set" in data:
         if not isinstance(data["qsf_set"], dict):
@@ -1390,7 +1182,6 @@ def resolve_config(preset_name: str | None, ns: argparse.Namespace) -> Config:
         take(key, getattr(ns, key, None))
     qsf_set.update(parse_qsf_set_args(getattr(ns, "qsf_set", None)))
     fields["qsf_set"] = normalize_qsf_set(qsf_set)
-    # dbg merges key by key like qsf_set: the preset's (none), the file's table, then each flag.
     dbg = dict(preset.dbg)
     if "dbg" in data:
         if not isinstance(data["dbg"], dict):
@@ -1402,8 +1193,6 @@ def resolve_config(preset_name: str | None, ns: argparse.Namespace) -> Config:
             dbg[key] = value
     fields["dbg"] = normalize_dbg(dbg)
 
-    # The CD-DA player is part of the drive: --no-cdrom takes it too unless the player was asked for
-    # by name (then validate() refuses the pair rather than folding the request away).
     if not fields["cdrom_en"] and data.get("cdrom_audio_en") is None \
             and getattr(ns, "cdrom_audio_en", None) is None:
         fields["cdrom_audio_en"] = False
@@ -1425,49 +1214,29 @@ def resolve_config(preset_name: str | None, ns: argparse.Namespace) -> Config:
 def config_from_record(record: dict, description: str = "") -> Config:
     phase = record["sdram_phase_ps"] if record.get("sdram_phase_source") == "override" else None
     return Config(
-        # A record from before the split-clock removal may still carry sdram_hz / sdram_sync;
-        # they are not fields any more, and agreement() reports such a record as retired.
         name=record["name"], description=description, clk_sys_hz=record["clk_sys_hz"],
         sdram_phase_ps=phase, trace_en=record["trace_en"],
         perf_log_en=record["perf_log_en"],
         mpu_en=record["mpu_en"], fit_technique=record["fit_technique"],
-        # Records written before these fields existed mean the defaults they had then.
         cdrom_en=record.get("cdrom_en", False),
-        # CDROM_AUDIO_EN was always written as cdrom_en AND cdrom_audio_en, so a no-CD record's
-        # player flag means nothing and reads as off (validate() refuses the pair otherwise).
         cdrom_audio_en=record.get("cdrom_audio_en", True) and record.get("cdrom_en", False),
         cdrom_log_en=record.get("cdrom_log_en", False),
-        # A record written before this field existed was a build with ALSA ON (the macro was not
-        # set), so that is what it means; --check then flags its block, which lacks nothing, as
-        # agreeing - and a re-apply moves it to the new default. yc_en / tv15k_en are retired
-        # fields: a record carrying them is read for everything else, and its YC choice is moot
-        # (YC is always off now).
         alsa_en=record.get("alsa_en", True),
-        # A record written before the analog converters existed was a build without them.
         vga_dbl_en=record.get("vga_dbl_en", False),
-        # A record without this key is a build whose pll_hdmi network was the fitter's choice.
         hdmi_rclk=record.get("hdmi_rclk", False),
         hdmi_rclk_q2=record.get("hdmi_rclk_q2", False),
-        # A record without this key is a build without the run-time phase instrument.
         sdram_phase_dyn=record.get("sdram_phase_dyn", False),
         dbg_sdram_cl2=record.get("dbg_sdram_cl2", False),
         dbg_sdram_trcd=record.get("dbg_sdram_trcd", 0),
-        # A record without these keys is an unpaced build (the only one before they existed).
         gdc_write_pace_ns=record.get("gdc_write_pace_ns", 0),
         gdc_fig_pace_ns=record.get("gdc_fig_pace_ns", 0),
-        # A record written before this field existed was a build whose DQ capture was packed.
         sdram_dq_ddio=record.get("sdram_dq_ddio", False),
-        # Likewise its output registers.
         sdram_out_ddio=record.get("sdram_out_ddio", False),
-        # A record written before qsf_set existed carries none, which is what it meant.
         qsf_set=normalize_qsf_set(record.get("qsf_set", {})),
         dbg=normalize_dbg(record.get("dbg", {})),
         preset=record.get("preset"))
 
 
-# ---------------------------------------------------------------------------------------
-# The qsf block
-# ---------------------------------------------------------------------------------------
 
 def fit_assignments(config: Config) -> tuple[tuple[str, str], ...]:
     """The SPEED stack with the technique, each qsf_set override in its row's place (or the
@@ -1553,7 +1322,7 @@ def dq_oe_register_problems(text: str, config: Config, qsf) -> list[str]:
     lines = text.splitlines()
     values = [m.group(1) for line in lines if (m := OE_ASSIGN_RE.match(line))]
     last = values[-1] if values else None
-    # sys/sys.tcl sets it ON when it is sourced, so the OFF must also come after that line.
+    # sys/sys.tcl sets it ON when sourced, so the OFF must also come after that line.
     sys_at = max((i for i, line in enumerate(lines) if line.strip() == "source sys/sys.tcl"), default=-1)
     off_at = max((i for i, line in enumerate(lines) if line.strip() == OE_FABRIC_LINE), default=-1)
     if config.sdram_out_ddio and (last != "OFF" or off_at < sys_at):
@@ -1588,9 +1357,6 @@ def active_config(root: Path) -> Config | None:
     return None if record is None else config_from_record(record, description)
 
 
-# ---------------------------------------------------------------------------------------
-# The top level
-# ---------------------------------------------------------------------------------------
 
 def top_localparams(config: Config) -> list[tuple[str, str, str]]:
     """(name, regex matching the line, the line to write)."""
@@ -1655,9 +1421,6 @@ def rewrite_top(text: str, config: Config) -> str:
     return text
 
 
-# ---------------------------------------------------------------------------------------
-# Applying and generating
-# ---------------------------------------------------------------------------------------
 
 def generate_outputs(config: Config, root: Path, log=print) -> dict:
     """The PLLs (core and video) into root/rtl and the SDC into root/z486_mister.sdc."""
@@ -1671,8 +1434,6 @@ def generate_outputs(config: Config, root: Path, log=print) -> dict:
 
 
 def render_config_sdc(config: Config) -> str:
-    # The video PLL is the reconfigurable fractional variant, generated at its fastest run-time
-    # setting (the 31 kHz clock, 50.336 MHz), so the crossing bound is that period.
     return pg.render_sdc(config.name, config.clk_sys_hz, tv=False, dq_ddio=config.sdram_dq_ddio,
                          clk_ddio=config.sdram_clk_ddio, dps=config.sdram_phase_dyn,
                          out_ddio=config.sdram_out_ddio)
@@ -1717,8 +1478,7 @@ def apply_config(config: Config, root: Path, *, dry_run: bool, generate: bool) -
         raise SystemExit(f"qsf_set overrides a name {qsf} also sets outside the managed block "
                          f"({stray[0]!r}); remove that line first, so one value can win")
     if config.qsf_set and generate:
-        # Quartus ignores an unknown assignment or an illegal value in a qsf without a word,
-        # so every override is put to Quartus itself before the tree is touched.
+        # Quartus silently ignores an unknown assignment or an illegal value in a qsf.
         problems = quartus_check_qsf_set(config.qsf_set)
         if problems:
             raise SystemExit("invalid configuration:\n  " + "\n  ".join(problems))
@@ -1728,8 +1488,6 @@ def apply_config(config: Config, root: Path, *, dry_run: bool, generate: bool) -
                 print(f"Would update {path}")
         print("Would generate rtl/pll* and z486_mister.sdc for: " + describe(config))
         return
-    # The PLL first: an unmakeable frequency fails here, before the tree is touched (the
-    # generator installs nothing it has not read back and verified).
     rb = generate_outputs(config, root) if generate else None
     top.write_text(new_top)
     qsf.write_text(new_qsf)
@@ -1738,9 +1496,6 @@ def apply_config(config: Config, root: Path, *, dry_run: bool, generate: bool) -
         print("  (--no-generate: rtl/pll* and z486_mister.sdc were NOT written)")
 
 
-# ---------------------------------------------------------------------------------------
-# --check: the top level, the qsf, the generated PLL and the generated SDC all agree
-# ---------------------------------------------------------------------------------------
 
 def agreement(root: Path, *, require_generated: bool = False) -> list[str]:
     problems: list[str] = []
@@ -1754,16 +1509,12 @@ def agreement(root: Path, *, require_generated: bool = False) -> list[str]:
     except (KeyError, TypeError) as exc:
         return [f"the '# Active config' record in {qsf} is malformed: {exc}"]
     problems += config.validate()
-    # A record from before the split-clock removal names an SDRAM clock of its own. One that says
-    # anything but "the SDRAM on clk_sys" describes a build this tree can no longer make.
     if (record.get("sdram_hz", config.clk_sys_hz) != config.clk_sys_hz
             or record.get("sdram_sync", True) is False):
         problems.append(f"the '# Active config' record in {qsf} is a SPLIT-CLOCK build (sdram_hz "
                         f"{record.get('sdram_hz')}, sdram_sync {record.get('sdram_sync')}), which was "
                         "removed on 2026-10-09: re-apply a preset (the SDRAM runs on clk_sys)")
 
-    # The whole managed block must be exactly what this record renders: that covers the name,
-    # clock and phase comment lines and every fit assignment, the technique included.
     block = qsf_block_text(qsf.read_text())
     expected_block = render_qsf_block(config)
     if block != expected_block:
@@ -1775,12 +1526,9 @@ def agreement(root: Path, *, require_generated: bool = False) -> list[str]:
         problems.append(f"{qsf}'s managed block is not the one its own record renders "
                         "(edited by hand?):\n" + "\n".join(diff[:6]))
     problems += dq_oe_register_problems(qsf.read_text(), config, qsf)
-    # An override must be the only line that sets its name, or the qsf's order would decide.
     for line in outside_block_lines(qsf.read_text(), {n for n, _ in config.qsf_set}):
         problems.append(f"{qsf} sets a qsf_set name outside the managed block ({line!r}), so the "
                         "record's value is not the only one Quartus sees")
-    # The framework feature macros: the block's lines are covered by the comparison above; a copy
-    # OUTSIDE the block would define the macro whatever the record says.
     outside = qsf.read_text().replace(block or "", "")
     for field, macro in FRAMEWORK_MACROS:
         stray = [line.strip() for line in outside.splitlines()
@@ -1802,8 +1550,6 @@ def agreement(root: Path, *, require_generated: bool = False) -> list[str]:
                             f"the I/O model derives today ({derived} ps): re-apply the profile")
 
     top_text = top.read_text()
-    # The split-clock knobs are gone from the top level; one that reappears (an old branch merged
-    # in) would be a second, unchecked SDRAM clock decision.
     for name in RETIRED_LOCALPARAMS:
         if re.search(rf"^localparam\b[^;]*\b{name}\b", top_text, re.MULTILINE):
             problems.append(f"{top} declares the retired split-clock localparam {name}: the SDRAM "
@@ -1902,8 +1648,6 @@ def out_ddio_wiring_problems(root: Path) -> list[str]:
     text = (root / SDRAM_V).read_text()
     arm = re.search(r"generate if \(OUT_DDIO\) begin : g_out_ddio(.*?)end else begin : g_out_ff",
                     text, re.S)
-    # The DQ output enable must be the per-pin register, not a cyclonev_ddio_oe atom: a build that
-    # drove the SDRAM DQ OE from that atom simulated and timed clean and was black on hardware.
     if re.search(r"^[^/]*\bcyclonev_ddio_oe\b", text, re.M):
         problems.append(f"{root / SDRAM_V} instantiates cyclonev_ddio_oe: the DQ output enable must "
                         "be the per-pin dq_oe_q register (a DDIO_OE-driven build was black on hardware)")
@@ -1915,9 +1659,6 @@ def out_ddio_wiring_problems(root: Path) -> list[str]:
     return problems
 
 
-# ---------------------------------------------------------------------------------------
-# --selftest: --check must catch every planted disagreement
-# ---------------------------------------------------------------------------------------
 
 def _fake_pll(root: Path, config: Config, *, freq1_hz: int | None = None,
               off_steps: int = 0) -> None:
@@ -1926,13 +1667,11 @@ def _fake_pll(root: Path, config: Config, *, freq1_hz: int | None = None,
     rtl = root / "rtl"
     (rtl / "pll").mkdir(parents=True, exist_ok=True)
     text = pg.add_tied_dps_ports(pg.render_pll_v(req))
-    if req.dps:   # what the wizard writes with the ports: declared AND passed to pll_0002
+    if req.dps:
         text = text.replace("\tassign phase_done = 1'b0;\n", "").replace(
             ".locked   (locked)", ".locked   (locked), .phase_en (phase_en), .scanclk (scanclk), "
             ".updn (updn), .cntsel (cntsel), .phase_done (phase_done)")
     (rtl / "pll.v").write_text(text)
-    # What the wizard would report: the request rounded onto the finest VCO's step grid
-    # (displaced by off_steps steps), truncated to whole ps.
     vco = max(v for v in range(300_000_000, 1_600_000_001, 1_000_000) if v % req.clk_sys_hz == 0)
     step = 1e12 / (8 * vco)
     phase_ps = int((round(req.phase_ps / step) + off_steps) * step)
@@ -2349,7 +2088,6 @@ def selftest() -> int:
     def _(root, cfg):
         (root / SDC_NAME).unlink()
 
-    # qsf_set: the overrides are part of the record, so the block must render from it exactly.
     @plant("qsf: the record gains a qsf_set the block does not carry")
     def _(root, cfg):
         sub(root / QSF_NAME, '"name":"base"',
@@ -2375,7 +2113,6 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / QSF_NAME, '"qsf_set":{', '"qsf_set":{"SEED":"3",')
 
-    # sdram_phase_dyn: the top level's parameter and the generated PLL's ports follow the record.
     @plant("top level: SDRAM_PHASE_DYN flipped against the record")
     def _(root, cfg):
         sub(root / TOP_NAME, "SDRAM_PHASE_DYN = 1'b0;", "SDRAM_PHASE_DYN = 1'b1;")
@@ -2439,8 +2176,6 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / QSF_NAME, '"name":"base"', '"name":"base","sdram_phase_dyn":true')
 
-    # hdmi_rclk: the clock-network line is part of the record, so the block must carry exactly it,
-    # and no GLOBAL_SIGNAL line may exist outside the block.
     @plant("qsf: the record gains hdmi_rclk the block does not carry")
     def _(root, cfg):
         sub(root / QSF_NAME, '"name":"base"', '"hdmi_rclk":true,"name":"base"')
@@ -2477,7 +2212,6 @@ def selftest() -> int:
     configs = {
         "base": PROFILES["base"],
         "mediumoc": PROFILES["mediumoc"],
-        # base itself is a CD build since 2026-10-10; the --no-cdrom opt-out is its own tree.
         "nocd": dataclasses.replace(PROFILES["base"], name="custom", preset="base", cdrom_en=False,
                                     cdrom_audio_en=False),
         "dbg": dataclasses.replace(PROFILES["base"], name="custom", preset="base", dbg=(
@@ -2497,8 +2231,6 @@ def selftest() -> int:
     }
     failures = 0
 
-    # The preset contract: every preset runs the SDRAM on clk_sys, base is 90 MHz, and a custom
-    # clock moves the SDRAM with it.
     contract_parser = argparse.ArgumentParser(add_help=False)
     add_override_args(contract_parser)
     want_hz = {"base": 90_000_000, "trace": 90_000_000,
@@ -2519,8 +2251,6 @@ def selftest() -> int:
             failures += 1
         else:
             print(f"selftest: preset contract {' '.join(argv)} -> {want // 10**6} MHz clk_sys = SDRAM")
-    # The CD contract: every preset builds the drive with its CD-DA player, none carries the debug
-    # command log, and --no-cdrom / --no-cdrom-audio still opt out.
     for name, preset in PROFILES.items():
         if preset.dbg:
             print(f"SELFTEST FAIL: preset {name} builds a debug instrument ({dict(preset.dbg)}): "
@@ -2532,9 +2262,6 @@ def selftest() -> int:
                   f"cdrom_log_en {preset.cdrom_log_en})")
             failures += 1
     print(f"selftest: CD contract - all {len(PROFILES)} presets build the CD drive + CD-DA, no log")
-    # The phase-instrument contract: off in every preset; --dbg-sdram-phase turns it on below
-    # 100 MHz and is refused with the DDIO SDRAM_CLK; the RTL's on-arms hold the instances, so
-    # the non-default value reaches them (a dropped branch cannot fall back silently).
     for name, preset in PROFILES.items():
         if preset.sdram_phase_dyn or preset.pll_request().dps:
             print(f"SELFTEST FAIL: preset {name} builds the SDRAM phase instrument")
@@ -2603,8 +2330,6 @@ def selftest() -> int:
         failures += 1
     else:
         print("selftest: 100 MHz --dbg-sdram-cl2 --dbg-sdram-trcd-cycles 3 --dbg-sdram-phase resolves")
-    # A tRCD/tRP override sdram.v refuses: tRP above CAS + 2 (a read's exits start the next row
-    # command CAS + 3 clocks after the last READ), and one short of the write exit's tRC.
     for argv in (["--custom", "--clk-sys-mhz", "100", "--dbg-sdram-cl2", "--dbg-sdram-trcd-cycles", "5"],
                  ["--custom", "--clk-sys-mhz", "90", "--dbg-sdram-trcd-cycles", "5"],
                  ["--custom", "--clk-sys-mhz", "120", "--dbg-sdram-trcd-cycles", "6"],
@@ -2629,8 +2354,6 @@ def selftest() -> int:
         else:
             print(f"selftest: {' '.join(argv)} resolves")
     failures += sdram_table_selftest()
-    # The Xe10 hold floor: the model must match pc9821_iobus.sv, the edge must be exact, and a
-    # --custom clock under it is refused while one at it resolves (no shipped preset is near it).
     xe10_drift = xe10_hold_model_problems(
         (PROJECT_DIR / "src/pc9821/core/pc9821_iobus.sv").read_text())
     edge = xe10_hold_min_hz()
@@ -2671,8 +2394,6 @@ def selftest() -> int:
         failures += 1
     else:
         print("selftest: SDRAM phase instrument off in every preset; its on-arms hold the instances")
-    # The hdmi_rclk contract: the block carries the line exactly when the field is set, and a
-    # re-apply without it strips the line.
     for on in (False, True):
         blk = render_qsf_block(dataclasses.replace(PROFILES["base"], hdmi_rclk=on))
         left = [line for line in remove_managed_qsf_content(blk + "\n").splitlines()
@@ -2682,8 +2403,6 @@ def selftest() -> int:
                   f"{HDMI_RCLK_LINE in blk.splitlines()}, {len(left)} line(s) survive a re-apply")
             failures += 1
     print("selftest: hdmi_rclk contract - the REGIONAL line follows the field and is stripped on re-apply")
-    # The debug-framework contract: the options resolve to the localparams the RTL takes, a bad
-    # combination is refused, and a spec that cannot mean what it says never reaches the top level.
     for argv, want in ((["base", "--dbg-snoop", "2fa00:2fc00"], {"snoop_en": 1, "snoop_lo": 0x2fa00, "snoop_hi": 0x2fc00}),
                        (["base", "--dbg-trig", "pc:f800:1234"], {"trig_kind": 1, "trig_cs": 0xf800, "trig_addr": 0x1234}),
                        (["base", "--dbg-trig", "wr:1002", "--dbg-post", "100"], {"trig_kind": 2, "trig_addr": 0x1002, "post": 100}),
@@ -2741,9 +2460,6 @@ def selftest() -> int:
         else:
             print(f"SELFTEST FAIL: the retired {retired} is still accepted")
             failures += 1
-    # The SDRAM_CLK structure knob: derived from clk_sys in one place, off in every shipped
-    # <100 MHz preset, on from 100 MHz, and the RTL's generate-if holds the DDIO cell in its on arm
-    # (so the non-default value reaches the instance; a dropped branch cannot fall back silently).
     for pname, want in (("base", False), ("trace", False), ("mediumoc", True), ("heavyoc", True)):
         if PROFILES[pname].sdram_clk_ddio != want:
             print(f"SELFTEST FAIL: {pname} sdram_clk_ddio is {not want}, want {want}")
@@ -2794,9 +2510,6 @@ def selftest() -> int:
     return 1 if failures else 0
 
 
-# ---------------------------------------------------------------------------------------
-# main
-# ---------------------------------------------------------------------------------------
 
 def run_quartus() -> int:
     return subprocess.call(["quartus_sh", "--flow", "compile", PROJECT], cwd=PROJECT_DIR)

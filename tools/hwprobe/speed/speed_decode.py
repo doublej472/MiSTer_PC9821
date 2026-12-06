@@ -191,8 +191,6 @@ def selftest() -> int:
     other = Capture(SELFTEST.replace('crc=D291BA6A', 'crc=00000000'), 'other')
     chk(not same_binary(c, other) and same_binary(c, fast), 'binary identity')
     chk(f'{zlib.crc32(b"123456789"):08X}' == 'CBF43926', 'CRC-32 convention (the probe computes the same)')
-    # --image: the binary's CRC and size decide, whatever the row-format version; a wrong
-    # argument count is usage, not a capture named '--image'
     import contextlib
     import io
     import os
@@ -221,8 +219,6 @@ def main(argv) -> int:
             return 2
         img = open(argv[1], 'rb').read()
         c = Capture(open(argv[2], encoding='ascii', errors='replace').read(), argv[2])
-        # the image is identified by its CRC and size; the capture's ID version is the probe's
-        # row-format version, not part of the binary's identity
         want = (f'{zlib.crc32(img):08X}', len(img))
         print(f'image crc={want[0]} size={want[1]}; capture {c.id}')
         return 0 if c.id and tuple(c.id[1:]) == want else 1

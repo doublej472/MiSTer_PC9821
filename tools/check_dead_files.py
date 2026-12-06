@@ -1,32 +1,9 @@
 #!/usr/bin/env python3
 """Fail when a file under src/ is named by no build system and not accounted for.
 
-WHY THIS EXISTS.  This tree has grown dead sources twice because nothing checks
-for them, and the two surveys that looked both got it wrong in opposite
-directions:
-
-  * A survey reported "56 of 159 non-submodule files under src/ are dead".  It
-    had enumerated the QUARTUS build lists only.  Most of those files are named
-    by verilator/Makefile and by src/system.sv, so deleting them would have
-    broken a build system rather than cleaned up after one.
-  * The prior orphan round (r11) used "named by verilator/Makefile" as proof of
-    life and kept files on that basis.  That Makefile builds z486_mister_sim.sv,
-    whose hierarchy needs sst1_device, sst1_ddr_model and z486_wb_sim_memory -
-    none of which exist anywhere in the tree - so it cannot elaborate, and its
-    naming something proves nothing.
-
-So this checker does not ask "is it built".  It asks "is it accounted for",
-and it makes the difference between the two explicit per entry:
-
-  SHIPPED    named by the Quartus lists that produce the RBF.  Removing one
-             changes the bitstream.
-  SIMULATED  named by a build system that is not the shipped design.  Listed so
-             the set is visible rather than forgotten; not an error.
-  ALLOWED    deliberate, with a reason in ALLOWLIST below.
-  UNKNOWN    named by nothing and not allowed - this is the failure.
-
-The UNKNOWN verdict is the only one that exits non-zero, because a check that
-fires on the known backlog is a check nobody can leave switched on.
+Each file is SHIPPED (named by the Quartus lists that produce the RBF), SIMULATED (named by a
+non-shipping build system; listed, not an error), ALLOWED (ALLOWLIST, with a reason) or UNKNOWN
+(named by nothing: the only verdict that exits non-zero).
 """
 import pathlib
 import re
@@ -35,17 +12,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-# Directories whose files are never compiled Verilog and never need a build list.
-# `src/z486` is also listed by `git ls-files` as the submodule GITLINK itself - a
-# bare path with no trailing slash - so it needs its own exact match.  Without it
-# the checker fails on a clean tree, which is how this was found: the planted-file
-# test in the same run showed the gitlink verdict was not the planted file's.
-SKIP_DIRS = ("src/z486/",)          # pinned submodule: not ours to manage
-SKIP_EXACT = {"src/z486"}            # the submodule entry itself
+SKIP_DIRS = ("src/z486/",)
+SKIP_EXACT = {"src/z486"}
 
-# Every deliberate exception, with the reason.  Keep this short and honest: an
-# entry here is a claim that the file is fine where it is, so a stale entry is
-# worse than no entry.
 ALLOWLIST = {
     "src/opna/LICENSE-SCOPE.md": "licence record for the vendored OPNA; required by the per-directory licence policy",
     "src/opna/jt12/LICENSE": "vendored JT12 licence; must ship with the code it covers",
@@ -55,16 +24,10 @@ ALLOWLIST = {
 }
 
 SRC_EXT = {".sv", ".v", ".vhd", ".vh", ".svh", ".mif", ".hex", ".qip", ".qsys",
-           # extensionless files are considered too: a bare `LICENSE` beside vendored
-           # code is exactly the kind of file that must be ACCOUNTED FOR rather than
-           # silently skipped.  An earlier version of this checker skipped them, which
-           # made two of its own ALLOWLIST entries inert - a stale entry being exactly
-           # the kind of false claim this file exists to prevent.
            "", ".md"}
 
 
 def quartus_live(root: pathlib.Path) -> set:
-    """Files the shipped Quartus project names, walked from its .qsf roots."""
     live, seen, queue = set(), set(), [root / "z486_mister.qsf", root / "sys" / "pll_q17.qip"]
     while queue:
         f = queue.pop(0)
@@ -100,7 +63,6 @@ def quartus_live(root: pathlib.Path) -> set:
 
 
 def verilator_named(root: pathlib.Path) -> set:
-    """Files verilator/Makefile's SOURCES names.  Reported, never trusted."""
     mk = root / "verilator" / "Makefile"
     if not mk.is_file():
         return set()

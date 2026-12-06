@@ -3,27 +3,7 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_EGC_XE10_PACE: the EGC through the REAL pc9821_gvram_arb, pc9821_gvram_share and pc9821_gvram_mem keeps every egcplane shape at or under the Xe10's own NET cost per access (docs/probes/EGCP.TXT, the egcplane probe on the real Xe10 decoded by tools/hwprobe/egcplane/egcplane_decode.py: EGC1400 and EGC0CF0 write rows 0.6-0.8 ns net, so the CPU never waits on an EGC write; EGC3100SP and EGC28F0SP same-page read+write rows 676.9-677.5 ns net) at 80 MHz (base) AND at 50 MHz (the slowest clk_sys the build system offers a base-like build, `--custom --clk-sys-mhz 50`), driven by a CPU model that issues the probe's own loop (body_egc: one word read and/or one word write per row, 80-byte row stride, page 0) with the core's own measured loop-shell time between accesses, and the per-row time is IDENTICAL for 1, 2, 3 and 4 planes enabled through 0x4A0 (FFFE/FFFC/FFF8/FFF0) on every shape, as it is on the machine. It reports each shape's margin against the machine. FAIL-FIRST: an engine that spends 20 extra clk_sys per unit fails the write rows (the CPU starts waiting on posted writes).
 //
-// THE CPU MODEL. egcplane.s's body_egc row is `mov es:[di],ax` (write-only shapes) or
-// `mov ax,es:[di]` ... `mov es:[di],ax` (read+write shapes) inside a shell of plain instructions;
-// the probe's NET number is the row minus a control row with the accesses replaced by register
-// operations (CTRLEW/CTRLER). The shell's length on THIS core is its own capture of the same
-// binary (docs/probes/core/EGCP-core.TXT: the MiSTer at 80 MHz, the plane-parallel engine):
-//   EGCP CTRLEW UNITS=1000 ARTIC=1510 CLK50=245768 PER=245768   -> 307.2 ns/row = 24.6 clk_sys at 80 MHz
-//   EGCP CTRLER UNITS=1000 ARTIC=2064 CLK50=335937 PER=335937   -> 419.9 ns/row = 33.6 clk_sys at 80 MHz
-// The shell runs on z486 at clk_sys, so it is the same number of CLK_SYS at every clock. A
-// write-only row's shell is the nine instructions after the store (add, dec, jnz, mov, cmp, je,
-// cmp, je, mov es); the read+write row's is three after the load (cmp, je, mov es) and the same
-// nine after the store. So the model spends G_W = 24 clk_sys after a write (write-only rows),
-// G_RW1 = 8 after a read's data and G_RW2 = 24 after a write (read+write rows) - each the FLOOR of
-// the capture's share, so the model presents the next access no later than the core would. A
-// store is posted (the shell runs on from the store's presentation; the CPU waits only when the
-// NEXT access is not accepted), a load waits for its data. The NET per row is then
-// (row time - shell time), exactly the probe's row-minus-control, and an EGC that finishes a
-// posted write within the shell costs the CPU nothing - the machine's ~0.7 ns.
-//
-// What it does NOT model: the CPU's instruction fetch and cache, and the GFX2 (gfxbenc2) GROSS
-// rows (EGC3100SP 975 ns/unit, EGC1400 227 ns/unit), whose shells are the Xe10's and are not
-// comparable with this core's shell; the net rows above are the machine's own subtraction.
+// Net costs: docs/probes/EGCP.TXT. The shell is the core's own capture (docs/probes/core/EGCP-core.TXT, 80 MHz: CTRLEW 307.2 ns/row, CTRLER 419.9 ns/row); the model spends G_W = 24 clk_sys after a write, G_RW1 = 8 after a read's data, G_RW2 = 24 after a write, each the floor of the capture's share. The GFX2 gross rows are not modelled.
 
 `default_nettype none
 
@@ -91,22 +71,12 @@ module egc_pace_rig #(
       .dbg_scan_page_q(dbg_scan_page_q));
 
   // ==== STIMULUS ====
-  localparam integer G_W = 24, G_RW1 = 8, G_RW2 = 24;   // the shell, see the header
-  // The load's path OUTSIDE this DUT (z486's load issue and completion, the memory subsystem's
-  // route to the GVRAM), CALIBRATED on the core's own capture of the plane-PARALLEL engine
-  // (docs/probes/core/EGCP-core.TXT):
-  //   EGCP EGC3100SPP1 UNITS=1000 ARTIC=3238 CLK50=527018 PER=527018  -> 238.9 ns net = 19.1 clk_sys at 80 MHz
-  // where this model without it reads 11 clk_sys (137.5 ns) for the same engine - so 8 clk_sys of
-  // every load are the CPU's, and they are added after each load's data so the model's net is the
-  // core's measured net for the engine it was measured on.
+  localparam integer G_W = 24, G_RW1 = 8, G_RW2 = 24;
+  // Load path outside the DUT, calibrated on docs/probes/core/EGCP-core.TXT EGCP EGC3100SPP1: 19.1 clk_sys net at 80 MHz against 11 modelled, so 8 clk_sys per load.
   localparam integer G_RD_PATH = 8;
-  localparam integer ROWS = 64;                         // four of the probe's 16-row sprites
+  localparam integer ROWS = 64;
 
-  // One word access at the row's offset (lane from the offset's bit 1, the 486's byte enables).
-  // Returns the cycle the access was presented and, for a load, the cycle its data arrived.
-  // Called at a negedge (the caller's wait_until ends on one); the access is presented there, so
-  // the shell's cycles and the access's own are not double-counted. The CPU's accept gap: a new
-  // access is never presented in the cycle the previous one's valid was released.
+
   integer last_drop = -1;
   task automatic cpu_acc(input wr, input [14:0] off, output integer t_pres, output integer t_done);
     begin
@@ -114,7 +84,7 @@ module egc_pace_rig #(
       win_offset = {off[14:2], 2'b00};
       win_plane  = 2'd0;
       cpu_be     = off[1] ? 4'b1100 : 4'b0011;
-      cpu_din    = 32'hFFFF_FFFF;          // body_egc's `mov ax, 0xFFFF`
+      cpu_din    = 32'hFFFF_FFFF;
       cpu_write  = wr;
       cpu_valid  = 1'b1;
       t_pres = cyc;
@@ -132,7 +102,7 @@ module egc_pace_rig #(
     end
   endtask
 
-  // One shape: program the EGC (egcplane.s EGCROW: mask FFFF, leng 000F) and time ROWS rows.
+
   task automatic run_shape(input [15:0] access, input [15:0] fgbg, input [15:0] ope,
                            input [15:0] fg, input [15:0] sft, input rw, output integer cycles);
     integer r, t0, tp, td, next;
@@ -167,13 +137,7 @@ module egc_pace_rig #(
     end
   endtask
 
-  // A posted write's DRAIN: from its presentation to the engine's return to S_IDLE (where it can
-  // take the next access), the longest seen in the shape. Reported beside the shell it hides in.
-  // It is NOT plane-flat inside the engine, in this engine or the parallel one before it: four
-  // enabled planes make a 16-bit unit's two columns full words, which go out as ONE posted
-  // two-column request, while fewer planes go out as two single-column requests that each wait
-  // for their completion - a few clk_sys longer, and entirely inside the shell, so the CPU's time
-  // (what the machine's flat rows measure) is identical, which is what the flatness check asserts.
+
   reg     drain_on = 1'b0;
   integer drain_t0 = 0, drain_max = 0;
   always @(posedge clk) begin
@@ -186,10 +150,9 @@ module egc_pace_rig #(
   end
 
   // ==== CHECKS ====
-  // The machine's net ns per row (docs/probes/EGCP.TXT through egcplane_decode.py), the
-  // strictest of the four plane counts for each shape.
-  localparam real XE_W_NET  = 0.6;     // EGC1400 / EGC0CF0: 0.6-0.8 ns net
-  localparam real XE_RW_NET = 676.9;   // EGC3100SP 676.9-677.5, EGC28F0SP 676.9-677.5 ns net
+  // Machine net ns per row: docs/probes/EGCP.TXT through egcplane_decode.py, strictest plane count per shape.
+  localparam real XE_W_NET  = 0.6;
+  localparam real XE_RW_NET = 676.9;
   task automatic shape(input [8*12-1:0] name, input [15:0] fgbg, input [15:0] ope,
                        input [15:0] fg, input [15:0] sft, input rw);
     integer np, c, c1;
@@ -224,7 +187,7 @@ module egc_pace_rig #(
     repeat (8) @(posedge clk);
     reset = 1'b0;
     repeat (60) @(posedge clk);
-    // egcplane.s: EGCSHAPE <name>, fgbg, ope, fg, sft, rw
+
     shape("EGC1400",   16'h40FF, 16'h1400, 16'h0009, 16'h0000, 1'b0);
     shape("EGC0CF0",   16'h00FF, 16'h0CF0, 16'h0009, 16'h0000, 1'b0);
     shape("EGC3100SP", 16'h00FF, 16'h3100, 16'h0009, 16'h0000, 1'b1);

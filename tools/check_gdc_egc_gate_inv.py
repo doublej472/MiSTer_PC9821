@@ -1,39 +1,18 @@
 #!/usr/bin/env python3
-"""check_gdc_egc_gate_inv.py -- prove the EGC memory gate (opt-video VID-1) is a TRUE PIPELINE
-RELOCATE, by induction/equivalence over the REAL pc9821_crtc and pc9821_grcg.
+"""check_gdc_egc_gate_inv.py -- prove the EGC memory gate (opt-video VID-1) is a true pipeline
+relocate, by induction/equivalence over the real pc9821_crtc and pc9821_grcg.
 
-`pc9821_system`'s `gdc_egc_mem_gate` used to be the combinational `gdc_egc_gate && mem_grcg_expand`
-(pc9821_crtc's FF2 num-2 latch AND pc9821_grcg's 0x7C bit 7), which launched the only
-`u_crtc`-launched GVRAM-M10K cone in the census (docs/timing.md). It is now the register
-pc9821_egc_mem_gate, loaded from BOTH sources' NEXT state. The proof has four parts:
+`gdc_egc_mem_gate` in pc9821_system (docs/timing.md) is the register pc9821_egc_mem_gate, loaded
+from the next state of pc9821_crtc's mode2_egc and pc9821_grcg's mode[7]. Four parts:
 
- 1. EQUIVALENCE, pc9821_crtc vs its pre-change text at BASE: the rewritten module keeps every
-    register - mode2_egc above all - and every output. The new next-state export is demoted to an
-    internal wire for the match, so this proves the changed register's next state is the OLD one.
- 2. EQUIVALENCE, pc9821_grcg vs BASE, the same way: the mode register is unchanged.
- 3. INDUCTION: pc9821_crtc's exported `gfx_egc_gate_nx` IS mode2_egc's next state, and
-    pc9821_grcg's exported `expand_gate_nx` IS mode[7]'s next state, in every reachable cycle from
-    a reset with every input free.
- 4. LEMMA: pc9821_egc_mem_gate's register, loaded from the two exports, equals the combinational
-    AND in every cycle.
+ 1. EQUIVALENCE, pc9821_crtc vs its text at BASE (the new next-state export demoted to a wire).
+ 2. EQUIVALENCE, pc9821_grcg vs BASE, the same way.
+ 3. INDUCTION: `gfx_egc_gate_nx` is mode2_egc's next state and `expand_gate_nx` is mode[7]'s, from
+    reset with every input free (pc9821_text_mem is a stub with free outputs).
+ 4. LEMMA: the gate register loaded from the two exports equals the combinational AND in every cycle.
 
-Together: the sources behave exactly as before (1,2), the exports are their next states (3), and
-the gate register is loaded from those exports (4) - so gate(t) == mode2_egc(t) && mode[7](t) for
-every cycle after reset, i.e. the value a consumer reads is bit-identical to the pre-change
-combinational gate. No request or draw can observe a different owner, and the flop cuts the cone.
-
-Properties are pasted into COPIES (the tree is never edited). In the induction (3) pc9821_crtc's
-one submodule, pc9821_text_mem, is a stub built from its port list with FREE outputs - a superset of
-the real RAM, so the proof covers every value it could return; the equivalence (1) reads the real
-pc9821_text_mem / pc9821_dpram on both sides.
-
-Parts 3 and 4 hold on the working tree and alone give gate(t) == mode2_egc(t) && mode[7](t): they
-are the default run. Parts 1 and 2 compare against the pre-cut revision BASE, so they are a record
-of the cut, valid only until either module next changes; `--history` runs them, and exits 2 (SKIP)
-in a clone without BASE.
-
---selftest plants defects that must each make a proof FAIL (the equivalence plants only with
---history).
+Parts 3 and 4 are the default run. Parts 1 and 2 (`--history`) need BASE and exit 2 (SKIP) without it.
+--selftest plants defects that must each make a proof FAIL (equivalence plants only with --history).
 
   python3 tools/check_gdc_egc_gate_inv.py [--selftest] [--history]
 """
@@ -44,7 +23,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import iobus_formal  # noqa: E402  (its comment-aware port-list stub)
+import iobus_formal  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CRTC = "src/pc9821/video/pc9821_crtc.sv"
@@ -52,7 +31,7 @@ GRCG = "src/pc9821/video/pc9821_grcg.sv"
 MOD = "src/pc9821/video/pc9821_egc_mem_gate.sv"
 TMEM = "src/pc9821/core/pc9821_text_mem.sv"
 DPRAM = "src/pc9821/common/pc9821_dpram.sv"
-BASE = "13340f1b"   # the tree before VID-1
+BASE = "13340f1b"
 
 CRTC_PROP = r"""
   // ---- check_gdc_egc_gate_inv.py (pasted into a copy; never in the tree) ----
@@ -85,26 +64,20 @@ module geg_lemma(input wire clk, input wire reset, input wire ew, input wire eb,
 endmodule
 """
 
-# (anchor, replacement) on the working tree's text; the base-equivalence proof must FAIL.
 CRTC_EQUIV_PLANTS = [
-    # the reset term inverted (the register clears on the wrong phase)
     ("wire mode2_egc_nx = (!rst_n_sys) ? 1'b0 : ((mode2_egc_wr && mode2_wren) ? io_din[0] : mode2_egc);",
      "wire mode2_egc_nx = (rst_n_sys) ? 1'b0 : ((mode2_egc_wr && mode2_wren) ? io_din[0] : mode2_egc);"),
 ]
 CRTC_PLANTS = [
-    # the export is the register's current value, not its next state
     ("assign gfx_egc_gate_nx = mode2_egc_nx;", "assign gfx_egc_gate_nx = mode2_egc;"),
 ]
 GRCG_PLANTS = [
-    # the export is not the mode register's next state (the current value)
     ("assign expand_gate_nx = reset ? 1'b0\n                        : ((port_we && (port_addr == 8'h7C)) ? port_din[7] : mode[7]);",
      "assign expand_gate_nx = mode[7];"),
-    # the 0x7C address decode checks the wrong port (a 0x7E write would move mode[7]'s next state)
     ("(port_we && (port_addr == 8'h7C)) ? port_din[7] : mode[7]",
      "(port_we && (port_addr == 8'h7E)) ? port_din[7] : mode[7]"),
 ]
 LEMMA_PLANTS = [
-    # the plain lagged register (the report's mutant)
     ("else       gate_q <= egc_gate_nx & grcg_expand_nx;",
      "else       gate_q <= egc_gate & grcg_expand;"),
 ]
@@ -154,8 +127,6 @@ def prove_crtc(plant=None):
     crtc = apply_plant(open(os.path.join(REPO, CRTC)).read(), plant, CRTC)
     k = crtc.rindex("endmodule")
     crtc = strip_initial(crtc[:k]) + CRTC_PROP + crtc[k:]
-    # the text RAM is a stub built from pc9821_text_mem's port list, its outputs FREE (a superset
-    # of the real RAM): mapping its 16K-word array into the SAT model needs tens of GB
     text = crtc + "\n" + iobus_formal.port_stub(TMEM, "pc9821_text_mem")
     return yosys(text, INDUCT % ("pc9821_crtc", "rst_n_sys", "0"))
 
@@ -173,8 +144,6 @@ def prove_lemma(plant=None):
 
 
 def demote(src, expr):
-    """Take the new next-state export out of the port list and make it an internal wire, so the
-    equivalence flow sees one port list on both sides."""
     src = re.sub(r"\n\s*output wire %s," % re.escape(expr), "", src, count=1)
     return src.replace("  assign %s = " % expr, "  wire %s = " % expr, 1)
 
@@ -247,19 +216,23 @@ def main():
     if selftest:
         if history:
             for p in CRTC_EQUIV_PLANTS:
-                pok, _ = prove_equiv(CRTC, p)
+                pok, plog = prove_equiv(CRTC, p)
+                pok = pok or "proof did fail" not in plog
                 print("  crtc-equiv plant %s: %s" % ("NOT caught" if pok else "caught", p[1].strip()[:64]))
                 bad += pok
         for p in CRTC_PLANTS:
-            pok, _ = prove_crtc(p)
+            pok, plog = prove_crtc(p)
+            pok = pok or "proof did fail" not in plog
             print("  crtc plant %s: %s" % ("NOT caught" if pok else "caught", p[1].strip()[:64]))
             bad += pok
         for p in GRCG_PLANTS:
-            pok, _ = prove_grcg(p)
+            pok, plog = prove_grcg(p)
+            pok = pok or "proof did fail" not in plog
             print("  grcg plant %s: %s" % ("NOT caught" if pok else "caught", p[1].strip()[:64]))
             bad += pok
         for p in LEMMA_PLANTS:
-            pok, _ = prove_lemma(p)
+            pok, plog = prove_lemma(p)
+            pok = pok or "proof did fail" not in plog
             print("  lemma plant %s: %s" % ("NOT caught" if pok else "caught", p[1].strip()[:64]))
             bad += pok
         print("check_gdc_egc_gate_inv: selftest %s" % ("FAIL" if bad else "PASS"))

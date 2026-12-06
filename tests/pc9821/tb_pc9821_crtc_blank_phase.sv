@@ -1,25 +1,11 @@
-// tb_pc9821_crtc_blank_phase - GDC status bit 6 rises at the VSYNC fall, as on the Xe10.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_CRTC_BLANK_PHASE: GDC status bit 6 (the per-line blank) sits where the Xe10 puts it against bit 5 (VSYNC): polled the way XE10Y /K3M polls port 0x60 (2048 reads from the VSYNC rise, decoded into runs of the two bits as xe10t_decode.py's hbl_decode does), the first poll with bit 5 clear after the VSYNC pulse already reads bit 6 set (the blank rises 0.000 of a line after the VSYNC fall), bit 6 is high 0.21-0.27 of a line, and it rises once per line, never 0.76 of a line after the fall as the blank over the dots after the active window did.
 
-// ---- where the expectation comes from ----
-//   The machine, XE10Y /K3M HBL (tools/hwprobe/xe10t/sec_kit3.inc k3_hbl: wait for bit 5 low,
-//   then its rise, then 2048 `in al, dx` into a buffer, printed as `<state><polls>` runs with
-//   state = bit 6 * 2 + bit 5):
-//     docs/probes/XE10Y-XE10-K3M.TXT:38 `319,157,317,157,218,056` - the last VSYNC run (1) is
-//       followed at once by a blank-only run (2): bit 6 rises in the poll bit 5 falls in; the
-//       blank runs are 17-18 polls of a 74-75 poll line (0.23-0.24);
-//     docs/probes/XE10Y-XE10-K3M.TXT:39 `313,138,212,037` - the graphics GDC (0xA0, the same
-//       o_stat_blank) the same, 12-13 of 50 (0.24-0.26);
-//     docs/probes/XE10Y-XE10-K3M2.TXT:38-39 and docs/probes/XE10Y-XE10-RUN3-KATA.TXT:38-39 repeat
-//       both (xe10t_decode: blank high 0.24, 0.000 of a line after the VSYNC fall).
-//   The duty window 0.21-0.27 spans the captures' 0.23-0.26 with a poll of quantisation.
-// FAIL-FIRST: before the fix bit 6 was ~h_active (the 208 dots after the active 640), so the
-// first blank rise came 0.76 of a line after the VSYNC fall
-// (docs/probes/core/XE10Y-CORE-xt-3409ab24-s3-XE10-K3M.TXT:38 `318,054,217`).
+//   Expected: docs/probes/XE10Y-XE10-K3M.TXT:38-39 (also XE10Y-XE10-K3M2.TXT:38-39, XE10Y-XE10-RUN3-KATA.TXT:38-39): bit 6 rises in the poll bit 5 falls in,
+//   a blank run is 0.23-0.26 of a line.
 
 `default_nettype none
 
@@ -30,30 +16,29 @@ module tb_pc9821_crtc_blank_phase;
   reg rst_n_sys = 0;
 
   reg        io_wr = 0;
-  reg  [7:0] io_addr = 8'h60;   // the master GDC's status port
+  reg  [7:0] io_addr = 8'h60;
   reg  [7:0] io_din = 0;
   wire [7:0] io_dout;
 
   // ==== DUT ====
   pc9821_crtc dut (
-      .crt31k(1'b0),      // 0x09A8 bit 0 clear: the 24 kHz range the captures ran in
+      .crt31k(1'b0),
       .gfx_win_on(1'b0),
       .clk_sys(clk_sys),
       .rst_n_sys(rst_n_sys),
       .rst_n_vid(rst_n_sys),
-      .pixel_ce(1'b1),    // one dot per clk_sys: 848 clk_sys per default line
+      .pixel_ce(1'b1),
       .io_wr(io_wr),
       .io_addr(io_addr),
       .io_din(io_din),
       .io_dout(io_dout)
   );
 
-  // One poll every POLL clk_sys: 77 polls per line, the machine's 74 (0x60) in grain.
   localparam integer POLL = 11;
   localparam integer NPOLL = 2048;
 
   integer errors = 0, checks = 0;
-  reg [1:0] smp [0:NPOLL-1];   // {bit 6, bit 5}
+  reg [1:0] smp [0:NPOLL-1];
   integer i, j, guard;
   integer vfall, nrises, first_rise, after_fall, last_rise, sum_per, nper;
   integer hrun, sum_hrun, nhrun;
@@ -74,8 +59,7 @@ module tb_pc9821_crtc_blank_phase;
   initial begin
     repeat (4) @(negedge clk_sys);
     rst_n_sys = 1;
-    repeat (848 * 440 + 100) @(negedge clk_sys);   // one whole frame first
-    // k3_hbl: bit 5 low, then its rise
+    repeat (848 * 440 + 100) @(negedge clk_sys);
     guard = 0;
     while (io_dout[5] && guard < 848 * 440) begin @(negedge clk_sys); guard = guard + 1; end
     while (!io_dout[5] && guard < 2 * 848 * 440) begin @(negedge clk_sys); guard = guard + 1; end
@@ -105,9 +89,7 @@ module tb_pc9821_crtc_blank_phase;
     $display("polls %0d: VSYNC fall at poll %0d, first blank rise after it %0d, %0d rises, line %0f polls, blank high %0f of a line",
              NPOLL, vfall, after_fall, nrises, period, high_frac);
     expect_range("a VSYNC fall inside the polls", (vfall > 0) ? 1 : 0, 1, 1);
-    // phase 0.000 after the VSYNC fall: the blank rises in the poll VSYNC falls in
     expect_range("blank rise - VSYNC fall (polls)", after_fall - vfall, 0, 0);
-    // one rise per line: 2048 polls of a 77-poll line
     expect_range("bit-6 rises", nrises, 25, 27);
     expect_range("blank high x1000 of a line", $rtoi(high_frac * 1000.0), 210, 270);
 

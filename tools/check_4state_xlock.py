@@ -68,14 +68,10 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 TB_DIR = ROOT / "tests/pc9821"
 Z486, X87 = ROOT / "src/z486", ROOT / "src/z486/x87"
 
-# iverilog needs both an elaborator and its runtime; naming only the first would report
-# a missing simulator as a bench failure.
 IVERILOG, VVP = "iverilog", "vvp"
 
 BUILD_TIMEOUT, RUN_TIMEOUT = 300, 120
 
-# The six benches the audit named. `registers` is what the bench's own X assertions
-# CAN see -- not what its claim mentions, which is the distinction the report carries.
 COVERS: dict[str, dict] = {
     "audio_volume_x": {
         "mutations": [
@@ -135,14 +131,12 @@ COVERS: dict[str, dict] = {
     },
 }
 
-# Named, with the reason, so a reader of `--list` sees the uncovered case instead of
-# finding five out of six and assuming the sixth is run somewhere else.
 UNCOVERED: dict[str, str] = {
     "system_reset_seed": (
         "pc9821_system still does not elaborate in iverilog, but NOT for the two reasons "
-        "this bench once listed: those are fixed (pc9821_dmac.sv:556 (dout_comb = 8'hFF;) is now a "
+        "this bench once listed: those are fixed (pc9821_dmac.sv:354 (dout_comb = 8'hFF;) is now a "
         "legal l-value, and its iobus sibling "
-        "src/pc9821/core/pc9821_iobus.sv:475 (assign dbg_itf_stage = itf_stage;) now "
+        "src/pc9821/core/pc9821_iobus.sv:252 (assign dbg_itf_stage = itf_stage;) now "
         "follows its declaration). What iverilog reports FIRST is a frozen file: "
         "src/opna/jt12/hdl/jt12_top.v labels two generate blocks `gen_adpcm` "
         "(use_adpcm==1 and use_adpcm==2), which iverilog rejects even "
@@ -155,12 +149,9 @@ UNCOVERED: dict[str, str] = {
 
 MARKER_RE_CACHE: dict[str, str] = {}
 
-# The three outcomes of a build+run, kept apart because they are not the same evidence.
-# A mutant that iverilog REJECTS never ran, so "the run failed" cannot be concluded from
-# it; only RUN_FAIL is a caught ablation. This is the distinction F2 asked for.
-RUN_PASS = "pass"          # built, ran, printed the marker alone on a line, exited 0
-RUN_FAIL = "fail"          # built and ran, and the 4-state run did not pass -- a CATCH
-BUILD_FAIL = "build-fail"  # iverilog rejected it, or the bench cannot be built at all
+RUN_PASS = "pass"
+RUN_FAIL = "fail"
+BUILD_FAIL = "build-fail"
 
 
 def load_manifest() -> dict:
@@ -205,8 +196,6 @@ def build_and_run(name: str, manifest: dict, workdir: pathlib.Path, override: di
     except subprocess.TimeoutExpired:
         return BUILD_FAIL, f"iverilog timed out after {BUILD_TIMEOUT}s"
     log = built.stdout + built.stderr
-    # iverilog's own warnings (a 'sorry:' about an unsupported construct, a static-init
-    # note) are not the verdict; only its exit status is.
     if built.returncode != 0:
         return BUILD_FAIL, "iverilog failed:\n" + "\n".join(
             ln for ln in log.splitlines() if "warning:" not in ln and "sorry:" not in ln)[:4000]
@@ -215,8 +204,6 @@ def build_and_run(name: str, manifest: dict, workdir: pathlib.Path, override: di
         ran = subprocess.run([VVP, str(out)], cwd=workdir, capture_output=True, text=True,
                              timeout=RUN_TIMEOUT)
     except subprocess.TimeoutExpired:
-        # It BUILT and then did not finish: for a bench, not a pass. (An X-locked run can
-        # hang, which is a real failure of the run, not of the elaborator.)
         return RUN_FAIL, f"vvp timed out after {RUN_TIMEOUT}s (an X-locked run can hang)"
 
     log = ran.stdout + ran.stderr
@@ -303,7 +290,6 @@ def main() -> int:
         return 1
 
     if not (which(IVERILOG) and which(VVP)):
-        # Never a silent skip: the six benches' X-lock claim then has NO run behind it.
         print(f"{IVERILOG}/{VVP} is not installed, so the 4-state X-lock claims of "
               f"{', '.join(sorted(COVERS))} have no backing run on this host. Install "
               f"Icarus Verilog (or run these six by hand on a host that has it); the "

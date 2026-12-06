@@ -367,14 +367,16 @@ always @* begin
         f2[0] = update_carry ? cf_cand : flags[0];
 
         // Special handling for decimal adjust instructions
+        // DAA / DAS keep OF = the overflow of AL plus / minus the correction
+        // (of_arith with the correction as its operand): a real Am486DX4 sets
+        // it so in every trial (PC-9821 core docs/probes/CPUEDGE-XE10.TXT,
+        // rows I-DAA and I-DAS); the Intel486 PRM leaves it undefined.
         if (op == ALU_DAA) begin
             f2[4]  = daa_low_adj;
             f2[0]  = daa_high_adj || daa_low_carry;  // CF includes carry from +6
-            f2[11] = 1'b0;
         end else if (op == ALU_DAS) begin
             f2[4]  = daa_low_adj;
             f2[0]  = daa_high_adj || das_low_borrow;  // CF includes borrow from -6
-            f2[11] = 1'b0;
         end else if (op == ALU_AAA || op == ALU_AAS) begin
             f2[4]  = aaa_cond;
             f2[0]  = aaa_cond;

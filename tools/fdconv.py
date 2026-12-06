@@ -3,81 +3,15 @@
 the core does not mount) into one it does: a raw .hdm when the disk is a plain uniform one of a
 size the core knows, else a D88.
 
-WHAT THE CORE READS (docs/user/images.md "Formats"): D88, raw images whose file size picks the
-layout, and an FDI whose header is a whole number of 512-byte blocks and whose sectors are 256,
-512 or 1024 bytes on a 2DD/2HD/1.44 MB type (pc9821_fdd_media.sv's FDI header section). Every
-other FDI, and everything else, is converted here; an FDI the core mounts converts too. The input format is recognised from the file's
-contents, never its name. Each reader below follows NP2kai's (the project's software
-reference), cited per format:
-
-  VIRTUAL98 FDD (.fdd with a header; NP2kai diskimage/fd/fdd_vfdd.c fdd_set_vfdd, layout
-    fdd_head_vfdd.h). verID "VFD1.00" or "VFD1.01" (8 bytes, NUL-terminated), memo[128],
-    write_protect (LE16), spdrv (LE16), dmy[80] = 220 bytes; then _VFDD_ID id[160][26], 12
-    bytes each: C H R N D DDAM flMF flHD and dataPoint (LE32). Entry [t][i] is slot i of
-    physical track t = cylinder * 2 + head (fdd_read_vfdd seeks `trk = (fdc.treg[fdc.us] << 1)
-    + fdc.hd` and searches id[trk][i].R); C = 0xFF is no sector. A dataPoint of 0 or
-    0xFFFFFFFF means a sector filled with its D byte (`FillMemory(fdc.buf, secsize, ...D)`);
-    otherwise 128 << N bytes are read from it. The medium is 2HD when id[0][0].flHD is set,
-    1.44 MB (rpm 1) when id[0][17] has flMF == 1 and flHD == 1, else 2DD. The special-read
-    data of spdrv is not used by NP2kai's reader either and is not carried.
-  FDI (Anex86; NP2kai diskimage/fd/fdd_xdf.c fdd_set_fdi). A 32-byte header of LE32 fields:
-    dummy, fddtype, headersize, fddsize, sectorsize, sectors, surfaces, cylinders; NP2kai
-    accepts a power-of-two sector size of 128..16384, 1..255 sectors, surfaces == 2,
-    1..127 cylinders, and a file of exactly headersize + the data. The data is raw, cylinder
-    by cylinder, head 0 then 1, sectors 1..n. fddtype & 0xF0: 0x10/0x70/0xF0 2DD, 0x30/0xB0
-    1.44 MB, 0x50/0xD0 2D, 0x90 2HD.
-  NFD r0 (T98-Next; NP2kai diskimage/fd/fdd_nfd.c fdd_set_nfd, layout fdd_head_nfd.h).
-    "T98FDDIMAGE.R0\\0", comment[0x100], dwHeadSize (LE32 at 0x110), flProtect (0x114), byHead
-    (0x115, 1 or 2), then NFD_SECT_ID si[163][26] at 0x120, 16 bytes each: C H R N flMFM
-    flDDAM byStatus ST0 ST1 ST2 byPDA. Slot [t][i] is physical track t = C*2+H (the
-    reader's "NFDのトラック番号はC/Hの物理スロット"); C = 0xFF is no sector. The data starts at
-    dwHeadSize and runs through the table in order, 128 << N bytes per present sector.
-  NFD r1. "T98FDDIMAGE.R1\\0", the same first 0x116 bytes, dwTrackHead[164] at 0x120 (the file
-    offset of each physical track's info, 0 = no track), dwAddInfo at 0x3B0 (must be 0). At a
-    track's offset: wSector, wDiag (LE16, a 16-byte NFD_TRACK_ID1), then wSector 16-byte
-    NFD_SECT_ID1 (C H R N flMFM flDDAM byStatus ST0 ST1 ST2 byRetry byPDA) and wDiag 16-byte
-    NFD_DIAG_ID1 (Cmd C H R N byStatus ST0 ST1 ST2 byRetry dwDataLen byPDA). The data starts at
-    dwHeadSize; tracks follow in the order of their info offsets (the reader sorts them:
-    "データ部はトラック情報がヘッダに格納された物理順に並ぶ"); within a track each sector holds
-    (byRetry + 1) copies of 128 << N bytes, then each special-read entry (byRetry + 1) copies
-    of dwDataLen bytes.
-  D88 (also accepted, to make a raw .hdm of a plain D88; NP2kai fdd/d88head.h and
-    diskimage/fd/fdd_head_d88.h). A 0x2B0-byte header: name[17], reserved[9], protect (0x1A,
-    bit 4), fd_type (0x1B: 0x00 2D, 0x10 2DD, 0x20 2HD), fd_size (LE32 0x1C), trackp[164]
-    (LE32 0x20, 0 = no track, index C*2+H); each track a run of a 16-byte _D88SEC (c h r n,
-    sectors LE16, mfm_flg 0x00 MFM / 0x40 FM, del_flg 0x10 deleted, stat, 5 reserved,
-    rpm_flg at +13, size LE16 at +14) and its data.
-
-WHAT A D88 CAN HOLD. Per sector: its ID (C H R N), MFM/FM, deleted mark, the BIOS result code
-(stat, which NP2kai's D88 read returns as the result: fdd_read_d88 `fddlasterror = p->stat;`,
-as its NFD read returns byStatus: fdd_read_nfd `fddlasterror = id->byStatus;`), and ONE copy
-of the data, in the track's own sector order. One medium per disk. A 1.44 MB disk is written
-as fd_type 0x21 with rpm_flg 1 in every sector: NP2kai's rpmcheck accepts a 2HD sector at rpm 1
-only when the type's minor nibble is non-zero and the sector's rpm_flg is 1 (fdd_d88.c
-rpmcheck). NOT representable, so DROPPED, and a conversion that would drop any of it is
-refused unless --lossy is given (the message lists what): an NFD r1 sector's retry copies
-(byRetry > 0, weak-bit protection: only the first copy is kept), its special-read entries
-(wDiag > 0), the ST0/ST1/ST2 bytes of a sector whose status is not 0 (the status itself is
-kept), sectors of a second medium on one disk, and tracks past the D88's 164.
-
-RAW .hdm. Written only when it is lossless: every track 0..T-1 present, each the same sector
-count and size, IDs C = cylinder, H = head, R = 1..n, all MFM, none deleted, status 0, and the
-size one the core reads as a raw image (docs/user/images.md's list). Otherwise .hdm is refused;
-.d88 works. With no OUT the output is SRC's name with .hdm when lossless, else .d88.
-
-SAFETY. The input is only read. The output is written to a temporary name beside it, read back
-with this tool's own D88/raw reader and compared sector by sector with the source, and only
-then renamed into place. An output that is the input (or a link to it) is refused, even with
---force; an existing output is kept unless --force.
+The input format is recognised from the file's contents. Each reader follows NP2kai's; the
+layouts and what a D88 can hold: docs/floppy-formats.md. The input is only read; the output is
+read back and compared sector by sector before it is renamed into place.
 
 Usage:
   tools/fdconv.py SRC [OUT.hdm | OUT.d88] [--lossy] [--force]
   tools/fdconv.py --info SRC [SRC...]       # the format, medium, layout, what would be dropped
   tools/fdconv.py --batch DIR [--lossy]     # every convertible image under DIR
   tools/fdconv.py --selftest                # synthetic images of each format round-trip
-
-It runs on a computer (Python 3.9 or later); the image it writes is then copied to the SD card.
-The batch mode converts a whole folder of images at once, and is safe to re-run.
 """
 
 from __future__ import annotations
@@ -89,11 +23,10 @@ import sys
 import tempfile
 
 D88_TRACKS = 164
-D88_HEADER = 0x20 + 4 * D88_TRACKS          # 0x2B0
-# the core's D88 extent bound (src/pc9821/storage/pc9821_fdd_media.sv D88_MAX_EXTENT)
+D88_HEADER = 0x20 + 4 * D88_TRACKS
 D88_MAX_EXTENT = 2_000_000
+D88_SCAN = 40
 
-# the raw sizes the core reads (docs/user/images.md "Raw floppy sizes"): (cylinders, sectors, N, medium, rpm)
 RAW_LAYOUTS = [
     (77, 8, 3, "2HD", 0), (78, 8, 3, "2HD", 0), (79, 8, 3, "2HD", 0), (80, 8, 3, "2HD", 0),
     (80, 15, 2, "2HD", 0), (80, 18, 2, "2HD", 1), (80, 21, 2, "2HD", 1),
@@ -117,14 +50,16 @@ class FormatError(Exception):
 
 
 class Sector:
-    __slots__ = ("c", "h", "r", "n", "data", "mfm", "ddam", "stat")
+    __slots__ = ("c", "h", "r", "n", "data", "mfm", "ddam", "stat", "rpm")
 
-    def __init__(self, c, h, r, n, data, mfm=True, ddam=False, stat=0):
+    def __init__(self, c, h, r, n, data, mfm=True, ddam=False, stat=0, rpm=None):
         self.c, self.h, self.r, self.n = c, h, r, n
         self.data, self.mfm, self.ddam, self.stat = data, mfm, ddam, stat
+        self.rpm = rpm   # the sector's rpm_flg; None = the disk's (set by Disk.add)
 
     def key(self):
-        return (self.c, self.h, self.r, self.n, self.data, self.mfm, self.ddam, self.stat)
+        return (self.c, self.h, self.r, self.n, self.data, self.mfm, self.ddam, self.stat,
+                self.rpm)
 
 
 class Disk:
@@ -133,10 +68,12 @@ class Disk:
     def __init__(self, fmt, media, rpm=0, protect=False):
         self.fmt, self.media, self.rpm, self.protect = fmt, media, rpm, protect
         self.tracks: dict[int, list[Sector]] = {}
-        self.losses: list[str] = []      # what a D88 cannot hold (refused without --lossy)
+        self.losses: list[str] = []
         self.notes: list[str] = []
 
     def add(self, trk, sec):
+        if sec.rpm is None:
+            sec.rpm = self.rpm
         self.tracks.setdefault(trk, []).append(sec)
 
     def nsectors(self):
@@ -156,7 +93,6 @@ def _need(buf, off, size, what):
     return buf[off:off + size]
 
 
-# ----------------------------------------------------------------------------- readers
 
 def read_vfdd(buf):
     if len(buf) < VFDD_HEADERSIZE or buf[:8] not in VFDD_IDS:
@@ -204,6 +140,9 @@ def read_fdi(buf):
         raise FormatError("FDI fddtype 0x%X is not one NP2kai accepts" % fddtype)
     n = ss.bit_length() - 8
     disk = Disk("FDI", media, rpm)
+    if media == "2D":
+        disk.notes.append("a 2D disk: the D88 is type 0x00, which the core mounts but reads "
+                          "cylinder 0 only")
     off = hsize
     for c in range(cyls):
         for h in range(heads):
@@ -268,18 +207,26 @@ def read_nfd0(buf):
         size = secsize(n)
         data = _need(buf, off, size, "NFD sector C%d H%d R%d" % (c, h, r))
         off += size
-        disk.add(t, Sector(c, h, r, n, data, bool(mfm), bool(ddam), st))
-        _nfd_losses(disk, t, r, st, (st0, st1, st2), pda, media, rpm)
+        sec = Sector(c, h, r, n, data, bool(mfm), bool(ddam), st)
+        disk.add(t, sec)
+        _nfd_losses(disk, sec, t, r, st, (st0, st1, st2), pda, media, rpm)
     if off != len(buf):
         disk.notes.append("%d bytes after the last sector's data are ignored" % (len(buf) - off))
     return disk
 
 
-def _nfd_losses(disk, t, r, st, sts, pda, media, rpm):
+def _nfd_losses(disk, sec, t, r, st, sts, pda, media, rpm):
     if st and any(sts):
         disk.losses.append("track %d R%d: status 0x%02X is kept, its ST0/ST1/ST2 %02X %02X %02X "
                            "are dropped" % ((t, r, st) + tuple(sts)))
-    if pda and PDA_MEDIA.get(pda) != (media, rpm):
+    other = PDA_MEDIA.get(pda)
+    if pda and other != (media, rpm) and other and other[0] == media == "2HD":
+        sec.rpm = other[1]
+        note = "a 1.2 MB and a 1.44 MB sector share the disk: each keeps its own rpm_flg in a " \
+               "type 0x21 D88"
+        if note not in disk.notes:
+            disk.notes.append(note)
+    elif pda and other != (media, rpm):
         disk.losses.append("track %d R%d is a PDA 0x%02X sector on a %s disk (a D88 has one "
                            "medium; NP2kai's reader never matches it either)" % (t, r, pda, media))
 
@@ -319,12 +266,13 @@ def read_nfd1(buf):
             size = secsize(n)
             data = _need(buf, off, size * (retry + 1), "NFD r1 sector C%d H%d R%d" % (c, h, r))
             off += size * (retry + 1)
-            disk.add(t, Sector(c, h, r, n, data[:size], bool(mfm), bool(ddam), st))
+            sec = Sector(c, h, r, n, data[:size], bool(mfm), bool(ddam), st)
+            disk.add(t, sec)
             if retry and any(data[k * size:(k + 1) * size] != data[:size]
                              for k in range(1, retry + 1)):
                 disk.losses.append("track %d R%d: %d retry copies that differ from the first "
                                    "are dropped (only the first copy is kept)" % (t, r, retry))
-            _nfd_losses(disk, t, r, st, (st0, st1, st2), pda, media, rpm)
+            _nfd_losses(disk, sec, t, r, st, (st0, st1, st2), pda, media, rpm)
         for (cmd, c, h, r, n, st, st0, st1, st2, retry, dlen, pda) in diags:
             if not dlen or dlen > 0x8000:
                 raise FormatError("NFD r1 track %d: special-read length %d" % (t, dlen))
@@ -360,10 +308,8 @@ def read_d88(buf):
             size = struct.unpack_from("<H", buf, pos + 14)[0]
             count = nsec if count is None else count
             data = _need(buf, pos + 16, size, "D88 track %d sector %d" % (t, k))
-            disk.add(t, Sector(c, h, r, n, data, not (mfm & 0x40), bool(ddam & 0x10), st))
-            if rpm and buf[pos + 13] != 1:
-                disk.losses.append("track %d R%d: rpm_flg %d on a 1.44 MB disk"
-                                   % (t, r, buf[pos + 13]))
+            disk.add(t, Sector(c, h, r, n, data, not (mfm & 0x40), bool(ddam & 0x10), st,
+                               1 if rpm and buf[pos + 13] == 1 else 0 if rpm else None))
             pos += 16 + size
             k += 1
     return disk
@@ -397,7 +343,6 @@ def raw_layout_of_size(size):
     return None
 
 
-# ----------------------------------------------------------------------------- writers
 
 def raw_blockers(disk):
     """Why DISK cannot be a raw image ([] = it can)."""
@@ -421,7 +366,7 @@ def raw_blockers(disk):
                        % (t, sorted(s.r for s in secs), spt))
             break
         bad = [s for s in secs if s.n != n or s.c != t // 2 or s.h != t % 2 or not s.mfm
-               or s.ddam or s.stat or len(s.data) != 128 << n]
+               or s.ddam or s.stat or s.rpm != disk.rpm or len(s.data) != 128 << n]
         if bad:
             s = bad[0]
             why.append("track %d R%d is not a plain sector (C%d H%d N%d %s%s status 0x%02X)"
@@ -453,7 +398,13 @@ def write_d88(disk, name=b""):
     big = [t for t in disk.tracks if t >= D88_TRACKS]
     if big:
         raise FormatError("tracks %s are past the D88's %d" % (big, D88_TRACKS))
-    fd_type = {"2D": 0x00, "2DD": 0x10, "2HD": 0x20}[disk.media] | (1 if disk.rpm else 0)
+    mixed = disk.media == "2HD" and any(s.rpm for v in disk.tracks.values() for s in v)
+    fd_type = {"2D": 0x00, "2DD": 0x10, "2HD": 0x20}[disk.media] | (1 if disk.rpm or mixed else 0)
+    for t, secs in sorted(disk.tracks.items()):
+        if len(secs) > D88_SCAN:
+            disk.notes.append("track %d has %d sectors: NP2kai's D88 reader scans only the first "
+                              "%d of a track (fdd_d88.c `for (sec=0; sec<40; )`), so the rest "
+                              "are written but never found" % (t, len(secs), D88_SCAN))
     body = bytearray()
     table = [0] * D88_TRACKS
     for t in sorted(disk.tracks):
@@ -462,7 +413,7 @@ def write_d88(disk, name=b""):
         for s in secs:
             hdr = struct.pack("<4BH3B5BH", s.c, s.h, s.r, s.n, len(secs),
                               0x00 if s.mfm else 0x40, 0x10 if s.ddam else 0x00, s.stat,
-                              0, 0, 0, 0, 1 if disk.rpm else 0, len(s.data))
+                              0, 0, 0, 0, 1 if s.rpm else 0, len(s.data))
             body += hdr + s.data
     head = bytearray(D88_HEADER)
     head[0:17] = (name[:16] + b"\0" * 17)[:17]
@@ -482,7 +433,6 @@ def same_sectors(a, b):
         y = b.tracks[t]
         if len(x) != len(y):
             return False
-        # a raw image is written in R order; compare as sets of sector keys in that case
         if [s.key() for s in x] != [s.key() for s in y] and \
                 sorted(s.key() for s in x) != sorted(s.key() for s in y):
             return False
@@ -498,6 +448,9 @@ def convert_bytes(buf, kind, lossy=False, name=b""):
         why = raw_blockers(disk)
         if why:
             raise FormatError("cannot be a raw .hdm: %s; write a .d88 instead" % "; ".join(why))
+        if disk.protect:
+            disk.notes.append("the write-protect flag is dropped: a raw .hdm carries none (a D88 "
+                              "does)")
         out = write_raw(disk)
         back = read_raw(out)
     else:
@@ -566,7 +519,6 @@ def describe(disk):
     return "\n".join(out)
 
 
-# ----------------------------------------------------------------------------- files
 
 def same_file(a, b):
     try:
@@ -630,12 +582,6 @@ def convert_file(src, dst=None, lossy=False, force=False, log=print):
     return dst
 
 
-# ---- batch mode (--batch DIR): a whole folder of floppy images in one run ----
-# Every .nfd, .fdi and .fdd under DIR that holds a format this tool converts gets a .hdm (or,
-# when a raw image cannot hold it, a .d88) beside it, same stem. A .fdd that is already a raw
-# image is left alone (the core reads it). An output that already holds exactly what this tool
-# would write is up to date; an existing file of that name with other contents is never
-# replaced. The sources are only ever opened for reading.
 BATCH_EXTS = (".nfd", ".fdi", ".fdd")
 
 
@@ -655,7 +601,7 @@ def batch(root, lossy=False, log=print):
         return 1
     imgs = find_images(root)
     log("fdconv: %d .nfd/.fdi/.fdd file(s) under %s" % (len(imgs), root))
-    made = skipped = failed = 0
+    made = skipped = failed = ignored = 0
     claimed = set()
     for src in imgs:
         rel = os.path.relpath(src, root)
@@ -664,7 +610,10 @@ def batch(root, lossy=False, log=print):
                 buf = f.read()
             name = os.path.splitext(os.path.basename(src))[0].encode("latin-1", "replace")
             if src.lower().endswith(".fdd") and buf[:8] not in VFDD_IDS:
-                continue                        # a raw .fdd: the core reads it as it is
+                log("%s\n  not converted: no VFD1.00/VFD1.01 header, so not a Virtual98 FDD "
+                    "(a raw .fdd is read by the core as it is)" % rel)
+                ignored += 1
+                continue
             out, disk, kind = convert_bytes(buf, None, lossy, name)
         except (FormatError, OSError) as e:
             log("%s\n  SKIP: %s" % (rel, str(e).replace("\n", "\n  ")))
@@ -698,13 +647,14 @@ def batch(root, lossy=False, log=print):
                                         os.path.basename(dst),
                                         " (dropped: %s)" % loss_tally(disk.losses)
                                         if disk.losses else ""))
+        for x in disk.notes:
+            log("  note: " + x)
         made += 1
-    log("fdconv: %d converted, %d already up to date, %d skipped or failed"
-        % (made, skipped, failed))
+    log("fdconv: %d converted, %d already up to date, %d skipped or failed, %d .fdd not "
+        "Virtual98" % (made, skipped, failed, ignored))
     return failed
 
 
-# ----------------------------------------------------------------------------- self-test
 
 def _pattern(t, r, size, salt=0):
     return bytes(((t * 37 + r * 11 + i + salt) * 7) & 0xFF for i in range(size))
@@ -743,9 +693,12 @@ def make_vfdd(cyls, spt, n, hd=True, filled=()):
     return bytes(head + data)
 
 
-def make_nfd0(tracks, pda=0x90):
-    """tracks: {t: [(c, h, r, n, mfm, ddam, status)]}; data is _pattern(t, r, size)."""
+def make_nfd0(tracks, pda=0x90, pdas=None, protect=0):
+    """tracks: {t: [(c, h, r, n, mfm, ddam, status)]}; data is _pattern(t, r, size); PDAS
+    {(t, r): pda} overrides PDA for a sector."""
+    pdas = pdas or {}
     head = bytearray(NFD_HEAD0)
+    head[0x114] = protect
     head[0:15] = NFD_R0
     struct.pack_into("<I", head, 0x110, NFD_HEAD0)
     head[0x115] = 2
@@ -756,7 +709,7 @@ def make_nfd0(tracks, pda=0x90):
         for i, (c, h, r, n, mfm, ddam, st) in enumerate(tracks[t]):
             struct.pack_into("<11B", head, 0x120 + 16 * (t * NFD_SEC + i),
                              c, h, r, n, mfm, ddam, st, 0x40 if st else 0, 0x20 if st else 0,
-                             0, pda)
+                             0, pdas.get((t, r), pda))
             data += _pattern(t, r, 128 << n)
     return bytes(head + data)
 
@@ -809,8 +762,6 @@ def selftest():
         return b"".join(_pattern(c * 2 + h, r, 128 << n) for c in range(cyls)
                         for h in range(2) for r in range(1, spt + 1))
 
-    # 1. every format of a plain 1.25 MB 2HD disk converts to the same raw .hdm, and to a D88
-    #    that reads back as the same sectors
     ref = raw_ref(77, 8, 3)
     images = {
         "FDI": make_fdi(77, 8, 3, 0x90),
@@ -830,12 +781,37 @@ def selftest():
             check(convert_bytes(d88, "hdm")[0] == ref, label + ": D88 -> raw round trip")
         except FormatError as e:
             check(False, "%s: %s" % (label, e))
-    # 2. other media: FDI 1.44 MB and 2DD, Virtual98 2DD with a filled sector, NFD 1.44 MB
     out, disk, _ = convert_bytes(make_fdi(80, 18, 2, 0x30, hsize=32), None)
     check(out == raw_ref(80, 18, 2) and disk.rpm == 1, "FDI 1.44 MB with a 32-byte header")
     d88 = convert_bytes(make_fdi(80, 18, 2, 0x30), "d88")[0]
     check(d88[0x1B] == 0x21 and d88[D88_HEADER + 13] == 1,
           "1.44 MB D88: fd_type minor 1, rpm_flg 1 (NP2kai rpmcheck)")
+    d, disk, _ = convert_bytes(make_fdi(40, 9, 2, 0x50), "d88")
+    check(d[0x1B] == 0x00 and any("cylinder 0 only" in x for x in disk.notes),
+          "a 2D FDI converts with a note that the core reads cylinder 0 only")
+    d, disk, _ = convert_bytes(make_fdi(2, 41, 0, 0x10), "d88")
+    check(any("scans only the first 40" in x for x in disk.notes),
+          "a 41-sector track is written with a note on NP2kai's 40-sector scan")
+    check(not any("scans only" in x for x in convert_bytes(make_fdi(2, 40, 0, 0x10), "d88")[1].notes),
+          "a 40-sector track needs no such note")
+    mixed = make_nfd0(plain_tracks(77, 8, 3), pdas={(5, 3): 0x30})
+    d, disk, _ = convert_bytes(mixed, "d88")
+    back = read_d88(d)
+    check(d[0x1B] == 0x21 and not disk.losses and not back.losses and
+          [s.rpm for s in back.tracks[5] if s.r == 3] == [1] and
+          sum(s.rpm for v in back.tracks.values() for s in v) == 1 and same_sectors(disk, back),
+          "mixed 1.2/1.44 MB NFD sectors are held in a type 0x21 D88 with per-sector rpm_flg")
+    try:
+        convert_bytes(mixed, "hdm")
+        check(False, "mixed rpm sectors must not become a raw image")
+    except FormatError:
+        pass
+    out, disk, _ = convert_bytes(make_nfd0(plain_tracks(77, 8, 3), protect=1), "hdm")
+    check(out == ref and any("write-protect flag is dropped" in x for x in disk.notes),
+          "write-protect on raw output is reported")
+    d, disk, _ = convert_bytes(make_nfd0(plain_tracks(77, 8, 3), protect=1), "d88")
+    check(d[0x1A] == 0x10 and not any("write-protect" in x for x in disk.notes),
+          "write-protect kept in a D88 needs no message")
     out, disk, _ = convert_bytes(make_fdi(80, 8, 2, 0x10), None)
     check(out == raw_ref(80, 8, 2) and disk.media == "2DD", "FDI 2DD 640 KB")
     out, disk, _ = convert_bytes(make_vfdd(80, 9, 2, hd=False, filled={(3, 4)}), None)
@@ -846,23 +822,18 @@ def selftest():
     check(disk.rpm == 1 and out == raw_ref(80, 18, 2), "NFD r0 PDA 0x30 is 1.44 MB")
     disk = read_nfd0(make_nfd0(plain_tracks(80, 8, 2), pda=0))
     check(disk.media == "2DD" and disk.notes, "NFD r0 PDA 0, 8 x 512: 2DD (a guess, noted)")
-    # an interleaved sector list (the physical order 1, 5, 2, 6, ...) is still a raw image in
-    # R order
     tr = plain_tracks(77, 8, 3)
     for t in tr:
         tr[t] = [tr[t][i] for i in (0, 4, 1, 5, 2, 6, 3, 7)]
     check(convert_bytes(make_nfd0(tr), None)[0] == ref, "an interleaved track is written in R order")
-    # Virtual98 FM and deleted-data flags reach the D88 (and keep it from being raw)
     v = bytearray(make_vfdd(77, 8, 3))
-    v[VFDD_HEAD + 12 * (3 * VFDD_SEC + 1) + 6] = 0          # track 3 R2: flMF 0 (FM)
-    v[VFDD_HEAD + 12 * (4 * VFDD_SEC + 2) + 5] = 1          # track 4 R3: DDAM
+    v[VFDD_HEAD + 12 * (3 * VFDD_SEC + 1) + 6] = 0
+    v[VFDD_HEAD + 12 * (4 * VFDD_SEC + 2) + 5] = 1
     out, disk, kind = convert_bytes(bytes(v), None)
     back = read_d88(out)
     check(kind == "d88" and not back.tracks[3][1].mfm and back.tracks[3][0].mfm
           and back.tracks[4][2].ddam and out[D88_HEADER + 6] == 0x00,
           "Virtual98 FM / DDAM flags reach the D88 (mfm_flg 0x40, del_flg 0x10)")
-    # 3. a disk only a D88 holds: an FM 128-byte track 0 side 0 (BASIC 2HD), a deleted
-    #    sector, an error status and an out-of-order sector list keep their attributes
     tr = plain_tracks(77, 26, 1)
     tr[0] = [(0, 0, r, 0, 0, 0, 0) for r in range(1, 27)]
     tr[5] = [(2, 1, r, 1, 1, 1 if r == 3 else 0, 0xB0 if r == 4 else 0)
@@ -890,8 +861,6 @@ def selftest():
           [0xB0], "deleted mark and status are kept")
     check(t5[0].c == 2 and t5[0].h == 1, "a sector ID that differs from its track is kept")
     check(out[0x1B] == 0x20 and out[D88_HEADER + 4] == 26, "D88 type and sector count")
-    # 4. NFD r1 protection data: retries and special reads are dropped only with --lossy;
-    #    equal retry copies are not a loss
     tr = plain_tracks(77, 8, 3)
     r1 = make_nfd1(tr, retries={(4, 2): 2}, diags={7: [1024]})
     try:
@@ -905,7 +874,6 @@ def selftest():
     plain = make_nfd1(tr)
     hdr = bytearray(plain)
     check(convert_bytes(bytes(hdr), None)[0] == raw_ref(77, 8, 3), "NFD r1 plain")
-    # 5. refusals: unknown data, a raw size, an FDI whose size disagrees, dwAddInfo != 0
     for label, img in (("random", bytes(5000)), ("raw size", bytes(1261568)),
                        ("short FDI", make_fdi(77, 8, 3, 0x90)[:-1])):
         try:
@@ -965,7 +933,6 @@ def _selftest_files(images):
             check(main([src, os.path.join(d, "b.img")]) == 1, "CLI refuses another extension")
         check(read_d88(open(os.path.join(d, "b.d88"), "rb").read()).nsectors() == 154 * 8,
               "the CLI's D88")
-        # batch
         root = os.path.join(d, "games")
         os.makedirs(os.path.join(root, "x"))
         os.makedirs(os.path.join(root, ".hidden"))
@@ -992,6 +959,8 @@ def _selftest_files(images):
         logs.clear()
         batch(root, log=logs.append)
         check(sum("\n  up to date" in x for x in logs) == 2, "second run: up to date")
+        check(any("raw.fdd" in x and "not converted" in x for x in logs),
+              "batch: a non-Virtual98 .fdd is reported, not skipped silently")
         check(hashlib.sha256(open(src, "rb").read()).hexdigest() == before, "source unchanged")
         check(not [f for f in os.listdir(x) if f.endswith(".part")], "no temporary left")
     return fails

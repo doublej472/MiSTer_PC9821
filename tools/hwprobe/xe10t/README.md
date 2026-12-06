@@ -12,7 +12,7 @@ is the `/GRCG` section here), `ioprobe`, `idelat` and the timing sections of `pr
 citations have moved to its `.expect` file; their captures stay in `docs/probes/` as history.
 One old-probe defect is recorded here rather than fixed: probe2 `/WIPE` W5's 57.115 Hz is a
 fencepost (63.2 frames counted as 64; the machine runs 5445 ARTIC ticks per frame, as
-`CRT31K.TXT`; todo item 158).
+`CRT31K.TXT`; `probe2/wipe_decode.py` prints the caveat beside W5).
 
 ## Building
 
@@ -119,7 +119,7 @@ and dword controls; tags are `<FAMILY>_<K>[_<PHASE>]`:
 | `PKW PKD PKR` | PEGC 256-colour packed bank 0 word/dword stores (swept), word loads | `_O _A _V` |
 | `IOIW IOIB IOOW IOOB` | `in ax` at 0x30-0x33 (0x33 reads 0x33/0x34, a word across a dword) and the two-byte control; `out ax` (AX = 0) at 0xA4, 0xA5 and 0xA3 (across a dword) and the two-byte control | none |
 
-The EGC is not included (its pace is an open owner decision, item 153, and its odd-address rows
+The EGC is not included (its pace is trade T101 in `docs/trade-candidates.md`, and its odd-address rows
 would need the copy shape's own setup). The decoder prints each family's ns per unit at every
 offset and its ratio to the base offset (K = 0; `IOOW`: K = 4); comparing a machine capture with a
 core capture of this binary prints both, so the core's current charge stands beside the machine's.
@@ -192,9 +192,40 @@ while `/PKAB`'s drain pass runs (lib.inc, `[k3_rowst]`, `[k3_drain]`).
 | Command | What |
 |---|---|
 | `XE10Y /PKAB /O PKAB.TXT` | the PEGC store A/B (the same store reads 182.8 ns in XE10X `/RDLAT` and 145.4 ns in XE10W `/MISAL2`): three rounds, each `/MISAL2`'s phase sequence (tags `_M<r>`), `/RDLAT`'s 24 kHz sequence (`_R<r>`), factor rows (`_FA<r>`, `_FV<r>`: PKW straight after the 256-colour mode is turned on, after a PKR row, 60 frames later, at DI = 1, at DI = 0x4000, the dword), the cache as found (`_C<r>`), the L1 cache off (`_N<r>`: CR0.CD/NW and WBINVD, put back) and a drain read before every window (`_D<r>`); a STATE line before every row (the 0x9A0 queries, BDA, 0x09A8, CR0, the PEGC registers, ticks since the 256-colour mode went on, the row's destination as its own setup leaves it); about 3 minutes |
-| `XE10Y /CELLS /O CELLS.TXT` | todo item 197's cells by the `/RDLAT` method: the 31 kHz two-word rows (TCRWM TCRD GWM GD TDWM TDD RMWM RMD XCRM XCWM), 24 kHz with the 256-colour mode on (`2P`: text, PEGC and the 0xB8000 rows), 31 kHz 640x400 with it on (`3P`), 640x480 (`48`), and the 0xF00000 aperture (PAW PAR PAD in `2P` and `48`, with `X APER` proving the window); about 4 minutes |
-| `XE10Y /K3M /O K3M.TXT` | PIT one-byte count writes, IDIV B0F8h/1Eh (item 168), 0xE0000 in the 16-colour mode (item 31), the GDC blank's place in the line (item 23), IDENTIFY DEVICE / PACKET task-file read-back (the review's IDE finding); a few seconds |
+| `XE10Y /CELLS /O CELLS.TXT` | todo item 151's cells by the `/RDLAT` method: the 31 kHz two-word rows (TCRWM TCRD GWM GD TDWM TDD RMWM RMD XCRM XCWM), 24 kHz with the 256-colour mode on (`2P`: text, PEGC and the 0xB8000 rows), 31 kHz 640x400 with it on (`3P`), 640x480 (`48`), and the 0xF00000 aperture (PAW PAR PAD in `2P` and `48`, with `X APER` proving the window); about 4 minutes |
+| `XE10Y /K3M /O K3M.TXT` | PIT one-byte count writes, IDIV B0F8h/1Eh (item 168), 0xE0000 in the 16-colour mode (item 31), the GDC blank's place in the line (item 85), IDENTIFY DEVICE / PACKET task-file read-back (the review's IDE finding); a few seconds |
 | `XE10Y /MISAL2 /RDLAT /REP 2 /O REP.TXT` | `/REP n` (1-9): every selected section n times in one boot, in table order each pass. The decoder analyses the first pass as before and prints every R row's spread across the passes (`REP-SPREAD` past 3 %) |
+
+### The XE10L family: the unattended kit's sections
+
+`xe10t.s` with `XE10L` defined is the harness alone (ID, CAL, SELFTEST, RESTORE, the decoder's
+line grammar) without any XE10T-K section, plus one group of new sections chosen by a second
+symbol (`l_tab.inc`; each group's table is `l_<g>_tab.inc`). The other XE10 binaries build byte
+for byte as before.
+
+| Binary (`make -C tools/hwprobe xe10t/<name>.com`) | Sections |
+|---|---|
+| `XE10L.COM` (`LGV`, video) | `/GDCM` (LPEN, GRCG TCR plane subsets, 0xA8 read-back, GDC command timing), `/PEGCR` (0xE0100-0xE019F and the 0xF00000 gate), `/RAST2` (24 kHz and 640x480 frame rates, GDC status run lengths, and `DRS`: the master status bit 0 read under 0-16 nops, an 0x5F wait, a second read, a 0xA0 read and a 0x02 read between reads, three windows each, raw run histograms), `/GVST` (GVRAM/EGC store variants, and `PAT`: the EGC pattern register as found and after each load source and register write, dumped through a pattern-feed store; `/PSEED` leaves it at a known seed so the next boot's as-found row shows whether a reboot clears it), `/GDCRUN` (generated GDC figures: arcs, partial MASK, EAD carry, GCHRD), `/RSTV` (CPU-only reset to the first VSYNC, RSTDTR's method; not in `/ALL`) |
+| `XE10M.COM` (`LGM`, system and silent sound) | `/OPNK`, `/PCMK`, `/IRQS`, `/IOK`, `/KBDK`, `/MPU2`, `/CALSET` (sets the calendar and puts it back; not in `/ALL`) |
+| `XE10N.COM` (`LGN`, storage) | `/IDEK` (the boot CF; writes only to its last 64 sectors past every partition and 64 MiB, re-writing what it read; attended only: on the Xe10 the DOS writes after its SHAPE rows went to the wrong sectors, todo item 300), `/IDEKI` (the ATA interrupt path of the boot CF, read-only on the media, unattended; not in `/ALL`; below), `/FDPORT`, `/DMAK`, `/FDW` (only the scratch disk in drive 1 that `xe10auto/mkscratch.py` lays out, checked by its marker sector; writes only cylinders 72 and 74) |
+| `XE10A.COM` (`LGA`, recorded audio) | `/MARKB=nn` `/MARKE=nn` `/MARK=nn` (the step markers: two-tone YM2608 chords coding begin/end and the id), `/PCMFMT`, `/ADPB`, `/ENVF`, `/ENVS`, `/BEEP`; `xauto_audio.py` finds the markers in a long recording, splits it per step and analyses each (`--scan`, `--split`, `--compare`, `--sweepn`, `--selftest`). `/ENVF` and `/ENVS` run their first rows with 0xA460 bit 0 as found (on the Xe10 clear, which drops the writes to 0x10-0x1F, 0x22 and 0xB4-0xB7: docs/probes/RHYEN-XE10.TXT, docs/probes/ADPCMB-XE10.TXT), then the same LFO and drum questions with it set: `OAM0-7` `OPM3` `OPM7` `OAS1` `OAS2` `OPS3` `OAMN` `OAMK` (LFO), `G<drum>1-3` (each drum, its writes 20 and 60 ms apart), `H<drum>` (back to back), `LBD17` `LBD0F` `LBDT37` (the level steps), `CBD` (the G bass drum closed) and `ODENSE` (`sec_audk.inc`'s header has the scripts) |
+| `XE10Q.COM` (`LGQ`, the -86 board's interrupt line) | `/OPNIRQ`: what holds or gates IRQ12 (0x29 by bit and by the extension's state, 0x110, the 0x27 enable bit, an idle ADPCM-B's BRDY across the extension's close, OPNAX /G's ending followed by XE10M /IRQS `LAT_IRQ12`); silent, about 3 s; see below |
+
+### XE10K.COM: the K1 CPU timing sections
+
+```
+make -C tools/hwprobe xe10t/xe10k.com
+```
+
+`XE10K.COM` is XE10Y with `XE10K` defined as well (`sec_k1.inc`), so `xe10y.com` builds byte for byte
+as the binary of the kit-3 captures. The header reads `build=gas-xe10k`, default output `XE10K.TXT`.
+Every row touches only the program's own memory and the RAM buffer; no port is written.
+
+| Command | What |
+|---|---|
+| `XE10K /K1I /O K1I.TXT` | the clock (NOP, a dependent ADD, a register MOV: one clock each on the i486) and the instruction groups `/CPU` does not time: MUL/IMUL/DIV by width with a small and a large operand, shifts and rotates by immediate and CL, SHLD/SHRD, BSF/BSR at bit 0 and bit 31, BT/BTS, SETcc, MOVZX/MOVSX, XCHG/XADD/CMPXCHG, BSWAP, LEA with and without SIB, PUSHA(D)/POPA(D), ENTER/LEAVE, BOUND, Jcc taken and not, JMP short, CDQ, NEG, INC/ADD to memory, STD/CLD, LAHF, XLAT, LDS, CR0 read and rewrite, DR7 read, LIDT/LGDT of the current table, WBINVD |
+| `XE10K /K1S /O K1S.TXT` | REP MOVS/STOS/LODS byte and dword at counts 1, 2, 4, 8, 16, 64 and 256, the word forms, REPE CMPSB and REPNE SCASB at 16 and 256, MOVSD/MOVSB to an odd destination and MOVSD with DF=1 |
+| `XE10K /K1C /O K1C.TXT` | a dependent far-pointer chase (`les di, es:[di]`) over rings of 1-256 KiB at stride 16 (cache size), strides 4-64 over 64 KiB (line size), 1-8 entries 4 KiB and 8 KiB apart (ways); a dword store sweep (`/CPU`'s nop knee: the write-buffer drain period) and store-then-load; the 1 KiB ring with CR0.CD set and the cache flushed (an uncached read), CR0 put back (`K1CR0` line) |
 
 `xe10t_decode.py` decodes all three (`pkab`, `cells`, `k3m`, `rep_spread`); `/PKAB`'s VERDICT lines
 name the factor that moves the PKW figure. `tools/check_xe10_table.py` accepts `CELLS` and `PKAB`
@@ -214,6 +245,7 @@ Boot plain DOS (no EMM386, no sound driver: the probe refuses V86 mode unless `/
 | `XE10T /OPNA3` | the opt-in rhythm section, silent: BUSY after one rhythm level write (0x18) over 128 write phases, and after each of six level writes 0x18-0x1D and six key writes 0x10 written back to back the way MDRV2 3.4F (Touhou 1's music driver) writes them |
 | `XE10T /OPNA3 /LISTEN` | the same, then about 14 s of bass-drum hits in three labelled phases: whether the first of six back-to-back level writes takes effect (by ear; see below) |
 | `XE10T /OPNA3 /SWEEP` | the gap sweep instead (about 45 s): 20 numbered steps, each 0x18 <- DF, a measured gap, 0x19 <- C0 and 4 bass-drum hits; the shortest gap at which the first level write survives (by ear; see below). `/STEP n` and `/TO n` run steps n..m only |
+| `XE10T /OPNA3 /SWEEP /NOBUSY` | the gap sweep with no BUSY wait before the 0x19 select (about 45 s): 6 reference trials, then 18 gaps x 3 trials, each a bass-drum and a snare hit whose pan and level tell which of the two writes the chip kept (see below; `xauto_audio.py --sweepn` reads it from the recording) |
 | `CLS`, then `XE10T /RASTER` | the opt-in VISUAL palette-timing picture (15 s; photograph or capture the screen, see below) |
 | `XE10T /AUDIT /O AUDIT.TXT` | the opt-in read-side and interrupt-line audit: word/dword IN on 8-bit ports, open-port bytes, IRQ0 withdraw while unmasked, the calendar IRQ15 per tick, the master IR7 after a slave mask (about 20 s, silent; see below) |
 | `XE10T /FDC2 /O FDC2A.TXT` | the opt-in floppy-controller rows (todo item 59, and the answers the core now follows): the controller's result after a terminal count, what holds IRQ11, the reset's interrupt, a command on an empty drive, MSR and 0x92 during a DMA data phase (about 30 s; see below) |
@@ -222,7 +254,7 @@ Boot plain DOS (no EMM386, no sound driver: the probe refuses V86 mode unless `/
 | `XE10T /DRY` | the plan: every section, the ports it writes, every case; nothing runs |
 
 Flags: any section name (`/CPU /GVRAM /GRCG /EGC /PEGC /TEXT /IO /PAL /IRQ /OPNA /PCM86 /IDE
-/FDC /CD /OPNA2 /BIOS /RASTER /OPNA3 /AUDIT /FDC2`; `/OPNA4 /AUDIT2` in XE10U to XE10X, `/MISAL`, `/MISAL2`, `/RDLAT` in the binaries above, `/PKAB /CELLS /K3M` and `/REP n` in XE10Y), `/M640` (`/FDC2`'s 640K rows), `/LISTEN` (`/OPNA3`'s audible phases), `/SWEEP` (`/OPNA3`'s gap sweep; it selects `/OPNA3`), `/STEP n` and `/TO n` (the sweep's first and last step, 1-20), `/REPS=n` (3-15, default 5), `/QUICK` (3 repeats, for the core), `/TAG=text`
+/FDC /CD /OPNA2 /BIOS /RASTER /OPNA3 /AUDIT /FDC2`; `/OPNA4 /AUDIT2` in XE10U to XE10X, `/MISAL`, `/MISAL2`, `/RDLAT` in the binaries above, `/PKAB /CELLS /K3M` and `/REP n` in XE10Y), `/M640` (`/FDC2`'s 640K rows), `/LISTEN` (`/OPNA3`'s audible phases), `/SWEEP` (`/OPNA3`'s gap sweep; it selects `/OPNA3`), `/NOBUSY` (with `/SWEEP`: the sweep without the BUSY wait), `/STEP n` and `/TO n` (the sweep's first and last step, 1-20), `/REPS=n` (3-15, default 5), `/QUICK` (3 repeats, for the core), `/TAG=text`
 (the build ID of a core run, e.g. its OSD build string), `/O=file` (default `XE10T.TXT`),
 `DA=xx`, `/FORCE`, `/SKIP <SEC>` (leave a section out; repeatable) and `/FROM <SEC>` (leave
 out every section before it in table order, to resume past one that hung: `XE10T /ALL /FROM
@@ -392,6 +424,36 @@ read (about 2.5 us) there. With the spacing, what the sweep measures is the chip
 level word, which the next register select of any kind drops if the rhythm unit's 9 us turn
 has not taken it yet.
 
+## `/OPNA3 /SWEEP /NOBUSY`: the gap below the BUSY wait
+
+On the Xe10 the `/SWEEP` poll before the 0x19 select read BUSY on every attempt (`p19` 21-27
+polls, about 25 us), so no gap was shorter than about 29 us and every step was loud.
+`/NOBUSY` replaces that poll with one status read (logged as `b19`; bit 7 set = the 0x19
+select went in during BUSY), so the gap runs down to the program's floor (MIN, the latch reads,
+the status read, the select and its spacing). Each select is followed by the same spacing and
+its data, so the select-to-select gap equals the measured data-to-data gap.
+
+Per trial: 0x18 <- 80 (L only, level 0) and 0x19 <- 00 (off), 200 us apart; then 0x18 <- DF
+(L+R, level 1F), the gap, 0x19 <- 5F (R only, level 1F); 50 ms later the bass drum (200 ms)
+and the snare (200 ms). The pan separates the outcomes:
+
+| bass drum | snare | the chip |
+|---|---|---|
+| L+R, loud | R | kept both writes |
+| L only, about 23 dB down | R | lost the 0x18 write (replaced before the rhythm unit took it) |
+| L+R, loud | silent | lost the 0x19 write |
+| R only, loud | silent | lost the 0x19 select: its data went to 0x18 |
+| L only, about 23 dB down | L+R | the 0x18 data went to 0x19 and the 0x19 data was lost |
+
+Step 0 holds the references, three trials each: `ref=1` the pair written 200 us apart with
+BUSY polls (both kept), `ref=2` the preset alone (both lost). Then the targets MIN, 7, 8, 9, 10,
+11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 35, 40 us, three trials each (the write's phase
+against the rhythm unit's turn varies between trials). In the kit the run is bracketed by
+`XE10A /MARKB=nn` and `/MARKE=nn`; `xauto_audio.py --sweepn REC.wav SWEEPN.TXT nn` fits the
+rows' `t=` (ARTIC ticks from the sweep's start) to the hits in the recording and prints per
+trial each hit's level per channel against the references and the outcome (`bd=LR|Lq|R|?`,
+`sd=kept|LR|silent|?`).
+
 ## `/RASTER`: reading the picture
 
 The palette is not read back, so `/RASTER`'s evidence is the screen: run `CLS` then `XE10T
@@ -442,6 +504,88 @@ beside it and NP2kai's prediction where NP2kai has one (`sec_audit.inc` has the 
 | `AUDIT2 WO0009`, `WO000A`, `WO006C` | 42 (a): where a word OUT's two bytes land | `i0/i1` = the slave IMR before/after, `x1 x2` = the DMA ch2 register read back; shapes `dropped` (NP2kai's word_term), `low-only`, `split` (P then P+1, the core), `both-at-P`. `WO006C`: `a0` = 70 when the low byte reached 0x6C |
 | `AUDIT2 W<port>` | 42 (b), (d): as `/AUDIT`'s W rows, for 0x24 0x26 0x34 0x36 0x44 0x46 0x72 0x74 0x75 0x76 0x79 0xA2 0xAF 0x0C24 0x0422 | as `/AUDIT` |
 | `AUDIT2 T<port>` | 42 (c): does `in ax,P` fetch P + 1 | `b`/`w` = PIT counts for 1024 byte / word reads (best of 3): `w/b` near 2 = two bus cycles, near 1 = one. 0x0A (two) and 0x60 (one) are the controls |
+
+## `/OPNIRQ` (XE10Q.COM): what each row settles
+
+`XE10Q /OPNIRQ /O OPNIRQ.TXT` (plain DOS, no sound driver; about 3 s, silent) answers why
+XE10M /IRQS `LAT_IRQ12` timed out on the core after OPNAX /G's ending (the Xe10 enters 16/16: within
+one boot both hold IRQ12 on the idle BRDY; the Xe10's reboot resets the chip, `docs/probes/XAUTO2-XE10-IRQS.TXT`) and the OPNAXG
+divergence (no interrupt from timer A's flag with 0x29 bit 0 clear on the Xe10, 1-2 on the core).
+Every step list, the sample layout and the hypotheses are in `sec_opnirq.inc`'s header. The line
+is read as the slave IRR bit 4 with IR12 masked (the 8259A latches IRR whatever the IMR); BASE
+drops the line first, so a sample's IRR bit is the line's level up to the row's first
+interrupt entry; after an entry the IRR bit stays 0 while the line stays high (the 8259A's edge
+mode), which is what the samples after `K` and `V` show. Each row runs three times (COLD once,
+first).
+
+Row: `X OPNIRQ <tag> t=<trial> s=<sample>,... tf= rise= n0= hk= n= hv= bto= wa= wb=`, a sample
+`<ext>.<29>.<27>.<110>:<0x188>.<0x18C>.<slave IRR>.<slave ISR>` (the extension bit, then the
+last 0x29, 0x27 and 0x110 written, `--` before the first write; 0x110 is the last write without
+bit 7). `tf` / `rise`: ARTIC ticks from the last 0x27 write to timer A's flag at 0x188 / to the
+IRR bit (`-`: none in 2 / 5 ms). `n0` / `n`: entries in the EOI-only window (2 ms) and in the
+window whose handler resets 0x110 <- 80 and 0x27 <- 30 (5 ms; 32 = a storm, IR12 then masked);
+`hk` / `hv`: the first entry's 0x188.0x18C. `bto`: BRDY polls that ran out in the ADPCM-B write.
+`wa` / `wb` (COLD): ticks from a 0x110 <- 80 to timer A's / B's flag coming back.
+
+The decoder's verdicts (`OPNIRQ.verdict.<key>` in the `.expect` file):
+
+| key | rows | values |
+|---|---|---|
+| `tagate` | T00-T1F | `GATE` (0x29 bit 0 gates timer A: YM2608-LLE, ymfm, qemu-pc98), `NO-GATE` (NP2kai) |
+| `closed29` | CA CB CC CO | `DROPPED` (a 0x29 write with the extension closed does not reach the chip, as RHYEN Q4 found for bit 7), `TAKEN`, `NO-GATE`, `CLOSED-BLOCKS` |
+| `reopen29` | CD | `NOT-REPLAYED` / `REPLAYED`: the dropped write after the reopen |
+| `tm110` | TM1D | `MASKS` / `NO-MASK`: 0x110 bit 0 and timer A |
+| `enable27` | SE0 SE4 | `FLAG-HOLDS` (the flag holds the line with 0x27's enable bit cleared: ymfm) / `ENABLE-GATES` (NP2kai: `opna_settimer` drops the request on a 0x27 write with both load bits clear or a reset bit set) |
+| `gatelate` | SG | `LEVEL` (0x29 <- 01 with the flag already up raises the line) / `NO-RISE` / `NO-GATE` |
+| `reset110` | SR | `RESETS-TA` / `KEEPS-TA`: 0x110 <- 80 and timer A's flag |
+| `brdy.<tag>` | RN29 R29 R08 R1F RE29 RE1F (R03 RM08 RM1C are controls: `LOW` when the line stays low and the timer's edge comes, else `HELD`; R08 leaves 0x29 bit 0 clear, so under `tagate` `GATE` it is read on its open and closed line samples alone) | `HOLD` (the core: the line high open and closed, no edge from the timer, no entry), `H1` (the close drops the line, the timer's edge comes), `H2` (BRDY not set after the reset and stop), `NOT-ON-LINE` (BRDY set, the line low: H3 when R08 holds and R29 does not), `H4` (a timer edge although the line stayed high) |
+| `brdy.RO29` | RO29 | `HOLD` / `EDGE` with the extension open throughout |
+| `closedrop` | HRE | `CLOSE-DROPS` (the line rises again at the reopen) / `CLOSE-KEEPS` |
+| `brdyidle` | RV08 | `CLEARED` (one entry: a flag reset clears an idle unit's BRDY) / `RETURNS` (a storm) |
+
+Run it after a boot that ran OPNAX /G (the state the IRQS `LAT_IRQ12` timeout was about) and after a cold boot; the
+COLD row (first, before any write) records the state the boot left.
+
+## `/IDEKI` (XE10N.COM): the ATA interrupt rows
+
+`XE10N /IDEKI /O IDEKI.TXT` (a few seconds, no keys, plain DOS) asks whether a command's INTRQ
+reaches 0x0433 and the slave IRR, separately from how the old `/IDEK` rows looked for it: they
+polled the status register 0x064E, whose read withdraws INTRQ, and read the IRR before it in each
+poll, so "no INTRQ", "INTRQ withdrawn by the poll before the IRR read" and "the IRR already high"
+read alike. It writes no sector and changes no device setting (no SET MULTIPLE, no INITIALIZE
+DEVICE PARAMETERS): the commands are IDENTIFY DEVICE, READ SECTORS 1 at LBA 1000, READ SECTORS 1
+at the LBA one past the capacity (an abort), SET FEATURES AA only when word 83 marks words 82-87
+valid and word 82 bit 6 says unsupported or word 85 bit 6 says already on, and IDENTIFY to the
+absent device 1. Each runs with
+nIEN clear (as found) in three modes and with nIEN set (0x074C <- 02, then 00, only after a
+nIEN-clear row saw INTRQ) in two, three trials each:
+
+| Mode | During the 10 ms after the command | Separates |
+|---|---|---|
+| `M` | IR9 masked, interrupts off, only the alternate status 0x074C read | INTRQ at all, and when against BSY's fall, with nothing withdrawing it |
+| `I` | IR9 unmasked on an INT 11h handler that logs its entry (time, slave ISR, 0x0433, alternate status), masks IR9 and EOIs | whether the request is delivered as an interrupt |
+| `S` | the status register 0x064E polled, the old rows' method | with `M`: whether polling 0x064E hides the IRR rise |
+
+Before each command the trial reads 0x064E, logs the slave IRR/ISR, the master ISR, 0x0433 and
+the alternate status (`pre=`), and takes any IR9 request still in the IRR through the handler
+(`dr=`, `irr1=`). A sample is three hex digits: bit 0 of the first the IRR bit 1, bits 1-2 0x0433
+bits 0-1, then the status byte. `pts=` holds the samples at 2, 4, 8 ... 2048 and 3072 ARTIC ticks
+(the `I IDEKI pts_at=` line), `seq=` every change with its time. After the window: `n1`/`n2` at
+once and 32 ticks after nIEN is cleared (no write when the row left nIEN alone), `x1`/`x2` around
+the data block, `s1`/`s2` around the status read, `st0` the device 0 status after the as-found
+device/head byte is written back, `clr` the status DOS's next command finds (bit 7 set: the
+trial ended with ERR, RNX and EF do, and a plain IDENTIFY replaced it), `late` the ticks from the
+window's end to not busy (`-` when not reached). `FIN` is one more IDENTIFY with nIEN as restored. The RESTORE
+lines read back 0x0432, the 0x064C byte of both banks, the slave IMR, INT 11h, nIEN (FIN's INTRQ)
+and the IDENTIFY word sum against the first one. `xe10t_decode.py` prints per row
+`intrq=yes|no|mixed|undecided|line-high` from a rise inside the window (undecided: the IRR was
+still high before the command and did not rise again; line-high: so with nIEN set, a released
+INTRQ read as 1), the times, the INT entry in the window and after it (`tent` against 3072),
+the IRR after the status read, `pend_at_nien_clear` (`n1` or `n2`), and `VERDICT <cmd>
+status-poll: HIDES|WITHDRAWN|SEES|NO-INTRQ|UNDECIDED`: with `M` showing INTRQ, `S` never shows the
+IRR rise (HIDES), shows it but never held to the window's end (WITHDRAWN: the IRR follows INTRQ,
+which the status read drops, so a poll catches it only by where its IRR read falls), or holds it
+to the end through the status reads in every trial (SEES: a latched IRR).
 
 ## `/FDC2`: the floppy controller's answers
 
@@ -514,7 +658,11 @@ XE10T DONE sections=<n> sum=<8 hex>
   writes=192 busy_pit= polls=`; `X OPNA3 LISTEN_<phase> regs=<6> slow=<0|1> polls= pit= dd=
   [pre_polls=] keys=8`; with `/SWEEP`, `I OPNA3 SWEEP_PLAN ratio_x1000= from= to= gaps_us=<20>`
   and per step `X OPNA3 SWEEP step= gap_us= tgt= pit= n5f= tries= busy_tries= fit= p18= p19=
-  pa= pa_pit= keys=4` (`pit` the measured gap and `tgt` its target in PIT counts, `n5f` the
+  pa= pa_pit= keys=4`; with `/SWEEP /NOBUSY`, `I OPNA3 SWEEPN_PLAN ratio_x1000= from= to=
+  trials=3 gaps_us=<18>`, `X OPNA3 SWEEPN step=0 trial= ref=<1|2> t= sd= keys=2` and per trial
+  `X OPNA3 SWEEPN step= trial= gap_us= tgt= pit= n5f= tries= fit= p18= b19=<xx> pa= pa_pit= t=
+  sd= keys=2` (`t` the bass drum's key-on in ARTIC ticks from the sweep's start, `sd` the snare's
+  after it; `.expect` lines `OPNA3.SWEEPN.stepNN.gap_us` (the median) and `busy19`) (`pit` the measured gap and `tgt` its target in PIT counts, `n5f` the
   `out 5Fh` in the gap, `fit` 1 = the fewest reaching the target, 2 = kept after four
   BUSY-lengthened attempts, 0 = out of attempts; `p18`/`p19` the polls before each select, `pa`
   and `pa_pit` the BUSY wait after the 0x19 data write). The decoder prints the BUSY share per write position, the write

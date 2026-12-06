@@ -166,6 +166,11 @@ module tb_protected_mode #(
     reg        tb_a20 = 1'b1;
     reg [31:0] a20_bit21_writes = 32'd0;
     reg [31:0] a20_masked_bit20_writes = 32'd0;
+    // I/O writes to ports F8h-FFh, decoded from address bits 15:2 only, as the
+    // PC-9821 core's I/O fabric decodes them (A31 ignored): a 386 coprocessor-
+    // protocol cycle to 800000F8h/800000FCh lands here.  Read back with IN at
+    // 0xD8.
+    reg [31:0] cpio_writes = 32'd0;
 
     // Instrument the feature itself: an ordinary-map binary must not make a
     // PC-98 test green, and a NO_ALLOC fetch must never install a line.
@@ -786,6 +791,13 @@ module tb_protected_mode #(
     // request just acknowledged, which must not be taken a second time).
     int unsigned intr_drop_delay = 0;
     int unsigned intr_drop_count = 0;
+    // INTR pulse port (0xDC): bits 31:16 = delay, bits 15:0 = width, both in
+    // platform cycles. INTR rises after the delay (at once for 0) and falls
+    // after the width unless an acknowledge drops it first - a request the
+    // device withdraws on its own, e.g. one the PIC masks before the CPU
+    // acknowledges it.
+    int unsigned intr_pulse_wait = 0;
+    int unsigned intr_pulse_width = 0;
     initial begin
         void'($value$plusargs("intr_drop_delay=%d", intr_drop_delay));
         void'($value$plusargs("intr_rerequest=%d", intr_rerequest));
@@ -793,6 +805,15 @@ module tb_protected_mode #(
     end
     reg       inta_resp_pending = 0;
     reg [31:0] inta_resp_data = 32'h0;
+    // Opt-in #PF -> IRQ boundary trigger; no DUT state is forced.
+    int pf_irq_entry_eip = 32'h300;
+    bit pf_irq_requested = 1'b0;
+    bit pf_irq_entered = 1'b0;
+    bit pf_irq_handler_issued = 1'b0;
+    // Opt-in: count data write faults that rewind past an issued successor
+    // (+expect_wr_fault_older=N requires at least N); no DUT state is forced.
+    int wr_fault_older_count = 0;
+    int wr_fault_older_min = 0;
 
     // Configurable memory latency (default 1 cycle, +mem_latency=N for more)
     int mem_latency = 1;
@@ -867,6 +888,7 @@ module tb_protected_mode #(
                       (a[15:0] == 16'h00C0) ? {31'h0, flush_complete} :
                       (a[15:0] == 16'h00D0) ? a20_bit21_writes :
                       (a[15:0] == 16'h00D4) ? a20_masked_bit20_writes :
+                      (a[15:0] == 16'h00D8) ? cpio_writes :
                       32'hFFFFFFFF;
         else begin
             if (a >= MEM_SIZE) a = a & (MEM_SIZE - 1);
@@ -1053,6 +1075,16 @@ module tb_protected_mode #(
         end
         if (async_stall > 0)
             async_stall <= async_stall - 1;
+        if (intr_pulse_wait > 0) begin
+            intr_pulse_wait <= intr_pulse_wait - 1;
+            if (intr_pulse_wait == 1) begin
+                intr <= 1'b1;
+                intr_drop_count <= intr_pulse_width;
+                if ($test$plusargs("trace_io"))
+                    $display("[TB] INTR pulse: high for %0d cycles at cycle %0d",
+                             intr_pulse_width, cycle);
+            end
+        end
         if (intr_drop_count > 0) begin
             intr_drop_count <= intr_drop_count - 1;
             if (intr_drop_count == 1)
@@ -1140,6 +1172,7 @@ module tb_protected_mode #(
                 din <= (rd_byte_addr[15:0] == 16'h00FC) ? cycle :
                        (rd_byte_addr[15:0] == 16'h00D0) ? a20_bit21_writes :
                        (rd_byte_addr[15:0] == 16'h00D4) ? a20_masked_bit20_writes :
+                       (rd_byte_addr[15:0] == 16'h00D8) ? cpio_writes :
                        32'hFFFFFFFF;
             end else begin
                 din <= {mem[byte_addr+3], mem[byte_addr+2],
@@ -1247,6 +1280,7 @@ module tb_protected_mode #(
                            ({addr[15:2], 2'b00} == 16'h00C0) ? {31'h0, flush_complete} :
                            ({addr[15:2], 2'b00} == 16'h00D0) ? a20_bit21_writes :
                            ({addr[15:2], 2'b00} == 16'h00D4) ? a20_masked_bit20_writes :
+                           ({addr[15:2], 2'b00} == 16'h00D8) ? cpio_writes :
                            32'hFFFFFFFF;
                 end
                 rd_remaining <= (fast && burst_len > 8'd1) ?
@@ -1354,6 +1388,15 @@ module tb_protected_mode #(
                                     $fclose(fd);
                                 end
                             end
+                            if (wr_fault_older_count < wr_fault_older_min)
+                                $fatal(1, "only %0d of %0d write faults rewound past an issued successor",
+                                       wr_fault_older_count, wr_fault_older_min);
+                            if (wr_fault_older_min > 0)
+                                $display("[TB] write faults past an issued successor: %0d",
+                                         wr_fault_older_count);
+                            if ($test$plusargs("check_pf_irq_entry") &&
+                                !(pf_irq_requested && pf_irq_entered && pf_irq_handler_issued))
+                                $fatal(1, "#PF -> IRQ regression did not exercise the required entry boundary");
                             $display("");
                             $display("========================================");
                             $display("  TEST PASSED!");
@@ -1454,8 +1497,22 @@ module tb_protected_mode #(
                 // Data port (0xE4) - debug/verification data
                 if (port == 16'h00E4) begin
                     test_data <= dout;
-                    if ($test$plusargs("trace_io"))
+                    if ($test$plusargs("trace_io") || $test$plusargs("check_pf_irq_entry"))
                         $display("TEST DATA: 0x%08X", dout);
+                end
+
+                // INTR pulse (0xDC): delay in bits 31:16, width in 15:0.
+                if (port == 16'h00DC) begin
+                    if (dout[31:16] == 16'd0) begin
+                        intr <= 1'b1;
+                        intr_drop_count <= (dout[15:0] == 16'd0) ? 1 : 32'(dout[15:0]);
+                    end else begin
+                        intr_pulse_wait <= 32'(dout[31:16]);
+                    end
+                    intr_pulse_width <= (dout[15:0] == 16'd0) ? 1 : 32'(dout[15:0]);
+                    if ($test$plusargs("trace_io"))
+                        $display("SIGNAL: INTR pulse delay=%0d width=%0d",
+                                 dout[31:16], dout[15:0]);
                 end
 
                 // Signal port (0xE8) - trigger hardware interrupts
@@ -1529,6 +1586,9 @@ module tb_protected_mode #(
                         $display("SIGNAL CFG: NMI pulse cycles=%0d",
                                  (dout[15:0] == 0) ? 1 : dout[15:0]);
                 end
+
+                if (port[15:3] == 13'h001F)
+                    cpio_writes <= cpio_writes + 1;
 
                 if ($test$plusargs("trace_io"))
                     $display("IO WR port=%04x data=%08x", port, dout);
@@ -1752,6 +1812,13 @@ module tb_protected_mode #(
             $display("[TB] Whole-line fill: DISABLED (narrow-only model)");
         end else if (LINE_FILL)
             $display("[TB] Whole-line fill: ENABLED (16-byte line_resp_valid)");
+        void'($value$plusargs("expect_wr_fault_older=%d", wr_fault_older_min));
+        // With the hardwired recipes off no successor issues beside a store.
+        if ($test$plusargs("z486_fast_off") || $test$plusargs("z486_hardwired_off") ||
+            $test$plusargs("z486_fast_toggle"))
+            wr_fault_older_min = 0;
+        if ($value$plusargs("pf_irq_entry=%d", pf_irq_entry_eip))
+            $display("[TB] #PF handler entry EIP: %08x", pf_irq_entry_eip);
         if ($test$plusargs("continue_on_hlt"))
             stop_on_hlt = 1'b0;
 
@@ -2251,6 +2318,36 @@ module tb_protected_mode #(
                 if ($test$plusargs("trace_io"))
                     $display("[TB] INTR asserted during hardwired load at cycle %0d",
                              cycle);
+            end
+
+            // A data write #PF whose restart EIP (the writer's) differs from
+            // the issued instruction's: a successor had issued past the write.
+            if (dut.page_fault && dut.pg_fault_code[1] &&
+                dut.TMPeIP != dut.wr_restart_eip)
+                wr_fault_older_count <= wr_fault_older_count + 1;
+
+            // Leave INTR pending throughout #PF delivery. Exercise this core's
+            // IRQ acceptance before the trap handler's first instruction.
+            if ($test$plusargs("check_pf_irq_entry")) begin
+                if (dut.page_fault && !pf_irq_requested) begin
+                    intr <= 1'b1;
+                    pf_irq_requested <= 1'b1;
+                    $display("[TB] #PF -> IRQ: assert INTR at cycle %0d", cycle);
+                end
+                if (dut.interrupt_entry && pf_irq_requested && !pf_irq_entered) begin
+                    if (pf_irq_handler_issued || dut.CS != 16'h0008 ||
+                        dut.EIP != 32'(pf_irq_entry_eip))
+                        $fatal(1, "IRQ did not preempt #PF at its first instruction: CS:EIP=%04x:%08x",
+                               dut.CS, dut.EIP);
+                    pf_irq_entered <= 1'b1;
+                    $display("[TB] #PF -> IRQ: accepted before handler issue at cycle %0d", cycle);
+                end
+                if (dut.i_issue && dut.CS == 16'h0008 &&
+                    dut.EIP == 32'(pf_irq_entry_eip)) begin
+                    if (!pf_irq_entered)
+                        $fatal(1, "#PF handler issued before the injected IRQ");
+                    pf_irq_handler_issued <= 1'b1;
+                end
             end
 
             if (intr_delay > 0) begin

@@ -1,27 +1,20 @@
 `timescale 1ns/1ps
-`include "sdram_sync_bench.svh"   // the SDRAM bench clock: the controller on clk_sys
+`include "sdram_sync_bench.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_SDRAM_GATHER_MAP: the G3 gather-RMW session's slot maps are a pure function of the accepted byte-enable masks, so REGISTERING them at the accept (the Class-2 stage that takes the entry-count -> gk_wmap -> dq_out cone off the clk_sdram critical path) is value-identical: across 1..4-entry sessions with byte, half and full-dword enables, the merged half-WRITE data stream on the pins matches an independent software model of the pre-change behaviour in the same slot order, the auto-precharge rides the last write alone, and a read issued behind the session sees every stored byte (only the internal cycle count may change, never a value).
 
 // ==== DUT ====
-// sdram_sync_bridge (the controller on clk_sys, as every build runs it) over the
-// real src/memory/sdram.v against sdram_chip_model on port 0, at a 50 MHz clk_sys
-// (`TB_SDRAM_FREQ, sdram_sync_bench.svh). The gather request is the port-0 shape: gath0 qualifying a
-// write of burst_cnt0 (1..GATHER_K) same-row entries, entry 0 on addr0/din0/be0 and
-// entries 1.. on gath0_extra ({addr[26:0], din[31:0], be[3:0]} per entry). The write
-// DATA STREAM is pinned directly off the DQ pins on every WRITE command (the slot-map
-// register's only observable), not re-derived from the controller.
 
 module tb_pc9821_sdram_gather_map;
-  localparam integer CAS = 2;                        // CAS_I = 2 below 100 MHz
-  localparam integer GK = 4;                         // the session size under test
+  localparam integer CAS = 2;
+  localparam integer GK = 4;
   localparam integer GENT_W = 27 + 32 + 4;
 
   // ==== DUT ====
   reg clk_sys = 0;
-  always #10 clk_sys = ~clk_sys;                     // 50 MHz: requesters, controller and pins
-  wire clk = clk_sys;                                // the pin monitors' clock: the controller's
+  always #10 clk_sys = ~clk_sys;
+  wire clk = clk_sys;
   reg reset = 1;
   reg resetn = 0;
 
@@ -67,7 +60,6 @@ module tb_pc9821_sdram_gather_map;
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
   );
 
-  // Bound: a stream that never completes is a FAIL, not a stall.
   initial begin
     #20_000_000;
     $fatal(1, "TB_PC9821_SDRAM_GATHER_MAP: FAIL watchdog (the run did not finish)");
@@ -77,9 +69,6 @@ module tb_pc9821_sdram_gather_map;
   integer errors = 0;
 
   // The write data stream, captured off the DQ pins on every WRITE command (nCS=0,
-  // nRAS=1, nCAS=0, nWE=0), armed around exactly one request's lifetime. DQ is the
-  // controller's dq_out (dq_oen=0 for the whole write command cycle), so this is the
-  // slot-map register's only observable, in emission order.
   reg        cap_on = 0;
   integer    got_wcnt = 0;
   reg [15:0] got_wdat [0:15];
@@ -107,7 +96,6 @@ module tb_pc9821_sdram_gather_map;
     end
   endtask
 
-  // Build one gather request's extra payload: entry j (1..) is {addr, din, be}.
   function automatic [440:0] pack_extras(
       input [26:0] a1, input [31:0] d1, input [3:0] b1,
       input [26:0] a2, input [31:0] d2, input [3:0] b2,
@@ -122,7 +110,6 @@ module tb_pc9821_sdram_gather_map;
     end
   endfunction
 
-  // One gather request: hold until the accept, then leave the request line.
   task automatic gath_req(
       input integer n,
       input [26:0] a0, input [31:0] d0, input [3:0] b0,
@@ -141,7 +128,6 @@ module tb_pc9821_sdram_gather_map;
     end
   endtask
 
-  // One ordinary single-dword write (the preload).
   task automatic wr_single(input [26:0] a, input [31:0] d, input [3:0] b);
     integer guard;
     begin
@@ -157,7 +143,6 @@ module tb_pc9821_sdram_gather_map;
     end
   endtask
 
-  // One dword read, through the same port: the response path.
   task automatic rd32(input [26:0] a, output [31:0] d);
     integer guard;
     begin
@@ -188,12 +173,10 @@ module tb_pc9821_sdram_gather_map;
     end
   endtask
 
-  // Four same-row columns (large geometry: 512 dword columns per 2 KiB row), entry j's
-  // address, all {row 2, bank 0}.
-  localparam [26:0] A0 = 27'h000_1000;               // col 0
-  localparam [26:0] A1 = 27'h000_1024;               // col 9
-  localparam [26:0] A2 = 27'h000_1040;               // col 16
-  localparam [26:0] A3 = 27'h000_1080;               // col 32
+  localparam [26:0] A0 = 27'h000_1000;
+  localparam [26:0] A1 = 27'h000_1024;
+  localparam [26:0] A2 = 27'h000_1040;
+  localparam [26:0] A3 = 27'h000_1080;
 
   function automatic [26:0] addr_of(input integer j);
     begin
@@ -207,10 +190,6 @@ module tb_pc9821_sdram_gather_map;
   endfunction
 
   // ==== CHECKS: the independent software model of the pre-change behaviour ====
-  // mem[j] tracks the 32-bit contents of A_j. compute_session derives, from the
-  // request alone and the CURRENT mem, the ordered merged half-WRITE stream and the
-  // post-session mem -- the OLD combinational slot-map behaviour written out by hand,
-  // never read back from the controller.
   reg [31:0] mem [0:3];
   integer    exp_wcnt = 0;
   reg [15:0] exp_wdat [0:15];
@@ -266,15 +245,10 @@ module tb_pc9821_sdram_gather_map;
     integer k, j;
     begin
       compute_session(n, d0, d1, d2, d3, b0, b1, b2, b3);
-      // Let the previous request's own pin writes finish before arming the capture: a ready is
-      // the ACCEPT, not the completion, and it is delivered before the accepted write reaches the
-      // pins (the removed clock-domain bridge's ack crossing used to hide that).
       repeat (20) @(posedge clk_sys);
       capture_start;
       gath_req(n, addr_of(0), d0, b0,
                pack_extras(addr_of(1), d1, b1, addr_of(2), d2, b2, addr_of(3), d3, b3));
-      // Let the session run to its exit (a fixed generous wait, NOT a cycle pin: the
-      // internal session length is free to move).
       repeat (60) @(posedge clk_sys);
       capture_stop;
 
@@ -307,8 +281,6 @@ module tb_pc9821_sdram_gather_map;
     reset = 0; resetn = 1;
     repeat (30000) @(posedge clk_sys);               // past the controller's 200 us JEDEC init
 
-    // Preload a known pattern (the plain-write half of the read/write mix), so every
-    // merge below folds over recognisable old lanes and never relies on unwritten RAM.
     wr_single(A0, 32'h1111_2222, 4'hF);
     wr_single(A1, 32'h3333_4444, 4'hF);
     wr_single(A2, 32'h5555_6666, 4'hF);
@@ -318,8 +290,6 @@ module tb_pc9821_sdram_gather_map;
     mem[2] = 32'h5555_6666;
     mem[3] = 32'h7777_8888;
 
-    // ---- 1: four entries, one byte each (be = 1,2,4,8) ----
-    // Four read slots and four write slots, low/high half interleaved by entry order.
     run_gather(4,
                32'hAAAA_AA0A, 4'h1,
                32'h0000_BB00, 4'h2,
@@ -327,7 +297,6 @@ module tb_pc9821_sdram_gather_map;
                32'hDD00_0000, 4'h8,
                "check 1 (4-entry byte session)");
 
-    // ---- 2: mixed full dword + byte + full half (be = F,1,C) ----
     run_gather(3,
                32'hDEAD_BEEF, 4'hF,
                32'h0000_00CC, 4'h1,
@@ -335,7 +304,6 @@ module tb_pc9821_sdram_gather_map;
                32'h0000_0000, 4'h0,
                "check 2 (mixed full/byte/half)");
 
-    // ---- 3: the 1-entry session (the column stream's leftover shape) ----
     run_gather(1,
                32'h0000_0077, 4'h1,
                32'h0000_0000, 4'h0,
@@ -343,7 +311,6 @@ module tb_pc9821_sdram_gather_map;
                32'h0000_0000, 4'h0,
                "check 3 (1-entry byte session)");
 
-    // ---- 4: two full halves (be = 3,C): NO reads, two writes ----
     run_gather(2,
                32'h0000_1234, 4'h3,
                32'h5678_0000, 4'hC,
@@ -351,15 +318,12 @@ module tb_pc9821_sdram_gather_map;
                32'h0000_0000, 4'h0,
                "check 4 (two full halves)");
 
-    // ---- 5: a gather then a read behind it (accept order is visibility order) ----
     run_gather(2,
                32'h0000_0011, 4'h1,
                32'h0000_0022, 4'h1,
                32'h0000_0000, 4'h0,
                32'h0000_0000, 4'h0,
                "check 5 (gather then read)");
-    // A read of an address the session did NOT touch must still see its own value,
-    // proving the session neither clobbered a neighbour nor left the port wedged.
     expect_dword(A2, 32'hCAFE_6666, "check 5 untouched neighbour");
 
     // ==== VERDICT ====

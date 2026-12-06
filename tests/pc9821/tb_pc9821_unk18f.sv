@@ -1,4 +1,3 @@
-// tb_pc9821_unk18f - the 0x18F0/0x18F2 pair, replayed from the firmware.
 
 module tb_pc9821_unk18f;
   reg clk = 0;
@@ -19,16 +18,11 @@ module tb_pc9821_unk18f;
   wire sound_extend;
   wire ide_rom_enable, bios_ram_gate;
   wire [7:0] win0_sel;
-  wire sys16m_en;   // 0x043B bit 2, the 15-16 MiB system-space window
+  wire sys16m_en;
   wire a20_enable, cpu_reset_req;
   wire [15:0] unmapped_writes, unmapped_reads, last_unmapped_port;
   wire [7:0] post_code;
   wire post_write;
-  // The core's native whole-L1 flush handshake (iobus's cache_flush_req /
-  // cache_flush_busy / cache_flush_done), modelled here at ZERO LATENCY: this
-  // bench does not measure flush timing, and an unmodelled cache_flush_done
-  // would leave any flush-triggering write waiting in iobus's S_FLUSH forever.
-  // The real request/done contract is tb_pc9821_cache_flush's subject.
   wire cache_flush_req;
   wire cache_flush_busy = 1'b0;
   wire cache_flush_done = cache_flush_req;
@@ -43,42 +37,10 @@ module tb_pc9821_unk18f;
 
 // ==== WHAT THIS PROVES ====
 // The 0x18F0/0x18F2 pair returns what the firmware wrote to it. The ITF's routine at BANK4@0x5460 writes four words to 0x18F2 after selecting 0x18F0<-0x0015, then RE-SELECTS 0x18F0 and reads four words back FROM THE BEGINNING, copying each byte into the CG store under code 0x2A56 - so a select write must reset the window pointer, the data port must return the written bytes, and 0x18F3 must be the upper half of a word access. Before this the family was decoded nowhere, the reads returned open bus 0xFF, and the CG image built from them was not the one the machine builds.
-//
-// ---- the bench's own account of where each expectation comes from ----
-// THE VALUES ARE THE FIRMWARE'S OWN, read out of the dump, not chosen here. At
-// BANK4@0x5460 the ITF does
-//
-//     mov si,0x5485 / cs lodsw     ; ax = 4, the word count stored at 0x5485
-//     mov cx,ax / mov dx,0x18F2
-//   loop: cs lodsw / out dx,ax     ; the four words at 0x5487..0x548E
-//     loop loop
-//     ...then re-selects 0x18F0 <- 0x0015 and reads four words back from the
-//     START, writing each byte to CG lines 0x0A.. under code 0x2A56.
-//
-// The four words are the dump's bytes: 02A8 1030 F100 1F3F. This bench replays
-// that sequence against the RTL and requires the read-back to equal the write.
-//   [source: bios/xe10/BANK4.BIN offsets 0x5485..0x548E - the machine's firmware,
-//    first tier]
-//
-// WHY THE READ-BACK IS THE WHOLE CONTRACT: the routine's SECOND half copies the
-// read-back into the CG store. If the port returns anything other than what was
-// written, the pixels the ITF installs differ from the machine's, so "returns
-// what was written" is not a nicety - it is the only behaviour that lets that
-// routine do its job.
-//
-// THREE PROPERTIES, EACH FAILS INDEPENDENTLY:
-//   1. the read-back matches the write, in order (this is the contract);
-//   2. re-selecting 0x18F0 resets the pointer, so the second read starts at the
-//      first word rather than continuing off the end;
-//   3. 0x18F3 is the upper half, so a WORD write lands both bytes - a byte-only
-//      decode loses the high half and the read-back is wrong for words 1, 3, ...
-// Undecoded, all three fail at once because the port answers 0xFF.
 
 // ==== DUT ====
-  // Stage A's write-protect seam. Declared because pc9821_iobus is instantiated with `.*`
-  // here, which requires every one of its ports to resolve (tools/check_wiring.py).
   wire [3:0] fdd_wp = 4'b0000;
-  wire       fdd_req_wr;   // pc9821_iobus's write leg (unused here: no write is issued)
+  wire       fdd_req_wr;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
@@ -113,8 +75,6 @@ module tb_pc9821_unk18f;
   reg [31:0] probe_word;
   reg [31:0] rd_word;
 
-  // One access. `be` carries the LANES, so a word access is 4'b0011 and the bus
-  // walks both of them; cpu_addr carries the base with the low two bits zeroed.
   reg [15:0] acc_port; reg [3:0] acc_be; reg acc_wr; reg [31:0] acc_wdata, acc_rdata;
   task automatic access;
     begin
@@ -157,15 +117,11 @@ module tb_pc9821_unk18f;
     reset = 1'b0;
     repeat (2) @(posedge clk);
 
-    // 0x18F0 <- 0x0015 selects the window; then write the four words. A WORD
-    // access is two lanes, so this is the `out dx,ax` the firmware performs.
     acc_port=16'h18F0; acc_be=4'b0001; acc_wr=1'b1; acc_wdata=32'h0000_0015; access; rd_word=acc_rdata;
     for (i = 0; i < 4; i = i + 1) begin
       acc_port=16'h18F2; acc_be=4'b1100; acc_wr=1'b1; acc_wdata={want[i], 16'd0}; access; rd_word=acc_rdata;
     end
 
-    // The firmware RE-SELECTS before reading. That is property 2: the pointer
-    // must be back at the first word, or the read starts off the end of the write.
     acc_port=16'h18F0; acc_be=4'b0001; acc_wr=1'b1; acc_wdata=32'h0000_0015; access; rd_word=acc_rdata;
 
     for (i = 0; i < 4; i = i + 1) begin
@@ -174,7 +130,6 @@ module tb_pc9821_unk18f;
       $display("  unk18f: word %0d wrote %04x read %04x", i, want[i], back[i]);
     end
 
-    // All four words, in order: property 1.
     for (i = 0; i < 4; i = i + 1) begin
       if (back[i] !== want[i]) begin
         $display("FAIL word %0d: wrote %04x and read back %04x (0xFFFF = still open bus)", i, want[i], back[i]);
@@ -185,8 +140,6 @@ module tb_pc9821_unk18f;
       end
     end
 
-    // Property 3, isolated: a WORD write must place the high byte at 0x18F3.
-    // Write one word, re-select, then read the two bytes SEPARATELY.
     acc_port=16'h18F0; acc_be=4'b0001; acc_wr=1'b1; acc_wdata=32'h0000_0015; access; rd_word=acc_rdata;
     acc_port=16'h18F2; acc_be=4'b1100; acc_wr=1'b1; acc_wdata=32'hABCD_0000; access; rd_word=acc_rdata;
     acc_port=16'h18F0; acc_be=4'b0001; acc_wr=1'b1; acc_wdata=32'h0000_0015; access; rd_word=acc_rdata;

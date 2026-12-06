@@ -1,4 +1,4 @@
-TOOLS := gfxbenc2 egcplane gfxbench idelat ideprobe ioprobe irqwd opnapro pegcwatch probe2 sndtest memmap a20map d8bank integ crt31k crt24k pegcrd grcgpace gdcfig txtmode fdmode dmaroute rboot xe10cfg ym29 fdwrite selfmod stamp gvdump risky gtimer rstdtr rwipe xe10z pcm86ovf shbank picrot opnax ide640
+TOOLS := gfxbenc2 egcplane gfxbench idelat ideprobe ioprobe irqwd opnapro pegcwatch probe2 sndtest memmap a20map d8bank integ crt31k crt24k pegcrd grcgpace gdcfig txtmode fdmode dmaroute rboot xe10cfg ym29 fdwrite selfmod stamp gvdump risky gtimer rstdtr rwipe xe10z pcm86ovf shbank picrot opnax ide640 pcmvol rhyen adpcmb adpcmb2
 
 # Build the DOS .COM probe binaries from their assembly sources.
 #
@@ -35,8 +35,8 @@ com_name = $(if $(COM_NAME_$(1)),$(COM_NAME_$(1)),$(1))
 # The binaries built by a rule of their own (not the TOOLS pattern): `all` builds and `clean`
 # removes this one list (with each one's .o/.elf), so the two cannot drift apart.
 EXTRA_COMS := tcrpm/tcrpm.com sdshmoo/sdshmoo.com xe10t/xe10t.com xe10t/xe10u.com xe10t/xe10v.com \
-              xe10t/xe10w.com xe10t/xe10x.com xe10t/xe10y.com xe10cfg/xe10cg3.com mputest/mputest.com \
-              speed/speed.com
+              xe10t/xe10w.com xe10t/xe10x.com xe10t/xe10y.com xe10t/xe10k.com xe10t/xe10l.com xe10t/xe10m.com xe10t/xe10n.com xe10t/xe10a.com xe10t/xe10q.com xe10cfg/xe10cg3.com mputest/mputest.com \
+              speed/speed.com cpuedge/cpuedge.com pcmvol/pcmvol2.com pcmvol/pcmvol3.com
 
 all: $(foreach t,$(TOOLS),$(t)/$(call com_name,$(t)).com) cpusuite $(EXTRA_COMS)
 
@@ -63,6 +63,12 @@ sdshmoo/sdshmoo.com: sdshmoo/sdshmoo.asm
 	@if [ `wc -c < $@` -gt $(COM_MAX) ]; then echo "ERROR: $@ is over the DOS .COM limit"; rm -f $@; exit 1; fi
 	@echo "built $@"
 
+# CPUEDGE is NASM too: it enters real-mode, protected-mode, V86 and task-switch cases itself (README).
+cpuedge/cpuedge.com: cpuedge/cpuedge.asm
+	nasm -f bin -o $@ $<
+	@if [ `wc -c < $@` -gt 32512 ]; then echo "ERROR: $@ reaches its tables at 0x8000"; rm -f $@; exit 1; fi
+	@echo "built $@"
+
 CPUSUITE_DEPS := $(wildcard ../../src/z486/tests/programs/*.asm ../../src/z486/tests/programs/*.json) \
                  ../../src/z486/tests/test_protected_mode.py cpusuite/prelude.inc cpusuite/gen_cpusuite.py
 cpusuite/build/CPUSUITE.BIN: $(CPUSUITE_DEPS)
@@ -84,6 +90,23 @@ endef
 
 $(foreach t,$(TOOLS),$(eval $(call build_com,$(t))))
 
+# PCMVOL2.COM: pcmvol with the line-select table (--defsym V2=1), so pcmvol.com stays the binary of
+# the kit-7 captures.
+pcmvol/pcmvol2.com: pcmvol/pcmvol.s
+	as --32 --defsym V2=1 -o pcmvol/pcmvol2.o pcmvol/pcmvol.s
+	ld -m elf_i386 -Ttext 0x100 -e 0x100 -o pcmvol/pcmvol2.elf pcmvol/pcmvol2.o
+	objcopy -O binary -j .text pcmvol/pcmvol2.elf $@
+	rm -f pcmvol/pcmvol2.o pcmvol/pcmvol2.elf
+	@echo "built $@"
+
+# PCMVOL3.COM: pcmvol with the rhythm-enable table (--defsym V2=1 --defsym V3=1).
+pcmvol/pcmvol3.com: pcmvol/pcmvol.s
+	as --32 --defsym V2=1 --defsym V3=1 -o pcmvol/pcmvol3.o pcmvol/pcmvol.s
+	ld -m elf_i386 -Ttext 0x100 -e 0x100 -o pcmvol/pcmvol3.elf pcmvol/pcmvol3.o
+	objcopy -O binary -j .text pcmvol/pcmvol3.elf $@
+	rm -f pcmvol/pcmvol3.o pcmvol/pcmvol3.elf
+	@echo "built $@"
+
 # Include files of single-source tools.
 xe10cfg/xe10cfg.com: xe10cfg/xe10cfg_ext.inc
 # XE10CG3.COM: xe10cfg with the kit-3 CG rows (the rows no earlier capture measured) in /CG's CGX table (--defsym CG3=1), so
@@ -95,6 +118,12 @@ xe10cfg/xe10cg3.com: xe10cfg/xe10cfg.s xe10cfg/xe10cfg_ext.inc
 	rm -f xe10cfg/xe10cg3.o xe10cfg/xe10cg3.elf
 	@echo "built $@"
 txtmode/txtmode.com: txtmode/txtmode_d.inc
+# ADPCMB embeds its ADPCM-B stream (.incbin), which its decoder encodes.
+adpcmb/adpcmb.com: adpcmb/adpcmb.bin
+adpcmb/adpcmb.bin: adpcmb/adpcmb_decode.py
+	python3 -I adpcmb/adpcmb_decode.py --gen $@
+# ADPCMB2 embeds the same stream.
+adpcmb2/adpcmb2.com: adpcmb/adpcmb.bin
 
 # XE10T, the unified timing probe: several include files, a tighter size limit (its
 # buffers live above 0xC000 in its own segment, so the image must end below it: 48896
@@ -190,6 +219,42 @@ xe10t/xe10y.com: $(XE10T_SRC) xe10t/xe10t_decode.py
 	rm -f xe10t/xe10y.o xe10t/xe10y.elf
 	@echo "built $@"
 
+# XE10K.COM: XE10Y plus the K1 CPU timing sections (/K1I /K1S /K1C, xe10t/sec_k1.inc), so XE10Y.COM
+# stays the binary of the kit-3 machine captures.
+xe10t/xe10k.com: $(XE10T_SRC) xe10t/xe10t_decode.py
+	python3 -I xe10t/xe10t_decode.py --check-source xe10t/xe10t.s
+	as --32 --defsym XE10U=1 --defsym XE10V=1 --defsym XE10W=1 --defsym XE10X=1 --defsym XE10Y=1 --defsym XE10K=1 -I xe10t -o xe10t/xe10k.o xe10t/xe10t.s
+	ld -m elf_i386 -Ttext 0x100 -e 0x100 -o xe10t/xe10k.elf xe10t/xe10k.o
+	objcopy -O binary -j .text xe10t/xe10k.elf $@
+	@if [ `wc -c < $@` -gt $(XE10T_MAX) ]; then \
+	  echo "ERROR: $@ is `wc -c < $@` bytes - over the $(XE10T_MAX)-byte limit (buffers at 0xC000)"; \
+	  rm -f $@; exit 1; fi
+	python3 -I xe10t/xe10t_decode.py --stamp $@
+	rm -f xe10t/xe10k.o xe10t/xe10k.elf
+	@echo "built $@"
+
+# The XE10L family: the XE10 harness (ID, CAL, SELFTEST, RESTORE) without the XE10T-K sections,
+# one group of the unattended kit's sections per binary (xe10t/l_tab.inc): XE10L video, XE10M
+# system and silent sound, XE10N storage, XE10A recorded audio, XE10Q the -86 board's interrupt line.
+define XE10L_RULE
+xe10t/$(1).com: $$(XE10T_SRC) xe10t/xe10t_decode.py
+	python3 -I xe10t/xe10t_decode.py --check-source xe10t/xe10t.s
+	as --32 --defsym XE10L=1 --defsym $(2)=1 -I xe10t -o xe10t/$(1).o xe10t/xe10t.s
+	ld -m elf_i386 -Ttext 0x100 -e 0x100 -o xe10t/$(1).elf xe10t/$(1).o
+	objcopy -O binary -j .text xe10t/$(1).elf $$@
+	@if [ `wc -c < $$@` -gt $$(XE10T_MAX) ]; then \
+	  echo "ERROR: $$@ is `wc -c < $$@` bytes - over the $$(XE10T_MAX)-byte limit (buffers at 0xC000)"; \
+	  rm -f $$@; exit 1; fi
+	python3 -I xe10t/xe10t_decode.py --stamp $$@
+	rm -f xe10t/$(1).o xe10t/$(1).elf
+	@echo "built $$@"
+endef
+$(eval $(call XE10L_RULE,xe10l,LGV))
+$(eval $(call XE10L_RULE,xe10m,LGM))
+$(eval $(call XE10L_RULE,xe10n,LGN))
+$(eval $(call XE10L_RULE,xe10a,LGA))
+$(eval $(call XE10L_RULE,xe10q,LGQ))
+
 # SPEED: the speed reference (NASM loader + the gate's own Dhrystone). The Dhrystone objects are
 # built by the gate's Makefile itself (its CFLAGS, -O2), at two DHRY_ITERS, into speed/build/;
 # speed/spd_start.S replaces the gate's port-signalling startup.S and speed/mkblob.py turns the
@@ -247,3 +312,4 @@ clean:
 	rm -f $(foreach t,$(TOOLS),$(t)/$(t).com $(t)/$(call com_name,$(t)).com $(t)/$(t).o $(t)/$(t).elf)
 	rm -f cpusuite/cpusuite.com $(EXTRA_COMS) $(EXTRA_COMS:.com=.o) $(EXTRA_COMS:.com=.elf)
 	rm -rf cpusuite/build speed/build
+	rm -f adpcmb/adpcmb.bin

@@ -4,29 +4,10 @@
 // The 48 kHz output stage's FIR clamp saturates toward the sign of the TRUE sum (the meaning of saturation: ymfm's clamp16, ymfm_opn.cpp:1410-1414, and NP2kai's _saturation_s16 junction): on every stage-B (19-tap) and stage-C (247-tap polyphase) run of pc9821_audio_out, the 16-bit output equals floor(acc / 2^17) clamped to [-32768, +32767], so an accumulator above the positive range gives exactly +32767 and one below the negative range exactly -32768 (the pre-fix engine picked the rail from bit 32, which on an overflow is the inverted sign, and turned a +32767 overshoot into -32768), over a full-scale square, a half-to-full-scale square and the Policenauts CD track-3 plateau (54 disc samples around track-3 sample 3668679, L = 32767, at 44.1 kHz on the 2.4576 MHz grid, three 44.1/48 kHz phases) with the right channel the negation of the left; and an input held inside [+16384, +32767] (or its negation) never yields an output of the opposite sign at stage B, stage C or AUDIO_L/R (the shipped tables bound the output above +4485 for such an input).
 //
 // ==== DUT ====
-// pc9821_audio_out (src/pc9821/audio/pc9821_audio_out.sv with the pc9821_audio_cic4 and the
-// two pc9821_audio_fir_engine instances it holds). The bench reads each engine's accumulator
-// and done strobe hierarchically: the accumulator IS the true sum, because it is exact
-// (tools/check_fir_acc_bound.py: |acc| <= 32768 * sum|coef| < 2^33 for every stage and phase,
-// inside the 34-bit register), so the expected output is a function of the sum alone, never of
-// the RTL's clamp.
 //
 // ==== CHECKS ====
-// CHK-1 on every stage-B and stage-C done, both channels: out == clamp16(acc >>> 17), which
-//       makes acc > 2^32 - 1 -> exactly +32767 and acc < -2^32 -> exactly -32768.
-// CHK-2 while the left input has stayed inside [+16384, +32767] (right: its negation) for at
-//       least SETTLE strobes (stage C's 247 taps at 307.2 kHz span 1976 strobes), no stage-B,
-//       stage-C or AUDIO_L output is negative and no right output is positive. The bound, from
-//       the shipped tables: stage B's output >= 16384*sum(h+) - 32767*sum|h-| = +14175, and
-//       stage C's (worst phase) >= +4485, so a sign flip is a clamp fault, not the filter.
-// CHK-3 non-vacuity: the positive overflow (acc > 2^32 - 1) and the negative one
-//       (acc < -2^32) were each reached at stage B and at stage C, and the disc plateau by
-//       itself overflowed stage B and stage C positively.
 //
 // ==== VERDICT ====
-// PASS when every run's output is its sum's saturation and no sign flipped; FAIL names the
-// stage, channel, accumulator and output of the first offence.
-//
 `timescale 1ns/1ps
 module tb_pc9821_audio_out_sat;
   reg clk = 0;
@@ -38,7 +19,6 @@ module tb_pc9821_audio_out_sat;
 
   pc9821_audio_out dut (.clk(clk), .valid(valid), .in_l(in_l), .in_r(in_r), .out_l(out_l), .out_r(out_r));
 
-  // The two engines' sums, done strobes and outputs.
   wire               b_done = dut.u_fir_b.done;
   wire signed [33:0] b_acc_l = dut.u_fir_b.acc_l, b_acc_r = dut.u_fir_b.acc_r;
   wire signed [15:0] b_l = dut.u_fir_b.out_l, b_r = dut.u_fir_b.out_r;
@@ -46,8 +26,6 @@ module tb_pc9821_audio_out_sat;
   wire signed [33:0] c_acc_l = dut.u_fir_c.acc_l, c_acc_r = dut.u_fir_c.acc_r;
   wire signed [15:0] c_l = dut.u_fir_c.out_l, c_r = dut.u_fir_c.out_r;
 
-  // Policenauts CD, track 3 (LBA 186817), left channel, track-3 samples 3668645 .. 3668698:
-  // the plateau's 32767 is entry 34 (sample 3668679). Raw 16-bit disc PCM.
   localparam integer NDISC = 54;
   localparam integer DISC [0:NDISC-1] = '{
     16758, 18642, 20776, 20338, 18981, 19254, 22575, 23797, 24339, 24174,
@@ -57,14 +35,14 @@ module tb_pc9821_audio_out_sat;
     31109, 29700, 29735, 29444, 27733, 24623, 22930, 23399, 22535, 21159,
     19557, 18130, 16955, 16640
   };
-  localparam integer RAMP   = 128;    // disc-rate samples of ramp each side of the excerpt
-  localparam integer SETTLE = 4000;   // strobes inside the band before CHK-2 applies
+  localparam integer RAMP   = 128;
+  localparam integer SETTLE = 4000;
   localparam integer FLOOR  = 16384;
 
   integer errors = 0, phase = 0, e1 = 0, e2 = 0;
   integer b_pos = 0, b_neg = 0, c_pos = 0, c_neg = 0, disc_b = 0, disc_c = 0;
-  integer inband = 0;                 // consecutive strobes the input has been in the band
-  reg     sign_on = 0;                // CHK-2 armed (the phase holds the input in the band)
+  integer inband = 0;
+  reg     sign_on = 0;
 
   function automatic signed [15:0] sat16(input signed [33:0] a);
     reg signed [33:0] q;
@@ -100,8 +78,8 @@ module tb_pc9821_audio_out_sat;
     end
   endtask
 
-  localparam signed [33:0] POSLIM = 34'sd4294967295;    //  2^32 - 1
-  localparam signed [33:0] NEGLIM = -34'sd4294967296;   // -2^32
+  localparam signed [33:0] POSLIM = 34'sd4294967295;
+  localparam signed [33:0] NEGLIM = -34'sd4294967296;
 
   always @(posedge clk) begin
     if (b_done) begin
@@ -121,8 +99,6 @@ module tb_pc9821_audio_out_sat;
     chk2("AUDIO", out_l, out_r);
   end
 
-  // One mixer strobe per 10 clk, as z486_mister.sv's audio_volume_valid; the right channel is
-  // the left negated (-32768 for a left -32768 is out of range, so it saturates to +32767).
   task automatic strobe(input signed [15:0] l);
     begin
       repeat (9) @(posedge clk);
@@ -135,8 +111,6 @@ module tb_pc9821_audio_out_sat;
     end
   endtask
 
-  // A 44.1 kHz disc-rate sequence on the 2.4576 MHz grid: a phase accumulator advancing
-  // 44 100 per strobe and wrapping at 2 457 600, as the CD-DA source steps its sample.
   integer nco = 0, si = 0, k = 0, rep = 0;
   function automatic integer seq(input integer i);
     begin
@@ -148,16 +122,13 @@ module tb_pc9821_audio_out_sat;
   endfunction
 
   initial begin
-    // Phase 1: a full-scale square, -32768 <-> +32767, 1229 strobes per half period (1 kHz).
     phase = 1;
     for (rep = 0; rep < 16; rep = rep + 1)
       for (k = 0; k < 1229; k = k + 1) strobe(rep[0] ? 16'sh8000 : 16'sh7FFF);
 
-    // Settle inside the band, then arm CHK-2.
     phase = 2;
     for (k = 0; k < SETTLE + 2000; k = k + 1) strobe(16'(FLOOR));
     sign_on = 1;
-    // Phase 2: the disc plateau, at three 44.1/48 kHz phase offsets.
     for (rep = 0; rep < 3; rep = rep + 1) begin
       nco = (rep * 2457600) / 3;
       si  = 0;
@@ -168,7 +139,6 @@ module tb_pc9821_audio_out_sat;
       end
     end
 
-    // Phase 3: a half-to-full-scale square, +16384 <-> +32767, still inside the band.
     phase = 3;
     for (rep = 0; rep < 16; rep = rep + 1)
       for (k = 0; k < 1229; k = k + 1) strobe(rep[0] ? 16'(FLOOR) : 16'sh7FFF);

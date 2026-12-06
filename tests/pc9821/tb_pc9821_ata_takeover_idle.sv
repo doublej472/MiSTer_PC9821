@@ -1,21 +1,8 @@
-// tb_pc9821_ata_takeover_idle - a non-data command that takes over a retiring transfer leaves
-// the drive idle, not wedged in the transfer's DRQ state.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_TAKEOVER_IDLE: a NON-DATA command (RECALIBRATE 0x10, SET FEATURES 0xEF) written to 0x064E in the same clk as a block_done completion that would enter a DRQ phase - a READ's sector fetch (X_WAIT_BLOCK), its read-ahead while the guest drains (X_PIO_READ), and a non-final WRITE sector (X_WAIT_WRITE) - takes over the drive the way NP2kai's serialized model does (cbus/ideio.c ideio_o64e dispatches the command against the drive whatever transfer it was in, and RECALIBRATE/SET FEATURES end with `drv->status = IDESTAT_DRDY | IDESTAT_DSC` and no data phase): status reads 0x50 with DRQ clear AND the drive accepts the next command (an IDENTIFY presents word 0 = 0x044A), instead of the retiring transfer's DRQ state standing under a non-DRQ status so every later command is ignored until SRST.
-//
-// ---- where the expectation comes from ----
-//   NP2kai cbus/ideio.c ideio_o64e -> cmdabort/setidentify/... : every command is dispatched
-//     against the drive; `case 0x10:` (recalibrate) sets `drv->status = IDESTAT_DRDY |
-//     IDESTAT_DSC` and raises the interrupt, with no data phase, and SET FEATURES (0xEF) the
-//     same; the next command byte is dispatched in turn.
-//   tb_pc9821_ata_cmd_race pins the takeover for a command that sets its own transfer
-//   state (IDENTIFY); this bench covers the commands that do not.
-// FAIL-FIRST: before the fix the retiring completion's X_PIO_READ / X_PIO_WRITE stood under the
-// command's 0x50 status: DRQ clear, so 0x641 could not drain it, and the IDENTIFY that followed
-// was ignored (xfer_state != X_IDLE) - the drive was wedged until a soft reset.
 
 module tb_pc9821_ata_takeover_idle;
 
@@ -45,7 +32,6 @@ module tb_pc9821_ata_takeover_idle;
 
   // ==== DUT ====
   pc9821_ata dut (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk),
       .rst_n(rst_n),
@@ -104,7 +90,6 @@ module tb_pc9821_ata_takeover_idle;
     end
   endtask
 
-  // ==== the block adapter, under the bench's full control ====
   reg     ad_busy = 0;
   integer ad_reqs = 0;
 
@@ -125,8 +110,6 @@ module tb_pc9821_ata_takeover_idle;
     end
   endtask
 
-  // THE COLLISION: a task-file COMMAND write to 0x064E (`data`) and the
-  // transfer's block_done completion, both stable across the same clk posedge.
   task cmd_write_with_done(input [7:0] data);
     begin
       @(negedge clk);
@@ -167,7 +150,6 @@ module tb_pc9821_ata_takeover_idle;
     end
   endtask
 
-  // Drain one presented sector: 256 word reads (0x640 lo, 0x641 hi advances).
   task drain_sector;
     integer w;
     begin
@@ -227,14 +209,12 @@ module tb_pc9821_ata_takeover_idle;
     repeat (4) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
-    // T1: X_WAIT_BLOCK -> RECALIBRATE in the completion clk.
     read_sectors_lba(8'h02, 8'h10);
     repeat (3) @(negedge clk);
     if (dut.xfer_state !== 3'd1) fail("T1 setup: expected X_WAIT_BLOCK");
     cmd_write_with_done(8'h10);
     expect_idle_then_identify("T1 wait_block+0x10");
 
-    // T2: X_WAIT_BLOCK -> SET FEATURES in the completion clk.
     reset_drive;
     write_byte(16'h0642, 8'h03);
     read_sectors_lba(8'h02, 8'h20);
@@ -242,17 +222,15 @@ module tb_pc9821_ata_takeover_idle;
     cmd_write_with_done(8'hEF);
     expect_idle_then_identify("T2 wait_block+0xEF");
 
-    // T3: X_PIO_READ with the read-ahead in flight -> RECALIBRATE as it lands.
     reset_drive;
     read_sectors_lba(8'h03, 8'h30);
     repeat (3) @(negedge clk);
-    fire_done;                            // sector 1 presented, read-ahead issued
+    fire_done;
     repeat (3) @(negedge clk);
     if (dut.xfer_state !== 3'd3 || !dut.prefetch_busy) fail("T3 setup: expected X_PIO_READ with a read-ahead");
     cmd_write_with_done(8'h10);
     expect_idle_then_identify("T3 pio_read+0x10");
 
-    // T4: X_WAIT_WRITE, not the last sector -> RECALIBRATE as it completes.
     reset_drive;
     write_sectors_lba(8'h02, 8'h40);
     repeat (3) @(negedge clk);
@@ -270,8 +248,6 @@ module tb_pc9821_ata_takeover_idle;
     else $fatal(1, "TB_PC9821_ATA_TAKEOVER_IDLE: FAIL (%0d errors)", errors);
   end
 
-  // A DUT that never answers (a wait above that never ends) fails with a verdict here rather
-  // than hanging until the runner's outer timeout. Far above the bench's own run time.
   initial begin
     #10_000_000;
     $fatal(1, "TB_PC9821_ATA_TAKEOVER_IDLE: TIMEOUT");

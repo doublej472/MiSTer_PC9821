@@ -1,11 +1,8 @@
-// tb_pc9821_kbd - focused MiSTer Set-2, uPD8251, command, and FIFO checks.
-
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_KBD:
 // MiSTer Set-2 keyboard input, the uPD8251 interface, keyboard commands and the FIFO, including NP2kai keyboard_ctrl()'s control-queue clear: a command sent while an unread command response is pending DISCARDS it (keybrd.ctrls = 0 on the leading FA/FC), so the ITF's back-to-back 0x00-then-0x9F identity burst reads FA A0 80 and its stage-0x27 probe sets the 0x0481 bit-6 extended-keyboard flag.
-
 
 module tb_pc9821_kbd;
 
@@ -20,8 +17,6 @@ module tb_pc9821_kbd;
 
   // ==== DUT ====
   pc9821_kbd #(
-      // The presentation pace is shrunk so the bench's back-to-back keys and reads
-      // stay inside read_byte's budget; the real tick is SYS_CLOCK_HZ / 1280.
       .XFER_TICK_CYCLES(26'd8)
   ) dut (
       .clk(clk),
@@ -116,50 +111,38 @@ module tb_pc9821_kbd;
     #1;
     if (dout !== 8'h85) fail("NP2kai reset status is not 85");
 
-    // Asynchronous mode then TX/RX enable, RTS released.
     write_port(1'b1, 8'h5E);
     write_port(1'b1, 8'h05);
     if (!dut.rx_enabled || !dut.tx_enabled || dut.rts) fail("8251 command did not enable RX/TX");
 
-    // MiSTer Set-2 A make/break -> PC-98 1D/9D.
     send_key(1'b1, 1'b0, 8'h1C);
     read_byte(8'h1D);
     send_key(1'b0, 1'b0, 8'h1C);
     read_byte(8'h9D);
 
-    // E0 Set-2 Up make/break -> PC-98 3A/BA.
     send_key(1'b1, 1'b1, 8'h75);
     read_byte(8'h3A);
     send_key(1'b0, 1'b1, 8'h75);
     read_byte(8'hBA);
 
-    // The yen/backslash key in the US layout (the default). Set-2 0x5D is the backslash key
-    // on a US keyboard, and on the PC-98 the yen key, PC-98 key
-    // 0x0D -- whose BIOS translation (BANK7@0x632B index 0x0D) is 0x5C, '\'.
-    // Without this the DOS prompt has no path separator at all (no `CD \`, no
-    // `COPY A:\*.* C:`), which is the first defect a user meets.
+    // Set-2 0x5D is backslash on a US keyboard, the yen key 0x0D on PC-98; BIOS translation BANK7@0x632B index 0x0D = 0x5C.
     send_key(1'b1, 1'b0, 8'h5D);
     read_byte(8'h0D);
     send_key(1'b0, 1'b0, 8'h5D);
     read_byte(8'h8D);
 
-    // F1 -> NEC F1 0x62 (NP2kai lrcnv106 F1->0x62): the old F1->HELP
-    // remap left NEC F1 unreachable. HELP keeps its own route: End
-    // (E0 0x69 -> 0x3F, the raw key number the ITF's POST reads to enter SETUP,
-    // BANK4@0x4C3F).
+    // NP2kai lrcnv106 F1 -> 0x62; End (E0 0x69 -> 0x3F) is the ITF POST's SETUP key, BANK4@0x4C3F.
     send_key(1'b1, 1'b0, 8'h05);
     read_byte(8'h62);
     send_key(1'b0, 1'b0, 8'h05);
     read_byte(8'hE2);
 
-    // Lock keys report their resulting state on press and nothing on release.
     send_key(1'b1, 1'b0, 8'h58);
     read_byte(8'h71);
     send_key(1'b0, 1'b0, 8'h58);
     repeat (4) @(posedge clk);
     if (irq) fail("CAPS release unexpectedly queued a byte");
 
-    // NP2kai/QEMU keyboard commands: identity, unknown reject, and LED query.
     write_port(1'b0, 8'h96);
     read_byte(8'hFA);
     read_byte(8'hA0);
@@ -168,13 +151,7 @@ module tb_pc9821_kbd;
     write_port(1'b0, 8'h55);
     read_byte(8'hFC);
 
-    // The ITF's identity burst (BANK4@0x1988-0x1992): command 0x00, then command 0x9F,
-    // back to back WITH NO READ IN BETWEEN. NP2kai's keyboard_ctrl() clears its control
-    // queue (keybrd.ctrls = 0) when it queues the leading 0xFA/0xFC, so the 0x00's 0xFC
-    // reply is DISCARDED and the guest reads FA A0 80 -- the exact sequence the ITF's
-    // BANK4@0x1992-0x19C9 checks, whose 0x80 sets 0x0481 bit 6 ("PC-9801-119 extended
-    // keyboard present"). FAIL-FIRST: with the delivered-but-unread reply kept, this read
-    // back 0xFC first and the stage-0x27 `or [0x481],0x40` never ran.
+    // ITF identity burst BANK4@0x1988-0x1992: 0x00 then 0x9F, no read between; NP2kai keyboard_ctrl() clears keybrd.ctrls on the leading FA/FC, so the guest reads FA A0 80 (BANK4@0x1992-0x19C9: 0x80 sets 0x0481 bit 6).
     write_port(1'b0, 8'h00);
     write_port(1'b0, 8'h9F);
     read_byte(8'hFA);
@@ -185,7 +162,7 @@ module tb_pc9821_kbd;
     read_byte(8'hFA);
     write_port(1'b0, 8'h60);
     read_byte(8'hFA);
-    read_byte(8'h74);  // 0x70 | CAPS
+    read_byte(8'h74);
 
     send_key(1'b1, 1'b0, 8'h58);
     read_byte(8'hF1);
@@ -193,42 +170,26 @@ module tb_pc9821_kbd;
     repeat (4) @(posedge clk);
     if (irq) fail("second CAPS release unexpectedly queued a byte");
 
-    // The 8251 command bits must NOT gate reception. NP2kai's
-    // keyboard_callback (io/serial.c) delivers a key whenever the previously
-    // delivered byte has been read, with no RxE or RTS condition, and the
-    // PC-98 BIOS asserts RTS in its command byte. Requiring !rts here was a
-    // real bug: the display worked but the boot menu ignored every keystroke.
-    write_port(1'b1, 8'h21);  // TxEN + RTS asserted, RxE clear
-    send_key(1'b1, 1'b0, 8'h15);  // Q
-    // read_byte waits for the receive IRQ and fails with a timeout, so this is
-    // the regression test: with the old gate the byte never arrived.
-    read_byte(8'h10);  // NEC make code for Q
-    write_port(1'b1, 8'h05);  // TxEN + RxE
+    // NP2kai keyboard_callback (io/serial.c) delivers a key whenever the previous byte was read, with no RxE or RTS condition.
+    write_port(1'b1, 8'h21);
+    send_key(1'b1, 1'b0, 8'h15);
+    read_byte(8'h10);
+    write_port(1'b1, 8'h05);
 
-    // One enqueue concurrent with one dequeue must leave the count unchanged.
-    send_key(1'b1, 1'b0, 8'h1D);  // W, delivered immediately
+    send_key(1'b1, 1'b0, 8'h1D);
     toggle  = ~toggle;
-    ps2_key = {toggle, 1'b1, 1'b0, 8'h24};  // E, queued
+    ps2_key = {toggle, 1'b1, 1'b0, 8'h24};
     @(posedge clk);
     #1;
-    read_byte(8'h11);  // NEC make code for W
-    read_byte(8'h12);  // NEC make code for E
-    // Release Q, W and E, so no held key's break owes a slot during the fill below.
+    read_byte(8'h11);
+    read_byte(8'h12);
     send_key(1'b0, 1'b0, 8'h15);  read_byte(8'h90);
     send_key(1'b0, 1'b0, 8'h1D);  read_byte(8'h91);
     send_key(1'b0, 1'b0, 8'h24);  read_byte(8'h92);
 
-    // Fill the receiver to capacity by never reading it: the byte already
-    // delivered keeps RxRDY set, so further keys queue. The event after the
-    // last queued byte is dropped and sets the overrun flag rather than
-    // wrapping the FIFO. The fill is taps, not held keys: a held key's break
-    // keeps a slot of its own (A FULL QUEUE NEVER LOSES A BREAK in pc9821_kbd,
-    // tb_pc9821_kbd_overrun_break), so sixteen held makes could not fill it. Esc's
-    // break, seven taps and a CAPS press (a lock press owes no break) are the
-    // sixteen bytes.
     write_port(1'b1, 8'h05);
-    send_key(1'b1, 1'b0, 8'h76);  // Esc: delivered immediately, RxRDY stays set
-    send_key(1'b1, 1'b0, 8'h75);  // so everything after it queues
+    send_key(1'b1, 1'b0, 8'h76);
+    send_key(1'b1, 1'b0, 8'h75);
     send_key(1'b0, 1'b0, 8'h75);
     send_key(1'b1, 1'b0, 8'h16);
     send_key(1'b0, 1'b0, 8'h16);
@@ -242,81 +203,42 @@ module tb_pc9821_kbd;
     send_key(1'b0, 1'b0, 8'h2E);
     send_key(1'b1, 1'b0, 8'h36);
     send_key(1'b0, 1'b0, 8'h36);
-    send_key(1'b0, 1'b0, 8'h76);  // Esc's break
-    send_key(1'b1, 1'b0, 8'h58);  // CAPS: the sixteenth byte
-    // The translation ROM's read is registered, so the last key's event lands one
-    // clk_sys after its send_key. One settle cycle lets the pipeline drain before the count.
-    // RE-PINNED 1 -> 2 cycles by T6:
-    // the dedup table's read is registered too now, so the DECISION is one clk deeper; the
-    // bytes and their order are unchanged, only the clk the event lands on.
+    send_key(1'b0, 1'b0, 8'h76);
+    send_key(1'b1, 1'b0, 8'h58);
     @(posedge clk); @(posedge clk); #1;
     if (dut.fifo_cnt !== 5'd16) fail("FIFO did not reach capacity 16");
-    send_key(1'b1, 1'b0, 8'h0B);  // F6: overflow attempt
-    @(posedge clk); @(posedge clk); #1;   // ...and the same two cycles for the dropped event's overrun
+    send_key(1'b1, 1'b0, 8'h0B);
+    @(posedge clk); @(posedge clk); #1;
     a0 = 1;
     #1;
     if (!(dout & 8'h10) || dut.fifo_cnt !== 5'd16) fail("FIFO overflow was not contained/reported");
 
-    // ---- The 8251 bit-3 keyboard reset, and the half-written command it must abandon.
-    //
-    // No other check in this tree writes a control byte with bit 3 set, which is why a
-    // firmware sequence that hinges on it went unimplemented for so long. The ITF
-    // performs exactly this transition during POST -- BANK4@0x04BEA writes 0x3A and
-    // BANK4@0x04BF6 writes 0x32, and the two differ in bit 3 ALONE -- and NP2kai reads
-    // the 1-to-0 edge as a keyboard reset (io/serial.c keyboard_o43 / keyboard_resetsignal).
-    //
-    // The reset discards the receive side: what the guest has not yet read is gone, as are
-    // any queued control responses.
-    write_port(1'b1, 8'h3A);  // bit 3 set
-    write_port(1'b1, 8'h32);  // bit 3 clear -> RESET
+    // ITF POST writes 0x3A (BANK4@0x04BEA) then 0x32 (BANK4@0x04BF6): bit 3 1->0 is a keyboard reset in NP2kai io/serial.c keyboard_o43 / keyboard_resetsignal.
+    write_port(1'b1, 8'h3A);
+    write_port(1'b1, 8'h32);
     if (dut.fifo_cnt !== 5'd0) fail("keyboard reset did not discard the queued bytes");
     a0 = 1;
     #1;
     if (dout & 8'h02) fail("keyboard reset left RXRDY set");
     if (irq) fail("keyboard reset left the receive IRQ asserted");
 
-    // ...and it must also abandon a command that was waiting for its parameter.
-    //
-    // NP2kai's keyboard_resetsignal() calls keystat_ctrlreset(), whose first act is
-    // `keyctrl.reqparam = 0`. Without the same clear here, cmd_pending survives the reset
-    // and the NEXT command byte is eaten as the PARAMETER of the stale opcode instead of
-    // being decoded -- the guest gets the wrong answer and the command it meant to send
-    // never happens.
-    //
-    // The observable: 0x9D is a two-byte command, so it leaves cmd_pending set. Send it,
-    // then reset BEFORE the parameter, then send 0x9F -- the identity probe this firmware
-    // set actually runs (BANK4@0x1992). With cmd_pending stale, 0x9F is consumed as 0x9D's
-    // parameter and answered 0xFC. Cleared, 0x9F is decoded and answers FA A0 80.
-    write_port(1'b1, 8'h05);  // TxEN + RxE, so 0x41 is a keyboard COMMAND port again
-    write_port(1'b0, 8'h9D);  // two-byte command: cmd_pending <- 1
-    read_byte(8'hFA);         // its ACK, drained so the next read is unambiguous
-    write_port(1'b1, 8'h3A);  // bit 3 set
-    write_port(1'b1, 8'h32);  // bit 3 clear -> RESET abandons the half-written command
-    write_port(1'b1, 8'h05);  // TxEN + RxE restored, as NP2kai assigns cmd = dat last
-    write_port(1'b0, 8'h9F);  // the identity probe must be DECODED as a command
+    // NP2kai keyboard_resetsignal() calls keystat_ctrlreset(): `keyctrl.reqparam = 0`. Identity probe 0x9F: BANK4@0x1992.
+    write_port(1'b1, 8'h05);
+    write_port(1'b0, 8'h9D);
+    read_byte(8'hFA);
+    write_port(1'b1, 8'h3A);
+    write_port(1'b1, 8'h32);
+    write_port(1'b1, 8'h05);
+    write_port(1'b0, 8'h9F);
     read_byte(8'hFA);
     read_byte(8'hA0);
     read_byte(8'h80);
 
-    // ---- The translation ROM, against an INDEPENDENT reference ----
-    // This used to compare kbd_lut[] against dut.translate() -- but the ROM is
-    // INITIALISED from translate(), so the comparison could not fail: it proved the
-    // initial block ran, not that the table was right.
-    // The full 512-entry table has no specification source -- NP2kai takes PC-98
-    // codes directly and carries no PS/2 mapping -- so the entries
-    // asserted here are the ones with an external anchor, each of which the
-    // event-path checks above also pin against the guest-visible byte: the ITF's
-    // own POST key (End -> 0x3F, BANK4@0x4C3F) and NP2kai's lrcnv106 (F1 ->
-    // 0x62), the BIOS's yen translation
-    // (BANK7@0x632B[0x0D] = 0x5C, so Set-2 0x5D -> PC-98 0x0D), and the keys whose
-    // NEC number appears a few lines above. A wrong entry fails here; the count
-    // stays as the table's size property either way.
+    // External anchors only: ITF POST End -> 0x3F (BANK4@0x4C3F), NP2kai lrcnv106 F1 -> 0x62, BIOS yen BANK7@0x632B[0x0D] = 0x5C.
     begin : kbd_lut
       integer sw_i;
       integer mapped_cnt;
       integer mapped_jis;
-      // The ROM is {jis, extended, set2}: entries 0..511 are the US layout (the default,
-      // layout_jis = 0, which this bench leaves unconnected-low), 512..1023 the JIS one.
       mapped_cnt = 0;
       mapped_jis = 0;
       for (sw_i = 0; sw_i < 512; sw_i = sw_i + 1) begin
@@ -332,7 +254,7 @@ module tb_pc9821_kbd;
       if (dut.kbd_lut[9'h058] !== 8'h71) fail("kbd_lut: Caps Lock is not NEC 0x71");
       if (dut.kbd_lut[9'h015] !== 8'h10) fail("kbd_lut: Set-2 0x15 (Q) is not NEC 0x10");
       if (dut.kbd_lut[9'h175] !== 8'h3A) fail("kbd_lut: E0 0x75 (Up) is not NEC 0x3A");
-      // Round 3's remaps and newly decoded keys (NP2kai sdlcnv106).
+      // NP2kai sdlcnv106.
       if (dut.kbd_lut[9'h011] !== 8'h51) fail("kbd_lut: LAlt is not NEC 0x51 (NFER)");
       if (dut.kbd_lut[9'h111] !== 8'h35) fail("kbd_lut: RAlt is not NEC 0x35 (XFER)");
       if (dut.kbd_lut[9'h059] !== 8'h70) fail("kbd_lut: RShift is not NEC 0x70 (SHIFT)");
@@ -341,11 +263,7 @@ module tb_pc9821_kbd;
       if (dut.kbd_lut[9'h06A] !== 8'h0D) fail("kbd_lut: Set-2 0x6A (Yen) is not NEC 0x0D");
       $display("KBD_LUT: %0d mapped keys (US), %0d (JIS); the cited entries match the firmware/BIOS",
                mapped_cnt, mapped_jis);
-      // 110 = the 99 anchored entries, the JIS RO/Yen and the 102nd key, the three Windows
-      // keys, the US ` key (@), the JIS conversion keys (katakana/hiragana, henkan,
-      // muhenkan), F11/F12 as VF1/VF2 and NumLock/ScrollLock as keypad = and ,. The JIS half
-      // is one fewer: its half/full-width key (set-2 0x0E) maps to nothing (NP2kai sdlcnv106
-      // has no GRAVE row). F11 must never be STOP again (tb_pc9821_kbd_stop).
+      // NP2kai sdlcnv106 has no GRAVE row, so JIS set-2 0x0E maps to nothing.
       if (mapped_cnt != 110) begin
         $display("FAIL: expected 110 mapped keys (US), found %0d", mapped_cnt);
         errors = errors + 1;
@@ -356,16 +274,11 @@ module tb_pc9821_kbd;
       end
     end
 
-    // ER clears overrun without enabling RX.
     write_port(1'b1, 8'h11);
     a0 = 1;
     #1;
     if (dout & 8'h10) fail("8251 error reset did not clear overrun");
 
-    // ---- No key the host did not send: a reset followed by the ITF's 8251 set-up
-    //      (0x5E then 0x05, whose bit-3 1->0 transition is its keyboard reset) delivers
-    //      nothing: the keyboard synthesises no key of its own (no HELP hold at POST, so
-    //      the ITF never enters SETUP on this core).
     ps2_key = 0;
     @(negedge clk);
     rst_n = 0;

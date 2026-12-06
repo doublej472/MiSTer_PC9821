@@ -1,20 +1,10 @@
 #!/usr/bin/env python3
 """Generate the keyboard table of docs/user/input.md from pc9821_kbd.sv's translate(), so the two cannot drift.
 
-WHAT IT WRITES. The block between `<!-- keymap:begin -->` and `<!-- keymap:end -->` in docs/user/input.md:
-a markdown table with one row per PC key that matters (each key whose PC-98 key differs from its
-own label, every PC-98 special key, the keys only one layout maps) and the PC-98 key it gives in
-each OSD Keyboard layout, plus one summary row for the keys that give the PC-98 key of their own
-name, and a line naming the PC-98 keys no PC key reaches. Every cell is derived from the RTL:
-`translate(jis, extended, set2)` parsed from src/pc9821/input/pc9821_kbd.sv, through PC_KEYS (the
-set-2 code Main_MiSTer's input.cpp ev2ps2[] sends for each PC key) and PC98_KEYS (NP2kai
-keystat.tbl's key numbers, with the symbols the BIOS key table gives unshifted / shifted).
-
-WHAT --check ALSO HOLDS. remap_slot() in the same file - the four set-2 codes whose translation
-depends on the layout, which the held-layout record keys on - must name exactly the codes whose
-two translations differ; a layout row added without its slot would leave that key stuck across a
-layout change. And every set-2 code translate() maps must be a PC key this table knows, so a new
-mapping cannot go undocumented.
+Sources: PC_KEYS (the set-2 code Main_MiSTer input.cpp ev2ps2[] sends per PC key) and PC98_KEYS (NP2kai
+keystat.tbl key numbers; symbols per the BIOS key table, unshifted / shifted). --check also holds that
+remap_slot() names exactly the codes whose translations differ between layouts and that every code
+translate() maps is a PC key this table knows.
 
 Usage:
   tools/gen_keymap_table.py           rewrite docs/user/input.md's block
@@ -58,12 +48,8 @@ for _code, _n in ((0x42, 7), (0x43, 8), (0x44, 9), (0x46, 4), (0x47, 5), (0x48, 
                   (0x4B, 2), (0x4C, 3), (0x4E, 0)):
     PC98_KEYS[_code] = "keypad %d" % _n
 
-# The PC keys in table order: (extended, set2) -> the key's name. The set-2 code is the one
-# Main_MiSTer input.cpp ev2ps2[] sends (hps_io normalizes Pause to E0 0x77 and PrintScreen to
-# E0 0x7C). `same` marks the keys that give the PC-98 key of their own name, folded into the
-# summary row when every layout agrees.
+# Set-2 codes as Main_MiSTer input.cpp ev2ps2[] sends them (hps_io normalizes Pause to E0 0x77, PrintScreen to E0 0x7C).
 PC_KEYS: list[tuple[tuple[bool, int], str, str | None]] = [
-    # (key, the name in the table, the PC-98 name a "same" key must give)
     ((False, 0x76), "Esc", "ESC"),
     ((False, 0x0E), "`` ` `` (JIS: 半角/全角)", None),
     ((False, 0x4E), "`-`", "`-` `=`"),
@@ -119,7 +105,6 @@ PC_KEYS: list[tuple[tuple[bool, int], str, str | None]] = [
     ((True, 0x5A), "keypad Enter", "RETURN"),
     ((False, 0x71), "keypad `.`", "keypad `.`"),
 ]
-# Letters, digits, F1-F10 and keypad digits: their own name, checked like the "same" rows above.
 for _c, _code in zip("1234567890", (0x16, 0x1E, 0x26, 0x25, 0x2E, 0x36, 0x3D, 0x3E, 0x46, 0x45)):
     PC_KEYS.append(((False, _code), _c, _c))
 for _c, _code in zip("QWERTYUIOPASDFGHJKLZXCVBNM",
@@ -139,10 +124,6 @@ def parse_translate(text: str) -> dict[str, dict[tuple[bool, int], int]]:
     """translate() -> {'us': {(ext, set2): pc98}, 'jis': {...}}; unmapped codes are absent."""
     body = text[text.index("function automatic [7:0] translate"):]
     body = body[:body.index("endfunction")]
-    # The function's shape is pinned, not found by the first `end else begin`: exactly two
-    # `case (set2)` blocks, the extended one under `if (extended) begin` and the base one
-    # under its `end else begin`. Comments are blanked first (line structure kept), so prose
-    # cannot add or hide a keyword. Any other shape is an error, not a silent mis-split.
     code = re.sub(r"//[^\n]*", "", body)
     shape = re.fullmatch(r"(?s).*?\bif\s*\(\s*extended\s*\)\s*begin\s*case\s*\(\s*set2\s*\)"
                          r"(?P<ext>(?:(?!\bcase\b|\bendcase\b).)*)\bendcase\s*"

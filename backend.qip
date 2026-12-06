@@ -105,6 +105,8 @@ set_global_assignment -name VERILOG_FILE src/soc/cdda.v
 # and renamed: the PC-9821 has no Sound Blaster, and only the name was ever SB.
 # The PC-9801-86 board's join: the YM2608 and 86-PCM outputs, registered, summed wide.
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_snd86_join.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_mt32pi_link.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_adpcmb_ram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_audio_volume.sv
 # The CLK_AUDIO mix: the OSD Audio page's per-source levels and their crossing, the volume
 # stage, the wide sum and the one clamp.

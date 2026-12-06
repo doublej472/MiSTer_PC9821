@@ -15,6 +15,7 @@
 // so a one-host-clock strobe is the faithful form. The expected value here is that
 // register 1 keeps its power-on reset byte (0x00) after the sequence, not that any
 // particular stale byte landed - sourced from the LLE path, not from our RTL.
+//
 
 // ==== DUT ====
 module tb_pc9821_opna_ssg_strobe;
@@ -23,7 +24,7 @@ module tb_pc9821_opna_ssg_strobe;
   always #5 clk = ~clk;
 
   reg        rst = 1'b0;
-  reg        cen = 1'b0;   // held INACTIVE: clk_en never fires, which is what makes the old RTL fail
+  reg        cen = 1'b0;
   reg  [7:0] din = 8'h00;
   reg        write = 1'b0;
   reg  [1:0] addr = 2'd0;
@@ -33,8 +34,8 @@ module tb_pc9821_opna_ssg_strobe;
   wire [7:0] psg_data;
   wire       psg_wr_n;
 
-  // The memory-mapped-register block of the OPNA, configured exactly as jt08.v:78-80
-  // drives jt12_top (use_ssg=1, num_ch=6, use_pcm=0, use_adpcm=2, use_chipid=1).
+  // The memory-mapped-register block of the OPNA, configured exactly as jt08 drives jt12_top
+  // (jt08.v:80 `.use_lfo(1),.use_ssg(1), .num_ch(6), .use_pcm(0), .use_adpcm(2),`, use_chipid=1).
   jt12_mmr #(
       .use_ssg   (1'b1),
       .num_ch    (6),
@@ -148,7 +149,7 @@ module tb_pc9821_opna_ssg_strobe;
       .sel_dac_dat  ()
   );
 
-  // The SSG consumer, wired exactly as jt12_top.v:689-703 (`.cs_n ( 1'b0 )`, so write = !wr_n).
+  // The SSG consumer, wired exactly as jt12_top.v:711-720 (`.cs_n ( 1'b0 )`, so write = !wr_n).
   jt49 u_psg (
       .rst_n  (~rst),
       .clk    (clk),
@@ -182,11 +183,6 @@ module tb_pc9821_opna_ssg_strobe;
   endtask
 
   // ==== STIMULUS ====
-  // One register-cycle on the chip bus: the write is sampled on the posedge between
-  // the first two negedges, and the following idle (write=0) on the posedge between
-  // the second and third. That trailing idle is where the wide strobe's corruption
-  // lands: jt49 samples psg_wr_n / psg_addr / psg_data on the same posedge that
-  // jt12_mmr updates them, so the freshly-changed psg_addr is seen one clock later.
   task automatic bus_write(input [1:0] a, input [7:0] d);
     begin
       @(negedge clk);
@@ -199,19 +195,14 @@ module tb_pc9821_opna_ssg_strobe;
 
   // ==== CHECKS ====
   initial begin
-    // reset, then release
     rst = 1'b1;
     repeat (8) @(negedge clk);
     rst = 1'b0;
     repeat (8) @(negedge clk);
 
-    // (1) The reachable corruption:
-    // select SSG reg 7, write its data, then select FM reg 0xB1 (whose low nibble is
-    // SSG register 1). With the wide strobe the trailing idle writes 0xA5 into
-    // regarray[1]; with the one-host-clock strobe regarray[1] keeps its reset 0x00.
-    bus_write(2'd0, 8'h07);   // select SSG reg 7
-    bus_write(2'd1, 8'hA5);   // data -> reg 7 (asserts psg_wr_n)
-    bus_write(2'd0, 8'hB1);   // select FM reg 0xB1 (psg_addr -> 1)
+    bus_write(2'd0, 8'h07);
+    bus_write(2'd1, 8'hA5);
+    bus_write(2'd0, 8'hB1);
 
     if (u_psg.regarray[1] !== 8'h00) begin
       fail("SSG register 1 was corrupted to a stale data byte (want power-on reset 0x00)");
@@ -219,10 +210,8 @@ module tb_pc9821_opna_ssg_strobe;
                u_psg.regarray[1], psg_wr_n, psg_addr, psg_data);
     end
 
-    // (2) Positive control: the observation path is live - a real SSG write to
-    // register 1 still lands (proves the check above would have seen a corrupted byte).
-    bus_write(2'd0, 8'h01);   // select SSG reg 1
-    bus_write(2'd1, 8'h5A);   // data -> reg 1
+    bus_write(2'd0, 8'h01);
+    bus_write(2'd1, 8'h5A);
     if (u_psg.regarray[1] !== 8'h5A) begin
       fail("a direct SSG write to register 1 did not land (instrumentation broken)");
       $display("  regarray[1] = %02x, psg_wr_n = %0b, psg_addr = %0d, psg_data = %02x",

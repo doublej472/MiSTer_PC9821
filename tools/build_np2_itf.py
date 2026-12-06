@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
-"""Build NP2kai's 32 KiB synthesized ITF from an explicit itfrom.res.
-
-No firmware bytes or implicit external paths are embedded in this repository.
-The transformation mirrors NP2kai bios/bios.c and can apply its optional
-fast-memory-check patch. NP2kai separately pre-seeds low-memory BIOS vectors in
-host code, so this output is a behavioral reference rather than a standalone
-hardware ITF.
-"""
+"""Build NP2kai's 32 KiB synthesized ITF from an explicit itfrom.res (transformation per NP2kai
+bios/bios.c, optional fast-memory-check patch). NP2kai pre-seeds low-memory BIOS vectors in host
+code, so the output is a behavioral reference, not a standalone hardware ITF."""
 
 from __future__ import annotations
 
@@ -45,7 +40,6 @@ def main() -> None:
 
     payload_size = len(data)
     data += b"\x00" * (ITF_SIZE - len(data))
-    # z486 resets through the high alias into the selected top 32 KiB bank.
     data[0x7FF0:0x7FF5] = b"\xEA\x00\x00\x00\xF8"  # jmp F800:0000
 
     args.out.parent.mkdir(parents=True, exist_ok=True)

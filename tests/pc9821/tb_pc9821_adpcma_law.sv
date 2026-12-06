@@ -41,18 +41,10 @@
 // captured rhythms differ from both by more than the candidates differ from each other.
 
 // ==== DUT ====
-//
-// jt10_adpcma_lut is the shipped table: 392 entries of 12 bits, addressed {step,
-// data[2:0]} (the sign bit is applied by the decoder, not by the table). jt10_adpcm is
-// the decoder that reads it: the real module, with the real six-stage pipeline, driven
-// one nibble per six cen cycles the way jt08_adpcm_drvA drives a channel's slot.
 
 module tb_pc9821_adpcma_law;
 
   // ---- the die's step table, refs/YM2608-LLE/fmopna_impl.c:2870-2876 ----
-  // (indices 49..63 repeat 1552, :2874; the step index stops at 48 --
-  //  jt10_adpcm.v's `step_1p = step_next > 6'd48 ? 6'd48 : step_next`, and the die's
-  //  own `rss_delta_ix` field of `rss_regs[1][14] & 63` is held there by rss_adjust)
   localparam integer DELTA [0:48] = '{
       16,  17,  19,  21,  23,  25,  28,  31,  34,  37,
       41,  45,  50,  55,  60,  66,  73,  80,  88,  97,
@@ -67,8 +59,6 @@ module tb_pc9821_adpcma_law;
     step_adj = (n < 4) ? -1 : ((n == 4) ? 2 : (n == 5) ? 5 : (n == 6) ? 7 : 9);
   endfunction
 
-  // inc = ((2*(n&7)+1) * DELTA[step]) / 8 -- the die's law, integer division as every
-  // reference performs it. The nibble's bit 3 is the sign, applied by the decoder.
   function automatic integer law_inc(input integer step, input integer n);
     law_inc = ((2 * (n & 7) + 1) * DELTA[step]) / 8;
   endfunction
@@ -100,21 +90,7 @@ module tb_pc9821_adpcma_law;
   jt10_adpcm u_dec(.rst_n(rst_n), .clk(clk), .cen(1'b1), .data(data), .chon(chon),
                    .clr(clr), .pcm(pcm));
 
-  // Two nibble streams, each its own key-on. The state is six stages deep and each
-  // round is six cen cycles long (one slot per stage), so a clear is held for TWO
-  // rounds: the round that presents it carries it through the rotation, and the round
-  // that follows is the first one whose slot sees the cleared stage-I pair. That is the
-  // module's own pipeline shape, not the expectation: the expectation below is the die's
-  // law from an accumulator and step of zero, which is what a key-on clears to
   // (fmopna_impl.c:2985-2987's kon_event path).
-  //
-  //   stream A walks 0 -> 9 -> 18 -> 20 -> 29 -> 38 -> 47 -> 48: a nibble 7 AT STEP 47
-  //   ((47,7) = 2645), then nibble 7 at step 48 ((48,7) = 2910), a nibble 6 at step 48
-  //   ((48,6) = 2522), and a sign-set nibble 0xF at step 48 (the negated 2910 -- the
-  //   decoder's ~inc+1 path).
-  //   stream B walks 0 -> 9 -> 18 -> 20 -> 29 -> 38 -> 47 -> 46 -> 48: a nibble 7 AT
-  //   STEP 46 ((46,7) = 2403), the one top-of-table entry the real rhythm ROM's top
-  //   cymbal reaches from its own start address.
   localparam integer NA = 16;
   localparam integer NB = 14;
   localparam [3:0] STR_A [0:NA-1] = '{4'h7,4'h7,4'h4,4'h7,4'h7,4'h7,4'h7,
@@ -125,10 +101,6 @@ module tb_pc9821_adpcma_law;
   integer k, i, step, n, expect_inc, got_inc, touched_hi;
   integer r_acc, r_step, r_inc, r_ref, sampled;
 
-  // One nibble per six cen cycles, on the channel's own slot: slot 0 carries the channel
-  // (chon high, data = the nibble) and slots 1..5 carry nothing, so the state advances
-  // exactly once per round and the round's sample reaches pcm at slot 5 (its stage VI,
-  // five cycles after the nibble entered stage I).
   task automatic drive(input integer nibble, input integer do_clr);
     begin
       clr  = do_clr;
@@ -148,7 +120,7 @@ module tb_pc9821_adpcma_law;
       bad    = 0;
       r_acc  = 0;
       r_step = 0;
-      drive(0, 1);                      // clear, held for the rotation
+      drive(0, 1);
       drive(0, 1);
       for (k = 0; k <= ((which == 0) ? NA : NB) - 1; k = k + 1) begin
         n     = (which == 0) ? STR_A[k][2:0] : STR_B[k][2:0];
@@ -158,7 +130,7 @@ module tb_pc9821_adpcma_law;
         r_step = r_step + step_adj(n);
         if (r_step < 0) r_step = 0;
         if (r_step > 48) r_step = 48;
-        r_ref  = r_acc[11] ? (r_acc - 4096) : r_acc;      // the die's 12-bit sample
+        r_ref  = r_acc[11] ? (r_acc - 4096) : r_acc;
         drive((which == 0) ? STR_A[k] : STR_B[k], 0);
         if (sampled !== r_ref) begin
           bad = bad + 1;
@@ -174,15 +146,10 @@ module tb_pc9821_adpcma_law;
   endtask
 
   // ==== CHECKS ====
-  //
-  // Leg 1 reads every one of the table's 392 entries off the elaborated RTL and compares it
-  // with the law; leg 2 drives the real decoder to steps 46/47/48 and compares every sample
-  // it emits with the law's own sequence.
   initial begin
     #23 rst_n = 1;
     #20;
 
-    // ---- 1. the whole 392-entry table, against the die's law, entry by entry -----
     touched_hi = 0;
     for (step = 0; step <= 48; step = step + 1) begin
       for (n = 0; n <= 7; n = n + 1) begin
@@ -202,7 +169,6 @@ module tb_pc9821_adpcma_law;
       fail($sformatf("the die's law has %0d entries above 2047, expected 8 -- the top of the table would not be exercised",
                      touched_hi));
 
-    // ---- 2. the decoder, driven to steps 46/47/48 --------------------------------
     run_stream(0);
     run_stream(1);
 
@@ -215,7 +181,6 @@ module tb_pc9821_adpcma_law;
     else $fatal(1, "TB_PC9821_ADPCMA_LAW: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog.
   initial begin
     #5_000_000;
     $fatal(1, "TB_PC9821_ADPCMA_LAW: TIMEOUT");

@@ -1,31 +1,11 @@
-# tools/timing/cen_census.tcl: the clock-enable census, sourced by tools/timing/census.tcl inside its
-# quartus_sta session (project SDCs read, the worst setup corner selected).
-#
-# For every failing clk_sys -> clk_sys setup path (the worst path per endpoint) it writes one row of
-# $out/ena_paths.tsv with the structure of BOTH ends, read from the fitted netlist:
-#   slack, from, to,
-#   from_ena, to_ena      the node driving the register's ENA pin ("" = no clock enable: the
-#                         register loads every cycle; "<const>" = the pin has no synch edge to
-#                         walk back: tied, or fed from a node -synch_edges does not traverse;
-#                         cen_census.py counts these apart from the no-enable ends),
-#   from_sclr, to_sclr    the node driving the synchronous clear,
-#   from_sload, to_sload  the node driving the synchronous load,
-#   from_cone, to_cone    the registers in the ENA driver's fan-in (a backward walk through
-#                         combinational nodes, at most CEN_DEPTH levels and CEN_CAP registers;
-#                         "+" appended when the walk was cut short), comma-separated.
-# tools/timing/cen_census.py groups the rows by the enable generators it knows (their minimum
-# number of clk_sys cycles between enables comes from the generator's RTL) and says which groups a
-# `set_multicycle_path -setup N -hold N-1` could cover exactly. The netlist names are the fitter's
-# (`emu|core|...|q` pins for cone members, `emu:emu|...` for path ends).
-#
-# Needs: $out, $sys (the clk_sys clock collection).
+# tools/timing/cen_census.tcl: the clock-enable census, sourced by tools/timing/census.tcl; writes
+# $out/ena_paths.tsv (read by tools/timing/cen_census.py). Needs: $out, $sys (the clk_sys clock collection).
 
 set CEN_DEPTH 48
 set CEN_CAP 128
 
 proc cen_nm {n} { return [get_node_info -name $n] }
 
-# The node that drives a register's control pin <suffix>, "" if the pin is absent.
 proc cen_ctl {r suffix} {
     foreach e [get_node_info -synch_edges $r] {
         set s [get_edge_info -src $e]

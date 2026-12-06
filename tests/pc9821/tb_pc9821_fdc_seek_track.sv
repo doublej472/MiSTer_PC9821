@@ -2,14 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDC_SEEK_TRACK: a READ DATA reads the sector on the track the head is on - the drive's track register as the last SEEK left it, with the command's HD bit for the side - and matches the command's C and H against the sector header, so a D88 whose sector IDs do not name their own cylinder or side (a copy-protected layout: side 1 holding H=0 IDs, cylinder N holding C=N-1 IDs) is read where the head is, READ ID reports the SEEKed cylinder, and a READ DATA replaces the track register with its C only when the register differs from the last SEEK's (NP2kai io/fdc.c FDC_ReadData fdc_lasttreg, diskimage/fd/fdd_d88.c fdd_read_d88 trkseek((treg << 1) + hd) and searchsector_d88).
-//
-// WHY THIS EXISTS. Copy-protected boot disks SEEK to a cylinder and then read sectors whose ID
-// C/H differ from the physical cylinder/side (one title SEEKs cylinder 1 and reads C=0 H=1 R=1
-// N=3, the IDs written on physical cylinder 1 side 0). The controller set the track register
-// to the command's C on every READ DATA and the medium used the command's C with the HD bit for
-// both the track index AND the header compare, so such a read went to the wrong track, missed
-// (ST1 ND) or returned another track's bytes, and the loader retried forever on a black screen.
-//
 // WHERE THE EXPECTATIONS COME FROM (NP2kai, the primary reference):
 //   * fdd_read_d88: `trkseek(fdd, (fdc.treg[fdc.us] << 1) + fdc.hd)` - the track is the track
 //     register and the command's HD bit (get_hdus: `fdc.hd = (fdc.cmds[0] >> 2) & 1`);
@@ -24,9 +16,6 @@
 //     terminal count answers C+1 and R = 1, the real Xe10's answer
 //     (docs/probes/XE10T-XE10-FDC.TXT READ1; NP2kai keeps C there), and
 //     a missing sector ST0 = IC0|hd<<2|us with ST1 ND (fdcsend_success7/readsector).
-//
-// FAIL-FIRST: with the old seam S1 returns physical track 0's bytes, S2 and S3 answer ND, and
-// READ ID after S1 reports C = 0.
 
 `define IMGMAX 65536
 
@@ -36,12 +25,6 @@ module tb_pc9821_fdc_seek_track;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // ==== the image: a D88 whose IDs do not name their own tracks ====
-  //   index 0 (cyl 0 side 0): ID (0,0,1,3)          the boot track, IDs honest
-  //   index 1 (cyl 0 side 1): ID (0,0,1,3)          side 1 written with H=0 IDs
-  //   index 2 (cyl 1 side 0): ID (0,1,1,3)          cylinder 1 holding cylinder 0 side 1's IDs
-  //   index 4 (cyl 2 side 0): ID (1,0,1,3)          cylinder 2 holding cylinder 1's IDs
-  //   index 6 (cyl 3 side 0): ID (3,0,1,3)          honest again
   localparam integer A_T0 = 688;
   localparam integer A_T1 = A_T0 + 16 + 1024;
   localparam integer A_T2 = A_T1 + 16 + 1024;
@@ -54,8 +37,6 @@ module tb_pc9821_fdc_seek_track;
   reg [7:0] imgB [0:`IMGMAX-1];
   reg [7:0] imgC [0:`IMGMAX-1];
 
-  // A sector's bytes are a function of its PHYSICAL track index, so a read from the wrong
-  // track is a byte mismatch.
   function automatic [7:0] pt(input integer trk, input integer j);
     pt = (j * 7 + trk * 37 + 5) & 8'hFF;
   endfunction
@@ -67,8 +48,8 @@ module tb_pc9821_fdc_seek_track;
       imgA[8'h20 + 4*trk + 2] = 8'h00;     imgA[8'h20 + 4*trk + 3] = 8'h00;
       for (j = 0; j < 16; j = j + 1) imgA[off + j] = 8'h00;
       imgA[off+0] = c; imgA[off+1] = h; imgA[off+2] = 8'h01; imgA[off+3] = 8'h03;
-      imgA[off+4] = 8'h01; imgA[off+5] = 8'h00;            // one sector on the track
-      imgA[off+14] = 8'h00; imgA[off+15] = 8'h04;          // 1024 bytes stored
+      imgA[off+4] = 8'h01; imgA[off+5] = 8'h00;
+      imgA[off+14] = 8'h00; imgA[off+15] = 8'h04;
       for (j = 0; j < 1024; j = j + 1) imgA[off + 16 + j] = pt(trk, j);
     end
   endtask
@@ -77,7 +58,7 @@ module tb_pc9821_fdc_seek_track;
     integer j;
     begin
       for (j = 0; j < `IMGMAX; j = j + 1) begin imgA[j] = 8'h00; imgB[j] = 8'h00; imgC[j] = 8'h00; end
-      imgA[8'h1B] = 8'h20;                                  // 2HD (DISKTYPE_2HD major 2)
+      imgA[8'h1B] = 8'h20;
       imgA[8'h1C] = A_BYTES[7:0];   imgA[8'h1D] = A_BYTES[15:8];
       imgA[8'h1E] = A_BYTES[23:16]; imgA[8'h1F] = A_BYTES[31:24];
       put_track(0, A_T0, 8'h00, 8'h00);
@@ -88,24 +69,22 @@ module tb_pc9821_fdc_seek_track;
     end
   endtask
 
-  // praw is referenced by the shared host model's helpers; no RAW image is mounted here.
   function automatic [7:0] praw(input integer off);
     praw = 8'h00;
   endfunction
   // ==== DUT ====
-  // The real controller, the real medium, the real shared adapter.
   reg        cs = 0, wr = 0, rd = 0;
   reg  [2:0] addr = 0;
   reg  [7:0] din = 0;
   wire [7:0] dout;
   wire       irq;
 
-  wire [1:0]  fdd_present;         // one bit per DRIVE, from the media module
-  wire [1:0]  fdd_wp;     // [u] the media module's write-protect state, one bit per drive
+  wire [1:0]  fdd_present;
+  wire [1:0]  fdd_wp;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx;
-  wire [7:0] fdd_tc;   // the physical track (pc9821_fdc's media_tc)
+  wire [7:0] fdd_tc;
   wire       fdd_hd;
   wire       fdd_mf;
   wire       fdd_2hd;
@@ -127,10 +106,7 @@ module tb_pc9821_fdc_seek_track;
   pc9821_fdc fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
-      // The controller's per-unit presence vector: drive 0 is bit 0, drive 1 is bit 1,
-      // which is what gives an unmounted drive 1 its own no-media answer (U1/U5).
       .media_present({2'b00, fdd_present}), .writeprotect({2'b00, fdd_wp}),
-      // No media-change tag: this bench's mounts are not ready changes (pc9821_fdc's media_chg).
       .media_chg(4'd0), .frame_tick(1'b0),
       .media_req(fdd_req), .media_req_hdr(fdd_req_hdr), .media_unit(fdd_unit),
       .media_c(fdd_c), .media_h(fdd_h), .media_tc(fdd_tc), .media_hd(fdd_hd), .media_mf(fdd_mf), .media_2hd(fdd_2hd), .media_rpm(fdd_rpm), .media_r(fdd_r), .media_n(fdd_n),
@@ -143,9 +119,6 @@ module tb_pc9821_fdc_seek_track;
       .dma_dout(dma_dout)
   );
 
-  // The two drives' image slots, wired as pc9821_system wires them: `img_size` is ONE
-  // hps_io register feeding BOTH slots (sys/hps_io.sv:145 (output reg [63:0] img_size,     // size of image in bytes. v)), which is why this bench has one
-  // size register and two mount pulses - and why the mount tasks set it before each pulse.
   reg        mnt0 = 0, mnt1 = 0;
   reg [63:0] img_size = 0;
 
@@ -165,7 +138,6 @@ module tb_pc9821_fdc_seek_track;
       .hdr_r(fdd_hr), .hdr_n(fdd_hn), .hdr_sects(fdd_hs)
   );
 
-  // ==== the HPS host model: both slots, one transfer at a time ====
   reg        sd_ack_b = 0, sd_ack_c = 0, sd_buff_wr = 0;
   reg [12:0] sd_buff_addr = 0;
   reg [15:0] sd_buff_dout = 0;
@@ -175,13 +147,8 @@ module tb_pc9821_fdc_seek_track;
   wire [15:0] sd_buff_din_b, sd_buff_din_c;
 
   pc9821_block_share share (
-      // Slot D (the second hard disk): unmounted; every disk request is for slot A.
-
-
-
 
       .clk(clk), .rst_n(!reset),
-      // the hard disk's slot: unmounted, no requests
       .a_img_mounted(1'b0), .a_img_readonly(1'b1), .a_img_size(64'd0),
       .a_mounted(), .a_readonly(), .a_capacity(),
       .a_req_read(1'b0), .a_req_write(1'b0), .a_req_lba(32'd0),
@@ -190,8 +157,6 @@ module tb_pc9821_fdc_seek_track;
       .a_buf_rd_addr(), .a_buf_rd_data(16'd0),
       .a_sd_lba(), .a_sd_blk_cnt(), .a_sd_rd(), .a_sd_wr(), .a_sd_ack(1'b0),
       .a_sd_buff_din(),
-      // the floppy's ONE device port: drive 0 is slot B and drive 1 is slot C, told apart
-      // by the drive tag the medium holds with its request (`blk_slot` -> b_req_slot)
       .b_img_mounted(mnt0), .b_img_readonly(1'b1), .b_img_size(img_size),
       .b_req_read(blk_rd), .b_req_lba(blk_lba), .b_req_slot(blk_slot),
       .b_req_done(blk_done), .b_req_error(blk_error), .b_busy(blk_busy),
@@ -207,12 +172,10 @@ module tb_pc9821_fdc_seek_track;
       .dbg_hps_cycles(dbg_hps_cycles)
   );
 
-  // Which image a slot C handshake is answered from: 0 = imgB (the D88), 1 = imgC (the RAW
-  // remount). Set by the mount sequence, exactly as the OSD's mount would pick a file.
   reg c_is_raw = 0;
 
   reg [12:0] widx, wtotal;
-  reg [15:0] hword_q;   // the word the host model is about to present (see its use)
+  reg [15:0] hword_q;
   reg [31:0] hlba;
   reg        hbusy, hlast;
   reg  [1:0] hwhich;
@@ -252,12 +215,6 @@ module tb_pc9821_fdc_seek_track;
     end else begin
       sd_buff_wr   <= 1'b1;
       sd_buff_addr <= widx;
-      // The word is formed in a process-local variable and reaches the port through a
-      // NONBLOCKING assignment, like sd_buff_addr and sd_buff_wr beside it: hps_io drives
-      // all three from registers (sys/hps_io.sv:156 `output reg [DW:0] sd_buff_dout,`). A
-      // blocking write here is read by the adapter's own posedge process in the same time
-      // step, a race IEEE 1800-2017 4.7 leaves to the simulator's process order (Verilator
-      // 5.052 resolved it as the old word, 5.054 as the new one, one word early).
       word_for(hwhich, hlba + {19'd0, widx[12:8]}, widx[7:0], hword_q);
       sd_buff_dout <= hword_q;
       if (hlast) begin
@@ -274,7 +231,6 @@ module tb_pc9821_fdc_seek_track;
     end
   end
 
-  // ==== the DMA model: one strobe per DRQ, TC coincident with the final one ====
   reg [15:0] dm_left;
   reg        dm_run;
   integer    dm_n;
@@ -300,7 +256,6 @@ module tb_pc9821_fdc_seek_track;
       armed    <= 1'b1;
     end
   end
-
 
   // ==== CHECKS ====
   integer fails = 0;
@@ -328,8 +283,6 @@ module tb_pc9821_fdc_seek_track;
     end
   endtask
 
-
-  // ==== the controller's port helpers (the iobus S_BYTE contract) ====
   task automatic wr8(input [2:0] a, input [7:0] d);
     begin
       @(negedge clk); cs = 1; addr = a; wr = 1; rd = 0; din = d;
@@ -364,9 +317,6 @@ module tb_pc9821_fdc_seek_track;
     end
   endtask
 
-  // A missing sector ends at the controller's second index pulse, up to two revolutions of the
-  // slowest spindle (300 rpm) after the command: 2/5 s of the instance's SYS_CLOCK_HZ (the
-  // module default, 50 MHz), plus slack (pc9821_fdc X_NDW; tb_pc9821_fdc_nd_search pins it).
   localparam integer ND_WAIT = 2 * (50_000_000 / 5) + 100_000;
   task automatic wait_irq(input integer maxc);
     begin
@@ -378,7 +328,6 @@ module tb_pc9821_fdc_seek_track;
       end
     end
   endtask
-
 
   // READ DATA: opcode, then us|hd<<2, C, H, R, N, EOT, GPL, DTL (io/fdc.c:201-215).
   task automatic read_cmd(input [7:0] op, input [7:0] ushd,
@@ -397,8 +346,6 @@ module tb_pc9821_fdc_seek_track;
     end
   endtask
 
-  // One drive's READ DATA of one 1024-byte sector (EOT = R, so the walk ends after it),
-  // with the seven-byte result and the DMA count around it.
   task automatic read_one(input [1:0] us, input hd, input [7:0] c, input [7:0] h,
                           input [7:0] r, input [8*48-1:0] what);
     begin
@@ -420,8 +367,6 @@ module tb_pc9821_fdc_seek_track;
     end
   endtask
 
-  // A mount pulse on slot 1 (drive 0) or slot 2 (drive 1); `size` is the ONE hps_io
-  // img_size both slots read, set immediately before the pulse as the framework does.
   task automatic mount0(input [63:0] size);
     begin
       img_size = size;
@@ -441,7 +386,6 @@ module tb_pc9821_fdc_seek_track;
       repeat (4000) @(negedge clk);
     end
   endtask
-
 
   // ==== STIMULUS ====
   task automatic seek(input [1:0] us, input [7:0] ncn);
@@ -495,37 +439,29 @@ module tb_pc9821_fdc_seek_track;
     mount0(A_BYTES);
     expecti(fdd_present, 2'b01, "drive 0 present");
 
-    // ---- S0 (control): cylinder 0 side 0, honest IDs, no SEEK needed ----
     read_one(2'd0, 1'b0, 8'h00, 8'h00, 8'h01, "S0 cyl 0 side 0 R1");
     check_track(0, "S0 cyl 0 side 0");
 
-    // ---- S1: SEEK cylinder 1, then C=0 H=1 (the IDs cylinder 1 side 0 carries) ----
     seek(2'd0, 8'h01);
     read_one(2'd0, 1'b0, 8'h00, 8'h01, 8'h01, "S1 seek 1, C=0 H=1 hd=0");
     check_track(2, "S1 seek 1, C=0 H=1 hd=0");
-    // READ ID reports the track register: the SEEK's cylinder, not the read's C.
     wr8(3'd1, 8'h4A); wr8(3'd1, 8'h00);
     wait_irq(ND_WAIT);
     get_result;
     expect8(g_rs[3], 8'h01, "S1 READ ID C = the SEEKed track register, not the read's C");
     expect8(g_rs[5], 8'h01, "S1 READ ID R = track 2's header");
-    // ... and a second read without a SEEK stays on cylinder 1 (treg == the last SEEK's).
     read_one(2'd0, 1'b0, 8'h00, 8'h01, 8'h01, "S1b the head stayed on cylinder 1");
     check_track(2, "S1b the head stayed on cylinder 1");
 
-    // ---- S2: cylinder 0 side 1 holds H=0 IDs: hd=1 with H=0 ----
     seek(2'd0, 8'h00);
     read_one(2'd0, 1'b1, 8'h00, 8'h00, 8'h01, "S2 seek 0, hd=1 C=0 H=0");
     check_track(1, "S2 seek 0, hd=1 C=0 H=0");
-    // the same side with H=1 is NOT there (the header says H=0)
     read_nd(1'b1, 8'h00, 8'h01, "S2n hd=1 C=0 H=1 (no such ID on side 1)");
 
-    // ---- S3: SEEK cylinder 2, then C=1 H=0 ----
     seek(2'd0, 8'h02);
     read_one(2'd0, 1'b0, 8'h01, 8'h00, 8'h01, "S3 seek 2, C=1 H=0");
     check_track(4, "S3 seek 2, C=1 H=0");
 
-    // ---- S4: RECALIBRATE leaves treg (0) unlike the last SEEK's (2): the read adopts C ----
     recalibrate(2'd0);
     read_one(2'd0, 1'b0, 8'h03, 8'h00, 8'h01, "S4 after recalibrate, C=3 adopted");
     check_track(6, "S4 after recalibrate, C=3 adopted");

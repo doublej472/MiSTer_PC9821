@@ -54,7 +54,6 @@ module tb_pc9821_ata_blockwait;
 
   // ==== DUT ====
   pc9821_ata dut (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk),
       .rst_n(rst_n),
@@ -65,9 +64,6 @@ module tb_pc9821_ata_blockwait;
       .io_dout(io_dout),
       .mounted(1'b1),
       .readonly(1'b0),
-      // 1000 / 136 = 7, which is the value the bench waits for below - the same
-      // capacity tb_pc9821_ata uses, so the two benches initialise the drive
-      // identically.
       .capacity(32'd1000),
       .block_read(block_read),
       .block_write(block_write),
@@ -103,15 +99,6 @@ module tb_pc9821_ata_blockwait;
     end
   endtask
 
-  // ===================================================================
-  // The block adapter, as pc9821_block_io actually behaves.
-  //
-  // It latches a request ONLY while it is idle - the `!active` guard is that
-  // module's B_IDLE - streams 256 words one per cycle, and drives its
-  // completion for a single cycle. Crucially `seen` counts what it latched, so
-  // a request issued to a busy adapter is visible as a missing count rather
-  // than as a silent hang.
-  // ===================================================================
   reg     active = 0;
   integer index  = 0;
   integer seen   = 0;
@@ -120,7 +107,6 @@ module tb_pc9821_ata_blockwait;
     block_done   = 0;
     block_buf_we = 0;
     if (!active && block_read) begin
-      // B_IDLE: the only state in which the real adapter looks at req_read.
       active = 1;
       index  = 0;
       seen   = seen + 1;
@@ -146,16 +132,14 @@ module tb_pc9821_ata_blockwait;
     end
   endtask
 
-  // One LBA28 READ SECTORS of a single sector, exactly the task-file sequence
-  // the existing bench uses.
   task read_sectors_lba(input [7:0] lba_low);
     begin
-      write_byte(16'h0644, 8'h01);        // sector count = 1
-      write_byte(16'h0646, lba_low);      // sector number
-      write_byte(16'h0648, 8'h00);        // cylinder low
-      write_byte(16'h064A, 8'h00);        // cylinder high
-      write_byte(16'h064C, 8'hE0);        // LBA mode, drive 0
-      write_byte(16'h064E, 8'h20);        // READ SECTORS
+      write_byte(16'h0644, 8'h01);
+      write_byte(16'h0646, lba_low);
+      write_byte(16'h0648, 8'h00);
+      write_byte(16'h064A, 8'h00);
+      write_byte(16'h064C, 8'hE0);
+      write_byte(16'h064E, 8'h20);
     end
   endtask
 
@@ -166,51 +150,25 @@ module tb_pc9821_ata_blockwait;
     @(negedge clk);
     rst_n = 1;
 
-    // Wait for the capacity-derived cylinder count, so IDENTIFY data is meaningful
-    // and the drive is out of its own reset.
     while (dut.current_cylinders !== 16'd7) @(negedge clk);
     repeat (4) @(negedge clk);
 
     if (!dut.status_reg[6]) fail("drive is not ready at the start");
 
-    // Select the interface's bank. 0x0432 is a WINDOW on the task file, and the
-    // hard disk answers at bank 0x00 (its fixed position, bank 0's master) while
-    // the other bank floats the whole block at 0x0E (measured at an empty bank;
-    // probes/JOY.TXT and probes/WIN.TXT). Without the disk's bank selected the
-    // commands below reach nothing at all, which is what the first run of this
-    // bench did.
     write_byte(16'h0432, 8'h00);
     if (dut.status_reg !== 8'h50) fail("the task file does not answer at bank 0x00 after the bank select");
 
-    // ---------------------------------------------------------------
-    // 1. Issue a READ SECTORS. The adapter latches it and starts its 256-word
-    //    stream, so it is BUSY for the next ~256 cycles.
-    // ---------------------------------------------------------------
     read_sectors_lba(8'h05);
-    // The adapter samples the request on its own negedge, which is the same edge
-    // write_byte returns on, so give it a full cycle before looking.
     repeat (3) @(negedge clk);
     if (seen != 1) fail("the first READ SECTORS did not reach the block adapter");
 
-    // Only a few cycles in, so the adapter is unambiguously mid-transfer.
     repeat (4) @(negedge clk);
     if (!active) fail("the adapter finished the first transfer before the reset landed, so the sequence did not test anything");
 
-    // ---------------------------------------------------------------
     // 2. SOFT RESET, exactly as BANK3 does it: 0x74C = 0x06 then 0x00.
-    //    This is a real guest action - it is how the firmware re-initialises
-    //    the device - and the drive abandons the in-flight transfer when it
-    //    is written.
-    // ---------------------------------------------------------------
     write_byte(16'h074C, 8'h06);
     write_byte(16'h074C, 8'h00);
 
-    // A driver polls for READY before issuing its next command, and the reset
-    // must let it get there: the transfer is abandoned but the adapter is still
-    // serving it, so the drive owes the adapter a completion before it can
-    // accept work again. This poll is the observable form of that obligation -
-    // on a correct drive it clears when the drain finishes, and on the defect
-    // it clears immediately because the transfer was simply dropped.
     n = 0;
     while (dut.status_reg[7] && n < 4000) begin
       @(negedge clk);
@@ -219,24 +177,14 @@ module tb_pc9821_ata_blockwait;
     if (dut.status_reg[7])
       fail("the drive stayed BSY after the soft reset, so the guest can never issue another command");
 
-    // ---------------------------------------------------------------
-    // 3. Reissue READ SECTORS. The adapter has now finished the abandoned
-    //    transfer, so a correct drive issues this request and the adapter sees
-    //    it. A drive that dropped the first transfer reaches its idle state
-    //    immediately and issues the request while the adapter is still busy -
-    //    and pc9821_block_io, which acts only in its own idle state, never sees
-    //    it.
-    // ---------------------------------------------------------------
     read_sectors_lba(8'h06);
     repeat (400) @(negedge clk);
 
     if (seen != 2)
       fail("the drive issued a second block request while the adapter was still busy: the adapter never saw it (it acts only in its idle state), so the command waits forever");
 
-    // A request the adapter did see must have been completed, and completing a
-    // one-sector read must leave DRQ set with the sector available.
     wait_drq("the drive never reached DRQ after the reissued command");
-    if (dut.xfer_state !== 3'd3)   // X_PIO_READ
+    if (dut.xfer_state !== 3'd3)
       fail("the reissued command did not reach its data phase");
 
     // ==== VERDICT ====

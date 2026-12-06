@@ -36,8 +36,6 @@ def main() -> int:
     if end > 0xE000:
         print('mkblob: image over 56 KiB (the loader puts the stack at 0xFFF0)', file=sys.stderr)
         return 1
-    # objcopy -O binary starts the file at the lowest loaded section, so a file offset is an
-    # address only when that section is at 0 (the patch below indexes the file by address).
     hdrs = subprocess.run(['objdump', '-h', elf], capture_output=True, text=True, check=True).stdout
     loaded = [int(m.group(1), 16) for m in re.finditer(
         r'^\s*\d+\s+\S+\s+[0-9a-f]+\s+([0-9a-f]+)\s+[0-9a-f]+\s+[0-9a-f]+\s+\S+\n\s+([^\n]*)', hdrs, re.M)
@@ -45,7 +43,6 @@ def main() -> int:
     if not loaded or min(loaded) != 0:
         print(f'mkblob: the lowest loaded section is not at 0 ({loaded})', file=sys.stderr)
         return 1
-    # Everything is checked before OUT exists: a refused image leaves no plausible blob behind.
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(out)), suffix='.tmp')
     os.close(fd)
     try:

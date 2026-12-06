@@ -18,10 +18,12 @@ Timer B (NB = 0xE0, the same ~9.5 ms period as Timer A's NA = 0x200). Lines:
 
 (the probe prints `IRQ  v29`, `POLL v29`, `IRQB v29`, `POLLB v29`.)
 
-The question (answered NO-GATE for both timers by docs/probes/YM29B-XE10.TXT): NEC's SOUND.ROM writes 0x29 = 00 and then waits for a Timer
+The question (not answered by the Xe10's runs: docs/probes/YM29-XE10.TXT and YM29B-XE10.TXT read
+NO-GATE with 0xA460 bit 0 closed, where the Xe10 drops a 0x29 write, XAUTO2-XE10-OPNIRQ1.TXT rows
+CA and CB; XE10Q /OPNIRQ there reads GATE for timer A): NEC's SOUND.ROM writes 0x29 = 00 and then waits for a Timer
 A interrupt. The YM2608-LLE die model, qemu-pc98 (fmopn.c) and MAME ymfm say 0x29 bit 0
 enables the Timer A IRQ and bit 1 the Timer B IRQ (reset 1F); NP2kai (sound/opntimer.c)
-ignores 0x29. The Xe10's v1 capture (docs/probes/YM29-XE10.TXT) read NO-GATE for Timer A.
+ignores 0x29.
 Per value and timer the decoder says:
 
     irq        interrupts arrived (n > 0)
@@ -60,7 +62,7 @@ IRQ = {"A": re.compile(r"^IRQ\s+" + FIELDS_IRQ), "B": re.compile(r"^IRQB\s+" + F
 POLL = {"A": re.compile(r"^POLL\s+" + FIELDS_POLL), "B": re.compile(r"^POLLB\s+" + FIELDS_POLL)}
 USE = re.compile(r"^USE b=([0-9A-F]{4}) id=([0-9A-F]{2}) irq=(\d+)\s*$")
 ARTIC_HZ = 307200
-TIMER_BIT = {"A": 0x01, "B": 0x02}          # the 0x29 enable bit and the status flag bit
+TIMER_BIT = {"A": 0x01, "B": 0x02}
 
 
 def parse(text: str) -> dict:
@@ -104,8 +106,6 @@ def parse(text: str) -> dict:
 
 
 def classify(r: dict, t: str) -> str:
-    # a window whose handler hit ISR_SAT (a line that would not drop) is not an interrupt count:
-    # on a control row it voids the timer, on a bit row it makes the verdict MIXED
     if r.get("sat"):
         return "saturated"
     if r["n"] > 0:
@@ -237,13 +237,9 @@ def selftest() -> int:
         (_sample(True, False), ("GATES", "NO-GATE")),
         (_sample(False, False, v2=False), ("NO-GATE", "n/a")),
         (_sample(True, True, v2=False), ("GATES", "n/a")),
-        # the control did not interrupt
         (_sample(True, True).replace("IRQ  v29=1F n=21", "IRQ  v29=1F n=0"), ("VOID", "GATES")),
-        # not a YM2608
         (_sample(True, True).replace("USE b=0188 id=01", "USE b=0188 id=00"), ("VOID", "VOID")),
-        # one bit-clear row interrupts while the other is gated
         (_sample(True, True).replace("IRQB v29=01 n=0", "IRQB v29=01 n=21"), ("GATES", "MIXED")),
-        # a saturated window is not an interrupt count: on a bit row MIXED, on a control row VOID
         (_sample(False, False).replace("IRQ  v29=02 n=21 st_end=00 st_isr=01 irr_end=A0 ticks=61440 "
                                        "pit0=F897 pit1=7886 sat=0",
                                        "IRQ  v29=02 n=4000 st_end=00 st_isr=01 irr_end=A0 ticks=61440 "

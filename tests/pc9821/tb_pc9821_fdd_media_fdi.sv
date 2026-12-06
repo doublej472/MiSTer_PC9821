@@ -2,9 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDD_MEDIA_FDI: pc9821_fdd_media mounts an Anex86 FDI floppy image directly with NP2kai's fdd_set_fdi acceptance (diskimage/fd/fdd_xdf.c): a header of eight little-endian 32-bit fields (dummy, fddtype, headersize, fddsize, sectorsize, sectors, surfaces, cylinders) whose sectorsize is a power of two, sectors 1..255, surfaces 2, cylinders 1..127, fddtype's high nibble a 2HD, 2DD or 1.44 MB type and whose file size is exactly headersize + sectorsize * sectors * 2 * cylinders mounts with the header's own geometry, and every sector is served from headersize + fdd_read_xdf's raw offset ((C*2+H) * sectors + R-1) << (7+N): a 2HD 77-cylinder 8x1024 FDI and the library's 81-cylinder 9x1024 geometry (cylinder 80 included) read byte-exact at their first, middle and last sectors behind a 4096-byte header, a 512-byte header moves the body to block 1 and a 66,048-byte one to block 129; READ ID answers R = ordinal + 1, the header's N and its sector count on several tracks; a cylinder, R or READ ID ordinal past the header's geometry and an N that is not its N are refused; a 2DD FDI answers only in 2DD mode and a 1.44 MB FDI only at rpm 1; a file one block longer or shorter than the header says, surfaces 1, sectors 0, a sectorsize of 768, cylinders 128 and an unknown fddtype do not mount, nor (the core's own restriction, left to tools/fdconv.py) a 2D FDI that NP2kai mounts but can never read or a header that is not a whole number of 512-byte blocks; and a headerless raw image of the 1,261,568-byte size row - plain, or with an FDI header whose size equation the file does not satisfy - still mounts as that row and reads from offset 0, while a raw size of no row is still refused.
-//
-// pc9821_fdd_media mounts an Anex86 FDI floppy image directly. Every expected value is the
-// FORMAT's, by construction, as NP2kai's reader defines it (diskimage/fd/fdd_xdf.c):
+// Expected values per NP2kai's reader (diskimage/fd/fdd_xdf.c):
 //   * the header is FDIHDR (:76-86), eight little-endian 32-bit fields - dummy, fddtype,
 //     headersize, fddsize, sectorsize, sectors, surfaces, cylinders - at bytes 0, 4, ... 28;
 //   * fdd_set_fdi accepts a power-of-two sectorsize with `(size & 0x7f80)` set, sectors
@@ -17,16 +15,7 @@
 //     fdd_seeksector_common refuses a track at or past tracks >> 1, an R outside 1..sectors and
 //     a media mode / rpm that is not the disk's (diskimage/fddfile.c); fdd_readid_common
 //     answers R = ++crcn and N = the geometry's N.
-// The image bytes are a function of their FILE offset (pat below), so a sector served from the
-// wrong offset - the header not skipped, a wrong block, a wrong track stride - shows.
-// The core's own restriction (the FDI section of pc9821_fdd_media): a headersize that is not a
-// whole number of 512-byte blocks is not mounted (tools/fdconv.py converts such an image); the
-// 2D types, which NP2kai mounts but can never read (CTRL_FDMEDIA is only 2HD or 2DD, io/fdc.c),
-// are not mounted either.
-//
-// The host side is tb_pc9821_fdd_media_d88's model of the MiSTer block reader.
 
-// The library's FDI geometry, 4096 + 81 x 2 x 9 x 1024 = 1,497,088 bytes, is the largest image.
 `define IMGMAX 1500000
 
 module tb_pc9821_fdd_media_fdi;
@@ -37,7 +26,6 @@ module tb_pc9821_fdd_media_fdi;
 
   reg [7:0] img [0:`IMGMAX-1];
 
-  // A byte of the file at offset `off`: distinct across the header, sectors and blocks.
   function automatic [7:0] pat(input integer off);
     pat = (off[7:0] + off[15:8] * 8'd3 + off[23:16] * 8'd7 + 8'h5A) & 8'hFF;
   endfunction
@@ -49,7 +37,6 @@ module tb_pc9821_fdd_media_fdi;
     end
   endtask
 
-  // An FDI per FDIHDR: the whole file is the offset pattern, then the 32 header bytes.
   integer fdi_bytes;
   task automatic build_fdi(input [31:0] fddtype, input [31:0] hsize, input [31:0] secsize,
                            input [31:0] spt, input [31:0] surf, input [31:0] cyl);
@@ -57,7 +44,7 @@ module tb_pc9821_fdd_media_fdi;
     begin
       fdi_bytes = hsize + secsize * spt * surf * cyl;
       for (j = 0; j < `IMGMAX; j = j + 1) img[j] = pat(j);
-      put32(0,  32'd0);                         // dummy
+      put32(0,  32'd0);
       put32(4,  fddtype);
       put32(8,  hsize);
       put32(12, secsize * spt * surf * cyl);    // fddsize (NP2kai does not test it)
@@ -68,7 +55,6 @@ module tb_pc9821_fdd_media_fdi;
     end
   endtask
 
-  // ==== the HPS block reader (tb_pc9821_fdd_media_d88's model) ====
   reg        sd_ack = 0, sd_buff_wr = 0;
   reg [12:0] sd_buff_addr = 0;
   reg [15:0] sd_buff_dout = 0;
@@ -120,7 +106,6 @@ module tb_pc9821_fdd_media_fdi;
   end
 
   // ==== DUT ====
-  // pc9821_fdd_media + the shared block adapter, drive 0 only.
   reg        img_mounted = 0;
   reg        img_readonly = 1;
   reg [63:0] img_size = 0;
@@ -139,8 +124,8 @@ module tb_pc9821_fdd_media_fdi;
   wire [15:0] blk_fill_data;
   wire [31:0] dbg_hps_cycles;
 
-  reg b_2hd = 1'b1;   // the controller's 0x00BE bit 1 (CTRL_FDMEDIA 2HD)
-  reg b_rpm = 1'b0;   // the unit's 0x04BE rpm bit (1.44 MB mode)
+  reg b_2hd = 1'b1;
+  reg b_rpm = 1'b0;
   pc9821_fdd_media dut (
       .clk(clk), .reset(reset),
       .img_mounted(img_mounted), .img_size(img_size), .img_readonly(img_readonly),
@@ -254,9 +239,6 @@ module tb_pc9821_fdd_media_fdi;
     end
   endtask
 
-  // READ DATA of (C,H,R,N) on a geometry of `spt` sectors behind a `hsize`-byte header: the
-  // sector is the file's bytes at hsize + ((((C*2+H) * spt) + R-1) << (7+N)) (fdd_xdf.c
-  // :352-356), all 128 << N of them.
   task automatic read_check(input integer hsize, input integer spt, input [7:0] c, hh, r, nn,
                             input [8*48-1:0] what);
     integer base, len, bad;
@@ -279,8 +261,6 @@ module tb_pc9821_fdd_media_fdi;
     end
   endtask
 
-  // READ ID ordinal `idx` on track (C,H): fdd_readid_common's R = ++crcn, N = the geometry's N;
-  // hdr_sects is the header's sector count.
   task automatic readid_check(input [7:0] c, hh, idx, input [7:0] wn, input [7:0] ws,
                               input [8*48-1:0] what);
     begin
@@ -298,9 +278,6 @@ module tb_pc9821_fdd_media_fdi;
     reset = 0;
     repeat (2) @(negedge clk);
 
-    // ---------------- F1: a 2HD FDI, 77 cylinders x 2 x 8 x 1024, 4096-byte header ---------
-    // fddtype 0x90 = 2HD at rpm 0 (fdd_xdf.c :245). File = 4096 + 1,261,568 = 1,265,664 bytes,
-    // which is no size row (the pre-change medium answered present = 0).
     build_fdi(32'h90, 32'd4096, 32'd1024, 32'd8, 32'd2, 32'd77);
     mount(fdi_bytes);
     expect8(present[0], 1'b1, "F1 a 77x8x1024 FDI mounts");
@@ -324,9 +301,6 @@ module tb_pc9821_fdd_media_fdi;
     expect8(err, 1'b1, "F1 a 2HD FDI read in 2DD mode misses");
     b_2hd = 1'b1;
 
-    // ---------------- F2: the library's geometry, 81 cylinders x 2 x 9 x 1024 --------------
-    // 4096 + 1,492,992 = 1,497,088 bytes. Cylinder 80 is inside the header's geometry
-    // (tracks = 162, fdd_seeksector_common's treg < tracks >> 1 = 81).
     build_fdi(32'h90, 32'd4096, 32'd1024, 32'd9, 32'd2, 32'd81);
     mount(fdi_bytes);
     expect8(present[0], 1'b1, "F2 an 81x9x1024 FDI mounts");
@@ -345,9 +319,6 @@ module tb_pc9821_fdd_media_fdi;
     do_req(0, 8'd0, 8'd0, 8'd10, 8'd3, 8'd0);
     expect8(err, 1'b1, "F2 R10 is past the header's 9 sectors");
 
-    // ---------------- F3: a 2DD FDI (0x10) and a 1.44 MB FDI (0x30), 512-byte sectors -------
-    // 0x10 is DISKTYPE_2DD at rpm 0, 0x30 is 2HD at rpm 1 (fdd_xdf.c :229-238); each answers
-    // only in its own mode (fdd_seeksector_common's CTRL_FDMEDIA / rpm test).
     build_fdi(32'h10, 32'd4096, 32'd512, 32'd8, 32'd2, 32'd80);
     mount(fdi_bytes);
     expect8(present[0], 1'b1, "F3 an 80x8x512 2DD FDI mounts");
@@ -375,68 +346,51 @@ module tb_pc9821_fdd_media_fdi;
     expect8(present[0], 1'b1, "F4 a 512-byte-header FDI mounts");
     read_check(512, 8, 8'd0,  8'd0, 8'd1, 8'd3, "F4 C0 H0 R1 at 512");
     read_check(512, 8, 8'd76, 8'd1, 8'd8, 8'd3, "F4 C76 H1 R8 at 512");
-    // headersize 65,536 + 512 (blocks 129): a header above 64 KiB moves the body past
-    // headersize's bits 16 and up, which the 4096- and 512-byte headers never set.
     build_fdi(32'h90, 32'd66048, 32'd1024, 32'd8, 32'd2, 32'd77);
     mount(fdi_bytes);
     expect8(present[0], 1'b1, "F4 a 66,048-byte-header FDI mounts");
     read_check(66048, 8, 8'd0,  8'd0, 8'd1, 8'd3, "F4 C0 H0 R1 at 66048");
     read_check(66048, 8, 8'd76, 8'd1, 8'd8, 8'd3, "F4 C76 H1 R8 at 66048");
 
-    // ---------------- F5: refusals ---------------------------------------------------------
-    // The size equation is exact (:217): one block more or less is not an FDI.
     build_fdi(32'h90, 32'd4096, 32'd1024, 32'd8, 32'd2, 32'd77);
     mount(fdi_bytes + 512);
     expect8(present[0], 1'b0, "F5 a file one block longer than the header says");
     mount(fdi_bytes - 512);
     expect8(present[0], 1'b0, "F5 a file one block shorter than the header says");
-    // surfaces must be 2 (:213), whatever the size: a header saying 1 on a file of the
-    // two-surface size (a test of surfaces itself, not of the size equation).
     build_fdi(32'h90, 32'd4096, 32'd1024, 32'd8, 32'd1, 32'd77);
     mount(fdi_bytes + 1024 * 8 * 77);
     expect8(present[0], 1'b0, "F5 surfaces 1 is refused");
-    // fddtype & 0xf0 outside the switch (:250 default) and the 2D types (core restriction).
     build_fdi(32'h20, 32'd4096, 32'd1024, 32'd8, 32'd2, 32'd77);
     mount(fdi_bytes);
     expect8(present[0], 1'b0, "F5 fddtype 0x20 is refused");
     build_fdi(32'h50, 32'd4096, 32'd256, 32'd16, 32'd2, 32'd40);
     mount(fdi_bytes);
     expect8(present[0], 1'b0, "F5 a 2D FDI (0x50) is not mounted");
-    // sectors 0 (:212) and a sectorsize that is not a power of two (:212).
     build_fdi(32'h90, 32'd4096, 32'd1024, 32'd0, 32'd2, 32'd77);
     mount(fdi_bytes);
     expect8(present[0], 1'b0, "F5 sectors 0 is refused");
     build_fdi(32'h90, 32'd4096, 32'd768, 32'd8, 32'd2, 32'd77);
     mount(fdi_bytes);
     expect8(present[0], 1'b0, "F5 sectorsize 768 is refused");
-    // cylinders 128 (:214), with the 4096 + 1,048,576-byte file it implies (no size row).
     build_fdi(32'h90, 32'd4096, 32'd256, 32'd16, 32'd2, 32'd128);
     mount(fdi_bytes);
     expect8(present[0], 1'b0, "F5 cylinders 128 is refused");
-    // A header that is not a whole number of blocks (core restriction, left to fdconv).
     build_fdi(32'h90, 32'd4000, 32'd1024, 32'd8, 32'd2, 32'd77);
     mount(fdi_bytes);
     expect8(present[0], 1'b0, "F5 a 4000-byte header is not mounted");
 
-    // ---------------- F6: a headerless raw image is unchanged ------------------------------
-    // A 1,261,568-byte body is the {0,154,8,3,2HD,0} row (fdd_xdf.c :30), and its sector C0 H0
-    // R1 is file offset 0 - even when its first 32 bytes are an FDI header (77x8x1024, 4096)
-    // whose size equation the file does not satisfy (1,261,568 != 1,265,664).
     build_fdi(32'h90, 32'd4096, 32'd1024, 32'd8, 32'd2, 32'd77);
     mount(64'd1261568);
     expect8(present[0], 1'b1, "F6 the 1,261,568-byte raw row still mounts");
     read_check(0, 8, 8'd0,  8'd0, 8'd1, 8'd3, "F6 raw C0 H0 R1 from offset 0");
     read_check(0, 8, 8'd76, 8'd1, 8'd8, 8'd3, "F6 raw C76 H1 R8 (last)");
-    for (i = 0; i < 32; i = i + 1) img[i] = pat(i);   // and a plain body, no header at all
+    for (i = 0; i < 32; i = i + 1) img[i] = pat(i);
     mount(64'd1261568);
     expect8(present[0], 1'b1, "F6 a plain raw body mounts");
     read_check(0, 8, 8'd40, 8'd0, 8'd3, 8'd3, "F6 plain raw C40 H0 R3");
-    // ... and a raw image of no row is still refused.
     mount(64'd1265664);
     expect8(present[0], 1'b0, "F6 a raw size of no row (no FDI header) is refused");
 
-    // ---------------- F7: back to an FDI after the raw mounts ------------------------------
-    // The header offset is per mount: an FDI after a raw image reads past its header again.
     build_fdi(32'h90, 32'd4096, 32'd1024, 32'd9, 32'd2, 32'd81);
     mount(fdi_bytes);
     expect8(present[0], 1'b1, "F7 the 81-cylinder FDI mounts again");

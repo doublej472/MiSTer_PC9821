@@ -58,37 +58,33 @@ from __future__ import annotations
 import re
 import sys
 
-# The per-case DMA POST tags of the lane/dma-route model (see the docstring).
 EXPECT_DMA_ROUTE = {
     "C0": ["D"],
-    "E1": ["D", "P2", "P2"],          # the EMS page; 0x24 written from 0x20 is the planes (V1 = V2)
-    "E2": ["P0", "D", "D"],           # 0x24 from the identity: the store lands in plane R
-    "P1": ["D", "D", "P2"],           # bank A; the same bank through window B; the plane untouched
-    "P2": ["D", "D", "P2"],           # bank B; the same bank through window A; the plane untouched
-    "P3": ["FF", "P1"],               # B8000 not connected in 256-colour mode (memnc)
-    "P4": ["MIX(d=2/4)", "FF"],       # bank registers keep bits 5-0, odd bytes 0 (2B 00 00 00);
-                                      # no E plane in the digital mode: open bus (item 31)
-    "W1": ["D", "P1", "P2"],          # 0x88100 -> the window's RAM page; plane B and RAM untouched
-    "W2": ["D", "P1", "P2"],          # 0x81000 -> the window's RAM page; text RAM and RAM untouched
-    "W3": ["D", "P1"],                # 0x9F000 -> 0x11F000; RAM at 0x9F000 untouched
-    "G1": ["D", "D"],                 # the CG byte port takes the byte, as the CPU's
+    "E1": ["D", "P2", "P2"],
+    "E2": ["P0", "D", "D"],
+    "P1": ["D", "D", "P2"],
+    "P2": ["D", "D", "P2"],
+    "P3": ["FF", "P1"],
+    "P4": ["MIX(d=2/4)", "FF"],
+    "W1": ["D", "P1", "P2"],
+    "W2": ["D", "P1", "P2"],
+    "W3": ["D", "P1"],
+    "G1": ["D", "D"],
 }
 
-# NP2kai's answer: this probe run in NP2kai (IA-32 SDL2 build of the np2ref copy, i486DX 63.9 MHz,
-# Xe10 BIOS, plain DOS 6.20 with HIMEM, a FAT12 2HD image in drive 0x90), 2026-11-01. Every DMA
-# run was clean (RC=00, TC set, one IRQ11 taken by the probe's handler) and equal to the CPU run.
+# NP2kai's answer: this probe run in NP2kai (i486DX 63.9 MHz, Xe10 BIOS, DOS 6.20 with HIMEM).
 NP2KAI = {
     "C0": ["D"],
-    "E1": ["D", "D", "D"],            # no 0x043F window: all three views are plane R
+    "E1": ["D", "D", "D"],
     "E2": ["D", "D", "D"],
     "P1": ["D", "D", "P2"],
     "P2": ["D", "D", "P2"],
     "P3": ["FF", "P1"],
     "P4": ["D", "FF"],                # E0004 in the as-found digital mode reads 0xFF in NP2kai
-    "W1": ["D", "P1", "D"],           # no 0x0461 window: 0x88100 is plain RAM
+    "W1": ["D", "P1", "D"],
     "W2": ["D", "P1", "D"],
     "W3": ["D", "D"],
-    "G1": ["D", "D"],                 # memtram_wr8 writes the user glyph (mem/memtram.c)
+    "G1": ["D", "D"],
 }
 
 CASE_TEXT = {
@@ -120,7 +116,7 @@ def hexbytes(s: str) -> list[int]:
 
 def parse(lines):
     sector = keys = None
-    runs = []        # dicts: case, xfer, state, dst, len, dma, views{idx: {...}}
+    runs = []
     cur = None
     misc = []
     for raw in lines:
@@ -162,9 +158,7 @@ def parse(lines):
 
 RE_DIRECT = re.compile(r"^DIRECT U=(\d) ST3=([0-9A-F]{2}) MOTOR=(\S+) ST3=([0-9A-F]{2})"
                        r" RECAL ST0=([0-9A-F]{2}) PCN=([0-9A-F]{2}) READID=([0-9A-F]{14}) (.*)$")
-# INT 1Bh AH high nibble, as NP2kai's fdd_operate returns it (bios/bios1b.c): 0x60 when
-# !fdd_diskready, 0x40 from setfdcmode or a masked FDC IRQ, 0xE0 a failed seek/ID, 0xC0 a
-# short read, 0xD0 no parameter table; SENSE (04h) adds flags in the low nibble.
+# INT 1Bh AH high nibble as NP2kai's fdd_operate returns it (bios/bios1b.c).
 BIOS_AH = {0x00: "ok", 0x10: "ok, write protected", 0x40: "interface off / IRQ masked",
            0x60: "NOT READY", 0xC0: "read error", 0xD0: "no parameters", 0xE0: "seek/ID error"}
 
@@ -204,8 +198,6 @@ def expected(sector, kind, n):
 
 
 def classify(data, exp, orig, keys, nviews):
-    # A row that never arrived (or arrived short) is not a hardware answer: without this the
-    # all(... == 0xFF) test below is vacuously true on [] and a torn capture reads as open bus.
     if not data or len(data) != len(exp):
         return "MISSING"
     if data == exp:
@@ -233,7 +225,7 @@ def selftest():
     cap = ["SECTOR 11223344\r\n", "KEYS 5AA5\r\n",
            "RUN P3 XFER=CPU STATE=X DST=000B8100 LEN=04\r\n",
            "V0 STATE=X AT=B800:0100 KIND=MEM N=04\r\n", "V0 PRE=4B78691E\r\n",
-           "V1 POST=11223344\r\n"]          # V0 POST torn off, V1's header never arrived
+           "V1 POST=11223344\r\n"]
     _, _, runs, _ = parse(cap)
     assert sorted(runs[0]["views"]) == [0, 1] and "kind" not in runs[0]["views"][1]
     import io
@@ -282,7 +274,6 @@ def main(argv):
         for i in sorted(r["views"]):
             v = r["views"][i]
             if "kind" not in v or "n" not in v:
-                # a V<n> data row whose 'V<n> STATE=' header never arrived (a torn capture)
                 print("WARNING: %s %s V%d has no header row: view not decoded" % (r["case"], r["xfer"], i))
                 v["pre_tag"] = v["post_tag"] = "MISSING"
                 r["tags"].append("MISSING")

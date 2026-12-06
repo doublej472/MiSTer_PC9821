@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Divergences the lockstep still expects (run.py; README.md "Known divergences").
+#
+#   FINDING  PROGRAM  MODES  [counter=NAME]   # note
+#
+# MODES: step, pipe or step,pipe - the runs that must show it.  counter=NAME: the
+# finding is judged on the harness counter NAME being nonzero (the harness tolerates
+# and counts it everywhere else).  A run that diverges and is not listed fails the
+# target; a listed one that no longer shows is reported GONE: remove its line with
+# the fix.  B* are z486 bugs (numbers of the original lockstep evaluation), D* are
+# documented implementation differences, H* harness limits.
+#
+# Fixed and no longer listed: B1 (dir/esc3, dir/esc4), B2 (dir/esc2, rand/g10, r224, g102,
+# g114), B6 (pmd/b6*, rand/g25, g118),
+# B15 (pmd/gdtlim_p58only, gdtlim_jmp, ldtlim, rand/g164, g301); B4 and B4a
+# (pmd/retf_fault, iret_fault); B5 (dir/intr1); B9 (pmd/intlim3); B7 (pmd/intlim2, intlim3,
+# dir/xferlim); B4a-int (pmd/intlim); B7-DF (pm/pm8); B11 (dir/into, rc_into_,
+# io_*, rc2_cx3, rc3_*, salc_50, sl_*, rand/r139, r141, g150, g193).
+# B3's over-15-byte programs are listed as D-len15: 86Box has no length limit.
+
+# B8: o32 PUSH Sreg straddling the 16-bit stack wrap: no #SS
+B8   dir/stkwrap2   step,pipe
+
+# D-errc16 (was B10): through a 32-bit gate the error code is a 2-byte write into its
+# 4-byte stack slot, ESP still moving by 4; the slot's upper half keeps what the stack
+# held, while 86Box writes 0.  This is what the Intel486 does: the Xe10's Am486DX4 leaves
+# the upper half nonzero (PC-9821 core docs/probes/CPUSUITE-XE10-triage.TXT:
+# callgate_newstack_ss data=55000038, ac_v86_iret data=00004400), the i486 PRM (1992)
+# 9.8 Figure 9-6 labels bits 31-16 "UNDEFINED" and the text calls the upper half
+# reserved; z486 adopted it in fork commit 3af3111 (test errcode_word_push).  The
+# stepwise run tolerates it (errpad, synced into the model); the pipelined end state
+# shows it in the handler's copy of the error code (only the upper half differs).  The
+# gdtlim programs are B15's reproducers: their #GP is correct, its error code is this.
+D-errc16  pmd/errcode            pipe
+D-errc16  pmd/errcode32          pipe
+D-errc16  pmd/errcode32b         pipe
+D-errc16  pmd/gdtlim             pipe
+D-errc16  pmd/gdtlim_b007        pipe
+D-errc16  pmd/gdtlim_b007ss      pipe
+D-errc16  pmd/gdtlim_ds          pipe
+D-errc16  pmd/gdtlim_esc_fadd    pipe
+D-errc16  pmd/gdtlim_esc_fld80   pipe
+D-errc16  pmd/gdtlim_esc_fldq    pipe
+D-errc16  pmd/gdtlim_esc_fstp80  pipe
+D-errc16  pmd/gdtlim_inv         pipe
+D-errc16  pmd/gdtlim_inv2        pipe
+D-errc16  pmd/gdtlim_p           pipe
+D-errc16  pmd/gdtlim_p58         pipe
+D-errc16  pmd/gdtlim_pg          pipe
+D-errc16  pmd/gdtlim_ss          pipe
+
+
+# D-dr6b12: DR6 bit 12 reads 0 on z486 (i486 PRM Table 10-1, p. 10-3: DR6 FFFF0FF0H after
+# power-up), 1 on 86Box.  pmd/dbint (B14, fixed) differs only there.
+D-dr6b12  pmd/dbint      step,pipe
+
+# D-len15: an instruction longer than 15 bytes: z486 raises #GP(0) at its first byte (i486 PRM,
+# interrupt 13; the fork test insn_length_limit), 86Box has no length limit and runs it.
+D-len15   dir/len16                          step,pipe
+D-len15   dir/len17                          step,pipe
+D-len15   dir/len17b                         step,pipe
+D-len15   dir/len18                          step,pipe
+D-len15   dir/lp13_add_word__0x1234__0x5678_ step,pipe
+D-len15   dir/lp14_add_word__0x1234__0x5678_ step,pipe
+D-len15   dir/lp15_inc_word__0__             step,pipe
+D-len15   dir/lp16_inc_bx_                   step,pipe
+D-len15   dir/lp16_nop_                      step,pipe
+D-len15   dir/lp17_nop_                      step,pipe
+D-len15   dir/lp20_nop_                      step,pipe
+D-len15   dir/lq10                           step,pipe
+D-len15   dir/lq11                           step,pipe
+D-len15   dir/lq12                           step,pipe
+
+# D-shift0: SHRD / SHL m with count 0 on a not-present page: z486 reads the operand
+# and takes #PF, 86Box makes no access (i486 PRM silent; the 80386 microcode reads)
+D-shift0  rand/g9   step,pipe
+
+# ---- full set only (make -C tests lockstep) ----
+B8   rand/g20       step,pipe
+D-errc16  pm/pm2    pipe
+D-errc16  pm/pm24   pipe
+B12  pm/pm7         step       # 286-TSS switch clears the GPR upper halves (pipelined end state hides it)
+B13  rand/g90       step       # REPNE SCASW #PF after a completed element: frame FLAGS
+B13  rand/g428      step       # REPNE CMPSB
+B14  pm/pm15        step,pipe  # INT n cases match now; step: D-dr6b12; pipe: after the push/pop case z486 enters #DB again (2A5h), 86Box goes on (1BFh)
+D-shift0  rand/g11  step,pipe
+D-shift0  rand/g353 step,pipe
+D-shift0  rand/g356 step,pipe
+D-shift0  rand/g437 step,pipe
+# D-cr2blk: a fetch #PF's CR2 is the 16-byte prefetch block on z486 (the instruction
+# byte on 86Box); tolerated by the compare, but a later MOV r32,CR2 reads it back
+D-cr2blk  rand/g229 pipe
+D-cr2blk  rand/g439 pipe
+# D-tlbtest: TR6/TR7 TLB test reads differ (implementation-specific replacement)
+D-tlbtest pm/pm10   step,pipe
+# D-cpuid: pm12 assumes CPUID; z486 is a 486SX without it (signature 0420h)
+D-cpuid   pm/pm12   step,pipe
+# D-nw: CR0.NW=1 write hits stay in the L1 (correct i486 behaviour; 86Box has no cache)
+D-nw      pm/pm13   step,pipe
+# D-dr6: DR6 bit 12 reads 0 on z486, 1 on 86Box (unverified on an i486)
+D-dr6     pm/pm14   step,pipe
+# D-pusha: PUSHA faulting at the 64 KB wrap: z486 has written the low slots first
+D-pusha   pm/pm19   step,pipe
+# D-abit: 86Box's look-ahead fetch of the next code page sets its PTE A bit
+D-abit    pm/pm22   step
+# H-port: a word / dword OUT at DX=FFFFh: the harness numbers the next byte's port
+# 10000h for the model and 0000h for the core
+H-port    rand/r97  step,pipe
+H-port    rand/r207 step,pipe

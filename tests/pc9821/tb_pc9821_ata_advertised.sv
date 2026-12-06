@@ -1,15 +1,4 @@
 // tb_pc9821_ata_advertised - the mechanical "advertised => executable" cross-check.
-//
-// Reads the model's own IDENTIFY page and, for every capability bit it sets that
-// maps to a command, drives that command through the task-file ports and requires
-// it to COMPLETE (no ABRT); a capability bit that is clear owes no command. It also
-// asserts that no DMA capability is advertised at all (word 49 bit 8, words 62/63/88,
-// word 53 bit 2), because the model implements no 0xC8-0xCF path: a future change
-// that sets one of those bits fails here until the command exists.
-//
-// This is the generic guard the multiple-mode defect needed: the model advertised
-// ATA multiple mode (word 47 = 0x8080) while aborting SET MULTIPLE (0xC6) and READ
-// MULTIPLE (0xC4), and nothing compared the two halves of the page.
 
 `timescale 1ns / 1ps
 
@@ -43,7 +32,6 @@ module tb_pc9821_ata_advertised;
 
   // ==== DUT ====
   pc9821_ata dut (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk),
       .rst_n(rst_n),
@@ -154,11 +142,7 @@ module tb_pc9821_ata_advertised;
     end
   endtask
 
-  // Did the command just issued abort? Judged the way a guest judges it: poll STATUS
-  // (0x064E) until BSY drops, then read STATUS.ERR and ERROR (0x0642). An aborted command
   // ends with ERR set (ATA: ABRT is reported through STATUS.ERR; NP2kai cmdabort sets
-  // `IDESTAT_DRDY | IDESTAT_ERR`, cbus/ideio.c). DEVICE RESET (0x08) is the one command
-  // whose COMPLETION carries ERR: the machine answers it with STATUS 0x51 / ERROR 0x04
   // (docs/probes/IDE.TXT:343), so its leg compares that measured pair instead.
   reg [7:0] cmd_st, cmd_er;
   integer   poll_n;
@@ -178,8 +162,6 @@ module tb_pc9821_ata_advertised;
   endtask
 
   // ==== block adapter ====
-  // Reads fill a sector, writes drain one; a short latency so the transfer is not
-  // the bench's bottleneck.
   reg        ad_active = 0;
   reg [31:0] ad_lba = 0;
   integer    ad_wait = 0;
@@ -219,8 +201,6 @@ module tb_pc9821_ata_advertised;
     end
   end
 
-  // Put the task file in the state every read/write command needs: LBA mode,
-  // count 1, and the LBA. A drive/head register write with bit 6 set selects LBA.
   task arm_lba_read(input [31:0] lba);
     begin
       write_byte(16'h0644, 8'd1);
@@ -231,7 +211,6 @@ module tb_pc9821_ata_advertised;
     end
   endtask
 
-  // Consume one sector's DRQ and acknowledge the interrupt it raised.
   task drain_read_sector(input [31:0] lba);
     begin
       wait_drq;
@@ -253,11 +232,9 @@ module tb_pc9821_ata_advertised;
     end
   endtask
 
-  // Clear ERROR with a command both references complete without error, so the
-  // next command's ABRT bit is its own.
   task clear_error;
     begin
-      write_byte(16'h064E, 8'hE1);   // IDLE IMMEDIATE: error = 0
+      write_byte(16'h064E, 8'hE1);
     end
   endtask
 
@@ -266,11 +243,10 @@ module tb_pc9821_ata_advertised;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    repeat (200) @(posedge clk);      // let the capacity-derived cylinder count settle
-    write_byte(16'h0432, 8'h00);      // the bank the built-in interface is on
-    read_byte(16'h064E, value);       // clear any pending interrupt
+    repeat (200) @(posedge clk);
+    write_byte(16'h0432, 8'h00);
+    read_byte(16'h064E, value);
 
-    // ---- 1. Read the model's whole IDENTIFY page ----
     write_byte(16'h064E, 8'hEC);
     if (!dut.status_reg[3]) fail("IDENTIFY did not raise DRQ");
     for (n = 0; n < 256; n = n + 1) read_word(idw[n]);
@@ -278,15 +254,7 @@ module tb_pc9821_ata_advertised;
     $display("  ADVERTISED word 47=0x%04x 49=0x%04x 53=0x%04x 59=0x%04x 63=0x%04x 64=0x%04x 80=0x%04x 82=0x%04x",
              idw[47], idw[49], idw[53], idw[59], idw[63], idw[64], idw[80], idw[82]);
 
-    // ---- 2. Multiple mode: word 47 bit 15 ----
-    // The bit says the low byte is a valid maximum. This model withdraws it (0),
     // because it buffers one sector at a time and the Xe10 ROM's READ MULTIPLE
-    // consumes a whole block after one interrupt WITHOUT checking DRQ: a streamed
-    // block that outruns the HPS fetch would splice 0x00 into the file stream.
-    // The commands themselves are still implemented and are exercised by
-    // tb_pc9821_ata_multiple. If someone sets the bit again, this arm now REQUIRES
-    // SET MULTIPLE / READ MULTIPLE / WRITE MULTIPLE to complete, so the
-    // advertisement can never come back without the commands.
     if (idw[47][15]) begin
       integer m;
       m = idw[47][7:0];
@@ -295,13 +263,13 @@ module tb_pc9821_ata_advertised;
       end else begin
         clear_error;
         write_byte(16'h0644, m[7:0]);
-        issue(8'hC6);           // SET MULTIPLE
+        issue(8'hC6);
         if (cmd_st[0]) fail("word 47 advertises multiple mode but SET MULTIPLE aborted");
         $display("  ok word 47 multiple mode: SET MULTIPLE %0d completed", m);
 
         read_byte(16'h064E, value);
         arm_lba_read(LBA_BASE);
-        issue(8'hC4);           // READ MULTIPLE
+        issue(8'hC4);
         if (cmd_st[0]) fail("word 47 advertises multiple mode but READ MULTIPLE aborted");
         drain_read_sector(LBA_BASE);
         while (dut.status_reg[7]) @(negedge clk);
@@ -310,7 +278,7 @@ module tb_pc9821_ata_advertised;
 
       read_byte(16'h064E, value);
       arm_lba_read(LBA_BASE + 32'd1);
-      issue(8'hC5);             // WRITE MULTIPLE
+      issue(8'hC5);
       if (cmd_st[0]) fail("word 47 advertises multiple mode but WRITE MULTIPLE aborted");
       feed_write_sector(LBA_BASE + 32'd1);
       while (dut.status_reg[7]) @(negedge clk);
@@ -321,17 +289,14 @@ module tb_pc9821_ata_advertised;
     // whole word must read 0 -- the arm above only guards a re-advertisement.
     if (idw[47] !== 16'h0000) fail("word 47 is not 0: multiple mode is advertised again");
     if (!idw[47][15]) begin
-      // Withdrawn: word 59's valid bit must agree, or a driver reads a current
-      // multiple setting that no word-47 claim backs.
       if (idw[59][8]) fail("word 59 says the multiple setting is valid but word 47 advertises no multiple mode");
       $display("  ok word 47/59 do not advertise multiple mode (the model cannot stream a block)");
     end
 
-    // ---- 3. word 49: LBA support (bit 9) and DMA (bit 8) ----
     if (idw[49][9]) begin
       read_byte(16'h064E, value);
       arm_lba_read(LBA_BASE + 32'd2);
-      issue(8'h20);             // READ SECTORS, LBA mode
+      issue(8'h20);
       if (cmd_st[0]) fail("word 49 advertises LBA but an LBA READ SECTORS aborted");
       drain_read_sector(LBA_BASE + 32'd2);
       while (dut.status_reg[7]) @(negedge clk);
@@ -340,18 +305,13 @@ module tb_pc9821_ata_advertised;
       $display("  - word 49 does not advertise LBA; no LBA command owed");
     end
     if (idw[49][8]) begin
-      // No 0xC8-0xCF command exists in this model, so this bit may not be set.
-      // The guard fires here first, before anything tries to run a DMA command.
       fail("word 49 advertises DMA but the model implements no READ/WRITE DMA command");
     end
 
-    // ---- 4. word 53 / 64: PIO modes ----
-    // Word 53 bit 1 says words 64-70 are valid; the PIO-mode word must then be
-    // populated, and the command that negotiates PIO timing must complete.
     if (idw[53][1]) begin
       if (idw[64] == 16'h0000) fail("word 53 bit 1 advertises words 64-70 valid but word 64 is zero");
       clear_error;
-      issue(8'hEF);             // SET FEATURES (transfer mode)
+      issue(8'hEF);
       if (cmd_st[0]) fail("word 53 bit 1 advertises PIO modes but SET FEATURES aborted");
       $display("  ok word 53/64 PIO modes: word 64=0x%04x, SET FEATURES completed", idw[64]);
     end else begin
@@ -361,14 +321,9 @@ module tb_pc9821_ata_advertised;
       fail("word 53 advertises words 88-89 (Ultra DMA) but the model implements no UDMA command");
     end
 
-    // ---- 5. word 80 is the ATA MAJOR-VERSION field, not a capability ----
     // Bits 1..14 name ATA-1..ATA-14 (Linux ATA_ID_MAJOR_VER, NP2kai "support ATA-1
-    // to 5"). It maps to no command, so it is reported rather than exercised; bit 1
-    // can be misread as a DMA advertisement, and this bench instead pins
-    // the DMA words directly (section 6).
     $display("  - word 80=0x%04x is the ATA major-version field (bit 1 = ATA-1), not a capability", idw[80]);
 
-    // ---- 6. The DMA capability words must be clear (PIO-only model) ----
     if (idw[62] != 16'h0000) fail("word 62 advertises singleword DMA modes but the model is PIO-only");
     if (idw[63] != 16'h0000) fail("word 63 advertises multiword DMA modes but the model is PIO-only");
     if (idw[88] != 16'h0000) fail("word 88 advertises Ultra DMA modes but the model is PIO-only");
@@ -376,16 +331,15 @@ module tb_pc9821_ata_advertised;
     if (idw[53][2] != 1'b0) fail("word 53 bit 2 (words 88-89 valid) is set but the model is PIO-only");
     $display("  ok no DMA capability advertised (words 49/62/63/88 and word 53 bit 2 clear)");
 
-    // ---- 7. word 82's command-set bits ----
     if (idw[82][14]) begin
       clear_error;
-      issue(8'h00);             // NOP
+      issue(8'h00);
       if (cmd_st[0]) fail("word 82 advertises NOP but NOP aborted");
       $display("  ok word 82 NOP: 0x00 completed");
     end
     if (idw[82][9]) begin
       clear_error;
-      issue(8'h08);             // DEVICE RESET
+      issue(8'h08);
       if (cmd_st !== 8'h51 || cmd_er !== 8'h04) begin
         $display("FAIL: DEVICE RESET answered STATUS 0x%02x ERROR 0x%02x, the machine's is 51/04 (docs/probes/IDE.TXT:343)",
                  cmd_st, cmd_er);
@@ -393,27 +347,23 @@ module tb_pc9821_ata_advertised;
       end
       $display("  ok word 82 DEVICE RESET: 0x08 completed");
     end
-    // Word 82 bit 5 is "write cache supported": the command it maps to is SET FEATURES
-    // 0x02 / 0x82 (enable / disable write cache), not FLUSH CACHE. FLUSH CACHE (0xE7) is
-    // word 83 bit 12 (ATA/ATAPI-6 words 82/83).
     if (idw[82][5]) begin
       clear_error;
       write_byte(16'h0642, 8'h02);
-      issue(8'hEF);                            // SET FEATURES: enable write cache
+      issue(8'hEF);
       if (cmd_st[0]) fail("word 82 advertises WRITE CACHE but SET FEATURES 0x02 aborted");
       write_byte(16'h0642, 8'h82);
-      issue(8'hEF);                            // SET FEATURES: disable write cache
+      issue(8'hEF);
       if (cmd_st[0]) fail("word 82 advertises WRITE CACHE but SET FEATURES 0x82 aborted");
       $display("  ok word 82 WRITE CACHE: SET FEATURES 0x02/0x82 completed");
     end
     if (idw[83][12]) begin
       clear_error;
-      issue(8'hE7);                            // FLUSH CACHE
+      issue(8'hE7);
       if (cmd_st[0]) fail("word 83 advertises FLUSH CACHE but 0xE7 aborted");
       $display("  ok word 83 FLUSH CACHE: 0xE7 completed");
     end
 
-    // ---- verdict ----
     // ==== VERDICT ====
     if (errors == 0) begin
       $display("TB_PC9821_ATA_ADVERTISED: PASS");

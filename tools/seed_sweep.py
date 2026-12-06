@@ -1,63 +1,28 @@
 #!/usr/bin/env python3
 """Seed sweep: fit many Quartus seeds of a build profile and rank them by timing.
 
-Each seed is fitted in its own copy of the working tree (so concurrent fits cannot
-collide), at most --jobs at a time, and completion is judged by the fit's own
-status file rather than by process state (a killed podman CLI can leave its
-container running, so a PID is not evidence). The fitter crashes on some runs (a
-known Quartus flake), so a failed fit is retried up to --retries times before the
-seed is recorded as failed. A seed that already has a recorded verdict is skipped
-on re-run, so the sweep survives interruption and resumes where it left off.
-
     tools/seed_sweep.py --profile heavyoc --count 100 --jobs 10
     nohup tools/seed_sweep.py --profile heavyoc --count 100 --jobs 10 &
     tools/seed_sweep.py --report          # rank the finished seeds, print the best
     tools/seed_sweep.py --profile base --sdram-mhz 110 --count 6 --jobs 3 --dir .build/sw110
     tools/seed_sweep.py --profile-file sweep.toml --count 6 --jobs 3 --dir .build/swX
 
-Any build_profile.py override (--clk-sys-mhz, --sdram-mhz, --sdram-phase-ps, --trace,
---profile-file, ...) is applied to every seed's copy on top of --profile, and each seed
-refuses to fit unless its copy resolves to exactly the configuration the parent resolved.
-The PLL is generated once, into the parent's .build/pll-cache/, and every seed reuses it.
+Each seed fits in its own copy of the tree, at most --jobs at a time, retried up to --retries times;
+a seed with a recorded verdict is skipped on re-run. Any build_profile.py override applies to every
+seed. Per-seed results are <dir>/seedNNN/status.txt and summary.txt; <dir>/summary.txt rolls them up.
 
-Per seed the verdict lands in <dir>/seedNNN/status.txt and the measured timing in
-<dir>/seedNNN/summary.txt; a one-line-per-seed roll-up is <dir>/summary.txt. The
-working copies are deleted as soon as a seed's numbers are recorded, so the disk
-cost is bounded by --jobs trees, not by --count.
+Resume is keyed on `identity=` in summary.txt (sha256 of configuration, RTL hash, fit knobs); stale
+seeds make the sweep refuse unless --restart-stale (renames them, keeps output_files) or
+--trust-existing; --retry-failed re-fits failed seeds.
 
-RESUME IS KEYED ON WHAT WAS FITTED. A seed's summary.txt records `identity=`, the sha256 of
-{resolved configuration, the RTL source hash (tools/check_fit.py --rtl-hash-of), the fit knobs
-in the environment}. A re-run skips a seed only when its identity equals the current one; a
-seed that was fitted from different source or another profile makes the sweep REFUSE (exit 1,
-the stale seeds listed) instead of silently mixing two designs in one ranking. Pick one:
---restart-stale renames each stale seedNNN to seedNNN.stale-<time> (its output_files are never
-deleted) and fits it afresh; --trust-existing accepts a summary written before identities
-existed. --retry-failed re-fits seeds recorded `verdict=failed` (the old directory is kept the
-same way). summary.txt is written LAST, after output_files and metrics.json are in place, so a
-killed sweep never leaves a verdict without its reports.
+Shared hosts: --slot-dir DIR --slot-max N (env FIT_SLOT_DIR / FIT_SLOT_MAX), --slot-all, --max-load L.
+Another machine: tools/remote_fit.py.
 
-SHARED HOSTS. --slot-dir DIR --slot-max N (env FIT_SLOT_DIR / FIT_SLOT_MAX) makes each seed take
-a tools/host_slots.py slot before it copies its tree, so the sweep (and every other launcher
-using that DIR) stays under N fits; --slot-all counts every running container of the container
-runtime too, and --max-load L waits (with a slot dir) while the 1-minute load average is above
-L. For a sweep on another machine see tools/remote_fit.py.
+Ranking is by clk_sys setup slack among deployable seeds. Deploy floors: --min-other-setup (pll_hdmi,
+default -0.35 ns, `none` disables), --min-positive, --min-seeds N, and --min-sdram-io (default 0 ns,
+tools/fit_metrics.py SDRAM_IO_FLOOR, from tools/timing/sdram_io.tcl's output_files/sdram_io.txt). The
+report exits nonzero with no deployable seed or too few seeds.
 
-The ranking is by clk_sys setup slack (the profile's limiting clock) AMONG THE DEPLOYABLE seeds:
-a seed whose framework `pll_hdmi` setup slack is below the deploy floor is flagged and can never
-be BEST (clk_sys alone could recommend a placement that wedges the scaler). The floor and the
-verdict rules are --min-other-setup (default -0.35 ns; `none` disables it), --min-positive
-(require pll_hdmi > 0) and --min-seeds N (refuse a verdict from fewer than N measured seeds). The
-report exits nonzero when the sweep has no deployable seed or the seed count is short, so a script
-can refuse to deploy. Each seed's summary.txt records `other_setup`/`other_tns`/`other_clock`
-(the worst framework clock) and `hdmi_setup`/`hdmi_tns` (pll_hdmi by name).
-
-THE SDRAM PIN INTERFACE is the second deploy floor. tools/build.py runs tools/timing/sdram_io.tcl
-after every fit (output_files/sdram_io.txt: the output and DQ read-capture setup/hold slacks at
-every timing corner), and each summary records `sdram_out_setup`/`sdram_out_hold`/`sdram_in_setup`/
-`sdram_in_hold` (each the worst over the corners) and `sdram_io_min`/`sdram_io_worst`. A seed is
-deployable only when sdram_io_min >= --min-sdram-io (default 0 ns, tools/fit_metrics.py
-SDRAM_IO_FLOOR; `none` disables); a seed fitted before the record existed is not deployable while
-the floor is on.
 """
 
 from __future__ import annotations
@@ -85,8 +50,8 @@ import host_slots  # noqa: E402  (the shared-host ceiling: one slot per running 
 import fit_metrics  # noqa: E402  (the per-fit numbers, shared with tools/fit_matrix.py)
 COPY_EXCLUDE = (".git", ".build", "output_files", "db", "incremental_db",
                 "build", "simulation", "__pycache__")
-STATUS = "status.txt"      # the fit's own verdict (STATE=..., FIT_EXIT=...)
-SUMMARY = "summary.txt"    # our recorded numbers for the seed
+STATUS = "status.txt"
+SUMMARY = "summary.txt"
 PRINT_LOCK = threading.Lock()
 
 
@@ -104,7 +69,6 @@ def seed_dir(root: Path, seed: int) -> Path:
 
 
 def source_hash() -> str:
-    """The RTL source hash the fits are of (the rule tools/check_fit.py attributes fits by)."""
     out = subprocess.run([sys.executable, str(PROJECT_DIR / "tools" / "check_fit.py"),
                           "--rtl-hash-of", str(PROJECT_DIR)],
                          capture_output=True, text=True, check=False)
@@ -118,7 +82,6 @@ FIT_KNOBS = ("QUARTUS_FIT_SETTINGS", "QUARTUS_NUM_PARALLEL_PROCESSORS", "QUARTUS
 
 
 def fit_knobs(env=None) -> dict:
-    """The environment that changes what a fit produces (file contents, not paths)."""
     env = os.environ if env is None else env
     knobs = {}
     for k in FIT_KNOBS:
@@ -138,7 +101,6 @@ def make_identity(expected: str, source: str, knobs: dict) -> str:
 
 
 def summary_field(sd: Path, key: str) -> str | None:
-    """One `key=value` from a seed's summary.txt (None: no summary or no such key)."""
     try:
         for line in (sd / SUMMARY).read_text().splitlines():
             if line.startswith(key + "="):
@@ -150,7 +112,6 @@ def summary_field(sd: Path, key: str) -> str | None:
 
 def classify_seeds(root: Path, seeds: list[int], identity: str, *, trust_existing: bool,
                    retry_failed: bool) -> tuple[list[int], list[int]]:
-    """(stale, redo): seeds whose recorded fit is of something else / to re-fit."""
     stale, redo = [], []
     for seed in seeds:
         sd = seed_dir(root, seed)
@@ -175,27 +136,22 @@ def move_aside(root: Path, seed: int) -> Path:
     while dst.exists():
         n += 1
         dst = sd.with_name(f"{sd.name}.stale-{stamp}-{n}")
-    sd.rename(dst)    # output_files travel with it: never deleted
+    sd.rename(dst)
     return dst
 
 
 def copy_work_tree(dst: Path) -> None:
-    """Copy the current tree into dst, excluding the heavyweight/generated dirs."""
     def ignore(_dir, names):
         return [n for n in names if n in COPY_EXCLUDE]
     shutil.copytree(PROJECT_DIR, dst, ignore=ignore, symlinks=True)
 
 
 def fit_once(tree: Path, seed: int, profile_argv: list[str], expected: str) -> bool:
-    """Apply the configuration in `tree`, then run one fit; True iff the fit passed."""
     log_path = tree / "build.log"
     status = tree / STATUS
     for stale in (log_path, status, tree / SUMMARY):
         if stale.exists():
             stale.unlink()
-    # The configuration is TREE STATE (the top level's localparams + the qsf record; the PLL
-    # and SDC are generated from it), so it is applied inside the seed's copy - the caller's
-    # tree is never touched - and the copy must resolve to exactly the parent's configuration.
     sw = subprocess.run([sys.executable, str(tree / "build_profile.py"), *profile_argv],
                         cwd=tree, capture_output=True, text=True, check=False)
     got = subprocess.run([sys.executable, str(tree / "build_profile.py"), "--print-config"],
@@ -211,7 +167,6 @@ def fit_once(tree: Path, seed: int, profile_argv: list[str], expected: str) -> b
 
 
 def _slack_after(text: str, key: str) -> float | None:
-    """The slack on the line after the sta.summary row whose Setup line names `key`."""
     lines = text.splitlines()
     for i, ln in enumerate(lines):
         if "Setup" in ln and key in ln and i + 1 < len(lines):
@@ -222,14 +177,11 @@ def _slack_after(text: str, key: str) -> float | None:
 
 
 def record(tree: Path) -> dict:
-    """Extract the numbers we rank by out of the fit's reports."""
     out = {}
     sta = tree / "output_files" / "z486_mister.sta.summary"
     fit = tree / "output_files" / "z486_mister.fit.summary"
     if sta.exists():
         txt = sta.read_text(errors="replace")
-        # clk_sdram (general[1]) exists only in fits of a pre-2026-10-09 split-clock tree; a
-        # current fit's general[1] is the SDRAM pin clock and has no summary row.
         for name, key in (("clk_sys_slack", "emu|pll|pll_inst|altera_pll_i|general[0]"),
                           ("clk_sys_slack", "emu|pll|pll_inst|altera_pll_i|cyclonev_pll|counter[0]."),
                           ("clk_sdram_slack", "emu|pll|pll_inst|altera_pll_i|general[1]")):
@@ -241,16 +193,10 @@ def record(tree: Path) -> dict:
         m = re.search(r"Worst-case\s+Setup\s+Slack\s*:\s*(-?\d+\.\d+)", txt)
         if m:
             out["worst_setup_slack"] = float(m.group(1))
-        # The framework clocks, from one parse (tools/fit_metrics.sta_numbers): the worst
-        # "other" clock and, by name, pll_hdmi - the domain whose placement can wedge the
-        # scaler. Its TNS is kept beside the slack: a cluster of failing paths with a WNS
-        # that clears the floor is exactly the case the WNS alone cannot see.
         nums = fit_metrics.sta_numbers(txt)
         for key in ("other_setup", "other_tns", "other_clock", "hdmi_setup", "hdmi_tns"):
             if key in nums:
                 out[key] = nums[key]
-    # The SDRAM pin interface at every corner (output_files/sdram_io.txt, tools/build.py): the
-    # read capture binds at the fast corner, which the sta.summary never shows.
     sio = tree / "output_files" / fit_metrics.SDRAM_IO_FILE
     if sio.exists():
         nums = fit_metrics.sdram_io_numbers(sio.read_text(errors="replace"))
@@ -270,7 +216,7 @@ def do_seed(root: Path, seed: int, profile_argv: list[str], expected: str, retri
             identity: str = "", slots: dict | None = None) -> None:
     sd = seed_dir(root, seed)
     if (sd / SUMMARY).exists():
-        return  # already done (resume; main() has refused or moved aside anything stale)
+        return
     sd.mkdir(parents=True, exist_ok=True)
     slot = token = None
     if slots and slots.get("dir"):
@@ -300,14 +246,8 @@ def _fit_seed(sd: Path, seed: int, profile_argv: list[str], expected: str,
             break
         log(f"[seed {seed:03d}] fit attempt {attempt} FAILED (the Quartus flake is expected ~30% of the time)")
         if (tree / "build.log").exists() and attempt <= retries:
-            # Each failed attempt's log survives (the last attempt's is kept below as build.log).
             shutil.copy2(tree / "build.log", sd / f"build.attempt{attempt}.log")
     nums = record(tree)
-    # Preserve the ENTIRE build output before the tree goes away: the RBF and the
-    # basic timings are the minimum (the summary above), but a seed's full
-    # output_files folder (the RBF, the sta/fit/map reports, the pin/model dumps)
-    # plus the fit log are what make a result auditable later. Kept at
-    # <dir>/seedNNN/output_files and <dir>/seedNNN/build.log.
     out_src = tree / "output_files"
     if out_src.exists():
         shutil.copytree(out_src, sd / "output_files", dirs_exist_ok=True)
@@ -316,14 +256,11 @@ def _fit_seed(sd: Path, seed: int, profile_argv: list[str], expected: str,
         shutil.copytree(scratch_out, sd / "output_files", dirs_exist_ok=True)
     if (tree / "build.log").exists():
         shutil.copy2(tree / "build.log", sd / "build.log")
-    shutil.rmtree(tree, ignore_errors=True)   # keep the disk bounded
-    # The full per-fit numbers (both clocks' setup/TNS/hold, LABs, fit time, any Quartus
-    # internal error and where it struck) beside the summary, from the kept reports and log.
+    shutil.rmtree(tree, ignore_errors=True)
     with open(sd / "metrics.json", "w") as f:
         json.dump({"seed": seed, "verdict": verdict, "attempts": attempt,
                    "config": json.loads(expected), **fit_metrics.fit_metrics(sd)},
                   f, indent=1, sort_keys=True)
-    # LAST, atomically: summary.txt is the "this seed is done" marker resume trusts.
     tmp = sd / (SUMMARY + ".tmp")
     with open(tmp, "w") as f:
         f.write(f"seed={seed}\nverdict={verdict}\nattempts={attempt}\n")
@@ -339,9 +276,6 @@ def _fit_seed(sd: Path, seed: int, profile_argv: list[str], expected: str,
 
 def load_summaries(root: Path) -> list[dict]:
     rows = []
-    # Live seeds only: seedNNN, the name remote_fit.py's fetch counts. A seed --restart-stale or
-    # --retry-failed moved aside (seedNNN.stale-<time>) keeps its summary of another design and
-    # must never rank, count toward --min-seeds or pass the deploy gate.
     for sd in sorted(root.glob("seed[0-9][0-9][0-9]")):
         s = sd / SUMMARY
         if not s.exists():
@@ -358,35 +292,20 @@ def load_summaries(root: Path) -> list[dict]:
     return rows
 
 
-# The deploy floor for the framework HDMI PLL's setup slack, from its single home in
-# tools/fit_metrics.py (tools/mister_load.sh reads the same value through --print-hdmi-floor).
 HDMI_FLOOR = fit_metrics.HDMI_FLOOR
-# pll_hdmi TNS worse than this is a CAUTION, not a refusal: the one hardware-confirmed wedge is
-# TNS -23.1 and the other bad-band seed -18.8, but a WNS that clears the floor can still carry
-# a failing cluster (the worst such seed is -0.333/TNS -11.0) and none of those was
-# hardware-tested, so the correlation is a hypothesis (study section 6.1).
 TNS_CAUTION = -5.0
-# The SDRAM pin-interface floor (tools/fit_metrics.py SDRAM_IO_FLOOR says why 0 ns) and the summary
-# keys that carry it.
 SDRAM_IO_FLOOR = fit_metrics.SDRAM_IO_FLOOR
 SDRAM_IO_KEYS = ("sdram_out_setup", "sdram_out_hold", "sdram_in_setup", "sdram_in_hold",
                  "sdram_io_min", "sdram_io_worst")
 
 
 def parse_floor(text: str) -> float | None:
-    """--min-other-setup's value: a number, or `none` to disable the floor."""
     if text.strip().lower() in ("none", "off", "-"):
         return None
     return float(text)
 
 
 def guard_value(row: dict) -> float | None:
-    """The seed's pll_hdmi setup slack: by name if recorded, else the worst other clock.
-
-    A summary written before hdmi_setup existed has only other_setup (the worst framework
-    PLL), which in every fit of this tree is pll_hdmi; a sweep of such seeds is judged but
-    the report says which key it used.
-    """
     for key in ("hdmi_setup", "other_setup"):
         v = row.get(key)
         if isinstance(v, (int, float)):
@@ -405,20 +324,6 @@ def guard_tns(row: dict) -> float | None:
 def evaluate(rows: list[dict], floor: float | None = HDMI_FLOOR, min_positive: bool = False,
              min_seeds: int = 1, tns_caution: float | None = TNS_CAUTION,
              sdram_floor: float | None = SDRAM_IO_FLOOR) -> dict:
-    """The sweep's verdict as data: what may be deployed, and every reason it may not.
-
-    The rule (docs/timing.md, the pll_hdmi study):
-      * a seed is deployable when its pll_hdmi setup slack >= `floor` (default -0.35 ns);
-      * --min-positive tightens that to > 0 ns (TNS 0: no failing path at all);
-      * --min-seeds N refuses a verdict from fewer than N seeds that recorded a margin - the
-        placer's seed-to-seed spread is 0.1-0.4 ns, so one fit is a draw, not a measurement;
-      * pll_hdmi TNS < tns_caution is attached as a caution, never silently dropped;
-      * a seed is deployable only when its SDRAM pin interface's worst slack over every corner
-        and both directions (sdram_io_min) >= `sdram_floor` (default 0 ns, --min-sdram-io); a seed
-        with no such record (fitted before tools/timing/sdram_io.tcl ran in every fit) is not
-        deployable while the floor is on - its read window was never measured.
-    Pure (no I/O) so the selftest can plant every case.
-    """
     passed = []
     for r in rows:
         if r.get("verdict") != "passed":
@@ -490,7 +395,6 @@ def evaluate(rows: list[dict], floor: float | None = HDMI_FLOOR, min_positive: b
 def report(root: Path, top: int = 10, floor: float | None = HDMI_FLOOR,
            min_positive: bool = False, min_seeds: int = 1,
            sdram_floor: float | None = SDRAM_IO_FLOOR) -> int:
-    """Print the ranking and the deploy verdict; 0 iff the sweep has a deployable seed."""
     allrows = load_summaries(root)
     idents = {r.get("identity", "(none)") for r in allrows}
     if len(idents) > 1:
@@ -560,7 +464,6 @@ def report(root: Path, top: int = 10, floor: float | None = HDMI_FLOOR,
 
 
 def selftest() -> int:
-    """Hardware-free checks of the resume/identity logic (plants each error and must catch it)."""
     import tempfile
     cfg = json.dumps({"clk": 80})
     ident = make_identity(cfg, "src1", {})
@@ -577,7 +480,7 @@ def selftest() -> int:
             (d / SUMMARY).write_text("".join(f"{k}={v}\n" for k, v in kv.items()))
         mk(1, verdict="passed", identity=ident)
         mk(2, verdict="passed", identity="other")
-        mk(3, verdict="passed")                      # pre-identity
+        mk(3, verdict="passed")
         mk(4, verdict="failed", identity=ident)
         assert classify_seeds(root, [1, 2, 3, 4, 5], ident, trust_existing=False,
                               retry_failed=False) == ([2, 3], []), "stale detection"
@@ -588,7 +491,6 @@ def selftest() -> int:
         assert not seed_dir(root, 2).exists()
     assert fit_knobs({"QUARTUS_AGGRESSIVE": "1", "OTHER": "z"}) == {"QUARTUS_AGGRESSIVE": "1"}
 
-    # ---- the HDMI deploy guard: every planted case must be caught ----------------------
     def row(seed, clk_sys, hdmi, tns=0.0, verdict="passed", sdio=0.5):
         r = {"seed": seed, "verdict": verdict, "clk_sys_slack": clk_sys,
              "other_setup": hdmi, "other_tns": tns}
@@ -596,51 +498,39 @@ def selftest() -> int:
             r["sdram_io_min"] = sdio
             r["sdram_io_worst"] = "in_hold@MIN_fast_1100mv_-40c"
         return r
-    # A below-floor seed that ranks best on clk_sys is excluded from BEST.
     rows = [row("seed001", -5.00, -0.10), row("seed002", -4.00, -0.60),
             row("seed003", -5.20, -0.349)]
     res = evaluate(rows)
     assert [r["seed"] for r in res["deployable"]] == ["seed001", "seed003"], res
     assert {r["seed"] for r in res["rejected"]} == {"seed002"}
     assert "below the" in res["rejected"][0]["why"] or "floor" in res["rejected"][0]["why"]
-    # An all-below sweep is a failure, and the message says so.
     res = evaluate([row("seed001", -5.0, -0.40), row("seed002", -4.0, -0.50)])
     assert not res["deployable"] and res["problems"], res
     assert "floor" in res["problems"][0]
-    # A negative but above-floor seed is deployable (the hardware-verified -0.33 case).
     res = evaluate([row("seed001", -5.0, -0.330)])
     assert [r["seed"] for r in res["deployable"]] == ["seed001"], res
     assert not res["problems"]
-    # --min-positive rejects a non-positive sweep; one positive seed passes it.
     assert not evaluate([row("seed001", -5.0, -0.10)], min_positive=True)["deployable"]
     assert evaluate([row("seed001", -5.0, -0.10), row("seed002", -5.1, 0.05)],
                     min_positive=True)["deployable"][0]["seed"] == "seed002"
-    # --min-seeds refuses a verdict from a short distribution.
     assert evaluate([row("seed001", -5.0, 0.1)], min_seeds=6)["problems"]
     assert not evaluate([row(f"seed{i:03d}", -5.0, 0.1) for i in range(1, 7)],
                         min_seeds=6)["problems"]
-    # A TNS cluster is a caution, and a seed without any margin is unknown, not deployable.
     res = evaluate([row("seed001", -5.0, -0.20, tns=-9.0)])
     assert res["stats"]["caution"] and res["deployable"], res
     res = evaluate([{"seed": "seed001", "verdict": "passed", "clk_sys_slack": -5.0}])
     assert res["unknown"] and not res["deployable"], res
-    # ---- the SDRAM pin-interface guard: every planted case must be caught --------------
-    # A seed below the SDRAM I/O floor never ranks BEST, even with the best clk_sys.
     res = evaluate([row("seed001", -4.0, 0.1, sdio=-0.05), row("seed002", -5.0, 0.1, sdio=0.2)])
     assert [r["seed"] for r in res["deployable"]] == ["seed002"], res
     assert "SDRAM I/O" in res["rejected"][0]["why"], res
-    # A seed with no corner record is not deployable while the floor is on, and is with `none`.
     res = evaluate([row("seed001", -4.0, 0.1, sdio=None)])
     assert not res["deployable"] and "no SDRAM I/O" in res["rejected"][0]["why"], res
     assert res["problems"], res
     assert evaluate([row("seed001", -4.0, 0.1, sdio=None)], sdram_floor=None)["deployable"]
-    # A raised floor rejects a seed the default admits; exactly-at-floor is deployable.
     assert not evaluate([row("seed001", -4.0, 0.1, sdio=0.10)], sdram_floor=0.15)["deployable"]
     assert evaluate([row("seed001", -4.0, 0.1, sdio=0.0)])["deployable"]
-    # The pll_hdmi reason wins the message when both fail (the deploy gate it has always been).
     res = evaluate([row("seed001", -4.0, -0.6, sdio=-1.0)])
     assert "hdmi" in res["rejected"][0]["why"], res
-    # The parser: sdram_io.txt -> per-group worst over corners, the minimum, `na` tolerated.
     nums = fit_metrics.sdram_io_numbers(
         "corner=7_slow_1100mv_100c out_setup=1.2 out_hold=1.0 in_setup=0.9 in_hold=2.1\n"
         "corner=MIN_fast_1100mv_-40c out_setup=4.5 out_hold=1.7 in_setup=4.5 in_hold=0.25\n"
@@ -649,7 +539,6 @@ def selftest() -> int:
     assert nums["sdram_io_min"] == 0.25, nums
     assert nums["sdram_io_worst"] == "in_hold@MIN_fast_1100mv_-40c", nums
     assert fit_metrics.sdram_io_numbers("garbage\n") == {}
-    # report() itself returns the gate's exit code (all-below fails, a good sweep passes).
     with tempfile.TemporaryDirectory() as t:
         root = Path(t)
         for seed, hdmi in ((1, -0.5), (2, -0.6)):
@@ -658,7 +547,6 @@ def selftest() -> int:
             (d / SUMMARY).write_text(f"seed={seed}\nverdict=passed\nclk_sys_slack=-5.0\n"
                                      f"other_setup={hdmi}\nsdram_io_min=0.4\n")
         assert report(root) == 1, "an all-below sweep must fail"
-        # A moved-aside stale seed with a deployable margin is not a live seed.
         moved = move_aside(root, 2)
         (moved / SUMMARY).write_text("seed=2\nverdict=passed\nclk_sys_slack=-4.0\n"
                                      "other_setup=+0.1\nsdram_io_min=0.4\n")
@@ -772,7 +660,6 @@ def main() -> int:
         log(f"configuration {' '.join(profile_argv)} is invalid:\n{resolved.stdout}{resolved.stderr}")
         return 1
     expected = resolved.stdout.strip()
-    # One PLL generation for the whole sweep: every seed's copy shares the parent's cache.
     os.environ.setdefault("PC9821_PLL_CACHE", str(PROJECT_DIR / ".build" / "pll-cache"))
     import profile_gen
     config = build_profile.config_from_record(json.loads(expected))
@@ -816,7 +703,7 @@ def main() -> int:
         futs = {pool.submit(do_seed, root, s, profile_argv, expected, args.retries, identity, slots): s
                 for s in seeds}
         for f in cf.as_completed(futs):
-            f.result()   # surface any unexpected exception
+            f.result()
     return report(root, args.top, args.min_other_setup, args.min_positive, args.min_seeds,
                       args.min_sdram_io)
 

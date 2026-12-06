@@ -1,10 +1,9 @@
 // tb_pc9821_ata_drq_takeover - a command written while a PIO data phase is pending (DRQ set,
-// BSY clear) is executed, not ignored: the pending data phase is abandoned.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_ATA_DRQ_TAKEOVER: a command written to 0x064E while a PIO data phase is pending with BSY clear (DRQ set, words left to transfer) is EXECUTED the way NP2kai's ideio_o64e dispatches every command byte (cbus/ideio.c `drv->cmd = dat;` then `switch (dat)`): RECALIBRATE in the middle of a READ SECTORS sector ends with status 0x50 and the drive takes the next IDENTIFY; a second IDENTIFY in the middle of an IDENTIFY page restarts the page at word 0 (0x044A); a READ SECTORS in the middle of a WRITE SECTORS sector abandons the half-filled sector (no block write reaches the image) and reads the new LBA; a READ SECTORS issued while the old READ's read-ahead is still at the block adapter reads BSY, sends NO request until that read-ahead completes, then fetches exactly the new LBA and presents it with status 0x58; an SRST during that wait cancels the deferred command (no request, READY after the reset); and NOP (NP2kai `case 0x00: break`, no state change) leaves the data phase standing. A command written while BSY is set is still ignored (tb_pc9821_ata_cmd_race S2).
+// TB_PC9821_ATA_DRQ_TAKEOVER: a command written to 0x064E while a PIO data phase is pending with BSY clear (DRQ set, words left to transfer) is EXECUTED the way NP2kai's ideio_o64e dispatches every command byte (cbus/ideio.c `drv->cmd = dat;` then `switch (dat)`): RECALIBRATE in the middle of a READ SECTORS sector ends with status 0x50 and the drive takes the next IDENTIFY; a second IDENTIFY in the middle of an IDENTIFY page restarts the page at word 0 (0x044A); a READ SECTORS in the middle of a WRITE SECTORS sector abandons the half-filled sector (no block write reaches the image) and reads the new LBA; a READ SECTORS issued while the old READ's read-ahead is still at the block adapter reads BSY, sends NO request until that read-ahead completes, then fetches exactly the new LBA and presents it with status 0x58; an SRST during that wait cancels the deferred command (no request, READY after the reset); and NOP (NP2kai `case 0x00: break`, no state change) leaves the data phase standing. A command written while a READ is busy waits for the outstanding sector and replaces it (tb_pc9821_ata_cmd_race S2, tb_pc9821_ata_ideki).
 //
 // ---- where the expectation comes from ----
 //   NP2kai cbus/ideio.c ideio_o64e: no BSY/DRQ test before the dispatch; `case 0x10..0x1f`
@@ -100,8 +99,6 @@ module tb_pc9821_ata_drq_takeover;
   endtask
 
   // ==== the block adapter, under the bench's full control ====
-  // One request at a time, as pc9821_block_io serves them: a request presented while
-  // the adapter is still busy is a protocol violation (the real adapter drops it).
   reg     ad_busy = 0;
   integer ad_reqs = 0, ad_writes = 0, ad_overrun = 0;
   reg [31:0] ad_lba = 0;
@@ -183,7 +180,6 @@ module tb_pc9821_ata_drq_takeover;
     repeat (4) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
-    // P1: READ SECTORS (1 sector) presented, 4 words read, then RECALIBRATE.
     taskfile(8'h01, 8'h10);
     write_byte(16'h064E, 8'h20);
     repeat (3) @(negedge clk);
@@ -202,7 +198,6 @@ module tb_pc9821_ata_drq_takeover;
     if (value !== 8'h4A) fail("P1: the IDENTIFY after the RECALIBRATE was not accepted");
     else $display("ok  P1 pio_read + RECALIBRATE");
 
-    // P2: IDENTIFY page, 3 words read, IDENTIFY again -> the page restarts at word 0.
     reset_drive;
     write_byte(16'h064E, 8'hEC);
     repeat (2) @(negedge clk);
@@ -215,7 +210,6 @@ module tb_pc9821_ata_drq_takeover;
     if (value !== 8'h4A) begin $display("P2: word lo 0x%02x", value); fail("P2: the second IDENTIFY did not restart at word 0"); end
     else $display("ok  P2 identify + IDENTIFY");
 
-    // P3: WRITE SECTORS (2) with 10 words written, then READ SECTORS at LBA 0x50.
     reset_drive;
     taskfile(8'h02, 8'h40);
     write_byte(16'h064E, 8'h30);
@@ -232,8 +226,6 @@ module tb_pc9821_ata_drq_takeover;
     if (value !== 8'h58 || dut.xfer_state !== 3'd3) fail("P3: the new read's sector is not presented");
     else $display("ok  P3 pio_write + READ SECTORS");
 
-    // P4: READ SECTORS (3): sector 1 presented with its read-ahead still at the adapter,
-    // then READ SECTORS (1) at LBA 0x60.
     reset_drive;
     taskfile(8'h03, 8'h30);
     write_byte(16'h064E, 8'h20);
@@ -246,9 +238,10 @@ module tb_pc9821_ata_drq_takeover;
     write_byte(16'h064E, 8'h20);
     repeat (3) @(negedge clk);
     read_byte(16'h064E, value);
-    if (value !== 8'h80) begin $display("P4: status 0x%02x", value); fail("P4: the deferred command does not read BSY"); end
+    // A command written at the DRQ restarts the busy at 0xD0: docs/probes/XAUTO-XE10-IDEK.TXT C2D_20, C2D_EC.
+    if (value !== 8'hD0) begin $display("P4: status 0x%02x", value); fail("P4: the deferred command does not read BSY"); end
     if (ad_reqs != reqs_before) fail("P4: a request went out while the read-ahead was still owed");
-    fire_done;                            // the abandoned read-ahead lands
+    fire_done;
     repeat (3) @(negedge clk);
     if (ad_reqs != reqs_before + 1 || ad_lba !== 32'h60)
       begin $display("P4: reqs %0d lba 0x%0h", ad_reqs - reqs_before, ad_lba); fail("P4: the deferred READ SECTORS did not fetch LBA 0x60 after the drain"); end
@@ -261,7 +254,6 @@ module tb_pc9821_ata_drq_takeover;
     if (value !== 8'h50) fail("P4: the one-sector read did not end READY");
     else $display("ok  P4 pio_read with read-ahead + READ SECTORS");
 
-    // P5: as P4, but an SRST lands while the deferred command waits: it is cancelled.
     reset_drive;
     taskfile(8'h03, 8'h30);
     write_byte(16'h064E, 8'h20);
@@ -281,7 +273,6 @@ module tb_pc9821_ata_drq_takeover;
       begin $display("P5: status 0x%02x reqs %0d", value, ad_reqs - reqs_before); fail("P5: SRST did not cancel the deferred command"); end
     else $display("ok  P5 SRST cancels the deferred command");
 
-    // P6: NOP in a DRQ phase leaves the data phase standing.
     reset_drive;
     write_byte(16'h064E, 8'hEC);
     repeat (2) @(negedge clk);
@@ -302,8 +293,6 @@ module tb_pc9821_ata_drq_takeover;
     else $fatal(1, "TB_PC9821_ATA_DRQ_TAKEOVER: FAIL (%0d errors)", errors);
   end
 
-  // A DUT that never answers (a wait above that never ends) fails with a verdict here rather
-  // than hanging until the runner's outer timeout. Far above the bench's own run time.
   initial begin
     #10_000_000;
     $fatal(1, "TB_PC9821_ATA_DRQ_TAKEOVER: TIMEOUT");

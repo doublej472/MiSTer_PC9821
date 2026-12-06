@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Lightweight git-worktree wrapper for isolated parallel lines of work.
-
-Each "lane" is a git worktree on its own branch (`lane/<name>`) checked out
-from a base commit (default: the current HEAD of the repo's main branch). The
-worktree has its own checkout, so the central tree stays clean while the lane
-is edited in isolation. Merge back only when the work is done and reviewed.
+"""Lightweight git-worktree wrapper for isolated parallel lines of work (`lane/<name>` branches).
 
 Commands:
     new    <name> [--base REF] [--root DIR]
@@ -14,16 +9,8 @@ Commands:
     merge  <name> [--apply] [--message MSG]
     rm     <name> [--force]  (refuses an unmerged branch without --force)
 
-Examples:
-    tools/worktree.py new gfx-fix
-    tools/worktree.py list
-    tools/worktree.py diff gfx-fix          # review the lane's changes
-    tools/worktree.py merge gfx-fix --apply # merge lane/gfx-fix into the repo
-    tools/worktree.py rm gfx-fix
+The worktree root defaults to `<repo>/.worktrees/<name>`; override with `--root` or WORKTREE_ROOT.
 
-The worktree root defaults to `<repo>/.worktrees/<name>` (in-repo and
-git-ignored, per AGENTS.md's self-containment rule); override with `--root`
-or the `WORKTREE_ROOT` environment variable.
 """
 
 import argparse
@@ -31,7 +18,7 @@ import os
 import subprocess
 import sys
 
-REPO = None  # set in main(); the repo top level (git rev-parse --show-toplevel)
+REPO = None
 
 
 def sh(*args, cwd=None, check=True):
@@ -44,7 +31,6 @@ def sh(*args, cwd=None, check=True):
 
 
 def main_branch():
-    # The branch the lane will eventually merge back into.
     return sh("git", "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
 
 
@@ -81,7 +67,6 @@ def short_branch(br):
 
 
 def _worktrees():
-    """Parse `git worktree list --porcelain` into [{path, branch}] entries."""
     entries, cur = [], None
     for line in sh("git", "worktree", "list", "--porcelain").stdout.splitlines():
         if line.startswith("worktree "):
@@ -133,7 +118,6 @@ def cmd_diff(args):
     print(f"lane '{args.name}' ({branch}) vs merge-base {base[:12]}\n")
     print(p.stdout or "  (no changes)")
     print("\nfull diff:", flush=True)
-    # Not sh(): that captures the output. Streamed, so the diff reaches the terminal or a pipe.
     subprocess.run(["git", "diff", f"{base}...{branch}"], cwd=REPO)
 
 
@@ -146,7 +130,6 @@ def cmd_merge(args):
         print(p.stdout or "  (no changes)")
         print("\nre-run with --apply to merge into the current branch.")
         return
-    # Refuse to merge over a dirty central tree.
     st = sh("git", "status", "--short", check=False).stdout
     if st.strip():
         sys.stderr.write("central tree is dirty; commit or stash before merging:\n")
@@ -162,8 +145,6 @@ def cmd_rm(args):
     path = worktree_path(args.name, args.root)
     flags = ["--force"] if args.force else []
     has_branch = bool(sh("git", "branch", "--list", branch).stdout.strip())
-    # A branch whose commits the current branch does not hold is refused before anything is
-    # removed: `rm` on a lane that was never merged would otherwise drop committed work.
     if has_branch and not args.force:
         merged = sh("git", "merge-base", "--is-ancestor", branch, "HEAD", check=False)
         if merged.returncode != 0:

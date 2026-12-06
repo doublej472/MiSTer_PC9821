@@ -2,71 +2,30 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_SHADOW_ROMSUM: an OSD reset no longer fails the ITF's own ROM sum. The window at 0xF8000-0xFFFFF has TWO layers -- the selected pack bank and a writable shadow in the SDRAM reserve above the pack -- and the gated STORE the ITF makes at 0xF8E90 goes to the shadow, never the pack, so the pack the sum reads stays pristine. The READ serves the shadow only while the shadow is enabled (0x043F's 0x8 nibble, reset-cleared) AND has been written since reset, so a boot that has not stored yet reads the pack. And a SOFT REBOOT - the 0x534 soft reset, with RAM and the shadow's stored 0x04 intact and no platform reset - clears the dirty flag through pc9821_iobus's soft_reboot strobe, as QEMU's armed-0x534 machine reset restores the stored byte (pc98_mem_reset: `s->f8e90_value = s->f8e90_reset`), so the re-POST's second sum pass reads the pack's 0x00 and a new store is read back; FAIL-FIRST, because the dirty flag survived the reboot and the pass read the stale 0x04 - ROM SUM ERROR after a software reboot.
-//
-// WHY. The authentic ITF sums the top window TWICE per POST. Both loops are byte-wise
-// (lodsw / add dl,al / add dh,ah) over physical 0x0F8000-0x0FFFFF (the 32 KiB window) and
-// 0x0E8000-0x0F7FFF (the fixed bios_lower slot); either non-zero sum makes BANK4@0x276
-// print "ROM SUM ERROR" (the text starts at 0x2AEB; 0x2AEA is the 0x43 attribute byte) and
-// halt. The first pass runs with the window still showing ROM. The ITF then enables the
-// shadow (`out 0x43F,0x80`, BANK4@0x1D0), copies the window to RAM, sets the 0x053D bit-1
-// gate, and at BANK4@0x262 jumps straight back into the two sums for a second pass -- with
-// the shadow enabled and the gate open. THAT second pass is why this design needs the
-// "written since reset" term and not just the enable: an unconditional shadow read would
-// hand the second pass the previous boot's stored byte, and the sum would fail on every
-// arm of the reset. Separately, the ITF computes a candidate-drive bitmap from port 0x0F0
-// and stores it at 0xF8E90 (0x0E90), which the IDE option ROM later reads to decide which
-// channels to probe.
-//
-// WHAT IS ASSERTED. The loader tees the BIOS-top bank into the shadow as it stages the
-// pack; after a warm reset with NO re-download the first pass reads a pristine pack, the
-// second pass (shadow enabled) still reads the pack, and the shadow's stale byte is
-// therefore invisible to both -- while the option ROM, which reads after the ITF stores
-// again in the same boot, still gets the stored 0x04. The pack's own cell is checked to be
-// untouched, because a store landing there is what an OSD reset carried into the next
-// boot's sum. The backend is sdram_backend_model, whose storage is untouched by reset (its
-// reset arm resets the FSM only), so the byte's survival is a property of the shadow store,
-// not of a bench that clears memory on reset.
-//
-// It also pins the ROM PACK's read-only invariant: with the 0x053D bit-1 gate OPEN
-// a guest store into the 0xE8000-0xF7FFF window -- flat and through window 0 = 0x0E -- is
-// rejected, so the byte the ITF's second ROM-sum pass reads at 0xE8000-0xF7FFF is still the
-// pack's, both before and after an OSD reset. Atomic Punkers running from the IDE disk is
-// what writes that window on the card.
+// ITF ROM sum: BANK4@0x276 prints ROM SUM ERROR; shadow enable BANK4@0x1D0, second pass jump BANK4@0x262.
 
 module tb_pc9821_shadow_romsum;
   reg clk = 0;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // The memory-map function inputs. top_bank 9 is BANK_BIOS_TOP (bank_offset 0x20000), the
-  // state the ITF's ROM sum selects with out 0x43D,2.
   reg [3:0]  top_bank = 4'd9;
   reg        bios_ram_gate = 0;
-  // 0x043F's 0x8 nibble, latched in pc9821_iobus and cleared by reset. The bench drives it
-  // by hand because it is testing the memory subsystem, not the port decode: on the card
-  // the ITF installs it with `out 0x43F,0x80` before its store (BANK4@0x1D0/0x19CE).
+  // ITF installs 0x043F with out 0x43F,0x80 (BANK4@0x1D0/0x19CE).
   reg        top_shadow_en = 0;
-  reg  soft_reboot = 1'b0;   // pc9821_iobus's reboot strobe (the 0x534 soft reset)
-  // 0x043F's 0x2 nibble; the identity, so nothing here is diverted to the EMS page.
+  reg  soft_reboot = 1'b0;
   reg  [1:0] ems_state = 2'd0;
   reg [7:0]  win0_sel = 8'h08;
   reg [31:0] pack_base = 32'h0000_0000;
   reg [31:0] guest_ram_bytes = 32'h0100_0000;
-  // Where pc9821_memory_subsystem puts the shadow. It USED to be pack_base + PACK_BYTES +
-  // 0x10000 (0x110000 here), but the GVRAM moved back into SDRAM and now occupies the 256 KiB
-  // reserve directly above the pack, so the EMS page and the shadow were pushed above the PCM
-  // buffer: pack_base + PACK_BYTES + 0x58000. Read it from the DUT rather than copying the
-  // arithmetic, so a layout move can never leave this bench peeking at the wrong address.
   wire [31:0] FW_SHADOW_BASE = dut.fw_shadow_base;
 
-  // ioctl (the pack download: cold boot only).
   reg         ioctl_download = 0, ioctl_wr = 0;
   reg  [15:0] ioctl_index = 0;
   reg  [26:0] ioctl_addr = 0;
   reg  [15:0] ioctl_dout = 0;
   wire        ioctl_wait, rom_ready, load_error, cpu_run;
 
-  // CPU port.
   reg  [31:0] cpu_addr = 0, cpu_din = 0;
   reg  [3:0]  cpu_be = 4'hF;
   reg  [7:0]  cpu_burstcount = 8'd1;
@@ -75,7 +34,6 @@ module tb_pc9821_shadow_romsum;
   wire [31:0] cpu_line_word;
   wire        cpu_ready, cpu_resp_valid, cpu_line_word_valid;
 
-  // Parked ports (GVRAM/TRAM/CG/EGC/scanout/font-reader): not this bench's subject.
   reg         ide_rom_enable = 0, gvram_access_page = 0;
   reg         grcg_we = 0;  reg [7:0] grcg_addr = 0, grcg_din = 0;
   reg         egc_enable = 0;  reg [15:0] egc_access = 0, egc_fgbg = 0, egc_ope = 0,
@@ -98,10 +56,7 @@ module tb_pc9821_shadow_romsum;
   reg         fmem_ready = 0, fmem_resp_valid = 0;
   reg  [31:0] fmem_dout = 0;
 
-  // The memory backend, at real sdram.v timing and with storage that outlives a reset.
   wire [31:0] mem_addr, mem_din, mem_din_hi, mem_dout;
-  // The G3 gather session's qualifier and entries (pc9821_memory_subsystem's
-  // mem_gath* outputs, carried into the model so a grouped drain applies all its entries).
   wire        mem_gath;
   wire [440:0] mem_gath_extra;
   wire  [3:0] mem_be;
@@ -112,8 +67,6 @@ module tb_pc9821_shadow_romsum;
   wire [31:0] mem_accepts, mem_beats;
 
   // ==== DUT ====
-  // The 16-colour select (port 0x6A FF2 num 0): 0 = the digital mode the machine resets to,
-  // where 0xE0000-0xE7FFF is open bus (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b0;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (
       .mode2_16color(mode2_16color),
@@ -183,7 +136,6 @@ module tb_pc9821_shadow_romsum;
     end
   endtask
 
-  // One CPU read through the mapper, bounded so a wedged route fails by name.
   task automatic cpu_read(input [31:0] a, output [31:0] d);
     integer g;
     begin
@@ -213,17 +165,14 @@ module tb_pc9821_shadow_romsum;
     end
   endtask
 
-  // The ITF's own sum: even-addressed bytes mod 256 and odd-addressed bytes mod 256. It
-  // reads the BACKEND storage directly, which is what the ITF's sum reaches when the map
-  // routes the window to the pack.
   integer even_sum, odd_sum;
   task automatic sum_window(input [31:0] base, input integer bytes);
     integer i;  reg [31:0] w;  reg [7:0] b;
     begin
       even_sum = 0; odd_sum = 0;
       for (i = 0; i < bytes; i = i + 1) begin
-        w = backend.peek(base + i);          // byte address; peek picks the word
-        b = w[8*i[1:0] +: 8];                // the byte lane this address selects
+        w = backend.peek(base + i);
+        b = w[8*i[1:0] +: 8];
         if (i[0]) odd_sum = odd_sum + b; else even_sum = even_sum + b;
       end
     end
@@ -245,17 +194,15 @@ module tb_pc9821_shadow_romsum;
 
   // ==== CHECKS ====
   initial begin
-    // ---- COLD BOOT: download the pack. ----
     repeat (3) @(posedge clk);
     @(negedge clk);
     reset = 0;
     ioctl_index = 16'd0;
     ioctl_download = 1;
     @(negedge clk);
-    send_word(27'd0, 16'h1234);            // one word so saw_download latches and ready publishes
-    // THE LOADER'S TEE: a BIOS-top word must reach the pack AND the shadow, so that an
-    // offset the firmware never stores still reads as ROM through the shadow layer.
+    send_word(27'd0, 16'h1234);
     send_word(27'h000_2_0E90, 16'h5A5A);
+    send_word(27'h00F_FFFE, 16'hFFFF);
     ioctl_download = 0;
     repeat (12) @(posedge clk);
     if (!rom_ready || load_error)
@@ -268,15 +215,13 @@ module tb_pc9821_shadow_romsum;
     end else begin
       $display("TEE   pack[0x20E90]=5A5A also staged at shadow[0x0E90]=5A5A");
     end
-    // Put the top bank back to a zero-sum image so the sums below mean something: the pack
-    // is rebuilt 0x00 and the tee follows it.
     ioctl_download = 1;
     @(negedge clk);
     send_word(27'h000_2_0E90, 16'h0000);
+    send_word(27'h00F_FFFE, 16'hFFFF);
     ioctl_download = 0;
     repeat (12) @(posedge clk);
 
-    // ---- PASS 1: the sums run BEFORE the ITF enables the shadow. ----
     top_shadow_en = 0;
     check_pack_top_pristine(1);
     cpu_read(32'h000F_8E90, rd);
@@ -286,11 +231,7 @@ module tb_pc9821_shadow_romsum;
       errors = errors + 1;
     end
 
-    // ---- PASS 2: the ITF enables the shadow (out 0x43F,0x80) and jumps back to the sums. ----
-    // Nothing has been stored since reset, so the map still serves the pack and both sums
-    // stay 0x00/0x00. The pass runs with the 0x053D bit-1 gate SET (BANK4@0x25B `out
-    // 0x53D,0x02` comes before the `jmp` at 0x262), and the shadow read is gated on it
-    // (pc9821_memory_map fw_shadow_read), so only the dirty term keeps the pack here.
+    // Pass 2 runs with the gate set: BANK4@0x25B out 0x53D,0x02 precedes the jmp at 0x262.
     top_shadow_en = 1;
     bios_ram_gate = 1;
     check_pack_top_pristine(2);
@@ -301,7 +242,6 @@ module tb_pc9821_shadow_romsum;
       errors = errors + 1;
     end
 
-    // ---- THE ITF'S RUNTIME STORE: gate set (0x053D bit 1), 0x04 at 0xF8E90. ----
     bios_ram_gate = 1;
     cpu_write_byte(32'h000F_8E90, 8'h04);
     cpu_read(32'h000F_8E90, rd);
@@ -311,19 +251,12 @@ module tb_pc9821_shadow_romsum;
     end else
       $display("STORE 0xF8E90 <- 04; the option ROM reads it back (shadow enabled + written)");
 
-    // THE FIX ITSELF: the pack's own cell is untouched. A store landing there is what an
-    // OSD reset carried into the next boot's sum.
     if (backend.peek(32'h0002_0E90)[7:0] !== 8'h00) begin
       $display("FAIL the store reached the pack: pack[0x20E90]=%02x, want 00",
                backend.peek(32'h0002_0E90)[7:0]);
       errors = errors + 1;
     end
-    // THE ROM PACK IS READ-ONLY. The gate is OPEN (0x053D bit 1 set), the state
-    // the machine runs in after POST and the state in which the pre-fix RTL wrote the pack.
-    // A guest store into the 0xE8000-0xF7FFF lower-BIOS window must still be dropped, both
-    // flat and through window 0 = 0x0E (0x88000 -> 0xE8000): NP2kai discards it
-    // (cpumem.c:135 memnc_wr8), and a byte that reached pack_base+0x10000 shows up in the
-    // sum below. Atomic Punkers running from the IDE disk is what lands here on the card.
+    // NP2kai discards a store into the lower-BIOS window: cpumem.c:135 memnc_wr8.
     cpu_write_byte(32'h000E_8000, 8'hA5);
     win0_sel = 8'h0E;
     cpu_write_byte(32'h0008_8000, 8'h5A);
@@ -333,8 +266,6 @@ module tb_pc9821_shadow_romsum;
                backend.peek(32'h0001_0000)[7:0]);
       errors = errors + 1;
     end
-    // The bios_lower window is a fixed slot and must now sum to 00/00 (the ITF's second
-    // ROM-sum pass reads exactly this 64 KiB). A store that landed breaks both bytes.
     sum_window(32'h0001_0000, 32'h8000);
     if (even_sum != 0 || odd_sum != 0) begin
       $display("FAIL bios_lower: a store perturbed the E8000 window (even=%02x odd=%02x)",
@@ -342,9 +273,8 @@ module tb_pc9821_shadow_romsum;
       errors = errors + 1;
     end
 
-    // ---- WARM RESET: the OSD Reset. NO re-download, exactly as the framework delivers it. ----
     bios_ram_gate = 0;
-    top_shadow_en = 0;                     // 0x043F's latch resets with the platform
+    top_shadow_en = 0;
     reset = 1;
     repeat (4) @(posedge clk);
     reset = 0;
@@ -352,11 +282,7 @@ module tb_pc9821_shadow_romsum;
     if (!rom_ready)
       $fatal(1, "TB_PC9821_SHADOW_ROMSUM: the loader did not keep rom_ready across the warm reset");
 
-    // PASS 1 of the new boot.
     check_pack_top_pristine(3);
-    // The lower-BIOS slot the ITF's SECOND sum reads is still the pack's ROM after the reset:
-    // the rejected store left no byte in it. This is the Atomic Punkers sequence --
-    // run, store into the ROM window, OSD reset, and the next boot's sum must pass.
     sum_window(32'h0001_0000, 32'h8000);
     if (even_sum != 0 || odd_sum != 0) begin
       $display("FAIL post-reset bios_lower sum even=%02x odd=%02x (a ROM-window store survived the reset)",
@@ -364,9 +290,6 @@ module tb_pc9821_shadow_romsum;
       errors = errors + 1;
     end
 
-    // PASS 2 of the new boot: the ITF writes 0x043F=0x80 again, and the shadow still HOLDS
-    // the previous boot's 0x04 -- but the dirty flag reset with the platform, so the map
-    // serves the pack and the sum stays 0x00/0x00. This is the regression the fix closes.
     top_shadow_en = 1;
     bios_ram_gate = 1;                     // BANK4@0x25B, before the second pass (above)
     if (backend.peek(FW_SHADOW_BASE + 32'h0000_0E90)[7:0] !== 8'h04) begin
@@ -383,7 +306,6 @@ module tb_pc9821_shadow_romsum;
     end
     check_pack_top_pristine(4);
 
-    // The option ROM in the NEW boot still sees the store once the ITF makes it again.
     bios_ram_gate = 1;
     cpu_write_byte(32'h000F_8E90, 8'h04);
     cpu_read(32'h000F_8E90, rd);
@@ -393,23 +315,16 @@ module tb_pc9821_shadow_romsum;
       errors = errors + 1;
     end
 
-    // ---- SOFT REBOOT: the 0x534 soft reset, NO platform reset. ----
-    // A software reboot (Windows 95's WIN.COM stub -> the BIOS reset entry's 0x534 toggle,
-    // BANK7@0xFD81F) re-runs the ITF's POST with RAM - and so the shadow's stored 0x04 -
-    // intact. QEMU's armed-0x534 machine reset restores the stored byte (pc98_mem_reset:
-    // `s->f8e90_value = s->f8e90_reset`), and pc9821_iobus pulses soft_reboot there, so
-    // the re-POST's second sum pass must read the pack again. FAIL-FIRST: without the
-    // strobe the dirty flag survived and the pass read the stale 0x04 - ROM SUM ERROR in the
-    // userdisk tier after RBOOT.
+    // Soft reboot: 0x534 toggle at BANK7@0xFD81F; QEMU pc98_mem_reset restores `s->f8e90_value = s->f8e90_reset`.
     bios_ram_gate = 0;
-    top_shadow_en = 0;                     // pc9821_iobus clears it on the same write
+    top_shadow_en = 0;
     @(negedge clk);
     soft_reboot = 1'b1;
     @(negedge clk);
     soft_reboot = 1'b0;
     repeat (4) @(negedge clk);
     check_pack_top_pristine(5);
-    top_shadow_en = 1;                     // the re-POST's own 0x043F = 0x80
+    top_shadow_en = 1;
     bios_ram_gate = 1;                     // and its own 0x053D = 0x02 (BANK4@0x25B)
     cpu_read(32'h000F_8E90, rd);
     $display("  REBOOT 0xF8E90 read (shadow enabled, stale 04 present) = %02x", rd[7:0]);
@@ -433,7 +348,6 @@ module tb_pc9821_shadow_romsum;
     end else $fatal(1, "TB_PC9821_SHADOW_ROMSUM: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog, so a hang is a named failure rather than a runner timeout.
   initial begin
     #2_000_000;
     $fatal(1, "TB_PC9821_SHADOW_ROMSUM: FAIL (watchdog: the bench did not finish)");

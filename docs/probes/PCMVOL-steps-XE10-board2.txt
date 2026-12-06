@@ -1,0 +1,89 @@
+# PCMVOL on the Xe10 with the second PC-9801-86 board: the 0xA466 attenuation steps from the line out
+#   transcript: none was saved for this run; it is measured against docs/probes/PCMVOL-XE10.TXT
+#   (the first board's run of the same binary, PCMVOL.COM sha256 23eb8186, kit 7): the same fixed
+#   segment table and slot timing, and the alignment holds (18 onsets, worst residual 16.3 ms;
+#   the first board's run: 15.6 ms).
+#   recording: the second -86 board in the same Xe10, its line out, unprocessed, 44100 Hz s16 stereo
+#   (sha256 f5d4917aa2a7f4b45ed67ab83c02b1d19be0987a5dbcb72c1c251d6bf0c789ee, 149.484 s); not
+#   committed. Peaks: L -1.47 dBFS, R -1.61 dBFS (no clipping).
+#   Produced by: python3 tools/hwprobe/pcmvol/pcmvol_decode.py docs/probes/PCMVOL-XE10.TXT <recording>
+#   Every level is a ratio inside this one recording, so the recorder's gain cancels.
+#
+# The two boards (the first: docs/probes/PCMVOL-steps-XE10.txt), each step's model (the L/R mean),
+# then the core's law: the mean of the two boards, its tolerance the larger of half the
+# board-to-board difference and each board's own tol (docs/policies.md, component tolerance).
+#   byte   board 1 (tol)     board 2 (tol)      mean    tol
+#   A0    -0.000 (0.008)    +0.000 (0.021)    +0.000  0.021
+#   A1    -0.918 (0.004)    -0.907 (0.009)    -0.913  0.009
+#   A2    -2.114 (0.006)    -2.014 (0.013)    -2.064  0.050
+#   A3    -3.607 (0.012)    -3.392 (0.020)    -3.500  0.108
+#   A4    -5.407 (0.019)    -5.153 (0.027)    -5.280  0.127
+#   A5    -7.520 (0.028)    -7.232 (0.034)    -7.376  0.144
+#   A6    -9.946 (0.038)    -9.496 (0.041)    -9.721  0.225
+#   A7   -12.633 (0.048)   -12.001 (0.047)   -12.317  0.316
+#   A8   -15.558 (0.057)   -14.912 (0.054)   -15.235  0.323
+#   A9   -18.641 (0.066)   -17.977 (0.059)   -18.309  0.332
+#   AA   -21.882 (0.073)   -21.018 (0.065)   -21.450  0.432
+#   AB   -25.223 (0.080)   -24.158 (0.069)   -24.691  0.532
+#   AC   -28.599 (0.087)   -27.550 (0.074)   -28.075  0.524
+#   AD   -37.116 (0.042)   -35.699 (0.133)   -36.407  0.709
+#   AE   -65.279 (0.154)   -62.606 (0.357)   -63.942  1.336
+#   AF   -89.941 (0.759)   -87.364 (0.618)   -88.653  1.288
+
+## recording f5d4917a (149.484 s)
+   alignment: 18 onsets, recorder clock -266 ppm against the ARTIC, worst onset residual 16.3 ms
+   L: A0 references -2.87 dBFS (spread 0.069 dB), FM reference -18.35..-18.29 dBFS, PCM86(A0)/FM +15.44 dB, floor at 689 Hz -123.2 dBFS
+   R: A0 references -3.19 dBFS (spread 0.057 dB), FM reference -18.59..-18.54 dBFS, PCM86(A0)/FM +15.37 dB, floor at 689 Hz -117.1 dBFS
+
+## the 0xA466 steps (select 101): attenuation against the nearest A0 references, dB
+   mean +- sd (n) per channel; model = the L/R mean, the level both channels are modelled at (an L/R difference is analog component tolerance, docs/policies.md); tol = the larger of half |L-R| and the repeats' sd; margin = the step's level over the silence floor; NP2kai's linear law in brackets
+byte                       L                     R     L-R    model    tol  margin   NP2kai
+A0      +0.000 +- 0.021 (17)  +0.000 +- 0.017 (17)  +0.000   +0.000  0.021     nan    +0.00
+A1       -0.913 +- 0.009 (3)   -0.901 +- 0.008 (3)  -0.012   -0.907  0.009   113.0    -0.60
+A2       -2.027 +- 0.011 (3)   -2.001 +- 0.012 (3)  -0.025   -2.014  0.013   111.9    -1.24
+A3       -3.412 +- 0.014 (3)   -3.372 +- 0.014 (3)  -0.039   -3.392  0.020   110.5    -1.94
+A4       -5.180 +- 0.015 (3)   -5.126 +- 0.016 (3)  -0.054   -5.153  0.027   108.8    -2.69
+A5       -7.267 +- 0.015 (3)   -7.198 +- 0.016 (3)  -0.068   -7.232  0.034   106.7    -3.52
+A6       -9.537 +- 0.012 (3)   -9.455 +- 0.013 (3)  -0.082   -9.496  0.041   104.5    -4.44
+A7      -12.048 +- 0.002 (3)  -11.954 +- 0.003 (3)  -0.094  -12.001  0.047   102.0    -5.46
+A8      -14.966 +- 0.006 (3)  -14.858 +- 0.004 (3)  -0.107  -14.912  0.054    99.1    -6.62
+A9      -18.036 +- 0.009 (3)  -17.918 +- 0.008 (3)  -0.119  -17.977  0.059    96.0    -7.96
+AA      -21.083 +- 0.019 (3)  -20.954 +- 0.017 (3)  -0.129  -21.018  0.065    93.0    -9.54
+AB      -24.227 +- 0.031 (3)  -24.088 +- 0.030 (3)  -0.139  -24.158  0.069    89.8   -11.48
+AC      -27.624 +- 0.028 (3)  -27.475 +- 0.027 (3)  -0.149  -27.550  0.074    86.4   -13.98
+AD      -35.832 +- 0.053 (3)  -35.566 +- 0.053 (3)  -0.266  -35.699  0.133    78.3   -17.50
+AE      -62.963 +- 0.006 (3)  -62.250 +- 0.012 (3)  -0.713  -62.606  0.357    51.3   -23.52
+AF      -87.982 +- 0.226 (3)  -86.746 +- 0.284 (3)  -1.237  -87.364  0.618    26.0     -inf
+
+## one channel at a time (level against both-channel A0 refs; crosstalk = muted side vs driven)
+   L only, A0: level +0.002 dB, crosstalk -75.9 dB
+   L only, A8: level -14.960 dB, crosstalk -75.5 dB
+   R only, A0: level +0.002 dB, crosstalk -73.4 dB
+   R only, A8: level -14.856 dB, crosstalk -73.0 dB
+
+## the PCM word at -12.04 / -24.08 dB (shift 2 / 4), against the A0 references
+   A0 >>2: L -12.038 R -12.039 dB
+   A0 >>4: L -24.077 R -24.081 dB
+   A8 >>2: L -26.994 R -26.889 dB
+   A8 >>4: L -39.034 R -38.932 dB
+
+## other frequencies: each step against the same frequency's A0 (689 Hz law in brackets)
+     172.27 Hz A4: L -5.198 R -5.145 dB (-5.180)
+     172.27 Hz A8: L -14.961 R -14.856 dB (-14.966)
+     172.27 Hz AC: L -27.552 R -27.407 dB (-27.624)
+    2756.25 Hz A4: L -5.200 R -5.147 dB (-5.180)
+    2756.25 Hz A8: L -14.961 R -14.856 dB (-14.966)
+    2756.25 Hz AC: L -27.553 R -27.407 dB (-27.624)
+
+## bit 4 (B0/B8): the level against the same attenuation with bit 4 clear (0 = bit 4 ignored)
+   B0: L +0.001 R +0.001 dB
+   B8: L +0.007 R +0.004 dB
+
+## the other 0xA466 line selects at attenuation F, FM and PCM playing (dB against the controls)
+   select 0 (0F): FM L -89.67 R -90.08   PCM L +0.00 R +0.00
+   select 1 (2F): FM L -0.00 R -0.00   PCM L +0.00 R +0.00
+   select 2 (4F): FM L -0.00 R -0.00   PCM L +0.00 R +0.00
+   select 3 (6F): FM L -0.00 R -0.00   PCM L +0.00 R +0.00
+   select 4 (8F): FM L -0.00 R -0.00   PCM L -0.00 R -0.00
+   select 6 (CF): FM L -0.00 R -0.00   PCM L -0.00 R -0.00
+   select 7 (EF): FM L -0.00 R -0.00   PCM L -0.00 R -0.00

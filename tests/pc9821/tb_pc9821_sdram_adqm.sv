@@ -2,27 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_SDRAM_ADQM: with ADQM=1 (the MiSTer 128MB XSDS wiring: the chips' DQML/DQMH are tied to A11/A12) a partial store is ONE masked WRITE that changes exactly the enabled bytes and leaves the disabled bytes at their stored value for EVERY byte-enable pattern - no read-modify-write - and the mask on A[12:11] does not alias a row whose own A11/A12 differ, so masked stores and the DQM-less RMW path produce byte-identical memory. EVERY CYCLE the ADQM DUT's SDRAM_DQM pins equal its SDRAM_A[12:11], the wiring they had before the DQM twin register (sdram.v dqm_a, dtm-cure), so the twin is pin-identical to it.
-//
-// ---- where each expectation comes from ----
-// This bench does NOT derive its expected values from the RTL under test. The expected
-// memory is a software model of a masked write: byte i takes the new data iff be[i], else
-// it keeps the value a preceding full-dword store put there. That model is the datasheet
-// behaviour of DQM (active high: 1 = mask), and it is the same result the already-tested
-// RMW path must produce - so the two paths are equivalent by both matching one model.
-//
-//  1. MASKED WRITES CHANGE EXACTLY THE ENABLED BYTES. A full-dword store establishes all
-//     four bytes; a masked store then writes a new dword; the read-back must equal the
-//     software model per byte. [source: docs/sdram.md "The per-command A[12:11] contract";
-//     the XSDS schematic tying DQML/DQMH to A11/A12]
-//
-//  2. THE MASK ON A[12:11] DOES NOT ALIAS A ROW. A[12:11] are row bits during ACT and the
-//     byte mask during a WRITE. Four addresses whose row A11/A12 differ must each keep
-//     their own dword through a masked write to one of them. [same source]
-//
-// The FAIL-FIRST property is recorded by the lane: with the mask placement removed (the
-// WRITE command driving 00 on A[12:11]) but ADQM still selecting the masked arm, check 1
-// fails on the first partial pattern - the RTL would write the whole half and smash the
-// disabled bytes.
 
 module tb_pc9821_sdram_adqm;
   localparam integer FREQ = 50_000_000;
@@ -42,14 +21,12 @@ module tb_pc9821_sdram_adqm;
   reg  [3:0]  burst_cnt0 = 4'd1;
   wire [31:0] dout0;
   wire        ready0, resp_valid0, burst_done0, busy;
-  reg  [1:0]  sdram_size = 2'd3;             // 128 MB, the XSDS shape
+  reg  [1:0]  sdram_size = 2'd3;
   wire [15:0] DQ;
   wire [12:0] SA;
   wire [1:0]  SBA, SDQM;
   wire        nWE, nRAS, nCAS, nCS, CKE;
 
-  // The reference DUT: the unchanged DQM-less RMW path (ADQM=0), driven with identical
-  // stimulus so the two paths' read-backs can be compared byte for byte.
   reg         valid0_r = 0, wr0_r = 0;
   reg  [26:0] addr0_r = 0;
   reg  [31:0] din0_r = 0;
@@ -65,7 +42,7 @@ module tb_pc9821_sdram_adqm;
   // ==== DUT ====
   sdram #(
       .FREQ(FREQ),
-      .ADQM(1'b1),          // the MiSTer standard: the byte mask rides A[12:11]
+      .ADQM(1'b1),
       .FAST_GRADE(1'b1)
   ) dut (
       .clk(clk), .resetn(resetn), .nce(1'b0), .refresh_allowed(1'b1),
@@ -85,8 +62,6 @@ module tb_pc9821_sdram_adqm;
       .SDRAM_CKE(CKE)
   );
 
-  // The chip model now ties the chip's DQM to A[11]/A[12] and applies the mask (see its
-  // header), so a masked WRITE that arrives with the wrong pins is caught by the content.
   sdram_chip_model #(.CAS(CAS), .T_RP(T_RP), .T_WR(T_WR), .FREQ_HZ(FREQ), .GRADE(6)) chip (
       .clk(clk), .DQ(DQ), .A(SA), .BA(SBA),
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
@@ -94,7 +69,7 @@ module tb_pc9821_sdram_adqm;
 
   sdram #(
       .FREQ(FREQ),
-      .ADQM(1'b0),          // the DQM-less reference: partial stores read-modify-write
+      .ADQM(1'b0),
       .FAST_GRADE(1'b1)
   ) dut_r (
       .clk(clk), .resetn(resetn), .nce(1'b0), .refresh_allowed(1'b1),
@@ -129,9 +104,6 @@ module tb_pc9821_sdram_adqm;
   endtask
 
   // ==== THE DQM PINS (dtm-cure) ====
-  // Before the DQM twin, SDRAM_DQM was wired to a[12:11], i.e. to SDRAM_A[12:11]. The twin
-  // (sdram.v dqm_a) must keep the pins exactly that on every cycle from power-up on, and the
-  // masked WRITEs below are where A[12:11] carries something other than a row bit.
   integer dqm_cycles = 0, dqm_diffs = 0;
   always @(posedge clk) begin
     dqm_cycles = dqm_cycles + 1;
@@ -142,7 +114,6 @@ module tb_pc9821_sdram_adqm;
     end
   end
 
-  // One whole write on port 0, and let the controller return to idle.
   task automatic do_write(input [26:0] a, input [31:0] d, input [3:0] be);
     integer g;
     begin
@@ -158,7 +129,6 @@ module tb_pc9821_sdram_adqm;
     end
   endtask
 
-  // One whole single-word read on port 0, watched inside the task.
   task automatic read_word(input [26:0] a, output [31:0] d);
     integer g;
     begin
@@ -206,7 +176,6 @@ module tb_pc9821_sdram_adqm;
     end
   endtask
 
-  // The software model of a masked store: byte i takes `nw` iff be[i], else keeps `orig`.
   function automatic [31:0] mask_model(input [31:0] orig, input [31:0] nw, input [3:0] be);
     integer b;
     begin
@@ -223,7 +192,6 @@ module tb_pc9821_sdram_adqm;
   reg [31:0] w_a, w_b, w_c, w_d, g_b, g_c, g_d;
 
   initial begin
-    // 15 non-empty byte-enable patterns.
     for (k = 1; k <= 15; k = k + 1) bes[k] = k[3:0];
 
     repeat (6) @(posedge clk);
@@ -235,15 +203,14 @@ module tb_pc9821_sdram_adqm;
     end
     repeat (20) @(posedge clk);
 
-    // ---- Check 1: every pattern changes exactly its enabled bytes ----
     base = 27'h0001_0000;
     for (k = 1; k <= 15; k = k + 1) begin : pat
       orig = 32'hAABB_CCDD;
       nw   = 32'h1122_3344;
-      do_write(base + k, orig, 4'hF);        // establish all four bytes
-      do_write(base + k, nw, bes[k]);        // masked store
+      do_write(base + k, orig, 4'hF);
+      do_write(base + k, nw, bes[k]);
       read_word(base + k, got);
-      do_write_r(base + k, orig, 4'hF);      // the RMW reference, identical stimulus
+      do_write_r(base + k, orig, 4'hF);
       do_write_r(base + k, nw, bes[k]);
       read_word_r(base + k, got_r);
       exp = mask_model(orig, nw, bes[k]);
@@ -262,16 +229,13 @@ module tb_pc9821_sdram_adqm;
     end
     $display("NOTE adqm: 15 byte-enable patterns masked correctly through one WRITE each");
 
-    // ---- Check 2: the A[12:11] mask does not alias a row ----
-    // Four addresses whose row bits A[12:11] (addr_buf[23:22]) differ.
     w_a = 32'h1111_0001; w_b = 32'h2222_0002;
     w_c = 32'h3333_0003; w_d = 32'h4444_0004;
     base = 27'h0002_0000;
-    do_write(base,                      w_a, 4'hF);   // A11/A12 = 00
-    do_write(base | (27'd1 << 22),      w_b, 4'hF);   // A11
-    do_write(base | (27'd1 << 23),      w_c, 4'hF);   // A12
-    do_write(base | (27'd3 << 22),      w_d, 4'hF);   // A11 and A12
-    // A masked store to the first row must not disturb the other three.
+    do_write(base,                      w_a, 4'hF);
+    do_write(base | (27'd1 << 22),      w_b, 4'hF);
+    do_write(base | (27'd1 << 23),      w_c, 4'hF);
+    do_write(base | (27'd3 << 22),      w_d, 4'hF);
     do_write(base, 32'hAAAA_5555, 4'h1);
     read_word(base, got);
     exp = mask_model(w_a, 32'hAAAA_5555, 4'h1);

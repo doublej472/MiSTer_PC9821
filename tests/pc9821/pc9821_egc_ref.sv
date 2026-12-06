@@ -1,69 +1,33 @@
 `default_nettype none
 
-// The reference does its arithmetic in `integer` (32-bit) exactly as the C does, so Verilator's
-// width notes about NP2kai's 16-bit registers are expected here. tests/ is out of check_lint.py's
-// scope (a bench is not shipped RTL); the waivers keep the bench build log readable.
+// Golden EGC: a transcription of NP2kai mem/memegc.c (egcshift, shiftinput_*, egcsft*, egc_opeb/opew, opefn ROPs,
+// egc_read/writebyte/word, memegc_{rd,wr}{8,16,32}) and io/egc.c (0x4A0-0x4AE handlers, maskword, egc_reset).
 /* verilator lint_off WIDTHEXPAND */
 /* verilator lint_off WIDTHTRUNC */
 
-// The op/op8/op16/op32/seed entry tasks carry the `no_inline_task` Verilator
-// metacomment so Verilator compiles each of them ONCE instead of inlining a copy at
-// every tb call site. Without it tb_pc9821_egc_conformance emits ~3.4M lines /
-// 290 MB of C++ and takes ~14 minutes to compile; with it the golden is a handful
-// of shared functions (~23 MB, ~30 s). The module-level regs those tasks touch are
-// reached through the same vlSelf pointer the inlined form used, and tools/bench.py
-// waives IMPURE for this reason (the differential suite still compares every case
-// byte-for-byte).
-
-// pc9821_egc_ref -- the GOLDEN EGC, a behavioural reference for the differential
-// conformance bench (tb_pc9821_egc_conformance.sv). It is a direct transcription of
-// NP2kai's emulation, function for function:
-//
-//   mem/memegc.c  egcshift, shiftinput_{byte,incw,decw}, egcsftb_*_sub, egcsftb_*0,
-//                 egcsftw_*0, egc_opeb, egc_opew, the opefn[] ROPs (ope_xx/ope_np/
-//                 ope_nd/ope_00/ope_0f/ope_c0/ope_f0/ope_fc/ope_ff), egc_readbyte,
-//                 egc_writebyte, egc_readword, egc_writeword, memegc_{rd,wr}{8,16,32}
-//   io/egc.c      the register handlers (0x4A0-0x4AE), the maskword[16][4] fg/bg
-//                 expansion, egc_reset
-//
-// No timing: one op() call is atomic and runs in zero time. The plane store is
-// indexed [plane][page][byte offset in the 32 KiB window], which is NP2kai's
-// mem[ad + VRAM_x] with ad = page_bit | (addr & 0x7FFF) and the four VRAM bases
-// dropped; the byte window address is folded to the offset by LOW15() on a write
-// (memegc.c egc_writeword/byte) while a read keeps the addressed plane.
-//
-// The two NP2kai sources are the ONLY authority here; where this file and the RTL
-// disagree the bench names both.
-
 module pc9821_egc_ref;
-  // ---- the plane store ----
   reg [7:0] mem [0:3][0:1][0:32767];
 
-  // ---- register file (io/egc.c egc_w16) ----
   reg [15:0] r_access, r_fgbg, r_ope, r_fg, r_mask, r_bg, r_sft, r_leng;
-  reg [15:0] fgc [0:3];   // the fg colour quad, maskword[fg & 15]
-  reg [15:0] bgc [0:3];   // the bg colour quad
+  reg [15:0] fgc [0:3];
+  reg [15:0] bgc [0:3];
 
-  // ---- shifter state (memegc.c) ----
-  // ebuf/inptr/outptr are egc.ebuf and egc.inptr/egc.outptr. NP2kai starts the ascending
-  // walk at ebuf and the descending walk at ebuf + 4096/8 + 3; the two regions are kept
-  // disjoint and byte-identical by starting them at 0 and BUF_TOP here, the same layout.
   localparam integer BUF_TOP = 4096;
   reg [7:0] ebuf [0:8191];
   integer inptr, outptr;
   integer remain, stack;
   integer srcbit, dstbit, func, s8l, s8r;
-  reg [15:0] srcmask;              // egc.srcmask
-  reg [15:0] lastvram [0:3];       // egc.lastvram, per-plane 16-bit word
-  reg [15:0] patreg   [0:3];       // egc.patreg
-  reg [15:0] sft_q    [0:3];       // egc_src, the shifter's output quad
-  reg [15:0] dqw      [0:3];       // egc_data, the path's result quad
-  reg [15:0] mask2;                // egc.mask2
-  reg [15:0] rop_res  [0:3];       // the opefn[256] result quad
-  reg [15:0] pat_q    [0:3];       // the ROP's pattern term
-  reg [15:0] col_q    [0:3];       // the maskword[16] colour expansion scratch
+  reg [15:0] srcmask;
+  reg [15:0] lastvram [0:3];
+  reg [15:0] patreg   [0:3];
+  reg [15:0] sft_q    [0:3];
+  reg [15:0] dqw      [0:3];
+  reg [15:0] mask2;
+  reg [15:0] rop_res  [0:3];
+  reg [15:0] pat_q    [0:3];
+  reg [15:0] col_q    [0:3];
 
-  // ---- the mask tables, memegc.c:20-54 ----
+  // memegc.c:20-54
   reg [7:0] bm_u0 [0:63];
   reg [7:0] bm_u1 [0:7];
   reg [7:0] bm_d0 [0:63];
@@ -110,9 +74,6 @@ module pc9821_egc_ref;
     bm_d1[4]=8'h1f; bm_d1[5]=8'h3f; bm_d1[6]=8'h7f; bm_d1[7]=8'hff;
   end
 
-  // ================================================================
-  // Register file (io/egc.c)
-  // ================================================================
   task automatic col_planes(input [15:0] colour);
     begin
       col_q[0] = ((colour & 16'h0001) != 0) ? 16'hFFFF : 16'h0000;
@@ -161,9 +122,7 @@ module pc9821_egc_ref;
     begin r_leng = v; egcshift(); srcmask = 16'hFFFF; end
   endtask
 
-  // ================================================================
-  // The shifter (memegc.c:51-107)
-  // ================================================================
+  // memegc.c:51-107
   task automatic egcshift();
     integer t8, d8;
     begin
@@ -184,8 +143,7 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // ---- the six single-byte produce steps ----
-  task automatic sftb_upn_sub(input integer ext);      // dir 0, src8 == dst8
+  task automatic sftb_upn_sub(input integer ext);
     begin
       if (dstbit >= 8) begin
         dstbit = dstbit - 8;
@@ -213,7 +171,7 @@ module pc9821_egc_ref;
     end
   endtask
 
-  task automatic sftb_dnn_sub(input integer ext);      // dir 1, src8 == dst8
+  task automatic sftb_dnn_sub(input integer ext);
     begin
       if (dstbit >= 8) begin
         dstbit = dstbit - 8;
@@ -241,7 +199,7 @@ module pc9821_egc_ref;
     end
   endtask
 
-  task automatic sftb_upr_sub(input integer ext);      // dir 0, src8 < dst8
+  task automatic sftb_upr_sub(input integer ext);
     begin
       if (dstbit >= 8) begin
         dstbit = dstbit - 8;
@@ -273,7 +231,7 @@ module pc9821_egc_ref;
     end
   endtask
 
-  task automatic sftb_dnr_sub(input integer ext);      // dir 1, src8 < dst8
+  task automatic sftb_dnr_sub(input integer ext);
     begin
       if (dstbit >= 8) begin
         dstbit = dstbit - 8;
@@ -305,7 +263,7 @@ module pc9821_egc_ref;
     end
   endtask
 
-  task automatic sftb_upl_sub(input integer ext);      // dir 0, src8 > dst8
+  task automatic sftb_upl_sub(input integer ext);
     begin
       if (dstbit >= 8) begin
         dstbit = dstbit - 8;
@@ -333,7 +291,7 @@ module pc9821_egc_ref;
     end
   endtask
 
-  task automatic sftb_dnl_sub(input integer ext);      // dir 1, src8 > dst8
+  task automatic sftb_dnl_sub(input integer ext);
     begin
       if (dstbit >= 8) begin
         dstbit = dstbit - 8;
@@ -374,11 +332,8 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // NP2kai's egcsftb_*0 wrapper (mem/memegc.c:372-570), which shiftinput_byte calls in
-  // place of the raw _sub: the byte produce's stack gate, its stack spend and the
-  // bit-length re-arm. The gate's `(UINT)(8 - egc.dstbit)` wraps negative for
-  // dstbit 9..15 (a faithful NP2kai quirk), so a produce there is
-  // gated forever and only dstbit == 8 reaches the _sub's early return.
+  // NP2kai egcsftb_*0 (mem/memegc.c:372-570): `(UINT)(8 - egc.dstbit)` wraps negative for dstbit 9..15, so only
+  // dstbit == 8 reaches the _sub's early return.
   task automatic sftb0(input integer ext);
     begin
       if ((dstbit > 8) || (stack < (8 - dstbit))) begin
@@ -391,7 +346,6 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // ---- the six per-unit word steps (L then H, or H then L) ----
   task automatic sftw_upn0();
     begin
       if (stack < (16 - dstbit)) begin srcmask = 16'h0000; end
@@ -495,7 +449,6 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // ---- the feed steps ----
   task automatic shiftinput_byte(input integer ext);
     begin
       if (stack <= 16) begin
@@ -535,7 +488,7 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // The feed helpers, EGCOPE_SHIFTB / EGCOPE_SHIFTW in memegc.c.
+  // EGCOPE_SHIFTB / EGCOPE_SHIFTW: memegc.c.
   task automatic feed_byte_cpu(input integer ext, input [7:0] value);
     begin
       if ((r_ope & 16'h0400) != 0) begin
@@ -548,14 +501,12 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // EGCOPE_SHIFTW: guarded by ope & 0x400.
   task automatic feed_word_cpu(input [15:0] value);
     begin
       if ((r_ope & 16'h0400) != 0) feed_word_cpu2(value);
     end
   endtask
 
-  // EGCOPE_SHIFTW2: unconditional (memegc.c egc_opew case 0x1000 and default).
   task automatic feed_word_cpu2(input [15:0] value);
     begin
       if ((r_sft & 16'h1000) == 0) begin
@@ -574,10 +525,7 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // ================================================================
-  // The ROP functions (memegc.c ope_xx/ope_np/ope_nd/ope_00/ope_0f/ope_c0/ope_f0/ope_fc/ope_ff)
-  // ================================================================
-  // pat = the colour quad / the pattern register / the shifter output, per fgbg & 0x6000.
+  // memegc.c ope_xx/ope_np/ope_nd/ope_00/ope_0f/ope_c0/ope_f0/ope_fc/ope_ff
   task automatic rop_pat();
     begin
       case (r_fgbg & 16'h6000)
@@ -602,7 +550,6 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // The opefn[256] table, as the nine distinct bodies plus the table itself.
   task automatic opefn256(input [7:0] rop, input integer page, input [14:0] off);
     reg [15:0] dstw [0:3];
     integer p;
@@ -619,20 +566,20 @@ module pc9821_egc_ref;
         8'hfc: for (p = 0; p < 4; p = p + 1)
                  rop_res[p] = sft_q[p] | ((~sft_q[p]) & dstw[p]);
         8'h03, 8'h0c, 8'h30, 8'h33, 8'h3c, 8'h3f,
-        8'hc3, 8'hcc, 8'hcf, 8'hf3: for (p = 0; p < 4; p = p + 1)   // ope_np: no pat
+        8'hc3, 8'hcc, 8'hcf, 8'hf3: for (p = 0; p < 4; p = p + 1)
           rop_res[p] =
             ((r_ope & 16'h0080) ? (sft_q[p] & dstw[p])        : 16'h0000) |
             ((r_ope & 16'h0020) ? (sft_q[p] & (~dstw[p]))     : 16'h0000) |
             ((r_ope & 16'h0008) ? ((~sft_q[p]) & dstw[p])     : 16'h0000) |
             ((r_ope & 16'h0002) ? ((~sft_q[p]) & (~dstw[p]))  : 16'h0000);
         8'h05, 8'h0a, 8'h50, 8'h55, 8'h5a, 8'h5f,
-        8'ha0, 8'ha5, 8'haa, 8'haf, 8'hf5, 8'hfa: for (p = 0; p < 4; p = p + 1)  // ope_nd: no dst
+        8'ha0, 8'ha5, 8'haa, 8'haf, 8'hf5, 8'hfa: for (p = 0; p < 4; p = p + 1)
           rop_res[p] =
             ((r_ope & 16'h0080) ? (pat_q[p] & sft_q[p])       : 16'h0000) |
             ((r_ope & 16'h0040) ? ((~pat_q[p]) & sft_q[p])    : 16'h0000) |
             ((r_ope & 16'h0008) ? (pat_q[p] & (~sft_q[p]))    : 16'h0000) |
             ((r_ope & 16'h0004) ? ((~pat_q[p]) & (~sft_q[p])) : 16'h0000);
-        default: for (p = 0; p < 4; p = p + 1)                       // ope_xx: pat, src, dst
+        default: for (p = 0; p < 4; p = p + 1)
           rop_res[p] =
             ((r_ope & 16'h0080) ? (pat_q[p] & sft_q[p] & dstw[p])         : 16'h0000) |
             ((r_ope & 16'h0040) ? ((~pat_q[p]) & sft_q[p] & dstw[p])      : 16'h0000) |
@@ -646,9 +593,7 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // ================================================================
-  // egc_opeb / egc_opew (memegc.c): fill dqw[p] and mask2.
-  // ================================================================
+  // memegc.c egc_opeb / egc_opew
   task automatic egc_opeb(input [31:0] addr, input [7:0] value);
     integer ext;
     begin
@@ -709,12 +654,7 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // ================================================================
-  // The read and write paths (memegc.c egc_readbyte/writebyte/readword/writeword)
-  // ================================================================
-  // `plane` is the addressed window plane, `off` the byte offset inside the window,
-  // `page` the 0xA6 access page. Writes fold to the offset and hit all four planes;
-  // reads keep the window plane for the raw memory return.
+  // memegc.c egc_readbyte/writebyte/readword/writeword
   task automatic write8(input integer page, input integer plane, input [14:0] off, input [7:0] value);
     integer ext;
     integer p;
@@ -768,12 +708,8 @@ module pc9821_egc_ref;
         ebuf[inptr + 12] = lastvram[3][8*ext +: 8];
         shiftinput_byte(ext);
       end
-      // PLOAD_R (RL_MEMREAD), the machine's two read kinds: a COMPAREREAD (OPE bit 13, the
-      // 0x3100 the games set up) captures ALL FOUR planes from one read
-      // (EGCREAD.CSV RD17_P_*, compare-plus-pload-captured-source), a normal read captures the
-      // SELECTED PAT plane only (RD02_PAT_S0..S3, B05_PLOAD_READ). RTL: pc9821_egc.sv's
-      // `if (ope_cmprd)` read latch; README.TXT's rule "Normal PLOAD_R loads the selected PAT
-      // plane only ... Compare+PLOAD_R is tested separately" is this split.
+      // PLOAD_R: COMPAREREAD captures all four planes (EGCREAD.CSV RD17_P_*); a normal read captures the selected PAT
+      // plane only (RD02_PAT_S0..S3, B05_PLOAD_READ).
       if ((r_ope & 16'h0300) == 16'h0100) begin
         if ((r_ope & 16'h2000) != 0)
           for (p = 0; p < 4; p = p + 1)
@@ -785,7 +721,6 @@ module pc9821_egc_ref;
         if ((r_ope & 16'h0400) == 0) dout = sft_q[pl][8*ext +: 8];
         else                         dout = mem[pl][page][off & 15'h7FFF];
       end else begin
-        // COMPAREREAD, unconditional on 0x4A2's pattern source (see read16 below).
         dout = 8'hFF;
         for (p = 0; p < 4; p = p + 1)
           if ((r_access & (1 << p)) == 0)
@@ -816,7 +751,6 @@ module pc9821_egc_ref;
           shiftinput_decw();
         end
       end
-      // See the byte path above for the two read kinds' rule (RD17_P_* vs RD02_PAT_S0..S3).
       if ((r_ope & 16'h0300) == 16'h0100) begin
         if ((r_ope & 16'h2000) != 0)
           for (p = 0; p < 4; p = p + 1)
@@ -829,12 +763,7 @@ module pc9821_egc_ref;
         else                         dout = {mem[pl][page][(off + 1) & 15'h7FFF],
                                             mem[pl][page][off & 15'h7FFF]};
       end else begin
-        // COMPAREREAD: the AND over the ACCESS-enabled planes of (plane data == the retained FG
-        // colour's bit for that plane), whatever 0x4A2's pattern source says - the machine compares
-        // in the PAT mode too (EKGCREAD.CSV RD22_PATSEL; CK00_*_MASK/B08_CMP_*/RD10_RAMP_* are
-        // driven with the PAT source, witnessed by the pre-fix core's raw-plane column). The
-        // machine's EGCREAD/EGCQUIRK CSVs are the source (docs/probes/egc-conformance/); NP2kai
-        // has no compare at all and MAME gates the REFERENCE on 0x4A2, so both are superseded.
+        // COMPAREREAD compares in the PAT mode too (EGCREAD.CSV RD22_PATSEL; docs/probes/egc-conformance/); NP2kai has no compare.
         dout = 16'hFFFF;
         for (p = 0; p < 4; p = p + 1)
           if ((r_access & (1 << p)) == 0)
@@ -843,49 +772,13 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // ================================================================
-  // memegc_rd8/wr8/rd16/wr16/rd32/wr32 -- the CPU access dispatch
-  // ================================================================
-  // The unit walk below is RE-DERIVED from NP2kai's dispatch (mem/memegc.c:1379-1424:
-  // memegc_wr8/rd8 -> egc_writebyte/readbyte; memegc_wr16/rd16 at an EVEN address ->
-  // egc_writeword/readword, at an ODD address -> two byte ops, HIGH-byte-first when
-  // egc.sft bit 12 is set (:1385-1404); memegc_wr32/rd32 -> wr16/rd16 at addr then
-  // addr+2, in that order unconditionally (:1417-1424)), combined with the z486 beat
-  // split (src/z486/z486_pkg.sv:1181 `calc_be`, :1238 `calc_be_first`, :1254
-  // `calc_be_second`). Every byte-enable set a real x86 access generates maps to a
-  // UNIQUE memegc dispatch of its bytes:
-  //
-  //   be set       generated by (calc_be*)              memegc dispatch of the bytes
-  //   0001/0010/   byte MOV (calc_be op_size 0)         wr8                        -> one byte unit
-  //   0100/1000    also word@3 / dword@1,3 halves       wr16(odd) halves = wr8     -> byte unit
-  //   0011         word@0 (calc_be) / dword@2 2nd       wr16(even)                 -> word unit lane 0
-  //   1100         word@2 (calc_be) / dword@2 1st       wr16(even)                 -> word unit lane 2
-  //   1111         dword@0 (calc_be)                    wr32(0)=wr16(0)+wr16(2)    -> word units lane 0, 2
-  //   0110         word@1 (calc_be)                     wr16(odd)=wr8+wr8          -> byte pair (1,2), dir-split
-  //   1110         dword@1 1st (calc_be_first)          wr32(1)=wr16(1)+wr16(3),   -> bytes (1,2) dir-split,
-  //                                                     BOTH odd                   then byte 3
-  //   0111         dword@3 2nd (calc_be_second)         wr32(3)=wr16(3)+wr16(5),   -> byte 4, then bytes (5,6)
-  //                                                     BOTH odd                   dir-split
-  //
-  // The unaligned-dword halves (1110/0111) are therefore ALL-BYTE walks grouped by
-  // the odd wr16 pairs - NOT "a 16-bit unit at even lanes": memegc_wr16 at an odd
-  // address never calls egc_writeword (memegc.c:1395-1404), and an unaligned dword is
-  // two odd wr16s. The descending (egc.sft bit 12) order runs each odd pair's HIGH
-  // byte first; a pair whose far byte lives in the neighbouring beat keeps its
-  // beat-local order (the cross-beat order of memegc's logical dispatch vs the 486's
-  // beat order is capture-pending on real hardware; the beat-local restriction of
-  // memegc's order is what is modelled here).
-  //
-  // The hole sets (0101, 1001, 1010, 1011, 1101) have NO memegc counterpart and NO
-  // generating x86 shape (calc_be* never emits them): they are a SELF-CONSISTENCY
-  // PIN of the lane walk only (a set of enabled lanes is a set of bytes the CPU wrote,
-  // so a hole must not drop the lanes beyond it) and are excluded from the
-  // conformance count in tb_pc9821_egc_conformance section 1.
+  // NP2kai dispatch mem/memegc.c:1379-1424: wr16/rd16 at an odd address = two byte ops, high byte first when egc.sft bit 12;
+  // wr32/rd32 = wr16/rd16 at addr then addr+2. Hole sets (0101, 1001, 1010, 1011, 1101) have no memegc counterpart.
   task automatic op(input integer page, input integer plane, input [14:0] base,
                     input [31:0] din, input [3:0] be, input integer wr, output [31:0] dout);
     /* verilator no_inline_task */
     integer lane, nxt, idx, k, nsteps;
-    integer steps [0:3];           // lane + 4 for a 16-bit unit, in run order
+    integer steps [0:3];
     reg [15:0] rdw;
     reg [7:0]  rdb;
     reg        desc;
@@ -894,45 +787,41 @@ module pc9821_egc_ref;
       desc = (r_sft & 16'h1000) != 0;
       nsteps = 0;
       case (be)
-        4'b0001, 4'b0010, 4'b0100, 4'b1000: begin   // one byte unit (wr8 at its address)
+        4'b0001, 4'b0010, 4'b0100, 4'b1000: begin
           steps[0] = be[0] ? 0 : be[1] ? 1 : be[2] ? 2 : 3;
           nsteps = 1;
         end
-        4'b0011: begin steps[0] = 4; nsteps = 1; end                    // wr16(even) at lane 0
-        4'b1100: begin steps[0] = 4 + 2; nsteps = 1; end                // wr16(even) at lane 2
-        4'b1111: begin steps[0] = 4; steps[1] = 4 + 2; nsteps = 2; end  // wr32(0) = wr16(0), wr16(2)
-        4'b0110: begin                                                  // wr16(odd) pair (1,2)
+        4'b0011: begin steps[0] = 4; nsteps = 1; end
+        4'b1100: begin steps[0] = 4 + 2; nsteps = 1; end
+        4'b1111: begin steps[0] = 4; steps[1] = 4 + 2; nsteps = 2; end
+        4'b0110: begin
           if (desc) begin steps[0] = 2; steps[1] = 1; end
           else          begin steps[0] = 1; steps[1] = 2; end
           nsteps = 2;
         end
-        4'b1110: begin                    // dword@1 1st half: wr16(odd) (1,2), then wr16(3)'s byte 3
+        4'b1110: begin
           if (desc) begin steps[0] = 2; steps[1] = 1; end
           else          begin steps[0] = 1; steps[1] = 2; end
           steps[2] = 3;
           nsteps = 3;
         end
-        4'b0111: begin                    // dword@3 2nd half: wr16(3)'s byte 4, then wr16(odd) (5,6)
+        4'b0111: begin
           steps[0] = 0;
           if (desc) begin steps[1] = 2; steps[2] = 1; end
           else          begin steps[1] = 1; steps[2] = 2; end
           nsteps = 3;
         end
         default: begin
-          // The synthetic hole sets (0101, 1001, 1010, 1011, 1101): the lane walk pin.
           lane = be[0] ? 0 : be[1] ? 1 : be[2] ? 2 : be[3] ? 3 : 4;
           while (lane <= 3) begin
             if ((lane[0] == 1'b0) && (lane != 3) && be[lane] && be[lane + 1]) begin
-              steps[nsteps] = 4 + lane;   // a 16-bit unit at an even, fully enabled pair
+              steps[nsteps] = 4 + lane;
               nxt = lane + 2;
             end else begin
-              steps[nsteps] = lane;       // a byte unit
+              steps[nsteps] = lane;
               nxt = lane + 1;
             end
             nsteps = nsteps + 1;
-            // The walk continues at the next ENABLED lane, not at the next lane: cpu_be's
-            // enabled lanes are bytes the CPU wrote, so a hole must not drop the lanes
-            // beyond it.
             lane = 4;
             for (k = 3; k >= 0; k = k - 1)
               if (be[k] && (k >= nxt)) lane = k;
@@ -942,13 +831,13 @@ module pc9821_egc_ref;
       for (k = 0; k < nsteps; k = k + 1) begin
         lane = steps[k] & 3;
         idx = (lane >= 2) ? 1 : 0;
-        if (steps[k] >= 4) begin                                               // a 16-bit unit
+        if (steps[k] >= 4) begin
           if (wr != 0) write16(page, plane, base + lane[14:0], din[16*idx +: 16]);
           else begin
             read16(page, plane, base + lane[14:0], rdw);
             dout[16*idx +: 16] = rdw;
           end
-        end else begin                                                        // a byte unit
+        end else begin
           if (wr != 0) write8(page, plane, base + lane[14:0], din[8*lane +: 8]);
           else begin
             read8(page, plane, base + lane[14:0], rdb);
@@ -959,21 +848,14 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // The LOGICAL CPU access dispatch: a verbatim transcription of memegc.c:1379-1424
-  // (memegc_wr8/rd8 -> egc_writebyte/readbyte; memegc_wr16/rd16: EVEN address -> one
-  // egc_writeword/readword, ODD address -> two byte ops, HIGH byte first when egc.sft
-  // bit 12 is set; memegc_wr32/rd32 -> wr16/rd16 at addr then addr+2, unconditionally).
-  // tb_pc9821_egc_conformance section 1's pair cases drive the OCCURRING x86 shapes
-  // through these entry points and split them into the z486 beats (calc_be_first/
-  // calc_be_second, src/z486/z486_pkg.sv:1226/:1242) only on the DUT side, so the
-  // gold carries no beat-level rule of its own at all.
+  // memegc.c:1379-1424 verbatim.
   task automatic op8(input integer page, input integer plane, input [14:0] addr,
                      input [7:0] din, input integer wr, output [7:0] dout);
     /* verilator no_inline_task */
     reg [7:0] rdb;
     begin
       if (wr != 0) write8(page, plane, addr, din);           // memegc.c:1410-1413
-      else begin read8(page, plane, addr, rdb); dout = rdb; end  // :1380-1383
+      else begin read8(page, plane, addr, rdb); dout = rdb; end
     end
   endtask
 
@@ -987,7 +869,7 @@ module pc9821_egc_ref;
       if ((addr & 1) == 0) begin                             // memegc.c:1385-1387 / :1394-1396
         if (wr != 0) write16(page, plane, addr, din);
         else begin read16(page, plane, addr, rdw); dout = rdw; end
-      end else if ((r_sft & 16'h1000) == 0) begin            // ascending: low byte first (:1388-1392, :1397-1401)
+      end else if ((r_sft & 16'h1000) == 0) begin
         if (wr != 0) begin
           write8(page, plane, addr, din[7:0]);
           write8(page, plane, addr + 1, din[15:8]);
@@ -995,7 +877,7 @@ module pc9821_egc_ref;
           read8(page, plane, addr, rdb); read8(page, plane, addr + 1, rdb2);
           dout = {rdb2, rdb};
         end
-      end else begin                                          // descending: high byte first (:1393-1404)
+      end else begin
         if (wr != 0) begin
           write8(page, plane, addr + 1, din[15:8]);
           write8(page, plane, addr, din[7:0]);
@@ -1020,7 +902,6 @@ module pc9821_egc_ref;
     end
   endtask
 
-  // Raw plane byte store, no EGC: the bench's seed operand.
   task automatic seed(input integer page, input integer plane, input [14:0] off, input [7:0] v);
     /* verilator no_inline_task */
     begin mem[plane][page][off & 15'h7FFF] = v; end

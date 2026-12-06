@@ -1,56 +1,22 @@
 #!/usr/bin/env python3
-"""The gated CPU clock domain: every pulse input held, every hold back-pressured.
+"""The gated CPU clock domain: every pulse input held, every hold back-pressured (static wiring check).
 
-WHY THIS EXISTS. z486 runs on a GATED clock (`pc9821_cpu_clk`, enabled by `cpu_ce`), so a
-one-cycle pulse raised by the clk_sys platform has no ending CPU edge when it lands in a
-disabled cycle. `pc9821_cpu_bus_bridge` is the ONLY legal crossing for such a pulse: it
-holds the pulse (and its payload) until the CPU's next enabled edge. The T24 audit found
-two defects of exactly this class - a snoop pulse wired straight into the gated domain
-(F1), and a one-entry hold with no back-pressure, so a second accepted DMA write could
-replace the waiting address (G1). BOTH were invisible to every bench: Verilator is 2-state
-and the unit benches run the CPU at Full speed (cpu_ce constant 1), where the bridge is a
-wire. Only the integrated throttle tiers can see the class, and they only see the cases
-they happen to drive.
+  1. Every one-cycle pulse input of the z486 instance is driven by pc9821_cpu_bus_bridge's matching
+     output, or by a constant on the tied-off list.
+  2. The bridge's one-deep hold (`p_snoop_busy`) gates both the DMA presentation
+     (pc9821_memory_subsystem `.dma_valid`) and the accept the DMAC sees (iobus `.dma_mem_ready`).
+  3. The CPU-clock-domain instance set is exactly {z486, pc9821_cpu_bus_bridge, pc9821_cpu_clk}
+     plus the rate generator.
+  4. `cyclonev_clkena .ena` is the falling-edge register `ce_fall` loaded from the throttle's
+     `ce_next` (docs/clock-domains.md, "The enable into the clock-control block").
 
-This check holds the WIRING together statically, which is the class no bench sees:
-
-  1. Every one-cycle PULSE input of the z486 instance is driven by the bridge's matching
-     output, or by a constant on the documented tied-off list. A pulse wired straight to a
-     clk_sys producer fails, even if today's benches never raise it in a disabled cycle.
-
-  2. Every hold the bridge can OVERRUN is back-pressured. `p_snoop_busy` is a one-deep
-     hold; if the platform presents/accepted the next write while it is high, the waiting
-     address is replaced and an invalidate is lost silently. So the wire it drives must be
-     consumed by the DMA presentation (`pc9821_memory_subsystem`'s `.dma_valid`, i.e.
-     mem_valid's DMA arm) AND by the accept the DMAC sees (the iobus's `.dma_mem_ready`,
-     i.e. dma_ready). Gating the accept alone is not enough - the subsystem's owner lock
-     releases on mem_ready and re-presents the same byte - so both are required.
-
-  4. The clock-control block's ENABLE is a full-period path: `cyclonev_clkena .ena` is the
-     fabric FALLING-edge register `ce_fall`, loaded from the throttle's `ce_next`, and the
-     platform's cpu_ce is `ce_next` registered once on the rising edge. The block registers
-     `ena` on the falling edge, so an enable taken straight from a rising-edge register is a
-     half-period route into the global-clock site that the fit does not hold; placements
-     with a longer route put the CPU's edges a cycle late and never boot below Full
-     (docs/clock-domains.md, "The enable into the clock-control block").
-     No bench of the netlist can see a route.
-
-  3. The CPU-clock-domain INSTANCE SET is exactly {z486, pc9821_cpu_bus_bridge} plus the
-     gate itself (pc9821_cpu_clk): a new module clocked by cpu_clk or consuming cpu_ce is
-     a second unbridged consumer, which is how F1 happened in the first place.
-
-WHAT THIS CANNOT SEE, stated so nobody over-reads it: a pulse that is correctly bridged but
-whose producer does not hold its payload, a hold that is deep enough for one producer and
-not another, and any behaviour at all. It is a wiring contract, not a proof; the integrated
-throttle tiers (`tb_pc9821_throttle`, `tb_pc9821_dma_snoop_throttle`) are the behavioural
-half.
+A wiring contract, not a behavioural proof; the throttle tiers (`tb_pc9821_throttle`,
+`tb_pc9821_dma_snoop_throttle`) are the behavioural half.
 
 Usage:
   tools/check_cpu_domain.py                check the tree; exit 1 on any violation
   tools/check_cpu_domain.py --root DIR     check another tree (the selftest's copies)
-  tools/check_cpu_domain.py --selftest     plant each defect in a temp tree and require the
-                                           check to reject it (a guard that cannot fail is
-                                           the defect this file exists to find)
+  tools/check_cpu_domain.py --selftest     plant each defect in a temp tree; each must be rejected
 """
 from __future__ import annotations
 
@@ -67,35 +33,23 @@ SYSTEM_SV = pathlib.Path("src/pc9821/core/pc9821_system.sv")
 BRIDGE_SV = pathlib.Path("src/pc9821/core/pc9821_cpu_bus_bridge.sv")
 GATE_SV = pathlib.Path("src/pc9821/core/pc9821_cpu_clk.sv")
 
-# The z486 inputs that are ONE-CYCLE pulses (or one-cycle accepts) and therefore must cross
-# the gated-clock boundary through the bridge. `intr` is deliberately absent: it is a LEVEL
-# held until the CPU's INTA sequence, and `a20_enable`/`single_step` are levels too. Each
-# entry is (z486 port, the bridge output that must drive it, or None for a tied-off port).
 PULSE_INPUTS = {
     "ready":             "c_ready",
     "resp_valid":        "c_resp_valid",
-    "line_resp_valid":   None,     # tied off: beats are the response form (pc9821_cpu_clk.sv)
+    "line_resp_valid":   None,
     "snoop_valid":       "c_snoop_valid",
     "cache_flush":       "c_flush_req",
-    "nmi":               None,     # tied off: no NMI source; WOULD need a hold if connected
+    "nmi":               None,
 }
 
-# The tied-off pulse inputs, and the constant each must be. A non-zero or non-literal
-# expression on one of these is a crossing without a hold.
 TIED_OFF = {"line_resp_valid": "1'b0", "nmi": "1'b0"}
 
-# A pulse-hold the bridge can OVERRUN, and the two terms the platform must gate with it.
-# (busy output, the instance/port whose expression must depend on it) - see check 2.
 OVERRUN_HOLDS = {
     "p_snoop_busy": ("pc9821_memory_subsystem", "dma_valid"),
 }
 
-# The accept side the DMAC sees for the same byte (the second term G1 requires).
 DMA_ACCEPT = ("pc9821_iobus", "dma_mem_ready", "pc9821_memory_subsystem", "dma_ready")
 
-# The only instances allowed in the gated CPU clock domain. cpu_throttle is the RATE
-# GENERATOR (it produces cpu_ce); pc9821_cpu_clk is the clock gate; the other two are the
-# CPU and its one legal crossing.
 CPU_DOMAIN = {"z486", "pc9821_cpu_bus_bridge", "pc9821_cpu_clk", "cpu_throttle"}
 
 KEYWORDS = {
@@ -120,7 +74,6 @@ def skip_ws(s: str, i: int) -> int:
 
 
 def match_paren(s: str, i: int) -> int:
-    """Index of the ')' matching the '(' at i, or -1."""
     depth = 0
     while i < len(s):
         c = s[i]
@@ -151,11 +104,6 @@ def split_top(s: str) -> list[str]:
 
 
 def instances(text: str):
-    """(module, instance, port-map dict) for every instantiation in stripped source.
-
-    A deliberately small scanner rather than a Verilog parser: an instantiation is a line
-    starting with a module name at column 0, an optional ``#(...)`` parameter list, an
-    instance name, and a parenthesised port list."""
     out = []
     pos = 0
     head = re.compile(r"(?m)^([A-Za-z_]\w*)\b[ \t]*(#)?")
@@ -199,7 +147,6 @@ def find_inst(insts, mod, path=None):
 
 
 def wire_rhs(text: str, name: str):
-    """The right-hand side of a continuous assignment / net initializer for `name`."""
     m = re.search(rf"(?m)^\s*(?:wire|assign)\b[^;=\n]*\b{re.escape(name)}\b\s*=\s*([^;]+);",
                   text)
     if m:
@@ -208,7 +155,6 @@ def wire_rhs(text: str, name: str):
 
 
 def depends_on(text: str, expr: str, target: str, depth: int = 6, seen=None) -> bool:
-    """`target` appears in expr, directly or through up to `depth` wire definitions."""
     seen = seen or set()
     ids = set(re.findall(r"[A-Za-z_]\w*", expr))
     if target in ids:
@@ -243,7 +189,6 @@ def check(root: pathlib.Path) -> list[str]:
         return ["no instantiations parsed from pc9821_system.sv - the scanner is broken, "
                 "so this check must not pass"]
 
-    # ---- 1. the z486 pulse inputs ----
     zi, zports = find_inst(insts, "z486")
     if zports is None:
         problems.append("no z486 instantiation found - cannot check the CPU-domain crossings")
@@ -282,7 +227,6 @@ def check(root: pathlib.Path) -> list[str]:
                 f"z486 .{port}({expr}) is NOT the bridge's {out_port} ({driven}): a one-cycle "
                 f"pulse wired straight into the gated CPU domain is lost whenever cpu_ce=0")
 
-    # ---- 2. every overrun-capable hold is back-pressured ----
     for busy_port, (mod, port) in sorted(OVERRUN_HOLDS.items()):
         if busy_port not in bports:
             problems.append(
@@ -307,7 +251,6 @@ def check(root: pathlib.Path) -> list[str]:
             problems.append(
                 f"the DMA presentation {shown} does not depend on {busy_wire}: the "
                 f"{busy_port} hold can be overrun")
-        # the accept side: the DMAC must not see a ready while the hold is occupied
         (amod, aport, mmod, mport) = DMA_ACCEPT
         ai, aports = find_inst(insts, amod)
         m2i, m2ports = find_inst(insts, mmod)
@@ -332,15 +275,14 @@ def check(root: pathlib.Path) -> list[str]:
                 f"the DMAC accept {shown} does not depend on {busy_wire}: a write can "
                 f"still be accepted while the hold is occupied")
 
-    # ---- 3. the CPU-clock-domain instance set ----
     dom = set()
     for (mod, inst, ports) in insts:
         if ports.get("clk", None) == "cpu_clk" or ports.get("cpu_ce", None) == "cpu_ce":
             dom.add(mod)
         elif ports.get("cpu_ce", None) == "cpu_ce_next":
-            dom.add(mod)          # the rate generator (cpu_throttle), one cycle ahead
+            dom.add(mod)
         elif ports.get("ce", None) == "cpu_ce":
-            dom.add(mod)          # the gate itself (pc9821_cpu_clk), which stages cpu_ce
+            dom.add(mod)
     unknown = dom - CPU_DOMAIN
     for mod in sorted(unknown):
         problems.append(
@@ -350,7 +292,6 @@ def check(root: pathlib.Path) -> list[str]:
     for mod in sorted(CPU_DOMAIN - dom):
         problems.append(f"{mod} is no longer in the CPU clock domain - the list is stale")
 
-    # ---- 4. the clock-gate enable is staged on the falling edge ----
     gate_path = root / GATE_SV
     if not gate_path.is_file():
         problems.append(f"{GATE_SV} not found (the clock gate)")
@@ -371,10 +312,8 @@ def check(root: pathlib.Path) -> list[str]:
 
 
 def selftest() -> int:
-    """Plant each defect class in a copy of the tree and require a rejection."""
     src_sys = ROOT / SYSTEM_SV
     src_br = ROOT / BRIDGE_SV
-    # Plant into the RAW text (comments and all), so the copy stays a valid source file.
     raw_sys = src_sys.read_text()
     raw_br = src_br.read_text()
     raw_gate = (ROOT / GATE_SV).read_text()
@@ -394,38 +333,29 @@ def selftest() -> int:
             elif not expect_fail and probs:
                 failures.append(f"{name}: rejected a correct tree: {probs[0]}")
             elif expect_fail and not any(why_hint in p for p in probs):
-                # the planted defect must be named, not merely caught by accident
                 failures.append(f"{name}: rejected, but not for {why_hint!r}: {probs[0]}")
 
-    # control
     run_case("control", raw_sys, False, None)
-    # 1. a pulse wired straight into the gated domain
     run_case("direct-snoop",
              raw_sys.replace(".snoop_addr(zc_snoop_addr), .snoop_valid(zc_snoop_valid),",
                              ".snoop_addr(zc_snoop_addr), .snoop_valid(dma_snoop_valid),"),
              True, "NOT the bridge's c_snoop_valid")
-    # 2. the presentation ungated (the hold can be overrun)
     run_case("no-backpressure",
              raw_sys.replace(".dma_valid(dma_mem_req_pres),", ".dma_valid(dma_mem_req),"),
              True, "does not depend on dma_snoop_busy")
-    # 2b. the accept ungated
     run_case("accept-ungated",
              raw_sys.replace(".dma_mem_ready(dma_mem_ack),", ".dma_mem_ready(dma_mem_ready),"),
              True, "is the ungated accept")
-    # 3. a second CPU-domain consumer
     run_case("extra-domain-instance",
              raw_sys.replace("pc9821_kbd #(.SYS_CLOCK_HZ(SYS_FREQ)) keyboard (",
                              "pc9821_watchdog rogue (.clk(cpu_clk), .reset(reset));\n"
                              "pc9821_kbd #(.SYS_CLOCK_HZ(SYS_FREQ)) keyboard ("),
              True, "runs in the gated CPU clock domain")
-    # 4. a tied-off pulse suddenly driven
     run_case("nmi-driven",
              raw_sys.replace(".intr(z_intr), .nmi(1'b0), .inta(zc_inta),",
                              ".intr(z_intr), .nmi(nmi_pulse), .inta(zc_inta),"),
              True, "no hold")
 
-    # 5. the clock-gate enable straight from the throttle's rising-edge register (the
-    #    structure every fit before the reduced-speed lane had)
     run_case("unstaged-gate-enable", raw_sys, True, "half-period path into the block",
              raw_gate.replace(".inclk(clk), .ena(ce_fall),", ".inclk(clk), .ena(ce_next),"))
 

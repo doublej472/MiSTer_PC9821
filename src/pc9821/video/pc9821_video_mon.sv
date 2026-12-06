@@ -1,22 +1,5 @@
-// A diagnostic monitor of the analog picture the core emits (VIDEO_MON_EN builds only): what the
-// framework's VGA path receives on CLK_VIDEO, measured on the chip, one ASCII line per window on
-// the debug UART pin (115200 8N1, /dev/ttyS1 on the HPS).
-//
-// The window is VCLK_HZ clk_vid clocks: one second only while clk_vid runs at VCLK_HZ. The top
-// passes the 31 kHz rate (VIDEO_CLK_HZ, 50.336 MHz), so on the 24 kHz clock (42.105 MHz) a window
-// is 1.195 s and N counts about 67 frames rather than 56. Per window, min and max of:
-//   L  line length, clocks between hsync leading edges (sync active low)
-//   H  hsync width, clocks
-//   F  lines per frame (hsync leading edges between vsync leading edges)
-//   V  vsync width, lines (hsync leading edges while vsync is low)
-//   O  the vsync leading edge's offset from the last hsync leading edge, clocks (0 when both fall in
-//      the same clock; pc9821_crtc moves its VSYNC pin on the HSYNC leading edge, vline_hs, and
-//      pc9821_video_out starts the doubled VSYNC on one, so the core's raster should read 0)
-// and the counts of N frames, E crossing-FIFO events (pc9821_video_out flush/re-centre/underflow)
-// and D samples with DE high inside hsync or vsync. All values hex:
-//   "VM L0350-0350 H040-040 F370-370 V03-03 O000-000 N38 E0000 D0000\r\n"
-// The record is latched on clk_vid at the window's end and crosses as a toggle; its fields then
-// stay still for a second, so the clk_sys serializer reads them as quasi-static values.
+// Diagnostic monitor of the analog picture (VIDEO_MON_EN builds): one ASCII line per VCLK_HZ-clock window on the debug UART.
+//   "VM L0350-0350 H040-040 F370-370 V03-03 O000-000 N38 E0000 D0000\r\n"  (min-max of line, hsync, frame, vsync, offset; frames, FIFO events, DE-in-sync samples; hex)
 `timescale 1ns / 1ps
 
 module pc9821_video_mon #(
@@ -25,16 +8,15 @@ module pc9821_video_mon #(
 ) (
 	input        clk_vid,
 	input        ce,
-	input        hs,                                // active low
-	input        vs,                                // active low
+	input        hs,
+	input        vs,
 	input        de,
-	input        fifo_ev,                           // one clk_vid pulse per crossing-FIFO event
+	input        fifo_ev,
 	input        clk_sys,
 	output       tx
 );
 
-/* verilator lint_off PROCASSINIT */   // power-up values: a diagnostic with no reset
-// ================================ clk_vid: measure ================================
+/* verilator lint_off PROCASSINIT */
 reg        hs_q = 1'b1, vs_q = 1'b1;
 reg [15:0] lcnt = '0, hcnt = '0, ocnt = '0;
 reg [11:0] fl = '0, vw = '0;
@@ -44,8 +26,6 @@ reg [7:0]  nfr = '0;
 reg [15:0] nev = '0, nde = '0;
 reg [31:0] win = '0;
 reg        have_l = 1'b0, have_f = 1'b0;
-// The latched record (the formatter prints only the digits each field needs: the top bits of the
-// sync widths, the offset and the vsync width are unused by design)
 /* verilator lint_off UNUSEDSIGNAL */
 reg [15:0] r_l_lo = '0, r_l_hi = '0, r_h_lo = '0, r_h_hi = '0, r_o_lo = '0, r_o_hi = '0, r_nev = '0, r_nde = '0;
 reg [11:0] r_f_lo = '0, r_f_hi = '0, r_v_lo = '0, r_v_hi = '0;
@@ -58,8 +38,6 @@ wire hs_rise = ce & ~hs_q & hs;
 wire vs_fall = ce & vs_q & ~vs;
 wire vs_rise = ce & ~vs_q & vs;
 wire win_end = (win == 32'(VCLK_HZ - 1));
-// The offset a vsync fall in THIS clock records: ocnt is the count up to the previous clock, so an
-// hsync fall in the same clock makes the offset 0, not the length of the line it ends.
 wire [15:0] o_now = hs_fall ? 16'd0 : ocnt;
 
 always @(posedge clk_vid) begin
@@ -112,12 +90,10 @@ always @(posedge clk_vid) begin
 	else if (hs_fall && ~vs) vw <= vw + 1'd1;
 end
 
-// ================================ clk_sys: format and send ================================
 (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [2:0] tog_s = '0;
 always @(posedge clk_sys) tog_s <= {tog_s[1:0], r_tog};
 wire go = tog_s[2] ^ tog_s[1];
 
-// The line, one character per index: literals and hex nibbles of the latched record.
 function automatic [7:0] hx(input [3:0] n);
 	return (n < 4'd10) ? (8'h30 + {4'd0, n}) : (8'h37 + {4'd0, n});
 endfunction

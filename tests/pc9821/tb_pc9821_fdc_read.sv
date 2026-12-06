@@ -2,47 +2,15 @@
 
 // ==== WHAT THIS PROVES ====
 // pc9821_fdc's Phase-1 data path against NP2kai io/fdc.c: with media mounted, READ DATA (0x02/0x06/0x0C and their MF variants) takes its eight parameters, walks R..EOT, and is ended either by the DMA engine's TERMINAL COUNT, whose result carries the uPD765's end-of-sector step of the last sector (the real Xe10 answers C=01 H=00 R=01 for a C0 READ DATA whose count ends on R = EOT, both R1 with EOT=1 and R1..R8 with EOT=8, docs/probes/XE10T-XE10-FDC.TXT READ1/READ8, where NP2kai forces R=1 with C unchanged; a count ending before EOT answers R+1, and with MT a count ending at side 0's EOT answers H flipped with C unchanged and at side 1's EOT H flipped with C+1, the datasheet's table and MAME upd765.cpp), or at EOT with no terminal count, which the real Xe10 ends ABNORMALLY - ST0 IC=01 with the last sector's head, ST1 EN, C/H/R the last sector's (docs/probes/XE10T-XE10-FDC2A.TXT EOT_NT/EOT_MT), where NP2kai advances C - always answering the seven-byte result {ST0,ST1,ST2,C,H,R,N}; with MT the head flips and the other side of the SAME cylinder is read; a missing sector answers ST0 IC0 with ST1 ND; a write against a write-protected medium answers IC0 with ST1 NW; READ ID reports the crcn-th header of the track with C from the track register and R/N from the header; in DMA mode the MSR reads CB alone (10: RQM low, no drive-busy bit) through the transfer and D0 in the result phase, the Xe10's DMA_MSR row where NP2kai shows D1, and returns to idle at the result drain; and a data command on a drive with NO media answers the seven-byte result with its interrupt, ST0 = IC0|NR|hd|us (0x48|u, READ ID too, where NP2kai's READ ID has no NR), C/H/R/N the command's (READ ID: what the previous command left), SENSE INTERRUPT STATUS then 80, inside the Xe10's timing windows (its NRRD/NRID/NRID_U2 rows), and that answer is its ONE command's: a later SEEK or RECALIBRATE of the ready unit still ends through SENSE INTERRUPT STATUS with SE|us and its PCN, no result phase (the Windows 95 floppy driver's RECALIBRATE after the BIOS's READ ID of an empty drive had replayed the stale not-ready result: device not ready on B:). The DMA model strobes one byte per DRQ with TC coincident with the final strobe, exactly pc9821_dmac's S_DEV. A non-DMA (ND) READ DATA read by polling MSR delivers exactly the medium's bytes even when each sector's bytes arrive after a fetch delay: RQM is shown only while a byte is there (NP2kai fdc_dataread drops RQM between sectors). While RQM is dropped between a PIO read's bytes the MSR keeps CB beside DIO (0x50, never DIO alone: NP2kai fdc_dataread clears only RQM and NDM). A READ DATA with N = 9 moves one 32768-byte sector (every byte compared), as do N = 8, 15, 16, 128 and 255, while N = 7 moves 16384: NP2kai's 128 << N below 8 and 128 << 8 for every N >= 8 (diskimage/fd/fdd_d88.c `if (fdc.N < 8) size = 128 << fdc.N; else size = 128 << 8;`).
-//
-// pc9821_fdc's Phase-1 DATA PATH against NP2kai io/fdc.c, driven through the real ports
-// with a media that answers the sector seam and a DMA engine that answers the device
-// handshake exactly as pc9821_dmac does (one strobe cycle with this channel's DACK
-// asserted, terminal count WITH the block's final strobe).
-//
-// This bench drives media_present = 01: unit 0 takes the reference path, and unit 1 (and the
-// unequipped unit 2) the not-ready answer T9 pins (which is why media_present is part of the
-// contract).
-//
-// EACH EXPECTATION AND WHERE IT COMES FROM (NP2kai io/fdc.c unless stated):
-//  1. FDC_ReadData (:461-510) takes 8 parameters, dispatches on cmd & 0x1F (so 0x06 and
-//     0x46 are the same command), reads R .. EOT and finishes with the seven-byte
-//     result {ST0,ST1,ST2,C,H,R,N} (fdcsend_success7 :120-158).
-//  2. THE DMA ENGINE'S TERMINAL COUNT ENDS THE COMMAND after the sector it lands in, and the
-//     result carries that sector's end-of-sector step (uPD765A datasheet table; MAME
-//     src/devices/machine/upd765.cpp read_data_continue): R+1 below EOT; at EOT, C+1 and
-//     R = 1 (MT=0). THE MACHINE: docs/probes/XE10T-XE10-FDC.TXT `X READ1 ... c=01 h=00 r=01`
-//     (R1, EOT=1) and `X READ8 ... c=01 h=00 r=01` (R1..R8, EOT=8). NP2kai instead forces
-//     R = 1 and leaves C (fdc_dataread :1016-1026); the capture outranks it (T14).
-//  3. AT EOT WITHOUT TC, with MT on side 0, the head flips and the OTHER SIDE OF THE SAME
-//     CYLINDER is read from R = 1 (FDC_ReadData's FDCEVENT_NEXTDATA arm, :479-506; so a
-//     2-sector track with MT walks (C,H)=(0,0) R=1,2 then (0,1) R=1,2); otherwise the command
-//     ends ABNORMALLY - the real Xe10's EOT_NT/EOT_MT rows (T2-T4); NP2kai advances C instead.
-//  4. A MISSING SECTOR is ST0 = us|hd<<2|IC0 with ST1 = ND (readsector :417-427) and
-//     the same seven-byte shape.
-//  5. A WRITE against this medium is ST0 IC0|NW with ST1 NW, because the medium has no
-//     write port at all (FDC_DriveCheck(TRUE), :175-193) -- Phase 1 is read-only.
-//  6. READ ID answers the crcn-th sector header on the track with C = the track register,
-//     H = the head, R/N from the header (fdd_readid_d88 :494-552), and the interrupt
-//     comes with the result.
 // ==== DUT ====
 // ==== DUT ====
 
 module tb_pc9821_fdc_read;
 
   reg clk = 0;
-  always #5 clk = ~clk;   // 100 MHz, the same clk_sys the fit uses
+  always #5 clk = ~clk;
   reg reset = 1;
 
-  // ==== the device ports ====
   reg        cs = 0, wr = 0, rd = 0;
   reg  [2:0] addr = 0;
   reg  [7:0] din = 0;
@@ -50,7 +18,6 @@ module tb_pc9821_fdc_read;
   wire       irq;
   wire       strap_2hd;
 
-  // ==== the media seam ====
   reg        media_present = 2'b01;
   wire       media_req, media_req_hdr, media_adv;
   wire [1:0] media_unit;
@@ -58,19 +25,15 @@ module tb_pc9821_fdc_read;
   wire       media_ready, media_rdy, media_hdrv, media_err;
   wire [7:0] media_dout, media_hr, media_hn, media_hs;
 
-  // ==== the DMA device handshake (pc9821_dmac's channel-2 view) ====
   wire       dma_drq;
   reg        dma_dack = 0, dma_stb = 0, dma_tc = 0;
   wire [7:0] dma_dout;
 
   pc9821_fdc dut (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
-      // Module-level: every access below is the 2HD window (0x90-0x94), so
-      // win_2dd = 0; the strap output is watched, not driven.
       .win_2dd(1'b0), .strap_2hd(strap_2hd),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
       .media_present(media_present), .writeprotect(4'b0001),
-      // No media-change tag: this bench's mounts are not ready changes (pc9821_fdc's media_chg).
       .media_chg(4'd0), .frame_tick(1'b0),
       .media_req(media_req), .media_req_hdr(media_req_hdr), .media_unit(media_unit),
       .media_c(media_c), .media_h(media_h), .media_tc(), .media_hd(), .media_mf(), .media_2hd(), .media_rpm(), .media_r(media_r), .media_n(media_n),
@@ -83,10 +46,6 @@ module tb_pc9821_fdc_read;
       .dma_dout(dma_dout)
   );
 
-  // ==== the media model ====
-  // The seam's own shape (pc9821_fdd_media): `ready` is high while no request is being
-  // served, `rdy` is a LEVEL over the whole sector, `err`/`hdrv` are levels that stand
-  // until the next request, `adv` consumes the byte at the pointer.
   reg        sim_xfer, sim_err, sim_hdrv;
   reg [15:0] sim_ptr;
   reg  [7:0] sim_last_r;
@@ -107,12 +66,9 @@ module tb_pc9821_fdc_read;
   assign media_hn    = 8'd3;
   assign media_hs    = 8'd2;
 
-  reg miss_en = 0;             // answer "sector not found" for a data request
-  // The index of the sector's last byte: 1023 (N = 3) for every row but T16, whose N = 9
-  // sector is NP2kai's clamped 128 << 8 = 32768 bytes (fdd_d88.c fdd_read_d88).
+  reg miss_en = 0;
+  // N = 9 sector: NP2kai clamps 128 << 8 = 32768 bytes (fdd_d88.c fdd_read_d88).
   integer sec_last = 1023;
-  // T13: the medium's byte arrives rdy_delay clocks after the request (0 = the next clock,
-  // every earlier case): a real block fetch is not instant, and a PIO reader must wait it out.
   integer rdy_delay = 0;
   integer rdy_cnt = 0;
 
@@ -154,16 +110,11 @@ module tb_pc9821_fdc_read;
     end
   end
 
-  // ==== the DMA model: one strobe per DRQ, TC coincident with the final one ====
   reg [15:0] dm_left;
   reg        dm_run;
   integer    dm_n;
   reg  [7:0] dm_bytes [0:32767];
 
-  // Two cycles per byte, exactly pc9821_dmac's S_FIRST -> S_DEV: the request cycle arms
-  // the strobe, the NEXT cycle is the strobe (dack and dev_stb high together, and the
-  // engine latches dev_din at ITS end). Capturing in the arm cycle instead would read the
-  // byte one transfer early -- the byte is only the engine's during the strobe.
   reg armed;
   always @(posedge clk) begin
     dma_dack <= 1'b0;
@@ -193,7 +144,6 @@ module tb_pc9821_fdc_read;
     $fatal(1, "TB_PC9821_FDC_READ: watchdog timeout (no verdict reached)");
   end
 
-  // ==== the device-port helpers ====
   task automatic wr8(input [2:0] a, input [7:0] d);
     begin
       @(negedge clk); cs = 1; addr = a; wr = 1; rd = 0; din = d;
@@ -203,8 +153,6 @@ module tb_pc9821_fdc_read;
   endtask
 
   reg [7:0] rd_val;
-  // Sample while rd is asserted: the model's read data is combinational, and the posedge
-  // advances the result index (the iobus S_BYTE contract).
   task automatic rd8(input [2:0] a);
     begin
       @(negedge clk); cs = 1; addr = a; wr = 0; rd = 1;
@@ -241,7 +189,6 @@ module tb_pc9821_fdc_read;
     end
   endtask
 
-  // The seven-byte result, exactly: ST0, ST1, ST2, C, H, R, N.
   reg [7:0] g_rs [0:6];
   integer   g_rlen;
   task automatic get_result;
@@ -258,13 +205,7 @@ module tb_pc9821_fdc_read;
     end
   endtask
 
-  // A missing sector ends at the controller's second index pulse, up to two revolutions of the
-  // slowest spindle (300 rpm) after the command: 2/5 s of the instance's SYS_CLOCK_HZ (the
-  // module default, 50 MHz), plus slack (pc9821_fdc X_NDW; tb_pc9821_fdc_nd_search pins it).
   localparam integer ND_WAIT = 2 * (50_000_000 / 5) + 100_000;
-  // A READ ID answers when its ID field has passed the head, one sector period of the track
-  // after the command: this medium's track has 2 sectors (media_hs), so up to half a 300 rpm
-  // revolution, plus slack (pc9821_fdc X_IDW; tb_pc9821_fdc_readid_wait pins it).
   localparam integer RID_WAIT = (50_000_000 / 5) / 2 + 100_000;
   task automatic wait_irq(input integer maxc);
     begin
@@ -277,7 +218,6 @@ module tb_pc9821_fdc_read;
     end
   endtask
 
-  // The 9-byte command: opcode then the eight parameter bytes.
   task automatic read_cmd(input [7:0] op, input [7:0] ushd,
                           input [7:0] c, input [7:0] h, input [7:0] r,
                           input [7:0] nn, input [7:0] eot);
@@ -323,10 +263,7 @@ module tb_pc9821_fdc_read;
   endtask
 
   initial begin
-    // ---------------- T1: one sector, TERMINAL COUNT at the exact count, R < EOT -------
-    // The count ends the command after R=1 of a track whose EOT is 8: the uPD765's step
-    // below EOT is R+1 with C and H unchanged (the datasheet's table, MAME upd765.cpp
-    // `command[4]++`). The machine agrees (docs/probes/XE10T-XE10-FDC2A.TXT TC_R3, r=04 after R3); NP2kai answers R = 1.
+    // Terminal count below EOT: R+1, C/H unchanged (uPD765 datasheet, MAME upd765.cpp command[4]++; docs/probes/XE10T-XE10-FDC2A.TXT TC_R3 r=04). NP2kai answers R = 1.
     reset_dut();
     arm_dma(1024);
     read_cmd(8'h06, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h08);
@@ -346,13 +283,7 @@ module tb_pc9821_fdc_read;
     check_req(0, 0, 0, 8'h00, 8'h00, 8'h01, 8'h03, "T1 request");
     if (irq) begin $display("  FAIL: T1 the interrupt must clear with the result drain"); fails = fails + 1; end
 
-    // ---------------- T2: EOT reached with NO terminal count: an ABNORMAL end ---------------
-    // The DMA count is larger than the transfer, so the walk reaches EOT with no terminal count.
-    // THE MACHINE ends the command abnormally there: ST0 IC = 01, ST1 EN (end of cylinder), and
-    // C/H/R are the last sector's, not stepped - docs/probes/XE10T-XE10-FDC2A.TXT:43 (`EOT_NT`, R1
-    // EOT=8 with a 9-sector count, `st0=40 st1=80 st2=00 c=00 h=00 r=08 n=03`; drive 2's -FDC2C.TXT
-    // row is the same with st0=41), the uPD765A datasheet's EN and MAME upd765.cpp. NP2kai ends it
-    // normally with C+1, R=1 (FDC_ReadData :484-495); the capture outranks it.
+    // EOT_NT: C/H/R stay the last sector's, docs/probes/XE10T-XE10-FDC2A.TXT:43 `st0=40 st1=80 st2=00 c=00 h=00 r=08` (-FDC2C.TXT st0=41), uPD765A EN, MAME upd765.cpp. NP2kai (FDC_ReadData :484-495) steps C+1, R=1; the capture outranks it.
     reset_dut();
     arm_dma(4096);
     read_cmd(8'h06, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h01);
@@ -368,8 +299,7 @@ module tb_pc9821_fdc_read;
     expecti(dm_n, 1024, "T2 exactly one sector moved");
     expecti(nrec, 1, "T2 one sector request");
 
-    // ---------------- T3: multi-sector, EOT = 3, no terminal count ---------------------------
-    // EOT_NT's own shape (XE10T-XE10-FDC2A.TXT:43): the last sector is R = EOT = 3.
+    // EOT_NT shape: XE10T-XE10-FDC2A.TXT:43.
     reset_dut();
     arm_dma(4096);
     read_cmd(8'h06, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h03);
@@ -390,11 +320,7 @@ module tb_pc9821_fdc_read;
     check_sector(1024, 8'h02);
     check_sector(2048, 8'h03);
 
-    // ---------------- T4: multi-TRACK (MT), EOT = 2, no terminal count ---------------------
-    // 0x86 is READ DATA with MT set: after side 0's EOT the head flips and the OTHER
-    // SIDE of the same cylinder is read (FDC_ReadData :482-490). Side 1's EOT with no terminal
-    // count ends it abnormally on the side-1 sector: docs/probes/XE10T-XE10-FDC2A.TXT:45
-    // (`EOT_MT`, `st0=44 st1=80 st2=00 c=00 h=01 r=08 n=03`): ST0 HD = 1, C unchanged, H = 1.
+    // MT count ends abnormally on side 1: docs/probes/XE10T-XE10-FDC2A.TXT:45.
     reset_dut();
     arm_dma(8192);
     read_cmd(8'h86, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h02);
@@ -414,7 +340,6 @@ module tb_pc9821_fdc_read;
     check_req(2, 0, 0, 0, 1, 1, 3, "T4 req2 C0 H1 R1");
     check_req(3, 0, 0, 0, 1, 2, 3, "T4 req3 C0 H1 R2");
 
-    // ---------------- T5: missing sector -> ST0 IC0|ND, ST1 ND ----------------------
     reset_dut();
     miss_en = 1;
     arm_dma(4096);
@@ -430,7 +355,6 @@ module tb_pc9821_fdc_read;
     expecti(dm_n, 0, "T5 no byte moves on a failed sector");
     expecti(nrec, 1, "T5 one request");
 
-    // ---------------- T6: READ ID walks the track's headers -------------------------
     reset_dut();
     wr8(3'd1, 8'h0A); wr8(3'd1, 8'h00);
     wait_irq(RID_WAIT);
@@ -445,16 +369,12 @@ module tb_pc9821_fdc_read;
     expecti(nrec, 1, "T6 one header request");
     if (rc_hdr[0] !== 1'b1)
       begin $display("  FAIL: T6 the request must be a HEADER request"); fails = fails + 1; end
-    // The second READ ID takes crcn's next header (fdd_readid_d88 :513-518).
     wr8(3'd1, 8'h0A); wr8(3'd1, 8'h00);
     wait_irq(RID_WAIT);
     get_result;
     expect8(g_rs[5], 8'h02, "T6b R = header 2");
     expecti(nrec, 2, "T6b two header requests");
 
-    // ---------------- T7: a write against this write-protected medium answers NW ------
-    // (writeprotect = 0001 for unit 0 here; the unprotected write path is tb_pc9821_fdc_handoff's
-    // and tb_pc9821_fdd_write's.)
     reset_dut();
     wr8(3'd1, 8'h05);
     wr8(3'd1, 8'h00); wr8(3'd1, 8'h00); wr8(3'd1, 8'h00); wr8(3'd1, 8'h01);
@@ -467,21 +387,14 @@ module tb_pc9821_fdc_read;
     expect8(g_rs[5], 8'h01, "T7 R");
     expecti(nrec, 0, "T7 no media request at all");
 
-    // ---------------- T8: the status byte while a DMA transfer runs ------------------
-    // A sector request with the DMA held off: the controller sits in its transfer state.
-    // THE MACHINE, in DMA mode (SPECIFY ND = 0): the MSR reads 10 - CB alone, RQM low and no
-    // drive-busy bit - through the whole data phase, and D0 (no busy bit) in the result phase:
-    // docs/probes/XE10T-XE10-FDC2A.TXT:53 (`DMA_MSR`, drive 1, `msr=10:18698:6,D0:65535:98835`)
-    // and -FDC2C.TXT's drive-2 row (`msr=10:18596:6,D0:65535:98298`, not D2), the uPD765A
-    // datasheet's DMA-mode execution phase and its busy bits (seek only). NP2kai shows
-    // RQM|DIO|CB with the busy bit (readsector :450-454); the capture outranks it.
+    // MSR in DMA execution: docs/probes/XE10T-XE10-FDC2A.TXT:53 `msr=10:18698:6,D0:65535:98835` (DMA_MSR, drive 1) and -FDC2C.TXT drive 2; no busy bit (uPD765A datasheet: seek only). NP2kai (readsector :450-454) sets it; the capture outranks it.
     reset_dut();
     read_cmd(8'h06, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h08);
     repeat (40) @(negedge clk);
     rd8(3'd0);
     expect8(rd_val, 8'h10, "T8 DMA data phase MSR = CB alone (DMA_MSR 10)");
     arm_dma(1024);
-    repeat (1000) @(negedge clk);                 // two cycles a byte: mid-sector
+    repeat (1000) @(negedge clk);
     rd8(3'd0);
     expect8(rd_val, 8'h10, "T8 DMA data phase MSR mid-sector (DMA_MSR 10)");
     if (dm_n == 0 || dm_n >= 1024) begin
@@ -496,21 +409,7 @@ module tb_pc9821_fdc_read;
     rd8(3'd0);
     expect8(rd_val, 8'h80, "T8 MSR back to idle after the drain");
 
-    // ---------------- T9: a NOT-READY drive answers a seven-byte result with its interrupt ----
-    // Unit 1 has no medium. THE MACHINE: READ DATA and READ ID on an empty
-    // drive end through the interrupt with a SEVEN-byte result, ST0 = IC=01|NR|hd<<2|us (0x48|u,
-    // READ ID too), and SENSE INTERRUPT STATUS then answers the one-byte 80; the MSR reads 10 (CB,
-    // no busy bit) straight after the command and D0 with the result:
-    //   docs/probes/XE10T-XE10-FDC2A.TXT:59 (`NRRD`, unit 1: `msr0=10 msr_end=D0 msr=D0:1:6 sis=80
-    //     dmacnt=03FF nres=7 st0=49 st1=00 st2=00 c=00 h=00 r=01 n=03` - the command's C/H/R/N, no
-    //     DMA byte moved, the result at or before the first MSR poll, 6 ARTIC ticks = 19.5 us);
-    //   -FDC2B.TXT's NRID (unit 0: `end=I t_end_art=9 ... msr=10:1:6 ... st0=48`: CB at 6 ticks,
-    //     the interrupt at 9 = 29.3 us) and NRID_U2 (unit 2, not equipped: `st0=4A ... c=00 h=00
-    //     r=01 n=03`, the C/H/R/N the previous command left - READ ID loads none of its own).
-    // NP2kai gives the same seven-byte shape but ST0 40|u for READ ID (FDC_ReadID's ND class).
-    // The windows asserted (one ARTIC tick = 3.255 us of slack each way): READ DATA's result
-    // within 7 ticks (22.8 us), READ ID's after 5 ticks (16.3 us) and within 10 (32.6 us); at the
-    // DUT's 50 MHz that is 1140, 815 and 1630 cycles.
+    // Not-ready read: docs/probes/XE10T-XE10-FDC2A.TXT:59 (NRRD) and -FDC2B.TXT NRID (st0=48). NP2kai gives the same seven bytes but ST0 40|u for READ ID (FDC_ReadID).
     reset_dut();
     arm_dma(1024);
     read_cmd(8'h06, 8'h01, 8'h00, 8'h00, 8'h01, 8'h03, 8'h08);
@@ -539,7 +438,6 @@ module tb_pc9821_fdc_read;
     expect8(g_rs[0], 8'h80, "T9 SENSE INTERRUPT STATUS = 80 (NRRD sis=80)");
     expecti(dm_n, 0, "T9 no byte moves without media (NRRD dmacnt=03FF)");
 
-    // T9b: READ ID on the same empty unit: ST0 0x48|u, C/H/R/N as T9 left them.
     wr8(3'd1, 8'h4A); wr8(3'd1, 8'h01);
     rd8(3'd0);
     expect8(rd_val, 8'h10, "T9b READ ID MSR straight after = CB, no busy bit (NRID msr0=10)");
@@ -559,7 +457,6 @@ module tb_pc9821_fdc_read;
     get_result;
     expect8(g_rs[0], 8'h80, "T9b SENSE INTERRUPT STATUS = 80 (NRID sis=80)");
 
-    // T9c: READ ID on unit 2, which the machine does not equip (NRID_U2 st0=4A).
     wr8(3'd1, 8'h4A); wr8(3'd1, 8'h02);
     wait_irq(200000);
     get_result;
@@ -569,20 +466,8 @@ module tb_pc9821_fdc_read;
     get_result;
     expect8(g_rs[0], 8'h80, "T9c SENSE INTERRUPT STATUS = 80 (NRID_U2 sis=80)");
 
-    // T9d: a not-ready answer belongs to its ONE command. Straight after T9-T9c (no reset), the
-    // Windows 95 floppy driver's sequence on the drive that HAS a medium: RECALIBRATE unit 0,
-    // then SEEK unit 0 to cylinder 5. Each is a seek-class command, which has no result phase
-    // (uPD765A datasheet: SEEK/RECALIBRATE end with the interrupt and SENSE INTERRUPT STATUS
-    // reports ST0/PCN), and on a ready unit ST0 = SE|us = 0x20 with PCN = the new track
-    // (NP2kai FDC_Recalibrate / FDC_Seek `fdc.stat[us] = us | FDCRLT_SE`; THE MACHINE's
-    // UNIT row reads `recal_st0=20 pcn=00` for unit 0, docs/probes/XE10T-XE10-FDC2A.TXT). The
-    // stimulus is the order the core's --dbg-fdc capture of the failure shows: the BIOS's READ ID
-    // `0A 01` of the empty unit 1 at boot (answered 49 with the not-ready result), then, at
-    // Run b:\, HSFLOP.PDR's reset, SPECIFY and RECALIBRATE `07 00`. FAIL-FIRST: the not-ready
-    // flag was never cleared, so the RECALIBRATE opened the stale not-ready result phase (MSR
-    // D1, ST0 49) and SENSE INTERRUPT STATUS had no seek status: Windows 95 said "device not
-    // ready" for B:.
-    wr8(3'd1, 8'h07); wr8(3'd1, 8'h00);                     // RECALIBRATE unit 0 (has media)
+    // SEEK/RECALIBRATE end with an interrupt (uPD765A datasheet; NP2kai FDC_Recalibrate/FDC_Seek stat[us] = us|FDCRLT_SE; docs/probes/XE10T-XE10-FDC2A.TXT UNIT recal_st0=20 pcn=00).
+    wr8(3'd1, 8'h07); wr8(3'd1, 8'h00);
     wait_irq(200000);
     rd8(3'd0);
     if ((rd_val & 8'h50) != 8'h00) begin
@@ -594,7 +479,7 @@ module tb_pc9821_fdc_read;
     expecti(g_rlen, 2, "T9d SENSE INTERRUPT STATUS after RECALIBRATE answers ST0, PCN");
     expect8(g_rs[0], 8'h20, "T9d RECALIBRATE unit 0 ST0 = SE|0 (UNIT recal_st0=20)");
     expect8(g_rs[1], 8'h00, "T9d RECALIBRATE PCN = 0 (UNIT pcn=00)");
-    wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h05);   // SEEK unit 0, NCN = 5
+    wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h05);
     wait_irq(200000);
     rd8(3'd0);
     if ((rd_val & 8'h50) != 8'h00) begin
@@ -610,25 +495,16 @@ module tb_pc9821_fdc_read;
     get_result;
     expect8(g_rs[0], 8'h80, "T9d then nothing pending");
 
-    // ---------------- T10: SEEK with media moves the track register ------------------
-    // P2-a/P2-c. NP2kai FDC_Seek (io/fdc.c:773-779) on a READY drive sets treg := NCN,
-    // resets R, claims the drive and completes with SE (0x20) - NOT the class an empty
-    // drive answers (SE|NR = 0x28, or SE|IC0|NR = 0x68 for a unit whose READY is never
-    // asserted; the per-state classes of the plan's W1/W2). SENSE INTERRUPT STATUS then
-    // reports PCN = treg
-    // (FDC_SenceintStatus :586-620). PRE-CHANGE: SEEK never touched treg and answered 0x68,
-    // so a driver that positions the head by SEEK (the standard uPD765 idiom) read the wrong
-    // track - READ ID uses treg directly (:494-500). SEEK's NCN is its LAST parameter, so it
-    // must be read in the cycle it lands, not from the registered cmds[1].
+    // NP2kai FDC_Seek (io/fdc.c:773-779) on a ready drive sets treg := NCN.
     reset_dut();
-    wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h07);   // SEEK unit 0, NCN = 7
+    wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h07);
     wait_irq(200000);
-    wr8(3'd1, 8'h08);                                       // SENSE INTERRUPT STATUS
+    wr8(3'd1, 8'h08);
     get_result;
     expecti(g_rlen, 2, "T10 SIS result length");
     expect8(g_rs[0], 8'h20, "T10 ST0 = SE|us (not the no-media 0x68)");
     expect8(g_rs[1], 8'h07, "T10 SIS PCN = the track register SEEK just set");
-    wr8(3'd1, 8'h0A); wr8(3'd1, 8'h00);                     // READ ID, unit 0
+    wr8(3'd1, 8'h0A); wr8(3'd1, 8'h00);
     wait_irq(RID_WAIT);
     get_result;
     expect8(g_rs[3], 8'h07, "T10 READ ID C = the SEEKed track register");
@@ -638,61 +514,44 @@ module tb_pc9821_fdc_read;
       fails = fails + 1;
     end
 
-    // ---------------- T11: RECALIBRATE with media zeroes the track register ----------
-    // P2-b: NP2kai FDC_Recalibrate (:527-563) on a ready drive sets treg := 0 and completes
-    // SE|us. PRE-CHANGE: treg kept its last value and the completion was the empty drive's
-    // flattened class (0x68 for every drive).
+    // NP2kai FDC_Recalibrate (io/fdc.c:527-563) on a ready drive sets treg := 0.
     reset_dut();
-    wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h0B);   // SEEK to 11 first
+    wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h0B);
     wait_irq(200000);
-    wr8(3'd1, 8'h08); get_result;                            // drain that completion
-    wr8(3'd1, 8'h07); wr8(3'd1, 8'h00);                      // RECALIBRATE unit 0
+    wr8(3'd1, 8'h08); get_result;
+    wr8(3'd1, 8'h07); wr8(3'd1, 8'h00);
     wait_irq(200000);
     wr8(3'd1, 8'h08); get_result;
     expecti(g_rlen, 2, "T11 SIS result length");
     expect8(g_rs[0], 8'h20, "T11 ST0 = SE|us");
     expect8(g_rs[1], 8'h00, "T11 PCN = 0 after the recalibrate");
 
-    // ---------------- T12: a control-port (DOR) write RESETS the controller ----------
-    // P2-d. NP2kai's fdc_o94 (io/fdc.c:996-1032) is not a no-op: a change of bit 4 or a 0->1
-    // edge of bit 7 calls fdcstatusreset(), which ABORTS the command in progress and returns
-    // the controller to the command phase, drive-busy cleared. The machine's own BIOS writes
-    // 0x98 there (BANK7@0x7467). PRE-CHANGE: the write was dropped, so a guest could not
-    // reset a wedged controller by the standard DOR-reset idiom.
+    // NP2kai fdc_o94 (io/fdc.c:996-1032): a bit-4 change or 0->1 raises 0x98 (BANK7@0x7467).
     reset_dut();
-    wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h03);   // SEEK unit 0: RECAL_CYCLES in ST_EXEC
-    repeat (20) @(negedge clk);                              // still inside its delay
-    wr8(3'd2, 8'h98);                                        // 0x94 DOR: bit 7 set -> reset
-    repeat (4000) @(negedge clk);                            // well past the delay it would have used
+    wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h03);
+    repeat (20) @(negedge clk);
+    wr8(3'd2, 8'h98);
+    repeat (4000) @(negedge clk);
     if (irq) begin $display("  FAIL: T12 the aborted SEEK must not interrupt"); fails = fails + 1; end
     rd8(3'd0);
     expect8(rd_val, 8'h80, "T12 the drive-busy bit is cleared by the reset");
-    wr8(3'd1, 8'h08);                                        // SENSE INTERRUPT STATUS
+    wr8(3'd1, 8'h08);
     get_result;
     expecti(g_rlen, 1, "T12 SIS after a reset answers only the empty 0x80");
     expect8(g_rs[0], 8'h80, "T12 the aborted completion never queued");
 
-    // ---------------- T13: a NON-DMA (PIO) READ DATA polls RQM per byte -------------------
-    // SPECIFY with ND = 1 (third byte bit 0, NP2kai FDC_Specify `fdc.nd = fdc.cmds[1] & 1`),
-    // then READ DATA R = 1..2 read by polling: in the execution phase (NDM set) a byte is
-    // read only when MSR shows RQM|DIO. NP2kai's data is synchronous, so RQM|DIO|NDM always
-    // means a byte is there, and between sectors it clears RQM (fdc_dataread:
-    // `fdc.status &= ~(FDCSTAT_RQM | FDCSTAT_NDM);`). With the medium's byte arriving after a
-    // fetch delay, the reader must still collect EXACTLY the 2048 medium bytes - no 0x80 idle
-    // byte or stale data byte inserted while a sector is being located.
+    // SPECIFY ND=1: NP2kai FDC_Specify fdc.nd = fdc.cmds[1] & 1.
     begin
       integer got, polls, npoll_bad;
       reg [7:0] m, b;
-      wr8(3'd1, 8'h03); wr8(3'd1, 8'hDF); wr8(3'd1, 8'h03);   // SPECIFY, ND = 1
+      wr8(3'd1, 8'h03); wr8(3'd1, 8'hDF); wr8(3'd1, 8'h03);
       rdy_delay = 40;
       dm_n = 0;
       read_cmd(8'h06, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h02);
       got = 0; polls = 0; npoll_bad = 0;
       begin rd8(3'd0); m = rd_val; end
       while (polls < 200000 && !(((m & 8'hC0) == 8'hC0) && ((m & 8'h20) == 0))) begin
-        // RQM dropped while the next byte is fetched: NP2kai's `status &= ~(RQM | NDM)`
-        // (io/fdc.c fdc_dataread) clears only those two bits, so a drive that is still reading
-        // keeps CB (0x10) alongside DIO (0x40): MSR 0x50, never DIO alone.
+        // NP2kai fdc_dataread (io/fdc.c) clears only RQM|NDM: a reading drive keeps CB, MSR 0x50.
         if (((m & 8'h80) == 0) && ((m & 8'h40) != 0) && (m & 8'h10) == 0) begin
           npoll_bad = npoll_bad + 1;
         end
@@ -713,15 +572,10 @@ module tb_pc9821_fdc_read;
       get_result;
       expecti(g_rlen, 7, "T13 the result phase follows the data");
       rdy_delay = 0;
-      wr8(3'd1, 8'h03); wr8(3'd1, 8'hDF); wr8(3'd1, 8'h02);   // SPECIFY, back to DMA
+      wr8(3'd1, 8'h03); wr8(3'd1, 8'hDF); wr8(3'd1, 8'h02);
     end
 
-    // ---------------- T14: TERMINAL COUNT ON THE LAST SECTOR (R = EOT) - the machine ------
-    // The XE10T /FDC run's own commands (tools/hwprobe/xe10t/sec_storage.inc fd_readdata:
-    // 0x46, C0 H0 R1 N3, GPL 0x1B, DTL 0xFF, the DMA count exactly the sectors asked for).
-    // docs/probes/XE10T-XE10-FDC.TXT: `X READ1 ... st0=01 st1=00 st2=00 c=01 h=00 r=01 n=03`
-    // (EOT=1, every one of the 20) and `X READ8 sectors=8 bytes=8192 ... c=01 h=00 r=01 n=03`
-    // (EOT=8). The capture's unit is 1 (st0=01); this bench's medium is unit 0, so ST0 = 00.
+    // Xe10 /FDC run: docs/probes/XE10T-XE10-FDC.TXT `X READ1` (unit 1, st0=01, EOT=8); this medium is unit 0 so ST0 = 00.
     reset_dut();
     arm_dma(1024);
     read_cmd(8'h46, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h01);
@@ -750,13 +604,7 @@ module tb_pc9821_fdc_read;
     expecti(dm_n, 8192, "T14b eight sectors moved");
     expecti(nrec, 8, "T14b eight sector requests");
 
-    // ---------------- T15: TERMINAL COUNT at an MT side's EOT (datasheet / MAME) ---------
-    // 0x86 (MT) with EOT=2. A count ending on side 0's R=2: H flipped, R = 1, C unchanged. A
-    // count ending on side 1's R=2: H flipped back, R = 1, C+1 (MAME upd765.cpp
-    // read_data_continue: `command[3] = command[3] ^ 1;` and `command[4] = 1;` at EOT,
-    // `command[2]++` only once side 1 is done). ST0's HD is the head the last sector was read on
-    // in both references (NP2kai's terminal-count arm never flips hd; MAME sets `fi.st0 |= 4`
-    // when the flip to side 1 does not end the command). The machine agrees (XE10T-XE10-FDC2A.TXT TC_MT0 h=01 r=01, TC_MT1 st0=04 c=01 h=00 r=01).
+    // MT terminal count at side 1's R=2: H flips back, R=1, C+1 (MAME upd765.cpp `fi.st0 |= 4`; docs/probes/XE10T-XE10-FDC2A.TXT TC_MT0 h=01 r=01, TC_MT1 st0=04 c=01 h=00 r=01). NP2kai never flips hd.
     reset_dut();
     arm_dma(2048);
     read_cmd(8'h86, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h02);
@@ -779,13 +627,7 @@ module tb_pc9821_fdc_read;
     expect8(g_rs[5], 8'h01, "T15b MT side-1 EOT + TC: R = 1");
     expecti(dm_n, 4096, "T15b four sectors moved");
 
-    // ---------------- T16: N >= 8 is a 32768-byte sector (NP2kai's clamp) ---------------------
-    // NP2kai sizes every data sector as `if (fdc.N < 8) size = 128 << fdc.N; else size = 128 << 8;`
-    // (diskimage/fd/fdd_d88.c fdd_read_d88, fdd_write_d88 and the other sector readers), so an
-    // N of 8..255 moves 32768 bytes. One sector R=1, EOT=1, N=9, with a DMA count larger than the
-    // sector: exactly 32768 bytes move and the command ends at EOT as T2 does (EOT_NT).
-    // FAIL-FIRST: the size was clamped only at N >= 16, so 128 << 9 truncated to 0 in 16 bits and
-    // the transfer never reached the sector's end: no result, no interrupt.
+    // N >= 8: NP2kai fdd_d88.c fdd_read_d88 `if (fdc.N < 8) size = 128 << fdc.N; else size = 128 << 8;`.
     reset_dut();
     sec_last = 32767;
     arm_dma(40000);
@@ -806,9 +648,6 @@ module tb_pc9821_fdc_read;
         i = 32768;
       end
 
-    // T16b: the clamp's edges, the same rule (fdd_d88.c: `fdc.N < 8` -> 128 << N, else 128 << 8):
-    // N = 7 moves 16384 bytes, and N = 8, 15, 16, 128 and 255 each move 32768. The medium
-    // offers 32768 bytes every time, so the count the transfer stops at is the controller's.
     begin : t16b
       integer k, want;
       reg [7:0] nn;

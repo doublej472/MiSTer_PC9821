@@ -1,17 +1,8 @@
-// tb_pc9821_hps_slot_integrity - the hard disk's data survives another hps_io slot's traffic.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_HPS_SLOT_INTEGRITY: Every sector the hard disk's block path (pc9821_block_share -> pc9821_block_io) delivers is the image's own sector while the CD-ROM (pc9821_atapi, hps_io slot 4) streams CD-DA through the SAME word bus, however the disk's request lands against the CD's transfer, and the CD-DA samples are the audio sectors' own samples with none of the disk's words in them: the host model is hps_io-shaped (ONE slot served at a time, ONE shared sd_buff_wr/addr/dout bus, a per-slot sd_ack that is high only for the slot being served), the disk requests are issued 2..700 clk after the CD's transfer is acknowledged so they wait in the engine while the CD's words go by, and every expected byte is the host model's own image (a function of sector and byte index), never the RTL's.
-//
-// WHY THIS BENCH EXISTS. pc9821_block_io once counted any sd_buff_wr word while its own request
-// merely WAITED for the host, so a CD-DA transfer on slot 4 landed in the hard disk's sector
-// buffer (the Policenauts intro stall: disk data corruption found through a game symptom, after a
-// day of tracing). No bench had two slots on one bus.
-// FAIL-FIRST: on a tree without the per-slot sd_ack gate in pc9821_block_io's stream_word the
-// disk-only pass is green and the CD-playing pass fails with corrupt sectors (or a sector that
-// completes early / never completes); with the gate it passes.
 
 // ==== DUT ====
 module tb_pc9821_hps_slot_integrity;
@@ -21,7 +12,6 @@ module tb_pc9821_hps_slot_integrity;
   reg rst_n = 0;
   integer errors = 0;
 
-  // ---- the disk side: pc9821_block_share, slot A only (the floppy ports are unused) ----
   reg         a_img_mounted = 0;
   reg  [63:0] a_img_size = 0;
   reg         a_req_read = 0;
@@ -40,7 +30,6 @@ module tb_pc9821_hps_slot_integrity;
   wire [31:0] a_capacity;
   wire [31:0] dbg_hps_cycles;
 
-  // the ONE word bus every slot shares (sys/hps_io.sv: not a per-slot array)
   reg         sd_buff_wr = 0;
   reg  [12:0] sd_buff_addr = 0;
   reg  [15:0] sd_buff_dout = 0;
@@ -75,7 +64,6 @@ module tb_pc9821_hps_slot_integrity;
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
-  // ---- the CD side: pc9821_atapi on hps_io slot 4 ----
   reg         io_rd = 0, io_wr = 0;
   reg  [15:0] io_addr = 0;
   reg  [ 7:0] io_din = 0;
@@ -91,9 +79,6 @@ module tb_pc9821_hps_slot_integrity;
   wire        cdda_wr;
   wire [31:0] cdda_data;
 
-  // The CD-DA ring as the drive's read-ahead sees it: always room (four sectors' worth too), and
-  // each sector played the moment its last sample is written (CDDA_PLAYED one cycle after every
-  // 588th CDDA_WR since the last flush), so a play completes at its fetched end.
   wire       cdda_flush;
   reg  [9:0] pm_n = 0;
   reg        pm_played = 0;
@@ -118,9 +103,8 @@ module tb_pc9821_hps_slot_integrity;
   );
 
   // ==== STIMULUS ====
-  // ---- the images: every expected byte is a function of (sector, index), nothing else ----
   localparam integer DISK_SECS = 128;
-  localparam integer PCD_SECS = 70;   // track 1 data 0..9, track 2 audio 10..19, track 3 20..69
+  localparam integer PCD_SECS = 70;
   localparam integer PLAY_FIRST = 10;
   localparam integer PLAY_SECS = 50;
   localparam integer P1_MIN_READS = 12;
@@ -178,9 +162,7 @@ module tb_pc9821_hps_slot_integrity;
     end
   endtask
 
-  // ---- hps_io's side, shaped like hps_io: ONE slot at a time, one shared word bus ----
-  integer host_lat = 40;   // clk from the request to the ack: the window a competing request
-                           // arrives in (thousands are measured on the real ARM)
+  integer host_lat = 40;
   integer n_disk_xfers = 0, n_cd_xfers = 0;
   reg last_was_cd = 0;
   always @(negedge clk) begin : host
@@ -188,8 +170,6 @@ module tb_pc9821_hps_slot_integrity;
     reg [31:0] lba;
     integer    words;
     if (!a_sd_ack && !cd_sd_ack && (a_sd_rd || cd_sd_rd)) begin
-      // round-robin: the slot that was NOT served last wins a tie (hps_io starts its scan after
-      // the last one)
       slot_cd = cd_sd_rd && (!a_sd_rd || !last_was_cd);
       lba     = slot_cd ? cd_sd_lba : a_sd_lba;
       words   = (slot_cd ? (cd_sd_blk_cnt + 1) : (a_sd_blk_cnt + 1)) * 256;
@@ -217,7 +197,6 @@ module tb_pc9821_hps_slot_integrity;
     end
   end
 
-  // ---- the CD-DA port ----
   integer cdda_n = 0;
   reg [31:0] cdda_log [0:PLAY_SECS * 588 + 1023];
   always @(posedge clk) if (cdda_wr) begin
@@ -225,12 +204,9 @@ module tb_pc9821_hps_slot_integrity;
     cdda_n <= cdda_n + 1;
   end
 
-  // ---- the disk requester: one READ per call, the delivered words collected and checked ----
   reg [15:0] dbuf [0:255];
   integer    dwords = 0;
   integer    disk_reqs = 0, disk_bad = 0;
-  // The drive consumes the sector when req_done pulses, so the buffer is judged AS IT STANDS AT
-  // THAT EDGE: words that land later cannot repair a sector the drive already took.
   reg [15:0] snap [0:255];
   integer    dwords_done = 0;
   bit        done_seen = 0;
@@ -275,12 +251,10 @@ module tb_pc9821_hps_slot_integrity;
                    what, lba, bad, first, dwords_done);
         end
       end
-      // let a completed request's burst tail drain before the next one
       repeat (4) @(negedge clk);
     end
   endtask
 
-  // ---- port access to the CD (the iobus's one-cycle strobes) ----
   task automatic wr(input [15:0] a, input [7:0] d);
     begin
       @(negedge clk); io_addr = a; io_din = d; io_wr = 1;
@@ -301,7 +275,6 @@ module tb_pc9821_hps_slot_integrity;
       if (s[7]) $fatal(1, "TB_PC9821_HPS_SLOT_INTEGRITY: FAIL - BSY never cleared");
     end
   endtask
-  // a PACKET command with no data phase read (the commands used here return a few bytes at most)
   task automatic packet(input byte c0, c1, c2, c3, c4, c5, c6, c7, c8, c9);
     reg [7:0] s, lo, hi; integer cnt, phases;
     begin
@@ -338,13 +311,12 @@ module tb_pc9821_hps_slot_integrity;
     rst_n = 1;
     repeat (8) @(negedge clk);
 
-    // ---- mount both media ----
     a_img_size = 64'(DISK_SECS) * 512;
     @(negedge clk); a_img_mounted = 1; repeat (3) @(negedge clk); a_img_mounted = 0;
     make_pcd;
     cd_img_size = img.size();
     @(negedge clk); cd_img_mounted = 1; repeat (3) @(negedge clk); cd_img_mounted = 0;
-    repeat (20000) @(negedge clk);   // the CD's header fetch
+    repeat (20000) @(negedge clk);
     repeat (200) @(negedge clk);
 
     // ==== P0: the disk alone (the control: green with or without the fix) ====
@@ -357,8 +329,8 @@ module tb_pc9821_hps_slot_integrity;
 
     // ==== P1: the disk against a playing CD ====
     wr(16'h0432, 8'h01); wr(16'h064C, 8'hA0);
-    packet(8'h5A, 0, 8'h0F, 0, 0, 0, 0, 0, 8'd24, 0);   // MODE SENSE 0x0F: NEC mode (BCD MSF)
-    packet(8'h00, 0, 0, 0, 0, 0, 0, 0, 0, 0);            // TEST UNIT READY (the post-mount CHECK)
+    packet(8'h5A, 0, 8'h0F, 0, 0, 0, 0, 0, 8'd24, 0);
+    packet(8'h00, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     packet(8'h00, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     n0 = cdda_n;
     play_start = PLAY_FIRST + 150;
@@ -367,19 +339,13 @@ module tb_pc9821_hps_slot_integrity;
       packet(8'h47, 0, 0, bcd8(play_start / 4500), bcd8((play_start / 75) % 60), bcd8(play_start % 75),
              bcd8(f1 / 4500), bcd8((f1 / 75) % 60), bcd8(f1 % 75), 0);
     end
-    // each disk request lands a different number of clk after a CD transfer is acknowledged, so
-    // it WAITS in the engine (sd_rd up, its own ack low) while that transfer's words go by
     nxt = 0;
-    // Up to 24 disk reads, each against a CD transfer in flight; the loop stops early when the
-    // player runs dry. The 50-sector play leaves 14 transfers after the first, so a run reads
-    // 14; fewer than P1_MIN_READS means the interleave this phase exists for hardly happened.
     p1_reads = 0; p1_dry = 0;
     for (k = 0; k < 24 && errors < 6 && !p1_dry; k++) begin
       cd_x0 = n_cd_xfers;
       n = 0;
       while (!cd_sd_ack && n < 400000) begin @(negedge clk); n++; end
       if (!cd_sd_ack) begin
-        // the player ran dry: no CD transfer left to land on
         $display("note: the CD fetched no more after %0d disk reads", k);
         p1_dry = 1;
       end else begin
@@ -388,7 +354,6 @@ module tb_pc9821_hps_slot_integrity;
         lba_pick = (k * 29 + 7) % DISK_SECS;
         disk_read(lba_pick, "P1 (CD playing)");
         p1_reads++;
-        // let the player's next fetch come round
         repeat (50) @(negedge clk);
       end
     end

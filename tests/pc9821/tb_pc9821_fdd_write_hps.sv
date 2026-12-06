@@ -2,28 +2,12 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDD_WRITE_HPS: a floppy WRITE DATA programmed the way the BIOS programs it - the real uPD71071 (pc9821_dmac) reading the buffer from memory channel 2 memory-to-port, the real pc9821_fdc, pc9821_fdd_media, pc9821_block_share and pc9821_block_io - reaches the image through the REAL framework module sys/hps_io.sv driven over its HPS_BUS by a model of the ARM's own command sequence (the 'h1d/'h1c image mount of slot 2 with a bitmask, the 'h16 status poll, a 'h17 block read and a 'h18 block write reading sd_buff_din at hps_io's own sd_buff_addr post-increment): the 1024-byte sector written to drive 1 lands in slot 2's image byte for byte, every other byte of the image is unchanged, the controller answers NP2kai's success7, and a READ DATA of the same sector brings the written bytes back into memory over the same channel.
-//
-// WHY THIS EXISTS. The first write-path fit hung a DOS COPY to the floppy on the MiSTer with not
-// one byte reaching the image, while tb_pc9821_fdd_write - which models both the DMA engine and the
-// host channel - passed. The cause was the memory side of the DMA's memory-to-port direction
-// (pc9821_memory_subsystem answered no DMA read; tb_pc9821_dma_accept_steal now pins that), and the
-// coordinator's question was whether the HPS side is right too. So here every module between the
-// guest's port writes and the ARM's SPI words is the real one; the only models are the memory
-// array behind the DMA's bus-master port (an accept, then the word LATENCY cycles later, the
-// subsystem's shape) and the ARM itself, whose sequence is written from sys/hps_io.sv's own
-// command decoder (the 'h16 status word {1, blk_cnt, BLKSZ, sdn, wr, rd}; 'h17 data words on
-// sd_buff_wr with the address post-incremented by b_wr[2]; 'h18 returning sd_buff_din[sdn_ack] at
-// the CURRENT sd_buff_addr and then incrementing it; sd_ack set by the command word's disk field and
-// cleared when io_enable drops).
-//
-// Expected values: the controller's result is NP2kai's FDC_WriteData/success7 (io/fdc.c:427-485,
-// :120-158: R == EOT -> R = 1, C + 1); a raw sector's file offset is fdd_write_xdf's
-// ((treg << 1) + hd) * sectors + R - 1) << (7 + N) (diskimage/fd/fdd_xdf.c:405-410).
 
 // ==== DUT ====
 `default_nettype none
 
 module tb_pc9821_fdd_write_hps;
+  // Expected values: NP2kai FDC_WriteData/success7 (io/fdc.c:427-485, :120-158: R == EOT -> R = 1, C + 1); raw sector offset fdd_write_xdf (diskimage/fd/fdd_xdf.c:405-410).
 
   reg clk = 0;
   always #5 clk = ~clk;
@@ -39,8 +23,6 @@ module tb_pc9821_fdd_write_hps;
   endfunction
 
   // ==== the guest's memory behind the DMA's bus-master port ====
-  // An immediate accept, then the word LATENCY cycles later (pc9821_memory_subsystem's contract:
-  // a read owes one response beat, a write none).
   localparam integer LATENCY = 5;
   reg  [7:0]  gmem [0:65535];
   wire [31:0] mem_addr, mem_din;
@@ -105,7 +87,7 @@ module tb_pc9821_fdd_write_hps;
   wire        fdd_req, fdd_req_hdr, fdd_adv, fdd_req_wr, fdd_abort;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_din;
-  wire [7:0] fdd_tc;   // the physical track (pc9821_fdc's media_tc)
+  wire [7:0] fdd_tc;
   wire       fdd_hd;
   wire       fdd_mf;
   wire       fdd_2hd;
@@ -126,7 +108,6 @@ module tb_pc9821_fdd_write_hps;
       .media_err(fdd_err), .media_dout(fdd_dout),
       .media_hr(fdd_hr), .media_hn(fdd_hn), .media_hs(fdd_hs),
       .media_adv(fdd_adv),
-      // the strap's channel (2), exactly as pc9821_iobus qualifies it
       .dma_drq(fdc_drq), .dma_dack(dack[2]), .dma_stb(dev_stb && (dev_ch == 2'd2)),
       .dma_tc(dev_tc && (dev_ch == 2'd2)), .dma_dout(fdc_dma_out),
       .dma_we(dev_we), .dma_din(dev_dout),
@@ -142,7 +123,7 @@ module tb_pc9821_fdd_write_hps;
   assign HPS_BUS[31:16] = io_din;
   assign HPS_BUS[33] = io_strobe;
   assign HPS_BUS[34] = io_enable;
-  assign HPS_BUS[35] = 1'b0;           // fp_enable
+  assign HPS_BUS[35] = 1'b0;
   assign HPS_BUS[45:38] = 8'd0;
   assign EXT_BUS[32] = 1'b0;
   assign EXT_BUS[15:0] = 16'd0;
@@ -215,9 +196,6 @@ module tb_pc9821_fdd_write_hps;
   );
 
   // ==== the ARM: Main_MiSTer's side of hps_io's command protocol ====
-  // One SPI word = one io_strobe pulse with io_enable held; the gap between strobes is the
-  // ARM's (many clk_sys - the strobe is sys_top's synchronised toggle). The reply to a word is
-  // io_dout as hps_io registered it at that strobe.
   localparam integer GAP = 6;
   reg arm_busy = 0;
   integer arm_writes = 0, arm_reads = 0;
@@ -236,7 +214,6 @@ module tb_pc9821_fdd_write_hps;
     end
   endtask
 
-  // the image mount: size first ('h1d), then the selection with the slot BITMASK ('h1c)
   task automatic arm_mount(input integer slot, input [63:0] size, input ro);
     reg [15:0] r;
     begin
@@ -249,7 +226,6 @@ module tb_pc9821_fdd_write_hps;
     end
   endtask
 
-  // one service pass: the status poll, then the transfer it names (slot 2 only is served)
   task automatic arm_service;
     reg [15:0] st, lo, hi, r;
     integer disk, blks, w, base;
@@ -289,7 +265,6 @@ module tb_pc9821_fdd_write_hps;
     if (arm_run && !arm_busy) arm_service;
   end
 
-  // the guest's frame (the ready-change insert delay counts frames)
   always begin
     repeat (2000) @(negedge clk);
     frame_tick = 1; @(negedge clk); frame_tick = 0;
@@ -309,18 +284,16 @@ module tb_pc9821_fdd_write_hps;
     begin @(negedge clk); dsel = 1; dwrite = 1; didx = i; ddin = d;
           @(negedge clk); dsel = 0; dwrite = 0; end
   endtask
-  // channel 2, the way the BIOS programs it: mask, clear the flip-flop, mode, address, count
-  // (n - 1), bank, unmask (ports 0x15 / 0x19 / 0x17 / 0x09 / 0x0B / 0x23 / 0x15).
   task automatic dma_prog(input [7:0] mode, input [15:0] a, input [15:0] n);
     reg [15:0] nm1;
     begin
-      dma_wr(5'd10, 8'h06);              // 0x15: set ch2's mask
-      dma_wr(5'd12, 8'h00);              // 0x19: clear the byte flip-flop
-      dma_wr(5'd11, mode);               // 0x17: mode
-      dma_wr(5'd4, a[7:0]); dma_wr(5'd4, a[15:8]);              // 0x09: ch2 address
-      nm1 = n - 16'd1; dma_wr(5'd5, nm1[7:0]); dma_wr(5'd5, nm1[15:8]);   // 0x0B: ch2 count
-      dma_wr(5'd17, 8'h00);              // 0x23: ch2 bank
-      dma_wr(5'd10, 8'h02);              // 0x15: clear ch2's mask
+      dma_wr(5'd10, 8'h06);
+      dma_wr(5'd12, 8'h00);
+      dma_wr(5'd11, mode);
+      dma_wr(5'd4, a[7:0]); dma_wr(5'd4, a[15:8]);
+      nm1 = n - 16'd1; dma_wr(5'd5, nm1[7:0]); dma_wr(5'd5, nm1[15:8]);
+      dma_wr(5'd17, 8'h00);
+      dma_wr(5'd10, 8'h02);
     end
   endtask
 
@@ -343,18 +316,13 @@ module tb_pc9821_fdd_write_hps;
                        what, dma_reads, arm_reads, arm_writes, fdc.x_st, media.st, u_dma.state);
     end
   endtask
-  // THE HEAD IS WHERE THE LAST SEEK LEFT IT. NP2kai reads a sector on the physical track
-  // (treg << 1) + hd and only matches the command's C against the header (fdd_d88.c
-  // searchsector_d88; READ/WRITE DATA replace treg with C only while it differs from the last
-  // SEEK's, io/fdc.c fdc_lasttreg), so - as the BIOS does - a data command for another
-  // cylinder is preceded by a SEEK there. The bench seeks only when the drive's track register
-  // is not already on the command's C, so every case keeps its own command stream otherwise.
   task automatic seek_to(input [1:0] u, input [7:0] c);
+  // NP2kai reads on physical track (treg << 1) + hd and matches only C against the header (fdd_d88.c searchsector_d88; io/fdc.c fdc_lasttreg), so a data command for another cylinder follows a SEEK, as the BIOS does.
     begin
       if (fdd_present[u[0]] && (u[1] == 1'b0) && (fdc.treg[u] != c)) begin
         wr8(3'd1, 8'h0F); wr8(3'd1, {6'd0, u}); wr8(3'd1, c);
         wait_irq(2000000, "seek before a data command");
-        wr8(3'd1, 8'h08);   // SENSE INTERRUPT STATUS: drain the seek's completion
+        wr8(3'd1, 8'h08);
         get_result;
       end
     end
@@ -384,12 +352,10 @@ module tb_pc9821_fdd_write_hps;
     reset = 1; repeat (8) @(negedge clk); reset = 0; repeat (8) @(negedge clk);
     arm_run = 1;
 
-    // the hot insert: slot 2 (FDD1, drive 1), writable, through hps_io's own mount commands
     arm_mount(2, IMG_BYTES, 1'b0);
     n = 0;
     while (fdd_present != 2'b10 && n < 2000000) begin @(negedge clk); n = n + 1; end
     if (fdd_present != 2'b10) $fatal(1, "TB_PC9821_FDD_WRITE_HPS: slot 2's image never parsed");
-    // the ready change: NR first, then the 20-frame insert delay's AI; drain both
     repeat (50000) @(negedge clk);
     for (i = 0; i < 4; i = i + 1) begin wr8(3'd1, 8'h08); get_result; end
     wr8(3'd1, 8'h04); wr8(3'd1, 8'h01); get_result;
@@ -397,8 +363,7 @@ module tb_pc9821_fdd_write_hps;
       $display("  FAIL: ST3 of drive 1 = %02x, want RDY and no WP", rs[0]); fails = fails + 1;
     end
 
-    // ---- WRITE DATA: drive 1, C=3 H=1 R=2 N=3 EOT=2, 1024 bytes from 0x4000 over channel 2
-    dma_prog(8'h4A, 16'h4000, 16'd1024);     // single mode, read transfer (memory -> port), ch2
+    dma_prog(8'h4A, 16'h4000, 16'd1024);
     data_cmd(8'h45, 8'h05, 8'h03, 8'h01, 8'h02, 8'h03, 8'h02);
     wait_irq(4000000, "WRITE DATA");
     get_result;
@@ -422,8 +387,7 @@ module tb_pc9821_fdd_write_hps;
       end
     if (n != 0) fails = fails + 1;
 
-    // ---- READ DATA of the same sector into 0x8000 over the same channel ----
-    dma_prog(8'h46, 16'h8000, 16'd1024);     // single mode, write transfer (port -> memory), ch2
+    dma_prog(8'h46, 16'h8000, 16'd1024);
     data_cmd(8'h46, 8'h05, 8'h03, 8'h01, 8'h02, 8'h03, 8'h02);
     wait_irq(4000000, "READ DATA");
     get_result;

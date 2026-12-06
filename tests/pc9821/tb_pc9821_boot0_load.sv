@@ -1,37 +1,8 @@
-// tb_pc9821_boot0_load - the firmware pack sent as a boot ROM at core start, under the OSD Reset level.
-//
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_BOOT0_LOAD: the firmware pack sent as games/PC9821/boot0.rom at core start lands with Main_MiSTer's own sequence (release 20261010, commit 738cb7a): status[0] set before the transfer (user_io.cpp:1613) and held across the whole ioctl download (index 0, user_io.cpp:1684), released only after it (user_io.cpp:1774). Through the real pc9821_system (its pc9821_memory_subsystem, pc9821_rom_loader and pc9821_cpu_reset_gate; the CPU is tests/pc9821/z486_stub.sv) with the top level's reset synchroniser and the SDRAM backend's reset as z486_mister.sv wires them, and a backend that is busy for its initialisation after every reset, every word of the pack reaches SDRAM, the pack is accepted (rom_ready high, load_error low) before status[0] falls, the CPU stays in reset until status[0] falls and leaves it after (within one frame of the power-on raster: cpu_run's rise waits for the raster's frame end, pc9821_raster_reseed), and the backend is reset exactly once (at status[0]'s rise, before the download) so its initialisation is not re-run when status[0] falls. Regressions: a later OSD Reset (a status[0] pulse with no download) resets the backend once, keeps the pack (rom_ready stays high, no re-load needed) and releases the CPU after the controller's initialisation; an OSD load of a second pack (status[0] low, menu.cpp:2752) takes the CPU into reset, rewrites the pack without resetting the backend and releases the CPU at its end (again within a frame). FAIL-FIRST: on the tree before the change (bench built with -DPRE_BOOT0_LOAD, the backend on the plain platform reset) the loader is held in the platform reset for the whole boot-ROM download, no word lands and rom_ready never rises.
-//
-// THE SEQUENCE IS MAIN_MISTER'S, not this core's. In user_io.cpp at 738cb7a:
-//   * :1613 `user_io_status_set("[0]", 1);` after the config load ("send a reset"; :1516 does the
-//     same for every 8-bit core), BEFORE the boot ROMs;
-//   * :1684 `user_io_file_tx(mainpath, i << 6);` for boot0.rom..boot3.rom, so boot0.rom is index 0,
-//     the index of this core's `F0,BIN,Load BIOS ROM;` entry;
-//   * :1774 `if (!is_minimig() && !is_st()) user_io_status_set("[0]", 0);` ("release reset") only
-//     after them.
-// user_io_file_tx is the same transfer the OSD's file load uses (menu.cpp:2752
-// `user_io_file_tx(selPath, idx, opensave, 0, 0, load_addr);`): user_io_set_index(index), then
-// user_io_set_download(1, 0), the data in FIO_FILE_TX_DAT chunks, then user_io_set_download(0).
-// hps_io turns those into ioctl_index (sys/hps_io.sv:694 `ioctl_index <= io_din[15:0];`),
-// ioctl_download raised when the FIO_FILE_TX command ends (sys/hps_io.sv:667
-// `{ioctl_upload, ioctl_download} <= req_io;`), one ioctl_wr per 16-bit word a clock after its
-// io_strobe (sys/hps_io.sv:662 `ioctl_wr <= wr;`), the address stepping by 2 (sys/hps_io.sv:716),
-// and ioctl_download cleared by the closing FIO_FILE_TX (sys/hps_io.sv:707
-// `ioctl_download <= 0;`). The host holds the next word while ioctl_wait is high
-// (sys/hps_io.sv:206 `assign HPS_BUS[37]   = ioctl_wait;`). So the only difference between a
-// boot ROM and an OSD load is the status[0] level around it, which is what this bench varies.
-//
-// THE TOP LEVEL IS MODELLED, because z486_mister.sv is in no bench's file list: its
-// `reset_req = buttons[1] | status[0] | disk_change_reset` (status[0] alone here), the reset_sync_r
-// synchroniser (set by the request, released by a three-stage shift), its reset tree (the real
-// pc9821_reset_tree: the backend's own registered copy of reset_sync_r[2]), and the backend's
-// `.reset(rst_top[T_SDRAM] && !pack_load_hold)`. tools/check_wiring.py pins those texts in the
-// top. The backend's copy and the memory subsystem's (which clears the hold) fall on the same
-// edge, so "reset exactly once" below is also the hold-ordering invariant the top relies on.
-// The backend is tests/pc9821/sdram_backend_model.sv behind an initialisation window: after every
-// reset it is busy and accepts nothing for INIT_CYCLES, as src/memory/sdram.v is busy through its
-// JEDEC initialisation (the contract pc9821_cpu_reset_gate's sdram_ready term reads).
+// The backend is tests/pc9821/sdram_backend_model.sv behind an initialisation window: after every reset it
+// is busy and accepts nothing for INIT_CYCLES, as src/memory/sdram.v is busy through its JEDEC
+// initialisation (the contract pc9821_cpu_reset_gate's sdram_ready term reads).
 
 `timescale 1ns / 1ps
 
@@ -79,11 +50,9 @@ module tb_pc9821_boot0_load;
 
   // ==== THE BACKEND: the model behind an initialisation window ====
   localparam integer INIT_CYCLES = 300;
-  // One frame of the power-on raster at this bench's 50 MHz (848 x 440 dots at 400/19 MHz): the
-  // longest a pack's cpu_run waits for the raster's frame end (pc9821_raster_reseed, T93).
   localparam integer FRAME_CLK = 886_200;
   integer init_left = INIT_CYCLES;
-  integer backend_resets = 0;      // rising edges of the backend's reset
+  integer backend_resets = 0;
   reg     backend_reset_d = 1'b1;
   always @(posedge clk_sys) begin
     backend_reset_d <= backend_reset;
@@ -125,7 +94,7 @@ module tb_pc9821_boot0_load;
   ) dut (
       .clk_sys(clk_sys),
       .reset(reset), .hps_apply_reset(status0),
-      .rtc(rtc),
+      .rtc(rtc), .rtc_upd(1'b0),
       .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
       .joystick_ana_1(16'd0), .joystick_ana_2(16'd0),
@@ -150,7 +119,6 @@ module tb_pc9821_boot0_load;
       .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
       .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0),
       .trace_trig(),
-      // 1 MiB guest and module ceiling: pack_base = 1 MiB, inside the model's 256 KiB window as 0.
       .ram_size(3'd0), .ram_size_max(3'd0),
       .bios_set(4'd0)
   );
@@ -159,8 +127,6 @@ module tb_pc9821_boot0_load;
 `endif
 
   // ==== STIMULUS ====
-  // The pack words this bench sends: offsets 0 .. 2*WORDS-2, below the BIOS-top bank the loader
-  // tees into the shadow, so each word has exactly one home in the model.
   localparam integer WORDS = 256;
   localparam [31:0] PACK_BASE = 32'h0010_0000;
 
@@ -168,8 +134,6 @@ module tb_pc9821_boot0_load;
     word_of = 16'hA500 ^ (i[15:0] * 16'd37) ^ (pass[15:0] << 12);
   endfunction
 
-  // One download as hps_io presents it: index, the download level, a gap before the first data
-  // command, then one ioctl_wr per word, each only once ioctl_wait is low, and the level cleared.
   task automatic download(input integer pass);
     integer i;
     begin
@@ -187,6 +151,12 @@ module tb_pc9821_boot0_load;
         ioctl_wr   = 1'b0;
         repeat (3) @(negedge clk_sys);
       end
+      while (ioctl_wait) @(negedge clk_sys);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
+      ioctl_wr   = 1'b1;
+      @(negedge clk_sys);
+      ioctl_wr   = 1'b0;
       while (ioctl_wait) @(negedge clk_sys);
       repeat (4) @(negedge clk_sys);
       ioctl_download = 1'b0;
@@ -228,7 +198,6 @@ module tb_pc9821_boot0_load;
     end
   endtask
 
-  // The CPU must leave reset within `limit` clocks, and not before `status0` is low.
   task automatic expect_cpu_start(input [8*40-1:0] name, input integer limit);
     integer n;
     begin
@@ -244,9 +213,6 @@ module tb_pc9821_boot0_load;
     end
   endtask
 
-  // The CPU is never out of reset while the OSD Reset level is up or a pack is downloading. The
-  // levels are sampled a few clocks late: the loader sees a download on its next clock (its
-  // download edge), and the gate's release synchroniser is cleared asynchronously from there.
   reg [3:0] status0_q = 4'd0, download_q = 4'd0;
   always @(posedge clk_sys) begin
     status0_q  <= {status0_q[2:0], status0};
@@ -259,7 +225,6 @@ module tb_pc9821_boot0_load;
   integer resets_before, accepts_before;
 
   initial begin
-    // ---- power-up: the core starts; the HPS identifies it with status[0] low ----
     repeat (20) @(negedge clk_sys);
 
     // ---- A. the boot ROM: status[0] up (user_io.cpp:1613), boot0.rom (:1684), released (:1774) ----
@@ -267,7 +232,7 @@ module tb_pc9821_boot0_load;
     repeat (40) @(negedge clk_sys);
     resets_before = backend_resets;
     download(1);
-    repeat (200) @(negedge clk_sys);     // send_rtc and the rest before the release
+    repeat (200) @(negedge clk_sys);
     expect_accepted("boot ROM, before release");
     check_pack("boot ROM", 1);
     if (dut.cpu_reset_n !== 1'b0) fail("boot ROM: the CPU left reset before status[0] fell");
@@ -277,20 +242,17 @@ module tb_pc9821_boot0_load;
     if (backend_resets != resets_before)
       fail("boot ROM: the SDRAM backend was reset again after the download began");
 
-    // ---- B. a later OSD Reset: a status[0] pulse, no download ----
     repeat (100) @(negedge clk_sys);
     resets_before = backend_resets;
     status0 = 1'b1;
     repeat (30) @(negedge clk_sys);
     status0 = 1'b0;
-    // The controller re-initialises (INIT_CYCLES) and the CPU waits for it, as before the change.
     expect_cpu_start("OSD reset", INIT_CYCLES + 200);
     if (backend_resets != resets_before + 1)
       fail("OSD reset: the SDRAM backend was not reset exactly once");
     expect_accepted("OSD reset (the pack is kept)");
     check_pack("OSD reset (the pack is kept)", 1);
 
-    // ---- C. an OSD load of a second pack (status[0] low throughout) ----
     repeat (100) @(negedge clk_sys);
     resets_before = backend_resets;
     accepts_before = model_accepts;
@@ -309,7 +271,7 @@ module tb_pc9821_boot0_load;
   end
 
   initial begin
-    #60_000_000;   // two frame-end waits (FRAME_CLK) and the rest
+    #60_000_000;
     $fatal(1, "TB_PC9821_BOOT0_LOAD: TIMEOUT");
   end
 

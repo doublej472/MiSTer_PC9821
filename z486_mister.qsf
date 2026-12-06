@@ -38,7 +38,7 @@ set_global_assignment -name ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_EFFORT EXTRA
 set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON
-set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON
+set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF
 set_global_assignment -name OPTIMIZATION_TECHNIQUE AREA
 set_global_assignment -name MUX_RESTRUCTURE ON
 set_global_assignment -name REMOVE_REDUNDANT_LOGIC_CELLS ON
@@ -72,7 +72,7 @@ set_global_assignment -name VERILOG_MACRO "MISTER_FB_PALETTE=1"
 # compiled every interpolator out (ascal's i_bil stuck at GND in the fit) so the menu was inert.
 # MISTER_DISABLE_ADAPTIVE drops the polyphase-adaptive branch and makes hps_io answer
 # UIO_SET_FLTNUM (0x2B) with 0b0110, so the HPS sends non-adaptive coefficients that match.
-# MISTER_DOWNSCALE_NN is deliberately NOT set: ascal.vhd:1309 computes
+# MISTER_DOWNSCALE_NN is deliberately NOT set: ascal.vhd:1309 `AND NOT DOWNSCALE_NN` computes
 # `i_bil <= i_mode(2 downto 0)/="000" AND NOT DOWNSCALE_NN`, so it forces the filter enable to 0
 # and would leave the menu inert again (it is not "nearest when downscaling").
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ADAPTIVE=1"

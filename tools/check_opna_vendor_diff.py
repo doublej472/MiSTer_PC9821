@@ -2,7 +2,7 @@
 """Hold src/opna/ and its pinned upstream together (the vendor-diff gate).
 
 src/opna/LICENSE-SCOPE.md pins PC88_MiSTer `rtl/sound/` at one commit and says every file of
-jt12/, jt49/ and jtopna.v is a byte-identical copy of it except THIRTEEN files with documented, marked
+jt12/, jt49/ and jtopna.v is a byte-identical copy of it except FOURTEEN files with documented, marked
 local changes.  This check proves that against a real checkout:
 
   * the files that differ from upstream are EXACTLY the recorded list (LOCAL_FILES below);
@@ -29,25 +29,23 @@ import sys
 import tempfile
 from pathlib import Path
 
-# The recorded list (src/opna/LICENSE-SCOPE.md, "Upstream"), relative to src/opna/.
 LOCAL_FILES = frozenset({
     "jtopna.v",
     "jt12/hdl/jt08.v",
-    "jt12/hdl/jt12_top.v",
+    "jt12/hdl/jt12_top.v",  # LOCAL CHANGE: rhythm gain, flag-reset seam (0x29 IRQ enables at the write too), ADPCM-B RAM ready, 0x27 enable and the IRQ line (XAUTO2 OPNIRQ); LOCAL PATCH: cen_nx, rst_nx
     "jt12/hdl/jt08_acc.v",
     "jt12/hdl/adpcm/jt08_adpcm_drvA.v",
     "jt12/hdl/adpcm/jt08_adpcm_acc.v",
     "jt12/hdl/adpcm/jt08_adpcm_cnt.v",
     "jt12/hdl/jt12_timers.v",
-    "jt12/hdl/jt12_mmr.v",
-    "jt12/hdl/jt12_div.v",      # LOCAL PATCH: the clock enables on the rising edge (timing)
-    "jt12/hdl/jt12_rst.v",      # LOCAL PATCH: the ADPCM reset synchroniser on the rising edge (timing)
-    "jt12/hdl/adpcm/jt08_adpcm_drvB.v",  # LOCAL FIX: BRDY stays clear after a flag reset (XE10T /OPNA2)
+    "jt12/hdl/jt12_mmr.v",  # LOCAL FIX: SSG strobe, ADPCM-B limit reset; LOCAL CHANGE: flag-reset seam; LOCAL PATCH: cen_nx
+    "jt12/hdl/jt12_div.v",
+    "jt12/hdl/jt12_rst.v",
+    "jt12/hdl/adpcm/jt08_adpcm_drvB.v",  # LOCAL FIX: BRDY after a flag reset (XE10T /OPNA2, XAUTO2 OPNK), fetch after the address moves, start latched at every 0x100 write; LOCAL CHANGE: RAM ready, CPU-fed ADPCM-B (ADPCMB2)
+    "jt12/hdl/jt12_lfo.v",  # LOCAL FIX: LFO rate (XAUTO2 AUDENV)
     "jt49/hdl/jt49.v",
 })
-VENDORED = ("jt12", "jt49", "jtopna.v")      # the vendored trees; the rest of src/opna is ours
-# A cross-reference counts (LICENSE-SCOPE.md: "marked in-file ... or cross-referenced to one"),
-# e.g. jt08_adpcm_drvA.v's "See jt08_adpcm_acc.v's local-change note".
+VENDORED = ("jt12", "jt49", "jtopna.v")
 MARKER_RE = re.compile(r"LOCAL[- ](CHANGE|FIX|PATCH)", re.I)
 SOUND = Path("rtl") / "sound"
 
@@ -92,7 +90,7 @@ def compare(up_base: Path, tree: Path, doc: Path, local: frozenset[str]) -> list
         if f not in scope and Path(f).name not in scope:
             problems.append(f"UNDOCUMENTED: {f} is not named in {doc.name}")
     n = len(local)
-    words = {10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen"}
+    words = {10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen", 14: "fourteen"}
     if f"**{words.get(n, n)}** files" not in scope:
         problems.append(f"{doc.name} does not state the recorded count ({words.get(n, n)}) of modified files")
     return problems
@@ -103,12 +101,9 @@ def selftest(tree: Path, doc: Path) -> int:
     with tempfile.TemporaryDirectory(prefix="opna-selftest-") as tmp:
         tmp = Path(tmp)
         base = tmp / "up"
-        shutil.copytree(tree, base)          # the tree as its own baseline: nothing differs yet
+        shutil.copytree(tree, base)
         t0 = tmp / "t"
-        # Baseline of the selftest: tree == upstream, so the real recorded list is "stale" everywhere.
-        # Use a list of the files that carry a marker, so the clean control passes.
         local = frozenset(LOCAL_FILES)
-        # Make the "upstream" copy differ from the tree on exactly the recorded files.
         for f in local:
             p = base / f
             p.write_bytes(p.read_bytes() + b"\n// upstream\n")

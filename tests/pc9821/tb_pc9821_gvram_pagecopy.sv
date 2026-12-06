@@ -8,70 +8,27 @@
 // window decode into the REAL pc9821_gvram client, so the seam under test is the one the
 // triage report could only name: the 0xA6 access-page write reaching the window decode, the
 // reads it steers and the writes it steers back, on the operand forms the CPU really presents.
-//
-// WHAT THE ROUTINE IS. `out 0xA6, page^1` -> 200 + 160 words read OUT of the plane window into
-// a scratch buffer at 0x5CD2 -> `out 0xA6, page` -> 360 words written BACK. Its outer loop
-// (0x62B-0x63D: `add ax,0x800` / `cmp ax,0xC000` / `jc`, then `cmp ax,0xE000` / `mov ax,0xE000`
-// / `jc`) walks ES over the four plane windows 0xA800, 0xB000, 0xB800, 0xE000 - the classic
-// PC-98 layout, and exactly the four windows pc9821_memory_map decodes. SO A FAILURE IN ONE
-// ITERATION LEAVES EXACTLY ONE PLANE STALE, and the first plane is B - blue - which is the
-// reported symptom ("the blue is missing from the bugged sprites/stuck graphics") read literally.
-//
-// THE EXPECTED VALUES ARE ARCHITECTURAL, never from this repo's RTL: both pages are pre-filled
-// with a pattern that is a pure function of (byte offset, plane, page), so the copy's outcome is
-// computable in advance. Byte-for-byte, per plane, the destination region must hold the SOURCE
-// page's pattern at the source offsets the routine computes - first 200 words from dst, then 160
-// from dst + 5 rows. A wrong page on either leg, a wrong plane window, a dropped store or a
-// byte-enable fault each changes the bytes and fails.
-//
-// THE GRCG IS NEVER ARMED, AND THAT IS THE BENCH'S LARGEST GAP (recorded 2026-10-03). The
-// routine runs with `0x7C` at its reset value, so its reads are plain plane reads and its writes
-// are plain plane writes. Farland Story, however, drives the GRCG hard - 3.3M GRCG stores against
-// 4.6M plain-write cycles in a 47.5 s in-game capture - and a copy issued while `0x7C` is left at
-// 0x80 (TDW) or 0xC0 (RMW) behaves DIFFERENTLY ON BOTH LEGS: a read with the TDW arm returns the
-// tile-compare value rather than the plane byte (`memtcr`, benched byte-exact in
-// tb_pc9821_grcg_ops section 9), and a write merges with the tile instead of storing the datum.
-// Whether the game leaves it armed across this copy is UNKNOWN without an access trace - so the
-// next bench extends this one with `out 0x7C`/`out 0x7E` before the copy, for both arms. Do not
-// read a PASS here as covering the armed case.
-//
-// BLIND SPOTS, stated: the routine's SECOND stage (0x63F onward, a different shape that copies
-// from 0x4970 + arg and beyond) is NOT run - the image stops at the plane loop's exit, where a
-// sentinel takes over, because that stage needs more of the game's data area than this bench
-// builds. The GRCG is never armed here: Farland never arms it in this routine and the report's
-// counter evidence says this game's copies are PLAIN window stores. A 32-bit operand or an
-// EGC-routed variant is not covered (Farland never arms the EGC: its only FF2 writes are num 0
-// and num 0x20, never num 2).
 module tb_pc9821_gvram_pagecopy;
 
-  // 10 ns = 100 MHz, matching pc9821_gvram_dut's SYS_CLOCK_HZ.
   reg clk = 0;
   always #5 clk = ~clk;
 
-  // The GVRAM DUT's active-HIGH reset and z486's active-LOW one. Separate because
-  // the GVRAM must be out of reset for the pre-fill, while the CPU is released after.
   reg reset       = 1'b1;
   reg reset_n_sys = 1'b0;
 
-  // ---------------- guest RAM: the program ----------------
-  localparam integer MEM_SIZE = 1 << 20;              // 1 MiB
+  localparam integer MEM_SIZE = 1 << 20;
   localparam [31:0]  MEM_MASK = MEM_SIZE - 1;
   reg [7:0] mem [0:MEM_SIZE-1];
 
-  localparam [31:0] PACK_BASE = 32'h02F8_0000;
-  // Base 0, not the direct aperture: this harness forces seg_init_ds to 0 at reset, so a guest
-  // `mov ds,ax` does not move the data base - the routine's `mov bx,[0x49C]` read 0 and every
-  // computed offset collapsed onto the raw argument (found by dumping the recorded store
-  // addresses: all four planes at window offset 0x0100 instead of 0x13C0).
+  localparam [31:0] PACK_BASE = 32'h0300_0000;
   localparam [31:0] PROG_BASE = 32'h0000_0000;
   localparam [15:0] PROG_SEG  = 16'h0000;
 
-  localparam [31:0] WIN_B = 32'h000A_8000;            // the guest B plane window
+  localparam [31:0] WIN_B = 32'h000A_8000;
   localparam [31:0] WIN_R = 32'h000B_0000;
   localparam [31:0] WIN_G = 32'h000B_8000;
-  localparam [31:0] WIN_E = 32'h000E_0000;            // the intensity window
+  localparam [31:0] WIN_E = 32'h000E_0000;
 
-  // ---------------- z486's external bus ----------------
   wire [31:2]  z_addr;
   wire  [3:0]  z_be;
   wire  [7:0]  z_burstcount;
@@ -84,30 +41,20 @@ module tb_pc9821_gvram_pagecopy;
   reg          z_resp_valid;
   reg          z_line_resp_valid;
 
-  // ---------------- the bench's own window master ----------------
-  // The plane pre-fill and the read-back drive the GVRAM client directly. z486 is
-  // in reset or halted for every one of those cycles, so the masters never overlap.
   reg         bench_valid = 1'b0, bench_write = 1'b0;
   reg  [31:0] bench_addr  = 32'd0, bench_din = 32'd0;
   reg  [3:0]  bench_be    = 4'hF;
 
-  // The CPU access page (port 0xA6), which shifts the whole aperture by one
-  // interleaved page. The guest clear runs on page 0; page 1 is the control.
   reg         access_page = 1'b0;
-  reg         done        = 1'b0;   // set by the program's sentinel write to port 0xFF
+  reg         done        = 1'b0;
 
-  // The address the plane-window decode sees. z486's own is {z_addr, 2'b00}
-  // (z486.sv's address output is 30 bits, "Physical address [31:2]").
   wire [31:0] bus_addr = bench_valid ? bench_addr : (h_valid ? h_addr : {z_addr, 2'b00});
 
-  // ---------------- the REAL map's plane-window decode ----------------
   wire        gvram_window;
   wire [1:0]  gvram_win_plane;
   wire [14:0] gvram_win_offset;
 
   // ==== DUT ====
-  // The 16-colour mode (the guest's OUT 0x6A,0x01, FF2 num 0): this bench reaches the E plane at
-  // 0xE0000-0xE7FFF, which the machine maps only in that mode (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b1;
   wire       e_plane_nc;
   pc9821_memory_map map_dut (
@@ -123,8 +70,6 @@ module tb_pc9821_gvram_pagecopy;
       .gvram_win_offset(gvram_win_offset),
       .cpu_addr(bus_addr), .cpu_addr_raw(bus_addr), .xl_low20(1'b0), .xl_peg(1'b0), .cpu_din(32'd0), .cpu_dout(), .cpu_be(4'h0),
       .cpu_burstcount(8'd1), .cpu_line_read(1'b0),
-      // The map's own responder is unused here: the bench serves ordinary RAM
-      // itself and only wants this block's plane-window decode.
       .cpu_valid(1'b0), .cpu_write(1'b0),
       .cpu_ready(), .cpu_resp_valid(),
       .mem_addr(), .mem_din(), .mem_dout(32'd0), .mem_be(),
@@ -132,25 +77,10 @@ module tb_pc9821_gvram_pagecopy;
       .mem_ready(1'b1), .mem_resp_valid(1'b0)
   );
 
-  // ---------------- the GVRAM client + GRCG ----------------
-  // ---- THE REQUEST HOLDER: the bus master's obligation, which this bench was not meeting ----
-  // z486 drops z_valid in the ACCEPT cycle of a read (it completes on `ready` and consumes the
-  // datum on the response strobe), but the GVRAM cluster's visit "owns the port from its grant
-  // until its own completion - a store's ready, a read's RESPONSE STROBE" (pc9821_gvram_share.sv,
-  // where that select is a REGISTER). pc9821_memory_subsystem.sv names the same pattern from the
-  // other side: "a bench that holds cpu_valid past the accept". Presenting z486's live pins let
-  // the request vanish before its own response: the arbiter returned to C_IDLE, never reached
-  // C_RESP2, and the CPU waited for a strobe that could never come (stall_mem + mem_servicing
-  // high, z_valid 0, gstate 0 - the trip this bench was instrumented to catch). So the request is
-  // latched on first sight and held until the completion above, exactly as the fabric does.
   reg        h_valid = 1'b0, h_write = 1'b0, h_line = 1'b0;
   reg [31:0] h_addr  = 32'd0, h_din = 32'd0;
   reg  [3:0] h_be    = 4'hF;
   wire       gv_req_seen = z_valid && !z_io && gvram_window;
-  // THE COMPLETION DIFFERS BY DIRECTION, and getting it wrong is why the hold did not help at
-  // first: pc9821_gvram_share says the visit owns the port "until its own completion - a STORE's
-  // ready, a READ's RESPONSE STROBE". Releasing a read on `ready` dropped the request before
-  // C_RESP2 could strobe, which is the very strobe the CPU is waiting for.
   wire       h_done      = h_write ? gv_cpu_ready : gv_cpu_resp_valid;
   always @(posedge clk) begin
     if (reset_n_sys == 1'b0) begin
@@ -178,7 +108,6 @@ module tb_pc9821_gvram_pagecopy;
   wire [31:0] gv_cpu_line_word;
   wire         gv_cpu_ready, gv_cpu_resp_valid, gv_cpu_line_word_valid;
 
-  // The GRCG's register port, driven by the I/O responder below.
   reg  [7:0] port_addr = 8'd0, port_din = 8'd0;
   reg        port_we   = 1'b0;
 
@@ -201,14 +130,6 @@ module tb_pc9821_gvram_pagecopy;
       .scan_line_base(15'd0), .line_rd_addr(7'd0), .line_rd_sel(1'b0),
       .line_data(), .line_sel(), .line_ready());
 
-  // ---------------- the I/O responder (the GRCG's 0x7C / 0x7E) ----------------
-  // z486 presents an I/O access as a DWORD-ALIGNED address with the operand's byte
-  // lane carried only in `be` (pc9821_system forms {z_addr, 2'b00}); pc9821_iobus
-  // steps `lane` = be's first set bit and forms the byte port as base_addr + lane
-  // (pc9821_iobus.sv:909-916, `port_addr = {base_addr[15:2], lane}`). The responder MUST do the same: without it
-  // `out 0x7E,al` (base 0x7C, lane 2) decodes as `out 0x7C,al` and every tile write
-  // lands on the mode register, so the GRCG is never armed - which is exactly the
-  // false failure this bench reported before the lane was modelled.
   reg  [1:0] io_lane;
   always_comb begin
     if      (z_be[0]) io_lane = 2'd0;
@@ -235,31 +156,21 @@ module tb_pc9821_gvram_pagecopy;
       io_resp_valid <= 1'b0;
       if (io_sel && io_ready) begin
         if (z_write) begin
-          // presented the cycle after the bus accept, as pc9821_iobus presents its
-          // device-bus write - and the access page is written in that SAME cycle, which
-          // is where pc9821_crtc puts it (5'd19: access_page <= io_din[0]). Modelling it
-          // here rather than as a bench reg is the point of this bench: the page must
-          // have arrived by the time the CPU's NEXT access reaches the window decode.
           case (io_port)
             8'h7C: begin port_we <= 1'b1; port_addr <= 8'h7C; port_din <= io_wdata; end
             8'h7E: begin port_we <= 1'b1; port_addr <= 8'h7E; port_din <= io_wdata; end
             8'hA6: access_page <= io_wdata[0];
-            8'hFF: done <= 1'b1;                  // the program's sentinel (out 0xFF,al)
+            8'hFF: done <= 1'b1;
             default: ;
           endcase
         end else begin
           io_resp_valid <= 1'b1;
-          io_dout       <= 32'hFFFF_FFFF;   // open bus
+          io_dout       <= 32'hFFFF_FFFF;
         end
       end
     end
   end
 
-  // ---------------- the RAM model (ordinary guest memory) ----------------
-  // Mirrors tb_pc98_map's external model: single-cycle ready when idle, one beat
-  // per cycle for a burst, writes applied by byte enable. The program sits in the
-  // DIRECT aperture so its fetches are single-beat too; the burst path is kept so
-  // a cacheable access would not hang.
   reg         ram_read_active    = 1'b0;
   reg  [31:0] ram_read_base      = 32'd0;
   reg   [7:0] ram_read_remaining = 8'd0;
@@ -321,15 +232,11 @@ module tb_pc9821_gvram_pagecopy;
     end
   end
 
-  // ---------------- z486's ready/data mux ----------------
   always_comb begin
     if (gv_sel_z) begin
       z_ready           = gv_cpu_ready;
       z_din             = gv_cpu_dout;
       z_resp_valid      = gv_cpu_resp_valid;
-      // The CPU's line ports are TIED OFF in the system (pc9821_system.sv's
-      // line_din(128'd0)/line_resp_valid(1'b0)): a fill is four word beats on
-      // z_resp_valid, which z486's L1 gathers. Nothing drives the line arm.
       z_line_resp_valid = 1'b0;
       z_line_din        = 128'd0;
     end else if (z_io) begin
@@ -347,7 +254,6 @@ module tb_pc9821_gvram_pagecopy;
     end
   end
 
-  // ---------------- the REAL z486 ----------------
   z486 #(
       `Z486_PC98_MAP_PARAMS
   ) cpu (
@@ -391,9 +297,6 @@ module tb_pc9821_gvram_pagecopy;
   );
 
   // ==== STIMULUS ====
-  // ---------------- the guest clear, byte for byte (FSMAIN.EXE @0xB1C) ----------------
-  // The 16-bit real-mode sequence is used verbatim, so the operand encoding -
-  // which is what decides the byte enables z486 presents - is the guest's own.
   task automatic load_program;
     begin
 mem[PROG_BASE+16'h0000] = 8'hB8;
@@ -2449,24 +2352,14 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
       mem[PROG_BASE+16'h0802] = 8'hE6;
       mem[PROG_BASE+16'h0803] = 8'hFF;
       mem[PROG_BASE+16'h0804] = 8'hF4;
-      // THE STRIDE IS PRE-LOADED INTO THE RAM MODEL, not stored by the guest program. The stub's
-      // own `mov word [0x49C],0x28` executed but the routine then read 0 from it: z486's caches
-      // are enabled, so the CPU's view and this model are not the same storage, and a store that
-      // has not drained is invisible here. Pre-loading before reset puts the value where the
-      // CPU's line fill reads it, exactly as the program bytes themselves are placed. (Reading
-      // mem[] after the run is equally unreliable for the same reason - the scratch and stack
-      // both read as zeros here even though the routine used them.)
-      mem[PROG_BASE+16'h049C] = 8'h28;   // 40, the machine's GDC pitch in words
+      mem[PROG_BASE+16'h049C] = 8'h28;
       mem[PROG_BASE+16'h049D] = 8'h00;
     end
   endtask
 
-  // ---------------- bench-side window master ----------------
   integer errors = 0;
   integer wd;
 
-  // A STRING port, not the template's [8*200-1:0] bit vector: this bench calls fail() with
-  // $sformatf results, and Verilator refuses to cast a std::string into a wide bit vector.
   task automatic fail(input string what);
     begin
       $display("FAIL %0s", what);
@@ -2535,9 +2428,6 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     end
   endtask
 
-  // Fill columns [0, FILL_COLS) of all four planes with `v`, through the plane
-  // windows, with the GRCG DISARMED and the CURRENT access page selected, so each
-  // store is a plain single-plane write of the page the guest later reads.
   localparam integer FILL_COLS = 16'h3000;
   task automatic fill_planes(input [7:0] v);
     integer c;
@@ -2551,7 +2441,6 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     end
   endtask
 
-  // Read the four planes' dword at column `off` on the CURRENT access page.
   task automatic read_planes(input [14:0] off, output [31:0] b, output [31:0] r,
                              output [31:0] g, output [31:0] e);
     begin
@@ -2562,7 +2451,6 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     end
   endtask
 
-  // ---------------- z486 reset, from the working z486 harness ----------------
   z486_pkg::seg_desc_t cs_desc;
   z486_pkg::seg_desc_t es_desc;
 
@@ -2571,12 +2459,8 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
       reset_n_sys = 1'b0;
       #30;
 
-      // A 16-bit real-mode code segment at 0xC0000: the guest's own encoding, so
-      // the operand forms (and therefore the byte enables) are the guest's.
       cs_desc = z486_pkg::seg_desc_real_mode_code(PROG_SEG);
       force cpu.seg_unit.seg_init_cs = cs_desc;
-      // ES at the B window base, so the store target is 0xA8000 even before the
-      // program's own `mov es,ax` takes effect.
       es_desc = z486_pkg::seg_desc_real_mode(16'hA800);
       force cpu.seg_unit.seg_init_es = es_desc;
       force cpu.seg_unit.seg_init_ds = z486_pkg::seg_desc_real_mode(16'h0000);
@@ -2589,9 +2473,6 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
       force cpu.ES  = 16'hA800;
       force cpu.SS  = 16'h0000;
       force cpu.EIP = 32'd0;
-      // pf_fetch_addr is the LINEAR prefetch address (prefetch.sv:98, `Next LINEAR cache-line address`), so it is
-      // CS.base + EIP, not the bare EIP (the z486 harness can pass EIP directly
-      // only because its CS base is 0).
       force cpu.prefetch_inst.pf_fetch_addr = PROG_BASE;
 
       #50;
@@ -2638,7 +2519,6 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
         $fatal(1);
       end
       $display("PHASE_CYCLES %0s: %0d", name, c);
-      // Drain posted stores before sampling.
       c = 0;
       while (c < 4000 && !cpu.memory_inst.dcache_stores_drained) begin
         @(posedge clk);
@@ -2648,20 +2528,15 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     end
   endtask
 
-  // ---------------- store-shape recording ----------------
-  // 0x4000 word stores, plus headroom; the CPU never exceeds it.
   localparam integer MAX_STORES = 1 << 16;
   integer    n_stores = 0;
   reg [31:0] st_addr [0:MAX_STORES-1];
   reg  [3:0] st_be   [0:MAX_STORES-1];
   reg [31:0] st_data [0:MAX_STORES-1];
 
-  // ---- the bus ring: what the CPU and the GVRAM actually did in the last cycles ----
-  // Added 2026-10-03 to attribute the read stall: EIP history separates "stuck" from "slow",
-  // and the per-cycle valid/ready/resp/gstate shows which side stopped speaking.
   localparam integer RING = 512;
   reg [31:0] rb_addr [0:RING-1];
-  reg  [9:0] rb_info [0:RING-1];   // {z_valid,z_write,z_ready,z_resp_valid,gv_sel_z,arb.gstate[2:0],stall_wio,io_sel}
+  reg  [9:0] rb_info [0:RING-1];
   reg [31:0] rb_eip  [0:RING-1];
   reg [15:0] rb_cs   [0:RING-1];
   integer    rb_i = 0;
@@ -2673,9 +2548,6 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     rb_cs[rb_i]   = cpu.CS;
     rb_i = (rb_i + 1) % RING;
   end
-  // ---- trip on the hang so the ring still holds the HANDSHAKE ----
-  // 400k cycles of stall means a 512-cycle ring has long since lost the read that started it.
-  // `mem_servicing` with no bus request is the signature of a response the CPU believes is
   // still coming, so dump at the FIRST long window of it and not at the timeout.
   integer  hung_cycles = 0;
   always @(posedge clk) begin
@@ -2713,8 +2585,6 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
   integer n_gvreads = 0;
   reg     st_ready_q = 1'b0;
   always @(posedge clk) begin
-    // Count the ACCEPT EDGE, not every cycle the request is presented: the holder keeps it
-    // presented until its completion, so a per-cycle test double-counts (2880 for 1440 stores).
     if (gv_sel_z && z_ready && !st_ready_q) begin
       if (!gv_write) n_gvreads = n_gvreads + 1;
       if (n_stores < MAX_STORES) begin
@@ -2727,7 +2597,6 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     st_ready_q <= gv_sel_z && z_ready;
   end
 
-  // ---------------- I/O write recording (the GRCG arming) ----------------
   localparam integer MAX_IOW = 32;
   integer   n_iow = 0;
   reg [7:0] iow_addr [0:MAX_IOW-1];
@@ -2743,14 +2612,8 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     end
   end
 
-  // ---------------- run ----------------
   integer    i;
   integer    n_pair = 0, n_other = 0;
-  // ---------------- the pattern, and where the copy must put it ----------------
-  // A pure function of (byte offset, plane, page), so the expected destination bytes are
-  // computable from the routine's arithmetic alone - never from this repo's RTL. Both pages
-  // and all four planes are filled with it, which makes a WRONG-PAGE write, a WRONG-PLANE
-  // window, a dropped store and a byte-enable fault each change the bytes that must match.
   function automatic [7:0] pat(input [15:0] off, input [2:0] pl, input pg);
     pat = ((off[7:0] * 8'd7) + (off[15:8] * 8'd13)) ^ (pl * 8'h31)
           ^ (pg ? 8'h5B : 8'h00) ^ 8'hA5;
@@ -2761,21 +2624,9 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
              pat(off + 16'd1, pl, 1'b1), pat(off + 16'd0, pl, 1'b1)};
   endfunction
 
-  // The routine's own arithmetic, at STRIDE = 40 (the machine's GDC pitch, the value its PITCH
-  // routine stores into [0x049C]), ROW = 0 and SRC = 0x100:
-  //   dst  = (0x78 - 0)*40 + 0x100 = 4800 + 256 = 5056 = 0x13C0
-  //   src1 = (0x78 - 0 + 5)*40 + 0x100 = 5000 + 256 = 5256 = 0x1488
-  // The FIRST read leg uses the same offset as the destination, so the first 400 bytes of the
-  // destination must equal the SOURCE PAGE's pattern at those same offsets.
-  // AND THE FIRST READ LEG STARTS AT THE RAW ARGUMENT: the guest's own code is
-  // `mov si,[bp+0x8]` at 0x605 - the source argument ITSELF - while only the second leg
-  // (`mov si,dx` at 0x60D) uses a computed offset, and DI (the write) uses the computed one.
-  // Reading it as "both legs computed" is what made the first four dword checks fail on all
-  // four planes: the destination was right (the stores end at 0x168C = dst + 716) and the
-  // expectation was wrong.
-  localparam [15:0] DST  = 16'h13C0;   // (0x78 - row)*stride + src  -> the write leg
-  localparam [15:0] SRC0 = 16'h0100;   // [bp+8] itself              -> the first read leg
-  localparam [15:0] SRC1 = 16'h1488;   // (0x78 - row + 5)*stride+src -> the second read leg
+  localparam [15:0] DST  = 16'h13C0;
+  localparam [15:0] SRC0 = 16'h0100;
+  localparam [15:0] SRC1 = 16'h1488;
 
   task automatic fill_page(input pg, input [31:0] win, input [2:0] pl);
     integer c;
@@ -2803,7 +2654,6 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     reset = 1'b0;
     repeat (8) @(posedge clk);
 
-    // Pre-fill BOTH pages, all four planes, with the address-dependent pattern.
     for (pl = 0; pl < 4; pl = pl + 1) begin
       case (pl)
         3'd0: win = WIN_B;
@@ -2817,20 +2667,14 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     access_page = 1'b0;
     $display("== pre-filled %0d planes x 2 pages with the pattern ==", 4);
 
-    // Did the stub's stride write land? The routine multiplies by [0x049C], so a zero there
-    // collapses every computed offset onto the raw source argument.
     $display("== guest RAM [0x049C] = 0x%04X (want 0x0028 = 40, the stub's stride write)",
              {mem[32'h0000_049D], mem[32'h0000_049C]});
-    // Did CPU RAM WRITES land at all? The stub's pushes are writes too, and the routine read its
-    // argument back as 0x100, so the stack path works - this separates "RAM writes are broken"
-    // from "this particular store is lost".
     $display("   stack words 0x7EF8..0x7EFF: %02X %02X %02X %02X %02X %02X %02X %02X",
              mem[32'h7EF8], mem[32'h7EF9], mem[32'h7EFA], mem[32'h7EFB],
              mem[32'h7EFC], mem[32'h7EFD], mem[32'h7EFE], mem[32'h7EFF]);
     $display("   (the pushes were 00/00, 00/01, 00/00, 00/00, 00/08 as words: row/page/src/row/CS/IP)");
     $display("   scratch 0x5CD2 first 4 bytes: %02X %02X %02X %02X",
              mem[32'h5CD2], mem[32'h5CD3], mem[32'h5CD4], mem[32'h5CD5]);
-    // Run the guest's own routine on the REAL CPU.
     core_reset();
     run_to_hlt("gvram_pagecopy");
 
@@ -2854,15 +2698,11 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
       fail("a `rep movsw` window store was neither a whole 16-bit word nor a merged pair");
     if (n_stores == 0)
       fail("the routine issued no window store at all - nothing reached the GVRAM route");
-    // 4 plane iterations x 360 words = 1440 words, as 16-bit stores or merged pairs.
     if (n_word + n_mrg != 2880)
       fail($sformatf("the routine issued %0d lane accepts, want 2880 (4 planes x 360 words x 2 lanes)",
                      n_word + n_mrg));
 
     // ==== CHECKS ====
-    // The destination page must hold the SOURCE page's pattern at the routine's own offsets,
-    // and the source page must be untouched - a write that landed on the wrong page shows up
-    // as page 1 no longer matching its own pattern.
     access_page = 1'b0;
     for (pl = 0; pl < 4; pl = pl + 1) begin
       case (pl)
@@ -2873,7 +2713,7 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
       endcase
       for (d = 0; d < 100; d = d + 1) begin
         bench_load(win + DST + 4*d, got);
-        want = want4(SRC0 + 4*d, pl);       // the first leg's source is the raw argument
+        want = want4(SRC0 + 4*d, pl);
         if (got !== want) begin
           fail($sformatf("plane %0d: dst[0x%04X] = %08x, want %08x (first 200 words from SRC0)",
                          pl, DST + 4*d, got, want));
@@ -2921,7 +2761,7 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
   end
 
   initial begin
-    #400_000_000;   // 400 ms: the two-page four-plane pre-fill is ~25k stores
+    #400_000_000;
     $fatal(1, "TB_PC9821_GVRAM_PAGECOPY: TIMEOUT");
   end
 

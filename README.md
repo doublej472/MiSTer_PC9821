@@ -18,10 +18,11 @@ Each line links to the details.
 - **Graphics**: text with ANK and JIS kanji, 640x400 8/16-colour graphics, the GDC drawing
   commands, GRCG and EGC, PEGC 256-colour display at 640x400 and 640x480, the 31 kHz mode
   ([graphics](docs/user/hardware.md#graphics)).
-- **Sound**: the PC-9801-86 board (YM2608 OPNA: FM, SSG, rhythm, ADPCM; and its PCM), the beeper
+- **Sound**: the PC-9801-86 board (YM2608 OPNA: FM, SSG, rhythm, ADPCM; and its PCM) or the Speak
+  Board (the same YM2608 with ADPCM sample RAM), the beeper
   and CD audio, each with its own level ([sound](docs/user/hardware.md#sound)).
-- **MIDI**: an MPU-PC98II interface played through MiSTer's MidiLink: software synths, a USB MIDI
-  device or the network ([MIDI](docs/user/hardware.md#midi)).
+- **MIDI**: an MPU-PC98II interface played through MiSTer's MidiLink (software synths, a USB MIDI
+  device or the network) or an MT32-Pi on the user port ([MIDI](docs/user/hardware.md#midi)).
 - **Storage**: an IDE hard disk, an ATAPI CD-ROM drive with CD audio (or a second hard disk in its
   place) and two floppy drives, from raw, HDI, VHD, D88, HDM, FDI, ISO and PCD images
   ([storage](docs/user/hardware.md#storage), [formats](docs/user/images.md#formats)).
@@ -112,10 +113,9 @@ with the setup each one needs.
 | [DOS and Windows 95](docs/user/dos-windows.md) | `FORMAT`, `CONFIG.SYS`, drivers, Windows 95 |
 | [Keyboard, mouse and joypad](docs/user/input.md) | the key table for both layouts |
 | [Hardware](docs/user/hardware.md) | the emulated hardware in detail, MIDI, video output, LEDs |
-| [All documentation](docs/README.md) | the index, including the contributor docs |
+| [All documentation](docs/README.md) | the index of every document |
 
-Contributors start at [`AGENTS.md`](AGENTS.md): the repository layout, the build, the tests and
-testing on a real MiSTer.
+Building the core or working on it: see [`AGENTS.md`](AGENTS.md).
 
 ## Licensing
 

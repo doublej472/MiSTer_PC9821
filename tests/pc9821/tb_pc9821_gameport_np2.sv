@@ -2,36 +2,18 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GAMEPORT_NP2: an INDEPENDENT differential of the game port against NP2kai cbus/board118.c, the PRIMARY reference, and NOT against the module's own bench: the -118's eight addresses 0x1480-0x1487 and no neighbour, the byte's bits 4..7 = A/B/X/Y active low and bits 0/1 the two axis one-shots, and the whole byte again against a direct port of ao486's joystick.v read expression (with this core's one-term disable-mask correction), which is where the module's fields come from. In every single-stick configuration NP2kai can model, the byte is BIT-FOR-BIT its board118.c:341 transform of the pad, at power-up, the instant after a trigger, and after the axes have run out. It records, one named DIVERGENCE line each, the four remaining places the core and NP2kai disagree - the axis one-shot length (IBM 22..1022 ticks against NP2kai's own clkmax/1430 ~= 0.7 ms), the live second-stick bits 2/3 and 6/7 the OSD default leaves enabled, the no-pad 0xF0 where NP2kai answers 0xFF, and the pad's 3rd/4th buttons not merged onto OPNA register 0x0E's two switch lines - and none of them is asserted, because none is an RTL defect. The fifth divergence, a disabled stick 1's buttons 3/4 leaking in 4-button mode, WAS a latent RTL defect: it is FIXED in pc9821_gameport and case 5d now asserts the disabled stick reads absent.
-//
-// ---- the references, and the exact transform ----
-// NP2kai cbus/board118.c:816-822 attaches gameport_o1480/gameport_i1480 to 0x1480..0x1487
-// and no other port; :333-367 is the trigger, :369-458 the sample, and :341 is the byte
-//   ((joyflag >> 2) & 0x30) | ((joyflag << 2) & 0xc0) | 0x0f
-// with the pad's own joymng byte (sdl/joymng.c, JOY1BTN default {1,2,5,6}) putting A at
-// joyflag bit 6, B at 7, X at 4 and Y at 5 -- so the transform lands A,B,X,Y on read bits
-// 4..7 in order, and the trigger sets bits 0..3 to 1 (:341's `| 0x0f`). NP2kai clears only
-// bits 0/1, by elapsed time against a per-direction threshold (:429-446): UP/LEFT -> near
-// zero (clkmax/100), DOWN/RIGHT -> near full (clkmax - clkmax/100), otherwise clkmax/2, with
-// clkmax = baseclock*maxmultiple/1430 ~= 0.7 ms (:395,:407). It returns 0xFF outright with
-// no joystick available (:383-386), and its untriggered power-up gameport_joyflag is 0x00
-// (:312), so an untriggered read has bits 0..3 = 0.
-//
-// The module under test is driven as a single stick exactly the way z486_mister.sv drives it:
-// joystick_0[3:0] = up/down/left/right, [4]/[5]/[6]/[7] = A/B/X/Y (ao486.sv:755-790).
 
 `default_nettype none
 
 module tb_pc9821_gameport_np2;
   reg clk = 0;
-  always #10 clk = ~clk;        // 50 MHz, the rate the module's parameters assume
+  always #10 clk = ~clk;
 
   // ==== DUT ====
-  // The card's claim, decoded the way pc9821_system decodes it.
   reg  [15:0] addr = 16'd0;
   wire gameport_cs;
   pc9821_device_select #(.GAMEPORT_118(1)) select_dut (.addr(addr), .gameport_cs(gameport_cs));
 
-  // The device bus strobes, one clk each exactly as pc9821_iobus's S_BYTE issues them.
   reg         reset = 1;
   reg         io_wr = 0, io_rd = 0;
   wire [7:0]  io_dout;
@@ -48,16 +30,16 @@ module tb_pc9821_gameport_np2;
     .switch_lines(switch_lines)
   );
 
-  integer errors = 0;         // a required check failed
+  integer errors = 0;
   integer divergences = 0;    // an NP2kai disagreement, reported and NOT asserted
   integer checks = 0;
 
   // NP2kai's game-port constants, in 1.1 us ticks: clkmax = baseclock*maxmultiple/1430.
   // At 66 MHz that is 46154 CPU clk = 699 us = 636 ticks; MGN2 = clkmax/100.
   localparam integer NP2_CLKMAX = 636;
-  localparam integer NP2_MGN2   = NP2_CLKMAX / 100;         // 6
-  localparam integer NP2_MID    = NP2_CLKMAX / 2;           // 318
-  localparam integer NP2_FAR    = NP2_CLKMAX - NP2_MGN2;    // 630
+  localparam integer NP2_MGN2   = NP2_CLKMAX / 100;
+  localparam integer NP2_MID    = NP2_CLKMAX / 2;
+  localparam integer NP2_FAR    = NP2_CLKMAX - NP2_MGN2;
 
   // ==== STIMULUS ====
   task automatic fail(input [8*96-1:0] message);
@@ -74,8 +56,6 @@ module tb_pc9821_gameport_np2;
     end
   endtask
 
-  // A trigger: settle the shared discharge rotator on the current position for a full four
-  // clk (the module keeps ONE chain time-shared over four axes), then one io_wr.
   task automatic trigger;
     begin
       repeat (4) @(posedge clk);
@@ -91,7 +71,6 @@ module tb_pc9821_gameport_np2;
     end
   endtask
 
-  // Wait until all four one-shots have run out.
   task automatic discharge;
     integer guard;
     begin
@@ -103,10 +82,6 @@ module tb_pc9821_gameport_np2;
     end
   endtask
 
-  // A direct port of ao486's read expression, with the one-term disable-mask correction
-  // this core carries: in 4-button mode bits 6/7 are stick 1's, so the
-  // mask there follows dis[0] and not ao486's dis[1]. Over an idle (all-zero) axis state
-  // the byte is a pure function of the fields, so this checks the WHOLE byte function.
   task automatic ao486_byte(input [1:0] d, m, input [7:0] d1, d2,
                             input [3:0] ax, output [7:0] b);
     reg [7:0] but;
@@ -136,10 +111,10 @@ module tb_pc9821_gameport_np2;
       if (down)  np2_joyflag[1] = 1'b0;
       if (left)  np2_joyflag[2] = 1'b0;
       if (right) np2_joyflag[3] = 1'b0;
-      if (b3)    np2_joyflag[4] = 1'b0;   // X
-      if (b4)    np2_joyflag[5] = 1'b0;   // Y
-      if (b1)    np2_joyflag[6] = 1'b0;   // A
-      if (b2)    np2_joyflag[7] = 1'b0;   // B
+      if (b3)    np2_joyflag[4] = 1'b0;
+      if (b4)    np2_joyflag[5] = 1'b0;
+      if (b1)    np2_joyflag[6] = 1'b0;
+      if (b2)    np2_joyflag[7] = 1'b0;
     end
   endfunction
 
@@ -151,17 +126,16 @@ module tb_pc9821_gameport_np2;
       r = ((jf >> 2) & 8'h30) | ((jf << 2) & 8'hC0) |
           (triggered ? 8'h0F : 8'h00);
       tx = NP2_MID; ty = NP2_MID;
-      if (jf_base[0] == 1'b0) ty = NP2_MGN2;   // UP
-      if (jf_base[1] == 1'b0) ty = NP2_FAR;    // DOWN
-      if (jf_base[2] == 1'b0) tx = NP2_MGN2;   // LEFT
-      if (jf_base[3] == 1'b0) tx = NP2_FAR;    // RIGHT
+      if (jf_base[0] == 1'b0) ty = NP2_MGN2;
+      if (jf_base[1] == 1'b0) ty = NP2_FAR;
+      if (jf_base[2] == 1'b0) tx = NP2_MGN2;
+      if (jf_base[3] == 1'b0) tx = NP2_FAR;
       if (elapsed >= tx) r[0] = 1'b0;
       if (elapsed >= ty) r[1] = 1'b0;
       np2_read = r;
     end
   endfunction
 
-  // dig_1 bits: 0 R, 1 L, 2 D, 3 U, 4 A, 5 B, 6 X, 7 Y.
   function automatic [7:0] np2_pad(input [7:0] d1);
     begin
       np2_pad = np2_joyflag(d1[3], d1[2], d1[1], d1[0], d1[4], d1[5], d1[6], d1[7]);
@@ -189,10 +163,6 @@ module tb_pc9821_gameport_np2;
       end
     end
 
-    // ---- 2. the whole byte function against ao486's expression (corrected mask) -----
-    // The module's fields are ao486's; an idle axis state (no trigger) makes the byte a pure
-    // function of {dis, mode, dig_1, dig_2}, which this sweeps 16k times. The mask it
-    // compares against carries this core's one-term fix: a disabled stick 1 masks 6/7 too.
     for (d = 0; d < 4; d = d + 1) begin
       for (m = 0; m < 4; m = m + 1) begin
         for (i = 0; i < 256; i = i + 1) begin
@@ -233,8 +203,6 @@ module tb_pc9821_gameport_np2;
       end
     end
 
-    // 3b. the instant after a trigger every one of bits 0..3 is 1 (:341's `| 0x0f`). Each
-    // trigger reloads all four counters, so no discharge is needed between combinations.
     for (i = 0; i < 256; i = i + 1) begin
       dig_1 = {6'd0, i[7:0]};
       trigger;
@@ -248,8 +216,6 @@ module tb_pc9821_gameport_np2;
       end
     end
 
-    // 3b'. the DEFAULT OSD shape, 2 buttons and both sticks: a 2-button pad's A/B land in
-    // bits 4/5 and nothing else is pressed, which is the byte every game actually reads.
     mode = 2'd0;
     for (i = 0; i < 4; i = i + 1) begin
       dig_1 = {8'd0, i[1:0], 4'd0};
@@ -306,16 +272,12 @@ module tb_pc9821_gameport_np2;
     end
     dig_1 = 14'd0; #1;
 
-    // ---- 5. the DIVERGENCES, reported and not asserted ------------------------------
-    // 5a-5c and 5e are the places the core and NP2kai genuinely answer differently; none is an
-    // RTL defect, so a fix would be a decision rather than a repair. 5d is the exception: a
-    // FIXED defect, so it is an asserted check, not a divergence.
 
     // 5a. the axis one-shot's length. NP2kai's full scale is clkmax ~= 0.7 ms and its near
     // end clkmax/100 ~= 7 us; this core's is the IBM formula 24.2 us..1.124 ms. A game that
     // measures the axis reads a longer number here than on NP2kai.
     dis = 2'b00; mode = 2'd0; dig_2 = 14'd0; ana_1 = 16'd0; timed = 2'd0;
-    dig_1 = 14'b0000_0000_0000_0010;    // left: X near end
+    dig_1 = 14'b0000_0000_0000_0010;
     repeat (4) @(posedge clk);
     trigger;
     begin : near_measure
@@ -326,7 +288,7 @@ module tb_pc9821_gameport_np2;
       end
       tx_lo = c;
     end
-    dig_1 = 14'd0;                      // centre
+    dig_1 = 14'd0;
     repeat (4) @(posedge clk);
     trigger;
     begin : mid_measure
@@ -337,7 +299,7 @@ module tb_pc9821_gameport_np2;
       end
       tx_mid = c;
     end
-    dig_1 = 14'b0000_0000_0000_0001;    // right: X far end
+    dig_1 = 14'b0000_0000_0000_0001;
     repeat (4) @(posedge clk);
     trigger;
     begin : far_measure
@@ -359,7 +321,7 @@ module tb_pc9821_gameport_np2;
     discharge;
 
     // 5b. the second stick. The OSD declares no joystick entry, so joystick_dis is 0 and
-    // BOTH sticks are enabled (pc9821_gameport.sv:33, `dis = 2'b00 (both sticks present)`): bits 2/3 are stick 2's live axes, which
+    // BOTH sticks are enabled (pc9821_gameport.sv:17, `input  wire  [1:0] dis,`, all clear): bits 2/3 are stick 2's live axes, which
     // run down, where NP2kai - which models one pad - latches 2/3 to 1 and never clears them.
     dis = 2'b00; mode = 2'd0; dig_1 = 14'd0; dig_2 = 14'd0;
     trigger;
@@ -377,10 +339,6 @@ module tb_pc9821_gameport_np2;
     if (io_dout !== 8'hFF)
       diverge("no joystick: core's default dis=2'b00 answers an idle enabled stick; NP2kai board118.c:383-386 answers 0xFF with no joystick available");
 
-    // 5d. a disabled stick in 4-button mode. FIXED: dis=2'b01 disables
-    // stick 1, and in 4-button mode bits 6/7 are stick 1's buttons 3/4, so the mask now
-    // covers them and the disabled stick reads absent (NP2kai's 0xFF for no pad,
-    // board118.c:383-386, and the module's dis contract). On the pre-fix RTL bit 6 read 0.
     dis = 2'b01; mode = 2'd1; dig_1 = 14'b0000_0000_0100_0000; dig_2 = 14'd0; #1;
     checks = checks + 1;
     if (io_dout[6] !== 1'b1)
@@ -404,7 +362,6 @@ module tb_pc9821_gameport_np2;
     else $fatal(1, "TB_PC9821_GAMEPORT_NP2: FAIL (%0d errors)", errors);
   end
 
-  // A bench that stops making progress names itself instead of hanging the runner.
   initial begin
     #200_000_000;
     $fatal(1, "TB_PC9821_GAMEPORT_NP2: TIMEOUT");

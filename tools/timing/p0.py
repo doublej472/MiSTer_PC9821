@@ -1,8 +1,6 @@
 #!/usr/bin/env python3
 """The shared platform-decode prefix P0: every endpoint whose worst path starts at the CPU's
-bus_unit ext_addr_r (gated-clock register) and crosses the memory map (peg_high / bios_top /
-eff_addr / mapper). usage: p0.py ENDS_RPT...  -> per fit: P0 endpoints by cone, the WNS without
-P0 endpoints, and the slack of ext_addr_r's own D input (the CPU side of the same budget)."""
+bus_unit ext_addr_r and crosses the memory map. usage: p0.py ENDS_RPT..."""
 import sys, re, collections
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 import census as c
@@ -12,7 +10,6 @@ for fn in sys.argv[1:]:
     rest = [p for p in ps if not c.is_p0(p)]
     byc = collections.Counter(p['cone'] for p in p0 if p['slack'] <= w + 1.0)
     d = [p for p in ps if 'bus_unit_inst|ext_addr_r' in p['to']]
-    # time from the ext_addr_r launch to the first node leaving the memory map (the decode cost)
     dec = []
     for p in p0[:50]:
         t0 = p['chain'][0][0]; last = None

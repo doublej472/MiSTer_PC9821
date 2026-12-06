@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 # The CPU-throttle tier: the throttle guest (tests/pc9821/throttle_guest.s) through the real
 # CPU, the gated-clock bridge, memory and I/O at Full, 8 MHz and 1 MHz.
-#
 #   bash tests/pc9821/run_throttle.sh                 build and run (TB_PC9821_THROTTLE: PASS)
 #   bash tests/pc9821/run_throttle.sh --compile-only  elaborate the tier only, no run
-#
-# Like the boot tier it is outside `tools/bench.py --all` (it builds the real z486), so
-# run_integrated_build.sh compiles it to catch a hierarchy rename.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
@@ -31,7 +27,6 @@ source tests/pc9821/z486_rtl.sh
 RTL=("${PC9821_Z486_RTL[@]}" tests/pc9821/tb_pc9821_throttle.sv \
      tests/pc9821/sdram_backend_model.sv)
 
-# Bounded on purpose, not -j 0: the same variable and default as run_boot.sh.
 verilator --binary --timing -j "${VERILATOR_JOBS:-8}" -O2 -Wall -Wno-fatal \
   -Wno-PINMISSING -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
   -Wno-SYNCASYNCNET \

@@ -45,7 +45,7 @@ def lane_container_mounts(mine: str) -> list[str] | None:
     """The mount sources of the lane's running containers (None: cannot tell)."""
     if not mine:
         return []
-    star = mine == "*"     # every running container of the runtime, whoever started it
+    star = mine == "*"
     runtime = os.environ.get("CONTAINER_RUNTIME", "podman")
     try:
         ids = subprocess.run([runtime, "ps", "-q"], capture_output=True, text=True,
@@ -72,7 +72,7 @@ def lane_total(d: Path, mine: str) -> tuple[int, int, int]:
             pass
     mounts = lane_container_mounts(mine)
     if mounts is None:
-        return 10 ** 6, len(live), 10 ** 6       # cannot tell: no room
+        return 10 ** 6, len(live), 10 ** 6
     uncovered = sum(1 for m in mounts
                     if not any(src.startswith(pp) or src + "/" == pp
                                for src in m.split() for pp in paths))
@@ -108,9 +108,6 @@ def try_acquire(d: Path, n: int, label: str, pid: int, mine: str,
             p = d / f"slot{i:02d}"
             if p.exists():
                 continue
-            # The token makes a release exact: a finished job's slot can be reclaimed (dead
-            # pid) and its NAME reused by another job before the owner releases it, so a
-            # release must only ever delete the record it wrote.
             p.write_text(json.dumps({"pid": pid, "label": label, "since": int(time.time()),
                                      "path": str(path) if path else "",
                                      "token": f"{os.getpid()}-{time.time_ns()}"}))

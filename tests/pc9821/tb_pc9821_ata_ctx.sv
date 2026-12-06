@@ -2,16 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // The ATA's transfer context reaches the stall record's new ALB and ASE fields end to end: ALB is current_lba, the LBA the in-flight or last READ SECTORS started at, and it names the sector a transfer stopped on; ASE packs the task file's {sector_count, error_reg} high half first, so it reads 0101 at reset (the error register's 0x01 diagnostic value), 0400 while a 4-sector read of LBA 0x00123456 runs, and 0404 when the block engine fails that read - error_reg 0x04 ABRT (abort_command, NP2kai cmdabort's 0x41 class) with abort reason 1 (block engine error) in the ATA word above - which is the pair a capture needs to tell 'the guest never issued a command' from 'our own block engine failed'.
-//
-// WHY IT EXISTS. The stall record already carried the ATA's state byte and its
-// command word (A and ATA: aborts, last command, commands, abort reason), but NOT the
-// question a failed transfer actually asks: WHICH sector, and WHAT the error register
-// says. A capture of a wedged card could show "one abort, reason 2" and
-// nothing about where. These two fields close that, pinned here from the task file to
-// the record bytes.
-//
-// The record indices are read BY INDEX - ALB_DIG0 is held to the formatter's ROM by
-// tools/check_telemetry_contract.py, the coordinate class tb_pc9821_io_trace guards.
 
 module tb_pc9821_ata_ctx;
 
@@ -37,12 +27,10 @@ module tb_pc9821_ata_ctx;
   wire [7:0] dbg_state;
   wire [31:0] dbg_cmd;
 
-  // The two taps this bench exists for.
   wire [31:0] ata_dbg_lba;
   wire [15:0] ata_dbg_sec;
 
   pc9821_ata dut (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk), .rst_n(rst_n),
       .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din),
@@ -57,8 +45,6 @@ module tb_pc9821_ata_ctx;
       .dbg_lba(ata_dbg_lba), .dbg_sec(ata_dbg_sec)
   );
 
-  // The watchdog formatter fed the ATA taps; everything else is zero (other benches'
-  // subjects). Snapshot exactly as pc9821_dbg_record's report accept.
   reg        msg_snap = 0;
   reg [15:0] msg_idx = 0;
   wire [7:0] msg_ch;
@@ -86,11 +72,9 @@ module tb_pc9821_ata_ctx;
       .ch(msg_ch)
   );
 
-  // The record indices of the two fields' FIRST digit in the 351-byte record.
   localparam [15:0] ALB_DIG0 = 16'd327;
   localparam [15:0] ASE_DIG0 = 16'd340;
 
-  // The bound: a stuck DUT cannot outlast this.
   initial begin
     #2_000_000;
     $fatal(1, "TB_PC9821_ATA_CTX: TIMEOUT (no verdict reached)");
@@ -150,7 +134,6 @@ module tb_pc9821_ata_ctx;
     rst_n = 1;
     repeat (4) @(negedge clk);
 
-    // CHK-0: the labels are where the contract puts them.
     expect_lit(16'd322, " ",  "ALB label");
     expect_lit(16'd323, "A",  "ALB label");
     expect_lit(16'd324, "L",  "ALB label");
@@ -162,35 +145,22 @@ module tb_pc9821_ata_ctx;
     expect_lit(16'd338, "E",  "ASE label");
     expect_lit(16'd339, "=",  "ASE label");
 
-    // CHK-1: RESET. current_lba is 0 (no transfer ever), sector_count resets to 1 and
-    // the error register to its 0x01 diagnostic value - so ASE reads 0101 and a zero
-    // ALB is "nothing has run", not "a transfer at LBA 0".
     snap;
     expect_field(ALB_DIG0, 8, 32'h00000000, "reset: current_lba");
     expect_field(ASE_DIG0, 4, 32'h0101, "reset: {sector_count, error_reg}");
 
-    // CHK-2: A RUNNING 4-SECTOR READ OF LBA 0x00123456. The bank select makes the
-    // device present (bit 0 is the connection test), the task file carries the LBA in
-    // its four registers (drive_head[6] selects LBA mode), and READ SECTORS 0x20
-    // latches current_lba and asks the block engine. The record must name the sector:
-    // ALB=00123456 with ASE=0400 (four sectors owed, no error).
-    write_byte(16'h0432, 8'h00);          // select the built-in IDE bank
-    write_byte(16'h0644, 8'h04);          // sector_count = 4
-    write_byte(16'h0646, 8'h56);          // sector_number (LBA 7:0)
-    write_byte(16'h0648, 8'h34);          // cylinder_low  (LBA 15:8)
-    write_byte(16'h064A, 8'h12);          // cylinder_high (LBA 23:16)
-    write_byte(16'h064C, 8'h40);          // drive_head: LBA mode, LBA 27:24 = 0
-    write_byte(16'h064E, 8'h20);          // READ SECTORS
+    write_byte(16'h0432, 8'h00);
+    write_byte(16'h0644, 8'h04);
+    write_byte(16'h0646, 8'h56);
+    write_byte(16'h0648, 8'h34);
+    write_byte(16'h064A, 8'h12);
+    write_byte(16'h064C, 8'h40);
+    write_byte(16'h064E, 8'h20);
     repeat (3) @(negedge clk);
     snap;
     expect_field(ALB_DIG0, 8, 32'h00123456, "read running: current_lba");
     expect_field(ASE_DIG0, 4, 32'h0400, "read running: {sector_count, error_reg}");
 
-    // CHK-3: THE BLOCK ENGINE FAILS THE READ. block_done with block_error is the
-    // adapter's failure answer (X_WAIT_BLOCK -> abort_command reason 1): the error
-    // register takes 0x04 ABRT and the abort reason lands in the ATA word (already
-    // pinned by tb_pc9821_ata_dbg). ALB keeps naming the sector that failed and ASE
-    // reads 0404 - the pair that says "our own block engine failed HERE".
     @(negedge clk); block_done = 1; block_error = 1;
     @(negedge clk); block_done = 0; block_error = 0;
     repeat (2) @(negedge clk);

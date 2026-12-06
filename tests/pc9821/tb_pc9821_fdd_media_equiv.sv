@@ -1,12 +1,8 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The floppy medium's accept-time raw offset (FD-a: the raw image's ((C*2+H)*sects + R-1) << (7+N) formed from the request's live fields and the accepting drive's geometry and latched on the accept edge, instead of formed from the request latches inside ST_SEEK) is cycle-for-cycle identical to the pre-change module (pc9821_fdd_media_ref.sv, the module as of ad9ed84c): over random raw images of every NP2kai size row and a D88 image on both drives, random READ DATA / READ ID / WRITE / FORMAT requests with in-range and out-of-range C/H/R/N, requests for an empty drive, remounts and ejects landing mid-request, aborts, read-only mounts, failed and slow block fetches and core resets, every output (the block request, LBA, slot and write flag, the write-back read data, present/writeprotect/chg, ready/rdy/hdrv/err, dout and the READ ID answer) matches on every clk cycle.
+// The floppy medium's accept-time raw offset (FD-a: the raw image's ((C*2+H)*sects + R-1) << (7+N) formed from the request's live fields and the accepting drive's geometry and latched on the accept edge, instead of formed from the request latches inside ST_SEEK) is cycle-for-cycle identical to the pre-change module (pc9821_fdd_media_ref.sv, the module as of ad9ed84c): over random raw images of every NP2kai size row and a D88 image on both drives, random READ DATA / READ ID / WRITE / FORMAT requests (a FORMAT on the raw images only: the D88 track rebuild is tb_pc9821_fdd_format_d88's) with in-range and out-of-range C/H/R/N, requests for an empty drive, remounts and ejects landing mid-request, aborts, read-only mounts, failed and slow block fetches and core resets, every output (the block request, LBA, slot and write flag, the write-back read data, present/writeprotect/chg, ready/rdy/hdrv/err, dout and the READ ID answer) matches on every clk cycle.
 
-// The reference is the pre-change TEXT, not a model of the hardware: this bench proves the
-// restructure did not change behaviour. The medium's behaviour itself is pinned by
-// tb_pc9821_fdd_media_d88 / _width / _change (NP2kai's fdd_xdf.c rows and d88 layout); the
-// offset arithmetic alone is proven equal for every input by tools/equiv/fdd_raw_off.sv.
 
 `define PAT(s, a) (((a) * 13 + ((a) >> 9) * 5 + (s) * 101 + 7) & 8'hFF)
 
@@ -54,9 +50,6 @@ module tb_pc9821_fdd_media_equiv;
                        r_blk_req_lba, r_blk_rd_data, r_present, r_writeprotect, r_chg,
                        r_dout, r_hdr_r, r_hdr_n, r_hdr_sects};
 
-  // ==== the two images: raw bodies (a pattern of the offset) or one synthetic D88 ====
-  // D88: 2HD, 160 tracks of 8 sectors of 1024 bytes; track t at 688 + t*8320, each sector a
-  // 16-byte _D88SEC header {C, H, R, N, nsec(2), mfm, del, stat, rsv(5), size(2)} + data.
   localparam [31:0] D88_TRK = 32'd8320, D88_SIZE = 32'd688 + 32'd160 * 32'd8320;
   reg        is_d88 [0:1];
   reg [31:0] isz    [0:1];
@@ -84,7 +77,6 @@ module tb_pc9821_fdd_media_equiv;
     end
   endfunction
 
-  // ==== the block backend (pc9821_block_share's B side, abstracted) ====
   integer seed = 4242;
   integer fills = 0, wbs = 0, fails = 0;
   reg [15:0] b_lba; reg b_slot, b_wr;
@@ -155,7 +147,7 @@ module tb_pc9821_fdd_media_equiv;
       endcase
       if (is_d88[s]) isz[s] = D88_SIZE;
       else if (k <= 10) isz[s] = g_t[s] * g_s[s] * (32'd128 << g_n[s]);
-      else isz[s] = 32'd1000 + k;   // no format
+      else isz[s] = 32'd1000 + k;
     end
   endtask
 
@@ -181,10 +173,11 @@ module tb_pc9821_fdd_media_equiv;
       s = {$random(seed)} % 2;
       unit = s;
       req_wr = (({$random(seed)} % 3) == 0);
-      req_hdr = (({$random(seed)} % 5) == 0);
-      if (({$random(seed)} % 8) == 0) begin   // anything
+      // a D88 FORMAT rebuilds the track (tb_pc9821_fdd_format_d88), which the reference refuses
+      req_hdr = (({$random(seed)} % 5) == 0) && !(req_wr && is_d88[s]);
+      if (({$random(seed)} % 8) == 0) begin
         req_c = $random(seed); req_h = $random(seed); req_r = $random(seed); req_n = $random(seed);
-      end else begin                               // mostly in range for the mounted geometry
+      end else begin
         req_c = {$random(seed)} % (g_t[s] / 2 + 1); req_h = {$random(seed)} % 2;
         req_r = 1 + {$random(seed)} % (g_s[s] + 1); req_n = g_n[s];
       end
@@ -199,7 +192,7 @@ module tb_pc9821_fdd_media_equiv;
           @(negedge clk); adv = 0;
         end else @(negedge clk);
         if ((({$random(seed)} % 20000) == 0)) begin abort = 1; @(negedge clk); abort = 0; aborts = aborts + 1; end
-        if ((({$random(seed)} % 40000) == 0)) mount({$random(seed)} % 2);   // a remount mid-request
+        if ((({$random(seed)} % 40000) == 0)) mount({$random(seed)} % 2);
         n = n + 1;
       end
       if (d_hdrv) hdrvs = hdrvs + 1;

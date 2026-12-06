@@ -41,7 +41,7 @@ are runtime inputs the user supplies.
 | `docs/probes/` | raw captures from a real Xe10: the source of the hardware facts benches assert |
 | `todo/`, `TODO.md` | the open-work list, one file per theme; `TODO.md` is the index |
 
-The repo root holds only `README.md`, `AGENTS.md`, `TODO.md`, `LICENSE`, `NOTICE` and the build
+The repo root holds only `README.md`, `AGENTS.md`, `TODO.md`, `LICENSE`, `NOTICE`, `LICENSES/` (the GPL-2 text NOTICE part 2 names) and the build
 files (`Makefile`, `build_profile.py`, the Quartus project, the top level, `backend.qip` and
 `z486_mister.clk_sys_top_setup.tcl`, a minimal STA session). Build
 output goes under `.build/` (Quartus, scratch) or `tests/pc9821/build/` (Verilator); both are
@@ -91,7 +91,7 @@ Each line is binding; the linked section carries the rule in full.
   ports return, not only what writes do.
 - **One clamp at the authentic junction** in the audio sum ([policies](docs/policies.md#the-rules-that-bind-every-change)).
 - **A knob that changes constants is a compile-time parameter, not a runtime mux** ([policies](docs/policies.md#the-rules-that-bind-every-change)).
-- **Comments carry hardware facts**, cited; a `file:NNN` citation quotes its target ([policies](docs/policies.md#the-rules-that-bind-every-change)).
+- **Comments only carry external facts** (captures, references, datasheets), cited and short; the code says the rest; a `file:NNN` citation quotes its target ([policies](docs/policies.md#the-rules-that-bind-every-change)).
 - **Latency and performance trades are raised, not decided by a contributor** ([policies](docs/policies.md#the-rules-that-bind-every-change)).
 - **The boot golden is a canary, not a constant** (`CYCLES used=1706091`; [policies](docs/policies.md#the-rules-that-bind-every-change)).
 - **Generated files: fix the generator, then regenerate** ([policies](docs/policies.md#the-rules-that-bind-every-change)).
@@ -103,8 +103,10 @@ Each line is binding; the linked section carries the rule in full.
   way before.
 - **No AI co-author attribution.** Commits carry no `Co-Authored-By:` trailer (or any other
   attribution) naming an AI model or agent; the human who commits is the author.
-- **Never reduce performance to meet timing**, nor add guest-visible latency ([policies](docs/policies.md#performance-latency-and-area-policy)).
+- **Never reduce performance to meet timing**, nor add guest-visible latency, outside a trade the maintainer decides ([policies](docs/policies.md#performance-latency-and-area-policy)).
 - **README is user-only; wording is neutral** ([policies](docs/policies.md#documentation-and-wording)).
+- **Docs state the current design, not its history**: no dated decisions, no "was X, now Y", no
+  who-decided-when; git history holds that ([policies](docs/policies.md#documentation-and-wording)).
 - **Defaults favour running software**: an OSD default is the value that runs the most programs
   and games, not merely one machine's factory setting ([policies](docs/policies.md#fixed-design-decisions)).
 - **Fixed design decisions** are not reopened by a change ([policies](docs/policies.md#fixed-design-decisions)).
@@ -114,11 +116,11 @@ Each line is binding; the linked section carries the rule in full.
 
 ### Frozen and vendored trees
 
-- `sys/` is byte-identical to Template_MiSTer (upstream commit 76dd8f5, the one NOTICE part 2
+- `sys/` is byte-identical to Template_MiSTer (upstream commit d6324f2, the one NOTICE part 2
   records; a sync is a verbatim `cp -r` of upstream `sys/` and moves both records). Never edit
   it; report bugs upstream.
 - `src/opna/` (jt12/jt49/jt08) is vendored from PC88_MiSTer at the commit
-  `src/opna/LICENSE-SCOPE.md` pins (`tools/check_opna_vendor_diff.py --upstream <checkout>` proves the thirteen recorded deltas). Do not refactor it. A change is a marked, reference-backed
+  `src/opna/LICENSE-SCOPE.md` pins (`tools/check_opna_vendor_diff.py --upstream <checkout>` proves the fourteen recorded deltas). Do not refactor it. A change is a marked, reference-backed
   `LOCAL CHANGE`/`LOCAL FIX`/`LOCAL PATCH` block added to that file's list of local changes, so a
   diff against the pinned upstream reports exactly that list.
 
@@ -140,10 +142,10 @@ must land here first is a marked `LOCAL PATCH (PC-9821 core)` block plus a numbe
 map, and it is owed to the fork. `tools/check_z486_patch_diff.py --upstream <fork checkout at the
 vendored commit>` (or `$Z486_UPSTREAM`) proves the tree matches the map; without a baseline it
 prints a loud SKIP (exit 2), never a pass. The fork's `main` branch holds exactly the commit
-vendored here (the owner, 2026-11-14): a re-vendor's commit is pushed to the fork before the
+vendored here: a re-vendor's commit is pushed to the fork before the
 re-vendor, and the fork's `main` is fast-forwarded to it when the re-vendor merges.
 
-The CPU contract: `bash tests/pc9821/run_z486_suite.sh` passes every program (338/338 today; the runner fails below 309), and
+The CPU contract: `bash tests/pc9821/run_z486_suite.sh` passes every program (378/378 today; the runner fails below 378), and
 `make -C src/z486/tests dhrystone JOBS=4` reads exactly `242611 cy / 121837 instr / CPI 1.991`
 ([`docs/dhrystone-numbers.md`](docs/dhrystone-numbers.md)). A change may move these, but must
 report the new values with per-change attribution.
@@ -190,7 +192,8 @@ controller change shows in as a cycle count (the boot golden and the CPU Dhrysto
 python3 tools/bench.py --all                 # the Verilator battery
 python3 tools/check_lint.py
 python3 tools/gen_bench_sources.py --check
-bash tests/pc9821/run_z486_suite.sh          # 338/338
+bash tests/pc9821/run_z486_suite.sh          # 378/378, then again at the core's data-cache size
+                                             # and the PC-98-map programs at it (Z486_SUITE_PROD=0 skips)
 timeout 2400 bash tests/pc9821/run_boot.sh   # boot golden: CYCLES used=1706091
 bash tests/pc9821/run_integrated_build.sh    # compile-only: the boot, portharness, userdisk,
                                              # throttle and dma_snoop_throttle tops the battery
@@ -200,14 +203,20 @@ bash tests/pc9821/run_boot_real.sh           # boot on the real SDRAM controller
 python3 tools/dhrystone_real.py              # Dhrystone on the real SDRAM controller: 271807, exact
 ```
 
+While working, `python3 tools/bench.py --changed pc9821` runs only the benches whose sources or
+testbench differ from `pc9821` (all of them when a changed RTL or include file is in no bench's list);
+it does not replace the battery before a merge. Builds go through ccache when it is installed
+(`BENCH_CCACHE=0` turns it off), and each run records its build and run seconds in
+`tests/pc9821/build/bench-times.json`, which orders the next run slowest first.
+
 A gate PASS comes from `tools/bench.py`'s verdict - the strict `TB_<NAME>: PASS` marker alone on
 a line - never from reading simulation output. A bench must `$fatal(1, ...)` on failure (a
 Verilator `$finish` after a FAIL message exits zero), and must carry its manifest claim verbatim
 on ONE line; `tools/check_tests.py` enforces both. The integrated tiers are outside the battery,
 so after renaming or re-parenting a module, run `run_integrated_build.sh`: a green battery says
 nothing about them. `tools/bench.py` takes one bench name or `--all`. A bench must be able to
-FAIL: prove a new or strengthened one with `tools/mutate_bench.py`
-([`docs/testing.md`](docs/testing.md#mutation-testing-and-ledgers)).
+FAIL: prove a new or strengthened one with `tools/mutate_bench.py` while writing it; the mutants
+are not committed ([`docs/testing.md`](docs/testing.md#mutation-testing-and-ledgers)).
 
 The static contract checks take seconds; run each as `python3 <check>` (what each proves, and the
 SAT proofs' memory caps, are in [`docs/testing.md`](docs/testing.md#the-static-contract-checks)):
@@ -215,22 +224,28 @@ SAT proofs' memory caps, are in [`docs/testing.md`](docs/testing.md#the-static-c
 `check_egc_snapshot.py`, `check_tests.py`, `bench.py --selftest`, `gen_bench_sources.py --selftest`,
 `gen_egc_compare_vectors.py --check`, `gen_gdc_compare_vectors.py --check`,
 `gen_gdc_draw_vectors.py --check`, `gen_keymap_table.py --check`,
-`mutate_bench.py --plan tests/pc9821/mutations.json --check-plan`, `check_dbglog_contract.py`,
+`mutate_bench.py --selftest`, `check_dbglog_contract.py`,
 `check_telemetry_contract.py`, `check_osd_contract.py`, `check_port_lists.py`,
 `check_route_pairs.py` (and `--selftest`), `check_shared_strobes.py`, `check_cpu_domain.py`,
-`check_mister_layout.py`, `check_dead_files.py`, `check_iobus_hit_equiv.py`,
+`check_mister_layout.py`, `check_game_sample.py` (and `--selftest`), `check_dead_files.py`, `check_iobus_hit_equiv.py`,
 `check_tool_citations.py`, `check_line_citations.py`, `check_doc_citations.py` (and
 `--selftest`), `check_z486_patch_diff.py`,
 `check_opna_vendor_diff.py`, `check_ref_copies.py` (and `--selftest`), `check_todo_split.py`, `check_release_hygiene.py` (and `--selftest`), `pc98_hdd_convert.py --selftest`,
-`cue2pcd.py --selftest`, `fdconv.py --selftest`,
+`cue2pcd.py --selftest`, `fdconv.py --selftest`, `hdmi_native.py --selftest`,
 `mister/zclick.py --selftest`, `mister/ztype.py --selftest`, `decode_cdlog.py --selftest`,
 `mister_load_loop.py --selftest`, `hwprobe/xe10t/xe10t_decode.py --selftest`,
-`hwprobe/mputest/mputest_decode.py --selftest`,
+`hwprobe/mputest/mputest_decode.py --selftest`, `hwprobe/probe2/wipe_decode.py --selftest`, `hwprobe/cpuedge/cpuedge_decode.py --selftest`,
+`sndtest_check.py --selftest`, `sndtest_balance.py --selftest`,
+`hwprobe/pcmvol/pcmvol_decode.py --selftest`, `hwprobe/pcmvol/pcmvol2_decode.py --selftest`,
+`hwprobe/rhyen/rhyen_decode.py --selftest`,
+`hwprobe/adpcmb/adpcmb_decode.py --selftest`,
+`hwprobe/adpcmb2/adpcmb2_decode.py --selftest`,
 `check_win0_moved_inv.py`, `check_iobus_lane_inv.py`, `check_arb_resp_inv.py`,
 `check_gdc_egc_gate_inv.py`, `check_storebuf_head_inv.py`, `check_cpu_run_inv.py`,
-`check_micro_equiv.py`, `check_fir_acc_bound.py`, `check_powerup_init.py`, `check_static_stage.py`
+`check_spb_ram_inv.py`, `check_micro_equiv.py`, `check_fir_acc_bound.py`, `check_powerup_init.py`, `check_static_stage.py`
 (and `--selftest`), `check_sdc_exceptions.py`
-(and `--selftest`; `--fit <sweep>` judges a fit's exception counts), and
+(and `--selftest`; `--fit <sweep>` judges a fit's exception counts), `check_cdc_fit.py --selftest`
+(`--fit <sweep>` judges a fit's clock-domain crossings against `tools/timing/cdc_baseline.json`), and
 `tests/pc9821/test_firmware_tools.py` (the pack builder and checker on a synthetic machine). Proofs run by hand (X-lock, decode and netlist
 equivalence) and the userdisk instrument are in [`docs/testing.md`](docs/testing.md).
 
@@ -275,7 +290,9 @@ branch of parallel work is called a lane below. More working habits: [`docs/lane
 The public repository's `main` holds one squashed commit per release; the development branch and
 its history are never pushed there. A release candidate passes, on its exact tree and bitstream:
 the full gate; a 6-seed sweep with the chosen seed clearing the `pll_hdmi` floor and the SDRAM I/O
-gate (`--min-sdram-io`, [`docs/sdram-margin.md`](docs/sdram-margin.md)); the 10-load screen and the scripted regression on every test card, its
+gate (`--min-sdram-io`, [`docs/sdram-margin.md`](docs/sdram-margin.md)) and the release sweep run with
+`tools/timing/census.tcl` as `QUARTUS_POST_STA_TCL`, its chosen seed passing `tools/check_cdc_fit.py --fit`
+and `tools/check_sdc_exceptions.py --fit` (a lane's sweep skips the audit); the 10-load screen and the scripted regression on every test card, its
 `boot-loop` item included (`--boot-count 6` or more, the boot after the load counted) and its `speeds`
 item (a boot and a measured speed at CPU Speed 33, 25 and 16 MHz; the run exits 0, no requested item skipped); and a representative sample
 of the game list (hard-disk, CD and floppy titles, the mouse-driven and CD-audio ones, and Windows 95)

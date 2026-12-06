@@ -4,29 +4,10 @@
 // The 48 kHz output stage presents one new AUDIO_L/R sample per 512 CLK_AUDIO cycles - the framework's own DAC rate (24 576 000/48 000 = 512) with a bare 512-cycle cadence and no 511-cycle drift (sys/audio_out.sv's own sample_ce runs at 24 576 000/511, which is the framework's, not this core's), and it holds that cadence for a worst-case changing input: the register changes on every presentation, never 10 cycles apart as the pre-fix code did (measured 10 before the fix and re-measured here), with the value stable in between for the framework's two-consecutive-edges-agree latch (sys/audio_out.sv:170 (cl2 == cl1)).
 //
 // ==== DUT ====
-// pc9821_audio_out (src/pc9821/audio/pc9821_audio_out.sv): the CIC decimator, the two FIR
-// MAC engines and the free-running 512-clk presentation counter, instantiated exactly as
-// z486_mister.sv instantiates it (CLK_AUDIO, the mixer's valid strobe, mix_pre in,
-// core_audio out).
 //
 // ==== CHECKS ====
-// CHK-1 AUDIO_L changes on every presentation: over N presentations the number of changes
-//       equals N-1 (the first sample is not a change), so no presentation is a stale read.
-// CHK-2 every gap between changes is exactly 512 CLK_AUDIO cycles (min = max = 512).
-// CHK-3 the gap is not 10 (the pre-fix cadence) and not 511 (sys/audio_out.sv's own
-//       sample_ce period), stated explicitly so a drift to either fails by name.
-// CHK-4 between presentations the value is STABLE for at least 500 cycles - the property
-//       the framework's latch needs (sys/audio_out.sv:170 (cl2 == cl1) only accepts a value that two
-//       consecutive clk edges agree on).
-//
-// The stimulus is a worst case on purpose: the input changes on every mixer service (a
-// 2.4576 MHz ramp), so every presentation has a new value to carry and a dropped or
-// duplicated presentation cannot hide.
 //
 // ==== VERDICT ====
-// PASS when the presentation is exactly one new sample per 512 CLK_AUDIO cycles with the
-// value stable in between; FAIL naming which check moved and by how much.
-//
 `timescale 1ns/1ps
 module tb_pc9821_audio_out_rate;
 
@@ -52,8 +33,6 @@ module tb_pc9821_audio_out_rate;
     end
   endtask
 
-  // The mixer's service strobe: one pulse per 10 clk (pc9821_audio_volume's 10-channel
-  // rotation), carrying a fresh value every time.
   integer vcnt = 0;
   integer seq  = 0;
   always @(posedge clk) begin
@@ -66,7 +45,6 @@ module tb_pc9821_audio_out_rate;
     end
   end
 
-  // Cadence measurement on the presented register.
   integer cyc = 0;
   integer changes = 0;
   integer last_change = -1;
@@ -96,7 +74,6 @@ module tb_pc9821_audio_out_rate;
 
   integer cycle_at_start = 0;
   initial begin
-    // run for PRESENTATIONS presentation slots (512 clk each) plus slack
     #(5 * 2 * (512 * PRESENTATIONS + 2048));
     $display("measured: %0d changes, gap min %0d max %0d, min stable run %0d",
              changes, min_gap, max_gap, min_stable);

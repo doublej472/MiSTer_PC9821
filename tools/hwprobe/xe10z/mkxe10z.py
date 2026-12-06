@@ -3,15 +3,10 @@
 
     mkxe10z.py --base BASE.img --out KIT.img [--com xe10z.com]
 
-BASE.img is an earlier kit's raw CF image (the Xe10 IDE BIOS layout: 8 heads x 17 sectors x 512
-bytes, the DOS volume at cylinder 1 = byte 69632, the user's own NEC MS-DOS 6.20 with its system
-files and \\DOS), for example the one tools/hwprobe/xe10kit/mkimg.sh writes. Every top-level folder
-except DOS is removed, and CONFIG.SYS/AUTOEXEC.BAT are replaced by plain ones (no HIMEM, no EMM386,
-no sound or MIDI driver). The image holds NEC's DOS, so it is NEVER committed.
-
-The kit does NOT run by itself: the boot ends at the prompt in A:\\XE10Z, and the user types RUNZ
-(XE10Z > XE10Z.TXT). README.TXT holds the steps. The same image boots on the core (step Z0), where
-the probe is run the same way.
+BASE.img is an earlier kit's raw CF image (8 heads x 17 sectors x 512 bytes, the DOS volume at
+cylinder 1 = byte 69632), for example the one tools/hwprobe/xe10kit/mkimg.sh writes. The image
+holds NEC's DOS, so it is NEVER committed. The boot ends at the prompt in A:\\XE10Z; the user
+types RUNZ (README.TXT holds the steps).
 """
 from __future__ import annotations
 

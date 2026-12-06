@@ -1,96 +1,16 @@
-// The CPU-side debug instrument (build_profile.py --dbg-cpu / --dbg-snoop / --dbg-trig): a
-// periodic sampler, a physical-address memory snoop and a triggered, frozen instruction trace,
-// all on the debug UART through pc9821_dbg_ring and pc9821_dbg_mux. COMPILED OUT in every preset:
-// the three parts are generate-if'd by SAMPLER_EN / SNOOP_EN / TRIG_KIND, and system.sv does not
-// instantiate the module at all unless one of them is on.
-//
-// It was built for a Policenauts intro stall (which took a day to find because
-// every instrument was a one-off on a scratch branch), and promoted. The method it serves is
-// in docs/mister-testing.md, "The debug UART".
-//
-// RECORDS (all `0xA5, type, ...`, big-endian; the lengths are pc9821_dbg_mux's table):
-//   0x20 / 0x21  SAMPLE, 34 bytes, every SAMPLE_MS ms (0x21 = a sample was skipped just before
-//                this one, because the previous record was not out yet):
-//      0 0xA5  1 type  2-3 ms  4-5 CS  6-7 EIP[15:0]
-//      8 acks of vector 0x08 (IRQ0)  9 0x09 (IRQ1)  10 0x0A (IRQ2 VSYNC)  11 other master 0x0B-0x0F
-//      12 0x11 (IRQ9 IDE)  13 0x15 (IRQ13 mouse)  14 other slave 0x10-0x17 (not 0x11/0x14/0x15)
-//      15 VSYNC IRQ pulses raised  16 port 0x64 writes  17 master IMR  18 master IRR  19 master ISR
-//      20 ATA block reads  21 flags {PE, VM, IF, INTR, 4'b0}  22 port 0xA0 reads
-//      23 cycles with INTR high in the window, >>12, saturating at 0xFF (2^20 cycles: the default
-//         10 ms window is 900,000 cycles at 90 MHz, byte 219)  24 acks of 0x14 (IRQ12 sound)
-//      25 slave IMR  26 slave ISR  27 gate reads at an IDT slot of vector 6 (addr[11:0] == 0x030)
-//         or the real-mode IVT entry 0x18 (addr[11:0] == 0x018)  28-29 CS  30-31 EIP[15:0] at the last
-//      32 the sample sequence number (low 8 bits; it counts every tick, so a gap is a skipped
-//         sample)  33 0x5A
-//      Counters are per window and saturate at 0xFF.
-//   0x30 / 0x31  SNOOP, 15 bytes: a CPU write accepted into [SNOOP_LO, SNOOP_HI) / a read response
-//      beat from it: 0xA5, type, cycle counter [31:0], byte address [31:0], byte enables (a read
-//      beat carries {line, burst[2:0]} of its request), data [31:0]
-//   0x32  SNOOP LOST, 8 bytes: 0xA5, 0x32, cycle counter of the first loss, events dropped (16
-//      bits) - the event queue (256 entries) or the read-request tracker (8 in flight) overflowed,
-//      or three events landed in one two-cycle window (the queue takes one entry a cycle). Events
-//      are queued in arrival order except that a write and a read beat in the same cycle are
-//      swapped for one cycle at most: order by the cycle stamp.
-//   0x43  TRACE entry, 15 bytes: 0xA5, 0x43, index (16), CS, EIP (32), SP, EFLAGS[15:0], 0x5A -
-//      the frozen ring dumped oldest first, once
-//   0x44  TRIGGER, 13 bytes: 0xA5, 0x44, stage, address (32), data (32), byte enables, 0x5A - the
-//      event that froze the trace (a PC trigger carries EIP and {16'b0, CS}; an I/O trigger carries
-//      {16'b0, port} and {matches since ARM_S [23:0] (saturating), the byte}). The stage byte is
-//      {tag[3:0], 1'b0, last, stage[1:0]}: stage 1 or 2, last = 1 in the LAST_MS mode, tag = 4 for
-//      the I/O trigger and 0 for the others (whose records are unchanged).
-//
-// THE TRACE: every instruction issue writes {CS, next EIP, SP, EFLAGS[15:0]} into a 2^TRACE_AW ring.
-// (The general registers are not in it: z486 exports no tap for them, and the CPU is the fork's.)
-// TRIG_KIND selects the trigger (0 = no trace at all):
-//   1 PC      the first issue with CS:EIP == TRIG_CS:TRIG_ADDR
-//   2 WRITE   the first CPU write covering the byte at physical TRIG_ADDR
-//   3 RELOAD  a CPU write of a nonzero 16-bit word to the even-aligned word at TRIG_ADDR that
-//             follows a write of zero to it (the pn-stall method: a stub's header reload)
-//   4 IO      the first CPU OUT of the byte TRIG_ADDR[7:0] to the port TRIG_ADDR[23:8] (any byte
-//             when TRIG_ADDR[24] is set), seen on the iobus's last-access latch (lio_*), so it
-//             covers the ports the iobus answers itself (the FDC) as well as the device bus. The
-//             trace entry of the OUT itself is already in the ring when the latch lands.
-// LAST_MS != 0 selects the LAST occurrence instead of the first (single stage; PC, WRITE or IO):
-// every match re-arms, records POST issues after it and then holds that capture as the candidate
-// while recording goes on in a second ring bank (so the next match has its own history); the
-// candidate is dumped once LAST_MS ms pass with no further match. A match that comes within the
-// POST issues of the previous one restarts the count (the capture follows the later match). The
-// dump then carries only the entries written since that bank was last started (at most 2^TRACE_AW).
-// Nothing fires before ARM_S seconds have passed (boot-time traffic). With a second stage
-// (TRIG2_LO != TRIG2_HI) the first trigger only ARMS the second: the first CPU write into
-// [TRIG2_LO, TRIG2_HI) after it is the trigger that counts (pn-stall: the overlay overwrite that
-// follows the header reload). POST further issues are recorded after the final trigger, then the
-// ring freezes and dumps once, followed by the 0x44 record.
-//
-// OVERRUN HANDLING. A record starts only when the ring has room for the longest one
-// (pc9821_dbg_ring `room`), so a record is whole or absent. Snoop LOST and event records go out
-// first, then the sampler's, then the trace dump (an event is the one thing that cannot be re-taken;
-// a skipped sample is cheap). A SAMPLE that finds the previous one still waiting (or being
-// serialised) is skipped and the next one carries type 0x21; snoop events that cannot be queued
-// are counted and reported by a 0x32 record; the trace dump simply waits.
-//
-// The core's reset does not reach this module (it must keep logging across a guest reset), so
-// its state has power-up values only.
 `default_nettype none
 /* verilator lint_off PROCASSINIT */
-// An instrument part that is not built leaves its inputs unread (the CPU's SP/EFLAGS without a
-// trace, the memory port without a snoop): the unused inputs are by design.
 /* verilator lint_off UNUSEDSIGNAL */
-// Likewise a memory whose writer is not built (eq without a snoop, tr without a trigger) is read
-// only by dead code, and a window that starts at 0 makes `>= LO` constant: both are by design.
 /* verilator lint_off UNDRIVEN */
 /* verilator lint_off UNSIGNED */
 module pc9821_dbg_cpu #(
     parameter integer LOG_CLK_HZ = 50_000_000,
     parameter integer RING_AW    = 13,
-    // the sampler
     parameter integer SAMPLER_EN = 1,
     parameter integer SAMPLE_MS  = 10,
-    // the snoop window
     parameter integer SNOOP_EN   = 0,
     parameter [31:0]  SNOOP_LO   = 32'h0,
     parameter [31:0]  SNOOP_HI   = 32'h0,
-    // the trace and its triggers
     parameter integer TRIG_KIND  = 0,
     parameter [31:0]  TRIG_ADDR  = 32'h0,
     parameter [15:0]  TRIG_CS    = 16'h0,
@@ -126,12 +46,10 @@ module pc9821_dbg_cpu #(
     input  wire [31:0] gate_addr,
     input  wire        issue,
     input  wire [31:0] issue_eip,
-    // the iobus's last-access latch (pc9821_iobus dbg_last_io_*): one strobe per landed access
     input  wire        lio_stb,
     input  wire        lio_wr,
     input  wire [15:0] lio_addr,
     input  wire [7:0]  lio_data,
-    // the CPU's memory port (accepted requests and response beats)
     input  wire        m_valid,
     input  wire        m_ready,
     input  wire        m_write,
@@ -151,13 +69,12 @@ module pc9821_dbg_cpu #(
   localparam integer POST_W = (POST < 2) ? 1 : $clog2(POST + 1);
   localparam         HAS_TRACE = (TRIG_KIND != 0);
   localparam         HAS_STAGE2 = (TRIG2_LO != TRIG2_HI);
-  localparam [POST_W-1:0] POST_LAST = POST_W'(POST - 1);   // (unused when POST = 0)
+  localparam [POST_W-1:0] POST_LAST = POST_W'(POST - 1);
   localparam integer EQW = 101;
-  localparam [TRACE_AW:0] D_FULL = (TRACE_AW+1)'(TRACE_N);   // the dump has loaded every entry
+  localparam [TRACE_AW:0] D_FULL = (TRACE_AW+1)'(TRACE_N);
   localparam         IS_LAST = HAS_TRACE && (LAST_MS != 0);
-  localparam integer TAW = TRACE_AW + (IS_LAST ? 1 : 0);      // a second ring bank in the LAST mode
+  localparam integer TAW = TRACE_AW + (IS_LAST ? 1 : 0);
 
-  // ---- time ----
   reg [31:0] ms_div = 32'd0;
   reg [15:0] ms = 16'd0;
   reg        ms_tick = 1'b0;
@@ -169,7 +86,6 @@ module pc9821_dbg_cpu #(
   reg [31:0] cyc = 32'd0;
   always @(posedge clk) cyc <= cyc + 32'd1;
 
-  // ---- the ring and the serialiser's push port ----
   reg        push;
   reg  [7:0] din;
   wire       room;
@@ -177,23 +93,21 @@ module pc9821_dbg_cpu #(
       .clk(clk), .push(push), .din(din), .room(room),
       .log_byte(log_byte), .log_we(log_we), .log_accept(log_accept));
 
-  // ---- the memory port: accepted writes and read beats ----
   wire acc_rd = m_valid && m_ready && !m_write;
   wire acc_wr = m_valid && m_ready && m_write;
 
-  // the outstanding reads in order: {base address, kind, beats}
   reg [31:0] rq_addr [0:7];
   reg [7:0]  rq_n    [0:7];
   reg [3:0]  rq_k    [0:7];
   reg [2:0]  rq_wp = 3'd0, rq_rp = 3'd0;
   reg [3:0]  rq_cnt = 4'd0;
   reg [3:0]  rd_k = 4'd0;
-  reg [31:0] rd_addr = 32'd0;   // the current response's next beat address
+  reg [31:0] rd_addr = 32'd0;
   reg [7:0]  rd_left = 8'd0;
   wire [31:0] beat_addr = (rd_left != 8'd0) ? rd_addr : rq_addr[rq_rp];
   wire [3:0]  beat_k    = (rd_left != 8'd0) ? rd_k : rq_k[rq_rp];
   wire        rq_full = (rq_cnt == 4'd8);
-  wire        rq_drop = acc_rd && rq_full;     // a ninth read in flight: not tracked
+  wire        rq_drop = acc_rd && rq_full;
   wire        rd_first = m_resp_valid && (rd_left == 8'd0);
   generate if (SNOOP_EN != 0) begin : g_rq
     always @(posedge clk) begin
@@ -213,10 +127,6 @@ module pc9821_dbg_cpu #(
     end
   end endgenerate
 
-  // ---- the event queue: {read, cycle, address, be, data} ----
-  // The queue takes one entry a cycle. A write accepted and a read beat returned in the SAME cycle
-  // both want in: the later one waits one cycle in `hold` (its cycle stamp is its own, so the
-  // decoder orders by stamp), and a third entry in that window is the only thing lost.
   (* ramstyle = "M10K" *) reg [EQW-1:0] eq [0:255];
   reg [8:0]  eq_wp = 9'd0, eq_rp = 9'd0;
   reg [15:0] ev_lost = 16'd0;
@@ -233,9 +143,9 @@ module pc9821_dbg_cpu #(
   wire [EQW-1:0]      ent_r = {1'b1, cyc, beat_addr, beat_k, m_rdata};
   wire                any_ev = hold_v || ev_w || ev_r;
   wire [EQW-1:0]      pick = hold_v ? hold : ev_w ? ent_w : ent_r;
-  wire                left_w = hold_v && ev_w;                 // the write still waits after pick
-  wire                left_r = (hold_v || ev_w) && ev_r;       // the read still waits after pick
-  wire                two_left = left_w && left_r;             // ... both: the read is dropped
+  wire                left_w = hold_v && ev_w;
+  wire                left_r = (hold_v || ev_w) && ev_r;
+  wire                two_left = left_w && left_r;
   wire [EQW-1:0]      keep = left_w ? ent_w : ent_r;
   generate if (SNOOP_EN != 0) begin : g_eq
     always @(posedge clk) begin
@@ -247,18 +157,13 @@ module pc9821_dbg_cpu #(
       hold   <= keep;
     end
   end endgenerate
-  // loss accounting: a full queue, a third entry in the hold window, a read the tracker could
-  // not follow
   wire [1:0] lost_inc = {1'b0, (SNOOP_EN != 0) && any_ev && eq_full} +
                         {1'b0, (SNOOP_EN != 0) && two_left} +
                         {1'b0, (SNOOP_EN != 0) && rq_drop};
-  // The count including this cycle's losses. The LOST record snapshots THIS, not ev_lost: the
-  // clear lands a cycle after the snapshot, so the losses of the snapshot cycle itself would
-  // otherwise be in neither the record nor the count that restarts after it.
   wire [15:0] ev_lost_nxt = (ev_lost > 16'hFFFC) ? 16'hFFFF : ev_lost + {14'd0, lost_inc};
   always @(posedge clk) begin
     if (lost_clr) begin
-      ev_lost <= {14'd0, lost_inc};          // events lost in the clearing cycle still count
+      ev_lost <= {14'd0, lost_inc};
       if (lost_inc != 2'd0) lost_cyc <= cyc;
     end else if (lost_inc != 2'd0) begin
       if (ev_lost == 16'd0) lost_cyc <= cyc;
@@ -266,41 +171,34 @@ module pc9821_dbg_cpu #(
     end
   end
 
-  // ---- the sampler ----
   localparam [7:0] WIN_LAST = 8'(SAMPLE_MS - 1);
   reg [7:0] win_ms = 8'd0;
   wire sample = SAMPLER_EN != 0 && ms_tick && (win_ms == WIN_LAST);
   always @(posedge clk) if (ms_tick) win_ms <= (win_ms == WIN_LAST) ? 8'd0 : win_ms + 8'd1;
   wire vec_ok = inta_ready && (inta_vec != 8'h00);
   reg [7:0] c0 = 0, c6 = 0, c12 = 0, c1 = 0, c2 = 0, cm = 0, c9 = 0, c13 = 0, cs = 0, cv = 0, c64 = 0, cata = 0, ca0 = 0;
-  // 21 bits: byte 23 is chi[19:12], so the count must reach 2^20 before the byte saturates; a
-  // 20-bit counter stopping at bit 19 pinned the byte at 0xFF from 2^19 cycles (5.8 ms at 90 MHz).
   reg [20:0] chi = 0;
   wire vec6 = gate_read && (gate_addr[11:0] == 12'h030 || gate_addr[11:0] == 12'h018);
   reg [15:0] ud_cs = 16'd0, ud_ip = 16'd0;
   always @(posedge clk) if (SAMPLER_EN != 0 && vec6) begin ud_cs <= cpu_cs; ud_ip <= cpu_eip[15:0]; end
-  reg [271:0] s_vec = 272'd0;     // the snapshot the serialiser reads (byte 0 is the MSB)
+  reg [271:0] s_vec = 272'd0;
   reg        s_pend = 1'b0, s_lost = 1'b0;
   reg [7:0]  s_seq = 8'd0;
-  wire       s_busy;               // the serialiser is reading s_vec
-  wire       take_smp;             // ... and starts on it this cycle
+  wire       s_busy;
+  wire       take_smp;
   wire [271:0] s_new = {8'hA5, 8'h20, ms, cpu_cs, cpu_eip[15:0],
       c0, c1, c2, cm, c9, c13, cs, cv, c64, imr, irr, isr, cata,
       cpu_pe, cpu_vm, cpu_if, cpu_intr, 4'b0000, ca0,
       chi[20] ? 8'hFF : chi[19:12],
       c12, s_imr, s_isr, c6, ud_cs, ud_ip, s_seq, 8'h5A};
-  // A counter cleared at the snapshot restarts from the event of that same cycle, so no event is
-  // lost to the window boundary (the sum of a counter over all records is the event total).
   function automatic [7:0] inc2(input [7:0] c, input e, input clr);
     inc2 = (clr ? 8'd0 : c) + ((e && (clr || c != 8'hFF)) ? 8'd1 : 8'd0);
   endfunction
-  wire snap = sample && !(s_pend || s_busy);     // this tick takes a snapshot
+  wire snap = sample && !(s_pend || s_busy);
   always @(posedge clk) if (SAMPLER_EN != 0) begin
     if (take_smp) begin s_pend <= 1'b0; s_lost <= 1'b0; end
     if (sample) begin
-      s_seq <= s_seq + 8'd1;                   // every tick counts: a gap in the records is a skipped sample
-      // a sample that finds the previous one still waiting or being serialised is skipped (the
-      // counters keep accumulating) and the next record carries type 0x21
+      s_seq <= s_seq + 8'd1;
       if (s_pend || s_busy) s_lost <= 1'b1;
       else begin s_vec <= s_new; s_pend <= 1'b1; end
     end
@@ -321,7 +219,6 @@ module pc9821_dbg_cpu #(
     else if (cpu_intr && !chi[20]) chi <= chi + 21'd1;
   end
 
-  // ---- the trace and its triggers ----
   reg        armed = (ARM_S == 0);
   reg [31:0] arm_ms = 32'd0;
   always @(posedge clk) if (HAS_TRACE && !armed && ms_tick) begin
@@ -341,7 +238,6 @@ module pc9821_dbg_cpu #(
   reg  [1:0]  trg_stage = 2'd0;
   reg  [31:0] trg_addr = 32'd0, trg_data = 32'd0;
   reg  [3:0]  trg_be = 4'd0;
-  // the I/O trigger's match count since ARM_S, reported in its record (saturating)
   reg  [23:0] io_cnt = 24'd0;
   wire [23:0] io_cnt_n = (io_cnt == 24'hFFFFFF) ? io_cnt : io_cnt + 24'd1;
   always @(posedge clk) if (TRIG_KIND == 4 && armed && !tr_frozen && io_hit) io_cnt <= io_cnt_n;
@@ -356,14 +252,13 @@ module pc9821_dbg_cpu #(
   wire        tr_wr = !tr_frozen && issue;
   (* ramstyle = "M10K" *) reg [79:0] tr [0:(1 << TAW)-1];
   reg [TRACE_AW-1:0] tr_wp = {TRACE_AW{1'b0}};
-  // the LAST mode's state: the bank being written and how full it is, the held candidate
   reg         rec_bank = 1'b0, cand_bank = 1'b0, in_post = 1'b0, have_cand = 1'b0;
   reg  [TRACE_AW:0]   fill = {(TRACE_AW+1){1'b0}}, cand_fill = {(TRACE_AW+1){1'b0}};
   reg  [TRACE_AW-1:0] cand_wp = {TRACE_AW{1'b0}};
   reg  [31:0] quiet = 32'd0;
-  reg  [31:0] lv_addr = 32'd0, lv_data = 32'd0;   // the latest match, until its capture commits
+  reg  [31:0] lv_addr = 32'd0, lv_data = 32'd0;
   reg  [3:0]  lv_be = 4'd0;
-  reg  [TRACE_AW-1:0] d_rp = {TRACE_AW{1'b0}};    // the dump's read pointer (the serialiser's)
+  reg  [TRACE_AW-1:0] d_rp = {TRACE_AW{1'b0}};
   wire [TAW-1:0] wr_ix, rd_ix;
   generate if (IS_LAST) begin : g_ix2
     assign wr_ix = {rec_bank, tr_wp};
@@ -377,7 +272,6 @@ module pc9821_dbg_cpu #(
                  ((TRIG_KIND == 1 && pc_hit) || (TRIG_KIND == 2 && wr_hit) || (TRIG_KIND == 4 && io_hit));
     wire [TRACE_AW-1:0] wp_n = tr_wp + 1'b1;
     wire [TRACE_AW:0]   fill_n = (fill == D_FULL) ? D_FULL : fill + 1'b1;
-    // the capture of the latest match is complete: POST issues after it (POST = 0: at once)
     wire l_commit = in_post && !l_hit && (POST == 0 || (tr_wr && tr_post == POST_LAST));
     always @(posedge clk) begin
       if (tr_wr) begin
@@ -387,12 +281,11 @@ module pc9821_dbg_cpu #(
         if (in_post) tr_post <= tr_post + 1'b1;
       end
       if (l_hit) begin
-        in_post <= 1'b1; tr_post <= {POST_W{1'b0}};   // (the quiet time restarts at the commit)
+        in_post <= 1'b1; tr_post <= {POST_W{1'b0}};
         lv_addr <= (TRIG_KIND == 1) ? issue_eip : (TRIG_KIND == 4) ? {16'd0, lio_addr} : m_addr;
         lv_data <= (TRIG_KIND == 1) ? {16'd0, cpu_cs} : (TRIG_KIND == 4) ? io_tdata : m_wdata;
         lv_be   <= (TRIG_KIND == 2) ? m_be : 4'd0;
       end else if (l_commit) begin
-        // hold this bank as the candidate, record on in the other one from empty
         in_post <= 1'b0; have_cand <= 1'b1; quiet <= 32'd0;
         cand_bank <= rec_bank; cand_wp <= tr_wr ? wp_n : tr_wp; cand_fill <= tr_wr ? fill_n : fill;
         rec_bank <= ~rec_bank; tr_wp <= {TRACE_AW{1'b0}}; fill <= {(TRACE_AW+1){1'b0}};
@@ -423,27 +316,24 @@ module pc9821_dbg_cpu #(
       if (s2_fire) begin
         tr_trig <= 1'b1; trg_stage <= 2'd2; trg_addr <= m_addr; trg_data <= m_wdata; trg_be <= m_be;
       end
-      // POST = 0: the freeze follows the trigger without waiting for another issue
       if (POST == 0 && tr_trig) tr_frozen <= 1'b1;
     end
   end endgenerate
 
-  // ---- the serialiser: one record at a time into the ring ----
   localparam [2:0] K_NONE = 3'd0, K_SMP = 3'd1, K_EVT = 3'd2, K_LST = 3'd3, K_TRC = 3'd4, K_TRG = 3'd5;
   reg [2:0]  kind = K_NONE;
   reg [5:0]  bi = 6'd0;
-  reg        ld = 1'b0;            // a memory read for the record is in flight (one cycle)
+  reg        ld = 1'b0;
   reg [EQW-1:0] e_cur;
   reg [79:0]  t_cur;
   reg [7:0]   smp_t = 8'h20;
-  reg [47:0]  lst_snap = 48'd0;    // {cycle of the first loss, count}, taken when the record starts
-  reg [TRACE_AW:0]   d_n = {(TRACE_AW+1){1'b0}};   // entries loaded so far
-  // the dump: the whole ring oldest first, or (LAST mode) the candidate bank's filled entries
+  reg [47:0]  lst_snap = 48'd0;
+  reg [TRACE_AW:0]   d_n = {(TRACE_AW+1){1'b0}};
   wire [TRACE_AW:0]   d_total = IS_LAST ? cand_fill : D_FULL;
   wire [TRACE_AW-1:0] d_start = IS_LAST ? cand_wp - cand_fill[TRACE_AW-1:0] : tr_wp;
   localparam [3:0]    TRG_TAG = (TRIG_KIND == 4) ? 4'd4 : 4'd0;
   localparam [0:0]    TRG_LAST = IS_LAST ? 1'b1 : 1'b0;
-  reg        d_state = 1'b0;       // the dump has started
+  reg        d_state = 1'b0;
   reg        d_done = 1'b0;
   reg        trg_sent = 1'b0;
 
@@ -462,7 +352,7 @@ module pc9821_dbg_cpu #(
   assign s_busy = (kind == K_SMP);
   wire eq_empty = (eq_wp == eq_rp);
   wire idle = (kind == K_NONE) && !ld && room;
-  wire hi_pend = SNOOP_EN != 0 && (ev_lost != 16'd0 || !eq_empty);   // loss and event records go first
+  wire hi_pend = SNOOP_EN != 0 && (ev_lost != 16'd0 || !eq_empty);
   assign take_smp = SAMPLER_EN != 0 && idle && s_pend && !hi_pend;
   always @* begin
     push = 1'b0; din = 8'h00;

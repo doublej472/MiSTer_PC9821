@@ -46,8 +46,7 @@ D88_SEC = struct.Struct('<BBBBHBBB5sH')
 MAGIC = b'FDWIMG1\x1a'
 FILL = 0xE5
 
-# 2HD (1 MB interface) BIOS format table: (N, MF) -> SC. NP2kai bios/fdfmt.h fdfmt2hd, rows
-# N = 0..3, columns "MFM FMT SC" and "FM FMT SC" (0x00 = not formattable).
+# 2HD BIOS format table (N, MF) -> SC: NP2kai bios/fdfmt.h fdfmt2hd.
 BIOS_SC_2HD = {(0, 0x40): 0x00, (1, 0x40): 0x1A, (2, 0x40): 0x0F, (3, 0x40): 0x08,
                (0, 0x00): 0x1A, (1, 0x00): 0x0F, (2, 0x00): 0x08, (3, 0x00): 0x00}
 
@@ -143,7 +142,7 @@ def cmd_info(path):
     for t in present:
         secs = tracks[t]
         if not secs:
-            continue                     # reported below as an irregular track
+            continue
         key = ('FM' if secs[0]['fm'] else 'MFM', len(secs), secs[0]['n'], 128 << secs[0]['n'],
                tuple(s['r'] for s in secs))
         shapes.setdefault(key, []).append(t)
@@ -283,7 +282,7 @@ def cmd_empty(dst):
 def selftest():
     import os
     import tempfile
-    assert crc16(b'123456789') == 0x29B1  # CRC-16/CCITT-FALSE check value
+    assert crc16(b'123456789') == 0x29B1
     d = tempfile.mkdtemp()
     order = [1, 14, 2, 15, 3, 16, 4, 17, 5, 18, 6, 19, 7, 20, 8, 21, 9, 22, 10, 23, 11, 24,
              12, 25, 13, 26]
@@ -303,8 +302,8 @@ def selftest():
     cmd_convert(src, fdw)
     trk = read_fdw(open(fdw, 'rb').read())
     assert len(trk) == 4 and trk[0][2] == 0x00 and trk[1][2] == 0x40
-    assert trk[1][5][:256] == back[1][0]['data']           # R order: R=1 first
-    assert [i[2] for i in trk[2][4]] == order               # physical ID order kept
+    assert trk[1][5][:256] == back[1][0]['data']
+    assert [i[2] for i in trk[2][4]] == order
     assert cmd_compare(src, src) == 0
     blank = os.path.join(d, 'b.d88')
     cmd_blank(src, blank)
@@ -313,10 +312,9 @@ def selftest():
     assert track_problems(3, tracks[3])
     tracks[3][5]['del'] = 0
     assert track_problems(2, tracks[2][:25])
-    # a zero-sector track and a truncated image: info reports, read_d88 refuses cleanly
     raw = bytearray(open(src, 'rb').read())
     o1 = struct.unpack_from('<I', raw, 0x20 + 4)[0]
-    struct.pack_into('<H', raw, o1 + 4, 0)              # track 1: sector count 0
+    struct.pack_into('<H', raw, o1 + 4, 0)
     zs = os.path.join(d, 'z.d88')
     open(zs, 'wb').write(bytes(raw))
     assert read_d88(bytes(raw))[1][1] == []
@@ -348,7 +346,7 @@ def main(a):
         return 2
     try:
         r = cmds[a[0]][1](*a[1:])
-    except ValueError as e:              # a malformed image: say what, not a traceback
+    except ValueError as e:
         print('%s: %s' % (a[1], e), file=sys.stderr)
         return 1
     return r if isinstance(r, int) and a[0] == 'compare' else 0

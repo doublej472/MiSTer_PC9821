@@ -2,11 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // The GDC graphics mode against NP2kai io/gdc.c and vram/makegrph.c (PRIMARY) and QEMU pc98-vga.c: the fixed 24 kHz 848x440 / 640x400 raster in graphics mode (the 15 kHz and 31 kHz selects on 0x6A/0x6E are UNIMPLEMENTED), the CRTC registers 0x70-0x7A (a written value reads back five bits wide, NP2kai crtc_o70; the reset values the machine probe reads back are asserted by tb_pc9821_readback_gdc), the SCROLL display-start word with the partition-2 wrap, the slave CSRFORM line repeat, and the graphics GDC's START/STOP compositor gate. Both Round-3 mismatches are fixed and asserted: the scanout fetch is enabled by mode1[7] (the DISP; with both GDCs started, DISP clear blanks the graphics plane) and a burst that crosses the 32 KiB plane end clamps per burst instead of reading the next plane. The four plane windows read back their own lane.
-// HISTORY: when written, this bench found two mismatches, both since fixed and asserted: a
-// scanout line whose base is within 79 bytes of the 32 KiB plane end read its last columns from
-// the NEXT plane (section 8), and the scanout fetch was gated by the TEXT GDC's DISP+START, so a
-// program that started only the graphics GDC showed black (section 1). Section 7 (mode1[4]'s
-// blank arm) and section 3 (the 15/31 kHz selects) pin documented deviations from NP2kai/QEMU.
 
 `default_nettype none
 
@@ -16,7 +11,6 @@ module tb_pc9821_gdc_graphics;
   reg reset = 1;
 
   // ==== DUT ====
-  // The system's pixel enable: 21.0526 MHz from a 50 MHz clk (pc9821_system.sv).
   localparam [23:0] PIXEL_CE_INC = 24'd7063303;
   reg  [23:0] ce_acc = 24'd0;
   wire [24:0] ce_sum = {1'b0, ce_acc} + PIXEL_CE_INC;
@@ -36,7 +30,7 @@ module tb_pc9821_gdc_graphics;
   wire [7:0] io_dout;
   wire gfx_access_page;
   wire [15:0] gfx_line_addr;
-  wire        gfx_walk_page;   // the packed walk's page bit; parked here so (.*) stays complete
+  wire        gfx_walk_page;
   reg  [13:0] tram_cpu_addr = 0;
   reg  [ 7:0] tram_cpu_din = 0;
   reg         tram_cpu_we = 0;
@@ -54,13 +48,13 @@ module tb_pc9821_gdc_graphics;
   wire        font_word_valid = 1'b0;
   wire [31:0] font_word_data = 32'h0;
   reg         cg_record_restore = 0;
-  reg [3:0] bios_set = 4'd0;   // the record's model field: 0 = Xe10 (entry 0)
+  reg [3:0] bios_set = 4'd0;
   wire        vsync_active;
   wire        vsync_irq_arm = 1'b0;
   wire        vsync_irq;
-  wire        vsync_edge;   // the frame boundary the vblank IRQ rises on; parked for (.*)
-  wire        disp_on;            // mode1[7] (DISP) alone: pc9821_system routes this to scan_enable
-  wire        gfx_disp;           // the graphics GDC's own START/STOP latch: the mixer's grph_disp
+  wire        vsync_edge;
+  wire        disp_on;
+  wire        gfx_disp;
   wire        gfx_egc_gate;
   wire  [6:0] cfg_ram_mib = 7'd0;
   wire        cfg_seed_en = 1'b0;
@@ -68,14 +62,13 @@ module tb_pc9821_gdc_graphics;
   wire [15:0] dbg_sad;
   wire  [7:0] dbg_pitch;
   wire        dbg_col40, dbg_disp;
-  wire [15:0] dbg_wk_skips;   // the walker's skipped-walk counter
+  wire [15:0] dbg_wk_skips;
   wire        text_opaque, text_cell;
   wire [11:0] text_colour;
   wire  [9:0] pix_dot;
   wire        pix_h_active, pix_v_active;
   wire        gfx_mode16;
   wire [31:0] gfx_dig;
-  // The analogue palette table's CPU write port (pc9821_gfx_palette's MLAB).
   wire        pal_wr_en;
   wire [3:0]  pal_wr_idx;
   wire [1:0]  pal_wr_chan;
@@ -83,19 +76,11 @@ module tb_pc9821_gdc_graphics;
   wire        hs_out, vs_out, de_out;
 
   wire cg_rd_hold, cg_win_byte_hold;
-  // Parked: the 200-line interleave's odd-line output (pc9821_crtc's seam; this bench
-  // does not check it - tb_pc9821_interleave_200 does).
   wire gfx_odd_line;
-  // The ONE OSD hardware-switch field, as a LIST POSITION at ENTRY 0 - the measured
-  // machine's own boot/FDD nibble (0x00). pc9821_crtc decodes and latches it and seeds its
-  // TRAM tail at machine reset; it is declared so the wildcard `.*` instance below connects
-  // it rather than leaving the port at zero. The base memory is hardcoded to 640 KB inside
-  // pc9821_crtc.
   reg [2:0] cfg_fdd_mode = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
-  // The line tick, as pc9821_system builds it (one clk_sys pulse at the last dot of the line).
   reg  [9:0] gvram_h_count;
   reg        gvram_h_last;
   wire       gvram_at_last = (gvram_h_count == 10'd847);
@@ -110,9 +95,6 @@ module tb_pc9821_gdc_graphics;
   end
   wire scan_line_tick = gvram_at_last & ~gvram_h_last;
 
-  // The four planes and their per-line fetch into the ping-pong line buffer, wired to the raster
-  // exactly as pc9821_system wires them - including scan_enable, which is `disp_on` (mode1[7],
-  // the DISP bit, independent of either GDC's START) and not the graphics GDC's latch.
   reg  [1:0]  win_plane = 2'd0;
   reg  [14:0] win_offset = 15'd0;
   reg  [31:0] cpu_din = 32'd0;
@@ -150,10 +132,7 @@ module tb_pc9821_gdc_graphics;
 
   
 
-  // The pixel pipeline: fold -> graphics palette -> compositor, the graphics arm only.
   wire [7:0] r_out, g_out, b_out;
-  // The PEGC arm's inputs: tied off in the
-  // 16-colour benches; tb_pc9821_video_mixer drives them.
   reg        mix_pegc_256 = 1'b0;
   reg        mix_pal256_wr_en = 1'b0;
   reg  [7:0] mix_pal256_wr_idx = 8'd0, mix_pal256_wr_data = 8'd0;
@@ -217,8 +196,6 @@ module tb_pc9821_gdc_graphics;
     end
   endtask
 
-  // A CPU store through a plane window: the plane index and the byte offset inside the
-  // plane, exactly what pc9821_memory_map emits.
   task automatic cpu_store(input [1:0] plane, input [14:0] off,
                            input [31:0] data, input [3:0] be);
     begin
@@ -243,14 +220,12 @@ module tb_pc9821_gdc_graphics;
     end
   endtask
 
-  // One plane's byte at one plane offset (the word's byte lane is the plane index).
   task automatic put_byte(input [1:0] plane, input [14:0] off, input [7:0] val);
     begin
       cpu_store(plane, off, {24'd0, val} << (off[1:0] * 8), 4'b0001 << off[1:0]);
     end
   endtask
 
-  // Read one plane's byte back through the CPU plane window (port 0xA6 selects the page).
   task automatic get_byte(input [1:0] plane, input page, input [14:0] off, output [7:0] val);
     reg [31:0] d;
     begin
@@ -276,7 +251,6 @@ module tb_pc9821_gdc_graphics;
     end
   endtask
 
-  // One four-plane column word = one dot's palette index per plane byte.
   task automatic put_column(input [14:0] w, input [7:0] b, input [7:0] r,
                             input [7:0] g, input [7:0] e);
     begin
@@ -292,14 +266,14 @@ module tb_pc9821_gdc_graphics;
   function automatic [11:0] itf_entry(input [3:0] i);
     begin
       case (i)
-        4'h0: itf_entry = 12'h000;   // black
-        4'h1: itf_entry = 12'h007;   // blue
-        4'h2: itf_entry = 12'h700;   // red
-        4'h3: itf_entry = 12'h707;   // magenta
-        4'h4: itf_entry = 12'h070;   // green
-        4'h5: itf_entry = 12'h077;   // cyan
-        4'h6: itf_entry = 12'h770;   // yellow
-        4'h7: itf_entry = 12'h777;   // white
+        4'h0: itf_entry = 12'h000;
+        4'h1: itf_entry = 12'h007;
+        4'h2: itf_entry = 12'h700;
+        4'h3: itf_entry = 12'h707;
+        4'h4: itf_entry = 12'h070;
+        4'h5: itf_entry = 12'h077;
+        4'h6: itf_entry = 12'h770;
+        4'h7: itf_entry = 12'h777;
         4'h8: itf_entry = 12'h444;
         4'h9: itf_entry = 12'h00F;
         4'hA: itf_entry = 12'hF00;
@@ -349,7 +323,6 @@ module tb_pc9821_gdc_graphics;
     end
   endtask
 
-  // ---- raster measurement, in DOTS (one pixel-enable cycle = one dot) ----
   reg        measuring = 1'b0;
   reg [31:0] n_cyc = 0, n_hsf = 0, n_vsf = 0, n_de = 0;
   reg        hs_ce_q = 0, vs_ce_q = 0;
@@ -386,7 +359,6 @@ module tb_pc9821_gdc_graphics;
     end
   endtask
 
-  // ---- scanout capture ----
   reg        armed = 1'b0;
   reg [8:0]  cap_line = 9'd0;
   reg [7:0]  cap_r [0:79];
@@ -403,11 +375,6 @@ module tb_pc9821_gdc_graphics;
     end
   end
 
-  // Wait n frame boundaries, so the frame-end configuration snapshot has taken the last write.
-  // The boundary is the raster's own frame_end, NOT a frame_cnt change: frame_cnt is the
-  // character blink's count and advances once per CSRFORM `timing` frames,
-  // so it is no longer a frame counter. frame_end can hold for more than
-  // one clk here (pixel_ce is not 1:1), so the wait leaves the pulse before taking the next.
   task automatic next_frame();
     begin
       while (u_gdc.u_crtc.frame_end) @(negedge clk);
@@ -446,7 +413,6 @@ module tb_pc9821_gdc_graphics;
     end
   endtask
 
-  // The scanout's own display-address decode at a chosen GDC/picture line.
   task automatic sample_gbase(input [9:0] oline, output [14:0] base, output page);
     reg [9:0] want_v;
     begin
@@ -462,7 +428,7 @@ module tb_pc9821_gdc_graphics;
   // ==== CHECKS ====
   integer c;
   integer first_bad, n_bad;
-  integer sec_errors;   // errors at the start of a section, so a section's own ok/FAIL is its own
+  integer sec_errors;
   reg [7:0] cr, cg, cb;
   reg [14:0] base;
   reg page;
@@ -474,21 +440,13 @@ module tb_pc9821_gdc_graphics;
     reset <= 1'b0;
     repeat (4) @(posedge clk);
 
-    // ---------------------------------------------------------------
-    // 1. The scanout enable is mode1[7] (DISP), not the TEXT GDC's START.
-    //    mode1[7] (DISP) is set, the graphics GDC is STARTed, the text GDC is NOT started;
-    //    a painted line 0 must appear (NP2kai scrndraw.c:188-200 and QEMU pc98-vga.c:4476-4495
-    //    gate graphics on mode1[DISP] AND gdc_gfx.start only). Then the NEGATIVE: with the text
-    //    GDC started too, DISP cleared must blank the graphics plane (the same references draw
-    //    no graphics without mode1[DISP]), so a scan enable stuck on, or one keyed on a GDC's
-    //    START instead of DISP, fails here.
-    // ---------------------------------------------------------------
-    write_io(8'h68, 8'h0F);   // mode1 bit7 = DISP on
-    write_io(8'h6A, 8'h01);   // 16-colour analogue
-    write_io(8'hA2, 8'h0D);   // graphics GDC START (no 0x62 text START)
+    // Graphics scanout gates on mode1[DISP] and the graphics GDC START only: NP2kai scrndraw.c:188-200, QEMU pc98-vga.c:4476-4495.
+    write_io(8'h68, 8'h0F);
+    write_io(8'h6A, 8'h01);
+    write_io(8'hA2, 8'h0D);
     scroll(16'h0000, 14'd400, 16'h0000, 14'd0);
     for (c = 0; c < 80; c = c + 1)
-      put_column(c[14:0], 8'hFF, 8'h00, 8'h00, 8'h00);   // line 0, index 1 (blue)
+      put_column(c[14:0], 8'hFF, 8'h00, 8'h00, 8'h00);
     capture_raster(9'd0);
     if (!cap_seen[0]) begin
       fail("scanout_enable_graphics_start: raster 0 column 0 was never sampled");
@@ -500,10 +458,7 @@ module tb_pc9821_gdc_graphics;
       $display("ok       scanout_enable_graphics_start = %02x%02x%02x", cap_r[0], cap_g[0], cap_b[0]);
     end
 
-    // Now start the text GDC (the BIOS's own boot order) as well.
-    write_io(8'h62, 8'h0D);   // text GDC START
-    // The negative: DISP off (0x68 <- 0x0E, flip-flop 7 clear) with BOTH GDCs started must
-    // show no graphics on raster 0; DISP on again restores it.
+    write_io(8'h62, 8'h0D);
     write_io(8'h68, 8'h0E);
     capture_raster(9'd0);
     if (!cap_seen[0])
@@ -514,19 +469,16 @@ module tb_pc9821_gdc_graphics;
                cap_r[0], cap_g[0], cap_b[0]);
     end else
       $display("ok       scanout_disp_off_blank = 000000");
-    write_io(8'h68, 8'h0F);   // DISP on again
+    write_io(8'h68, 8'h0F);
     capture_raster(9'd0);
     if (!cap_seen[0] || ({cap_r[0], cap_g[0], cap_b[0]} !== BLUE))
       fail("scanout_disp_on_again: raster 0 col 0 is not blue after DISP is set again");
     else
       $display("ok       scanout_disp_on_again = %02x%02x%02x", cap_r[0], cap_g[0], cap_b[0]);
-    write_io(8'h68, 8'h08);   // mode1 bit4 clear (400-line)
+    write_io(8'h68, 8'h08);
     scroll(16'h0000, 14'd400, 16'h0000, 14'd0);
     repeat (4) @(posedge clk);
 
-    // ---------------------------------------------------------------
-    // 2. The 24 kHz raster in graphics mode: 848 dots/line, 440 lines, 640x400 active.
-    // ---------------------------------------------------------------
     measure_raster(cyc, line_dots, lines_per_frame, de_per_frame);
     if (line_dots != 848)
       fail("raster_graphics_24khz: the line is not 848 dots");
@@ -538,10 +490,6 @@ module tb_pc9821_gdc_graphics;
       $display("ok       raster_graphics_24khz = %0d dots x %0d lines (%0d active dots)",
                line_dots, lines_per_frame, de_per_frame);
 
-    // ---------------------------------------------------------------
-    // 3. The 15 kHz / 31 kHz selects: NP2kai gdc_o6a decodes dat 0x20/0x21 as the 31 kHz
-    //    analog extension and gdc_o6e bit0 as 15 kHz; the core's raster is fixed.
-    // ---------------------------------------------------------------
     write_io(8'h6E, 8'h01);
     write_io(8'h6A, 8'h21);
     measure_raster(cyc, line_dots, lines_per_frame, de_per_frame);
@@ -554,14 +502,8 @@ module tb_pc9821_gdc_graphics;
     write_io(8'h6A, 8'h01);
     write_io(8'h6E, 8'h00);
 
-    // ---------------------------------------------------------------
-    // 4. The CRTC registers 0x70-0x7A. NP2kai crtci70 and QEMU's portio have no read
-    //    handler, so both answer 0xFF; the machine probe reads the reset values back
-    //    (docs/probes/GDC.TXT: 70=00 72=0F 74=10 76=00 78=00 7A=00, "no writes were made").
-    //    The WRITE is FIVE BITS wide - NP2kai's crtc_o70 does `dat &= 0x1f` before
-    //    storing (io/crtc.c:10-17), so the latch and its readback
-    //    carry value & 0x1F and 0xA5 reads back 0x05.
-    // ---------------------------------------------------------------
+    // CRTC 0x70-0x7A: no read handler in NP2kai crtci70 or QEMU (0xFF); the machine reads the reset values (docs/probes/GDC.TXT);
+    // writes are 5 bits wide, NP2kai io/crtc.c:10-17 (`dat &= 0x1f`).
     begin : crtc_case
       integer k;
       reg [7:0] crtcv, crtc_port;
@@ -579,10 +521,6 @@ module tb_pc9821_gdc_graphics;
         write_io(8'h70 | (k[7:0] << 1), 8'h00);
     end
 
-    // ---------------------------------------------------------------
-    // 5. The SCROLL display-start word and the partition-2 wrap.
-    //    start word 0x3FFF -> byte 0x7FFE; 128-line partition 1; partition 2 at word 0x0100.
-    // ---------------------------------------------------------------
     scroll(16'h3FFF, 14'd128, 16'h0100, 14'd272);
     wait_frames(2);
     sec_errors = errors;
@@ -601,17 +539,13 @@ module tb_pc9821_gdc_graphics;
     if (errors == sec_errors)
       $display("ok       scroll_start_decode + scroll_partition2 (word*2, 15-bit wrap, partition 2)");
 
-    // ---------------------------------------------------------------
-    // 6. The CSRFORM line repeat: lr=2 holds each GDC line on two raster lines (both
-    //    references' duplicate arm). Paint GDC line 0 blue and line 1 red.
-    // ---------------------------------------------------------------
     scroll(16'h0000, 14'd400, 16'h0000, 14'd0);
     csrform(8'h01);
     sec_errors = errors;
     for (c = 0; c < 80; c = c + 1)
-      put_column(c[14:0], 8'hFF, 8'h00, 8'h00, 8'h00);          // GDC line 0, blue
+      put_column(c[14:0], 8'hFF, 8'h00, 8'h00, 8'h00);
     for (c = 80; c < 160; c = c + 1)
-      put_column(c[14:0], 8'h00, 8'hFF, 8'h00, 8'h00);          // GDC line 1, red
+      put_column(c[14:0], 8'h00, 8'hFF, 8'h00, 8'h00);
     capture_raster(9'd0);
     if ({cap_r[0], cap_g[0], cap_b[0]} !== BLUE)
       fail("line_double_csrform_lr2: raster 0 col 0 is not GDC line 0");
@@ -624,12 +558,7 @@ module tb_pc9821_gdc_graphics;
     if (errors == sec_errors)
       $display("ok       line_double_csrform_lr2 (raster 0/1 = GDC line 0, raster 2 = GDC line 1)");
 
-    // ---------------------------------------------------------------
-    // 7. mode1[4]: 200-line mode's blank arm. NP2kai makegrph.c:155 and QEMU
-    //    pc98-vga.c:4475 blank the repeated raster line when mode1[4] is set; this core
-    //    keeps the duplicate (deliberate - KNOWN-DEVIATION).
-    // ---------------------------------------------------------------
-    write_io(8'h68, 8'h09);   // mode1 bit4 = 1 (200-line)
+    write_io(8'h68, 8'h09);
     capture_raster(9'd1);
     if ({cap_r[0], cap_g[0], cap_b[0]} !== BLUE) begin
       fail("line_double_mode1_4_blank: expected the core's duplicate (blue) in the 200-line mode");
@@ -638,23 +567,19 @@ module tb_pc9821_gdc_graphics;
                cap_r[0], cap_g[0], cap_b[0]);
       notes = notes + 1;
     end
-    write_io(8'h68, 8'h08);   // back to 400-line
-    csrform(8'h00);           // lr = 1
+    write_io(8'h68, 8'h08);
+    csrform(8'h00);
 
-    // ---------------------------------------------------------------
-    // 8. The scanout line's per-column wrap at the 32 KiB plane end. start word 0x3FFF
-    //    (byte 0x7FFE): NP2kai makegrph.c:180-186 and QEMU gdc_get_address both mask every
-    //    column with LOW15/0x7fff, so columns 2..79 must read page 0 offsets 0..0x4D.
-    // ---------------------------------------------------------------
+    // Per-column wrap at the 32 KiB plane end: NP2kai makegrph.c:180-186 and QEMU gdc_get_address mask with 0x7fff.
     scroll(16'h3FFF, 14'd400, 16'h0000, 14'd0);
     write_io(8'hA6, 8'h00);
-    put_column(15'h7FFE, 8'hFF, 8'h00, 8'h00, 8'h00);      // page 0, byte 0x7FFE: index 1
-    put_column(15'h7FFF, 8'hFF, 8'h00, 8'h00, 8'h00);      // page 0, byte 0x7FFF: index 1
+    put_column(15'h7FFE, 8'hFF, 8'h00, 8'h00, 8'h00);
+    put_column(15'h7FFF, 8'hFF, 8'h00, 8'h00, 8'h00);
     for (c = 0; c <= 16'h004F; c = c + 1)
-      put_column(c[14:0], 8'hFF, 8'h00, 8'h00, 8'h00);     // page 0, the wrapped offsets: index 1
+      put_column(c[14:0], 8'hFF, 8'h00, 8'h00, 8'h00);
     write_io(8'hA6, 8'h01);
     for (c = 0; c <= 16'h000C; c = c + 1)
-      put_column(c[14:0], 8'h00, 8'hFF, 8'h00, 8'h00);     // page 1, offsets 0..0xC: index 2 (red)
+      put_column(c[14:0], 8'h00, 8'hFF, 8'h00, 8'h00);
     write_io(8'hA6, 8'h00);
     capture_raster(9'd0);
     first_bad = -1;
@@ -675,26 +600,17 @@ module tb_pc9821_gdc_graphics;
       $display("ok       scanout_plane_wrap (all 80 columns wrapped inside the plane)");
     end
 
-    // ---------------------------------------------------------------
-    // 9. The graphics GDC's STOP blanks the graphics plane (the compositor's grph_disp).
-    // ---------------------------------------------------------------
-    write_io(8'hA2, 8'h0C);   // graphics GDC STOP
+    write_io(8'hA2, 8'h0C);
     capture_raster(9'd0);
     if ({cap_r[0], cap_g[0], cap_b[0]} !== BLACK)
       fail("graphics_stop_blank: the graphics plane is not blank after the GDC2 STOP");
     else
       $display("ok       graphics_stop_blank");
-    write_io(8'hA2, 8'h0D);   // graphics GDC START again
+    write_io(8'hA2, 8'h0D);
 
-    // ---------------------------------------------------------------
-    // 10. The graphics VRAM read: a store through one plane window reads back through
-    //     that window's lane only. The windows are 0xA8000 = plane B, 0xB0000 = plane R,
-    //     0xB8000 = plane G and 0xE0000 = plane E (QEMU pc98-mem.c:1377 maps the same
-    //     aliases at base 0xa0000 + 0x8000/0x10000/0x40000); 0xC0000-0xD7FFF is the absent
-    //     ROM area in both, so no reference maps graphics there.
-    // ---------------------------------------------------------------
     sec_errors = errors;
-    write_io(8'hA6, 8'h00);          // access page 0
+    write_io(8'hA6, 8'h00);
+    // Windows 0xA8000 B, 0xB0000 R, 0xB8000 G, 0xE0000 E: QEMU pc98-mem.c:1377.
     put_byte(2'd0, 15'h0010, 8'hCB);
     put_byte(2'd1, 15'h0011, 8'h5A);
     get_byte(2'd0, 1'b0, 15'h0010, rd);
@@ -725,8 +641,6 @@ module tb_pc9821_gdc_graphics;
              errors, mismatches, notes);
   end
 
-  // The captures and two raster measurements are a little over a hundred frames; 2 s is
-  // far past them and still a bounded run.
   initial begin
     #2_000_000_000;
     $fatal(1, "TB_PC9821_GDC_GRAPHICS: TIMEOUT");

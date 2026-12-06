@@ -1,5 +1,3 @@
-// tb_pc9821_dmac_autoinit — the autoinitialize reload on every channel, byte lane by byte lane.
-
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
@@ -25,7 +23,7 @@ module tb_pc9821_dmac_autoinit;
   wire [3:0]  mem_be;
   wire [31:0] mem_din;
   wire        mem_req;
-  wire        mem_ready = mem_req;          // the backend accepts at once
+  wire        mem_ready = mem_req;
   reg         mem_resp_valid = 0;
   wire [31:0] mem_dout = 32'h5A5A5A5A;
   wire        mem_tc;
@@ -43,11 +41,10 @@ module tb_pc9821_dmac_autoinit;
   always #5 clk = ~clk;
   always @(posedge clk) mem_resp_valid <= mem_req && !mem_we;
 
-  // every address the engine presented, in order
   reg [23:0] log [0:1023];
   integer    log_n = 0;
   always @(posedge clk) if (mem_req && mem_ready) begin
-    if (log_n < 1024) log[log_n[9:0]] <= mem_addr[23:0];   // the first 1024 only: a level request never stops
+    if (log_n < 1024) log[log_n[9:0]] <= mem_addr[23:0];
     log_n <= log_n + 1;
   end
 
@@ -74,34 +71,31 @@ module tb_pc9821_dmac_autoinit;
     bank_idx = 5'd16 + {3'd0, c - 2'd1};
   endfunction
 
-  // Program channel c: autoinitialize read (memory to device), address a, bank b, count n.
   task automatic prog(input [1:0] c, input [15:0] a, input [7:0] b, input [15:0] n);
     begin
-      reg_wr(5'd13, 8'h00);              // master clear
-      reg_wr(5'd12, 8'h00);              // clear the byte flip-flop
-      reg_wr(5'd11, {6'b000110, c});     // mode: read (bits 3:2 = 10) with autoinitialize (bit 4)
-      reg_wr({2'b00, c, 1'b0}, a[7:0]);  // address low, then high
+      reg_wr(5'd13, 8'h00);
+      reg_wr(5'd12, 8'h00);
+      reg_wr(5'd11, {6'b000110, c});
+      reg_wr({2'b00, c, 1'b0}, a[7:0]);
       reg_wr({2'b00, c, 1'b0}, a[15:8]);
       reg_wr(bank_idx(c), b);
-      reg_wr({2'b00, c, 1'b1}, n[7:0]);  // count low, then high
+      reg_wr({2'b00, c, 1'b1}, n[7:0]);
       reg_wr({2'b00, c, 1'b1}, n[15:8]);
     end
   endtask
 
-  // Run channel c for a fixed span and leave the request low.
   task automatic run(input [1:0] c, input integer cycles);
     begin
       log_n = 0;
-      reg_wr(5'd14, 8'h00);              // clear all masks
+      reg_wr(5'd14, 8'h00);
       drq[c] = 1'b1;
       repeat (cycles) @(negedge clk);
       drq[c] = 1'b0;
       repeat (12) @(negedge clk);
-      reg_wr(5'd15, 8'h0F);              // mask everything again
+      reg_wr(5'd15, 8'h0F);
     end
   endtask
 
-  // Blocks of `len` bytes starting at `base`: the log reads base, base+1, .., base+len-1, base, ...
   task automatic expect_blocks(input [1:0] c, input [23:0] base, input integer len, input [255:0] what);
     integer j;
     begin
@@ -121,46 +115,35 @@ module tb_pc9821_dmac_autoinit;
     reset = 0;
     repeat (4) @(negedge clk);
 
-    // ---- every channel: the programmed address, bank and count come back after the terminal count ----
     for (c = 0; c < 4; c = c + 1) begin
-      prog(c[1:0], 16'h1200 + 16'h0101 * c, 8'h30 + c, 16'h0002);   // 3 bytes per block
+      prog(c[1:0], 16'h1200 + 16'h0101 * c, 8'h30 + c, 16'h0002);
       run(c[1:0], 400);
       expect_blocks(c[1:0], {8'h30 + c[7:0], 16'h1200 + 16'h0101 * c[15:0]}, 3,
                     "the reload did not return to the programmed address and length");
     end
 
-    // ---- one lane at a time: channel 2 (a channel whose lanes differ from 0's) ----
-    prog(2'd2, 16'h4321, 8'h5C, 16'h0003);                          // 4 bytes per block
+    prog(2'd2, 16'h4321, 8'h5C, 16'h0003);
     run(2'd2, 500);
     expect_blocks(2'd2, 24'h5C4321, 4, "channel 2 baseline");
 
-    // the address LOW byte alone (flip-flop cleared, so it lands in the low half)
     reg_wr(5'd12, 8'h00);
     reg_wr(5'd4, 8'h77);
     run(2'd2, 500);
     expect_blocks(2'd2, 24'h5C4377, 4, "re-programming the address low byte moved another lane");
 
-    // the bank byte alone
     reg_wr(bank_idx(2'd2), 8'hA9);
     run(2'd2, 500);
     expect_blocks(2'd2, 24'hA94377, 4, "re-programming the bank byte moved another lane");
 
-    // the count LOW byte alone
     reg_wr(5'd12, 8'h00);
-    reg_wr(5'd5, 8'h01);                                            // count 3 -> 1: two bytes
+    reg_wr(5'd5, 8'h01);
     run(2'd2, 500);
     expect_blocks(2'd2, 24'hA94377, 2, "re-programming the count low byte moved another lane");
 
-    // ---- a count with a HIGH byte: channel 1, count 0x0100 = 257 bytes per block ----
-    // The 8237 family reloads the whole 16-bit base count at terminal count; a block longer than
-    // 256 bytes (a sound ring buffer) depends on the high lane coming back too.
     prog(2'd1, 16'h2000, 8'h41, 16'h0100);
     run(2'd1, 12000);
     expect_blocks(2'd1, 24'h412000, 257, "a count with a non-zero high byte did not reload whole");
 
-    // the count LOW byte alone, with the high byte non-zero: 0x0100 -> 0x0102, 259 bytes. The
-    // channel was stopped mid-block, so its current address and count are mid-block too: the
-    // blocks are judged from the first reload on (the first return to the base address).
     reg_wr(5'd12, 8'h00);
     reg_wr(5'd3, 8'h02);
     run(2'd1, 40000);

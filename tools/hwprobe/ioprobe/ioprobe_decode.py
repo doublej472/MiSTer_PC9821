@@ -50,20 +50,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import hwtime  # noqa: E402  (tools/hwprobe/hwtime.py: the shared time bases and referee)
-import markers  # noqa: E402  (tools/hwprobe/markers.py: the anchored BEGIN:/END: split)
+import hwtime  # noqa: E402
+import markers  # noqa: E402
 
-# The 0x5F I/O-wait port is the machine's documented 600 ns / 30 clk_sys class.
 WAIT_NS = 600
 WAIT_CLK = 30
 
-# Device-clock rates (machine-confirmed): raw PIT counts
-# move at 2 457 600/s (1 = 406.901 ns) and the ARTIC counter ticks at
-# 307 200/s (1 = 3255.208 ns), 8 raw counts per tick.  These give ABSOLUTE ns
-# with no run-local scale - the thing the /TIME ladder never had.
-# PIT_HZ follows the strap the measured divisor discriminates -
-# a divisor near 0x4E00 means the BIOS work-area 0501 bit-7 strap selects the
-# 1.9968 MHz oscillator and decode() switches the rate (a 19% move).
 PIT_HZ = hwtime.PIT_HZ_24576
 ARTIC_HZ = hwtime.ARTIC_HZ
 ARTIC_NS = hwtime.ARTIC_NS
@@ -72,39 +64,13 @@ ARTIC_NS = hwtime.ARTIC_NS
 def pit_ns(counts: int) -> float:
     return counts * 1e9 / PIT_HZ
 
-# The two candidate axes for the anchor question: one
-# 005F access is either the documented 600 ns (30 clk at 50 MHz) or the class
-# table's 81 clk (1620 ns).  The absolute WAIT5F excess decides.
 TM_N = 1024
 AXIS_30_NS = 600.0
 AXIS_81_NS = 1620.0
 
-# ---------------------------------------------------------------------------
-# THE RTL SIDE: what pc9821_iobus.sv io_access_cycles() prices TODAY, read out of
-# the source.
-#
-# This column used to be a hand-copied table (0x5F 81, text GDC 23, graphics GDC
-# 34, EGC 20, IDE PIO 42, default 42) - an earlier class table.  The current one
-# dropped every class but 0x5F and the 8253 to the FSM floor (IO_MIN_HOLD = 4
-# clk_sys), so that table printed a same-looking number for classes the core
-# prices at the floor: exactly the misreading item 82's decision must not be
-# made from.  The table is now parsed from the function itself, so it cannot go
-# stale, and --check-rtl fails loudly when the parse drifts from EXPECTED_RTL.
-# ---------------------------------------------------------------------------
 IOBUS_SV = Path(__file__).resolve().parents[3] / "src/pc9821/core/pc9821_iobus.sv"
 TOP_SV = Path(__file__).resolve().parents[3] / "z486_mister.sv"
 
-# The checked-in expectation of the parse (--check-rtl), keyed by the I/O TIMING
-# MODE: io_access_cycles() carries BOTH tables, chosen at run time by the OSD's
-# "I/O timing" field (pc9821_iobus's io_timing_xe10), so --check-rtl checks both.
-# FAST (`!xe10`): `constants` are the two firmware floors and `above_floor` is every
-# census (port, mode) that is NOT the FSM floor - only the 8253 WRITE, whose floor is
-# the ITF timer self-test's (one 2.4576 MHz tick); 0x5F is the floor both ways (its
-# write is posted: the bus time behind it is IO_POST_5F, outside this function).
-# XE10: the IO_NS_* class times at 50 MHz, and every census entry is priced by
-# xe10_class() below - a hand-written mirror of the Xe10 branch, so an arm that moved
-# away from it is a drift, not a re-derivation. The Xe10 table's per-access CPU share
-# (IO_XE10_CPU_CYC, taken off in io_access_hold, not here) is pinned beside it.
 XE10_CONSTANTS_50MHZ = {
     "IO_NS_SLOW_R": 40, "IO_NS_SLOW_W": 42,
     "IO_NS_EGC_R": 18, "IO_NS_FAST_W": 16,
@@ -144,7 +110,7 @@ def xe10_class(port: int, mode: str) -> str:
             return "IO_NS_FAST_W"
         return "IO_NS_EGCF_HI" if port % 2 == 0 else "IO_NS_SLOW_R"
     if port == 0x005F:
-        return "IO_MIN_HOLD" if wr else "IO_NS_SLOW_R"   # the write is posted (IO_POST_5F)
+        return "IO_MIN_HOLD" if wr else "IO_NS_SLOW_R"
     if port in (0x0060, 0x0062):
         return "IO_NS_GDC1"
     if port in (0x00A0, 0x00A2):
@@ -157,7 +123,6 @@ def xe10_class(port: int, mode: str) -> str:
         return "IO_NS_9A0"
     if port == 0x0FAA:
         return "IO_NS_FAA"
-    # the 8253 (and its 0x3FD9 alias), the IDE task file and every other port
     return "IO_NS_SLOW_W" if wr else "IO_NS_SLOW_R"
 
 
@@ -177,17 +142,17 @@ class RtlArm:
     read_cycles: int
     write_cycles: int
     label: str
-    ports: tuple[int, ...]      # the exact ports the arm names (empty = default)
+    ports: tuple[int, ...]
 
 
 @dataclass(frozen=True)
 class RtlTable:
     clock_hz: int
-    constants: dict[str, int]   # every modeled localparam: floors + IO_NS_*
+    constants: dict[str, int]
     arms: tuple[RtlArm, ...]
     default: RtlArm
     top_clock_hz: int | None
-    mode: str                   # the I/O timing mode: "fast" or "xe10"
+    mode: str
 
     def arm_of(self, port: int) -> RtlArm:
         for arm in self.arms:
@@ -222,7 +187,7 @@ def _eval_node(node) -> int:
         if isinstance(op, ast.Mult):
             return a * b
         if isinstance(op, (ast.Div, ast.FloorDiv)):
-            return a // b          # Verilog / on integers truncates toward zero
+            return a // b
         if isinstance(op, ast.Mod):
             return a % b
         if isinstance(op, ast.LShift):
@@ -246,7 +211,7 @@ def _const_expr(expr: str, env: dict[str, int]) -> int:
         return str(int(digits, bases[m.group(2).lower()]))
 
     e = re.sub(r"\b(\d+)'([bBoOdDhH])([0-9a-fA-F_]+)", lit, expr)
-    e = re.sub(r"\b\d+'(?=\()", "", e)      # a sized expression cast: 16'(expr)
+    e = re.sub(r"\b\d+'(?=\()", "", e)
 
     def ident(m: re.Match) -> str:
         name = m.group(0)
@@ -270,7 +235,7 @@ def _short_label(comment: str | None, fallback: str) -> str:
     text = re.sub(r"^(the|The)\s+", "", text)
     for cut in "(,.:":
         text = text.split(cut)[0]
-    text = text.split(" is ")[0]          # "EGC register file is one 16-byte block"
+    text = text.split(" is ")[0]
     return text.strip() or fallback
 
 
@@ -377,8 +342,6 @@ def _parse_branch(branch: str, env: dict[str, int]
     if not case:
         raise RtlParseError("the case (portnum) block not found")
     case_body = case.group(1)
-    # '16'd23' as well as 'IO_MIN_HOLD': a literal arm is legal and, if the pattern
-    # could not see it, the arm would vanish from the table silently.
     arm_re = re.compile(
         r"(?P<ports>(?:16'h[0-9A-Fa-f_]+\s*,\s*)*16'h[0-9A-Fa-f_]+|default)\s*:\s*"
         r"io_access_cycles\s*=\s*(?P<rhs>.+?);[ \t]*(?P<comment>//[^\n]*)?", re.S)
@@ -397,11 +360,8 @@ def _parse_branch(branch: str, env: dict[str, int]
             arms.append(arm)
         else:
             default_arm = arm
-    # An arm in a shape the parser does not model would be invisible to the
-    # regexes above, so count the branch's own assignments and refuse to be
-    # silently incomplete.
     assignments = len(re.findall(r"io_access_cycles\s*=", branch))
-    matched = 1 + found            # the (portnum & ...) block arm + the case arms
+    matched = 1 + found
     if not found or matched != assignments:
         raise RtlParseError(f"{matched} arm(s) matched (1 block + {found} case) but"
                             f" the branch assigns {assignments} time(s):"
@@ -426,8 +386,6 @@ def parse_io_access_cycles(path: Path = IOBUS_SV, mode: str = "fast") -> RtlTabl
     text = path.read_text()
 
     env: dict[str, int] = {}
-    # SYS_CLOCK_HZ's default is the last parameter before the port list, so it has
-    # no ';' (the file writes `parameter [31:0] SYS_CLOCK_HZ = 32'd50_000_000`).
     m = re.search(r"parameter\s*(?:\[[^\]]*\]\s*)?SYS_CLOCK_HZ\s*=\s*([^,;)\n]+)", text)
     if not m:
         raise RtlParseError("SYS_CLOCK_HZ's default not found")
@@ -444,7 +402,7 @@ def parse_io_access_cycles(path: Path = IOBUS_SV, mode: str = "fast") -> RtlTabl
     missing = modeled - set(consts)
     if missing:
         raise RtlParseError(f"localparams not found: {sorted(missing)}")
-    for _ in range(6):                      # fixpoint: the exprs reference SYS_CLOCK_HZ
+    for _ in range(6):
         for name, expr in consts.items():
             if name not in env:
                 try:
@@ -522,9 +480,6 @@ def rtl_drift(table: RtlTable | None) -> list[str]:
     return drift
 
 
-# Entries --check-rtl prices beyond the probe's census: the XE10T /IO rows that gave the Xe10
-# table an arm of its own and that ioprobe never measured (the 0x64/0xA4/0x7E fast writes,
-# the 0x09A8 read).
 RTL_EXTRA: list[tuple[int, str]] = [
     (0x0064, "W"), (0x00A4, "W"), (0x007E, "W"), (0x09A8, "R"),
 ]
@@ -539,11 +494,6 @@ def print_rtl_drift(drift: list[str]) -> None:
         print(f"     - {d}")
 
 
-
-# The census the probe measures: every entry of io_tab in ioprobe.s, as (port, mode),
-# READ OUT OF THE SOURCE (it was a hand-kept copy that lost the 0x00BE and 0xC8/0xCA/0xCC
-# rows). A BEGIN: with no END: names the port a hang happened in, and a port that has no
-# section at all never got reached, so both are reported.
 IOPROBE_S = Path(__file__).resolve().parent / "ioprobe.s"
 
 
@@ -574,9 +524,7 @@ def census_from_source(path: Path = IOPROBE_S) -> list[tuple[int, str]]:
 
 CENSUS: list[tuple[int, str]] = census_from_source()
 
-# The rows the probe gained with its FDCSTRAP section (the strap-gated 2HD/2DD windows). A
-# capture from a binary before that section (docs/probes/IO.TXT: no BEGIN:FDCSTRAP) never had
-# them, so its census leaves them out rather than reporting them NOT REACHED.
+# Captures from a binary before BEGIN:FDCSTRAP (docs/probes/IO.TXT) lack these rows.
 FDCSTRAP_ROWS: set[tuple[int, str]] = {(0x00BE, "R"), (0x00C8, "R"), (0x00CA, "R"), (0x00CC, "R")}
 
 
@@ -680,9 +628,6 @@ def print_table(rows: list[dict], scale: int) -> None:
         )
     if w_ex <= 0:
         print("  (the anchor's PIT excess is not positive: read the ARTIC columns only)")
-    # Xe10's classes are REAL TIMES evaluated at the iobus default clock (SYS_CLOCK_HZ), so
-    # their ns are taken at that clock; Fast's floors are clk_sys COUNTS, so theirs are taken
-    # at the build profile's clock.
     clock = ((RTL.clock_hz if RTL.mode == "xe10" else (RTL.top_clock_hz or RTL.clock_hz))
              if RTL else 50_000_000)
     print(
@@ -706,7 +651,7 @@ def print_table(rows: list[dict], scale: int) -> None:
             rtl_s, rtl_ns_s, ratio_s = "-", "-", "-"
             rtl_arm = f"RTL UNREADABLE ({RTL_ERROR})"
         if r["port"] == 0x005F and r["mode"] == "W":
-            clk_s, ns_s = "30.0", "600"       # the axis itself (documented 600 ns / 30 clk)
+            clk_s, ns_s = "30.0", "600"
         else:
             clk_s = f"{clk:.1f}" if clk is not None else "-"
             ns_s = f"{ns:.0f}" if ns is not None else "-"
@@ -756,20 +701,14 @@ def print_class_summary(rows: list[dict], scale: int = 1) -> None:
     w_ex = excess(wait["pit"], wait["base"])
     if w_ex <= 0:
         return
-    # Xe10's classes are REAL TIMES evaluated at the iobus default clock (SYS_CLOCK_HZ), so
-    # their ns are taken at that clock; Fast's floors are clk_sys COUNTS, so theirs are taken
-    # at the build profile's clock.
     clock = ((RTL.clock_hz if RTL.mode == "xe10" else (RTL.top_clock_hz or RTL.clock_hz))
              if RTL else 50_000_000)
-    # The machine's absolute price of one 0x5F access: what the clk_sys axis is worth
-    # in ns for THIS capture (1621 ns on IO.TXT, not the documented 600).  Using the
-    # capture's own anchor keeps meas_ns equal to the per-row abs_ns column.
     anchor_ns = pick_ns(excess(wait["pit"], wait["base"]) * scale,
                         excess(wait["artic"], wait["bartic"]))[0] / TM_N
     groups: dict[tuple[str, str], list[tuple[int, str, float]]] = {}
     for r in rows:
         if r["port"] == 0x005F:
-            continue  # the anchor itself; its 0x5F row is the 30.0/600 reference
+            continue
         clk, _ = clk_and_ns(excess(r["pit"], r["base"]), w_ex)
         if clk is None:
             continue
@@ -786,8 +725,6 @@ def print_class_summary(rows: list[dict], scale: int = 1) -> None:
         cycles = RTL.cycles(entries[0][0], wr) if RTL else 0
         price_ns = RTL.ns(cycles, clock) if RTL else float("nan")
         lo, med, hi = min(vals), statistics.median(vals), max(vals)
-        # med30 is median/clk_sys on the 0x5F=30 axis; the machine's absolute price is
-        # that ratio against THIS capture's own 0x5F absolute (see anchor_ns).
         meas_ns = med / WAIT_CLK * anchor_ns
         print(
             f"  {arm_name:24} {mode:2} {len(vals):>5} {med:>7.1f} {cycles:>5} "
@@ -844,14 +781,9 @@ def decode(text: str) -> list[str]:
     matches EXPECTED_RTL); main() exits non-zero on a non-empty one, because the
     RTL column IS a contract and a wrong price must not read as a note."""
     global PIT_HZ
-    PIT_HZ = hwtime.PIT_HZ_24576  # reset per capture: one 0x4E00-era
-    # file in a multi-file invocation must not skew every later capture 23%.
+    PIT_HZ = hwtime.PIT_HZ_24576
     found, opens, closes = sections(text)
 
-    # The halved-era probes printed raw counts / 2 (the mode-3 halving is 2x wrong on
-    # this machine).  The current probe prints
-    # raw counts (its banner says so); a legacy capture is scaled x2 here so the
-    # absolute columns mean the same thing either way.
     scale = 1 if "RAW counts" in text else 2
 
     print("== RTL class table (src/pc9821/core/pc9821_iobus.sv, parsed) ==")
@@ -891,8 +823,6 @@ def decode(text: str) -> list[str]:
     if divisor is not None:
         note = "" if 0x4000 <= divisor <= 0x7000 else " (outside the documented 0x6000/0x4E00; the ratio method does not need it)"
         print(f"  PIT channel-0 measured divisor = 0x{divisor:04X}{note}")
-        # The divisor discriminates the strap - 0x4E00 means the
-        # BIOS work-area 0501 bit-7 strap selects the 1.9968 MHz oscillator.
         if 0x4800 <= divisor <= 0x5400:
             PIT_HZ = hwtime.PIT_HZ_19968
             print("  PIT STRAP: divisor ~= 0x4E00 -> the 1.9968 MHz oscillator"
@@ -984,8 +914,6 @@ def main() -> int:
         print(f"### {path}")
         drift_seen |= bool(decode(text))
         print()
-    # A drifted (or unreadable) RTL table is a contract violation: the decode's RTL
-    # column is not what the core prices, so it must not exit 0.
     return 1 if drift_seen else 0
 
 

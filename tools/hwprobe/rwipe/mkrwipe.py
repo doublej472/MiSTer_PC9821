@@ -41,16 +41,6 @@ TYPE DONE.TXT
 :END
 '''
 
-# The steps. Each: (flag, banner, commands). Rows tagged ND* run with no sound driver resident
-# (RWIPE /S answers the logo program's driver check with 'absent'); BOOT runs the game's own
-# shell, which loads its driver chain exactly as it does when the game starts, runs the logo and
-# then OP.COM up to just after OP.COM's music stop (/P: the logo's voice is still playing when it
-# starts, so the row holds the voice's start and its stop), and RWIPE ends it at the EXEC after
-# that; DRV* rows then run the logo program with that chain resident, and OP* rows OP.COM alone.
-# OP0 runs first, seconds after the boot as in the game, with no driver (/S answers its driver
-# check 'absent', so it skips its PMD calls and exits where it would stop the music): on the core
-# the empty floppy drives its CHDIR loop touches answer in about 11 ms soon after a boot and in
-# 0.7-1.4 s each minutes later, so the row says which state the game itself meets.
 STEPS = [
     ('S00', 'OP.COM alone right after boot, no drivers (the game reaches it as soon)',
      ['RWIPE /T:OP0 /S /P OP.COM']),
@@ -190,8 +180,7 @@ def main() -> int:
             sh('mdeltree', '-i', img, '::/' + name, env=env)
         elif name in ('CONFIG.SYS', 'AUTOEXEC.BAT', 'MENU.TXT'):
             sh('mdel', '-i', img, '::/' + name, env=env)
-    # mdir -b marks a directory with a trailing '/' (mtools 4.0: `::/DOS/`); the long listing's
-    # <DIR> column is the independent check that no folder but DOS is left on the kit.
+    # mdir -b marks a directory with a trailing '/' (mtools 4.0: `::/DOS/`).
     left = [ln.split()[0] for ln in subprocess.run(['mdir', '-i', img, '::/'], env=env, check=True,
                                                    capture_output=True, text=True).stdout.splitlines()
             if '<DIR>' in ln and not ln.startswith(' ')]

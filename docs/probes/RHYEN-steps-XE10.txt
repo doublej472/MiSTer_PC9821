@@ -1,0 +1,98 @@
+## xe10-kit10.wav
+   alignment: 34 onsets, recorder clock -238 ppm against the ARTIC, worst onset residual 3.0 ms; band 20 Hz-20 kHz
+
+## per segment (dBFS; drums: band RMS, SD power-averaged over its hits; FM: 440 Hz)
+   SEG 00 mark
+   SEG 01 floor     L   -85.88  R   -84.99
+   SEG 02 fmref     L   -18.21  R   -18.51
+   SEG 03 sd_both   L   -24.10  R   -24.39
+   SEG 04 sd_l      L   -24.10  R   -83.13
+   SEG 05 sd_r      L   -83.49  R   -24.39
+   SEG 06 sd_tl1f   L   -48.15  R   -48.43
+   SEG 07 b_pan     L   -24.10  R   -83.05
+   SEG 08 b_tl      L   -24.10  R   -24.39
+   SEG 09 c_cycle   L   -48.16  R   -84.76
+   SEG 0A sd_both   L   -24.10  R   -24.39
+   SEG 0B top_ref   key+[0,60] ms L  -25.56 R  -25.86  key+[80,250] ms L  -32.06 R  -32.36  key+[280,640] ms L  -40.76 R  -41.06
+   SEG 0C c_key     key+[0,60] ms L  -85.64 R  -85.06  key+[80,250] ms L  -85.81 R  -85.00  key+[280,640] ms L  -75.68 R  -75.83
+   SEG 0D d_close   key+[0,60] ms L  -25.56 R  -25.86  key+[80,250] ms L  -32.06 R  -32.36  key+[280,640] ms L  -40.76 R  -41.06
+   SEG 0E top_ref   key+[0,60] ms L  -25.56 R  -25.86  key+[80,250] ms L  -32.06 R  -32.36  key+[280,640] ms L  -40.76 R  -41.06
+   SEG 0F e_l       L   -18.22  R   -90.88
+   SEG 10 e_r       L   -90.47  R   -18.51
+   SEG 11 e_closed  L   -18.22  R   -91.03
+   SEG 12 e_store   L   -18.22  R   -90.76
+   SEG 13 e_cw      L   -18.22  R   -90.96
+   SEG 14 f_on      L   -18.21  R   -18.51
+   SEG 15 f_off     L   -18.22  R   -90.61
+   SEG 16 f_store   L   -18.22  R   -90.93
+   SEG 17 floor     L   -85.84  R   -85.00
+   SEG 18 fmref     L   -18.21  R   -18.51
+   SEG 19 sd_both   L   -24.10  R   -24.39
+   SEG 1A sd_l      L   -24.10  R   -83.16
+   SEG 1B sd_r      L   -83.53  R   -24.39
+   SEG 1C sd_tl1f   L   -48.15  R   -48.44
+   SEG 1D b_pan     L   -24.10  R   -83.17
+   SEG 1E b_tl      L   -24.10  R   -24.39
+   SEG 1F c_cycle   L   -48.16  R   -84.85
+   SEG 20 sd_both   L   -24.10  R   -24.39
+   SEG 21 top_ref   key+[0,60] ms L  -25.55 R  -25.85  key+[80,250] ms L  -32.08 R  -32.39  key+[280,640] ms L  -40.78 R  -41.08
+   SEG 22 c_key     key+[0,60] ms L  -86.06 R  -85.03  key+[80,250] ms L  -85.76 R  -84.83  key+[280,640] ms L  -75.43 R  -75.74
+   SEG 23 d_close   key+[0,60] ms L  -25.55 R  -25.85  key+[80,250] ms L  -32.08 R  -32.39  key+[280,640] ms L  -40.78 R  -41.08
+   SEG 24 top_ref   key+[0,60] ms L  -25.55 R  -25.85  key+[80,250] ms L  -32.08 R  -32.39  key+[280,640] ms L  -40.78 R  -41.08
+   SEG 25 e_l       L   -18.22  R   -91.36
+   SEG 26 e_r       L   -90.03  R   -18.51
+   SEG 27 e_closed  L   -18.22  R   -91.28
+   SEG 28 e_store   L   -18.22  R   -90.45
+   SEG 29 e_cw      L   -18.22  R   -90.94
+   SEG 2A f_on      L   -18.22  R   -18.51
+   SEG 2B f_off     L   -18.22  R   -91.24
+   SEG 2C f_store   L   -18.22  R   -91.02
+   SEG 2D floor     L   -85.85  R   -85.01
+   SEG 2E fmref     L   -18.21  R   -18.51
+
+   floor: band RMS L -85.8 R -85.0 dBFS; at 440 Hz L -117.6 R -113.1 dBFS
+
+## verdicts, per pass
+   Q1 rhythm pan (0x19) written while closed: drop
+      pass 1: drop (L -24.1 R -83.0 dBFS (SD-L ref L -24.1, SD-R ref R -24.4))
+      pass 2: drop (L -24.1 R -83.2 dBFS (SD-L ref L -24.1, SD-R ref R -24.4))
+   Q1 rhythm total level (0x11) written while closed: drop
+      pass 1: drop (+0.0 dB against TL 3F, +24.0 against TL 1F (the TL step 24.0 dB))
+      pass 2: drop (-0.0 dB against TL 3F, +24.0 against TL 1F (the TL step 24.0 dB))
+   Q2 a close/open cycle and the rhythm registers: kept
+      pass 1: kept (L, L -0.0 dB against the TL-1F reference)
+      pass 2: kept (L, L -0.0 dB against the TL-1F reference)
+   Q2 a sounding cymbal while closed: continues
+      pass 1: continues (-0.0 dB against the reference (-32.2 dBFS))
+      pass 2: continues (+0.0 dB against the reference (-32.2 dBFS))
+   Q2 its tail after reopening: resumes
+      pass 1: resumes (+0.0 dB against the reference (-40.9 dBFS))
+      pass 2: resumes (-0.0 dB against the reference (-40.9 dBFS))
+   Q2 a later key without rewriting: sounds
+      pass 1: sounds (+0.0 dB)
+      pass 2: sounds (+0.0 dB)
+   Q3 a cymbal keyed while closed, after opening: drop
+      pass 1: drop (-49.6 dB against the reference (-85.4 dBFS))
+      pass 2: drop (-49.5 dB against the reference (-85.4 dBFS))
+   Q3 a later key without rewriting: sounds
+      pass 1: sounds (-0.0 dB)
+      pass 2: sounds (-0.0 dB)
+   Q4 FM ch1 0xB4 written while closed: drop
+      pass 1: drop (L -18.2 R -90.8 dBFS)
+      pass 2: drop (L -18.2 R -90.5 dBFS)
+   Q4 FM ch1 played closed with pan L: pan
+      pass 1: pan (L -18.2 R -91.0 dBFS (pan-L ref L -18.2))
+      pass 2: pan (L -18.2 R -91.3 dBFS (pan-L ref L -18.2))
+   Q4 FM ch1 pan R written closed, played closed: L
+      pass 1: L (L -18.2 R -91.0 dBFS)
+      pass 2: L (L -18.2 R -90.9 dBFS)
+   Q4 0x29 bit 7 written while closed (channel 4): drop
+      pass 1: drop (0x29=80 LR (L -18.2 R -18.5), 0x29=00 L (L -18.2 R -90.6), 80 written closed L (L -18.2 R -90.9) dBFS)
+      pass 2: drop (0x29=80 LR (L -18.2 R -18.5), 0x29=00 L (L -18.2 R -91.2), 80 written closed L (L -18.2 R -91.0) dBFS)
+
+## the models
+   drop: differs at q2_closed, q2_reopen, q4_closed_fm, q4_cw
+   mute: differs at q1_pan, q1_tl, q2_closed, q3, q4_29, q4_cw, q4_pan
+   reset: differs at q1_pan, q1_tl, q2_closed, q2_cycle, q2_rekey, q2_reopen, q3_rekey, q4_closed_fm, q4_cw
+   gate: every verdict matches
+   (inference: with 0x29 bit 7 clear the key F4 played channel 1 - its side alone, at channel 1's own level: 0x29=00 L -18.22, channel 1 pan L (e_l) L -18.22 dBFS; 0x29=00 L -18.22, channel 1 pan L (e_l) L -18.22 dBFS)

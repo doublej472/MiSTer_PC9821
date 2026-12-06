@@ -49,7 +49,7 @@ import re
 import sys
 
 ARTIC_HZ = 307_200
-NOMINAL_HZ = 21_052_600 / (848 * 440)     # 56.4232... Hz
+NOMINAL_HZ = 21_052_600 / (848 * 440)
 
 MODE = re.compile(r"^MODE 24K 09A8=([0-9A-F]{2})\s*$")
 DIV = re.compile(r"^PIT measured_top=([0-9A-F]+) mod=(\d+) hz=(\d+) "
@@ -112,8 +112,6 @@ def main(argv):
     print("\nrun  artic_ticks  artic_fps  ppm_artic   pit_counts  pit_fps  "
           "ppm_pit  pit-vs-artic")
     for r in runs:
-        # Recompute from the raw counts: the probe's printed values are a
-        # convenience, not the evidence.
         afps = ARTIC_HZ * r["frames"] / r["artic"]
         div_hz = int(div[2]) if div else 2_457_600
         valid = bool(r["ok"] and r["pit"])

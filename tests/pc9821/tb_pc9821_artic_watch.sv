@@ -1,22 +1,4 @@
 // tb_pc9821_artic_watch - the watchdog's U field against the port the firmware actually reads.
-//
-// WHY THIS EXISTS. The core boots the authentic firmware through the whole ITF and then spins
-// forever in the IDE option ROM's delay() helper (BANK3@0x0B1B, 0x0B2A): `in ax,0x5E; add cx,ax;
-// ... cmp ax,cx; jae` - a deadline computed from the ARTIC timestamp counter, waiting for the
-// counter to reach it. It never does. The one fact that decides why is what `in ax,0x5E` returns
-// over time, so the watchdog message's U field was repurposed to carry it.
-//
-// THAT MAKES A WIRING QUESTION THE WHOLE VALUE OF THE INSTRUMENT, and this bench answers it: does
-// U report the same 16 bits the firmware's `in ax,0x5E` reads? If the two ever disagree, every
-// capture decoded from the field would be evidence about a different signal than the guest's, and
-// the instrument would be confidently wrong rather than silent.
-//
-// WHAT IT DOES NOT COVER, said plainly rather than left implied: it does not instantiate
-// pc9821_system or the top level, so it cannot see the last hop of the wiring - that
-// pc9821_system connects .dbg_artic_hi(artic_hi) to the message's .artic_hi(artic_hi). That hop
-// is two named ports in one file and is checked by tools/check_port_lists.py; this bench pins the
-// two ends it can reach, which are the parts that can silently disagree about MEANING.
-//
 // ==== WHAT THIS PROVES ====
 // The ARTIC timestamp counter advances at 307200 Hz through the guest own byte port, and the 16 bits a word read at 0x5E returns - cnt[23:8], with 0x5E mirroring 0x5D in the low byte - are exactly the 16 bits the watchdog message U field reports, so a capture decoded from that field is evidence about the value the firmware delay() helper is spinning on.
 //
@@ -54,16 +36,11 @@ module tb_pc9821_artic_watch;
   wire sound_extend;
   wire ide_rom_enable, bios_ram_gate;
   wire [7:0] win0_sel;
-  wire sys16m_en;   // 0x043B bit 2, the 15-16 MiB system-space window
+  wire sys16m_en;
   wire a20_enable, cpu_reset_req;
   wire [15:0] unmapped_writes, unmapped_reads, last_unmapped_port;
   wire [7:0] post_code;
   wire post_write;
-  // The core's native whole-L1 flush handshake (iobus's cache_flush_req /
-  // cache_flush_busy / cache_flush_done), modelled here at ZERO LATENCY: this
-  // bench does not measure flush timing, and an unmodelled cache_flush_done
-  // would leave any flush-triggering write waiting in iobus's S_FLUSH forever.
-  // The real request/done contract is tb_pc9821_cache_flush's subject.
   wire cache_flush_req;
   wire cache_flush_busy = 1'b0;
   wire cache_flush_done = cache_flush_req;
@@ -82,13 +59,10 @@ module tb_pc9821_artic_watch;
   reg [7:0]  b0_lo, b0_lo2;
   reg [31:0] word5e;
   reg [7:0]  umsg [0:279];
-  // Stage A's write-protect seam. Declared because pc9821_iobus is instantiated with `.*`
-  // here, which requires every one of its ports to resolve (tools/check_wiring.py).
   wire [3:0] fdd_wp = 4'b0000;
-  wire       fdd_req_wr;   // pc9821_iobus's write leg (unused here: no write is issued)
+  wire       fdd_req_wr;
   wire [7:0] fdd_din;
   wire       fdd_abort;
-
 
   pc9821_iobus dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),
@@ -116,8 +90,6 @@ module tb_pc9821_artic_watch;
     .cache_flush_req(cache_flush_req), .cache_flush_busy(cache_flush_busy), .cache_flush_done(cache_flush_done)
   );
 
-  // THE MESSAGE, FED THE IOBUS'S OWN FIELD. This is the pair whose agreement is the point: the
-  // bench asserts the U bytes against dbg_artic_hi, and dbg_artic_hi against the port.
   wire [7:0] msg_ch;
   reg  [15:0] msg_idx = 0;
   reg        msg_snap = 0;
@@ -137,8 +109,6 @@ module tb_pc9821_artic_watch;
     .artic_hi(dbg_artic_hi), .io_itf_stage(8'h0), .ch(msg_ch)
   );
 
-  // The port idiom is the bus's: cpu_addr carries the BASE (the port with its low two bits cleared)
-  // and the lane rides in cpu_be. Passing the port itself as the address answers a different port.
   reg [15:0] rp_port;
   reg [1:0]  rp_lane;
   task automatic read_port;
@@ -166,8 +136,6 @@ module tb_pc9821_artic_watch;
     end
   endtask
 
-  // A WORD read at 0x5E, exactly as the firmware's `in ax,0x5E` presents it: base 0x5C, byte
-  // enables 0b1100 - lanes 2 and 3 - so the bus answers 0x5E and 0x5F.
   task automatic read_word_5e;
     integer guard;
     begin
@@ -194,12 +162,9 @@ module tb_pc9821_artic_watch;
     end
   endtask
 
-  // The record's four U bytes (247..250 since the record became one line), read out one
-  // index at a time. tools/check_telemetry_contract.py requires this index to be the one the
-  // formatter puts the U field's first digit at, so a layout change cannot leave it here.
   task automatic capture_u(output [15:0] got);
     begin
-      msg_snap = 1'b1; @(posedge clk); #1; msg_snap = 1'b0;   // the record's snapshot at its accept
+      msg_snap = 1'b1; @(posedge clk); #1; msg_snap = 1'b0;
       msg_idx = 16'd247; #1; umsg[0] = msg_ch;
       msg_idx = 16'd248; #1; umsg[1] = msg_ch;
       msg_idx = 16'd249; #1; umsg[2] = msg_ch;
@@ -224,9 +189,6 @@ module tb_pc9821_artic_watch;
     reset = 0;
     repeat (8) @(negedge clk);
 
-    // CHK-1: the counter ADVANCES. Byte 0 of a 307200 Hz counter at 50 MHz carries once every
-    // 162.76 clocks, so a few hundred clocks MUST move it. A counter that stands still is the
-    // exact fault under investigation, so this is the check that matters most.
     rp_port = 16'h005C; rp_lane = 2'd0; read_port;
     b0_lo = cpu_dout[7:0];
     repeat (600) @(negedge clk);
@@ -238,9 +200,6 @@ module tb_pc9821_artic_watch;
       errors = errors + 1;
     end
 
-    // CHK-2: the RATE. 600 clocks at 307200 Hz is 600/162.76 = 3.686 ticks, so the low byte must
-    // have moved by 3, 4 or (allowing for the read's own latency) 5. Anything else is a different
-    // rate, and a different rate changes how long the firmware's delay() should take.
     begin
       integer delta;
       delta = (b0_lo2 - b0_lo) & 8'hFF;
@@ -251,13 +210,6 @@ module tb_pc9821_artic_watch;
       end
     end
 
-    // CHK-3 and CHK-4: the word the GUEST reads at 0x5E is the field the INSTRUMENT reports.
-    // PRELOAD the counter first: ~620 clocks after reset it holds
-    // ~4 ticks, so cnt[23:8] is 0x0000 and so is EVERY other 16-bit slice above bit 2 - a
-    // dbg_artic_hi wired to the wrong half of the counter read 0x0000 = 0x0000 and passed
-    // the check the VERDICT banner says it must fail. 0x00A5C300 makes cnt[23:8] = 0xA5C3,
-    // every neighbouring slice differs, and the low byte has 256 ticks (41 k clocks) before
-    // a carry could move the word between the read and the message capture.
     @(negedge clk);
     dut.artic_cnt = 32'h00A5_C300;
     read_word_5e;
@@ -267,7 +219,6 @@ module tb_pc9821_artic_watch;
       errors = errors + 1;
     end
 
-    // CHK-5: the message renders that same value as four hex digits, most significant first.
     capture_u(msg_u);
     if (msg_u !== dbg_artic_hi) begin
       $display("FAIL CHK-5 the message's U field reads 0x%04X but dbg_artic_hi is 0x%04X",
@@ -288,8 +239,6 @@ module tb_pc9821_artic_watch;
 
   initial begin
     #4_000_000;
-    // $fatal, NOT $display then $finish: $finish exits with status 0, so a timeout would be
-    // reported to the harness as a pass.
     $fatal(1, "TB_PC9821_ARTIC_WATCH: FAIL (timed out after 4M cycles)");
   end
 endmodule

@@ -50,9 +50,6 @@ def parse(text: str) -> dict:
             else:
                 steps[int(off)] = rec
     hung = [o for o in begun if o not in steps]
-    # sdshmoo.asm always closes a finished sweep with BEGIN +0 / FINAL (step 0 again). A second
-    # BEGIN +0 with no FINAL line is therefore a hang in that nominal re-check, not a step-0 BEGIN
-    # to discard; no second BEGIN +0 and no FINAL is a capture that stops before the re-check.
     final_hung = final is None and 0 in steps and begun.count(0) >= 2
     return {"head": head, "steps": steps, "final": final, "hung": hung, "final_hung": final_hung}
 
@@ -166,8 +163,6 @@ def report(text: str, step_ps: float, need_ns: float) -> int:
         elif (hi + 1) in steps and not applied(steps[hi + 1], present):
             cut_hi = "high edge not measured (next step not applied)"
         cut = [c for c in (cut_lo, cut_hi) if c]
-        # A side short of the criterion FAILS only where its edge was measured; a side whose sweep
-        # stopped (range) or whose next step never moved is UNKNOWN, not a failure.
         sides = [("meets" if ns >= need_ns else ("unknown" if c else "BELOW"))
                  for ns, c in ((lns, cut_lo), (hns, cut_hi))]
         tag = "meets" if sides == ["meets", "meets"] else (
@@ -210,10 +205,10 @@ def selftest() -> int:
                 f"dq1=0000 first=00000000 xor=00000000 pat=0 can={can:08X} abort=0 pe=0")
     for o in [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8, 9, -9, 10, -10]:
         lines.append(f"BEGIN {o:+d}")
-        e1 = 5 if o >= 8 else 0           # chip 1 fails from +8
+        e1 = 5 if o >= 8 else 0
         e0 = 3 if o <= -9 or o >= 10 else 0
         lines.append(step(o, e0, e1))
-    lines.append("BEGIN +11")             # a hang
+    lines.append("BEGIN +11")
     lines.append("BEGIN +0")
     lines.append(step(0, kind="FINAL"))
     d = parse("\n".join(lines))
@@ -221,15 +216,12 @@ def selftest() -> int:
     assert window(d["steps"], d["hung"], None) == (-8, 7)
     assert window(d["steps"], d["hung"], 0) == (-8, 9)
     assert window(d["steps"], d["hung"], 1) == (-10, 7)
-    assert not step_ok(dict(FIELD.findall(step(0, st1="A4"))))     # watchdog revert
-    assert not step_ok(dict(FIELD.findall(step(0, can=1))))        # canary
-    assert not step_ok(dict(FIELD.findall(step(0).replace("st0=A0", "st0=TA2"))))  # timeout
-    assert step_ok(dict(FIELD.findall(step(0, st1="A8"))))          # fault alone: data still good
-    assert report("\n".join(lines), 154.32, 1.0) == 0               # 7*0.154 = 1.08 ns each side
+    assert not step_ok(dict(FIELD.findall(step(0, st1="A4"))))
+    assert not step_ok(dict(FIELD.findall(step(0, can=1))))
+    assert not step_ok(dict(FIELD.findall(step(0).replace("st0=A0", "st0=TA2"))))
+    assert step_ok(dict(FIELD.findall(step(0, st1="A8"))))
+    assert report("\n".join(lines), 154.32, 1.0) == 0
     assert report("\n".join(lines), 154.32, 1.2) == 1
-    # The 2026-10-29 hardware run (.build/shmoo-hw/SDSHMOO-90MHz-step-proof.TXT): `fault` stuck at
-    # power-up, every request read back 00. Step 0's data are good, +1/-1 never moved: not window
-    # points, no ns offset, and the run is INCONCLUSIVE, not a data FAIL.
     proof = ["SDSHMOO v1 present=1 st=A8 ext=00110000-00910000 passes=+1 range=-1..+1 stop=+1",
              "BEGIN +0", step(0, st0="A8", st1="A8"),
              "BEGIN +1", step(1, st0="AC", st1="AC", rb=0),
@@ -239,15 +231,12 @@ def selftest() -> int:
     assert not applied(dp["steps"][1]) and not applied(dp["steps"][-1]) and applied(dp["steps"][0])
     assert window(dp["steps"], dp["hung"], None) == (0, 0)
     assert report("\n".join(proof), 154.32, 1.0) == 3
-    # A negative step reads back in two's complement; a step whose phase stopped short is n/a.
     assert applied({"off": -7, "rb": "F9"}) and not applied({"off": -7, "rb": "FA"})
     short = list(lines)
     short[short.index(next(x for x in short if x.startswith("STEP +3 ")))] = step(3, rb=2)
     ds = parse("\n".join(short))
     assert window(ds["steps"], ds["hung"], None) == (-8, 2)
     assert report("\n".join(short), 154.32, 0.1) == 3
-    # A hang in the FINAL re-check (BEGIN +0, no FINAL) fails; a capture cut before it is
-    # inconclusive. Both used to drop the FINAL and print PASS.
     fhang = lines[:-1]
     df = parse("\n".join(fhang))
     assert df["final"] is None and df["final_hung"] and df["hung"] == [11]

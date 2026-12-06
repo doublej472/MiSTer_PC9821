@@ -64,6 +64,7 @@ abc.history
 
 # hwprobe: the DOS .COM binaries are built by tools/hwprobe/Makefile, not vendored
 /tools/hwprobe/**/*.com
+/tools/hwprobe/adpcmb/adpcmb.bin
 /tools/hwprobe/cpusuite/build/
 
 # Local scratch space (analysis, recordings, probe packs): never committed.

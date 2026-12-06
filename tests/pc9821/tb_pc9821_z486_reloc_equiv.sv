@@ -2,49 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_Z486_RELOC_EQUIV: the CYCLE-EXACT EQUIVALENCE contract for the z486 address_unit relocation cone - the REFACTOR pin for the Class-1 CSA fold (the base-profile limiter's serialized 3-operand sums), a CHARACTERIZATION against the documented semantics and not a hardware claim. Every relocation OUTPUT (issue_ea/issue_linear/issue_linear_low) is bit-identical EVERY cycle, and every relocation CAPTURE (the stack push/pop forms with forwarded_esp +/- 2/4 and 16/32-bit SS, moffs, the modrm EA and the split two-cycle EA, plus the exec IND three-term and two-term relocations over all mask16 override classes) lands bit-identically in ind/ind_linear/ind_delta on every capturing edge, to a golden computed in independent arithmetic with the documented 16-bit offset wraps preserved explicitly (zext16 the offset BEFORE the base add - the masked arms are NOT 32-bit three-operand sums). Blind spots stated in the header: not a hardware bench, simultaneous issue+exec ownership, and the ea register overlay.
-//
-// TB_PC9821_Z486_RELOC_EQUIV: a CYCLE-EXACT EQUIVALENCE (characterization, not a
-// hardware claim) bench for the z486 address_unit's relocation cone - the three
-// serialized 3-operand sums the Class-1 CSA fold restructures (address_unit.sv
-// `linear32`, `relocate_add2`, and the stack `relocate_issue` chain). Every
-// relocation OUTPUT is bit-identical on EVERY cycle, and every relocation
-// CAPTURE is bit-identical on every capturing edge, to a golden computed from
-// the documented semantics in independent arithmetic.
-//
-// THE CONTRACTS, asserted by NAME:
-//  [combinational-relocation-identity] `issue_ea`, `issue_linear` and
-//     `issue_linear_low` match the documented segmentation formula on EVERY
-//     cycle: effective offset = base + index<<scale + disp (the D2 recipe,
-//     including the split two-cycle form and the 16-bit offset wrap), and
-//     linear = seg_base + masked(effective offset), where the 16-bit mask
-//     zext16-wraps the offset AT 16 BITS before the base add - the wrap is
-//     load-bearing (16-bit addressing) and is exercised deliberately below.
-//  [issue-capture-identity] every `instr_issue` capture - the stack push/pop
-//     forms (forwarded_esp +/- 2/4, 16/32-bit SS), moffs and the modrm EA -
-//     lands bit-identically in `ind`/`ind_linear`, including the same 16-bit
-//     wraps and the fused stack sub-then-relocate sum.
-//  [exec-capture-identity] every `exec` IND relocation (INDOP_PLUS_ALU /
-//     INDOP_PLUS / INDOP_IN_PLUS_D three-term, ALU2/SRC/default two-term)
-//     lands bit-identically in `ind`/`ind_linear` over all mask16 override
-//     classes (eff_mask_pending, DESSTK/DESCOD/DESSEG), including the
-//     a[15:0]+b[15:0] wrap of the masked arm, and `ind_delta` holds its
-//     documented update rule.
-//
-// THE GOLDEN MODEL never reads the DUT. It is independent arithmetic over the
-// driven operands: the EA recipe is transcribed from the documented
-// base + index<<scale + disp formation (the same transcription-calibration
-// note as tb_pc9821_gvram_porta_equiv: characterization, not a hardware
-// claim), and every sum is plain 32-bit two's-complement arithmetic with the
-// documented 16-bit wraps applied where the architecture applies them.
-//
-// WHAT IT IS BLIND TO, stated: (1) it is not a hardware-behaviour bench - no
-// NP2kai value is asserted here; (2) simultaneous `instr_issue` && `exec`
-// ownership resolution is pre-existing behaviour outside the restructured
-// expressions (two always_ff blocks write the owner flags), so the stimulus
-// keeps them mutually exclusive; (3) the IND op results themselves
-// (INDOP_LAR/LLIM/LBAS/LPCR pass-throughs) are checked as captured values
-// only; (4) the `ea` register (branch-target overlay) is not pinned - it is
-// not a relocation sum.
 
 `default_nettype none
 
@@ -58,7 +15,6 @@ module tb_pc9821_z486_reloc_equiv;
   always @(posedge clk) cyc <= cyc + 32'd1;
 
   // ==== DUT ====
-  // The address_unit port shape (the harness around the DUT below).
   dec_entry_t instr_i;
   ea_dec_t    d2_ea_i;
 
@@ -84,7 +40,7 @@ module tb_pc9821_z486_reloc_equiv;
   reg  [31:0] source_value = 0;
   reg  [31:0] alu_value = 0;
   reg  [31:0] alu_value_hold = 0;
-  reg         instr_jcc = 0;   // drives address_unit.jcc_word (upstream renamed the old instr_jcc port)
+  reg         instr_jcc = 0;
   reg         pe = 0;
   reg         is_dword = 0;
   reg         descsw_mode = 0;
@@ -132,7 +88,6 @@ module tb_pc9821_z486_reloc_equiv;
     .issue_linear_low(issue_linear_low)
   );
 
-  // ==== golden shadow: the documented next-state, in independent arithmetic ====
   reg        g_base_valid = 0, g_index_valid = 0, g_s2b = 0, g_is16 = 0;
   reg [1:0]  g_scale = 0;
   reg [31:0] g_partial = 0;
@@ -144,8 +99,6 @@ module tb_pc9821_z486_reloc_equiv;
   integer errors = 0;
   integer checks = 0;
 
-  // The IND op / dest-class encodings (address_unit's localparams; documented
-  // microcode IND control encoding, ind_ctrl[3:0] op / [7:5] class / [8] stssaf).
   localparam [3:0] INDOP_PLUS_ALU  = 4'd1;
   localparam [3:0] INDOP_ALU2      = 4'd2;
   localparam [3:0] INDOP_SRC       = 4'd3;
@@ -175,7 +128,6 @@ module tb_pc9821_z486_reloc_equiv;
     end
   endtask
 
-  // ---- the documented EA recipe (base + index<<scale + disp; s2b scales base) ----
   wire [31:0] gt_base_term =
       !g_s2b    ? ea_base_value :
       g_scale==2'd0 ? ea_base_value :
@@ -194,19 +146,15 @@ module tb_pc9821_z486_reloc_equiv;
                              ? gt_index_term : displacement);
   wire [31:0] g_now_offset = g_now_a + g_now_b;
   wire [31:0] g_now_ea = g_is16 ? {16'd0, g_now_offset[15:0]} : g_now_offset;
-  // Documented relocation: the 16-bit mask wraps the OFFSET at 16 bits
-  // (zero-extends) before the base add - NOT a 32-bit three-operand sum.
   wire [31:0] g_now_linear = (g_is16 || !issue_eff_mask)
                            ? (issue_seg_base + {16'd0, g_now_offset[15:0]})
                            : (issue_seg_base + g_now_offset);
   wire [1:0]  g_now_low = g_now_a[1:0] + g_now_b[1:0] + issue_seg_base[1:0];
 
-  // Documented relocation of an arbitrary offset (issue captures).
   function automatic [31:0] relocate_gold(input [31:0] offset, input masked);
     relocate_gold = issue_seg_base + (masked ? {16'd0, offset[15:0]} : offset);
   endfunction
 
-  // ---- stimulus generation (deterministic xorshift) ----
   reg [31:0] rng = 32'h1234_5678;
   function automatic [31:0] rnd;
     begin
@@ -219,8 +167,6 @@ module tb_pc9821_z486_reloc_equiv;
 
   localparam integer DIRECTED = 44;
 
-  // Wrap-heavy operand choices: the 16-bit offset wraps, borrow wraps and
-  // carry-into-bit-16 cases the cut must NOT change.
   function automatic [31:0] wrap_operand(input integer sel);
     case (sel % 11)
       0: wrap_operand = 32'h0000_ffff;
@@ -244,7 +190,6 @@ module tb_pc9821_z486_reloc_equiv;
     end
   endtask
 
-  // One stimulus cycle. Issue and exec are kept mutually exclusive (blind (2)).
   task automatic drive_cycle(input integer mode);
     reg [31:0] r0, r1, r2;
     integer s0, s1, s2;
@@ -265,7 +210,6 @@ module tb_pc9821_z486_reloc_equiv;
 
       case (mode < DIRECTED ? mode % 4 : r1 % 6)
         0: begin
-          // modrm D2 issue (covers linear32/linear16 and the EA forms)
           d2_start = 1;
           d2_ea_i.base_sel  = r0[0] ? (8'h01 << r0[5:3]) : 8'h00;
           d2_ea_i.index_sel = r0[1] ? (8'h01 << r0[8:6]) : 8'h00;
@@ -282,13 +226,10 @@ module tb_pc9821_z486_reloc_equiv;
           instr_i.has_modrm = 1'b1;
           instr_i.data32 = r0[5];
           instr_i.addr32 = r0[6];
-          // half of the directed cases register the recipe first (one settle
-          // cycle), the rest issue with the recipe landing on the same edge
           if (!(mode < DIRECTED ? s2[2] : r0[7]))
             instr_issue = 1;
         end
         1: begin
-          // stack push (stack_dir=1): relocate(esp) with the 16-bit SS wrap
           forwarded_esp = wrap_operand(s0);
           ss_stack32    = mode < DIRECTED ? s0[1] : r0[8];
           issue_seg_base = wrap_operand(s1);
@@ -300,8 +241,6 @@ module tb_pc9821_z486_reloc_equiv;
           instr_i.data32 = mode < DIRECTED ? s1[2] : r0[10];
         end
         2: begin
-          // stack pop (stack_dir=0): (esp - 2/4) then relocate - the fused
-          // sub-then-add site; wraps at both the 16-bit SS and the mask16 arm
           forwarded_esp = wrap_operand(s0);
           ss_stack32    = mode < DIRECTED ? s0[1] : r0[8];
           issue_seg_base = wrap_operand(s2);
@@ -313,7 +252,6 @@ module tb_pc9821_z486_reloc_equiv;
           instr_i.data32 = mode < DIRECTED ? s1[2] : r0[10];
         end
         3: begin
-          // moffs issue
           instr_issue = 1;
           instr_i = '0;
           instr_i.has_moffs = 1'b1;
@@ -323,7 +261,6 @@ module tb_pc9821_z486_reloc_equiv;
           issue_eff_mask = mode < DIRECTED ? s1[1] : r0[12];
         end
         4: begin
-          // split-EA: prepare the partial sum (recipe + partial land together)
           d2_start = 1;
           d2_ea_i.base_sel  = r0[0] ? (8'h01 << r0[5:3]) : 8'h00;
           d2_ea_i.index_sel = r0[1] ? (8'h01 << r0[8:6]) : 8'h00;
@@ -339,7 +276,6 @@ module tb_pc9821_z486_reloc_equiv;
           issue_eff_mask = r0[4];
         end
         default: begin
-          // exec IND relocation (covers relocate_add2 and relocate_exec)
           exec = 1;
           ind_ctrl = {s2[1], cls};
           source_value  = wrap_operand(s0);
@@ -361,7 +297,6 @@ module tb_pc9821_z486_reloc_equiv;
         end
       endcase
 
-      // occasionally finish a split-EA in its use phase
       if (mode >= DIRECTED && (r2[3:0] == 4'hf)) begin
         split_ea_use = 1;
         displacement = wrap_operand(s2);
@@ -369,9 +304,6 @@ module tb_pc9821_z486_reloc_equiv;
     end
   endtask
 
-  // ==== checks ====
-  // Combinational relocation outputs: every cycle, against the documented
-  // segmentation formula (golden wires above).
   always @(negedge clk) begin
     #1;
     if (reset_n) begin
@@ -385,8 +317,6 @@ module tb_pc9821_z486_reloc_equiv;
     end
   end
 
-  // Registered captures + shadow advance: the outputs after the edge reflect
-  // the captures the edge performed on the pre-edge inputs.
   reg [31:0] stack_off, next_ind, op1, op2, exec_src, exec_lin;
   reg        mask16_i, three_term, lin_write, exec_ind_write;
   always @(posedge clk) begin
@@ -398,7 +328,6 @@ module tb_pc9821_z486_reloc_equiv;
       g_ind_owner = 0; g_linear_owner = 0;
       g_base_valid = 0; g_index_valid = 0; g_s2b = 0; g_is16 = 0; g_scale = 0;
     end else begin
-      // ---- next-state golden from the PRE-edge inputs and shadows ----
       stack_off = 0; next_ind = 0; exec_src = 0; exec_lin = 0;
       mask16_i = !eff_mask_pending;
       three_term = 0;
@@ -406,13 +335,9 @@ module tb_pc9821_z486_reloc_equiv;
                   ((ind_ctrl[8]) && (seg_sel == SEG_SS));
       exec_ind_write = 1;
 
-      // split-EA partial capture (uses the PRE-edge recipe registers)
       if (split_ea_prepare)
         g_partial = gt_base_term + gt_index_term + {29'd0, split_ea_adjust};
 
-      // D2 issue captures (priority: stack push, stack pop, moffs, modrm).
-      // These use the PRE-edge recipe registers too, so they run before the
-      // d2_start shadow advance below.
       if (instr_issue) begin
         g_ind_delta = !instr_i.stack_op ? 32'd2 :
                       !instr_i.stack_dir ? (instr_i.data32 ? -32'd4 : -32'd2) :
@@ -432,9 +357,6 @@ module tb_pc9821_z486_reloc_equiv;
           stack_off = instr_i.addr32 ? instr_i.immediate
                                      : {16'd0, instr_i.immediate[15:0]};
           g_issue_ind = stack_off;
-          // documented quirk: the IND register takes the addr32-truncated
-          // immediate, but the relocation runs on the FULL immediate and
-          // applies only its own issue_eff_mask wrap
           g_issue_linear_r = relocate_gold(instr_i.immediate, !issue_eff_mask);
         end else if (instr_i.has_modrm) begin
           g_issue_ind = g_now_ea;
@@ -538,7 +460,6 @@ module tb_pc9821_z486_reloc_equiv;
         end
       end
 
-      // d2_start advances the recipe shadow AFTER the captures above
       if (d2_start) begin
         g_base_valid  = |d2_ea_i.base_sel;
         g_index_valid = |d2_ea_i.index_sel;
@@ -547,7 +468,6 @@ module tb_pc9821_z486_reloc_equiv;
         g_s2b         = d2_ea_i.s2b;
       end
 
-      // ---- compare the post-edge outputs against the golden captures ----
       checks = checks + 1;
       if (ind !== (g_ind_owner ? g_issue_ind : g_exec_ind))
         fail("ind", ind, g_ind_owner ? g_issue_ind : g_exec_ind);
@@ -559,7 +479,6 @@ module tb_pc9821_z486_reloc_equiv;
     end
   end
 
-  // ==== run ====
   integer i;
   initial begin
     instr_i = '0;
@@ -567,7 +486,6 @@ module tb_pc9821_z486_reloc_equiv;
     reset_n = 0;
     repeat (4) @(negedge clk);
     reset_n = 1;
-    // directed wrap cases first, then deterministic random mixing
     for (i = 0; i < DIRECTED + 20000; i = i + 1) begin
       @(negedge clk);
       drive_cycle(i);

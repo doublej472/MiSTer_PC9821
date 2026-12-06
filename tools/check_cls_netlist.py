@@ -31,8 +31,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
 import vqm_equiv  # noqa: E402
 
-# The PC-9821 instantiation's memory-map parameters (z486_pc98_preset.svh
-# `Z486_PC98_MAP_PARAMS plus pc9821_system's RAM_BOUND_ENABLE) and the split.
 PARAMS = """    .PROTECT_UMA_ROM(0), .ENABLE_DEVICE_MMIO(0),
     .A20_MASK_OFF(32'hffef_ffff), .VGA_ENABLE(1'b1), .VGA_PRE_WRAP(1'b0), .APERTURE_ENABLE(1'b1),
     .ALIAS_ENABLE(1'b1), .WIN0_ENABLE(1'b1), .NO_ALLOC_ENABLE(1'b1), .NO_ALLOC_BOUND(32'h0800_0000),

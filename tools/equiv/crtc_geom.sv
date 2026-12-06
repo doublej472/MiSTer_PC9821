@@ -1,4 +1,4 @@
-// SPAN: src/pc9821/video/pc9821_crtc.sv | localparam [9:0] CLK_MINX | // The roots (registered on the frame-boundary edge
+// SPAN: src/pc9821/video/pc9821_crtc.sv | localparam [9:0] CLK_MINX | reg  [7:0] s_x_r;
 // PLANT: hfp_f   = {1'b0, b3[7:2]} + 7'd1; => hfp_f   = {1'b0, b3[7:2]} + {1'b0, b4[5:0]};
 // PLANT: hs_on_n = g[G_HS_ON +: 10] => hs_on_n = g[G_HS_OFF +: 10]
 // PLANT: vactive + vfp + vsync_w, vactive + vfp, => vactive + vfp + vsync_w, vactive + vsync_w,
@@ -6,17 +6,11 @@
 // PLANT: hactive + hfp, htotal - 10'd1}; => hactive + hfp, htotal - 10'd2};
 // PLANT: y_raw = {1'b0, crtc_lf(b6, b7)} + {4'b0000, vfbs}; => y_raw = {1'b0, crtc_lf(b6, b7)} + {4'b0000, vfbs0};
 // PLANT: crtc_d = {hblank, vsync_w, => crtc_d = {hblank - 10'd8, vsync_w,
-// Combinational proof for pc9821_crtc's registered geometry (V1-a): for EVERY eight-byte SYNC
-// block and every (hdot, vline), each compare the raster makes against crtc_d(crtc_x, crtc_y,
-// crtc_lf) of the block
-// - the REAL function, pasted from the source by the SPAN line above - equals the compare the
-// pre-change module made against its combinational field map of the frame-boundary copy of the
-// same block (the old text below, from pc9821_crtc.sv at ad9ed84c, v_sync[k] -> bk and the old
-// seam's s_lf_r/s_y_r -> their arriving-block decode, which they equalled at every cycle).
+// Equivalence: pc9821_crtc registered geometry against the combinational field map.
+// Porches follow the uPD7220 field map: MAME upd7220.cpp:1243-1246 `m_hs = (m_pr[3] & 0x1f) + 1`, `m_hfp = (m_pr[4] >> 2) + 1`.
 module m(input [7:0] b0, b1, b2, b3, b4, b5, b6, b7, input [9:0] hdot, vline, input c31,
          output mismatch);
   // SPAN-HERE
-  // ---- the pre-change wiring (ad9ed84c), verbatim but for the renames above ----
   wire [15:0] s_tmp    = {b3, b2};
   wire [15:0] s_n_tmp2 = {b7, b6};
   wire [9:0]  s_cr    = {2'b00, b1} + 10'd2;
@@ -31,7 +25,6 @@ module m(input [7:0] b0, b1, b2, b3, b4, b5, b6, b7, input [9:0] hdot, vline, in
   wire [10:0] s_n_lf   = {1'b0, s_n_lfm1} + 11'd1;
   wire [8:0]  s_hfbs  = {4'b0000, s_hs_f} + {2'b00, s_hfp_f} + HBP_CH;
   wire [9:0]  s_x_raw = s_cr + {1'b0, s_hfbs};
-  // (the 31 kHz range: the pre-change clamp with the monitor range's two x limits selected)
   wire [9:0]  s_minx  = c31 ? CLK31_MINX : CLK_MINX;
   wire [9:0]  s_maxx  = c31 ? CLK31_MAXX : CLK_MAXX;
   wire [7:0]  s_x     = (s_x_raw < s_minx) ? s_minx[7:0]
@@ -49,10 +42,6 @@ module m(input [7:0] b0, b1, b2, b3, b4, b5, b6, b7, input [9:0] hdot, vline, in
   wire [9:0]  s_hactmax= HTOTAL - 10'd8;
   wire [9:0]  HACTIVE  = (s_hact8 > {3'b000, s_hactmax}) ? s_hactmax : s_hact8[9:0];
   wire [9:0]  s_hblank = HTOTAL - HACTIVE;
-  // The horizontal PORCHES follow the uPD7220 field map since 2026-10-15 (3a86167e: MAME
-  // upd7220.cpp:1243-1246 `m_hs = (m_pr[3] & 0x1f) + 1`, `m_hfp = (m_pr[4] >> 2) + 1`): the front
-  // porch is hfp2 + 1 characters and the sync hs + 1 (the line total above still sums NP2kai's
-  // fields). Only these two operands of the pre-change text are re-specified; every compare stays.
   wire [6:0]  s_hfp_p  = {1'b0, s_tmp[15:10]} + 7'd1;
   wire [5:0]  s_hs_p   = {1'b0, s_hs_f} + 6'd1;
   wire [9:0]  s_hfp8   = {s_hfp_p, 3'b000};
@@ -74,7 +63,7 @@ module m(input [7:0] b0, b1, b2, b3, b4, b5, b6, b7, input [9:0] hdot, vline, in
   wire o_h_active = (hdot < HACTIVE);
   wire o_v_active = (vline < VACTIVE);
   wire o_frame_end = (vline == VTOTAL - 1) && (hdot == HTOTAL - 1);
-  wire [9:0] o_wk_slot = (VTOTAL - 10'd1) & 10'h3F0;
+  wire [9:0] o_wk_slot = ((VTOTAL - 10'd8) > VACTIVE) ? (VTOTAL - 10'd8) : VACTIVE;
   wire o_wk_cfg_snap = (vline == o_wk_slot - 10'd1) && (hdot == HTOTAL - 1);
   wire o_line_end = (hdot == HTOTAL - 1);
   wire o_row0_clr = (vline == o_wk_slot) && (hdot == HTOTAL - 1);
@@ -83,7 +72,6 @@ module m(input [7:0] b0, b1, b2, b3, b4, b5, b6, b7, input [9:0] hdot, vline, in
   wire o_at_line_tick = (hdot == HTOTAL - 10'd1);
   wire [5:0] o_vbp = b7[7:2];
 
-  // ---- the registered form: the same consumers against the REAL functions of the block ----
   wire [7:0]  n_x  = crtc_x(c31, b1, b2, b3, b4);
   wire [9:0]  n_vtotal = crtc_y(b2, b3, b5, b6, b7);
   wire [10:0] n_lf = crtc_lf(b6, b7);
@@ -103,7 +91,6 @@ module m(input [7:0] b0, b1, b2, b3, b4, b5, b6, b7, input [9:0] hdot, vline, in
   wire n_f_wrap = (vline == g[G_VACT_M1 +: 10]);
   wire n_feed_odd = vline[0] ^ ((vline + 10'd2 >= n_vtotal) && n_vtotal[0]);
   wire n_at_line_tick = (hdot == g[G_HTOT_M1 +: 10]);
-  // the roots' own values equal the old frame-boundary decode (s_lf_r / s_y_r)
   wire roots_bad = (n_lf != s_n_lf) || (n_vtotal != s_n_y);
 
   assign mismatch =
@@ -112,8 +99,8 @@ module m(input [7:0] b0, b1, b2, b3, b4, b5, b6, b7, input [9:0] hdot, vline, in
       (o_frame_end != n_frame_end) || (o_wk_cfg_snap != n_wk_cfg_snap) ||
       (o_line_end != n_line_end) || (o_row0_clr != n_row0_clr) || (o_f_wrap != n_f_wrap) ||
       (o_feed_odd != n_feed_odd) || (o_at_line_tick != n_at_line_tick) ||
-      (HTOTAL != n_htotal) || (VTOTAL != n_vtotal) || roots_bad ||            // o_htotal / o_vtotal
+      (HTOTAL != n_htotal) || (VTOTAL != n_vtotal) || roots_bad ||
       (HACTIVE != n_hact) || (VACTIVE != n_vact) ||
-      (VFP != g[G_VFP +: 10]) || (VSYNC_W != g[G_VSYNC_W +: 10]) ||  // the userdisk dump (o_vbp is v_sync[7][7:2] in both)
-      (s_hblank != g[G_HBLANK +: 10]);   // the status bit 6 window's length, HTOTAL - HACTIVE
+      (VFP != g[G_VFP +: 10]) || (VSYNC_W != g[G_VSYNC_W +: 10]) ||
+      (s_hblank != g[G_HBLANK +: 10]);
 endmodule

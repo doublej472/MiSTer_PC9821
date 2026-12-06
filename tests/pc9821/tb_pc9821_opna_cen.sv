@@ -5,18 +5,10 @@
 // The YM2608's 7.9872 MHz clock enable in the PC-9801-86 glue is the exact phase-accumulator pulse train its definition gives, cycle for cycle from every reset release: at the core's 90 MHz clk the enable is high on cycle t after reset exactly when (t * CEN_STEP mod 2^32) + CEN_STEP carries out of 32 bits, with CEN_STEP = floor(2^32 * 7987200 / 90000000), never two cycles in a row, and 7987200 / 90000000 of the cycles over a long run; a reset at any phase restarts the train from t = 0. The enable is a register (one step ahead) instead of the adder's combinational carry, a timing-only change, and this is its equivalence check. jt12_div's six clock enables (clk_en, clk_en_2, clk_en_ssg, clk_en_666, clk_en_111, clk_en_55), which its LOCAL PATCH registers on the rising edge from the next cycle's cen (cen_nx) instead of on the falling edge from cen, equal upstream's falling-edge form (a verbatim copy of the pinned upstream jt12_div, driven by the same cen and prescaler setting) at every rising edge of the same runs. jt12_rst's ADPCM reset (rst_n), which its LOCAL PATCH registers on the rising edge from the next cycle's rst (rst_nx) instead of on the falling edge from rst, equals upstream's falling-edge form (a verbatim copy of the pinned upstream jt12_rst, driven by the same rst) at every rising edge of the same runs, through the first reset's release and six assert/release pairs.
 //
 // ==== DUT ====
-// pc9821_opna at SYS_CLOCK_HZ = 90_000_000 (the base build's clk_sys), host port idle. The bench
-// reads the glue's internal `cen` (sound.cen in pc9821_system) hierarchically.
+// pc9821_opna at SYS_CLOCK_HZ = 90_000_000 (the base build's clk_sys), host port idle.
 //
 // ==== CHECKS ====
-// Every cycle of a 9e6-cycle run and of six runs after resets of assorted lengths: the enable
-// equals the model's; it never stays high two cycles; it is low through reset; the long run
-// holds floor(9e6 * STEP / 2^32) enables. The pre-change combinational-carry form passes the
-// same bench (the change is value-identical); the mutations make it fail. At every rising edge
-// of the same runs, jt12_div's six enables equal those of tb_ref_jt12_div_upstream (below: the
-// pinned upstream module verbatim, renamed), which runs on the DUT's own cen and div_setting.
-// jt12_rst's rst_n equals that of tb_ref_jt12_rst_upstream (the pinned upstream module
-// verbatim, renamed) on the DUT's own rst at every rising edge, both edges of it counted.
+// Every cycle of a 9e6-cycle run and of six runs after resets of assorted lengths: the enable equals the model's; it never stays high two cycles; it is low through reset; the long run holds floor(9e6 * STEP / 2^32) enables.
 //
 // ==== WHERE THE EXPECTATIONS COME FROM ====
 // The master clock is 7.9872 MHz: NP2kai sound/opngen.h:13 `#define OPNA_CLOCK (3993600 * 1)`,
@@ -47,8 +39,6 @@ module tb_pc9821_opna_cen;
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
-  // jt12_div's enables against upstream's falling-edge form, at every rising edge (a posedge
-  // reader sees the values both hold just before the edge).
   wire ref_en, ref_en2, ref_ssg, ref_666, ref_111, ref_55;
   tb_ref_jt12_div_upstream #(.use_ssg(1)) ref_div (
     .rst(dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.rst), .clk(clk),
@@ -65,7 +55,7 @@ module tb_pc9821_opna_cen;
                         dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en_55};
   wire [5:0] div_ref = {ref_en, ref_en2, ref_ssg, ref_666, ref_111, ref_55};
   longint edges = 0, en_seen = 0;
-  bit     div_check = 1'b0;    // from the first edge after the first reset (both power up apart)
+  bit     div_check = 1'b0;
   always @(posedge clk) begin
     if (div_check) begin
       if (div_dut !== div_ref)
@@ -76,9 +66,6 @@ module tb_pc9821_opna_cen;
     end
   end
 
-  // jt12_rst's ADPCM reset (its LOCAL PATCH: both stages on the rising edge from rst_nx) against
-  // upstream's falling-edge form driven by the same rst, at every rising edge; the releases and
-  // assertions are counted so the comparison is known to have seen both edges.
   wire ref_rst_n;
   tb_ref_jt12_rst_upstream ref_rst (
     .rst(dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_rst.rst), .clk(clk), .rst_n(ref_rst_n)
@@ -97,7 +84,6 @@ module tb_pc9821_opna_cen;
     rst_n_prev = rst_n_dut;
   end
 
-  // The model: phase after t post-reset cycles, and the enable it gives on cycle t.
   longint t = 0;
   longint pulses = 0;
   longint run = 0;
@@ -126,7 +112,7 @@ module tb_pc9821_opna_cen;
 
   task automatic do_reset(input integer len);
     @(posedge clk); reset <= 1'b1;
-    @(posedge clk);   // the first edge that samples reset high
+    @(posedge clk);
     repeat (len) begin
       @(negedge clk);
       if (dut.cen !== 1'b0) $fatal(1, "TB_PC9821_OPNA_CEN: FAIL cen high during reset");
@@ -138,19 +124,14 @@ module tb_pc9821_opna_cen;
   initial begin
     do_reset(4);
     div_check = 1'b1;
-    // A long run: 9,000,000 cycles = 0.1 s at 90 MHz is 798,720 master clocks
-    // (9e6 * 7987200 / 9e7); the accumulator starting at 0 gives floor(9e6 * STEP / 2^32).
     check_cycles(64'd9_000_000, 1'b1);
-    // The truncated STEP may drop the last one: floor(9e6 * STEP / 2^32) = 798719.
     if (pulses != ((64'd9_000_000 * STEP) >> 32) || (pulses != 64'd798_720 && pulses != 64'd798_719))
       $fatal(1, "TB_PC9821_OPNA_CEN: FAIL %0d enables in 9e6 cycles, expected 798720 (-1)", pulses);
-    // Resets at assorted phases, each followed by a stretch long enough to wrap the accumulator.
     for (integer k = 0; k < 6; k++) begin
       do_reset(1 + k * 3);
       check_cycles(64'd1000 + k * 997, 1'b0);
     end
     if (en_seen == 0) $fatal(1, "TB_PC9821_OPNA_CEN: FAIL jt12_div's clk_en never fired");
-    // the first reset's release, then six assert/release pairs
     if (rst_rises != 7 || rst_falls != 6)
       $fatal(1, "TB_PC9821_OPNA_CEN: FAIL jt12_rst rst_n rose %0d / fell %0d times, expected 7 / 6",
              rst_rises, rst_falls);

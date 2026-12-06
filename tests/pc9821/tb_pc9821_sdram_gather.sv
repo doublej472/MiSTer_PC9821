@@ -1,27 +1,20 @@
 `timescale 1ns/1ps
-`include "sdram_sync_bench.svh"   // the SDRAM bench clock: the controller on clk_sys
+`include "sdram_sync_bench.svh"
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_SDRAM_GATHER: one accepted G3 gather-RMW request carries up to GATHER_K same-row partial PEGC stores and the REAL src/memory/sdram.v services it as ONE session - one BankActivate, one length-1 half READ per half any entry's be touches with some but not all of its bytes, one merged half WRITE per touched half with auto-precharge on the LAST write alone (one precharge for the whole session) - where the same stores as single requests cost one ACT-plus-re-ACT read-modify-write each: K byte stores in one row issue exactly 1 ACT and K READ and K WRITE commands (counted on the SDRAM pins), a mixed group writes full halves directly (a be=1111 entry and a be=1100 entry issue NO reads and take 3 WRITEs between them) and merges only the partial one, every stored byte lands byte-exact with the dword's other lanes preserved (the read-merge writes the untouched bytes back), a 1-entry session keeps the shape at K=1 (1 ACT, 1 READ, 1 WRITE - the single-RMW path's intermediate re-ACT is gone), and a read issued behind a gather sees every entry of it (accept order is visibility order). The session runs through the REAL sdram_sync_bridge (the controller on clk_sys) at the deployed settings (FAST_GRADE=0) against sdram_chip_model, whose tRP/tWR discipline checks hold the auto-precharge sequencing. FAIL-FIRST: before G3 this request shape did not exist - a stride-640 packed column store was one full controller read-modify-write transaction per byte (5.83 MB/s measured in tb_pc9821_pegc_store_rate) and there was no gath0 port to ask for a session with.
 
 // ==== DUT ====
-// sdram_sync_bridge (the controller on clk_sys, as every build runs it) over the
-// real src/memory/sdram.v against sdram_chip_model on port 0, at a 50 MHz clk_sys
-// (`TB_SDRAM_FREQ, sdram_sync_bench.svh). The gather request is the port-0 shape G3 adds: gath0
-// qualifying a write of burst_cnt0 (1..GATHER_K) same-row entries, entry 0 on
-// addr0/din0/be0 and entries 1.. on gath0_extra ({addr[26:0], din[31:0], be[3:0]}
-// per entry). Ports 1-3 stay silent so no other requester is charged for the
-// session's timing.
 
 module tb_pc9821_sdram_gather;
-  localparam integer CAS = 2;                        // CAS_I = 2 below 100 MHz
-  localparam integer GK = 4;                         // the session size under test
+  localparam integer CAS = 2;
+  localparam integer GK = 4;
   localparam integer GENT_W = 27 + 32 + 4;
 
   // ==== DUT ====
   reg clk_sys = 0;
-  always #10 clk_sys = ~clk_sys;                     // 50 MHz: requesters, controller and pins
-  wire clk = clk_sys;                                // the pin monitors' clock: the controller's
+  always #10 clk_sys = ~clk_sys;
+  wire clk = clk_sys;
   reg reset = 1;
   reg resetn = 0;
 
@@ -61,15 +54,12 @@ module tb_pc9821_sdram_gather;
       .SDRAM_CKE(CKE)
   );
 
-  // The chip model checks tRP/tWR for real (the controller's derived values for this
-  // config: FAST_GRADE=0 gives ns_to_cycles(20) = 2 and ns_to_cycles(15) = 2).
   sdram_chip_model #(.CAS(CAS), .T_RP(`TB_CHIP_TRP), .T_WR(`TB_CHIP_TWR),
                    .FREQ_HZ(`TB_SDRAM_FREQ), .GRADE(7)) chip (
       .clk(clk_sys), .DQ(DQ), .A(SDRAM_A), .BA(SDRAM_BA),
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
   );
 
-  // Bound: a stream that never completes is a FAIL, not a stall.
   initial begin
     #20_000_000;
     $fatal(1, "TB_PC9821_SDRAM_GATHER: FAIL watchdog (the run did not finish)");
@@ -78,11 +68,6 @@ module tb_pc9821_sdram_gather;
   // ==== CHECKS ====
   integer errors = 0;
 
-  // The pin-level command count, armed around one request's lifetime: ACT/READ/WRITE
-  // on the pins (the same decodes sdram.v's own CMD_* constants select), plus which
-  // write carried auto-precharge (A[10]) - a session precharges ONCE, on its last
-  // write, and a second ACT inside one session is the shape this bench exists to
-  // rule out.
   integer c_act = 0, c_rd = 0, c_wr = 0, c_wr_ap = 0;
   reg     count_on = 0;
   always @(posedge clk) begin
@@ -96,8 +81,6 @@ module tb_pc9821_sdram_gather;
     end
   end
 
-  // Clear while disarmed (the counter block drives the same integers), then arm
-  // around exactly one request's lifetime.
   task automatic counts_start;
     begin
       count_on = 1'b0;
@@ -120,7 +103,6 @@ module tb_pc9821_sdram_gather;
     end
   endtask
 
-  // Build one gather request's extra payload: entry j (1..) is {addr, din, be}.
   function automatic [440:0] pack_extras(
       input [26:0] a1, input [31:0] d1, input [3:0] b1,
       input [26:0] a2, input [31:0] d2, input [3:0] b2,
@@ -135,7 +117,6 @@ module tb_pc9821_sdram_gather;
     end
   endfunction
 
-  // One gather request: hold until the accept, then leave the request line.
   task automatic gath_req(
       input integer n,
       input [26:0] a0, input [31:0] d0, input [3:0] b0,
@@ -154,7 +135,6 @@ module tb_pc9821_sdram_gather;
     end
   endtask
 
-  // One ordinary single-dword write (the shape every other caller presents).
   task automatic wr_single(input [26:0] a, input [31:0] d, input [3:0] b);
     integer guard;
     begin
@@ -170,7 +150,6 @@ module tb_pc9821_sdram_gather;
     end
   endtask
 
-  // One dword read, through the same port: the ordering leg's reader.
   task automatic rd32(input [26:0] a, output [31:0] d);
     integer guard;
     begin
@@ -201,13 +180,11 @@ module tb_pc9821_sdram_gather;
     end
   endtask
 
-  // Three same-row columns and one in another row (64 MB geometry: 512 dword
-  // columns per 2 KiB row, so {row 8, ...} is one row and {row 16, ...} another).
-  localparam [26:0] A0 = 27'h000_1000;               // {row 8, col 0}
-  localparam [26:0] A1 = 27'h000_1024;               // {row 8, col 265}
-  localparam [26:0] A2 = 27'h000_1040;               // {row 8, col 272}
-  localparam [26:0] A3 = 27'h000_1080;               // {row 8, col 288}
-  localparam [26:0] A4 = 27'h000_10C0;               // {row 8, col 320}: the stranger
+  localparam [26:0] A0 = 27'h000_1000;
+  localparam [26:0] A1 = 27'h000_1024;
+  localparam [26:0] A2 = 27'h000_1040;
+  localparam [26:0] A3 = 27'h000_1080;
+  localparam [26:0] A4 = 27'h000_10C0;
 
   reg [31:0] rd;
 
@@ -216,15 +193,9 @@ module tb_pc9821_sdram_gather;
     reset = 0; resetn = 1;
     repeat (30000) @(posedge clk_sys);               // past the controller's 200 us JEDEC init
 
-    // ---- A: three same-row BYTE stores, one session ----
-    // Entry j writes byte lane j+1 of its own dword; every other lane starts at 0 and
-    // must stay 0 (the read-merge writes the untouched bytes back). The pins must
-    // show ONE BankActivate, THREE half READs and THREE merged half WRITEs, with the
-    // auto-precharge on the last write alone.
     counts_start;
     gath_req(3, A0, 32'h0000_00A1, 4'h1,
              pack_extras(A1, 32'h0000_B200, 4'h2, A2, 32'h00C3_0000, 4'h4, 27'd0, 32'd0, 4'h0));
-    // Let the session run to its exit before taking the counts.
     repeat (40) @(posedge clk_sys);
     counts_stop;
     if (c_act != 1)          fail("check A: a 3-entry byte session issued more than one ACT");
@@ -235,10 +206,6 @@ module tb_pc9821_sdram_gather;
     expect_dword(A1, 32'h0000_B200, "check A entry 1");
     expect_dword(A2, 32'h00C3_0000, "check A entry 2");
 
-    // ---- B: a MIXED group - full dword, byte, full half ----
-    // The full dword writes its two halves directly and the full half writes its one:
-    // between them THREE WRITEs and NO reads; only the byte entry reads its half.
-    // The byte entry merges over check A's 0000_B200, so its other lane survives.
     counts_start;
     gath_req(3, A0, 32'hDEAD_BEEF, 4'hF,
              pack_extras(A1, 32'h0000_0044, 4'h1, A2, 32'hCAFE_0000, 4'hC, 27'd0, 32'd0, 4'h0));
@@ -252,9 +219,6 @@ module tb_pc9821_sdram_gather;
     expect_dword(A1, 32'h0000_B244, "check B byte entry (check A's other lane survives)");
     expect_dword(A2, 32'hCAFE_0000, "check B half entry");
 
-    // ---- C: the MERGE is real - pre-existing lanes survive ----
-    // Preload a pattern with an ordinary write, then store one byte over it in a
-    // session with a stranger dword in the same row.
     wr_single(A3, 32'h1122_3344, 4'hF);
     gath_req(2, A3, 32'h0000_00EE, 4'h1,
              pack_extras(A4, 32'h0000_0055, 4'h1, 27'd0, 32'd0, 4'h0, 27'd0, 32'd0, 4'h0));
@@ -262,9 +226,6 @@ module tb_pc9821_sdram_gather;
     expect_dword(A3, 32'h1122_33EE, "check C merge (the other three lanes must survive)");
     expect_dword(A4, 32'h0000_0055, "check C stranger");
 
-    // ---- D: the 1-entry session (the column stream's leftover shape) ----
-    // One ACT, one half read, one merged half write: the single-RMW path's
-    // intermediate precharge/re-ACT is gone even at K=1.
     counts_start;
     gath_req(1, A2, 32'h0000_0077, 4'h1, 441'd0);
     repeat (40) @(posedge clk_sys);
@@ -275,9 +236,6 @@ module tb_pc9821_sdram_gather;
     if (c_wr_ap != 1)        fail("check D: the session's auto-precharge count != 1");
     expect_dword(A2, 32'hCAFE_0077, "check D merge into the half entry");
 
-    // ---- E: a read issued BEHIND a gather sees every entry of it ----
-    // Accept order is visibility order (the controller serves one request at a
-    // time): the read below is accepted after the gather and must see all of it.
     gath_req(2, A0, 32'h0000_0011, 4'h1,
              pack_extras(A1, 32'h0000_0022, 4'h1, 27'd0, 32'd0, 4'h0, 27'd0, 32'd0, 4'h0));
     expect_dword(A0, 32'hDEAD_BE11, "check E first entry (read behind the gather)");

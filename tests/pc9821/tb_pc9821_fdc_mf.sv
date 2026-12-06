@@ -2,20 +2,11 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDC_MF: the FDC carries the command's MF bit (MFM vs FM) to the medium and the medium honours it as NP2kai does - a raw image is MFM only, so an FM READ DATA or FM READ ID on it answers IC0 with ST1 ND while the MFM form reads (diskimage/fddfile.c fdd_seeksector_common, fdd_readid_common), and a D88 READ DATA whose header matches in the other recording mode (mfm_flg 0x40 = FM, 0x00 = MFM) finds no sector (fdd_d88.c searchsector_d88), and a D88 READ ID of a header in the other mode answers ND too (an FM READ ID cannot read MFM address marks; NP2kai fdd_readid_d88 does not test MF, a recorded divergence) - so the BIOS's FM boot probe of an MFM disk fails and its MFM retry loads the whole boot sector, instead of a phantom FM read moving half of it.
-//
-// WHY THIS EXISTS. The controller dropped the opcode's MF bit, so the BIOS's first boot read
-// (opcode 0x06, FM, N=3) of a 1024-byte MFM boot sector was served as if it were MFM; the
-// transfer ended part-way and the BIOS ran a half-loaded boot program, which scanned a zeroed
-// file table and jumped into empty memory (a black screen).
-//
 // EXPECTED VALUES (NP2kai): get_mtmfsk `fdc.mf = fdc.cmd & 0x40`; fdd_seeksector_common
 // `if ((fdc.mf != 0xff) && (fdc.mf != 0x40))` -> failure (read and write of a raw image);
 // fdd_readid_common `if ((!fdc.mf) || ...)` -> failure; searchsector_d88 with check `if
 // ((fdc.mf != 0xff) && !((fdc.mf ^ mfm_flg) & 0x40)) break;` -> no sector; readsector and
 // FDC_ReadID answer a failure with ST0 = IC0|hd<<2|us and ST1 = ND.
-//
-// FAIL-FIRST: with MF ignored M2, M3, R1 and R3 transfer bytes instead of answering ND, and
-// with the D88 READ ID left unchecked (NP2kai's form) D2 answers a header.
 
 `define IMGMAX 65536
 
@@ -25,12 +16,6 @@ module tb_pc9821_fdc_mf;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // ==== the image: a D88 whose IDs do not name their own tracks ====
-  //   index 0 (cyl 0 side 0): ID (0,0,1,3)          the boot track, IDs honest
-  //   index 1 (cyl 0 side 1): ID (0,0,1,3)          side 1 written with H=0 IDs
-  //   index 2 (cyl 1 side 0): ID (0,1,1,3)          cylinder 1 holding cylinder 0 side 1's IDs
-  //   index 4 (cyl 2 side 0): ID (1,0,1,3)          cylinder 2 holding cylinder 1's IDs
-  //   index 6 (cyl 3 side 0): ID (3,0,1,3)          honest again
   localparam integer A_T0 = 688;
   localparam integer A_T1 = A_T0 + 16 + 1024;
   localparam integer A_T2 = A_T1 + 16 + 1024;
@@ -43,8 +28,6 @@ module tb_pc9821_fdc_mf;
   reg [7:0] imgB [0:`IMGMAX-1];
   reg [7:0] imgC [0:`IMGMAX-1];
 
-  // A sector's bytes are a function of its PHYSICAL track index, so a read from the wrong
-  // track is a byte mismatch.
   function automatic [7:0] pt(input integer trk, input integer j);
     pt = (j * 7 + trk * 37 + 5) & 8'hFF;
   endfunction
@@ -57,9 +40,9 @@ module tb_pc9821_fdc_mf;
       imgA[8'h20 + 4*trk + 2] = 8'h00;     imgA[8'h20 + 4*trk + 3] = 8'h00;
       for (j = 0; j < 16; j = j + 1) imgA[off + j] = 8'h00;
       imgA[off+0] = c; imgA[off+1] = h; imgA[off+2] = 8'h01; imgA[off+3] = 8'h03;
-      imgA[off+4] = 8'h01; imgA[off+5] = 8'h00;            // one sector on the track
-      imgA[off+6] = mfm_flg;                               // 0x40 = FM, 0x00 = MFM
-      imgA[off+14] = 8'h00; imgA[off+15] = 8'h04;          // 1024 bytes stored
+      imgA[off+4] = 8'h01; imgA[off+5] = 8'h00;
+      imgA[off+6] = mfm_flg;
+      imgA[off+14] = 8'h00; imgA[off+15] = 8'h04;
       for (j = 0; j < 1024; j = j + 1) imgA[off + 16 + j] = pt(trk, j);
     end
   endtask
@@ -68,10 +51,10 @@ module tb_pc9821_fdc_mf;
     integer j;
     begin
       for (j = 0; j < `IMGMAX; j = j + 1) begin imgA[j] = 8'h00; imgB[j] = 8'h00; imgC[j] = 8'h00; end
-      imgA[8'h1B] = 8'h20;                                  // 2HD (DISKTYPE_2HD major 2)
+      imgA[8'h1B] = 8'h20;
       imgA[8'h1C] = A_BYTES[7:0];   imgA[8'h1D] = A_BYTES[15:8];
       imgA[8'h1E] = A_BYTES[23:16]; imgA[8'h1F] = A_BYTES[31:24];
-      put_track(0, A_T0, 8'h00, 8'h00, 8'h40);   // FM, as a 2HD boot track
+      put_track(0, A_T0, 8'h00, 8'h00, 8'h40);
       put_track(1, A_T1, 8'h00, 8'h00, 8'h00);
       put_track(2, A_T2, 8'h00, 8'h01, 8'h00);
       put_track(4, A_T4, 8'h01, 8'h00, 8'h00);
@@ -79,26 +62,23 @@ module tb_pc9821_fdc_mf;
     end
   endtask
 
-  // praw is referenced by the shared host model's helpers; no RAW image is mounted here.
-  // The RAW image (drive 1): its bytes are a function of the file offset.
   localparam integer C_BYTES = 1261568;
   function automatic [7:0] praw(input integer off);
     praw = (off * 3 + 7) & 8'hFF;
   endfunction
   // ==== DUT ====
-  // The real controller, the real medium, the real shared adapter.
   reg        cs = 0, wr = 0, rd = 0;
   reg  [2:0] addr = 0;
   reg  [7:0] din = 0;
   wire [7:0] dout;
   wire       irq;
 
-  wire [1:0]  fdd_present;         // one bit per DRIVE, from the media module
-  wire [1:0]  fdd_wp;     // [u] the media module's write-protect state, one bit per drive
+  wire [1:0]  fdd_present;
+  wire [1:0]  fdd_wp;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx;
-  wire [7:0] fdd_tc;   // the physical track (pc9821_fdc's media_tc)
+  wire [7:0] fdd_tc;
   wire       fdd_hd;
   wire       fdd_mf;
   wire       fdd_2hd;
@@ -120,10 +100,7 @@ module tb_pc9821_fdc_mf;
   pc9821_fdc fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
-      // The controller's per-unit presence vector: drive 0 is bit 0, drive 1 is bit 1,
-      // which is what gives an unmounted drive 1 its own no-media answer (U1/U5).
       .media_present({2'b00, fdd_present}), .writeprotect({2'b00, fdd_wp}),
-      // No media-change tag: this bench's mounts are not ready changes (pc9821_fdc's media_chg).
       .media_chg(4'd0), .frame_tick(1'b0),
       .media_req(fdd_req), .media_req_hdr(fdd_req_hdr), .media_unit(fdd_unit),
       .media_c(fdd_c), .media_h(fdd_h), .media_tc(fdd_tc), .media_hd(fdd_hd), .media_mf(fdd_mf), .media_2hd(fdd_2hd), .media_rpm(fdd_rpm), .media_r(fdd_r), .media_n(fdd_n),
@@ -136,9 +113,6 @@ module tb_pc9821_fdc_mf;
       .dma_dout(dma_dout)
   );
 
-  // The two drives' image slots, wired as pc9821_system wires them: `img_size` is ONE
-  // hps_io register feeding BOTH slots (sys/hps_io.sv:145 (output reg [63:0] img_size,     // size of image in bytes. v)), which is why this bench has one
-  // size register and two mount pulses - and why the mount tasks set it before each pulse.
   reg        mnt0 = 0, mnt1 = 0;
   reg [63:0] img_size = 0;
 
@@ -158,7 +132,6 @@ module tb_pc9821_fdc_mf;
       .hdr_r(fdd_hr), .hdr_n(fdd_hn), .hdr_sects(fdd_hs)
   );
 
-  // ==== the HPS host model: both slots, one transfer at a time ====
   reg        sd_ack_b = 0, sd_ack_c = 0, sd_buff_wr = 0;
   reg [12:0] sd_buff_addr = 0;
   reg [15:0] sd_buff_dout = 0;
@@ -168,13 +141,8 @@ module tb_pc9821_fdc_mf;
   wire [15:0] sd_buff_din_b, sd_buff_din_c;
 
   pc9821_block_share share (
-      // Slot D (the second hard disk): unmounted; every disk request is for slot A.
-
-
-
 
       .clk(clk), .rst_n(!reset),
-      // the hard disk's slot: unmounted, no requests
       .a_img_mounted(1'b0), .a_img_readonly(1'b1), .a_img_size(64'd0),
       .a_mounted(), .a_readonly(), .a_capacity(),
       .a_req_read(1'b0), .a_req_write(1'b0), .a_req_lba(32'd0),
@@ -183,8 +151,6 @@ module tb_pc9821_fdc_mf;
       .a_buf_rd_addr(), .a_buf_rd_data(16'd0),
       .a_sd_lba(), .a_sd_blk_cnt(), .a_sd_rd(), .a_sd_wr(), .a_sd_ack(1'b0),
       .a_sd_buff_din(),
-      // the floppy's ONE device port: drive 0 is slot B and drive 1 is slot C, told apart
-      // by the drive tag the medium holds with its request (`blk_slot` -> b_req_slot)
       .b_img_mounted(mnt0), .b_img_readonly(1'b1), .b_img_size(img_size),
       .b_req_read(blk_rd), .b_req_lba(blk_lba), .b_req_slot(blk_slot),
       .b_req_done(blk_done), .b_req_error(blk_error), .b_busy(blk_busy),
@@ -200,12 +166,10 @@ module tb_pc9821_fdc_mf;
       .dbg_hps_cycles(dbg_hps_cycles)
   );
 
-  // Which image a slot C handshake is answered from: 0 = imgB (the D88), 1 = imgC (the RAW
-  // remount). Set by the mount sequence, exactly as the OSD's mount would pick a file.
   reg c_is_raw = 0;
 
   reg [12:0] widx, wtotal;
-  reg [15:0] hword_q;   // the word the host model is about to present (see its use)
+  reg [15:0] hword_q;
   reg [31:0] hlba;
   reg        hbusy, hlast;
   reg  [1:0] hwhich;
@@ -245,12 +209,6 @@ module tb_pc9821_fdc_mf;
     end else begin
       sd_buff_wr   <= 1'b1;
       sd_buff_addr <= widx;
-      // The word is formed in a process-local variable and reaches the port through a
-      // NONBLOCKING assignment, like sd_buff_addr and sd_buff_wr beside it: hps_io drives
-      // all three from registers (sys/hps_io.sv:156 `output reg [DW:0] sd_buff_dout,`). A
-      // blocking write here is read by the adapter's own posedge process in the same time
-      // step, a race IEEE 1800-2017 4.7 leaves to the simulator's process order (Verilator
-      // 5.052 resolved it as the old word, 5.054 as the new one, one word early).
       word_for(hwhich, hlba + {19'd0, widx[12:8]}, widx[7:0], hword_q);
       sd_buff_dout <= hword_q;
       if (hlast) begin
@@ -267,7 +225,6 @@ module tb_pc9821_fdc_mf;
     end
   end
 
-  // ==== the DMA model: one strobe per DRQ, TC coincident with the final one ====
   reg [15:0] dm_left;
   reg        dm_run;
   integer    dm_n;
@@ -293,7 +250,6 @@ module tb_pc9821_fdc_mf;
       armed    <= 1'b1;
     end
   end
-
 
   // ==== CHECKS ====
   integer fails = 0;
@@ -321,8 +277,6 @@ module tb_pc9821_fdc_mf;
     end
   endtask
 
-
-  // ==== the controller's port helpers (the iobus S_BYTE contract) ====
   task automatic wr8(input [2:0] a, input [7:0] d);
     begin
       @(negedge clk); cs = 1; addr = a; wr = 1; rd = 0; din = d;
@@ -357,9 +311,6 @@ module tb_pc9821_fdc_mf;
     end
   endtask
 
-  // A missing sector ends at the controller's second index pulse, up to two revolutions of the
-  // slowest spindle (300 rpm) after the command: 2/5 s of the instance's SYS_CLOCK_HZ (the
-  // module default, 50 MHz), plus slack (pc9821_fdc X_NDW; tb_pc9821_fdc_nd_search pins it).
   localparam integer ND_WAIT = 2 * (50_000_000 / 5) + 100_000;
   task automatic wait_irq(input integer maxc);
     begin
@@ -371,7 +322,6 @@ module tb_pc9821_fdc_mf;
       end
     end
   endtask
-
 
   // READ DATA: opcode, then us|hd<<2, C, H, R, N, EOT, GPL, DTL (io/fdc.c:201-215).
   task automatic read_cmd(input [7:0] op, input [7:0] ushd,
@@ -390,8 +340,6 @@ module tb_pc9821_fdc_mf;
     end
   endtask
 
-  // One drive's READ DATA of one 1024-byte sector (EOT = R, so the walk ends after it),
-  // with the seven-byte result and the DMA count around it.
   task automatic read_one(input [1:0] us, input hd, input [7:0] c, input [7:0] h,
                           input [7:0] r, input [8*48-1:0] what);
     begin
@@ -411,8 +359,6 @@ module tb_pc9821_fdc_mf;
     end
   endtask
 
-  // A mount pulse on slot 1 (drive 0) or slot 2 (drive 1); `size` is the ONE hps_io
-  // img_size both slots read, set immediately before the pulse as the framework does.
   task automatic mount0(input [63:0] size);
     begin
       img_size = size;
@@ -433,7 +379,6 @@ module tb_pc9821_fdc_mf;
     end
   endtask
 
-
   // ==== STIMULUS ====
   task automatic check_track(input integer trk, input [8*48-1:0] what);
     integer k, bad;
@@ -447,7 +392,6 @@ module tb_pc9821_fdc_mf;
       end
     end
   endtask
-  // one sector, opcode op (0x06 FM / 0x46 MFM), expecting success or ND
   task automatic rd1(input [7:0] op, input [1:0] us, input hd, input [7:0] c, input [7:0] h,
                     input ok, input [8*48-1:0] what);
     begin
@@ -492,7 +436,6 @@ module tb_pc9821_fdc_mf;
     mount1(C_BYTES);
     expecti(fdd_present, 2'b11, "both drives present");
 
-    // ---- D88 (drive 0): track 0 is FM, track 1 (side 1) is MFM ----
     rd1(8'h06, 2'd0, 1'b0, 8'h00, 8'h00, 1'b1, "M1 FM read of the FM sector");
     check_track(0, "M1 FM read of the FM sector");
     rd1(8'h46, 2'd0, 1'b0, 8'h00, 8'h00, 1'b0, "M2 MFM read of the FM sector");
@@ -500,20 +443,18 @@ module tb_pc9821_fdc_mf;
     rd1(8'h46, 2'd0, 1'b1, 8'h00, 8'h00, 1'b1, "M4 MFM read of an MFM sector");
     check_track(1, "M4 MFM read of an MFM sector");
 
-    // ---- D88 READ ID honours MF: FM on the FM track, MFM on the MFM track (side 1) ----
     readid(8'h0A, 2'd0, 1'b1, "D1 FM READ ID of the FM track");
-    wr8(3'd1, 8'h0A); wr8(3'd1, 8'h04);          // FM READ ID, hd 1 (MFM track)
+    wr8(3'd1, 8'h0A); wr8(3'd1, 8'h04);
     wait_irq(ND_WAIT);
     get_result;
     expect8(g_rs[0], 8'h44, "D2 FM READ ID of an MFM track: ST0 = IC0|hd<<2");
     expect8(g_rs[1], 8'h04, "D2 FM READ ID of an MFM track: ST1 = ND");
-    wr8(3'd1, 8'h4A); wr8(3'd1, 8'h04);          // MFM READ ID, hd 1
+    wr8(3'd1, 8'h4A); wr8(3'd1, 8'h04);
     wait_irq(ND_WAIT);
     get_result;
     expect8(g_rs[0], 8'h04, "D3 MFM READ ID of an MFM track: ST0 normal");
     expect8(g_rs[6], 8'h03, "D3 MFM READ ID of an MFM track: N = 3");
 
-    // ---- raw (drive 1): MFM only ----
     rd1(8'h06, 2'd1, 1'b0, 8'h00, 8'h00, 1'b0, "R1 FM read of a raw image");
     rd1(8'h46, 2'd1, 1'b0, 8'h00, 8'h00, 1'b1, "R2 MFM read of a raw image");
     for (k2 = 0; k2 < 1024; k2 = k2 + 1)

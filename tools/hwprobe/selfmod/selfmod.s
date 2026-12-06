@@ -1,4 +1,4 @@
-/* selfmod.s - a store into the prefetch window: which immediate executes? (todo item 141)
+/* selfmod.s - a store into the prefetch window: which immediate executes? (trade T83)
  *
  *   SELFMOD > SELFMOD.TXT        (or RUNSM.BAT)
  *   SELFMOD /2 > SM2.TXT         kit 2: the other store forms (the cpu-xe10 lane's rows):

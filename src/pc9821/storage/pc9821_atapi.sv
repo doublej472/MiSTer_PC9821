@@ -1,60 +1,19 @@
-// PC-98 ATAPI CD-ROM on the built-in IDE: bank 1's MASTER (IDE unit 2), the hard disk always
-// bank 0's master (unit 0) - the stock CD-equipped Xe10's layout and NP2kai's default (HDD at
-// unit 0, CD at unit 2), and the OSD's IDE bank 1 default; with that field at HDD2 a second hard
-// disk takes bank 1 and pc9821_system cuts this drive off the bus. Independent of the media: the Xe10
-// capture's disk on bank 1 (docs/probes/IDE.TXT) is a CF card in the CD connector, a quirk of
-// that one machine, not the layout to model.
-//
-// NP2kai is the primary reference for every register value and command answer here:
-// NP2kai cbus/ideio.c (the task file, the ATA-level commands, the data port) and
-// NP2kai cbus/atapicmd.c (the packet commands and the CD-DA player state). Where
-// this model differs from NP2kai it says so at the line, with the reason.
-//
-// WHY A SEPARATE DEVICE BESIDE pc9821_ata. The two IDE devices on a bank share one register
-// window and are told apart by DEV (0x064C bit 4); the two banks share the ports and are told
-// apart by the 0x0432 bank select. pc9821_ata is bank 0's master and floats bank 1. This module
-// is bank 1's master: it latches the bank select (0x0432) and DEV itself, owns the read data of
-// the task file at bank 1 (`io_own`, which the system's read mux honours) - the absent slave's
-// answers included - and executes the commands addressed to it.
-// NP2kai stores a task-file write only into the SELECTED drive (ideio_o644..o64a call
-// getidedrv()), so this device latches those writes only while it is selected; 0x064C and
-// 0x074C reach both drives of the bank (ideio_o64c, ideio_o74c).
-//
-// THE MEDIUM. One hps_io slot (OSD "S4,ISOPCDBIN,Mount CD-ROM"; "T[11],Eject CD-ROM" is its
-// size-0 mount event): an ISO (2048-byte sectors, one data track), a RAW image (one data track
-// of raw 2352-byte sectors, user data at +16, or +24 for MODE2 form 1) or a PCD
-// (tools/cue2pcd.py: a 2352-byte header holding the track table and the READ TOC address
-// fields ready-made, then raw 2352-byte sectors). The type is decided by CONTENT (the
-// header's "PC98CD01" magic; for a raw image the CD sync pattern at the start AND a size that
-// is a whole number of 2352-byte sectors), as the floppy decides D88 by content. The first 2048 bytes of the
-// file are fetched into the upper half of the buffer RAM at mount; for a PCD that IS the TOC, and
-// for an ISO the same header fields are synthesised from the capacity (`iso_word`), so READ TOC
-// and READ SUB-CHANNEL have one implementation for both formats.
-//
-// CD-DA (AUDIO_EN). PLAY AUDIO MSF/(10), PAUSE/RESUME, READ SUB-CHANNEL and the player state
-// follow atapicmd.c's daflag/dacurpos/dalength model. The sectors stream from the same slot
-// straight into src/soc/cdda.v's ring (one {R,L} word per stereo sample): one sector per host
-// request when its CDDA_REQ says a sector fits, four in one request when CDDA_REQ4 says four
-// fit; no buffer of this module holds audio. The ring reads ahead of the speakers, so a PAUSE,
-// a STOP, a SEEK, a new PLAY, a mount and a core reset each flush it (CDDA_FLUSH). A PAUSE keeps
-// sector granularity: RESUME refetches the sector that was being heard and plays it from its
-// first sample, where NP2kai's mixer continues mid-sector from its one-sector dabuf (ideio.c
-// playdevaudio) - up to one sector (13 ms) of it is heard twice.
+// PC-98 ATAPI CD-ROM: bank 1's master (IDE unit 2), the stock CD-equipped Xe10's layout and NP2kai's default (HDD at unit 0, CD at unit 2).
+// The Xe10 capture's disk on bank 1 (docs/probes/IDE.TXT) is a CF card in the CD connector, not the layout to model.
+// Reference: NP2kai cbus/ideio.c (task file, ATA commands, data port) and cbus/atapicmd.c (packet commands, CD-DA player state).
+// NP2kai stores a task-file write only into the selected drive (ideio_o644..o64a call getidedrv()); 0x064C and 0x074C reach both drives (ideio_o64c, ideio_o74c).
+// CD-DA follows atapicmd.c's daflag/dacurpos/dalength model. After RESUME NP2kai's mixer continues mid-sector from its one-sector dabuf
+// (ideio.c playdevaudio); here the sector is refetched and up to one sector (13 ms) is heard twice.
 
 `default_nettype none
 
-// The slot-side registers (medium, engine, player, the host request pins) carry power-up values,
-// and all but the player's have no reset (see their declaration), which is this warning's shape.
 /* verilator lint_off PROCASSINIT */
 module pc9821_atapi #(
-    // The CD-DA player: the audio commands, the play state and the audio fetch. 0 builds the
-    // data-only drive - the audio commands then abort as unknown opcodes (atapicmd_a0 default).
+    // Without CD-DA the audio commands abort as unknown opcodes (atapicmd_a0 default).
     parameter AUDIO_EN = 1'b1,
-    // A DEBUG INSTRUMENT, off in every shipped build (build_profile.py --cdrom-log): the drive's
-    // own conversation as compact binary records on the debug UART (tools/decode_cdlog.py
-    // decodes them). LOG_CLK_HZ is clk's rate, for the records' millisecond timestamp.
     parameter LOG_EN = 1'b0,
-    parameter integer LOG_CLK_HZ = 50_000_000
+    parameter integer LOG_CLK_HZ = 50_000_000,
+    parameter MSF_SERIAL = 1'b1
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -64,20 +23,11 @@ module pc9821_atapi #(
     input  wire [15:0] io_addr,
     input  wire [ 7:0] io_din,
     output reg  [ 7:0] io_dout,
-    // This device answers the current read: the system's IDE read mux takes io_dout over
-    // pc9821_ata's when it is set.
     output wire        io_own,
     output wire        irq,
-    // THE DRIVE'S DATA TRANSFERS (the front-panel access lamp, pc9821_disk_led): 1 while the
-    // engine is fetching data sectors from the image for a READ (e_st out of E_IDLE with
-    // e_kind EK_DATA). A command answered from the drive's own state (TEST UNIT READY, REQUEST
-    // SENSE, INQUIRY), a command the drive aborts (GET EVENT STATUS NOTIFICATION 0x4A is not
-    // decoded and takes the exec case's `default: t_sendabort;`, as NP2kai atapicmd_a0's
-    // default arm `sendabort(drv);` does), the mount's header fetch and CD-DA streaming never
-    // raise it. A pure view of the engine.
+    // GET EVENT STATUS NOTIFICATION 0x4A is not decoded and takes `default: t_sendabort;`, as NP2kai atapicmd_a0's default arm `sendabort(drv);`.
     output wire        xfer,
 
-    // The CD slot of hps_io (slot 4): the mount event, and the block request/ack/payload.
     input  wire        img_mounted,
     input  wire [63:0] img_size,
     output reg  [31:0] sd_lba = 32'd0,
@@ -88,11 +38,6 @@ module pc9821_atapi #(
     input  wire [12:0] sd_buff_addr,
     input  wire [15:0] sd_buff_dout,
 
-    // src/soc/cdda.v's write side: CDDA_REQ = there is room for a sector, CDDA_REQ4 = room for
-    // four; one CDDA_WR edge per stereo sample, {R, L}. CDDA_PLAYED pulses each time another
-    // sector's worth of samples has left the ring for the speakers (the played position), and
-    // cdda_flush empties the ring when the player stops, pauses or moves, at a mount, and for
-    // every cycle of the core reset.
     input  wire        cdda_req,
     input  wire        cdda_req4,
     input  wire        cdda_played,
@@ -100,16 +45,14 @@ module pc9821_atapi #(
     output reg         cdda_wr = 1'b0,
     output reg  [31:0] cdda_data = 32'd0,
 
-    // LOG_EN: one byte per cycle while log_we is high, held until log_accept (the debug UART
-    // FIFO's take). Tied off when LOG_EN is 0.
     output wire [ 7:0] log_byte,
     output wire        log_we,
     input  wire        log_accept
 );
 
-  // ---- NP2kai's constants (cbus/ideio.h, cbus/atapicmd.h) ----
+  // NP2kai's constants (cbus/ideio.h, cbus/atapicmd.h)
   localparam [7:0] ST_BSY = 8'h80, ST_DRDY = 8'h40, ST_DMRD = 8'h20, ST_DSC = 8'h10,
-                   ST_DRQ = 8'h08, ST_ERR = 8'h01;   // ST_ERR is ATAPI's CHK
+                   ST_DRQ = 8'h08, ST_ERR = 8'h01;
   localparam [7:0] INTR_IO = 8'h02, INTR_CD = 8'h01;
   localparam [7:0] ERR_ABRT = 8'h04, ERR_AMNF = 8'h01;
   localparam [3:0] SK_NO_SENSE = 4'h0, SK_NOT_READY = 4'h2, SK_ILLEGAL = 4'h5,
@@ -117,8 +60,6 @@ module pc9821_atapi #(
   localparam [15:0] ASC_NONE = 16'h0000, ASC_INVALID_FIELD = 16'h0024,
                     ASC_NOT_READY_TO_READY = 16'h0028, ASC_NO_MEDIUM = 16'h003A,
                     ASC_LBA_OUT_OF_RANGE = 16'h0021;
-  // The sense data is kept as the codes of the few values the drive ever reports (REQUEST SENSE
-  // and the command log decode them): 4 + 16 flops and their per-site muxes became 2 + 3.
   localparam [1:0] SKC_NONE = 2'd0, SKC_NOT_READY = 2'd1, SKC_ILLEGAL = 2'd2, SKC_ABORTED = 2'd3;
   localparam [2:0] ASCC_NONE = 3'd0, ASCC_INVALID_FIELD = 3'd1, ASCC_NOT_READY_TO_READY = 3'd2,
                    ASCC_NO_MEDIUM = 3'd3, ASCC_LBA_OUT_OF_RANGE = 3'd4;
@@ -156,120 +97,68 @@ module pc9821_atapi #(
       default:                asc_enc = ASCC_NONE;
     endcase
   endfunction
-  // atapicmd.c's daflag values: the READ SUB-CHANNEL audio status byte.
-  // DA_ERR is 0x14, the play stopped because the medium went away (ideio.c playdevaudio:
-  // `drv->daflag = 0x14;` when the sxsi device is not READY).
+  // atapicmd.c's daflag values; DA_ERR 0x14 is ideio.c playdevaudio `drv->daflag = 0x14;` when the sxsi device is not READY.
   localparam [2:0] DA_PLAY = 3'd1, DA_PAUSE = 3'd2, DA_DONE = 3'd3, DA_ERR = 3'd4,
-                   DA_NONE = 3'd5;   // 0x10 + value
+                   DA_NONE = 3'd5;
 
-  // ---- the window: which bank and which device are selected ----
-  reg bank1;        // 0x0432 bit 0, latched like pc9821_ata's channel_reg (bit-7 writes ignored)
-  reg dev1;         // 0x064C bit 4 of the last write at bank 1
-  // This drive is the selected device: DEV 0, bank 1's master. NEC's own drivers depend on that
-  // position: NECCDD.SYS selects 0xE0, NECCD.SYS talks to whatever DEV the BIOS left - DEV 0 -
-  // and both look at bank 1 only. DEV 1 on bank 1 is an ABSENT slave, answered here as
-  // pc9821_ata answers its own (ATA-3 r6 s.9.5.1: STATUS and ALTERNATE STATUS read 0x00 and a
-  // command for it is not executed, except EXECUTE DEVICE DIAGNOSTIC).
+  reg bank1;
+  reg dev1;
+  // NECCDD.SYS selects 0xE0, NECCD.SYS talks to whatever DEV the BIOS left (DEV 0), both at bank 1 only. DEV 1 is an absent slave (ATA-3 r6 s.9.5.1:
+  // STATUS and ALTERNATE STATUS read 0x00, commands not executed except EXECUTE DEVICE DIAGNOSTIC).
   wire mine = !dev1;
   wire sel = bank1 && mine;
   wire tf_port = (io_addr[15:4] == 12'h064 && !io_addr[0]) ||
                  io_addr == 16'h0641 || io_addr == 16'h074C;
-  // As the bank's master the drive answers every task-file read at bank 1 (the absent slave's too).
-  // 0x0433 is not this drive's: it is the interface's per-bank interrupt-pending port, which
-  // pc9821_ata answers at every bank and pc9821_system ORs this drive's INTRQ into as bit 1.
-  // Except with 0x0432 bit 2 set: the task file then reads the 0x0432 read-back at either bank
-  // (docs/probes/KIT2-XE10-IDE2.TXT:8, `IDE2B w=07 ... 01 01 01 01 01 01 01 01 01 01 00`), which
-  // pc9821_ata answers (its `tf_b2_echo`), so the drive steps aside for the read. Only the read
-  // is the measured part; the drive's side of the access is unchanged.
-  reg bank_b2;      // 0x0432 bit 2, latched like bank1
+  // With 0x0432 bit 2 set the task file reads the 0x0432 read-back at either bank (docs/probes/KIT2-XE10-IDE2.TXT:8); pc9821_ata answers it.
+  reg bank_b2;
   always @(posedge clk) begin
     if (!rst_n) bank_b2 <= 1'b0;
     else if (io_wr && io_addr == 16'h0432 && !io_din[7]) bank_b2 <= io_din[2];
   end
-  assign io_own = bank1 && tf_port && !bank_b2;
+  // The data port keeps the bank window in that state, as pc9821_ata's does (todo item 27).
+  wire data_port = (io_addr == 16'h0640) || (io_addr == 16'h0641);
+  assign io_own = bank1 && tf_port && (!bank_b2 || data_port);
 
-  // ---- task file of this device ----
-  // (FEATURES, 0x0642's write side, is not stored: ideio.c's CD arms never read drv->wp but
-  // SET FEATURES', which aborts every subcommand for a CD.)
+  // FEATURES is not stored: ideio.c's CD arms never read drv->wp but SET FEATURES', which aborts every subcommand for a CD.
   reg [7:0] status, error, sc, sn, drhd;
   reg [15:0] cy;
   reg       nien, srst;
-  // The interrupt-pending state, and INTRQ as the device drives it. ATA-3 s.7.2.9 (Device
-  // Control): "When nIEN=1, or the device is not selected, the INTRQ signal shall be in a high
-  // impedance state." The two banks' INTRQs are ORed onto IRQ9 (pc9821_system; MAME pc9801.cpp
-  // INPUT_MERGER_ANY_HIGH "ideirq"), so a polled driver's unacknowledged request must not hold
-  // the line, or it hides the other bank's next edge. tb_pc9821_atapi C18.
+  // ATA-3 s.7.2.9: with nIEN=1 or the device not selected INTRQ is high impedance. The banks' INTRQs are ORed onto IRQ9 (MAME pc9801.cpp INPUT_MERGER_ANY_HIGH "ideirq").
   reg       irq_pend;
   assign    irq = irq_pend && !nien;
-  reg [1:0] skc;    // NP2kai's drv->sk, as SKC_*
-  reg [2:0] ascc;   // {ASCQ, ASC} as NP2kai's drv->asc, as ASCC_*
-  /* verilator lint_off UNUSEDSIGNAL */   // read only by the LOG_EN instrument (Quartus 17 cannot index a call)
+  reg [1:0] skc;
+  reg [2:0] ascc;
+  /* verilator lint_off UNUSEDSIGNAL */
   wire [15:0] asc_w = asc_val(ascc);
   /* verilator lint_on UNUSEDSIGNAL */
 
-  // ---- medium ----
-  // The MEDIUM and the ENGINE are the slot's, not the guest's: a core reset neither unmounts
-  // the image (hps_io does not re-send a mount) nor may it orphan a host transfer in flight, so
-  // these registers take power-up values and are left out of the reset below.
   reg        loaded = 1'b0, changed = 1'b0, is_pcd = 1'b0, mounting = 1'b0;
-  // A RAW image: no PCD magic, sector 0 starts with the ECMA-130 sync (00, ten FF, 00) and a
-  // MODE byte of 1 or 2 (raw_sync, captured as the header streams past), and the size is a
-  // whole number of 2352-byte sectors (rd_*, below). NP2kai's openiso takes the same images
-  // (fdd/sxsicd.c issec2352: `if ((fsize % 2352) != 0) goto sec2352_err; return(fsize /
-  // 2352);`, one data track, sec2352_read at `(pos * 2352) + 16`); it finds them by the ISO
-  // volume descriptor in sector 16 instead, which the 2048-byte mount fetch does not reach.
-  // MODE2 form 1 (user data at +24, after the 8-byte subheader) goes beyond NP2kai, whose
-  // issec2352 rejects such an image; form 2 sectors of a mixed-form disc are not served.
-  // Like an ISO it is data only: its TOC is the synthesised one-track iso_word, with iso_cap
-  // holding size / 2352.
+  // NP2kai openiso takes raw images (fdd/sxsicd.c issec2352: `fsize % 2352`, sec2352_read at `(pos * 2352) + 16`). MODE2 form 1 (user data at +24)
+  // goes beyond NP2kai, whose issec2352 rejects such an image.
   reg        is_raw = 1'b0, raw_sync = 1'b0, raw_m2 = 1'b0;
-  reg [19:0] iso_cap = 20'd0;  // ISO (or raw) sectors (saturated)
-  reg [19:0] leadout = 20'd0;  // PCD lead-out LBA
+  reg [19:0] iso_cap = 20'd0;
+  reg [19:0] leadout = 20'd0;
   reg [7:0]  tracks = 8'd0, first_trk = 8'd1, ctrl0 = 8'h00;
   wire [19:0] totals = !loaded ? 20'd0 : (is_pcd ? leadout : iso_cap);
   reg        damsfbcd;         // atapicmd.c: NEC mode (BCD MSF), set by MODE SENSE page 0x0F
-  // The lead-out MSF of an ISO (for its synthesised TOC), from the MSF converter at mount.
   reg [7:0]  lo_m = 8'd0; reg [5:0] lo_s = 6'd0; reg [6:0] lo_f = 7'd0;
-  reg [7:0]  lo_mb = 8'd0, lo_sb = 8'd0, lo_fb = 8'd0;   // the same in BCD
+  reg [7:0]  lo_mb = 8'd0, lo_sb = 8'd0, lo_fb = 8'd0;
 
-  // ---- CD-DA player state (atapicmd.c drv->daflag/dacurpos/dalength) ----
-  // The player IS reset by the core, unlike the medium and the engine: NP2kai runs ideio_reset
-  // on every machine reset (cbus/cbuscore.c resetfn[]: `ideio_reset,`), which zeroes `ideio`
-  // (daplaying, so the play stops) and re-runs devinit (`drv->daflag = 0x15;`, dacurpos and
-  // dalength 0). The reset stop is in the player block below; these are the power-up values.
+  // NP2kai runs ideio_reset on every machine reset (cbus/cbuscore.c resetfn[]): zeroes `ideio` (the play stops) and re-runs devinit (`drv->daflag = 0x15;`).
   reg [2:0]  daflag = 3'd5;
-  // READ-AHEAD. dacurpos/dalength are the FETCH side: the next sector to fetch into src/soc/
-  // cdda.v's ring and how many remain. daplaypos is the sector the speakers are on: it follows
-  // the ring's CDDA_PLAYED pulses, and it is what a PAUSE holds. A play completes when its last
-  // sector has been played, not when it was fetched. dacurpos + dalength (the play's end) is
-  // invariant under fetching.
-  // THE REPORTED POSITION is NP2kai's dacurpos, which is the next sector its mixer will LOAD:
-  // playdevaudio loads a sector into dabuf and increments dacurpos before mixing it (ideio.c
-  // `drv->dacurpos++;` right after the sxsicd_readraw), so while a sector is being heard NP2kai
-  // reports one past it. READ SUB-CHANNEL here reports daplaypos + da_lead_now: 1 while the
-  // sector at daplaypos is in the ring (fetched: dacurpos > daplaypos) - the counterpart of
-  // NP2kai's loaded dabuf - and, for a stopped play (PAUSE, 0x14), the same fact latched in
-  // da_lead when it stopped (the flush empties the ring and rewinds the fetch side, but NP2kai's
-  // dacurpos stays where it was).
+  // The reported position is NP2kai's dacurpos: playdevaudio increments `drv->dacurpos++;` right after sxsicd_readraw (ideio.c), one past the sector being heard.
   reg [19:0] dacurpos = 20'd0;
   reg [19:0] dalength = 20'd0;
   reg [19:0] daplaypos = 20'd0;
   reg        da_lead = 1'b0;
-  reg [2:0]  e_nsec = 3'd1;     // audio sectors in the fetch in flight (1 or 4)
-  // A position command (PLAY/STOP/SEEK) executed while an audio sector fetch is still in
-  // flight SUPERSEDES that fetch: NP2kai's player is synchronous (atapicmd.c playaudio sets
-  // dacurpos/dalength and streams from there), so nothing of the old play may follow it - its
-  // samples are not written to the ring and its completion does not advance the new play
-  // (which skipped the new play's first sector and left dalength one short).
-  // tb_pc9821_atapi C17.
+  reg [2:0]  e_nsec = 3'd1;
+  // NP2kai's player is synchronous (atapicmd.c playaudio sets dacurpos/dalength and streams from there).
   reg        da_stale = 1'b0;
 
-  // ---- the packet ----
   reg [7:0] cdb [0:11];
   reg [2:0] pkt_words;
-  reg [7:0] data_lo;           // low byte of a data-port word the guest is writing
+  reg [7:0] data_lo;
 
-  // ---- the buffer: words 0..1023 the current data/response, 1024..2047 the header ----
   reg [15:0] buf_mem [0:2047];
   reg [10:0] buf_raddr;
   reg [15:0] buf_q;
@@ -279,55 +168,31 @@ module pc9821_atapi #(
   always @(posedge clk) buf_q <= buf_mem[buf_raddr];
   always @(posedge clk) if (buf_we) buf_mem[buf_waddr] <= buf_wdata;
 
-  // ---- command FSM ----
   localparam [2:0] S_IDLE = 3'd0, S_PKT = 3'd1, S_EXEC = 3'd2, S_PREP = 3'd3, S_BUILD = 3'd4,
                    S_FETCH = 3'd5, S_DATA = 3'd6;
   reg [2:0]  st;
-  reg [7:0]  cmd;              // the ATA command the data phase belongs to (0xA0 / 0xA1)
-  reg [9:0]  ptr;              // guest word pointer in the data phase
-  reg [10:0] dp_words;         // words in this data phase
-  reg        dp_read;          // the phase is a READ(10) sector (more may follow)
-  // 20 bits: a READ(10) only runs while rd_lba < totals <= 0xFFFFF (every fetch and every
-  // advance is behind in_range), so the upper twelve bits the CDB carries are only ever tested
-  // once, at the command's decode, and never reach this register.
+  reg [7:0]  cmd;
+  reg [9:0]  ptr;
+  reg [10:0] dp_words;
+  reg        dp_read;
   reg [19:0] rd_lba;
   reg [15:0] rd_left;
 
-  // builder: writes a response into words 0.. of the buffer
   localparam [3:0] K_IDENT = 4'd0, K_INQ = 4'd1, K_SENSE = 4'd2, K_CAP = 4'd3, K_MSENSE = 4'd4,
                    K_SUBCH = 4'd5, K_TOC0 = 4'd6, K_TOC1 = 4'd7, K_GETCFG = 4'd8;
   reg [3:0]  bk;
-  reg [8:0]  bi_a, bi_b;       // pipeline: stage A presents the header address, B writes
+  reg [8:0]  bi_a, bi_b;
   reg        bv_b;
-  reg [11:0] b_full;           // the reply's full length (<= 8 x 256 + 4 bytes, READ TOC at 255 tracks)
-  reg [15:0] b_alloc;          // the command's allocation length
-  // response parameters
-  reg [6:0]  toc_e0;           // first TOC entry index
-  reg [9:0]  toc_base;         // header word base of the address fields (LBA / MSF / BCD)
-  reg [5:0]  ms_page;          // MODE SENSE page code
-  reg        ms_chg;           // changeable values
-  reg        sub_full;         // READ SUB-CHANNEL: 16 bytes (subQ, format 1) vs the 4-byte header
-  // READ SUB-CHANNEL's prepared fields
+  reg [11:0] b_full;
+  reg [15:0] b_alloc;
+  reg [6:0]  toc_e0;
+  reg [9:0]  toc_base;
+  reg [5:0]  ms_page;
+  reg        ms_chg;
+  reg        sub_full;
   reg [7:0]  sub_ctrl, sub_point;
-  // (stored already formatted: binary, or BCD in NEC mode - the converter's one formatter)
   reg [7:0]  ab_m, ab_s, ab_f, rl_m, rl_s, rl_f;
 
-  // ---- THE HPS WORD STREAM, ONE STAGE IN ----
-  // hps_io's sector stream (sd_ack, sd_buff_wr, sd_buff_addr, sd_buff_dout) enters the drive
-  // through one register stage, and EVERY consumer reads the staged copy: the engine's word
-  // decode (e_word: the window subtract and compares, the enable of the audio words, e_odd,
-  // the header capture and the buffer fill), its acknowledge (E_WAIT) and its completion
-  // (e_done). The decode was a single-cycle path from hps_io's registers, whose address moves
-  // every word, into the CDDA word capture (xt: 1/6 seeds, -0.47 ns; sdc 1/6, -2.57 ns - a
-  // missed or extra word flips e_odd and swaps L/R for the rest of a 4-sector fetch) and into
-  // the PCD header's tracks/lead-out/magic (xt: 6/6 seeds, to -1.75 ns; a missed word leaves
-  // the disc misread until a remount). The whole stream moving together, the drive sees exactly
-  // the sequence it saw, one clk_sys later: the host side's handshake (sd_rd falls one cycle
-  // after the acknowledge, the completion one cycle after the acknowledge falls) is one clk_sys
-  // later against an HPS round trip of microseconds, and nothing the guest reads moves. cdda.v's
-  // contract (it samples CDDA_DATA the cycle after CDDA_WR) holds: both are formed from the same
-  // staged word. tools/check_seq_equiv.py --proof atapi_hps_stage proves the drive is its
-  // previous self with exactly this stage on its input.
   reg        hs_ack = 1'b0, hs_wr = 1'b0;
   reg [12:0] hs_addr = 13'd0;
   reg [15:0] hs_dout = 16'd0;
@@ -338,42 +203,29 @@ module pc9821_atapi #(
     hs_dout <= sd_buff_dout;
   end
 
-  // ---- engine: one hps_io request at a time ----
-  // E_CALC registers the sector's raw product (e_prod_q, the multiply's output register) and E_SET
-  // forms the offset and the request from it (THE OFFSET STAGE, at e_off's declaration).
   localparam [2:0] E_IDLE = 3'd0, E_CALC = 3'd1, E_WAIT = 3'd2, E_STREAM = 3'd3, E_SET = 3'd4;
   localparam [1:0] EK_HDR = 2'd0, EK_DATA = 2'd1, EK_AUDIO = 2'd2;
   reg [2:0]  e_st = 3'd0;
   reg [1:0]  e_kind = 2'd0;
-  reg [31:0] e_prod_q = 32'd0; // E_CALC's registered product e_l * 2352 (THE OFFSET STAGE, at e_off)
+  reg [31:0] e_prod_q = 32'd0;
   reg [19:0] e_pos = 20'd0;
-  reg [8:0]  e_w0 = 9'd0;      // first wanted word in the transfer
-  reg [12:0] e_n = 13'd0;      // wanted words (an audio fetch of 4 sectors is 4704)
+  reg [8:0]  e_w0 = 9'd0;
+  reg [12:0] e_n = 13'd0;
   reg        hdr_pend = 1'b0, data_pend = 1'b0;
-  reg        e_odd = 1'b0;     // audio: the next wanted word is a right sample
+  reg        e_odd = 1'b0;
   wire e_done = (e_st == E_STREAM) && !hs_ack;
   wire audio_in_flight = (e_st != E_IDLE) && (e_kind == EK_AUDIO);
-  assign xfer = (e_st != E_IDLE) && (e_kind == EK_DATA);   // see the port
+  assign xfer = (e_st != E_IDLE) && (e_kind == EK_DATA);
   wire [12:0] e_rel = hs_addr - {4'd0, e_w0};
   wire e_word = (e_st == E_STREAM) && hs_ack && hs_wr &&
                 (hs_addr >= {4'd0, e_w0}) && (e_rel < e_n);
 
-  // ---- MSF converter (frames -> M:S:F), sequential ----
   reg        cv_busy = 1'b0, cv_ph = 1'b0, cv_owner_mount = 1'b0, iso_msf_pend = 1'b0;
-  // 21 bits: a frame count is a 20-bit sector position plus the 150-frame lead-in, which
-  // carries past 2^20 for an ISO near the 2 GiB limit (iso_cap 0xFFFFF + 150).
   reg [20:0] cv_x = 21'd0;
-  // cv_m is 8 bits: the 2 GiB ISO limit (iso_cap 0xFFFFF) is 1048725 frames = 233 minutes.
   reg [7:0]  cv_m = 8'd0; reg [5:0] cv_s = 6'd0;
-  // The step for the phase the converter is in: 4500 frames per minute while the M step runs,
-  // 75 per second after it (atapicmd.c's frames -> M:S:F walk). ONE 20-bit subtractor and ONE
-  // 20-bit compare serve both phases - the operand is selected by the same `cv_ph` that selected
-  // the arm, so the phases stay mutually exclusive and the merged form is value- and
-  // cycle-identical to the two-subtractor form (tools/check_seq_equiv.py --old proves it
-  // register for register against the pre-change module).
   wire [20:0] cv_step = cv_ph ? 21'd75 : 21'd4500;
-  wire        cv_step_ge = (cv_x >= cv_step);
-  // The F step's last cycle, `cv_x < 75`, is the same compare at the phase-1 operand.
+  wire [21:0] cv_dif     = {1'b0, cv_x} - {1'b0, cv_step};
+  wire        cv_step_ge = !cv_dif[21];
   wire       cv_done = cv_busy && cv_ph && !cv_step_ge;
 
   function automatic [7:0] bcd(input [6:0] v);
@@ -385,11 +237,7 @@ module pc9821_atapi #(
       bcd = {t, 4'(v - 7'(t) * 7'd10)};
     end
   endfunction
-  // The converter's result, the one place an M:S:F is formatted: BCD, and the form NEC mode
-  // asks for (atapicmd.c storemsf's isBCD).
-  // A BCD time past 99 minutes is FF:59:74, as NP2kai's storemsf answers it (atapicmd.c `if
-  // (pos > 99) { ptr[1] = 0xff; ptr[2] = 0x59; ptr[3] = 0x74;`); the binary form's own clamp
-  // (255:59:74) is never reached, 233 minutes being the most an ISO here can hold.
+  // A BCD time past 99 minutes is FF:59:74 as NP2kai storemsf (atapicmd.c `if (pos > 99) { ptr[1] = 0xff; ptr[2] = 0x59; ptr[3] = 0x74;`).
   wire       cv_m99 = (cv_m > 8'd99);
   wire [7:0] cv_mb = cv_m99 ? 8'hFF : bcd(cv_m[6:0]);
   wire [7:0] cv_sb = cv_m99 ? 8'h59 : bcd({1'b0, cv_s});
@@ -400,32 +248,17 @@ module pc9821_atapi #(
   function automatic [7:0] unbcd(input [7:0] b);
     unbcd = 8'(b[7:4]) * 8'd10 + 8'(b[3:0]);
   endfunction
-  // frames of an M:S:F triple (atapicmd.c atapi_cmd_playaudiomsf)
+  // atapicmd.c atapi_cmd_playaudiomsf
   function automatic [19:0] frames(input [7:0] m, input [7:0] s, input [7:0] f);
     frames = 20'(m) * 20'd4500 + 20'(s) * 20'd75 + 20'(f);
   endfunction
 
-  // ---- constant replies (NP2kai), one ROM ----
-  // The IDENTIFY PACKET page (ideio.c setidentify, IDETYPE_CDROM arm: word 0 0x8580, serial
-  // "1.0" with word 12 = '0' + the sxsidrv unit 3, model "NEC CD-ROM DRIVE:98", words 49/51/53/
-  // 64/80/82 and 93 = 0x4B00 for a slave), INQUIRY (atapicmd.c cdrom_inquiry, the YUIDEBUG form
-  // that file defines: type 5, removable, "NEC     " "CD-ROM DRIVE:98 " "1.0 "; NECCDD.SYS
-  // compares vendor+product against "NEC     CD-ROM DRIVE", storage-expand report appendix A),
-  // and the MODE SENSE pages (atapicmd.c defval_/chgval_pagecode_01/0d/0e/2a, and the NEC page
-  // 0x0F whose bytes 4/5 that code derives from page 0x2A's bytes 4..7: 0x11/0x18 default, 0/0
-  // changeable). A block ROM, not a mux in the builder's word path. Word map (the ROM_* bases):
-  //   0..255 IDENTIFY PACKET, 256..273 INQUIRY, 288.. the pages, default then changeable.
+  // IDENTIFY PACKET: ideio.c setidentify IDETYPE_CDROM arm (word 0 0x8580, model "NEC CD-ROM DRIVE:98", word 93 0x4B00 for a slave). INQUIRY: atapicmd.c
+  // cdrom_inquiry, YUIDEBUG form (type 5, removable, "NEC     " "CD-ROM DRIVE:98 " "1.0 "); NECCDD.SYS compares vendor+product against
+  // "NEC     CD-ROM DRIVE" (storage-expand report appendix A). MODE SENSE pages: atapicmd.c defval_/chgval_pagecode_01/0d/0e/2a; NEC page 0x0F
+  // bytes 4/5 derive from page 0x2A bytes 4..7 (0x11/0x18 default, 0/0 changeable).
   localparam [9:0] ROM_INQ = 10'd256;
-  // The MODE SENSE pages are laid out by the address the builder forms, NOT by where NP2kai keeps
-  // them: {1, page, changeable, word}, 64 words per page, the two copies (default, changeable) 32
-  // words apart, so the address is a concatenation. The page index is 0 = 0x01, 1 = 0x0D, 2 = 0x0E,
-  // 3 = 0x2A, 4 = 0x0F, 5 = the run of all four (0x3F, and any code the drive does not know: atapicmd.c
-  // falls through 0x01, 0x0D, 0x0E, 0x2A in that order), whose words are copied here rather than
-  // chased by a chain of base-plus-offset arms (the pre-change drive's address function, in
-  // tests/pc9821/pc9821_atapi_ref.sv, is the proof: tb_pc9821_atapi_equiv sweeps every page, both
-  // value sets and every allocation length against it). 0..255 IDENTIFY PACKET, 256..273 INQUIRY.
-  // An initialised array read through a register: Quartus infers the block ROM from this shape
-  // (a registered case statement it built in LUTs). Words not listed are zero.
+  // MODE SENSE 0x3F and any unknown code return all four pages: atapicmd.c falls through 0x01, 0x0D, 0x0E, 0x2A in that order.
   (* romstyle = "M10K" *) reg [15:0] rom [0:1023];
   initial begin
     for (int k = 0; k < 1024; k++) rom[k] = 16'h0000;
@@ -488,200 +321,184 @@ module pc9821_atapi #(
     rom[271] = 16'h2038;
     rom[272] = 16'h2E31;
     rom[273] = 16'h2030;
-    // page 0x01, default values
-    rom[512] = 16'h0601;   // word 0
-    rom[517] = 16'hFF37;   // word 5
-    rom[520] = 16'h060D;   // word 8
-    rom[522] = 16'h3C00;   // word 10
-    rom[523] = 16'h4B00;   // word 11
-    rom[525] = 16'h0F00;   // word 13
-    rom[526] = 16'hFFFF;   // word 14
-    rom[527] = 16'hFFFF;   // word 15
-    rom[528] = 16'h0E0E;   // word 16
-    rom[529] = 16'h0004;   // word 17
-    rom[531] = 16'h4B00;   // word 19
-    rom[532] = 16'hFF01;   // word 20
-    rom[533] = 16'hFF02;   // word 21
-    rom[537] = 16'h0002;   // word 25
-    rom[539] = 16'hFFFF;   // word 27
-    rom[540] = 16'hFF0F;   // word 28
-    rom[541] = 16'hFF0F;   // word 29
-    // page 0x01, changeable values
-    rom[545] = 16'hFF37;   // word 1
-    rom[548] = 16'h060D;   // word 4
-    rom[550] = 16'h3C00;   // word 6
-    rom[551] = 16'h4B00;   // word 7
-    rom[553] = 16'h0F00;   // word 9
-    rom[554] = 16'hFFFF;   // word 10
-    rom[555] = 16'hFFFF;   // word 11
-    rom[556] = 16'h0E0E;   // word 12
-    rom[557] = 16'h0004;   // word 13
-    rom[559] = 16'h4B00;   // word 15
-    rom[560] = 16'hFF01;   // word 16
-    rom[561] = 16'hFF02;   // word 17
-    rom[565] = 16'h0002;   // word 21
-    rom[567] = 16'hFFFF;   // word 23
-    rom[568] = 16'hFF0F;   // word 24
-    rom[569] = 16'hFF0F;   // word 25
-    rom[572] = 16'h122A;   // word 28
-    rom[574] = 16'h6571;   // word 30
-    rom[575] = 16'h0729;   // word 31
-    // page 0x0D, default values
-    rom[576] = 16'h060D;   // word 0
-    rom[578] = 16'h3C00;   // word 2
-    rom[579] = 16'h4B00;   // word 3
-    rom[581] = 16'h0F00;   // word 5
-    rom[582] = 16'hFFFF;   // word 6
-    rom[583] = 16'hFFFF;   // word 7
-    rom[584] = 16'h0E0E;   // word 8
-    rom[585] = 16'h0004;   // word 9
-    rom[587] = 16'h4B00;   // word 11
-    rom[588] = 16'hFF01;   // word 12
-    rom[589] = 16'hFF02;   // word 13
-    rom[593] = 16'h0002;   // word 17
-    rom[595] = 16'hFFFF;   // word 19
-    rom[596] = 16'hFF0F;   // word 20
-    rom[597] = 16'hFF0F;   // word 21
-    rom[600] = 16'h122A;   // word 24
-    rom[602] = 16'h6571;   // word 26
-    rom[603] = 16'h0729;   // word 27
-    rom[604] = 16'hC202;   // word 28
-    rom[605] = 16'hFF00;   // word 29
-    rom[606] = 16'h8000;   // word 30
-    rom[607] = 16'hC202;   // word 31
-    // page 0x0D, changeable values
-    rom[609] = 16'h0F00;   // word 1
-    rom[610] = 16'hFFFF;   // word 2
-    rom[611] = 16'hFFFF;   // word 3
-    rom[612] = 16'h0E0E;   // word 4
-    rom[613] = 16'h0004;   // word 5
-    rom[615] = 16'h4B00;   // word 7
-    rom[616] = 16'hFF01;   // word 8
-    rom[617] = 16'hFF02;   // word 9
-    rom[621] = 16'h0002;   // word 13
-    rom[623] = 16'hFFFF;   // word 15
-    rom[624] = 16'hFF0F;   // word 16
-    rom[625] = 16'hFF0F;   // word 17
-    rom[628] = 16'h122A;   // word 20
-    rom[630] = 16'h6571;   // word 22
-    rom[631] = 16'h0729;   // word 23
-    rom[632] = 16'hC202;   // word 24
-    rom[633] = 16'hFF00;   // word 25
-    rom[634] = 16'h8000;   // word 26
-    rom[635] = 16'hC202;   // word 27
-    // page 0x0E, default values
-    rom[640] = 16'h0E0E;   // word 0
-    rom[641] = 16'h0004;   // word 1
-    rom[643] = 16'h4B00;   // word 3
-    rom[644] = 16'hFF01;   // word 4
-    rom[645] = 16'hFF02;   // word 5
-    rom[649] = 16'h0002;   // word 9
-    rom[651] = 16'hFFFF;   // word 11
-    rom[652] = 16'hFF0F;   // word 12
-    rom[653] = 16'hFF0F;   // word 13
-    rom[656] = 16'h122A;   // word 16
-    rom[658] = 16'h6571;   // word 18
-    rom[659] = 16'h0729;   // word 19
-    rom[660] = 16'hC202;   // word 20
-    rom[661] = 16'hFF00;   // word 21
-    rom[662] = 16'h8000;   // word 22
-    rom[663] = 16'hC202;   // word 23
-    rom[670] = 16'hC202;   // word 30
-    rom[671] = 16'h0200;   // word 31
-    // page 0x0E, changeable values
-    rom[673] = 16'h0002;   // word 1
-    rom[675] = 16'hFFFF;   // word 3
-    rom[676] = 16'hFF0F;   // word 4
-    rom[677] = 16'hFF0F;   // word 5
-    rom[680] = 16'h122A;   // word 8
-    rom[682] = 16'h6571;   // word 10
-    rom[683] = 16'h0729;   // word 11
-    rom[684] = 16'hC202;   // word 12
-    rom[685] = 16'hFF00;   // word 13
-    rom[686] = 16'h8000;   // word 14
-    rom[687] = 16'hC202;   // word 15
-    rom[694] = 16'hC202;   // word 22
-    rom[695] = 16'h0200;   // word 23
-    rom[697] = 16'hC202;   // word 25
-    rom[700] = 16'h100F;   // word 28
-    rom[702] = 16'h1811;   // word 30
-    // page 0x2A, default values
-    rom[704] = 16'h122A;   // word 0
-    rom[706] = 16'h6571;   // word 2
-    rom[707] = 16'h0729;   // word 3
-    rom[708] = 16'hC202;   // word 4
-    rom[709] = 16'hFF00;   // word 5
-    rom[710] = 16'h8000;   // word 6
-    rom[711] = 16'hC202;   // word 7
-    rom[718] = 16'hC202;   // word 14
-    rom[719] = 16'h0200;   // word 15
-    rom[721] = 16'hC202;   // word 17
-    rom[724] = 16'h100F;   // word 20
-    rom[726] = 16'h1811;   // word 22
-    rom[732] = 16'h100F;   // word 28
-    // page 0x2A, changeable values
-    rom[740] = 16'hC202;   // word 4
-    rom[741] = 16'h0200;   // word 5
-    rom[743] = 16'hC202;   // word 7
-    rom[746] = 16'h100F;   // word 10
-    rom[748] = 16'h1811;   // word 12
-    rom[754] = 16'h100F;   // word 18
-    // page 0x0F, default values
-    rom[768] = 16'h100F;   // word 0
-    rom[770] = 16'h1811;   // word 2
-    rom[776] = 16'h100F;   // word 8
-    // page 0x0F, changeable values
-    rom[800] = 16'h100F;   // word 0
-    // page 0x3F / other, default values
-    rom[832] = 16'h0601;   // word 0
-    rom[836] = 16'h060D;   // word 4
-    rom[838] = 16'h3C00;   // word 6
-    rom[839] = 16'h4B00;   // word 7
-    rom[840] = 16'h0E0E;   // word 8
-    rom[841] = 16'h0004;   // word 9
-    rom[843] = 16'h4B00;   // word 11
-    rom[844] = 16'hFF01;   // word 12
-    rom[845] = 16'hFF02;   // word 13
-    rom[848] = 16'h122A;   // word 16
-    rom[850] = 16'h6571;   // word 18
-    rom[851] = 16'h0729;   // word 19
-    rom[852] = 16'hC202;   // word 20
-    rom[853] = 16'hFF00;   // word 21
-    rom[854] = 16'h8000;   // word 22
-    rom[855] = 16'hC202;   // word 23
-    rom[862] = 16'hC202;   // word 30
-    rom[863] = 16'h0200;   // word 31
-    // page 0x3F / other, changeable values
-    rom[865] = 16'hFF37;   // word 1
-    rom[869] = 16'h0F00;   // word 5
-    rom[870] = 16'hFFFF;   // word 6
-    rom[871] = 16'hFFFF;   // word 7
-    rom[873] = 16'h0002;   // word 9
-    rom[875] = 16'hFFFF;   // word 11
-    rom[876] = 16'hFF0F;   // word 12
-    rom[877] = 16'hFF0F;   // word 13
-    rom[884] = 16'hC202;   // word 20
-    rom[885] = 16'h0200;   // word 21
-    rom[887] = 16'hC202;   // word 23
-    rom[890] = 16'h100F;   // word 26
-    rom[892] = 16'h1811;   // word 28
+    rom[512] = 16'h0601;
+    rom[517] = 16'hFF37;
+    rom[520] = 16'h060D;
+    rom[522] = 16'h3C00;
+    rom[523] = 16'h4B00;
+    rom[525] = 16'h0F00;
+    rom[526] = 16'hFFFF;
+    rom[527] = 16'hFFFF;
+    rom[528] = 16'h0E0E;
+    rom[529] = 16'h0004;
+    rom[531] = 16'h4B00;
+    rom[532] = 16'hFF01;
+    rom[533] = 16'hFF02;
+    rom[537] = 16'h0002;
+    rom[539] = 16'hFFFF;
+    rom[540] = 16'hFF0F;
+    rom[541] = 16'hFF0F;
+    rom[545] = 16'hFF37;
+    rom[548] = 16'h060D;
+    rom[550] = 16'h3C00;
+    rom[551] = 16'h4B00;
+    rom[553] = 16'h0F00;
+    rom[554] = 16'hFFFF;
+    rom[555] = 16'hFFFF;
+    rom[556] = 16'h0E0E;
+    rom[557] = 16'h0004;
+    rom[559] = 16'h4B00;
+    rom[560] = 16'hFF01;
+    rom[561] = 16'hFF02;
+    rom[565] = 16'h0002;
+    rom[567] = 16'hFFFF;
+    rom[568] = 16'hFF0F;
+    rom[569] = 16'hFF0F;
+    rom[572] = 16'h122A;
+    rom[574] = 16'h6571;
+    rom[575] = 16'h0729;
+    rom[576] = 16'h060D;
+    rom[578] = 16'h3C00;
+    rom[579] = 16'h4B00;
+    rom[581] = 16'h0F00;
+    rom[582] = 16'hFFFF;
+    rom[583] = 16'hFFFF;
+    rom[584] = 16'h0E0E;
+    rom[585] = 16'h0004;
+    rom[587] = 16'h4B00;
+    rom[588] = 16'hFF01;
+    rom[589] = 16'hFF02;
+    rom[593] = 16'h0002;
+    rom[595] = 16'hFFFF;
+    rom[596] = 16'hFF0F;
+    rom[597] = 16'hFF0F;
+    rom[600] = 16'h122A;
+    rom[602] = 16'h6571;
+    rom[603] = 16'h0729;
+    rom[604] = 16'hC202;
+    rom[605] = 16'hFF00;
+    rom[606] = 16'h8000;
+    rom[607] = 16'hC202;
+    rom[609] = 16'h0F00;
+    rom[610] = 16'hFFFF;
+    rom[611] = 16'hFFFF;
+    rom[612] = 16'h0E0E;
+    rom[613] = 16'h0004;
+    rom[615] = 16'h4B00;
+    rom[616] = 16'hFF01;
+    rom[617] = 16'hFF02;
+    rom[621] = 16'h0002;
+    rom[623] = 16'hFFFF;
+    rom[624] = 16'hFF0F;
+    rom[625] = 16'hFF0F;
+    rom[628] = 16'h122A;
+    rom[630] = 16'h6571;
+    rom[631] = 16'h0729;
+    rom[632] = 16'hC202;
+    rom[633] = 16'hFF00;
+    rom[634] = 16'h8000;
+    rom[635] = 16'hC202;
+    rom[640] = 16'h0E0E;
+    rom[641] = 16'h0004;
+    rom[643] = 16'h4B00;
+    rom[644] = 16'hFF01;
+    rom[645] = 16'hFF02;
+    rom[649] = 16'h0002;
+    rom[651] = 16'hFFFF;
+    rom[652] = 16'hFF0F;
+    rom[653] = 16'hFF0F;
+    rom[656] = 16'h122A;
+    rom[658] = 16'h6571;
+    rom[659] = 16'h0729;
+    rom[660] = 16'hC202;
+    rom[661] = 16'hFF00;
+    rom[662] = 16'h8000;
+    rom[663] = 16'hC202;
+    rom[670] = 16'hC202;
+    rom[671] = 16'h0200;
+    rom[673] = 16'h0002;
+    rom[675] = 16'hFFFF;
+    rom[676] = 16'hFF0F;
+    rom[677] = 16'hFF0F;
+    rom[680] = 16'h122A;
+    rom[682] = 16'h6571;
+    rom[683] = 16'h0729;
+    rom[684] = 16'hC202;
+    rom[685] = 16'hFF00;
+    rom[686] = 16'h8000;
+    rom[687] = 16'hC202;
+    rom[694] = 16'hC202;
+    rom[695] = 16'h0200;
+    rom[697] = 16'hC202;
+    rom[700] = 16'h100F;
+    rom[702] = 16'h1811;
+    rom[704] = 16'h122A;
+    rom[706] = 16'h6571;
+    rom[707] = 16'h0729;
+    rom[708] = 16'hC202;
+    rom[709] = 16'hFF00;
+    rom[710] = 16'h8000;
+    rom[711] = 16'hC202;
+    rom[718] = 16'hC202;
+    rom[719] = 16'h0200;
+    rom[721] = 16'hC202;
+    rom[724] = 16'h100F;
+    rom[726] = 16'h1811;
+    rom[732] = 16'h100F;
+    rom[740] = 16'hC202;
+    rom[741] = 16'h0200;
+    rom[743] = 16'hC202;
+    rom[746] = 16'h100F;
+    rom[748] = 16'h1811;
+    rom[754] = 16'h100F;
+    rom[768] = 16'h100F;
+    rom[770] = 16'h1811;
+    rom[776] = 16'h100F;
+    rom[800] = 16'h100F;
+    rom[832] = 16'h0601;
+    rom[836] = 16'h060D;
+    rom[838] = 16'h3C00;
+    rom[839] = 16'h4B00;
+    rom[840] = 16'h0E0E;
+    rom[841] = 16'h0004;
+    rom[843] = 16'h4B00;
+    rom[844] = 16'hFF01;
+    rom[845] = 16'hFF02;
+    rom[848] = 16'h122A;
+    rom[850] = 16'h6571;
+    rom[851] = 16'h0729;
+    rom[852] = 16'hC202;
+    rom[853] = 16'hFF00;
+    rom[854] = 16'h8000;
+    rom[855] = 16'hC202;
+    rom[862] = 16'hC202;
+    rom[863] = 16'h0200;
+    rom[865] = 16'hFF37;
+    rom[869] = 16'h0F00;
+    rom[870] = 16'hFFFF;
+    rom[871] = 16'hFFFF;
+    rom[873] = 16'h0002;
+    rom[875] = 16'hFFFF;
+    rom[876] = 16'hFF0F;
+    rom[877] = 16'hFF0F;
+    rom[884] = 16'hC202;
+    rom[885] = 16'h0200;
+    rom[887] = 16'hC202;
+    rom[890] = 16'h100F;
+    rom[892] = 16'h1811;
   end
 
-  // The synthesised header of an ISO: one data track at LBA 0 and the lead-out at the capacity,
-  // in the PCD header's layout (tools/cue2pcd.py) so READ TOC / READ SUB-CHANNEL read one form.
-  // (Every value it reads is an ARGUMENT: Quartus 17 elaborated the module-scope lo_m/lo_s/lo_f
-  // a function body read as "assigned a value but never read" (warning 10036) and dropped them.)
   function automatic [15:0] iso_word(input [9:0] a, input [19:0] cap, input [7:0] m,
                                      input [5:0] sec, input [6:0] fr,
                                      input [7:0] mb, input [7:0] sb, input [7:0] fb);
     case (a)
-      10'd4:   iso_word = 16'h0101;                          // first track 1, 1 track
-      10'd8:   iso_word = 16'h0014;                          // track 1: data, LBA 0
-      10'd10:  iso_word = {cap[7:0], 8'h14};             // lead-out
+      10'd4:   iso_word = 16'h0101;
+      10'd8:   iso_word = 16'h0014;
+      10'd10:  iso_word = {cap[7:0], 8'h14};
       10'd11:  iso_word = {4'd0, cap[19:8]};
-      10'd258: iso_word = {4'd0, cap[19:16], 8'h00};     // lead-out LBA, big-endian
+      10'd258: iso_word = {4'd0, cap[19:16], 8'h00};
       10'd259: iso_word = {cap[7:0], cap[15:8]};
-      10'd513, 10'd769: iso_word = 16'h0002;                 // 00:02:00
+      10'd513, 10'd769: iso_word = 16'h0002;
       10'd514: iso_word = {m, 8'h00};
       10'd515: iso_word = {1'b0, fr, 2'b00, sec};
       10'd770: iso_word = {mb, 8'h00};
@@ -690,31 +507,22 @@ module pc9821_atapi #(
     endcase
   endfunction
 
-  // ---- the header read port (builder and the SUB-CHANNEL scan) ----
-  reg [9:0]  hdr_addr;          // combinational: the header word wanted this cycle
-  reg [15:0] vh_q;              // the ISO's synthesised word, registered like the RAM read
+  reg [9:0]  hdr_addr;
+  reg [15:0] vh_q;
   wire [15:0] hq = is_pcd ? buf_q : vh_q;
   always @(posedge clk) vh_q <= iso_word(hdr_addr, iso_cap, lo_m, lo_s, lo_f, lo_mb, lo_sb, lo_fb);
 
-  // SUB-CHANNEL scan state (S_PREP)
-  reg [2:0]  pp;                // prep phase
-  reg [6:0]  sc_e, sc_r;        // entry being read, best entry
-  reg [19:0] sc_rel;            // the best entry's distance to the position: sc_pos - its LBA (mod 2^20)
-  // The position the report is built from, latched once per command. atapicmd.c readsubch:
-  // `pos = drv->dacurpos; if ((daflag == 0x12) || (daflag == 0x13)) pos += (rand() & 7);` - a
-  // paused or completed drive reports a position that wanders by up to 7 frames from poll to
-  // poll. Policenauts depends on it: ITP.EXE's wait for the end of a CD-DA clip leaves only when
-  // the Q channel's relative position goes BACKWARDS, so a position that stands still at 0x13
-  // keeps it at the Konami logo for good (observed on the core; the CD-ROM report that traced
-  // it is not kept in the tree). rand() is an 8-bit LFSR here,
-  // stepped once per positioned report, as NP2kai calls rand() once per report.
+  reg [2:0]  pp;
+  reg [6:0]  sc_e, sc_r;
+  reg [19:0] sc_rel;
+  // atapicmd.c readsubch: `pos = drv->dacurpos; if ((daflag == 0x12) || (daflag == 0x13)) pos += (rand() & 7);` - a paused or completed drive's position wanders
+  // by up to 7 frames. Policenauts' ITP.EXE leaves the end-of-clip wait only when the Q channel's relative position goes backwards.
   reg [19:0] sc_pos;
   reg [7:0]  sc_rnd = 8'h5A;
-  reg [3:0]  sc_hi;            // byte 1 of the entry's big-endian LBA (bits 19:16)
+  reg [3:0]  sc_hi;
 
   wire [20:0] sc_diff = {1'b0, sc_pos} - {1'b0, sc_hi, hq[7:0], hq[15:8]};
 
-  // TOC word geometry
   wire [8:0] bt   = bi_a - 9'd2;
   wire [6:0] te_a = toc_e0 + 7'(bt[8:2]);
   always @* begin
@@ -739,8 +547,7 @@ module pc9821_atapi #(
     else                               buf_raddr = {1'b0, ptr};
   end
 
-  // The ROM address for the builder's stage A (bi_a): the constant replies, and MODE SENSE's pages.
-  wire [4:0] mq = bi_a[4:0] - 5'd4;   // the word within the pages (the low five bits are all the table spans)
+  wire [4:0] mq = bi_a[4:0] - 5'd4;
   reg  [2:0] ms_pidx;
   always @* begin
     case (ms_page)
@@ -757,14 +564,12 @@ module pc9821_atapi #(
     case (bk)
       K_IDENT: rom_addr = {1'b0, bi_a};
       K_INQ:   rom_addr = ROM_INQ + {1'b0, bi_a};
-      default: rom_addr = {1'b1, ms_pidx, ms_chg, mq};   // K_MSENSE (the other kinds do not read the ROM)
+      default: rom_addr = {1'b1, ms_pidx, ms_chg, mq};
     endcase
   end
-  // No reset and no power-up value on the read register, or the ROM is refused (docs/fitting.md).
   reg [15:0] rom_q;
   always @(posedge clk) rom_q <= rom[rom_addr];
 
-  // the builder's word at stage B
   wire [8:0] bt_b = bi_b - 9'd2;
   wire [6:0] te_b = toc_e0 + 7'(bt_b[8:2]);
   reg  [15:0] bword;
@@ -772,7 +577,7 @@ module pc9821_atapi #(
     bword = 16'h0000;
     case (bk)
       K_IDENT, K_INQ: bword = rom_q;
-      // REQUEST SENSE (atapicmd.c 0x03): fixed format, sense key, length 11, ASC/ASCQ.
+      // REQUEST SENSE (atapicmd.c 0x03).
       K_SENSE: case (bi_b[3:0])
                  4'd0: bword = 16'h0070;
                  4'd1: bword = {12'd0, sk_val(skc)};
@@ -780,8 +585,7 @@ module pc9821_atapi #(
                  4'd6: bword = asc_val(ascc);
                  default: ;
                endcase
-      // READ CAPACITY: NP2kai returns sxsi->totals (the sector COUNT, not the last LBA that
-      // MMC defines) and 2048. The reference wins; the off-by-one is recorded in the report.
+      // READ CAPACITY: NP2kai returns sxsi->totals (the sector count, not the last LBA MMC defines) and 2048.
       K_CAP:   case (bi_b[1:0])
                  2'd0: bword = {4'd0, totals[19:16], 8'h00};
                  2'd1: bword = {totals[7:0], totals[15:8]};
@@ -795,7 +599,7 @@ module pc9821_atapi #(
                           (ctrl0 == 8'h10) ? 8'h02 : (tracks > 8'd1) ? 8'h03 : 8'h01};
         else if (bi_b >= 9'd4) bword = rom_q;
       end
-      // READ SUB-CHANNEL (atapicmd.c 0x42): audio status, then the format-1 current position.
+      // READ SUB-CHANNEL (atapicmd.c 0x42).
       K_SUBCH: case (bi_b[2:0])
                  3'd0: bword = {5'h02, daflag, 8'h00};
                  3'd1: bword = sub_full ? 16'h1200 : 16'h0000;
@@ -806,8 +610,7 @@ module pc9821_atapi #(
                  3'd6: bword = (daflag == DA_NONE) ? 16'h0000 : {rl_m, 8'h00};
                  default: bword = (daflag == DA_NONE) ? 16'h0000 : {rl_f, rl_s};
                endcase
-      // READ TOC format 0 (atapicmd.c 0x43): length, first = 1, last = the track count, then
-      // one 8-byte descriptor per entry from the header: {0, ADR/CTRL, point, 0, address}.
+      // READ TOC format 0 (atapicmd.c 0x43).
       K_TOC0: begin
         if (bi_b == 9'd0)      bword = {toc_ds[7:0], toc_ds[15:8]};
         else if (bi_b == 9'd1) bword = {tracks, 8'h01};
@@ -817,7 +620,6 @@ module pc9821_atapi #(
           default: bword = hq;
         endcase
       end
-      // READ TOC format 1 (multi-session): one session, track 1 data at LBA 0 / 00:02:00.
       K_TOC1: case (bi_b[2:0])
                 3'd0: bword = 16'h0A00;
                 3'd1: bword = 16'h0101;
@@ -832,12 +634,11 @@ module pc9821_atapi #(
     endcase
   end
 
-  // ---- the guest's view ----
   wire data_in = (st == S_DATA) && status[3];
   always @* begin
     io_dout = 8'hFF;
     if (!sel && (io_addr == 16'h064E || io_addr == 16'h074C ||
-                 io_addr == 16'h0640 || io_addr == 16'h0641)) io_dout = 8'h00;   // absent slave
+                 io_addr == 16'h0640 || io_addr == 16'h0641)) io_dout = 8'h00;
     else case (io_addr)
       16'h0640: io_dout = data_in ? buf_q[7:0]  : 8'h00;
       16'h0641: io_dout = data_in ? buf_q[15:8] : 8'h00;
@@ -852,47 +653,17 @@ module pc9821_atapi #(
     endcase
   end
 
-  // ---- the mount edge (hps_io holds img_mounted for a whole transaction: its RISING edge is
-  // the event, as pc9821_fdd_media reads its slots) ----
   reg mounted_d = 1'b0;
   wire mount_edge = img_mounted && !mounted_d;
 
-  // ---- the command decode's CDB fields ----
   wire [31:0] cdb_lba  = {cdb[2], cdb[3], cdb[4], cdb[5]};
   wire [15:0] cdb_len78 = {cdb[7], cdb[8]};
-  // (the BCD decode selects the BYTES, so each M:S:F is converted to frames once)
-  wire [7:0] ms_a = damsfbcd ? unbcd(cdb[3]) : cdb[3];
-  wire [7:0] ms_b = damsfbcd ? unbcd(cdb[4]) : cdb[4];
-  wire [7:0] ms_c = damsfbcd ? unbcd(cdb[5]) : cdb[5];
-  wire [7:0] me_a = damsfbcd ? unbcd(cdb[6]) : cdb[6];
-  wire [7:0] me_b = damsfbcd ? unbcd(cdb[7]) : cdb[7];
-  wire [7:0] me_c = damsfbcd ? unbcd(cdb[8]) : cdb[8];
-  // PLAY AUDIO MSF's start and end frames, and its two clamps as one subtraction each (the borrow
-  // being the compare), computed behind THREE free-running clk_sys stages (the BCD decode, the
-  // M:S:F-to-frames products, the two clamps), which is what the 0x47 arm loads. In one cycle the
-  // chain was -3.8 to -4.2 ns from the CDB bytes into dacurpos/daplaypos/dalength on every seed
-  // (and still -3.2 to -4.1 ns into a single stage register, h5-e1a94b10). Its inputs are static
-  // long before a command executes: the start and end M:S:F are CDB bytes 3-8, written by packet
-  // words 1-4 (`cdb[{pkt_words, 1'b0}] <= data_lo`), the CDB is written only in S_PKT, and words
-  // 5 and 6 follow as four more I/O writes (0x0640, 0x0641 each) before S_EXEC, so the bytes have
-  // been static for at least five cycles at exec_go; damsfbcd changes only in another command's
-  // execution. Each stage is a pc9821_static_stage strobed by exec_go (the instances follow
-  // exec_go's declaration below), which asserts that premise at every command's execution.
-  // Command latency only: no I/O access moves, and the command executes in the same cycle as
-  // before.
-  wire [47:0] msf_b_q;                // stage 1: the six M:S:F bytes, BCD-decoded {me_c..ms_a}
-  wire [39:0] msf_f_q;                // stage 2: the two frame counts {end, start}
-  wire [19:0] msf_pos_q, msf_len_q;   // stage 3: the clamped position and length
-  wire [19:0] msf_start_f = frames(msf_b_q[7:0],   msf_b_q[15:8],  msf_b_q[23:16]);
-  wire [19:0] msf_end_f   = frames(msf_b_q[31:24], msf_b_q[39:32], msf_b_q[47:40]);
-  wire [20:0] msf_pos_s = {1'b0, msf_f_q[19:0]} - 21'd150;                 // borrow: start < 150
-  wire [20:0] msf_len_s = {1'b0, msf_f_q[39:20]} - {1'b0, msf_f_q[19:0]};  // borrow: end < start
-  wire [19:0] msf_pos_n = msf_pos_s[20] ? 20'd0 : msf_pos_s[19:0];
-  wire [19:0] msf_len_n = msf_len_s[20] ? 20'd0 : msf_len_s[19:0];
+  wire [19:0] msf_pos_q, msf_len_q;
+  wire        msf_hold;
   // READ TOC's start track (atapicmd.c: 0 = 1, 0xAA = the lead-out)
   wire [7:0]  toc_st = (cdb[6] == 8'h00) ? 8'd1 : (cdb[6] == 8'hAA) ? tracks + 8'd1 : cdb[6];
   wire        toc_ok = (toc_st >= 8'd1) && (toc_st <= tracks + 8'd1);
-  wire [7:0]  toc_ent = tracks - toc_st + 8'd2;       // entries including the lead-out
+  wire [7:0]  toc_ent = tracks - toc_st + 8'd2;
   wire [5:0]  pcode = cdb[2][5:0];
   wire [11:0] ms_cnt = (pcode == 6'h0F) ? 12'd24 : (pcode == 6'h01) ? 12'd16 :
                        (pcode == 6'h0D) ? 12'd16 : (pcode == 6'h0E) ? 12'd24 :
@@ -900,128 +671,102 @@ module pc9821_atapi #(
   wire        ms_known = (pcode == 6'h0F) || (pcode == 6'h01) || (pcode == 6'h0D) ||
                          (pcode == 6'h0E) || (pcode == 6'h2A) || (pcode == 6'h3F);
 
-  // ONE clamp for every reply (senddata's MIN(size, limit)) instead of one per command arm.
-  // b_full has 12 bits, so the clamp is a 12-bit compare plus 'alloc is above 12 bits'.
   wire [11:0] bxfer12 = (b_alloc[15:12] != 4'd0 || b_alloc[11:0] > b_full) ? b_full : b_alloc[11:0];
-  wire [15:0] bxfer  = {4'd0, bxfer12};                // the data phase's byte count
-  wire [8:0]  bn     = 9'((bxfer + 16'd1) >> 1);       // words to build
-  wire [15:0] ms_len = bxfer - 16'd2;                  // MODE SENSE's length field
-  wire [15:0] toc_ds = {4'd0, b_full} - 16'd2;                 // READ TOC's length field
+  wire [15:0] bxfer  = {4'd0, bxfer12};
+  wire [8:0]  bn     = 9'((bxfer + 16'd1) >> 1);
+  wire [15:0] ms_len = bxfer - 16'd2;
+  wire [15:0] toc_ds = {4'd0, b_full} - 16'd2;
 
-  // A reset of the drive this cycle (DEVICE RESET, EXECUTE DEVICE DIAGNOSTIC, an SRST edge)
-  // OWNS the command FSM: the internal progress arms (exec, builder, prep, fetch completion)
-  // stand down, so the reset's state is the one written (R2). A stale EK_DATA completion that
-  // coincides is consumed by the reset - its sector belongs to the command being reset.
   wire abort_now = io_wr && bank1 &&
                    ((io_addr == 16'h064E && (io_din == 8'h90 || (mine && io_din == 8'h08))) ||
                     (io_addr == 16'h074C && io_din[2] != srst));
 
-  // ---- who may start what this cycle (one decision per resource) ----
-  // The command executes once the engine holds no fetch that could still write the buffer:
-  // a stale data sector of an abandoned READ, or a header that the builder might read.
-  // It also waits out a mount edge's cycle (R7, deferred consumption): the mount owns the player
-  // and the medium in that cycle (mount_stop, below), so a command decoded beside it would be
-  // dropped or merged by luck; it executes one cycle later against the medium the mount left.
-  // And it never executes under the core reset, which forces the command FSM idle.
   wire exec_go = (st == S_EXEC) && !abort_now && rst_n && !mount_edge &&
-                 !((e_st != E_IDLE) && (e_kind != EK_AUDIO)) && !data_pend;
-  // THE MSF STAGES (declared at msf_b_q above), each strobed by every command's execution.
-  pc9821_static_stage #(.W(48), .DEPTH(1)) u_msf_bytes (
-      .clk(clk), .d({me_c, me_b, me_a, ms_c, ms_b, ms_a}), .q(msf_b_q), .chk_en(exec_go));
-  pc9821_static_stage #(.W(40), .DEPTH(1)) u_msf_frames (
-      .clk(clk), .d({msf_end_f, msf_start_f}), .q(msf_f_q), .chk_en(exec_go));
-  pc9821_static_stage #(.W(40), .DEPTH(1)) u_msf_clamp (
-      .clk(clk), .d({msf_len_n, msf_pos_n}), .q({msf_len_q, msf_pos_q}), .chk_en(exec_go));
-  // A READ(10) sector is in range of the medium (sxsi_read fails otherwise: ILLEGAL REQUEST,
-  // ASC 0x21 - atapicmd.c atapi_dataread).
+                 !((e_st != E_IDLE) && (e_kind != EK_AUDIO)) && !data_pend && !msf_hold;
+  generate if (MSF_SERIAL) begin : g_msf_serial
+    wire pkt_w4 = rst_n && io_wr && sel && io_addr == 16'h0641 && st == S_PKT && status[3] &&
+                  pkt_words == 3'd4;
+    reg  msf_is47 = 1'b0;
+    always @(posedge clk) if (pkt_w4) msf_is47 <= (cdb[0] == 8'h47);
+    wire msf_busy;
+    pc9821_atapi_msf_seq u_msf (
+        .clk(clk), .start(pkt_w4), .bcd(damsfbcd),
+        .bytes({cdb[8], cdb[7], cdb[6], cdb[5], cdb[4], cdb[3]}),
+        .busy(msf_busy), .pos(msf_pos_q), .len(msf_len_q),
+        .chk_en(exec_go && cmd == 8'hA0 && cdb[0] == 8'h47));
+    assign msf_hold = msf_busy && msf_is47 && cmd == 8'hA0;
+  end else begin : g_msf_staged
+    wire [7:0] ms_a = damsfbcd ? unbcd(cdb[3]) : cdb[3];
+    wire [7:0] ms_b = damsfbcd ? unbcd(cdb[4]) : cdb[4];
+    wire [7:0] ms_c = damsfbcd ? unbcd(cdb[5]) : cdb[5];
+    wire [7:0] me_a = damsfbcd ? unbcd(cdb[6]) : cdb[6];
+    wire [7:0] me_b = damsfbcd ? unbcd(cdb[7]) : cdb[7];
+    wire [7:0] me_c = damsfbcd ? unbcd(cdb[8]) : cdb[8];
+    wire [47:0] msf_b_q;
+    wire [39:0] msf_f_q;
+    wire [19:0] msf_start_f = frames(msf_b_q[7:0],   msf_b_q[15:8],  msf_b_q[23:16]);
+    wire [19:0] msf_end_f   = frames(msf_b_q[31:24], msf_b_q[39:32], msf_b_q[47:40]);
+    wire [20:0] msf_pos_s = {1'b0, msf_f_q[19:0]} - 21'd150;
+    wire [20:0] msf_len_s = {1'b0, msf_f_q[39:20]} - {1'b0, msf_f_q[19:0]};
+    wire [19:0] msf_pos_n = msf_pos_s[20] ? 20'd0 : msf_pos_s[19:0];
+    wire [19:0] msf_len_n = msf_len_s[20] ? 20'd0 : msf_len_s[19:0];
+    pc9821_static_stage #(.W(48), .DEPTH(1)) u_msf_bytes (
+        .clk(clk), .d({me_c, me_b, me_a, ms_c, ms_b, ms_a}), .q(msf_b_q), .chk_en(exec_go));
+    pc9821_static_stage #(.W(40), .DEPTH(1)) u_msf_frames (
+        .clk(clk), .d({msf_end_f, msf_start_f}), .q(msf_f_q), .chk_en(exec_go));
+    pc9821_static_stage #(.W(40), .DEPTH(1)) u_msf_clamp (
+        .clk(clk), .d({msf_len_n, msf_pos_n}), .q({msf_len_q, msf_pos_q}), .chk_en(exec_go));
+    assign msf_hold = 1'b0;
+  end endgenerate
+  // READ(10) out of range: sxsi_read fails with ILLEGAL REQUEST, ASC 0x21 (atapicmd.c atapi_dataread).
   function automatic in_range(input [31:0] lba, input [19:0] tot);
     in_range = (lba[31:20] == 12'd0) && (lba[19:0] < tot);
   endfunction
-  // R3: the commands that rewrite the player POSITION (stop, seek, play, a reported medium
-  // change) win over an audio completion's advance in the same cycle, and the ones that rewrite
-  // the player FLAG (those plus PAUSE/RESUME, a mount and the core reset) win over the engine's
-  // end-of-play write.
   wire tur_change = (cdb[0] == 8'h00) && loaded && changed;
-  // A DISC CHANGE FAILS THE READ(10) IN FLIGHT. NP2kai reads one sector per data phase
-  // (atapicmd.c atapi_dataread) and a swap first ejects the old disc (fdd/sxsi.c sxsi_devopen:
-  // `sxsi->flag = 0;` and the nc_read stub), so the next sector's sxsi_read fails and the
-  // command ends `drv->asc = 0x21; senderror(drv);` - ILLEGAL REQUEST / 0x21 - while the sector
-  // already in its buffer stays readable. Here the mount is instantaneous and the new disc may
-  // be loaded before the guest drains, so the change is remembered for the command
-  // (`rd_medchg`): a fetch completing after it, or the end of the data phase it landed in, ends
-  // the command with that error instead of presenting a sector (of either disc).
-  // `mount_edge` and `exec_go` never share a cycle (exec_go waits the edge out), so the latch's
-  // set and its clear by the next command do not collide. tb_pc9821_atapi C30.
+  // A disc change fails the READ(10) in flight: NP2kai reads one sector per data phase (atapicmd.c atapi_dataread) and a swap ejects the old disc
+  // (fdd/sxsi.c sxsi_devopen `sxsi->flag = 0;`), so the next sxsi_read fails: `drv->asc = 0x21; senderror(drv);`.
   wire read_active = (cmd == 8'hA0) && ((st == S_FETCH) || (st == S_DATA && dp_read));
   reg  rd_medchg = 1'b0;
-  wire rd_fail = rd_medchg || mount_edge;   // the edge's own cycle counts (the last-word read)
+  wire rd_fail = rd_medchg || mount_edge;
   wire player_pos_cmd  = AUDIO_EN && exec_go && cmd == 8'hA0 &&
                          (tur_change || cdb[0] == 8'h1B || cdb[0] == 8'h2B ||
                           cdb[0] == 8'h45 || cdb[0] == 8'h47);
-  // A MOUNT EVENT - an eject (size 0) or another image mounted over this one - takes the medium
-  // away from a playing drive: NP2kai's mixer then finds the sxsi device not READY and stops
-  // the play with 0x14 (ideio.c playdevaudio `drv->daflag = 0x14;`), leaving dacurpos where it
-  // was. Nothing of the old disc may keep playing from the ring, and nothing of the new disc
-  // may be fetched at the old play's position. A drive not playing keeps its state (NP2kai's
-  // ideio_notify touches only the media flags); the TEST UNIT READY that reports the new medium
-  // stops it (tur_change). tb_pc9821_atapi C24.
-  // THAT INCLUDES A PAUSED PLAY (0x12), deliberately: NP2kai's paused mixer is not running
-  // (pauseresume clears the daplaying bit), so nothing finds the medium gone, and
-  // atapi_cmd_pauseresume tests only `if (drv->daflag == 0x12)` before resuming. So PLAY, PAUSE,
-  // eject, mount another disc and RESUME before any TEST UNIT READY resumes at the paused
-  // position on the NEW disc in NP2kai too; the core matches it rather than stopping the pause
-  // here. tb_pc9821_atapi C27.
+  // A mount event takes the medium from a playing drive: NP2kai's mixer then finds the sxsi device not READY and stops the play with 0x14
+  // (ideio.c playdevaudio `drv->daflag = 0x14;`), dacurpos kept. A paused play (0x12) is included: NP2kai's paused mixer is not running and
+  // atapi_cmd_pauseresume tests only `if (drv->daflag == 0x12)`, so RESUME after a disc swap resumes on the new disc there too.
   wire mount_stop      = AUDIO_EN && mount_edge;
-  // THE CORE RESET stops the player (NP2kai ideio_reset, above): daflag 0x15, positions 0.
-  // Held for the whole reset, as the ring's flush is (cdda.v: every CDDA_FLUSH cycle empties
-  // the ring, so a held flush is the same as one). tb_pc9821_atapi C25.
+  // The core reset stops the player (NP2kai ideio_reset): daflag 0x15, positions 0.
   wire reset_stop      = AUDIO_EN && !rst_n;
   wire player_flag_cmd = player_pos_cmd || mount_stop || reset_stop ||
                          (AUDIO_EN && exec_go && cmd == 8'hA0 && cdb[0] == 8'h4B);
-  // The superseded audio fetch (da_stale, above): from the position command's own cycle its
-  // samples are dropped, and its completion advances nothing.
-  // A PAUSE of a playing drive is a flush too: the ring's read-ahead is dropped and the fetch
-  // side rewinds to the start of the sector the speakers were on, which RESUME refetches.
   wire pause_now       = AUDIO_EN && exec_go && cmd == 8'hA0 && cdb[0] == 8'h4B &&
                          !cdb[8][0] && daflag == DA_PLAY;
   assign cdda_flush    = player_pos_cmd || pause_now || mount_stop || reset_stop;
-  // NP2kai's reported position's lead over the sector being heard (da_lead, above): the
-  // sector at daplaypos is loaded while it is in the ring.
   wire da_lead_now     = (daflag == DA_PLAY) ? (dacurpos != daplaypos)
                        : ((daflag == DA_PAUSE || daflag == DA_ERR) && da_lead);
   wire audio_stale_now = da_stale || (cdda_flush && audio_in_flight);
   wire audio_adv       = e_done && (e_kind == EK_AUDIO) && !da_stale;
   wire [19:0] play_next = daplaypos + {19'd0, cdda_played};
-  // A stop's da_lead (the PAUSE and the mount over a play, below): whether the sector the
-  // speakers are on had been fetched, counting a fetch COMPLETING in the stop's own cycle (R4:
-  // both events land). NP2kai's dacurpos counts a sector the moment its mixer reads it (ideio.c
-  // playdevaudio: `drv->dacurpos++;` right after the sxsicd_readraw), so a play stopped as its
-  // first sector lands reports one past it; the pre-advance dacurpos missed that sector and
-  // reported one less. tb_pc9821_atapi C26.
+  // NP2kai's dacurpos counts a sector the moment its mixer reads it (ideio.c playdevaudio: `drv->dacurpos++;` right after sxsicd_readraw).
   wire        stop_lead = (dacurpos + (audio_adv ? {17'd0, e_nsec} : 20'd0)) != play_next;
-  // four sectors in one host request when the ring has room for them and the play has them
   wire        fetch4    = cdda_req4 && dalength >= 20'd4 && (dacurpos + 20'd4) <= totals;
-  // The MSF converter's three starts (READ SUB-CHANNEL's two, the ISO mount's one) - at most one
-  // per cycle, and only from an idle or just-finishing converter.
   wire cv_start_abs = (st == S_PREP) && (pp == 3'd4) && !cv_busy;
   wire cv_start_rel = (st == S_PREP) && (pp == 3'd5) && cv_done && !cv_owner_mount;
   wire cv_start_iso = iso_msf_pend && !cv_busy && !cv_start_abs;
   wire hdr_done = e_done && (e_kind == EK_HDR);
-  // THE RAW IMAGE'S SECTOR COUNT, size / 2352 = (size / 16) / 147, by a restoring division
-  // started at the mount edge: one quotient bit per cycle, 27 cycles, long before the header
-  // fetch ends. rd_q shifts the dividend (size[30:4]) out and the quotient in; rd_r is the
-  // remainder. Sizes of 2 GiB or more, or not a multiple of 16, are not raw (rd_ok).
   reg [26:0] rd_q = 27'd0;
   reg [7:0]  rd_r = 8'd0;
   reg [4:0]  rd_n = 5'd0;
   reg        rd_ok = 1'b0;
   wire [8:0] rd_t  = {rd_r, rd_q[26]};
-  wire       rd_ge = rd_t >= 9'd147;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire [9:0] rd_dif = {1'b0, rd_t} - 10'd147;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire       rd_ge = !rd_dif[9];
   wire       raw_size_ok = rd_ok && rd_n == 5'd0 && rd_r == 8'd0;
   wire toc_success = loaded && ((cdb[9][7:6] == 2'd0 && toc_ok) || cdb[9][7:6] == 2'd1);
 
-  // The completion forms of atapicmd.c (senddata / cmddone / senderror / sendabort) and
-  // ideio.c's cmdabort, as tasks of the one always block below.
+  // Completion forms of atapicmd.c (senddata / cmddone / senderror / sendabort) and ideio.c cmdabort.
   task automatic t_cmddone;
     begin
       sc <= INTR_IO | INTR_CD;
@@ -1049,14 +794,14 @@ module pc9821_atapi #(
       if (!nien) irq_pend <= 1'b1;
     end
   endtask
-  task automatic t_ata_abort;   // ideio.c cmdabort
+  task automatic t_ata_abort;
     begin
       status <= ST_DRDY | ST_ERR; error <= ERR_ABRT;
       st <= S_IDLE;
       if (!nien) irq_pend <= 1'b1;
     end
   endtask
-  task automatic t_signature;   // ideio.c drvreset, IDETYPE_CDROM: 0x01/0x01/0x14/0xEB
+  task automatic t_signature;
     begin
       drhd[3:0] <= 4'd0; sc <= 8'h01; sn <= 8'h01; cy <= 16'hEB14;
     end
@@ -1069,20 +814,11 @@ module pc9821_atapi #(
     end
   endtask
 
-  // ================= the guest side: task file, packet, command FSM =================
-  // Single-cycle events consumed here: the guest's port strobes; `e_done` of an EK_DATA fetch
-  // (its one consumer is S_FETCH); `cv_done` while S_PREP owns the converter. Every state
-  // transition is written in exactly one arm per cycle (the arms are exclusive on `st`).
   always @(posedge clk) begin
     if (!rst_n) begin
       bank1 <= 1'b0; dev1 <= 1'b0;
-      // Power-on / reset: the signature with STATUS 0x00 (ideio.c drvreset), and ERROR = 0x01,
-      // the passed power-on diagnostic every ATA/ATAPI device reports. NP2kai's devinit clears
-      // ERROR for a CD, but the machine's own IDE ROM requires 0x01 before it treats a probed
-      // unit as present: its pre-reset presence test reads STATUS, then the ATAPI signature
-      // (0x64A = 0xEB, 0x648 = 0x14, which marks the unit ATAPI), then 0x642 and accepts only
-      // 0x01 for a master (Xe10 IDE ROM BANK3@0x0D39-0x0DA6) - the real machine's software
-      // outranks NP2kai, and with 0x00 the ROM drops the CD before identifying it.
+      // STATUS 0x00 and ERROR 0x01 after reset: NP2kai's devinit clears ERROR for a CD, but the Xe10 IDE ROM's pre-reset presence test reads STATUS,
+      // the ATAPI signature (0x64A = 0xEB, 0x648 = 0x14), then 0x642 and accepts only 0x01 for a master (BANK3@0x0D39-0x0DA6); with 0x00 the ROM drops the CD.
       status <= 8'h00; error <= ERR_AMNF;
       sc <= 8'h01; sn <= 8'h01; cy <= 16'hEB14; drhd <= 8'h00;
       nien <= 1'b0; srst <= 1'b0; skc <= SKC_NONE; ascc <= ASCC_NONE;
@@ -1100,11 +836,8 @@ module pc9821_atapi #(
       for (int i = 0; i < 12; i++) cdb[i] <= 8'h00;
     end else begin
       buf_we <= 1'b0;
-      // one next-state for the change latch (above): set by a mount under a READ, cleared by
-      // the next command's execution
       rd_medchg <= (rd_medchg && !exec_go) || (mount_edge && read_active);
 
-      // ---------------- writes ----------------
       if (io_wr) begin
         case (io_addr)
           16'h0432: if (!io_din[7]) bank1 <= io_din[0];
@@ -1115,8 +848,7 @@ module pc9821_atapi #(
           16'h074C: if (bank1) begin
                       nien <= io_din[1];
                       srst <= io_din[2];
-                      // ideio_o74c: SRST set clears status and error of both drives; its release
-                      // re-establishes the signature with DRDY|DSC|ERR and ERROR = AMNF.
+                      // ideio_o74c: SRST set clears status and error of both drives; its release re-establishes the signature with DRDY|DSC|ERR and ERROR = AMNF.
                       if (io_din[2] && !srst) begin
                         status <= 8'h00; error <= 8'h00; st <= S_IDLE;
                       end else if (!io_din[2] && srst) begin
@@ -1133,7 +865,6 @@ module pc9821_atapi #(
           16'h064A: cy[15:8] <= io_din;
           16'h0640: data_lo <= io_din;
           16'h0641: if (st == S_PKT && status[3]) begin
-                      // ideio_w16: the 12-byte packet, one word per 0x0641 write
                       cdb[{pkt_words, 1'b0}]        <= data_lo;
                       cdb[{pkt_words, 1'b0} + 4'd1] <= io_din;
                       pkt_words <= pkt_words + 3'd1;
@@ -1144,7 +875,7 @@ module pc9821_atapi #(
                     end
           default: ;
         endcase
-        // ---- ATA commands (ideio_o64e). 0x90 reaches both drives of the bank. ----
+        // ATA commands (ideio_o64e). 0x90 reaches both drives of the bank.
         if (io_addr == 16'h064E && bank1 && (mine || io_din == 8'h90)) begin
           case (io_din)
             8'h90: begin   // EXECUTE DEVICE DIAGNOSTIC: drvreset, ERROR 0x01, no interrupt
@@ -1191,20 +922,12 @@ module pc9821_atapi #(
         end
       end
 
-      // ---------------- reads ----------------
       if (io_rd && sel) begin
         // ideio_i64e: a status read lowers the interrupt (when nIEN is clear)
         if (io_addr == 16'h064E && !nien) irq_pend <= 1'b0;
-        // An ERROR read does NOT clear STATUS.ERR (CHK) here. NP2kai's ideio_i642 clears it, but
-        // the machine's own IDE ROM rules that out for this drive: its interrupt handler reads
-        // ERROR and THEN STATUS (Xe10 IDE ROM BANK3@0x1A1C-0x1A27) and its IDENTIFY DEVICE
-        // handler classifies the command by that STATUS's ERR (BANK3@0x1514/0x1533). With the
-        // clear, the ROM saw the ATAPI unit's aborted IDENTIFY as a success and registered the
-        // CD as a hard disk (userdisk). The real
-        // machine's software outranks NP2kai; ERR stays until the next command, as ATA defines.
+        // An ERROR read does not clear STATUS.ERR: NP2kai ideio_i642 clears it, but the Xe10 IDE ROM's interrupt handler reads ERROR then STATUS (BANK3@0x1A1C-0x1A27)
+        // and classifies IDENTIFY DEVICE by that STATUS's ERR (BANK3@0x1514/0x1533); with the clear it registered the CD as a hard disk.
       end
-      // ideio_r16: the data port advances one word per 0x0641 read; the phase's end follows the
-      // command (an IDENTIFY just drops DRQ; a packet reply completes; READ(10) fetches on).
       if (io_rd && sel && io_addr == 16'h0641 && data_in) begin
         if ({1'b0, ptr} + 11'd1 < dp_words) ptr <= ptr + 10'd1;
         else begin
@@ -1215,22 +938,20 @@ module pc9821_atapi #(
           else if (rd_fail || !(rd_lba < totals))
             t_senderror(SK_ILLEGAL, ASC_LBA_OUT_OF_RANGE, 1'b1);
           else begin
-            status <= (status & ~ST_DRQ) | ST_BSY;   // the next sector's fetch
+            status <= (status & ~ST_DRQ) | ST_BSY;
             st <= S_FETCH;
           end
         end
       end
 
-      // ---------------- builder ----------------
       if (st == S_BUILD && !abort_now) begin
         bi_a <= bi_a + 9'd1;
         bi_b <= bi_a; bv_b <= (bi_a < bn);
         if (bv_b) begin
           buf_we <= 1'b1; buf_waddr <= {2'b00, bi_b}; buf_wdata <= bword;
         end
-        if (bi_a == bn) begin   // the last word's write is the one issued this cycle
-          // senddata: interrupt reason IO, the byte count, DRQ|DSC, the sense cleared.
-          // (An IDENTIFY PACKET's page goes out with DRDY|DSC|DRQ and touches neither.)
+        if (bi_a == bn) begin
+          // senddata: interrupt reason IO, the byte count, DRQ|DSC, the sense cleared (atapicmd.c).
           if (cmd == 8'hA0) begin
             sc <= INTR_IO; cy <= bxfer; skc <= SKC_NONE; ascc <= ASCC_NONE;
           end
@@ -1242,16 +963,13 @@ module pc9821_atapi #(
         end
       end
 
-      // ---------------- the command (ideio 0xA1, atapicmd_a0) ----------------
       if (exec_go) begin
         if (cmd == 8'hA1) t_build(K_IDENT, 12'd512, 16'd512);
         else case (cdb[0])
           8'h00: begin   // TEST UNIT READY
             if (!loaded) t_senderror(SK_NOT_READY, ASC_NO_MEDIUM, 1'b1);
             else if (changed) begin
-              // The first TUR after a change: NOT READY with ASC 0x28 in NEC mode (NECCDD) or
-              // 0x3A otherwise (atapicmd.c - NP2kai, not MMC's UNIT ATTENTION 6/28), and the
-              // player stops.
+              // The first TUR after a change: NOT READY with ASC 0x28 in NEC mode (NECCDD) or 0x3A otherwise (atapicmd.c, not MMC's UNIT ATTENTION 6/28).
               t_senderror(SK_NOT_READY, damsfbcd ? ASC_NOT_READY_TO_READY : ASC_NO_MEDIUM, 1'b1);
             end else t_cmddone;
           end
@@ -1260,7 +978,7 @@ module pc9821_atapi #(
           8'h1B: begin   // START/STOP UNIT (stops the player; no tray to move)
             if (cdb[4][7:4] != 4'd0 || cdb[4][1]) t_senderror(SK_ILLEGAL, ASC_INVALID_FIELD, 1'b1);
             else if (!loaded) begin
-              if (cdb[4][0]) t_senderror(4'd0, 16'd0, 1'b0);   // its READ TOC path's error
+              if (cdb[4][0]) t_senderror(4'd0, 16'd0, 1'b0);
               else t_senderror(SK_NOT_READY, ASC_NO_MEDIUM, 1'b1);
             end else t_cmddone;
           end
@@ -1315,33 +1033,25 @@ module pc9821_atapi #(
           end
           8'h46: t_build(K_GETCFG, 12'd512,   // NP2kai reads the length byte-swapped
                          ({cdb[8], cdb[7]} == 16'd0) ? 16'd12 : {cdb[8], cdb[7]});
-          8'h45, 8'h47, 8'h4B: if (AUDIO_EN) t_cmddone; else t_sendabort;   // player: below
-          // Aborted here: 0x4E STOP PLAY/SCAN and 0xBD MECHANISM STATUS, which NP2kai aborts too
-          // (atapicmd_a0's default `sendabort(drv);`; atapi_cmd_mechanismstatus is `sendabort(drv);`),
-          // and 0xBE READ CD / 0xB9 READ CD MSF, which NP2kai DOES implement (atapi_cmd_read_cd,
-          // atapi_cmd_read_cd_msf: raw 2352-byte sectors of a 2352-byte image, the data-selection
-          // field picking sync/header/user data/EDC-ECC) and this drive does not: a recorded
-          // divergence from the primary reference.
+          8'h45, 8'h47, 8'h4B: if (AUDIO_EN) t_cmddone; else t_sendabort;
+          // 0x4E STOP PLAY/SCAN and 0xBD MECHANISM STATUS abort as in NP2kai (atapicmd_a0's default `sendabort(drv);`). 0xBE READ CD / 0xB9 READ CD MSF
+          // are implemented by NP2kai (atapi_cmd_read_cd, atapi_cmd_read_cd_msf) and not here.
           default: t_sendabort;
         endcase
       end
 
-      // ---------------- READ SUB-CHANNEL's prep: find the track, convert the MSFs ----------
       if (st == S_PREP && !abort_now) begin
         case (pp)
-          3'd0: pp <= 3'd1;                              // 256+2e presented
-          3'd1: begin sc_hi <= hq[11:8]; pp <= 3'd2; end // BE LBA byte 1; 257+2e presented
+          3'd0: pp <= 3'd1;
+          3'd1: begin sc_hi <= hq[11:8]; pp <= 3'd2; end
           3'd2: begin
-            // entry sc_e's LBA, from its big-endian field: {byte1, byte2, byte3}. The last entry
-            // that starts at or before the position wins (entry 0 always starts the scan): the
-            // subtraction's borrow IS the compare, and its difference IS the relative position.
             if (!sc_diff[20] || sc_e == 7'd0) begin
               sc_r <= sc_e; sc_rel <= sc_diff[19:0];
             end
             if (sc_e + 7'd1 >= tracks[6:0]) pp <= 3'd3;
             else begin sc_e <= sc_e + 7'd1; pp <= 3'd0; end
           end
-          3'd3: pp <= 3'd4;                              // 8+2r presented
+          3'd3: pp <= 3'd4;
           3'd4: begin
             sub_ctrl <= hq[7:0]; sub_point <= first_trk + {1'b0, sc_r};
             if (cv_start_abs) pp <= 3'd5;
@@ -1357,9 +1067,8 @@ module pc9821_atapi #(
         endcase
       end
 
-      // ---------------- READ(10): one 2048-byte sector per data phase ----------------
       if (st == S_FETCH && e_done && e_kind == EK_DATA && !abort_now && rd_medchg)
-        t_senderror(SK_ILLEGAL, ASC_LBA_OUT_OF_RANGE, 1'b1);   // a fetch across a disc change
+        t_senderror(SK_ILLEGAL, ASC_LBA_OUT_OF_RANGE, 1'b1);
       else if (st == S_FETCH && e_done && e_kind == EK_DATA && !abort_now) begin
         // atapi_dataread: interrupt reason IO, 2048 bytes, DRQ, interrupt
         rd_lba <= rd_lba + 20'd1; rd_left <= rd_left - 16'd1;
@@ -1373,13 +1082,6 @@ module pc9821_atapi #(
 
     end
 
-    // ---------------- the engine's buffer writes ----------------
-    // OUTSIDE the reset: the engine and the medium are the slot's, not the guest's (they are not
-    // reset), and on the MiSTer the MGL mounts the CD (delay="1") while the core is still held in
-    // reset loading its pack. Inside the reset branch the mount's header words were dropped, so
-    // the medium came up loaded with an EMPTY header and every READ TOC answered from it: NECCD.SYS
-    // re-validated the disc forever and DOS reported "CDR101: Not ready" (28bbd257 hardware log;
-    // tb_pc9821_atapi C12). Last in the block, as before, so it still wins over a builder write.
     if (e_word && e_kind != EK_AUDIO) begin
       buf_we <= 1'b1;
       buf_waddr <= {(e_kind == EK_HDR), e_rel[9:0]};
@@ -1387,8 +1089,6 @@ module pc9821_atapi #(
     end
   end
 
-  // The command side's fetch request: entering S_FETCH (a READ(10)'s first sector, or the next
-  // one at the end of a data phase). Mirrors the two arms above that set st <= S_FETCH.
   wire read_first = exec_go && cmd == 8'hA0 && cdb[0] == 8'h28 && cdb_len78 != 16'd0 &&
                     in_range(cdb_lba, totals);
   wire read_next  = io_rd && sel && io_addr == 16'h0641 && data_in && cmd == 8'hA0 &&
@@ -1397,16 +1097,10 @@ module pc9821_atapi #(
   wire fetch_req = (read_first || read_next) && rst_n && !abort_now;
   wire e_take_data = (e_st == E_IDLE) && data_pend && !hdr_pend;
 
-  // ================= the medium, the player, the engine and the converter =================
-  // Not reset (see the declarations), except the player, which the core reset stops
-  // (reset_stop). Events consumed here: `mount_edge`; `e_done` of an EK_HDR or EK_AUDIO fetch;
-  // `cv_done` of the mount's conversion; the command decode's player commands (exec_go), which
-  // own the player registers in their cycle (R3, above).
   always @(posedge clk) begin
     cdda_wr <= 1'b0;
     mounted_d <= img_mounted;
 
-    // ---- the MSF converter: one start per cycle, else step / finish ----
     if (cv_start_abs || cv_start_rel || cv_start_iso) begin
       cv_busy <= 1'b1; cv_ph <= 1'b0; cv_m <= 8'd0; cv_s <= 6'd0;
       cv_owner_mount <= cv_start_iso;
@@ -1414,20 +1108,19 @@ module pc9821_atapi #(
       if (cv_start_iso) iso_msf_pend <= 1'b0;
     end else if (cv_done) begin cv_busy <= 1'b0; cv_owner_mount <= 1'b0; end
     else if (cv_busy) begin
-      if (!cv_ph && !cv_step_ge) cv_ph <= 1'b1;   // the M step is done; the F step starts next cycle
+      if (!cv_ph && !cv_step_ge) cv_ph <= 1'b1;
       else begin
-        cv_x <= cv_x - cv_step;                   // 4500 in phase 0, 75 in phase 1
+        cv_x <= cv_dif[20:0];
         if (cv_ph) cv_s <= cv_s + 6'd1;
         else       cv_m <= cv_m + 8'd1;
       end
     end
 
-    // ---- the medium ----
     if (mount_edge) begin
       rd_q <= img_size[30:4]; rd_r <= 8'd0; rd_n <= 5'd27;
       rd_ok <= !(|img_size[63:31]) && img_size[3:0] == 4'd0;
     end else if (rd_n != 5'd0) begin
-      rd_r <= rd_ge ? 8'(rd_t - 9'd147) : rd_t[7:0];
+      rd_r <= rd_ge ? rd_dif[7:0] : rd_t[7:0];
       rd_q <= {rd_q[25:0], rd_ge};
       rd_n <= rd_n - 5'd1;
     end
@@ -1437,11 +1130,9 @@ module pc9821_atapi #(
       mounting <= (img_size >= 64'd2048);
       iso_cap <= (|img_size[63:31]) ? 20'hFFFFF : img_size[30:11];
     end else if (hdr_done && !hdr_pend) begin
-      // the header words are in place and no newer mount is waiting; the type is the magic's
       if (is_pcd) begin loaded <= 1'b1; changed <= 1'b1; mounting <= 1'b0; end
       else begin
         iso_msf_pend <= 1'b1;
-        // a raw image: its capacity is the quotient (< 2^31 / 2352, so it fits 20 bits)
         if (raw_sync && raw_size_ok) begin is_raw <= 1'b1; iso_cap <= rd_q[19:0]; end
       end
     end else if (mounting && cv_done && cv_owner_mount && !hdr_pend &&
@@ -1452,15 +1143,10 @@ module pc9821_atapi #(
       loaded <= 1'b1; changed <= 1'b1; mounting <= 1'b0;
     end else if (exec_go && cmd == 8'hA0 &&
                  ((cdb[0] == 8'h00 && loaded) || (cdb[0] == 8'h43 && toc_success))) begin
-      // a TEST UNIT READY reports the change once; READ TOC also clears it (atapicmd.c)
       changed <= 1'b0;
     end
 
-    // ---- the player (atapicmd.c playaudio / stop_daplay / pauseresume / seek) ----
-    // One arm per cycle, in this stated priority (R1): the reset, a mount, a position command,
-    // PAUSE/RESUME, the play's own progress. exec_go is false in a reset or mount-edge cycle, so
-    // the first two never meet a command; a completion or played pulse beside a reset or a
-    // mount is discarded with the play (the flush in the same cycle empties the ring).
+    // the player (atapicmd.c playaudio / stop_daplay / pauseresume / seek)
     if (AUDIO_EN) begin
       if (reset_stop) begin
         // ideio_reset: `ZeroMemory(&ideio, ...)` stops the play, devinit sets daflag 0x15
@@ -1468,7 +1154,6 @@ module pc9821_atapi #(
         da_lead <= 1'b0;
       end else if (mount_stop) begin
         if (daflag == DA_PLAY) begin
-          // stopped where the speakers were (the PAUSE's re-base, below), the flag 0x14
           daflag    <= DA_ERR;
           dacurpos  <= play_next;
           daplaypos <= play_next;
@@ -1484,31 +1169,24 @@ module pc9821_atapi #(
           dacurpos  <= in_range(cdb_lba, totals) ? cdb_lba[19:0] : 20'd0;
           daplaypos <= in_range(cdb_lba, totals) ? cdb_lba[19:0] : 20'd0;
         end else if (cdb[0] == 8'h45) begin
-          // NP2kai reads the length as (cdb[7] << 16) | cdb[8], a typo for MMC's (cdb[7] << 8)
-          // | cdb[8]; no driver on the tested disk images issues 0x45, so
-          // MMC's field is used (a recorded divergence from NP2kai).
+          // NP2kai reads the PLAY AUDIO length as (cdb[7] << 16) | cdb[8], a typo for MMC's (cdb[7] << 8) | cdb[8]; MMC's field is used here.
           daflag <= DA_PLAY; dacurpos <= cdb_lba[19:0]; dalength <= {4'd0, cdb_len78};
           daplaypos <= cdb_lba[19:0];
-        end else begin   // 0x47 PLAY AUDIO MSF
+        end else begin
           daflag <= DA_PLAY;
           dacurpos  <= msf_pos_q;
           daplaypos <= msf_pos_q;
           dalength  <= msf_len_q;
         end
-      end else if (player_flag_cmd) begin   // 0x4B
+      end else if (player_flag_cmd) begin
         if (cdb[8][0]) begin if (daflag == DA_PAUSE) daflag <= DA_PLAY; end
         else if (daflag == DA_PLAY) daflag <= DA_PAUSE;
         if (pause_now) begin
-          // the read-ahead is flushed (cdda_flush): the fetch side rewinds to the sector the
-          // speakers are on, a sector played in this same cycle included; the play's end is kept.
-          // da_lead keeps whether that sector had been fetched (NP2kai's dabuf held it).
           dacurpos  <= play_next;
           daplaypos <= play_next;
           dalength  <= dacurpos + dalength - play_next;
           da_lead   <= stop_lead;
         end else begin
-          // a RESUME (or a PAUSE of a drive not playing) leaves the positions alone, so a sector
-          // completing or played in this same cycle still lands (R4: both events land)
           if (audio_adv) begin
             dacurpos <= dacurpos + {17'd0, e_nsec}; dalength <= dalength - {17'd0, e_nsec};
           end
@@ -1519,14 +1197,8 @@ module pc9821_atapi #(
           dacurpos <= dacurpos + {17'd0, e_nsec}; dalength <= dalength - {17'd0, e_nsec};
         end
         daplaypos <= play_next;
-        // the end of play: the length is spent or the lead-out is reached AND the speakers have
-        // played every fetched sector; or there is no PCD; or there is no medium at all.
-        // NO MEDIUM is 0x14, not 0x13: NP2kai's mixer tests the device before anything else
-        // (ideio.c playdevaudio: `if ((sxsi == NULL) || (sxsi->devtype != SXSIDEV_CDROM) ||`
-        // ... `drv->daflag = 0x14;`), and an eject clears its READY flag (fdd/sxsi.c
-        // `sxsi->flag = 0;`). A RESUME of a pause across an eject or a PLAY with no disc gets
-        // here (a play under way at the eject is mount_stop's), and keeps its positions, as
-        // NP2kai's untouched dacurpos does. tb_pc9821_atapi C29.
+        // No medium is 0x14, not 0x13: NP2kai's mixer tests the device first (ideio.c playdevaudio `if ((sxsi == NULL) || (sxsi->devtype != SXSIDEV_CDROM) ||` ...
+        // `drv->daflag = 0x14;`) and an eject clears its READY flag (fdd/sxsi.c `sxsi->flag = 0;`).
         if (e_st == E_IDLE && daflag == DA_PLAY &&
             (((dalength == 20'd0 || dacurpos >= totals) && daplaypos >= dacurpos) || !is_pcd ||
              !loaded))
@@ -1534,13 +1206,10 @@ module pc9821_atapi #(
       end
     end
 
-    // da_stale: set by a position command against an in-flight audio fetch (that fetch then
-    // ends without effect), cleared when the fetch ends. One next-state (R4).
     if (AUDIO_EN)
       da_stale <= (cdda_flush && audio_in_flight && !e_done) ||
                   (da_stale && !(e_done && e_kind == EK_AUDIO));
 
-    // ---- the engine: header (mount) > data (READ) > audio ----
     case (e_st)
       E_IDLE: begin
         if (hdr_pend && !mount_edge && st != S_EXEC && st != S_BUILD && st != S_PREP) begin
@@ -1554,9 +1223,6 @@ module pc9821_atapi #(
           e_nsec <= fetch4 ? 3'd4 : 3'd1;
         end
       end
-      // The byte offset of the wanted bytes: an ISO sector at L*2048; a PCD sector at
-      // (L+1)*2352 (after the header sector), its MODE1 user data 16 bytes in. E_CALC registers
-      // the raw product (e_prod_q); E_SET adds the offset and forms the request.
       E_CALC: begin
         e_prod_q <= e_l * 32'd2352; e_st <= E_SET;
       end
@@ -1574,26 +1240,22 @@ module pc9821_atapi #(
         end
       end
       E_WAIT: if (hs_ack) begin sd_rd <= 1'b0; e_st <= E_STREAM; end
-      E_STREAM: if (!hs_ack) e_st <= E_IDLE;   // the host dropped ack - done
+      E_STREAM: if (!hs_ack) e_st <= E_IDLE;
       default: e_st <= E_IDLE;
     endcase
-    // data_pend is the request flag between the command and the engine: set by the command
-    // side's entry to S_FETCH, cleared by the engine's take (one owner each way).
     if (fetch_req) data_pend <= 1'b1;
     else if (e_take_data) data_pend <= 1'b0;
 
     if (e_word) begin
       if (e_kind == EK_HDR) begin
-        // the PCD magic "PC98CD01" and the counts, captured as they stream past
         case (e_rel[9:0])
-          // (and the raw sync 00 FF..FF 00, little-endian words FF00 FFFF x4 00FF, then the
-          // MODE byte, byte 15: 1 or 2)
           10'd0: begin is_pcd <= (hs_dout == 16'h4350); raw_sync <= (hs_dout == 16'hFF00); end
           10'd1: begin is_pcd <= is_pcd && (hs_dout == 16'h3839); raw_sync <= raw_sync && (hs_dout == 16'hFFFF); end
           10'd2: begin is_pcd <= is_pcd && (hs_dout == 16'h4443); raw_sync <= raw_sync && (hs_dout == 16'hFFFF); end
           10'd3: begin is_pcd <= is_pcd && (hs_dout == 16'h3130); raw_sync <= raw_sync && (hs_dout == 16'hFFFF); end
           10'd4: begin
-            if (is_pcd) begin tracks <= hs_dout[7:0]; first_trk <= hs_dout[15:8]; end
+            // NP2kai keeps at most 99 tracks (diskimage/cd/cdd_cue.c `_CDTRK trk[99];`, `if (index < NELEMENTS(trk))`).
+            if (is_pcd) begin tracks <= (hs_dout[7:0] > 8'd99) ? 8'd99 : hs_dout[7:0]; first_trk <= hs_dout[15:8]; end
             raw_sync <= raw_sync && (hs_dout == 16'hFFFF);
           end
           10'd5: raw_sync <= raw_sync && (hs_dout == 16'h00FF);
@@ -1607,49 +1269,25 @@ module pc9821_atapi #(
           default: ;
         endcase
       end else if (AUDIO_EN && e_kind == EK_AUDIO) begin
-        // little-endian 16-bit L, R pairs -> one {R, L} word per stereo sample
         e_odd <= !e_odd;
-        // {R, L} is assembled in the output register itself (src/soc/cdda.v samples CDDA_DATA
-        // only in the cycle after the cdda_wr edge, and the next L cannot land before it).
         if (!e_odd) cdda_data[15:0] <= hs_dout;
         else begin cdda_wr <= !audio_stale_now; cdda_data[31:16] <= hs_dout; end
       end
     end
   end
 
-  // the engine's offset arithmetic (E_CALC): one multiply (a DSP block, not LAB logic)
-  // THE OFFSET STAGE (owner decision 2026-11-13, docs/trade-candidates.md T88): E_IDLE loads e_pos
-  // and E_CALC used to form the whole request in the next cycle - e_pos -> the multiply -> the
-  // offset adds -> sd_lba/sd_blk_cnt/e_w0/e_n - a single-cycle path through a DSP block and the
-  // adds behind it, with nothing to qualify it (a miss fetches the wrong HPS sector for one
-  // request). E_CALC now registers the raw product e_l * 2352 alone (e_prod_q: nothing between
-  // the multiply and the register, so it is the DSP block's own output register) and E_SET does
-  // the ISO shift, the offset add and select, and the request's adds and compares from it (e_off_s):
-  // +1 clk_sys per CD fetch, against an HPS round trip of milliseconds; nothing
-  // the guest reads moves except that fetch's completion, one clk_sys later. e_pos, e_kind,
-  // e_nsec, is_pcd, is_raw and raw_m2 are all unchanged between E_CALC and E_SET (e_pos/e_kind/
-  // e_nsec are written only in E_IDLE, the medium's flags only by a header fetch's stream, a mount
-  // or the engine's E_IDLE), so e_off_s is the e_off the old E_CALC read.
   wire [31:0] e_l = {12'd0, e_pos};
-  // (a raw image's sector L at L*2352, its user data 16 bytes in, 24 for MODE2 form 1)
   wire [31:0] e_off_add = is_raw ? (raw_m2 ? 32'd24 : 32'd16)
                                  : ((e_kind == EK_DATA) ? 32'd2368 : 32'd2352);
-  wire [31:0] e_off_s = !(is_pcd || is_raw) ? (e_l << 11) : (e_prod_q + e_off_add);   // E_SET's
-  /* verilator lint_off UNUSEDSIGNAL */   // e_off: the single-cycle form, read only by the check below
+  wire [31:0] e_off_s = !(is_pcd || is_raw) ? (e_l << 11) : (e_prod_q + e_off_add);
+  /* verilator lint_off UNUSEDSIGNAL */
   wire [31:0] e_off = !(is_pcd || is_raw) ? (e_l << 11) : (e_l * 32'd2352 + e_off_add);
   /* verilator lint_on UNUSEDSIGNAL */
 
   // synthesis translate_off
-  // SIM-ONLY: THE OFFSET STAGE's premise - E_SET's offset from the registered product is the one the
-  // request's own operands give now (they do not move between E_CALC and E_SET).
   always @(posedge clk)
     if (e_st == E_SET && e_off_s != e_off)
       $fatal(1, "pc9821_atapi: E_SET's offset %08h differs from the live %08h", e_off_s, e_off);
-  // SIM-ONLY (R8): the ring's CDDA_PLAYED can only report a sector the player fetched. Outside a
-  // flush (which discards the ring and re-bases both positions), a played pulse while the
-  // played position already equals the fetched one plus the fetch in flight is a sector that
-  // was never fetched - a ring and player out of step. Collisions pinned by tb_pc9821_atapi C23
-  // (a played pulse in the PAUSE's cycle and in the STOP's cycle).
   always @(posedge clk)
     if (AUDIO_EN && cdda_played && !cdda_flush && is_pcd &&
         daplaypos >= dacurpos + (audio_in_flight ? {17'd0, e_nsec} : 20'd0))
@@ -1657,27 +1295,7 @@ module pc9821_atapi #(
              daplaypos, dacurpos);
   // synthesis translate_on
 
-  // ================= LOG_EN: the CD's conversation on the debug UART =================
-  // Records, each 0xA5, a type, a 16-bit millisecond time (big-endian), then the type's payload:
-  //   0x01 CMD    a task-file command write at bank 1: command, DRHD, DEV, STATUS before it (4)
-  //   0x02 CDB    a packet as the drive executes it: the 12 CDB bytes (12)
-  //   0x03 DATA / 0x04 DONE  the drive enters a data phase / completes (or an ATA command left it
-  //               idle): STATUS, ERROR, interrupt
-  //               reason (0x644), byte count low/high, sense key, ASC, ASCQ (8); DONE adds the
-  //               data-port words the guest read since the command: sum, XOR, count (6)
-  //   0x05 MOUNT  a slot-4 mount: img_size[39:0], big-endian (5)
-  //   0x06 READY  the medium became loaded: PCD flag, tracks, sector count[23:0] (5)
-  //   0x07 DEVCTL a 0x074C write at bank 1 (1)    0x08 (retired: BANK)
-  //   0x0B PLAYER the CD-DA player: 0x10|flag (0x11 play, 0x12 pause, 0x13 done, 0x14 medium gone, 0x15 none), the
-  //               position and the remaining length (3 bytes each), {engine idle, cdda_req} (8);
-  //               on every flag change and every 16th streamed audio sector
-  //   0x09 LOST   records dropped since the last one that got out (1)
-  //   0x0A ALIVE  0x5A, once at power-up and after every core reset: proves the path to the UART
-  //               even when the drive sees no traffic (1)
-  // An event is latched as pending and serialised a byte per cycle into a 2 KiB ring that drains
-  // to the UART at its own pace. The serialiser samples the live registers, which hold still for
-  // far longer than a record takes (a guest access is tens of cycles); a second event of a type
-  // still pending, or a full ring, counts as LOST.
+  // LOG_EN: the CD's conversation on the debug UART; record format in tools/decode_cdlog.py.
   generate if (LOG_EN) begin : g_log
     localparam integer MS_DIV = LOG_CLK_HZ / 1000;
     reg [31:0] lg_div = 32'd0;
@@ -1692,8 +1310,6 @@ module pc9821_atapi #(
     always @(posedge clk) begin lg_st_d <= st; lg_loaded_d <= loaded; lg_rst_d <= rst_n; end
     wire ev_cmd  = io_wr && bank1 && io_addr == 16'h064E;
     wire ev_cdb  = exec_go && cmd == 8'hA0;
-    // a phase change into DATA or IDLE, or an ATA command that completed in the cycle it was
-    // written (EXECUTE DEVICE DIAGNOSTIC, an aborted IDENTIFY DEVICE, NOP...: st never moves)
     reg  lg_cmd_d = 1'b0;
     always @(posedge clk) lg_cmd_d <= io_wr && bank1 && io_addr == 16'h064E;
     wire ev_end  = ((st != lg_st_d) && (st == S_IDLE || st == S_DATA)) ||
@@ -1701,30 +1317,22 @@ module pc9821_atapi #(
     wire ev_mnt  = mount_edge;
     wire ev_rdy  = loaded && !lg_loaded_d;
     wire ev_ctl  = io_wr && bank1 && io_addr == 16'h074C;
-    // (BANK records are retired: the guest's own disk traffic switches 0x0432 tens of thousands of
-    // times a minute, which overran the ring on the hardware - 252,100 records, most of them LOST
-    // around the CD's.) The PLAYER record instead: the CD-DA player's flag changed, or another 16
-    // audio sectors were streamed - so a capture shows whether a play advances and when it ends.
     reg  [2:0] lg_daflag_d = 3'd0;
     always @(posedge clk) lg_daflag_d <= daflag;
     wire ev_play = AUDIO_EN && ((daflag != lg_daflag_d) ||
                    (e_done && e_kind == EK_AUDIO &&
                     ({1'b0, dacurpos[3:0]} + {2'd0, e_nsec}) >= 5'd16));
     reg  p_cmd = 0, p_cdb = 0, p_end = 0, p_mnt = 0, p_rdy = 0, p_ctl = 0, p_play = 0;
-    reg  p_alive = 1'b1;   // power-up
-    wire ev_alive = rst_n && !lg_rst_d;   // the end of a core reset
+    reg  p_alive = 1'b1;
+    wire ev_alive = rst_n && !lg_rst_d;
     reg  [7:0] l_cmd = 0, l_cmd_st = 0, l_ctl = 0;
     reg        l_end_data = 0;
     reg  [7:0] lost = 0;
-    // what the guest read from the data port since the last command: the sum and XOR of the words
-    // and their count (DONE carries them), so a capture can be compared word-for-word in effect
     reg  [15:0] d_sum = 0, d_xor = 0, d_n = 0;
-    // the record being serialised
     reg        busy = 0;
     reg  [3:0] r_type = 0;
     reg  [4:0] r_i = 0, r_len = 0;
     reg  [15:0] r_t = 0;
-    // the ring
     (* ramstyle = "M10K" *) reg [7:0] ring [0:2047];
     reg [11:0] wp = 0, rp = 0;
     wire [11:0] used = wp - rp;
@@ -1769,14 +1377,12 @@ module pc9821_atapi #(
         endcase
       endcase
     end
-    // which pending record goes next (in the order a command produces them)
     wire       any_p = p_alive | p_cmd | p_cdb | p_end | p_mnt | p_rdy | p_ctl | p_play | (lost != 8'd0);
     wire [3:0] nxt = p_alive ? 4'd10 : p_ctl ? 4'd7 : p_cmd ? 4'd1 : p_cdb ? 4'd2 :
                      p_end ? (l_end_data ? 4'd3 : 4'd4) : p_mnt ? 4'd5 : p_rdy ? 4'd6 : p_play ? 4'd11 : 4'd9;
     wire start = !busy && any_p && room;
     wire done_rec = busy && (r_i == r_len - 5'd1);
     always @(posedge clk) begin
-      // the events (a repeat of a type still pending is lost)
       if (ev_cmd)  begin if (p_cmd)  lost <= lost + 8'd1; p_cmd <= 1'b1; l_cmd <= io_din; l_cmd_st <= status; end
       if (ev_cdb)  begin if (p_cdb)  lost <= lost + 8'd1; p_cdb <= 1'b1; end
       if (ev_end)  begin if (p_end)  lost <= lost + 8'd1; p_end <= 1'b1; l_end_data <= (st == S_DATA); end
@@ -1803,7 +1409,6 @@ module pc9821_atapi #(
           default: ;
         endcase
       end else if (!busy && any_p && !room && lost != 8'hFF && (p_cmd | p_cdb | p_end)) begin
-        // the ring is full: drop the oldest kind of pending record and count it
         lost <= lost + 8'd1;
         if (p_cmd) p_cmd <= 1'b0; else if (p_cdb) p_cdb <= 1'b0; else p_end <= 1'b0;
       end
@@ -1817,7 +1422,6 @@ module pc9821_atapi #(
         end
       end
     end
-    // the drain: a registered ring read, presented until the UART FIFO takes it
     reg [7:0] q;
     reg       qv = 1'b0;
     always @(posedge clk) begin
@@ -1836,4 +1440,93 @@ module pc9821_atapi #(
 
 endmodule
 /* verilator lint_on PROCASSINIT */
+
+// NP2kai atapicmd.c atapi_cmd_playaudiomsf: `pos = (((M * 60) + S) * 75) + F;` per triple with `BCD2HEX(bcd) ( (((bcd>>4)&0xf)*10)+((bcd)&0xf) )` in NEC (BCD) mode,
+// then `if (leng > pos) leng -= pos; else leng = 0;` and `if (pos >= 150) pos -= 150; else pos = 0;`.
+/* verilator lint_off DECLFILENAME */
+/* verilator lint_off PROCASSINIT */
+module pc9821_atapi_msf_seq (
+    input  wire        clk,
+    input  wire        start,
+    input  wire        bcd,
+    input  wire [47:0] bytes,
+    output wire        busy,
+    output wire [19:0] pos,
+    output wire [19:0] len,
+    /* verilator lint_off UNUSEDSIGNAL */
+    input  wire        chk_en
+    /* verilator lint_on UNUSEDSIGNAL */
+);
+  reg        busy_r = 1'b0;
+  reg        tri_e = 1'b0;
+  reg [1:0]  fld = 2'd0;
+  reg [7:0]  nb = 8'd0;
+  reg [19:0] acc = 20'd0;
+  reg [19:0] sf = 20'd0;
+
+  wire [2:0] idx = {tri_e, fld};
+  function automatic [7:0] byte_at(input [47:0] b, input [2:0] i);
+    case (i)
+      3'd0: byte_at = b[7:0];   3'd1: byte_at = b[15:8];  3'd2: byte_at = b[23:16];
+      3'd4: byte_at = b[31:24]; 3'd5: byte_at = b[39:32]; default: byte_at = b[47:40];
+    endcase
+  endfunction
+  wire       last_fld = (fld == 2'd2);
+  wire [2:0] idx_n    = last_fld ? {1'b1, 2'd0} : {tri_e, fld + 2'd1};
+  wire       hi_ph    = (nb[7:4] != 4'd0);
+  reg  [16:0] step;
+  always @* begin
+    case ({fld, hi_ph, bcd})
+      4'b00_1_1: step = 17'd45000;  4'b00_1_0: step = 17'd72000;  4'b00_0_1, 4'b00_0_0: step = 17'd4500;
+      4'b01_1_1: step = 17'd750;    4'b01_1_0: step = 17'd1200;   4'b01_0_1, 4'b01_0_0: step = 17'd75;
+      4'b10_1_1: step = 17'd10;     4'b10_1_0: step = 17'd16;     default:            step = 17'd1;
+    endcase
+  end
+  wire        byte_end = !hi_ph && (nb[3:0] == 4'd0);
+  wire [20:0] pos_s = {1'b0, sf} - 21'd150;
+  wire [20:0] len_s = {1'b0, acc} - {1'b0, sf};
+
+  always @(posedge clk) begin
+    if (start) begin
+      busy_r <= 1'b1; tri_e <= 1'b0; fld <= 2'd0; acc <= 20'd0;
+      nb <= bytes[7:0];
+    end else if (busy_r) begin
+      if (!byte_end) begin
+        acc <= acc + {3'd0, step};
+        if (hi_ph) nb[7:4] <= nb[7:4] - 4'd1;
+        else       nb[3:0] <= nb[3:0] - 4'd1;
+      end else begin
+        nb <= byte_at(bytes, idx_n);
+        tri_e <= idx_n[2]; fld <= idx_n[1:0];
+        if (idx == 3'd2) begin sf <= acc; acc <= 20'd0; end
+        if (idx == 3'd6) begin
+          busy_r <= 1'b0;
+          sf  <= pos_s[20] ? 20'd0 : pos_s[19:0];
+          acc <= len_s[20] ? 20'd0 : len_s[19:0];
+        end
+      end
+    end
+  end
+  assign busy = busy_r;
+  assign pos = sf;
+  assign len = acc;
+
+  // synthesis translate_off
+  reg        cap_pend = 1'b0;
+  reg [48:0] cap = 49'd0;
+  always @(posedge clk) begin
+    if (start) cap_pend <= 1'b1;
+    else if (cap_pend) begin cap <= {bcd, bytes}; cap_pend <= 1'b0; end
+    if (chk_en) begin
+      if (busy || start || cap_pend)
+        $fatal(1, "pc9821_atapi_msf_seq %m: consumed before the walk finished");
+      if (cap != {bcd, bytes})
+        $fatal(1, "pc9821_atapi_msf_seq %m: consumed with bytes %0h, which were %0h when the walk began: the input was not static",
+               {bcd, bytes}, cap);
+    end
+  end
+  // synthesis translate_on
+endmodule
+/* verilator lint_on PROCASSINIT */
+/* verilator lint_on DECLFILENAME */
 `default_nettype wire

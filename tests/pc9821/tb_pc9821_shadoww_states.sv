@@ -2,36 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_SHADOWW_STATES: the 0xF8000-0xFFFFF window answers every row of the Xe10's SHADOWW state table (docs/probes/SHADOWW.TXT st01-st08, each row written in the probe's own order 0x053D, then 0x043D, then 0x043F: tools/hwprobe/probe2/probe2.s sh_st_loop) through the REAL pc9821_iobus and pc9821_memory_map: with 0x043D = 0x02 latched the window shows the BIOS-top bank whatever 0x043F then selects (st06: 0x043F = 0xE8 still reads A1 and the stored 04, not the ITF image), the writable shadow is shown only in that 0x043D = 0x02 state (st05: 0x043D = 0x00 then 0x043F = 0xEE shows bank 7's ROM byte 00 at 0xF8E90, not the stored 04) and only with the 0x053D bit-1 gate set (st07: gate clear reads the ROM byte 00), and 0x043F's bank select still works under 0x043D = 0x00 (st04/st05/st08). FAIL-FIRST: with one top_bank register written by both ports and the shadow read on bank 7 or 9 without the gate, st05 and st07 read the shadow and st06 showed the ITF image.
-//
-// THE ROWS (docs/probes/SHADOWW.TXT, the "st" lines; F8000:0000 identifies the bank shown,
-// F8E90 is the drive byte the ITF stores into the shadow during POST):
-//   st01 043D=02 043F=(firmware) gate on : A1, F8E90 = 04  (BIOS top + shadow)
-//   st02 043D=00 043F=(firmware) gate on : EB, F8E90 = 57  (the ITF, bank 4)
-//   st03 043D=02 043F=EE         gate on : A1, 04
-//   st04 043D=00 043F=E8         gate on : EB, 57
-//   st05 043D=00 043F=EE         gate on : A1, 00          (bank 7 ROM, no shadow)
-//   st06 043D=02 043F=E8         gate on : A1, 04          (043D=02 outranks the 043F select)
-//   st07 043D=02 043F=EE         gate off: A1, 00          (gate clear: ROM)
-//   st08 043D=00 043F=E8         gate off: EB, 57
-// The byte values map onto the pack's routes: A1/00 are BANK7.BIN[0] and BANK7.BIN[0x0E90] (the
-// pack's BIOS-top slot at +0x20000, which 0x043F bank 7 also selects), EB/57 are BANK4.BIN[0]
-// and BANK4.BIN[0x0E90] (the ITF slot at +0x00000), and 04 is the stored byte, which only the
-// shadow holds. So each row is asserted as the backend address the map hands out: the bank's
-// pack slot, or the shadow wherever the shadow is shown. The shadow is the whole 32 KiB window
-// (the loader tees the BIOS-top slot into it, pc9821_memory_subsystem), so in the rows that show
-// it 0xF8000 is the shadow's copy of BANK7.BIN[0] (A1) and 0xF8E90 the stored 04.
-//
-// THE FIRMWARE STATE BEFORE THE TABLE. st01/st02 leave 0x043F at the firmware's value. The
-// main BIOS's last ROM-bank selection is BANK6@0x5302-0x532A: `out 0x43D,0x00 / out 0x43F,0xE2`,
-// a copy out of bank 1, then `out 0x43F,0xE8 / out 0x43D,0x02` - so it is replayed here, after
-// the ITF's shadow enable (`out 0x43F,0x80`, BANK4@0x1CD) and with the shadow already written
-// (fw_shadow_dirty, owned by pc9821_memory_subsystem, held set as it is after POST). Then the
-// probe's own step (1): gate on, 0x043D = 0x00. The probe's A5 marker store (the Q1 question)
-// is not replayed: this bench pins the read routing, not the store rule.
-//
-// NOT CAPTURED, and so not asserted: 0x043F = 0xEx written while 0x043D = 0x02 is latched and
-// then 0x043D = 0x00 (does the window show bank x or the ITF?), 0x043D = 0x00 re-written after a
-// 0x043F bank select, and 0x043F values other than 0xE8/0xEE under 0x043D = 0x02.
+// Rows: docs/probes/SHADOWW.TXT st01-st08. Firmware bank selection BANK6@0x5302-0x532A; ITF shadow enable BANK4@0x1CD.
 
 module tb_pc9821_shadoww_states;
 
@@ -60,15 +31,11 @@ module tb_pc9821_shadoww_states;
   wire [3:0]  mem_be;
   wire [7:0]  mem_burstcount;
 
-  // The seam under test: pc9821_iobus's window latches into pc9821_memory_map, exactly as
-  // pc9821_system wires them.
   wire [3:0] top_bank;
   wire       bios_ram_gate;
   wire       top_shadow_en;
   wire [1:0] ems_state;
 
-  // pack_base = 32 MiB; the shadow base is pc9821_memory_subsystem's pack_base + PACK_BYTES +
-  // 0x58000 (PACK_BYTES = 1 MiB).
   localparam [31:0] PACK_BASE   = 32'h0200_0000;
   localparam [31:0] SHADOW_BASE = 32'h0215_8000;
   localparam [31:0] EMS_PAGE_BASE = 32'h0214_8000;
@@ -101,8 +68,6 @@ module tb_pc9821_shadoww_states;
       .dma_mem_ready(1'b0), .dma_mem_dout(32'h0), .dma_mem_resp_valid(1'b0),
       .ps2_mouse(25'h0), .egc_gate(1'b0), .gdc_ff2_state(11'h0),
       .cache_flush_busy(1'b0),
-      // A zero-latency flush handshake: 0x043D/0x043F/0x053D are flush triggers, and this bench
-      // pins the window state, not the flush (tb_pc9821_cache_flush owns that contract).
       .cache_flush_req(cache_flush_req),
       .cache_flush_done(cache_flush_req),
       .top_bank(top_bank), .bios_ram_gate(bios_ram_gate), .top_shadow_en(top_shadow_en),
@@ -174,7 +139,6 @@ module tb_pc9821_shadoww_states;
     end
   endtask
 
-  // One read through the map: the backend address it hands out.
   task automatic route(input [31:0] addr, output [31:0] got);
     begin
       @(negedge clk);
@@ -192,8 +156,6 @@ module tb_pc9821_shadoww_states;
     end
   endtask
 
-  // One SHADOWW row in the probe's order: the 0x053D gate, then 0x043D, then 0x043F
-  // (0xFF = leave that latch, as the probe's table encodes it), then the two reads.
   task automatic st_row(input [8*4-1:0] id, input [7:0] v43d, input [7:0] v43f,
                         input gate, input [31:0] want_f8000, input [31:0] want_e90,
                         input [8*40-1:0] what);
@@ -201,7 +163,7 @@ module tb_pc9821_shadoww_states;
     integer    errors_at_row;
     begin
       errors_at_row = errors;
-      write_port(16'h053D, gate ? 8'h1F : 8'h1D);   // SHADOWW.TXT:146 gate-on/gate-off = 1F 1D
+      write_port(16'h053D, gate ? 8'h1F : 8'h1D);
       if (v43d != 8'hFF) write_port(16'h043D, v43d);
       if (v43f != 8'hFF) write_port(16'h043F, v43f);
       route(32'h000F_8000, got);
@@ -227,16 +189,12 @@ module tb_pc9821_shadoww_states;
     reset = 0;
     repeat (2) @(posedge clk);
 
-    // POST as far as these latches go: the ITF's shadow enable (BANK4@0x1CD `out 0x43F,0x80`),
-    // its gate (BANK4@0x25B `out 0x53D,0x02`), then the main BIOS's bank-1 copy sequence
-    // (BANK6@0x5302-0x532A), which leaves 0x043F = 0xE8 and 0x043D = 0x02.
     write_port(16'h043F, 8'h80);
     write_port(16'h053D, 8'h02);
     write_port(16'h043D, 8'h00);
     write_port(16'h043F, 8'hE2);
     write_port(16'h043F, 8'hE8);
     write_port(16'h043D, 8'h02);
-    // The probe's step (1): gate on, the ITF state selected through 0x043D.
     write_port(16'h053D, 8'h1F);
     write_port(16'h043D, 8'h00);
 

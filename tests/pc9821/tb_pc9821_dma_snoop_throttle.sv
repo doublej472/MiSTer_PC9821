@@ -2,28 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_DMA_SNOOP_THROTTLE: DMA writes accepted by the backend inside a gated (cpu_ce=0) CPU run still invalidate every line they land in - one FDC byte held for the next enabled edge, then TWO back-to-back bytes of a software-request channel-0 transfer in ONE disabled run, each into a different cached line, with both re-reads coherent. It runs the REAL pc9821_system (real z486, real gated cpu_clk, real bridge, real iobus/FDC/uPD71071) at OSD CPU Speed = 1 MHz, so a disabled run spans the uPD71071's ~8-cycle byte cadence: a one-deep snoop hold would let the second accept replace the first address and leave the first line stale, and the bench also asserts no write was accepted while the bridge held a snoop (the back-pressure).
-//
-// WHY TWO PHASES. Phase 1 (the F1 counterexample) is a count-0 channel-3 FDC transfer:
-// exactly ONE byte, hence one snoop, whose fate is decided by the cycle it lands in; the
-// bench forces that cycle disabled. Phase 2 (the G1 counterexample) is a TWO-byte
-// software-request port-to-memory transfer on channel 0 (no device, so the engine moves
-// both bytes at bus rate, ~8-10 clk_sys each) programmed to walk DOWN from 0x2020: byte 0
-// lands in 0x2020 (D$ set 1) and byte 1 in 0x201F (set 0). At 1 MHz the disabled run is
-// 49 clk_sys of a 50 MHz build, so both accepts fall inside ONE run. A one-deep hold
-// takes the live address for the second accept and abandons the first, so the 0x2020
-// line stays stale - the guest reads 0xA5A55678 and the bench fails on POST 0xEB. The
-// back-pressure fix withdraws the second byte from the memory subsystem until the CPU's
-// next enabled edge has taken the first snoop, so both are invalidated; the bench also
-// counts accepts seen while the hold is occupied (must be 0) and the accept addresses
-// (must be exactly 0x2020 then 0x201F).
-//
-// FAIL-FIRST: on 723774e8 (one-deep hold, no back-pressure) phase 2 fails with POST 0xEB
-// (and an accept lands while the hold is busy); with the fix both phases pass.
-//
-// The FDD media is modelled at pc9821_fdd_media's own seam (the same model
-// tb_pc9821_dma_flush_coherency drives at the iobus): it is held "not ready" until the
-// bench arms the disabled-cycle window, so the accept cannot happen before the phase is
-// forced.
 
 `default_nettype none
 
@@ -53,9 +31,6 @@ module tb_pc9821_dma_snoop_throttle;
   wire [7:0] video_r, video_g, video_b;
   wire video_ce, video_blank_n, video_hsync, video_vsync;
   reg [2:0] ram_size = 3'd5, ram_size_max = 3'd5;
-  // OSD CPU Speed = 1 MHz (sel 11): a disabled run is 49 clk_sys of this 50 MHz build,
-  // which spans two uPD71071 bytes (~8-10 clk_sys apart), so a two-byte software-request
-  // transfer really does accept both inside one run. At 8 MHz (6-cycle runs) it could not.
   reg [3:0] cpu_speed_sel = 4'd11;
   reg [15:0] pack_words [0:17'h187ff];
 
@@ -64,7 +39,7 @@ module tb_pc9821_dma_snoop_throttle;
       .SYS_FREQ(SYS_HZ), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .CDROM_EN(1'b0), .CDROM_AUDIO_EN(1'b0)
   ) dut (
-      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc),
+      .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0),
       .ext_mem_busy(1'b0),
       .ext_mem0_addr(ext_mem0_addr), .ext_mem0_din(ext_mem0_din),
       .ext_mem0_dout(ext_mem0_dout), .ext_mem0_resp_valid(ext_mem0_resp_valid),
@@ -97,9 +72,6 @@ module tb_pc9821_dma_snoop_throttle;
   );
 
   // ==== the FDD media, forced at pc9821_fdd_media's seam ====
-  // The coherency bench's model: a byte per fdd_req, byte k = R ^ k, advanced by fdd_adv.
-  // `media_ready` holds the byte back until the bench has forced the disabled-cycle
-  // window, so the accept is guaranteed to be inside it.
   reg        media_ready = 1'b0;
   reg        m_xfer = 1'b0;
   reg [15:0] m_ptr = 16'd0;
@@ -122,11 +94,10 @@ module tb_pc9821_dma_snoop_throttle;
     end
   end
 
-  // Forced every evaluation with the current regs, so there is no skew.
   always @* begin
     force dut.fdd_media_present = 2'b01;
-    force dut.fdd_ready = ~m_xfer;                    // drive ready (not busy in a transfer)
-    force dut.fdd_rdy   = m_xfer & media_ready;       // byte available only once armed
+    force dut.fdd_ready = ~m_xfer;
+    force dut.fdd_rdy   = m_xfer & media_ready;
     force dut.fdd_dout  = m_xfer ? (m_last_r ^ m_ptr[7:0]) : 8'h00;
     force dut.fdd_hdrv  = 1'b0;
     force dut.fdd_err   = 1'b0;
@@ -136,16 +107,6 @@ module tb_pc9821_dma_snoop_throttle;
   end
 
   // ==== the disabled-cycle window (phase 1) and the two-accept window (phase 2) ====
-  // Phase 1: on the guest's POST 0xB1 (DMAC armed, FDC command out) the bench forces
-  // cpu_ce low and releases the media; the one DMA byte's accept can then only happen in
-  // a disabled cycle. It releases cpu_ce on the accept edge. `accept_seen`/`accept_addr`
-  // are the setup proof; if no accept ever lands, the run fails rather than passing
-  // vacuously.
-  //
-  // Phase 2 (from POST 0xB3) is NOT forced: the 1 MHz throttle itself produces the
-  // 49-cycle disabled run both accepts must fall in, which is the real-machine case. The
-  // counters record the accepts, their addresses and - the back-pressure invariant - any
-  // accept seen while the bridge's one-deep hold was still occupied (snoop_pend).
   reg        phase_hold = 1'b0;
   reg        accept_seen = 1'b0;
   reg [31:0] accept_addr = 32'h0;
@@ -171,8 +132,6 @@ module tb_pc9821_dma_snoop_throttle;
         if (dut.dma_snoop_valid) begin
           accept_seen   <= 1'b1;
           accept_addr   <= dut.dma_mem_addr;
-          // Sampled BEFORE the release below: the count is the accepts that landed with
-          // cpu_ce actually low, so a force that did not take proves nothing and fails.
           if (!dut.cpu_ce) accept_disabled <= accept_disabled + 1;
           release dut.cpu_ce;
           phase_hold    <= 1'b0;
@@ -186,9 +145,6 @@ module tb_pc9821_dma_snoop_throttle;
         if (dut.dma_mem_addr == 32'h0000_2020) p2_saw_2020 <= 1'b1;
         if (dut.dma_mem_addr == 32'h0000_201f) p2_saw_201f <= 1'b1;
       end
-      // THE BACK-PRESSURE INVARIANT: a WRITE accepted while the bridge's hold is already
-      // occupied is exactly the overrun the fix removes (it would discard the waiting
-      // address). Read hierarchically so the same bench compiles against the pre-fix tree.
       if (dut.dma_snoop_valid && dut.u_cpu_bridge.snoop_pend)
         p2_accepts_while_busy <= p2_accepts_while_busy + 1;
     end
@@ -214,7 +170,6 @@ module tb_pc9821_dma_snoop_throttle;
     case (debug_post_code)
       8'hB0: saw_b0 <= 1'b1;
       8'hB1: begin
-        // Arm the disabled-cycle window and let the media deliver its byte.
         saw_b1    <= 1'b1;
         phase_hold <= 1'b1;
         media_ready <= 1'b1;
@@ -222,7 +177,6 @@ module tb_pc9821_dma_snoop_throttle;
       end
       8'hB2: saw_b2 <= 1'b1;
       8'hB3: begin
-        // Phase 2 begins: both target lines are cached and the next transfer is armed.
         saw_b3 <= 1'b1;
         phase2 <= 1'b1;
       end
@@ -249,6 +203,7 @@ module tb_pc9821_dma_snoop_throttle;
       send_word(i * 2, pack_words[i]);
     for (i = 0; i < 2048; i = i + 1)
       send_word(27'h0030000 + i * 2, pack_words[17'h18000 + i]);
+    send_word(27'h00F_FFFE, 16'hFFFF);
     ioctl_download = 0;
     begin : wait_for_pack
       integer pack_poll = 0;
@@ -263,23 +218,19 @@ module tb_pc9821_dma_snoop_throttle;
       begin
         wait (saw_pass2 || saw_stale || saw_stale2 || saw_notc || saw_notc2);
         repeat (20) @(posedge clk_sys);
-        // The guest cached the line before the DMA.
         if (!saw_b0) $fatal(1, "the guest never emitted POST B0 (line not cached)");
         if (!saw_b1) $fatal(1, "the guest never emitted POST B1 (DMAC/FDC never armed)");
         if (saw_notc) $fatal(1, "the FDC DMA never reached terminal count (no byte transferred)");
-        // THE PHASE-1 SETUP PROOF: the accept must have happened in the forced disabled cycle.
         if (!accept_seen || accept_disabled == 0)
           $fatal(1, "the FDC DMA accept never landed while cpu_ce was forced low - this run proves nothing");
         if (accept_addr !== 32'h0000_2000)
           $fatal(1, "the FDC accept address was %08x, want 00002000", accept_addr);
         if (snoop_count != 1)
           $fatal(1, "the one-byte FDC transfer raised %0d snoops, want exactly 1", snoop_count);
-        // THE PHASE-1 VERDICT: the CPU's re-read is coherent.
         if (saw_stale)
           $fatal(1, "the CPU read the STALE cached dword after a DMA accept in a disabled cycle (the snoop was not held for the gated CPU clock)");
         if (!saw_pass)
           $fatal(1, "phase 1 reached no pass marker");
-        // ---- PHASE 2: TWO accepted writes in one disabled run ----
         if (!saw_b3) $fatal(1, "the guest never emitted POST B3 (phase 2 never ran)");
         if (saw_notc2) $fatal(1, "the two-byte channel-0 transfer never reached terminal count");
         if (!saw_b4)  $fatal(1, "the guest never emitted POST B4 (phase-2 terminal count)");
@@ -307,8 +258,6 @@ module tb_pc9821_dma_snoop_throttle;
         $finish;
       end
       begin
-        // The one watchdog: 10M clk_sys cycles (200 ms at 50 MHz) after the pack load, no
-        // tighter than the bare 200 ms bound it replaces, and it prints where the guest stopped.
         repeat (10_000_000) @(posedge clk_sys);
         $fatal(1, "TB_PC9821_DMA_SNOOP_THROTTLE: timeout CS:EIP=%04x:%08x (POST B0=%0d B1=%0d B2=%0d B3=%0d B4=%0d)",
                cpu_cs, cpu_eip, saw_b0, saw_b1, saw_b2, saw_b3, saw_b4);

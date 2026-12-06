@@ -7,6 +7,7 @@
  *   XE10T /RASTER                                            the visual palette-timing picture
  *   XE10T /OPNA3 [/LISTEN]                                   rhythm writes back to back (MDRV2)
  *   XE10T /OPNA3 /SWEEP [/STEP n] [/TO n]                   the rhythm level gap sweep, by ear
+ *   XE10T /OPNA3 /SWEEP /NOBUSY [/STEP n] [/TO n]           the same without the BUSY wait
  *   XE10T /AUDIT                                             word reads, open ports, IRQ lines
  *   XE10T /FDC2 [DA=90|91]   XE10T /FDC2 /M640               the floppy controller's answers
  *   XE10U /OPNA4  XE10U /AUDIT2  (XE10U.COM)  XE10V /MISAL (XE10V.COM)  the second/third binary
@@ -68,7 +69,11 @@
     .global _start
 
 /* ---------------------------------------------------------------- layout */
+    .ifdef LGN
+    .equ VERSION,       2
+    .else
     .equ VERSION,       1
+    .endif
     .equ BSS_BASE,      0xC000          /* the image must end below this */
     .equ OUTBUF,        0xC000          /* 4 KiB output buffer */
     .equ OUTBUF_FLUSH,  0x0F00
@@ -109,7 +114,11 @@
     .equ CD_SIZE,  32
     .equ TR_MAX, 64
     .equ SECT_SIZE, 10
+    .ifdef XE10L
+    .include "l_tab.inc"
+    .else
     .equ ALL_MASK, 0x00003FFC           /* CPU..BIOS; PAL, FDC, CD, OPNA2, RASTER, OPNA3, AUDIT, FDC2 are opt-in */
+    .endif
     .equ NVEC, 9
 
 /* VARS / ENDVARS: mutable data goes to subsection 2, after the constant image, so the
@@ -273,6 +282,9 @@ run_done:
 /* ======================================================================== the section table
  * name, routine, touches (asciz, for /DRY), case-table list, bit index */
 sec_tab:
+    .ifdef XE10L
+    SECTAB_L
+    .else
     .word   nm_cpu,   sec_cpu,   tc_cpu,   tl_cpu,   2
     .word   nm_gvram, sec_gvram, tc_gvram, tl_gvram, 3
     .word   nm_grcg,  sec_grcg,  tc_grcg,  tl_grcg,  4
@@ -331,6 +343,14 @@ sec_tab:
     .word   nm_pkab,  sec_pkab,  tc_pkab,  tl_pkab,  27
     .word   nm_cells, sec_cells, tc_cells, tl_cells, 28
     .word   nm_k3m,   sec_k3m,   tc_k3m,   tl_none,  29
+    .ifdef XE10K
+    /* XE10K.COM (XE10Y plus --defsym XE10K=1): the K1 CPU timing sections (sec_k1.inc), so
+     * XE10Y.COM stays the binary of the kit-3 machine captures; bit 17 is free in XE10Y */
+    .word   nm_k1i,   sec_k1i,   tc_k1i,   tl_k1i,   30
+    .word   nm_k1s,   sec_k1s,   tc_k1s,   tl_k1s,   31
+    .word   nm_k1c,   sec_k1c,   tc_k1c,   tl_k1c,   17
+    .endif
+    .endif
     .endif
     .endif
     .endif
@@ -344,6 +364,9 @@ tl_none: .word 0
  * 3 = value key (arg = handler) */
 kw_tab:
     .word   kw_all, 1, 0
+    .ifdef XE10L
+    KWTAB_L
+    .else
     .word   kw_cpu, 0, 2
     .word   kw_gvram, 0, 3
     .word   kw_grcg, 0, 4
@@ -385,6 +408,11 @@ kw_tab:
     .word   kw_pkab, 0, 27
     .word   kw_cells, 0, 28
     .word   kw_k3m, 0, 29
+    .ifdef XE10K
+    .word   nm_k1i, 0, 30
+    .word   nm_k1s, 0, 31
+    .word   nm_k1c, 0, 17
+    .endif
     .word   kw_rep, 3, v_rep
     .word   kw_k3ab, 2, m_k3ab
     .word   kw_k3d, 2, m_k3d
@@ -392,6 +420,7 @@ kw_tab:
     .word   kw_k3ap, 2, m_k3ap
     .word   kw_k3noap, 2, m_k3noap
     .word   kw_k3ata, 2, m_k3ata
+    .endif
     .endif
     .endif
     .endif
@@ -405,6 +434,11 @@ kw_tab:
     .word   kw_force, 2, m_force
     .word   kw_listen, 2, m_listen
     .word   kw_sweep, 2, m_sweep
+    .ifndef XE10Y
+    .ifndef XE10L
+    .word   kw_nobusy, 2, m_nobusy
+    .endif
+    .endif
     .word   kw_reps, 3, v_reps
     .word   kw_o, 3, v_out
     .word   kw_tag, 3, v_tag
@@ -652,13 +686,17 @@ pa_num:
 v_step:
     call    pa_num
     .ifndef XE10Y
+    .ifndef XE10L
     mov     word ptr [o3_from], ax
+    .endif
     .endif
     ret
 v_to:
     call    pa_num
     .ifndef XE10Y
+    .ifndef XE10L
     mov     word ptr [o3_to], ax
+    .endif
     .endif
     ret
     .ifdef XE10Y
@@ -806,6 +844,23 @@ header:
     PS      " size="
     mov     eax, offset img_end - 0x100
     call    out_d
+    .ifdef XE10L
+    .ifdef LGV
+    PS      " build=gas-xe10l args="
+    .endif
+    .ifdef LGM
+    PS      " build=gas-xe10m args="
+    .endif
+    .ifdef LGN
+    PS      " build=gas-xe10n args="
+    .endif
+    .ifdef LGA
+    PS      " build=gas-xe10a args="
+    .endif
+    .ifdef LGQ
+    PS      " build=gas-xe10q args="
+    .endif
+    .else
     .ifndef XE10U
     PS      " build=gas-xe10t args="
     .else
@@ -821,7 +876,12 @@ header:
     .ifndef XE10Y
     PS      " build=gas-xe10x args="
     .else
+    .ifndef XE10K
     PS      " build=gas-xe10y args="
+    .else
+    PS      " build=gas-xe10k args="
+    .endif
+    .endif
     .endif
     .endif
     .endif
@@ -1643,6 +1703,9 @@ nib_ch:
 /* ======================================================================== includes */
     .include "lib.inc"
     .include "selftest.inc"
+    .ifdef XE10L
+    .include "sec_l.inc"
+    .else
     .include "sec_cpu.inc"
     .include "sec_gfx.inc"
     .include "sec_io.inc"
@@ -1670,6 +1733,10 @@ nib_ch:
     .include "sec_rdlat.inc"
     .ifdef XE10Y
     .include "sec_kit3.inc"
+    .ifdef XE10K
+    .include "sec_k1.inc"
+    .endif
+    .endif
     .endif
     .endif
     .endif
@@ -1731,6 +1798,11 @@ kw_quick:   .asciz "QUICK"
 kw_force:   .asciz "FORCE"
 kw_listen:  .asciz "LISTEN"
 kw_sweep:   .asciz "SWEEP"
+    .ifndef XE10Y
+    .ifndef XE10L
+kw_nobusy:  .asciz "NOBUSY"
+    .endif
+    .endif
 kw_step:    .asciz "STEP"
 kw_to:      .asciz "TO"
 kw_reps:    .asciz "REPS"
@@ -1762,6 +1834,23 @@ k_self:     .asciz "self"
 w_ratio:    .asciz "pit_ratio"
 w_vsync:    .asciz "vsync"
 dash:       .asciz "-"
+    .ifdef XE10L
+    .ifdef LGV
+def_out:    .asciz "XE10L.TXT"
+    .endif
+    .ifdef LGM
+def_out:    .asciz "XE10M.TXT"
+    .endif
+    .ifdef LGN
+def_out:    .asciz "XE10N.TXT"
+    .endif
+    .ifdef LGA
+def_out:    .asciz "XE10A.TXT"
+    .endif
+    .ifdef LGQ
+def_out:    .asciz "XE10Q.TXT"
+    .endif
+    .else
     .ifndef XE10U
 def_out:    .asciz "XE10T.TXT"
     .else
@@ -1777,7 +1866,12 @@ def_out:    .asciz "XE10W.TXT"
     .ifndef XE10Y
 def_out:    .asciz "XE10X.TXT"
     .else
+    .ifndef XE10K
 def_out:    .asciz "XE10Y.TXT"
+    .else
+def_out:    .asciz "XE10K.TXT"
+    .endif
+    .endif
     .endif
     .endif
     .endif
@@ -1888,6 +1982,11 @@ rep_n:      .word 1
 rep_i:      .word 0
     .endif
 m_sweep:    .byte 0
+    .ifndef XE10Y
+    .ifndef XE10L
+m_nobusy:   .byte 0
+    .endif
+    .endif
 m_dummy:    .byte 0
 bad_arg:    .byte 0
 val_tok:    .byte 0

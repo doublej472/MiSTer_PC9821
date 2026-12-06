@@ -2,38 +2,15 @@
 
 // ==== WHAT THIS PROVES ====
 // Column-address cone (S4a) is value-identical in its shipped form, the registered look-ahead la_rd_col16 formed one cycle ahead (sdram.v S1-b): on the pins every length-1 READ's (bank,row,half-column) follows the request's cells in order -- a same-row 4-dword read visits halves col0*2..col0*2+7 in that row, a read crossing a row boundary finishes the first row's tail then restarts at half 0 of the next row, and the last row of a bank carries into the next bank's row 0 -- so {rd_col_base,1'b0}+rd_issued in segment 1 and rd_issued-rd_seg_halfs after the split reproduce the old {rd_col_base + dw, rd_issued[0]} exactly.
-//
-// ---- where each expectation comes from ----
-//  * THE COLUMN SEQUENCE IS PROTOCOL GEOMETRY, not the RTL's own formula: the
-//    controller issues length-1 CAS reads, so a burst's cells are the request's
-//    dwords in increasing column order, restarting at column 0 when the burst
-//    crosses into the next row (and, at row 8191 of a bank, into the next bank's
-//    row 0). The chip model's (bank,row,column) key makes a wrong
-//    column read the wrong cell, so the readback below is the reference.
-//  * THE OLD FORMULA:
-//    within a row segment col16 = {rd_col_base + (rd_issued>>1), rd_issued[0]},
-//    i.e. the segment's cells in order; segment 2 starts at 0 because the split
-//    set rd_col_base=0. The shipped form is the arithmetic identity
-//    {rd_col_base,1'b0}+rd_issued (segment 1) and rd_issued-rd_seg_halfs (segment 2,
-//    since rd_seg_halfs is even).
-//  * FREQ = 100 MHz (mediumoc), so the timing table takes the CL3 branch (sdram.v CAS_I,
-//    CL3 at 100 MHz and up since the 2026-10-13 hardware cutover); the column arithmetic is
-//    latency-independent, and the shipping 80 MHz CL2 path is tb_pc9821_sdram_sync's.
-//  * A wrong segment-1 base or segment-2 offset moves the CAS column and reads a
-//    different cell, so this bench -- and the readback benches beside it -- fail on
-//    any such mutation.
 
 module tb_pc9821_sdram_col16;
   localparam integer FREQ = 100_000_000;
-  localparam integer CYCLE_NS = 10;                  // 1/100MHz
-  localparam integer CAS = 3;                        // CL3 at 100 MHz and up (sdram.v CAS_I, the 2026-10-13 hardware cutover)
+  localparam integer CYCLE_NS = 10;
+  localparam integer CAS = 3;
 
-  // 64 MB geometry (the DE10 default shape): bank addr[25:24], row addr[23:11],
-  // column addr[10:2]. All three bursts below sit in bank 0/1 so row+1 is right
-  // except where the last-row carry is the point.
-  localparam [26:0] SAME = 27'h0000_2400;  // {b0, r4, c256}: 4 dwords stay in row 4
-  localparam [26:0] XROW = 27'h0000_27FC;  // {b0, r4, c511}: 4 dwords cross into row 5
-  localparam [26:0] LR511 = 27'h01FF_FFFC; // {b1, r8191, c511}: crosses into {b2, r0}
+  localparam [26:0] SAME = 27'h0000_2400;
+  localparam [26:0] XROW = 27'h0000_27FC;
+  localparam [26:0] LR511 = 27'h01FF_FFFC;
 
   // ==== DUT ====
   reg clk = 0;
@@ -43,7 +20,7 @@ module tb_pc9821_sdram_col16;
   integer cyc = 0;
   always @(posedge clk) cyc <= cyc + 1;
 
-  reg  [1:0]  sdram_size = 2'd2;                     // 64 MB
+  reg  [1:0]  sdram_size = 2'd2;
   wire        busy;
 
   reg         valid0 = 0, wr0 = 0;
@@ -86,7 +63,6 @@ module tb_pc9821_sdram_col16;
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
   );
 
-  // BankActivate / READ on the pins (CMD_BankActivate = 3'b011, CMD_Read = 3'b101).
   wire is_act  = !nCS && !nRAS &&  nCAS &&  nWE;
   wire is_read = !nCS &&  nRAS && !nCAS &&  nWE;
 
@@ -96,7 +72,7 @@ module tb_pc9821_sdram_col16;
   integer     nseq = 0;
   reg  [12:0] seq_row  [0:15];
   reg   [1:0] seq_bank [0:15];
-  reg   [9:0] seq_col  [0:15];       // 64MB: half-column = A[9:0] (A[10] is auto-precharge)
+  reg   [9:0] seq_col  [0:15];
 
   always @(posedge clk) begin
     if (is_act) open_row[SDRAM_BA] <= SDRAM_A;
@@ -181,8 +157,6 @@ module tb_pc9821_sdram_col16;
     if (busy) fail("the controller never left init");
     repeat (40) @(posedge clk);
 
-    // ---- Check A: a 4-dword read that stays in one row ----
-    // {b0,r4,c256}: cells c256..c259 -> halves 512..519, one bank/row throughout.
     for (i = 0; i < 4; i = i + 1) wr_single(SAME + 4*i, 32'hA000_0000 + i);
     nseq = 0;
     @(negedge clk); cap_en = 1;
@@ -199,12 +173,10 @@ module tb_pc9821_sdram_col16;
       end
     if (done_seen == 0) fail("the same-row burst never signalled burst_done");
 
-    // ---- Check B: a 4-dword read that crosses the row boundary ----
-    // {b0,r4,c511}: cells c511(row4),c0..c2(row5) -> halves 1022,1023 then 0..5.
     wr_single(XROW,      32'hB000_0000);
-    wr_single(XROW + 4,  32'hB000_0001);   // {b0,r5,c0}
-    wr_single(XROW + 8,  32'hB000_0002);   // {b0,r5,c1}
-    wr_single(XROW + 12, 32'hB000_0003);   // {b0,r5,c2}
+    wr_single(XROW + 4,  32'hB000_0001);
+    wr_single(XROW + 8,  32'hB000_0002);
+    wr_single(XROW + 12, 32'hB000_0003);
     nseq = 0;
     @(negedge clk); cap_en = 1;
     rd_burst(XROW, 4'd4, bw, beats, done_seen);
@@ -222,12 +194,10 @@ module tb_pc9821_sdram_col16;
       end
     if (done_seen == 0) fail("the crossing burst never signalled burst_done");
 
-    // ---- Check C: the LAST row of a bank crosses into the NEXT bank's row 0 ----
-    // {b1,r8191,c511}: halves 1022,1023 in b1, then b2 r0 halves 0..5.
     wr_single(LR511,      32'hC000_0000);
-    wr_single(LR511 + 4,  32'hC000_0001);   // {b2,r0,c0}
-    wr_single(LR511 + 8,  32'hC000_0002);   // {b2,r0,c1}
-    wr_single(LR511 + 12, 32'hC000_0003);   // {b2,r0,c2}
+    wr_single(LR511 + 4,  32'hC000_0001);
+    wr_single(LR511 + 8,  32'hC000_0002);
+    wr_single(LR511 + 12, 32'hC000_0003);
     nseq = 0;
     @(negedge clk); cap_en = 1;
     rd_burst(LR511, 4'd4, bw, beats, done_seen);

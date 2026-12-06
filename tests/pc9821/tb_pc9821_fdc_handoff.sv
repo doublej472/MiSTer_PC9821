@@ -3,32 +3,7 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDC_HANDOFF: the byte and abort handoff from the real pc9821_fdc to the real pc9821_fdd_media (behind the real pc9821_block_share/pc9821_block_io, fed by the real uPD71071 pc9821_dmac at its tightest cadence) loses, duplicates and reorders no byte and misses no abort: an 8-sector DMA READ delivers the image's 8192 bytes in order with one medium `adv` per strobe, an 8-sector DMA WRITE lands its 8192 bytes exactly and nothing else, a PIO READ and a PIO WRITE polling MSR every other cycle move every byte once, a WRITE ended by a terminal count inside a sector completes it with the medium's own bytes (the pad bytes, issued back to back), a DOR reset placed 0 to 4 cycles after a DMA strobe of a READ or a WRITE returns the medium to `ready` within 3 cycles, keeps every byte taken before it in order, writes nothing of the cut-off sector and leaves the next command served, a READ ended by a mid-sector terminal count leaves the next READ served, and a mount of the drive placed 0 to 3 cycles after a strobe of a READ or a WRITE ends the request (the controller answers, its earlier bytes in order), writes no byte to either image, and the next READ returns the new image; a DOR reset in the cycle of a READ's, a WRITE's or a READ ID's media request (issued the cycle after the last command byte) or in any of the four cycles after it returns the medium to `ready` within 3 cycles, moves no byte, writes nothing to the image and leaves the same command served (the unregistered handoff misses the abort in the request's own cycle and the controller hangs); and the handoff's cost is asserted: the DMA READ and WRITE, the PIO READ, the pad-ended WRITE and the raw FORMAT each cost at most one clk_sys per byte handed to the medium over the unregistered handoff and exactly the cycles docs/trade-candidates.md T84 records (55,248, 75,891, 9,526, 5,638 and 34,931 with pc9821_block_io's HPS stream stage and the DMA engine's S_SEL state, against 47,018, 67,644, 9,520, 4,609 and 26,700).
 //
-// WHERE THE EXPECTED VALUES COME FROM (never from this RTL):
-//   * the bytes: the image format's own layout, a raw 2HD body's sector at
-//     ((((C*2+H) * 8) + R-1) << 10) (NP2kai diskimage/fd/fdd_xdf.c fdd_read_xdf), and a stream
-//     carries each of those bytes exactly once, in order;
-//   * a DOR reset (bit 7 0->1) aborts the command and the half-received write buffer is dropped,
-//     so the sector is unchanged (NP2kai io/fdc.c fdc_o94 -> fdcstatusreset; writesector never
-//     runs), and the controller serves the next command;
-//   * a terminal count inside a write sector completes the sector: the bytes past the count keep
-//     what the medium held (the core's recorded divergence from NP2kai's stale fdc.buf tail,
-//     pc9821_fdc's wx_go note; tb_pc9821_fdd_write's W5 shape);
-//   * a mount mid-request: the controller is not left waiting (pc9821_fdd_media's mount-edge
-//     abort) and no byte of the old request reaches either image; what the result says is not a
-//     contract (pc9821_fdc's media-path note), so only that it arrives is checked;
-//   * the DMA cadence is pc9821_dmac's own state walk with an immediate memory accept and a
-//     one-cycle read latency (S_IDLE -> S_FIRST -> S_DEV -> S_MEM -> S_FIN for port to memory,
-//     S_IDLE -> S_FIRST -> S_MEM -> S_RESP -> S_DEV -> S_FIN for memory to port), the tightest
-//     the engine can run; the PIO cadence (a strobe every second cycle) is tighter than
-//     pc9821_iobus can issue (S_BYTE, S_REPLY, S_HOLD, S_IDLE).
-//
-// The cycle counts printed as COST lines (command to interrupt) are the measurement of the
-// handoff's guest cost, and they are asserted ($fatal, `cost_check`): each case costs at most one
-// clk_sys per byte handed to the medium more than the unregistered handoff did on the same case
-// (the bound docs/trade-candidates.md T84 was taken on), and exactly the count T84 records. The
-// unregistered counts are this bench's own run on the tree before the handoff was registered;
-// define FDC_HANDOFF_MEASURE to print the counts instead of asserting them.
-//
+// Expected values: NP2kai diskimage/fd/fdd_xdf.c fdd_read_xdf (a raw 2HD sector at ((((C*2+H) * 8) + R-1) << 10)); io/fdc.c fdc_o94 -> fdcstatusreset on a DOR reset (writesector never runs). A terminal count inside a write sector leaves the tail as the medium held it, unlike NP2kai's stale fdc.buf tail (tb_pc9821_fdd_write W5). COST lines: docs/trade-candidates.md T84, T89.
 // ==== DUT ====
 `define IMGMAX 1261568
 
@@ -58,7 +33,7 @@ module tb_pc9821_fdc_handoff;
 
   integer i, j, n, k;
 
-  // ==== the guest's memory behind the DMA's bus-master port ====
+
   reg  [7:0]  gmem [0:65535];
   wire [31:0] mem_addr, mem_din;
   wire        mem_we, mem_req;
@@ -78,7 +53,7 @@ module tb_pc9821_fdc_handoff;
     end
   end
 
-  // ==== the real uPD71071 ====
+
   reg        dsel = 0, dwrite = 0;
   reg  [4:0] didx = 0;
   reg  [7:0] ddin = 0;
@@ -100,7 +75,7 @@ module tb_pc9821_fdc_handoff;
   );
   wire ch2_stb = dev_stb && (dev_ch == 2'd2);
 
-  // ==== the real controller, medium and shared adapter ====
+
   reg        cs = 0, wr = 0, rd = 0;
   reg  [2:0] addr = 0;
   reg  [7:0] din = 0;
@@ -194,9 +169,7 @@ module tb_pc9821_fdc_handoff;
       .dbg_hps_cycles()
   );
 
-  // ==== the host channel (slot B only): tb_pc9821_fdd_write's model ====
-  // A read streams (sd_blk_cnt+1)*256 words in at one per clock; a write reads 256 words out of
-  // sd_buff_din two clocks after the address moves. `b_is_new` picks the image the slot holds.
+
   reg        b_is_new = 0;
   integer    hw_a = 0, hw_n = 0;
   reg [12:0] widx, wtotal;
@@ -254,30 +227,14 @@ module tb_pc9821_fdc_handoff;
     end
   end
 
-  // ==== the byte ledger: every byte the DMA takes from the port, and every medium `adv` ====
+
   reg  [7:0] rec [0:16383];
   integer    nrec = 0, nadv = 0, nstb = 0;
-  // T84's measured costs (command to interrupt, or to the result phase for the PIO READ), on the
-  // unregistered tree (_BASE) and with the registered handoff; docs/trade-candidates.md T84. The
-  // registered counts include pc9821_block_io's HPS stream stage (one clk_sys more on each block
-  // handshake's acknowledge and completion): 47,033 / 67,660 / 9,520 / 5,334 / 34,892 before it.
-  // The unregistered counts were measured before the stage and before the handoff was registered.
-  // The stage's cycles (_HPS) are derived from its mechanism, not read off this bench: the engine
-  // sees each host block handshake's acknowledge fall one clk_sys later, so the next request and
-  // every later handshake of the case move by one. Counted per case over its command-to-interrupt
-  // window (each host acknowledge paired with its own with the stage reverted): H1 23 handshakes
-  // (23 reads) x 1; H2 39 (23 reads, 16 write-backs) x 1; H5 4 (2 + 2) x 1; H11 39 (23 + 16) x 1;
-  // H3, the PIO READ polling MSR every other cycle, 5 handshakes that move 0, 2, 2, 1, 1 (a request
-  // one cycle later is seen at the next poll), 6. The handshakes are the medium's block fetches and
-  // write-backs, the same with either handoff, so each base carries the same cycles, and the bound
+  // T84/T89 cost counts: docs/trade-candidates.md.
   // below is T84's as stated: at most one clk_sys per byte over base + _HPS.
   localparam integer COST_H1_HPS  = 23 * 1, COST_H2_HPS = (23 + 16) * 1, COST_H3_HPS = 0 + 2 + 2 + 1 + 1;
   localparam integer COST_H5_HPS  = (2 + 2) * 1, COST_H11_HPS = (23 + 16) * 1;
-  // The DMA engine's S_SEL state (docs/trade-candidates.md T89) adds one clk_sys to every DMA byte
-  // (_DMA): each byte in a case's window costs one more, the DMA bytes being the uPD71071's strobes
-  // there - H1 8,192 (8 x 1024 read), H2 8,192 (8 x 1024 written), H5 300 (the count-ended write;
-  // its pad bytes are the medium's, no DMA), H3 and H11 none (PIO, and FORMAT's filler). The engine
-  // is the same for either handoff, so each base carries the same cycles.
+
   localparam integer COST_H1_DMA = 8192 * 1, COST_H2_DMA = 8192 * 1, COST_H3_DMA = 0;
   localparam integer COST_H5_DMA = 300 * 1,  COST_H11_DMA = 0;
   localparam integer COST_H1_BASE  = 47018 + COST_H1_HPS + COST_H1_DMA,  COST_H1  = 47056 + COST_H1_DMA;
@@ -347,7 +304,7 @@ module tb_pc9821_fdc_handoff;
       if (bad != 0) fails = fails + 1;
     end
   endtask
-  // the recorded stream against the image from `off`, `cnt` bytes
+
   task automatic cmp_rec(input integer off, input integer cnt, input newimg,
                          input [8*80-1:0] what);
     integer bad;
@@ -363,7 +320,7 @@ module tb_pc9821_fdc_handoff;
     end
   endtask
 
-  // ==== port helpers (the iobus S_BYTE contract: a one-cycle strobe) ====
+
   task automatic wr8(input [2:0] a, input [7:0] d);
     begin @(negedge clk); cs = 1; addr = a; wr = 1; rd = 0; din = d;
           @(posedge clk); @(negedge clk); cs = 0; wr = 0; end
@@ -377,8 +334,7 @@ module tb_pc9821_fdc_handoff;
     begin @(negedge clk); dsel = 1; dwrite = 1; didx = ix; ddin = d;
           @(negedge clk); dsel = 0; dwrite = 0; end
   endtask
-  // channel 2 as the BIOS programs it: mask, clear the flip-flop, mode, address, count (n - 1),
-  // bank, unmask (ports 0x15 / 0x19 / 0x17 / 0x09 / 0x0B / 0x23 / 0x15).
+  // BIOS channel-2 setup order: ports 0x15 / 0x19 / 0x17 / 0x09 / 0x0B / 0x23 / 0x15.
   task automatic dma_prog(input [7:0] mode, input [15:0] a, input [15:0] cnt);
     reg [15:0] nm1;
     begin
@@ -426,7 +382,7 @@ module tb_pc9821_fdc_handoff;
       end
     end
   endtask
-  // opcode, us|hd<<2, C, H, R, N, EOT, GPL, DTL; t_cmd = the cycle the last byte is written
+
   integer cyc = 0, t_cmd = 0;
   always @(posedge clk) cyc <= cyc + 1;
   task automatic data_cmd(input [7:0] op, input [7:0] c, input [7:0] r, input [7:0] eot);
@@ -449,8 +405,7 @@ module tb_pc9821_fdc_handoff;
       repeat (6000) @(negedge clk);
     end
   endtask
-  // THE DOR RESET (fdc_o94's 0->1 edge of bit 7), placed `off` cycles after the strobe that
-  // carries stream byte `at`: the write is presented in the cycle `off` after that strobe's.
+
   task automatic dor_reset_at(input integer at, input integer off);
     begin
       n = 0;
@@ -458,7 +413,7 @@ module tb_pc9821_fdc_handoff;
       for (k = 0; k < off; k = k + 1) @(negedge clk);
       cs = 1; addr = 3'd2; wr = 1; rd = 0; din = 8'h80;
       @(posedge clk); @(negedge clk); cs = 0; wr = 0;
-      // the medium must be back in `ready` within 3 cycles: the abort reached it
+
       n = 0;
       while (!fdd_ready && n < 3) begin @(negedge clk); n = n + 1; end
       if (!fdd_ready) begin
@@ -478,15 +433,14 @@ module tb_pc9821_fdc_handoff;
     end
   endtask
 
-  // ==== the media-request / DOR-reset monitor (cycle stamps as `cyc` reads at the posedge) ====
+
   integer nreq = 0, t_req = 0, t_dor = 0;
   always @(posedge clk) begin
     if (fdd_req) begin nreq = nreq + 1; t_req = cyc; end
     if (cs && wr && (addr == 3'd2) && din[7]) t_dor = cyc;
   end
 
-  // A command whose media request is the target: READ (0x46) and WRITE (0x45) of C/R, or READ ID
-  // (0x4A) of the drive's track. `t_cmd` is the cycle after the last command byte.
+
   task automatic req_cmd(input integer kind, input [7:0] c, input [7:0] r);
     begin
       if (kind == 2) begin
@@ -497,10 +451,7 @@ module tb_pc9821_fdc_handoff;
       else data_cmd((kind == 1) ? 8'h45 : 8'h46, c, r, r);
     end
   endtask
-  // THE DOR RESET ON THE MEDIA REQUEST: the reset is presented in the cycle `dreq + off` after the
-  // last command byte, where `dreq` is the request's own delay measured on an undisturbed run of
-  // the same command, so off = 0 is the request's own cycle and 1..4 the cycles after it (the
-  // stamps are checked: the reset lands exactly `off` cycles after the one request).
+
   task automatic dor_reset_req(input integer dreq, input integer off, input [8*40-1:0] what);
     begin
       nreq = 0;
@@ -523,12 +474,7 @@ module tb_pc9821_fdc_handoff;
     end
   endtask
 
-  // THE T84 COST BOUND (docs/trade-candidates.md T84, the registered handoff's trade): against the
-  // unregistered handoff's cycles for the same case (`base`, measured by this bench on the tree
-  // before the handoff was registered), the registered one may cost at most one clk_sys per
-  // handshake event (`events`: each byte handed to the medium), and it costs exactly what T84
-  // records (`want`), so a change to the handoff's cost cannot pass without the trade's numbers
-  // moving with it.
+
   task automatic cost_check(input [8*8-1:0] name, input integer got, input integer base,
                             input integer want, input integer events);
     begin
@@ -561,7 +507,7 @@ module tb_pc9821_fdc_handoff;
     expecti(fdd_present[0], 1, "setup: drive 0 present");
     fdc_specify(1'b0);
 
-    // ---- H1: an 8-sector DMA READ, C1 R1..R8, the count ending with the last byte ----
+
     ledger_clear;
     dma_prog(8'h46, 16'h8000, 16'd8192);
     data_cmd(8'h46, 8'h01, 8'h01, 8'h08);
@@ -578,7 +524,7 @@ module tb_pc9821_fdc_handoff;
     for (j = 0; j < 8192; j = j + 1) if (gmem[16'h8000 + j] !== expA[raw_off(1, 0, 1) + j]) n = n + 1;
     expecti(n, 0, "H1 memory holds the image's bytes");
 
-    // ---- H2: an 8-sector DMA WRITE, C2 R1..R8 ----
+
     for (j = 0; j < 8192; j = j + 1) gmem[j] = pw(2, j);
     ledger_clear; ha0 = hw_a;
     dma_prog(8'h4A, 16'h0000, 16'd8192);
@@ -594,7 +540,7 @@ module tb_pc9821_fdc_handoff;
     for (j = 0; j < 8192; j = j + 1) expA[raw_off(2, 0, 1) + j] = pw(2, j);
     cmp_raw("H2 the image holds exactly the 8 written sectors");
 
-    // ---- H3: a PIO READ (SPECIFY ND), MSR polled every other cycle, C3 R1..R2 ----
+
     fdc_specify(1'b1);
     nb = 0; nadv = 0;
     data_cmd(8'h46, 8'h03, 8'h01, 8'h02);
@@ -618,7 +564,7 @@ module tb_pc9821_fdc_handoff;
     cmp_rec(raw_off(3, 0, 1), 2048, 1'b0, "H3 the PIO stream is C3 R1..R2 in order");
     expect8(rs[1], 8'h80, "H3 ST1 EN (EOT reached with no terminal count)");
 
-    // ---- H4: a PIO WRITE, MSR polled every other cycle, C4 R1..R2 ----
+
     nb = 0; nadv = 0;
     data_cmd(8'h45, 8'h04, 8'h01, 8'h02);
     n = 0;
@@ -638,8 +584,7 @@ module tb_pc9821_fdc_handoff;
     cmp_raw("H4 the image holds exactly the 2 PIO-written sectors");
     fdc_specify(1'b0);
 
-    // ---- H5: a DMA WRITE ended by its count after 300 bytes of a 1024-byte sector ----
-    // The rest of the sector is the pad: 724 bytes back to back, each the medium's own byte.
+
     for (j = 0; j < 300; j = j + 1) gmem[j] = pw(5, j);
     ledger_clear;
     dma_prog(8'h4A, 16'h0000, 16'd300);
@@ -655,7 +600,7 @@ module tb_pc9821_fdc_handoff;
     for (j = 0; j < 300; j = j + 1) expA[raw_off(5, 0, 3) + j] = pw(5, j);
     cmp_raw("H5 the sector holds the 300 bytes, then its own bytes (no pad byte duplicated)");
 
-    // ---- H6: a DMA READ ended by its count inside a sector, then the next READ ----
+
     ledger_clear;
     dma_prog(8'h46, 16'h8000, 16'd300);
     data_cmd(8'h46, 8'h06, 8'h02, 8'h08);
@@ -673,17 +618,14 @@ module tb_pc9821_fdc_handoff;
     expecti(nrec, 1024, "H6b 1024 bytes");
     cmp_rec(raw_off(6, 0, 3), 1024, 1'b0, "H6b and they are its own sector");
 
-    // ---- H7: a DOR reset 0..4 cycles after a strobe of a DMA READ ----
+
     for (off = 0; off <= 4; off = off + 1) begin
       ledger_clear;
       dma_prog(8'h46, 16'h8000, 16'd1024);
       data_cmd(8'h46, 8'h10 + off[7:0], 8'h01, 8'h08);
       dor_reset_at(300, off);
       dma_stop;
-      // The strobe of byte 300 (the 301st) is in or before the reset's cycle, so the controller
-      // takes it: exactly 301 medium advances whatever the offset. A strobe the engine committed
-      // to before the reset (its S_IDLE sample, three cycles after S_DEV) can still follow with
-      // the idle port's 0xFF; that is the engine's, not a medium byte, and is not compared.
+
       expecti(nadv, 301, "H7 medium advances up to the reset: one per byte taken");
       if (nrec < 301 || nrec > 302) begin
         $display("  FAIL: H7 off %0d: %0d strobes around a reset at byte 300", off, nrec);
@@ -700,7 +642,7 @@ module tb_pc9821_fdc_handoff;
       cmp_rec(raw_off(16 + off, 0, 2), 1024, 1'b0, "H7 the READ after the reset: its own sector");
     end
 
-    // ---- H8: a DOR reset 0..4 cycles after a strobe of a DMA WRITE ----
+
     for (off = 0; off <= 4; off = off + 1) begin
       for (j = 0; j < 1024; j = j + 1) gmem[j] = pw(80 + off, j);
       ledger_clear; ha0 = hw_a;
@@ -724,7 +666,7 @@ module tb_pc9821_fdc_handoff;
       cmp_raw("H8 the WRITE after the reset landed exactly");
     end
 
-    // ---- H9: a mount of drive 0 0..3 cycles after a strobe of a DMA READ ----
+
     for (off = 0; off <= 3; off = off + 1) begin
       ledger_clear;
       dma_prog(8'h46, 16'h8000, 16'd1024);
@@ -737,7 +679,7 @@ module tb_pc9821_fdc_handoff;
         $display("  FAIL: H9 off %0d: %0d bytes taken around a mount at byte 300", off, nrec);
         fails = fails + 1;
       end
-      // the bytes before the mount are the OLD image's
+
       n = 0;
       for (j = 0; j < 300; j = j + 1)
         if (rec[j] !== (b_is_new ? expA[raw_off(9, 0, 1 + off) + j] : pnew(raw_off(9, 0, 1 + off) + j)))
@@ -754,8 +696,7 @@ module tb_pc9821_fdc_handoff;
       cmp_rec(raw_off(9, 0, 6), 1024, b_is_new, "H9 the READ after the mount: the new image's sector");
     end
 
-    // ---- H10: a mount of drive 0 0..3 cycles after a strobe of a DMA WRITE ----
-    // b_is_new alternates: the write starts on one image and the mount brings the other.
+
     for (off = 0; off <= 3; off = off + 1) begin
       for (j = 0; j < 1024; j = j + 1) gmem[j] = pw(100 + off, j);
       ledger_clear; ha0 = hw_a; hn0 = hw_n;
@@ -772,9 +713,7 @@ module tb_pc9821_fdc_handoff;
       cmp_new("H10 image N unchanged");
     end
 
-    // ---- H11: a raw FORMAT of C11 H0 (N 3, SC 8, D 0xE5): 8192 filler bytes back to back ----
-    // FDC_WriteID -> fdd_formatinit_xdf (io/fdc.c:723-765, diskimage/fd/fdd_xdf.c:433-517): the
-    // track's SC sectors of 128 << N bytes of D, success7, no ID byte taken.
+    // FDC_WriteID -> fdd_formatinit_xdf (io/fdc.c:723-765, diskimage/fd/fdd_xdf.c:433-517).
     seek_to(8'h0B);
     ledger_clear;
     wr8(3'd1, 8'h4D); wr8(3'd1, 8'h00); wr8(3'd1, 8'h03); wr8(3'd1, 8'h08);
@@ -791,18 +730,12 @@ module tb_pc9821_fdc_handoff;
     for (j = 0; j < 8192; j = j + 1) expA[raw_off(11, 0, 1) + j] = 8'hE5;
     cmp_raw("H11 the track holds D and nothing else changed");
 
-    // ---- H12: a DOR reset on and next to the media request of a READ, a WRITE and a READ ID ----
-    // Each kind is first run undisturbed to measure the request's delay from the command (and to
-    // check that the command itself is served). The request is issued in the cycle right after
-    // the last command byte is taken (dreq = 0, checked), so the cycle before it carries that
-    // byte's own write and no reset can land there; the reset lands in the request's own cycle
-    // and in each of the four after it. After every reset the medium is back in `ready`, nothing
-    // of the cut-off command reached the image, and the same command is served again.
+
     for (k = 0; k < 3; k = k + 1) begin : h12_kind
       integer kk, oo;
       kk = k;
       for (oo = -1; oo <= 4; oo = oo + 1) begin
-        // oo = -1: the undisturbed run that measures the request's delay
+
         for (j = 0; j < 1024; j = j + 1) gmem[j] = pw(120 + kk * 8 + oo + 1, j);
         ledger_clear; ha0 = hw_a; hn0 = hw_n; nreq = 0;
         if (kk == 0) dma_prog(8'h46, 16'h8000, 16'd1024);
@@ -821,7 +754,7 @@ module tb_pc9821_fdc_handoff;
           expecti(nadv, 0, "H12 no byte reached the medium before the reset");
           expecti(hw_a - ha0, 0, "H12 nothing of the cut-off command reached the image");
           cmp_raw("H12 the image is unchanged after the reset");
-          // the same command again, served
+
           for (j = 0; j < 1024; j = j + 1) gmem[j] = pw(120 + kk * 8 + oo + 1, j);
           ledger_clear;
           if (kk == 0) dma_prog(8'h46, 16'h8000, 16'd1024);

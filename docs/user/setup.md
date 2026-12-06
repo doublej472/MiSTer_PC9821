@@ -34,6 +34,7 @@ this repository.
    | `FONT.ROM` | 288,768 | the text and kanji font |
    | `OPNA_ADPCM.ROM` | 8,192 | the YM2608's rhythm (drum) ROM: **required**, see below |
    | `SOUND.ROM` | 16,384 | optional: the PC-9801-86 board's ROM |
+   | `SPEAKBOARD.ROM` | 16,384 | optional: the Speak Board's ROM (without it, `SOUND.ROM` stands in) |
 
 2. From the repository's folder, with `DUMPS` the folder:
 
@@ -50,7 +51,7 @@ this repository.
 8 KiB rhythm ROM as `OPNA_ADPCM.ROM` (or with `--rhythm FILE`; a Quartus `.mif` of 8,192 8-bit
 words also works), with the first of each byte's two 4-bit samples in the high half. Without it
 the build prints `WARNING: no rhythm image`, and every drum hit plays as a loud buzz instead of
-silence. Without `SOUND.ROM` the pack works; the build prints a `note:` line.
+silence. Without `SOUND.ROM` or `SPEAKBOARD.ROM` the pack works; the build prints a `note:` line.
 
 ## Files on the SD card
 

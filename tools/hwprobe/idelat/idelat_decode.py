@@ -79,27 +79,22 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import hwtime  # noqa: E402  (tools/hwprobe/hwtime.py: the shared time bases and referee)
-import markers  # noqa: E402  (tools/hwprobe/markers.py: the anchored BEGIN:/END: split)
+import hwtime  # noqa: E402
+import markers  # noqa: E402
 
-PIT_HZ = hwtime.PIT_HZ_24576       # switched to PIT_HZ_19968 when PITDIV ~= 0x4E00
+PIT_HZ = hwtime.PIT_HZ_24576
 ARTIC_HZ = hwtime.ARTIC_HZ
-ARTIC_NS = hwtime.ARTIC_NS     # 3255.208 ns per tick
+ARTIC_NS = hwtime.ARTIC_NS
 TM_N = 1024
 
-# True while decoding a capture whose READ-row ARTIC deltas are the pre-fix
-# idelat.com's negated ones; set per capture by decode().
 ART_DEGENERATE = False
-ART_NEGATIVE = 1 << 31         # bit 31 set = the inverted-sign defect
-ART_ABSURD = 1 << 20           # > ~3.4 s of ARTIC ticks: no window here is that long
+ART_NEGATIVE = 1 << 31
+ART_ABSURD = 1 << 20
 
 
 def pit_ns(counts: int) -> float:
     return counts * 1e9 / PIT_HZ
 
-# The two candidate axes for the 0x5F anchor question:
-# is one 005F access the documented 600 ns (30 clk_sys at 50 MHz) or the class
-# table's 81 clk_sys (1620 ns)?  The measured absolute excess decides.
 AXIS_30_NS = 600.0
 AXIS_81_NS = 1620.0
 
@@ -174,7 +169,6 @@ RNEND_RE = re.compile(
     r"done_pit=(?P<dpit>[0-9A-Fa-f]+)\s+done_art=(?P<dart>[0-9A-Fa-f]+)\s+"
     r"sum_ck=(?P<ck>[0-9A-Fa-f]+)\s+fst=(?P<fst>[0-9A-Fa-f]{2})"
 )
-# The probe's own pit:artic 8:1 self-check tally (SELFCHECK section).
 SELFCHECK_RE = re.compile(
     r"SELFCHECK windows=(?P<win>\d+) ok=(?P<ok>\d+) fail=(?P<fail>\d+) sub=(?P<sub>\d+)"
 )
@@ -334,10 +328,6 @@ def own_cross_check(
         if bad_art(art):
             degen += 1
             continue
-        # The decoder's own doctrine, per window: 'ok' and 'WRAP' are consistent
-        # (a wrapped PIT delta is expected above one 16-bit PIT period and the ARTIC
-        # column serves - that is what referee() labels WRAP for), 'sub' cannot be
-        # refereed at all, and only 'neq' is a real disagreement.
         _, label_kind = referee(pit, art)
         if label_kind == "sub":
             skipped += 1
@@ -593,22 +583,15 @@ def decode(text: str) -> bool:
     ART_DEGENERATE = any(v >= ART_NEGATIVE for _, v in bad_read)
     m = SELFCHECK_RE.search(text)
     selfcheck = tuple(int(x) for x in m.groups()) if m else None
-    # The decoder's OWN cross-check of the printed fields is the authority; the
-    # probe's tally is a secondary diagnostic (see own_cross_check).
     agree, checked, degen, skipped, failing = own_cross_check(cal_rows, r1_rows, rn_rows, rn_ends)
     own_ok = checked > 0 and not failing
     tally_failed = bool(selfcheck and selfcheck[2] > 0)
     scale_defect = probe_tally_scale_defect(text)
-    # A run that hung (a BEGIN: with no END:) or stopped before the DONE trailer has
-    # only partial rows, and the trap is exactly that they look like data.  The
-    # DECISION CONSTANTS are refused for it too.
     closed = set(closes)
     hung = [o for o in opens if o not in closed]
     done = "IDELAT DONE" in text
     absent = [s for s in ("SETUP", "CAL", "READN", "READ1", "RESTORE") if s not in found]
     incomplete = bool(hung or absent or not done)
-    # Refusal keys on the decoder's OWN cross-check plus an incomplete run - the
-    # probe's tally can only add the INSTRUMENT DEFECT banner, never a refusal.
     refuse = incomplete or checked == 0 or bool(failing)
 
     m = re.search(r"GEO w1 w3 w6 w49 w60 w61 =\s*([0-9A-Fa-f ]+)", text)
@@ -625,9 +608,6 @@ def decode(text: str) -> bool:
         acc, tot = int(m.group(2), 16), int(m.group(3), 16)
         note = "" if tot == 0 or acc * 2 >= tot else " (low coherence: the latch read still tears - timing unaffected, PIT is refereed per window)"
         print(f"  PITDIV diagnostic: 0x{div:04X} coherent pairs {acc}/{tot}{note}")
-        # The divisor is the strap discriminator - 0x4E00 means the
-        # BIOS work-area 0501 bit-7 strap selects the 1.9968 MHz oscillator and
-        # every PIT-derived figure moves 19% (2.4576/1.9968).
         if 0x4800 <= div <= 0x5400:
             PIT_HZ = hwtime.PIT_HZ_19968
             print("  PIT STRAP: divisor ~= 0x4E00 -> the 1.9968 MHz oscillator"
@@ -683,9 +663,6 @@ def decode(text: str) -> bool:
                     "  2.4576 MHz strap, so a failure here is the STRAP and not a sign/order bug -\n"
                     "  re-derive the band before diagnosing anything."
                 )
-    # The cross-check block is the reconciliation with the probe's own tally, so it
-    # is printed only when the capture carries one: a pre-self-check capture (the
-    # first IDELAT run) decodes byte-identically to before this change.
     if selfcheck is not None:
         print()
         print("== decoder cross-check (authoritative: computed from the printed fields) ==")
@@ -764,8 +741,6 @@ def main() -> int:
         print(f"### {path}")
         refused |= decode(text)
         print()
-    # Exit 1 when any capture's constants were refused (incomplete run or a failed
-    # self-check), the way the probe exits 1 on its own FAIL markers.
     return 1 if refused else 0
 
 

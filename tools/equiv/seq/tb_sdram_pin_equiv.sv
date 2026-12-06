@@ -1,24 +1,5 @@
 `timescale 1ns/1ps
-// tb_sdram_pin_equiv: src/memory/sdram.v against an earlier revision of itself, pin for pin.
-// Built and run by tools/check_sdram_pin_equiv.py, which writes the earlier revision as
-// sdram_ref (`git show REV:src/memory/sdram.v`, module renamed) - this is an equivalence harness
-// for zero-cycle rewrites of the controller, not a conformance bench: its expected value is the
-// earlier controller's own pin sequence.
-//
-// Two controllers run side by side from ONE stimulus, each against its own chip model(s). On
-// every clk cycle after reset it asserts both drive IDENTICAL pins (A, BA, DQM, nCS, nRAS, nCAS,
-// nWE, CKE and the DQ bus, Z included) and identical requester outputs (ready, resp_valid,
-// burst_done, dout of all four ports, busy). The requesters follow the NEW controller's ready,
-// so a divergence fails on its first cycle.
-//
-// Traffic (all in a small window so reads return written data): port 0 random GATHER writes
-// (1..4 same-row entries, random columns and byte enables), single writes, two-word writes and
-// 1..8-dword read bursts; ports 1..3 random single reads/writes. One address in eight sits in the
-// last columns of its row, so read bursts and two-word writes split across rows (the second ACT,
-// the row+1 carry into the next bank and, on a 128 MB module, chip). The run spans many refresh
-// intervals; PE_NCE holds nce high for random stretches (the x2 wrapper's gate). Configuration
-// by defines: PE_ADQM, PE_FREQ, PE_SIZE (sdram_size), PE_NCE. With ADQM=0 every byte enable is
-// non-zero: that path does not pad an empty gather (only ADQM=1 does), so its row would stay open.
+// src/memory/sdram.v against an earlier revision (sdram_ref) pin for pin; run by tools/check_sdram_pin_equiv.py.
 module tb_sdram_pin_equiv;
 `ifndef PE_ADQM
 `define PE_ADQM 1'b1
@@ -97,20 +78,18 @@ module tb_sdram_pin_equiv;
     if (!nRAS_dn && !nCAS_dn && nWE_dn) refs = refs + 1;
   end
 
-  // Random stimulus: a request is held until ready, then a random gap.
   integer gap [4];
   task automatic new_req(input integer p);
     integer k, n, kind;
     reg [26:0] row; reg [8:0] col; reg [3:0] b;
     begin
-      // 2 chips x 2 banks x 4 rows (large geometry: bank addr[25:24], row addr[23:11])
       row = {1'($urandom & 1), 1'b0, 1'($urandom & 1), 13'($urandom % 4), 11'd0};
       col = (($urandom % 8) == 0) ? 9'(508 + ($urandom % 4)) : 9'($urandom % 32);
       kind = $urandom % 10;
       wr[p] = 0; bc[p] = 4'd1; be[p] = 4'hF; din[p] = $urandom; addr[p] = row | {16'd0, col, 2'b00};
       if (p == 0) begin gath0 = 0; dhi = $urandom; end
       if (col >= 9'd508) splits = splits + 1;
-      if (p == 0 && kind < 4) begin                       // gather write, 1..4 same-row entries
+      if (p == 0 && kind < 4) begin
         n = 1 + ($urandom % 4);
         col = 9'($urandom % 32); addr[0] = row | {16'd0, col, 2'b00};
         gath0 = 1; wr[0] = 1; bc[0] = 4'(n);
@@ -121,11 +100,11 @@ module tb_sdram_pin_equiv;
           gx[(k-1)*GENT_W +: GENT_W] = {row | {16'd0, 9'($urandom % 32), 2'b00}, 32'($urandom), b};
         end
         gaths = gaths + 1;
-      end else if (kind < 7) begin                        // single (port 0: or two-word) write
+      end else if (kind < 7) begin
         wr[p] = 1; be[p] = 4'($urandom); if (!`PE_ADQM && be[p] == 4'h0) be[p] = 4'hF;
         if (p == 0 && kind >= 5) begin bc[0] = 4'd2; be[0] = 4'hF; end
         writes = writes + 1;
-      end else begin                                      // read, port 0 bursts
+      end else begin
         bc[p] = (p == 0) ? 4'(1 + ($urandom % 8)) : 4'd1;
         reads = reads + 1;
       end
@@ -138,7 +117,6 @@ module tb_sdram_pin_equiv;
     for (int i = 0; i < 4; i++) begin addr[i] = 0; din[i] = 0; be[i] = 4'hF; bc[i] = 4'd1; gap[i] = 3 + i; end
     repeat (20) @(posedge clk);
     resetn = 1;
-    // Wait out the controller's 200 us init before traffic (the init sequence is compared too).
     repeat (FREQ / 4000) @(posedge clk);
     for (cyc = 0; cyc < N_CYC; cyc++) begin
       @(posedge clk); #1;
@@ -149,7 +127,7 @@ module tb_sdram_pin_equiv;
       end
       for (int p = 0; p < 4; p++) begin
         if (valid[p] && rdy_dn[p]) begin
-          valid[p] = 0;   // the payload (gath0 included) holds until the next request
+          valid[p] = 0;
           gap[p] = $urandom % 12;
         end else if (!valid[p]) begin
           if (gap[p] == 0) new_req(p); else gap[p] = gap[p] - 1;

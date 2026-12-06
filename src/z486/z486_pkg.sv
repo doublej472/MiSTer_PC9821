@@ -136,6 +136,12 @@ typedef struct packed {
     logic [1:0] conform_dpl_value;
     logic       write_rpl;
     logic       active;
+    // Undo of an outer-level return's early CPL commit (protection.sv): the
+    // CS RPL and the SS DPL before it, restored when the return faults.
+    logic       rollback;
+    logic [1:0] rollback_cs_rpl;
+    logic [1:0] rollback_ss_dpl;
+    logic       rollback_entry_cpl_zero;
 } prot_transition_t;
 
 // Split base/index scaling into two operands so each caller can retain its
@@ -496,7 +502,7 @@ localparam [3:0] SEG_CMD_SDES        = 4'd8;  // Descriptor mid-field write (PM,
 localparam [3:0] SEG_CMD_SDEL        = 4'd9;  // Descriptor low limit write (PM, uses desc_write_seg)
 localparam [3:0] SEG_CMD_SPCR        = 4'd10; // Set stack push mode
 localparam [3:0] SEG_CMD_DESCSW      = 4'd11; // Switch to CS-based push mode (cross-privilege)
-localparam [3:0] SEG_CMD_STSSAF      = 4'd12; // Set TSS access flag, clear push/descsw mode
+localparam [3:0] SEG_CMD_SNULL       = 4'd12; // Null the whole descriptor cache entry (SDEH to IRF)
 localparam [3:0] SEG_CMD_CTSSAF      = 4'd13; // Clear TSS access flag
 localparam [3:0] SEG_CMD_DESC        = 4'd14; // Full descriptor write (BUSOP_LLIM in PM)
 localparam [3:0] SEG_CMD_INIT_SEG    = 4'd15; // Initialize segment for new instruction (at i_issue)
@@ -1071,6 +1077,15 @@ localparam BUSOP_IACK = 6'h28;        // IACK - Interrupt acknowledge bus cycle
 // Fault entry points - these set SIGMA to vector-9, then at FAULT_ERR_CODE adds 9 to get vector
 // Vector calculation: SIGMA + 9 = vector (GP: 4+9=13, SS: 3+9=12)
 localparam [11:0] UADDR_GENERAL_FAULT1 = 12'h85B;  // #GP(0) - sets SIGMA=4, error code=0
+// The fetch-limit #GP(0) enters one word early.  Its redirect is taken in
+// the cycle the prefetcher raises the fault, not from a registered request
+// like gp_fault_r's, so the first word fetched at the target executes while
+// fault_suppress_delay_slot still covers the redirect (any_fault_r) and is
+// squashed.  Entered at 85Bh that word is the entry's LJUMP 874h: the body
+// falls through 85Ch-873h into the selector path (861h: TMPE <- SIGMA) and
+// pushes a stale error code.  85Ah is the squashed word instead, and 85Bh
+// runs as from a microcode #GP.
+localparam [11:0] UADDR_GENERAL_FAULT_FETCH = UADDR_GENERAL_FAULT1 - 12'd1;
 localparam [11:0] UADDR_STACK_FAULT    = 12'h863;  // #SS(0) - sets SIGMA=3, error code=0
 localparam [11:0] UADDR_DIVIDE_ERROR   = 12'h824;  // #DE(0) - divide error (vector 0)
 localparam [11:0] UADDR_DOUBLE_FAULT   = 12'h83F;  // #DF - vector 8, zero error code
@@ -1099,6 +1114,15 @@ localparam [11:0] UADDR_DEBUG_TRAP     = 12'h941;
 // (scripts/ucode_optimize.py DESC_SKIP_DATA / DESC_SKIP_CS).
 localparam [11:0] UADDR_DESC_SKIP_DATA = 12'h8F8;
 localparam [11:0] UADDR_DESC_SKIP_CS   = 12'h8FA;
+// Optimizer-owned return-SS descriptor tails of an outer-level RET/IRET whose
+// return CS descriptor still needs its Accessed bit (scripts/ucode_optimize.py
+// RET_SS_TAIL_WRITE_A / RET_SS_TAIL_KEEP_A): the SS tail, then the CS
+// descriptor's locked A-bit RMW.
+localparam [11:0] UADDR_RET_SS_WRITE_A = 12'h92B;  // SS A clear: SS RMW first
+localparam [11:0] UADDR_RET_SS_KEEP_A  = 12'h92C;  // SS A already set (the LCALL's delay slot)
+// Optimizer-owned back-link TSS descriptor tail of an IRET with NT set
+// (scripts/ucode_optimize.py IRET_TSS_TAIL): 5D3-5D9 with the TSS limit check.
+localparam [11:0] UADDR_IRET_TSS_TAIL  = 12'h932;
 localparam [11:0] UADDR_TSS_PROBLEM    = 12'h85D;  // #TS path used by protected-mode descriptor checks
 localparam [11:0] UADDR_FPU_STORE_TAIL = 12'h57B;  // Final 16-bit word of an m80 store
 // The error-code pushes of exception delivery: the privilege-switch tail

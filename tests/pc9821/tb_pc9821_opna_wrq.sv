@@ -35,10 +35,11 @@
 //      the FSM floor): a 160-write no-poll burst fills the 128-deep queue and is held
 //      off by io_wr_wait without losing a write, and the same burst behind a WAITREADY
 //      poll loses none either.
+//
 
 module tb_pc9821_opna_wrq;
   reg clk = 0;
-  always #5 clk = ~clk;   // 100 MHz, the project bench's system clock
+  always #5 clk = ~clk;
 
   reg         reset = 1;
   reg  [15:0] io_addr = 0;
@@ -47,10 +48,8 @@ module tb_pc9821_opna_wrq;
   reg  [7:0]  io_din = 0;
   wire [7:0]  io_dout;
   wire        io_rd_wait;
-  // The board's write back-pressure: pc9821_iobus holds the lane in S_BYTE while it is up
-  // and strobes the write only once it drops, so this bench's bus driver does the same.
   wire        io_wr_wait;
-  integer     wr_wait_clks = 0;   // clks a write was held off by io_wr_wait
+  integer     wr_wait_clks = 0;
   wire        irq;
   wire signed [19:0] snd_l, snd_r;
   reg         extend = 0;
@@ -87,8 +86,6 @@ module tb_pc9821_opna_wrq;
   wire        clk_en      = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en;
   wire [2:0]  cur_ch      = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.cur_ch;
   wire [1:0]  cur_op      = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.cur_op;
-  // The CSR output fields the EG consumes for the CURRENT scan op (24 stages after
-  // the load visit, so once steady they equal the last write to this op).
   wire [6:0]  o_tl        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.tl_IV;
   wire [2:0]  o_dt1       = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.dt1_I;
   wire [3:0]  o_mul       = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.mul_II;
@@ -96,7 +93,6 @@ module tb_pc9821_opna_wrq;
   wire [4:0]  o_ar        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.ar_I;
   wire        o_amen      = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.amsen_IV;
   wire [4:0]  o_dr        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.d1r_I;
-  // Register 0x7x is the SUSTAIN rate: the CSR's [16:12] field feeds d2r_I.
   wire [4:0]  o_sr        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.d2r_I;
   wire [3:0]  o_sl        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.sl_I;
   wire [3:0]  o_rr        = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.rr_I;
@@ -104,24 +100,20 @@ module tb_pc9821_opna_wrq;
   wire        o_ssge      = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.ssg_en_I;
   wire        keyon_I     = u_dut.u_opna.u_jt08.u_jt12.u_mmr.u_reg.u_kon.keyon_I;
 
-  // Debug: the CSR load path for the written op (ch0/op1 = req 00101).
   wire [6:0]  up_opreg    = u_dut.u_opna.u_jt08.u_jt12.u_mmr.up_opreg;
   wire [7:0]  mmr_op_din  = u_dut.u_opna.u_jt08.u_jt12.u_mmr.op_din;
   wire [1:0]  up_op       = u_dut.u_opna.u_jt08.u_jt12.u_mmr.up_op;
   wire [2:0]  up_ch       = u_dut.u_opna.u_jt08.u_jt12.u_mmr.up_ch;
 
-
-  // Queue state.
   wire [7:0]  wrq_cnt  = u_dut.wrq_cnt;
   wire [1:0]  dr_state = u_dut.dr_state;
   wire [7:0]  dr_gap   = u_dut.dr_gap;
-  wire        wrq_busy = (wrq_cnt != 0) | (dr_state != 2'd0);   // the drain, not the guest's BUSY
+  wire        wrq_busy = (wrq_cnt != 0) | (dr_state != 2'd0);
 
-  // The chip-write log: every (addr, din) the chip's own write strobe presents.
   localparam int LOGMAX = 2048;
   reg [7:0]  log_din [0:LOGMAX-1];
   reg [1:0]  log_addr [0:LOGMAX-1];
-  reg [7:0]  log_selreg [0:LOGMAX-1];   // the select latch DURING the write
+  reg [7:0]  log_selreg [0:LOGMAX-1];
   integer    log_n = 0;
   reg        keyon_pulse = 0;
 
@@ -135,15 +127,6 @@ module tb_pc9821_opna_wrq;
     if (keyon_I) keyon_pulse = 1;
   end
 
-  // ------------------------------------------------------------------
-  // Bus driver, shaped like pc9821_iobus: a one-cycle strobe, 186 clk per
-  // access (io_access_cycles for this port class). Reads are answered one
-  // cycle later (the S_DEVWAIT cycle the board's io_rd_wait buys).
-  // drop_flag comes back as the push gate saw it: the wrq_cnt[7] value on the
-  // strobe edge, i.e. 1 when the queue was full and the byte was swallowed. Like the
-  // iobus, the driver holds the strobe while io_wr_wait is up, so a full queue stalls
-  // the guest instead of dropping its write.
-  // ------------------------------------------------------------------
   task automatic bus_write(input [15:0] port, input [7:0] data, output reg drop_flag);
     begin
       io_addr <= port;
@@ -167,7 +150,7 @@ module tb_pc9821_opna_wrq;
       io_rd <= 1'b1;
       @(posedge clk);
       io_rd <= 1'b0;
-      @(posedge clk);            // S_DEVWAIT: io_dout is valid this cycle
+      @(posedge clk);
       data = io_dout;
       for (int i = 0; i < 184; i++) @(posedge clk);
     end
@@ -193,9 +176,6 @@ module tb_pc9821_opna_wrq;
     end
   endtask
 
-  // The guest's WAITREADY at the same cadence: read 0x188 (the chip status with this
-  // glue's wrq_busy folded into bit 7) until bit 7 is clear. busy_seen reports that at
-  // least one poll found the queue non-empty.
   task automatic bus_waitready_fast(output reg busy_seen);
     reg [7:0] v;
     integer guard;
@@ -222,7 +202,6 @@ module tb_pc9821_opna_wrq;
     end
   endtask
 
-  // Count the chip's clock enables (its own "time").
   task automatic wait_clk_en(input integer n);
     integer c;
     begin
@@ -234,7 +213,6 @@ module tb_pc9821_opna_wrq;
     end
   endtask
 
-  // Wait until the scan is at (op, ch) — one visit to the target.
   task automatic wait_scan(input [1:0] op, input [2:0] ch, input integer timeout_clk_en);
     integer c;
     begin
@@ -248,9 +226,6 @@ module tb_pc9821_opna_wrq;
     end
   endtask
 
-  // The worst phase for a write to (op, ch): the scan has JUST PASSED it, so the
-  // next visit — the only visit the 1-clk fire could ever coincide with — is
-  // ~24 clk_en away.
   task automatic wait_just_passed(input [1:0] op, input [2:0] ch);
     begin
       wait_scan(op, ch, 40);
@@ -259,8 +234,6 @@ module tb_pc9821_opna_wrq;
     end
   endtask
 
-
-  // Ring position: op*6 + channel index (ch 0,1,2,4,5,6 -> 0..5).
   function automatic integer pos_of(input [1:0] op, input [2:0] ch);
     begin
       case (ch)
@@ -274,7 +247,6 @@ module tb_pc9821_opna_wrq;
     end
   endfunction
 
-  // Smallest ring distance (either direction) from the current scan pos to (op,ch).
   function automatic integer dist_to(input [1:0] op, input [2:0] ch);
     integer d;
     begin
@@ -300,7 +272,6 @@ module tb_pc9821_opna_wrq;
     end
   endtask
 
-  // The queue empty and the drain idle, within a bounded time.
   task automatic wait_drain(input integer timeout_clk_en);
     integer c;
     begin
@@ -322,14 +293,8 @@ module tb_pc9821_opna_wrq;
     reset = 1;
     repeat (20) @(posedge clk);
     reset = 0;
-    // The chip's own reset is stretched 16 cen (~200 clk at 100 MHz); the
-    // vendored core $finish'es on a write during it, and a real guest would
-    // not write inside it either.
     repeat (300) @(posedge clk);
 
-    // ----------------------------------------------------------------
-    // T0: the board's readback contract is alive (chip ID, BUSY clear at idle).
-    // ----------------------------------------------------------------
     bus_read(16'h0188, rd);
     if (rd[7]) fail("T0: 0x188 BUSY set at idle");
     bus_write(16'h0188, 8'hFF, drop);
@@ -339,17 +304,12 @@ module tb_pc9821_opna_wrq;
     log_n = 0;
     note("T0 pass: board readback alive, BUSY clear at idle");
 
-    // ----------------------------------------------------------------
-    // T1: in-order delivery to the chip's own pins.
-    // Push six host writes; the chip must see the same six, in order, and
-    // every data write must carry the select that preceded it.
-    // ----------------------------------------------------------------
-    bus_write(16'h0188, 8'h30, drop);   // 1
-    bus_write(16'h018A, 8'hAA, drop);   // 2
-    bus_write(16'h0188, 8'h31, drop);   // 3
-    bus_write(16'h018A, 8'hBB, drop);   // 4
-    bus_write(16'h0188, 8'h34, drop);   // 5
-    bus_write(16'h018A, 8'hCC, drop);   // 6
+    bus_write(16'h0188, 8'h30, drop);
+    bus_write(16'h018A, 8'hAA, drop);
+    bus_write(16'h0188, 8'h31, drop);
+    bus_write(16'h018A, 8'hBB, drop);
+    bus_write(16'h0188, 8'h34, drop);
+    bus_write(16'h018A, 8'hCC, drop);
     wait_drain(400);
     if (log_n !== 6) fail($sformatf("T1: chip saw %0d writes, want 6", log_n));
     else begin
@@ -366,27 +326,16 @@ module tb_pc9821_opna_wrq;
     end
     log_n = 0;
 
-    // ----------------------------------------------------------------
     // T2: the capture question, at the worst scan phase.
-    // The drain fires each write for one clk; the scan then passes the target
     // op ~24 clk_en LATER. If the commit still lands, capture is
-    // self-latching and the "hold until its slot" story in the glue is wrong.
-    // ----------------------------------------------------------------
     begin : t2
-      // The register encoding is [3:2]=op, [1:0]=ch (0x31 = S1 of ch 2 =
-      // JT12 (op 0, ch 1); 0x34 = S3 of ch 1 = (op 1, ch 0)). The CSR
-      // pipeline places each class's field a visit or two around the target
-      // slot (class I at the slot, II one after, IV three after), so each
-      // check sweeps a full ring cycle and passes if the written field value
-      // appears within the class's window of the target slot.
       integer   misses;
       reg       seen;
       integer   w;
 
-      // 0x31 @ (op0, ch1): DT1 is class I (loads at the target visit).
       wait_just_passed(2'd1, 3'd0);
       bus_write(16'h0188, 8'h31, drop);
-      bus_write(16'h018A, 8'h2A, drop);   // dt1=010, mul=1010
+      bus_write(16'h018A, 8'h2A, drop);
       wait_clk_en(60);
       seen = 0;
       for (w = 0; w < 24 && !seen; w++) begin
@@ -398,13 +347,10 @@ module tb_pc9821_opna_wrq;
         misses++;
       end
 
-      // 0x34 @ (op1, ch0): DT1 is class I, MUL class II (0x34 is in the 0x30 block).
       wait_just_passed(2'd1, 3'd0);
       bus_write(16'h0188, 8'h34, drop);
-      bus_write(16'h018A, 8'h45, drop);   // 0x45 = 0100_0101: dt1 (bits 6:4) = 100 = 4, mul = 0101 = 5
+      bus_write(16'h018A, 8'h45, drop);
       wait_clk_en(60);
-      // DT1 and MUL sit in different CSR classes, so each field is looked for on its own
-      // visit: both must appear, not either.
       begin
         reg seen_dt1, seen_mul;
         seen_dt1 = 0; seen_mul = 0;
@@ -420,10 +366,9 @@ module tb_pc9821_opna_wrq;
         end
       end
 
-      // 0x41 @ (op0, ch1): TL is class IV (loads three visits after the target).
       wait_just_passed(2'd1, 3'd0);
       bus_write(16'h0188, 8'h41, drop);
-      bus_write(16'h018A, 8'hD5, drop);   // tl=1010101 (bit 7 is unused in 0x4x; AM is 0x6x bit 7)
+      bus_write(16'h018A, 8'hD5, drop);
       wait_clk_en(60);
       seen = 0;
       for (w = 0; w < 24 && !seen; w++) begin
@@ -435,10 +380,9 @@ module tb_pc9821_opna_wrq;
         misses++;
       end
 
-      // 0x51 @ (op0, ch1): AR is class I.
       wait_just_passed(2'd1, 3'd0);
       bus_write(16'h0188, 8'h51, drop);
-      bus_write(16'h018A, 8'hC3, drop);   // ks=11, ar=00011
+      bus_write(16'h018A, 8'hC3, drop);
       wait_clk_en(60);
       seen = 0;
       for (w = 0; w < 24 && !seen; w++) begin
@@ -450,11 +394,9 @@ module tb_pc9821_opna_wrq;
         misses++;
       end
 
-      // 0x61 @ (op0, ch1): the 0x6x class - AM enable (bit 7, amsen, class IV) and the
-      // decay rate D1R (bits 4:0, class I). Each field on its own visit.
       wait_just_passed(2'd1, 3'd0);
       bus_write(16'h0188, 8'h61, drop);
-      bus_write(16'h018A, 8'h8B, drop);   // amen=1, d1r=01011 = 11
+      bus_write(16'h018A, 8'h8B, drop);
       wait_clk_en(60);
       begin
         reg seen_am, seen_dr;
@@ -471,10 +413,9 @@ module tb_pc9821_opna_wrq;
         end
       end
 
-      // 0x71 @ (op0, ch1): SR (sustain rate -> d2r) is class I.
       wait_just_passed(2'd1, 3'd0);
       bus_write(16'h0188, 8'h71, drop);
-      bus_write(16'h018A, 8'h19, drop);   // sr/d2r = 0x19[4:0] = 11001 = 25
+      bus_write(16'h018A, 8'h19, drop);
       wait_clk_en(60);
       seen = 0;
       for (w = 0; w < 24 && !seen; w++) begin
@@ -486,7 +427,6 @@ module tb_pc9821_opna_wrq;
         misses++;
       end
 
-      // 0x91 @ (op0, ch1): SSG enable + SSG-EG[2:0], class I. din=1010.
       wait_just_passed(2'd1, 3'd0);
       bus_write(16'h0188, 8'h91, drop);
       bus_write(16'h018A, 8'h0A, drop);
@@ -508,23 +448,17 @@ module tb_pc9821_opna_wrq;
         end
     log_n = 0;
 
-    // ----------------------------------------------------------------
-    // T3: the key-on race the queue closed: 0x28 paced, next data write right behind.
-    // ----------------------------------------------------------------
     keyon_pulse = 0;
     bus_write(16'h0188, 8'h28, drop);
-    bus_write(16'h018A, 8'hF0, drop);      // key on, ch0
+    bus_write(16'h018A, 8'hF0, drop);
     bus_write(16'h0188, 8'h27, drop);
-    bus_write(16'h018A, 8'h00, drop);      // the next data write, not a key-on
+    bus_write(16'h018A, 8'h00, drop);
     wait_drain(400);
     if (!keyon_pulse)
       fail("T3: keyon_I never pulsed - the key-on lost the race to the write behind it");
     else
       note("T3 pass: key-on sampled by the chip despite the write queued behind it");
 
-    // ----------------------------------------------------------------
-    // T4: overflow - a guest burst faster than the drain, no WAITREADY poll.
-    // ----------------------------------------------------------------
     begin : t4
       integer pushed, dropped, delivered;
       integer i;
@@ -535,7 +469,6 @@ module tb_pc9821_opna_wrq;
       log_n = 0;
       pushed = 0; dropped = 0;
       wr_wait_clks = 0;
-      // 120 select/data pairs of stretched (0x3x) writes at the bus's fastest rate.
       for (i = 0; i < 120; i++) begin
         bus_write(16'h0188, 8'h30 + i[2:0], drop);
         if (drop) dropped++;
@@ -566,12 +499,10 @@ module tb_pc9821_opna_wrq;
         fail($sformatf("T4: accounting hole - %0d delivered + %0d dropped != %0d pushed",
                       delivered, dropped, pushed));
 
-      // The chip must hold the LAST DELIVERED select; the guest's shadow holds
-      // the last PUSHED one. Show the divergence the drop creates.
       for (k = log_n - 1; k >= 0; k--)
         if (log_addr[k] === 2'b01) break;
       last_data_delivered = log_din[k];
-      last_sel_delivered  = log_selreg[k];   // the select latch during that data write
+      last_sel_delivered  = log_selreg[k];
       if (last_sel_pushed !== last_sel_delivered)
         note($sformatf("T4: DIVERGENCE - chip last delivered sel/data=%02h/%02h, guest shadow keeps pushed sel/data=%02h/%02h",
                       last_sel_delivered, last_data_delivered, last_sel_pushed, last_data_pushed));
@@ -582,12 +513,7 @@ module tb_pc9821_opna_wrq;
                       u_dut.sel_lo, last_sel_pushed));
     end
 
-    // ----------------------------------------------------------------
-    // T5: BUSY is the queue's own pacing only. The first poll after a write reads it
     // clear (docs/probes/XE10T-XE10.TXT /OPNA: `polls=1/1/..` on every row); it is set
-    // while the queue holds 64 words or more (half full) and clears as soon as one word
-    // drains below that (WAITREADY).
-    // ----------------------------------------------------------------
     begin : t5
       integer busy_clk;
       integer poll_n;
@@ -595,11 +521,10 @@ module tb_pc9821_opna_wrq;
       reg [7:0] v;
       wait_drain(20000);
       bus_write(16'h0188, 8'h40, drop);
-      bus_write(16'h018A, 8'h55, drop);     // one stretched write
+      bus_write(16'h018A, 8'h55, drop);
       bus_read(16'h0188, v);
       if (v[7]) fail("T5: BUSY set at the first poll after one FM data write (the machine reads it clear)");
       wait_drain(20000);
-      // Fill the queue to half full with no poll (the class-4 cadence), then poll.
       for (i = 0; i < 100 && wrq_cnt < 64; i++) begin
         bus_write_fast(16'h0188, 8'h40, drop);
         if (drop) fail("T5: a write dropped before the queue was half full");
@@ -639,8 +564,8 @@ module tb_pc9821_opna_wrq;
       extend = 1;
       repeat (10) @(posedge clk);
       bus_write(16'h0188, 8'h07, drop);
-      bus_write(16'h018A, 8'h5A, drop);     // a known data byte in the shadow
-      bus_write(16'h018C, 8'h10, drop);     // extended select, NOT 0x08/0x0F
+      bus_write(16'h018A, 8'h5A, drop);
+      bus_write(16'h018C, 8'h10, drop);
       wait_drain(400);
       bus_read(16'h018E, rd);
       note($sformatf("T6: 0x18E read after 0x18C<-10h: board answered %02h", rd));
@@ -653,12 +578,9 @@ module tb_pc9821_opna_wrq;
       extend = 0;
     end
 
-    // ----------------------------------------------------------------
-    // T7: extension gate - 0x18C/0x18E dead while 0xA460 bit 0 is clear.
-    // ----------------------------------------------------------------
     begin : t7
       integer lg_before, lg_after;
-      wait_drain(400);      // T6's queued writes are delivered before the gate test
+      wait_drain(400);
       lg_before = log_n;
       extend = 0;
       repeat (10) @(posedge clk);
@@ -667,74 +589,52 @@ module tb_pc9821_opna_wrq;
       wait_drain(400);
       lg_after = log_n;
       bus_read(16'h018C, rd);
-      // B-4: the 0xA460 bit-0 drop (T6's extend 1->0) injects NP2kai's rhythm
-      // key-off pair through the queue (select 0x10 then data 0xff; board86.c:79-94).
-      // Those two words are legitimate; the 0x18C/0x18E writes above must be gated
-      // (extend still clear) and add NOTHING beyond the injection.
-      if (lg_after !== lg_before + 2)
-        fail($sformatf("T7: chip saw %0d writes while the extension was closed, want the 2-word key-off injection", lg_after - lg_before));
-      if (log_addr[lg_before] !== 2'b00 || log_din[lg_before] !== 8'h10)
-        fail($sformatf("T7: injected word 0 = addr %0d din %02h, want select 0x10", log_addr[lg_before], log_din[lg_before]));
-      if (log_addr[lg_before+1] !== 2'b01 || log_din[lg_before+1] !== 8'hFF)
-        fail($sformatf("T7: injected word 1 = addr %0d din %02h, want data 0xff", log_addr[lg_before+1], log_din[lg_before+1]));
+      // The close itself writes nothing to the chip (docs/probes/RHYEN-XE10.TXT d_close: a
+      // sounding cymbal plays on through it), and the 0x18C/0x18E writes above are gated.
+      if (lg_after !== lg_before)
+        fail($sformatf("T7: chip saw %0d writes while the extension was closed, want none", lg_after - lg_before));
       if (rd !== 8'hFF) fail($sformatf("T7: 0x18C read %02h with extension closed, want FF", rd));
       bus_read(16'h018E, rd);
       if (rd !== 8'hFF) fail($sformatf("T7: 0x18E read %02h with extension closed, want FF", rd));
-      note("T7 pass: extension gate holds writes/reads while closed (only the B-4 key-off injection reaches the chip)");
+      note("T7 pass: extension gate holds writes/reads while closed");
     end
 
-    // ----------------------------------------------------------------
-    // T8: back-to-back multi-operator burst - the clobber scenario the WRQ
-    // exists to prevent. 24 distinct (ch,op) slots, each written sel+data
-    // with NO WAITREADY between them (48 host writes; the queue peaks at
-    // 48 < 128, so no overflow). A data fire lands >=216 cen after the
-    // previous one while the 24-clk_en scan commits a pending write within
-    // one ring, so no slot may hold a reset or foreign value afterwards.
-    // ----------------------------------------------------------------
     begin : t8
       integer g, w, s, misses;
       reg [2:0] chv;
-      reg [2:0] opv;      // 3 bits: the loop terminates at 4 (a 2-bit counter wraps!)
+      reg [2:0] opv;
       reg [7:0] selreg, datav, rd8;
       reg [23:0] seen_d = 0;
       reg [23:0] seen_m = 0;
       reg [2:0]  CHV  [0:23];
       reg [1:0]  OPV  [0:23];
-      reg [2:0]  EXPD [0:23];   // expected dt1 = op+1
-      reg [3:0]  EXPM [0:23];   // expected mul = ch+1
+      reg [2:0]  EXPD [0:23];
+      reg [3:0]  EXPM [0:23];
       integer    busy_clk;
 
       extend = 1;
       repeat (10) @(posedge clk);
       for (g = 0; g < 6; g++) begin
-        chv = (g < 3) ? g[2:0] : (g[2:0] + 3'd1);   // 0,1,2 base | 4,5,6 extended
+        chv = (g < 3) ? g[2:0] : (g[2:0] + 3'd1);
         for (opv = 0; opv < 4; opv++) begin
           s = g * 4 + opv;
           CHV[s] = chv;
           OPV[s] = opv;
           EXPD[s] = opv + 3'd1;
           EXPM[s] = {1'b0, chv} + 4'd1;
-          selreg = 8'h30 + 8'(opv * 4) + 8'(chv % 4);  // extended bank uses ch-4 == chv%4
-          datav  = 8'(16 * (opv + 1) + (chv + 1));   // dt1[6:4]=op+1, mul[3:0]=ch+1
+          selreg = 8'h30 + 8'(opv * 4) + 8'(chv % 4);
+          datav  = 8'(16 * (opv + 1) + (chv + 1));
           bus_write(g < 3 ? 16'h0188 : 16'h018C, selreg, drop);
           bus_write(g < 3 ? 16'h018A : 16'h018E, datav,  drop);
           if (g == 2) begin
-            // mid-burst: the queue holds ~18 of 128 entries, so the guest's WAITREADY
-            // reads BUSY clear (the machine reads it clear after every write).
             bus_read(16'h0188, rd8);
             if (rd8[7])
               fail("T8: BUSY set mid-burst with the queue far from full");
           end
         end
       end
-      // let the queue drain (BUSY no longer covers the drain, so it is read directly)
       busy_clk = 0;
       wait_drain(2000);
-      // verify every slot: one full ring sweep, window +/-2 visits per slot.
-      // dt1 (class I) and mul (class II) may skew a visit apart in the CSR
-      // pipeline, so track them separately. 26 samples, not 24: the first wait
-      // lands on the clk_en the sweep starts in, so 24 samples cover only 23 ring
-      // positions and one slot's class-II field can fall outside the sweep.
       for (w = 0; w < 26; w++) begin
         for (s = 0; s < 24; s++) begin
           if (dist_to(OPV[s], CHV[s]) <= 2) begin
@@ -758,22 +658,11 @@ module tb_pc9821_opna_wrq;
         fail($sformatf("T8: %0d of 24 slots wrong after the no-WAITREADY burst (clobber/loss)", misses));
     end
 
-    // ----------------------------------------------------------------
-    // T9: the reduced write cadence and the drop question.
-    // The reduced iobus class lets the guest strobe a host write every 5 clk_sys
-    // instead of 186; a stretched FM write drains over DRAIN_GAP=216 cen, so the
-    // 128-deep queue can fill. Does the faster guest lose FM register writes, and
-    // does the guest's WAITREADY poll cover it?
-    //   (a) 80 select/data pairs with NO poll -> the queue fills and io_wr_wait holds
-    //       the guest off: no write is lost;
-    //   (b) the same pairs WITH a WAITREADY poll before every write -> zero drops.
-    // ----------------------------------------------------------------
     begin : t9
       integer i, dropped_np, dropped_p;
       integer pushed;
       reg busy_seen;
 
-      // (a) no WAITREADY, the class-4 cadence.
       wait_drain(20000);
       log_n = 0; dropped_np = 0; pushed = 0;
       wr_wait_clks = 0;
@@ -794,7 +683,6 @@ module tb_pc9821_opna_wrq;
       if (wr_wait_clks == 0)
         fail("T9a: the class-4 no-poll burst never met io_wr_wait: the full-queue case was not reached");
 
-      // (b) the same burst behind the guest's WAITREADY, at the same cadence.
       wait_drain(20000);
       log_n = 0; dropped_p = 0; pushed = 0;
       for (i = 0; i < 80; i++) begin

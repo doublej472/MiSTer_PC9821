@@ -54,7 +54,7 @@ from mister_regress import (CORE, GAMES, LOCK, MENU, SETNAME, SHOT_TS, TAG, Mist
                             frame_stats, is_black, own_shot, take_lock)
 
 SHOT_ROOT = "/media/fat/screenshots"
-INI_BAK = f"/media/fat/MiSTer.ini.{TAG}-bak"  # left by an earlier version's --debug-log: reported, never touched
+INI_BAK = f"/media/fat/MiSTer.ini.{TAG}-bak"
 DBG = "/tmp/debug.txt"                       # Main_MiSTer cfg.cpp: debug=2 writes stdout here ("w")
 DBG_KEEP = f"/media/fat/{TAG}-dbg"           # rotated copies survive Main's restart on each load
 SCALER_BASE = 0x20000000                     # Main_MiSTer scaler.h MISTER_SCALER_BASEADDR
@@ -94,7 +94,7 @@ def parse_build(spec):
     if path.lower() == "menu":
         return label, MENU_BUILD
     if path.startswith("card:"):
-        return label, path            # a core already on the card (e.g. a stock core), loaded as is
+        return label, path
     return label, Path(path)
 
 
@@ -140,9 +140,7 @@ def new_files(before, after):
     return sorted(set(after) - set(before))
 
 
-# Main_MiSTer names a screenshot <YYYYMMDD_HHMMSS>-<stem>.png in screenshots/<core>/: the stem is
-# the last file loaded through the core's ROM loader (this tool's MGLs load the pack last: every
-# capture so far is `-pc98pack-xe10.png`), and `screen` when none was (every Menu capture so far).
+# Main_MiSTer names a screenshot <YYYYMMDD_HHMMSS>-<stem>.png: the stem is the last file loaded through the ROM loader, `screen` when none was.
 MENU_STEMS = {"screen"}
 
 
@@ -253,7 +251,7 @@ class Loop:
         d.mkdir(exist_ok=True)
         local = []
         for p in paths:
-            if not own_shot_path(p, None, ""):         # not an assert: -O strips those
+            if not own_shot_path(p, None, ""):
                 raise AssertionError(f"not one of this run's screenshots: {p}")
             self.created_shots.append(p)
             try:
@@ -349,7 +347,6 @@ class Loop:
             time.sleep(10)
         else:
             raise SystemExit("the card did not come back within 5 min of the reboot")
-        # the reboot cleared /tmp and the lock with it: take it back at once (other runs poll for it)
         held = take_lock(self.m, 0, self.log)
         if not held.startswith("got"):
             raise SystemExit(f"after the reboot the lock is held by another run ({held})")
@@ -394,7 +391,6 @@ class Loop:
                 up = m.sh("cut -d' ' -f1 /proc/uptime", check=False).strip()
                 self.rotate_dbg()
                 if a.menu_every and n % a.menu_every == 0:
-                    # the core -> Menu transition is checked too: a wedge here belongs to "menu"
                     got = self.menu_check(f"{n:03d}-menu", wait=10)
                     self.log(f"load {n}: Menu interlude screenshot {'OK' if got else 'NONE'}")
                     if not got:
@@ -429,9 +425,8 @@ class Loop:
 
 def setup(lp: Loop, builds):
     a, m = lp.a, lp.m
-    m.sh(f"echo 'load_core {MENU}' > /dev/MiSTer_cmd")      # release the main core's image
+    m.sh(f"echo 'load_core {MENU}' > /dev/MiSTer_cmd")
     time.sleep(8)
-    # a card that is already wedged would charge its wedge to the first build loaded
     got = lp.try_shot(a.shot_timeout, MENU_STEMS)
     lp.keep_shots(got, "000-start-menu")
     if not got:
@@ -465,8 +460,6 @@ def own_lock(owner_text):
 
 def cleanup(lp: Loop, builds):
     a, m = lp.a, lp.m
-    # A reboot clears /tmp and with it the lock: another run may hold the card now. Then only our
-    # own files and MiSTer.ini are touched - never the running core or the other run's lock.
     mine = own_lock(m.sh(f"cat {LOCK}/owner 2>/dev/null", check=False))
     if not mine:
         lp.log("cleanup: the lock is not ours (lost across a reboot): leaving the card's core and lock alone")
@@ -475,7 +468,6 @@ def cleanup(lp: Loop, builds):
         time.sleep(6)
     paths = [remote_rbf(lb) for lb in builds] + [remote_mgl(lb) for lb in builds] + [remote_hdd()]
     for p in lp.created_shots:
-        # only screenshots this run caused; an explicit raise, since -O strips an assert
         if not own_shot_path(p, None, ""):
             raise AssertionError(f"cleanup refuses to remove a screenshot it did not cause: {p}")
     m.sh("rm -f " + " ".join(shlex.quote(p) for p in paths + lp.created_shots) + f"; rm -rf {DBG_KEEP}", check=False)
@@ -510,7 +502,6 @@ def selftest():
             check(False, f"build: {bad!r} refused")
         except argparse.ArgumentTypeError:
             check(True, f"build: {bad!r} refused")
-    # a healthy card's header read (2026-10-21): 640x400, header 256
     b, h = parse_header(["0x00010101", "0x80029000", "0x00089001", "0x3804A005"])
     check(h["magic_ok"] and h["width"] == 640 and h["height"] == 400 and h["header"] == 256, "header: magic and 640x400")
     _, h = parse_header(["0x00000000", "0x0", "0x0", "0x0"])
@@ -544,7 +535,6 @@ def selftest():
     s = summarize(rows, ["A", "B"])
     check(s["A"] == {"loads": 4, "wedges": 1, "black": 0, "to_wedge_own": [3], "to_wedge_any": [4]}, "summary: A to-wedge counts")
     check(s["B"] == {"loads": 3, "wedges": 1, "black": 0, "to_wedge_own": [2], "to_wedge_any": [2]}, "summary: counts reset at a wedge")
-    # black / content / missing classification on tiny in-memory PNGs
     import zlib
     import struct as st
 
@@ -579,8 +569,6 @@ def selftest():
         check(False, "names: a put outside zreg is refused")
     except AssertionError:
         check(True, "names: a put outside zreg is refused")
-    # setup + cleanup with --debug-log against a fake card: MiSTer.ini is only read, and the
-    # owner's screenshot taken during the run (another name) is neither fetched nor deleted
     class FakeCard(Mister):
         def __init__(self):
             super().__init__("nowhere", "x", dry=True)

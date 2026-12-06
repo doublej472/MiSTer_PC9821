@@ -146,8 +146,6 @@ def compare(a: str, b: str) -> list:
     _, _, sa = decode(a)
     _, _, sb = decode(b)
     out = ['== compare (first vs second)']
-    # paired by step number, not by position: a step missing from one log (a hang resumed, a
-    # torn file) must not shift every later pair
     da, db = {x["n"]: x for x in sa}, {y["n"]: y for y in sb}
     for n in sorted(set(da) | set(db)):
         x, y = da.get(n), db.get(n)
@@ -197,7 +195,7 @@ def selftest() -> int:
         return 1
     full = '\r\n'.join(lines) + '\r\n'
     i = full.index('STEP 05 ')
-    gap = full[:i] + full[full.index('STEP 06 '):]          # step 5 missing from the second log
+    gap = full[:i] + full[full.index('STEP 06 '):]
     cmp_ = compare(full, gap)
     if not (any('STEP 05' in c and 'only in the first log' in c for c in cmp_)
             and any(c.startswith('STEP 06 P6') for c in cmp_)

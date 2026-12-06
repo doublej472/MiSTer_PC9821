@@ -1,0 +1,28 @@
+PCMAUD v2 stage 2: rate=4134 fmt=16-bit-stereo vol=A0 reps=2 cases=10 slot=3.0s artic=307200
+STATE a460=40 a466=41 a468=08 a46a=B0 imrs=75 dac8=E0
+AUD dac=B0
+AUD rep=1 k=0 d=0 cap=0 pre=80 empty=608817 st=
+AUD rep=1 k=1 d=1 cap=0 pre=80 empty=608884 st=80
+AUD rep=1 k=2 d=2 cap=0 pre=80 empty=608915 st=81 21
+AUD rep=1 k=3 d=3 cap=0 pre=81 empty=608907 st=81 81 21
+AUD rep=1 k=4 d=4 cap=0 pre=81 empty=608939 st=81 81 21 21
+AUD rep=1 k=5 d=5 cap=0 pre=81 empty=608931 st=81 81 21 21 21
+AUD rep=1 k=6 d=8 cap=0 pre=81 empty=608999 st=81 81 21 21 21 21 21 21
+AUD rep=1 k=7 d=64 cap=0 pre=81 empty=610032 st=81 81 21 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 21
+AUD rep=1 k=8 d=0 cap=0 pre=80 empty=608837 st=
+AUD rep=1 k=9 d=1024 cap=0 pre=80 empty=627856 st=80 80 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21
+AUD rep=2 k=0 d=0 cap=0 pre=81 empty=608843 st=
+AUD rep=2 k=1 d=1 cap=0 pre=80 empty=608836 st=80
+AUD rep=2 k=2 d=2 cap=0 pre=80 empty=608867 st=80 20
+AUD rep=2 k=3 d=3 cap=0 pre=80 empty=608860 st=80 80 20
+AUD rep=2 k=4 d=4 cap=0 pre=80 empty=608890 st=80 80 20 20
+AUD rep=2 k=5 d=5 cap=0 pre=80 empty=608957 st=80 80 20 20 21
+AUD rep=2 k=6 d=8 cap=0 pre=81 empty=609024 st=81 81 21 21 21 21 21 21
+AUD rep=2 k=7 d=64 cap=0 pre=81 empty=610058 st=81 81 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20
+AUD rep=2 k=8 d=0 cap=0 pre=81 empty=608863 st=
+AUD rep=2 k=9 d=1024 cap=0 pre=81 empty=627882 st=81 81 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 21 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20
+RESTORE A468 was=08 now=08 OK
+RESTORE A46A was=B0 now=B0 OK
+RESTORE IMRS was=75 now=75 OK
+RESTORE A466 now=41
+PCMOVF DONE

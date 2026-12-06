@@ -1,30 +1,16 @@
 #!/usr/bin/env python3
 """check_cpu_run_inv.py -- prove the registered download gate (docs/timing.md, "the download gate").
 
-pc9821_memory_subsystem's `cpu_run` and `loader_owns` used to OR in the LIVE
-`ioctl_download && ioctl_index == IOCTL_INDEX` (`selected`), which put hps_io's register at the
-head of the GVRAM write cone. cpu_run is now pc9821_rom_loader's own register and loader_owns is
-`load_valid || !rom_ready`. Two facts make that safe, and this tool proves both over the REAL
-loader (the tree is never edited; the properties are pasted into a copy):
+pc9821_rom_loader's own `cpu_run` register replaced the live `ioctl_download && ioctl_index`
+term in pc9821_memory_subsystem. Two proofs over the real loader (properties pasted into a copy):
 
- 1. INDUCTION (yosys `sat -tempinduct`, every input free, the platform reset included, from the
-    power-up image the loader's `initial` block declares):
-      * cpu_run == (rom_ready && !load_error) in every cycle;
-      * download_d implies !rom_ready (the loader clears rom_ready in its edge cycle and only
-        sets it while deselected);
-    and therefore the dropped term changes cpu_run and loader_owns ONLY in a cycle where
-    `selected && !download_d` (the loader's own download edge, or a platform-reset cycle with a
-    download selected), asserted directly.
- 2. EQUIVALENCE (yosys equiv_make/equiv_simple/equiv_induct) of the rewritten loader against
-    its text at BASE: rom_ready, load_error and every other output and register are unchanged
-    (the new `cpu_run` output is demoted to an internal register for the match).
+ 1. INDUCTION (yosys `sat -tempinduct`, inputs free): cpu_run == (rom_ready && !load_error) and
+    download_d implies !rom_ready in every cycle.
+ 2. EQUIVALENCE (yosys equiv_*) of the loader against its text at BASE: every other output and
+    register is unchanged.
 
-Part 1 holds on the working tree and is the default run. Part 2 compares against the pre-cut
-revision BASE, so it is a record of the cut, valid only until the loader next changes; `--history`
-runs it, and exits 2 (SKIP) in a clone without BASE.
-
---selftest plants defects that must each make a proof FAIL (the equivalence plants only with
---history).
+Part 1 is the default run. Part 2 (`--history`) needs BASE and exits 2 (SKIP) without it.
+--selftest plants defects that must each make a proof FAIL (equivalence plants only with --history).
 
   python3 tools/check_cpu_run_inv.py [--selftest] [--history]
 """
@@ -35,7 +21,7 @@ import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LOADER = "src/pc9821/core/pc9821_rom_loader.sv"
-BASE = "651a1ad1"   # the loader before the registered gate
+BASE = "651a1ad1"
 
 PROP = r"""
   // ---- check_cpu_run_inv.py (pasted into a copy; never in the tree) ----
@@ -54,19 +40,14 @@ PORT = """    output reg         cpu_run
 );"""
 
 INDUCT_PLANTS = [
-    # registered from the current flags instead of their next state (one cycle late)
     ("cpu_run    <= rom_ready_nx && !load_error_nx;", "cpu_run    <= rom_ready && !load_error;"),
-    # the wrong power-up value
     ("    cpu_run      = 1'b0;", "    cpu_run      = 1'b1;"),
-    # the edge no longer clears rom_ready
     ("  wire rom_ready_nx  = sel_edge ? 1'b0 :", "  wire rom_ready_nx  = 1'b0 ? 1'b0 :"),
 ]
 
 EQUIV_PLANTS = [
-    # the edge's clear outranks the out-of-range raise (the old NBA order had the raise last)
     ("  wire load_error_nx = bad_word ? 1'b1 : (sel_edge ? 1'b0 : load_error);",
      "  wire load_error_nx = sel_edge ? 1'b0 : (bad_word ? 1'b1 : load_error);"),
-    # rom_ready published while a request is still in flight
     ("(saw_download && !selected && !busy && !load_error) ? 1'b1 :",
      "(saw_download && !selected && !load_error) ? 1'b1 :"),
 ]
@@ -113,7 +94,6 @@ def prove_equiv(plant=None):
     j = new.find(PORT)
     if i < 0 or j < i:
         sys.exit("the cpu_run port declaration moved; re-point PORT")
-    # demote the new output to an internal register, so both modules present one port list
     new = new[:i] + "    output reg         saw_download\n);\n  reg cpu_run;" + new[j + len(PORT):]
     old_t = old.stdout.replace("module pc9821_rom_loader", "module eqv_old", 1)
     new_t = new.replace("module pc9821_rom_loader", "module eqv_new", 1)
@@ -147,11 +127,13 @@ def main():
         bad += not ok
     if "--selftest" in sys.argv:
         for p in INDUCT_PLANTS:
-            pok, _ = prove_induct(p)
+            pok, plog = prove_induct(p)
+            pok = pok or "proof did fail" not in plog
             print("  induct plant %s: %s" % ("NOT caught" if pok else "caught", p[1].strip()[:64]))
             bad += pok
         for p in (EQUIV_PLANTS if history else []):
-            pok, _ = prove_equiv(p)
+            pok, plog = prove_equiv(p)
+            pok = pok or "proof did fail" not in plog
             print("  equiv plant %s: %s" % ("NOT caught" if pok else "caught", p[1].strip()[:64]))
             bad += pok
         print("check_cpu_run_inv: selftest %s" % ("FAIL" if bad else "PASS"))

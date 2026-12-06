@@ -15,9 +15,6 @@ import re
 import sys
 
 NOMINAL_24K_DOT = 21_052_600
-# The calibrating 24 kHz rows must agree with each other: one ARTIC tick in T ~ 326 700 is ~3 ppm,
-# so rows more than a few ticks apart are not one steady mode (a hung or partial run) and the
-# factor they give is flagged.
 CAL_SPREAD_PPM = 10.0
 
 

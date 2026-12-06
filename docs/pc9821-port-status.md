@@ -51,7 +51,7 @@ itself and prints `SET THE SOFTWARE DIP-SWITCH` until the next power-up.
 
 The machine's I/O access time is not uniform, and `pc9821_iobus.sv`'s `io_access_cycles`
 charges each access a per-port class from one of two tables, chosen at run time by the OSD's
-**I/O timing** field (`status[79]`, `io_timing_xe10`; an owner exception to the compile-time-knob
+**I/O timing** field (`status[79]`, `io_timing_xe10`; an exception to the compile-time-knob
 rule, todo item 82):
 
 - **Fast** (the default): every class is the short FSM floor except the two the
@@ -103,15 +103,16 @@ The pack layout is owned by `tools/pack_layout.py`. The pack also carries:
 
 `pack_base` is module-fixed: it equals the installed SDRAM module's guest-size ceiling, so the
 1 MiB pack sits above the largest guest the module can serve, survives an OSD reset, and never
-moves when the guest size changes. Directly above it sit the 86-PCM sample buffer, the EMS
-page, the BIOS-top shadow and the 512 KiB PEGC extended VRAM (2 MiB in all). GVRAM's 256 KiB
+moves when the guest size changes. Directly above it sit the sound board's 256 KiB (the 86-PCM
+sample buffer in its first 32 KiB, or the Speak Board's ADPCM-B RAM), the EMS page, the BIOS-top
+shadow and the 512 KiB PEGC extended VRAM (2 MiB in all). GVRAM's 256 KiB
 lives in M10K, not SDRAM.
 
 **RAM size.** The OSD field is `RAM Size,16M,32M,64M,96M,1M,2M,4M,8M` - rotated so list
 position 0 (what a card with no `.CFG` passes) is 16 MB. `pc9821_osd.sv` maps list position
 to size code; `tb_pc9821_osd` walks all eight positions. A 128 MB module offers up to 96 MB
 (98 MB used, 30 MB reserved); 64 MB and 32 MB modules offer 32 MB and 16 MB. The size is
-re-sampled on every OSD reset. **A config file written before the rotation now selects a
+re-sampled on every OSD reset. **A config file written by a build with another list order selects a
 different size**, and a 1 MB guest cannot boot the Xe10 BIOS at all (a blank-screen freeze
 that looks like a broken core); `tools/mister_load.sh` warns about such a file. The ITF's
 memory test follows the mapped RAM (measured at 1, 8, 16 and 32 MiB).
@@ -289,17 +290,154 @@ SNDTEST recordings (`docs/probes/SNDTEST-balance-2026-09-25.txt`). The rhythm im
 input (see the pack). An **MPU-PC98II** MIDI interface over the MiSTer UART is built in every
 preset except `trace`, and is present to the guest (ports 0xE0D0/0xE0D2, IRQ6) only while the
 OSD's UART mode is MIDI: otherwise its ports read open bus and it is held in reset, so it
-reappears in its power-on state (`tb_pc9821_mpu_system`). The core's ADPCM-A rhythm sounds without a driver, as the Xe10's does: `XE10T /OPNA3 /LISTEN`
+reappears in its power-on state (`tb_pc9821_mpu_system`). In intelligent mode it plays as NP2kai's
+`cbus/mpu98ii.c` sequencer does: the internal clock runs at the tempo, relative tempo and timebase
+the commands set (`tb_pc9821_mpu_tempo`), the request commands 0xA0-0xA7, 0xAB-0xAD and 0xAF answer
+a data byte (`tb_pc9821_mpu_request`), and 0x0A plays eight tracks and the conductor (0xEC, 0x8F,
+0xB8; track requests 0xF0-0xF7 and the conductor's 0xF9, the tempo changes it sends, the marks and
+0xFC on the MIDI line: `tb_pc9821_mpu_seq`, and Star Cruiser 2's NMD.COM protocol driven through its
+one-byte-per-interrupt handler: `tb_pc9821_mpu_nmd`). A track's data end gives the host 0xFC and
+stops the search, as NP2kai does, with the conductor on or off; Star Cruiser 2's NMD.COM stops its
+song on that 0xFC. One choice follows the Roland MPU-401 1.5A firmware (run in MAME's `mpu401`
+device) where NP2kai stops its search: a conductor timing overflow (0xF8 as its step) lets the
+tracks play on. The record and
+metronome commands, the 0x96/0x97 exclusive-to-host flag and 0xB9 are accepted and do nothing, as
+in NP2kai. The core's ADPCM-A rhythm sounds without a driver, as the Xe10's does: `XE10T /OPNA3 /LISTEN`
 writes the rhythm total level and the bass-drum key-ons itself at a plain DOS prompt, with no driver
-resident, and the drum is audible (`tools/hwprobe/xe10t/sec_opna3.inc:936`, `mov ax, 0x3611`;
-`tools/hwprobe/xe10t/README.md` "`/OPNA3 /LISTEN`"). The rhythm needs no driver-only enable beyond
-register writes; a program that never writes the rhythm total level (0x11) is silent on either.
-No ADPCM-B sample RAM is fitted (TODO item 38): bytes written through `0x108` in memory-write
+resident, and the drum is audible (`tools/hwprobe/xe10t/sec_opna3.inc:1455`, `mov ax, 0x3611`;
+`tools/hwprobe/xe10t/README.md` "`/OPNA3 /LISTEN`"). Its one enable is 0xA460 bit 0, which that
+probe sets first. While it is clear the Xe10 drops the base bank's writes to the rhythm
+registers (0x10-0x1F), to 0x22 (the LFO), to 0x29 and to 0xB4-0xB7, the selects that also read FF
+closed, and every write through 0x18C/0x18E; closing keys nothing off and mutes nothing: FM
+channels 1-3 keep their pan, channel 4 sounding at the close plays on, keyed while closed it
+sounds, and an LFO set open keeps modulating (`docs/probes/PCMVOL3-steps-XE10.txt`,
+`docs/probes/RHYEN-steps-XE10.txt`, `docs/probes/ADPCMB-steps-XE10.txt`). The core does the same
+(`drops_closed`; `tb_pc9821_opna_rhythm_enable`, `tb_pc9821_opna_extend`).
+A program that never writes the rhythm total level (0x11) is silent on either. Register 0x29 bit 7
+(reset 0) lets a 0x28 key name channels 4-6; with it clear the key's channel bit 2 does not count,
+so a key for channel 4 keys channel 1, as on the Xe10 (`RHYEN-steps-XE10.txt` f_off, f_on) and
+in the die (YM2608-LLE `fmopna_impl.c:940-944`; `jt12_mmr.v` LOCAL CHANGE (SCH)). PMD writes
+0x29 = 83 at start-up (PMD.COM and PMDB2.COM 4.3e, PMD45.COM: `mov dx,2983h`).
+Register 0x29 bits 4-0 gate IRQ12 per flag (timer A, timer B, EOS, BRDY, ZERO) as a level, at the
+guest's write (`tb_pc9821_opna_irq29_write`), and a
+0x27 enable bit gates only its timer flag's set, so a flag already up holds the line after the
+enable is cleared; a 0x188 read returns in bits 3:2 the EOS and BRDY bits of the last 0x18C read
+made with the extension open (`docs/probes/XAUTO2-XE10-OPNIRQ1.TXT`; timer B's gate from
+YM2608-LLE; `tb_pc9821_opna_opnirq`).
+**The Speak Board** (OSD **Sound board**, latched at reset in `pc9821_system`; todo item 243,
+NP2kai `cbus/boardspb.c`, MAME `bus/pc98_cbus/speakboard.cpp`) reuses the same chip and glue at the
+same ports and INT5: `0x188` reads the merged status that `0x18C` reads, `0x18A` reads back the
+base-bank register file and `0x18E` (for an extended select other than `0x08` and `0x0F`) the entry
+the base select names (NP2kai `spb_i18a`, `spb_i18e`; held in the SSG shadow's M10K, widened to 256
+entries) and for `0x0F` the byte last written there (NP2kai `opna_readExtendedRegister`), never a
+chip read, the extended bank is open from reset, the -86's `0xA460`-`0xA46E` read `FF` and the
+86-PCM is held in reset, and the `0xCC000` window serves the pack's Speak Board region. The pan
+bits reach the chip as the guest wrote them, so a pan-left write sounds on the left: NP2kai swaps
+them in its register path (`OPNA_HAS_VR`) and reverses its output by default (`spb_x`), a net of
+no swap, and MAME swaps neither (`tb_pc9821_spb_status_pan`). The board sits at its factory
+jumpers only (ports `0x188`, INT5, ROM at `0xCC000`), which are also NP2kai's default (`spbopt` =
+0xd1) and MAME's.
+Its 256 KiB ADPCM-B RAM is `src/pc9821/audio/pc9821_adpcmb_ram.sv` on the 86-PCM's SDRAM port
+(the same region, one board at a time; `tb_pc9821_spb_system` drives the selection through
+`pc9821_system`). A `0x108` read is held until the queue has drained and presented to the chip on
+one of its enables (`tb_pc9821_spb_adpcmb_ram`). The ADPCM-B limit resets to `0xFFFF` and the unit
+latches its start address at every `0x100` write, as ymfm does (marked LOCAL FIXes,
+`src/opna/LICENSE-SCOPE.md`).
+
+**Why the ADPCM-B RAM always meets the chip's read window.** The unit takes a byte a fixed six
+clock enables after its strobe (`jt08_adpcm_drvB.v` `RDWAIT = 4`): 751 ns, 18 clk at 25 MHz, 67 at
+90, 99 at 133. An SDRAM read on port 2 cannot be bounded inside that (a port-2 request waits for
+the request in flight, a refresh, and up to three other grants - the round-robin rotation, the
+scanout deadline counted inside it - then its own read), so the adapter never reads the SDRAM on
+the chip's strobe. It keeps the words the chip can name next resident in five tagged entries and
+a sixth for word 0, their data in one M10K: the word of the chip's last access (`cw`), the next
+one, the word at the start address, the one a queued start write will set, and word 0. The
+chip's next address is always one of those: its address steps by one byte, stays, or jumps to the
+start address or to 0, and both targets are word aligned (`jt08_adpcm_drvB.v` STATE_POST,
+`jt08_adpcmb_cnt.v`; `{astart_b, 5'h00}` / `{3'h0, astart_b, 2'h0}`), given the vendored unit's
+fetch-after-advance LOCAL FIX (a playback fetch reads the address the counter has moved to, and none
+is issued while a new 0x100 command is pending and the counter still holds the old address: before
+that the stress bench caught a key-on fetching the previous sample's address). A resident byte
+answers in three clk (the M10K read, then the byte register). Chip writes land in their word's
+entry and are written back to SDRAM from it, so a word has one copy and a fill never needs a
+queue's bytes. What keeps the words resident:
+* an entry that holds a required word, an unwritten byte or a fill (from its request, still
+  waiting for its grant, to its response) is never reused, so a response only ever fills the
+  word it asked for (`tools/check_spb_ram_inv.py` proves it); four tagged
+  required words at most, so a fifth entry is always free of them, and while the SDRAM keeps up
+  with a write stream (one write-back per four bytes) a clean one is free;
+* an entry's place is found by one compare bank shared with the strobe: a strobe moves `cw`, an
+  allocation re-finds every other required word, and a start word that changed is found again
+  before anything relies on it (at most three clk, inside the two-enable quiet time the glue keeps
+  after every memory cycle);
+* the glue fires a control write (extended `0x00`-`0x03`: mode, key-on, granularity, start) only
+  when the words the chip can read after it are resident, the new start address's included, and
+  presents a `0x108` read only when the word after `cw` is resident if `cw`'s last byte was read;
+  it fires a `0x108` write only when the word it lands in has an entry;
+* playback is not gated, so the word after `cw` must arrive before the chip needs it: its fill is
+  wanted from the strobe that enters a word (its byte 0, every jump target being word aligned) and
+  the next word is read eight nibbles, eight 55.5 kHz advances = 144 us, later at the highest rate
+  (delta-N `FFFFh`). Before it: the request in flight, at most one write-back to free an entry
+  (bytes the guest wrote just before the key-on), and the fill: at most 3 W (22 us at 25 MHz).
+
+The SDRAM bound W for one fill, from the controller's per-request occupancy measured on the real
+controller (`sdram.v`, `-7` grade, CAS 2 below 100 MHz, 3 from it; worst of 40 placements per shape:
+15-dword scanout read, 8-dword font read, 4-dword line fill, single, paired and four-entry gather
+stores; the refresh-inclusive wait of a lone request), taking the slowest shape for every slot:
+W = 4 x (15-dword occupancy) + refresh wait + own read + the adapter's own write in flight (the
+slowest single store) + 7 clk issue (finding the word's entry, the allocation, the write-back's
+M10K read and the request register).
+
+| clk_sys | CAS | 15-dword occ. | W (clk) | W (us) | window (clk) | hit (clk) | playback need (3 W) | margin |
+|---|---|---|---|---|---|---|---|---|
+| 25 MHz | 2 | 39 | 179 | 7.2 | 18 | 3 | 21.5 us | 122 us |
+| 50 MHz | 2 | 37 | 180 | 3.6 | 37 | 3 | 10.8 us | 133 us |
+| 90 MHz (base) | 2 | 45 | 210 | 2.3 | 67 | 3 | 7.0 us | 137 us |
+| 100 MHz (mediumoc) | 3 | 47 | 220 | 2.2 | 75 | 3 | 6.6 us | 137 us |
+| 120 MHz (heavyoc) | 3 | 49 | 239 | 2.0 | 90 | 3 | 6.0 us | 138 us |
+| 133 MHz | 3 | 50 | 239 | 1.8 | 99 | 3 | 5.4 us | 139 us |
+
+`tb_pc9821_spb_ram_stress` runs the whole path at all six clocks with every other requester at its
+worst shapes and random gaps, and moves the start to a word no entry holds at 0.1 us steps up to
+a repeat wrap's fetch: no strobe ever found its word absent (the adapter's assertion), every byte
+written back to SDRAM was the chip's last write to it, the slowest fill took 84-111 clk, and the
+least time between a fill and the chip's first read of that word was 14-48 clk (a start write the
+glue held for its word, fired just before the wrap). Two more copies, at 25 and 90 MHz, put an
+adversarial port on the RAM that grants each request after up to 150 or 180 clk (half of them
+near that maximum, every fill inside W) and restart a block's read-back at random bytes, with
+key-ons and rewrites between: the assertion holds there too, and every byte the chip takes is the
+RAM's. The restart rows are the ones that need a fill's entry kept from its request: given to
+another word at the grant instead, the late response fills the next word read with the old word's
+bytes, on the adversarial port at both clocks and on the real controller at 25 MHz. The RAM-ready
+LOCAL CHANGE stays as a safety net that the assertion says is never used. Bounds that are not the chip's: a guest `0x108` read can be held when the word
+after `cw` is still being filled three reads (3.4 us) after it was asked for, possible only below
+about 55 MHz by W (the real controller in the stress bench never held one; the adversarial port
+at 25 MHz held one 112 clk, and without that hold the chip's read waits on the RAM, which the
+adapter's assertion rejects); a control write waits for its start word, and after
+a write stream for the rest of the word it stopped in, or for the next word if it stopped on a
+word's last byte, after the bytes still to be written back (at most 283 clk at 25 MHz and 82 at
+90 on the real controller in the stress bench, 937 and 501 on its adversarial port); and below about 40 MHz a sustained 0x108 write stream at the chip's
+rate (one byte per nine enables) can outrun one SDRAM write-back per four bytes under the worst
+load, so the drain waits for an entry (the chip never waits). Not established: whether
+a real board swaps the pan (NP2kai only), its analog mix (the -86's is used), and the read-back
+lag and planar mode against a real board (NP2kai is defective there; the benches follow ymfm).
+With the PC-9801-86, no ADPCM-B sample RAM is fitted (TODO item 298): bytes written through `0x108` in memory-write
 mode move the unit's address and set EOS at the stop address, and the `+6` read after a write
 answers the byte written, as the Xe10's `XE10T /OPNA2` ADB rows do (`tb_pc9821_opna_adpcmb_mem`);
 a `0x110 = 80` flag reset leaves BRDY clear for the next read, as on the Xe10 (a marked LOCAL FIX in
 the vendored unit). What a read returns after a pattern is written, and the BRDY the machine kept
 through three resets right after EOS, are not captured or not explained.
+**The CPU-fed ADPCM-B** (0x100 = 80: START, MEMORY DATA clear; the -86's only way to play it)
+follows kit 12 (`docs/probes/ADPCMB2-steps-XE10.txt`; LOCAL CHANGE (PC-98 core, CPU-fed ADPCM-B) in
+`jt08_adpcm_drvB.v`, `tb_pc9821_opna_adpcmb_cpu`): at each byte slot of the delta-N counter (8 FM
+samples at 0x4000) the unit takes the byte 0x08 holds. A data write leaves BRDY as it is; a
+`0x110 = 80` flag reset clears BRDY only while a written byte waits for its take, and the take sets
+it again, so a guest that writes and then resets is paced at the take and plays clean, one that
+resets and then writes gets two bytes in per take and garbles, as on the Xe10. `0x100 = 00` in
+playback sets EOS, and PCMBSY reads set from the START write and through flag resets. The level
+at `0x10B = FF` is the chip's arithmetic (+5.92 dB over an FM TL-0 carrier, the Xe10 +5.76, the
+core +5.94), and select 000 takes it down on the FM's law. What the unit decodes at a slot no write
+has filled is not captured (todo item 298).
 Register `0x0E` answers the joystick connector only while `0x0F` bit 6 (INSL) is clear, as NP2kai
 and MAME read it (`tb_pc9821_opna_insl`).
 
@@ -396,14 +534,15 @@ settings are approximations of the named clock, not cycle-exact models of those 
   `fdd/sxsihdd.c` checks, plus the reserved and whole-sector tests content detection needs in
   place of its extension test. DataSize and the file's exact size are not checked (NP2kai reads
   neither). Then the drive's capacity is NP2kai's `cylinders * heads * sectors`, clamped to the
-  sectors the file holds after the header, and every guest LBA is translated by
+  sectors the file holds after the header (a divergence for a truncated image: NP2kai reports the
+  whole geometry and fails the reads past the file end), and every guest LBA is translated by
   `HeaderSize/512` for reads AND writes; the
   header's own sectors are never named, so a write cannot touch them. The first sector is read
   through the same block port at mount, with the engine's read-ahead window tag low so a raw
   image's first guest access is the same miss it always was, and the drive reports not-present
   until that probe lands (a mount during a probe discards it and re-reads). Any validation
   failure - and any raw PC-98 image, whose first DWORD is the IPL/partition table rather than 0 -
-  falls back to the old behaviour byte for byte: offset 0, capacity `file size / 512`. The parsed
+  is served raw, byte for byte: offset 0, capacity `file size / 512`. The parsed
   offset survives an OSD reset like the other medium latches; only an eject or a replacement mount
   clears it. An HDI with an unpadded 32-byte header (or any header that is not a whole sector)
   cannot be sector-addressed and falls back to raw ([known issues](user/troubleshooting.md#known-issues)).
@@ -494,33 +633,46 @@ settings are approximations of the named clock, not cycle-exact models of those 
 - **DMA**: the 8237-compatible DMA controller (`pc9821_dmac`) serves the FDC; the PCM
   board does not use DMA.
 
-**Storage area pass (trade-candidates T37).** The storage paths were slimmed for LABs
-with every guest-read value held identical, each change proven against the previous RTL by a
-bench that passes on both and fails a mutant. Module-alone A&S (`tools/res_exp_map.py`):
-`pc9821_ata` 924 -> 854 ALMs (the end-of-image test is one borrow of `capacity - lba`; LBAs are
-28 bits, the task file cannot name more; the geometry divider runs continuously instead of
-detecting changes, so a new capacity or IDP geometry reaches IDENTIFY words 1/54/57/58 within 96
-clocks), `pc9821_fdd_media` 786 -> 695 (image extents are 21 bits plus a BIG flag: no servable
-image reaches 2^21 bytes), `pc9821_dmac` 487 -> 445 (the autoinitialize copies sit in five
-4x8 block RAMs; a CPU write to the active channel's copy in the one clock before its own
-autoinitializing terminal count is seen a clock late), `pc9821_atapi` 1466 -> 1345 (MODE SENSE
-pages addressed by concatenation, the sense key and ASC as codes, READ SUB-CHANNEL's scan keeping
-the difference), `pc9821_fdc` 493 -> 452 (the result phase is `{ST0, ST1, 0, x_c, x_h, x_r, x_n}` read from
-the sector registers). The only storage LATENCY added is the geometry divider's 96-clock window
+**Storage area pass (trade-candidates T37).** The storage paths are slimmed for LABs with every
+guest-read value identical, each change proven by a bench against a copy of the unslimmed RTL. In
+`pc9821_ata` the end-of-image test is one borrow of `capacity - lba`, LBAs are 28 bits (the task
+file cannot name more), and the geometry divider runs continuously, so a new capacity or IDP
+geometry reaches IDENTIFY words 1/54/57/58 within 96 clocks; in `pc9821_fdd_media` image extents
+are 21 bits plus a BIG flag (no servable image reaches 2^21 bytes); `pc9821_dmac`'s autoinitialize
+copies sit in block RAM (T94), so a CPU write to the active channel's copy in the one clock before
+its own autoinitializing terminal count is seen a clock late; `pc9821_atapi` addresses its MODE
+SENSE pages by concatenation, keeps the sense key and ASC as codes, and READ SUB-CHANNEL's scan
+keeps the difference; `pc9821_fdc` reads its result phase `{ST0, ST1, 0, x_c, x_h, x_r, x_n}` from
+the sector registers. The only storage LATENCY this adds is the geometry divider's 96-clock window
 after an IDP or a mount (the guest reads those words 50+ port accesses after the command that
-asks for them); `tb_pc9821_ata_idcyl` waits 160 clocks per change. Things measured and NOT worth
-it (module-alone, so do not retry): serialising PLAY AUDIO MSF through one converter (+34 ALMs:
-the parallel form's constant multipliers are cheaper than a variable-operand datapath), one shared
-subtractor for the MSF converter's two loops (+43), compacting the D88 header walk into
-accumulators (+8 ALMs for -31 flops), and replacing flops with fewer flops alone (an ALM holds
-two registers beside its LUT, so only removed LOGIC moves the count). `tb_pc9821_atapi_equiv`
-(with `tests/pc9821/pc9821_atapi_ref.sv`, the drive as it was) is the harness for further CD
-refactors.
+asks for them); `tb_pc9821_ata_idcyl` waits 160 clocks per change. Measured module-alone and NOT
+worth it: one shared subtractor for the MSF converter's two loops (+43 ALMs), compacting the D88
+header walk into accumulators (+8 ALMs for -31 flops), and replacing flops with fewer flops alone
+(an ALM holds two registers beside its LUT, so only removed LOGIC moves the count).
+`tb_pc9821_atapi_equiv` (with `tests/pc9821/pc9821_atapi_ref.sv`, the drive's reference copy) is
+the harness for further CD refactors.
 
 Both media share one block adapter (`pc9821_block_share`) on the single `hps_io` block
 channel. Mount state is latched outside the reset branch (the host keeps an image mounted
 across resets), and the MGL must list the image before the pack so the guest's one-time
 drive probe sees it.
+
+A hard-disk swap (a mount, remount or eject on slot 0, or on slot 3, the second disk) made while
+the pack is loaded opens a window on that unit: `pc9821_disk_change_reset` raises the machine
+reset request and holds `hdd_quiet[unit]` from the clock after the mount until the release of a
+machine reset taken (`pc9821_reset_align`'s `go`) in or after the mount's clock; a second swap
+inside the window restarts it. While it is open `pc9821_hdd_image` answers every guest read and
+write for that unit with `req_error` and hands none to the block engine, so no `sd_rd`/`sd_wr`
+for the guest reaches the slot; the core's own probe of the new image (two reads, header and
+footer) runs inside the window. The swap's own clock is covered by the mount arms already there:
+`pc9821_hdd_image` answers a queued or new request for the unit with an error and marks an
+in-flight one stale, and `pc9821_block_share`/`pc9821_block_io` withdraw a write the host has not
+yet acknowledged. A slot-3 mount opens the window whatever **IDE bank 1** holds (with the CD-ROM
+there no reset follows and the unit, invisible to the guest, stays refused until the next machine
+reset). Mounts before the pack is loaded open no window (no guest runs). The other unit, the
+floppies and the CD-ROM are not gated: a floppy or CD swap resets nothing, the floppy side
+withdraws its own queued write and aborts a request in progress at its mount, and the CD-ROM is
+read-only. `tb_pc9821_hdd_swap_window` holds the rule.
 
 ## Timing and resources
 
@@ -546,8 +698,8 @@ the FDC's media data path), never for a command that only polls (status, IDENTIF
 READY, SENSE DRIVE STATUS), as ao486 lights its lamp from the HPS block requests alone; it is the
 lamp the I/O board shows (`LED_HDD`). `LED_USER` = the floppy's own lamp (its transfers alone),
 on the DE10-Nano board LED. Each is held on for 50 ms after its activity ends
-(`pc9821_disk_led`, `tb_pc9821_disk_led`). The disk LED is no longer a boot indicator: the CPU's first fetch (`debug_first_instruction`) is still a
-`pc9821_system` output but drives no LED, so a hang before the first fetch shows only as
+(`pc9821_disk_led`, `tb_pc9821_disk_led`). The disk LED is not a boot indicator: the CPU's first fetch (`debug_first_instruction`) is a
+`pc9821_system` output that drives no LED, so a hang before the first fetch shows only as
 `LED_POWER` lit with no disk activity and no picture.
 
 **`io_debug_status`** (port `0x0EE0`, the watchdog's `ST`): bit0 `rom_ready`, bit1

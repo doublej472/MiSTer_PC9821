@@ -1,18 +1,8 @@
-// tb_pc9821_kbd_led — the host keyboard LEDs, from the PC-98 lock state.
-
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // The PC-98 lock state reaches the MiSTer HOST keyboard's LEDs in hps_io's {scrolllock, numlock, capslock} order, on a CAPS lock toggle and on the host's 0x9D+0x7x set command, and agrees with the 0x9D+0x60 query. This is the bridge that did not exist: z486_mister.sv tied ps2_kbd_led_status to 0, so the keyboard's Caps Lock lamp never lit even though the lock itself toggled correctly.
-//
-// ---- where the expectation comes from ----
-// [source 1: MiSTer hps_io] MkDocs_MiSTer/docs/developer/hps_io.md: the three bits are
-// `{scrl_lock, num_lock, caps_lock}`, and the core must first set the matching bit in
-// ps2_kbd_led_use to take a lamp over from the HPS.
-// [source 2: NP2kai keystat.c] reloadled() republishes getledstat() whenever the lock refs
-// move -- on a CAPS/KANA lock-key make/break, and on the host's 0x9D+0x7x set command.
-// [source 3: this core's own 0x9D+0x60 answer] which returns 0x70|lock and is pinned by
-// tb_pc9821_kbd.sv, so the LED output and the command answer are the same state.
+// Expected: MkDocs_MiSTer/docs/developer/hps_io.md ({scrl_lock, num_lock, caps_lock}; ps2_kbd_led_use takes a lamp over from the HPS); NP2kai keystat.c reloadled()/getledstat().
 
 `default_nettype none
 
@@ -29,8 +19,6 @@ module tb_pc9821_kbd_led;
   reg [10:0] ps2_key = 0;
 
   // ==== DUT ====
-  // Shrink the byte-presentation tick so back-to-back keys stay inside read_byte's
-  // budget (the real tick is SYS_CLOCK_HZ / 1280; tb_pc9821_kbd_pace pins the rate).
   pc9821_kbd #(.XFER_TICK_CYCLES(26'd8)) dut (
       .clk(clk),
       .rst_n(rst_n),
@@ -109,7 +97,6 @@ module tb_pc9821_kbd_led;
     end
   endtask
 
-  // The LED answer is the subject here, so name the three lamps rather than the index.
   localparam [2:0] LED_OFF  = 3'b000;
   localparam [2:0] LED_CAPS = 3'b001;
   localparam [2:0] LED_NUM  = 3'b010;
@@ -134,43 +121,38 @@ module tb_pc9821_kbd_led;
     #1;
     expect_led(LED_OFF, "power-up");
 
-    // The firmware's own init: mode byte, then TxEN+RxE+RTS.
     write_port(1'b1, 8'h5E);
     write_port(1'b1, 8'h05);
 
-    // ---- 1. A CAPS lock toggle moves the lamp, and its release moves nothing. ----
-    send_key(1'b1, 1'b0, 8'h58);  read_byte(8'h71);   // CAPS on -> make
+    send_key(1'b1, 1'b0, 8'h58);  read_byte(8'h71);
     expect_led(LED_CAPS, "CAPS on");
-    send_key(1'b0, 1'b0, 8'h58);                      // release: the lock stays on
+    send_key(1'b0, 1'b0, 8'h58);
     repeat (4) @(posedge clk);
     expect_led(LED_CAPS, "CAPS release");
-    send_key(1'b1, 1'b0, 8'h58);  read_byte(8'hF1);   // CAPS off -> break
+    send_key(1'b1, 1'b0, 8'h58);  read_byte(8'hF1);
     expect_led(LED_OFF, "CAPS off");
     send_key(1'b0, 1'b0, 8'h58);
     repeat (4) @(posedge clk);
     expect_led(LED_OFF, "CAPS off release");
 
-    // ---- 2. The host's 0x9D+0x7x set command moves the same lamps, as NP2kai does. ----
-    // KANA -> scrolllock; the PC-98 KANA lock has no host lamp of its own.
     write_port(1'b0, 8'h9D);  read_byte(8'hFA);
-    write_port(1'b0, 8'h78);  read_byte(8'hFA);       // KANA set
+    write_port(1'b0, 8'h78);  read_byte(8'hFA);
     expect_led(LED_KANA, "0x9D+0x78 KANA set");
     write_port(1'b0, 8'h9D);  read_byte(8'hFA);
-    write_port(1'b0, 8'h71);  read_byte(8'hFA);       // NUM set
+    write_port(1'b0, 8'h71);  read_byte(8'hFA);
     expect_led(LED_NUM, "0x9D+0x71 NUM set");
     write_port(1'b0, 8'h9D);  read_byte(8'hFA);
-    write_port(1'b0, 8'h7C);  read_byte(8'hFA);       // CAPS | KANA
+    write_port(1'b0, 8'h7C);  read_byte(8'hFA);
     expect_led(LED_CAPS | LED_KANA, "0x9D+0x7C CAPS|KANA set");
     write_port(1'b0, 8'h9D);  read_byte(8'hFA);
-    write_port(1'b0, 8'h70);  read_byte(8'hFA);       // all off
+    write_port(1'b0, 8'h70);  read_byte(8'hFA);
     expect_led(LED_OFF, "0x9D+0x70 all off");
 
-    // ---- 3. The LED output and the 0x9D+0x60 query agree. ----
-    send_key(1'b1, 1'b0, 8'h58);  read_byte(8'h71);   // CAPS on
+    send_key(1'b1, 1'b0, 8'h58);  read_byte(8'h71);
     expect_led(LED_CAPS, "CAPS on again");
     write_port(1'b0, 8'h9D);  read_byte(8'hFA);
     write_port(1'b0, 8'h60);  read_byte(8'hFA);
-    read_byte(8'h74);                                 // 0x70 | CAPS
+    read_byte(8'h74);
     send_key(1'b0, 1'b0, 8'h58);
 
     // ==== VERDICT ====

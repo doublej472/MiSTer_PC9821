@@ -2,10 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PLANEWIN_DRAW: a FULL-SCREEN multi-plane picture drawn through the GVRAM plane windows (0xA8000-0xBFFFF) is asserted BY VALUE at every plane byte, so a store that lands the WRONG WORD in a few columns shows up as a horizontal stripe from elsewhere in the picture. Every shape the games issue is driven: plane-major and row-major multi-plane draws, a raster line tick interleaved per row, all four planes written to the SAME columns, a second pass over the picture, the `or es:[di],ax` read-modify-write composite, a 32-bit plane store (the four-byte width), and the graphics library's own `rep movsw` whole-plane stream at consecutive offsets. The check is a software model read back through the CPU port, and every phase starts from bytes its own stores must change (a clear to 0x00, or a stream salt that differs from the previous stream's), so a dropped store cannot pass on the previous phase's identical bytes.
-//
-// WHY THIS EXISTS. The existing value benches draw at most one 16x16 sprite (tb_pc9821_sprite) or a single line (tb_pc9821_gvram_combine). It was written for the 8-word write-combining buffer a full-screen walk would cycle; the plane store has been on-chip block RAM since 6d79d25e, so the phases now pin that every word of a full-screen picture, drawn in each order the games use, lands at its own address, and that a streamed whole-plane walk reaches the row and plane ends.
-//
-// The check is a plain software model: every plane byte the store writes is recorded in `exp_mem` (with `expw`/`exp_col` for the streamed phases) and the picture is read back through the CPU port and compared. Every phase starts from a picture its own stores must change (a clear to 0x00, or a stream salt that differs from the previous stream's), so a dropped store cannot pass on the previous phase's identical bytes.
 
 `default_nettype none
 
@@ -14,8 +10,8 @@ module tb_pc9821_planewin_draw;
   localparam integer CYCLE_NS = 20;
   localparam [31:0]  GVRAM_BASE = 32'h0300_0000;
 
-  localparam integer ROWS = 120;    // a full-screen-scale picture: 120 rows x 80 bytes x 4 planes
-  localparam integer COLS = 80;     // one plane row = 80 bytes = 40 16-bit words
+  localparam integer ROWS = 120;
+  localparam integer COLS = 80;
 
   reg clk = 0;
   always #(CYCLE_NS/2) clk = ~clk;
@@ -53,7 +49,6 @@ module tb_pc9821_planewin_draw;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
 
-
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
       .access_page(access_page),
@@ -73,10 +68,6 @@ module tb_pc9821_planewin_draw;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  // ==== THE MODEL ====
-  // exp_mem[plane][row][col] = the byte the image draw should leave in that plane byte. The
-  // marker is a function of ALL THREE so a store that lands another row's or column's word is
-  // visible as a value that decodes to a different (row, col).
   reg [7:0] exp_mem [0:3][0:ROWS-1][0:COLS-1];
   function automatic [7:0] marker(input integer plane, input integer row, input integer col);
     begin
@@ -94,10 +85,6 @@ module tb_pc9821_planewin_draw;
     end
   endtask
 
-  // A raster line tick with the scanout enabled, then a settle delay. The name is historical:
-  // the plane store was an SDRAM mirror behind a write-combining buffer that this tick flushed;
-  // since 6d79d25e it is on-chip block RAM, there is nothing to flush or wait on, and verify()
-  // reads every byte back through the CPU port, so its checks do not depend on this tick.
   task automatic flush_now;
     begin
       @(negedge clk); scan_enable = 1'b1; scan_line_tick = 1'b1;
@@ -107,8 +94,6 @@ module tb_pc9821_planewin_draw;
     end
   endtask
 
-  // ==== THE PLANE-WINDOW STIMULUS ====
-  // A 16-bit plane store at plane offset `off` (even), value `v` split across the two columns.
   task automatic pw16(input [1:0] plane, input [14:0] off, input [15:0] v);
     begin
       @(negedge clk);
@@ -127,7 +112,6 @@ module tb_pc9821_planewin_draw;
     end
   endtask
 
-  // A 16-bit plane load at plane offset `off` (even).
   task automatic pr16(input [1:0] plane, input [14:0] off, output [15:0] v);
     reg [31:0] d;
     begin
@@ -151,7 +135,6 @@ module tb_pc9821_planewin_draw;
     end
   endtask
 
-  // Draw one (row, plane, column-pair) word and record it in the model.
   task automatic draw_word(input integer plane, input integer row, input integer cpair);
     reg [7:0] b0, b1;
     begin
@@ -163,7 +146,6 @@ module tb_pc9821_planewin_draw;
     end
   endtask
 
-  // Read the whole picture back through the CPU port and assert every byte.
   task automatic verify(input [8*200-1:0] what);
     integer r, p, c;
     reg [7:0] got;
@@ -200,7 +182,6 @@ module tb_pc9821_planewin_draw;
     end
   endtask
 
-  // Clear the picture to a known value and the model with it.
   task automatic clear_all(input [7:0] v);
     integer r, p, c;
     begin
@@ -215,24 +196,13 @@ module tb_pc9821_planewin_draw;
     end
   endtask
 
-  // ==== PHASE L: the game's actual shape ====
-  // Rusty's graphics library (GRPEGC.COM) writes a whole plane with `rep movsw` into segment
-  // 0xA800/0xB000/0xB800/0xE000: 16-bit stores at CONSECUTIVE plane offsets 0..0x7FFE, back to
-  // back, no CPU gap between them. A full-screen picture IS one whole 32 KiB plane per plane of
-  // the image, so this phase streams all four planes linearly and records a value that is
-  // unique per (plane, word index), so a wrong word from any other offset or plane shows up.
   reg [15:0] expw [0:3][0:16383];
   function automatic [15:0] linmark(input integer plane, input integer k, input [15:0] salt);
     begin
-      // k*0x9E37 is a bijection mod 2^16 (the multiplier is odd), so a different k always
-      // yields a different word, and the plane term separates the planes; the salt makes a
-      // repeated stream store different words from the one before it.
       linmark = 16'((k * 16'h9E37) + (plane * 16'h1234)) ^ salt;
     end
   endfunction
 
-  // A LINEAR plane stream: present the access, wait for the accept, and immediately present the
-  // next -- cpu_valid stays high the whole way, exactly as a `rep movsw` leaves it.
   task automatic stream_planes(input [15:0] salt);
     integer plane, k;
     reg [15:0] v;
@@ -249,8 +219,6 @@ module tb_pc9821_planewin_draw;
           v = linmark(plane, k, salt);
           expw[plane][k] = v;
           win_offset = 15'(k * 2);
-          // off[1] rides the byte enables exactly as z486 presents it: an even 16-bit store on
-          // lanes 2:3 carries its two bytes in the dword's HIGH half.
           cpu_din    = win_offset[1] ? {v, 16'd0} : {16'd0, v};
           cpu_be     = win_offset[1] ? 4'b1100 : 4'b0011;
           @(posedge clk);
@@ -286,11 +254,6 @@ module tb_pc9821_planewin_draw;
     end
   endtask
 
-  // ==== PHASE R: the game's `or es:[di],ax` composite ====
-  // GRPEGC.COM's sprite/tile blit is `lodsw` (the source word from RAM) then `or es:[di],ax`
-  // then `add di,bx` with bx = 0x50: a 16-bit READ-MODIFY-WRITE of the destination word, walking
-  // rows 80 bytes apart. The read half is what the plain walk's fill serves, so this is the shape
-  // a fill/forward bug would show in and a write-only bench would miss.
   task automatic or_word(input integer plane, input integer row, input integer cpair);
     reg [15:0] got, src, want;
     reg [14:0] off;
@@ -305,10 +268,6 @@ module tb_pc9821_planewin_draw;
     end
   endtask
 
-  // ==== PHASE W: a 32-bit plane store ====
-  // A 32-bit plane store covers FOUR consecutive columns (the four byte lanes of the dword), so a
-  // store that lands at the wrong base shows as a ~4-pixel horizontal strip - the width
-  // observed. Streamed back to back like the game's `rep stosd`.
   function automatic [7:0] cm(input integer plane, input integer col);
     begin
       cm = 8'(((col * 37) + (plane * 91)) & 8'hFF);
@@ -374,13 +333,6 @@ module tb_pc9821_planewin_draw;
     end
   endtask
 
-  // ==== PHASE S: scroll the plane, so the corruption is pinned to the WRITTEN data ====
-  // The observed strips FOLLOW THE PLANE when the screen scrolls, so the wrong pixels are in the
-  // GVRAM itself, not in the display path. The scroll is a same-plane overlapping copy (a
-  // `movsw` walk with the source 80 bytes ahead of the destination, i.e. one row up): the copy
-  // READS a word the plane already holds and WRITES it 40 words lower, which is the read-after-
-  // write forwarding the buffer owes and the shape a mis-invalidated or mis-forwarded word shows
-  // in. After the scroll every row must equal the row above it before the copy.
   task automatic scroll_up_one_row;
     integer plane, i;
     reg [15:0] v;
@@ -407,16 +359,12 @@ module tb_pc9821_planewin_draw;
     $display("NOTE planewin_draw: picture = %0d rows x %0d columns x 4 planes, 16-bit plane stores",
              ROWS, COLS);
 
-    // ---- PHASE A: plane-major. Each plane's whole picture, then the next plane. This is the
-    // "drawn on top of each other" shape: plane p+1's stores revisit every word plane p wrote. ----
     for (p = 0; p < 4; p = p + 1)
       for (r = 0; r < ROWS; r = r + 1)
         for (c = 0; c < COLS; c = c + 2)
           draw_word(p, r, c / 2);
     verify("A plane-major full-screen draw");
 
-    // ---- PHASE B: row-major. For each row, all four planes of the row, then the next row: the
-    // four plane stores to a row's word land back-to-back. From a cleared picture. ----
     clear_all(8'h00);
     for (r = 0; r < ROWS; r = r + 1)
       for (p = 0; p < 4; p = p + 1)
@@ -424,8 +372,6 @@ module tb_pc9821_planewin_draw;
           draw_word(p, r, c / 2);
     verify("B row-major full-screen draw");
 
-    // ---- PHASE C: the same draw with a raster line tick (the scanout's fetch) between rows. From
-    // a cleared picture. ----
     clear_all(8'h00);
     for (r = 0; r < ROWS; r = r + 1) begin
       for (p = 0; p < 4; p = p + 1)
@@ -435,9 +381,6 @@ module tb_pc9821_planewin_draw;
     end
     verify("C line-tick-per-row full-screen draw");
 
-    // ---- PHASE D: overlay. All four planes written to the SAME columns with DIFFERENT values,
-    // one word at a time, so every store must supersede the previous plane's byte in the same
-    // word. Read back per plane. From a cleared picture. ----
     clear_all(8'h00);
     for (r = 0; r < ROWS; r = r + 1)
       for (c = 0; c < COLS; c = c + 2)
@@ -445,8 +388,6 @@ module tb_pc9821_planewin_draw;
           draw_word(p, r, c / 2);
     verify("D per-column four-plane overlay");
 
-    // ---- PHASE E: a second pass over the whole picture, so every word was already held (or
-    // already written back) when the store arrives ----
     clear_all(8'h00);
     for (p = 0; p < 4; p = p + 1)
       for (r = 0; r < ROWS; r = r + 1)
@@ -456,7 +397,6 @@ module tb_pc9821_planewin_draw;
 
     $display("NOTE planewin_draw: %0d byte checks total, %0d error(s)", checks, errors);
 
-    // ---- PHASE R: the game's own read-modify-write composite, verified ----
     clear_all(8'h00);
     for (r = 0; r < ROWS; r = r + 1)
       for (p = 0; p < 4; p = p + 1)
@@ -464,7 +404,6 @@ module tb_pc9821_planewin_draw;
           or_word(p, r, c / 2);
     verify("R read-modify-write composite");
 
-    // ---- PHASE S: scroll the picture one row up and check the pixels moved WITH the plane ----
     clear_all(8'h00);
     for (r = 0; r < ROWS; r = r + 1)
       for (p = 0; p < 4; p = p + 1)
@@ -482,7 +421,6 @@ module tb_pc9821_planewin_draw;
           for (c = 0; c < COLS; c = c + 2) begin
             pr16(p[1:0], 15'((r * COLS) + c), got);
             checks = checks + 1;
-            // row r after the scroll must be the marker of row r+1 before it
             if ((got[7:0] !== marker(p, r + 1, c)) ||
                 (got[15:8] !== marker(p, r + 1, c + 1))) begin
               if (bad < 4)
@@ -495,16 +433,12 @@ module tb_pc9821_planewin_draw;
       else $display("NOTE planewin_draw: S scrolled picture verified, pixels moved with the plane");
     end
 
-    // ---- PHASE W: a 32-bit plane store, the ~4-pixel-strip width ----
     stream_dwords;
     verify_dwords("W 32-bit plane store stream");
 
-    // ---- PHASE L: the game's real shape (GRPEGC.COM's `rep movsw` plane stream) ----
     stream_planes(16'h0000);
     verify_planes("L linear whole-plane stream");
 
-    // ---- PHASE M: the same stream again over the written planes, with a different salt so every
-    // word it stores differs from the one L left there ----
     stream_planes(16'hA5C3);
     verify_planes("M second linear plane stream");
 

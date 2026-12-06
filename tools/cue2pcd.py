@@ -1,84 +1,27 @@
 #!/usr/bin/env python3
 """Convert a CUE sheet and its BIN file(s), or a CloneCD set, into ONE .PCD image for the core's CD-ROM drive.
 
-WHY ONE FILE. hps_io mounts one file per OSD slot, so the track layout a CUE keeps in a separate
-text file has to travel inside the image. A PCD is a 2352-byte header followed by the disc as raw
-2352-byte sectors, LBA 0 first:
+A PCD is a 2352-byte header followed by the disc as raw 2352-byte sectors, LBA 0 first (the layout of
+Zet98_486_MiSTer's pc98_cd_image.py @3843bd5, read as a format description only):
+   0  "PC98CD01"      8  track count      9  first track number      12  lead-out LBA (u32 LE)
+  16  4 bytes per entry (tracks, then the lead-out): control (0x14 data / 0x10 audio) | LBA << 8
+      | 0x80000000 if the sectors hold user data at +24 (never set here: Mode 2 tracks are rewrapped)
+ 512  per entry: LBA u32 big-endian      1024  00 M S F of LBA + 150      1536  the same in BCD
+2352  disc sector 0, 1, ...
 
-  offset 0     the header sector (2352 bytes; the first 2048 are read by the drive at mount)
-                  0  "PC98CD01"
-                  8  track count            9  first track number
-                 12  lead-out LBA (u32 LE)
-                 16  4 bytes per entry (tracks, then the lead-out): u32 LE =
-                       control (0x14 data / 0x10 audio) | LBA << 8 (24 bits)
-                       | 0x80000000 if the track's sectors hold their user data at +24
-                         (the Mode 2 form 1 layout; never set by this tool: MODE 2 below)
-                512  per entry: the LBA, u32 big-endian      (READ TOC, LBA form)
-               1024  per entry: 00 M S F of LBA + 150         (READ TOC, MSF form)
-               1536  per entry: the same M S F in BCD         (NEC drivers' BCD form)
-  offset 2352  disc sector 0, 1, ... as raw 2352-byte sectors
+Mode 2 (and cooked MODE1/2048) sectors are written as raw Mode 1 sectors: the drive reads user data
+at +16 (pc9821_atapi.sv e_off). A form 2 sector keeps its first 2048 user bytes; a MODE2/2352
+sector with no sync is copied raw. --ecc computes the ECMA-130 EDC and RSPC P/Q parity (zero by default).
 
-This is the layout of the Zet98 core's converter (Zet98_486_MiSTer's pc98_cd_image.py @3843bd5,
-read as a FORMAT DESCRIPTION only - none of its code is used here), so a PCD from either tool
-mounts in either core. src/pc9821/storage/pc9821_atapi.sv reads the header fields above and
-serves a data sector's MODE1 user data from raw offset +16.
+A CUE BIN is walked track by track at each track's own sector size (NP2kai diskimage/cddfile.c); a
+PREGAP/POSTGAP is generated as silence and shifts later LBAs (NP2kai cdd_cue.c pregapoffset).
 
-MODE 2 TRACKS ARE STORED AS MODE 1 SECTORS. The drive reads every PCD data sector's user data at
-+16 and ignores the 0x80000000 flag (pc9821_atapi.sv's e_off: `(e_kind == EK_DATA) ? 32'd2368`,
-2352 + 16, for every PCD sector). The Zet98 description defines the flag as "bit 23 = MODE2,
-user data at +24" (of the entry's LBA field), and its core takes track 1's for the whole disc
-(pc98_atapi.sv: `19: hdr_mode2 <= sd_buff_dout[7];`). So a Mode 2 sector is rewrapped as a
-Mode 1 sector holding the 2048 bytes a READ(10) of it returns (its user data after the 8-byte
-subheader: offset 24 of a raw MODE2/2352 sector, 8 of a MODE2/2336 one), with the flag clear,
-and the PCD reads the same in both cores. A MODE2/2048 track is wrapped the same way. The TOC the guest reads (control 0x14,
-the LBAs) is unchanged: it does not carry the sector mode. What is lost is only what the drive
-cannot serve: the subheader and a form 2 sector's last 276 bytes (no READ CD).
-A FORM 2 sector (submode bit 5; 2324 bytes of user data, e.g. video, or the few run-out
-sectors at the end of many XA data tracks) gets the first 2048 of them, the same bytes the
-core's raw .bin reader (user data at +24 for a Mode 2 image) serves for it; the conversion
-reports how many there were. A sector of a MODE2/2352 track that is not a Mode 2 sector (no
-sync, e.g. an empty pregap, or mode byte 0 or 1) is copied raw, as before.
+CloneCD: the .img is the whole disc; the track list comes from the .ccd as NP2kai reads it
+(diskimage/cd/cdd_ccd.c openccd). A track's [Entry] PLBA, when present, is the TOC address; a
+data/audio disagreement or a wrong lead-out is refused, as are several sessions and
+DataTracksScrambled=1. The .sub is not read.
 
-WHAT IS NEW HERE: MIXED SECTOR SIZES IN ONE BIN, AND PREGAP. A CUE may describe one BIN whose
-tracks have different sector sizes - e.g. track 01 MODE1/2048 (cooked) followed by AUDIO tracks
-(raw 2352) - and its INDEX times count SECTORS of each track's own size. The file is therefore
-walked track by track: a track occupies the file from its first INDEX (00 if present, else 01)
-up to the next track's first INDEX, at its own sector size (NP2kai's CUE reader does the same
-walk: NP2kai diskimage/cddfile.c, the per-track sector_size loop). A PREGAP (and
-POSTGAP) is NOT in the file: it is generated as silent sectors on the disc, so every later LBA
-moves by its length - again NP2kai's rule (cdd_cue.c's pregapoffset).
-
-COOKED DATA SECTORS ARE EXPANDED TO RAW 2352-BYTE MODE1 SECTORS (the choice, and why). The
-alternative was a per-track sector size in the header, so the drive would find a 2048-byte
-sector at a variable stride. That moves a track-table walk and a second multiplier into the
-RTL for every read; a uniform 2352 stride is one constant multiply (2352 = 2048+256+32+16) and
-the header the drive already reads. The cost is 15% more bytes on the SD card for the data
-track, which is nothing next to a CD's audio. A wrapped sector gets the 12-byte sync, the
-header (BCD M:S:F of LBA+150, mode 1) and its 2048 bytes; the 288-byte EDC/ECC tail is ZERO by
-default (the drive never reads it - it has no READ CD) and correct with --ecc, which computes
-the ECMA-130 EDC (CRC-32, polynomial 0x8001801B) and the RSPC P/Q parity, so the image is also a
-valid raw disc for other tools.
-
-CLONECD (.ccd + .img [+ .sub]). The .img is the whole disc as raw 2352-byte sectors from LBA
-0, every track in one file, so it is already a PCD's body; only the track list comes from the
-.ccd, an INI file. Read the way NP2kai reads it (NP2kai diskimage/cd/cdd_ccd.c openccd: the
-image is the .ccd's name with ".img", the sector size is "2352byte固定", "MODE=1" makes the
-track data (0x14) and "MODE=0" audio (0x10), "INDEX 1=" is the track's start LBA in the image
-and "INDEX 0=" its pregap's): each [TRACK n] section gives a track, whose sectors run from its
-INDEX 0 (else INDEX 1; track 1 from LBA 0) to the next track's start. The disc ends where the
-.img ends. The [Entry] sections are the TOC the drive read from the disc's lead-in (Point
-1..99 a track, PLBA its address, Control bit 2 a data track; 0xA2 the lead-out), which is what
-a guest's READ TOC sees on the real disc, so where a track has an entry its PLBA is the PCD's
-TOC address (a stronger source than NP2kai's INDEX 1, which it uses only without one; a
-difference is reported). A data/audio disagreement between the two, or a lead-out that is not
-the image's end, is refused. MODE=2 is a MODE2/2352 track (MODE 2 above). Refused: more than one session (the drive has a
-one-session TOC) and DataTracksScrambled=1. The .sub (96 subchannel bytes per sector) is not
-read: the drive serves no subchannel.
-
-TRACKS ARE NUMBERED 01..N. The drive's READ TOC reports first track 1 and finds a track by its
-number counted from 1 (as NP2kai's atapi_cmd_readtoc does), so a CUE or CCD whose first track is
-not TRACK 01, or whose numbers skip, is refused with one line naming the track (exit 1, nothing
-written) rather than converted into a disc whose TOC disagrees with its tracks.
+Tracks must be numbered 01..N (NP2kai atapi_cmd_readtoc counts from 1); otherwise exit 1.
 
 Usage:
   tools/cue2pcd.py GAME.cue [GAME.pcd] [--ecc] [--force]
@@ -86,9 +29,6 @@ Usage:
   tools/cue2pcd.py GAME.cue --info          # the parsed layout and the TOC, no output
   tools/cue2pcd.py --batch DIR              # every CUE/CCD under DIR without an up-to-date PCD
   tools/cue2pcd.py --selftest               # synthetic CUEs (mixed sizes, PREGAP) round-trip
-
-It runs on a computer (Python 3.9 or later); the PCD it writes is then copied to the SD card.
-The batch mode converts a whole folder of images at once, and is safe to re-run.
 """
 
 from __future__ import annotations
@@ -99,6 +39,7 @@ import re
 import struct
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 
 RAW = 2352
@@ -135,11 +76,10 @@ class Track:
     index1: int | None = None
     pregap: int = 0
     postgap: int = 0
-    # filled by layout()
-    file_offset: int = 0       # byte offset of its first INDEX in the file
-    file_sectors: int = 0      # sectors it occupies in the file (from its first INDEX)
-    disc_lba: int = 0          # the TOC address: INDEX 01 on the disc
-    disc_first: int = 0        # first disc sector of the track incl. PREGAP
+    file_offset: int = 0
+    file_sectors: int = 0
+    disc_lba: int = 0
+    disc_first: int = 0
 
     @property
     def size(self) -> int:
@@ -159,7 +99,7 @@ class Disc:
     tracks: list[Track] = field(default_factory=list)
     leadout: int = 0
     notes: list[str] = field(default_factory=list)
-    form2: int = 0             # Mode 2 form 2 sectors met by sectors() (see MODE 2 above)
+    form2: int = 0
 
 
 def resolve(base: str, name: str) -> str:
@@ -261,7 +201,7 @@ def parse_cue(path: str) -> Disc:
                 disc.tracks[-1].index0 = t
             elif n == 1:
                 disc.tracks[-1].index1 = t
-            continue   # INDEX 02+ are sub-indices inside the track: nothing to lay out
+            continue
         m = re.match(r"(PREGAP|POSTGAP)\s+(\S+)$", line, re.I)
         if m:
             if not disc.tracks:
@@ -292,8 +232,6 @@ def layout(disc: Disc) -> None:
         for t in tracks:
             start = t.index0 if t.index0 is not None else t.index1
             if prev is None:
-                # Sectors before the first track's first INDEX in a file belong to nothing on
-                # the disc layout NP2kai builds either; there are none in a well-formed CUE.
                 if start != 0:
                     offset = start * t.size
             else:
@@ -357,7 +295,6 @@ def parse_ccd(path: str) -> Disc:
     size = os.path.getsize(img)
     if size % RAW:
         raise ValueError(f"{os.path.basename(img)} is {size} bytes, not whole 2352-byte sectors")
-    # the TOC the drive read, where the CCD carries it
     toc = {}
     for name, sec in sections:
         if re.fullmatch(r"ENTRY\s+\d+", name):
@@ -420,13 +357,12 @@ def parse_image(path: str) -> Disc:
     return parse_ccd(path) if path.lower().endswith(".ccd") else parse_cue(path)
 
 
-# ---- ECMA-130 EDC/ECC (--ecc) ----
 def _edc_table() -> list[int]:
     table = []
     for i in range(256):
         e = i
         for _ in range(8):
-            e = (e >> 1) ^ (0xD8018001 if e & 1 else 0)   # 0x8001801B, bit-reversed
+            e = (e >> 1) ^ (0xD8018001 if e & 1 else 0)
         table.append(e)
     return table
 
@@ -440,7 +376,7 @@ for _i in range(255):
     GF_LOG[_x] = _i
     _x <<= 1
     if _x & 0x100:
-        _x ^= 0x11D   # x^8 + x^4 + x^3 + x^2 + 1, ECMA-130 annex A
+        _x ^= 0x11D
 for _i in range(255, 512):
     GF_EXP[_i] = GF_EXP[_i - 255]
 
@@ -466,24 +402,18 @@ def _rs_parity(symbols: list[int]) -> tuple[int, int]:
     for i, v in enumerate(symbols):
         s0 ^= v
         s1 ^= _gmul(v, GF_EXP[n - 1 - i])
-    # unknowns x (position n-2, weight a^1) and y (position n-1, weight a^0):
-    #   x + y = s0 ;  a*x + y = s1   =>  x = (s0 + s1) / (1 + a) , y = s0 + x
     inv = GF_EXP[255 - GF_LOG[1 ^ 2]]
     x = _gmul(s0 ^ s1, inv)
     return x, s0 ^ x
 
 
 def _rs_fill(sector: bytearray) -> None:
-    # P parity: for each lane and each of the 43 columns, the 24 data symbols at word index
-    # row*43 + col, rows 0..23, then 2 parity symbols stored at words 1032 + col and 1075 + col.
     for lane in range(2):
         for col in range(43):
             syms = [sector[12 + 2 * (row * 43 + col) + lane] for row in range(24)]
             p0, p1 = _rs_parity(syms)
             sector[12 + 2 * (24 * 43 + col) + lane] = p0
             sector[12 + 2 * (25 * 43 + col) + lane] = p1
-    # Q parity: for each lane and each of the 26 diagonals, the 43 symbols at word index
-    # (44*m + 43*d) mod 1118, m = 0..42, then 2 parity symbols at words 1118 + d and 1144 + d.
     for lane in range(2):
         for d in range(26):
             syms = [sector[12 + 2 * ((44 * m + 43 * d) % 1118) + lane] for m in range(43)]
@@ -514,7 +444,6 @@ def mode2_user(data: bytes, mode: str) -> tuple[bytes, bool] | None:
         if data[0:12] != SYNC or data[15] != 2:
             return None
         data = data[16:]
-    # the subheader (file, channel, submode, coding; twice), then the user data
     return data[8:2056], bool(data[2] & 0x20)
 
 
@@ -524,7 +453,6 @@ def header(disc: Disc) -> bytes:
     h[8] = len(disc.tracks)
     h[9] = disc.tracks[0].number
     struct.pack_into("<I", h, 12, disc.leadout)
-    # the +24 flag stays clear: every data sector is written in the Mode 1 layout (MODE 2 above)
     entries = [(t.control, t.disc_lba) for t in disc.tracks]
     entries.append((disc.tracks[-1].control, disc.leadout))
     for i, (ctrl, lba) in enumerate(entries):
@@ -592,18 +520,27 @@ def describe(disc: Disc) -> str:
 
 
 def convert(cue: str, out: str, with_ecc: bool, progress=None, disc: Disc | None = None) -> Disc:
-    """Write OUT through OUT.part and rename it into place, so an interrupted run never leaves
-    a truncated image under the real name. PROGRESS(done, total) is called every 1% or so."""
+    """Write OUT through a private temporary file beside it (as fdconv and pc98_hdd_convert do),
+    flushed to the disk before it is renamed into place, so an interrupted run or a power loss
+    never leaves a truncated image under the real name and two runs never share a temporary.
+    PROGRESS(done, total) is called every 1% or so."""
     disc = disc or parse_image(cue)
-    tmp = out + ".part"
+    d = os.path.dirname(os.path.abspath(out))
+    fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(out) + ".", suffix=".part", dir=d)
     step = max(1, disc.leadout // 100)
     try:
-        with open(tmp, "wb") as o:
+        with os.fdopen(fd, "wb") as o:
+            umask = os.umask(0)
+            os.umask(umask)
+            if hasattr(os, "fchmod"):
+                os.fchmod(o.fileno(), 0o666 & ~umask)
             o.write(header(disc))
             for n, sector in enumerate(sectors(disc, with_ecc)):
                 o.write(sector)
                 if progress and n % step == 0:
                     progress(n, disc.leadout)
+            o.flush()
+            os.fsync(o.fileno())
         os.replace(tmp, out)
     except BaseException:
         if os.path.exists(tmp):
@@ -614,12 +551,6 @@ def convert(cue: str, out: str, with_ecc: bool, progress=None, disc: Disc | None
     return disc
 
 
-# ---- batch mode (--batch DIR): a whole folder of CD images in one run ----
-# Every CUE under DIR gets a PCD beside it (same stem) unless an up-to-date one is already
-# there. The sources are only ever opened for reading. A PCD is up to date when it is a PCD of
-# exactly the size the CUE's layout gives, its header sector is the one this tool would write, its
-# first wrapped data sector carries this run's --ecc choice, and it is not older than the CUE or any file the CUE names: then it is skipped, so the batch is safe
-# to re-run. Free space is checked per image BEFORE writing (the whole image plus a margin).
 PCD_MARGIN = 64 << 20
 
 
@@ -662,9 +593,6 @@ def pcd_up_to_date(cue: str, out: str, disc: Disc, with_ecc: bool = False) -> bo
     with open(out, "rb") as f:
         if f.read(RAW) != header(disc):
             return False
-        # --ecc changes only the tail of the sectors this tool wraps, not the size or header:
-        # a PCD written with the other choice is stale. The stored sector is re-wrapped from its
-        # own user data with this run's choice and must come back byte for byte.
         lba = _wrapped_lba(disc)
         if lba is not None:
             f.seek(RAW * (1 + lba))
@@ -690,6 +618,24 @@ def find_cues(root: str) -> list[str]:
 
 def _human(n: int) -> str:
     return f"{n / (1 << 20):.0f} MiB"
+
+
+STALE_TEMP_S = 600
+
+
+def leftover_temps(out: str) -> list[str]:
+    """The temporaries an interrupted conversion of OUT can leave: convert()'s private
+    `.<name>.<random>.part` beside it, and the plain `<name>.part` of older versions."""
+    d = os.path.dirname(os.path.abspath(out))
+    base = os.path.basename(out)
+    found = [out + ".part"] if os.path.exists(out + ".part") else []
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return found
+    found += [os.path.join(d, n) for n in sorted(names)
+              if n.startswith("." + base + ".") and n.endswith(".part")]
+    return found
 
 
 def batch(root: str, with_ecc: bool = False, free_bytes=None, log=print) -> int:
@@ -730,8 +676,10 @@ def batch(root: str, with_ecc: bool = False, free_bytes=None, log=print) -> int:
                     continue
             log(f"  {os.path.basename(out)} is stale (older than its sources, a different "
                 f"layout or the other --ecc choice): rebuilding")
-        if os.path.exists(out + ".part"):
-            os.remove(out + ".part")          # a previous run was interrupted
+        for tmp in leftover_temps(out):
+            # a temporary written to within STALE_TEMP_S may belong to a run still converting it
+            if time.time() - os.path.getmtime(tmp) >= STALE_TEMP_S:
+                os.remove(tmp)
         need = pcd_size(disc)
         free = free_bytes(os.path.dirname(out) or ".")
         if free < need + PCD_MARGIN:
@@ -764,7 +712,6 @@ def batch(root: str, with_ecc: bool = False, free_bytes=None, log=print) -> int:
     return failed
 
 
-# ---- self-test: synthetic discs, every rule above checked against independent arithmetic ----
 def selftest() -> int:
     import shutil
     fails = 0
@@ -782,8 +729,6 @@ def selftest() -> int:
         return (n * 31 + i * 5) & 0xFF
 
     with tempfile.TemporaryDirectory(dir=os.environ.get("CUE2PCD_TMP")) as d:
-        # one BIN: 12 cooked MODE1 sectors, 5 audio (track 2, after a 2 s PREGAP), then an
-        # INDEX 00 run of 3 audio sectors and 4 more for track 3
         data = bytes(user(l, i) for l in range(12) for i in range(2048))
         a2 = bytes(pcm(2, i) for i in range(5 * RAW))
         a3 = bytes(pcm(3, i) for i in range(7 * RAW))
@@ -799,8 +744,6 @@ def selftest() -> int:
             img = open(out, "rb").read()
             check(len(img) == RAW * (1 + 12 + 150 + 5 + 7), "file length (header + every sector)")
             check(img[0:8] == MAGIC and img[8] == 3 and img[9] == 1, "magic / track count / first")
-            # track 2 starts after 12 data sectors + 150 generated; track 3's INDEX 01 is 3 into
-            # its INDEX 00 run, 5 audio sectors after track 2's start
             check([t.disc_lba for t in disc.tracks] == [0, 162, 170], "TOC LBAs")
             check(disc.leadout == 12 + 150 + 5 + 7, "lead-out")
             check(struct.unpack_from("<I", img, 12)[0] == disc.leadout, "header lead-out")
@@ -809,12 +752,10 @@ def selftest() -> int:
             check(img[1024 + 8:1028 + 8] == bytes((0, 0, 4, 20)), "entry 2 MSF (320 = 0:04:20)")
             check(img[1536 + 12:1540 + 12] == bytes((0, 0, 0x04, 0x24)),
                   "lead-out BCD (174 + 150 = 324 frames = 0:04:24)")
-            # a cooked sector: sync, BCD header, user data at +16
             s5 = img[RAW * (1 + 5):RAW * (2 + 5)]
             check(s5[0:12] == b"\x00" + b"\xff" * 10 + b"\x00", "sync")
             check(s5[12:16] == bytes((0x00, 0x02, 0x05, 1)), "MODE1 header of LBA 5 (00:02:05)")
             check(s5[16:2064] == bytes(user(5, i) for i in range(2048)), "user data at +16")
-            # the PREGAP is silence; the audio is copied raw
             check(img[RAW * (1 + 12):RAW * (1 + 162)] == bytes(150 * RAW), "PREGAP silence")
             check(img[RAW * (1 + 162):RAW * (1 + 167)] == a2, "track 2 audio")
             check(img[RAW * (1 + 167):RAW * (1 + 174)] == a3, "track 3 audio incl. INDEX 00")
@@ -823,10 +764,7 @@ def selftest() -> int:
                 check(any(s5[2076:]), "ECC present")
             else:
                 check(not any(s5[2064:]), "EDC/ECC zero by default")
-        # the EDC against the published CRC check value of its polynomial (reflected 0x8001801B,
-        # init 0, no final xor: "123456789" -> 0x6EC2EDC4)
         check(edc(b"123456789") == 0x6EC2EDC4, "EDC check value")
-        # the RS code: every P column and Q diagonal must have a zero syndrome
         sec = bytearray(mode1_sector(bytes(user(9, i) for i in range(2048)), 9, True))
         ok = True
         for lane in range(2):
@@ -847,7 +785,6 @@ def selftest() -> int:
                 ok &= s0 == 0 and s1 == 0
         check(ok, "RSPC syndromes zero")
         fails += _selftest_mode2(d)
-        # rejected inputs
         with open(os.path.join(d, "bad.cue"), "w") as f:
             f.write('FILE "x.bin" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n'
                     '  TRACK 02 AUDIO\n    INDEX 01 00:00:13\n')
@@ -856,8 +793,6 @@ def selftest() -> int:
             check(False, "a size that is not whole sectors must be rejected")
         except ValueError:
             pass
-        # The drive's READ TOC reports first track 1 and indexes tracks from 1, so a sheet whose
-        # first track is not TRACK 01 is refused: one line, exit 1, no output file
         with open(os.path.join(d, "t2.cue"), "w") as f:
             f.write(open(os.path.join(d, "x.cue")).read().replace("TRACK 03", "TRACK 04")
                     .replace("TRACK 02", "TRACK 03").replace("TRACK 01", "TRACK 02"))
@@ -871,16 +806,13 @@ def selftest() -> int:
                 code = f"uncaught {type(e).__name__}"
         check(code == 1 and "TRACK 02" in err.getvalue() and "TRACK 01" in err.getvalue()
               and err.getvalue().count("\n") == 1 and not os.path.exists(os.path.join(d, "t2.pcd"))
-              and not os.path.exists(os.path.join(d, "t2.pcd.part")),
+              and not leftover_temps(os.path.join(d, "t2.pcd")),
               f"a sheet starting at TRACK 02 is refused in one line, nothing written "
               f"(got {code!r}, {err.getvalue()!r})")
         with contextlib.redirect_stdout(io.StringIO()):
             code = main([os.path.join(d, "x.cue"), os.path.join(d, "ok.pcd")])
         check(code == 0 and os.path.exists(os.path.join(d, "ok.pcd")),
               "a sheet starting at TRACK 01 still converts through the CLI")
-        # A sheet saved as UTF-8 (often with a BOM, as Windows editors write it) naming a
-        # non-ASCII file: the BOM must not reach the first line, and the name must resolve.
-        # A legacy 8-bit sheet that is not valid UTF-8 still reads as latin-1.
         uname = "ディスク.bin"
         shutil.copy(os.path.join(d, "x.bin"), os.path.join(d, uname))
         sheet = open(os.path.join(d, "x.cue")).read().replace('"x.bin"', f'"{uname}"')
@@ -891,7 +823,6 @@ def selftest() -> int:
                 os.path.join(d, "x.cue"))), "a UTF-8 sheet with a BOM and a non-ASCII FILE")
         except (ValueError, OSError) as e:
             check(False, f"a UTF-8 sheet with a BOM and a non-ASCII FILE: {e}")
-        # a Shift-JIS (cp932) sheet, as PC-98 tools write them, naming the same file
         with open(os.path.join(d, "s.cue"), "wb") as f:
             f.write(sheet.encode("cp932"))
         try:
@@ -907,8 +838,6 @@ def selftest() -> int:
                 os.path.join(d, "x.cue"))), "a latin-1 sheet still reads")
         except (ValueError, OSError) as e:
             check(False, f"a latin-1 sheet still reads: {e}")
-        # a latin-1 name that is also valid cp932 (0xE9 'm' is a cp932 pair): the cp932 reading
-        # names no existing file, so the latin-1 reading is used
         shutil.copy(os.path.join(d, "x.bin"), os.path.join(d, "Pok\xe9mon.bin"))
         with open(os.path.join(d, "p.cue"), "wb") as f:
             f.write(sheet.replace(f'"{uname}"', '"Pok\xe9mon.bin"').encode("latin-1"))
@@ -917,7 +846,6 @@ def selftest() -> int:
                 os.path.join(d, "x.cue"))), "a latin-1 sheet that is also valid cp932")
         except (ValueError, OSError) as e:
             check(False, f"a latin-1 sheet that is also valid cp932: {e}")
-        # the CLI reports a bad sheet as one error line and a non-zero exit, not a traceback
         import contextlib
         import io
         err = io.StringIO()
@@ -948,7 +876,7 @@ def _selftest_mode2(d: str) -> int:
     md = os.path.join(d, "mode2")
     os.makedirs(md)
     n = 6
-    form2 = 4                     # sector 4 is a form 2 sector (2324 bytes of user data)
+    form2 = 4
 
     def payload(lba):
         size = 2324 if lba == form2 else 2048
@@ -957,7 +885,7 @@ def _selftest_mode2(d: str) -> int:
     raw = b""
     for lba in range(n):
         m, s_, f = msf(lba + 150)
-        sub = bytes((0, 0, 0x28 if lba == form2 else 0x08, 0)) * 2   # submode bit 5 = form 2
+        sub = bytes((0, 0, 0x28 if lba == form2 else 0x08, 0)) * 2
         body = sub + payload(lba)
         raw += b"\x00" + b"\xff" * 10 + b"\x00" + bytes((bcd(m), bcd(s_), bcd(f), 2)) \
             + body + bytes(RAW - 16 - len(body))
@@ -968,7 +896,6 @@ def _selftest_mode2(d: str) -> int:
     with open(os.path.join(md, "m.img"), "wb") as f:
         f.write(raw)
     write_ccd(os.path.join(md, "m.ccd"), [(1, 2, 0, None)], n)
-    # the same sectors without their sync and header (MODE2/2336), and cooked (MODE2/2048)
     with open(os.path.join(md, "x.bin"), "wb") as f:
         f.write(b"".join(raw[RAW * l + 16:RAW * l + 16 + 2336] for l in range(n)))
     with open(os.path.join(md, "x.cue"), "w") as f:
@@ -1000,7 +927,6 @@ def _selftest_mode2(d: str) -> int:
                   f"{name}: the form 2 sector is counted and reported")
     check(images.get("m.cue") == images.get("m.ccd") == images.get("x.cue"),
           "CUE MODE2/2352, CCD MODE=2 and CUE MODE2/2336 give the same PCD")
-    # a MODE2/2352 sector that is not a Mode 2 sector (no sync, or mode byte 1) is kept raw
     odd = bytearray(raw[:RAW])
     odd[15] = 1
     with open(os.path.join(md, "o.bin"), "wb") as f:
@@ -1055,8 +981,6 @@ def _selftest_ccd(d: str) -> int:
             print("SELFTEST FAIL (ccd):", what)
     cd = os.path.join(d, "ccd")
     os.makedirs(cd)
-    # 6 raw MODE1 sectors, then an audio track with a 2-sector INDEX 0 run and 4 more, then a
-    # MODE2 track of 3 sectors
     body = bytes((i * 11 + 3) & 0xFF for i in range(15 * RAW))
     with open(os.path.join(cd, "c.img"), "wb") as f:
         f.write(body)
@@ -1076,14 +1000,12 @@ def _selftest_ccd(d: str) -> int:
     check(struct.unpack_from("<I", img, 16 + 8)[0] == 0x14 | (12 << 8),
           "MODE2 track: data control, no +24 flag (its sectors have no sync: copied raw)")
     check(struct.unpack_from("<I", img, 16 + 4)[0] == 0x10 | (8 << 8), "audio track word")
-    # without [Entry] sections (NP2kai reads only [TRACK n]) the result is the same
+    # NP2kai reads only the CCD [TRACK n] sections, not [Entry].
     text = open(os.path.join(cd, "c.ccd")).read()
     with open(os.path.join(cd, "n.ccd"), "w") as f:
         f.write(re.sub(r"\[Entry \d+\][^[]*", "", text))
     os.symlink("c.img", os.path.join(cd, "n.img"))
     check(header(parse_ccd(os.path.join(cd, "n.ccd"))) == img[:RAW], "a CCD without [Entry] TOC")
-    # a TOC entry whose PLBA differs from INDEX 1 (a disc whose lead-in TOC points 1 sector
-    # before INDEX 1): the TOC's address is the one the guest sees, and the difference is noted
     write_ccd(os.path.join(cd, "t.ccd"), tracks, 15, toc_override={2: 7})
     os.symlink("c.img", os.path.join(cd, "t.img"))
     td = parse_ccd(os.path.join(cd, "t.ccd"))
@@ -1111,7 +1033,6 @@ def _selftest_ccd(d: str) -> int:
         check(False, "a track past the end of the image must be refused")
     except ValueError:
         pass
-    # the CLI refuses an output that is the input's own image, even with --force
     import contextlib
     import io
     before = open(os.path.join(cd, "c.img"), "rb").read()
@@ -1122,7 +1043,6 @@ def _selftest_ccd(d: str) -> int:
         except SystemExit as e:
             check(e.code != 0, "output == input exits non-zero")
     check(open(os.path.join(cd, "c.img"), "rb").read() == before, "the input image is untouched")
-    # --batch picks up a CCD, and leaves out a CCD that has a CUE of the same name beside it
     root = os.path.join(cd, "games")
     for sub in ("a", "b"):
         os.makedirs(os.path.join(root, sub))
@@ -1163,8 +1083,7 @@ def _selftest_batch(d: str, x_ref: str) -> int:
     for x in (g1, g2, hid):
         os.makedirs(x)
     shutil.copy(os.path.join(d, "x.bin"), g1)
-    shutil.copy(os.path.join(d, "x.cue"), os.path.join(g1, "X.CUE"))   # case of the extension
-    # a multi-FILE cue: a raw MODE1/2352 data track and an AUDIO track, one BIN each
+    shutil.copy(os.path.join(d, "x.cue"), os.path.join(g1, "X.CUE"))
     with open(os.path.join(g2, "m1.bin"), "wb") as f:
         f.write(bytes((i * 13) & 0xFF for i in range(3 * RAW)))
     with open(os.path.join(g2, "m2.bin"), "wb") as f:
@@ -1173,16 +1092,16 @@ def _selftest_batch(d: str, x_ref: str) -> int:
         f.write('FILE "m1.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n'
                 'FILE "m2.bin" BINARY\n  TRACK 02 AUDIO\n    INDEX 00 00:00:00\n'
                 '    INDEX 01 00:00:01\n')
-    with open(os.path.join(g2, "bad.cue"), "w") as f:     # names a missing file
+    with open(os.path.join(g2, "bad.cue"), "w") as f:
         f.write('FILE "none.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
-    with open(os.path.join(g2, "c.pcd"), "wb") as f:      # a cue whose own BIN is c.pcd
+    with open(os.path.join(g2, "c.pcd"), "wb") as f:
         f.write(bytes(RAW))
     with open(os.path.join(g2, "c.cue"), "w") as f:
         f.write('FILE "c.pcd" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
     shutil.copy(os.path.join(g2, "m1.bin"), os.path.join(g2, "n.bin"))
     with open(os.path.join(g2, "n.cue"), "w") as f:
         f.write('FILE "n.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
-    with open(os.path.join(g2, "n.pcd"), "wb") as f:      # someone else's file of that name
+    with open(os.path.join(g2, "n.pcd"), "wb") as f:
         f.write(b"not a pcd")
     shutil.copy(os.path.join(g1, "X.CUE"), os.path.join(hid, "h.cue"))
     shutil.copy(os.path.join(d, "x.bin"), hid)
@@ -1221,7 +1140,6 @@ def _selftest_batch(d: str, x_ref: str) -> int:
     check((os.stat(xp).st_mtime_ns, os.stat(mp).st_mtime_ns) == (t_x, t_m),
           "second run rewrites nothing")
 
-    # a source newer than its PCD: rebuilt (and only that one)
     st = os.stat(mp)
     os.utime(os.path.join(g2, "m2.bin"), ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
     before[os.path.join(g2, "m2.bin")] = snap([os.path.join(g2, "m2.bin")])[os.path.join(g2, "m2.bin")]
@@ -1231,9 +1149,6 @@ def _selftest_batch(d: str, x_ref: str) -> int:
           "a newer source rebuilds its PCD only")
     check(open(mp, "rb").read() == m, "the rebuilt PCD is the same image")
 
-    # --ecc on a PCD converted without it: rebuilt with the EDC/ECC, and only the image that has
-    # wrapped sectors (m.cue is raw MODE1/2352 + AUDIO, which --ecc does not change). m.pcd's
-    # mtime is first brought level with the future-dated m2.bin above, so only --ecc decides.
     m2_ns = os.stat(os.path.join(g2, "m2.bin")).st_mtime_ns
     os.utime(mp, ns=(m2_ns, m2_ns))
     t_x, t_m = os.stat(xp).st_mtime_ns, os.stat(mp).st_mtime_ns
@@ -1249,23 +1164,30 @@ def _selftest_batch(d: str, x_ref: str) -> int:
     batch(root, free_bytes=big, log=logs.append)
     check(open(xp, "rb").read() == open(x_ref, "rb").read(), "no --ecc rebuilds an --ecc PCD")
 
-    # a truncated PCD is not up to date
     with open(xp, "r+b") as f:
         f.truncate(RAW * 3)
     batch(root, free_bytes=big, log=lambda _: None)
     check(open(xp, "rb").read() == open(x_ref, "rb").read(), "a truncated PCD is rebuilt")
 
-    # no room: nothing written, no .part left; a stale .part from an interrupted run is removed
     os.remove(xp)
-    with open(xp + ".part", "wb") as f:
-        f.write(b"interrupted")
+    killed = os.path.join(os.path.dirname(xp), "." + os.path.basename(xp) + ".k3x9_q.part")
+    live = os.path.join(os.path.dirname(xp), "." + os.path.basename(xp) + ".l1ve_q.part")
+    for leftover in (xp + ".part", killed, live):
+        with open(leftover, "wb") as f:
+            f.write(b"interrupted")
+    old = time.time() - STALE_TEMP_S - 60
+    for leftover in (xp + ".part", killed):
+        os.utime(leftover, (old, old))
+    check(leftover_temps(xp) == [xp + ".part", killed, live], "both temporary shapes are found")
     logs.clear()
     batch(root, free_bytes=lambda path: 1 << 20, log=logs.append)
-    check(not os.path.exists(xp) and not os.path.exists(xp + ".part"),
-          "too little space: nothing written, the stale .part removed")
+    check(not os.path.exists(xp) and leftover_temps(xp) == [live],
+          "too little space: nothing written, the stale temporaries (both shapes) removed, "
+          "a recently written one (another run's) kept")
+    os.remove(live)
     check(any("free" in x and "SKIP" in x for x in logs), "the space refusal is reported")
     batch(root, free_bytes=big, log=lambda _: None)
-    check(os.path.exists(xp) and not os.path.exists(xp + ".part"), "converted once space allows")
+    check(os.path.exists(xp) and not leftover_temps(xp), "converted once space allows")
 
     check(snap(srcs) == before, "no source file was modified (content and mtime)")
     return fails
@@ -1291,7 +1213,6 @@ def main(argv: list[str]) -> int:
     try:
         return convert_one(ap, a)
     except (ValueError, OSError) as e:
-        # a sheet or image the tool refuses is a user error: one line, not a traceback
         print(f"cue2pcd: {a.cue}: {e}", file=sys.stderr)
         return 1
 

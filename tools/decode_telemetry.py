@@ -48,14 +48,6 @@ one at a time over dbg_uart_byte.
 import re
 import sys
 
-# (field, width, meaning) for the stall record, in emission order. ONE table, because the record
-# is ONE line: the four per-line tables this replaced (W, and SIMPLE_LINES' P, K and L) could only
-# be parsed per line, and two of their fields collided once the lines were joined - both the
-# keyboard group and the L group called their field "del". They are DLV (bytes delivered) and LSC
-# (the last scan code) here, named distinctly so that a single ordered table can hold the whole
-# record. Everything is uppercase for the same reason: tools/check_telemetry_contract.py reads this
-# table and only matches uppercase names, so an uppercase table is one whose every declared width
-# is checked against the formatter.
 W_FIELDS = [
     ("CS", 4, "guest CS at the stall"),
     ("EIP", 8, "guest EIP at the stall"),
@@ -142,10 +134,6 @@ W_FIELDS = [
     ("T", 2, "the ITF's last stage: the loader stage it is sitting in"),
 ]
 
-# (field, width, meaning) for the PRF record, in emission order. Every field is 8 hex digits and
-# free-running, so it is read as a DELTA between two records (2 s apart); the counters and the
-# layout are one module's, src/pc9821/core/pc9821_perf_msg.sv, and check_telemetry_contract.py
-# holds its labels and length to this table.
 PRF_FIELDS = [
     ("CY", 8, "clk_sys cycles between this record and the previous one: the INTERVAL, and the "
               "denominator every other field here is a fraction of. The trigger's window counters "
@@ -237,20 +225,9 @@ PRF_FIELDS = [
               "NOT carry, and it is what separates 'the machine produced a wrong pointer' from "
               "'a legitimate access the software refused': read it WITH PF"),
 ]
-# The clk_sys frequency a capture was taken at. The record carries CY in CYCLES on purpose - the
-# hardware must not assume a clock - so turning a delta into seconds or a rate is the READER's
-# assumption and this decoder states it in its own output rather than applying it silently.
-# 83.333 MHz was the production profile when this default was set; pass --clk-mhz for the build you ran.
-# --clk-mhz=<mhz> overrides it.
 CLK_MHZ_DEFAULT = 83.333
 PRF_START = "PRF "
 
-# (field, width, meaning) for the GFX record, in emission order. Every field is 8 hex digits and
-# free-running, so it is read as a DELTA between two records (2 s apart); the counters and the
-# layout are one module's, src/pc9821/core/pc9821_gfx_msg.sv, and check_telemetry_contract.py
-# holds its labels and length to this table. The first four counters partition the CPU's GVRAM
-# time (pc9821_gvram's dispatch makes the owners mutually exclusive), so they read as one
-# breakdown; DW is the I/O subset of the PRF record's MW, so MW - DW is the memory-only wait.
 GFX_FIELDS = [
     ("GR", 8, "clk_sys cycles the GRCG owned an RMW store: the per-lane walk's whole cost, for "
               "which the CPU is held"),
@@ -274,39 +251,21 @@ GFX_START = "GFX "
 
 ABORT_REASONS = {0x1: "block engine error", 0x2: "read-path validation",
                  0x3: "IDP (geometry mismatch)", 0x4: "READ MULTIPLE unsupported",
-                 0x5: "SET MULTIPLE unsupported", 0x6: "SET FEATURES subcommand",
+                 0x5: "SET MULTIPLE unsupported",
+                 0x6: "SET FEATURES AA (read look-ahead, not claimed by IDENTIFY word 82): "
+                      "error 0x04, status 0x51, as the Xe10's drive answers",
                  0x7: "write-path validation",
                  0x8: "unsupported command, or IDENTIFY PACKET DEVICE (0xA1) to the hard disk "
                       "(a measured abort: error 0x04, status 0x51)",
-                 # pc9821_ata.sv `8'hF8: abort_measured(4'd9);`: architectural, not a fault.
                  0x9: "READ NATIVE MAX ADDRESS (0xF8): the Host Protected Area feature set is "
                       "not claimed, so the command is aborted as the Xe10's drive aborts it "
-                      "(error 0x04, status 0x51)"}
+                      "(error 0x04, status 0x51)",
+                 0xA: "READ SECTORS whose first sector is past the capacity: error 0x10 (IDNF), "
+                      "status 0x51, as the Xe10's drive answers"}
 
 ST_BITS = [("rom_ready", 0), ("ioctl_download", 1), ("cpu_run", 2),
            ("ext_mem_busy", 3), ("load_error", 4)]
 
-# Index 349, the SECOND-TO-LAST byte of the record; index 350 is the LF that ends the line. The
-# watchdog has THREE triggers that emit the identical 351 characters, and this one byte is the
-# only thing in the record that separates them. It is emitted by pc9821_wdg_trigger.sv (through
-# pc9821_system.sv), not by the formatter - and the formatter's own byte there is '?', which is
-# what a capture reads when nothing substituted it.
-#
-# THE THREE STATES, and the reading of P is the one that matters:
-#   W  WEDGED. A request is OUTSTANDING and nothing has COMPLETED for 200 ms. The machine
-#      has stopped making progress and the first uncompleted transaction is where to look.
-#   S  the CPU has stopped ASKING - no request at all for 200 ms. Halted, or a long I/O wait.
-#      Usually healthy: a guest that is thinking looks like this.
-#   P  the 2 s heartbeat, emitted whether or not anything is wrong. ON ITS OWN P SAYS NOTHING
-#      ABOUT PROGRESS. This comment used to say the opposite - "P means the CPU IS issuing
-#      memory requests and is stuck somewhere other than a bus cycle" - and that inference
-#      was WRONG, not merely imprecise. The stall arm used to require `!z_valid`, and a wedge
-#      HOLDS z_valid high, so the arm could not fire on a wedge at all and every capture from
-#      the card read P. P was then read as progress, and the machine's actual stall stayed
-#      hidden for a whole session.
-#
-# The counter resets on COMPLETION and not arrival: the CPU holds the request valid while it
-# waits, so a wedge looks like a request that is always present.
 PATH_MEANING = {
     "W": "WEDGED - a request is outstanding and NOTHING completed for 200 ms; the machine is "
          "stuck, and the first uncompleted transaction is where to look",
@@ -315,32 +274,9 @@ PATH_MEANING = {
     "P": "HEARTBEAT - 2 s elapsed with nobody asking the machine to progress; says NOTHING "
          "about whether it is running, and must not be read as success",
 }
-# The trigger is the record's SECOND-TO-LAST byte, index 349; index 348's field ends in the '='
-# and two digits of T=, so the wire carries "T=1B", then the trigger, then the LF that ends the
-# line. THAT ORDER IS WHY A REGEX DEMANDING THE BYTE IMMEDIATELY AFTER T=<2hex> FINDS IT: the
-# trigger is emitted before the newline, not after it. (In an earlier format the trigger REPLACED the
-# record's last byte, so the byte after the trigger was the next record's 'W' and a capture read
-# through a tty - ICRNL maps CR to LF - showed the trigger glued to the next record's start.)
-# The byte is found by position rather than by a NAME=token because it has no name; the ROM's own
-# byte there is '?', so a capture that shows '?' genuinely cannot say which trigger fired.
-#
-# THE 'T=' MUST BE ANCHORED TO A FIELD BOUNDARY, and this is not cosmetic. Another field is
-# named PIT, so the text 'PIT=50' CONTAINS 'T=50'; searching unanchored for T=<2hex> can match
-# inside it, and then it consumes the next field's first letter as the trigger. PIT is emitted
-# BEFORE the T field that carries the trigger, so search() would take the spurious match first: a
-# machine that is spinning (P) would be decoded as wedged (S), which is the exact inversion this
-# whole diagnostic exists to prevent. Requiring whitespace or the string start before 'T=' makes
-# the match the field and nothing else.
 PATH_RE = re.compile(r"(?:^|\s)T=[0-9A-Fa-f]{2}\s*([WSP?])")
-# A chunk with no complete T=<2hex> field is a capture cut mid-message, not a message whose
-# trigger is missing, and the two must not read the same: the first is our capture being short,
-# the second would be a defect in the formatter.
 STAGE_RE = re.compile(r"(?:^|\s)T=[0-9A-Fa-f]{2}")
 
-# Frames of the 56.42 Hz raster between trigger intervals, for reading the cadence out of
-# vid_frame_cnt when this byte is unavailable. W has no fixed cadence of its own: it is
-# emitted at the stall interval, which is a tenth of P's, but only while a request is stuck,
-# so it repeats rather than settling into a period.
 PATH_CADENCE = {"P": "~113 frames of vid_frame_cnt between samples",
                 "S": "~11 frames of vid_frame_cnt between samples",
                 "W": "~11 frames while a request is stuck, repeating: the stall interval, and "
@@ -420,9 +356,6 @@ def print_prf_derived(cur, prev, gfx, prev_gfx, clk_mhz):
               f"walk; GC/CY = {pct(gc, cy)} of the interval, and it is charged to the CPU")
     else:
         print("    GVRAM walk     no walks in the interval")
-    # The EGC/GRCG operation counts: paired with the graphics record's EG/GR/GT they give
-    # cycles-per-transaction and cycles-per-unit, the split between "many operations" and "long
-    # operations" (the graphics-hold analysis that asked for it is no longer kept in the tree).
     et, eu, gs = (delta(cur, prev, n) or 0 for n in ("ET", "EU", "GS"))
     if et or eu or gs:
         eu_per = ("%.2f" % (eu / et)) if et else "n/a"
@@ -437,11 +370,6 @@ def print_prf_derived(cur, prev, gfx, prev_gfx, clk_mhz):
                   f"EG/EU = {eg / eu:.1f} clk_sys per unit")
         if gs:
             print(f"    GRCG cost      (GR+GT)/GS = {(gr + gt) / gs:.1f} clk_sys per store")
-    # The visible-region pair and the pass gauge. GV/EV are the
-    # graphics record's GR+GT / EG restricted to VISIBLE lines: a visible sprite-store cycle is a
-    # store the beam can overtake, which is the blackout's own definition. PD is a GAUGE - the most
-    # recent frame's sprite pass - and is compared against the 66,462 clk_sys the guest has between
-    # the vblank edge (vline 407) and the next frame's first active line.
     gv, ev = delta(cur, prev, "GV") or 0, delta(cur, prev, "EV") or 0
     if gv or ev:
         print(f"    visible spill  GV {gv:,} + EV {ev:,} LANDED ON VISIBLE LINES = "
@@ -451,10 +379,6 @@ def print_prf_derived(cur, prev, gfx, prev_gfx, clk_mhz):
     if cur.get("PD") is not None:
         print(f"    sprite pass    PD = {cur['PD']:,} clk_sys from the vblank edge to the last GRCG "
               f"store (window from vline 407 = 66,462 clk_sys)")
-    # The page-coincidence probe. PC is the DECISIVE counter: ZERO means every GRCG store
-    # was on the hidden page (correct double-buffering, and the vanish is then on the displayed
-    # page's own read - instrument the GRCG RMW read-vs-write ordering next); NONZERO means the
-    # stores landed on the page the scanout is reading. SP/AP are the two page bits themselves.
     pc = delta(cur, prev, "PC") or 0
     if pc:
         print(f"    page coincid.   PC {pc:,} = {pct(pc, cy)} of the interval: GVRAM STORES LANDED ON "
@@ -471,13 +395,7 @@ def print_prf_derived(cur, prev, gfx, prev_gfx, clk_mhz):
 
 
 def decode(text, clk_mhz=CLK_MHZ_DEFAULT):
-    text = text.replace("\x00", "?")  # an unassigned character index shows up as NUL
-    # FLATTEN THE WHITESPACE, THEN SPLIT ON THE RECORD START MARKER. The stall record is one
-    # line, so the line breaks could frame it - except that the records that follow it (PRF here,
-    # GFX) are lines too, and a terminal-wrapped capture breaks the line at 80
-    # columns wherever it likes. Flattening every whitespace run to one space and splitting on the
-    # start marker makes the framing independent of where the breaks fall: every chunk then holds
-    # one stall record, the records emitted after it, and its own "T=<2hex><trigger>".
+    text = text.replace("\x00", "?")
     flat = re.sub(r"\s+", " ", text)
     msgs = [c for c in re.split(r"(?=W CS=)", flat) if c.strip()]
     if not msgs:
@@ -488,10 +406,6 @@ def decode(text, clk_mhz=CLK_MHZ_DEFAULT):
     prev_gfx = {}
     for msg in msgs:
         joined = msg
-        # A NUL becomes '?' on the way in. The ONE legitimate '?' is the trigger's own placeholder,
-        # which pc9821_system.sv is supposed to overwrite: a '?' anywhere else is a selector arm
-        # that is missing, which emits NUL into the middle of a field and shifts everything after
-        # it. The two must not read the same - the trigger block below reports the placeholder.
         stage = STAGE_RE.search(joined)
         if "?" in joined and joined.index("?") != (stage.end() if stage else -1):
             idx = joined.index("?")
@@ -500,13 +414,7 @@ def decode(text, clk_mhz=CLK_MHZ_DEFAULT):
                   f"an offset into the re-joined lines, not a message character index.)")
         print("=" * 72)
         w = parse_line(joined, W_FIELDS)
-        # THE ORDER IS PART OF THE MAP. A table in emission order only reads a capture correctly
-        # if the record carries the fields in that order, and two reordered fields of the same
-        # width would still pass every width check in the contract. So the labels are required to
-        # appear in the record in the table's order, and the first that does not is named.
         at = [(name, joined.find(" " + name + "=")) for name, _, _ in W_FIELDS]
-        # Only the fields present are compared, table order against record order, so an absent
-        # field does not shift the names reported for the ones after it.
         found = [(n, p) for n, p in at if p >= 0]
         in_record = sorted(found, key=lambda np_: np_[1])
         if found != in_record:
@@ -522,8 +430,6 @@ def decode(text, clk_mhz=CLK_MHZ_DEFAULT):
             flags = ", ".join(n for n, b in ST_BITS if st & (1 << b))
             print(f"        ST bits  : {flags or 'none'}  (RAM-size code = {st >> 5}"
                   f" = {1 << (st >> 5)} MiB)")
-        # ATA is one word {aborts, last command, commands, {4'h0, reason}}, and it is emitted as
-        # ONE field, so its parts are printed from it rather than read as four fields.
         if "ATA" in w:
             cmd = w["ATA"]
             reason = cmd & 0xFF
@@ -533,9 +439,6 @@ def decode(text, clk_mhz=CLK_MHZ_DEFAULT):
             if reason:
                 print(f"      reason {reason} = "
                       f"{ABORT_REASONS.get(reason, 'UNKNOWN - no code has this value')}")
-        # FST/FCM/FRS/FCH: the FDC's own diagnostics. The state byte is split out because
-        # its two halves answer the two different hangs, and the result word because
-        # ST0/ST1 are the failure class a capture must show without arithmetic.
         if "FST" in w:
             fst = w["FST"]
             fcm = w.get("FCM", 0)
@@ -549,8 +452,6 @@ def decode(text, clk_mhz=CLK_MHZ_DEFAULT):
                   f"ST1={frs >> 16 & 0xFF:02X} ST2={frs >> 8 & 0xFF:02X} "
                   f"exec_st0={frs & 0xFF:02X} - 40/04 is a missing sector "
                   f"(ST0 IC0 with ST1 ND), 40/02 a write on the read-only medium")
-        # ALB/ASE: the transfer context. Printed even when zero: a transfer stuck at LBA 0
-        # is a reading, and zero owed with no error is a completed transfer.
         if "ASE" in w:
             ase = w["ASE"]
             alb = w.get("ALB", 0)
@@ -563,16 +464,11 @@ def decode(text, clk_mhz=CLK_MHZ_DEFAULT):
                   "device aborts by design (9 = READ NATIVE MAX, which an OS probe sends)")
         if "U" in w:
             u = w["U"]
-            # PRINTED EVEN WHEN ZERO. The field this replaced skipped zero, on the reasoning that
-            # an unmapped port of 0 meant "never happened" - but zero is a perfectly good reading
-            # of a counter, and a counter stuck at zero is exactly the fault being hunted.
             print(f"  >>> ARTIC counter upper half, which 'in ax,0x5E' returns: 0x{u:04X}")
             print("      it should advance every 65536/307200 = 213 ms. If it is IDENTICAL across")
             print("      messages the counter is NOT running - and the firmware's delay() helper at")
             print("      BANK3:0B2A spins on this value until it reaches a deadline, so a counter")
             print("      that never advances is a loop that never exits.")
-        # IO/DR/IV: the most recent I/O access. Printed even for a zero port, for the same
-        # reason the U block above is: a field stuck at zero is a reading, not an absence.
         if "IO" in w:
             direction = {1: "READ", 2: "WRITE", 0: "none yet"}.get(w.get("DR"), "?")
             print(f"  >>> last I/O port: 0x{w['IO']:04X}  {direction}"
@@ -599,13 +495,6 @@ def decode(text, clk_mhz=CLK_MHZ_DEFAULT):
                 print("      NOTE: P is the heartbeat and is NOT evidence of progress. A wedged "
                       "machine reads P if the capture predates the W path, so check the stage "
                       "and EIP stillness before reading this as health.")
-        # The PRF record follows the stall record on its own line. The counters are free-running,
-        # so the DELTA since the previous record is the interval's cost - which is the number a
-        # reader is after - and it is printed beside the raw value when there is a previous record.
-        # The GFX record is parsed before the PRF block because the PRF derived block reports
-        # the DEVICE part of the wait (GFX's DW) when its record is present. Parsed in every
-        # message, so a GFX line without a PRF line (a capture cut short, an older build) is read,
-        # and a message without one never reuses the previous message's record.
         g = (parse_line(" " + joined.split(GFX_START, 1)[1], GFX_FIELDS)
              if GFX_START in joined else {})
         if PRF_START in joined:
@@ -614,19 +503,12 @@ def decode(text, clk_mhz=CLK_MHZ_DEFAULT):
                 print("  -- PRF line: subsystem performance, free-running counters --")
             for name, _, meaning in PRF_FIELDS:
                 if name in p:
-                    # PD is a per-frame GAUGE (the last sprite pass's wall-clock) and SP/AP are
-                    # live status bits (the two page levels), not free-running counters, so a
-                    # delta across records is not an interval cost and is not printed for them.
                     dtxt = (f"  delta {((p[name] - prev_prf[name]) & 0xFFFF_FFFF)}"
                             if name in prev_prf and name not in ("PD", "SP", "AP") else "")
                     print(f"  {name:<5} = 0x{p[name]:08X} ({p[name]}){dtxt}  {meaning}")
             if p and prev_prf:
                 print_prf_derived(p, prev_prf, g, prev_gfx, clk_mhz)
             prev_prf = p
-        # The GFX record follows the PRF record, and its counters are free-running too, so it is
-        # read the same way: the DELTA since the previous record is the interval's graphics and
-        # stall-split cost. It carries NO field name in common with PRF, so the two parses cannot
-        # collide even though both records are in the same chunk.
         if GFX_START in joined:
             if g:
                 print("  -- GFX line: graphics path + CPU stall split, free-running counters --")

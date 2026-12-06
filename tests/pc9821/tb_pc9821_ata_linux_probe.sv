@@ -1,17 +1,10 @@
-// tb_pc9821_ata_linux_probe - the Linux pc98_ide.c probe against an absent IDE slave.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_ATA_LINUX_PROBE: The Linux/98 IDE driver's probe (pc98_ide.c, pc98ide_init + pc98ide_identify), which boots on the real Xe10, replayed port for port against the REAL pc9821_ata -> pc9821_block_share -> pc9821_block_io stack with the one disk image mounted at bank 0 (the core's fixed position, bank 0's master, so pc98ide_init's own `outb(0, PC98IDE_BANK)` reaches it unchanged): the bank select, SRST through 0x74C, then for unit 0 the 0xE0 select, four alternate-status reads, STATUS neither 0x00 nor 0xFF, IDENTIFY with STATUS non-zero, DRQ and words 60/61 = the image's capacity; and for unit 1 the 0xF0 select, which must read STATUS = ALTSTATUS = 0x00 (ATA-3 r6 s.9.5.1, an absent device 1), so the driver gives the unit up - and an IDENTIFY written anyway must leave STATUS 0x00 with no DRQ and no IRQ (a command for the absent device is not executed), EXECUTE DEVICE DIAGNOSTIC written with device 1 selected is still executed by device 0 (IRQ, ERROR 0x01), and re-selecting 0xE0 must show the master's 0x50 and serve a READ SECTORS of the image's own data. FAIL-FIRST: on ffd1ae9d the absent slave answered 0x50 and IDENTIFY returned the master's page, which is the phantom hdb Linux saw on the MiSTer.
-//
-// Reference: the Linux/98 IDE driver, pc98_ide.c (the driver of a Linux image
-// that boots on the real Xe10 - a software observation of the real machine, rank 2):
-// pc98ide_init "outb(0, PC98IDE_BANK); outb(ATA_CTL_NIEN | ATA_CTL_SRST, PC98IDE_CONTROL);"
-// then pc98ide_identify per unit "outb(ATA_DEV_LBA | (dev->unit << 4), PC98IDE_DEVICE);
-// pc98ide_400ns_delay(); if (inb(PC98IDE_STATUS) == 0 || inb(PC98IDE_STATUS) == 0xff) return
-// -ENODEV; outb(ATA_CMD_IDENTIFY, PC98IDE_COMMAND); if (inb(PC98IDE_STATUS) == 0) return -ENODEV;".
-// The absent-device answer itself is ATA-3 r6 s.9.5.1.
+// TB_PC9821_ATA_LINUX_PROBE: The Linux/98 IDE driver's probe (pc98_ide.c, pc98ide_init + pc98ide_identify), which boots on the real Xe10, replayed port for port against the REAL pc9821_ata -> pc9821_block_share -> pc9821_block_io stack with the one disk image mounted at bank 0 (the core's fixed position, bank 0's master, so pc98ide_init's own `outb(0, PC98IDE_BANK)` reaches it unchanged): the bank select, SRST through 0x74C, then for unit 0 the 0xE0 select, four alternate-status reads, STATUS neither 0x00 nor 0xFF, IDENTIFY with STATUS non-zero, DRQ and words 60/61 = the image's capacity; and for unit 1 the 0xF0 select, which must read STATUS = ALTSTATUS = 0x00 (ATA-3 r6 s.9.5.1, an absent device 1), so the driver gives the unit up - and an IDENTIFY written anyway must leave STATUS 0x00 with no DRQ and no IRQ (a command for the absent device is not executed), EXECUTE DEVICE DIAGNOSTIC written with device 1 selected is still executed by device 0 (IRQ; ERROR reads 0x0E while device 1 stays selected, as the Xe10's docs/probes/XAUTO-XE10-IDEK.TXT UNIT1 row, and 0x01 once device 0 is), and re-selecting 0xE0 must show the master's 0x50 and serve a READ SECTORS of the image's own data. FAIL-FIRST: on ffd1ae9d the absent slave answered 0x50 and IDENTIFY returned the master's page, which is the phantom hdb Linux saw on the MiSTer.
+
+// Reference: Linux/98 pc98_ide.c pc98ide_init/pc98ide_identify (a Linux image that boots on the real Xe10); absent device: ATA-3 r6 s.9.5.1.
 // ==== DUT ====
 
 module tb_pc9821_ata_linux_probe;
@@ -40,16 +33,14 @@ module tb_pc9821_ata_linux_probe;
   wire [5:0]  a_blk;
   wire a_rd, a_wr;
   wire [15:0] a_din;
-  // The host model below still has a second image's leg; nothing drives it any more.
   wire [31:0] d_lba = 32'd0;
   wire [5:0]  d_blk = 6'd0;
   wire d_rd = 1'b0, d_wr = 1'b0;
   wire [15:0] d_din = 16'd0;
 
-  // Image sizes in sectors. Different, so a capacity answered from the wrong slot is visible.
-  localparam [7:0] BANK = 8'h00;   // pc98ide_init's own outb(0, PC98IDE_BANK): the disk is bank 0's master
-  localparam [31:0] CAP_A = 32'd20160;   // 20 cylinders of 16*63
-  localparam [31:0] CAP_D = 32'd5040;    //  5 cylinders of 16*63
+  localparam [7:0] BANK = 8'h00;
+  localparam [31:0] CAP_A = 32'd20160;
+  localparam [31:0] CAP_D = 32'd5040;
 
   reg a_mount = 0, d_mount = 0;
   reg [63:0] a_size = {32'd0, CAP_A} * 64'd512;
@@ -98,9 +89,6 @@ module tb_pc9821_ata_linux_probe;
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
-  // ==== the two images ====
-  // Each image's content is a function of (slot, lba, word), so the bytes a read returns name
-  // the image they came from. Writes land in a per-slot overlay the host model keeps.
   function automatic [15:0] img_word(input integer slot, input [31:0] lba, input [7:0] w);
     begin
       img_word = (slot == 0) ? {lba[7:0] ^ w, lba[15:8] ^ 8'h3C}
@@ -122,7 +110,7 @@ module tb_pc9821_ata_linux_probe;
   integer a_rd_reqs = 0, d_rd_reqs = 0, a_wr_reqs = 0, d_wr_reqs = 0;
   integer hi, hk, hslot;
   reg [31:0] h_lba;
-  reg [2:0] h_state = 0;   // 0 idle, 1 read stream, 2 write stream
+  reg [2:0] h_state = 0;
   always @(negedge clk) begin
     sd_buff_wr = 0;
     case (h_state)
@@ -169,7 +157,6 @@ module tb_pc9821_ata_linux_probe;
   end
 
   // ==== CHECKS ====
-  // The guest: port-level task-file accesses, and the named S1..S6 cases below.
   task automatic fail(input [8*120-1:0] m);
     begin
       $display("  FAIL: %0s @ %0t", m, $time);
@@ -214,15 +201,13 @@ module tb_pc9821_ata_linux_probe;
     end
   endtask
 
-  // The bank the one disk answers at (bank 0, the core's fixed layout).
   task automatic select(input dev, input [3:0] lba_hi);
     begin
       tf_write(16'h0432, BANK);
-      tf_write(16'h064C, {4'b1110, lba_hi});        // LBA mode, master
+      tf_write(16'h064C, {4'b1110, lba_hi});
     end
   endtask
 
-  // IDENTIFY the selected drive and return the words this bench checks.
   reg [15:0] id_w [0:255];
   task automatic identify(input [8*24-1:0] who);
     reg [7:0] st;
@@ -237,8 +222,6 @@ module tb_pc9821_ata_linux_probe;
     end
   endtask
 
-  // READ SECTORS (LBA) of `count` sectors from the selected drive, checked word by word
-  // against image `slot`.
   task automatic read_check(input integer slot, input [31:0] lba, input [7:0] count,
                             input [8*40-1:0] what);
     reg [7:0] st;
@@ -292,14 +275,12 @@ module tb_pc9821_ata_linux_probe;
     rst_n = 1;
     repeat (400) @(negedge clk);
 
-    // pc98ide_init: the bank, then SRST with nIEN held, then nIEN alone.
     tf_write(16'h0432, BANK);
     tf_write(16'h074C, 8'h06);
     repeat (50) @(negedge clk);
     tf_write(16'h074C, 8'h02);
     repeat (400) @(negedge clk);
 
-    // ---- L1: unit 0 (0xE0) is found and identified ----
     wait_not_busy(st);
     tf_write(16'h064C, 8'hE0);
     for (i = 0; i < 4; i = i + 1) tf_read(16'h074C, st);
@@ -313,7 +294,6 @@ module tb_pc9821_ata_linux_probe;
     for (i = 0; i < 256; i = i + 1) begin read_word(w); id_w[i] = w; end
     if ({id_w[61], id_w[60]} !== CAP_A) fail("L1 unit 0 words 60/61 are not the image's capacity");
 
-    // ---- L2: unit 1 (0xF0) is ABSENT: STATUS and ALTSTATUS read 0x00 ----
     wait_not_busy(st);
     tf_write(16'h064C, 8'hF0);
     for (i = 0; i < 4; i = i + 1) tf_read(16'h074C, st2);
@@ -321,9 +301,6 @@ module tb_pc9821_ata_linux_probe;
     if (st !== 8'h00) fail("L2 an absent device 1 did not read STATUS 0x00 (the driver registers a phantom unit)");
     if (st2 !== 8'h00) fail("L2 an absent device 1 did not read ALTSTATUS 0x00");
 
-    // ---- L3: a command for the absent device is not executed ----
-    // nIEN is cleared for the command, so an executed IDENTIFY's interrupt would reach the
-    // line (with nIEN set the "no interrupt" half could never fail), then set again.
     tf_write(16'h074C, 8'h00);
     k = irqs;
     tf_write(16'h064E, 8'hEC);
@@ -334,20 +311,20 @@ module tb_pc9821_ata_linux_probe;
     if (ata.xfer_state != 3'd0) fail("L3 IDENTIFY to the absent device 1 started a data phase");
     tf_write(16'h074C, 8'h02);
 
-    // ---- L4: EXECUTE DEVICE DIAGNOSTIC is device 0's for the pair, whoever is selected ----
     k = irqs;
-    tf_write(16'h074C, 8'h00);         // interrupts enabled for this case
+    tf_write(16'h074C, 8'h00);
     tf_write(16'h064E, 8'h90);
     repeat (50) @(negedge clk);
     if (irqs == k) fail("L4 EXECUTE DEVICE DIAGNOSTIC with device 1 selected was not executed");
     tf_read(16'h0642, st);
-    if (st !== 8'h01) fail("L4 EXECUTE DEVICE DIAGNOSTIC did not leave ERROR 0x01 (device 0 passed, device 1 absent)");
+    if (st !== 8'h0E) fail("L4 ERROR with the absent device 1 selected does not read the Xe10's 0x0E");
     tf_write(16'h074C, 8'h02);
 
-    // ---- L5: re-selecting device 0 restores the master, data intact ----
     tf_write(16'h064C, 8'hE0);
     tf_read(16'h064E, st);
     if (st !== 8'h50) fail("L5 re-selecting device 0 does not read the master's 0x50");
+    tf_read(16'h0642, st);
+    if (st !== 8'h01) fail("L4 EXECUTE DEVICE DIAGNOSTIC did not leave ERROR 0x01 (device 0 passed, device 1 absent)");
     tf_write(16'h0432, BANK);
     read_check(0, 32'd100, 8'd2, "L5 the master LBA 100..101");
 

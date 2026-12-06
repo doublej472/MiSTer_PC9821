@@ -25,6 +25,7 @@ module jtopna (
     output  [17:0]  adpcm_addr,
     output          adpcm_roe,
     input   [7:0]   adpcm_din,
+    input           adpcm_rdy,    // LOCAL CHANGE (PC-98 core, ADPCM-B RAM ready): high once adpcm_din holds the read's byte; see jt08_adpcm_drvB.v
     output          adpcm_wr,
     output  [7:0]   adpcm_dout,
     // Output
@@ -41,9 +42,6 @@ module jtopna (
     input           rhythm_we,
     input   [11:0]  rhythm_waddr,
     input   [15:0]  rhythm_wdata,
-    // LOCAL CHANGE (B-4, this repository): 0xA460 bit 0 dropping switches the
-    // FM to NP2kai's 3-channel mono configuration (cbus/board86.c:79-94).
-    input           ch3_mono,
     // LOCAL CHANGE (flag-reset seam, this repository): the board glue's timer flag
     // reset, a one-clk pulse per flag ([0] timer A, [1] timer B) on the guest's data
     // write that resets it (0x27 bit 4/5, or 0x110 bit 7). The chip resets the flag at
@@ -59,7 +57,10 @@ module jtopna (
     // The same seam's timer registers (0x24-0x26, 0x27 bits 3-0) as the glue latched them
     // at the guest's write: {value_A[9:0], value_B[7:0], enable B, enable A, load B,
     // load A}; see jt12_top.v.
-    input   [21:0]  host_tmr
+    input   [21:0]  host_tmr,
+    // The same seam's register 0x29 bits 4-0 (the IRQ enables) as the glue applies them
+    // from the guest's write; see jt12_top.v.
+    input   [4:0]   host_irq_mask
 );
 
 // ADPCM-A
@@ -117,6 +118,7 @@ jt08 u_jt08(
     .adpcmb_addr    ( adpcmb_addr  ),
     .adpcmb_roe_n   ( adpcmb_roe_n ),
     .adpcmb_din     ( adpcm_din    ),
+    .adpcmb_rdy     ( adpcm_rdy    ),   // LOCAL CHANGE (PC-98 core, ADPCM-B RAM ready)
     .adpcmb_wr_n    ( adpcmb_wr_n  ),
     .adpcmb_dout    ( adpcm_dout   ),
     // Separated output
@@ -125,9 +127,9 @@ jt08 u_jt08(
     .psg_C          (              ),
     .fm_snd_left    ( fm_snd_left  ),
     .fm_snd_right   ( fm_snd_right ),
-    .ch3_mono       ( ch3_mono     ),
     .host_clr_tmr   ( host_clr_tmr ),   // LOCAL CHANGE (flag-reset seam)
     .host_tmr       ( host_tmr     ),   // LOCAL CHANGE (flag-reset seam)
+    .host_irq_mask  ( host_irq_mask ),  // LOCAL CHANGE (flag-reset seam)
     // Sound output
     .psg_snd        ( psg_snd      ),
     .snd_left       (              ),

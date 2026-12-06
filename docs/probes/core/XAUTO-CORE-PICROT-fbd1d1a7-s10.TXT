@@ -1,0 +1,19 @@
+PICROT v1: OCW2 80h and the master 8259's priority pointer (IR0 = INT 08h vs IR2 = INT 0Ah)
+STATE imr=7D isr=00 irr=01 pit0st=B0 periodic=00
+ROW R0  tr=01 irr=05 order= 08 0A n=02 pre=FF tmo=00
+ROW R0  tr=02 irr=85 order= 08 0A n=02 pre=FF tmo=00
+ROW R0  tr=03 irr=05 order= 08 0A n=02 pre=FF tmo=00
+ROW RA  tr=01 irr=05 order= 08 0A n=02 pre=FF tmo=00
+ROW RA  tr=02 irr=05 order= 08 0A n=02 pre=FF tmo=00
+ROW RA  tr=03 irr=05 order= 08 0A n=02 pre=FF tmo=00
+ROW RB  tr=01 irr=85 order= 0A 08 n=02 pre=01 tmo=00
+ROW RB  tr=02 irr=05 order= 0A 08 n=02 pre=01 tmo=00
+ROW RB  tr=03 irr=85 order= 0A 08 n=02 pre=01 tmo=00
+ROW RC0 tr=01 irr=05 order= 0A 08 n=02 pre=FF tmo=00
+ROW RC0 tr=02 irr=05 order= 0A 08 n=02 pre=FF tmo=00
+ROW RC0 tr=03 irr=05 order= 0A 08 n=02 pre=FF tmo=00
+ROW RC  tr=01 irr=05 order= 0A 08 n=02 pre=FF tmo=00
+ROW RC  tr=02 irr=85 order= 0A 08 n=02 pre=FF tmo=00
+ROW RC  tr=03 irr=05 order= 0A 08 n=02 pre=FF tmo=00
+RESTORE IMR was=7D now=7D vectors OK
+PICROT DONE

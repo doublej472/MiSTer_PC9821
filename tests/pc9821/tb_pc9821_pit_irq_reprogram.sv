@@ -2,25 +2,14 @@
 
 // ==== WHAT THIS PROVES ====
 // An UNMASKED IRQ0 request that the PIT withdraws before it is acknowledged is not delivered: reprogramming channel 0 to mode 0 (OUT falls) clears master IRR bit 0 whether IRQ0 is masked or not, so a timer handler that re-arms mode 3 and then mode 0 inside its own tick (Might and Magic III's NEC26K/Roland driver over the BIOS INT 1Ch interval timer) does not loop on a phantom IRQ0. Expected from NP2kai's channel-0 write clearing master IRR0 (io/pit.c:378 after a complete count, :470-471 on a mode-set control word) and from the real Xe10's IRR following the OUT pin (docs/probes/IRQWD.TXT; the 8259's IRR sits upstream of the IMR, so the mask does not change it). FAIL-FIRST: the masked-only withdraw left the request latched and delivered it 1 clk after the EOI. The positive control delivers exactly one IRQ0 (vector 0x08) at the new count's terminal count.
-//
-// ---- where the expectation comes from ----
-//   NP2kai io/pit.c pit_o71 (`pic.pi[0].irr &= (~1);` once the count is
-//     complete) and pit_o77 (`if (chnum == 0) { ... pic.pi[0].irr &= (~1);`).
-//     NP2kai also clears on a counter LATCH command; the Xe10 does not
-//     (pit_irq_clear's waiver, docs/probes/IRQWD.TXT), and a latch does not
-//     move OUT, so this bench issues no latch.
-//   docs/probes/IRQWD.TXT - masked IRR bit 0 follows OUT (2826 falls / 2826
-//     rises): the request is the OUT level, not a sticky latch.
-//   The sequence is the one the userdisk run of Might and Magic III logs at
-//   ~175M cycles: BIOS fd80:05E6 `out 77h,36h / 71h,00h / 71h,60h`, unmask,
-//   then the driver's `out 77h,20h / 71h,80h`.
+// NP2kai also clears IRR0 on a counter latch command; the Xe10 does not (docs/probes/IRQWD.TXT), so no latch is issued here.
 
 `default_nettype none
 
 module tb_pc9821_pit_irq_reprogram;
 
   reg clk = 0;
-  always #10 clk = ~clk;                 // 50 MHz, the shipped SYS_FREQ
+  always #10 clk = ~clk;
   reg reset_n = 0;
 
   reg  io_wr = 0, io_rd = 0;
@@ -97,7 +86,6 @@ module tb_pc9821_pit_irq_reprogram;
     end
   endtask
 
-  // One x86 acknowledge is two INTA assertions, as the bridge's state machine needs.
   task automatic one_inta;
     integer inta_guard;
     begin
@@ -113,7 +101,6 @@ module tb_pc9821_pit_irq_reprogram;
     end
   endtask
 
-  // Wait for IRQ0 to reach the CPU, acknowledge it, EOI, and return the vector.
   task automatic service_irq(output [7:0] vec, output bit ok);
     integer guard;
     begin
@@ -124,7 +111,7 @@ module tb_pc9821_pit_irq_reprogram;
       if (ok) begin
         one_inta(); one_inta();
         vec = cpu_inta_din[7:0];
-        write_port(16'h0000, 8'h20);       // master non-specific EOI
+        write_port(16'h0000, 8'h20);
         repeat (4) @(posedge clk);
       end
     end
@@ -140,24 +127,21 @@ module tb_pc9821_pit_irq_reprogram;
     reset_n = 1;
 
     reset_all();
-    init_master(8'hFF);                    // IRQ0 masked while the request is raised
-    // ch0 mode 0, MSB only, a long count: OUT is low and stays low
+    init_master(8'hFF);
     write_port(16'h0077, 8'h20);
     write_port(16'h0071, 8'h80);
     repeat (20) @(posedge clk);
     if (dbg_irr[0] !== 1'b0) fail("IRR0 set by a mode-0 load (OUT is low)");
 
-    // the BIOS INT 1Ch AH=03h re-arm: mode 3 raises OUT -> a rising edge -> IRR0
     write_port(16'h0077, 8'h36);
     write_port(16'h0071, 8'h00);
     write_port(16'h0071, 8'h60);
     repeat (4) @(posedge clk);
     if (dbg_irr[0] !== 1'b1) fail("the mode-3 control word's rising OUT did not request IRQ0");
-    write_port(16'h0002, 8'hFE);            // unmask IRQ0 (the CPU has IF=0: no acknowledge)
+    write_port(16'h0002, 8'hFE);
 
-    // the driver's own re-arm: mode 0 again, OUT falls -> the request is withdrawn
     write_port(16'h0077, 8'h20);
-    write_port(16'h0071, 8'h01);            // MSB only: count 0x0100 (~5.2k clk_sys)
+    write_port(16'h0071, 8'h01);
     repeat (4) @(posedge clk);
     if (dbg_irr[0] !== 1'b0)
       fail("unmasked IRR0 survived the channel-0 reprogram (NP2kai pit.c:470-471 clears it)");
@@ -166,7 +150,6 @@ module tb_pc9821_pit_irq_reprogram;
       fail("INTR still asserted for the withdrawn IRQ0");
     else $display("ok       intr_dropped");
 
-    // no IRQ0 before the new count's terminal count (256 PIT ticks ~ 5.2k clk at 50 MHz)
     begin
       integer i, early;
       early = 0;
@@ -178,7 +161,6 @@ module tb_pc9821_pit_irq_reprogram;
       else $display("ok       no_phantom_tick");
     end
 
-    // positive control: the terminal count delivers exactly one IRQ0, vector 0x08
     service_irq(rv, iok);
     if (!iok) fail("the mode-0 terminal count did not deliver IRQ0");
     else if (rv !== 8'h08) fail("IRQ0 vector not 0x08");
@@ -202,9 +184,6 @@ module tb_pc9821_pit_irq_reprogram;
     else $fatal(1, "TB_PC9821_PIT_IRQ_REPROGRAM: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog: the run takes well under 1 ms of simulated time, so a stalled
-  // INTA bridge or a frozen OUT0 ends here with a named failure, not at the runner's
-  // wall-clock timeout.
   initial begin
     #20_000_000;
     $fatal(1, "TB_PC9821_PIT_IRQ_REPROGRAM: FAIL (watchdog)");

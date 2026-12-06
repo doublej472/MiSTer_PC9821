@@ -1,19 +1,14 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_MPU_HCLK: The MPU-PC98's clock-to-host (0xFD) rate dither is the card's FOUR-phase one: run as the XE10Z /MPU probe runs it (0xFF, then for each 0xE7 follow byte 04..0B: 0xE7 v, 0x95, 33 consecutive 0xFD messages timed, 0x94), each row's 32 intervals, in stepclocks, are q = v >> 2 plus a 4-periodic extra-clock pattern that is a rotation of the Xe10's own row (docs/probes/XE10Z-XE10.TXT:223-230: 0000, 1000, 0101, 0111, 0000, 0100, 1010, 1011 for v = 04..0B), so each row's mean is the card's q + f/4 - FAIL-FIRST, the core's 3-bit phase gave an eight-phase dither (1000 0000 at v = 05, a mean of q + f/8) that is no rotation of the card's row. Where the rotation starts at each row is not asserted (the capture does not settle it, todo item 200).
-//
-// The DUT runs at SYS_CLOCK_HZ = 2 MHz, so one stepclock (SYS_CLOCK_HZ / 200, the 5 ms of tempo
-// 100 / timebase 120) is 10_000 clk and a row costs at most 33 x 3 stepclocks. The interval
-// between two 0xFD arrivals is rounded to whole stepclocks, as xe10z_decode.py rounds the card's
-// ARTIC intervals to whole internal clocks (one clock = 1524 ticks there, the v = 04 median).
+// TB_PC9821_MPU_HCLK: The MPU-PC98's clock-to-host (0xFD) rate dither is the card's FOUR-phase one: run as the XE10Z /MPU probe runs it (0xFF, then for each 0xE7 follow byte 04..0B: 0xE7 v, 0x95, 33 consecutive 0xFD messages timed, 0x94), each row's 32 intervals, in stepclocks, are q = v >> 2 plus a 4-periodic extra-clock pattern that is a rotation of the Xe10's own row (docs/probes/XE10Z-XE10.TXT:223-230: 0000, 1000, 0101, 0111, 0000, 0100, 1010, 1011 for v = 04..0B), so each row's mean is the card's q + f/4 - FAIL-FIRST, the core's 3-bit phase gave an eight-phase dither (1000 0000 at v = 05, a mean of q + f/8) that is no rotation of the card's row. Where the rotation starts at each row is not asserted (the capture does not settle it, todo item 174).
 
 module tb_pc9821_mpu_hclk;
 
   // ==== DUT ====
   localparam integer SYS_HZ = 2_000_000;
-  localparam integer STEP   = SYS_HZ / 200;       // one stepclock, in clk
-  localparam integer NFD    = 33;                 // the probe's FD stamps per rate: 32 intervals
+  localparam integer STEP   = SYS_HZ / 200;
+  localparam integer NFD    = 33;
 
   reg         clk = 1'b0;
   reg         reset = 1'b1;
@@ -40,21 +35,19 @@ module tb_pc9821_mpu_hclk;
   // 0BF3,...` = 1,2,1,2 clocks -> 0,1,0,1. Bit i of the nibble is the extra at interval i.
   function automatic [3:0] card_row(input [3:0] v);
     case (v)
-      4'h4: card_row = 4'b0000;   // 0000
-      4'h5: card_row = 4'b0001;   // 1000
-      4'h6: card_row = 4'b1010;   // 0101
-      4'h7: card_row = 4'b1110;   // 0111
-      4'h8: card_row = 4'b0000;   // 0000
-      4'h9: card_row = 4'b0010;   // 0100
-      4'hA: card_row = 4'b0101;   // 1010
-      4'hB: card_row = 4'b1101;   // 1011
+      4'h4: card_row = 4'b0000;
+      4'h5: card_row = 4'b0001;
+      4'h6: card_row = 4'b1010;
+      4'h7: card_row = 4'b1110;
+      4'h8: card_row = 4'b0000;
+      4'h9: card_row = 4'b0010;
+      4'hA: card_row = 4'b0101;
+      4'hB: card_row = 4'b1101;
       default: card_row = 4'b0000;
     endcase
   endfunction
 
   // ==== STIMULUS ====
-  // The bus strobes as pc9821_iobus presents them (one clk, driven from the negedge), as
-  // tb_pc9821_mpu does.
   task automatic bus_wr(input [15:0] a, input [7:0] b);
     begin
       @(negedge clk);
@@ -78,7 +71,6 @@ module tb_pc9821_mpu_hclk;
   integer cyc = 0;
   always @(posedge clk) cyc <= cyc + 1;
 
-  // Read the response queue until it stays empty for 1000 clk (the probe's mpu_drain).
   task automatic drain;
     reg [7:0] st, b;
     integer quiet;
@@ -92,7 +84,6 @@ module tb_pc9821_mpu_hclk;
     end
   endtask
 
-  // A command and its ACK (the probe's mpu_cmd).
   task automatic mpu_cmd(input [7:0] c);
     reg [7:0] st, b;
     integer n;
@@ -130,13 +121,13 @@ module tb_pc9821_mpu_hclk;
     reset = 1'b0;
     repeat (5) @(posedge clk);
     drain;
-    mpu_cmd(8'hFF);                               // reset: tempo 100, timebase 120
+    mpu_cmd(8'hFF);
     drain;
     for (v = 4; v < 12; v = v + 1) begin
       drain;
       mpu_cmd(8'hE7);
       bus_wr(16'hE0D0, v[7:0]);
-      mpu_cmd(8'h95);                             // clock to host ON
+      mpu_cmd(8'h95);
       n = 0;
       guard = 0;
       while (n < NFD && guard < NFD * 4 * STEP) begin
@@ -148,7 +139,7 @@ module tb_pc9821_mpu_hclk;
         end
       end
       chk(n == NFD, "fewer than 33 0xFD messages in a row");
-      mpu_cmd(8'h94);                             // clock to host OFF
+      mpu_cmd(8'h94);
       q   = v >> 2;
       row = card_row(v[3:0]);
       sum = 0;
@@ -156,7 +147,6 @@ module tb_pc9821_mpu_hclk;
         kint[i] = (stamp[i + 1] - stamp[i] + STEP / 2) / STEP;
         sum = sum + kint[i];
       end
-      // A rotation of the card's row: some s for which every interval is q + row[(i + s) & 3].
       any_ok = 1'b0;
       for (s = 0; s < 4; s = s + 1) begin
         rot_ok = 1'b1;
@@ -168,7 +158,6 @@ module tb_pc9821_mpu_hclk;
                kint[0], kint[1], kint[2], kint[3], kint[4], kint[5], kint[6], kint[7],
                any_ok ? "card row" : "NOT the card's row");
       chk(any_ok, "a row's intervals are not a rotation of the Xe10's 4-phase row");
-      // The mean: 32 intervals of q + f/4 are 32q + 8f stepclocks.
       chk(sum == 32 * q + 8 * (v & 3), "a row's mean is not the card's q + f/4");
       drain;
     end

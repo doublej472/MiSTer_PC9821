@@ -50,6 +50,7 @@
 // against a twin that was explicitly programmed 0xBF, plus the 0xBF read-back.
 // The gate is exercised at the tone's FASTEST period and MAX amplitude, which is
 // the loudest a never-writing guest can be.
+//
 
 `timescale 1ns / 1ps
 
@@ -59,8 +60,6 @@ module tb_pc9821_opna_ssg_powon;
   always #5 clk = ~clk;
   reg rst_n = 0;
 
-  // Two identical chips: A is NEVER written at register 7 (it must power up at
-  // the reference's mixer), B is explicitly programmed 0xBF (the reference).
   reg  [3:0] addr = 4'd0;
   reg        cs_a = 1'b1, cs_b = 1'b1, wr_n = 1'b1;
   reg  [7:0] din = 8'd0;
@@ -93,8 +92,6 @@ module tb_pc9821_opna_ssg_powon;
     end
   endtask
 
-  // One write; `both` selects which chip's chip-select is low (the reference-
-  // state write 0xBF must reach chip B only - chip A is the never-written one).
   task wr(input [3:0] a, input [7:0] d, input both);
     begin
       @(negedge clk);
@@ -106,8 +103,6 @@ module tb_pc9821_opna_ssg_powon;
     end
   endtask
 
-  // Register read-back: jt49's dout presents regarray[addr] & the read mask
-  // every clk (the vendored core registers the read unconditionally).
   task check_reg(input [3:0] a, input [7:0] want, input [8*110-1:0] what);
     begin
       addr = a;
@@ -134,15 +129,11 @@ module tb_pc9821_opna_ssg_powon;
     // the capture and this chip-side seed stays NP2kai's 0xBF (see the header).
     check_reg(4'h7, 8'hBF, "SSG reg 7 power-on read-back");
 
-    // (2) The first SSG use without a reg-7 write: fastest tone A, amplitude A
-    // maximum - and NEVER register 7 on either chip except B's one explicit
-    // power-on-equivalent write.
-    wr(4'h7, 8'hBF, 1'b0);    // chip B's reference state ONLY (A keeps its power-on)
-    wr(4'h0, 8'h01, 1'b1);    // tone A period low = fastest
-    wr(4'h1, 8'h00, 1'b1);    // tone A period high
-    wr(4'h8, 8'h0F, 1'b1);    // amplitude A = maximum, fixed level (no envelope)
+    wr(4'h7, 8'hBF, 1'b0);
+    wr(4'h0, 8'h01, 1'b1);
+    wr(4'h1, 8'h00, 1'b1);
+    wr(4'h8, 8'h0F, 1'b1);
 
-    // Let the tone/noise/divider pipelines settle, then compare the streams.
     repeat (200) @(negedge clk);
     mismatches = 0;
     for (i = 0; i < 2000; i = i + 1) begin
@@ -154,7 +145,6 @@ module tb_pc9821_opna_ssg_powon;
       errors = errors + 1;
     end
 
-    // (3) And the state is still the reference's after the run.
     check_reg(4'h7, 8'hBF, "SSG reg 7 after the run");
 
     // ==== VERDICT ====

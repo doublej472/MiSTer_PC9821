@@ -2,11 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_DBG_TRACE_DEEP: The CPU debug instrument's PC trigger (pc9821_dbg_cpu TRIG_KIND 1, build_profile.py --dbg-trig pc:CS:EIP) matches a virtual-8086 code address by its segment value (pc:FD80:1A82 fires on the issue at FD80:00001A82 and not on 0028:00001A82, FD81:00001A82, 7D80:00001A82, FD80:00001A83 or FD80:00011A82), and a 2^12-entry ring (TRACE_AW 12, build_profile.py --dbg-trace-aw 12) in the last-occurrence mode with POST 4095 dumps the capture of the LAST match: exactly 4096 entries, indices 0..4095, the matching issue first and the 4095 issues after it in order, then one trigger record marked last naming FD80:1A82.
-//
-// WHY THIS EXISTS. Captures of the Windows 95 720 KB floppy hang (docs/user/dos-windows.md "Windows 95") trigger
-// on the System VM's real-mode INT 1Bh entry (FD80:1A82, a V86 address) and need 4095 issues
-// after a trigger, which the default 2^9 ring cannot hold. Every expected value below is computed from the STIMULUS (the issues this bench
-// drove), never from the DUT.
 
 `default_nettype none
 
@@ -24,10 +19,8 @@ module tb_pc9821_dbg_trace_deep;
   localparam integer NI = 2;
   wire [NI-1:0] lw;
   wire [7:0]    lb [0:NI-1];
-  wire [NI-1:0] acc = lw;            // the UART always takes the byte
+  wire [NI-1:0] acc = lw;
 
-  // J: pc:FD80:1A82, the last occurrence after 1000 quiet ms (10,000 clocks), POST 4095, a 2^12 ring
-  // K: pc:FD80:1A82, the first occurrence, POST 2, a 16-entry ring
   `define DTD_PORTS(n) (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(32'h0), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(1'b0), \
         .cpu_intr(1'b0), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(1'b0), .inta_vec(8'h00), \
         .vsync_irq(1'b0), .io_wr(1'b0), .io_rd(1'b0), .io_addr(16'h0), .imr(8'h0), .irr(8'h0), .isr(8'h0), \
@@ -60,7 +53,6 @@ module tb_pc9821_dbg_trace_deep;
     ncap[ci] = ncap[ci] + 1;
   end
 
-  // every issue is remembered by number, so a dump is checked against what was driven
   localparam integer MAXI = 12000;
   reg [15:0] i_cs [0:MAXI-1];
   reg [31:0] i_eip [0:MAXI-1];
@@ -82,8 +74,6 @@ module tb_pc9821_dbg_trace_deep;
       iss_n = iss_n + 1;
     end
   endtask
-  // n ring-0 issues (0028:C000xxxx) or n V86 issues inside the ROM segment that never hit the
-  // trigger's offset (FD80:8000-FFFF; the trigger's 0x1A82 has bit 15 clear)
   task automatic ring0(input integer n);
     integer k;
     begin for (k = 0; k < n; k = k + 1) do_issue(16'h0028, 32'hC000_0000 + iss_n, 1'b0); end
@@ -103,8 +93,6 @@ module tb_pc9821_dbg_trace_deep;
   function automatic [15:0] f16(input integer d, input integer o);
     f16 = {cap[d][o], cap[d][o+1]};
   endfunction
-  // DUT d's capture must be `depth` 0x43 entries naming issues first..first+depth-1 in order
-  // (index 0..depth-1), then one 0x44 record with the given stage byte, address and data.
   task automatic check_dump(input integer d, input string who, input integer depth, input integer first,
                             input [7:0] stage, input [31:0] taddr, input [31:0] tdata);
     integer i, l, ntrc, ntrg, n;
@@ -145,8 +133,6 @@ module tb_pc9821_dbg_trace_deep;
   integer m1, m2, last_n;
   initial begin
     tick(6);
-    // ---- the near misses: same offset in ring 0, a neighbouring segment, a segment differing only
-    // in bit 15, the next offset, and EIP bits above 15 set ----
     ring0(40);
     do_issue(16'h0028, 32'h0000_1A82, 1'b0);
     v86(3);
@@ -157,23 +143,19 @@ module tb_pc9821_dbg_trace_deep;
     v86(5);
     tick(50);
     if (ncap[1] != 0) fail("K: the PC trigger fired on an issue that is not FD80:00001A82");
-    // ---- match 1 (K's trigger; J's first candidate), then more than a ring of issues ----
     ring0(10);
     m1 = iss_n;
     do_issue(16'hFD80, 32'h0000_1A82, 1'b1);
     v86(4200);
     tick(50);
-    // K: its 16 issues ending with the second POST issue
     check_dump(1, "K first occurrence (V86)", 16, m1 + 3 - 16, 8'h01, 32'h0000_1A82, 32'h0000_FD80);
     if (ncap[0] != 0) fail("J: dumped while matches were less than its quiet period apart");
-    // ---- match 2: J's capture is the LAST one, 4096 entries from the match ----
     ring0(30);
     m2 = iss_n;
     do_issue(16'hFD80, 32'h0000_1A82, 1'b1);
     v86(4300);
     ring0(100);
-    tick(11_000);                    // past the 1000 ms quiet period
-    // the dump drains (4097 records, about two clocks a byte): wait until the capture stops growing
+    tick(11_000);
     last_n = -1;
     while (ncap[0] != last_n) begin last_n = ncap[0]; tick(2_000); end
     check_dump(0, "J last occurrence, 2^12 ring, POST 4095", 4096, m2, 8'h05, 32'h0000_1A82, 32'h0000_FD80);

@@ -1,19 +1,10 @@
 #!/usr/bin/env python3
 """Hold the frozen equivalence references in tests/pc9821/ to the revision each was copied from.
 
-An equivalence bench (tb_pc9821_<x>_equiv) proves a rewritten module against a copy of the module
-as it was before the rewrite. Such a copy proves "the same as then", which is only true while the
-copy IS what it was then. A FROZEN copy below must carry exactly the code of its source file at
-its revision: comments, whitespace and the text inside string literals (message wording) may
-differ, the declared module name is renamed, and nothing else may change. A code edit to a frozen
-copy fails here, so an edit that quietly turns "the old design" into something else is seen.
-
-A LOCKSTEP copy is different by design: a deliberate behaviour change to the shipped module is
-mirrored into it in the same commit, so the pair stays comparable (its header says which changes).
-There is no revision to compare it with; it is listed so every *_ref.sv is accounted for.
-
-The comparison needs the revisions, which a squashed release does not carry: a missing revision
-is a loud SKIP (exit 2), never a pass.
+A FROZEN copy must carry exactly the code of its source file at its revision: comments, whitespace
+and string-literal text may differ, the module name is renamed, nothing else. A LOCKSTEP copy is
+mirrored by hand and is only listed so every *_ref.sv is accounted for. A missing revision is a
+loud SKIP (exit 2), never a pass.
 
 Usage:
   tools/check_ref_copies.py              compare every frozen copy with its revision
@@ -32,8 +23,6 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TB = "tests/pc9821"
 
-# copy -> (revision, source path at that revision, module renames {old: new}[, parts of the
-# source the copy leaves out on purpose, as regexes over the source text; its header says why])
 FROZEN = {
     "pc9821_pic_ref.sv": ("6b457f7f", "src/pc9821/interrupts/pc9821_pic.sv",
                           {"pc9821_pic": "pc9821_pic_ref"}),
@@ -43,35 +32,30 @@ FROZEN = {
                                    {"pc9821_audio_volume": "pc9821_audio_volume_ref"}),
     "pc9821_pegc_storebuf_ref.sv": ("7c421753^", "src/pc9821/core/pc9821_pegc_storebuf.sv",
                                     {"pc9821_pegc_storebuf": "pc9821_pegc_storebuf_ref"}),
-    # the shared state package stays in the shipped pc9821_egc.sv, which still defines it
+    "pc9821_gfx_palette_ref.sv": ("8c2bb1f2", "src/pc9821/video/pc9821_gfx_palette.sv",
+                                  {"pc9821_gfx_palette": "pc9821_gfx_palette_ref"}),
     "pc9821_egc_par.sv": ("81c98be5^", "src/pc9821/core/pc9821_egc.sv",
                           {"pc9821_egc": "pc9821_egc_par"},
                           [r"\bpackage\s+pc9821_egc_pkg\b.*?\bendpackage\b"]),
 }
 
-# copy -> what keeps it in step (its header lists the mirrored changes), or a copy derived by
-# hand from a revision, which has no file to compare it with either
 LOCKSTEP = {
     "pc9821_crtc_ref.sv": "tb_pc9821_crtc_geom_equiv",
     "pc9821_gdc2_ref.sv": "tb_pc9821_gdc2_equiv",
     "pc9821_fdd_media_ref.sv": "tb_pc9821_fdd_media_equiv",
-    # frozen at 284a2442 until the MSF converter's past-99-minute change was mirrored into it
     "pc9821_atapi_ref.sv": "tb_pc9821_atapi_equiv",
     "pc9821_pcm86_ref.sv": "tb_pc9821_pcm86_equiv",
     "pc9821_pegc_ref.sv": "tb_pc9821_pegc_equiv",
     "pc9821_audio_out_ref.sv": "tb_pc9821_audio_out_equiv",
-    # not a plain file copy: z486_mister.sv's CLK_AUDIO mix with its wires turned into ports
     "pc9821_audio_mix_ref.sv": "tb_pc9821_audio_mix_equiv",
 }
 
-# *_ref.sv files that are behavioural models transcribed from a reference emulator, not copies.
 MODELS = {"pc9821_egc_ref.sv", "pc9821_grcg_ref.sv"}
 
 
 def code(text: str, renames: dict[str, str] | None = None) -> list[str]:
     """The text's code as tokens: comments dropped, string literals emptied, layout ignored,
     and each `module <old>` declaration renamed."""
-    # one pass, so `//` inside a string and `"` inside a comment are both read correctly
     tok = re.compile(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?\*/', re.S)
     text = tok.sub(lambda m: '""' if m.group(0).startswith('"') else
                    "\n" * m.group(0).count("\n"), text)

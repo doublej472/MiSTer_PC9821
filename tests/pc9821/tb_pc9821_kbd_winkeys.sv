@@ -1,21 +1,11 @@
-// tb_pc9821_kbd_winkeys - the Windows keys reach the guest only after the 0x95 0x03 command.
-
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_KBD_WINKEYS: the left and right Windows keys (set-2 E0 1F / E0 27, PC-98 0x77 / 0x78) send nothing to the guest until the guest enables the extended keys with command 0x95 and parameter 0x03 (both bytes answered FA); after it, a tap of each gives its make and break (0x77/0xF7, 0x78/0xF8); the setting survives the 8251 bit-3 keyboard reset (0x3A then 0x32) and a later 0x95 0x00 turns the keys off again; the parameters 0x01 and 0x02 leave them off and 0x04 turns them on (NP2kai's `kbdtype < 3` test), and a Windows key held down across 0x95 0x00 still sends its break on release, while an ordinary key (A, 0x1D/0x9D) is delivered in every state, so a model that delivers the Windows keys from power-up, ignores the 0x95 parameter, tests it against the wrong threshold, gates the break or forgets the setting at the keyboard reset fails here.
 
-// ---- where the expectation comes from ----
-//   undoc98vol2 io_kb.txt, command 95h: the extended key setting [PC-9801-98/119],
-//     the parameter 00h = normal, 03h = Windows keys and the application key enabled.
-//   NP2kai keystat.c (built with SUPPORT_PC9801_119 for the IA-32 core): keystat_initialize
-//     sets `keyctrl.kbdtype = 1`, keystat_ctrlsend case 0x95 stores the parameter
-//     (`keyctrl.kbdtype = dat;`), and keystat_down / keystat_up skip every keycode >= 0x75
-//     while `keyctrl.kbdtype < 3`. keystat_ctrlreset (the 8251 keyboard reset's
-//     keyboard_resetsignal) does not touch kbdtype.
-//   No capture of the Xe10's keyboard after 0x95 exists; NP2kai and the undoc98 text agree.
-// FAIL-FIRST: on the tree before the fix the power-up Windows-key taps deliver 0x77/0xF7 and
-// 0x78/0xF8 at once (section 1), and 0x95 0x00 leaves them live (section 4).
+// undoc98vol2 io_kb.txt command 95h: parameter 00h = normal, 03h = Windows keys and application key enabled.
+// NP2kai keystat.c: keystat_initialize sets kbdtype = 1; keystat_ctrlsend case 0x95 stores it; keystat_down/up skip keycodes >= 0x75 while kbdtype < 3; keystat_ctrlreset leaves it.
+// No Xe10 capture of the keyboard after 0x95 exists.
 
 `default_nettype none
 
@@ -31,10 +21,6 @@ module tb_pc9821_kbd_winkeys;
   reg [10:0] ps2_key = 0;
 
   // ==== DUT ====
-  // The byte-presentation tick is shrunk so back-to-back bytes stay inside read_byte's budget
-  // (the real tick is SYS_CLOCK_HZ / 1280; tb_pc9821_kbd_pace pins it). The Windows keys are
-  // typematic in NP2kai's table (0x77) or not (0x78); the taps here are far shorter than the
-  // repeat delay either way.
   pc9821_kbd #(.XFER_TICK_CYCLES(26'd8)) dut (
       .clk(clk), .rst_n(rst_n), .cs(cs), .a0(a0), .wr(wr), .rd(rd), .din(din), .dout(dout),
       .irq(irq), .ps2_key(ps2_key)
@@ -96,8 +82,6 @@ module tb_pc9821_kbd_winkeys;
     end
   endtask
 
-  // Nothing may reach the guest for a long window (the presentation tick is 8 clks); every
-  // byte that does arrive is read off and reported, so the stream stays in step.
   integer drained;
   task expect_silence(input string what);
     begin
@@ -159,33 +143,28 @@ module tb_pc9821_kbd_winkeys;
     repeat (4) @(posedge clk);
     @(negedge clk);
     rst_n = 1;
-    write_port(1'b1, 8'h5E);            // the firmware's mode byte
-    write_port(1'b1, 8'h05);            // TxEN + RxE
+    write_port(1'b1, 8'h5E);
+    write_port(1'b1, 8'h05);
     repeat (4) @(posedge clk);
 
-    // 1. power-up: the extended keys are off (NP2kai kbdtype 1)
     win_taps_silent("power-up");
     a_tap("power-up");
 
-    // 2. 0x95 0x03 turns them on
     cmd_95(8'h03);
     win_taps_live("after 0x95 0x03");
     a_tap("after 0x95 0x03");
 
-    // 3. the 8251 keyboard reset keeps the setting (keystat_ctrlreset leaves kbdtype)
     write_port(1'b1, 8'h3A);
-    write_port(1'b1, 8'h32);            // bit 3 1 -> 0: the keyboard reset
-    write_port(1'b1, 8'h05);            // TxEN again
+    write_port(1'b1, 8'h32);
+    write_port(1'b1, 8'h05);
     repeat (4) @(posedge clk);
     win_taps_live("after the keyboard reset");
 
-    // 4. 0x95 0x00 turns them off again
     cmd_95(8'h00);
     win_taps_silent("after 0x95 0x00");
     a_tap("after 0x95 0x00");
 
-    // 5. the threshold: NP2kai keystat.c skips keycodes >= 0x75 while `keyctrl.kbdtype < 3`,
-    //    so 0x01 and 0x02 leave the Windows keys off and 0x04 (above 3) turns them on
+    // NP2kai keystat.c: keycodes >= 0x75 are skipped while kbdtype < 3.
     cmd_95(8'h01);
     win_taps_silent("after 0x95 0x01");
     cmd_95(8'h02);
@@ -193,10 +172,7 @@ module tb_pc9821_kbd_winkeys;
     cmd_95(8'h04);
     win_taps_live("after 0x95 0x04");
 
-    // 6. a Windows key held down across 0x95 0x00 still breaks when released: the guest saw
-    //    its make, and a make with no break leaves the key down in the guest for good (the
-    //    stream rule tb_pc9821_kbd_overrun_break holds the queue to; NP2kai keystat_up skips
-    //    this break and leaves the key down in its own table - a divergence, kept on purpose)
+    // NP2kai keystat_up skips this break (a divergence kept on purpose).
     send_key(1'b1, 1'b1, 8'h1F); read_byte(8'h77, "held across 0x95 0x00, left Windows make");
     cmd_95(8'h00);
     send_key(1'b0, 1'b1, 8'h1F); read_byte(8'hF7, "held across 0x95 0x00, left Windows break");

@@ -2,30 +2,21 @@
 
 // ==== WHAT THIS PROVES ====
 // The text GDC's JIS glyph fetch is ONE 8-dword SDRAM burst, not eight serialized single-word reads: driving the real pc9821_gdc_text and pc9821_memory_subsystem font path over a backend whose accept-to-first-dword latency is the machine's own (~9 clk_sys), a whole 32-byte glyph block is assembled from ONE request in a fraction of the eight round trips the old one-word-at-a-time fetch spent, and the assembled block's 32 bytes are still exactly the FONT.ROM glyph - read back through the CPU's own port 0xA9 (the block is a block RAM since area-video, so it has no byte array to peek and 0xA5's half+row walk is the honest view). The serialized cost is measured through the SAME backend with a reference one-word requester, so the two cycle counts differ only in the request shape. The block RAM's READ side is held to the contract a burst write creates: on a fresh burst the port-0xA9 hold (cg_rd_hold, what the I/O bus waits on) must stay asserted on the cycle the last beat is written - its registered read still holds the pre-write word there - and drop exactly one cycle later, presenting the glyph's own byte, for all 32 positions on their own bursts.
-//
-// The 8-dword glyph block is 32-byte aligned, so the burst never crosses an SDRAM row
-// boundary (the controller's 256-dword row at 32 MB is a multiple of 8 dwords); a 32-byte
-// block is the whole glyph, so eight consecutive dwords are exactly its 32 bytes.
 
 
 `default_nettype none
 
 module tb_pc9821_font_fetch;
   reg clk_sys = 0;
-  always #10 clk_sys = ~clk_sys;      // 50 MHz, one clk_sys = 2 clk_sdram
+  always #10 clk_sys = ~clk_sys;
   reg reset = 1;
 
-  localparam [31:0] PACK_BASE        = 32'h01F8_0000;
+  localparam [31:0] PACK_BASE        = 32'h0200_0000;
   localparam [31:0] FONT_PACK_OFFSET = 32'h0008_0000;
   localparam [18:0] GLYPH_BASE       = 19'hCC20;     // FONT.ROM[0xCC20]: JIS ku 0x30 ten 0x21
-  // The NEXT JIS row (code 0x2111), which the hazard walk alternates with 0x2110 so that
-  // every iteration re-fetches a block: the two codes share a high byte, so ONE 0xA3 write
-  // moves the code and no intermediate value is ever a different class.
   localparam [18:0] GLYPH_BASE_B     = 19'hD820;
   localparam [7:0]  HZ_CODE_LO_A     = 8'h10;        // 0xA3: ku = 0x30 -> FONT.ROM[0xCC20]
   localparam [7:0]  HZ_CODE_LO_B     = 8'h11;        // 0xA3: ku = 0x31 -> FONT.ROM[0xD820]
-  // The backend's accept-to-first-dword latency. A measurement found a dependent
-  // read at accept+7 clk_sys through the real bridge; 8 keeps the round trip honest.
   localparam integer RESP_LAT = 8;
 
   // FONT.ROM[0xCC20 .. 0xCC40): the machine's own 32-byte glyph, byte 0 first.
@@ -35,13 +26,12 @@ module tb_pc9821_font_fetch;
     gbyte = GLYPH[(31 - i) * 8 +: 8];
   endfunction
 
-  // ---- memory subsystem controls --------------------------------------
   reg [3:0]  top_bank = 4'd8;
   reg        ide_rom_enable = 0;
   reg        bios_ram_gate = 0;
   reg  [1:0] ems_state = 2'd0;
   reg        top_shadow_en = 0;
-  reg  soft_reboot = 1'b0;   // no reboot strobe in this bench
+  reg  soft_reboot = 1'b0;
   reg  [7:0] win0_sel = 8'h08;
   reg        sys16m_en = 1'b1;
   reg [31:0] pack_base = PACK_BASE;
@@ -68,16 +58,12 @@ module tb_pc9821_font_fetch;
   wire  [7:0] tram_din, tram_dout;
   wire        tram_we;
 
-  // CG byte channel between the subsystem's window responder and the GDC.
   wire  [4:0] cg_win_byte_sel;
   wire        cg_win_rd;
   wire  [7:0] cg_win_dout, cg_win_din;
   wire        cg_win_we;
-  // The port-0xA9 hold: high while the code's glyph block burst is still in flight, plus the
-  // one cycle after its last beat that the block RAM's registered read needs to catch up.
   wire        cg_rd_hold;
 
-  // Glyph fetch: the GDC's request and the SDRAM's second port behind it.
   wire [18:0] font_req_addr;
   wire        font_req, font_word_valid;
   wire [31:0] font_word_data;
@@ -89,7 +75,6 @@ module tb_pc9821_font_fetch;
   reg  [31:0] fmem_dout;
   reg         fmem_resp_valid;
 
-  // Backend (SDRAM port 0) stub: the CPU's memory, unused here.
   wire [31:0] mem_addr, mem_din, mem_din_hi;
   reg  [31:0] mem_dout = 32'hDEAD_BEEF;
   reg [127:0] mem_line_dout = 128'h0123_4567_89AB_CDEF_FEDC_BA98_7654_3210;
@@ -98,8 +83,6 @@ module tb_pc9821_font_fetch;
   wire        mem_line_read, mem_valid, mem_write;
   reg         mem_ready = 1, mem_resp_valid = 0, mem_line_resp_valid = 0;
 
-  // The GVRAM datapath's device-bus and scanout ports, parked (this bench drives only the
-  // font path; tb_pc9821_cg_read_path wires the same DUT the same way).
   reg        grcg_we = 0;
   reg  [7:0] grcg_addr = 0;
   reg  [7:0] grcg_din = 0;
@@ -115,10 +98,6 @@ module tb_pc9821_font_fetch;
   wire        line_ready;
 
   // ==== DUT ====
-  // The two blocks wired exactly as pc9821_system.sv wires them, so the assertion is the
-  // real font requester (pc9821_memory_subsystem) feeding the real consumer (pc9821_gdc_text).
-  // The 16-colour select (port 0x6A FF2 num 0): 0 = the digital mode the machine resets to,
-  // where 0xE0000-0xE7FFF is open bus (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b0;
   pc9821_memory_subsystem dut_mem (
       .mode2_16color(mode2_16color),
@@ -163,7 +142,6 @@ module tb_pc9821_font_fetch;
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready)
   );
 
-  // ---- GDC owning the class table, the stores and port 0xA9 -------------
   reg  io_wr = 0, io_rd = 0;
   reg  [7:0] io_addr = 0, io_din = 0;
   wire [7:0] io_dout;
@@ -180,7 +158,6 @@ module tb_pc9821_font_fetch;
   wire        pix_h_active, pix_v_active;
   wire        gfx_mode16;
   wire [31:0] gfx_dig;
-  // The analogue palette table's CPU write port (pc9821_gfx_palette's RAM).
   wire        pal_wr_en;
   wire [3:0]  pal_wr_idx;
   wire [1:0]  pal_wr_chan;
@@ -192,7 +169,7 @@ module tb_pc9821_font_fetch;
 
   pc9821_gdc_text_dut dut_gdc (
       .clk_sys(clk_sys), .rst_n_sys(!reset),
-      .cfg_fdd_mode(3'd0),   // entry 0: the measured boot/FDD nibble
+      .cfg_fdd_mode(3'd0),
       .pixel_ce(1'b1), .cfg_ram_mib(cfg_ram_mib), .cfg_seed_en(cfg_seed_en),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
@@ -236,18 +213,11 @@ module tb_pc9821_font_fetch;
     end
   endfunction
 
-  // ---- the serialized reference: the OLD shape, one word outstanding at a time --------
-  // It presents 8 single-dword requests to the SAME backend in the same order the old
-  // requester did (issue, wait for the response, next word), so its cycle count is the
-  // serialized cost with no model of the RTL involved.
   reg        ref_run = 0, ref_valid = 0, ref_done = 0;
   reg  [2:0] ref_idx = 0;
   wire [31:0] ref_addr = PACK_BASE + FONT_PACK_OFFSET + {13'd0, GLYPH_BASE}
                         + {27'd0, ref_idx, 2'b00};
 
-  // ---- the shared backend: one resp_valid per dword, the first RESP_LAT after accept ----
-  // ready is LOW while a burst is streaming, exactly as the SDRAM port's `valid`-held-until-
-  // `ready` contract requires, so a request presented mid-stream waits instead of being lost.
   wire        mdl_valid = ref_run ? ref_valid       : fmem_valid;
   wire  [7:0] mdl_burst = ref_run ? 8'd1            : fmem_burstcount;
   wire [31:0] mdl_addr  = ref_run ? ref_addr        : fmem_addr;
@@ -277,16 +247,13 @@ module tb_pc9821_font_fetch;
         if (mdl_left == 8'd1) mdl_stream <= 1'b0;
       end
     end else if (mdl_valid && fmem_ready) begin
-      mdl_lat    <= RESP_LAT[7:0] - 8'd1;   // first dword exactly RESP_LAT cycles after accept
+      mdl_lat    <= RESP_LAT[7:0] - 8'd1;
       mdl_left   <= mdl_burst;
       mdl_off_q  <= mdl_off;
       mdl_stream <= 1'b1;
     end
   end
 
-  // The reference holds its request until the backend accepts it, then waits for that word's
-  // response before presenting the next -- the old one-outstanding requester's shape, so it
-  // never presents word k+1's address before word k's response has shifted the index.
   reg  ref_run_d = 0, ref_issue = 0;
   wire ref_kick  = ref_run && !ref_run_d;
   always @(posedge clk_sys) begin
@@ -296,7 +263,7 @@ module tb_pc9821_font_fetch;
     end else begin
       ref_run_d <= ref_run;
       if (ref_valid) begin
-        if (fmem_ready) ref_valid <= 1'b0;                 // accepted
+        if (fmem_ready) ref_valid <= 1'b0;
       end else if (ref_issue && !ref_done) begin
         ref_valid <= 1'b1;
         ref_issue <= 1'b0;
@@ -310,7 +277,6 @@ module tb_pc9821_font_fetch;
     end
   end
 
-  // ---- cycle capture ---------------------------------------------------
   reg         burst_phase = 0;
   integer     s_first = -1, s_last = -1, b_first = -1, b_last = -1;
   integer     s_reqs = 0, b_reqs = 0;
@@ -356,41 +322,25 @@ module tb_pc9821_font_fetch;
     end
   endtask
 
-  // ---- the port's open cycle, checked on one position's own fresh burst ----
-  // cg_rd_hold is the port's own open/closed flag (0xA9 + the GDC chip select ->
-  // pc9821_iobus's device_rd_hold), and the iobus captures the byte on the cycle it drops, so
-  // a cycle with the flag low is a promise that the byte on io_dout is THIS code's byte for
-  // THIS position. The cycle the last beat is written (T+1: fnt_act has dropped, the word is
-  // in the memory, the port's read register still holds the pre-write word) is the one cycle
-  // that promise cannot be kept, so the flag must be HIGH there, and the port must open
-  // exactly one cycle later (T+2) holding the byte the flop form returned. One wait cycle is
-  // the whole price the trade prices, so neither cycle count may drift by one.
-  //
-  // Both halves of the contract are asserted on every cycle of the window, which is what makes
-  // them two different claims: "open => this byte" is the correctness half (a registered read
-  // with the hold NOT extended fails it at T+1), and "still closed at T+1, open at T+2" is the
-  // cost half (the beat bypass, which opens the port at T+1 and supplies the beat's word from
-  // a flop beside the memory, fails it).
   task automatic check_burst_open(input [7:0] lo, input [7:0] a5, input [7:0] want);
     integer guard2, c, open_cyc;
     reg     beat_seen;
     begin
-      write_io(8'hA5, a5);        // the port's index: bit 5 = the half, [3:0] = the row
-      write_io(8'hA3, lo);        // the code's low byte: the new block's burst starts here
+      write_io(8'hA5, a5);
+      write_io(8'hA3, lo);
       @(negedge clk_sys);
-      io_addr = 8'hA9;            // the port's own read address, held for the whole window
+      io_addr = 8'hA9;
       beat_seen = 1'b0;
       guard2 = 0;
       while (!beat_seen && guard2 < 16'd400) begin
         @(negedge clk_sys);
         guard2 = guard2 + 1;
-        // The burst's eighth word, one cycle before the memory takes it.
         if (font_word_valid && (dut_gdc.u_cg.fnt_step == 4'd7)) beat_seen = 1'b1;
       end
       if (!beat_seen) fail("a burst's last beat was never seen");
       open_cyc = -1;
       for (c = 0; c < 6; c = c + 1) begin
-        @(negedge clk_sys);       // c = 0 is T+1, the cycle the beat is written
+        @(negedge clk_sys);
         if (cg_rd_hold !== 1'b1) begin
           if (open_cyc < 0) open_cyc = c;
           if (io_dout !== want)
@@ -417,10 +367,6 @@ module tb_pc9821_font_fetch;
     @(negedge clk_sys);
     reset = 0;
 
-    // ---------------------------------------------------------------
-    // 1. The SERIALIZED cost: the reference one-word requester, 8 requests, the last beat's
-    //    cycle measured from the first request. This is the old shape at the machine's latency.
-    // ---------------------------------------------------------------
     ref_run = 1'b1;
     guard = 0;
     while (!ref_done && guard < 16'd1000) begin
@@ -434,16 +380,8 @@ module tb_pc9821_font_fetch;
     $display("NOTE font_fetch: serialized 8 single-word requests: %0d clk_sys, %0d requests",
              serial_cycles, s_reqs);
 
-    // ---------------------------------------------------------------
-    // 2. The BURST cost: select JIS code 0x2110 (FONT.ROM[0xCC20]) and time the real font
-    //    fetch from its request to the eighth (final) beat.
-    // ---------------------------------------------------------------
-    // The LOW byte first: with the power-on high byte 0 the intermediate 0x0010 is the ANK
-    // class (cg_jis = 0), so no junk fetch fires before the real code lands. The reverse
-    // order would fetch 0x2100's illegal block first (cg_read_path works around this by
-    // waiting font_req out; here exactly one fetch is what is being measured).
     burst_phase = 1'b1;
-    write_io(8'hA3, 8'h10);      // code low  = ku - 0x20 = 0x10 (still ANK, no fetch)
+    write_io(8'hA3, 8'h10);
     write_io(8'hA1, 8'h21);      // code high = ten = 0x21  -> code 0x2110, FONT.ROM[0xCC20]
     guard = 0;
     while (b_last < 0 && guard < 16'd1000) begin
@@ -457,7 +395,6 @@ module tb_pc9821_font_fetch;
     $display("NOTE font_fetch: glyph burst: %0d clk_sys, %0d request(s), block=%02x%02x%02x%02x...",
              burst_cycles, b_reqs, gbyte(3), gbyte(2), gbyte(1), gbyte(0));
 
-    // ONE request per glyph is what makes this a burst rather than a serialization.
     if (b_reqs != 1)
       fail("the glyph fetch made more than one request on the font port");
     if (burst_cycles >= serial_cycles)
@@ -465,16 +402,9 @@ module tb_pc9821_font_fetch;
     if (burst_cycles == 0)
       fail("the burst measurement is vacuous");
 
-    // ---------------------------------------------------------------
-    // 3. The block is still EXACTLY the glyph's 32 bytes, byte for byte - read back through
-    //    the CPU's own port 0xA9, which is the view that EXISTS: the block is a block RAM
-    //    (8 x 32, one word per burst beat) rather than 256 flip-flops, so there is no byte
-    //    array to peek. 0xA5 bit 5 selects the half and bits 3:0 the row, so (half, row)
-    //    names all 32 bytes; the two explicit checks this replaces are k = 3 and k = 19.
-    // ---------------------------------------------------------------
     wrong = 0;
     for (k = 0; k < 32; k = k + 1) begin
-      write_io(8'hA5, (k < 16 ? 8'h20 : 8'h00) | {4'b0, k[3:0]});   // bit 5 = the LEFT half
+      write_io(8'hA5, (k < 16 ? 8'h20 : 8'h00) | {4'b0, k[3:0]});
       read_io(8'hA9, value);
       if (value !== gbyte(k)) begin
         if (wrong < 4)
@@ -486,21 +416,10 @@ module tb_pc9821_font_fetch;
     if (wrong != 0) fail("the assembled glyph block is not the FONT.ROM glyph");
     else $display("  assembled block: 32 bytes match FONT.ROM[0xCC20] through port 0xA9");
 
-    // ---------------------------------------------------------------
-    // 4. THE PORT'S OPEN CYCLE ACROSS A BURST WRITE. Section 3 read the block with the burst
-    //    long settled; this section reads it while the burst LANDS, which is the one cycle a
-    //    registered read is not the flop form's. Every one of the 32 positions gets its OWN
-    //    burst (the two codes alternate, so each 0xA3 write re-fetches) and the position is set
-    //    before the code, so the read is already pending when the block lands - the shape a
-    //    guest that reads the byte it just asked for produces. The bytes it must see are the
-    //    SAME 32 bytes section 3 read (the left half is bytes 0-15 and the right half 16-31),
-    //    so the two sections agree about the value and differ only in when the read lands.
-    // ---------------------------------------------------------------
     for (k = 0; k < 32; k = k + 1) begin
       a5v = (k < 16) ? (8'h20 | {4'b0, k[3:0]}) : {4'b0, k[3:0]};
       off = GLYPH_BASE_B;
       if ((k % 2) == 0)
-        // Starts on the OTHER code: the bench's code is 0x2110 (block A) by now.
         check_burst_open(HZ_CODE_LO_B, a5v, font_byte(off + k));
       else
         check_burst_open(HZ_CODE_LO_A, a5v, gbyte(k));

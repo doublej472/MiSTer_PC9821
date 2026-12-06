@@ -35,6 +35,7 @@ here, in three groups:
 | [`fitting.md`](fitting.md) | seed sweeps, remote fitting, timing and area facts, the `pll_hdmi` deploy gate and load screen |
 | [`testing.md`](testing.md) | mutation testing, what each static check proves, hand-run proofs, the userdisk instrument, real-controller measurements |
 | [`mister-testing.md`](mister-testing.md) | testing on a real MiSTer: deploying, screenshots, input, the debug UART, the regression runner, the rules |
+| [`game-sample.md`](game-sample.md) | the release game sample: its titles by category and the setup each needs |
 | [`debug-instruments.md`](debug-instruments.md) | the compile-time debug-UART instruments (`--dbg-*`) |
 | [`lanes.md`](lanes.md) | working habits for parallel lanes (worktrees) |
 | [`../tools/hwprobe/README.md`](../tools/hwprobe/README.md) | the real-hardware probes and how to run them |
@@ -44,9 +45,18 @@ here, in three groups:
 | doc | what |
 |---|---|
 | [`pc9821-port-status.md`](pc9821-port-status.md) | what the core implements, against which reference, and what it does not do |
+| [`interrupts.md`](interrupts.md) | the 8259 pair's per-line request withdraw with its probes, the PIT beeper channel and 0x3FD9 alias |
 | [`bios-setup.md`](bios-setup.md) | the Xe10 BIOS SETUP menu decoded: where each item is stored and what the core does with it |
+| [`gdc.md`](gdc.md) | the two uPD7220 GDCs: the SYNC field map and raster evidence, status port duties, the graphics GDC's PITCH, cursor advance, carries and arc |
+| [`video-clock.md`](video-clock.md) | the dot clocks and video PLL settings, the 0x09A8 stability window, the doubled VSYNC length |
+| [`cg.md`](cg.md) | the character generator's per-row dummy page, the column below 0x20 and the 0xA1/0xA3/0xA5 read-back |
+| [`gvram-timing.md`](gvram-timing.md) | the Xe10 captures behind the GVRAM access periods and the Xe10 class table |
+| [`calendar.md`](calendar.md) | the calendar's tick rates, line shape and free-running chain, the TIMESET folds |
+| [`fdc.md`](fdc.md) | the floppy controller's 2DD bank window: references and captures per case |
+| [`floppy-formats.md`](floppy-formats.md) | the floppy image formats the core reads and `tools/fdconv.py` converts, and what a D88 can hold |
+| [`scsi-bios-card.md`](scsi-bios-card.md) | the planned hard-disk card with its own option ROM (the PC-98 SCSI BIOS interface on the SD block path) and the game-library disk built on it: a specification |
 | [`clock-domains.md`](clock-domains.md) | every clock domain and crossing, and the constraint guarding each |
-| [`timing.md`](timing.md) | where the clk_sys critical paths are, the landed zero-cycle cuts, the `pll_hdmi` margin |
+| [`timing.md`](timing.md) | where the clk_sys critical paths are, the zero-cycle cuts taken, the `pll_hdmi` margin |
 | [`trade-candidates.md`](trade-candidates.md) | area wins that cost latency or performance, priced for the maintainer's decision |
 | [`sdram.md`](sdram.md) | the supported SDRAM modules, their timing, and the DQM-on-address wiring |
 | [`sdram-margin.md`](sdram-margin.md) | the SDRAM I/O corner gate, the run-time phase instrument, the shmoo and its results |

@@ -4,27 +4,16 @@
 // Two source staircases at their real rates - the OPNA's 55 467 Hz DAC rate (7.9872 MHz/144) on the left and 44 100 Hz (PCM86 and CD-DA) on the right - come out of pc9821_audio_out at the SAME frequency they went in (measured by interpolated zero crossings over 0.1 s to within 0.1%), so the output stage's 256/5 decimation is a resampling of real time and not a playback-rate change: the pre-fix stage's 2.4576 MHz register write rate is 51.2x the framework's 48 kHz DAC rate, and reading that ratio as 'FM is 16% fast, PCM is 8% slow' is what this bench refutes - the measured pitch is 1.0000x for both sources, and a source that came out at the wrong rate (a 51.2x displacement, or a drift the size of the 511/512 (0.2%) one sys/audio_out.sv's own sample_ce carries) fails here by name.
 //
 // ==== DUT ====
-// pc9821_audio_out (src/pc9821/audio/pc9821_audio_out.sv), driven with two source
-// staircases at their real rates (55 467 Hz on the left, 44 100 Hz on the right).
 //
 // ==== CHECKS ====
-// CHK-1 the 55 467 Hz source's 10 kHz tone comes back within 0.1% of 10 kHz (zero crossings).
-// CHK-2 the 44 100 Hz source's 1 kHz tone comes back within 0.1% of 1 kHz (zero crossings).
-// CHK-3 neither result sits where a 51.2x misreading would put it: the tone bin must
-//       dominate its +/-50 Hz neighbours by 12 dB, which a shifted timeline cannot do.
-// CHK-4 both arms keep the right LEVEL (within 3 dB of the drive), so the frequency checks
-//       cannot pass on a silent or crushed channel.
 //
 // ==== VERDICT ====
-// PASS when each source's tone comes back at its own frequency and level; FAIL naming which
-// arm moved and by how much.
-//
 `timescale 1ns/1ps
 module tb_pc9821_audio_out_timeline;
 
-  localparam integer NSAMP = 4800;        // 0.1 s at 48 kHz
-  localparam real    TONE_L = 10000.0;    // in the 55 467 Hz domain
-  localparam real    TONE_R = 1000.0;     // in the 44 100 Hz domain
+  localparam integer NSAMP = 4800;
+  localparam real    TONE_L = 10000.0;
+  localparam real    TONE_R = 1000.0;
   localparam real    DRIVE  = 12000.0;
 
   reg clk = 0;
@@ -56,21 +45,17 @@ module tb_pc9821_audio_out_timeline;
     end
   endfunction
 
-  // ---- the mixer service strobe: one pulse per 10 clk, a fresh value every pulse --------
   integer vcnt = 0;
   always @(posedge clk) begin
     vcnt <= (vcnt == 9) ? 0 : vcnt + 1;
     valid <= (vcnt == 9);
   end
 
-  // ---- two staircases, each at its own rate, quantised to the grid ----------------------
   integer acc_l = 0, idx_l = 0, acc_r = 0, idx_r = 0;
-  localparam integer STEP_L = 55467;        // 55 467 Hz at CLK_AUDIO = 24 576 000
+  localparam integer STEP_L = 55467;
   localparam integer STEP_R = 44100;
   localparam integer THRESH = 24576000;
 
-  // Per CLK_AUDIO cycle, exactly as the core's own grid does it: the source's sample
-  // instants land on grid ticks, i.e. each sample is HELD for 2 457 600/src_rate cycles.
   always @(posedge clk) begin
     acc_l = acc_l + STEP_L;
     if (acc_l >= THRESH) begin
@@ -86,15 +71,9 @@ module tb_pc9821_audio_out_timeline;
     end
   end
 
-  // ---- Goertzel at each expected tone over the presentation grid -----------------------
   integer out_div = 0, n = 0, settling = 0;
   real re_l, im_l, re_r, im_r, wsum, dc_l, dc_r;
-  // The +/-0.5% neighbours: a tone whose timeline moved sits in THOSE bins, not this one.
   real re_lp, im_lp, re_lm, im_lm, re_rp, im_rp, re_rm, im_rm;
-  // The FREQUENCY itself: positive-going zero crossings over the window, each placed by
-  // linear interpolation between the two output samples around it. f = (crossings - 1)
-  // cycles over (last - first) output samples at 48 kHz; 100 cycles of the 1 kHz tone span
-  // ~4800 samples, so a 0.2% shift moves `last` by ~10 samples - far above the error.
   real prev_l, prev_r, zf_l, zl_l, zf_r, zl_r;
   integer zc_l = 0, zc_r = 0;
 
@@ -172,7 +151,6 @@ module tb_pc9821_audio_out_timeline;
         f_r = (zc_r > 1) ? (zc_r - 1) * 48000.0 / (zl_r - zf_r) : 0.0;
         $display("  measured frequency: left %0.2f Hz (%0d crossings), right %0.3f Hz (%0d crossings)",
                  f_l, zc_l, f_r, zc_r);
-        // 0.1%: half the 511/512 (0.195%) drift, a fifth of the claim's old 0.5%
         if (!(f_l > TONE_L * 0.999 && f_l < TONE_L * 1.001))
           fail("CHK-1 the 55 467 Hz source's 10 kHz tone is not within 0.1% of 10 kHz");
         if (!(f_r > TONE_R * 0.999 && f_r < TONE_R * 1.001))

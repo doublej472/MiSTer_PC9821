@@ -391,12 +391,17 @@ assign ready3 = ready_pulse[3];
 // observed, and every port presents the one completed word (proved differentially against a
 // per-port-hold controller+bridge pair).
 reg  [31:0] dout_word;             // most recent completed word (active port)
-reg         data_resp_pulse;       // 1-cycle pulse when a 32-bit word completes
+// The per-port 1-cycle pulse when a 32-bit word completes, one flop per port: loaded from the
+// READ arm's completion (data_resp_pulse_n) and the port decode of req_id_buf in the same cycle.
+// req_id_buf is written only by IDLE's take and accept arms and the completion is formed only in
+// READ, so req_id_buf_n == req_id_buf whenever the completion is set: bit N is high exactly in the
+// cycle after a completion for port N, with req_id_buf still naming port N.
+reg   [3:0] resp_valid_q;
 
-assign resp_valid0 = (req_id_buf == 2'd0) ? data_resp_pulse : 1'b0;
-assign resp_valid1 = (req_id_buf == 2'd1) ? data_resp_pulse : 1'b0;
-assign resp_valid2 = (req_id_buf == 2'd2) ? data_resp_pulse : 1'b0;
-assign resp_valid3 = (req_id_buf == 2'd3) ? data_resp_pulse : 1'b0;
+assign resp_valid0 = resp_valid_q[0];
+assign resp_valid1 = resp_valid_q[1];
+assign resp_valid2 = resp_valid_q[2];
+assign resp_valid3 = resp_valid_q[3];
 
 assign dout0  = dout_word;
 assign dout1  = dout_word;
@@ -413,7 +418,7 @@ assign burst_done3 = (req_id_buf == 2'd3) ? burst_done_pulse : 1'b0;
 // FSM. ACT is the row-activate stage: IDLE latches the granted request and ACT issues the row
 // from those latches one cycle later, so the arbiter -> address mux -> pin-register path is one
 // register shorter. Every requester pays one
-// clk_sdram cycle per
+// clk_sys cycle per
 // accepted request for it, and REFRESH_DELAY below counts that cycle.
 reg [3:0] state;
 localparam INIT     = 4'd0;
@@ -524,20 +529,19 @@ reg [26:0] pnd_addr;
 reg        pnd_chip;
 reg        pnd_large;
 reg  [4:0] pnd_age;           // cycles since the pre-ACT was issued
-// The reservation's PAYLOAD, latched beside pnd_addr (S2-j). Re-reading burst/be/din at the
-// reserved take through the live request mux (req_*), whose select is the round-robin cone,
-// would keep `take_id -> req mux -> burst_buf/din_buf/be_buf/rd_total_halfs/rd_seg_halfs` in
-// the S2 cone. The requester holds valid AND the whole payload until its one-cycle ready
-// (sdram_sync_bridge.sv, "the requester contract, ASSERTED"), and the reservation is made only for the current pick, so the
-// payload at the take equals the payload at the reservation; latch it at the reservation and read
-// it at the take, exactly as S2-a did one field over for the next-row field. Asserted below.
+// The reservation's PAYLOAD, latched beside pnd_addr (S2-j). A reservation is made only for a
+// READ (`!req_wr` below), and the take enters READ, which never reads din_buf or be_buf and
+// leaves only to IDLE, where the next accept reloads both: so the take needs only the burst
+// count, which it consumes directly (rd_total_halfs/rd_seg_halfs). Re-reading it at the take
+// through the live request mux (req_*), whose select is the round-robin cone, would keep
+// `pnd_id -> req mux -> rd_total_halfs/rd_seg_halfs` in the S2 cone. The requester holds valid
+// AND the whole payload until its one-cycle ready (sdram_sync_bridge.sv, "the requester contract,
+// ASSERTED"), and the reservation is made only for the current pick, so the burst at the take
+// equals the burst at the reservation; latch it at the reservation and read it at the take,
+// exactly as S2-a did one field over for the next-row field. Asserted below.
 reg  [3:0] pnd_burst;
-reg  [3:0] pnd_be;
-reg [31:0] pnd_din;
 `ifdef VERILATOR
-reg  [3:0] pb_burst_chk;      // the take's own live request (the earlier mux form), kept as the check
-reg  [3:0] pb_be_chk;
-reg [31:0] pb_din_chk;
+reg  [3:0] pb_burst_chk;      // the reserved port's live burst count at the take, kept as the check
 reg        pnd_take_d;
 `endif
 
@@ -581,7 +585,7 @@ reg  [3:0] gk_rmap [0:2*GATHER_MAX-1];   // {entry[2:0], half}
 reg  [3:0] gk_wmap [0:2*GATHER_MAX-1];
 reg  [5:0] gk_rtot, gk_wtot;
 // The maps are formed ONE CYCLE AFTER the accept (docs/timing.md S2-b), from the be masks and the
-// entry count the accept latched (gk_be[], burst_buf), so the arbiter's request mux (take_id ->
+// entry count the accept latched (gk_be[], burst_buf), so the arbiter's request mux (arb_pick ->
 // req_be/gath0_extra) does not feed the scan. The accept is followed by ACT, so the first
 // consumer (GATH_RD's read issue and gk_w0, and the look-ahead's first load for a write, GATH_RD's
 // last cycle) is still >= 2 cycles after the accept and reads the formed maps: the same function
@@ -600,7 +604,7 @@ reg  [5:0] gk_rtot_chk, gk_wtot_chk;
 
 // The slot maps and totals are computed at the ACCEPT (see the gk_latch block below),
 // from the same per-entry be masks and entry count that latch there. Registering them
-// moves the 7-level entry-count -> gk_wmap scan off the gk_be -> dq_out clk_sdram cone;
+// moves the 7-level entry-count -> gk_wmap scan off the gk_be -> dq_out clk_sys cone;
 // they are pure functions of the accepted be masks and stable for the whole session, so
 // the registered value equals the combinational form's value at every consumer cycle (the
 // first consumer, GATH_RD, is >= 2 cycles after the accept).
@@ -610,7 +614,7 @@ reg  [5:0] gk_rtot_chk, gk_wtot_chk;
 // all (it is not in the map). A half whose be fills it both ways merges to the new half
 // alone, so a full-half entry needs no read and the one expression covers both.
 //
-// Class-1 depth cut (the gk_n -> gk_wmap -> dq_out clk_sdram cone): the
+// Class-1 depth cut (the gk_n -> gk_wmap -> dq_out clk_sys cone): the
 // per-byte new-vs-old select is hoisted OUT of the critical path into a per-entry
 // pre-computed 32-bit merged word (gk_mword, a pure function of the gk_be/gk_din/
 // gk_old registers), so the critical tail pays only the 4-entry word mux and a single
@@ -666,7 +670,7 @@ wire        gk_on = (state == GATH_RD) || (state == GATH_WR);
 // the fields of the slot the NEXT cycle writes are known a cycle ahead: slot gk_wc+1 inside
 // GATH_WR, slot 0 in GATH_RD (whose last cycle is always the one before the first write; it
 // is the only way into GATH_WR). The pins then load from these flops and the
-// gk_wmap[gk_wc] read (fan-out ~45) with its entry mux leaves the clk_sdram cones into
+// gk_wmap[gk_wc] read (fan-out ~45) with its entry mux leaves the clk_sys cones into
 // dq_out and a[] (base worst: gk_wmap -> Mux0 -> Selector145 -> 5.7 ns hop -> dq_out DDIO).
 // Value-identical at every write; the SIM-ONLY check below holds it. The ADQM=0 merged data
 // (gk_wdat) reads gk_old, which the read capture can still update in the cycle before a
@@ -827,6 +831,8 @@ wire [1:0] take_id     = pnd_take ? pnd_id : arb_pick;
 `ifdef VERILATOR
 wire [26:0] pnd_live_addr = (pnd_id == 2'd0) ? addr0 : (pnd_id == 2'd1) ? addr1 :
                             (pnd_id == 2'd2) ? addr2 : addr3;
+wire  [3:0] pnd_live_burst = (pnd_id == 2'd0) ? burst_cnt0 : (pnd_id == 2'd1) ? burst_cnt1 :
+                             (pnd_id == 2'd2) ? burst_cnt2 : burst_cnt3;
 always @(posedge clk)
     if (resetn && pnd_take && (pnd_live_addr !== pnd_addr))
         $error("sdram: pre-ACT reservation taken with a moved payload: reserved=%h live=%h",
@@ -925,10 +931,8 @@ reg [5:0] gk_wtot_n;
 reg init_chip_n;
 reg [26:0] pnd_addr_n;
 reg [4:0] pnd_age_n;
-reg [3:0] pnd_be_n;
 reg [3:0] pnd_burst_n;
 reg pnd_chip_n;
-reg [31:0] pnd_din_n;
 reg pnd_go_n;
 reg [1:0] pnd_id_n;
 reg pnd_large_n;
@@ -970,9 +974,7 @@ reg [3:0] gk_rmap_chk_n [0:2*GATHER_MAX-1];
 reg [5:0] gk_rtot_chk_n;
 reg [3:0] gk_wmap_chk_n [0:2*GATHER_MAX-1];
 reg [5:0] gk_wtot_chk_n;
-reg [3:0] pb_be_chk_n;
 reg [3:0] pb_burst_chk_n;
-reg [31:0] pb_din_chk_n;
 reg rc_chip_chk_n;
 reg [14:0] rc_next_chk_n;
 `endif
@@ -999,7 +1001,6 @@ always @* begin
         cfg_cbr_n = cfg_cbr;
         cmd_n = cmd;
         cycle_n = cycle;
-        data_resp_pulse_n = data_resp_pulse;
         din_buf_n = din_buf;
         din_hi_buf_n = din_hi_buf;
         dout_word_n = dout_word;
@@ -1022,10 +1023,8 @@ always @* begin
         init_chip_n = init_chip;
         pnd_addr_n = pnd_addr;
         pnd_age_n = pnd_age;
-        pnd_be_n = pnd_be;
         pnd_burst_n = pnd_burst;
         pnd_chip_n = pnd_chip;
-        pnd_din_n = pnd_din;
         pnd_go_n = pnd_go;
         pnd_id_n = pnd_id;
         pnd_large_n = pnd_large;
@@ -1067,9 +1066,7 @@ always @* begin
         gk_rtot_chk_n = gk_rtot_chk;
         for (hi = 0; hi < 2*GATHER_MAX; hi = hi + 1) gk_wmap_chk_n[hi] = gk_wmap_chk[hi];
         gk_wtot_chk_n = gk_wtot_chk;
-        pb_be_chk_n = pb_be_chk;
         pb_burst_chk_n = pb_burst_chk;
-        pb_din_chk_n = pb_din_chk;
         rc_chip_chk_n = rc_chip_chk;
         rc_next_chk_n = rc_next_chk;
 `endif
@@ -1089,9 +1086,12 @@ always @* begin
     refresh_cnt_n = refresh_cnt + 1'b1;
 
     // Request arbiter: round-robin, one request accepted per turn, with the scanout's deadline
-    // able to bring its owed slot forward (see arb_pick above)
+    // able to bring its owed slot forward (see arb_pick above). The mux selects arb_pick alone:
+    // its readers are the new_req accept arm (not reached on a pnd_take, the first branch of
+    // IDLE) and the READ-arm reservation (pnd_take needs IDLE), and the reserved-take arm reads
+    // the pnd_* latches, never req_*. take_id keeps the take's port for sb_wait.
     new_req = arb_new;
-    req_id  = pnd_take ? pnd_id : arb_pick;
+    req_id  = arb_pick;
     case (req_id)
     2'd0: begin
         req_addr = addr0;
@@ -1201,9 +1201,7 @@ always @* begin
             // The next-row field for THIS reserved request (see rc_of) is formed in the next
             // cycle from the latches written here (rc_acc_d).
             addr_buf_n       = pnd_addr;
-            din_buf_n        = pnd_din;
             din_hi_buf_n     = din0_hi;
-            be_buf_n         = pnd_be;
             req_id_buf_n     = pnd_id;
             req_large_buf_n  = pnd_large;
             req_chip_buf_n   = pnd_chip;
@@ -1214,18 +1212,15 @@ always @* begin
             rc_chip_chk_n    = pnd_chip ^ ((sdram_size == 2'd3) && (rc_of(pnd_addr, pnd_large) == 15'd0));
 `endif
             req_wr_buf_n     = 1'b0;
-            burst_buf_n      = pnd_burst;
             ready_pulse_n[pnd_id] = 1'b1;
             rr_ptr_n         = pnd_id + 2'd1;   // priority passes to the next slot
             busy_buf_n       = 1'b1;
             rd_col_base_n    = pnd_large ? pnd_addr[10:2] : {1'b0, pnd_addr[9:2]};
             rd_total_halfs_n = {(pnd_burst == 0) ? 4'd1 : pnd_burst, 1'b0};
 `ifdef VERILATOR
-            // S2-j check: the take's live request mux (the earlier form the latches replaced),
-            // asserted against the latches one cycle later in pnd_take_contract below.
-            pb_burst_chk_n   = req_burst;
-            pb_be_chk_n      = req_be;
-            pb_din_chk_n     = req_din;
+            // S2-j check: the reserved port's live burst count, asserted against the read
+            // length the take latched one cycle later in pnd_take_contract below.
+            pb_burst_chk_n   = pnd_live_burst;
 `endif
             // The reserved read's row split too:
             // the pre-ACT opened pnd_addr's row and the
@@ -1365,7 +1360,7 @@ always @* begin
     // address stage: SDRAM_A/SDRAM_BA/SDRAM_nCS
     // are driven from the
     // latches, so the arbiter -> address mux -> pin-register path loses a logic stage and the
-    // pins gain one clk_sdram cycle. The scheduler counter is re-armed here, so T_RCD, T_DAL
+    // pins gain one clk_sys cycle. The scheduler counter is re-armed here, so T_RCD, T_DAL
     // and T_RC are counted from the ACT on the pins exactly as they were counted from IDLE.
     ACT: begin
         cmd_n       = CMD_BankActivate;
@@ -1565,8 +1560,6 @@ always @* begin
             pnd_chip_n  = (sdram_size == 2'd3) && req_addr[26];
             pnd_large_n = sdram_size[1];
             pnd_burst_n = req_burst;
-            pnd_be_n    = req_be;
-            pnd_din_n   = req_din;
             pnd_go_n    = 1'b1;
         end
         if (pnd_go) begin
@@ -1969,13 +1962,9 @@ always @* begin
         pnd_chip_n  = 1'b0;
         pnd_large_n = 1'b0;
         pnd_burst_n = 4'd0;
-        pnd_be_n    = 4'd0;
-        pnd_din_n   = 32'd0;
         pnd_age_n   = 5'd0;
 `ifdef VERILATOR
         pb_burst_chk_n = 4'd0;
-        pb_be_chk_n    = 4'd0;
-        pb_din_chk_n   = 32'd0;
 `endif
 
         ready_pulse_n = 4'b0000;
@@ -2007,7 +1996,7 @@ always @(posedge clk) begin : fsm_reg
     cfg_cbr <= cfg_cbr_n;
     cmd <= cmd_n;
     cycle <= cycle_n;
-    data_resp_pulse <= data_resp_pulse_n;
+    resp_valid_q <= {4{data_resp_pulse_n}} & (4'b0001 << req_id_buf);
     din_buf <= din_buf_n;
     din_hi_buf <= din_hi_buf_n;
     dout_word <= dout_word_n;
@@ -2031,10 +2020,8 @@ always @(posedge clk) begin : fsm_reg
     init_chip <= init_chip_n;
     pnd_addr <= pnd_addr_n;
     pnd_age <= pnd_age_n;
-    pnd_be <= pnd_be_n;
     pnd_burst <= pnd_burst_n;
     pnd_chip <= pnd_chip_n;
-    pnd_din <= pnd_din_n;
     pnd_go <= pnd_go_n;
     pnd_id <= pnd_id_n;
     pnd_large <= pnd_large_n;
@@ -2076,9 +2063,7 @@ always @(posedge clk) begin : fsm_reg
     gk_rtot_chk <= gk_rtot_chk_n;
     for (ri = 0; ri < 2*GATHER_MAX; ri = ri + 1) gk_wmap_chk[ri] <= gk_wmap_chk_n[ri];
     gk_wtot_chk <= gk_wtot_chk_n;
-    pb_be_chk <= pb_be_chk_n;
     pb_burst_chk <= pb_burst_chk_n;
-    pb_din_chk <= pb_din_chk_n;
     rc_chip_chk <= rc_chip_chk_n;
     rc_next_chk <= rc_next_chk_n;
 `endif
@@ -2257,7 +2242,11 @@ end else begin : g_out_ff
 end endgenerate
 
 // Generate cfg_now pulse after initialization delay (normally 200us)
-reg  [23:0]   rst_cnt;        // enough for 200us at ~65MHz
+// RST_TERM clocks are 200 us (18000 at 90 MHz); the counter stops there, so it is sized to hold
+// exactly that count.
+localparam integer RST_TERM = (FREQ/1000)*200/1000;
+localparam integer RST_W    = (RST_TERM < 2) ? 1 : $clog2(RST_TERM + 1);
+reg  [RST_W-1:0] rst_cnt;
 reg           rst_done, rst_done_p1;
 
 /* verilator lint_off WIDTHEXPAND */   // the same minimum-width timing parameters
@@ -2265,15 +2254,15 @@ always @(posedge clk) begin
     rst_done_p1 <= rst_done;
     cfg_now     <= rst_done & ~rst_done_p1;     // rising edge
 
-    if (rst_cnt != (FREQ/1000)*200/1000) begin  // count to 200us
-        rst_cnt  <= rst_cnt + 24'd1;
+    if (rst_cnt != RST_TERM) begin              // count to 200us
+        rst_cnt  <= rst_cnt + 1'd1;
         rst_done <= 1'b0;
     end else begin
         rst_done <= 1'b1;
     end
 
     if (!resetn) begin
-        rst_cnt  <= 24'd0;
+        rst_cnt  <= {RST_W{1'b0}};
         rst_done <= 1'b0;
     end
 end
@@ -2311,15 +2300,15 @@ always @(posedge clk) begin : rc_contract
                state, rd_row2, rd_issued, rd_seg_halfs);
 end
 
-// S2-j: the reserved-take latches (burst_buf/be_buf/din_buf, written from the pnd_* reservation
-// latches) equal the take's OWN live request mux, which is what the arm read before the cut. The
-// requester holds the payload until ready, so this holds on every take; a take that latched any
-// other port's field (e.g. burst_buf <= burst_cnt0) fails here.
+// S2-j: the read length a reserved take latched (rd_total_halfs, from the pnd_burst reservation
+// latch) is the one the reserved port presents at the take. The requester holds the payload until
+// ready, so this holds on every take; a reservation or take that read any other port's count
+// (e.g. burst_cnt0) fails here.
 always @(posedge clk) begin : pnd_take_contract
     pnd_take_d <= resetn && pnd_take;
-    if (pnd_take_d && ((burst_buf !== pb_burst_chk) || (be_buf !== pb_be_chk) || (din_buf !== pb_din_chk)))
-        $fatal(1, "sdram: reserved-take latches %0d/%h/%h differ from the take's live request %0d/%h/%h",
-               burst_buf, be_buf, din_buf, pb_burst_chk, pb_be_chk, pb_din_chk);
+    if (pnd_take_d && (rd_total_halfs !== {(pb_burst_chk == 4'd0) ? 4'd1 : pb_burst_chk, 1'b0}))
+        $fatal(1, "sdram: reserved take's read length %0d halves differs from the port's live burst count %0d",
+               rd_total_halfs, pb_burst_chk);
 end
 `endif
 

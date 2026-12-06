@@ -56,7 +56,6 @@ module tb_pc9821_ata_abort;
 
   // ==== DUT ====
   pc9821_ata dut (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk),
       .rst_n(rst_n),
@@ -107,9 +106,6 @@ module tb_pc9821_ata_abort;
       @(posedge clk);
       @(negedge clk);
       io_wr = 0;
-      // The guest's next access comes at least five clk_sys after a command's (pc9821_iobus
-      // S_BYTE -> S_REPLY -> S_HOLD -> S_IDLE -> S_IOWAIT -> S_BYTE), and a media command
-      // dispatches pc9821_ata's MEDIA_WAIT cycles after its write: look no sooner than the bus.
       if (addr == 16'h064E) repeat (4) @(negedge clk);
     end
   endtask
@@ -126,8 +122,6 @@ module tb_pc9821_ata_abort;
     end
   endtask
 
-  // One PIO word: low byte at 0x640, high byte at 0x641. No class gap here -- this bench
-  // wants the guest at the sector's last word before the (deliberately held) fetch lands.
   task read_pio_word(output [15:0] data);
     reg [7:0] lo, hi;
     begin
@@ -148,8 +142,6 @@ module tb_pc9821_ata_abort;
     end
   endtask
 
-  // Sector byte N is LBA[7:0] XOR N[7:0]; word i is {LBA ^ (2i+1), LBA ^ (2i)}, the map
-  // tb_pc9821_ata / tb_pc9821_ata_readahead use, so wrong data is a mismatch not a pass.
   function [15:0] sector_word_for(input [31:0] lba, input [7:0] index);
     begin
       sector_word_for = {
@@ -160,22 +152,18 @@ module tb_pc9821_ata_abort;
   endfunction
 
   // ==== STIMULUS ====
-  // The block adapter. Request 1 (sector 0) streams normally; request 2 is the read-ahead,
-  // which this adapter latches but NEVER streams -- the stimulus decides when it reports
-  // the error, after it has seen the FSM reach X_WAIT_BLOCK.
   reg        ad_active = 0;
   reg        ad_err = 0;
   reg [31:0] ad_lba = 0;
   integer    ad_index = 0;
   integer    ad_reqs = 0;
-  reg        ra_error = 0;   // a one-cycle errored completion at the next negedge
+  reg        ra_error = 0;
 
   always @(negedge clk) begin
     block_done   = 0;
     block_error  = 0;
     block_buf_we = 0;
     if (ra_error) begin
-      // The read-ahead's completion, with the error the adapter reported.
       block_done  = 1;
       block_error = 1;
       ra_error    = 0;
@@ -204,31 +192,26 @@ module tb_pc9821_ata_abort;
     @(negedge clk);
     rst_n = 1;
 
-    // Wait for the capacity-derived cylinder count, then select the interface's bank.
     while (dut.current_cylinders !== 16'd735) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
-    // A TWO-sector LBA28 READ SECTORS: the count is what makes the FSM issue a read-ahead
-    // after the first sector, which is the state this bench needs prefetch_busy set in.
     write_byte(16'h0644, 8'h02);
     write_byte(16'h0646, 8'h00);
     write_byte(16'h0648, 8'h10);
     write_byte(16'h064A, 8'h00);
     write_byte(16'h064C, 8'hE0);
     write_byte(16'h064E, 8'h20);
-    if (dut.status_reg !== 8'h80) fail("READ did not enter BSY");
+    // A READ SECTORS waiting for its sector reads 0xD0: docs/probes/XAUTO2-XE10-IDEKI.TXT RD_0M.
+    if (dut.status_reg !== 8'hD0) fail("READ did not enter BSY");
 
-    // Sector 0 arrives, the guest drains it, and the read-ahead for sector 1 is held.
     wait_drq();
     for (w = 0; w < 256; w = w + 1) read_pio_word(word_value);
 
-    // The last word should have parked the FSM waiting for the in-flight read-ahead.
     if (dut.xfer_state !== 3'd1)
       fail("the FSM did not reach X_WAIT_BLOCK (the read-ahead landed during the drain)");
     if (!dut.prefetch_busy)
       fail("prefetch_busy was not set when X_WAIT_BLOCK was entered");
 
-    // The adapter reports the held read-ahead as an error -> abort_command.
     ra_error = 1;
     n = 0;
     while (dut.xfer_state !== 3'd0 && n < 200) begin
@@ -237,13 +220,10 @@ module tb_pc9821_ata_abort;
     end
     repeat (4) @(posedge clk);
 
-    // 1. the transfer is really over.
     if (dut.xfer_state !== 3'd0) fail("the abort did not return the FSM to X_IDLE");
     if (dut.prefetch_busy) fail("the abort left prefetch_busy set (block_in_flight stays true)");
     if (dut.block_in_flight) fail("block_in_flight is still true after the abort");
 
-    // 2. the guest's view of the abort: an errored command ends with ERR set, BSY and DRQ
-    // clear, and a non-zero ERROR register.
     read_byte(16'h064E, status);
     if (status[7] || status[3] || !status[0]) begin
       $display("FAIL: STATUS after the abort reads 0x%02x (want ERR=1 BSY=0 DRQ=0)", status);
@@ -252,7 +232,6 @@ module tb_pc9821_ata_abort;
     read_byte(16'h0642, value);
     if (value == 8'h00) fail("ERROR after the abort reads 0x00");
 
-    // 3. the ROM's own SRST pair must return the drive, not park it in X_DRAIN.
     write_byte(16'h074C, 8'h04);
     repeat (8) @(posedge clk);
     if (dut.status_reg[7]) begin
@@ -266,7 +245,6 @@ module tb_pc9821_ata_abort;
       errors = errors + 1;
     end
     write_byte(16'h074C, 8'h00);
-    // Poll the port until BSY drops (bounded), then read the signature.
     n = 0;
     read_byte(16'h064E, status);
     while (status[7] && n < 200000) begin
@@ -283,7 +261,6 @@ module tb_pc9821_ata_abort;
       errors = errors + 1;
     end
 
-    // 4. the drive takes a command again: IDENTIFY DEVICE must raise DRQ at the port.
     write_byte(16'h064C, 8'hA0);
     write_byte(16'h064E, 8'hEC);
     n = 0;

@@ -894,8 +894,8 @@ s_wrote:    .ascii " wrote=$"
 s_now:      .ascii " now=$"
 s_m68w:     .ascii "MODE68 before/after-0D/after-0C $"
 
-/* The read-only port set: item 172 (1), item 99 (0x7FDB/0x7FDD/0x7FDF), item 36
- * (0x66/0x67/0x6C/0x6D), item 21 (0x0432/0x0433), 0x68, and the 0x9A8 width. 0xA46C is
+/* The read-only port set: item 172 (1), item 99 (0x7FDB/0x7FDD/0x7FDF), the latches
+ * 0x66/0x67/0x6C/0x6D, item 27 (0x0432/0x0433), 0x68, and the 0x9A8 width. 0xA46C is
  * the -86 FIFO data port; XE10T /AUDIT read it on the machine (docs/probes/XE10T-XE10-AUDIT.TXT
  * BA46C v=EE v2=EE), so a read with the FIFO idle is known to be harmless. */
 porttab:
@@ -944,7 +944,7 @@ rttab:
     .byte 0x7F, 0
     .word 0x09A8
     .byte 0xFE, 1
-    .word 0x006C                /* item 36: the border-colour latch? (as found 00) */
+    .word 0x006C                /* the border-colour latch? (as found 00) */
     .byte 0x70, 0
     .word 0x006C
     .byte 0x5A, 0

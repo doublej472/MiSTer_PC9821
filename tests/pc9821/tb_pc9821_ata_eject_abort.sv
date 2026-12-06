@@ -4,19 +4,7 @@
 //
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_EJECT_ABORT:
-// A guest READ SECTORS always terminates in one of the two outcomes ATA semantics allow - the block (DRQ rises) or an abort (STATUS.ERR, NP2kai/qemu's 0x41) - whatever cycle the slot's img_mounted pulse lands on, INCLUDING the cycles the shared adapter's hand-over owns. The real pc9821_ata, pc9821_block_share and pc9821_block_io are driven with a host model for one READ SECTORS while an eject (img_mounted with img_size < 512) is swept across every offset around the hand-over at pulse widths 1 (offsets 0..8) and 3 (offsets 0..6), plus the no-eject control: every one must end with the drive not BSY and ERR set (a visible abort), and *no* offset may leave DRQ risen - a read of the ejected slot must fail, not be served. A second sweep grows a mounted image (64 -> 1000 blocks) one cycle at a time across the same window and then reads an LBA that exists only in the grown image: it must be SERVED at every offset, which pins that the adapter's own mounted/capacity latch never keeps the pre-mount value after the pulse that delivered the new one.
-//
-// FAIL-FIRST, both halves, on the tree this shipped with:
-//  * the eject pulse covering the share's ARB_REQ cycle left the drive BSY forever - no DRQ,
-//    no IRQ, no completion ever (the request was neither served nor aborted);
-//  * the eject pulse ENDING on ARB_META let the drive answer that read with DRQ and an IRQ,
-//    a "successful" read of an unmounted slot;
-//  * the growing mount ENDING on ARB_META left the engine on the old capacity, so the read
-//    of an LBA inside the new image aborted with ERR.
-//
-// The sweep form is deliberate: the failing alignments are one cycle wide, so a single
-// scenario cannot see them and only a sweep over the hand-over can. The harness this
-// is derived from (one offset per process run) was the same experiment unswept.
+// A guest READ SECTORS always terminates in one of the two outcomes ATA semantics allow - the block (DRQ rises) or an abort (STATUS.ERR) - whatever cycle the slot's img_mounted pulse lands on, INCLUDING the cycles the shared adapter's hand-over owns. The real pc9821_ata, pc9821_block_share and pc9821_block_io are driven with a host model for one READ SECTORS while an eject (img_mounted with img_size < 512) is swept across every offset around the hand-over at pulse widths 1 (offsets 0..8) and 3 (offsets 0..6), plus the no-eject control: every one must end with the drive not BSY and ERR set (a visible abort), and *no* offset may leave DRQ risen - a read of the ejected slot must fail, not be served. A second sweep grows a mounted image (64 -> 1000 blocks) one cycle at a time across the same window and then reads an LBA that exists only in the grown image: it must be SERVED at every offset, which pins that the adapter's own mounted/capacity latch never keeps the pre-mount value after the pulse that delivered the new one.
 
 `timescale 1ns / 1ps
 
@@ -29,7 +17,6 @@ module tb_pc9821_ata_eject_abort;
   integer fails = 0;
 
   // ==== DUT ====
-  // ---- the drive under test and the slot's image ----
   reg        io_rd = 0, io_wr = 0;
   reg [15:0] io_addr = 0;
   reg [ 7:0] io_din = 0;
@@ -57,7 +44,6 @@ module tb_pc9821_ata_eject_abort;
   wire [15:0] a_sd_din, b_sd_din;
   wire [31:0] dbg_hps;
 
-  // ---- the host: the MiSTer block reader for whichever slot is requesting ----
   reg        sd_ack = 0, sd_buff_wr = 0;
   reg [12:0] sd_buff_addr = 0;
   reg [15:0] sd_buff_dout = 0;
@@ -86,7 +72,6 @@ module tb_pc9821_ata_eject_abort;
   end
 
   pc9821_ata ata (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk), .rst_n(rst_n),
       .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
@@ -99,10 +84,6 @@ module tb_pc9821_ata_eject_abort;
   );
 
   pc9821_block_share share (
-      // Slot D (the second hard disk): unmounted; every disk request is for slot A.
-
-
-
 
       .clk(clk), .rst_n(rst_n),
       .a_img_mounted(img_mounted), .a_img_readonly(1'b0), .a_img_size(img_size),
@@ -114,7 +95,6 @@ module tb_pc9821_ata_eject_abort;
       .a_buf_rd_addr(blk_rd_addr), .a_buf_rd_data(blk_rd_data),
       .a_sd_lba(a_sd_lba), .a_sd_blk_cnt(a_blk_cnt), .a_sd_rd(a_sd_rd), .a_sd_wr(a_sd_wr),
       .a_sd_ack(sd_ack), .a_sd_buff_din(a_sd_din),
-      // slot B: no medium, no requests
       .b_img_mounted(1'b0), .b_img_readonly(1'b0), .b_img_size(64'd0),
       .b_req_read(1'b0), .b_req_lba(16'd0), .b_req_done(), .b_req_error(), .b_busy(),
       .b_buf_we(), .b_buf_addr(), .b_buf_data(),
@@ -125,10 +105,6 @@ module tb_pc9821_ata_eject_abort;
   );
 
   // ==== CHECKS ====
-  // ---- what the guest would see. STATUS comes from the drive's own register through a
-  //      hierarchical reference, as the tree's other ATA benches do, and NOT from a port read:
-  //      after an eject the drive's port answers 8'hFF (pc9821_ata.sv:785 "end else if (!device_present"),
-  //      so the verdict has to survive the very event under test. ----
   integer drq_cycles, bsy_cycles, err_cycles, irq_edges;
   reg     irq_q = 0;
   reg     en_window = 0;
@@ -171,23 +147,19 @@ module tb_pc9821_ata_eject_abort;
     end
   endtask
 
-  // bank 0x0432/0 (the disk's), then one READ SECTORS of the sector at `lba` (LBA mode, unit 0)
   task automatic issue_read_sectors(input [27:0] lba);
     begin
       write_byte(16'h0432, 8'h00);
       repeat (2) @(negedge clk);
-      write_byte(16'h0644, 8'h01);              // sector count = 1
-      write_byte(16'h0646, lba[7:0]);           // sector number
-      write_byte(16'h0648, lba[15:8]);          // cylinder low
-      write_byte(16'h064A, lba[23:16]);         // cylinder high
-      write_byte(16'h064C, 8'hE0);              // drive_head[6] = LBA mode
-      write_byte(16'h064E, 8'h20);              // READ SECTORS
+      write_byte(16'h0644, 8'h01);
+      write_byte(16'h0646, lba[7:0]);
+      write_byte(16'h0648, lba[15:8]);
+      write_byte(16'h064A, lba[23:16]);
+      write_byte(16'h064C, 8'hE0);
+      write_byte(16'h064E, 8'h20);
     end
   endtask
 
-  // Read the sector out of the drive's buffer, which is what returns it to X_IDLE: a command
-  // written while a transfer is still in flight is a takeover and is discarded
-  // (pc9821_ata.sv:620 "command_takeover"), so a second command cannot follow an undrained one.
   task automatic drain_sector;
     begin
       while (status_r[3] && !status_r[7]) begin
@@ -212,9 +184,6 @@ module tb_pc9821_ata_eject_abort;
     end
   endtask
 
-  // ONE eject-alignment scenario: reset, mount 1000 blocks, issue a read, present an eject
-  // pulse of `width` cycles starting `off` cycles after the command write, then watch the
-  // drive for 25000 cycles. `width` 0 means NO pulse (the control).
   task automatic eject_scenario(input integer off, input integer width, output integer o_drq,
                                 output integer o_bsy, output integer o_err, output integer o_irq);
     begin
@@ -239,10 +208,6 @@ module tb_pc9821_ata_eject_abort;
     end
   endtask
 
-  // ONE grow-alignment scenario: reset, mount 64 blocks; issue a read (the request whose
-  // hand-over the pulse is aimed at); re-mount the SAME slot at 1000 blocks with a one-cycle
-  // pulse `off` cycles after that command write; drain it; then read LBA 100, which exists
-  // only in the grown image. It must be SERVED.
   task automatic grow_scenario(input integer off, output integer o_served, output integer o_err,
                                output integer o_irq);
     begin
@@ -251,8 +216,7 @@ module tb_pc9821_ata_eject_abort;
       repeat (8) @(negedge clk);
       issue_read_sectors(28'd4);
       for (i = 0; i < off; i = i + 1) @(negedge clk);
-      mount_image(64'd1000 * 64'd512);          // the grow: one cycle of img_mounted
-      // wait for the positioning command to terminate, then drain it back to X_IDLE
+      mount_image(64'd1000 * 64'd512);
       en_window = 1;
       for (i = 0; i < 30000; i = i + 1) begin
         @(negedge clk);
@@ -261,7 +225,6 @@ module tb_pc9821_ata_eject_abort;
       en_window = 0;
       drain_sector;
       repeat (10) @(negedge clk);
-      // the fresh request: inside the NEW image, past the OLD one
       drq_cycles = 0; err_cycles = 0; irq_edges = 0;
       issue_read_sectors(28'd100);
       en_window = 1;
@@ -282,11 +245,6 @@ module tb_pc9821_ata_eject_abort;
     repeat (4) @(negedge clk);
 
     // ==== PHASE 1: an eject across every offset around the hand-over ====
-    // Every alignment must ABORT the command (ERR, BSY clear) - never wedge, and never serve
-    // a read of the slot that was ejected. The pulse is presented well inside the host fetch's
-    // own window (a 256-word transfer takes thousands of cycles, and the offsets here are single
-    // cycles after the command write), so no alignment can legitimately have delivered the block
-    // before the eject lands: a DRQ at any of them is the "served an ejected slot" defect.
     for (width = 1; width <= 3; width = width + 2) begin
       for (off = 0; off <= ((width == 1) ? 8 : 6); off = off + 1) begin
         eject_scenario(off, width, saw_drq, bsy_end, err_end, irq_seen);
@@ -316,8 +274,6 @@ module tb_pc9821_ata_eject_abort;
     drain_sector;
 
     // ==== PHASE 3: a grow across the same window ====
-    // The fresh LBA is inside the NEW image and past the OLD one, so a reject at any offset
-    // means the engine is still holding the pre-mount capacity.
     for (off = 0; off <= 8; off = off + 1) begin
       grow_scenario(off, saw_drq, err_end, lba100_lg);
       if (!saw_drq) begin
@@ -332,9 +288,6 @@ module tb_pc9821_ata_eject_abort;
       $display("TB_PC9821_ATA_EJECT_ABORT: PASS");
       $finish;
     end else begin
-      // $fatal(1, ...) and not a $display: Verilator's $finish returns from the process rather
-      // than aborting it, so a failing run that only prints would exit ZERO (check_tests'
-      // CAN PASS SILENTLY rule).
       $fatal(1, "TB_PC9821_ATA_EJECT_ABORT: FAIL (%0d errors)", fails);
     end
   end

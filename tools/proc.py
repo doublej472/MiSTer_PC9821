@@ -1,23 +1,9 @@
 #!/usr/bin/env python3
 """Subprocess helpers shared by this directory's tools.
 
-Why this file exists at all: every incident the new tools are meant to prevent came
-from a shell losing track of a child process. A SIGHUP to a launcher killed the fits
-still running under it; a `>/dev/null` hid the error that explained a failure; an exit
-code read after a pipe belonged to `tee` rather than to the program. Those are one
-class of mistake -- a shell's process and quoting model -- and this module puts the
-rules in one place so that no tool has to restate them:
-
-  * A CHILD'S OUTPUT IS NEVER DISCARDED. stream() copies it to this process AND to a
-    log file, so a failure has both a live view and a durable record. There is no
-    option to send it to /dev/null.
-  * A NON-ZERO EXIT IS A VALUE, NOT AN EXCEPTION. stream() returns the code; the
-    caller decides what it means, and every command prints its own verdict and sets
-    its own exit code rather than relying on `set -e`.
-  * ANYTHING THAT OUTLIVES ITS LAUNCHER IS STARTED IN ITS OWN SESSION. run_detached()
-    (and stream(new_session=True)) pass start_new_session=True, so the child is not
-    in the launcher's process group and a SIGHUP to the launcher -- a killed shell, a
-    timed-out parent process -- cannot reach it. This is the seed-sweep fix.
+A child's output is never discarded (stream() copies it to this process and a log), a
+non-zero exit is a value rather than an exception, and run_detached() / stream(new_session=True)
+start the child in its own session so a SIGHUP to the launcher cannot reach it.
 """
 
 from __future__ import annotations
@@ -73,8 +59,6 @@ def stream(argv, *, log: Path | str | None = None, cwd: Path | str | None = None
     if log is not None:
         log = Path(log)
         log.parent.mkdir(parents=True, exist_ok=True)
-        # append: a build's steps share one log, so each step adds to it instead of
-        # replacing what the steps before it wrote.
         log_file = log.open("a" if append else "w")
         log_file.write("$ " + shlex.join(argv) + "\n")
         log_file.flush()
@@ -105,10 +89,6 @@ def stream(argv, *, log: Path | str | None = None, cwd: Path | str | None = None
     return code, "".join(chunks)
 
 
-# A child that floods its output (a bench stuck in a printing loop) must not take the host down:
-# capture() once held a runaway bench's whole output in memory and the OOM killer reaped it at
-# 53 GB resident, along with the interactive login. Past this many bytes the child
-# is killed and the run reported as overflowed; no bench writes within orders of magnitude of it.
 CAPTURE_MAX_BYTES = int(os.environ.get("PC9821_CAPTURE_MAX_BYTES", 256 * 1024 * 1024))
 
 
@@ -215,8 +195,6 @@ def pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
-    # os.kill(pid, 0) also succeeds for a zombie (exited but not reaped). A zombie is
-    # not alive, so read /proc/<pid>/stat and treat state 'Z' as dead.
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
             stat = f.read().decode(errors="replace")

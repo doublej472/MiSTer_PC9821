@@ -1,28 +1,10 @@
 `timescale 1ns/1ps
 
-// tb_pc9821_irq_share_race - the INT5 junction's one-cycle bubble never turns a pending
-// IRQ12 request into a spurious vector.
-
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_IRQ_SHARE_RACE: a request on the PC-9801-86 board's shared INT5 line (IRQ12, the slave 8259's IR4) that is latched and not yet acknowledged SURVIVES the one-cycle bubble pc9821_irq_share drops the line for when the other source raises an event under it: with the OPNA side holding the line and IRQ12 pending, an 86-PCM event raised at every offset from 0 to 23 cycles before the CPU's second INTA is answered with vector 0x14, never the slave's spurious 0x17 or the master's spurious 0x0F, and every later interrupt is 0x14 too - as NP2kai delivers it (each event is a pic_setirq that only sets the IRR bit, io/pic.c:262 `pi[1].irr |= bit;` for a slave line, so a second event while a request is pending changes nothing), while a lasting fall of the line still withdraws the request (the slave's WD_UNMASKED bit 4, docs/probes/XE10T-XE10-AUDIT.TXT CASC_DEV), and the filter's boundary is exact: a one-cycle low withdraws nothing and a two-cycle low withdraws (the two-cycle threshold is this RTL's filter contract, not a measured number). FAIL-FIRST: before the slave's WD_FILTER the bubble's falling edge withdrew the latched IR4 for a cycle, and the master's IR7 after it, so an INTA in those cycles took INT 17h or INT 0Fh.
-//
 // ==== DUT ====
-// pc9821_irq_share driven from the bench (irq_a = the OPNA side, irq_b = the 86-PCM side) into
-// the real pc9821_interrupts pair, wired as pc9821_system.sv wires them (the shared line on
-// slave_irq bit 4). The CPU is the bench: INTA strobes through the pair's inta bridge.
-//
 // ==== CHECKS ====
-// 1. For each offset d = 0..23: the OPNA side raises the line, IRQ12 is requested, the CPU runs
-//    its first INTA, the 86-PCM side raises an event (the bubble), and d cycles later the CPU
-//    runs the second INTA: the vector is 0x14. After the EOIs, any further interrupt within
-//    400 cycles answers 0x14. 2. A real withdraw still works: with IRQ12 pending and masked
-//    nowhere, the line falling for good leaves no interrupt (INT drops and the master's IR7
-//    clears). 3. The filter's boundary: a one-cycle low of the line withdraws nothing, a
-//    two-cycle low withdraws the pending request (the master's IR7 drops before the line's
-//    next rising edge requests again, answered 0x14).
-//
 // ==== VERDICT ====
-// PASS when every check holds; each failure is named; $fatal on any.
 
 module tb_pc9821_irq_share_race;
 
@@ -88,7 +70,6 @@ module tb_pc9821_irq_share_race;
     end
   endtask
 
-  // One INTA strobe, held until the bridge answers it (the CPU's bus cycle).
   task automatic inta_cycle(output [7:0] vec);
     begin
       @(negedge clk);
@@ -110,8 +91,6 @@ module tb_pc9821_irq_share_race;
     end
   endtask
 
-  // The PIC pair as the BIOS sets it: master ICW 11/08/80/1D, slave 11/10/07/01; only the
-  // cascade (master IR7) and the slave's IR4 open.
   task automatic init_pics;
     begin
       pic_rst_n = 0;
@@ -130,8 +109,8 @@ module tb_pc9821_irq_share_race;
 
   task automatic eois;
     begin
-      pic_write(16'h0008, 8'h64);           // slave: specific EOI, IR4
-      pic_write(16'h0000, 8'h67);           // master: specific EOI, IR7
+      pic_write(16'h0008, 8'h64);
+      pic_write(16'h0000, 8'h67);
     end
   endtask
 
@@ -144,26 +123,23 @@ module tb_pc9821_irq_share_race;
     reset = 0;
     repeat (10) @(negedge clk);
 
-    // ---- 1. the bubble under a pending request, at every offset before the second INTA ----
     for (d = 0; d < 24; d = d + 1) begin
       ua = 0; ub = 0;
       init_pics();
       if (cpu_intr) fail("INT was up before either source raised the line");
-      ua = 1;                               // the OPNA side raises the line: IRQ12 latched
+      ua = 1;
       wait_intr(50, got);
       if (!got) fail("precondition: the OPNA side's edge was not requested");
-      inta_cycle(v);                        // INTA 1 (the bridge answers 0)
+      inta_cycle(v);
       @(negedge clk);
-      ub = 1;                               // the 86-PCM side's event under the held line
+      ub = 1;
       repeat (d) @(negedge clk);
-      inta_cycle(v);                        // INTA 2: the vector
+      inta_cycle(v);
       if (v !== 8'h14) begin
         $display("FAIL: offset %0d: the pending IRQ12 answered vector %02x, want 14 @ %0t", d, v, $time);
         errors = errors + 1;
       end
       eois();
-      // Any later interrupt (the event may have become its own request when the ack came
-      // before the bubble) must also be IRQ12's.
       extra = 0;
       wait_intr(400, got);
       while (got && extra < 3) begin
@@ -179,25 +155,16 @@ module tb_pc9821_irq_share_race;
       if (got) fail("the shared line kept requesting after both sources were served");
     end
 
-    // ---- 2. a real fall still withdraws the pending request ----
     ua = 0; ub = 0;
     init_pics();
     ua = 1;
     wait_intr(50, got);
     if (!got) fail("precondition: the edge for the withdraw case was not requested");
-    ua = 0;                                 // the source lowers its line for good
+    ua = 0;
     repeat (20) @(negedge clk);
     if (cpu_intr) fail("WITHDRAW: INT stayed up after the IRQ12 line fell for good");
     if (dbg_irr[7] !== 1'b0) fail("WITHDRAW: the master IRR bit 7 stayed set after the line fell");
 
-    // ---- 3. the filter's boundary: one low cycle is a bubble, two are a fall ----
-    // A low of exactly ONE cycle (the bubble's shape, here made by the source itself) must not
-    // withdraw: the request stays latched in the slave (its IR4) and so on the master's IR7 in
-    // every cycle after. A low of exactly TWO cycles is a fall and withdraws the pending
-    // request, which shows as the master's IR7 dropping for at least one cycle before the
-    // line's new rising edge latches a new request. The two-cycle threshold is this RTL's
-    // filter contract (the shortest low that is not the one-cycle bubble), not a measured
-    // number: the machine's withdraw evidence is a lasting fall (CASC_DEV, section 2).
     for (d = 1; d <= 2; d = d + 1) begin
       ua = 0; ub = 0;
       init_pics();

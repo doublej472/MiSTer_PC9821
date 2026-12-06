@@ -18,7 +18,7 @@ store 142.0 ns). The decoder means the three runs and prints:
   * the machine table, with the run spread as a health check;
   * net costs: loop shapes minus CTRL_D_LOOP (loop shell) and GRCG shapes minus
     their plain control, so the GRCG expansion is separated from the host loop;
-  * the core's own 80 MHz numbers from trade T68 / `tb_pc9821_gvram_store_pace`
+  * the core's own 80 MHz numbers from trade T68 (measured by a bench held only in the tag `archive/p1-gvram-measure`)
     (112.5 -> 125.0 ns on the 32-bit RMW store, 137.5 -> 150.0 ns on the TDW
     dword burst) and the deltas.
 
@@ -40,7 +40,6 @@ LINE = re.compile(
     r"^SHAPE=(\S+) MODE=([0-9A-F]{2}) WIDTH=(\d+) STORES=(\d+) RUN=(\d+) "
     r"ARTIC=(\d+) NS_TOTAL=(\d+) NS_PER=([0-9.]+) NS_PER_WORD=([0-9.]+)\s*$")
 
-# The core at 80 MHz, trade T68 / tb_pc9821_gvram_store_pace (P1a report):
 CORE = {
     "PLAIN_W_LOOP": (137.5, 137.5, "plain 16-bit store, period-bound"),
     "GRCG_RMW_W_LOOP": (100.0, 100.0, "GRCG 16-bit RMW, period-bound"),
@@ -122,7 +121,7 @@ def main(argv):
         print(f"  TDW dword overhead   {get('TDW_D_REP') - get('PLAIN_D_REP'):+8.3f} ns/store "
               f"(TDW_D - PLAIN_D rep)")
 
-    print("\n== core at 80 MHz (T68 / tb_pc9821_gvram_store_pace) ==")
+    print("\n== core at 80 MHz (T68, tag archive/p1-gvram-measure) ==")
     print(f"{'shape':18s} {'pre-T68':>10s} {'post-T68':>10s}  machine delta")
     for tag in ("PLAIN_W_LOOP", "GRCG_RMW_W_LOOP", "PLAIN_D_LOOP",
                 "GRCG_RMW_D_LOOP", "TDW_D_REP"):

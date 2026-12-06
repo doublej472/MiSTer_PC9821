@@ -1,11 +1,5 @@
-// tools/check_seq_equiv.py --pair: the GRCG + GVRAM arbiter pair, wired as pc9821_memory_subsystem
-// wires them (the GRCG's cpu_valid is the share's request AND the arbiter's own_grcg; both read
-// the share's gvr_* view), with every other input free. The tool instantiates this text twice:
-// once with the earlier revision's modules (PAIR_OLD: the arbiter reads the GRCG's muxed cl_*),
-// once with the working tree's (the arbiter reads the GRCG's two raw arms), renamed so both
-// designs load together, and proves the two wrappers equal on every output and register.
-// `PAIR_MOD`, `GRCG_MOD` and `ARB_MOD` are substituted by the tool; this file is never compiled
-// on its own.
+// check_seq_equiv.py --pair wrapper: GRCG + GVRAM arbiter as pc9821_memory_subsystem wires them.
+// PAIR_MOD, GRCG_MOD and ARB_MOD and the OPT_* markers are substituted by the tool; never compiled on its own.
 module PAIR_MOD (
     input  wire        clk,
     input  wire        reset,
@@ -20,7 +14,7 @@ module PAIR_MOD (
     input  wire        gvr_line_read,
     input  wire        gvr_valid,
     input  wire        gvr_write,
-    input  wire        gate_grcg_sel,   // the share's gvr_gate_grcg / gvr_gate_tcr / gvr_gate_egc
+    input  wire        gate_grcg_sel,
     input  wire        gate_tcr_sel,
     input  wire        gate_egc,
     input  wire        egc_cl_valid,
@@ -36,6 +30,7 @@ module PAIR_MOD (
     input  wire        egc_cpu_resp_valid,
     input  wire        egc_dbg_busy,
     input  wire [31:0] gma_dout,
+    /*OPT_IN*/
     output wire        expand_gate,
     output wire        tcr_gate,
     output wire [31:0] cpu_dout,
@@ -65,13 +60,6 @@ module PAIR_MOD (
     output wire        g_cpu_resp_valid,
     output wire [31:0] g_cpu_dout
 );
-  // P3 (0b658493) replaced the arbiter's 128-bit line response (cpu_line_dout / cpu_line_resp_valid)
-  // by a 32-bit word beat (cpu_line_word / cpu_line_word_valid) and moved a line read's accept to the
-  // walk's start. That is a deliberate change of the PLAIN line-read path, so a revision before it
-  // cannot be equal on it. The proof is scoped to accesses that are not line reads: cpu_line_read is
-  // tied 0 on both sides (a line read never reaches the GRCG or the EGC: cc_owns_*_comb exclude it),
-  // and the line response ports are internal, unobserved wires. The line path is held by the
-  // window/line benches, not by this proof.
   wire [127:0] ln_dout_unused;       /*LD*/
   wire         ln_valid_unused;      /*LD*/
   wire  [31:0] ln_word_unused;       /*LW*/
@@ -83,9 +71,6 @@ module PAIR_MOD (
   wire [31:0] grcg_cl_wdata, grcg_cl_tile;
   wire  [3:0] grcg_cl_wbe, grcg_cl_be, grcg_cl_hold_be, grcg_cl_hold_datum0, grcg_cl_hold_mergeable;
   wire [63:0] grcg_cl_wdata2;
-  // Port A as pc9821_gvram_mem observes it (the C7-dc cut): the address under a_en, the data and
-  // byte enables under a_en && a_we. That the memory reads no more than this is proven by
-  // check_seq_equiv.py's gvram_mem lemma (two copies of the real module, the unobserved parts free).
   wire [15:0] gma_addr_raw;
   wire [31:0] gma_din_raw;
   wire  [3:0] gma_be_raw;
@@ -94,6 +79,7 @@ module PAIR_MOD (
   assign gma_be   = (gma_en && gma_we) ? gma_be_raw : 4'd0;
   wire  [3:0] gvr_din_z = {(gvr_din[31:24] == 8'h00), (gvr_din[23:16] == 8'h00), (gvr_din[15:8] == 8'h00), (gvr_din[7:0] == 8'h00)}; /*DZ*/
   wire  [3:0] gvr_din_f = {(gvr_din[31:24] == 8'hFF), (gvr_din[23:16] == 8'hFF), (gvr_din[15:8] == 8'hFF), (gvr_din[7:0] == 8'hFF)}; /*DZ*/
+  /*OPT_WIRES*/
 `ifndef PAIR_OLD
   wire        grcg_cl_cap_burst, grcg_cl_hold_valid, grcg_cl_hold_write, grcg_cl_hold_burst;
   wire [15:0] grcg_cl_cap_addr, grcg_cl_hold_addr;
@@ -105,8 +91,9 @@ module PAIR_MOD (
 
   GRCG_MOD u_grcg (
       .clk(clk), .reset(reset),
+      /*OPT_GRCG*/
       .port_we(port_we), .port_addr(port_addr), .port_din(port_din),
-      .expand_gate(expand_gate), .tcr_gate(tcr_gate),
+      .expand_gate(expand_gate), .tcr_gate(tcr_gate), .route_gate(gate_grcg_sel),
       .cpu_valid(gvr_valid && own_grcg),
       .cpu_write(gvr_write), .cpu_addr({gvr_page, gvr_offset}),
       .cpu_din(gvr_din), .cpu_be(gvr_be),
@@ -136,6 +123,7 @@ module PAIR_MOD (
 
   ARB_MOD #(.SYS_CLOCK_HZ(80_000_000)) u_arb (
       .clk(clk), .reset(reset),
+      /*OPT_ARB*/
       .access_page(gvr_page), .win_plane(gvr_plane), .win_offset(gvr_offset),
       .cpu_din(gvr_din), .cpu_be(gvr_be), .cpu_line_read(1'b0),
       .cpu_din_z(gvr_din_z), .cpu_din_f(gvr_din_f), /*DZ*/

@@ -1,15 +1,3 @@
-// Test harness: the GVRAM's five pieces composed with the port list the unit benches
-// already drive (an area pass split pc9821_gvram into pc9821_gvram_mem + pc9821_gvram_arb
-// + pc9821_gvram_scan + pc9821_grcg + pc9821_egc). The core instantiates the five in
-// pc9821_memory_subsystem; this file exists only so a bench keeps one DUT. TEST-ONLY.
-//
-// SYS_CLOCK_HZ is the bench's own clock frequency, the input the GVRAM's time-derived
-// per-operation costs are converted with (pc9821_gvram_arb's GVRAM_PERIODS); a bench that
-// runs this DUT at a clock other than 50 MHz MUST pass it, or the periods are the machine's
-// ns at the wrong clock. THE CONTRACT IS MET: every bench here that clocks this harness at
-// 10 ns (100 MHz) passes `SYS_CLOCK_HZ(100_000_000)`, and the 20 ns benches (and the
-// `pc9821_memory_subsystem` instantiations at 20 ns) take the 50 MHz default, which is their
-// own clock. A new bench at any other clock must pass its own frequency.
 `default_nettype none
 
 module pc9821_gvram_dut #(
@@ -19,8 +7,6 @@ module pc9821_gvram_dut #(
     input wire reset,
 
     input wire        access_page,
-    // pc9821_gvram_arb's Xe10 store table (OSD I/O timing = Xe10) and the graphics GDC's fetch
-    // window it keys on. A bench that leaves them unconnected runs Fast.
     input wire        timing_xe10,
     input wire        gfx_scan_on,
     input wire  [1:0] xe10_mode,
@@ -54,9 +40,6 @@ module pc9821_gvram_dut #(
     input wire [15:0] egc_leng,
     input wire        egc_shift_we,
 
-    // The graphics GDC's draw-engine visit (the GDC2 WRITE slice) - the same port share
-    // pc9821_memory_subsystem wires. Unconnected in the older benches, which leaves
-    // gdc_valid low and the CPU side permanently owning the port.
     input  wire        gdc_mem_valid,
     output wire        gdc_mem_ready,
     input  wire        gdc_mem_write,
@@ -139,9 +122,6 @@ module pc9821_gvram_dut #(
   wire        egc_dbg_busy;
   wire        own_grcg, own_egc;
   wire [31:0] cl_rdata;
-  // The CPU-side port share (pc9821_gvram_share), the same seam the core wires in
-  // pc9821_memory_subsystem: the arb's CPU route and the two engines' store ports see
-  // the CPU or the GDC draw engine, one master at a time.
   wire        gvr_valid, gvr_write, gvr_line_read, gvr_page;
   wire  [1:0] gvr_plane;
   wire [14:0] gvr_offset;
@@ -271,6 +251,7 @@ module pc9821_gvram_dut #(
       .clk(clk), .reset(reset),
       .port_we(grcg_we), .port_addr(grcg_addr), .port_din(grcg_din),
       .expand_gate(grcg_expand_gate), .tcr_gate(grcg_tcr_gate),
+      .route_gate(gvr_gate_grcg),
       .cpu_valid(gvr_valid && own_grcg),
       .cpu_write(gvr_write), .cpu_addr({gvr_page, gvr_offset}),
       .cpu_din(gvr_din), .cpu_din_z(gvr_din_z), .cpu_din_f(gvr_din_f), .cpu_be(gvr_be),

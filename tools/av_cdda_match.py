@@ -1,25 +1,10 @@
 #!/usr/bin/env python3
 """av_cdda_match - which CD audio track is a recording playing, and at what pitch/speed?
 
-A capture of a CD-DA title is compared with the disc's own audio tracks.  Each
-side is turned into a log-frequency spectrogram (96 bins per octave, 60 Hz to
-6 kHz, hop 0.5 s, per-frame mean removed, so the match ignores level and EQ),
-then a 10 s (default) slice of the recording is slid over every track.  The
-best (track, offset) and the best log-frequency shift give:
-
-  track/offset   where on the disc the recording is
-  pitch ratio    2**(shift/96): 1.000 = the disc's own pitch.  A recording of
-                 CD-DA played at the right rate and resampled correctly sits
-                 within one bin (+-0.7 %).  A drive/core reading at the wrong
-                 rate shows as a constant ratio (44.1 vs 48 kHz mix-ups are
-                 +8.8 %, a 1.5x speed error is +58 %, far outside the +-6 % search).
-  score          mean cosine similarity of the matched frames (0..1); a few
-                 tenths over the runner-up track is a confident match.  Mixed
-                 content (game FM/PCM over the CD music) lowers the score.
-
-Tracks are read from a CUE sheet (or a .pcd image, as tools/cue2pcd.py writes) whose single FILE is a raw 2352-byte/sector
-image (MODE1/2352 data tracks are skipped; AUDIO tracks are 16-bit LE stereo
-44.1 kHz).  Nothing is written.
+A capture of a CD-DA title is matched against the disc's audio tracks by log-frequency
+spectrogram (96 bins per octave, 60 Hz to 6 kHz, hop 0.5 s); the output is track/offset,
+pitch ratio 2**(shift/96) (1.000 = the disc's own pitch, search +-6 %) and a cosine score.
+Tracks come from a CUE sheet or a .pcd image (tools/cue2pcd.py) over a raw 2352-byte/sector image.
 
 USAGE
   python3 tools/av_cdda_match.py REC.wav CUE [--start S] [--len S] [--tracks 2-30]
@@ -39,7 +24,7 @@ BPO = 96
 FLO, FHI = 60.0, 6000.0
 NB = int(np.log2(FHI / FLO) * BPO)
 CENT = FLO * 2.0 ** (np.arange(NB) / BPO)
-MAXSHIFT = 8  # bins, +-5.8 %
+MAXSHIFT = 8
 
 
 def features(x, sr):
@@ -48,7 +33,6 @@ def features(x, sr):
     hop = int(HOP * sr)
     win = np.hanning(n)
     fr = np.fft.rfftfreq(n, 1.0 / sr)
-    # triangular filterbank on a log axis, one bin per CENT[k]
     edges = np.concatenate(([CENT[0] / 2 ** (1 / BPO)], CENT, [CENT[-1] * 2 ** (1 / BPO)]))
     fb = np.zeros((NB, len(fr)))
     for k in range(NB):
@@ -64,7 +48,6 @@ def features(x, sr):
     f = np.array(out)
     if len(f) == 0:
         return f
-    # smooth over ~3 bins, remove the per-frame mean, unit norm
     k = np.exp(-0.5 * (np.arange(-4, 5) / 1.5) ** 2)
     k /= k.sum()
     f = np.apply_along_axis(lambda r: np.convolve(r, k, mode="same"), 1, f)
@@ -84,7 +67,7 @@ def read_pcd(path):
     for i in range(n):
         ctrl, lba = ent[i] & 0xFF, (ent[i] >> 8) & 0xFFFFFF
         end = (ent[i + 1] >> 8) & 0xFFFFFF if i + 1 < n else leadout
-        tr.append([first + i, lba + 1, end + 1, not (ctrl & 0x04), path])  # +1: header sector
+        tr.append([first + i, lba + 1, end + 1, not (ctrl & 0x04), path])
     return tr
 
 
@@ -126,10 +109,9 @@ def match(cap_feats, tracks_feats):
             continue
         best = (-1, 0, 0)
         for s in range(-MAXSHIFT, MAXSHIFT + 1):
-            c = np.roll(cap_feats, s, axis=1)  # shift capture bins by s
-            sim = c @ tf.T  # n x m
+            c = np.roll(cap_feats, s, axis=1)
+            sim = c @ tf.T
             m = tf.shape[0] - n + 1
-            # diagonal sums
             acc = np.zeros(m)
             for i in range(n):
                 acc += sim[i, i:i + m]
@@ -150,7 +132,6 @@ def load_wav(path):
 def selftest():
     rng = np.random.default_rng(3)
     sr = 44100
-    # two synthetic "tracks" of random note sequences with harmonics
     def track(seed, secs=60):
         r = np.random.default_rng(seed)
         t = np.arange(int(sr * secs)) / sr
@@ -164,8 +145,7 @@ def selftest():
     A, B = track(1), track(2)
     tf = {2: features(A, sr), 3: features(B, sr)}
     ok = True
-    for ratio in (1.0, 1.0595, 0.9439):  # in tune, +1 semitone, -1 semitone
-        # recording = track B from 20 s, 12 s long, played ratio x too fast, at 48 kHz
+    for ratio in (1.0, 1.0595, 0.9439):
         seg = B[20 * sr:32 * sr]
         n48 = int(len(seg) / ratio * 48000 / sr)
         rec = np.interp(np.arange(n48) * ratio * sr / 48000, np.arange(len(seg)), seg)
@@ -173,7 +153,7 @@ def selftest():
         cf = features(rec[: int(10 * 48000)], 48000)
         r = match(cf, tf)
         shift = r[0][3]
-        est = 2.0 ** (-shift / BPO)  # capture rolled by +s means it was lower: undo
+        est = 2.0 ** (-shift / BPO)
         good = r[0][1] == 3 and abs(r[0][2] * HOP - 20) < 1.5 and abs(est - ratio) < 0.02
         print("ratio %.4f -> track %d offset %.1fs shift %d bins score %.2f %s"
               % (ratio, r[0][1], r[0][2] * HOP, shift, r[0][0], "ok" if good else "BAD"))

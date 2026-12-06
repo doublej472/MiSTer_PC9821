@@ -1,31 +1,16 @@
 #!/usr/bin/env python3
 """check_static_stage.py -- a free-running stage on a static input is a pc9821_static_stage.
 
-THE CLASS. A timing cut of one shape recurs in the storage blocks: a value consumed at a strobe is
-registered behind DEPTH free-running clk_sys stages because its inputs are static for many cycles
-before the strobe (PLAY AUDIO MSF's CDB bytes, the HDI header and the probed drive's size, the D88
-verdict, hps_io's image size behind the mount/eject event). Written by hand, each stage carried its
-own prose argument and its own sim-only check, comparing the staged and combinational values at a
-consume point behind gates that differed site by site. src/pc9821/common/pc9821_static_stage.sv
-is that stage with the premise asserted once (d unchanged over the last DEPTH cycles at every
-strobe), so every such cut states its DEPTH and its strobe in one line.
-
 THREE CHECKS.
-  1 STAGES. In every file of SCAN (the storage blocks and the mount/eject seam), an `always @(posedge
-    clk)` block that is a pure free-running stage - no if/case/for, only `reg <= expr;` statements -
-    must not exist unless each register it writes is in ALLOWED with the reason it is not a static
-    stage (an edge detector, an event pipeline, a registered handshake). A new hand-built stage, or
-    one that loses its pc9821_static_stage, fails here.
-  2 INSTANCES. Every pc9821_static_stage instance under src/ states its .W and .DEPTH and connects
-    .chk_en to a strobe: a constant (1'b0, 1'b1, 0, 1) is not a strobe, and a stage whose check can
-    never fire, or always fires, argues nothing. The instances found are counted per file, and the
-    files holding the migrated cuts (EXPECTED) must hold at least the recorded number, so a cut
-    that is quietly reverted to a hand-built register is caught by check 1 or by this count.
-  3 FENCING. Simulation-only code under src/pc9821 is fenced ONE way: `// synthesis translate_off`
-    ... `// synthesis translate_on`, which Quartus, yosys and the tools that pre-strip it read alike.
-    The other spellings (`ifndef SYNTHESIS / `ifdef SYNTHESIS, a bare `// translate_off`, `synopsys
-    translate_off`) fail, and every translate_off must close with a translate_on before the next one
-    and before endmodule.
+  1 STAGES. In the storage blocks and the mount/eject seam (SCAN), an `always @(posedge clk)` block
+    that is a pure free-running stage (only `reg <= expr;`) must not exist unless each register it
+    writes is in ALLOWED with the reason it is not a static stage.
+  2 INSTANCES. Every pc9821_static_stage instance under src/ states .W and .DEPTH and connects
+    .chk_en to a non-constant strobe; the files holding the migrated cuts (EXPECTED) keep at least
+    their recorded instance count.
+  3 FENCING. Simulation-only code under src/pc9821 is fenced only by `// synthesis translate_off`
+    ... `// synthesis translate_on`; other spellings fail, and every translate_off closes before the
+    next one and before endmodule.
 
 Run:  python3 tools/check_static_stage.py             check the tree
       python3 tools/check_static_stage.py --selftest  plant each defect; each must be caught
@@ -42,11 +27,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PRIM = "pc9821_static_stage"
 PRIM_FILE = "src/pc9821/common/pc9821_static_stage.sv"
 
-# Check 1's scope: the files whose free-running stages are the static-input class.
 SCAN = sorted(["src/pc9821/core/pc9821_mount_eject.sv"] +
               [str(p.relative_to(ROOT)) for p in (ROOT / "src/pc9821/storage").glob("*.sv")])
 
-# (file, register): a pure free-running block that is NOT a static-input stage, with the reason.
 ALLOWED = {
     ("src/pc9821/core/pc9821_mount_eject.sv", "eject_q"):
         "the OSD bit's previous level, for its rising edge (an edge detector)",
@@ -108,13 +91,12 @@ ALLOWED = {
         "the track table's registered read port: its address moves with each request",
 }
 
-# Check 2's floor: the files the static-input cuts were migrated into, and their instance counts.
 EXPECTED = {
-    "src/pc9821/storage/pc9821_ata.sv": 2,        # the CHS address and checks, the LBA room
-    "src/pc9821/storage/pc9821_atapi.sv": 3,      # PLAY AUDIO MSF: bytes, frames, clamps
-    "src/pc9821/storage/pc9821_hdd_image.sv": 7,  # size, geometry, file sectors, HDI cap, raw/tail/fits
-    "src/pc9821/storage/pc9821_fdd_media.sv": 1,  # the D88 verdict
-    "src/pc9821/core/pc9821_mount_eject.sv": 1,   # hps_io's size and flag beside the event
+    "src/pc9821/storage/pc9821_ata.sv": 2,
+    "src/pc9821/storage/pc9821_atapi.sv": 3,
+    "src/pc9821/storage/pc9821_hdd_image.sv": 7,
+    "src/pc9821/storage/pc9821_fdd_media.sv": 1,
+    "src/pc9821/core/pc9821_mount_eject.sv": 1,
 }
 
 FENCE_GLOBS = ["src/pc9821/**/*.sv", "src/pc9821/**/*.v"]
@@ -328,32 +310,25 @@ def selftest():
 
     me = "src/pc9821/core/pc9821_mount_eject.sv"
     fdd = "src/pc9821/storage/pc9821_fdd_media.sv"
-    # 1: the D88 verdict hand-staged again (the pre-primitive form)
     plant(fdd, "  wire d88_looks_valid_q;\n",
           "  reg d88_looks_valid_q;\n  always @(posedge clk) d88_looks_valid_q <= d88_looks_valid;\n",
           "hand-built free-running stage", "hand stage")
-    # 1: a begin/end form of the same
     plant(me, "    mounted_q  <= hps_d | issue;\n",
           "    mounted_q  <= hps_d | issue;\n    stale_q    <= hps_size;\n",
           "`stale_q` is a hand-built", "hand stage in an allowed block")
-    # 2: a stage whose strobe is tied off
     plant(fdd, "      .chk_en(!reset && (st == ST_PARSE) && !walk_en && !abort_now));",
           "      .chk_en(1'b0));", "is a constant", "tied-off strobe")
-    # 2: DEPTH left to its default
     plant(fdd, "  pc9821_static_stage #(.W(1), .DEPTH(1)) u_d88_valid (",
           "  pc9821_static_stage #(.W(1)) u_d88_valid (", "states .W and .DEPTH", "implicit DEPTH")
-    # 2: an instance removed (the count floor)
     t = (ROOT / fdd).read_text(encoding="utf-8")
     a = t.index("  pc9821_static_stage #(.W(1), .DEPTH(1)) u_d88_valid (")
     b = t.index(";", a) + 1
     probs, _ = run(ROOT, {fdd: t[:a] + "  assign d88_looks_valid_q = d88_looks_valid;" + t[b:]})
     if not any("instance(s), the migrated cuts are" in p for p in probs):
         fails.append("removed instance: not caught")
-    # 3: the other fence spellings and an unclosed fence
     plant(me, "  // synthesis translate_off\n", "`ifndef SYNTHESIS\n", "SYNTHESIS", "`ifndef SYNTHESIS")
     plant(me, "  // synthesis translate_off\n", "  // translate_off\n", "bare", "bare translate_off")
     plant(me, "  // synthesis translate_on\n", "", "endmodule inside", "unclosed translate_off")
-    # ALLOWED stays honest: an entry whose block is gone is stale
     plant(me, "    hps_d      <= hps_mounted;\n    mounted_q  <= hps_d | issue;\n  end\n",
           "    if (1'b1) hps_d <= hps_mounted;\n    mounted_q  <= hps_d | issue;\n  end\n",
           "matches no free-running block", "stale ALLOWED entry")

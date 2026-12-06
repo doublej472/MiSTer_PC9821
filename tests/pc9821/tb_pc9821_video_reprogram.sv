@@ -1,14 +1,11 @@
 `timescale 1ps/1ps
 
 // ==== WHAT THIS PROVES ====
-// The analog output recovers within one output frame when the guest reprograms the master GDC mid-frame: with clk_sys 80 MHz, the core's dot enable and the real pc9821_crtc feeding pc9821_video_out (native and doubled), a SYNC block written in the middle of a frame - the 550-line block (lf 480), defsyncm15 (an 896-dot line) and back to the default - and a GDC RESET command with the default block leave, from the SECOND output frame after the write on, every line exactly the new length (native 2 x HTOTAL, doubled HTOTAL video clocks - HTOTAL from the block by NP2kai's gdc_updateclock() transcription), every frame exactly the block's VTOTAL lines (twice that doubled), every VSYNC edge on an HSYNC leading edge, no DE inside HSYNC or VSYNC, and no crossing-FIFO event; what the transition frame carried is printed. FAIL-FIRST: it passes on the current design, so it is proven able to fail by recorded mutants of the crossing FIFO's recovery and the doubler's line resynchronisation.
-//
-// WHAT IT IS BLIND TO: the graphics plane (text-only raster), the real PLL's relock time (modelled as a
-// reset window), and what a monitor makes of the transition frame - only that it does not stick.
+// The analog output recovers within one output frame when the guest reprograms the master GDC mid-frame: with clk_sys 80 MHz, the core's dot enable and the real pc9821_crtc feeding pc9821_video_out (native and doubled), a SYNC block written in the middle of a frame - the 550-line block (lf 480), defsyncm15 (an 896-dot line) and back to the default - and a GDC RESET command with the default block leave, from the SECOND output frame after the write on, every line exactly the new length (native 2 x HTOTAL, doubled HTOTAL video clocks - HTOTAL from the block by NP2kai's gdc_updateclock() transcription), every frame exactly the block's VTOTAL lines (twice that doubled), every VSYNC edge on an HSYNC leading edge, no DE inside HSYNC or VSYNC, and no crossing-FIFO event; what the transition frame carried is printed. FAIL-FIRST: it passes on the current design, so it is proven able to fail by mutants of the crossing FIFO's recovery and the doubler's line resynchronisation.
 
 module tb_pc9821_video_reprogram;
   reg clk_sys = 0;
-  always #6250 clk_sys = ~clk_sys;   // 80 MHz
+  always #6250 clk_sys = ~clk_sys;
   wire pix_ce;
   reg  dce_rst = 1'b1;
   pc9821_dot_ce #(.SYS_FREQ(80_000_000)) dot_ce (.clk(clk_sys), .reset(dce_rst), .ce(pix_ce));
@@ -55,10 +52,6 @@ module tb_pc9821_video_reprogram;
   wire  [3:0] pal_wr_idx, pal_wr_data;
   wire  [1:0] pal_wr_chan;
   wire        hs_out, vs_out, de_out;
-  // The VSYNC IRQ (port 0x64's arm latch): this bench HOLDS the arm input high through each
-  // measurement, which is what the guest's handler achieves by re-arming on every interrupt
-  // (OP.COM does `out 0x64` at CS:039A), so
-  // exactly one pulse per frame is the contract at WHATEVER frame length the block programs.
   reg         vsync_irq_arm = 1'b0;
   reg         vsync_irq_seen = 1'b0;
   always @(posedge clk_sys) if (vsync_irq) vsync_irq_seen <= 1'b1;
@@ -66,7 +59,7 @@ module tb_pc9821_video_reprogram;
   // ==== DUT ====
   pc9821_gdc_text_dut dut (
       .clk_sys(clk_sys), .rst_n_sys(rst_n), .pixel_ce(pix_ce),
-      .cfg_fdd_mode(3'd0),   // entry 0: the measured boot/FDD nibble
+      .cfg_fdd_mode(3'd0),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
       .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din),
       .tram_cpu_we(tram_cpu_we), .tram_cpu_dout(tram_cpu_dout),
@@ -95,8 +88,6 @@ module tb_pc9821_video_reprogram;
       .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
   );
 
-
-  // ---- the video PLL model: 800/19 MHz (2 x the dot rate), an ideal clock ----
   reg  run_dbl = 1'b0;
   reg  clk_vid = 1'b0, vid_rst = 1'b1;
   always #11_875 clk_vid = ~clk_vid;
@@ -112,7 +103,7 @@ module tb_pc9821_video_reprogram;
     .clk_sys(clk_sys), .ce(pix_ce),
     .r_in({8{text_opaque}}), .g_in(8'h40), .b_in(8'h20), .hs_in(hs_out), .vs_in(vs_out), .de_in(de_out),
     .dbl_on(run_dbl),
-    .clk_vid(clk_vid), .vclk_31(1'b0), .vid_rst(vid_rst),   // this bench is the 24 kHz converter
+    .clk_vid(clk_vid), .vclk_31(1'b0), .vid_rst(vid_rst),
     .clk_video(), .ce_out(v_ce),
     .r_out(v_r), .g_out(v_g), .b_out(v_b), .hs_out(v_hs), .vs_out(v_vs), .de_out(v_de),
     .dbl_active(v_dbl), .fifo_ev(v_ev)
@@ -120,20 +111,15 @@ module tb_pc9821_video_reprogram;
   /* verilator lint_on PINCONNECTEMPTY */
 
   // ==== NP2kai's gdc_updateclock(), transcribed (io/gdc.c:370-444) ====
-  // sb[] is the block being checked: the eight parameter bytes in arrival order, so sb[2] is the
-  // LOW byte of word(sb[2..3]) and sb[6] the low byte of word(sb[6..7]) - NP2kai's
-  // LOADINTELWORD(para + GDC_SYNC + 2) over a parameter RAM that starts at GDC_SYNC = 0.
+  // NP2kai LOADINTELWORD(para + GDC_SYNC + 2) over a parameter RAM starting at GDC_SYNC = 0.
   reg [7:0] sb [0:7];
   integer g_cr, g_hs, g_hfp, g_vs, g_vfp, g_lf, g_vbp;   // the fields, NP2kai's names
-  integer g_x_raw, g_y_raw, g_x, g_y;                    // the roots and their clamp
-  integer g_htotal, g_vtotal, g_hact, g_vact;            // the geometry this bench expects
+  integer g_x_raw, g_y_raw, g_x, g_y;
+  integer g_htotal, g_vtotal, g_hact, g_vact;
   integer g_hfp_d, g_hs_d, g_hs_start, g_vfp_e, g_v_rise, g_vs_w;
 
   // The 24 kHz machine's gdcclk[1] (io/gdc.c:34): minx, maxx, miny, maxy. The Xe10 is strapped
-  // to this entry - its GDC clock select never moves the raster - and the 15 kHz and 31 kHz
-  // entries are other machines' monitors. minx is the machine's 90, not gdcclk[1]'s 100: the
-  // real Xe10 runs an AW 64 block (x = 90) as a 720-dot line (docs/probes/KIT2-XE10-TXTMODE.TXT:36
-  // `FRAME 16 VSYNC ticks=000120F1 lines=01B8`; tb_pc9821_gdc_sync_raster). No block here is below 100.
+  // minx is 90, not gdcclk[1]'s 100: the real Xe10 runs an AW 64 block (x = 90) as a 720-dot line (docs/probes/KIT2-XE10-TXTMODE.TXT:36).
   localparam integer CLK_MINX = 90, CLK_MAXX = 112;
   localparam integer CLK_MINY = 400, CLK_MAXY = 575;
 
@@ -141,24 +127,21 @@ module tb_pc9821_video_reprogram;
   task automatic np2_sync_geometry;
     integer tmp, tmp2, vfbs;
     begin
-      g_cr  = sb[1] + 2;                        // cr = para[1] + 2
-      tmp   = sb[2] | (sb[3] << 8);             // tmp = word(para[2..3])
-      g_hs  = tmp & 5'h1f;                      // hs = tmp & 0x1f
-      g_vs  = (tmp >> 5) & 5'h1f;               // vs = (tmp >> 5) & 0x1f
-      g_hfp = (tmp >> 10) + (sb[4] & 6'h3f);    // hfp = tmp >> 10, plus para[4] & 0x3f
-      g_vfp = sb[5] & 6'h3f;                    // vfp = para[5] & 0x3f
-      tmp2  = sb[6] | (sb[7] << 8);             // tmp2 = word(para[6..7])
-      g_lf  = ((tmp2 - 1) & 10'h3ff) + 1;       // lf = ((tmp2 - 1) & 0x3ff) + 1
-      g_vbp = tmp2 >> 10;                       // vbp = tmp2 >> 10
-      g_x_raw = g_cr + g_hs + g_hfp + 3;        // x = cr + hs + hfp + 3 (3 = the h back porch)
-      vfbs    = g_vs + g_vfp + g_vbp;           // if (!vfbs) vfbs = 1
+      g_cr  = sb[1] + 2;
+      tmp   = sb[2] | (sb[3] << 8);
+      g_hs  = tmp & 5'h1f;
+      g_vs  = (tmp >> 5) & 5'h1f;
+      g_hfp = (tmp >> 10) + (sb[4] & 6'h3f);
+      g_vfp = sb[5] & 6'h3f;
+      tmp2  = sb[6] | (sb[7] << 8);
+      g_lf  = ((tmp2 - 1) & 10'h3ff) + 1;
+      g_vbp = tmp2 >> 10;
+      g_x_raw = g_cr + g_hs + g_hfp + 3;
+      vfbs    = g_vs + g_vfp + g_vbp;
       if (vfbs == 0) vfbs = 1;
-      g_y_raw = g_lf + vfbs;                    // y = lf + vfbs
+      g_y_raw = g_lf + vfbs;
       g_x = (g_x_raw < CLK_MINX) ? CLK_MINX : (g_x_raw > CLK_MAXX) ? CLK_MAXX : g_x_raw;
       g_y = (g_y_raw < CLK_MINY) ? CLK_MINY : (g_y_raw > CLK_MAXY) ? CLK_MAXY : g_y_raw;
-      // The widths this bench measures, as the block states them. VACTIVE is the block's lf and
-      // the pulse is the block's vs: every case below is checked to FIT (see case_guard), so the
-      // clamp's own active-count saturation is not in play.
       g_htotal  = 8 * g_x;
       g_vtotal  = g_y;
       g_hact    = 8 * g_cr;
@@ -229,13 +212,11 @@ module tb_pc9821_video_reprogram;
     end
   endtask
 
-  // After a change: report the transition frame, then require the next frame clean.
   task automatic check_after(input string name, input integer clk_per_dot);
     integer want, want_lines;
     begin
       np2_sync_geometry;
       want = clk_per_dot * g_htotal;
-      // The frame's line count (HSYNC leading edges from one VSYNC fall to the next) is the
       // block's VTOTAL, NP2kai's clamped y; the doubler emits every source line twice.
       want_lines = (run_dbl ? 2 : 1) * g_vtotal;
       wait_out_frames(1);
@@ -263,18 +244,17 @@ module tb_pc9821_video_reprogram;
       run_dbl = dbl;
       set_block(8'h10, 8'h4e, 8'h07, 8'h25, 8'h07, 8'h07, 8'h90, 8'h65);
       wait_out_frames(4);
-      // mid-frame: wait for the middle of an output frame, then write
       wait_out_frames(1);
       repeat (300000) @(negedge clk_sys);
-      set_block(8'h10, 8'h4e, 8'h47, 8'h25, 8'h07, 8'h14, 8'he0, 8'hA1);   // the 550-line block (lf 480)
+      set_block(8'h10, 8'h4e, 8'h47, 8'h25, 8'h07, 8'h14, 8'he0, 8'hA1);
       write_block(8'h0F);
       check_after({mode, " SYNC -> 550 lines"}, cpd);
       repeat (300000) @(negedge clk_sys);
-      set_block(8'h10, 8'h4e, 8'h07, 8'h25, 8'h0d, 8'h0f, 8'hc8, 8'h94);   // defsyncm15: 896 dots
+      set_block(8'h10, 8'h4e, 8'h07, 8'h25, 8'h0d, 8'h0f, 8'hc8, 8'h94);
       write_block(8'h0F);
       check_after({mode, " SYNC -> 896 dots"}, cpd);
       repeat (300000) @(negedge clk_sys);
-      set_block(8'h10, 8'h4e, 8'h07, 8'h25, 8'h07, 8'h07, 8'h90, 8'h65);   // GDC RESET with the default
+      set_block(8'h10, 8'h4e, 8'h07, 8'h25, 8'h07, 8'h07, 8'h90, 8'h65);
       write_block(8'h00);
       write_block(8'h0F);
       check_after({mode, " RESET + default SYNC"}, cpd);

@@ -4,7 +4,7 @@ ECHO Step 1/6 PICROT (2 s)
 PICROT > PICROT.TXT
 ECHO Step 2/6 IDE640 (instant)
 IDE640 > IDE640.TXT
-ECHO Step 3/6 PCMOVF stage 1 (about 30 s, quiet)
+ECHO Step 3/6 PCMOVF stage 1 (about 100 s, quiet)
 PCMOVF > PCMOVF.TXT
 ECHO Step 4/6 OPNAX /G (2 s)
 OPNAX /G > OPNAXG.TXT

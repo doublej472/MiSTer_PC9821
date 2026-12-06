@@ -40,9 +40,6 @@ from fatimg import Entry, Fat, Iso, locate_volume  # noqa: E402
 BLK = 512
 
 
-# ---------------------------------------------------------------------------------------------
-# the manifest
-# ---------------------------------------------------------------------------------------------
 def block_crcs(data: bytes):
     return [zlib.crc32(data[i:i + BLK]) & 0xFFFFFFFF for i in range(0, len(data), BLK)]
 
@@ -132,7 +129,6 @@ def main(argv=None):
     return 0
 
 
-# ---------------------------------------------------------------------------------------------
 def selftest() -> int:
     """Round-trip: a synthetic FAT16 and FAT12 volume built with mtools, read back by Fat."""
     import os
@@ -163,7 +159,6 @@ def selftest() -> int:
                     print(f"FAIL: {name}: {p} read back differently")
                     rc = 1
             print(f"{name}: {'OK' if rc == 0 else 'FAIL'} ({len(found)} files, {'FAT16' if fs.fat16 else 'FAT12'})")
-    # --cd with --cat and with a manifest: the Iso reader through the CLI
     from fatimg import iso_test_image
     import contextlib
     import io

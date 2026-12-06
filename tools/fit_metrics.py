@@ -52,24 +52,11 @@ import sys
 from pathlib import Path
 
 PROJECT = "z486_mister"
-# The deploy-time timing record beside the RBF. tools/build.py writes it after every fit and
-# tools/mister_load.sh refuses an RBF whose pll_hdmi margin is below the floor.
 ARTIFACT = "artifact-timing.json"
-# THE deploy floor for the framework HDMI PLL's setup slack, stated once for the tools: the
-# observed bad band is -0.635 (a hardware-confirmed scaler wedge), -0.633, -0.845, -0.932,
-# -1.005 and -1.721, while hardware-verified GOOD placements reach -0.33, so -0.35 ns admits
-# every known-good placement and rejects every known wedge. tools/seed_sweep.py and
-# tools/fit_matrix.py import it; tools/mister_load.sh reads it through --print-hdmi-floor.
-# The rule and its numbers: docs/fitting.md, "Timing and area facts".
+# pll_hdmi setup-slack deploy floor: docs/fitting.md, "Timing and area facts".
 HDMI_FLOOR = -0.35
-# THE deploy floor for the SDRAM pin interface (sdram_io_min, every corner, both directions), stated
-# once for the tools like HDMI_FLOOR. The SDC's I/O constraints ARE the supported module set's
-# datasheet limits (Alliance AS4C32M16SB -7, the slower grade of the supported -6/-7 parts: tAC 6.0,
-# tOH 2.5, tIS 1.5, tIH 0.8 ns), applied at every FPGA corner at once, so any slack >= 0 means the
-# placement meets the supported parts' datasheet at every corner; below 0 a corner of the fitted
-# placement misses one of them. The model carries no board flight time and no dual-chip loading,
-# and the hardware window the shmoo measures is what sizes the real margin (AGENTS.md, Timing and
-# area facts): this floor only refuses a placement STA already says is outside the datasheet.
+# SDRAM pin-interface floor: the SDC's I/O constraints are the Alliance AS4C32M16SB -7 datasheet limits
+# (tAC 6.0, tOH 2.5, tIS 1.5, tIH 0.8 ns): docs/sdram-margin.md.
 SDRAM_IO_FLOOR = 0.0
 TIMING_KEYS = ("other_setup", "other_tns", "other_clock", "hdmi_setup", "hdmi_tns",
                "clk_sys_setup", "clk_sys_tns", "sdram_io_min", "sdram_io_worst")
@@ -77,8 +64,6 @@ TIMING_KEYS = ("other_setup", "other_tns", "other_clock", "hdmi_setup", "hdmi_tn
 SDRAM_IO_FILE = "sdram_io.txt"
 SDRAM_IO_GROUPS = ("out_setup", "out_hold", "in_setup", "in_hold")
 
-# The core PLL's outputs (pll_audio also has a general[0], so the instance is part of the key).
-# A dynamic-phase-shift build (sdram_phase_dyn) names the same outputs cyclonev_pll|counter[N].
 CLOCKS = (("clk_sys", "emu|pll|pll_inst|altera_pll_i|general[0]"),
           ("clk_sys", "emu|pll|pll_inst|altera_pll_i|cyclonev_pll|counter[0]."),
           ("clk_sdram", "emu|pll|pll_inst|altera_pll_i|general[1]"),
@@ -212,8 +197,6 @@ def log_numbers(log: str) -> dict:
     out["internal_errors"] = errors
     if first_stage:
         out["crash_stage"] = first_stage
-    # tools/build.py's DTM fallback: its banner (a detached build's log) or its own command, a
-    # quartus_fit that reads the qsf (the flow's runs with --read_settings_files=off).
     out["dtm_fallback"] = ("re-fitting the mapped database" in log
                            or re.search(r"^\$ .*quartus_fit z486_mister -c z486_mister\s*$", log,
                                         re.MULTILINE) is not None)
@@ -246,8 +229,6 @@ def fit_metrics(seed_dir: Path) -> dict:
                     m = re.search(r";\s*([\d.]+)%", line)
                     if m:
                         out["interconnect"] = float(m.group(1))
-    # The A&S estimate: a function of the source alone (identical over seeds), so the part of an
-    # area delta a change owns; alms_needed - map_alms is the fitter's own growth (tools/fit_area.py).
     mrpt = of / f"{PROJECT}.map.rpt"
     if mrpt.exists():
         with mrpt.open(errors="replace") as handle:

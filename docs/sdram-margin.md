@@ -296,9 +296,7 @@ RAM size 96 MB.
 | nominal, `SDSHMOO 0 0 6` (6 passes, 96 MB) | zero errors, FINAL clean, `st=A0` | zero errors, FINAL clean, `st=A0` |
 
 **Verdict: PASS on both cards.** The decoder prints INCONCLUSIVE for a nominal-only run because
-it measures no window edge; the frequency criterion is the nominal step alone. An earlier 95 MHz
-build (seed 2) also ran clean on both cards, but its instrument read `fault` stuck at power-up
-(`st=A8`, section 2), so that run is superseded by this one.
+it measures no window edge; the frequency criterion is the nominal step alone.
 
 ### Still open
 

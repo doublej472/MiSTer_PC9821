@@ -1,56 +1,12 @@
-// tb_pc9821_kbd_reset - the 8251 command register's bit-3 keyboard reset.
-
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_KBD_RESET:
 // The 8251 command register's bit 3 resets the keyboard on its 1-to-0 transition: the receive status, the IRQ, the pending command responses (an unread 0x9F answer and the bytes still owed after it) and the queued key bytes are all discarded, while a bit-3-clear write after a bit-3-clear command discards nothing, which is the transition the ITF's own POST performs and which NP2kai implements as keyboard_resetsignal().
-//
-// ---- the bench's own account of where this expectation comes from ----
-// [source 1: the firmware dump, BANK4.BIN]
-// The authentic ITF writes the 8251 command register 0x43 in an init sequence
-// whose last three steps are:
-//
-//     BANK4@0x04BEA   mov al,0x3A   out 0x43,al    0x3A = 0011_1010
-//     BANK4@0x04BF6   mov al,0x32   out 0x43,al    0x32 = 0011_0010
-//     BANK4@0x04C02   mov al,0x16   out 0x43,al
-//
-// 0x3A and 0x32 differ in EXACTLY ONE BIT, bit 3. There is no other reason to
-// write both: everything else the command register carries (TxEN, RxE, RTS, ER)
-// is identical across the pair. The firmware is generating a 1-to-0 transition
-// on bit 3 deliberately, and on a plain 8251 bit 3 is SBRK -- "send break" --
-// which is meaningless in a keyboard controller. The same three-step sequence
-// appears at BANK4@0x04BDF.., BANK4@0x06709.., BANK7@0x067B5.. and
-// BIOS.ROM@0x167B5.., so it is not an artefact of one code path.
-//
-// [source 2: NP2kai io/serial.c, the reference this module's header cites]
-//     static void IOOUTCALL keyboard_o43(UINT port, REG8 dat) {
-//         if ((!(dat & 0x08)) && (keybrd.cmd & 0x08)) keyboard_resetsignal();
-//         if (dat & 0x10) keybrd.status &= ~(0x38);
-//         keybrd.cmd = dat;
-//     }
-// and keyboard_resetsignal() clears: the pending event, keybrd.cmd, keybrd.status
-// and BOTH byte queues (keybrd.ctrls control responses, keybrd.buffers keys).
-// Note that keybrd.cmd = dat happens AFTER the reset, so the new command byte's
-// enables survive -- the reset discards what the RECEIVE side is holding, not
-// the enables the caller is about to set.
-//
-// [source 3: what the machine was measured to answer]
-// the machine's probe results records 0x0043 as 0x85 on the real machine,
-// and the capture in docs/probes/MEMSW.TXT line 73 carries it. That is the
-// status register's fixed part: 0x85 = TxRDY | TxE | DSR with RxRDY clear, which
-// this module produces as `status_reg | 8'h85`. The probe's own note in the same
-// capture lists 0x0041 as a CONSUME-ON-READ port that was never sampled, so the
-// data port's idle value has no machine evidence either way.
-//
-// ---- why this is the test the subsystem was missing ----
-// The existing tb_pc9821_kbd.sv never writes a command byte with bit 3 set, so
-// the whole behaviour is untested, and its LUT sweep compares the translation
-// ROM against the function that built it -- a tautology that would pass with any
-// table at all. A guest that performs the firmware's own init sequence leaves
-// this core holding a receive status and queued bytes that the reference
-// discards, and the next key the guest reads can therefore be a byte the reset
-// was supposed to have thrown away.
+// ITF init writes 0x3A (BANK4@0x04BEA), 0x32 (BANK4@0x04BF6), 0x16 (BANK4@0x04C02) to 0x43; the pair differs in bit 3 only (also BANK4@0x04BDF, BANK4@0x06709, BANK7@0x067B5, BIOS.ROM@0x167B5).
+// NP2kai io/serial.c keyboard_o43: `if ((!(dat & 0x08)) && (keybrd.cmd & 0x08)) keyboard_resetsignal();` then `keybrd.cmd = dat`;
+// keyboard_resetsignal() clears the pending event, cmd, status and both queues (ctrls, buffers).
+// docs/probes/MEMSW.TXT line 73: 0x0043 reads 0x85 (TxRDY | TxE | DSR); 0x0041 was never sampled.
 
 module tb_pc9821_kbd_reset;
 
@@ -149,24 +105,16 @@ module tb_pc9821_kbd_reset;
     rst_n = 1;
     #1;
 
-    // The firmware's own init: mode byte, then the command that enables RX/TX.
     write_port(1'b1, 8'h5E);
     write_port(1'b1, 8'h05);
     if (!dut.rx_enabled || !dut.tx_enabled) fail("8251 command did not enable RX/TX");
 
-    // One key delivered and NOT read, so RXRDY and the IRQ are still asserted,
-    // then three more that queue behind it.
-    send_key(1'b1, 1'b0, 8'h15);   // Q -> delivered, RXRDY stays set
-    send_key(1'b1, 1'b0, 8'h1D);   // W -> queued
-    send_key(1'b1, 1'b0, 8'h24);   // E -> queued
-    send_key(1'b1, 1'b0, 8'h1C);   // A -> queued
+    send_key(1'b1, 1'b0, 8'h15);
+    send_key(1'b1, 1'b0, 8'h1D);
+    send_key(1'b1, 1'b0, 8'h24);
+    send_key(1'b1, 1'b0, 8'h1C);
     if (!dut.status_reg[1]) fail("RXRDY is not set after a delivered byte");
     if (!irq)              fail("IRQ is not asserted after a delivered byte");
-    // The translation ROM's read is registered, so the last queued key's event lands
-    // one clk_sys after its send_key. One settle cycle lets the pipeline drain before the count.
-    // RE-PINNED 1 -> 2 cycles by T6:
-    // the dedup table's read is registered too now, so the DECISION is one clk deeper; the
-    // bytes and their order are unchanged, only the clk the event lands on.
     @(posedge clk); @(posedge clk); #1;
     if (dut.fifo_cnt !== 5'd3) begin
       $display("FAIL: expected 3 queued bytes, found %0d", dut.fifo_cnt);
@@ -184,13 +132,10 @@ module tb_pc9821_kbd_reset;
       errors = errors + 1;
     end
 
-    // THE TRANSITION. 0x3A has bit 3 set; 0x32 clears it. They differ in no
-    // other bit, which is why the firmware writes both.
     write_port(1'b1, 8'h3A);
     if (!dut.status_reg[1]) fail("RXRDY cleared by a bit-3 write that does not transition");
     write_port(1'b1, 8'h32);
 
-    // Everything the receive side was holding must be gone.
     if (dut.status_reg[1])  fail("RXRDY survived the bit-3 1-to-0 transition: the status must be discarded");
     if (irq)                fail("IRQ survived the bit-3 1-to-0 transition");
     if (dut.fifo_cnt !== 5'd0) begin
@@ -199,15 +144,10 @@ module tb_pc9821_kbd_reset;
       errors = errors + 1;
     end
 
-    // And the NEXT key is the next key -- not a stale byte the reset should
-    // have discarded. This is the guest-visible consequence.
-    write_port(1'b1, 8'h05);       // re-enable RX/TX: the reset does not
-    send_key(1'b1, 1'b0, 8'h76);   // Esc
-    read_byte(8'h00);              // NEC make code for Escape
+    write_port(1'b1, 8'h05);
+    send_key(1'b1, 1'b0, 8'h76);
+    read_byte(8'h00);
 
-    // A pending command response is discarded too (keyboard_resetsignal clears keybrd.ctrls):
-    // 0x9F answers FA A0 80; the FA is left unread and the reset is performed behind it, so
-    // neither the FA nor the A0 80 still owed may reach the guest.
     write_port(1'b0, 8'h9F);
     repeat (8) @(posedge clk); #1;
     if (!dut.status_reg[1]) fail("0x9F: its first response byte was not delivered");
@@ -215,8 +155,6 @@ module tb_pc9821_kbd_reset;
     write_port(1'b1, 8'h32);
     write_port(1'b1, 8'h05);
     if (dut.status_reg[1]) fail("RXRDY of the 0x9F response survived the bit-3 transition");
-    // NP2kai paces responses at one byte per transfer tick (50 MHz / 1280 = 39063 clk here):
-    // wait three ticks for any surviving response byte
     timeout_count = 0;
     while (!irq && timeout_count < 120_000) begin
       @(posedge clk);
@@ -229,7 +167,7 @@ module tb_pc9821_kbd_reset;
       $display("FAIL: the guest got %02x after the reset: a pending 0x9F response survived", value);
       errors = errors + 1;
     end
-    send_key(1'b0, 1'b0, 8'h76);   // Esc released: the next byte is its break
+    send_key(1'b0, 1'b0, 8'h76);
     read_byte(8'h80);
 
     // ==== VERDICT ====

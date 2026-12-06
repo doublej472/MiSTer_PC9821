@@ -3,35 +3,7 @@
 // ==== WHAT THIS PROVES ====
 // The EGC's M10K ring is scrubbed on reset, so its contents after a reset are the ones a fresh engine has (zero, exactly the register form and the NP2kai reference's rst() give) and not whatever the run before the reset left. A descending byte-unit produce serves the byte its OWN feed just wrote (NP2kai egcsftb_dnn_sub reads outptr[0] before the decrement, mem/memegc.c:174-178), and the bench pins that against a POISONED ring: it fills all 64 ring entries with 0xA5 through ascending word feeds, patches the next read's source byte to 0x5A, arms a descending byte unit and asserts the read serves 0x5A (the fresh feed) and never the 0xA5 survivor - the fail-first regression's within-unit produce-slot fix, where the old slot read one entry BELOW the write pointer and served the survivor. The same shape after a MID-RUN reset serves a third fresh byte 0x5C: no pre-reset ring content may leak from any slot; the scrub keeps the never-fed entries at the register form zero for parity with the reference's rst().
 //
-// The EGC's M10K ring is scrubbed on reset, so its contents after a reset are the ones a
-// fresh engine has (zero, exactly the register form and the NP2kai reference's rst() give)
-// and not whatever the run before the reset left.
-//
-// ---- the bench's own account of where the expectation comes from ----
-//
-// A descending byte-unit produce serves the byte its OWN feed just wrote: NP2kai's
-// egcsftb_dnn_sub reads outptr[0] BEFORE the decrement (mem/memegc.c:145-179, especially
-// :174-178), and the feed at inptr == outptr just wrote that entry. The pre-fix RTL took
-// the word unit's SECOND-step slot (`outptr_feed + mv1`) for byte units too, reading the
-// ring entry one BELOW the write pointer -- the within-unit bug, corrected
-// by the produce-slot fix in pc9821_egc.sv (and transcribed in
-// tests/pc9821/pc9821_egc_ref.sv's sftb_*_sub order). The first account of
-// this bench was written against that old slot and expected the SURVIVOR read; against
-// NP2kai's own order (and the golden reference, which returns the fed byte) that
-// expectation was the bug, so the checks below pin the corrected semantics instead:
-//   [source: NP2kai mem/memegc.c:174-178 for the read slot]
-//
-// WHAT IS ASSERTED:
-//   1. with the ring POISONED with 0xA5 all around it and the read's source byte patched
-//      to 0x5A, a descending byte access BEFORE any reset serves 0x5A
-//      (the fresh feed) - NOT the 0xA5 survivor. The old produce slot served 0xA5 here,
-//      so this is the fail-first regression for the within-unit fix;
-//   2. after a MID-RUN reset the SAME access with a third fresh byte (0x5C) serves 0x5C:
-//      neither the 0xA5 poison nor check 1's 0x5A may leak from any ring slot. Under the
-//      corrected slot no reachable produce reads a never-fed entry (NP2kai's own stack
-//      gate arms the feed trail first), so the scrub's zeroed never-fed entries are
-//      register-form / reference rst() parity and future-proofing (the earlier finding stays
-//      retired) rather than a CPU-visible difference; the scrub stays.
+// NP2kai egcsftb_dnn_sub reads outptr[0] before the decrement (mem/memegc.c:145-179, :174-178): a descending byte produce serves the byte its own feed just wrote.
 
 `default_nettype none
 
@@ -41,7 +13,7 @@ module tb_pc9821_egc_ring_reset;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // ---- DUT register file (latched by pc9821_iobus in the machine) ----
+
   reg [15:0] reg_access = 16'hFFF0;
   reg [15:0] reg_fgbg   = 16'h00FF;
   reg [15:0] reg_ope    = 16'h0000;
@@ -52,7 +24,7 @@ module tb_pc9821_egc_ring_reset;
   reg [15:0] reg_leng   = 16'h000F;
   reg        reg_shift_we = 1'b0;
 
-  // ---- CPU access ----
+
   reg         cpu_page = 1'b0;
   reg [14:0]  cpu_offset = 15'd0;
   reg [1:0]   cpu_plane = 2'd0;
@@ -62,7 +34,7 @@ module tb_pc9821_egc_ring_reset;
   wire [31:0] cpu_dout;
   wire        cpu_ready, cpu_resp_valid;
 
-  // ---- D1 client ----
+
   wire        cl_valid, cl_write, cl_burst;
   wire [15:0] cl_addr;
   wire [31:0] cl_wdata;
@@ -88,9 +60,7 @@ module tb_pc9821_egc_ring_reset;
       .cl_rdata(cl_rdata), .cl_done(cl_done)
   );
 
-  // ==== BEHAVIOURAL GVRAM BACKEND (the D1 client) ====
-  // One plane byte per lane per access, addressed by cl_addr = {page, plane byte offset}
-  // (pc9821_gvram.sv's D1 contract). Flat array: index plane*32768 + offset.
+
   localparam integer PLANE_LEN = 32768;
   reg [7:0] pmem [0:4*PLANE_LEN-1];
 
@@ -147,7 +117,7 @@ module tb_pc9821_egc_ring_reset;
     end
   end
 
-  // ==== CHECK BOOKKEEPING ====
+
   integer errors = 0;
   integer i;
 
@@ -169,10 +139,6 @@ module tb_pc9821_egc_ring_reset;
       cpu_offset = off; cpu_plane = plane; cpu_din = 32'd0; cpu_be = be;
       cpu_write = wr; cpu_valid = 1'b1;
       while (!cpu_ready) @(negedge clk);
-      // Released at the ready edge (z486's shape, src/z486/bus_unit.sv:348-350 `ext_valid_r <= 1'b0`),
-      // before the pipelined produce's response cycle - held into it, the S_IDLE accept
-      // takes the request twice. Read values are unchanged (EGCREAD.CSV / the machine vectors).
-      // The negedge below is the old release's own wait, kept so the +1 stays in the cadence.
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'h0;
       if (!wr) begin
         while (!cpu_resp_valid) @(negedge clk);
@@ -189,28 +155,21 @@ module tb_pc9821_egc_ring_reset;
   // ==== CHECKS ====
 
   initial begin : run
-    // The client's own read data (the D1 backend) is 0xA5 everywhere: an ascending word
-    // feed writes the fetched quad into the ring, so this is what the fill leaves behind.
+
     for (i = 0; i < 4*PLANE_LEN; i = i + 1) pmem[i] = 8'hA5;
 
-    // Clean start.
+
     reset = 1'b1;
     reg_shift_we = 1'b0;
     repeat (4) @(posedge clk);
     reset = 1'b0;
     repeat (4) @(posedge clk);
 
-    // fill_ring(0xA5): arm ascending at bit length 0x0FFF and run 16 dword reads. Each dword
-    // is two word units, each word unit one produce, each word feed writes TWO ring entries
-    // (fd_lo, fd_hi) -> 32 * 2 = all 64 entries.
+
     arm(16'h0000, 16'h0FFF);
     for (i = 0; i < 16; i = i + 1) cpu_do(15'd0, 2'd0, 4'hF, 1'b0, dout);
 
-    // CONTROL (check 1): patch the read's SOURCE byte to 0x5A while the ring around it is
-    // poisoned with the fill's 0xA5, then run the descending byte access. NP2kai's
-    // egcsftb_dnn_sub serves the byte the access's OWN feed just wrote (outptr[0] before
-    // the decrement, mem/memegc.c:174-178), so the read must return 0x5A - not the 0xA5
-    // survivor the fill left in the ring (the old one-off produce slot served it).
+
     pmem[0] = 8'h5A;
     arm(16'h1000, 16'h0FFF);
     cpu_do(15'd0, 2'd0, 4'b0001, 1'b0, dout);
@@ -221,16 +180,13 @@ module tb_pc9821_egc_ring_reset;
       errors = errors + 1;
     end
 
-    // MID-RUN reset: three cycles, then run.
+
     reset = 1'b1;
     repeat (3) @(posedge clk);
     reset = 1'b0;
     repeat (4) @(posedge clk);
 
-    // The SAME descending byte access with a THIRD fresh source byte (0x5C). After a reset
-    // it must serve 0x5C: neither the 0xA5 poison fill nor check 1's 0x5A may leak from any
-    // ring slot, fed or never-fed (the scrub holds the never-fed entries at the register
-    // form's zero for parity with the reference's rst()).
+
     pmem[0] = 8'h5C;
     arm(16'h1000, 16'h0FFF);
     cpu_do(15'd0, 2'd0, 4'b0001, 1'b0, dout);

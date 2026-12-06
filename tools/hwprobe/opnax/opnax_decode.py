@@ -12,8 +12,7 @@ the Xe10, docs/probes/XE10T-XE10-OPNA2.TXT ADB_W i=32 `st=0C`):
   GATE     the core, qemu fmopn.c YM2608IRQMaskWrite, ymfm set_irq_mask(m_irq_enable & ...):
            0x29 = 00: none; 04 (EOS): about 1; 08 (BRDY): about one per byte; 10 (ZERO): none;
            1F: BRDY's count plus EOS's
-  NO-GATE  0x29 does not gate the ADPCM flags (as ym29 found for the timers on the Xe10,
-           docs/probes/YM29B-XE10.TXT): every 0x29 value gives the 1F row's count
+  NO-GATE  0x29 does not gate the ADPCM flags: every 0x29 value gives the 1F row's count
   NP2kai   never raises an ADPCM interrupt: no deliveries for any value
 /J PREDICTIONS (0x0E with a pad button held; FF with none):
   NP2kai fmboard_getjoy and the core: the pad while 0x0F bit 6 is clear (80 and 00), FF for C0, 40
@@ -43,17 +42,17 @@ def parse(text):
     return cap
 
 
-CAP = 200      # opnax.s isr12 masks IR12 after 200 deliveries
+CAP = 200
 
 
 def timer_base(rows) -> int:
     """deliveries owed to the OPNA timer flags, not to ADPCM: the 00 row's count when its handler
-    saw a timer flag (isr_st bit 0 or 1). In this core the timer interrupt is NOT gated by 0x29
-    (src/opna/jt12/hdl/jt12_top.v:660 `assign irq_n = ~( (flag_A&host_tmr[2]&flag_mask[0]) |
-    (flag_B&host_tmr[3]&flag_mask[1]) | ...`, irq_mask only on [4:2]) and the firmware leaves
-    the timer flags set (k0-run1 STATE `st188=03`), so a request is already latched when a row
-    unmasks IR12: one delivery whatever 0x29 holds (k0-run1: 00 and 10 read 1 with isr_st 09,
-    timer A plus BRDY). The line is down again by the row's end (irr_end 00), so no second edge
+    saw a timer flag (isr_st bit 0 or 1). The machine gates timer A by 0x29 bit 0
+    (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT, verdict tagate GATE), so its 00 row reads none. A build
+    that does not gate it (the core's k0-run1) takes one delivery whatever 0x29 holds: the
+    firmware leaves the timer flags set (k0-run1 STATE `st188=03`), so a request is already
+    latched when a row unmasks IR12 (k0-run1: 00 and 10 read 1 with isr_st 09, timer A plus
+    BRDY). The line is down again by the row's end (irr_end 00), so no second edge
     follows from it; ZERO (0x29 = 10) is never raised by a memory write."""
     for r in rows:
         if r["v"] == "00" and int(r["isr_st"], 16) & 0x03:

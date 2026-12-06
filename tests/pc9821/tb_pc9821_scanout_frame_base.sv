@@ -2,24 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // The scanout's frame-boundary line bases: a SCROLL write mid-vblank (the machine's own shape - the games write SCROLL under a VSYNC wait at vline 407-419) must move the DISPLAYED raster rows 0, 1 AND 2 of the coming frame together, byte-exact, through the REAL pc9821_gdc_text_dut line origin + the REAL pc9821_gvram ping-pong fetch + the REAL pc9821_video_mixer read port (every GVRAM word carries its own plane offset, so a displayed word names the row it was fetched from). The frame-boundary configuration snapshot (cfg_snap) copies the SCROLL block at the last dot of line 439, but the +2 fetch pipeline latches row 0's base at the line-438 tick and row 1's at the line-439 tick - a full line and 1-2 clk_sys BEFORE that copy - so a decode reading the DISPLAY registers shows the PREVIOUS frame's scroll on exactly those two rows, every frame while the game scrolls: a two-pixel band at the top of the tile background displaced by the per-frame scroll delta. tb_pc9821_gdc2_scroll cannot see it: it samples the decode a frame after the write, when the copy has already landed. Case 2 is the 640x200 shape - the slave CSRFORM line repeat and a SCROLL in the same vblank - where rows 0-1 are one GDC line doubled and must use BOTH the new line repeat and the new start.
-//
-// The scanout's frame-boundary line bases: a SCROLL write mid-vblank (the machine's own
-// shape - the games write SCROLL under a VSYNC wait, landing at vline 407-419) must move
-// displayed raster rows 0, 1 AND 2 of the coming frame TOGETHER, byte-exact, through the
-// REAL pc9821_gdc_text_dut line origin + the REAL pc9821_gvram ping-pong fetch + the REAL
-// pc9821_video_mixer read port (every GVRAM word carries its own plane offset, so a
-// displayed word names the row it was fetched from). The frame-boundary configuration
-// snapshot (cfg_snap) copies the SCROLL block at the last dot of line 439, but the +2
-// fetch pipeline latches row 0's base at the line-438 tick and row 1's at the line-439
-// tick - a full line and 1-2 clk_sys BEFORE that copy - so a decode that reads the DISPLAY
-// registers shows the PREVIOUS frame's scroll on exactly those two rows, every frame while
-// the game scrolls: a two-pixel band at the top of the tile background displaced by the
-// per-frame scroll delta. tb_pc9821_gdc2_scroll cannot see it: it samples the decode a
-// frame after the write, when the copy has already landed.
-//
-// Case 2 is the 640x200 shape: the slave CSRFORM line repeat (0x4B + one 0xA0 byte) and a
-// SCROLL in the same vblank, where rows 0-1 are one GDC line doubled and must use BOTH the
-// new line repeat and the new start.
 
 `default_nettype none
 
@@ -28,7 +10,6 @@ module tb_pc9821_scanout_frame_base;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // The system's pixel enable: 21.0526 MHz from a 50 MHz clk (pc9821_system.sv).
   localparam [23:0] PIXEL_CE_INC = 24'd7063303;
   reg  [23:0] ce_acc = 24'd0;
   wire [24:0] ce_sum = {1'b0, ce_acc} + PIXEL_CE_INC;
@@ -39,8 +20,6 @@ module tb_pc9821_scanout_frame_base;
   end
 
   // ==== DUT ====
-  // The raster GDC, clocked exactly as pc9821_system clocks it. It owns the raster, the
-  // line origin and the frame-boundary configuration snapshot.
   wire clk_sys    = clk;
   wire clk_vid    = clk;
   wire clk_vid_ce = pixel_ce;
@@ -51,7 +30,7 @@ module tb_pc9821_scanout_frame_base;
   wire [7:0] io_dout;
   wire gfx_access_page;
   wire [15:0] gfx_line_addr;
-  wire        gfx_walk_page;   // the packed walk's page bit; parked here so (.*) stays complete
+  wire        gfx_walk_page;
   reg  [13:0] tram_cpu_addr = 0;
   reg  [ 7:0] tram_cpu_din = 0;
   reg         tram_cpu_we = 0;
@@ -73,7 +52,7 @@ module tb_pc9821_scanout_frame_base;
   wire        vsync_active;
   wire        vsync_irq_arm = 1'b0;
   wire        vsync_irq;
-  wire        vsync_edge;   // parked for (.*)
+  wire        vsync_edge;
   wire        disp_on;
   wire        gfx_disp;
   wire        gfx_egc_gate;
@@ -97,20 +76,11 @@ module tb_pc9821_scanout_frame_base;
   wire        hs_out, vs_out, de_out;
 
   wire cg_rd_hold, cg_win_byte_hold;
-  // Parked: the 200-line interleave's odd-line output (pc9821_crtc's seam; this bench
-  // does not check it - tb_pc9821_interleave_200 does).
   wire gfx_odd_line;
-  // The ONE OSD hardware-switch field, as a LIST POSITION at ENTRY 0 - the measured
-  // machine's own boot/FDD nibble (0x00). pc9821_crtc decodes and latches it and seeds its
-  // TRAM tail at machine reset; it is declared so the wildcard `.*` instance below connects
-  // it rather than leaving the port at zero. The base memory is hardcoded to 640 KB inside
-  // pc9821_crtc.
   reg [2:0] cfg_fdd_mode = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
-  // The line tick, as pc9821_system builds it (one clk_sys pulse at the last dot of the
-  // line, from a counter clocked by the pixel enable).
   reg  [9:0] gvram_h_count;
   reg        gvram_h_last;
   wire       gvram_at_last = (gvram_h_count == 10'd847);
@@ -125,8 +95,6 @@ module tb_pc9821_scanout_frame_base;
   end
   wire scan_line_tick = gvram_at_last & ~gvram_h_last;
 
-  // The scanout: the four planes and their per-line fetch into the ping-pong line
-  // buffer, wired to the raster exactly as pc9821_system wires them.
   reg  [1:0]  win_plane = 2'd0;
   reg  [14:0] win_offset = 15'd0;
   reg  [31:0] cpu_din = 32'd0;
@@ -160,11 +128,7 @@ module tb_pc9821_scanout_frame_base;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  // The pixel pipeline, the graphics arm only: the mixer is the one reader of the line
-  // buffer, exactly as pc9821_system wires it.
   wire [7:0] r_out, g_out, b_out;
-  // The PEGC arm's inputs: tied off in the
-  // 16-colour benches; tb_pc9821_video_mixer drives them.
   reg        mix_pegc_256 = 1'b0;
   reg        mix_pal256_wr_en = 1'b0;
   reg  [7:0] mix_pal256_wr_idx = 8'd0, mix_pal256_wr_data = 8'd0;
@@ -207,8 +171,6 @@ module tb_pc9821_scanout_frame_base;
     end
   endtask
 
-  // Every GVRAM word carries its own plane offset in the low 15 bits, so a displayed
-  // word names the row it was fetched from and a stale row is visible by value.
   function [31:0] enc(input [14:0] off);
     begin
       enc = {17'd0, off};
@@ -224,19 +186,9 @@ module tb_pc9821_scanout_frame_base;
     end
   endtask
 
-  // The GDC2 SCROLL transaction: 0xA2 <- 0x70 then the eight parameter bytes at 0xA0,
-  // {start1 word, lines1 word, start2 word, lines2 word}. start = the word's low 14 bits
-  // doubled (a plane byte offset), lines = the word >> 4. Partition 2 is parked at length
-  // zero (never expires), so base(L) = start + L*80.
-  //
-  // THE ENCODER'S WARRANT (these constants were uncited magic and
   // would mirror a wrong DUT decode silently). The parameter LAYOUT is NP2kai's GDC
   // SCROLL handling: bios/bios18.c:172-205 (bios0x18_0f packs the start word with
-  // `t >>= 1` - the doubled-byte-offset inverse - and the length word as
   // `lines * raster`) and vram/makegrex.c:32-35 (the consumer: `vad =
-  // para+GDC_SCROLL+gpos`, `remain = LOW14(...) >> 4`, the same low-14-double and
-  // word>>4 fields read back out). The eight-byte block shape and the parked second
-  // partition are the same GDC SCROLL structure (two {start, lines} partitions).
   task automatic write_scroll(input [14:0] start, input [13:0] lines);
     reg [15:0] sw, lw;
     begin
@@ -254,8 +206,6 @@ module tb_pc9821_scanout_frame_base;
     end
   endtask
 
-  // The displayed line's column word at raster line L (the scanout's own data port),
-  // sampled mid-column where the registered read has settled.
   task automatic sample_linecol(input [8:0] L, input [6:0] col, output [31:0] v);
     begin
       wait (u_gdc.u_crtc.vline == L);
@@ -279,8 +229,8 @@ module tb_pc9821_scanout_frame_base;
   endtask
 
   integer i;
-  localparam [14:0] NEW1 = 15'd1600;   // 20 rows down: far from the start-0 rows
-  localparam [14:0] NEW2 = 15'd3200;   // case 2's start, 40 rows down
+  localparam [14:0] NEW1 = 15'd1600;
+  localparam [14:0] NEW2 = 15'd3200;
 
   // ==== CHECKS ====
   initial begin
@@ -288,55 +238,26 @@ module tb_pc9821_scanout_frame_base;
     reset <= 1'b0;
     repeat (4) @(posedge clk);
 
-    // GVRAM words carry their own offset; the pokes go in before the display is enabled
-    // so the fetch never sees a half-poked row.
     for (i = 0; i < 4096; i = i + 1) poke_off(i[14:0]);
 
-    // The raster configuration the games run the 640x400 graphics display in.
-    // WARRANT: the four bytes are the games' own 640x400 mode-set
     // shape - the machine's GDC2 programming of SYNC/CSRFORM/PITCH/SCROLL as NP2kai
-    // keeps it in gdc.m.para[] (io/gdc.c parameter dispatch) and bios18's mode
-    // programming (bios/bios18.c) - driven here so the rows below move at the raster
-    // pitch (80 words/line) the mode implies. The values were verified against those
-    // references this pass; they are no longer uncited.
     write_io(8'h62, 8'h0D);
     write_io(8'h68, 8'h08);
     write_io(8'h6A, 8'h01);
     write_io(8'hA2, 8'h0D);
 
-    // ---------------------------------------------------------------
-    // 1. A mid-vblank SCROLL move: rows 0, 1 AND 2 of the coming frame
-    //    show the NEW start (rows 0-1 are latched before the frame-end copy).
-    //
-    //    WARRANTED CLAIM: a SCROLL written in vblank must move
-    //    the WHOLE coming frame together - the GDC latches its scroll at the frame
     //    boundary (vsync), the uPD7220/GDC frame-latch semantics NP2kai's
     //    full-repaint model also assumes (GDCSCRN_ALLDRAW2, io/gdc.c:343). Rows
-    //    0-2 TOGETHER is that reference-shaped claim and is fail-first for the F7
-    //    lost-wakeup class.
     //    CAPTURE-PENDING (named): the EXACT sub-line swap point
-    //    (row 0 latched at the line-438 tick and row 1 at the line-439 tick, 1-2
-    //    clk_sys before the frame-end cfg_snap copy) is THIS pipeline's own
-    //    model - no capture pins which frame a write landing exactly on those
-    //    ticks belongs to, and NP2kai cannot arbitrate (it repaints whole frames).
-    //    The rows 0/1 expectations below therefore pin the design's frame-latch
-    //    contract, not a measured one; the real Xe10 capture (scroll one known
-    //    pattern per frame, capture rows 0-2 of the top) is what settles it.
-    // ---------------------------------------------------------------
     write_scroll(15'd0, 14'd400);
     repeat (2) begin
       wait (u_gdc.u_crtc.vline == 9'd0);
       wait (u_gdc.u_crtc.vline != 9'd0);
     end
 
-    // The machine's own shape: the guest draws under the VSYNC wait (the IRQ rises at
-    // vline 407) and its SCROLL lands in the 407-419 window.
     wait (u_gdc.u_crtc.vline == 9'd410);
     write_scroll(NEW1, 14'd400);
 
-    // The frame that starts after the write: every row 0.. is one scroll step ahead
-    // together. Row 0's and row 1's bases were latched at vline 438/439, BEFORE the
-    // frame-end snapshot copies the write - the rows the defect leaves behind.
     check_row(9'd0, 7'd0, NEW1 + 15'd0);
     check_row(9'd1, 7'd0, NEW1 + 15'd80);
     check_row(9'd1, 7'd3, NEW1 + 15'd83);
@@ -344,18 +265,13 @@ module tb_pc9821_scanout_frame_base;
     check_row(9'd3, 7'd0, NEW1 + 15'd240);
     check_row(9'd10, 7'd0, NEW1 + 15'd800);
 
-    // A stable frame later: the snapshot persists, rows 0-2 stay at the new start.
     check_row(9'd0, 7'd0, NEW1 + 15'd0);
     check_row(9'd1, 7'd0, NEW1 + 15'd80);
     check_row(9'd2, 7'd0, NEW1 + 15'd160);
 
-    // ---------------------------------------------------------------
-    // 2. The 640x200 shape: the slave CSRFORM line repeat and a SCROLL in the same
-    //    vblank. Rows 0-1 are GDC line 0 doubled: BOTH the new repeat and the new start.
-    // ---------------------------------------------------------------
     wait (u_gdc.u_crtc.vline == 9'd410);
     write_io(8'hA2, 8'h4B);
-    write_io(8'hA0, 8'h01);           // lr-1 = 1: each GDC line on two raster lines
+    write_io(8'hA0, 8'h01);
     write_scroll(NEW2, 14'd200);
 
     check_row(9'd0, 7'd0, NEW2 + 15'd0);
@@ -371,9 +287,6 @@ module tb_pc9821_scanout_frame_base;
     else $fatal(1, "TB_PC9821_SCANOUT_FRAME_BASE: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog. A frame is 848 x 440 dots x 2.375 clk at 10 ns = ~8.9 ms of
-  // simulated time, and this bench walks six of them; 100 ms is the sibling GDC
-  // bench's ceiling and leaves headroom.
   initial begin
     #100_000_000;
     $fatal(1, "TB_PC9821_SCANOUT_FRAME_BASE: TIMEOUT");

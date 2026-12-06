@@ -2,13 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_DBG_CPU: The CPU debug instrument (pc9821_dbg_cpu) puts out the record format tools/decode_dbglog.py reads, every record whole: the sampler's per-window counters sum to exactly the events driven (the event in the snapshot cycle included) with its flags, PIC and CS:EIP fields and a sequence number that gaps on a skipped sample, and its INTR-high byte counts a window past 2^19 cycles unsaturated; the memory snoop reports every CPU write and every read-response beat inside its window and none outside it (bursts, overlapping reads, a write and a beat in one cycle), and with the queue overrun, the UART stalled and then draining under the flood, the delivered events plus the 0x32 LOST counts equal the events driven (the losses of a LOST record's own start cycle included); the frozen trace fires on the PC, WRITE and RELOAD (zero-then-nonzero) triggers and on the second-stage window only after the first, honours the ARM_S delay and a POST count above 63, and dumps the last 2^TRACE_AW issues oldest first through several ring wraps followed by the trigger record; and a ring too small for the offered load drops whole records, never a part of one.
-//
-// WHY THIS EXISTS. The pn-stall instrument was built and fixed on hardware: an 8 KiB ring with an
-// 11-bit drain index, a sample counter that lost the event of its own snapshot cycle, a post-trigger
-// count too narrow for a longer window. Each is a width or an edge, invisible in the shape of
-// the records and obvious in a count, which is how the checks below are written: every expected
-// number is computed from the STIMULUS (the issues, writes and beats this bench drove), never from
-// the DUT. Six DUTs share one bus; each is parameterised for the part it proves.
 
 `default_nettype none
 
@@ -17,7 +10,6 @@ module tb_pc9821_dbg_cpu;
   reg clk = 1'b0;
   always #5 clk = ~clk;
 
-  // the shared bus
   reg [15:0] cpu_cs = 16'h0000;
   reg [31:0] cpu_eip = 32'h0;
   reg cpu_pe = 1'b0, cpu_vm = 1'b0, cpu_if = 1'b0, cpu_intr = 1'b0;
@@ -39,10 +31,9 @@ module tb_pc9821_dbg_cpu;
   localparam integer NI = 6;
   wire [NI-1:0] lw;
   wire [7:0]    lb [0:NI-1];
-  reg  [NI-1:0] en = 6'b110111;        // the UART takes a byte (D's is held off until its overrun test)
+  reg  [NI-1:0] en = 6'b110111;
   wire [NI-1:0] acc = lw & en;
 
-  // A: sampler + snoop + RELOAD trigger with a second stage, a 16-entry trace (wraps)
   pc9821_dbg_cpu #(.LOG_CLK_HZ(100_000), .RING_AW(11), .SAMPLER_EN(1), .SAMPLE_MS(5), .SNOOP_EN(1),
       .SNOOP_LO(32'h0002_FA00), .SNOOP_HI(32'h0002_FC00), .TRIG_KIND(3), .TRIG_ADDR(32'h0002_FB20),
       .TRIG2_LO(32'h0003_D900), .TRIG2_HI(32'h0003_DA00), .ARM_S(0), .POST(32), .TRACE_AW(4))
@@ -54,7 +45,6 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[0]), .log_we(lw[0]), .log_accept(acc[0]));
-  // B: the PC trigger, POST above 63, an 8-entry trace
   pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(9), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(1),
       .TRIG_CS(16'h1234), .TRIG_ADDR(32'h0000_5678), .ARM_S(0), .POST(100), .TRACE_AW(3))
     ub (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
@@ -65,7 +55,6 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[1]), .log_we(lw[1]), .log_accept(acc[1]));
-  // C: the WRITE trigger behind a one-second ARM delay, POST = 0
   pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(9), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(2),
       .TRIG_ADDR(32'h0000_1002), .ARM_S(1), .POST(0), .TRACE_AW(3))
     uc (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
@@ -76,7 +65,6 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[2]), .log_we(lw[2]), .log_accept(acc[2]));
-  // D: a ring far too small for the offered load: 128 bytes, a 1 ms (10-clock) sampler, a snoop
   pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(7), .SAMPLER_EN(1), .SAMPLE_MS(1), .SNOOP_EN(1),
       .SNOOP_LO(32'h0000_8000), .SNOOP_HI(32'h0000_9000), .TRIG_KIND(0))
     ud (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
@@ -87,7 +75,6 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[3]), .log_we(lw[3]), .log_accept(acc[3]));
-  // E: a long sampler window (10,000 clocks) for the INTR-high counter
   pc9821_dbg_cpu #(.LOG_CLK_HZ(100_000), .RING_AW(9), .SAMPLER_EN(1), .SAMPLE_MS(100), .SNOOP_EN(0), .TRIG_KIND(0))
     ue (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
@@ -97,7 +84,6 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[4]), .log_we(lw[4]), .log_accept(acc[4]));
-  // F: a window of 600,000 clocks, past 2^19 (the 10 ms window is 900,000 clocks at 90 MHz)
   pc9821_dbg_cpu #(.LOG_CLK_HZ(6_000_000), .RING_AW(9), .SAMPLER_EN(1), .SAMPLE_MS(100), .SNOOP_EN(0), .TRIG_KIND(0))
     uf (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
@@ -121,7 +107,6 @@ module tb_pc9821_dbg_cpu;
     begin if (errors < 30) $display("FAIL: %0s", m); errors = errors + 1; end
   endtask
 
-  // the capture: every accepted byte of each DUT
   localparam integer CAPN = 40000;
   reg [7:0] cap [0:NI-1][0:CAPN-1];
   integer   ncap [0:NI-1];
@@ -132,7 +117,6 @@ module tb_pc9821_dbg_cpu;
     ncap[ci] = ncap[ci] + 1;
   end
 
-  // the bench's own record-length table (from the record definitions in pc9821_dbg_cpu's header)
   function automatic integer tlen(input [7:0] t);
     case (t)
       8'h20, 8'h21: tlen = 34;
@@ -144,7 +128,6 @@ module tb_pc9821_dbg_cpu;
     endcase
   endfunction
 
-  // Walk a capture: every record must start with A5, have a known type, fit, and carry its tail.
   integer rec_off [0:NI-1][0:3999];
   integer nrec [0:NI-1];
   task automatic parse(input integer d);
@@ -154,7 +137,7 @@ module tb_pc9821_dbg_cpu;
       while (i < ncap[d]) begin
         l = (cap[d][i] == 8'hA5) ? tlen(cap[d][i+1]) : 0;
         if (l == 0) begin fail($sformatf("dut %0d: byte %0d is not a record start (%02x %02x)", d, i, cap[d][i], cap[d][i+1])); i = ncap[d]; end
-        else if (i + l > ncap[d]) i = ncap[d];   // the record still being drained at the end of the capture
+        else if (i + l > ncap[d]) i = ncap[d];
         else begin
           if ((cap[d][i+1] == 8'h20 || cap[d][i+1] == 8'h21 || cap[d][i+1] == 8'h43 || cap[d][i+1] == 8'h44) && cap[d][i+l-1] != 8'h5A)
             fail($sformatf("dut %0d: record at %0d (%02x) lacks its 0x5A tail", d, i, cap[d][i+1]));
@@ -172,7 +155,6 @@ module tb_pc9821_dbg_cpu;
     f16 = {cap[d][o], cap[d][o+1]};
   endfunction
 
-  // bus tasks, all driven at the falling edge for one cycle
   task automatic idle_bus();
     begin
       m_valid = 1'b0; m_ready = 1'b0; m_write = 1'b0; m_resp_valid = 1'b0; issue = 1'b0;
@@ -189,7 +171,7 @@ module tb_pc9821_dbg_cpu;
       note_write(a, be, d);
     end
   endtask
-  integer iss_n = 0;                    // issues driven so far
+  integer iss_n = 0;
   task automatic do_issue(input [15:0] cs, input [31:0] eip);
     begin
       @(negedge clk); idle_bus();
@@ -198,7 +180,6 @@ module tb_pc9821_dbg_cpu;
     end
   endtask
 
-  // ---- the expected snoop events (DUTs A and D differ in their windows) ----
   function automatic inwin(input integer d, input [31:0] a);
     inwin = (d == 0) ? (a >= 32'h0002_FA00 && a < 32'h0002_FC00) : (a >= 32'h0000_8000 && a < 32'h0000_9000);
   endfunction
@@ -221,7 +202,6 @@ module tb_pc9821_dbg_cpu;
     begin note_event(0, 1'b0, a, be, d); note_event(1, 1'b0, a, be, d); end
   endtask
 
-  // reads: a request queue in the bench; a response beat per call
   reg [31:0] rq_a [0:63];
   reg [7:0]  rq_n [0:63];
   reg        rq_l [0:63];
@@ -238,7 +218,6 @@ module tb_pc9821_dbg_cpu;
       rq_w = rq_w + 1;
     end
   endtask
-  // one response beat; `with_write` drives an accepted write in the same cycle
   task automatic read_beat(input with_write, input [31:0] wa, input [31:0] wd);
     reg [31:0] ba;
     begin
@@ -267,14 +246,12 @@ module tb_pc9821_dbg_cpu;
     idle_bus();
     repeat (6) @(negedge clk);
 
-    // ---- 0. the ARM delay (DUT C): a covering write inside the first second is ignored ----
     iss_n = 0;
     for (k = 0; k < 20; k = k + 1) do_issue(16'h0200, 32'h9000 + k);
     bus_write(32'h0000_1000, 4'h4, 32'h1111_1111);
     tick(100);
     if (ncap[2] != 0) fail("the WRITE trigger fired before ARM_S seconds");
 
-    // ---- 1. the sampler (DUTs A and E): counters sum to the events driven ----
     cpu_pe = 1'b1; cpu_vm = 1'b0; cpu_if = 1'b1; cpu_intr = 1'b0; cpu_cs = 16'hF800; cpu_eip = 32'h0000_1234;
     for (i = 0; i < 13; i = i + 1) sum[i] = 0;
     for (n = 0; n < 30000; n = n + 1) begin
@@ -292,8 +269,8 @@ module tb_pc9821_dbg_cpu;
              sum[6] = sum[6] + 1;
            end
         7: begin inta_ready = 1'b1; inta_vec = 8'h14; sum[12] = sum[12] + 1; end
-        8: begin inta_ready = 1'b1; inta_vec = 8'h00; end                                  // vector 0 is not an ack
-        9: begin inta_ready = 1'b0; inta_vec = 8'h08; end                                  // not ready: not an ack
+        8: begin inta_ready = 1'b1; inta_vec = 8'h00; end
+        9: begin inta_ready = 1'b0; inta_vec = 8'h08; end
         10: begin vsync_irq = 1'b1; sum[7] = sum[7] + 1; end
         11: begin io_wr = 1'b1; io_addr = 16'h0064; sum[8] = sum[8] + 1; end
         12: begin io_wr = 1'b1; io_addr = 16'h0066; end
@@ -306,7 +283,7 @@ module tb_pc9821_dbg_cpu;
         default: ;
       endcase
     end
-    tick(1500);                                       // two quiet windows: the last snapshot takes the tail
+    tick(1500);
     parse(0);
     begin : smp
       integer tot [0:12];
@@ -335,8 +312,6 @@ module tb_pc9821_dbg_cpu;
       if (nsmp < 40) fail($sformatf("only %0d samples in 30000 cycles of a 500-clock window", nsmp));
       if (gaps != 0) fail($sformatf("the sample sequence gapped %0d times with nothing skipped", gaps));
     end
-    // E: INTR held high for a whole 10,000-clock window reads >= 1 in byte 23 (>>12), and the
-    // flags byte shows it
     cpu_intr = 1'b1;
     tick(25000);
     cpu_intr = 1'b0;
@@ -352,28 +327,24 @@ module tb_pc9821_dbg_cpu;
       if (best >= 1 && best != 2) fail($sformatf("INTR-high byte peaked at %0d, expected 2 (10000>>12)", best));
     end
 
-    // ---- 2. the snoop (DUT A) ----
-    // writes in and out of the window, reads with bursts, overlapping requests, a beat with a write
     for (k = 0; k < 30; k = k + 1) begin
       bus_write(32'h0002_FA00 + 4 * k, (k % 4 == 0) ? 4'hF : (4'h1 << (k % 4)), rnd());
-      bus_write(32'h0002_F9FC - 4 * k, 4'hF, rnd());           // below the window
-      bus_write(32'h0002_FC00 + 4 * k, 4'hF, rnd());           // at and above its end
+      bus_write(32'h0002_F9FC - 4 * k, 4'hF, rnd());
+      bus_write(32'h0002_FC00 + 4 * k, 4'hF, rnd());
     end
-    bus_write(32'h0002_FBFC, 4'hF, 32'hCAFE0001);              // the last dword of the window
-    bus_write(32'h0002_FA00, 4'hF, 32'hCAFE0002);              // the first
+    bus_write(32'h0002_FBFC, 4'hF, 32'hCAFE0001);
+    bus_write(32'h0002_FA00, 4'hF, 32'hCAFE0002);
     read_req(32'h0002_FA40, 8'd1, 1'b0); tick(3); read_beat(0, 0, 0);
     read_req(32'h0002_FA80, 8'd4, 1'b1); tick(2);
     read_beat(0, 0, 0); read_beat(0, 0, 0); read_beat(0, 0, 0); read_beat(0, 0, 0);
-    read_req(32'h0002_FBF8, 8'd4, 1'b1); tick(2);             // runs off the end of the window
+    read_req(32'h0002_FBF8, 8'd4, 1'b1); tick(2);
     for (k = 0; k < 4; k = k + 1) read_beat(0, 0, 0);
-    read_req(32'h0001_0000, 8'd4, 1'b1); tick(2);             // outside entirely
+    read_req(32'h0001_0000, 8'd4, 1'b1); tick(2);
     for (k = 0; k < 4; k = k + 1) read_beat(0, 0, 0);
-    // three requests outstanding, then their beats
     read_req(32'h0002_FA10, 8'd2, 1'b0); read_req(32'h0002_FB00, 8'd1, 1'b0); read_req(32'h0002_FB10, 8'd4, 1'b1);
     tick(4);
     read_beat(0, 0, 0); read_beat(0, 0, 0); read_beat(0, 0, 0);
     for (k = 0; k < 4; k = k + 1) read_beat(0, 0, 0);
-    // a response beat and an accepted write in the SAME cycle
     read_req(32'h0002_FA20, 8'd2, 1'b0); tick(2);
     read_beat(1, 32'h0002_FA30, 32'h5555_0001);
     tick(2);
@@ -381,8 +352,6 @@ module tb_pc9821_dbg_cpu;
     tick(4000);
     parse(0);
     check_events(0, 0);
-    // two collision cycles back to back: the queue takes one entry a cycle, so exactly one event
-    // (the second beat) is dropped and reported by a 0x32 record carrying a count of 1
     read_req(32'h0002_FA50, 8'd2, 1'b0); tick(2);
     read_beat(1, 32'h0002_FA54, 32'h6666_0001);
     read_beat(1, 32'h0002_FA58, 32'h6666_0002);
@@ -396,59 +365,54 @@ module tb_pc9821_dbg_cpu;
           fail($sformatf("the collision LOST record counts %0d, expected 1", f16(0, rec_off[0][rr2]+6)));
     end
 
-    // ---- 3. the trace, RELOAD + second stage (DUT A) ----
-    // issues run continuously; the order of the writes is the stimulus
     cpu_eip = 32'h0; iss_n = 0;
     for (k = 0; k < 40; k = k + 1) do_issue(16'h0100, 32'h2000 + k);
-    bus_write(32'h0002_FB20, 4'hF, 32'h0000_0007);   // a nonzero write with no zero before it: nothing
+    bus_write(32'h0002_FB20, 4'hF, 32'h0000_0007);
     for (k = 0; k < 10; k = k + 1) do_issue(16'h0100, 32'h3000 + k);
-    bus_write(32'h0002_FB20, 4'hC, 32'h0000_0000);   // the HIGH half only: does not cover the word
-    bus_write(32'h0002_FB20, 4'h3, 32'h0000_0000);   // the zero write
-    bus_write(32'h0003_D910, 4'hF, 32'hBAD0_BAD0);   // stage 2's window before stage 1: nothing
+    bus_write(32'h0002_FB20, 4'hC, 32'h0000_0000);
+    bus_write(32'h0002_FB20, 4'h3, 32'h0000_0000);
+    bus_write(32'h0003_D910, 4'hF, 32'hBAD0_BAD0);
     for (k = 0; k < 10; k = k + 1) do_issue(16'h0100, 32'h4000 + k);
-    bus_write(32'h0002_FB20, 4'h3, 32'h0000_BEEF);   // the reload: stage 1 fires
-    for (k = 0; k < 80; k = k + 1) do_issue(16'h0100, 32'h5000 + k);   // far more than POST: still not frozen
+    bus_write(32'h0002_FB20, 4'h3, 32'h0000_BEEF);
+    for (k = 0; k < 80; k = k + 1) do_issue(16'h0100, 32'h5000 + k);
     tick(300);
     if (ncap[0] != 0 && count_type(0, 8'h43) != 0) fail("the trace dumped after the first stage alone");
     do_issue(16'h0100, 32'h6000);
-    t0 = iss_n - 1;                                   // the last issue before the second stage's trigger
-    bus_write(32'h0003_D950, 4'hF, 32'hDEAD_BEEF);   // stage 2: the overwrite of the overlay
+    t0 = iss_n - 1;
+    bus_write(32'h0003_D950, 4'hF, 32'hDEAD_BEEF);
     for (k = 1; k < 40; k = k + 1) do_issue(16'h0100, 32'h6000 + k);
     tick(2000);
     parse(0);
     check_trace(0, 16, 32, 8'h02, 32'h0003_D950, 32'hDEAD_BEEF, 4'hF, t0);
 
-    // ---- 4. the PC trigger, POST above 63 (DUT B) ----
     iss_n = 0;
-    for (k = 0; k < 30; k = k + 1) do_issue(16'h1234, 32'h5000 + k);     // right CS, wrong EIP
-    for (k = 0; k < 10; k = k + 1) do_issue(16'h4321, 32'h5678);          // right EIP, wrong CS
-    do_issue(16'h1234, 32'h5678);                                         // the trigger issue
-    t0 = iss_n - 1;                                                       // the trigger issue itself is recorded
-    for (k = 0; k < 99; k = k + 1) do_issue(16'h1234, 32'h7000 + k);      // 99 post issues: not frozen yet
+    for (k = 0; k < 30; k = k + 1) do_issue(16'h1234, 32'h5000 + k);
+    for (k = 0; k < 10; k = k + 1) do_issue(16'h4321, 32'h5678);
+    do_issue(16'h1234, 32'h5678);
+    t0 = iss_n - 1;
+    for (k = 0; k < 99; k = k + 1) do_issue(16'h1234, 32'h7000 + k);
     tick(500);
     if (count_type(1, 8'h43) != 0 && ncap[1] != 0) fail("PC trace dumped before the POST-th (100th) issue");
-    do_issue(16'h1234, 32'h7000 + 99);                                         // the 100th: freezes
-    for (k = 0; k < 20; k = k + 1) do_issue(16'h1234, 32'h8000 + k);      // later issues are not recorded
+    do_issue(16'h1234, 32'h7000 + 99);
+    for (k = 0; k < 20; k = k + 1) do_issue(16'h1234, 32'h8000 + k);
     tick(1000);
     parse(1);
     check_trace(1, 8, 100, 8'h01, 32'h5678, 32'h1234, 4'h0, t0);
 
-    // ---- 5. the WRITE trigger, POST = 0 (DUT C), long after the ARM delay ----
-    iss_n = 20;                                           // C's first twenty issues were driven in step 0
-    bus_write(32'h0000_1000, 4'h1, 32'h2222_2222);        // does not cover byte +2
-    bus_write(32'h0000_1004, 4'h4, 32'h3333_3333);        // another dword
+    iss_n = 20;
+    bus_write(32'h0000_1000, 4'h1, 32'h2222_2222);
+    bus_write(32'h0000_1004, 4'h4, 32'h3333_3333);
     tick(100);
     if (ncap[2] != 0) fail("the WRITE trigger fired on a write that does not cover its byte");
     for (k = 0; k < 10; k = k + 1) do_issue(16'h0200, 32'hA000 + k);
     t0 = iss_n - 1;
-    bus_write(32'h0000_1000, 4'h4, 32'h4444_4444);        // covers it: fires
+    bus_write(32'h0000_1000, 4'h4, 32'h4444_4444);
     tick(3);
-    for (k = 0; k < 5; k = k + 1) do_issue(16'h0200, 32'hB000 + k);   // after the freeze: not recorded
+    for (k = 0; k < 5; k = k + 1) do_issue(16'h0200, 32'hB000 + k);
     tick(1000);
     parse(2);
     check_trace(2, 8, 0, 8'h01, 32'h0000_1000, 32'h4444_4444, 4'h4, t0);
 
-    // ---- 6. overrun (DUT D): a 128-byte ring, a 10-clock sampler, a queue flooded while stalled ----
     nxe[1] = 0; en[3] = 1'b0;
     for (k = 0; k < 900; k = k + 1) bus_write(32'h0000_8000 + 4 * (k % 1024), 4'hF, 32'h6000_0000 + k);
     for (rep = 0; rep < 3; rep = rep + 1) begin
@@ -457,11 +421,9 @@ module tb_pc9821_dbg_cpu;
     end
     tick(300);
     en[3] = 1'b1;
-    // ... and flooded WHILE it drains: the queue stays full, so every write is lost, including
-    // those in the cycle each LOST record starts (the count must still add up)
     for (k = 0; k < 3000; k = k + 1) bus_write(32'h0000_8000 + 4 * (k % 1024), 4'hF, 32'h7000_0000 + k);
     tick(3000);
-    en[3] = 1'b0; tick(2000);                            // stall again mid-drain, then a random pace
+    en[3] = 1'b0; tick(2000);
     for (k = 0; k < 20000; k = k + 1) begin en[3] = (rnd() % 3 == 0); tick(1); end
     en[3] = 1'b1;
     tick(8000);
@@ -475,8 +437,6 @@ module tb_pc9821_dbg_cpu;
       if (cap[3][o+1] == 8'h20 || cap[3][o+1] == 8'h21) begin
         if (seqprev >= 0 && cap[3][o+32] != ((seqprev + 1) & 255)) gaps = gaps + 1;
         seqprev = cap[3][o+32];
-        // ms and the sequence number advance together (a 1 ms window): a record whose snapshot
-        // was overwritten while it was being serialised mixes two ticks and breaks the relation
         if (seqoff < 0) seqoff = (cap[3][o+3] - cap[3][o+32]) & 255;
         else if (((cap[3][o+3] - cap[3][o+32]) & 255) != seqoff)
           fail($sformatf("overrun: sample at %0d is torn (ms %0d with sequence %0d)", o, cap[3][o+3], cap[3][o+32]));
@@ -489,7 +449,6 @@ module tb_pc9821_dbg_cpu;
     if (nlow == 0) fail("overrun: no sample was flagged 0x21 after skipped ticks");
     if (gaps == 0) fail("overrun: the sample sequence never gapped although samples were skipped");
 
-    // the captures, for tools/decode_dbglog.py (an end-to-end check of RTL bytes against the tool)
     if ($value$plusargs("DBGLOG_OUT=%s", dump_name)) begin
       for (k = 0; k < 4; k = k + 1) begin
         dump_fd = $fopen($sformatf("%0s.%0d", dump_name, k), "wb");
@@ -498,9 +457,6 @@ module tb_pc9821_dbg_cpu;
       end
     end
 
-    // ---- 7. the INTR-high byte past 2^19 cycles (DUT F, after the dumps: the long run overfills
-    // the other DUTs' captures) ----
-    // INTR held high across two whole 600,000-clock windows: the full window reads 600000>>12 = 146
     cpu_intr = 1'b1;
     tick(1_300_000);
     cpu_intr = 1'b0;
@@ -537,9 +493,6 @@ module tb_pc9821_dbg_cpu;
     end
   endfunction
 
-  // Every driven in-window event is in the capture exactly once (multiset), the stamps are
-  // non-decreasing except for the one-cycle swap of a write and a beat in the same cycle, and no
-  // event outside the window appears.
   task automatic check_events(input integer d, input integer w);
     integer rr, o, e, used_n;
     reg [0:MAXEV-1] used;
@@ -566,9 +519,6 @@ module tb_pc9821_dbg_cpu;
     end
   endtask
 
-  // The dump of a frozen trace: `depth` entries oldest first, the entry for issue number
-  // (last - depth + 1 + idx), the trigger record. `last_issue` is the 1-based number of the last
-  // issue the ring holds; entry content is derived from the bench's issue counter.
   task automatic check_trace(input integer d, input integer depth, input integer post, input [7:0] stage,
                              input [31:0] taddr, input [31:0] tdata, input [3:0] tbe, input integer last_pre);
     integer rr, o, idx, want, ntrc, ntrg;
@@ -579,7 +529,6 @@ module tb_pc9821_dbg_cpu;
         if (cap[d][o+1] == 8'h43) begin
           idx = f16(d, o+2);
           if (idx != ntrc) fail($sformatf("trace entry %0d carries index %0d", ntrc, idx));
-          // the ring ends at issue number last_pre + post and holds the `depth` issues up to it
           want = last_pre + post - depth + 1 + ntrc;
           ntrc = ntrc + 1;
           expect_issue(d, want, f16(d, o+4), f32(d, o+6), f16(d, o+10), f16(d, o+12));
@@ -598,14 +547,12 @@ module tb_pc9821_dbg_cpu;
     end
   endtask
 
-  // The issue stream each trace DUT saw is a deterministic function of the stimulus above; the
-  // bench regenerates (cs, eip) for issue number n of each phase.
   task automatic expect_issue(input integer d, input integer n, input [15:0] cs, input [31:0] eip,
                               input [15:0] sp, input [15:0] fl);
     reg [15:0] wcs; reg [31:0] weip;
     begin
       case (d)
-        0: begin   // A: 40 @2000, 10 @3000, 10 @4000, 80 @5000, then 6000..  (cs 0100)
+        0: begin
              wcs = 16'h0100;
              if (n < 40) weip = 32'h2000 + n;
              else if (n < 50) weip = 32'h3000 + (n - 40);
@@ -613,14 +560,14 @@ module tb_pc9821_dbg_cpu;
              else if (n < 140) weip = 32'h5000 + (n - 60);
              else weip = 32'h6000 + (n - 140);
            end
-        1: begin   // B: 30 @5000 (cs 1234), 10 @5678 cs 4321, the trigger, then 7000.. , 8000..
+        1: begin
              if (n < 30) begin wcs = 16'h1234; weip = 32'h5000 + n; end
              else if (n < 40) begin wcs = 16'h4321; weip = 32'h5678; end
              else if (n == 40) begin wcs = 16'h1234; weip = 32'h5678; end
              else if (n < 141) begin wcs = 16'h1234; weip = 32'h7000 + (n - 41); end
              else begin wcs = 16'h1234; weip = 32'h8000 + (n - 141); end
            end
-        default: begin   // C: 20 @9000, 10 @A000 (cs 0200)
+        default: begin
              wcs = 16'h0200;
              if (n < 20) weip = 32'h9000 + n; else weip = 32'hA000 + (n - 20);
            end

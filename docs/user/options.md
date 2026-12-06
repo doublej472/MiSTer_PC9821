@@ -2,8 +2,8 @@
 
 Every entry of the core's OSD menu. Open it with F12; press Right on its first page for MiSTer's
 system page (**UART mode**, **Save settings**). Mounting or ejecting a hard disk restarts the
-machine; a floppy or CD does not. On a **Mount** entry, the `` ` `` key lists recently mounted
-files.
+machine (HDD2 only while **IDE bank 1** is `HDD2`); a floppy or CD does not. On a **Mount**
+entry, the `` ` `` key lists recently mounted files.
 
 ## Main page
 
@@ -18,7 +18,7 @@ files.
 | **Keyboard** | `US`, `JIS` | your keyboard's layout ([Keyboard](input.md#keyboard)) |
 | **DIP Switch** | | the [DIP Switch page](#dip-switch-page) |
 | **Audio** | | the [Audio page](#audio-page) |
-| **Aspect ratio** | `Original`, `Full Screen`, and MiSTer's custom ratios | HDMI aspect ratio: `Original` is the shape of NEC's own monitors (square dots), 16:10 for a 640x400 (or 200-line) picture and 4:3 for a 640x480 one, following the mode the software sets |
+| **Aspect ratio** | `Original`, `Full Screen`, and MiSTer's custom ratios | HDMI aspect ratio: `Original` is the shape of NEC's own monitors (square dots): 640 wide by the picture's line count, so 16:10 for a 640x400 (or 200-line) picture, 4:3 for a 640x480 one and the same dot shape for any other height, following the mode the software sets |
 | **Scale** | `Normal`, `V-Integer`, `Narrower HV-Integer`, `Wider HV-Integer` | HDMI scaling (integer scaling) |
 | **Analog video** | `Native 24kHz`, `Doubled 49kHz` | the VGA port's signal ([Analog video](#analog-video)) |
 | **Scanlines (doubled)** | `None`, `25%`, `50%`, `75%` | darkens every other line of the doubled picture, on HDMI too while doubled |
@@ -49,14 +49,30 @@ does not use SETUP). **Every option takes effect at the next reset.**
 
 ## Audio page
 
-Each source's level against the others: `0 dB` (default), `-2 dB` to `-12 dB` in 2 dB steps, or
-`Off`. Changes apply at once; a program's own volume settings still apply on top.
+**Sound board** picks the sound card fitted: `PC-9801-86` (default, the Xe10's own) or
+`Speak Board` (Idol Japan's YM2608 card with 256 KB of ADPCM sample RAM and no PCM; see
+[Hardware](hardware.md#sound)). It takes effect at the next reset.
+
+The levels set each source against the others: `0 dB` (default), `-2 dB` to `-12 dB` in 2 dB
+steps, or `Off`. Changes apply at once; a program's own volume settings still apply on top.
 
 | option | what |
 |---|---|
-| **PC-9801-86** | the whole sound board: FM, SSG, rhythm, ADPCM and PCM |
+| **Board level** | the whole sound board: FM, SSG, rhythm, ADPCM, and the -86's PCM |
 | **Beeper** | the built-in beeper |
 | **CD audio** | CD audio tracks |
+| **MT32-pi level** | an MT32-Pi's audio (shown only while one is connected) |
+
+With an [MT32-Pi](hardware.md#mt32-pi) connected to the user port, the page also shows:
+
+| option | values | what |
+|---|---|---|
+| **MT32-pi** | `On`, `Off` | `On` (default) sends the MIDI card's output to the Pi; `Off` sends it to MidiLink as UART mode says |
+| **MT32-pi synth** | `Munt`, `FluidSynth` | the synth the Pi starts with |
+| **MT32-pi ROM** | `MT-32 v1`, `MT-32 v2`, `CM-32L` | the ROM set Munt starts with |
+| **MT32-pi SoundFont** | `0` to `7` | the SoundFont FluidSynth starts with |
+
+The synth, ROM and SoundFont take effect when the Pi next asks the core for them, after a reset.
 
 MIDI from MidiLink's software synths is mixed in by MiSTer after the core: set its level with
 `FSYNTH_VOLUME` / `MUNT_VOLUME` in `MidiLink.INI` and MiSTer's own volume control.
@@ -64,7 +80,8 @@ MIDI from MidiLink's software synths is mixed in by MiSTer after the core: set i
 ## System page: UART mode
 
 **UART mode** on MiSTer's system page selects `MIDI` for the core's MPU-PC98II MIDI interface
-([MIDI](hardware.md#midi)). Save it with that page's **Save** entry. Changing the mode removes or
+([MIDI](hardware.md#midi)); with an MT32-Pi connected and its **MT32-pi** entry at `On`, the card is
+there in any UART mode. Save it with that page's **Save** entry. Changing the mode removes or
 re-inserts the MIDI card (a reset), so set it before starting a program.
 
 ## Saving the settings

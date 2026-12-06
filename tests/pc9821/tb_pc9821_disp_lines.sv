@@ -2,9 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // The displayed picture height, the text rows and the planar walk of the 31 kHz BIOS blocks follow the GDC SYNC blocks as NP2kai derives them (vram/dispsync.c dispsync_renewalvertical: textymax from the master's lf, grphymax from the slave's lf, `scrnymax = MAX(grphymax, textymax)`), driven through the real pc9821_crtc and pc9821_gdc2 by the guest's own 0x62/0x60 and 0xA2/0xA0 transactions with the bytes of NP2kai bios/bios18.c: (1) the 640x480 25-row block (master 10 4E 4B 0C 03 0B DB 95 = 800 x 525 with lf 475, slave 02 4E 4B 0C 83 06 E0 95 with lf 480) displays 480 lines with the slave SYNCed and STARTed (the taller of the two windows), its VSYNC pulse rising on the master's line 486; (2) the 30-row 640x480 block (master gdcmastersync[5] 10 4E 4B 0C 03 06 E0 95, lf 480, 800 x 525, CSRFORM 0F 00 7B as bios0x18_30 writes it from crtdata[6], the CRTC at its 16-line row defaults) displays 480 lines in 30 text rows of 16 lines, line y being row y>>4 font line y&15, VSYNC rising on line 486; (3) the planar 640x400 31 kHz block (master 10 4E 47 0C 07 0D 90 89 = 800 x 449, slave 02 4E 47 0C 87 0D 90 89) displays 400 lines in a 449-line frame with the walk presenting the address y*80 for every decode line y, including the first lines of the odd-length frame after its wrap, VSYNC rising on line 413. All expected values are computed in the bench from the block bytes by a transcription of NP2kai gdc_updateclock and dispsync_renewalvertical and maketext.c, never read from the DUT. FAIL-FIRST: with the displayed lines limited to the master's window case 1 shows 475 lines where NP2kai shows 480; with the planar walker stepping on the line parity alone, the 449-line frame shows the lines below the wrap one raster line late; with the text row index counted from a 25-row constant the 30-row block stops at row 24.
-//
-// The expected values are NP2kai's (vram/dispsync.c, vram/maketext.c, io/gdc.c, bios/bios18.c),
-// computed in the bench from the block bytes. See the claim above; the cases are numbered 1-3 in CHECKS.
 
 module tb_pc9821_disp_lines;
   reg clk_sys = 0;
@@ -70,17 +67,13 @@ module tb_pc9821_disp_lines;
   integer errors = 0;
 
   // ==== NP2kai's arithmetic, transcribed (the expected values come only from here) ====
-  // A SYNC block, the eight parameter bytes in arrival order (para[GDC_SYNC + i]).
-  reg [7:0] mb [0:7];   // the master's block
-  reg [7:0] sb [0:7];   // the slave's block
+  reg [7:0] mb [0:7];
+  reg [7:0] sb [0:7];
   integer e_lf_m, e_vbp_m, e_vfp_m, e_vs_m, e_y_m;
   integer e_lf_s, e_vbp_s;
   integer e_textymax, e_grphymax, e_disp;
   integer e_vtotal, e_rise;
 
-  // io/gdc.c gdc_updateclock(): lf = ((word(para[6..7]) - 1) & 0x3ff) + 1, vbp = word >> 10,
-  // vfp = para[5] & 0x3f, vs = (word(para[2..3]) >> 5) & 0x1f, y = lf + vs + vfp + vbp
-  // (1 when all three are zero), clamped to the 24 kHz range 400..575 (gdcclk[1]).
   task automatic np2_expect;
     integer tmp, tmp2, vfbs, y_raw;
     begin
@@ -99,10 +92,6 @@ module tb_pc9821_disp_lines;
       tmp2 = sb[6] | (sb[7] << 8);
       e_lf_s  = ((tmp2 - 1) & 10'h3ff) + 1;
       e_vbp_s = tmp2 >> 10;
-      // vram/dispsync.c dispsync_renewalvertical(): the smaller back porch is subtracted from
-      // both, then textymax = lf_m + text_vbp, grphymax = lf_s + grph_vbp, and the picture
-      // is MAX(grphymax, textymax) lines (rounded UP to a multiple of 8 only for the
-      // emulator's surface; the lines past the larger window are never drawn).
       e_textymax = e_lf_m + ((e_vbp_m >= e_vbp_s) ? (e_vbp_m - e_vbp_s) : 0);
       e_grphymax = e_lf_s + ((e_vbp_m >= e_vbp_s) ? 0 : (e_vbp_s - e_vbp_m));
       e_disp = (e_grphymax > e_textymax) ? e_grphymax : e_textymax;
@@ -138,8 +127,6 @@ module tb_pc9821_disp_lines;
   endtask
 
   integer k;
-  // The master's SYNC transaction (command 0x0F then eight bytes on 0x60) and the slave's
-  // (command 0x0E - SYNC with DE off - then eight bytes on 0xA0).
   task automatic write_master_sync;
     begin
       write_io(8'h62, 8'h0F);
@@ -164,10 +151,10 @@ module tb_pc9821_disp_lines;
   // ==== DUT-side measurement: one entry per raster line of the recorded frame ====
   reg         rec = 1'b0;
   reg  [9:0]  r_vline;
-  reg         r_de   [0:1023];   // a dot of the line carried DE
-  reg  [15:0] r_addr [0:1023];   // gfx_line_addr at the line's first dot
-  reg  [5:0]  r_k    [0:1023];   // the text row on screen
-  reg  [6:0]  r_now  [0:1023];   // its font line
+  reg         r_de   [0:1023];
+  reg  [15:0] r_addr [0:1023];
+  reg  [5:0]  r_k    [0:1023];
+  reg  [6:0]  r_now  [0:1023];
   reg  [9:0]  r_rise;
   reg         in_vs_d;
   integer     r_lines;
@@ -195,7 +182,6 @@ module tb_pc9821_disp_lines;
     end
   endtask
 
-  // Program both GDCs and settle: the block reaches the raster at a frame boundary.
   task automatic program_blocks(input slave_start);
     begin
       write_master_sync;
@@ -222,7 +208,6 @@ module tb_pc9821_disp_lines;
       expect_eq(n_disp,  e_disp,   {name, ": displayed lines"});
       expect_eq(r_lines, e_vtotal, {name, ": lines per frame"});
       expect_eq(r_rise,  e_rise,   {name, ": VSYNC rise line"});
-      // the displayed lines are the FIRST n lines of the frame, no holes
       for (y = 0; y < e_disp; y = y + 1)
         if (!r_de[y]) begin
           $display("FAIL: %0s: line %0d inside the %0d displayed lines carries no DE", name, y, e_disp);
@@ -239,13 +224,12 @@ module tb_pc9821_disp_lines;
     @(negedge clk_sys);
     rst_n_sys = 1;
     rst_n_vid = 1;
-    write_io(8'h62, 8'h0D);   // master START
-    write_io(8'h6A, 8'h01);   // 16-colour analogue
-    write_io(8'h68, 8'h08);   // 640x400 (mode1[4] clear)
+    write_io(8'h62, 8'h0D);
+    write_io(8'h6A, 8'h01);
+    write_io(8'h68, 8'h08);
     repeat (2000) @(negedge clk_sys);
 
     // ---- 1. INT 18h AH=30h BH=0x31: 640x480, 25 rows (NP2kai gdcmastersync[4], gdcslavesync[1]) ----
-    // The master's lf is 475 (0x1DB) and the slave's 480 (0x1E0); the vbp is 37 on both.
     set_master(8'h10, 8'h4E, 8'h4B, 8'h0C, 8'h03, 8'h0B, 8'hDB, 8'h95);
     set_slave (8'h02, 8'h4E, 8'h4B, 8'h0C, 8'h83, 8'h06, 8'hE0, 8'h95);
     np2_expect;
@@ -253,16 +237,10 @@ module tb_pc9821_disp_lines;
     expect_eq(e_lf_s, 480, "case 1 slave lf (decoded from its bytes)");
     expect_eq(e_vtotal, 525, "case 1 frame lines");
     expect_eq(e_disp, 480, "case 1 NP2kai picture height");
-    // The slave is SYNCed and STARTed (the driver's state): the picture is the taller window,
-    // 480 lines. NP2kai also gives 480 with the slave stopped (dispsync_renewalvertical has no
-    // START term), a divergence kept on purpose: see pc9821_crtc's gfx_win_on, and the
-    // master-only reprograms tb_pc9821_gdc_sync_raster / tb_pc9821_line_doubler pin.
+    // NP2kai gives 480 with the slave stopped too (dispsync_renewalvertical has no START term); kept as a divergence.
     program_blocks(1'b1);
     record_frame;
     count_and_check_lines("640x480/25 slave STARTed");
-    // ---- 2. INT 18h AH=30h BH=0x32: 640x480, 30 rows (gdcmastersync[5], crtdata[6]) ----
-    // bios0x18_30 writes CSRFORM {raster 0x0F, 0, (0x0F << 3) + 3 = 0x7B}, the CRTC's
-    // pl/bl/cl = 0/0x0F/0x10 (the registers' power-on values) and zeroes SCROLL.
     set_master(8'h10, 8'h4E, 8'h4B, 8'h0C, 8'h03, 8'h06, 8'hE0, 8'h95);
     set_slave (8'h02, 8'h4E, 8'h4B, 8'h0C, 8'h83, 8'h06, 8'hE0, 8'h95);
     np2_expect;
@@ -274,8 +252,6 @@ module tb_pc9821_disp_lines;
     program_blocks(1'b0);
     record_frame;
     count_and_check_lines("640x480/30 text");
-    // maketext.c: LRcnt reloads every TEXT_LR + 1 = 16 lines, so line y is row y >> 4 and its
-    // font line (nowline from topline = PL = 0) is y & 15: 30 rows, 480 lines.
     bad = 0;
     for (y = 0; y < 480; y = y + 1)
       if (r_k[y] !== (y >> 4) || r_now[y] !== (y & 15)) begin
@@ -286,14 +262,12 @@ module tb_pc9821_disp_lines;
     if (bad != 0) fail($sformatf("30-row text: %0d of 480 lines name the wrong row or font line", bad));
     expect_eq(r_k[479], 29, "30-row text: the last displayed line's row");
 
-    // ---- 3. the planar 640x400 31 kHz block: 800 x 449 (gdcmastersync[2], gdcslavesync[5]) ----
     set_master(8'h10, 8'h4E, 8'h47, 8'h0C, 8'h07, 8'h0D, 8'h90, 8'h89);
     set_slave (8'h02, 8'h4E, 8'h47, 8'h0C, 8'h87, 8'h0D, 8'h90, 8'h89);
     np2_expect;
     expect_eq(e_lf_m, 400, "case 3 master lf");
     expect_eq(e_vtotal, 449, "case 3 frame lines (400 + vs 2 + vfp 13 + vbp 34)");
     expect_eq(e_rise, 413, "case 3 VSYNC rise (lf + vfp)");
-    // the 16-colour 400-line state: CSRFORM line repeat 1, PITCH 40 words, SCROLL 0 / 400 lines
     write_io(8'h62, 8'h4B); write_io(8'h60, 8'h0F); write_io(8'h60, 8'h00); write_io(8'h60, 8'h7B);
     write_io(8'hA2, 8'h4B); write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h00); write_io(8'hA0, 8'h01);
     write_io(8'hA2, 8'h47); write_io(8'hA0, 8'h28);
@@ -302,12 +276,6 @@ module tb_pc9821_disp_lines;
     program_blocks(1'b1);
     record_frame;
     count_and_check_lines("planar 640x400/449");
-    // makegrph.c grphput_*: the walk starts at the window's first line and steps PITCH
-    // (40 words doubled to 80 bytes at im = 0) per line, so decode line ln is ln * 0x50. The
-    // line buffer delivers decode line ln two raster lines after the tick that latched it
-    // (tb_pc9821_gdc2_scroll check_at_line), so it is on the bus at raster line (ln - 2) mod
-    // VTOTAL: decode lines 0 and 1 are read at the TAIL of the previous frame, lines 447 and
-    // 448 of an ODD-length frame, past the parity wrap.
     bad = 0;
     for (y = 0; y < 400; y = y + 1) begin
       k = (y >= 2) ? (y - 2) : (y + 449 - 2);

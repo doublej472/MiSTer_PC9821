@@ -54,26 +54,9 @@ import argparse
 import re
 import sys
 
-# clk_sys per ARTIC tick at the core's 50 MHz (the documented 307200 Hz tick),
-# and ns per tick (307200 Hz, machine-confirmed).
 CLK_PER_TICK = 50_000_000 / 307_200
 NS_PER_TICK = 1e9 / 307_200
-# Exemption from the strap-divisor rule: this decoder is ARTIC-only (gfxbenc2 never touches the
-# PIT), so there is no PIT_HZ strap to cross-check and no sub-tick PIT column.
 
-# The core's own numbers, from tools/bench.py gfx_scene. Stored as the raw
-# (units the phase ran, clk_sys the phase took, the unit name) so the number has
-# ONE home and the decoder can print the totals it came from; the per-unit value
-# is the bench's own printed clk_sys/unit (its integer division of the total).
-# "unit" is what the core counts them per; the machine's PER/1000 is the same.
-#
-# PROVENANCE: re-derived on tip 5756409 (committed 2026-09-29); the bench's own
-# lines (`python3 tools/bench.py gfx_scene`) are
-#     A plain sprite draw: 40 sprites in 79340 clk_sys = 1983 clk_sys/sprite
-#     B EGC sprite blit (page1->page0): 40 sprites in 13451 clk_sys = 336 ...
-#     D FULL busy scene (erase+draw+restore x 40, scanout live): 96040 clk_sys = 2401 ...
-#     G playfield shake (0x28F0, sft=2, 400 rows x 24 words): 202366 clk_sys = 505 ...
-# re-check by re-running `python3 tools/bench.py gfx_scene`.
 CORE_GFX_SCENE_SRC = "tools/bench.py gfx_scene @ 5756409"
 CORE = {
     "gfx_scene A": (40, 79_340, "clk_sys/sprite"),
@@ -89,8 +72,6 @@ def core_per_unit(name: str) -> float:
     return total // units
 
 
-# TAG -> (shape, unit, accesses per unit (int, 0 = not an access-counted shape),
-#         core metric it maps to or None, matched control TAG or None).
 META = {
     "PW1": ("1-plane window write", "sprite", 16, None, "CTRLPW"),
     "PW2": ("2-plane window write", "sprite", 32, None, "CTRLPW"),
@@ -186,7 +167,6 @@ def main() -> int:
             clk_unit = per / 1000.0
             ns_unit = ns_per_unit(units, artic)
             ns_acc = ns_unit / accesses if accesses else float("nan")
-            # The printed fields are the probe's integer math; recompute and flag.
             expect_clk = artic * 50_000_000 // 307_200
             flag = "" if abs(expect_clk - clk50) <= 1 else f" (CLK50 != ARTIC-derived {expect_clk})"
             corecol = ""
@@ -204,7 +184,6 @@ def main() -> int:
                 rc = 1
         by = {c[0]: c for c in cases}
 
-        # The per-op constants, net of the matched loop-shell controls.
         print()
         print("  NET OF CONTROL (per-op constants net of the matched loop-shell controls):")
         rmw, rmw_how = net_ns(by, "GRCG_RMW", 16)
@@ -219,7 +198,6 @@ def main() -> int:
         print("    PW1-PW4 net approximately with CTRLPW (same shell per plane);"
               "\n    the EGC and text rows are gross-only (no matched control).")
 
-        # Cross-checks between cases that share a shape.
         if "EGC3100" in by and "EGC3100SP" in by:
             a = by["EGC3100"][4] / 1000.0
             b = by["EGC3100SP"][4] / 1000.0

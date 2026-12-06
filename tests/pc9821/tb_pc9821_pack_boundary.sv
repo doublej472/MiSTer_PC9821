@@ -13,22 +13,12 @@
 // reserve never reaches SDRAM, which is latent today only because the region below 1 MiB happens to
 // be 0xFF filler, and would be a corrupt pack the moment anything is placed near the top.
 //
-// SPECIFICATION SOURCES. The reserve contract is pc9821_rom_loader.sv's own comment, which states
-// the two-sided rule directly: the reserve "must move together with gvram_base (pc9821_memory_
-// subsystem.sv), the OSD RAM-size budget (z486_mister.sv) and the layout in tools/build_pack.py",
-// and "Everything at or above it fails closed: a download that reaches this bound raises load_error
-// and the CPU is never released". tools/build_pack.py fills the whole reserve
-// (pack[0:FONT_OFFSET+FONT_SIZE] with FONT_SIZE ending at 0xC6800, and PACK_SIZE == PACK_BYTES ==
-// 0x100000), so the last word is real pack data and must load. The backend's timing comes from
-// src/memory/sdram.v's own header, "Write latency: ACT at t0, low-half write at t=T_RCD, high-half
-// write at t=T_RCD+2", which is why this bench drives a backend that answers LATE: the loader's
-// contract is about accepted-versus-stored, and a peer that is instantaneous cannot express it.
 
 module tb_pc9821_pack_boundary;
   reg clk = 0;
   always #5 clk = ~clk;
   reg reset = 1;
-  reg [31:0] pack_base = 32'h01F8_0000;
+  reg [31:0] pack_base = 32'h0200_0000;
   reg ioctl_download = 0, ioctl_wr = 0;
   reg [15:0] ioctl_index = 0;
   reg [26:0] ioctl_addr = 0;
@@ -41,9 +31,6 @@ module tb_pc9821_pack_boundary;
   wire [7:0] mem_burstcount;
   wire mem_write, rom_ready, load_error, saw_download;
 
-  // A SMALL RESERVE, DELIBERATELY. Testing the shipped 1 MiB would need 500 000 words to reach the
-  // boundary, and testing the default would not notice a loader that hardcoded it. 16 KiB spans
-  // both sides and keeps the bench in the seconds it is meant to take.
   localparam [26:0] RESERVE = 27'h000_4000;
 
   // ==== DUT ====
@@ -59,15 +46,12 @@ module tb_pc9821_pack_boundary;
 
   integer errors = 0;
   integer accepted = 0;
-  integer latency = 3;              // the backend answers several cycles late, as sdram.v does
+  integer latency = 3;
   integer wait_count = 0;
 
   reg [31:0] got_addr[0:15];
   reg [31:0] got_data[0:15];
 
-  // A BACKEND THAT IS NOT INSTANTANEOUS: a single dword write, accepted only after `latency`
-  // cycles of valid, which is the shape sdram.v's own header describes rather than the
-  // one-cycle answer every integrated tier models.
   always @(posedge clk) begin
     if (reset) begin
       mem_ready <= 1'b0;
@@ -112,17 +96,12 @@ module tb_pc9821_pack_boundary;
     repeat (3) @(posedge clk);
     @(negedge clk);
 
-    // --- The LAST LEGAL WORD of the reserve, worked through the loader and to the backend. This is
-    // the accept side, and it is the side the existing bench does not send. The reserve's final
-    // word spans two ioctl addresses: 0x3FFE carries ioctl_addr[1] set and lands in the word's HIGH
-    // sixteen bits, 0x3FFC carries bit 1 clear and lands in the LOW half at the same word address.
-    // Both must reach the backend, which is what 'the reserve's last word loaded' means.
     reset = 0;
     ioctl_index = 16'd0;
     ioctl_download = 1;
     @(negedge clk);
-    send_word(RESERVE - 27'd2, 16'hA55A);   // high half, bit 1 set
-    send_word(RESERVE - 27'd4, 16'h1234);   // low half, same word
+    send_word(RESERVE - 27'd2, 16'hA55A);
+    send_word(RESERVE - 27'd4, 16'h1234);
     ioctl_download = 0;
     repeat (12) @(posedge clk);
 
@@ -145,9 +124,6 @@ module tb_pc9821_pack_boundary;
       errors = errors + 1;
     end
 
-    // --- The FIRST ILLEGAL ADDRESS, at exactly the reserve bound. It must fail closed: no write at
-    // all, load_error set, and rom_ready never published, because the CPU is released by rom_ready
-    // and a bound this loader accepted is a pack it did not fully hold.
     accepted = 0;
     ioctl_download = 1;
     @(negedge clk);
@@ -178,7 +154,6 @@ module tb_pc9821_pack_boundary;
     end else $fatal(1, "TB_PC9821_PACK_BOUNDARY: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog, so a hang is a named failure rather than a runner timeout.
   initial begin
     #2_000_000;
     $fatal(1, "TB_PC9821_PACK_BOUNDARY: FAIL (watchdog: the bench did not finish)");

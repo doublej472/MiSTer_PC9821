@@ -5,24 +5,8 @@
 // A 32 KiB fill of the GVRAM plane window (the ITF's stage-0x1B graphics VRAM test shape, 8192 dword stores of distinct values) completes through the memory route, is served by the block-RAM GVRAM with no request reaching the memory backend, and every dword reads back as its own store's value; and a cache-line read to normal RAM, against a backend that answers the way src/memory/sdram.v documents (a one-cycle accept pulse, several cycles to the first read beat, one response per beat, one request at a time), completes as FOUR WORD BEATS with no line producer anywhere, the beat-uniform fill (tb_pc9821_fill_beat_uniform diffs every beat against the bytes its route holds and pins the streaming cadence) - the old 128-bit line path is deleted end to end now, not merely dead.
 
 // ==== DUT ====
-// pc9821_memory_subsystem, with its backend answered by sdram_backend_model
-// instead of the immediate stub every other tier uses.
-//
-// Two model instances sit on the backend and the bench selects between them:
-//   - the IMMEDIATE one (ACCEPT_TO_RESP=0, WRITE_BUSY=0) is the stub the
-//     integrated tiers drive, kept so the same stimulus can be run both ways;
-//   - the REALISTIC one (ACCEPT_TO_RESP=5, WRITE_BUSY=3) is what sdram.v
-//     documents for the authentic clk_sys.
-// Only the selected instance drives mem_ready/mem_resp_valid.
-//
-// The line response used to be the switch that mattered: z486_mister.sv tied
-// ext_mem0_line_resp_valid to 1'b0 and ext_mem0_line_dout to 128'd0. That port is gone from the
-// design now -- cache fills complete as burstcount==4 word responses -- so the route has no
-// line-response producer at all and the section-4 check below is the measurement of that.
 
 module tb_pc9821_gvram_fill;
-  // pc9821_memory_subsystem's pack-download hold: no boot-ROM download under the OSD Reset
-  // level here (tb_pc9821_boot0_load drives that), so the level is low and the hold unread.
   wire hps_apply_reset = 1'b0;
   wire pack_load_hold;
   reg clk = 0;
@@ -32,26 +16,20 @@ module tb_pc9821_gvram_fill;
   reg [3:0]  top_bank = 4'd8;
   reg        ide_rom_enable = 0;
   reg        ide_ram_gate = 1;
-    // 0x1E8E's IDE work-RAM gate: held ON so nothing here sees the gated
-    // shape - tb_pc9821_memory_subsystem and tb_pc9821_memory_map pin it.
   reg        bios_ram_gate = 0;
   reg [7:0]  win0_sel = 8'h08;
-  wire       win0_sel_moved = (win0_sel != 8'h08);   // pc9821_iobus's registered compare
-  // 0x043B bit 2, the 15-16 MiB system-space window. The machine's reset value is ON,
-  // so these benches drive the same state the card comes up in.
+  wire       win0_sel_moved = (win0_sel != 8'h08);
   reg  sys16m_en = 1'b1;
-  reg [31:0] pack_base = 32'h01F8_0000;
+  reg [31:0] pack_base = 32'h0200_0000;
   reg [31:0] guest_ram_bytes = 32'h0200_0000;
   reg        gvram_access_page = 0;
 
   reg        grcg_we = 0;
   reg [7:0]  grcg_addr = 0;
   reg [7:0]  grcg_din = 0;
-  wire       grcg_expand;   // the GRCG's CG-mode bit 7, fed back from the subsystem
-  wire       grcg_expand_nx;   // mode[7]'s next state (opt-video VID-1); unused here
+  wire       grcg_expand;
+  wire       grcg_expand_nx;
 
-
-  // EGC held off: this bench is about the plain CPU path into a plane.
   reg        egc_enable = 0;
   reg [15:0] egc_access = 16'hFFF0;
   reg [15:0] egc_fgbg = 16'h00FF;
@@ -73,11 +51,8 @@ module tb_pc9821_gvram_fill;
   wire [15:0] font_data;
   wire        font_we;
 
-  // Scanout parked: the real core scans while this runs, but the scanout is
-  // paced by design and leaving it off makes the fill's own behaviour the only
-  // variable. A scanout-inclusive run is the natural follow-up.
   reg        scan_enable = 0;
-  reg        gvram_timing_xe10 = 0, gvram_gfx_scan_on = 0, gvram_crt31k = 0;   // OSD I/O timing Fast
+  reg        gvram_timing_xe10 = 0, gvram_gfx_scan_on = 0, gvram_crt31k = 0;
   reg        scan_line_tick = 0;
   reg        scan_page = 0;
   reg        scan_walk_page = 0;
@@ -120,14 +95,13 @@ module tb_pc9821_gvram_fill;
   reg         fmem_ready = 1, fmem_resp_valid = 0;
   reg  [31:0] fmem_dout = 32'd0;
 
-  // ---- the backend: the DUT sees one of two models, chosen by slow_mode ----
   wire [31:0] mem_addr, mem_din;
   wire [3:0]  mem_be;
   wire [7:0]  mem_burstcount;
   wire        mem_line_read, mem_valid, mem_write;
 
-  reg slow_mode = 1;      // 1: realistic sdram timing; 0: the immediate stub
-  reg line_producer = 0;  // 1: model supplies the line response; 0: as the FPGA
+  reg slow_mode = 1;
+  reg line_producer = 0;
 
   wire        fast_ready, fast_resp_valid, fast_line_resp_valid;
   wire [31:0] fast_dout;
@@ -139,13 +113,9 @@ module tb_pc9821_gvram_fill;
   wire mem_ready          = slow_mode ? slow_ready : fast_ready;
   wire mem_resp_valid     = slow_mode ? slow_resp_valid : fast_resp_valid;
   wire [31:0] mem_dout    = slow_mode ? slow_dout : fast_dout;
-  // The line form is the point: when line_producer is 0 the bench reproduces
-  // what z486_mister.sv builds -- no producer for this port at all.
   wire mem_line_resp_valid = line_producer &&
                              (slow_mode ? slow_line_resp_valid : fast_line_resp_valid);
   wire [127:0] mem_line_dout = slow_mode ? slow_line_dout : fast_line_dout;
-  // The GVRAM scanout's SDRAM requester: the wildcard instantiation needs every port
-  // named. This bench never starts the scanout, so it accepts and never answers.
   wire [31:0] mem3_addr, mem3_din;
   wire  [3:0] mem3_be;
   wire  [7:0] mem3_burstcount;
@@ -177,53 +147,27 @@ module tb_pc9821_gvram_fill;
   wire [31:0] slow_accepts, slow_beats;
 
   // ==== CHECKS ====
-  //
-  // 1 fill       : 8192 stores (the ITF's own cx=0x2000, 32 KiB) through the plane
-  //                window complete, each with a distinct address-derived value, and
-  //                the memory backend accepts NO request while they run (the GVRAM is
-  //                block RAM: a store that reached the backend is a misroute).
-  // 2 read-back  : every one of the 8192 dwords reads back through the same route as
-  //                the value its own store wrote, so an alias or a dropped store fails.
-  // 3 stub-fill  : the same stores pass against the immediate stub, so the bench
-  //                is measuring the route and not its own stimulus.
-  // 4 line-read  : a cache-line read (burstcount 4, z486 bus_unit.sv:301 `assign line_read`) to
-  //                normal RAM completes as FOUR WORD BEATS - the beat-uniform
-  //                fill every route answers with now (tb_pc9821_fill_beat_uniform
-  //                diffs the form byte for byte against the 128-bit line it
-  //                replaced), where the line form itself is gone from the
-  //                boundary entirely (a dead path, deleted).
-
 
   wire [1:0] ems_state;
   wire top_shadow_en;
-  wire soft_reboot;   // pc9821_iobus's reboot strobe (0x534)
-
-  // The GVRAM write client's two-word payload; this bench's backend ignores it.
+  wire soft_reboot;
 
   wire [31:0] mem_din_hi;
 
-  // The graphics telemetry bus; this bench does not read it, but (.*) needs the name.
   wire [127:0] dbg_gfx_stats;
-  wire dbg_walk_start, dbg_walk_cycle;   // the GVRAM's walk pulses, same reason
-  wire dbg_egc_txn, dbg_egc_unit, dbg_grcg_store;   // the EGC/GRCG operation pulses, same reason
-  // The GRCG's and the EGC's per-cycle ownership pulses; this bench does not count
-  // them, but (.*) needs every port named.
+  wire dbg_walk_start, dbg_walk_cycle;
+  wire dbg_egc_txn, dbg_egc_unit, dbg_grcg_store;
   wire dbg_gr_owned, dbg_eg_owned;
-  // The page-coincidence probe's two page levels; this bench does not read them,
-  // but (.*) needs every port named.
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
-  // Tied off: the 200-line interleave's odd-line fetch-skip input (400-line traffic
-  // here; tb_pc9821_interleave_200 drives it).
   wire gfx_odd_line = 1'b0;
-  // ---- pc9821_memory_subsystem's DMA bus-master port, tied off (see the iobus block) ----
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;
-  wire [31:0] dma_snoop_addr;   // the DMA byte's post-map name, for the external snoop (unused here)
-  wire [31:0] dma_addr_nx = 32'd0;   // the DMAC's address load (idle here)
+  wire [31:0] dma_snoop_addr;
+  wire [31:0] dma_addr_nx = 32'd0;
   wire        dma_load    = 1'b0;
-  wire        dma_load_write = 1'b0;   // the loading byte's direction (pc9821_dmac mem_load_we)
+  wire        dma_load_write = 1'b0;
   wire [31:0] dma_din  = 32'd0;
   wire [3:0]  dma_be   = 4'd0;
   wire        dma_valid = 1'b0;
@@ -231,8 +175,6 @@ module tb_pc9821_gvram_fill;
   wire        dma_ready, dma_resp_valid;
   wire [31:0] dma_dout;
 /* verilator lint_on UNUSEDSIGNAL */
-  // The GDC draw engine's visit (the GDC2 WRITE slice) is not this bench's subject: tied
-  // off, so the CPU side permanently owns the GVRAM port share.
   wire        gdc_mem_valid = 1'b0;
   wire        gdc_mem_write = 1'b0;
   wire        gdc_mem_route_egc = 1'b0;
@@ -245,12 +187,7 @@ module tb_pc9821_gvram_fill;
   wire        gdc_mem_ready;
   wire        gdc_mem_resp;
   wire [31:0] gdc_mem_rdata;
-  // The PEGC view select (pc9821_crtc's mode2_256col):
-  // 0 = the pre-PEGC decode this bench drives; the PEGC arms are tb_pc9821_memmap_ref's.
   wire pegc_256 = 1'b0;
-  // PEGC packed scanout's fourth-requester port,
-  // tied off: pegc_256 is 0 here, so the packed fetch never runs and the fourth
-  // SDRAM requester stays idle (tb_pc9821_pegc_scanout drives this path).
   wire pegc_256e = 1'b0;
   wire [2:0] scan_dot = 3'b0;
   wire [7:0] peg_packed_idx;
@@ -262,49 +199,33 @@ module tb_pc9821_gvram_fill;
   wire pmem_ready = 1'b1;
   wire [31:0] pmem_dout = 32'b0;
   wire pmem_resp_valid = 1'b0;
-  // Not the packed dot phase's subject here: the one-clk-early address is inert
-  // (tb_pc9821_pegc_scan_dot owns it).
   wire scan_dot_ce = 1'b0;
   wire scan_dot_act = 1'b1;
 
-  // The G3 gather session's qualifier/entries and the SDRAM geometry
-  // (pc9821_memory_subsystem's ports; (.*) binds them by name).
   wire        mem_gath;
   wire [440:0] mem_gath_extra;
   wire  [1:0] sdram_size = 2'd2;
-  // The plain-window client's ownership pulse (pc9821_memory_subsystem's dbg_pw_owned,
-  // added 2026-10-03 so the page-coincidence counter covers plain stores too). `.*` needs a
-  // matching net here; this bench does not read it.
   wire dbg_pw_owned;
 
   // 0x063C bank select into the 0xD8000 window: 0 = the IDE option ROM, the reset bank.
 
   reg  [1:0] d8_bank = 2'b00;
-  // The 16-colour select (port 0x6A FF2 num 0): 0 = the digital mode the machine resets to,
-  // where 0xE0000-0xE7FFF is open bus (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b0;
 
+  wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
   integer errors = 0;
   integer tb_cycle = 0;
   always @(posedge clk) tb_cycle = tb_cycle + 1;
 
-  // gvram_base is pack_base + 1 MiB, so the plane-0 window at 0xA8000 lands on
-  // 0x0208_0000 -- the same arithmetic tb_pc9821_memory_subsystem.sv checks.
-  localparam [31:0] GV_BASE  = 32'h0208_0000;
-  localparam [31:0] FILL_BASE = 32'h000A_8000;   // ES=0xA800, di=0 as the ITF sets them
-  localparam integer FILL_DWORDS = 8192;         // the ITF's cx=0x2000
-  // Each 32-bit store's four enabled plane bytes are four CONSECUTIVE plane
-  // words, and the write-combining buffer now pairs adjacent dirty words into
-  // ONE two-word burst, so a store owes between 2 and 4 backend
-  // writes -- not one per byte lane as it did before the pair. The bound below
-  // is the paired floor; the read-back phase is what proves the bytes. Bounded
+  localparam [31:0] GV_BASE  = 32'h0210_0000;
+  // The ITF's own fill: ES=0xA800, di=0, cx=0x2000 dwords.
+  localparam [31:0] FILL_BASE = 32'h000A_8000;
+  localparam integer FILL_DWORDS = 8192;
   // well above the realistic worst case so a wedge is a timeout rather than a
-  // slow pass.
   localparam integer STORE_BUDGET = 2000;
 
-  // A hard watchdog, so a hang anywhere in the stimulus is a failure not a stall.
   initial begin
     #20_000_000;
     $display("FAIL watchdog: the fill did not finish (tb_cycle=%0d)", tb_cycle);
@@ -320,13 +241,18 @@ module tb_pc9821_gvram_fill;
     end
   endtask
 
-  // Load a minimal pack so rom_ready and cpu_run come up, exactly as the other
-  // subsystem bench does.
   task load_rom;
     begin
       ioctl_download = 1;
       ioctl_addr = 27'd0;
       ioctl_dout = 16'hBEEF;
+      ioctl_wr = 1;
+      @(posedge clk);
+      ioctl_wr = 0;
+      repeat (2) @(posedge clk);
+      while (ioctl_wait) @(posedge clk);
+      ioctl_addr = 27'h00F_FFFE;
+      ioctl_dout = 16'hFFFF;
       ioctl_wr = 1;
       @(posedge clk);
       ioctl_wr = 0;
@@ -340,15 +266,6 @@ module tb_pc9821_gvram_fill;
     end
   endtask
 
-  // One CPU store, held until the route accepts. `c_ok` is the accept itself: a store is
-  // COMPLETE on `ready`. z486's memory.sv completes an external write there (its store queue
-  // drains on mem_ready) and consumes `resp_valid` only for a READ (`direct_rd_resp_now` is
-  // gated `!ext_write_r`), so this route has never owed a store a response strobe -- asserting
-  // one was the plain client's extra cycle, not the machine's contract. `c_ok` comes
-  // back false if the route never accepts inside the budget, which is how a wedge is reported.
-  // The request is released the cycle the route accepts, as z486 releases it.
-  // No task output arguments: Verilator rejects them ("Too many arguments in
-  // call"), so results land in module variables, as the other benches do.
   task automatic cpu_store(input [31:0] a, input [31:0] d, input [3:0] be);
     integer guard;
     begin
@@ -366,16 +283,12 @@ module tb_pc9821_gvram_fill;
         guard = guard + 1;
       end
       c_ok = cpu_ready;
-      // A store is complete ON THE ACCEPT and z486 clears the request on `ready`, so release
-      // it in the accept cycle and step past that cycle -- holding it one cycle longer would
-      // present a second, identical access (the earlier C_RESP2/C_HOLD tail absorbed it).
       cpu_valid = 0;
       cpu_write = 0;
       @(negedge clk);
     end
   endtask
 
-  // One CPU load, same discipline. The data returned by the route lands in c_rd.
   task automatic cpu_load(input [31:0] a);
     integer guard;
     begin
@@ -409,10 +322,6 @@ module tb_pc9821_gvram_fill;
     end
   endtask
 
-  // A cache-line read: burstcount 4 is what z486's cache channels use, and
-  // bus_unit.sv:301 turns exactly that shape into `line_read`. The route answers it
-  // as FOUR WORD BEATS now (the beat-uniform fill; tb_pc9821_fill_beat_uniform).
-  // `c_q_ok` says whether the route completed all four beats.
   task automatic cpu_line_load(input [31:0] a);
     integer guard, bn;
     begin
@@ -454,13 +363,11 @@ module tb_pc9821_gvram_fill;
 
   integer i, nfail;
   integer ok_count;
-  reg c_ok;                 // result of the last cpu_store / cpu_load
-  reg [31:0] c_rd;          // data returned by the last cpu_load
-  reg c_q_ok;               // whether a cache-line read ever completed
+  reg c_ok;
+  reg [31:0] c_rd;
+  reg c_q_ok;
   integer fill_timeout_at;
   integer acc_before;
-  // A distinct value per dword, so a store that lands on the wrong dword (an alias) or is
-  // dropped reads back wrong.
   function automatic [31:0] fill_val(input integer n);
     fill_val = {n[15:0] ^ 16'hA55A, ~n[15:0]};
   endfunction
@@ -468,12 +375,11 @@ module tb_pc9821_gvram_fill;
   initial begin
     nfail = 0;
 
-    // ---- 1. THE FILL, against the realistic backend ----
     do_reset;
     load_rom;
 
     slow_mode = 1;
-    line_producer = 0;      // the FPGA's world: no line response producer
+    line_producer = 0;
     repeat (4) @(posedge clk);
 
     ok_count = 0;
@@ -484,7 +390,7 @@ module tb_pc9821_gvram_fill;
       if (c_ok) ok_count = ok_count + 1;
       else if (fill_timeout_at < 0) begin
         fill_timeout_at = i;
-        i = FILL_DWORDS;      // stop walking once it wedges
+        i = FILL_DWORDS;
       end
     end
 
@@ -498,9 +404,6 @@ module tb_pc9821_gvram_fill;
       errors = errors + 1;
       nfail = nfail + 1;
     end else begin
-      // The GVRAM is block RAM now: the fill is served ENTIRELY by the array and owes
-      // the backend nothing, so every one of the ITF's 8192 stores must complete AND the
-      // backend must accept nothing while they run.
       if (slow_accepts != acc_before) begin
         $display("FAIL fill-misroute: the backend accepted %0d request(s) during a GVRAM plane-window fill",
                  slow_accepts - acc_before);
@@ -511,13 +414,12 @@ module tb_pc9821_gvram_fill;
                FILL_DWORDS, slow_accepts, slow_beats, tb_cycle);
     end
 
-    // ---- 2. THE READ-BACK: does the fill value come back? ----
     if (nfail == 0) begin
       ok_count = 0;
       for (i = 0; i < FILL_DWORDS; i = i + 1) begin
         cpu_load(FILL_BASE + (i * 4));
         if (c_ok && c_rd === fill_val(i)) ok_count = ok_count + 1;
-        else if (ok_count + 8 > i) begin   // report the first few, count them all
+        else if (ok_count + 8 > i) begin
           $display("FAIL read-back: dword %0d returned %08x want %08x (ok=%b)", i, c_rd, fill_val(i), c_ok);
         end
       end
@@ -530,9 +432,6 @@ module tb_pc9821_gvram_fill;
       end
     end
 
-    // ---- 3. THE SAME FILL against the immediate stub ----
-    // The stub must also pass; if it did not, this bench would be measuring its
-    // own stimulus rather than the route.
     do_reset;
     load_rom;
     slow_mode = 0;
@@ -549,12 +448,6 @@ module tb_pc9821_gvram_fill;
     end else
       $display("PASS stub-fill: 256 stores completed against the immediate stub too");
 
-    // ---- 4. A CACHE-LINE READ to normal RAM ----
-    // Address 0x0002_0000 is ordinary guest RAM, so the MAPPER owns it. The route
-    // answers a cache-line read as FOUR WORD BEATS (the beat-uniform fill: the
-    // 128-bit line form has no producer in the built design and is gone from the
-    // boundary entirely now - tb_pc9821_fill_beat_uniform diffs the two forms
-    // byte for byte), so the read COMPLETES.
     slow_mode = 1;
     line_producer = 0;
     repeat (4) @(posedge clk);

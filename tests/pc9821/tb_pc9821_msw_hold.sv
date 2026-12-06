@@ -3,36 +3,11 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_MSW_HOLD: port 0x31 bit 4 is the memory-switch init switch, and the Boot order
 // field puts it at HOLD so the switch value it seeds survives POST.
-//
-// THE MANIFEST'S CLAIM, word for word (one line, so the checker's whitespace-normalised match sees it):
 // The OSD Boot order field reaches the guest only if the ITF's memory-switch init leaves the seeded 0xA3FF2 cell alone: with port 0x31 bit 4 SET (the measured Xe10's 0xF3, MAME pc9801.cpp SW2:5 "Memory Switch Init" = initialise) the ITF rewrites the cells at every POST (BANK4@0x5B9A-0x5BD7, MSW5 = 0x01), so a non-default Boot order drives the switch to HOLD: after the next machine reset port 0x31 reads 0xE3 (NP2kai's default DIP-2 byte, pccore.c:135, bit 4 clear) at 2.5 MHz and 0x63 at 5 MHz, while Auto keeps the measured 0xF3; a mid-run change and the warm CPU-reset class move nothing, and the ITF's 0x851E merge stays odd in every state because the merge masks bit 4. Fail-first: on the tree before this change port 0x31 reads 0xF3 with the hold asked for, and the bench fails at step (d). Port 0x31 also follows the store as the Xe10 does (docs/probes/XE10CFG-XE10-CFGWR.TXT): bit 4 follows a bank-A 0x871E write's bit 5 (1E reads E3, 3E reads F3), and a bank-A 0x851E write stores only its bit 4 while its other bits become port 0x31's (12 reads back 12 on both ports, then 02 reads 02 with 0x31 still 12; the ITF's E3 merge reads 02 / F3), until the next machine reset puts the switches back (F3).
-//
-// THE EVIDENCE.
-//   - The switch: MAME src/mame/nec/pc9801.cpp DSW2 `PORT_DIPNAME( 0x10, 0x00, "Memory Switch
-//     Init" ) PORT_DIPLOCATION("SW2:5")`, 0x00 = No ("Hold MEMSW contents"), 0x10 = Yes
-//     ("Initialize MEMSW with the system default"); port 0x31 is that DIP bank (MAME
-//     `m_ppi_sys->in_pa_callback().set_ioport("DSW2")`, NP2kai io/sysport.c sysp_i31
-//     `return(pccore.dipsw[1]);`). NP2kai's default DIP 2 byte is 0xE3 (pccore.c:135
-//     `{0x3e, 0xe3, 0x7b}`), bit 4 clear = hold. The measured Xe10 reads 0xF3, bit 4 set
-//     (docs/probes/MEMSW.TXT `0031=F3`).
-//   - What the firmware does with it: BANK4@0x5B9A `in al,0x31 / test al,0x10 / jz 0x5BE0`, then
-//     with the switch writes enabled (`out 0x68,0x0D`) MSW1 = 0x48, MSW2 = 0x05, MSW3 = 0x04,
-//     MSW4 = 0x00, MSW5 = 0x01 (`mov byte [es:bx+0x12],0x01` at BANK4@0x5BCD, bx = 0x3FE0),
-//     MSW6 &= 0xC0, MSW7 = 0x00 - exactly the measured cells (MEMSW.TXT: 48 05 0C 00 01 00 00
-//     81, MSW3's bit 3 being the FPU marker BANK4@0x1D0F-0x1D21 ORs in under the same bit).
-//     The core's own boot shows the consequence: with Boot order at 640K the reset seed writes
-//     0x21 into 0xA3FF2 and the guest at FDBD7 (BANK4@0x5BD7) writes 0x01 over it
-//     (tb_pc9821_userdisk +MSW_CELL_TRACE), so the BIOS boot loop (BANK7@0x7F7B, which
-//     takes the nibble as its boot device) never saw the selection.
-//   - Parity: the ITF's verify merges `(port31 & 0xEF) | (0x851E & 0x10)` (BANK4@0x46D2
-//     `and ax,0x10EF`), so bit 4 of port 0x31 is outside the merged data and the hold cannot
-//     make the merge even. Steps (f) check it at both straps.
 module tb_pc9821_msw_hold;
   reg clk = 0;
   always #5 clk = ~clk;
 
-  // The bus inputs a read of 0xF0 needs, and nothing more. Every one is named because
-  // the DUT instantiation below lists every port.
   reg  reset = 0;
   reg  triple_fault_reset = 0;
   reg  [31:0] cpu_addr = 0;
@@ -48,12 +23,8 @@ module tb_pc9821_msw_hold;
   reg  device_rd_wait = 0;
   reg  device_rd_hold = 0;
   reg  egc_gate = 0;
-  // The OSD field itself, driven mid-run in step (b). It starts on set 0 (Xe10).
   reg  [3:0] bios_set = 4'd0;
-  // The OSD GDC Clock field, driven mid-run in step (d): 0 = 2.5 MHz (entry 0, the
-  // measured machine's port-0x31 strap), 1 = 5 MHz. Same latch contract as bios_set.
   reg  gdc_clock_5m = 1'b0;
-  // The memory-switch hold request (pc9821_system drives it from the Boot order field).
   reg  msw_hold = 1'b0;
 
   wire [31:0] cpu_dout;
@@ -66,7 +37,7 @@ module tb_pc9821_msw_hold;
   wire sound_extend, beep_mute, fdc_irq;
   wire [7:0] win0_sel;
   wire sys16m_en, ide_rom_enable, top_shadow_en, bios_ram_gate;
-  wire soft_reboot;   // pc9821_iobus's reboot strobe (0x534)
+  wire soft_reboot;
   wire a20_enable, cpu_reset_req;
   wire [15:0] unmapped_writes, unmapped_reads, last_unmapped_port;
   wire [7:0] post_code;
@@ -79,26 +50,16 @@ module tb_pc9821_msw_hold;
   wire [15:0] dbg_last_io_addr;
   wire  [7:0] dbg_last_io_data;
   wire dbg_last_io_rd, dbg_last_io_wr;
-  // The core's native whole-L1 flush handshake (iobus's cache_flush_req /
-  // cache_flush_busy / cache_flush_done), modelled here at ZERO LATENCY: this
-  // bench does not measure flush timing, and an unmodelled cache_flush_done
-  // would leave any flush-triggering write waiting in iobus's S_FLUSH forever.
-  // The real request/done contract is tb_pc9821_cache_flush's subject.
   wire cache_flush_req;
   wire cache_flush_busy = 1'b0;
   wire cache_flush_done = cache_flush_req;
   wire [2:0] state = dut.state;
 
   // ==== DUT ====
-  // The 0x9A0 query state input (pc9821_iobus): driven at 0 here - only
-  // tb_pc9821_readback_sysports exercises the query protocol.
   reg [10:0] gdc_ff2_state = 11'd0;
-  // IDE unit 0 (bank 0's master) holds a drive: the hard disk's image is mounted (step f).
   reg ide_unit0 = 1'b0;
-  // Stage A's write-protect seam. Declared because pc9821_iobus is instantiated with `.*`
-  // here, which requires every one of its ports to resolve (tools/check_wiring.py).
   wire [3:0] fdd_wp = 4'b0000;
-  wire       fdd_req_wr;   // pc9821_iobus's write leg (unused here: no write is issued)
+  wire       fdd_req_wr;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
@@ -202,9 +163,6 @@ module tb_pc9821_msw_hold;
     end
   endtask
 
-  // The machine reset / reload strobe: pc9821_iobus's reset, which pc9821_system drives
-  // with `reset || !cpu_run` - the platform reset OR the pack-reload window. This is the
-  // ONLY event that re-samples the OSD BIOS-set field.
   task automatic machine_reset;
     begin
       @(negedge clk);
@@ -216,8 +174,6 @@ module tb_pc9821_msw_hold;
     end
   endtask
 
-  // The warm CPU-RESET class (out 0xF0, 0x534, a z486 shutdown) - the same machine,
-  // rebooted into its own ITF again. It must NOT apply a pending OSD change.
   task automatic warm_cpu_reset;
     begin
       @(negedge clk);
@@ -229,7 +185,6 @@ module tb_pc9821_msw_hold;
     end
   endtask
 
-  // Let the mid-run OSD field change settle, without any reset event.
   task automatic osd_flip(input [3:0] set);
     begin
       @(negedge clk);
@@ -249,8 +204,6 @@ module tb_pc9821_msw_hold;
     end
   endtask
 
-  // Port 0x31, the GDC clock's strap byte ("DIP switch 2"). Bit 7 CLEAR is 5 MHz; the
-  // measured Xe10 answers 0xF3, i.e. bit 7 SET and 2.5 MHz.
   task automatic check_31(input [7:0] want);
     begin
       probe_port = 16'h0031;
@@ -262,7 +215,6 @@ module tb_pc9821_msw_hold;
     end
   endtask
 
-  // The GDC-clock field's own mid-run flip (step (d)).
   task automatic gdc_flip(input bit mhz5);
     begin
       @(negedge clk);
@@ -271,7 +223,6 @@ module tb_pc9821_msw_hold;
     end
   endtask
 
-  // A byte write on the device bus, for the SDIP control port.
   task automatic write_port(input [15:0] port, input [7:0] data);
     reg [1:0] lane;
     integer waited;
@@ -327,39 +278,31 @@ module tb_pc9821_msw_hold;
   endtask
 
   initial begin
-    // (a) Auto (the hold not asked for): the measured 0xF3.
     machine_reset;
     check_31(8'hF3);
     $display("  (a) reset with the hold off: 0x31 -> %02x (the measured 0xF3)", got);
-    // (b) a mid-run change moves nothing.
     hold_flip(1'b1);
     check_31(8'hF3);
     $display("  (b) mid-run hold request: 0x31 -> %02x (must STILL be 0xF3)", got);
-    // (c) nor does the warm CPU-reset class.
     warm_cpu_reset;
     check_31(8'hF3);
     $display("  (c) warm CPU reset: 0x31 -> %02x", got);
-    // (c2) nor the guest's 0x534 reboot, although it re-seeds the store and port 0x31 from the
-    //      latches (the switches, not the OSD field, are what it restores).
     write_port(16'h0534, 8'h01);
-    repeat (40) @(posedge clk);          // the store's 24-cycle reseed walk
+    repeat (40) @(posedge clk);
     check_31(8'hF3);
     $display("  (c2) 0x534 reboot: 0x31 -> %02x (must STILL be 0xF3)", got);
     // (d) the next machine reset applies it: 0xE3 (NP2kai's default DIP 2, bit 4 = hold).
     machine_reset;
     check_31(8'hE3);
     $display("  (d) machine reset with the hold: 0x31 -> %02x (want 0xE3)", got);
-    // (f) the ITF's merge stays odd with the hold, at 2.5 MHz.
     repeat (40) @(posedge clk);
     merge_odd("(f) hold, 2.5 MHz");
-    // (e) with 5 MHz as well: bit 7 and bit 4 both clear.
     gdc_flip(1'b1);
     machine_reset;
     check_31(8'h63);
     $display("  (e) hold + 5 MHz: 0x31 -> %02x (want 0x63)", got);
     repeat (40) @(posedge clk);
     merge_odd("(f) hold, 5 MHz");
-    // (g) back to Auto: the measured byte again, and its merge.
     hold_flip(1'b0);
     gdc_flip(1'b0);
     machine_reset;
@@ -379,9 +322,6 @@ module tb_pc9821_msw_hold;
     write_port(16'h871E, 8'h3E);
     check_31(8'hF3);
     $display("  (h) 0x871E = 3E: 0x31 -> %02x (want F3)", got);
-    // (i) a bank-A 0x851E write stores ONLY bit 4 and puts its other bits on port 0x31: the
-    //     Xe10 reads 0x851E 12 / 0x31 12 after writing 12, then 02 / 12 after writing 02 back
-    //     (CFGWR.TXT `RT 851E was=02 wrote=12 got=12 p31=12 back=02 p31=12`; CFG0B.TXT 0031=12).
     write_port(16'h851E, 8'h12);
     probe_port = 16'h851E; read_port;
     if (got !== 8'h12) begin $display("FAIL (i) 0x851E after 12 reads %02x, want 12", got); errors = errors + 1; end
@@ -399,8 +339,6 @@ module tb_pc9821_msw_hold;
     if (got !== 8'h02) begin $display("FAIL (j) 0x851E after the E3 merge reads %02x, want 02", got); errors = errors + 1; end
     check_31(8'hF3);
     $display("  (j) the E3 merge: 0x31 -> %02x (want F3), 0x851E 02", got);
-    // (k) a 0x851E write that moved port 0x31 is undone by the next machine reset (the Xe10's
-    //     0x534 reboot reads F3 again: XE10CFG-XE10-CFGRB.TXT).
     write_port(16'h851E, 8'h12);
     check_31(8'h12);
     machine_reset;

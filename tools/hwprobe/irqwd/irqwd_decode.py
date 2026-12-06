@@ -3,10 +3,8 @@
 
 IRQWD (tools/hwprobe/irqwd/irqwd.s) measures, on the real Xe10, whether a masked
 IRQ request that a guest acks is WITHDRAWN by the machine or HELD in the 8259's
-edge latch. The core's model holds it; NP2kai withdraws it for the keyboard, IDE,
-calendar, OPNA and MPU (pic_resetirq) and clears the timer (picmask). The core
-already knows it waives the PIT channel-0 clear (tb_pc9821_pit_ref), so IRQ0 is
-the confirmed one; this capture settles the rest.
+edge latch. NP2kai withdraws it for the keyboard, IDE, calendar, OPNA and MPU
+(pic_resetirq) and clears the timer (picmask).
 
     python3 tools/hwprobe/irqwd/irqwd_decode.py IRQWD.TXT
     python3 tools/hwprobe/irqwd/irqwd_decode.py --selftest
@@ -39,7 +37,6 @@ A torn capture (no END:IRQWD, or a section missing its row) is refused: exit 1.
 import re
 import sys
 
-# (label, controller, IRR bit) - the bit is the line's bit in its own PIC.
 LINES = [
     ("IRQ1", "master", 0x02),
     ("IRQ9", "slave", 0x02),
@@ -79,7 +76,6 @@ def decode(text):
 
     missing = []
 
-    # ---- PITOUT: is the PIT channel-0 OUT pin toggling? (the IRQ0 control) ----
     pitout = None
     mp = re.search(r"PITOUT ch0_status lo hi falls rises = ([0-9A-Fa-f]{2}) (\d+) (\d+) (\d+) (\d+)", text)
     if mp:
@@ -91,7 +87,6 @@ def decode(text):
     else:
         missing.append("PITOUT")
 
-    # ---- IRQ0: the masked timer poll ----
     m0 = re.search(r"IRQ0 masked poll ch0_status lo hi falls rises = ([0-9A-Fa-f]{2}) (\d+) (\d+) (\d+) (\d+)", text)
     if m0:
         st, lo, hi, falls, rises = m0.groups()
@@ -115,7 +110,6 @@ def decode(text):
     else:
         missing.append("IRQ0")
 
-    # ---- PITCH0: the channel-0 write ----
     m1 = re.search(r"PITCH0 IRR before ch0-write after = ([0-9A-Fa-f]{2}) ([0-9A-Fa-f]{2})", text)
     if m1:
         pre, post = (int(x, 16) for x in m1.groups())
@@ -129,7 +123,6 @@ def decode(text):
     else:
         missing.append("PITCH0")
 
-    # ---- the four device lines ----
     for label, ctl, bit in LINES:
         m = re.search(
             label + r"\s+\S.*?trig=([0-9A-Fa-f]{2}) latch_irr=([0-9A-Fa-f]{2}) "

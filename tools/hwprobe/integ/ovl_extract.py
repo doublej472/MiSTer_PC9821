@@ -65,7 +65,7 @@ def selftest() -> int:
             f.write(bytes(4096))
         ovl = os.path.join(td, 'o.txt')
         with open(ovl, 'w') as f:
-            f.write('801 4241\n802 4443\n')     # words 0x801/0x802 = bytes 0x1002..0x1005
+            f.write('801 4241\n802 4443\n')
         apply_overlay(img, ovl)
         b = open(img, 'rb').read()
         ok = b[0x1002:0x1006] == b'ABCD' and b[0x1000:0x1002] == b'\0\0'

@@ -1,0 +1,161 @@
+XE10T v1 sha=036741e8a7ad374b crc=3D971EE5 imgcrc=3D971EE5 size=29880 build=gas-xe10n args= /FDW /O FDW.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0030 cr0=00000030 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=C0 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00000020 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=F62C
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6146 pit=49168
+P CAL PITWIN i=1 art=6146 pit=49169
+P CAL PITWIN i=2 art=6147 pit=49168
+P CAL PITWIN i=3 art=6146 pit=49168
+P CAL PITWIN i=4 art=6147 pit=49169
+P CAL PITWIN i=5 art=6144 pit=49145
+P CAL PITWIN i=6 art=6146 pit=49169
+P CAL PITWIN i=7 art=6146 pit=49168
+P CAL PITEDGE edges=19 art=155649 vmax=65534 vmin=0
+P CAL VSYNC edges=60 art=326675 pit=2584150 tsc=-
+I CAL pit_mod=65536 ratio_x1000=7999 vsync_x10=54445 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=9635
+BEGIN:FDW
+STATE FDW imr_s=75 bda0480=DB bda0485=73 msr=80 p00be=FB bufparas=4000
+ROW FDW DRIVE90 port=0092
+X FDW DRIVE da=90 st3=38 st3_spun=38 recal_st0=20 st0=00 st1=00 st2=00 c=00 h=00 r=01 n=03
+ROW FDW MARKER port=0092
+X FDW MARKER end=I t_art=1025 nres=7 st0=00 st1=00 st2=00 c=01 h=00 r=01 n=03 dmacnt=FFFF
+ROW FDW RCL_C0 port=0092
+X FDW RCL_C0 end=I t_art=387 nres=7 st0=00 st1=00 st2=00 c=01 h=00 r=01 n=03 dmacnt=FFFF data=CB000001 rid=00/00000103
+ROW FDW RCL_C3 port=0092
+X FDW RCL_C3 end=I t_art=79497 nres=7 st0=40 st1=04 st2=00 c=03 h=00 r=01 n=03 dmacnt=03FF data=FFFFFFFF rid=00/00000103
+ROW FDW SK5_C2 port=0092
+X FDW SK5_C2 end=I t_art=91857 nres=7 st0=40 st1=04 st2=00 c=02 h=00 r=01 n=03 dmacnt=03FF data=FFFFFFFF rid=00/05000103
+ROW FDW SPECIFY port=0092
+X FDW SEEK s=C1 from=0 to=1 art=51 st0=20 pcn=01
+X FDW SEEK s=C1 from=1 to=0 art=51 st0=20 pcn=00
+X FDW SEEK s=C1 from=0 to=10 art=51 st0=20 pcn=0A
+X FDW SEEK s=C1 from=10 to=0 art=51 st0=20 pcn=00
+X FDW SEEK s=C1 from=0 to=40 art=52 st0=20 pcn=28
+X FDW SEEK s=C1 from=40 to=0 art=51 st0=20 pcn=00
+ROW FDW SPECIFY port=0092
+X FDW SEEK s=AF from=0 to=1 art=51 st0=20 pcn=01
+X FDW SEEK s=AF from=1 to=0 art=52 st0=20 pcn=00
+X FDW SEEK s=AF from=0 to=10 art=51 st0=20 pcn=0A
+X FDW SEEK s=AF from=10 to=0 art=51 st0=20 pcn=00
+X FDW SEEK s=AF from=0 to=40 art=51 st0=20 pcn=28
+X FDW SEEK s=AF from=40 to=0 art=52 st0=20 pcn=00
+ROW FDW SPECIFY port=0092
+X FDW SEEK s=DF from=0 to=1 art=51 st0=20 pcn=01
+X FDW SEEK s=DF from=1 to=0 art=51 st0=20 pcn=00
+X FDW SEEK s=DF from=0 to=10 art=51 st0=20 pcn=0A
+X FDW SEEK s=DF from=10 to=0 art=51 st0=20 pcn=00
+X FDW SEEK s=DF from=0 to=40 art=51 st0=20 pcn=28
+X FDW SEEK s=DF from=40 to=0 art=51 st0=20 pcn=00
+ROW FDW SETTLE port=0092
+X FDW SETTLE i=0 seek_art=51 rid_art=- st0=40 st1=04 st2=00 c=0A h=00 r=01 n=03
+X FDW SETTLE i=1 seek_art=52 rid_art=- st0=40 st1=04 st2=00 c=0A h=00 r=01 n=03
+X FDW SETTLE i=2 seek_art=52 rid_art=- st0=40 st1=04 st2=00 c=0A h=00 r=01 n=03
+X FDW SETTLE i=3 seek_art=51 rid_art=- st0=40 st1=04 st2=00 c=0A h=00 r=01 n=03
+X FDW SETTLE i=4 seek_art=52 rid_art=- st0=40 st1=04 st2=00 c=0A h=00 r=01 n=03
+X FDW SETTLE i=5 seek_art=52 rid_art=- st0=40 st1=04 st2=00 c=0A h=00 r=01 n=03
+X FDW SETTLE i=6 seek_art=51 rid_art=- st0=40 st1=04 st2=00 c=0A h=00 r=01 n=03
+X FDW SETTLE i=7 seek_art=52 rid_art=- st0=40 st1=04 st2=00 c=0A h=00 r=01 n=03
+ROW FDW ANGLE port=0092
+X FDW ANGLE k=0 end=I t_art=146 nres=7 st0=00 st1=00 st2=00 c=01 h=00 r=01 n=03 dmacnt=FFFF
+X FDW ANGLE k=1 end=I t_art=146 nres=7 st0=00 st1=00 st2=00 c=01 h=00 r=01 n=03 dmacnt=FFFF
+X FDW ANGLE k=2 end=I t_art=149 nres=7 st0=00 st1=00 st2=00 c=01 h=00 r=01 n=03 dmacnt=FFFF
+X FDW ANGLE k=3 end=I t_art=138 nres=7 st0=00 st1=00 st2=00 c=01 h=00 r=01 n=03 dmacnt=FFFF
+X FDW ANGLE k=4 end=I t_art=142 nres=7 st0=00 st1=00 st2=00 c=01 h=00 r=01 n=03 dmacnt=FFFF
+X FDW ANGLE k=5 end=I t_art=149 nres=7 st0=00 st1=00 st2=00 c=01 h=00 r=01 n=03 dmacnt=FFFF
+X FDW ANGLE k=6 end=I t_art=142 nres=7 st0=00 st1=00 st2=00 c=01 h=00 r=01 n=03 dmacnt=FFFF
+X FDW ANGLE k=7 end=I t_art=149 nres=7 st0=00 st1=00 st2=00 c=01 h=00 r=01 n=03 dmacnt=FFFF
+ROW FDW MOTOR port=0094
+X FDW MOTOR st3_off=38 t_first_id=6489 tries=1 resets=0 st0=00 st1=00 st2=00 c=00 h=00 r=01 n=03
+ROW FDW FMT74H0 port=0092
+X FDW FMT74H0 end=I t_art=6 nres=7 st0=40 st1=02 st2=00 c=4A h=00 r=01 n=03 dmacnt=001F msr=D1:1:4
+ROW FDW FMT74H1 port=0092
+X FDW FMT74H1 end=I t_art=7 nres=7 st0=44 st1=02 st2=00 c=4A h=01 r=01 n=03 dmacnt=001F msr=D1:1:4
+ROW FDW WR1 port=0092
+X FDW WR1 end=I t_art=1767 nres=7 st0=00 st1=00 st2=00 c=4A h=00 r=02 n=03 dmacnt=FFFF msr=11:387:4,91:11:222,D1:1:1765
+ROW FDW WRTC300 port=0092
+X FDW WRTC300 end=I t_art=1744 nres=7 st0=00 st1=00 st2=00 c=4A h=00 r=03 n=03 dmacnt=FFFF
+ROW FDW WRTCEOT port=0092
+X FDW WRTCEOT end=I t_art=3484 nres=7 st0=00 st1=00 st2=00 c=4A h=00 r=05 n=03 dmacnt=FFFF
+ROW FDW WREOT port=0092
+X FDW WREOT end=I t_art=3406 nres=7 st0=00 st1=00 st2=00 c=4B h=00 r=01 n=03 dmacnt=03FF
+ROW FDW WRMT port=0092
+X FDW WRMT end=I t_art=7289 nres=7 st0=04 st1=00 st2=00 c=4A h=01 r=03 n=03 dmacnt=FFFF
+ROW FDW RB74H0 port=0092
+X FDW RB74H0 end=I t_art=4217 nres=7 st0=00 st1=00 st2=00 c=4B h=00 r=01 n=03 dmacnt=FFFF sec=1024.4.4,300.2.725,1024.4.4,1024.4.4,1024.4.4,1024.4.4,1024.4.4,1024.4.4
+ROW FDW RB74H1 port=0092
+X FDW RB74H1 end=I t_art=941 nres=7 st0=04 st1=00 st2=00 c=4B h=01 r=01 n=03 dmacnt=FFFF sec=1024.4.4,1024.4.4,0.0.1024
+ROW FDW RECALMSR port=0092
+X FDW RECALMSR msr=81:34773:4 sis=0020
+ROW FDW SEEKMSR port=0092
+X FDW SEEKMSR msr=81:34773:3 sis=4A20
+ROW FDW XFMT72 port=0092
+X FDW XFMT72 end=I t_art=4 nres=7 st0=40 st1=02 st2=00 c=48 h=00 r=01 n=03 dmacnt=001F
+ROW FDW XW_R1 port=0092
+X FDW XW_R1 end=I t_art=1821 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF
+ROW FDW XW_C80H1R4 port=0092
+X FDW XW_C80H1R4 end=I t_art=939 nres=7 st0=40 st1=04 st2=00 c=50 h=01 r=04 n=03 dmacnt=FFFF
+ROW FDW XWDEL_R6 port=0092
+X FDW XWDEL_R6 end=I t_art=2030 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF
+ROW FDW XWTC300_R7 port=0092
+X FDW XWTC300_R7 end=I t_art=2037 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF
+ROW FDW XR_R1 port=0092
+X FDW XR_R1 end=I t_art=369 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF k=0 sec=1024.4.4
+ROW FDW XR_R1 port=0092
+X FDW XR_R1 end=I t_art=371 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF k=1 sec=1024.4.4
+ROW FDW XR_R1 port=0092
+X FDW XR_R1 end=I t_art=366 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF k=2 sec=1024.4.4
+ROW FDW XR_C72R4 port=0092
+X FDW XR_C72R4 end=I t_art=658 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF sec=4.0.1024
+ROW FDW XR_C80H1R4 port=0092
+X FDW XR_C80H1R4 end=I t_art=56090 nres=7 st0=40 st1=04 st2=00 c=50 h=01 r=04 n=03 dmacnt=03FF sec=4.1024.0
+ROW FDW XR_R6 port=0092
+X FDW XR_R6 end=I t_art=849 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF sec=1024.4.4
+ROW FDW XRSK_R6 port=0092
+X FDW XRSK_R6 end=I t_art=856 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF sec=1024.4.4
+ROW FDW XRDEL_R6 port=0092
+X FDW XRDEL_R6 end=I t_art=1065 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF sec=1024.4.4
+ROW FDW XRDEL_R5 port=0092
+X FDW XRDEL_R5 end=I t_art=726 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF
+ROW FDW XR_R7 port=0092
+X FDW XR_R7 end=I t_art=928 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF sec=303.1.725
+ROW FDW XR_R9 port=0092
+X FDW XR_R9 end=I t_art=81971 nres=7 st0=40 st1=04 st2=00 c=48 h=00 r=09 n=03 dmacnt=03FF
+ROW FDW XRTRACK port=0092
+X FDW XRTRACK end=I t_art=3937 nres=7 st0=00 st1=00 st2=00 c=49 h=00 r=01 n=03 dmacnt=FFFF sec=1024.4.4
+ROW FDW XRIDS port=0092
+X FDW XRIDS ids=00/480001,00/480002,00/480003,00/480004,00/480005,00/480006,00/480007,00/480008,00/480001,00/480002
+RESTORE FDW DMA2_MASK was=- now=06 kind=default OK
+RESTORE FDW SPECIFY_C146 was=- now=46 kind=default OK
+I FDW irq11_taken=0
+RESTORE FDW P94_MOTOR_HANDBACK_BDA0485 was=- now=96 kind=default OK
+RESTORE FDW VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE FDW IMR_S was=75 now=75 kind=readback OK
+END:FDW rows=69 sum=1563
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD802369 now=FD802369 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=3E7D
+XE10T DONE sections=4 sum=F2CEF180

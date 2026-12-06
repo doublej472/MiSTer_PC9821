@@ -2,12 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_SPRITE_SCENE: models a busy Touhou-frame graphics scene - many EGC 0x3100 sprite put units per frame plus the plain plane-window restores - against the REAL src/memory/sdram.v controller and the REAL pc9821_gvram, and profiles the write path end to end: the EGC units per clk_sys, the GVRAM plane-byte rate in MB/s, and the scanout line fetch's worst latency against the 2014 clk_sys raster budget while the scene saturates the client. It ASSERTS the scene's writes land by value (the EGC 0x3100 read-then-write copies the source plane bytes to the destination, a plain restore reads back), that the EGC put reads its source dword ONCE (no more than 320 GVRAM reads accepted from the EGC for 64 puts: four column reads each, where the old re-read doubled them), and that the scanout still meets its deadline under the load.
-//
-// WHY THIS EXISTS is the profile the claim describes: the instrument that decides whether the
-// plain-path client's per-lane C_NEXT/C_VAL/C_WAIT walk, the
-// backend's fill/write-back, the EGC's own per-unit latency or the scanout's contention is the
-// binding term on a realistic busy scene.
-//
 `default_nettype none
 
 module tb_pc9821_sprite_scene;
@@ -15,24 +9,16 @@ module tb_pc9821_sprite_scene;
   localparam integer CYCLE_NS = 20;
   localparam [31:0]  GVRAM_BASE = 32'h0300_0000;
 
-  localparam integer LINE_BUDGET = 2014;   // 848 dots x 440 lines at 21.0526 MHz
+  localparam integer LINE_BUDGET = 2014;
   localparam integer LINE_COLS   = 80;
 
-  // The scene: a frame draws PUTS_PER_FRAME sprites (each an EGC 0x3100 read+write unit) and
-  // issues RESTORES_PER_FRAME plain plane-window restores, over FRAMES frames. The numbers are
-  // chosen so the scene runs long enough to cross many raster lines, so the scanout contends.
   localparam integer FRAMES             = 64;
   localparam integer PUTS_PER_FRAME     = 16;
   localparam integer RESTORES_PER_FRAME = 64;
-  // The HEAVIER scene the flicker report names: the real first level draws more than one
-  // sprite put per plane column and it never pauses, so phase D below multiplies the put and
-  // restore counts and drops the inter-frame gaps to keep the client + scanout contending the
-  // whole time.
   localparam integer HEAVY_PUTS         = 128;
   localparam integer HEAVY_RESTORES     = 512;
-  localparam integer PUT_SPAN           = FRAMES * PUTS_PER_FRAME;   // phases A-C's put columns
+  localparam integer PUT_SPAN           = FRAMES * PUTS_PER_FRAME;
 
-  // The put source: distinct per plane and per dword, equal in a dword's two 16-bit halves.
   function automatic [7:0] src_byte(input integer plane, input [14:0] col);
     src_byte = 8'((col >> 2) * 8'h1D + plane * 8'h47 + (col & 1) * 8'h80);
   endfunction
@@ -72,7 +58,6 @@ module tb_pc9821_sprite_scene;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
 
-
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
       .access_page(access_page),
@@ -92,46 +77,24 @@ module tb_pc9821_sprite_scene;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  // ---- The real controller, at the built configuration, against the chip model ----
-
-  
-
-  
-
   // ==== THE PROFILE COUNTERS ====
-  // Every metric the profile reports, counted where it happens and not inferred from the
-  // workload: the client's accepted accesses, the buffer's coalesced hits, the backend's
-  // transaction mix, the plane bytes each side actually commits, and the scanout's line fetch.
   function automatic [3:0] popcount4(input [3:0] v);
     begin
       popcount4 = {3'd0, v[0]} + {3'd0, v[1]} + {3'd0, v[2]} + {3'd0, v[3]};
     end
   endfunction
 
-  integer client_accesses = 0;    // every CPU access the backend accepted (cc_valid & cc_ready)
-  integer plane_bytes     = 0;    // plane bytes the GVRAM actually committed
+  integer client_accesses = 0;
+  integer plane_bytes     = 0;
   integer egc_read_units  = 0;
   integer egc_write_units = 0;
-  integer egc_arb_reads   = 0;    // EGC READ requests the arbiter accepted (its GVRAM reads)
+  integer egc_arb_reads   = 0;
 
   always @(posedge clk) begin
-    // The GVRAM is block RAM now: there is no backend transaction and no write-combining
-    // buffer to count, so the profile observes the arbiter's own client handshakes.
     if (dut.u_arb.cc_valid && dut.u_arb.cc_ready) client_accesses <= client_accesses + 1;
-    // Plane bytes the plain path commits: one byte per enabled lane of the access. The
-    // direction is the client's own LATCHED `c_write_q`, not the live `cpu_write`: the core
-    // decouples the store, so z486 drops `cpu_write` the cycle the walk accepts the access.
     if (dut.u_arb.cc_plain_ready && dut.u_arb.c_write_q) plane_bytes <= plane_bytes + popcount4(dut.u_arb.cc_lane_be);
-    // Plane bytes the EGC commits: one per enabled plane lane of each write request the arbiter
-    // accepts, two columns for a burst - observed at the client handshake, not on the engine's
-    // internals (this used to read a state number and a private column array, and the state
-    // number named the read-response state, so the EGC's bytes were never counted).
     if (dut.u_arb.cc_egc_ready && dut.u_egc.cl_write)
       plane_bytes <= plane_bytes + (dut.u_egc.cl_burst ? 2 : 1) * popcount4(dut.u_egc.cl_wbe);
-    // The EGC's own unit count, taken from the EGC's CPU-ready (one pulse per completed unit) and
-    // the direction it latched for that unit. It used to read two private state numbers, which is
-    // why the sequencer's state renumbering broke it: observe the
-    // handshake, not the encoding.
     if (dut.u_arb.cc_egc_ready && !dut.u_egc.cl_write) egc_arb_reads <= egc_arb_reads + 1;
     if (dut.u_egc.cpu_ready) begin
       if (dut.u_egc.unit_write) egc_write_units <= egc_write_units + 1;
@@ -139,16 +102,9 @@ module tb_pc9821_sprite_scene;
     end
   end
 
-  // ---- The scanout: a tick per raster line, and the fetch latency it produces. The DUT owns
-  // the ping-pong fetch; this generator only paces the raster and times the line, so the number
-  // is the real fetch under the scene's load against the machine's own 2014 clk_sys budget. ----
   integer scan_t0 = 0, scan_beats = 0, scan_lines = 0, scan_misses = 0, scan_worst = 0;
   integer scan_pace = LINE_BUDGET;
   reg     scan_inflight = 0;
-  // The per-line flush + fetch-start instruments: how long the write-combining buffer's write-
-  // back holds the scanout off (wcb_flushing), and how late into the line the fetch actually
-  // fires. These are the two terms the flicker hypothesis blames, so they are measured, not
-  // assumed.
   integer flush_t0 = 0, flush_cycles = 0, flush_max = 0;
   integer scan_start_lat = 0, scan_start_worst = 0;
   reg     was_flushing = 0;
@@ -176,7 +132,6 @@ module tb_pc9821_sprite_scene;
       scan_start_lat <= 0;
     end else if (scan_inflight && dut.u_scan.fetch_req_d) begin
       if (scan_start_lat == 0) scan_start_lat <= cyc - scan_t0;
-      // One resp beat per dword; the line's 80 columns are in when this is the 80th.
       if (scan_beats + 1 >= LINE_COLS) begin
         if ((cyc - scan_t0) > scan_worst) scan_worst <= cyc - scan_t0;
         scan_lines    <= scan_lines + 1;
@@ -185,12 +140,10 @@ module tb_pc9821_sprite_scene;
       end
       scan_beats <= scan_beats + 1;
     end
-    // The deadline is the machine's own: a line not complete within its window MISSED it.
     if (scan_inflight && ((cyc - scan_t0) > LINE_BUDGET)) begin
       scan_misses   <= scan_misses + 1;
       scan_inflight <= 0;
     end
-    // The write-combining flush: its duration is the window the scanout is held off.
     if (!was_flushing && 1'b0) begin
       flush_t0 <= cyc;
     end else if (was_flushing && !1'b0) begin
@@ -209,9 +162,6 @@ module tb_pc9821_sprite_scene;
     end
   endtask
 
-  // A plain plane-window store: one lane per enabled byte, the address's low bits ride the
-  // enables exactly as z486 presents them. The access page (port 0xA6) selects which of the
-  // two 256 KiB pages the four plane windows show.
   task automatic plain_store_pg(input pg, input [1:0] plane, input [14:0] off,
                                 input [3:0] be, input [31:0] din);
     begin
@@ -240,8 +190,6 @@ module tb_pc9821_sprite_scene;
     end
   endtask
 
-  // A plain plane-window load (the restore's read half): a dword lane per enabled byte, so
-  // byte lane k of `d` is the plane's byte at column (off & ~3) + k.
   task automatic plain_load_pg(input pg, input [1:0] plane, input [14:0] off, output [31:0] d);
     begin
       @(negedge clk);
@@ -269,13 +217,7 @@ module tb_pc9821_sprite_scene;
     end
   endtask
 
-  // An EGC 0x3100 unit's READ half: read the source page and latch the pattern register.
-  // A PLOAD_R (RL_MEMREAD) read latches the SELECTED PAT plane only - "Normal PLOAD_R loads the
-  // selected PAT plane only.  Four-plane PAT setup uses four selected reads" (PC98_EGC_CONFORMANCE
-  // v1.3 README; its RD02_PAT_S0..S3 rows, replayed by tb_pc9821_egc_compare section 3) - where
-  // NP2kai latches all four from one read. So the 0x4A2 read-plane selector walks 0..3 over the
-  // same source word, as the suite's own four-plane PAT setup does; the unit's cost is therefore
-  // four reads per write in this model of TH01's copy.
+  // PLOAD_R latches the selected PAT plane only (PC98_EGC_CONFORMANCE v1.3 README, RD02_PAT_S0..S3); NP2kai latches all four.
   task automatic egc_read_unit(input [14:0] off);
     begin
       for (integer k = 0; k < 4; k = k + 1) begin
@@ -299,7 +241,6 @@ module tb_pc9821_sprite_scene;
     end
   endtask
 
-  // An EGC 0x3100 unit's WRITE half: store the latched pattern to the destination page.
   task automatic egc_write_unit(input [14:0] off);
     begin
       @(negedge clk);
@@ -320,7 +261,6 @@ module tb_pc9821_sprite_scene;
     end
   endtask
 
-  // The scene's sprite put: read page 1 at the plane offset, write page 0 at the same offset.
   task automatic sprite_put(input [14:0] off);
     begin
       egc_read_unit(off);
@@ -340,34 +280,17 @@ module tb_pc9821_sprite_scene;
     reset = 1'b0;
     repeat (20) @(posedge clk);
 
-
-    // ---- Seed the WHOLE put range of phases A-C (0x1000..0x13FF, 1024 columns) on BOTH pages
-    // and all four planes, so every put the scene issues has something to move and every
-    // destination can be checked by value. Page 1 (the source) carries src_byte(), which differs
-    // per plane and per dword but is the SAME in a dword's two 16-bit halves (a 32-bit 0x3100
-    // put stores the pattern register its LAST unit latched to both units - see
-    // tb_pc9821_egc_post_walk - so only such a source makes the copy a dword-for-dword
-    // expectation); page 0 (the destination) carries its complement. ----
     for (i = 0; i < PUT_SPAN; i = i + 1) begin
       off = 15'h1000 + i[14:0];
       for (s = 0; s < 4; s = s + 1) begin
-        // Lane = off[1:0], so the byte enable names the word the store lands in and the data
-        // replicates the byte across the four lanes.
         plain_store_pg(1'b0, s[1:0], off, 4'h1 << off[1:0], {4{~src_byte(s, off)}});
         plain_store_pg(1'b1, s[1:0], off, 4'h1 << off[1:0], {4{src_byte(s, off)}});
       end
     end
 
-    // ============================================================
-    // CORRECTNESS FIRST: an EGC 0x3100 put copies the source plane bytes to the destination.
-    // The put is a 32-bit (4-column) copy of the dword at 0x1000, so page 0's whole dword must
-    // take the source values on every plane.
-    // ============================================================
     begin : check_copy
       sprite_put(15'h1000);
       mism = 0;
-      // The 0x3100 dword copy moves the dword's four columns, so page 0's whole dword at
-      // 0x1000 must take the source values.
       for (s = 0; s < 4; s = s + 1) begin
         plain_load_pg(1'b0, s[1:0], 15'h1000, d0);
         if (d0[7:0]   !== src_byte(s, 15'h1000)) mism = mism + 1;
@@ -381,8 +304,6 @@ module tb_pc9821_sprite_scene;
         $display("NOTE sprite_scene: EGC 0x3100 put copies the source dword to the destination (all four planes/columns)");
     end
 
-    // ---- PHASE A: EGC puts alone. Measures the EGC's own unit rate and the write path it
-    // drives - the sprite blit. ----
     repeat (200) @(posedge clk);
     client_accesses = 0;
     plane_bytes = 0; egc_read_units = 0; egc_write_units = 0;
@@ -398,14 +319,9 @@ module tb_pc9821_sprite_scene;
              egc_read_units + egc_write_units, plane_bytes,
              plane_bytes * 1.0 * (FREQ/1_000_000.0) / (c1 - c0));
     $display("NOTE sprite_scene:   client accesses %0d", client_accesses);
-    // The EGC 0x3100 put fetches its source dword ONCE (4 column reads) and reuses it
-    // for the two 16-bit units. The pre-fix re-read doubled this to ~472; bound it well
-    // below that so a reintroduced re-read fails here.
     if (egc_arb_reads > 320)
       fail("the EGC put re-read its source dword (GVRAM reads from the EGC > 320 for 64 puts)");
 
-    // ---- PHASE B: plain plane-window restores alone. Four planes of one column, 16-bit
-    // stores, which is TH01's egc_copy_rect_1_to_0_16 restore shape. ----
     repeat (200) @(posedge clk);
     client_accesses = 0;
     plane_bytes = 0;
@@ -420,7 +336,6 @@ module tb_pc9821_sprite_scene;
              plane_bytes, c1 - c0, plane_bytes * 1.0 * (FREQ/1_000_000.0) / (c1 - c0));
     $display("NOTE sprite_scene:   client accesses %0d", client_accesses);
 
-    // ---- PHASE C: the busy scene - puts + restores + the scanout contending ----
     repeat (200) @(posedge clk);
     scan_enable    = 1'b1;
     scan_page      = 1'b0;
@@ -453,15 +368,10 @@ module tb_pc9821_sprite_scene;
     $display("NOTE sprite_scene:   flush: max %0d clk_sys, total %0d clk_sys; scanout fetch-start worst %0d clk_sys",
              flush_max, flush_cycles, scan_start_worst);
 
-    // ---- CORRECTNESS: the last plain restore reads back what the scene wrote ----
     vo = FRAMES * RESTORES_PER_FRAME - 1;
     plain_load(2'd0, 15'h2000 + vo[14:0], rd);
     if ((rd & 32'h0000_00FF) !== 8'hA5)
       fail("a busy-scene plain restore did not read back the byte it stored");
-    // ---- CORRECTNESS: EVERY put of phases A-C landed. Their destinations (0x1000 + vo, vo <
-    // FRAMES * PUTS_PER_FRAME = PUT_SPAN) are disjoint from the restores (0x2000 and up), so
-    // page 0 there must equal the page-1 source on every plane and column, whatever the
-    // scanout contention did to the order. ----
     mism = 0;
     for (i = 0; i < PUT_SPAN; i = i + 4) begin
       off = 15'h1000 + i[14:0];
@@ -481,9 +391,6 @@ module tb_pc9821_sprite_scene;
     else
       $display("NOTE sprite_scene: all %0d put destination columns x 4 planes carry the source", PUT_SPAN);
 
-    // ---- PHASE D: the HEAVIER scene - the real first level's sprite load, continuous. The
-    // put and restore counts are multiplied and the inter-frame gaps are gone, so the client
-    // and the scanout contend the whole time (this is where a missed line would show). ----
     repeat (200) @(posedge clk);
     scan_enable    = 1'b1;
     scan_page      = 1'b0;
@@ -515,7 +422,6 @@ module tb_pc9821_sprite_scene;
              scan_lines, scan_worst, LINE_BUDGET, scan_misses, flush_max, scan_start_worst);
 
     // ==== CHECKS ====
-    // ---- the profile's instruments ----
     if ((egc_read_units == 0) || (egc_write_units == 0))
       fail("the busy scene completed no EGC unit: the EGC path is wedged");
     if (plane_bytes == 0)
@@ -523,7 +429,6 @@ module tb_pc9821_sprite_scene;
     if (client_accesses == 0)
       fail("the busy scene accepted no client access");
 
-    // The scanout still meets its deadline under the busy scene.
     if (scan_lines == 0)
       fail("the scanout completed no line while the scene ran");
     if (scan_misses != 0)

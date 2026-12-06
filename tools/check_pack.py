@@ -1,49 +1,20 @@
 #!/usr/bin/env python3
-"""Prove a firmware pack is self-consistent, and, when you have them, that it IS the dumps.
+"""Prove a firmware pack is self-consistent, and, when dumps are given, that it IS the dumps.
 
-The pack is assembled by tools/build_pack.py and is then consumed twice from two
-artifacts: the card loads `pc98pack.bin` and the benches load `pc98pack.mem`. Neither
-consumer can tell a pack built from other inputs, built without the banks, or edited after
-the fact -- the guest simply runs different firmware and the symptom looks like a core bug.
-That is the failure this check exists to make impossible.
+  check_pack.py --pack PACK [--mem MEM]     the pack alone, against the firmware's contracts: exactly
+                                            1 MiB, regions in bounds, reset vector and BIOS entry
+                                            vector, zero per-byte-position sum of every bank slot
+                                            (the ITF ROM-sum test, BANK4@0x194-0x1C4: `add dl,al`
+                                            even bytes, `add dh,ah` odd bytes), ANK window equal to
+                                            the font slice, no 0xFF-filler region, `.mem` mirror
+                                            equal to the `.bin`
+  check_pack.py --pack PACK --dumps DIR     the same plus every region compared byte for byte with
+                                            its dump (or the explicit --itf/--bios/... form);
+                                            DIR also supplies the rhythm image, SOUND.ROM and
+                                            SPEAKBOARD.ROM
 
-TWO MODES, and the difference is what a user has to hand:
-
-  tools/check_pack.py --pack PACK [--mem MEM]
-      The pack ALONE, checked against the firmware's own contracts. This is the mode for
-      a pack sitting on a card, where the dumps are not shipped with it. It asserts:
-
-        * the pack is exactly 1 MiB and its regions do not overlap or run past the end;
-        * the ITF slot's reset vector is a far jump into F800:0000-7FFF, and the main
-          BIOS's top half carries its entry vector -- the two bytes the machine needs
-          before it can execute anything;
-        * every 32 KiB bank slot, and the 0xE8000 64 KiB lower shadow, has a zero 8-bit
-          sum IN EACH BYTE POSITION. The ITF's own ROM-sum test (BANK4@0x194-0x1C4) sums a
-          window word-wise into two independent accumulators, `add dl,al` for the
-          even-addressed byte and `add dh,ah` for the odd, and requires both zero. A
-          window that sums to zero only in combination still fails on the machine;
-        * the ANK window at +0x30000 equals the same bytes of the font at +0x80000. The
-          pack carries FONT.ROM verbatim AND a slice of it, so the two must agree -- a
-          pack built from two different fonts is caught here with no dumps at all;
-        * no layout region is 0xFF filler, which is what a missing input leaves;
-        * the `.mem` mirror, when given, describes exactly the layout regions and every
-          word equals the corresponding pack word -- a stale `.mem` beside a fresh `.bin`
-          would otherwise be loaded silently by the benches.
-
-  tools/check_pack.py --pack PACK --dumps DIR      (or the explicit --itf/--bios/... form)
-      The same checks PLUS the identity checks: every layout region compared byte for
-      byte against the dump it is defined to hold -- the ITF slot against BANK4.BIN, both
-      halves of the main BIOS, the ANK window against FONT.ROM[0x800:0x1800], the
-      extended banks, the IDE slot (all 32 KiB of bank 3, not just the 8 KiB the D8000
-      window shows), the 0xF8000 window against BANK7.BIN, and the whole 0x46800-byte
-      FONT.ROM verbatim at +0x80000. This is the mode for the machine the pack is built on.
-
-ONE MACHINE, ONE DIRECTORY: `--dumps DIR` supplies all five inputs at once, exactly as
-build_pack.py --dumps does, and looks for the rhythm image and the PC-9801-86's
-SOUND.ROM in that directory too.
-
-Exit status is 0 only when every check selected holds; otherwise each failing region and
-the first differing offsets are printed and the exit status is 1.
+Exit 0 only when every selected check holds; failing regions and first differing offsets are printed,
+exit 1.
 """
 
 from __future__ import annotations
@@ -158,9 +129,6 @@ def check_layout(pack: bytes) -> None:
         chunk = pack[region.offset:region.end]
         if chunk and all(byte == 0xFF for byte in chunk):
             if region.optional:
-                # A fitted device's ROM image not supplied is a STATE, not a missing
-                # input: the window reads 0xFF, the machine's own "no card fitted"
-                # answer (pack_layout's module docstring). Say so, do not fail it.
                 print(f"check_pack: note: {region.what} (0x{region.offset:05X}-"
                       f"0x{region.end - 1:05X}) is 0xFF: no image was supplied, so "
                       "its window answers 'no device fitted'", file=sys.stderr)
@@ -174,17 +142,11 @@ def check_pack_alone(pack: bytes) -> None:
     for problem in pack_layout.vector_problems(pack):
         fail(problem)
 
-    # The pack carries FONT.ROM verbatim at +0x80000 AND a 0x1000-byte slice of it at
-    # +0x30000. Both are in the pack, so they must agree; two different fonts is a real
-    # mistake and this catches it with no dumps present.
     window = pack[0x30000:0x30000 + ANK_SIZE]
     in_font = pack[FONT_OFFSET + ANK_SOURCE:FONT_OFFSET + ANK_SOURCE + ANK_SIZE]
     report_diff(window, in_font, "pack ANK window (0x30000) vs its own font at 0x80000")
 
-    # The ROM-sum contract (BANK4@0x194-0x1C4). This is a property of the PACK, not of
-    # the dumps' byte-identity to each other: the build once placed BIOS.ROM's top half
-    # in the 0xF8000 window, and the identity checks did not catch it because they
-    # compared against that same wrong input.
+    # ROM-sum contract: BANK4@0x194-0x1C4.
     slots = [(index, offset) for index, offset in sorted(pack_layout.BANK_OFFSET.items())]
     for bank, offset in slots:
         even, odd = parity_sums(pack[offset:offset + BANK_SIZE])
@@ -197,6 +159,23 @@ def check_pack_alone(pack: bytes) -> None:
         fail(f"pack 0xE8000 64 KiB lower shadow (0x10000-0x1FFFF): even-byte 8-bit sum "
              f"0x{even:02X}, odd-byte 8-bit sum 0x{odd:02X}; the firmware's ROM-sum test "
              "requires both 0x00")
+
+
+def check_speak(pack: bytes, speak: list[Path] | None) -> None:
+    """The Speak Board window against the image it was built from (one file, or the two EPROMs)."""
+    region = pack[pack_layout.SPEAK_OFFSET:pack_layout.SPEAK_OFFSET + pack_layout.SPEAK_SIZE]
+    if speak:
+        report_diff(region, pack_layout.load_speak(speak),
+                    "pack Speak Board ROM window vs --speak-rom "
+                    + " ".join(path.name for path in speak))
+    elif region == pack[pack_layout.SOUND_OFFSET:pack_layout.SOUND_OFFSET + pack_layout.SOUND_SIZE] \
+            and not all(byte == 0xFF for byte in region):
+        print("check_pack: note: the Speak Board ROM region holds the pack's SOUND.ROM "
+              "(build_pack.py's fallback with no Speak Board ROM)", file=sys.stderr)
+    elif not all(byte == 0xFF for byte in region):
+        print("check_pack: note: the Speak Board ROM region holds content that was not "
+              "verified (no --speak-rom and no SPEAKBOARD.ROM in the dump directory)",
+              file=sys.stderr)
 
 
 def check_against_dumps(pack: bytes, dumps: Dumps, rhythm: Path | None,
@@ -241,9 +220,6 @@ def check_against_dumps(pack: bytes, dumps: Dumps, rhythm: Path | None,
                     "--ide (padded) vs BANK3.BIN")
         report_diff(bios[0x00000:0x08000], banks[5], "BIOS.ROM[0x0000:0x8000] vs BANK5.BIN")
         report_diff(bios[0x08000:0x10000], banks[6], "BIOS.ROM[0x8000:0x10000] vs BANK6.BIN")
-        # The three BIOS halves must be one machine's ROM. BANK7 and BIOS.ROM's top half
-        # are the same image but for the one byte the dump set disagrees with itself
-        # about; any other difference means the inputs are mixed sets.
         bank7_diff = [i for i in range(BANK_SIZE) if banks[7][i] != bios[0x10000 + i]]
         unexpected = [i for i in bank7_diff if i != BANK7_KNOWN_DIVERGENCE]
         if unexpected:
@@ -256,11 +232,6 @@ def check_against_dumps(pack: bytes, dumps: Dumps, rhythm: Path | None,
                 f"pack IDE slot vs BANK{pack_layout.IDE_BANK}.BIN" if banks is not None
                 else "pack IDE slot vs the --ide image padded to the slot")
 
-    # The rhythm region: against the user's image when one is named or found in the dump
-    # directory. A zero region is reported even when no image is available, because it is
-    # NOT a no-image silence state: zero ADPCM codes ramp the decoder and make every drum
-    # buzz. A pack that lacks an image its own dump directory holds is the exact failure
-    # this check exists to catch (the deployed pack shipped without its rhythm image).
     region = pack[RHYTHM_OFFSET:RHYTHM_OFFSET + RHYTHM_SIZE]
     if rhythm is not None:
         report_diff(region, pack_layout.load_rhythm(rhythm),
@@ -271,10 +242,6 @@ def check_against_dumps(pack: bytes, dumps: Dumps, rhythm: Path | None,
               "Rebuild with --rhythm (or put OPNA_ADPCM.ROM in the dump directory).",
               file=sys.stderr)
 
-    # The PC-9801-86's SOUND.ROM: the same contract as the rhythm region --
-    # a pack that lacks an image its own dump directory holds is the failure this check
-    # exists to catch. An all-FF region with no image available is the valid "no card"
-    # state and is only noted (check_layout above).
     region = pack[pack_layout.SOUND_OFFSET:pack_layout.SOUND_OFFSET + pack_layout.SOUND_SIZE]
     if sound is not None:
         report_diff(region, read(sound, pack_layout.SOUND_SIZE, "SOUND.ROM"),
@@ -351,20 +318,24 @@ def main() -> int:
                         help="optional PC-9801-86 SOUND.ROM the pack was built with "
                              "(--sound); when given, the 0xCC000 window's region is "
                              "verified against it")
+    parser.add_argument("--speak-rom", type=Path, nargs="+", default=None, metavar="FILE",
+                        help="optional Speak Board ROM the pack was built with "
+                             "(--speak-rom: one 16 KiB image or the two 8 KiB EPROMs, even "
+                             "bytes first); when given, its region is verified against it")
     args = parser.parse_args()
 
     pack = read(args.pack, PACK_SIZE, "pack")
     dumps = resolve_dumps(args)
-    # The rhythm image is the one input that is not always in the dump directory. With
-    # --dumps, take OPNA_ADPCM.ROM beside the ROMs when it is there; name it explicitly
-    # otherwise. A zero region is not a benign default (see check_against_dumps).
     rhythm = args.rhythm
     if rhythm is None and args.dumps is not None:
         rhythm = pack_layout.find_rhythm(args.dumps)
-    # SOUND.ROM is discovered the same way ("beside OPNA_ADPCM.ROM").
     sound = args.sound
     if sound is None and args.dumps is not None:
         sound = pack_layout.find_sound(args.dumps)
+    speak = args.speak_rom
+    if speak is None and args.dumps is not None:
+        found = pack_layout.find_speak(args.dumps)
+        speak = [found] if found is not None else None
 
     check_layout(pack)
     check_pack_alone(pack)
@@ -381,8 +352,8 @@ def main() -> int:
                         read(sound, pack_layout.SOUND_SIZE, "SOUND.ROM"),
                         f"pack SOUND.ROM window vs --sound {sound.name}")
 
-    # Stated rather than silently skipped, so a PASS never hides that the mirror was not
-    # looked at: the card consumes only the .bin.
+    check_speak(pack, speak)
+
     if args.mem is None:
         print("note: no --mem given: the .mem mirror was NOT checked "
               "(the .bin checks above stand)")
@@ -413,6 +384,8 @@ def main() -> int:
         print(f"  rhythm ROM verified against {rhythm.name}")
     if sound is not None and dumps is not None:
         print(f"  SOUND.ROM window verified against {sound.name}")
+    if speak:
+        print("  Speak Board ROM verified against " + " ".join(path.name for path in speak))
     print(f"  sha256 pack {hashlib.sha256(pack).hexdigest()}")
     if args.mem is not None:
         print(f"  sha256 mem  {hashlib.sha256(args.mem.read_bytes()).hexdigest()}")

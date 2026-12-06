@@ -53,7 +53,8 @@ module decoder
     output dec_entry_t  d1_issue_entry, // live structural entry for empty-pipe launch
     output       [31:0] d2_branch_disp, // a relative branch's displacement, as
                                         //   (branch_rel8 ? sext8 : ) d2_entry's
-    output              fetch_blocked   // decoder is waiting for unfetched bytes
+    output              fetch_blocked,  // decoder is waiting for unfetched bytes
+    output              len_fault       // the oldest unissued instruction is over 15 bytes
 );
 
 typedef enum logic [1:0] {
@@ -95,7 +96,7 @@ logic        prefix_66;
 logic        prefix_67;
 logic        prefix_0f;
 logic        prefix_rep;
-logic [3:0]  prefix_count;
+logic [3:0]  prefix_count;         // saturates at 15 (see the length limit below)
 logic [1:0]  prefix_rep_lock;
 logic [2:0]  prefix_seg;
 reg         code32_r;     // Local CS.D copy; frontend flush hides its one-cycle update latency.
@@ -182,7 +183,7 @@ function automatic logic [5:0] group_ov_hits(input logic [9:0] grom_addr);
             10'b10101?001?: group_ov_hits = 6'b000010;
             10'b1101110011: group_ov_hits = 6'b000010;
             10'b101100001?: group_ov_hits = 6'b000010;
-            10'b1101111001: group_ov_hits = 6'b000010;
+            10'b1101111?01: group_ov_hits = 6'b000010;  // DB /4 m, DB /6 m
             10'b101010?01?: group_ov_hits = 6'b000010;
             10'b11011101?1: group_ov_hits = 6'b000100;
             10'b10101101?1: group_ov_hits = 6'b000100;
@@ -225,6 +226,22 @@ wire d1_struct_ready = struct_bytes_ok &&
 wire d1_preread_handoff = !consume_prefix && !consume_0f && d1_struct_ready;
 wire d1_handoff = !consume_prefix && !consume_0f && d1_slot_ready &&
                   d1_struct_ready;
+
+// The 15-byte instruction length limit. 80386 PRM 9.8.13 (interrupt 13, general
+// protection), list item 15: "Exceeding the instruction length limit of 15
+// bytes"; a fault, so it is reported before the instruction executes, at its
+// first byte.
+// D1 takes prefixes freely (prefix_count saturates, so it cannot wrap) and
+// an over-long instruction hands off like any other; its skeleton then never
+// completes D2, so it never issues, and len_fault reports it to prefetch,
+// which raises #GP(0) through the fetch-limit path once the instruction is
+// the oldest and its first 15 bytes are buffered. Nothing here is on a
+// non-faulting path: an instruction of 15 bytes or less sees no change.
+// d1_pfx_over: 15 or more prefix and 0F bytes are consumed, so whatever
+// follows makes the instruction 16 bytes or longer (D1 may wait forever on
+// a byte the 32-byte queue never fetches: 18+ bytes cannot be in view).
+wire d1_pfx_over = (prefix_count == 4'd15) ||
+                   ((prefix_count == 4'd14) && prefix_0f);
 
 // Preread the macro-entry PLA from M10K one cycle before D1 handoff. The
 // speculative cursor deliberately ignores D2 backpressure; when D1 cannot
@@ -285,6 +302,11 @@ always_comb begin
     handoff_work = struct_work.need_sib ? capture_sib(struct_work, sib_b)
                                         : struct_work;
 end
+// At handoff: prefix bytes + body over 15, i.e. body_len > 15 - prefixes.
+// The room is register-derived, the compare sits beside handoff_raw_valid's.
+wire [3:0] d1_len_room = 4'd15 - prefix_count - {3'b000, prefix_0f};
+wire handoff_len_over = d1_pfx_over ||
+                        (handoff_work.body_len > {1'b0, d1_len_room});
 // A LOCK-prefixed RMW keeps its original routine: the RMW_FAST overlays read
 // the operand from the L1 and write it through the direct store port, while a
 // locked RMW must read memory under LOCK# (lock_insn, the locked-read path).
@@ -394,6 +416,10 @@ always @(posedge clk)
          handoff_work.body_len + {1'b0, prefix_count} + (prefix_0f ? 5'd1 : 5'd0)))
         $fatal(1, "D1 body length %0d + prefixes disagrees with length %0d",
                handoff_work.body_len, handoff_work.entry.length);
+always @(posedge clk)
+    if (reset_n && d1_handoff && (handoff_len_over != handoff_work.entry.length[4]))
+        $fatal(1, "D1 length-limit verdict %b disagrees with length %0d",
+               handoff_len_over, handoff_work.entry.length);
 always @(posedge clk)
     if (reset_n && (d1_handoff || d1_preread_handoff) &&
         (handoff_adv != handoff_work.body_len))
@@ -526,7 +552,8 @@ always_ff @(posedge clk or negedge reset_n) begin
             if (consume_0f) begin
                 prefix_0f <= 1'b1;
             end else begin
-                prefix_count <= prefix_count + 4'd1;
+                if (prefix_count != 4'd15)
+                    prefix_count <= prefix_count + 4'd1;
                 unique case (opcode)
                     8'h66: prefix_66 <= 1'b1;
                     8'h67: prefix_67 <= 1'b1;
@@ -534,15 +561,19 @@ always_ff @(posedge clk or negedge reset_n) begin
                     // prefix run: the group shares one field, and LOCK on a
                     // string instruction must still raise #UD (Intel486 PRM,
                     // LOCK: "#UD if LOCK is used with an instruction not
-                    // listed"), whichever prefix comes last.
+                    // listed"), whichever prefix comes last.  Of F2 and F3
+                    // the first one chooses the repeat condition: a real
+                    // Am486DX4 repeats F3 F2 CMPSB / SCASB as REPE and F2 F3
+                    // as REPNE (PC-9821 core docs/probes/CPUEDGE-XE10.TXT,
+                    // K-REP-BOTH).
                     8'hf0: prefix_rep_lock <= PREFIX_LOCK;
                     8'hf2: begin
-                        if (prefix_rep_lock != PREFIX_LOCK)
+                        if (prefix_rep_lock == PREFIX_NOREPLOCK)
                             prefix_rep_lock <= PREFIX_REPNE;
                         prefix_rep <= 1'b1;
                     end
                     8'hf3: begin
-                        if (prefix_rep_lock != PREFIX_LOCK)
+                        if (prefix_rep_lock == PREFIX_NOREPLOCK)
                             prefix_rep_lock <= PREFIX_REP;
                         prefix_rep <= 1'b1;
                     end
@@ -646,7 +677,10 @@ wire       finishing = d2_phaseB || skel.fields_fit;
 wire [3:0] need_now  = d2_phaseB ? {1'b0, sizeB} :
                        !has_litA ? 4'd0 :
                        skel.fields_fit ? sizeAB : {1'b0, sizeA};
-wire       bytes_ok  = (k2q_avail >= {2'b00, need_now});
+// An over-long skeleton (length >= 16; the 5-bit length holds up to 27)
+// never captures its literals, so it stays blocked until the #GP(0) flush.
+wire       skel_len_over = skel.entry.length[4];
+wire       bytes_ok  = (k2q_avail >= {2'b00, need_now}) && !skel_len_over;
 wire       d2_can    = skel_v && d2_window_valid;
 wire       d2_complete = d2_can && finishing;
 assign     d2_done   = i_issue;
@@ -661,6 +695,7 @@ wire d1_bytes_blocked = !skel_v && !consume_prefix && !consume_0f &&
                         !d1_struct_ready;
 wire d2_bytes_blocked = skel_v && !d2_window_valid && !bytes_ok;
 assign fetch_blocked = d1_bytes_blocked || d2_bytes_blocked;
+assign len_fault = skel_v ? skel_len_over : d1_pfx_over;
 
 decoder_work_t d2_final;
 always_comb begin
@@ -698,7 +733,7 @@ always_ff @(posedge clk or negedge reset_n) begin
         skel_lit_r <= k1q[31:0];
         skel_raw_hi_r <= k1q[63:32];
         skel_raw_lit_off_r <= handoff_raw_lit_off;
-        skel_window_valid_r <= handoff_raw_valid;
+        skel_window_valid_r <= handoff_raw_valid && !handoff_len_over;
         skel_window_raw_r <= 1'b1;
     end else if (d2_stepA) begin
         skel_lit_r <= k2q;
@@ -866,6 +901,7 @@ task automatic build_struct_work(
     logic        instr_bswap;
     logic        instr_loadall;
     logic        instr_mov_tr;
+    logic        modrm_reg_only;
     logic        instr_xadd;
     logic        instr_cmpxchg;
     logic        instr_invd;
@@ -1035,9 +1071,17 @@ task automatic build_struct_work(
                             ? (opcode[0] ? 2'd1 : 2'd0)
                             : w.entry.operand_size;
 
+        // MOV CR/DR/TR (0F 20-27) ignore the mod field (Intel SDM vol. 2,
+        // MOV-Move to/from Control Registers: "The 2 bits in the mod field
+        // are ignored"; a real Am486DX4 runs 0F 20 06/46/86 and 0F 21 06 as
+        // three-byte register forms, PC-9821 core docs/probes/CPUEDGE-XE10.TXT
+        // row M-SREG-CRMOD): no SIB or displacement, the register form.
+        modrm_reg_only = prefix_0f && (opcode[7:3] == 5'b00100);
         if (has_modrm) begin
-            has_sib = addr32 && (modrm[7:6] != 2'b11) && (modrm[2:0] == 3'b100);
-            disp_size = has_sib ? 3'd0 : modrm_disp_size(addr32, modrm, 8'h00, 1'b0);
+            has_sib = addr32 && (modrm[7:6] != 2'b11) && (modrm[2:0] == 3'b100) &&
+                      !modrm_reg_only;
+            disp_size = (has_sib || modrm_reg_only) ? 3'd0
+                                                    : modrm_disp_size(addr32, modrm, 8'h00, 1'b0);
             s_len = 3'd2;
 
             unique case (ctl_bits[11:10])
@@ -1054,7 +1098,7 @@ task automatic build_struct_work(
                 imm_total_size = 3'd0;
 
             w.entry.has_modrm = 1'b1;
-            w.entry.modrm = modrm;
+            w.entry.modrm = {modrm[7:6] | {2{modrm_reg_only}}, modrm[5:0]};
             w.entry.has_sib = has_sib;
             w.entry.sib = 8'h00;
             w.entry.imm_size = imm_total_size;

@@ -1,27 +1,6 @@
-# tools/timing/sdc_audit.tcl: the timing-exception audit, sourced by tools/timing/census.tcl inside
-# its quartus_sta session (project open, timing netlist built, the project SDCs read). cwd is the
-# fit's tree (tools/build.py's scratch), so the registry is read from the tree being fitted.
-#
-# For every row of tools/timing/sdc_exceptions.tsv it writes to $out/exceptions.txt:
-#   COUNT id n min max         objects the row's pattern matches on THIS fitted netlist
-#   LINES id n                 SDC command lines the row's match starts (its source file)
-#   EXC file text              every exception command line of the two SDCs as fitted, so an
-#                              exception the registry does not know fails the check
-#   XEND s2v|v2s endpoint source   every endpoint of a clk_sys <-> video clock path
-#   XENDN s2v|v2s n            the crossing audit RAN for that direction and wrote n XEND rows
-#   XENDSKIP n                 the crossing audit did NOT run: the video clock pattern matched n
-#                              clocks, not 1 (the check fails this; zero rows alone is not proof)
-#   XFALL id node / XFALLN id n     the launches a measure=fall row hides
-#   WOULD id kind corner n worst neg
-#                              with every measured exception removed (the measure column),
-#                              the paths this row's pattern covers: count, worst slack and the
-#                              negative count, setup at the worst setup corner and hold at the
-#                              worst hold corner. This is what each exception hides.
-# tools/check_sdc_exceptions.py --fit judges the file. The session ends with the project SDCs
-# re-read, so a caller can keep reporting after this script.
-#
-# Needs: $out (the output directory), $worst_s_c / $worst_h_c (corner names) and the proc
-# pc9821_sys_clock (the clk_sys collection); census.tcl defines all three.
+# tools/timing/sdc_audit.tcl: the timing-exception audit, sourced by tools/timing/census.tcl inside its
+# quartus_sta session; writes $out/exceptions.txt, judged by tools/check_sdc_exceptions.py --fit.
+# Needs: $out, $worst_s_c / $worst_h_c and the proc pc9821_sys_clock (census.tcl defines all three).
 
 proc sdca_objs {kind pat} {
     switch -- $kind {
@@ -32,7 +11,6 @@ proc sdca_objs {kind pat} {
         ports     { return [get_ports -nowarn $pat] }
         clocks    { return [get_clocks -nowarn $pat] }
         sdcvar_nodup {
-            # a collection the SDC built (a global variable), its fitter ~DUPLICATE copies left out
             if {![info exists ::$pat]} { return {} }
             set keep {}
             foreach_in_collection r [set ::$pat] {
@@ -65,8 +43,6 @@ proc sdca_src_file {src} {
     return ""
 }
 
-# Copy an SDC with every line that starts (after leading blanks) with one of `matches` commented
-# out. A continued command (a trailing backslash) is commented out to its end.
 proc sdca_strip {src dst matches} {
     set in [open $src r]; set o [open $dst w]
     set cont 0
@@ -114,9 +90,6 @@ foreach file {z486_mister.sdc sys/sys_top.sdc} {
     }
     close $fh
 }
-# The clk_sys <-> video clock crossings are bounded by max-delays with their hold cut: every
-# endpoint they reach must be one docs/clock-domains.md lists (tools/check_sdc_exceptions.py holds
-# the whitelist), so a new unsynchronised word between the domains fails the check.
 set sdca_sys [pc9821_sys_clock]
 set sdca_vid [get_clocks -nowarn {*vpll|vpll_inst|altera_pll_i|*[0].*|divclk}]
 if {[get_collection_size $sdca_vid] == 1} {
@@ -136,7 +109,6 @@ if {[get_collection_size $sdca_vid] == 1} {
 }
 flush $sdca_fh
 
-# What each measured exception hides: re-read both SDCs with the measured lines removed.
 set sdca_rm(z486_mister.sdc) {}
 set sdca_rm(sys/sys_top.sdc) {}
 foreach row $sdca_rows {
@@ -163,11 +135,8 @@ foreach {corner kind} [list $worst_s_c setup $worst_h_c hold] {
     }
     flush $sdca_fh
 }
-# measure "fall" (the SDRAM output cells' falling-edge cut): the launches it hides must all be the
-# DDIO cells' clock-phase mux (their ~DFFHI/~DFFLO halves), never a real falling-edge register.
 set_operating_conditions $worst_s_c
 update_timing_netlist
-# reset_design re-created the clocks: fetch them again
 set sdca_sys [pc9821_sys_clock]
 foreach row $sdca_rows {
     lassign $row id src when kind_ pat mn mx measure match proof

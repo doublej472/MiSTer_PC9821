@@ -33,7 +33,17 @@ under [Known issues](troubleshooting.md#known-issues).
 ## Sound
 
 - **The PC-9801-86 sound board**: the YM2608 (OPNA) with FM, SSG, the ADPCM rhythm drums (from the
-  rhythm ROM in the BIOS pack) and ADPCM, and the board's PCM.
+  rhythm ROM in the BIOS pack) and the ADPCM channel the CPU feeds (the board has no ADPCM RAM),
+  and the board's PCM.
+- **Or the Speak Board** (the OSD's **Sound board**, applied at reset): the same YM2608 at the
+  same ports (`0x188`-`0x18E`) and interrupt (INT5), with 256 KB of ADPCM sample RAM that
+  programs write and play, and no PCM: the -86's ports `0xA460`-`0xA46E` read `FF`. A sound panned
+  left plays on the left. Its option ROM at `0xCC000` comes from the BIOS pack
+  ([setup](setup.md)); without it the pack builder puts the PC-9801-86's `SOUND.ROM` there, as
+  NP2kai does, and with neither the window reads `FF`. Only one of the two boards is fitted at a
+  time, at the board's factory settings (ports `0x188`, INT5, ROM at `0xCC000`). It follows
+  NP2kai's Speak Board (no real board has been tested with this core); what it lacks is listed
+  under [known issues](troubleshooting.md#known-issues).
 - **The built-in beeper.**
 - **CD audio** from the CD-ROM drive.
 
@@ -51,10 +61,28 @@ a USB MIDI device, or a MIDI peer on the network.
    MidiLink's own documentation describes.
 4. Pick the MPU-PC98II (or "MIDI") in the program's sound setup.
 
-Software sees the card only while the mode is `MIDI`; otherwise programs that would pick MIDI keep
-their FM music. Changing the mode removes or re-inserts the card (a reset), so set it before
-starting a program. A software synth's level is set by `FSYNTH_VOLUME` / `MUNT_VOLUME` in
+Without an MT32-Pi (or with **MT32-pi** at `Off`), software sees the card only while the mode is
+`MIDI`; otherwise programs that would pick MIDI keep their FM music. Changing the mode removes or
+re-inserts the card (a reset), so set it before starting a program. With an MT32-Pi answering and
+**MT32-pi** at `On`, the card is fitted in every mode and its output goes to the Pi instead
+([MT32-Pi](#mt32-pi)). A software synth's level is set by `FSYNTH_VOLUME` / `MUNT_VOLUME` in
 `MidiLink.INI` and MiSTer's volume control, not by the core's Audio page.
+
+### MT32-Pi
+
+An [MT32-Pi](https://github.com/dwhinham/mt32-pi) on MiSTer's user port (the USB 3 shaped
+connector, through an MT32-Pi adapter for MiSTer) plays the MIDI card's output and sends its audio back
+into the core's mix.
+
+1. Connect the Pi and load the core. Once the Pi has answered, the OSD's Audio page shows its
+   entries ([Audio page](options.md#audio-page)).
+2. Leave **MT32-pi** at `On`: the MIDI card is then fitted in any UART mode and its output goes to
+   the Pi, not to MidiLink.
+3. Pick the MPU-PC98II (or "MIDI") in the program's sound setup.
+
+The Pi's level is **MT32-pi level** on the Audio page. **MT32-pi synth**, **MT32-pi ROM** and
+**MT32-pi SoundFont** choose what the Pi starts with after a reset. With **MT32-pi** at `Off`, the
+MIDI card follows UART mode and MidiLink again, and the Pi's audio is left out of the mix.
 
 ## Storage
 
@@ -75,8 +103,8 @@ starting a program. A software synth's level is set by `FSYNTH_VOLUME` / `MUNT_V
 ## Video output
 
 - **HDMI** through MiSTer's scaler, with the **Aspect ratio** and **Scale** (integer scaling)
-  options. `Original` shows the picture at the shape of NEC's monitors: 16:10 for 640x400, 4:3 for
-  640x480.
+  options. `Original` shows the picture at the shape of NEC's monitors, square dots: 16:10 for
+  640x400, 4:3 for 640x480, and 640 by the line count for any other height.
 - **Analog VGA**: the machine's own 24 kHz signal for a multisync monitor, or **scan doubling** to
   49 kHz for VGA monitors that cannot sync to 24 kHz. The 31 kHz mode leaves at 31.5 kHz either
   way. `vga_scaler=1` in `MiSTer.ini` puts the scaler's output on the VGA port instead.

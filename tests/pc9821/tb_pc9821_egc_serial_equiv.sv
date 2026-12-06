@@ -2,26 +2,11 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_EGC_SERIAL_EQUIV: the PLANE-SERIAL pc9821_egc is indistinguishable from the PLANE-PARALLEL engine it replaced (kept verbatim as the bench-only tests/pc9821/pc9821_egc_par.sv) - two complete GVRAM stacks (pc9821_gvram_share + pc9821_gvram_arb + pc9821_gvram_mem + the engine), seeded with the same random GVRAM, run the same randomized register programs and CPU access streams (every OPE bit pattern, random ROPs, plane enables, masks, FG/BG, both shift directions with random source/destination bit addresses and lengths, every byte-enable set, both pages, 0-5 idle cycles between accesses so posted writes and back-to-back reads collide) plus forced COMPAREREAD and shifted-read/shifted-copy phases, and must agree on EVERY CPU read datum, on the ordered stream of GVRAM port-A writes (address, enables, enabled bytes) and on the final GVRAM; while the serial stack runs, its scanout port B samples a GVRAM word every cycle and every sample must be a WHOLE word some write of the reference committed (never some planes old and some new); and, with expected values from independent arithmetic, a CPU read issued the cycle after a posted WS_CPU write is accepted returns the written word on each of the four planes and in the compare mask. FAIL-FIRST: a planted serial-path bug (stage B dropping plane 3 from the compare AND) fails the read-datum comparison.
-//
-// WHY A DIFFERENTIAL: the serial engine changes WHERE the per-plane work happens (one 16-bit
-// plane datapath stepped four times) and nothing about WHAT it computes, so the strongest
-// statement is "bit-identical to the engine every other EGC bench already pinned against NP2kai
-// and the Xe10 vectors" (tb_pc9821_egc_conformance, tb_pc9821_egc_compare). This bench is the
-// randomized half of that statement; those benches stay green beside it.
-//
-// The four non-observability requirements and where each is asserted here:
-//  (1) cross-plane results (the compare read's AND, the four-plane pattern latch) - phase B
-//      forces COMPAREREAD reads with RL_MEMREAD and random FG/ACCESS, every datum compared;
-//  (2) four steps whatever 0x4A0 enables - tb_pc9821_egc_xe10_pace asserts the per-access time
-//      equal for 1/2/3/4 planes;
-//  (3) atomic commit - the port-B every-cycle sample below;
-//  (4) ordering - phase D, a read the cycle after a posted write.
+
 
 `default_nettype none
 
-// One GVRAM stack with ONE engine (PAR selects the parallel reference) and no GRCG: the share,
-// the arbiter and the array exactly as pc9821_gvram_dut composes them. Port B is exposed so the
-// bench can sample it every cycle; port A's pins are exposed for the write log.
+
 module egc_eq_stack #(
     parameter integer SYS_CLOCK_HZ = 50_000_000,
     parameter integer PAR = 0
@@ -103,7 +88,7 @@ module egc_eq_stack #(
 
   pc9821_gvram_arb #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) u_arb (
       .clk(clk),
-      .timing_xe10(1'b0), .gfx_scan_on(1'b0),   // Fast: the pre-field periods .reset(reset),
+      .timing_xe10(1'b0), .gfx_scan_on(1'b0),
       .access_page(gvr_page),
       .win_plane(gvr_plane), .win_offset(gvr_offset),
       .cpu_din(gvr_din), .cpu_din_z(gvr_din_z), .cpu_din_f(gvr_din_f),
@@ -195,7 +180,7 @@ module tb_pc9821_egc_serial_equiv;
   endtask
 
   // ==== DUT ====
-  // ---- the two stacks' stimulus: S = serial (the DUT), P = parallel (the reference) ----
+
 `define EQ_DECL(P) \
   reg        P``_page = 1'b0; \
   reg  [1:0] P``_plane = 2'd0; \
@@ -234,13 +219,13 @@ module tb_pc9821_egc_serial_equiv;
   `EQ_STACK(s, 0)
   `EQ_STACK(p, 1)
 
-  // ---- THE PROGRAM: one op list both stacks walk, each at its own pace ----
+
   localparam integer NOPS = 40000;
   localparam integer K_REG = 0, K_ARM = 1, K_ACC = 2;
   integer    op_kind [NOPS];
-  integer    op_reg  [NOPS];      // K_REG: 0 access, 1 fgbg, 2 ope, 3 fg, 4 mask, 5 bg
-  reg [15:0] op_val  [NOPS];      // K_REG value / K_ARM sft
-  reg [15:0] op_val2 [NOPS];      // K_ARM leng
+  integer    op_reg  [NOPS];
+  reg [15:0] op_val  [NOPS];
+  reg [15:0] op_val2 [NOPS];
   reg        op_wr   [NOPS];
   reg        op_pg   [NOPS];
   reg [14:0] op_off  [NOPS];
@@ -251,15 +236,10 @@ module tb_pc9821_egc_serial_equiv;
   reg [31:0] rd_s [NOPS];
   reg [31:0] rd_p [NOPS];
 
-  // The GVRAM window the program works in: columns WIN_BASE..WIN_BASE+WIN_N-1 on both pages, so
-  // writes and reads collide on the same words.
+
   localparam [14:0] WIN_BASE = 15'h0100;
   localparam integer WIN_N = 64;
 
-  // Each stack's walk of the op list. The CPU shape is z486's: an access is presented at a
-  // negedge and released at the ready edge (src/z486/memory.sv `ext_valid_r <= 1'b0`), a read
-  // then waits for its response; a register write is the iobus latch changing between accesses
-  // (it may land while a posted write still drains, which both engines must treat alike).
 `define EQ_RUN(P) \
   task automatic run_``P(input integer from, input integer to); \
     integer i, g; \
@@ -305,7 +285,7 @@ module tb_pc9821_egc_serial_equiv;
   `EQ_RUN(s)
   `EQ_RUN(p)
 
-  // ---- the program generator ----
+
   integer seed = 32'h5EC1A1;
   function automatic integer rnd(input integer n);
     rnd = {$random(seed)} % n;
@@ -348,15 +328,15 @@ module tb_pc9821_egc_serial_equiv;
     rnd_off = WIN_BASE + {rnd(WIN_N), 2'b00};
   endfunction
   integer cov_cmp_rd = 0, cov_sft_rd = 0, cov_desc = 0, cov_moved = 0, cov_wr = 0, cov_rd = 0;
-  // A shift arm with random direction and bit addresses; `leng` random over short and long.
+
   task automatic add_rnd_arm;
     reg [15:0] sft;
     begin
       sft = 16'h0000;
-      sft[12]  = (rnd(2) != 0);          // descending
-      sft[6:4] = 3'(rnd(8));             // dstbit
-      sft[2:0] = 3'(rnd(8));             // srcbit
-      if (rnd(4) == 0) sft[3] = 1'b1;   // srcbit >= 8
+      sft[12]  = (rnd(2) != 0);
+      sft[6:4] = 3'(rnd(8));
+      sft[2:0] = 3'(rnd(8));
+      if (rnd(4) == 0) sft[3] = 1'b1;
       if (sft[12]) cov_desc = cov_desc + 1;
       if (sft[2:0] != sft[6:4]) cov_moved = cov_moved + 1;
       add_arm(sft, 16'(rnd(3) == 0 ? rnd(4096) : rnd(64)));
@@ -371,7 +351,7 @@ module tb_pc9821_egc_serial_equiv;
     end
   endtask
 
-  // Phase A: everything random.
+
   task automatic gen_phase_a(input integer n);
     integer k;
     begin
@@ -390,9 +370,7 @@ module tb_pc9821_egc_serial_equiv;
     end
   endtask
 
-  // Phase B: COMPAREREAD reads (OPE bit 13, with and without RL_MEMREAD) under random FG,
-  // ACCESS and pattern selects, each followed by a WS_PATREG/WS_ROP write - the 0x3100 copy shape
-  // and its relatives - so the cross-plane compare AND and the four-plane pattern latch carry.
+
   task automatic gen_phase_b(input integer n);
     integer k;
     begin
@@ -410,9 +388,7 @@ module tb_pc9821_egc_serial_equiv;
     end
   endtask
 
-  // Phase C: SHIFTED reads and copies - a shift arm with a moved/descending shift, then a run of
-  // SHIFT_CPU-clear reads (the read feeds the shifter: 0x28F0 / 0x29F0 / RL_MEMREAD reads) and
-  // the ROP writes that consume the produce, both directions.
+
   task automatic gen_phase_c(input integer n);
     integer k, r;
     begin
@@ -428,7 +404,7 @@ module tb_pc9821_egc_serial_equiv;
     end
   endtask
 
-  // ---- the write logs: every port-A write each stack's array commits, in order ----
+
   localparam integer NLOG = 120000;
   reg [15:0] wl_s_a [NLOG]; reg [31:0] wl_s_d [NLOG]; reg [3:0] wl_s_b [NLOG];
   reg [15:0] wl_p_a [NLOG]; reg [31:0] wl_p_d [NLOG]; reg [3:0] wl_p_b [NLOG];
@@ -442,10 +418,7 @@ module tb_pc9821_egc_serial_equiv;
     end
   end
 
-  // ---- the serial stack's scanout-port sample, every cycle ----
-  // A rotating window word is presented on port B each cycle and its registered word captured one
-  // cycle later. After the run every sample must be a WHOLE word: the seed or a word some
-  // REFERENCE write committed (its full post-write value), never a mix of old and new planes.
+
   localparam integer NSMP = 1200000;
   reg [15:0] smp_a [NSMP]; reg [31:0] smp_d [NSMP];
   integer nsmp = 0;
@@ -463,7 +436,7 @@ module tb_pc9821_egc_serial_equiv;
     end
   end
 
-  // ---- the seed: the same random GVRAM in both arrays ----
+
   integer w;
   reg [31:0] sv;
   initial begin
@@ -477,9 +450,7 @@ module tb_pc9821_egc_serial_equiv;
   end
   reg [31:0] snap [0:65535];
 
-  // ---- the atomic-commit check: membership of each sample in its word's legal history ----
-  // The reference writes are chained per address (head/next) so each sample walks only its own
-  // word's history.
+
   integer wl_head [0:65535];
   integer wl_tail [0:65535];
   integer wl_next [NLOG];
@@ -519,17 +490,12 @@ module tb_pc9821_egc_serial_equiv;
     end
   endtask
 
-  // ---- phase D: the ordering rule, against independent arithmetic ----
-  // A WS_CPU (OPE 0x0000) 16-bit write with mask 0xFFFF and all planes enabled stores the CPU
-  // word into all four planes (NP2kai mem/memegc.c egc_opew default: `return &egc_vram_src` fed
-  // from the CPU data, mask2 = mask & srcmask with the shifter armed at zero), so a read issued the
-  // cycle after the write's accept must return that word for EACH plane through a SHIFT_CPU read
-  // (OPE 0x0400 returns the read plane's memory, memegc.c:1091-1098) and the all-ones mask through
-  // a COMPAREREAD against FG = 0xF (every plane equal to FG's bit wherever the word has a 1).
+
+  // NP2kai mem/memegc.c egc_opew default: `return &egc_vram_src`, mask2 = mask & srcmask; OPE 0x0400 returns the read plane's memory (memegc.c:1091-1098).
   task automatic order_s(input [15:0] wv, input [1:0] rp, input integer cmp);
     reg [31:0] got;
     begin
-      // re-arm the shifter at zero so the WS_CPU word's srcmask is 0xFFFF (egcshift, io/egc.c)
+
       @(negedge clk);
       s_sft = 16'h0000; s_leng = 16'h000F; s_shift_we = 1'b1;
       @(negedge clk);
@@ -540,8 +506,7 @@ module tb_pc9821_egc_serial_equiv;
       s_page = 1'b0; s_plane = 2'd0; s_off = 15'h0200; s_din = {16'h0, wv}; s_be = 4'b0011;
       s_write = 1'b1; s_valid = 1'b1;
       while (!s_ready) @(negedge clk);
-      // The next access is presented at once (one cycle of the CPU's accept gap) while the
-      // posted write still drains through the plane steps.
+
       s_valid = 1'b0; s_write = 1'b0;
       s_ope = cmp ? 16'h2000 : 16'h0400;
       @(negedge clk);
@@ -574,7 +539,7 @@ module tb_pc9821_egc_serial_equiv;
     for (w = 0; w < 65536; w = w + 1)
       snap[w] = {stk_s.u_gmem.mem3[w], stk_s.u_gmem.mem2[w], stk_s.u_gmem.mem1[w], stk_s.u_gmem.mem0[w]};
     reset = 1'b0;
-    repeat (40) @(posedge clk);   // the ring scrub
+    repeat (40) @(posedge clk);
     smp_on = 1'b1;
     fork
       run_s(0, nops);
@@ -586,7 +551,7 @@ module tb_pc9821_egc_serial_equiv;
              nops, cov_wr, cov_rd, cov_cmp_rd, cov_sft_rd, cov_desc, cov_moved, cyc);
 
     // ==== CHECKS ====
-    // (a) every CPU read datum
+
     mism = 0;
     for (i = 0; i < nops; i = i + 1)
       if (op_kind[i] == K_ACC && !op_wr[i] && rd_s[i] !== rd_p[i]) begin
@@ -596,7 +561,7 @@ module tb_pc9821_egc_serial_equiv;
         mism = mism + 1;
       end
     if (mism != 0) fail("a CPU read datum differs between the serial and the parallel engine");
-    // (b) the ordered port-A write stream
+
     if (nwl_s != nwl_p) begin
       $display("FAIL write log: serial %0d writes, parallel %0d", nwl_s, nwl_p);
       errors = errors + 1;
@@ -616,7 +581,7 @@ module tb_pc9821_egc_serial_equiv;
       end
     end
     if (mism != 0) fail("the GVRAM write stream differs between the serial and the parallel engine");
-    // (c) the final GVRAM, whole array
+
     mism = 0;
     for (w = 0; w < 65536; w = w + 1)
       if ({stk_s.u_gmem.mem3[w], stk_s.u_gmem.mem2[w], stk_s.u_gmem.mem1[w], stk_s.u_gmem.mem0[w]} !==
@@ -624,12 +589,12 @@ module tb_pc9821_egc_serial_equiv;
         mism = mism + 1;
     if (mism != 0) fail("the final GVRAM differs between the serial and the parallel engine");
     $display("NOTE egc_serial_equiv: %0d port-A writes compared in order, final GVRAM compared", nwl_s);
-    // (d) atomic commit
+
     check_samples();
-    // coverage
+
     if (cov_cmp_rd < 1000 || cov_sft_rd < 1000 || cov_desc < 200 || cov_moved < 400 || nwl_s < 8000)
       fail("coverage: the program did not reach the compare/shifted/descending shapes it claims");
-    // (e) the ordering rule
+
     for (i = 0; i < 4; i = i + 1) begin
       order_s(16'hA5C3 ^ (16'h1111 * i), i[1:0], 0);
       order_s(16'h3C96 ^ (16'h0101 * i), i[1:0], 1);

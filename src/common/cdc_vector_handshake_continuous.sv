@@ -33,9 +33,6 @@ module cdc_vector_handshake_continuous #(
             data_hold_clk_in <= data_in;
         end
 
-    // The two handshake flags are one bit each, so both synchronizers are pinned to width 1
-    // rather than inheriting this module's DATA_WIDTH (the data word crosses through
-    // data_hold_clk_in, not through a synchronizer).
     synchronizer #(.DATA_WIDTH(1)) new_value_sync (
         .clk(clk_out),
         .in(new_value_clk_in),

@@ -1,55 +1,14 @@
 #!/usr/bin/env python3
 """Every instantiation's port list, against the module it names.
 
-WHY THIS EXISTS. A bench instantiates the module it tests DIRECTLY and wires every port
-itself. Nothing in this tree instantiates the DUT's parent, so a port that is connected in
-the module but forgotten at the instantiation is INVISIBLE to every bench, to the whole
-gate, and to a successful fit. It shows up only on hardware, as a feature that silently
-does nothing.
-
-That is not hypothetical here: `pc9821_memory_subsystem`'s nine EGC register inputs are
-declared, produced by the iobus, carried on wires in pc9821_system.sv - and never connected
-to the instance. The EGC's registers have therefore never been driven. Verilator's
-UNUSEDSIGNAL and a code review both recorded it; nothing acted.
-
-AN UNCONNECTED OUTPUT IS NORMAL; AN UNCONNECTED INPUT IS A DEFECT. An input nobody drives
-is undriven: synthesis usually ties it low while simulation reads it as x, so a bench and
-the card disagree about a signal that is supposed to carry state. So this check reports the
-two separately and only the second is an error. An unconnected output is reported as
-information, because a monitor port deliberately left open is a design decision - the top
-leaves pc9821_system's `software_reset` open on purpose, and the comment above that
-instantiation says why.
-
-WHAT THIS CANNOT SEE, stated so nobody over-reads it:
-  - a port connected to the WRONG signal. `.foo(bar)` where bar is not foo's meaning is
-    invisible to a name-matching check, and is left to review.
-  - a non-ANSI module header, which cannot be parsed mechanically. Those are reported as
-    UNRESOLVED, never silently skipped.
-  - anything inside src/z486/, the pinned submodule.
-Expected values are read out of the RTL itself, so this cannot drift from the design - it
-compares a design against ITSELF, which is the only thing a port-list check can do.
-
-THE SAME DEFECT, ONE LEVEL UP: A DROPPED PARAMETER. A compile-time knob travels down the
-hierarchy as a `parameter` (AGENTS.md: "it travels down as a `parameter`, and the unselected
-branch const-folds away"). When a parent declares a parameter (or a localparam) and a child it
-instantiates declares a parameter of the SAME NAME, the instance must say what the child gets:
-`.NAME(NAME)` to pass it through, or `.NAME(<value>)` to pin it on purpose. An instance that says
-nothing silently gives the child its DEFAULT, and the default of every build knob here is "off".
-That happened: pc9821_system declared MPU_EN, its pc9821_iobus instance never passed it, so the
-iobus's device_select decoded the MPU-PC98II's ports with MPU_EN 0 in every build, including the
-`base` preset that carries the card, and the card was unreachable (introduced in f631642e, and
-widened when the device select moved inside the iobus). A unit bench that instantiates the child
-with the parameter set cannot see it, and neither can the port check above. So every
-same-name parameter must appear in the instance's `#(...)`; an intentionally different value is
-written there explicitly, which also documents it. `--selftest` plants each form.
-  Not seen: a parameter passed under a DIFFERENT name (`.SYS_CLOCK_HZ(SYS_FREQ)` is right, a
-  wrong one is review's), positional `#(8)` overrides (reported UNRESOLVED), and anything whose
-  PARENT is inside src/z486/ (the vendored CPU; its modules are still read as children).
+An input left unconnected at an instance is an error (an unconnected output is only reported). A
+parameter the parent and child both declare must appear in the instance's `#(...)`, as `.NAME(NAME)`
+or an explicit value. Expected values are read from the RTL itself. Not seen: a port wired to the
+wrong signal, a parameter passed under a different name, positional `#(8)` overrides and non-ANSI
+headers (both reported UNRESOLVED), and anything inside src/z486/.
 
 Usage: tools/check_port_lists.py [root] [--all | FILE ...]
        tools/check_port_lists.py --selftest
-       (no argument = every file under src/ plus the top level, which is what --all
-        spells out; a named FILE narrows it)
 Exit 0 when no input is unconnected and no same-name parameter is dropped; 1 otherwise,
 naming module, instance and port or parameter.
 """
@@ -84,16 +43,6 @@ def port_dirs(decl):
             return (n, k)
     return None
 
-# DIRECTORIES A MODULE MUST NEVER BE READ FROM. `module_ports` finds a module by NAME, and it
-# searched root.rglob('*.sv') - which walks the fit's scratch tree and every lane checkout. On this
-# machine those ALWAYS exist, and rglob reaches .build/quartus FIRST, so the checker parsed a
-# SNAPSHOT of the module taken at some earlier build instead of the source it was being asked
-# about. It then reported six ports as "connected but not a port" that were declared in the file it
-# had been given, and the same mechanism could equally have produced a false PASS when a stale copy
-# happened to declare more. A checker that can read a different file than the one under test is not
-# checking the tree; scope it to the source.
-# A `reference/` directory (third-party sources dropped in locally for comparison, e.g. other
-# cores' SDRAM controllers) has module names that collide with ours (`sdram`): never the tree.
 SKIP_DIRS = ('.build', '.worktrees', 'lanes', 'output_files', 'db', 'incremental_db', 'mister_deploy', '.git',
              '__pycache__', 'build', 'reference')
 
@@ -196,9 +145,6 @@ def audit(root, target, verbose):
     return errs, unres
 
 
-# ---------------------------------------------------------------------------------------------
-# Parameter pass-through (see the module docstring: the MPU_EN drop).
-# ---------------------------------------------------------------------------------------------
 _PARAM_TYPE = r'(?:(?:integer|int|bit|logic|reg|real|string|signed|unsigned|type)\s+)*'
 
 def _balanced(src, i):
@@ -314,7 +260,6 @@ def selftest():
     """Plant each form in a scratch tree and require the verdict the docstring promises."""
     import tempfile
     cases = [
-        # (name, parent source, expected dropped list for the one instance)
         ('passed through', 'module p #(parameter EN = 0) (); c #(.EN(EN)) u (.a(1\'b0)); endmodule', []),
         ('dropped (the MPU_EN form)',
          'module p (); parameter EN = 1\'b0; parameter W = 2;\n'
@@ -340,7 +285,6 @@ def selftest():
             ok = got == want and not unres
             print('  %s  %-52s dropped=%s (want %s)' % ('ok  ' if ok else 'FAIL', name, got, want))
             bad += not ok
-        # a positional override is reported, never passed silently
         f = pathlib.Path(d) / 'm.sv'
         f.write_text(child + 'module p #(parameter EN = 1) (); c #(1) u (.a(1\'b0)); endmodule\n')
         errs, unres = param_audit(module_table([f]), ['p'])
@@ -355,34 +299,18 @@ def main():
     args = [a for a in sys.argv[1:]]
     if '--selftest' in args:
         return selftest()
-    # Anchored to the tool, not to the caller's cwd -- the reason check_route_pairs.py states
-    # for the same choice: a relative root made a check read whatever happened to be in the
-    # caller's directory, which is not the tree under test, and a check that only works from
-    # one directory is a check that does not get run.
     root = pathlib.Path(__file__).resolve().parent.parent
     if args and not args[0].startswith('--'):
         p = pathlib.Path(args[0])
         if p.is_dir(): root = p.resolve(); args = args[1:]
     allf = '--all' in args
     args = [a for a in args if not a.startswith('--')]
-    # THE WHOLE SOURCE TREE IS THE DEFAULT, and that is a correction rather than a
-    # preference: the default used to be the top level alone, while
-    # tests/pc9821/tb_pc9821_artic_watch.sv:17 "is two named ports in one file" says the
-    # pc9821_system -> pc9821_perf_msg
-    # `.dbg_artic_hi(artic_hi)` hop "is checked by tools/check_port_lists.py" -- and in
-    # pc9821_system.sv, which the old default never read. A cited check that does not run
-    # is the defect class this round is about, so the tool now audits what its citations
-    # say it audits; a named FILE still narrows it for a single-file fix.
     if allf or not args:
         targets = sorted(set(list(root.glob('src/**/*.sv')) + list(root.glob('src/**/*.v')) +
                              list(root.glob('*.sv'))))
     else:
         targets = [pathlib.Path(a) for a in args]
 
-    # A NAMED TARGET THAT DOES NOT EXIST IS A FAILURE, NOT A PASS. This loop used to
-    # `continue` past a missing file and then print PASS with len(targets), so
-    # `check_port_lists.py no-such-file.sv` reported "PASS ... (1 file(s))" having audited
-    # nothing, and a typo in a filename read as a clean bill of health.
     missing = [str(t) for t in targets if not t.exists()]
     if missing:
         for m in missing:
@@ -393,7 +321,7 @@ def main():
     total = 0
     audited = 0
     for t in targets:
-        if 'z486/' in str(t): continue          # a pinned submodule, not ours to police
+        if 'z486/' in str(t): continue
         errs, unres = audit(root, t, verbose=allf or len(targets) == 1)
         audited += 1
         for mod, inst, port, dfile in errs:
@@ -417,12 +345,8 @@ def main():
               % total)
         return 1
     if not audited:
-        # Every target was skipped, so a PASS here would be a claim about work that did not
-        # happen. Refuse a verdict instead of giving a meaningless one.
         print("PORT LIST CHECK: FAIL - every target was skipped, so nothing was audited")
         return 1
-    # Count what was AUDITED, not what was asked for: the two differ whenever a target is
-    # skipped, and the number in a PASS line is a claim about work that was done.
     print("PORT LIST CHECK: PASS - no instantiation leaves an input undriven or drops a "
           "same-name parameter (%d file(s))" % audited)
     return 0

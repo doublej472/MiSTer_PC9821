@@ -2,36 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDD_MOUNT_RESET: a MOUNT SURVIVES THE CORE RESET - the flow (mount an image in the OSD while the machine runs, then select Reset in the OSD) leaves the image mounted: present is still asserted and the medium's sector bytes still come out through the real shared block adapter after the reset releases, because the parsed container/geometry and the slots' metadata live in a power-on-only domain while only the transfer/FSM state resets; a reset that lands IN the header walk re-arms and re-runs that walk instead of losing the mount (its img_mounted pulse already fired and the framework never re-pulses it), and the HDD slot's latched metadata (mounted/readonly/capacity) survives the same reset; the medium's WRITE-PROTECT survives with it (NP2kai sets fdd->protect once at the mount, diskimage/fd/fdd_d88.c:306), from a read-only file and from a D88 header protect bit (0x1A bit 4) on a writable file, across both an OSD Reset and a Load BIOS ROM (cpu_run low), with an unprotected writable D88 reading 0 as the control. FAIL-FIRST: the pre-change tree reset present and st with the walk's mount already consumed, so the post-reset request never answered and the guest boots to BASIC.
-//
-// WHY THE MOUNT MUST SURVIVE WITHOUT A SECOND PULSE. hps_io pulses `img_mounted` from one
-// place only - the HPS's "notify image selection" transaction (sys/hps_io.sv:490 in the
-// `'h1c` handler, cleared at every transaction end by :318) - and the OSD Reset is a STATUS
-// bit (the `'h1e` handler), so the framework does NOT re-announce an already-mounted image
-// when the user resets. The core must therefore keep the mount itself. This bench never
-// re-pulses either, so an implementation that needs the pulse to repeat cannot pass.
-//
-// WHY THE ARMS MOUNT WHILE RUNNING. The companion bench (tb_pc9821_fdd_mount_hold) covers
-// the OTHER order - the pulse arriving while the module is held, which the `mnt_req` latch
-// already fixes - and its harness note records the trap: a bench that mounts at the wrong
-// moment hides the class. The user's flow is mount-THEN-reset, so every arm here takes the
-// mount at a running point and the variable is only when (or whether) the reset lands.
-//
-// REFERENCES (external). The reset is the OSD's own: z486_mister's `reset_req = buttons[1] |
-// status[0] | disk_change_reset` and CONF_STR's "T[0],Reset" both feed the synchroniser whose
-// `reset_sync_r[2]` is pc9821_system's `reset`, and pc9821_system wires the floppy medium's
-// reset as `reset || !cpu_run` (the `!cpu_run` half is fdd_mount_hold's business, not this
-// bench's for the mount itself - cpu_run stays HIGH across an OSD reset because the firmware
-// pack is still loaded; R5/R6 drop it for the Load BIOS ROM case of the write-protect). The D88 layout and the sector walk are the ones tb_pc9821_fdd_media_d88 pins
-// against NP2kai's own readers; this bench reuses that minimal image so the mount's RESULT is
-// checked (present AND the medium's bytes), not just a flag. The HDD slot arm pins
-// pc9821_block_share's slot metadata (its a_mounted/a_readonly/a_capacity outputs), the
-// values pc9821_ata reads continuously through `mounted`/`capacity`.
-//
 // ==== DUT ====
-// The real pair: pc9821_fdd_media + the shared block adapter, exactly as pc9821_system wires
-// them (the medium's reset is `reset || !cpu_run`, the adapter's is `!reset`), with the host
-// side a model of the MiSTer block reader (sd_ack held for the transfer, one 16-bit word per
-// clk at sd_buff_addr, (sd_blk_cnt+1) sectors per handshake).
 `define IMGMAX 1310720
 
 module tb_pc9821_fdd_mount_reset;
@@ -41,10 +12,8 @@ module tb_pc9821_fdd_mount_reset;
   reg reset = 1;
 
   // ==== the image: a synthetic D88 laid out byte by byte ====
-  // 0x2B0 header, then track 0 with two sectors (R=1 and R=2, both 1024 B). fd_size is the
-  // exact end of track 0. The same construction tb_pc9821_fdd_mount_hold uses.
-  localparam integer T0_OFF = 688;                                    // 0x2B0
-  localparam integer IMG_BYTES = T0_OFF + 16 + 1024 + 16 + 1024;       // 2768
+  localparam integer T0_OFF = 688;
+  localparam integer IMG_BYTES = T0_OFF + 16 + 1024 + 16 + 1024;
 
   reg [7:0] img [0:`IMGMAX-1];
 
@@ -56,8 +25,8 @@ module tb_pc9821_fdd_mount_reset;
     integer t, j;
     begin
       for (j = 0; j < 688; j = j + 1) img[j] = 8'h00;
-      img[8'h1B] = 8'h20;                     // fd_type: DISKTYPE_2HD (major 2)
-      img[8'h1C] = IMG_BYTES[7:0];            // fd_size, little-endian 32-bit
+      img[8'h1B] = 8'h20;
+      img[8'h1C] = IMG_BYTES[7:0];
       img[8'h1D] = IMG_BYTES[15:8];
       img[8'h1E] = IMG_BYTES[23:16];
       img[8'h1F] = IMG_BYTES[31:24];
@@ -67,7 +36,7 @@ module tb_pc9821_fdd_mount_reset;
         img[8'h20 + 4*t + 2] = 8'h00;
         img[8'h20 + 4*t + 3] = 8'h00;
       end
-      img[8'h20 + 0] = T0_OFF[7:0];           // track 0 -> 0x2B0
+      img[8'h20 + 0] = T0_OFF[7:0];
       img[8'h20 + 1] = T0_OFF[15:8];
     end
   endtask
@@ -133,8 +102,6 @@ module tb_pc9821_fdd_mount_reset;
         wtotal <= ({7'd0, sd_blk_cnt} + 13'd1) * 13'd256 - 13'd1;
       end
     end else begin
-      // The LAST word needs its own cycle with the handshake still up - dropping sd_ack on
-      // the same edge would cancel the presentation before the adapter ever saw the word.
       sd_buff_wr   <= 1'b1;
       sd_buff_addr <= widx;
       sd_buff_dout <= img_word(hlba + {19'd0, widx[12:8]}, widx[7:0]);
@@ -164,27 +131,18 @@ module tb_pc9821_fdd_mount_reset;
 
   wire        blk_rd, blk_busy, blk_done, blk_slot;
 
-  wire        blk_error;   // the adapter's completion verdict (pc9821_fdd_media's blk_err)
+  wire        blk_error;
   wire [15:0] blk_lba;
   wire        blk_fill_we;
   wire [ 7:0] blk_fill_addr;
   wire [15:0] blk_fill_data;
   wire [31:0] dbg_hps_cycles;
 
-  // The HDD slot's mount, for the metadata arm (R4): its pulse latches a_mounted /
-  // a_readonly / a_capacity in the shared adapter, which is what pc9821_ata reads.
   reg        a_img_mounted = 0;
   reg [63:0] a_img_size = 0;
   wire       a_mounted, a_readonly;
   wire [31:0] a_capacity;
 
-  // THE INTEGRATION'S OWN RESET TERM, with cpu_run pinned HIGH: an OSD reset asserts
-  // `reset` while the firmware pack stays loaded (pc9821_system wires
-  // `.reset(reset || !cpu_run)` into the medium and `.rst_n(!reset)` into the adapter).
-  // R5/R6 drop cpu_run (Load BIOS ROM: the pack is reloaded, pc9821_system holds the medium
-  // in `reset || !cpu_run` while `reset` itself stays low), and R6 mounts a writable file whose
-  // D88 header carries the protect bit, so both the mount's read-only flag and the medium's
-  // read-only file attribute are variables, not constants.
   reg cpu_run = 1'b1;
   reg img_ro  = 1'b1;
 
@@ -204,13 +162,11 @@ module tb_pc9821_fdd_mount_reset;
   );
 
   pc9821_block_share share (
-      // Slot D (the second hard disk): unmounted; every disk request is for slot A.
 
 
 
 
       .clk(clk), .rst_n(!reset),
-      // slot 0: the hard disk - only its metadata is exercised (R4)
       .a_img_mounted(a_img_mounted), .a_img_readonly(1'b0), .a_img_size(a_img_size),
       .a_mounted(a_mounted), .a_readonly(a_readonly), .a_capacity(a_capacity),
       .a_req_read(1'b0), .a_req_write(1'b0), .a_req_lba(32'd0),
@@ -219,7 +175,6 @@ module tb_pc9821_fdd_mount_reset;
       .a_buf_rd_addr(), .a_buf_rd_data(16'd0),
       .a_sd_lba(), .a_sd_blk_cnt(), .a_sd_rd(), .a_sd_wr(), .a_sd_ack(1'b0),
       .a_sd_buff_din(),
-      // slot 1: the first floppy
       .b_img_mounted(img_mounted), .b_img_readonly(img_ro), .b_img_size(img_size),
       .b_req_read(blk_rd), .b_req_lba(blk_lba), .b_req_slot(blk_slot),
       .b_req_done(blk_done), .b_req_error(blk_error),
@@ -227,7 +182,6 @@ module tb_pc9821_fdd_mount_reset;
       .b_buf_we(blk_fill_we), .b_buf_addr(blk_fill_addr), .b_buf_data(blk_fill_data),
       .b_sd_lba(sd_lba), .b_sd_blk_cnt(sd_blk_cnt), .b_sd_rd(sd_rd), .b_sd_wr(sd_wr),
       .b_sd_ack(sd_ack), .b_sd_buff_din(sd_buff_din),
-      // slot 2: the second floppy - nothing mounted
       .c_img_mounted(1'b0), .c_img_readonly(1'b1), .c_img_size(64'd0),
       .c_sd_lba(), .c_sd_blk_cnt(), .c_sd_rd(), .c_sd_wr(), .c_sd_ack(1'b0),
       .c_sd_buff_din(),
@@ -250,8 +204,6 @@ module tb_pc9821_fdd_mount_reset;
     end
   endtask
 
-  // One mount pulse with the module in whatever state the caller left it, then let the
-  // header walk finish.
   task automatic pulse_mount(input [63:0] size);
     begin
       img_size = size;
@@ -262,8 +214,6 @@ module tb_pc9821_fdd_mount_reset;
     end
   endtask
 
-  // THE OSD RESET, modelled at the terms the integration drives: `reset` asserted for a
-  // span while cpu_run stays high (the firmware pack is still loaded), then released.
   task automatic osd_reset(input integer hold_cycles);
     begin
       @(negedge clk); reset = 1;
@@ -273,9 +223,6 @@ module tb_pc9821_fdd_mount_reset;
     end
   endtask
 
-  // LOAD BIOS ROM, modelled at the same terms: cpu_run drops for the pack download while
-  // `reset` stays low (pc9821_system's medium reset is `reset || !cpu_run`; the adapter's
-  // rst_n is `!reset` alone, so it keeps running).
   task automatic rom_reload(input integer hold_cycles);
     begin
       @(negedge clk); cpu_run = 1'b0;
@@ -285,7 +232,6 @@ module tb_pc9821_fdd_mount_reset;
     end
   endtask
 
-  // One request; then wait for the answer level.
   task automatic do_req(input integer hdr, input [7:0] c, hh, r, nn, idx);
     begin
       n = 0;
@@ -311,8 +257,6 @@ module tb_pc9821_fdd_mount_reset;
     end
   endtask
 
-  // Drain until the module is idle again. NOT `while (rdy)`: a block fetch in flight drops
-  // rdy for hundreds of cycles mid-sector, which is the transfer PAUSING, not finishing.
   task automatic drain_bytes(input integer maxb);
     begin
       n = 0;
@@ -353,7 +297,6 @@ module tb_pc9821_fdd_mount_reset;
     end
   endtask
 
-  // The whole arm: one sector must come out of the medium byte-exact.
   task automatic expect_sector(input [7:0] r, input [8*72-1:0] what);
     begin
       do_req(0, 8'h00, 8'h00, r, 8'h03, 8'h00);
@@ -372,20 +315,12 @@ module tb_pc9821_fdd_mount_reset;
 
     build_d88;
 
-    // ---------------- R0: CONTROL - a mount while running, then a read -----------------
-    // No reset anywhere in this arm: if it fails the harness is broken, not the DUT.
     pulse_mount(IMG_BYTES);
     $display("PROBE R0 present after a mount while running (CONTROL): %0d", present[0]);
     expect_present("R0 the control mount did not take (the harness is broken, not the DUT)");
     expecti(writeprotect, 1, "R0 the medium is write-protected");
     expect_sector(8'h01, "R0 the control read did not return the sector");
 
-    // ---------------- R1: THE OWNER'S FLOW - mount while running, then OSD Reset -------
-    // The image is mounted and READABLE first (so the arm cannot fail for a pre-existing
-    // reason), then the OSD reset lands with cpu_run still high. The bench never re-pulses
-    // img_mounted - hps_io will not either. PRE-CHANGE: present drops to 0 in the reset
-    // branch and st goes ST_NONE with the walk's mount already consumed, so the post-reset
-    // request never answers and the guest finds no floppy.
     expect_sector(8'h02, "R1 the pre-reset read did not return the sector");
     $display("PROBE R1 present before the OSD reset: %0d", present[0]);
     osd_reset(50);
@@ -398,25 +333,17 @@ module tb_pc9821_fdd_mount_reset;
     expecti(writeprotect, 1, "R1X the OSD reset cleared the write-protect of a read-only medium");
     expect_sector(8'h01, "R1 the medium stopped answering after the OSD reset");
 
-    // ---------------- R2: RESET DURING THE HEADER WALK --------------------------------
-    // A remount, with the reset landing ten cycles into the walk: the pulse is consumed by
-    // walk_en at the walk's start, so an aborted walk that is not re-armed loses the mount
-    // for good (no pulse will ever come again). PRE-CHANGE: present stays 0 forever.
     img_size = IMG_BYTES;
     @(negedge clk); img_mounted = 1;
     @(posedge clk);
     @(negedge clk); img_mounted = 0;
-    repeat (10) @(negedge clk);           // the walk is now streaming its header
+    repeat (10) @(negedge clk);
     osd_reset(50);
-    repeat (4000) @(negedge clk);         // the re-armed walk has time to finish
+    repeat (4000) @(negedge clk);
     $display("PROBE R2 present after a reset inside the header walk: %0d", present[0]);
     expect_present("R2 a reset inside the header walk lost the mount");
     expect_sector(8'h01, "R2 the medium stopped answering after the aborted walk");
 
-    // ---------------- R3: RESET MID-TRANSFER ------------------------------------------
-    // A sector read is streaming when the reset lands. The transfer itself is allowed to
-    // die (the whole machine resets, the FDC abandons the command) but the PARSE must not:
-    // the next request is served from the surviving geometry.
     do_req(0, 8'h00, 8'h00, 8'h02, 8'h03, 8'h00);
     n = 0;
     while ((nget < 100) && !err && (n < 200000)) begin
@@ -435,11 +362,6 @@ module tb_pc9821_fdd_mount_reset;
     expect_present("R3 a reset mid-transfer unmounted the image");
     expect_sector(8'h02, "R3 the medium stopped answering after the aborted transfer");
 
-    // ---------------- R4: THE HDD SLOT'S METADATA SURVIVES THE SAME RESET -------------
-    // pc9821_block_share latches each slot's mounted/readonly/capacity and pc9821_ata reads
-    // those values continuously; they must not be cleared by the core reset either (the
-    // mount pulse for slot 0 already fired and the adapter's engine deliberately keeps its
-    // own mount state across rst_n). A 32 MiB image is 65536 sectors.
     a_img_size = 64'd33_554_432;
     @(negedge clk); a_img_mounted = 1;
     @(posedge clk);
@@ -455,20 +377,12 @@ module tb_pc9821_fdd_mount_reset;
     expecti(a_readonly, 0,      "R4 the OSD reset cleared the HDD slot's readonly");
     expecti(a_capacity, 65536,  "R4 the OSD reset cleared the HDD slot's capacity");
 
-    // ---------------- R5: LOAD BIOS ROM KEEPS A READ-ONLY FILE'S WRITE-PROTECT ---------
-    // The same read-only mount, then cpu_run low with `reset` low (the pack reload). The
-    // protect state is the medium's (fdd_d88.c:306 above), not the CPU's.
     rom_reload(50);
     $display("PROBE R5 present/writeprotect after Load BIOS ROM: %0d / %0d", present[0], writeprotect);
     expect_present("R5 Load BIOS ROM unmounted the image");
     expecti(writeprotect, 1, "R5 Load BIOS ROM cleared the write-protect of a read-only medium");
     expect_sector(8'h01, "R5 the medium stopped answering after Load BIOS ROM");
 
-    // ---------------- R6: THE D88 HEADER'S PROTECT BIT, ON A WRITABLE FILE -------------
-    // CONTROL first: a writable file with header byte 0x1A = 0 parses unprotected, so a
-    // writeprotect stuck at 1 cannot pass the arm. Then byte 0x1A = 0x10 (bit 4, NP2kai
-    // fdd_head_d88.h "UINT8 protect; // Write Protect bit:4") must protect it from the parse
-    // and keep it across both an OSD Reset and a Load BIOS ROM.
     img_ro = 1'b0;
     pulse_mount(IMG_BYTES);
     expect_present("R6 the writable control mount did not take");
@@ -495,8 +409,6 @@ module tb_pc9821_fdd_mount_reset;
     else $fatal(1, "TB_PC9821_FDD_MOUNT_RESET: FAIL (%0d errors)", fails);
   end
 
-  // In-bench watchdog: every wait here is cycle-bounded, so this only fires if the
-  // DUT stops responding altogether.
   initial begin
     #400_000_000;
     $fatal(1, "TB_PC9821_FDD_MOUNT_RESET: TIMEOUT (no verdict reached)");

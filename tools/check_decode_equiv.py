@@ -57,16 +57,6 @@ FILES = {
 }
 ADDR_RE = re.compile(r"\b(cpu_addr|d_addr|route_addr)\b")
 
-# Mutations of the NEW (shipped) text.  Each must make the tool report a mismatch.
-#   ide_rom_bit13   an error this check caught in a rewrite: the 8 KiB option-ROM window kept only
-#                   bits [15:14] (=10), i.e. it also claimed 0xDC000-0xDFFFF.
-#   absent_half     an error this check caught in a rewrite: the absent-ROM area's half-block escape
-#                   (block D with bit 15 clear) was dropped, so 0xD0000-0xD7FFF went
-#                   missing.
-#   s16m_ge         a `<`/`<=`-class slip: the 15-16 MiB mirror's `>= 8'hFA` became
-#                   `> 8'hFA`, dropping 0xFA0000-0xFAFFFF.
-#   fw_high_bit15   the top-of-4G ROM alias lost its bit-15 term, so it leaked the
-#                   0xFFFF0000-0xFFFF7FFF half that must NOT match.
 PLANTS = {
     "ide_rom_bit13": ("d_addr[15:13] == 3'b100", "d_addr[15:14] == 2'b10"),
     "absent_half": ("(!d_addr[16] || !d_addr[15])", "(!d_addr[16] || d_addr[15])"),
@@ -74,8 +64,6 @@ PLANTS = {
     "fw_high_bit15": ("&d_addr[31:15]", "&d_addr[31:16]"),
 }
 
-# Remove Verilog based literals (32'h0008_0000, 3'b100, 2'd1) before tokenising identifiers -- a
-# bare `\d+` must NOT be stripped, or `sys16m_en` tokenises as `sys` + `m_en`.
 NUM_RE = re.compile(r"\d+\s*'\s*[sS]?[bBoOdDhH]\s*[0-9a-fA-FxXzZ?_]+")
 ID_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DECL_RE = re.compile(
@@ -125,7 +113,6 @@ def roundtrip_ok(text, sig, expr):
     for kw in ("wire", "assign"):
         if "%s %s = %s;" % (kw, sig, expr) in flat:
             return True
-    # a ranged declaration (`wire [W-1:0] sig = ...`), which DECL_RE also accepts
     return re.search(r"wire \[[^\]]*\] ?%s = %s;" % (re.escape(sig), re.escape(expr)), flat) is not None
 
 
@@ -210,8 +197,6 @@ MODULE_NAMES = {
 EQUIV_DONE_RE = re.compile(r"Equivalence successfully proven")
 EQUIV_COUNT_RE = re.compile(
     r"Found (\d+) \$equiv cells in equiv:\s*\n\s*Of those cells (\d+) are proven and (\d+) are unproven")
-# yosys stamps every run with its own wall clock, so strip those lines: the committed logs
-# are evidence, and evidence that changes on every run is not diffable.
 VOLATILE_LOG_RE = re.compile(r"Logfile hash:|^Time spent:|^End of script\.")
 
 
@@ -280,7 +265,6 @@ def run_whole_module(key, old_text, new_text, workdir):
             m = EQUIV_COUNT_RE.search(log)
             return "EQUIVALENT", ("%s/%s $equiv cells proven" % (m.group(2), m.group(1))
                                   if m else "equivalence proven")
-        # control: the unchanged source against itself, to attribute the failure
         ctrl = flow(os.path.basename(paths["gold"]), os.path.basename(paths["gold"]), gm, gm)
         with open(os.path.join(logdir, "%s_control.log" % key), "w") as f:
             f.write(sanitize_log(ctrl))
@@ -349,7 +333,6 @@ def main():
             sys.exit("check_decode_equiv: unknown plant %r (see --list-plants)" % p)
 
     os.makedirs(args.workdir, exist_ok=True)
-    # The shipped tree must be the revision we prove about.
     for path in FILES.values():
         d = subprocess.run(["git", "diff", "--quiet", args.new, "--", path], cwd=REPO).returncode
         if d != 0:
@@ -379,7 +362,6 @@ def main():
             with open(sv, "w") as f:
                 f.write(emit_module(pred))
             status, witness, log = run_proof(sv, pred, args.workdir)
-            # Raw logs for the proof runs; for a plant run only the mismatch is evidence.
             if tag == "clean" or status == "MISMATCH":
                 with open(os.path.join(args.workdir, "%s_%s.log" % (tag, pred["label"])), "w") as f:
                     f.write(sanitize_log(log))
@@ -424,7 +406,6 @@ def main():
     old_texts = {k: git_show(args.old, p) for k, p in FILES.items()}
     new_texts = {k: git_show(args.new, p) for k, p in FILES.items()}
 
-    # ---- completeness: no changed statement may lie outside a discovered declaration
     names = set()
     for pr in clean_preds:
         names.add(pr["label"])
@@ -448,7 +429,6 @@ def main():
                 print("      one residual is a prefix of the other")
     print("  => the revisions' only code difference is those %d declarations" % len(names))
 
-    # ---- second method: whole-module structural equivalence, where yosys can do it
     print("\n== whole-module structural equivalence (yosys equiv_make/equiv_simple/equiv_induct)")
     wm_ok = True
     for key in FILES:

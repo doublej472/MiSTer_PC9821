@@ -1,12 +1,3 @@
-// Test harness: the three text-video modules composed with the port list the unit
-// benches already drive (pc9821_gdc_text was split into pc9821_crtc +
-// pc9821_gdc2 + pc9821_cg). The core instantiates the three directly in
-// pc9821_system; this file exists only so a bench keeps one DUT with one clock,
-// exactly as it had before the split. It is TEST-ONLY and is not part of the
-// shipped design.
-//
-// The legacy clk_vid/rst_n_vid ports are gone: there is one clock (clk_sys) gated
-// by pixel_ce, so a bench drives pixel_ce where it drove clk_vid_ce.
 `default_nettype none
 
 module pc9821_gdc_text_dut (
@@ -25,15 +16,8 @@ module pc9821_gdc_text_dut (
     input  wire        tram_cpu_we,
     output wire [ 7:0] tram_cpu_dout,
 
-    // The ONE OSD hardware-switch field (the `P1` DIP Switch page), passed straight through
-    // to pc9821_crtc as a LIST POSITION: in the core it is status[42:40], and a bench that
-    // does not drive it leaves it at entry 0 - the measured machine. The base memory
-    // (0xA3FEA bits 2:0) is hardcoded to 640 KB inside pc9821_crtc, not passed through.
     input wire [2:0] cfg_fdd_mode,
 
-    // The OSD Machine field (P1O[31:28], a LIST POSITION) for the software-DIP record's
-    // model table: 0 = Xe10, 1 = Xe. Undriven = 0 = the measured machine, the same
-    // convention as the two fields above.
     input wire [3:0] bios_set,
 
     input wire [17:0] font_ld_addr,
@@ -64,8 +48,6 @@ module pc9821_gdc_text_dut (
     output wire gfx_access_page,
     output wire gfx_disp,
     output wire [15:0] gfx_line_addr,
-    // The PACKED walk's own page bit (SCROLL start word bit 14): the 256-colour
-    // scanout's flip register (pc9821_gdc2's gfx_walk_page).
     output wire gfx_walk_page,
     output wire gfx_egc_gate,
 
@@ -122,22 +104,20 @@ module pc9821_gdc_text_dut (
   wire [9:0]  crtc_o_htotal;
   wire [9:0]  crtc_o_vtotal;
   wire [5:0]  crtc_o_vbp;
-  wire        gfx_grph_on;   // START && the window, the compositor's enable; benches read it hierarchically
-  wire        gfx_win_off;   // the slave SYNC window gate; benches read it hierarchically
+  wire        gfx_grph_on;
+  wire        gfx_win_off;
   wire        crtc_o_frame_end, crtc_o_cfg_snap, crtc_o_cfg_pending, crtc_o_display_page;
   wire        crtc_o_stat_blank, crtc_o_stat_vsync;
   wire [7:0]  crtc_io_dout, cg_io_dout, gdc2_io_dout;
-  // The PEGC palette-write port and view select,
-  // parked: this bench drives the I/O ports, not the palette's write port.
   wire        pal256_wr_en;
   wire  [7:0] pal256_wr_idx, pal256_wr_data;
   wire  [1:0] pal256_wr_chan;
   wire        gfx_pegc_256;
-  wire [10:0] gdc_ff2_state;   // [7]/[8] are the GDC clock bits pc9821_gdc2's gdc_5m takes
+  wire [10:0] gdc_ff2_state;
 
   pc9821_crtc u_crtc (
-      .crt31k(1'b0),   // 0x09A8 bit 0 clear: the 24 kHz monitor range
-      .gfx_win_on(gfx_grph_on),   // as pc9821_system wires it
+      .crt31k(1'b0),
+      .gfx_win_on(gfx_grph_on),
       .cfg_fdd_mode(cfg_fdd_mode),
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .rst_n_vid(rst_n_sys), .pixel_ce(pixel_ce),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(crtc_io_dout),
@@ -174,12 +154,28 @@ module pc9821_gdc_text_dut (
       .pal_wr_chan(pal_wr_chan), .pal_wr_data(pal_wr_data),
     .pal256_wr_en(pal256_wr_en), .pal256_wr_idx(pal256_wr_idx),
     .pal256_wr_chan(pal256_wr_chan), .pal256_wr_data(pal256_wr_data),
+    .pal256_rd_q(pal256_rd_q),
     .gfx_pegc_256(gfx_pegc_256), .gdc_ff2_state(gdc_ff2_state),
       .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
   );
+  wire [23:0] pal256_rd_q;
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_gfx_palette u_pal256 (
+      .clk(clk_sys), .idx(8'd0), .mode16(1'b0), .dig(32'd0),
+      .we(1'b0), .widx(4'd0), .wchan(2'd0), .wdata(4'd0), .colour(),
+      .p256_we(pal256_wr_en), .p256_widx(pal256_wr_idx),
+      .p256_wchan(pal256_wr_chan), .p256_wdata(pal256_wr_data),
+      .idx256(8'd0), .colour256(), .p256_rdata(pal256_rd_q));
+  /* verilator lint_on PINCONNECTEMPTY */
 
+  // A bench may answer the graphics GDC's draw visits by setting gdc2_mem_ack_en (writes only);
+  // by default a draw holds its first visit.
+  reg  gdc2_mem_ack_en = 1'b0;
+  wire gdc2_mem_valid;
   pc9821_gdc2 u_gdc2 (
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(pixel_ce),
+      .mem_valid(gdc2_mem_valid), .mem_ready(gdc2_mem_valid && gdc2_mem_ack_en),
+      .mem_resp(1'b0), .mem_rdata(32'd0),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(gdc2_io_dout),
       .frame_end(crtc_o_frame_end), .cfg_snap(crtc_o_cfg_snap),
       .cfg_pending(crtc_o_cfg_pending),
@@ -189,7 +185,7 @@ module pc9821_gdc_text_dut (
       .gfx_line_addr(gfx_line_addr), .gfx_walk_page(gfx_walk_page),
       .gfx_disp(gfx_disp), .gfx_win_off(gfx_win_off),
       .gfx_grph_on(gfx_grph_on), .pegc_256(gfx_pegc_256),
-      .gdc_5m(gdc_ff2_state[7] && gdc_ff2_state[8])   // as pc9821_system wires it
+      .gdc_5m(gdc_ff2_state[7] && gdc_ff2_state[8])
   );
 
   pc9821_cg u_cg (

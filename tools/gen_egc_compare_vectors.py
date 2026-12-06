@@ -48,10 +48,8 @@ OUT = ROOT / "tests" / "pc9821" / "egc_xe10_vectors.svh"
 
 GROUPS = ("EGCALL", "EGCREAD", "EGCQUIRK", "EGCWRITE", "EGCROP", "EGCSHFT")
 
-# The compare model the CSVs pin (see pc9821_egc.sv's resp_word block): the read returns, one bit
-# per pixel of the unit, the AND over the ACCESS-enabled planes of (plane data == the retained FG
-# colour's bit for that plane). A disabled plane is all-ones (don't care), and a unit with no
-# enabled plane is all-ones.
+# Compare model the CSVs pin: each read bit is the AND over the ACCESS-enabled planes of (plane data == the retained FG colour's bit);
+# a disabled plane is all-ones, and so is a unit with no enabled plane.
 def mask_of(data, fg, access, width=16):
     all_ones = (1 << width) - 1
     out = all_ones
@@ -106,7 +104,7 @@ def read_capture(side):
                 continue
             fields = [v.strip() for v in line.split(",")]
             if not header_seen:
-                header_seen = True          # the column-name line
+                header_seen = True
                 continue
             row = Row(grp, fields)
             rows.setdefault(row.id, []).append(row)
@@ -115,15 +113,13 @@ def read_capture(side):
 
 class Vectors:
     def __init__(self):
-        self.cmp = []       # compare-read replay vectors
-        self.free = []      # ids whose stimulus has a free parameter
-        self.covered = {}   # id -> family
-        self.ck = []        # colour-key WRITE vectors: (id, src quad, mask, dst quad, data, off, fg)
+        self.cmp = []
+        self.free = []
+        self.covered = {}
+        self.ck = []
 
     def add(self, family, row, data, fg, access, plane, byte_op, lane, offset):
         exp = row.exp[0]
-        # A byte unit compares the byte at the unit's own lane, so a byte vector's data quad is the
-        # plane word with the pattern in THAT lane's byte (the generator shifts it in).
         d = tuple((w >> (8 * lane)) & 0xFF for w in data) if byte_op else data
         if mask_of(d, fg, access, 8 if byte_op else 16) != exp:
             raise SystemExit(
@@ -193,10 +189,6 @@ def build(xe10, mister):
     def mi(rid):
         return mister.get(rid, [None])[0]
 
-    # ---- family 1: the "ramp" - a 16-pixel colour ramp read back with one key (B08_CMP_x,
-    # RD10_RAMP_x, CK00_x_MASK). The key is the row's own hex index; the reconstruction is then
-    # checked against CK00_*_SRC (the suite's own read-back of the plane it compares) and against
-    # the MiSTer column, whose pre-fix read path returns that stored plane.
     ramp_sets = []
     for prefix, n in (("B08_CMP_", 16), ("RD10_RAMP_", 16)):
         got = {}
@@ -232,9 +224,6 @@ def build(xe10, mister):
             raise SystemExit(f"CK00_{key:X}_MASK is not the ramp's colour-{key:X} pixel")
         v.add("ramp", row, ramp_quad, key, 0, 0, False, 0, 0x100)
 
-    # ---- family 2: the shared quad (35DF,D010,67D9,4912; FG colour 5) - RD11_MIX_x (the key
-    # walks all 16 colours), RD13_RPL_x, RD14_AP_x, RD20_AM_x (the key is the plane-enable
-    # register), RD17_M_x (the key is the row's index) and RD21.
     quad_rows = [(xe(f"RD11_MIX_{k:X}"), k) for k in range(16)]
     quad_rows += [(xe(f"RD13_RPL_{k}"), 5) for k in range(4)]
     quad_rows += [(xe(f"RD14_AP_{k}"), 5) for k in range(4)]
@@ -253,11 +242,6 @@ def build(xe10, mister):
     for row, fg in am_rows:
         v.add("quad", row, quad, fg, int(row.id[-1], 16), 0, False, 0, 0x200)
 
-    # ---- family 3: the byte compare (RD15_A{a}_{L,H}_K{k}, 128 rows). Byte lane 0 of the ramp
-    # word holds colours 0..7 and lane 1 colours 8..15 (the ramp's own layout), the key is the row
-    # index, and the aperture a is both the addressed window plane and the read-plane selector.
-    # The four apertures must all give the same answer - the CSV's own
-    # "compare-independent-of-aperture".
     low = tuple(p & 0xFF for p in ramp_quad)
     high = tuple((p >> 8) & 0xFF for p in ramp_quad)
     for a in range(4):
@@ -271,9 +255,6 @@ def build(xe10, mister):
                     raise SystemExit(f"{row.id}: the pre-fix core read {wit.act[0]:02X}, but the "
                                      f"ramp's plane {a} byte at lane {lane} is {data[a]:02X}")
 
-    # ---- family 4: FREE-parameter rows. The CSV fixes only the result, not the pattern:
-    # RD12_RALL is "every pixel matches" (so the plane holds one colour everywhere and the key is
-    # that colour), RD12_NONE is its complement, and RD16_SEQ0/1 are two consecutive compares.
     uniform0 = (0x0000, 0x0000, 0x0000, 0x0000)
     v.add("free", xe("RD12_ALL"), uniform0, 0x0, 0, 0, False, 0, 0x300)
     v.free.append("RD12_ALL")
@@ -285,7 +266,6 @@ def build(xe10, mister):
     v.add("free", xe("RD16_SEQ1"), even_odd, 0x1, 0, 0, False, 0, 0x300)
     v.free.append("RD16_SEQ1")
 
-    # ---- family 5: the colour-key WRITE (CK00_*_DST / CK01_*_DST) and CK01's five mask rows.
     ck_write(xe10, mister, v)
     ck01_mask(xe10, v)
 
@@ -344,15 +324,11 @@ def ck_write(xe10, mister, v):
         pred = tuple((src[p] & ~mask) | (data[p] & mask) for p in range(4))
         if pred != dst:
             raise SystemExit(f"{rid}: the masked-write model gives {pred}, the hardware {dst}")
-        # The capture's ids are the column ids (`CK00_3_DST`, `CK00_3_MASK`), never the
-        # bare row base, so the witness is looked up by its column.
         wit = mister.get(rid + "_DST")
         if wit is None or rid + "_MASK" not in mister:
             raise SystemExit(f"{rid}: the pre-fix core's capture has no {rid}_DST/_MASK row, so "
                              f"the second witness cannot be checked")
         wit = wit[0]
-        # The pre-fix core's own DST came from ITS read value, so the same model must
-        # reproduce it too - the strongest available statement of the sequence.
         wmask = mister[rid + "_MASK"][0].act[0]
         wpred = tuple((src[p] & ~wmask) | (data[p] & wmask) for p in range(4))
         if wpred != tuple(wit.act):
@@ -503,11 +479,6 @@ def emit(v, pat, gate):
     L.append("// row-major: EGCW_EXP[4 * row + plane]\n")
     L.append("localparam [15:0] EGCW_EXP [0:31] = '{")
     L.append(", ".join(f"16'h{q:04X}" for g in gate for q in g[0].exp) + "};\n")
-    # ---- the colour-key WRITE family (CK00_*_DST / CK01_*_DST) ----
-    # The sequence the ROWS replay: seed the region with the SRC quad, compare-read it (the
-    # expected mask is the hardware's own *_MASK column), write that value into 0x04A8 - the
-    # software's "compare mask used as the colour key" - then store EGCK_DATA with the ordinary
-    # masked write and read the region back (the expectation is the hardware's *_DST column).
     L.append(f"localparam int EGCK_NV = {len(v.ck)};\n")
     L.append("// One colour-key write: {0, fg[3:0] 287, id[127:0] at 159..286,\n")
     L.append("//   src plane 3,2,1,0 at 95..158, expected dst plane 3,2,1,0 at 31..94,\n")
@@ -563,7 +534,6 @@ def main():
     xe10 = read_capture("xe10")
     mister = read_capture("mister")
 
-    # A row present in two capture files must agree byte for byte, or the capture is not one run.
     for rid, rows in xe10.items():
         for row in rows[1:]:
             if row.act != rows[0].act or row.status != rows[0].status:

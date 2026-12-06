@@ -2,11 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_DBG_TRIG_IO: The CPU debug instrument's I/O trigger (pc9821_dbg_cpu TRIG_KIND 4, build_profile.py --dbg-trig io:PORT[:VAL]) freezes the instruction trace on the first OUT of VAL to PORT seen on the iobus's last-access latch after ARM_S - not on a match before ARM_S, an OUT of another byte, an OUT to another port, an IN that reads VAL from PORT, or a latch that holds the matching access without a new strobe - and dumps the last 2^TRACE_AW issues ending POST issues after it, followed by ONE trigger record tagged I/O that carries the port, the byte and a match count of 1; the any-byte form (io:PORT) fires on the first OUT of any byte; and the last-occurrence mode (LAST_MS, --dbg-last-ms) re-arms on every match, keeps its capture while the next one records into the other bank (a match inside the POST issues of the previous one restarts the count), dumps nothing while matches come closer together than LAST_MS, and once LAST_MS ms pass without a match dumps the capture of the LAST match - only the issues recorded since that bank was started, oldest first, through a ring wrap when there were more - with a trigger record marked last that counts every match since arming.
-//
-// WHY THIS EXISTS. Capturing the Windows 95 floppy hang (docs/user/dos-windows.md "Windows 95") needs the
-// instructions around one FDC command byte, and the FDC's ports are answered inside the iobus, so neither the PC nor the WRITE trigger can find them. Every expected
-// value below is computed from the STIMULUS (the issues and the latch strobes this bench drove),
-// never from the DUT.
 
 `default_nettype none
 
@@ -15,7 +10,6 @@ module tb_pc9821_dbg_trig_io;
   reg clk = 1'b0;
   always #5 clk = ~clk;
 
-  // the shared bus: only the issue port and the last-access latch move
   reg [15:0] cpu_cs = 16'h0028;
   reg [15:0] cpu_sp = 16'h0, cpu_flags = 16'h0;
   reg issue = 1'b0;
@@ -27,13 +21,8 @@ module tb_pc9821_dbg_trig_io;
   localparam integer NI = 4;
   wire [NI-1:0] lw;
   wire [7:0]    lb [0:NI-1];
-  wire [NI-1:0] acc = lw;            // the UART always takes the byte
+  wire [NI-1:0] acc = lw;
 
-  // F: io:92:0F, the first occurrence, behind a one-second ARM delay (10,000 clocks), POST 5,
-  //    an 8-entry trace
-  // G: io:92 (any byte), POST 0, an 8-entry trace
-  // H: io:92 (any byte), the last occurrence after 50 quiet ms (500 clocks), POST 3
-  // I: the same with 20 quiet ms (200 clocks)
   `define DTIO_PORTS(n) (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(32'h0), .cpu_pe(1'b0), .cpu_vm(1'b0), .cpu_if(1'b0), \
         .cpu_intr(1'b0), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(1'b0), .inta_vec(8'h00), \
         .vsync_irq(1'b0), .io_wr(1'b0), .io_rd(1'b0), .io_addr(16'h0), .imr(8'h0), .irr(8'h0), .isr(8'h0), \
@@ -69,7 +58,6 @@ module tb_pc9821_dbg_trig_io;
     ncap[ci] = ncap[ci] + 1;
   end
 
-  // issue number n carries EIP 0x1000 + n (and SP/FLAGS derived from n): the trace names its issues
   integer iss_n = 0;
   task automatic quiet_bus();
     begin issue = 1'b0; lio_stb = 1'b0; end
@@ -88,7 +76,6 @@ module tb_pc9821_dbg_trig_io;
     integer k;
     begin for (k = 0; k < n; k = k + 1) do_issue(); end
   endtask
-  // one landed access on the latch: a strobe for one cycle, the latch then holds its value
   task automatic lio(input wr, input [15:0] a, input [7:0] d);
     begin
       @(negedge clk); quiet_bus();
@@ -106,8 +93,6 @@ module tb_pc9821_dbg_trig_io;
   function automatic [15:0] f16(input integer d, input integer o);
     f16 = {cap[d][o], cap[d][o+1]};
   endfunction
-  // The capture of DUT d must be: `depth` 0x43 entries naming issues first..first+depth-1 in
-  // order (index 0..depth-1), then one 0x44 record with the given stage byte, address and data.
   task automatic check_dump(input integer d, input string who, input integer depth, input integer first,
                             input [7:0] stage, input [31:0] taddr, input [31:0] tdata);
     integer i, l, ntrc, ntrg, n;
@@ -148,65 +133,58 @@ module tb_pc9821_dbg_trig_io;
   initial begin
     tick(6);
 
-    // ---- 1. the last occurrence (H, I), the any-byte trigger (G), and F before its ARM delay ----
-    // all of it inside F's first second (10,000 clocks)
-    issues(20);                      // issues 0..19
+    issues(20);
     t_g = iss_n;
-    lio(1'b1, 16'h0092, 8'h0F);      // match 1: G freezes (POST 0); F is not armed yet
-    tick(2);                         // (POST 0 freezes the cycle after the trigger)
-    issues(3);                       // 20..22: H/I commit match 1 (bank 0: the last 8 = 15..22)
-    issues(12);                      // 23..34 into bank 1, which wraps
-    lio(1'b1, 16'h0092, 8'h02);      // match 2
-    issues(3);                       // 35..37: H/I commit match 2 (bank 1: 30..37)
+    lio(1'b1, 16'h0092, 8'h0F);
+    tick(2);
+    issues(3);
+    issues(12);
+    lio(1'b1, 16'h0092, 8'h02);
+    issues(3);
     t2 = iss_n;
-    tick(300);                       // 30 ms without a match: I (20 ms) dumps match 2, H (50 ms) waits
+    tick(300);
     if (ncap[2] != 0) fail("H: dumped after 30 ms without a match (its quiet period is 50 ms)");
-    issues(1);                       // 38: the first entry of the restarted bank 0
+    issues(1);
     t3 = iss_n - 1;
-    lio(1'b1, 16'h0092, 8'h03);      // match 3
-    issues(1);                       // 39
-    lio(1'b1, 16'h0092, 8'h04);      // match 4, inside match 3's POST: the count restarts
-    issues(3);                       // 40..42: H commits match 4 (bank 0: 38..42, five entries)
-    issues(2);                       // 43..44: into bank 1, not the capture
-    tick(400);                       // 40 ms after match 4: still nothing
+    lio(1'b1, 16'h0092, 8'h03);
+    issues(1);
+    lio(1'b1, 16'h0092, 8'h04);
+    issues(3);
+    issues(2);
+    tick(400);
     if (ncap[2] != 0) fail("H: dumped 40 ms after the last match (its quiet period is 50 ms)");
-    tick(400);                       // past 50 ms: H dumps match 4
+    tick(400);
     check_dump(2, "H last occurrence (part of a bank)", 5, t3, 8'h45, 32'h0000_0092, 32'h0000_0404);
-    // I dumped match 2 (a full, wrapped bank) and froze: matches 3 and 4 did not disturb it
     check_dump(3, "I last occurrence (full bank)", 8, t2 - 8, 8'h45, 32'h0000_0092, 32'h0000_0202);
-    // G: the 8 issues before the first OUT, then its trigger (match 1, byte 0F)
     check_dump(1, "G any-byte", 8, t_g - 8, 8'h41, 32'h0000_0092, 32'h0000_010F);
     if (ncap[0] != 0) fail("F: the I/O trigger fired before ARM_S seconds");
 
-    // ---- 2. after ARM_S (F): only the exact OUT fires ----
-    tick(10_200);                    // the one-second ARM delay (10,000 clocks) has passed
+    tick(10_200);
     issues(12);
-    lio(1'b1, 16'h0092, 8'h0E);      // another byte
+    lio(1'b1, 16'h0092, 8'h0E);
     issues(2);
-    lio(1'b1, 16'h0090, 8'h0F);      // another port (the FDC's status port)
+    lio(1'b1, 16'h0090, 8'h0F);
     issues(2);
-    lio(1'b1, 16'h0192, 8'h0F);      // a port that differs above bit 7
+    lio(1'b1, 16'h0192, 8'h0F);
     issues(2);
-    lio(1'b0, 16'h0092, 8'h0F);      // an IN that reads 0F from the port
+    lio(1'b0, 16'h0092, 8'h0F);
     issues(2);
-    @(negedge clk); quiet_bus();     // the latch holds the matching OUT but WITHOUT its strobe
+    @(negedge clk); quiet_bus();
     lio_wr = 1'b1; lio_addr = 16'h0092; lio_data = 8'h0F;
     issues(2);
     tick(200);
     if (ncap[0] != 0) fail("F: the I/O trigger fired on an access that is not an OUT of 0F to 0x92");
     issues(3);
-    t_f = iss_n;                     // the trigger: the last issue before it is t_f - 1
+    t_f = iss_n;
     lio(1'b1, 16'h0092, 8'h0F);
-    tick(2);                         // the latch keeps holding the match: no second trigger
-    issues(4);                       // 4 of the 5 POST issues: not frozen yet
+    tick(2);
+    issues(4);
     tick(200);
     if (ncap[0] != 0) fail("F: the trace dumped before the POST-th issue");
-    issues(1);                       // the fifth: freezes
-    lio(1'b1, 16'h0092, 8'h0F);      // a later match does not fire again
-    issues(10);                      // nor are later issues recorded
+    issues(1);
+    lio(1'b1, 16'h0092, 8'h0F);
+    issues(10);
     tick(400);
-    // the ring: the 8 issues ending with the fifth POST issue (t_f + 4); match 1 of F (the
-    // matches before ARM_S are not counted)
     check_dump(0, "F first occurrence", 8, t_f + 5 - 8, 8'h41, 32'h0000_0092, 32'h0000_010F);
     // ==== VERDICT ====
     if (errors != 0) begin

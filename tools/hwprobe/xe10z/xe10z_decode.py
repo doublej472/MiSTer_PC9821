@@ -229,8 +229,6 @@ def d29_verdict(r):
     last = [3, 0, 2, 2, 1, 1, 1]
     lo = [x & 3 for x in r[1:]]
     hi = any(x & 0xFC for x in r)
-    # PACKED: replay the writes (0D 02 0B 08 05, none, then 00 01 06 07) into four 2-bit bounds
-    # starting from the as-found byte, and pack them channel 0 lowest.
     b = [(r[0] >> (2 * c)) & 3 for c in range(4)]
     packed = []
     for ws in ([0x0D], [0x02], [0x0B], [0x08], [0x05], [], [0x00, 0x01, 0x06, 0x07]):
@@ -300,8 +298,6 @@ def mpu_verdicts(rows):
             continue
         k = [round(x / unit) for x in r["d"]]
         q, f, np2, core = mpu_models(r["v"], len(k))
-        # The first interval follows the 0x95 kick (the core ticks at once on it), so the pattern
-        # is judged on the intervals after it, at any phase of each model's cycle.
         t = k[1:]
         rot_np2 = any(t == [q + STEP1[f][(i + s) & 3] for i in range(len(t))] for s in range(4))
         is_core = any(t == [q + (1 if ((i + s) & 7) < f else 0) for i in range(len(t))] for s in range(8))
@@ -356,7 +352,6 @@ def report(cap) -> list[str]:
     return lines
 
 
-# ---- selftest: captures planted from each model --------------------------------------------
 def plant(model: str) -> str:
     """A capture as the core (model 'core') or as the alternative models ('alt') would print it."""
     core = model == "core"
@@ -367,7 +362,6 @@ def plant(model: str) -> str:
             for fi in SAL_FI:
                 r4, f4 = shl_model(w, c, v, fi)
                 r6, f6 = shl_model(w, c, v, fi, "keep" if core else "shl")
-                # AF is undefined: plant a /6 AF unlike /4's, which the comparison must ignore
                 f6 ^= FL_AF if c else 0
                 L.append("SAL %s v=%08X i=%04X r6=%08X f6=%04X r4=%08X f4=%04X" % (name, v, fi, r6, f6, r4, f4))
     L += ["END:SAL", "BEGIN:D29"]
@@ -406,11 +400,9 @@ def selftest() -> int:
     a = report(parse(plant("alt")))
     sal_c = [x for x in c if x.startswith("[SAL]")]
     sal_a = [x for x in a if x.startswith("[SAL]")]
-    # a planted /6 that differs from SHL on a result bit (and so on ZF too) must not pass as either model
     bad_sal = plant("alt").replace("SAL D1r16c1 v=A5A54000 i=02D7 r6=A5A58000", "SAL D1r16c1 v=A5A54000 i=02D7 r6=A5A50000")
     sal_b = [x for x in report(parse(bad_sal)) if x.startswith("[SAL]")]
     n_rows = sum(len(SAL_VALS[sal_form(f)[2]]) * len(SAL_FI) for f in SAL_FORMS)
-    # the core's DIFF rows: count 1, OF-in unlike CF XOR the top bit (two of the four values per image)
     n_c1 = sum(1 for f in SAL_FORMS if sal_form(f)[3] == 1) * 4
     checks = [
         ("core SAL rows parsed", sum(1 for x in sal_c if " v=" in x) == n_rows),

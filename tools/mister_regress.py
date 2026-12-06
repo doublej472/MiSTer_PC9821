@@ -102,7 +102,7 @@ sys.path.insert(0, str(ROOT / "tools/hwprobe/integ"))
 import fatimg  # noqa: E402
 import integ_manifest as im  # noqa: E402
 
-TAG = "zreg"                                   # every remote name contains this
+TAG = "zreg"
 CORE = "PC9821Z486"
 SETNAME = "PC9821"
 GAMES = "/media/fat/games/PC9821"
@@ -111,44 +111,24 @@ LOCK = f"/tmp/{TAG}.lock"
 REMOTE_RBF = f"/media/fat/_Computer/{CORE}-{TAG}.rbf"
 REMOTE_MGL = f"/media/fat/{TAG.upper()}.mgl"
 SHOTS = f"/media/fat/screenshots/{SETNAME}"
-MENU = "/media/fat/menu.rbf"                   # the card's own Menu core, loaded by the cleanup
+MENU = "/media/fat/menu.rbf"
 
 ITEMS = ("boot-loop", "speeds", "keymap", "probe", "probe-cda", "doom", "th05", "rusty", "policenauts", "flamezap",
          "cpusuite", "crt31k")
-# The set a run without --items gets (tools/mister_multi.py DEFAULT_ITEMS is the same list): all
-# of them but crt31k (cpusuite takes ~1.5 min on the card, boot included; measured 2026-10-14) and
-# boot-loop (opt-in: it needs the OSD row count and its verification, see --osd-reset-downs).
 DEFAULT_ITEMS = tuple(i for i in ITEMS if i not in ("crt31k", "boot-loop"))
-# THE BOOT CHECK. Every item boots the hard disk, and a BIOS that did not boot it (the
-# "insert a system disk" prompt of 639674f3) must fail the item at once: a screenshot-only item
-# passed at that prompt and the probe waited out its timeout. The image COPY's AUTOEXEC.BAT gets
-# BOOT_LINE first, so every boot that runs the hard disk's own AUTOEXEC.BAT appends one row to
-# BOOT_MARK in the hard disk's root; the runner reads it back out of the copy (as it reads the
-# probe's captures) and wants exactly one row per boot since the core load. A CONFIG.SYS that loads
-# SELSYS rewrites AUTOEXEC.BAT at every boot, so its profiles' AUTOEXEC bodies get the line too
-# (mark_selsys).
 BOOT_MARK = "ZREGBOOT.TXT"
 BOOT_ROW = "ZREGBOOT"
 BOOT_LINE = f"@ECHO {BOOT_ROW}>>\\{BOOT_MARK}\r\n".encode()
 BOOT_POLL_S = 5
-SHOT_SETTLE_S = 3          # the wait for a requested screenshot to be written on the card
+SHOT_SETTLE_S = 3
 # Linux key codes for the OSD (input-event-codes.h): F12 opens the OSD, Down, Enter, Esc
 KEY_F12, KEY_DOWN, KEY_ENTER, KEY_ESC = 88, 108, 28, 1
 OSD_RESET_ROW = "Reset and close OSD"
-# OSD CPU Speed: CONF_STR `O[17:14],CPU Speed,Full,33 MHz,25 MHz,16 MHz,...` (z486_mister.sv), the
-# list position in status bits 17:14, which Main_MiSTer keeps in config/<setname>.CFG as the
-# status word's bytes, least significant first (bit n = byte n/8, bit n%8).
 SPEED_LSB, SPEED_WIDTH = 14, 4
-# The CPU clock-edge rate each position selects, in kHz: src/z486/cpu_throttle.sv rate_khz() (0,
-# Full, is ungated). The `speeds` item judges the guest's measured speed against these ratios.
+# CPU clock-edge rate per speed position, kHz: src/z486/cpu_throttle.sv rate_khz() (0, Full, is ungated).
 SPEED_KHZ = {1: 33000, 2: 25000, 3: 16000, 4: 12000, 5: 8000, 6: 6000, 7: 4000, 8: 3000, 9: 2000,
              10: 1500, 11: 1000, 12: 750, 13: 500}
 SPEED_LABELS = {0: "Full", **{p: f"{k / 1000:g} MHz" for p, k in SPEED_KHZ.items()}}
-# speeds: SPEED.COM (tools/hwprobe/speed) runs once per load and its LOOP row (a dec ecx / jnz loop
-# timed with the ARTIC, interrupts off, cache-resident: pure CPU clock edges) gives the measured
-# speed. Each rated load's speed relative to the fastest rated one must be its nominal rate ratio
-# within SPEED_BAND (the gate makes the edge rate exact, so a setting that took effect lands near
-# 1.00; one that did not is off by the whole step, 25/33 = 0.76 at the smallest default step).
 SPEED = ROOT / "tools/hwprobe/speed"
 SPEED_BAND = 0.10
 SPEED_CAPTURE = "ZSPD{k}.TXT"
@@ -165,9 +145,6 @@ STATIC_DIFF = 0.2          # mean abs diff (0-255) below which two screenshots a
 THUMB = (80, 50)
 
 
-# ---------------------------------------------------------------------------------------------
-# pure logic (the part --selftest exercises without a MiSTer)
-# ---------------------------------------------------------------------------------------------
 BLACK_MAX = 8              # a frame whose brightest sample is at or below this (0-255) has no content
 
 
@@ -707,9 +684,6 @@ def item_needs(item, sc, a=None):
     return None
 
 
-# ---------------------------------------------------------------------------------------------
-# preparing the guest-visible files (host side, on COPIES)
-# ---------------------------------------------------------------------------------------------
 
 def container_skip(path: Path) -> int:
     """Bytes of container header before the disk data: an HDI/FDI image's HeaderSize, else 0.
@@ -746,7 +720,6 @@ def manifest_for(img: Path, drive: str, kind: str, select: dict) -> str:
             fs = fatimg.Fat(f, fatimg.locate_volume(f, select.get("partition"), select.get("offset"), select.get("skip", 0)))
             read = lambda e: fs.read_file(e, select["max_bytes"])
         ents = [e for e in fs.walk() if e.size > 0 and e.path.isascii()]   # Shift-JIS names cannot be typed into a manifest
-        # files the runner rewrites in the copy (AUTOEXEC.BAT for the boot check) differ by design
         ex = {x.upper() for x in select.get("exclude") or ()}
         ents = [e for e in ents if e.path.upper() not in ex]
         if select.get("under"):
@@ -813,20 +786,12 @@ def mgl_text(hdd=None, fdd0=None, fdd1=None, cd=None, pack="pc98pack-xe10.bin", 
     return "\n".join(lines) + "\n"
 
 
-# ---------------------------------------------------------------------------------------------
-# the MiSTer
-# ---------------------------------------------------------------------------------------------
 class Mister:
     def __init__(self, host, password, dry):
-        # host is the ssh destination; a bare host name gets root@. Authentication is ssh keys
-        # unless a password is given, which goes through sshpass -e (SSHPASS in the environment,
-        # never on a command line).
         self.host = host if "@" in host else f"root@{host}"
         self.dry = dry
         self.env = dict(os.environ, SSHPASS=password) if password else dict(os.environ)
         self.auth = ["sshpass", "-e"] if password else []
-        # UserKnownHostsFile=/dev/null: a card that was re-flashed (same address, new host key) or two
-        # cards that once shared an address must not make ssh refuse.
         self.opts = ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
                      "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10"]
         self.created = []          # remote paths, for the cleanup verification
@@ -845,7 +810,6 @@ class Mister:
         return r.stdout
 
     def put(self, local, remote):
-        # an explicit raise, not an assert: `python -O` strips asserts, and this is a safety guard
         if TAG not in remote.lower():
             raise AssertionError(f"refusing to write outside the {TAG} namespace: {remote}")
         self.plan.append(("scp-put", f"{local} -> {remote}"))
@@ -879,8 +843,6 @@ def take_lock(m: Mister, wait_s: int, say, poll_s: float = 30) -> str:
     """Take the card's lock, waiting up to wait_s seconds for another holder. Returns "got" or
     "held: <owner>" (the caller refuses on the latter)."""
     deadline = time.time() + wait_s
-    # poll_s below 1: the mkdir is retried ON the card (every poll_s, for up to a minute per ssh
-    # call), so a loop that releases and re-takes the lock back to back can still be interleaved
     tries = int(60 / poll_s) if 0 < poll_s < 1 else 1
     owner = f"{os.uname().nodename} pid {os.getpid()} {time.ctime()}"
     while True:
@@ -970,7 +932,6 @@ def boot_guard(m: Mister, a, hskip: int, want: int, of: int = 1, waited: float =
     while True:
         text = m.sh(cat_cmd(a, hskip, BOOT_MARK), check=False) or None
         ok, detail = judge_boot(text, want, waited + time.time() - t0, of)
-        # more rows than wanted cannot heal; fewer may still be on their way (a slow AUTOEXEC)
         if ok or count_boots(text) > want or time.time() - t0 >= a.boot_check_timeout:
             return ok, detail
         time.sleep(BOOT_POLL_S)
@@ -1072,7 +1033,6 @@ def speeds_item(m: Mister, a, hskip, boot, itemdir, out, stopped):
             runs.append((pos, text))
             log(out, f"speeds: CPU Speed {name}: SPEED captured")
     finally:
-        # the user's settings come back whatever happened (a load that never booted included)
         if had:
             m.sh(f"cp {CARD_CFG_BAK} {CARD_CFG} && rm -f {CARD_CFG_BAK} && sync", check=False)
         else:
@@ -1089,7 +1049,6 @@ def run_item(m: Mister, item, a, sc, prep, out):
     hskip = prep.get("skip", 0)          # an HDI container's front header, for the guest-side reads
     itemdir = out / item
     itemdir.mkdir(parents=True, exist_ok=True)
-    # a fresh copy of the patched image for this item (items must not contaminate each other)
     m.sh(f"cp {GAMES}/{TAG}-hdd.base {GAMES}/{TAG}-hdd.img")
     m.created.append(f"{GAMES}/{TAG}-hdd.img")
     for n, base in (("fdd0", prep.get("fdd0")), ("fdd1", prep.get("fdd1"))):
@@ -1101,8 +1060,6 @@ def run_item(m: Mister, item, a, sc, prep, out):
                                                                    prep["config_sys"]):
         cfg = 0          # the programs enter protected mode themselves: no EMM386 (profile 0, noemm)
     if cfg is not None:
-        # a per-item boot profile: CONFIG.SYS of THIS item's image copy (SELSYS `REM DEFAULTn`, 0-based:
-        # 0 = noemm, 1 = himem, 2 = emm386, 3 = full/NECCD), patched on the MiSTer with the shipped fatimg
         local = itemdir / "CONFIG.SYS"
         local.write_bytes(set_default_profile(prep["config_sys"], cfg))
         m.put(local, f"{REMOTE_TMP}/CONFIG.{item}")
@@ -1120,7 +1077,6 @@ def run_item(m: Mister, item, a, sc, prep, out):
     boot = (sc.get(item, {}).get("boot_wait") if sc else None) or a.boot_wait
 
     def stopped(why):
-        # fail fast: what the guest shows, this item's screenshots and UART, nothing more typed
         m.sh("echo screenshot > /dev/MiSTer_cmd", check=False)
         time.sleep(0 if m.dry else SHOT_SETTLE_S)
         collect_shots(m, a, before, since, itemdir)
@@ -1154,7 +1110,6 @@ def run_item(m: Mister, item, a, sc, prep, out):
         log(out, f"{item}: {d}")
 
     if item == "boot-loop":
-        # the load's boot was 1; every OSD reset is another, each checked the same way
         for k in range(2, nboot + 1):
             m.sh("echo screenshot > /dev/MiSTer_cmd", check=False)   # the DOS prompt before reset k
             ok, d = osd_reset(m, a, k, itemdir, out)
@@ -1173,7 +1128,6 @@ def run_item(m: Mister, item, a, sc, prep, out):
         detail = "dry run" if m.dry else (f"{nboot} boots (the core load and {nboot - 1} OSD resets) "
                                           f"each ran the hard disk's AUTOEXEC.BAT; look at the screenshots")
     elif item in ("probe", "probe-cda"):
-        # AUTOEXEC may leave the guest in another directory; the batch writes its captures to the cwd
         type_("cd \\\n")
         type_("RUNINTEG /PLAY\n" if item == "probe-cda" else "RUNINTEG\n")
         deadline = time.time() + a.probe_timeout
@@ -1181,15 +1135,7 @@ def run_item(m: Mister, item, a, sc, prep, out):
         cdcap = f"INTEG_{a.cd_drive[0].upper()}.TXT" if a.cd else None
         names = exp + ["INTEG_OK.TXT"] + (["INTEG_P.TXT"] if item == "probe-cda" else [])
         if item == "probe-cda" and cdcap in exp:
-            # With CD-DA playing, NECCD.SYS fails every data read with 'Not ready' (the guest shows
-            # "CDR101: Not ready", reading drive Q, translated; INTEG's INT 24h FAIL turns it into OPENFAIL AX=0005).
-            # That is the guest stack's documented answer, not the drive's: the MS-DOS CD-ROM Extensions
-            # 2.1 driver spec has the driver "fail all requests to the physical device that require head
-            # movement when the device is playing" with the busy and error bits and an error code, and
-            # the --dbg-cd trail of this item (2026-10-12) shows NECCD.SYS deciding each open from READ
-            # SUB-CHANNEL's audio status 0x11 and sending no READ(10) while the drive plays
-            # (docs/pc9821-port-status.md, CD-ROM). So the CD's own verify cannot be a pass criterion
-            # here; the HDD verify and write/read-back under CD-DA are. The CD capture is reported.
+            # While CD-DA plays NECCD.SYS fails data reads: MS-DOS CD-ROM Extensions 2.1 driver spec.
             exp = [e for e in exp if e != cdcap]
         caps = {}
         while True:
@@ -1232,7 +1178,6 @@ def run_item(m: Mister, item, a, sc, prep, out):
         verdict = "DRY" if m.dry else ("PASS" if ok else "FAIL")
     elif item == "cpusuite":
         type_("cd \\\n")
-        # /Pn, not /P:n (ztype typed ':' as '+' before it mapped ':' to the PC-98 colon key; /Pn still works)
         type_("CPUSUITE\n" if a.cpusuite_passes == 1 else f"CPUSUITE /P{a.cpusuite_passes}\n")
         t0 = time.time()
         deadline = t0 + a.cpusuite_timeout
@@ -1241,8 +1186,6 @@ def run_item(m: Mister, item, a, sc, prep, out):
             time.sleep(0 if m.dry else 15)
             m.sh("echo screenshot > /dev/MiSTer_cmd")
             text = m.sh(cat_cmd(a, hskip, "CPUSUITE.TXT"), check=False) or None
-            # the header row is written before the first program runs: no file after 90 s means
-            # the harness refused to start (its message is on the screenshot)
             if m.dry or (text and "CPUSUITE END" in text) or time.time() > deadline or \
                     (not text and time.time() - t0 > 90):
                 break
@@ -1277,7 +1220,6 @@ def run_item(m: Mister, item, a, sc, prep, out):
         if m.dry:
             return "DRY", "dry run"
         times = shot_times(shots, card_t0, sched)
-        # the screenshots taken before the steps finished (the boot) are part of the sequence
         if len(shots) < max(3, n // 2):
             return "FAIL", f"only {len(shots)} screenshots came back of {n} requested"
         ok1, d1 = check_motion(shots, s.get("max_static_s", 60), every, s.get("min_changes", 3), times)
@@ -1288,7 +1230,6 @@ def run_item(m: Mister, item, a, sc, prep, out):
         if not okc:
             verdict = "FAIL"
             detail += f"; BLACK: {dc}"
-        # `known_frame` is one reference; `known_frames` a list, every one of which must be reached
         refs = list(s.get("known_frames") or []) + ([s["known_frame"]] if s.get("known_frame") else [])
         for ref in refs:
             refp = Path(a.refs or ".") / ref["ref"]
@@ -1388,13 +1329,10 @@ def main(argv=None):
         if i not in ITEMS:
             ap.error(f"unknown item {i}")
     sc = load_scenarios(a.scenarios) if a.scenarios else {}
-    # the default results directory names the host and the pid: two runs started in the same
-    # second (two cards, or two shells) must not share one
     out = Path(a.out) if a.out else ROOT / ".build/mister-regress" / (
         f"{time.strftime('%Y%m%d-%H%M%S')}-{host_slug(a.host)}-{os.getpid()}")
     out.mkdir(parents=True, exist_ok=True)
 
-    # ---- host-side preparation (no MiSTer involved)
     skip = container_skip(Path(a.hdd_image))
     if skip:
         log(out, f"{a.hdd_image}: HDI container, data starts at {skip} bytes")
@@ -1410,7 +1348,6 @@ def main(argv=None):
                  f"{mark_selsys(cfg_sys)[1]} 'REM .BAT' section(s) as well as AUTOEXEC.BAT")
         cfg_sys = boot_files["CONFIG.SYS"]       # a per-item profile (set_default_profile) keeps the marks
     if boot_files:
-        # files the copy carries rewritten differ from the original by design
         sel["exclude"] = sorted(boot_files)
     manifests = {a.hdd_drive.upper(): manifest_for(Path(a.hdd_image), a.hdd_drive.upper(), "fat", sel)}
     if a.fdd0:
@@ -1418,7 +1355,6 @@ def main(argv=None):
     if a.cd:
         manifests[a.cd_drive.upper()] = manifest_for(
             Path(a.cd), a.cd_drive.upper(), "cd", {"largest": 6, "max_bytes": a.max_bytes, "layout": a.cd_layout})
-    # per run, so runs against two MiSTers at once never share the patched copy
     patched = out / "hdd.patched.img"
     files = probe_files(manifests)
     cpus_names = []
@@ -1438,7 +1374,6 @@ def main(argv=None):
     prep = {"config_sys": cfg_sys or b"", "manifests": manifests, "cd": bool(a.cd), "fdd0": bool(a.fdd0), "fdd1": bool(a.fdd1),
             "cpusuite": cpus_names, "skip": skip}
 
-    # ---- the plan
     runnable, skipped = [], []
     for it in items:
         why = None
@@ -1461,8 +1396,6 @@ def main(argv=None):
             busy = m.sh("ls /dev/MiSTer_cmd >/dev/null 2>&1 && echo ok", check=False).strip()
             if busy != "ok":
                 raise SystemExit("/dev/MiSTer_cmd missing: is Main_MiSTer running?")
-        # a fresh card has none of these (the screenshots directory appears with the first
-        # screenshot and is listed tolerantly everywhere)
         m.sh(f"mkdir -p {REMOTE_TMP} {GAMES} /media/fat/_Computer")
         for f in ("ztype.py", "zclick.py"):
             m.put(ROOT / "tools/mister" / f, f"{REMOTE_TMP}/{f}")
@@ -1483,8 +1416,6 @@ def main(argv=None):
                 results[it] = ("FAIL", f"runner error: {e}")
             log(out, f"{it}: {results[it][0]} - {results[it][1]}")
     finally:
-        # Only the holder of the lock cleans up: a run refused by another run's lock must not
-        # remove that run's files (the namespace is shared) or kill its UART reader.
         if a.go and locked and not a.keep:
             leftovers = cleanup(m, out)
             if leftovers:
@@ -1504,8 +1435,6 @@ def main(argv=None):
     return code
 
 
-# Verdicts that mean an item was not proved: SKIP (it did not run) and SKIP-FRAME (it ran, but its
-# known frame had no reference, so the check that judges it never happened).
 NOT_PROVED = ("SKIP", "SKIP-FRAME")
 
 
@@ -1531,17 +1460,12 @@ def cleanup(m: Mister, out: Path):
     """Remove everything the run created and VERIFY it is gone. Returns what is still there."""
     log(out, "cleanup")
     stop_uart(m)
-    # leave the card on its Menu core, not on the test core whose files are removed below
     m.sh(f"echo 'load_core {MENU}' > /dev/MiSTer_cmd", check=False)
     paths = sorted(set(m.created))
     for p in paths:
-        # a test-named file, or one of this run's own screenshots (directly in SHOTS, named by
-        # own_shot's pattern with a stem this run loaded); nothing else is ever removed
-        # an explicit raise, not an assert: `python -O` strips asserts, and this guards an rm
         if not (TAG in Path(p).name.lower() or p.startswith(REMOTE_TMP + "/") or (
                 str(Path(p).parent) == SHOTS and own_shot(Path(p).name, m.shot_stems, ""))):
             raise AssertionError(f"cleanup refuses to remove a file it does not own: {p}")
-    # the run's own screenshots are listed by name in m.created; the test files carry the tag
     m.sh("rm -f " + " ".join(shlex.quote(p) for p in paths) + f" {REMOTE_MGL}", check=False)
     m.sh(f"rm -rf {REMOTE_TMP}", check=False)
     left = []
@@ -1551,7 +1475,6 @@ def cleanup(m: Mister, out: Path):
     return left
 
 
-# ---------------------------------------------------------------------------------------------
 def selftest() -> int:
     from PIL import Image, ImageDraw
     rc = 0
@@ -1561,8 +1484,6 @@ def selftest() -> int:
         print(("ok:   " if c else "FAIL: ") + what)
         rc |= 0 if c else 1
 
-    # a SELSYS CONFIG.SYS in the regression image's layout: device line, DEFAULT/WAIT, then .SYS/.BAT
-    # profiles, the last one closed by "REM ."; the marker goes right after each REM .BAT line
     sel_cs = (b"DEVICE=A:\\TOOLS\\SELSYS\\SELSYS.EXE -k -m\r\nREM DEFAULT3\r\nREM WAIT5\r\n\r\n"
               b"REM .SYS [noemm - no EMM386]\r\nFILES=30\r\nSHELL=\\COMMAND.COM /P\r\n"
               b"REM .BAT\r\n@ECHO OFF\r\nPATH A:\\DOS;A:\\\r\n"
@@ -1638,7 +1559,6 @@ def selftest() -> int:
         check(judge_probe(capsp, names, True)[0], "judge: CD-DA playing passes")
 
 
-        # ---- an HDI container: recognised by content, and patching/reading skips its header
         raw = d / "raw.img"
         payload = bytes((i * 3 + 7) & 0xFF for i in range(512 * 17 * 2 * 1))
         raw.write_bytes(payload)
@@ -1668,7 +1588,6 @@ def selftest() -> int:
         struct.pack_into("<I", bad, 24, 0)
         (d / "heads0.hdi").write_bytes(bytes(bad) + payload)
         check(container_skip(d / "heads0.hdi") == 0, "container: a zero geometry field falls back")
-        # ---- cpusuite: the result file's parse and verdict
         ok_txt = ("CPUSUITE BEGIN V1 PROGRAMS=2 PASSES=1\r\naaa PASS\r\nbbb PASS triple fault\r\n"
                   "CPUSUITE END PASSES=1 RUN=2 PASS=2 FAIL=0\r\n")
         check(judge_cpusuite(ok_txt, ["aaa", "bbb"], 1)[0], "cpusuite: every program PASS and the END row passes")
@@ -1704,7 +1623,6 @@ def selftest() -> int:
               "cpusuite: a resumed file (appended, /FROM + /SKIP) keeps the first run's rows and reads SKIP=")
         check(not judge_cpusuite(resumed, ["aaa", "bbb"], 1)[0], "cpusuite: a run that skipped a program does not pass")
         check("cpusuite" in DEFAULT_ITEMS, "cpusuite: in the default set")
-        # ---- crt31k: the capture itself passes; the core before the 31 kHz clock fails
         cap = (ROOT / "docs/probes/CRT31K.TXT").read_text()
         ok, msg = judge_crt31k(cap)
         check(ok, f"crt31k: the Xe10's own capture passes ({msg})")
@@ -1725,7 +1643,6 @@ def selftest() -> int:
         check(item_needs("doom", sc) is not None, "scenario: a '?' placeholder is a SKIP, not a pass")
         check(item_needs("th05", sc) is None and item_needs("rusty", sc) is not None, "scenario: filled items run, absent ones skip")
 
-        # ---- the image patching: put the probe's files in a COPY of a synthetic volume, read back
         if shutil.which("mformat"):
             img = d / "disk.img"
             subprocess.run(["mformat", "-C", "-i", str(img), "-t", "400", "-h", "4", "-s", "32", "::"], check=True, capture_output=True)
@@ -1753,7 +1670,6 @@ def selftest() -> int:
             check("AUTOEXEC.BAT" in manifest_for(img, "C:", "fat", sel_x)
                   and "AUTOEXEC.BAT" not in manifest_for(img, "C:", "fat", dict(sel_x, exclude=["AUTOEXEC.BAT"])),
                   "manifest: the boot check's AUTOEXEC.BAT (rewritten in the copy) is left out of the probe's manifest")
-            # a SELSYS disk end to end: the copy carries the marked CONFIG.SYS, the original is untouched
             cfg = d / "CONFIG.SYS"
             cfg.write_bytes(sel_cs)
             subprocess.run(["mcopy", "-o", "-i", str(img), str(cfg), "::CONFIG.SYS"], check=True, capture_output=True)
@@ -1767,7 +1683,6 @@ def selftest() -> int:
                 got = {n: fs.cat(n) for n in bfs}
             check(img.read_bytes() == orig and got["CONFIG.SYS"] == want_cs and got["AUTOEXEC.BAT"].startswith(BOOT_LINE),
                   "patch: a SELSYS disk's copy carries the marked CONFIG.SYS and AUTOEXEC.BAT; the original is untouched")
-            # a SELSYS disk no boot can mark: the run stops before its plan, nothing listed or touched
             cfg.write_bytes(no_bat)
             subprocess.run(["mcopy", "-o", "-i", str(img), str(cfg), "::CONFIG.SYS"], check=True, capture_output=True)
             rbf = d / "x.rbf"
@@ -1779,7 +1694,6 @@ def selftest() -> int:
                 check("cannot work on this image" in str(e) and not (d / "nobat" / "plan.txt").exists(),
                       "plan: a disk the boot check cannot mark stops the run before the plan, saying why")
 
-        # ---- the plan: dry run touches nothing and stays in the test namespace
         m = Mister("nowhere", "x", dry=True)
         mgl = mgl_text("zreg-hdd.img", "zreg-fdd0.img", None, "zreg-cd.img")
         check('index="0" path="zreg-hdd.img"' in mgl and 'index="4" path="zreg-cd.img"' in mgl and 'index="1"' in mgl,
@@ -1792,7 +1706,6 @@ def selftest() -> int:
             check(True, "put: refuses a path outside the test namespace (a real, non-test RBF)")
         m.put("x", REMOTE_RBF)
         check(all(TAG in r.lower() for _, r in [(k, v.split("-> ")[-1]) for k, v in m.plan if k == "scp-put"]), "plan: every uploaded name carries the test tag")
-        # cleanup must list exactly what was created
         m2 = Mister("nowhere", "x", dry=True)
         m2.put("x", REMOTE_RBF)
         m2.created.append(f"{GAMES}/{TAG}-hdd.img")
@@ -1820,7 +1733,6 @@ def selftest() -> int:
         check(any(f"{SHOTS}/20261031_023224-pc98pack-xe10.png" in v for k, v in m3.plan if v.startswith("rm -f")),
               "cleanup: removes this run's own screenshot")
 
-        # ---- only this run's screenshots are fetched and deleted
         an = argparse.Namespace(pack="pc98pack-xe10.bin", partition=None)
         st = shot_stems(an)
         check(own_shot("20261031_023224-pc98pack-xe10.png", st, "20261031_023200"),
@@ -1849,7 +1761,6 @@ def selftest() -> int:
               and lm.created == [f"{SHOTS}/{p.name}" for p in got],
               "shots: only the run's own new screenshots are fetched and marked for removal")
 
-        # ---- the cleanup: the card goes back to its Menu core before the test core's files go
         mc = Mister("nowhere", "x", dry=True)
         mc.created = [REMOTE_RBF, f"{GAMES}/{TAG}-hdd.img"]
         check(cleanup(mc, d) == [], "cleanup: a dry card reports nothing left")
@@ -1858,7 +1769,6 @@ def selftest() -> int:
         rm = [i for i, v in enumerate(cmds) if v.startswith("rm -f ") and REMOTE_RBF in v]
         check(menu and rm and menu[0] < rm[0], "cleanup: loads the Menu core, then removes the test core's files")
 
-        # ---- B1: every capture read-back of an HDI image skips its header (cpusuite included)
         for item in ("probe", "crt31k", "cpusuite"):
             mi = Mister("nowhere", "x", dry=True)
             ai = argparse.Namespace(partition=None, pack="pc98pack-xe10.bin", uart=False, boot_wait=0,
@@ -1874,7 +1784,6 @@ def selftest() -> int:
             check("--partition 1 --skip 4096 --cat X" in cat_cmd(ai, 4096, "X") and "--skip" not in cat_cmd(ai, 0, "X"),
                   f"{item}: cat_cmd carries --partition and --skip only when set")
 
-        # ---- dense shots and the known-frame window
         sc_fz = {"shot_every": 3, "run": 30, "dense": [{"from_s": 4, "to_s": 10, "every_s": 1}]}
         sched = shot_schedule(sc_fz)
         check(sched == [3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 18, 21, 24, 27, 30],
@@ -1883,7 +1792,6 @@ def selftest() -> int:
         check(shot_times([d / "20261031_023230-p.png", d / "20261031_023301-p.png"], "20261031_023224", [3, 6]) == [6.0, 37.0],
               "shot times come from the card's stamps, not the request order")
         check(shot_times([d / "x.png"], "", [3, 6]) == [3], "shot times fall back to the schedule without stamps")
-        # a transient frame present only between the 3 s grid points (the launch ran 1.5 s early)
         ref2 = shot(300, "logo")
         seq = [shot(400 + i, "moving") for i in range(len(sched))]
         seq_times = list(sched)
@@ -1907,7 +1815,6 @@ def selftest() -> int:
               not check_motion([seq[0]] * 8, 6, 3, 1, stall_t)[0],
               "motion: a static run is measured in the shots' real seconds, dense shots included")
 
-    # ---- the boot check and the boot loop (a scripted card: no network, no waits)
     check(mark_autoexec(b"@ECHO OFF\r\nPATH A:\\DOS\r\n") == BOOT_LINE + b"@ECHO OFF\r\nPATH A:\\DOS\r\n"
           and mark_autoexec(None) == BOOT_LINE and mark_autoexec(BOOT_LINE + b"X") == BOOT_LINE + b"X",
           "boot check: AUTOEXEC.BAT gets the marker line first, every other byte kept, once")
@@ -2016,7 +1923,6 @@ def selftest() -> int:
                   and all(k.count(f"~k{KEY_DOWN};") == 22 for k in navs)
                   and all(c.typed[i + 1] == f"~k{KEY_ENTER};" for i, k in enumerate(c.typed) if k in navs),
                   f"boot-loop: 6 boots = the load + 5 OSD resets, each F12 + 22 Downs, verified, then Enter ({msg})")
-            # the 639674f3 pattern: boots 1 and 2 fail, then odd boots pass (here: the load passes, reset 2 fails)
             c = Card(resets=[True, False, True, True, True])
             v, msg = run_item(c, "boot-loop", ns(), {}, prep_b, bd)
             check(v == "FAIL" and "boot 3 of 6" in msg and len([k for k in c.typed if k == f"~k{KEY_ENTER};"]) == 2,
@@ -2031,7 +1937,6 @@ def selftest() -> int:
             c = Card(resets=[True] * 5)
             check(run_item(c, "boot-loop", ns(osd_verify="counted"), {}, prep_b, bd)[0] == "PASS",
                   "boot-loop: --osd-verify counted presses Enter after the counted Downs")
-            # speeds: one load per position, each one more boot row; the config restored either way
             class SpeedCard(Card):
                 """`runs_at` {position: kHz the CPU really runs at} overrides the nominal rate (a
                 setting that did not take effect); `no_end` positions never finish SPEED."""
@@ -2079,7 +1984,6 @@ def selftest() -> int:
             check(v == "FAIL" and "CPU Speed 25 MHz" in msg and "BIOS did not boot" in msg and c.loads == 2
                   and any(x.startswith(f"cp {CARD_CFG_BAK} {CARD_CFG}") for x in cmds),
                   f"speeds: a speed whose load does not boot fails there, naming it, config restored ({msg})")
-            # the setting must be MEASURED to have taken effect, not just the boot
             for runs_at, why in (({2: 33000}, "is not slower than 33 MHz"),        # 25 MHz ignored
                                  ({1: 90000, 2: 90000, 3: 90000}, "is not slower"),  # all at Full
                                  ({3: 12000}, "16 MHz runs at x0.364")):          # wrong step
@@ -2104,7 +2008,6 @@ def selftest() -> int:
                   and item_needs("speeds", {}, ns(speeds=[1, 14])) is not None
                   and item_needs("speeds", {}, ns()) is None,
                   "speeds: needs two or more different known positions")
-            # the exit status: a requested item that was not proved fails the run
             r_ok = {"probe": ("PASS", ""), "doom": ("PASS", "")}
             check(exit_status(r_ok, ["probe", "doom"])[0] == 0, "exit: every requested item passed -> 0")
             code, why = exit_status({"probe": ("PASS", ""), "doom": ("SKIP", "no 'doom' entry")}, ["probe", "doom"])

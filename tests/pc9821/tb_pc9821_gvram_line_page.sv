@@ -3,14 +3,7 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GVRAM_LINE_PAGE: a CPU line read of a plane window reads all sixteen columns from the page the CPU presented at its accept, even when a GDC draw visit on the OTHER page is granted in the middle of the walk: pc9821_gvram_arb accepts a line read at the walk's start, z486 then drops its request (src/z486/bus_unit.sv clears ext_valid_r at the accept edge), and pc9821_gvram_share admits the waiting visit, whose own page (pc9821_gdc2 latches it per draw) then drives the share's page output while the walk still has columns to read. The sixteen bytes must be the CPU page's and never the visit's page's, the visit must be granted while the walk is in flight (so the case is not vacuous), and the visit's store must still land on its own page once the walk ends. FAIL-FIRST: with the column walk addressing the live access page (`c_cl_addr <= {access_page, c_col}`) the columns after the grant are read from the visit's page.
 //
-// The header above is the manifest claim VERBATIM (tools/check_tests.py holds the two together).
-//
-// WHERE THE EXPECTATION COMES FROM. A stated contract, not a capture: a CPU access to a plane
-// window addresses the page port 0xA6 selected when the access was presented (NP2kai: an OUT to
-// 0xA6 re-points the CPU's plane handlers, io/gdc.c, so every byte of one CPU access comes from
-// one page), and a GDC draw's page is the draw's own (pc9821_gdc2 latches it per draw), so a
-// draw that runs beside a CPU read can never move the read's page. The pattern bytes differ per
-// page, so a column read from the wrong page is named.
+// NP2kai io/gdc.c: an OUT to 0xA6 re-points the CPU's plane handlers, so one CPU access reads one page.
 `default_nettype none
 
 module tb_pc9821_gvram_line_page;
@@ -98,8 +91,6 @@ module tb_pc9821_gvram_line_page;
     end
   endtask
 
-  // One plain CPU access, z486's handshake: held until its ready, dropped after the accept
-  // edge; a read's datum follows on the response strobe.
   task automatic cpu_op(input pg, input [1:0] pl, input [14:0] off, input wr,
                         input [31:0] din, output [31:0] dout);
     begin
@@ -118,14 +109,10 @@ module tb_pc9821_gvram_line_page;
     end
   endtask
 
-  // The byte the pattern puts at (page, plane, column): distinct per page, so a column read
-  // from the wrong page is named.
   function automatic [7:0] pat(input pg, input [1:0] pl, input [3:0] col);
     pat = {pg ? 4'hE : 4'h1, 4'h0} + {pl, 2'b00} + {4'h0, col};
   endfunction
 
-  // A line read of (pg, pl, base). `visit` presents a GDC store visit on `vpage` in the
-  // line read's ready cycle (the share grants it as soon as the CPU's request falls).
   reg [127:0] line;
   reg         granted_mid_walk;
   task automatic line_read(input pg, input [1:0] pl, input [14:0] base, input visit,
@@ -186,10 +173,8 @@ module tb_pc9821_gvram_line_page;
     reset = 1'b1;
     repeat (30) @(posedge clk);
     reset = 1'b0;
-    repeat (50) @(posedge clk);   // past the EGC's post-reset ring scrub
+    repeat (50) @(posedge clk);
 
-    // The line's sixteen columns on plane 2 of both pages, and a known word at the visit's
-    // target on both pages.
     for (pgi = 0; pgi < 2; pgi = pgi + 1)
       for (w = 0; w < 4; w = w + 1)
         cpu_op(pgi[0], 2'd2, BASE + w * 4, 1'b1,
@@ -198,13 +183,11 @@ module tb_pc9821_gvram_line_page;
     cpu_op(1'b0, 2'd0, 15'h1000, 1'b1, 32'h0000_0000, d);
     cpu_op(1'b1, 2'd0, 15'h1000, 1'b1, 32'h0000_0000, d);
 
-    // Controls: each page's line alone reads that page's bytes.
     line_read(1'b0, 2'd2, BASE, 1'b0, 1'b0);
     check_line(1'b0, 2'd2, "control: page 0 line, no visit");
     line_read(1'b1, 2'd2, BASE, 1'b0, 1'b0);
     check_line(1'b1, 2'd2, "control: page 1 line, no visit");
 
-    // The case: a page-0 line read with a page-1 GDC visit granted mid-walk, and the mirror.
     line_read(1'b0, 2'd2, BASE, 1'b1, 1'b1);
     if (!granted_mid_walk) fail("the page-1 visit was not granted during the page-0 line walk (vacuous case)");
     check_line(1'b0, 2'd2, "page 0 line, page 1 visit granted mid-walk");
@@ -219,8 +202,6 @@ module tb_pc9821_gvram_line_page;
       errors = errors + 1;
     end
 
-    // The mirror: clear page 1's target again, so a page-0 visit store that strays onto page 1
-    // is seen there.
     cpu_op(1'b1, 2'd0, 15'h1000, 1'b1, 32'h0000_0000, d);
     line_read(1'b1, 2'd2, BASE, 1'b1, 1'b0);
     if (!granted_mid_walk) fail("the page-0 visit was not granted during the page-1 line walk (vacuous case)");

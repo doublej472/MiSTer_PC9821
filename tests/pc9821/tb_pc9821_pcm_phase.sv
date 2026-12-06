@@ -1,25 +1,9 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The 86-PCM's 0xA466 phase bit free-runs at the selected sample rate (its period one sample period at every one of the eight rate indices of NP2kai's pcm86rate8 table) and keeps toggling while playback is DISABLED, because a driver calibrates the card by watching that bit before it ever starts playback and would hang on a frozen one.
-//
-// ---- the bench's own account of where the expectation comes from ----
-//
-// THE CONTRACT, and why it is not the implementation written down. The bit is a
-// divide of the card's sample clock, so what a guest can observe is its RATE. The
-// thing that can silently be wrong is whether it runs when playback is off, and
-// that is not a detail: the card's own driver measures this bit to work out the
-// sample clock before it programs anything.
+// The 86-PCM's 0xA466 phase bit free-runs at the selected sample rate (its period one sample period at every one of the eight rate indices: NP2kai's pcm86rate8 table, except index 6 at 44100/8 Hz as the Xe10 plays it, docs/probes/XAUTO2-XE10-PCMK.TXT DRAIN idx=6 art=114153 against idx=0 art=14271, 7.999x, where NP2kai's 44010 gives 8.016x) and keeps toggling while playback is DISABLED, because a driver calibrates the card by watching that bit before it ever starts playback and would hang on a frozen one.
 //
 //   [source, from-NP2kai] cbus/pcm86io.c:286, pcm86_ia466:
-//
-//       ret = ((past << 1) >= stepclock) ? 1 : 0;
-//
-//   `past` is the time since the last sample, and it is advanced from the CPU
-//   clock with NO reference to whether playback is enabled -- the `fifo & 0x80`
-//   test a few lines above guards only RECALC_NOWCLKWAIT, a host-side timing
-//   recalculation, not the phase computation. So on the reference the bit keeps
-//   toggling with the buffer stopped.
 //
 //   [source, the RTL's own header, src/pcm86/pc9821_pcm86.sv] The block states the
 //   same thing and names the alternative: "The accumulator free-runs whether or
@@ -39,25 +23,16 @@
 // bench explicitly masks bit 0 ("the free-running sample phase, so it is masked")
 // because its expectations are about the full/empty bits beside it.
 //
-// WHAT IS ASSERTED, and it is one behaviour seen two ways: the bit toggles while
-// playback is disabled (a frozen bit fails, bounded, rather than hanging), and the
-// period between its rising edges is one sample period at the selected rate. The
-// second half is what makes the first half meaningful: a bit that toggled at the
-// wrong rate would be just as useless to a driver calibrating against it.
-//
-// The rates are the reset rate (index 0, 44100 Hz, no 0xA468 write at all) and
-// index 4 (11025 Hz). Both are checked with 0xA468 bit 7 CLEAR throughout, which is
-// the state a driver calibrates in and the state the existing bench never visits.
-//
 // WHAT THIS DOES NOT COVER, stated so it is not assumed: this is from-a-reference
 // only. No register of this card has ever been measured on the real machine,
 // so if the machine turns out to
 // freeze the bit, this bench is asserting the reference's behaviour and not the
 // machine's, and the difference would be found by that probe and not here.
+//
 
 module tb_pc9821_pcm_phase;
   reg clk = 0;
-  always #5 clk = ~clk;   // 10 ns = 50 MHz, the SYS_CLOCK_HZ below
+  always #5 clk = ~clk;
 
   reg         reset = 1;
   reg  [15:0] io_addr = 16'hFFFF;
@@ -72,8 +47,6 @@ module tb_pc9821_pcm_phase;
   localparam [15:0] P_FIFO   = 16'h0A468;
 
   // ==== DUT ====
-  // The sample buffer's SDRAM side (src/pcm86/pc9821_pcm86_buf.sv): the third port of the
-// memory controller, which the bench stands in for.
 wire        sdram_valid, sdram_ready, sdram_write, sdram_resp_valid;
 wire [31:0] sdram_addr, sdram_din, sdram_dout;
 wire  [3:0] sdram_be;
@@ -101,15 +74,6 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
 
   integer errors = 0;
 
-  // One write through the device bus, the way the I/O bus presents it: the
-  // address and data are stable and io_wr is high for exactly one clk.
-  //
-  // It RESTORES the 0xA466 read address afterwards, and that is not tidiness: the
-  // block's read arm is combinational on the address, so leaving the bus pointed
-  // at 0xA468 makes every later sample of "the phase bit" read the control
-  // register's bit 0 instead -- the rate's LSB, which is 0 for the rates this
-  // bench uses. The first version of this bench did exactly that and reported the
-  // accumulator frozen, which is how the mistake was found.
   task automatic write_port(input [15:0] addr, input [7:0] data);
     begin
       @(negedge clk);
@@ -117,14 +81,11 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
       @(posedge clk); #1;
       io_wr = 1'b0;
       @(negedge clk);
-      io_addr = P_VOLUME; io_rd = 1'b1;   // back to the port whose bit 0 we watch
+      io_addr = P_VOLUME; io_rd = 1'b1;
       #1;
     end
   endtask
 
-  // Hold the 0xA466 read up and sample its bit 0. The block's read path is
-  // combinational on the address (its own read arm is an always @* case), so no
-  // handshake is needed: driving the address is enough to see the bit every clk.
   task automatic phase_read_start;
     begin
       @(negedge clk);
@@ -133,13 +94,6 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
     end
   endtask
 
-  // The period, in clk cycles, between successive RISING edges of 0xA466 bit 0.
-  //
-  // Bounded on purpose: a frozen bit must FAIL, not hang. The budget is a little
-  // over ten times the slowest period this bench measures, so a bit that toggles
-  // at all -- even at a badly wrong rate -- is counted, and only a bit that never
-  // toggles runs out. That is what makes this a test of the free-running property
-  // rather than of the arithmetic.
   task automatic period_between_rises(output integer period, output integer ok,
                                       input integer budget, input [255:0] what);
     integer waited, prev, seen_high, started;
@@ -181,9 +135,6 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
   integer period, ok;
 
   initial begin
-    // ---- reset, then leave it. 0xA468 reads 0x00 after reset, so bit 7 is
-    // CLEAR and playback is DISABLED for everything below: this is the state a
-    // driver calibrates in.
     repeat (8) @(posedge clk);
     reset = 0;
     repeat (8) @(posedge clk);
@@ -195,15 +146,8 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
 
     phase_read_start();
 
-    // ---- 1. the reset rate: index 0, 352800/8 = 44100 Hz -> 1134 clk --------
-    // 50e6 / 44100 = 1133.8, and the accumulator's step is floor()ed, so the
-    // observed period is 1134.
     check_period(1134, 3, "free-running phase period at the reset rate (44100 Hz, playback disabled)");
 
-    // ---- 2. rate index 4: 88200/8 = 11025 Hz -> 4535 clk --------------------
-    // Still with playback disabled: only the rate field changes, and bit 7 stays
-    // clear. If a change gated the accumulator on playback, check 1 would fail
-    // first; if a change broke the rate table, this one fails.
     write_port(P_FIFO, 8'h04);
     repeat (4) @(posedge clk);
     if (dut.fifo[7] !== 1'b0) begin
@@ -212,16 +156,13 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
     end
     check_period(4535, 4, "free-running phase period at rate index 4 (11025 Hz, playback disabled)");
 
-    // ---- 2b. every other rate index, playback still disabled ------------------
     // NP2kai sound/pcm86c.c:34-35 pcm86rate8[] = {352800, 264600, 176400, 132300,
-    // 88200, 66150, 44010, 33075} (eight times each sample rate), so the period at index
-    // i is 50e6 * 8 / pcm86rate8[i] clk: 1511.7, 2267.6, 3023.4, 6046.9, 9088.9 and
-    // 12093.8 for indices 1, 2, 3, 5, 6 and 7, held to the nearest clk +/- 4.
+    // index 6 the Xe10's 44100 (docs/probes/XAUTO2-XE10-PCMK.TXT DRAIN idx=6 art=114153, idx=0 art=14271)
     begin : all_rates
       integer r;
       integer rate8 [0:7];
       rate8[0] = 352800; rate8[1] = 264600; rate8[2] = 176400; rate8[3] = 132300;
-      rate8[4] = 88200;  rate8[5] = 66150;  rate8[6] = 44010;  rate8[7] = 33075;
+      rate8[4] = 88200;  rate8[5] = 66150;  rate8[6] = 44100;  rate8[7] = 33075;
       for (r = 1; r < 8; r = r + 1) begin
         if (r == 4) continue;
         write_port(P_FIFO, 8'(r));
@@ -233,8 +174,6 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
       repeat (4) @(posedge clk);
     end
 
-    // ---- 3. and it is the same rate with playback ENABLED -------------------
-    // The enable must not change the clock the guest calibrates against.
     write_port(P_FIFO, 8'h84);
     repeat (4) @(posedge clk);
     if (dut.fifo[7] !== 1'b1) begin
@@ -251,7 +190,6 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
     else $fatal(1, "TB_PC9821_PCM_PHASE: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog: a bench that blocks on a DUT signal with no bound hangs CI.
   initial begin
     #40_000_000;
     $fatal(1, "TB_PC9821_PCM_PHASE: TIMEOUT");
@@ -259,10 +197,6 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
 
 endmodule
 
-// pcm86_sdram_model: the SDRAM third-port handshake and a 32 KiB byte store, for the PCM86
-// benches. The buffer moved out of block RAM (src/pcm86/pc9821_pcm86_buf.sv), so each bench
-// supplies the SDRAM side. The real controller answers a read after its CAS latency; this
-// answers after one wait cycle, which is enough to exercise the request/valid handshake.
 module pcm86_sdram_model (
   input  wire        clk, reset,
   input  wire        valid,

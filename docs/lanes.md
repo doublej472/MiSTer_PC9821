@@ -19,7 +19,7 @@ working habits behind it. The hardware-test rules lanes follow are in
   on its own fit, or hands the integrator that run as a merge condition.
 - **The integrator runs the full battery on the merged head before cutting a release
   candidate.** A lane's focused benches pass on the lane alone; a later merge can leave another
-  bench stale (the Floppy-mode default change left `tb_pc9821_setup_osd` failing).
+  bench stale.
 - Edit hygiene: DOS files are CRLF, docs are UTF-8, and an edit and its `git commit` are separate
   steps.
 - **Explore cheaply, implement carefully.** A survey lane (a cheaper model) measures, ranks and
@@ -27,3 +27,6 @@ working habits behind it. The hardware-test rules lanes follow are in
   stronger model) builds, tests and gates one chosen item. Lanes run continuously on area, timing
   and correctness; the integrator verifies each lane's claims, gates, fits, hardware-tests and
   merges, then starts the next.
+- **Clean up old lanes regularly.** A worktree or `lane/*`
+  branch is removed once its work is merged, tracked as a `todo/` item, or known to be no longer
+  needed; one whose state is unclear is kept and named in a `todo/` item for investigation.

@@ -1,29 +1,20 @@
 #!/usr/bin/env python3
 """check_sdc_exceptions.py: every timing exception the build reads is registered, matched and counted.
 
-An SDC exception (set_false_path, set_multicycle_path, set_max_delay, set_min_delay,
-set_clock_groups) is a promise the tools never check: a pattern that silently stops matching leaves
-a real requirement cut or a cut inert, and a new one widens what the fitter is told to ignore.
-tools/timing/sdc_exceptions.tsv is the registry: one row per exception, with what it targets, the
-count a fitted netlist must show and the proof that makes it safe.
+tools/timing/sdc_exceptions.tsv registers one row per SDC exception (set_false_path,
+set_multicycle_path, set_max_delay, set_min_delay, set_clock_groups): its target, the count a fitted
+netlist must show and the proof that makes it safe.
 
   check_sdc_exceptions.py                 static: every exception line in the SDC sources
                                           (tools/profile/z486_mister.sdc.in, the blocks
                                           tools/profile_gen.py renders, sys/sys_top.sdc) has
                                           exactly one registry row, and every row's match starts
                                           exactly one line of its source
-  check_sdc_exceptions.py --fit PATH...   also judge fitted netlists: PATH is a sweep run dir, a
-                                          seed dir or an exceptions.txt (written by
-                                          tools/timing/sdc_audit.tcl through census.tcl). Every
-                                          row's object count must sit in its min..max and its
-                                          line must be present once. Prints what each measured
-                                          exception hides (the WOULD rows). The clk_sys <-> video
-                                          crossing audit must have RUN: an XENDN row per direction
-                                          (whose count matches its XEND rows), never XENDSKIP.
-                                          A fit written before sdc_audit.tcl emitted XENDN is
-                                          accepted only when it carries XEND rows in BOTH
-                                          directions, the evidence its audit ran; a file with
-                                          neither the markers nor those rows fails.
+  check_sdc_exceptions.py --fit PATH...   also judge fitted netlists (PATH: a sweep run dir, a seed
+                                          dir or an exceptions.txt from tools/timing/sdc_audit.tcl):
+                                          every row's count within its min..max, its line present
+                                          once, and the clk_sys <-> video crossing audit run (an
+                                          XENDN row per direction matching its XEND rows)
   check_sdc_exceptions.py --selftest      plants a stale registry, an unregistered exception and
                                           a drifted count, and checks each is caught
 """
@@ -82,7 +73,7 @@ def read_registry(path):
 
 def profile_gen_text():
     sys.path.insert(0, str(ROOT / "tools"))
-    import profile_gen as pg  # noqa: E402
+    import profile_gen as pg
     return "\n".join([pg.render_out_cut(True), pg.render_out_cut(False),
                       pg.render_dq_lo_cut(True), pg.render_dq_lo_cut(False),
                       pg.render_cen_multicycles(90_000_000)])
@@ -97,9 +88,6 @@ def exception_lines(text):
     return out
 
 
-# The endpoints a clk_sys <-> video clock path may reach (the max-delay/hold-cut crossings of
-# z486_mister.sdc.in; docs/clock-domains.md V2-V5 and "The framework and the HPS/SPI side").
-# Each entry: (regex on the endpoint name, why that endpoint may take the crossing).
 XEND_WHITELIST = {
     "s2v": [
         (r"pc9821_video_out:video_out\|(wg_s1|lv_s1)\[", "the core's Gray pointer / level synchronisers, stage 1 (V2, V3)"),
@@ -117,8 +105,9 @@ XEND_WHITELIST = {
         (r"^(vs_r|vs_old)$", "sync_fix polarity into sys_top: quasi-static"),
     ],
 }
-# A falling-edge launch the DDIO cut may hide: the clk_sys clock itself (the cells' clock-phase mux
-# select, a clock-as-data path) or an output DDIO half; never a fabric register.
+# Quartus physical synthesis names a register copy <register>~DUPLICATE: the copy is the same
+# word, so it is judged by the original's name.
+DUP_RE = re.compile(r"~DUPLICATE(_\d+)?$")
 XFALL_OK = re.compile(r"^emu\|pll\|pll_inst\|altera_pll_i\|(general\[0\]\.gpll~PLL_OUTPUT_COUNTER|"
                       r"cyclonev_pll\|counter\[0\]\.output_counter)\|divclk$"
                       r"|\|sdram:ctrl\|.*ddio_outa\[\d+\]~DFF(HI|LO)")
@@ -155,7 +144,7 @@ def find_exc_files(paths):
                                                          "exceptions.txt")))]
         found = [c for c in cands if c.is_file()]
         if not found:
-            out.append(p / "output_files" / "census" / "exceptions.txt")   # reported missing
+            out.append(p / "output_files" / "census" / "exceptions.txt")
         out.extend(found)
     return out
 
@@ -165,8 +154,8 @@ def fit_check(rows, path):
     if not path.is_file():
         return [f"{path}: missing (was the fit's post-STA script tools/timing/census.tcl?)"], would
     counts, lines = {}, {}
-    xend = {"s2v": 0, "v2s": 0}         # XEND rows per direction
-    xendn = {}                          # XENDN markers: direction -> the count the audit wrote
+    xend = {"s2v": 0, "v2s": 0}
+    xendn = {}
     xendskip = []
     files = {"z486_mister.sdc": ("template", "profile_gen"), "sys/sys_top.sdc": ("sys_top",)}
     for ln in path.read_text().splitlines():
@@ -182,7 +171,8 @@ def fit_check(rows, path):
         if f[0] == "XEND" and len(f) >= 3:
             if f[1] in xend:
                 xend[f[1]] += 1
-            ok = any(re.search(rx, f[2]) for rx, _ in XEND_WHITELIST.get(f[1], []))
+            end = DUP_RE.sub("", f[2])
+            ok = any(re.search(rx, end) for rx, _ in XEND_WHITELIST.get(f[1], []))
             if not ok:
                 problems.append(f"{path}: a {f[1]} crossing reaches {f[2]} (from "
                                 f"{f[3] if len(f) > 3 else '?'}), which XEND_WHITELIST does not list")
@@ -206,9 +196,6 @@ def fit_check(rows, path):
             (counts if f[0] == "COUNT" else lines)[f[1]] = n
         elif f[0] == "WOULD" and len(f) == 7:
             would.append(f[1:])
-    # The crossing audit is a gate only if it ran: zero XEND rows is also what a skipped audit
-    # (the video clock pattern matching no clock, or two) leaves, so the run is proved by its
-    # XENDN markers. A fit from before the markers proves it by rows in both directions.
     if xendskip:
         problems.append(f"{path}: the clk_sys <-> video crossing audit did not run (XENDSKIP: the "
                         f"video clock pattern matched {xendskip[0]} clocks, not 1)")
@@ -229,14 +216,12 @@ def fit_check(rows, path):
             continue
         n = counts[r["id"]]
         conditional = r["when"] != "always"
-        # sdc_audit.tcl writes a LINES row for every row whose source is an SDC file (not
-        # `hdl`): a missing one is a malformed file, not "present once".
         if r["src"] != "hdl" and r["id"] not in lines:
             problems.append(f"{path}: {r['id']}: no LINES row (its SDC line count is unknown)")
             continue
         present = lines.get(r["id"], 1)
         if conditional and present == 0:
-            continue                                    # the build option is off in this fit
+            continue
         if r["src"] != "hdl" and present != 1:
             problems.append(f"{path}: {r['id']}: its SDC line occurs {present} times in the fit")
         if not r["min"] <= n <= r["max"]:
@@ -286,7 +271,6 @@ def selftest():
         p, _ = fit_check(rows, ex)
         if p:
             failures.append("a clean exceptions.txt failed: " + p[0])
-        # the crossing audit must have run: markers, or (a pre-marker fit) rows both ways
         s2v = "XEND s2v emu:emu|pc9821_video_out:video_out|wg_s1[0] x\n"
         v2s = "XEND v2s vs_d0 x\n"
         bare = body.replace("XENDN s2v 0\nXENDN v2s 0\n", "")
@@ -333,6 +317,15 @@ def selftest():
         p, _ = fit_check(rows, ex)
         if not p:
             failures.append("plant not caught: a clk_sys -> clk_vid word off the whitelist")
+        ex.write_text(body.replace("XENDN v2s 0", "XENDN v2s 1") + "XEND v2s vs_old~DUPLICATE sync_fix:sync_v|pol\n")
+        p, _ = fit_check(rows, ex)
+        if p:
+            failures.append("a register duplicate of a whitelisted end failed: " + p[0])
+        ex.write_text(body.replace("XENDN s2v 0", "XENDN s2v 1") +
+                      "XEND s2v emu:emu|pc9821_system:core|pc9821_gfx_palette:pal|q[3]~DUPLICATE x\n")
+        p, _ = fit_check(rows, ex)
+        if not any("XEND_WHITELIST" in x for x in p):
+            failures.append("plant not caught: a duplicate of a clk_sys -> clk_vid word off the whitelist")
         ex.write_text(body + "XFALL sdram_out_fall emu:emu|split_sdram_backend:m|sdram:ctrl|neg_q[0]\n")
         p, _ = fit_check(rows, ex)
         if not p:
@@ -345,7 +338,7 @@ def selftest():
     for f in failures:
         print(f"check_sdc_exceptions --selftest: FAIL - {f}")
     if not failures:
-        print("check_sdc_exceptions --selftest: PASS (17 plants caught, 2 accepted forms, the tree clean)")
+        print("check_sdc_exceptions --selftest: PASS (18 plants caught, 3 accepted forms, the tree clean)")
     return 1 if failures else 0
 
 

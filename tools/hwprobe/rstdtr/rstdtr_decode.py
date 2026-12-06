@@ -40,7 +40,6 @@ def selftest() -> int:
     t = ('BEGIN:RSTDTR\r\nRSTDTR pre idt=FFFF:00000000 gdt=FFFF:00000011 cr0=00000032 | reset idt=03FF:00000022 '
          'gdt=FFFF:00000033 cr0=00000030 edx=00000435 a20=1\r\nEND:RSTDTR\r\n')
     d = parse(t)
-    # every field from its own group (a mis-indexed positional group would swap these)
     ok = d is not None and d['done'] and (
         d['pre_idt'], d['pre_gdt'], d['pre_gdt_base'], d['pre_cr0'], d['idt'], d['idt_base'],
         d['gdt'], d['gdt_base'], d['cr0'], d['edx'], d['a20']) == (

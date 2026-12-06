@@ -1,20 +1,9 @@
 #!/usr/bin/env bash
 # Manage the PC-9821 firmware pack FILES already on the MiSTer SD card.
 #
-# ONE JOB: on-card pack inventory and switching. It never builds a pack, never verifies one
-# against your dumps and never uploads one from a dump set -- tools/mister_load.sh does all
-# of that, and it is the tool to use to PUT a new pack on the card. This one rearranges and
-# prunes what is already there. tools/deploy_mister.sh stages the same files offline.
-#
-# THE MGLs ARE THE SOURCE OF TRUTH for which pack is active, and there is no single active
-# pack: each MGL names the pack it loads, resolved relative to games/<setname>/ (the setname
-# is PC9821, so games/PC9821/). A card carrying both firmware sets carries two MGLs naming
-# two different packs. So this script reads the MGLs off the card and treats every pack one
-# of them names as PROTECTED: prune will not delete one, and list says which MGL needs what.
-#
-# The pack is a *runtime input*: it holds whichever ITF + BIOS + font the user is entitled
-# to use, and the core never ships any of it. Alternates live in games/PC9821/packs/ so the
-# card does not accumulate loose builds, and switching between them needs no FPGA rebuild.
+# On-card pack inventory and switching only; tools/mister_load.sh builds, verifies and uploads.
+# The MGLs name the active pack (relative to games/PC9821/); every pack one names is PROTECTED
+# from prune. Alternates live in games/PC9821/packs/.
 #
 # Usage:
 #   tools/mister_packs.sh list                     # what each MGL loads, what is stashed, what is stale
@@ -22,14 +11,10 @@
 #   tools/mister_packs.sh stash <file> [name]     # upload a local pack into packs/
 #   tools/mister_packs.sh prune                   # delete packs no MGL names and nothing has stashed
 #
-# `use` takes a name UNDER packs/ (run `list` to see them), because that is what it copies
-# onto the pack the MGL names; it does not rewrite the MGL.
-#
 # env: MISTER_HOST (ssh destination, default root@MiSTer; a bare host name gets root@),
 #      MISTER_PASS (default 1, the stock root password, through sshpass -e; empty = ssh keys)
 set -euo pipefail
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-# the header comment up to its first non-comment line (a fixed line range rots)
 usage() { awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$SELF"; }
 cd "$(dirname "$0")/.."
 
@@ -38,20 +23,14 @@ case $HOST in *@*) ;; *) HOST=root@$HOST ;; esac
 GAMES=/media/fat/games/PC9821
 DEFAULT_MGL=/media/fat/PC9821Z486.mgl
 SSHP=""
-MISTER_PASS="${MISTER_PASS-1}"   # the stock MiSTer root password; MISTER_PASS= (empty) uses ssh keys
+MISTER_PASS="${MISTER_PASS-1}"
 if [ -n "$MISTER_PASS" ]; then export SSHPASS="$MISTER_PASS"; SSHP="sshpass -e"; fi
 SSHO="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=10"
-# scp -O: the card's sshd has no sftp subsystem, and a modern scp defaults to sftp.
 SCPO="-O $SSHO"
 run() { $SSHP ssh $SSHO $HOST "$@"; }
 
-# The pack path an MGL names: the <file ...> entry with type="f" (F0 -> file type f at
-# index 0). Read from the MGL rather than assumed, because that is what MiSTer loads.
 MGL_PACK_SED='s/.*<file[^>]*type="f"[^>]*path="\([^"]*\)".*/\1/p'
 
-# One remote pass that emits the whole layout, so the classification below is done locally
-# and the two never disagree about what exists. Lines are `MGL|<mgl>|<pack>` and
-# `FILE|<path>|<bytes>`.
 collect() {
   run "
     for m in /media/fat/PC9821*.mgl; do
@@ -122,9 +101,6 @@ stash)
   ;;
 
 prune)
-  # Only ever deletes what NO MGL names and nothing has stashed. The protected set is
-  # recomputed on the card in the same breath as the deletion, so an MGL written between
-  # the two cannot lose its pack.
   run "
     prot=''
     for m in /media/fat/PC9821*.mgl; do

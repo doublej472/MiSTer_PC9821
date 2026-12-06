@@ -1,75 +1,18 @@
 #!/usr/bin/env python3
 """The PC-98 firmware pack: its layout, its one directory, and reading it back.
 
-THE PACK IS THE ONLY FIRMWARE INPUT THE CORE HAS. `pc9821_rom_loader.sv` ingests an
-ioctl stream (ioctl_download/index/wr/addr/dout) -- the MiSTer HPS path a `.bin` in the
-MGL drives -- so the card loads `pc98pack.bin` and the benches drive the same interface
-byte for byte. Nothing else reaches the guest.
+The layout table (REGIONS, `--list`) is the one definition of the 1 MiB pack that
+pc9821_rom_loader.sv ingests; build_pack.py, check_pack.py and extract() all follow it.
 
-This module exists so ONE table defines that file. Before it, the layout was written out
-in tools/build_pack.py, again in tools/check_pack.py, again in prose in the docs, and
-implicitly in the loader's PACK_BYTES; a reader could not tell which was authoritative.
-Here it is built from, verified against, listed by, and extracted to, so the tool and the
-documentation agree by construction rather than by maintenance.
+The 0xF8000 window is built from BANK7.BIN, not the BIOS.ROM top: BANK7.BIN@0x0E90 is 0x00
+and BIOS.ROM@0x10E90 is 0x04, and only BANK7's byte makes the ITF's ROM-sum test (word sums
+into two 8-bit accumulators, BANK4@0x194-0x1C4) come out zero; extract() does not repair it.
 
-THE LAYOUT. Offsets are fixed; this table is the contract the loader's PACK_BYTES, the
-firmware reserve's gvram_base and tools/check_pack.py all follow:
+The SOUND.ROM region's 0xFF fill is the machine's "no -86 fitted" answer: docs/probes/SHADOW.TXT:150-199.
 
-    +0x00000  0x08000  ITF slot, bank 4                BANK4.BIN, and the reset vector
-    +0x10000  0x10000  main BIOS, lower 64 KiB         BIOS.ROM[0x00000:0x10000]
-    +0x20000  0x08000  main BIOS top = the 0xF8000 window, bank 7   BANK7.BIN
-    +0x30000  0x01000  ANK 8x16 window                 FONT.ROM[0x800:0x1800]
-    +0x31000  0x08000  extended ROM bank 0             BANK0.BIN
-    +0x39000  0x08000  extended ROM bank 1             BANK1.BIN
-    +0x41000  0x08000  extended ROM bank 2             BANK2.BIN
-    +0x49000  0x02000  YM2608 ADPCM-A rhythm ROM       --rhythm image, or 0x00 filler
-    +0x70000  0x08000  IDE option-ROM slot, bank 3     BANK3.BIN
-    +0x80000  0x46800  character generator, the whole FONT.ROM verbatim
-    +0xC6800  0x04000  PC-9801-86 SOUND.ROM window     SOUND.ROM (0xCC000-0xCFFFF)
-    +0xCA800  0x35800  unused (0xFF filler), free for later consumers
-
-Everything below +0x80000 kept the offset it had when the reserve was 512 KiB, so only the
-font had to be placed. The font begins exactly at the old reserve boundary: a pack built
-before the reserve grew therefore carries NONE of it (every glyph reads stale SDRAM) rather
-than a misleading first 32 KiB, and a reader of the file can see the split -- firmware in
-the low half, the glyph generator in the high half. The character generator reads it as a
-plain pack region at pack_base + 0x80000 + <glyph offset>, which needs no memory-map
-change: the map is untouched by the font's presence.
-
-ONE MACHINE, ONE DIRECTORY. Every region but the rhythm ROM comes from a single directory
-of dumps -- BANK0.BIN..BANK7.BIN, BIOS.ROM, FONT.ROM -- and two of those files ARE two of
-the named inputs: the reset ITF is BANK4.BIN and the IDE option ROM is BANK3.BIN, because
-the machine's banks are selected by port 0x043F and those are the banks that hold them. So
-`Dumps.discover()` derives five inputs from one path, which is why a pack needs no
-incantation.
-
-THE 0xF8000 WINDOW IS BANK 7, NOT THE BIOS TOP. The two images are the same but for one
-byte: BANK7.BIN@0x0E90 is 0x00 and BIOS.ROM@0x10E90 is 0x04, the IDE drive bitmap the ITF
-writes at BANK4@0x19D4, over a dump-time 0x00. The firmware's own ROM-sum test sums the
-window word-wise into two independent 8-bit accumulators and requires both to be zero
-(BANK4@0x194-0x1C4), and only BANK7's byte leaves that sum at zero. So the window is built
-from BANK7.BIN -- and this is why extracting a pack cannot reproduce the original BIOS.ROM
-top half exactly. `extract()` writes the pack's bytes and says so; it does not repair the
-byte, which would be inventing data the pack does not hold.
-
-THE IDE SLOT IS 32 KiB BECAUSE IT SERVES TWO WINDOWS, and that is a fact about the machine
-rather than about this tool, so it is carried on the region itself and printed by `--list`
-(`Region.note`). It is the reason the input is BANK3.BIN and 32 KiB rather than the 8 KiB
-the 0xD8000 window alone would need.
-
-THE FONT IS VERBATIM. FONT.ROM is 0x46800 bytes and the pack holds all of it unmodified
-(the ANK window is an additional slice out of offset 0x800, not the font's only use), so
-the generator's index arithmetic stays RTL's business and extraction is a copy.
-
-THE SOUND.ROM REGION IS A FITTED DEVICE'S ROM, so its 0xFF fill is a STATE and not a
-missing input: without the image the 0xCC000 window reads 0xFF, which is exactly what the
-machine answers when no PC-9801-86 card is fitted (docs/probes/SHADOW.TXT:150-199: every
-2 KiB block of the C-bus area outside the card's 16 KiB reads 0xFF). The image itself is
-the user's dump (SOUND.ROM, 16384 bytes; its bytes match all eight of the capture's
-sampled blocks), supplied like the rhythm image -- found beside it in --dumps, or named
-with --sound -- and the region is therefore `optional` in REGIONS: check_pack warns on
-the filler instead of failing it (unlike every other region, whose 0xFF fill can only
-mean a missing input).
+The Speak Board's option ROM is two 8 KiB EPROMs interleaved by byte, ic22 the even bytes and ic21
+the odd ones (MAME src/devices/bus/pc98_cbus/speakboard.cpp: `ROM_LOAD16_BYTE( "spb lh5764
+ic22_green.bin",   0x0000, 0x2000, ...)`, `ROM_LOAD16_BYTE( "spb lh5764 ic21_pink.bin",    0x0001, ...)`).
 """
 
 from __future__ import annotations
@@ -78,36 +21,34 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-# --- the layout's constants, in one place -----------------------------------
 PACK_SIZE = 0x100000
 BANK_SIZE = 0x8000
 BIOS_SIZE = 0x18000
-IDE_SIZE = 0x2000            # minimum; the slot is 32 KiB
+IDE_SIZE = 0x2000
 IDE_SLOT = 0x8000
 ANK_SOURCE = 0x800
 ANK_SIZE = 0x1000
 FONT_OFFSET = 0x80000
-FONT_SIZE = 0x46800          # 288,768 B, FONT.ROM's exact size (not 288 KiB)
+FONT_SIZE = 0x46800
 RHYTHM_OFFSET = 0x49000
 RHYTHM_SIZE = 0x2000
-SOUND_OFFSET = 0xC6800       # the free tail's start: a fitted -86's option ROM
-SOUND_SIZE = 0x4000          # 16 KiB, the 0xCC000-0xCFFFF window verbatim
+SOUND_OFFSET = 0xC6800
+SOUND_SIZE = 0x4000
 SOUND_NAME = "SOUND.ROM"
-# The dump set's only self-disagreement: BANK7.BIN@0x0E90 vs BIOS.ROM@0x10E90.
+SPEAK_OFFSET = 0xCC000
+SPEAK_SIZE = 0x4000
+SPEAK_HALF = 0x2000
+SPEAK_NAME = "SPEAKBOARD.ROM"
 BANK7_KNOWN_DIVERGENCE = 0x0E90
 
-# Which bank each named input is, and where each bank's slot begins.
 ITF_BANK = 4
 IDE_BANK = 3
 BANK_OFFSET = {0: 0x31000, 1: 0x39000, 2: 0x41000, 3: 0x70000,
                4: 0x00000, 5: 0x10000, 6: 0x18000, 7: 0x20000}
 
-# The main-BIOS entry vector its top half must carry, and where in the BIOS it sits.
 BIOS_ENTRY_VECTOR = bytes.fromhex("ea000080fd")
 BIOS_ENTRY_OFFSET = 0x17FF0
 
-# The extracted rhythm image is named for the file it is: the packed 8 KiB YM2608
-# ADPCM-A mask ROM, the same image the user passes to --rhythm.
 RHYTHM_NAME = "OPNA_ADPCM.ROM"
 
 
@@ -159,11 +100,16 @@ REGIONS: tuple[Region, ...] = (
                  "0xCC000-0xCFFFF. Without the image the window reads 0xFF,",
                  "the machine's answer when no -86 is fitted, so the fill is a state rather",
                  "than a missing input (see the module docstring).")),
+    Region(SPEAK_OFFSET, SPEAK_SIZE, "Speak Board option ROM (0xCC000-0xCFFFF)",
+           SPEAK_NAME, optional=True,
+           note=("The Speak Board's 16 KiB option ROM, served read-only in the same",
+                 "0xCC000-0xCFFFF window while the OSD's Sound board is the Speak Board",
+                 "(the -86's SOUND.ROM is not shown then). Without the image the window",
+                 "reads 0xFF; software that does not call the board's BIOS does not need it.",
+                 "build_pack.py --speak-rom takes the 16 KiB image or the two 8 KiB EPROM",
+                 "dumps (even bytes first), see the module docstring.")),
 )
 
-# Extraction: output file -> the pack ranges that make it up. BANKn.BIN is that bank's
-# slot. BIOS.ROM is its three halves, so its top comes from the bank-7 slot (see the
-# module docstring: it differs from the original BIOS.ROM at one byte).
 EXTRACTS: tuple[tuple[str, tuple[tuple[int, int], ...]], ...] = tuple(
     (f"BANK{index}.BIN", ((BANK_OFFSET[index], BANK_SIZE),)) for index in range(8)
 ) + (
@@ -182,13 +128,12 @@ def mem_regions(with_banks: bool) -> tuple[tuple[int, int], ...]:
     common = ((0x00000, 0x08000), (0x10000, 0x28000), (0x30000, 0x31000))
     tail = ((RHYTHM_OFFSET, RHYTHM_OFFSET + RHYTHM_SIZE),)
     font = ((FONT_OFFSET, FONT_OFFSET + FONT_SIZE),)
-    sound = ((SOUND_OFFSET, SOUND_OFFSET + SOUND_SIZE),)
+    sound = ((SOUND_OFFSET, SOUND_OFFSET + SOUND_SIZE), (SPEAK_OFFSET, SPEAK_OFFSET + SPEAK_SIZE))
     if with_banks:
         return common + ((0x31000, 0x49000),) + tail + ((0x70000, 0x78000),) + font + sound
     return common + tail + ((0x70000, 0x72000),) + font + sound
 
 
-# --- reading the dumps ------------------------------------------------------
 
 
 def exact(path: Path, size: int, label: str) -> bytes:
@@ -332,6 +277,26 @@ def find_sound(directory: Path) -> Path | None:
     return _find_named(directory, SOUND_NAME)
 
 
+def find_speak(directory: Path) -> Path | None:
+    """The Speak Board's SPEAKBOARD.ROM inside a --dumps directory, if the user put one there."""
+    return _find_named(directory, SPEAK_NAME)
+
+
+def load_speak(paths: list[Path]) -> bytes:
+    """The 16 KiB Speak Board image: one 16 KiB file, or the two 8 KiB EPROMs (even, odd)."""
+    if len(paths) == 1:
+        return exact(paths[0], SPEAK_SIZE, "Speak Board ROM")
+    if len(paths) != 2:
+        raise SystemExit("--speak-rom takes one 16 KiB image or two 8 KiB EPROM dumps "
+                         "(ic22 even bytes, then ic21 odd bytes)")
+    even = exact(paths[0], SPEAK_HALF, "Speak Board ROM (even bytes, ic22)")
+    odd = exact(paths[1], SPEAK_HALF, "Speak Board ROM (odd bytes, ic21)")
+    image = bytearray(SPEAK_SIZE)
+    image[0::2] = even
+    image[1::2] = odd
+    return bytes(image)
+
+
 def _find_named(directory: Path, name: str) -> Path | None:
     if not directory.is_dir():
         return None
@@ -359,11 +324,11 @@ def load_rhythm(path: Path) -> bytes:
     return data
 
 
-# --- building ---------------------------------------------------------------
 
 
 def build(dumps: Dumps, rhythm: Path | None = None,
-          sound: Path | None = None) -> tuple[bytes, list[str]]:
+          sound: Path | None = None,
+          speak: list[Path] | None = None) -> tuple[bytes, list[str]]:
     """The 1 MiB pack, and the advisory notes the caller should print.
 
     The notes name every place the supplied images disagree with each other, because
@@ -388,34 +353,23 @@ def build(dumps: Dumps, rhythm: Path | None = None,
     pack = bytearray([0xFF]) * PACK_SIZE
     pack[0x00000:0x08000] = itf
     pack[0x10000:0x20000] = bios[0x00000:0x10000]
-    # The 0xF8000 window shows bank 7 at reset, and the ITF's ROM-sum test sums that
-    # 32 KiB window requiring a zero 8-bit sum, so the window is built from BANK7.BIN
-    # whenever the machine's banks are supplied (see the module docstring). Bank roles
-    # follow qemu-pc98's enum, which is the layout the firmware itself assumes: 0 PCI,
-    # 1 APIC, 2 BASIC, 3 IDE option ROM, 4 ITF, and 5..7 the 96 KiB main BIOS with bank
-    # 7 the bank the 0xF8000 window shows by default. Banks 4..7 therefore already sit
-    # in the ITF and BIOS slots filled here, so only 0-3 need placing.
+    # Bank roles (qemu-pc98 enum): 0 PCI, 1 APIC, 2 BASIC, 3 IDE option ROM, 4 ITF, 5..7 main BIOS.
     pack[0x20000:0x28000] = banks[7] if banks is not None else bios[0x10000:0x18000]
     pack[0x30000:0x31000] = font[ANK_SOURCE:ANK_SOURCE + ANK_SIZE]
-    # The rhythm ROM: the one user-supplied image. Without it the region is zeros, and
-    # zeros are NOT a graceful no-image state: an all-zero ADPCM-A nibble is code 0 at
-    # step 0 = a +2 delta per sample, so the decoder's 12-bit accumulator ramps and wraps
-    # (a DC-carrying sawtooth cut off at the drum's end) instead of resting. The caller
-    # is required to warn about it (build_pack.py); the zero-fill is kept only so the
-    # benches and test packs can be built without Yamaha's data.
     pack[RHYTHM_OFFSET:RHYTHM_OFFSET + RHYTHM_SIZE] = \
         load_rhythm(rhythm) if rhythm is not None else bytes(RHYTHM_SIZE)
-    # The PC-9801-86's option ROM: 16 KiB at 0xCC000-0xCFFFF, the window the
-    # machine answers real code at when the card is fitted (docs/probes/SHADOW.TXT:150-199
-    # matches a SOUND.ROM dump at all eight sampled blocks). Without the image
-    # the region keeps the pack's 0xFF fill, which is the machine's own "no card fitted"
-    # answer -- a state, not a missing input (see the module docstring).
     if sound is not None:
         pack[SOUND_OFFSET:SOUND_OFFSET + SOUND_SIZE] = \
             exact(sound, SOUND_SIZE, "SOUND.ROM")
+    if speak:
+        pack[SPEAK_OFFSET:SPEAK_OFFSET + SPEAK_SIZE] = load_speak(speak)
+    elif sound is not None:
+        # NP2kai sound/soundrom.c soundrom_load: SOUNDSPB.ROM, else SOUND.ROM, at the board's window.
+        pack[SPEAK_OFFSET:SPEAK_OFFSET + SPEAK_SIZE] = \
+            pack[SOUND_OFFSET:SOUND_OFFSET + SOUND_SIZE]
+        notes.append("note: no Speak Board ROM: with the Speak Board selected the "
+                     "0xCC000-0xCFFFF window serves SOUND.ROM, as NP2kai does")
     pack[FONT_OFFSET:FONT_OFFSET + FONT_SIZE] = font
-    # Fixed width: the slice MUST be the whole 32 KiB slot, or the assignment resizes
-    # the pack past its 1 MiB reserve.
     pack[0x70000:0x78000] = ide
 
     if banks is not None:
@@ -452,9 +406,6 @@ def vector_problems(pack: bytes) -> list[str]:
     the card without shipping the dumps to it.
     """
     problems = []
-    # The reset vector is checked for SHAPE, not for one byte string: any far jump into
-    # F800:0000-7FFF is a valid reset, and pinning the exact offset would reject a
-    # legitimate ITF that happens to jump elsewhere inside its own bank.
     reset = pack[0x7FF0:0x7FF5]
     if (reset[0] != 0xEA or reset[3:5] != b"\x00\xF8"
             or int.from_bytes(reset[1:3], "little") >= BANK_SIZE):
@@ -468,7 +419,6 @@ def vector_problems(pack: bytes) -> list[str]:
     return problems
 
 
-# --- reading a pack back ----------------------------------------------------
 
 
 def extract(pack: bytes, out_dir: Path) -> list[tuple[Path, str]]:
@@ -501,13 +451,15 @@ def extract(pack: bytes, out_dir: Path) -> list[tuple[Path, str]]:
         path = out_dir / RHYTHM_NAME
         path.write_bytes(rhythm)
         written.append((path, ""))
-    # SOUND.ROM is written only when the pack carries one: the 0xFF fill is the
-    # "no card fitted" state, and writing it out would invent a dump the pack does not
-    # hold (the same rule as the rhythm image's zero fill).
     sound = pack[SOUND_OFFSET:SOUND_OFFSET + SOUND_SIZE]
     if any(byte != 0xFF for byte in sound):
         path = out_dir / SOUND_NAME
         path.write_bytes(sound)
+        written.append((path, ""))
+    speak = pack[SPEAK_OFFSET:SPEAK_OFFSET + SPEAK_SIZE]
+    if any(byte != 0xFF for byte in speak):
+        path = out_dir / SPEAK_NAME
+        path.write_bytes(speak)
         written.append((path, ""))
     return written
 
@@ -517,7 +469,6 @@ def bank_top_byte(pack: bytes) -> int:
     return pack[0x20000 + BANK7_KNOWN_DIVERGENCE]
 
 
-# --- the table --list prints ------------------------------------------------
 
 
 def layout_table() -> str:
@@ -538,5 +489,5 @@ def layout_table() -> str:
     lines.append("  Extract any of it with:  build_pack.py --pack PACK --extract DIR")
     lines.append("  Files written:           "
                  + ", ".join(name for name, _ in EXTRACTS)
-                 + f", {RHYTHM_NAME} (if set), {SOUND_NAME} (if set)")
+                 + f", {RHYTHM_NAME} (if set), {SOUND_NAME} (if set), {SPEAK_NAME} (if set)")
     return "\n".join(lines)

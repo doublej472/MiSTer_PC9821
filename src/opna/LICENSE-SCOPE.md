@@ -12,17 +12,17 @@ that requires this file is in [README.md](../../README.md) ("Licensing").
 `09e56f54b6d36b23a154fd3390d3f36160fce661` (2026-09-10).
 
 Every file under `jt12/` and `jt49/` is a byte-identical copy of that tree
-(`diff` clean), except **thirteen** files that carry documented local changes (each
+(`diff` clean), except **fourteen** files that carry documented local changes (each
 marked in-file with a `LOCAL CHANGE`/`LOCAL FIX`/`LOCAL PATCH` comment, or
 cross-referenced to one): `jtopna.v` (see below), `jt12/hdl/jt08.v`,
 `jt12/hdl/jt12_top.v`, `jt12/hdl/jt08_acc.v`, the two ADPCM-A files
 `jt12/hdl/adpcm/jt08_adpcm_drvA.v` and `jt12/hdl/adpcm/jt08_adpcm_acc.v`,
 `jt12/hdl/adpcm/jt08_adpcm_cnt.v`, `jt12/hdl/jt12_timers.v`,
 `jt12/hdl/jt12_mmr.v`, `jt12/hdl/jt12_div.v`, `jt12/hdl/jt12_rst.v`,
-`jt12/hdl/adpcm/jt08_adpcm_drvB.v` and `jt49/hdl/jt49.v`. (A `diff -rq` against the pinned commit above reports exactly
-these thirteen; 51 of the 63 files named by upstream's `jt08.qip`+`jt49.qip` are
-byte-identical (the other twelve are the list above but for `jtopna.v`, which no qip names) and
-none is missing. Do not add a fourteenth without a marked,
+`jt12/hdl/adpcm/jt08_adpcm_drvB.v`, `jt12/hdl/jt12_lfo.v` and `jt49/hdl/jt49.v`. (A `diff -rq`
+against the pinned commit above reports exactly these fourteen; 50 of the 63 files named by
+upstream's `jt08.qip`+`jt49.qip` are byte-identical (the other thirteen are the list above but for
+`jtopna.v`, which no qip names) and none is missing. Do not add a fifteenth without a marked,
 reference-backed reason.)
 
 The `jt08.v`/`jt12_top.v`/`jt08_adpcm_drvA.v`/
@@ -54,6 +54,11 @@ register-select sequence write the stale `psg_data` into the newly-selected SSG
 register. The die gates the SSG write to the data-write bus cycle
 (YM2608-LLE `fmopna_impl.c:301-302,:2144-2190`), which the one-host-clock
 strobe reproduces; marked `LOCAL FIX (PC-98 core)` at the site.
+`jt12_mmr.v` also resets the ADPCM-B limit (0x10C/0x10D) to 0xFFFF instead of 0, as ymfm
+(`adpcm_b_registers::reset`, "default limit to wide open") and NP2kai (`adpcm_reset`
+`STOREINTELWORD(ad->reg.limit, 0xffff)`) do, so a Speak Board memory stream that never writes the
+limit runs to its stop address instead of wrapping to 0 after 32 bytes; marked `LOCAL FIX (PC-98
+core, ADPCM-B limit reset)` at the site (`tb_pc9821_spb_adpcmb_ram`).
 `jtopna.v`, `jt08.v`, `jt12_top.v` and `jt12_mmr.v` also carry the flag-reset seam, marked
 `LOCAL CHANGE (flag-reset seam)`: a `host_clr_tmr` input that resets the timer A/B flags on
 the guest's own bus write, because the board glue feeds the register port through a queue
@@ -70,19 +75,33 @@ say so, no logic in the vendored files changed for it. With the seam,
 ADPCM flags, in order behind the queued ADPCM-B writes. The same seam carries the timer
 registers (owner decision 2026-11-01, item 155): a `host_tmr` input (`{value_A, value_B,
 enable B, enable A, load B, load A}`, the glue's copy of 0x24, 0x25, 0x26 and 0x27 bits 3-0
-latched at the guest's write) that `jt12_top.v` feeds to `jt12_timers` and to the YM2608 IRQ
-enables in place of `jt12_mmr`'s queued latches, because the chip starts and reloads a timer at
+latched at the guest's write) that `jt12_top.v` feeds to `jt12_timers` in place of
+`jt12_mmr`'s queued latches, because the chip starts and reloads a timer at
 the write (ymfm `engine_mode_write` `update_timer(...)`; NP2kai `opna_settimer` on the register
 write). 0x27 bits 7-6 (the CH3 mode, `jt12_mmr`'s `effect`/`csm`) stay on the register port, in
 order with the queued FM writes; `jt12_mmr.v` is not changed by this part, its own timer latches
-are simply no longer read in the YM2608 configuration (`tb_pc9821_opna_xe10_rows` TMRQ).
-`jt12_top.v` also carries `LOCAL CHANGE (0x29 timer IRQ)`: register 0x29's bits 0 and 1 no longer
-gate the Timer A/B terms of the YM2608 IRQ (upstream ANDed `irq_mask[0]`/`irq_mask[1]` into them),
-because a real Xe10's -86 board interrupts on Timer A with 0x29 = 00 and 02 exactly as with 1F
-(`docs/probes/YM29-XE10.TXT`, verdict NO-GATE) and NEC's own SOUND.ROM relies on it; Timer B
-follows NP2kai (`sound/opntimer.c`, which never reads 0x29), as the die model's identical gate is
-falsified for Timer A. `irq_mask[4:2]` still gates the ADPCM flags (`tb_pc9821_opna_timers` 9b,
-`tb_pc9821_opna_regs` 9).
+are simply no longer read in the YM2608 configuration (`tb_pc9821_opna_xe10_rows` TMRQ). The seam
+also carries register 0x29's bits 4-0, the IRQ enables (`host_irq_mask`, the glue's `irq_en`),
+which `jt12_top.v` uses in the YM2608 IRQ line in place of `jt12_mmr`'s queued `irq_mask`: the
+chip gates its line at the 0x29 write (ymfm `ym2608::write_data` `m_fm.set_irq_mask(...)`, which
+checks the interrupt at once), and the glue holds back an ADPCM enable written while an ADPCM-B
+flag-class write made before it is still queued, so the line never rises on a flag that write
+resets. 0x29 bit 7 (`sch`) stays on the register port (`tb_pc9821_opna_irq29_write`).
+`jt12_top.v` also carries `LOCAL CHANGE (0x27 enable and the IRQ line)`: the 0x27 enable bits no
+longer gate the Timer A/B terms of the YM2608 IRQ (upstream ANDed `enable_irq_A`/`enable_irq_B` into
+them); the enable gates only the flag's set (`jt12_timers.v`'s A-2), so a flag already up keeps the
+line up after `0x27 <- 00`, as a real Xe10's -86 board does (`docs/probes/XAUTO2-XE10-OPNIRQ1.TXT` and
+`-OPNIRQ2.TXT`, `xe10t_decode.py` verdict `enable27 FLAG-HOLDS`) and as the die model's line is built
+(YM2608-LLE `fmopna_impl.c`, `o_irq_pull` from the status bits under 0x29 only). Register 0x29's
+bits 0 and 1 gate the timer terms as upstream has them (the same captures: `tagate GATE`, `gatelate
+LEVEL`, `closed29 DROPPED`; timer B's bit 1 from the die model, ymfm and qemu, not captured), and
+`irq_mask[4:2]` the ADPCM flags (`tb_pc9821_opna_opnirq`).
+`jt12_mmr.v` also carries `LOCAL CHANGE (SCH, PC-98 core)`: register 0x29 bit 7 (reset 0) is
+kept, and while it is clear a 0x28 key's channel bit 2 does not count, so a key naming channel 4-6
+keys channel 1-3 and channels 4-6 take no key (YM2608-LLE `fmopna_impl.c:940-944`, the die's
+`reg_kon_match`; upstream ignored the bit). On a real Xe10 a 0x28 <- F4 key with 0x29 = 00 plays
+channel 1 alone at channel 1's level and pan, and with 0x29 = 80 channel 4
+(`docs/probes/RHYEN-XE10.TXT` f_off, f_on; `tb_pc9821_opna_extend`).
 `jt12_div.v` carries `LOCAL PATCH (PC-98 core, timing)`, the eleventh file (owner decision
 2026-11-12: "we can patch jt12 locally if needed, but we should make it clear"): its six clock
 enables (`clk_en`, `clk_en_2`, `clk_en_ssg`, `clk_en_666`, `clk_en_111`, `clk_en_55`) are
@@ -120,9 +139,54 @@ capture establishes them): upstream sets the ADPCM-B BRDY flag whenever the memo
 On a real Xe10 the read after the reset finds it clear (`docs/probes/XE10T-XE10-OPNA2.TXT`
 `ADB_SETUP ... st1=00 stl=00 reads=1`, `FR_ADB i=3..7 st1=00 ... reads=1`), and it is set again by a
 `0x100` write, by a memory byte, or with the unit idle and out of reset some time later (the next
-row's `sb=08`, kit 1's `C0 ... 018C=08`). The idle return waits two of the unit's 55.5 kHz enables
-after the reset, inside the bounds the capture gives; playback keeps upstream's rule
-(`tb_pc9821_opna_adpcmb_mem`, `tb_pc9821_opna_kit1`). The only
+row's `sb=08`, kit 1's `C0 ... 018C=08`). The idle return comes 8 chip clocks (1.00 us at 7.9872
+MHz) after the reset reaches the unit: on the Xe10 the read one I/O access after the reset finds BRDY
+clear in the median trial and the next read finds it set in 32 of 32 trials
+(`docs/probes/XAUTO2-XE10-OPNK.TXT` `ADB_BR trials=32 pit=13/14/16 reads=1/1/1 first=0/128/136`), and
+IRQ12 with 0x29 = 08 is up again at the IRR read two accesses after the reset
+(`docs/probes/XAUTO2-XE10-OPNAXG2.TXT` `irr_rst=10`); playback keeps upstream's rule
+(`tb_pc9821_opna_brdy_return`, `tb_pc9821_opna_adpcmb_mem`, `tb_pc9821_opna_kit1`).
+`jt12_lfo.v` carries `LOCAL FIX (PC-98 core, LFO rate)`, the fourteenth file: an LFO step lasts N
+samples with N = 108, 77, 71, 67, 62, 44, 8, 5 for 0x22 speeds 0-7, the die's prescaler table
+(YM2608-LLE `fmopna_impl.c:1274-1282`, `lfo_cycles`; ymfm `ymfm_opn.cpp:216-226` counts the same
+after its off-by-one). Upstream kept those N as the limit of a counter that runs `0..limit`, so each
+step took N+1 samples and the LFO ran at the datasheet's 3.98-72.2 Hz; a real Xe10 measures
+4.04 / 5.63 / 6.12 / 6.48 / 6.97 / 9.79 / 54.20 / 86.62 Hz (`docs/probes/XAUTO2-XE10-AUDENV.TXT`
+ENVF OAM0-OAM7, decoded in `docs/probes/XAUTO2-XE10-AUDENV-decode.txt`), 128 steps of N samples.
+The limits are N-1 (`tb_pc9821_opna_lfo`).
+`jt08_adpcm_drvB.v` also carries three Speak Board marks (todo item 243). `LOCAL FIX (PC-98 core,
+ADPCM-B fetch after the address moves)`: a playback fetch starts at the clock enable after the
+55.5 kHz advance (`fetch_pend`), so it reads the address `jt08_adpcmb_cnt.v` has just moved to,
+and no fetch is owed by an advance while a new 0x100 command is pending (`acmd_up_b`, when the
+counter defers its restart and still holds the old address);
+upstream fetched on the advance's own enable and read the previous nibble's address, so the decoder
+took one nibble of the previously played address first after every key-on and repeat (YM2608
+Application Manual: playback starts at the start address; ymfm `ymfm_adpcm.cpp`
+`adpcm_b_channel::clock` decodes the bytes `request_data` fetched from the start address latched at
+key-on; `tb_pc9821_spb_adpcmb_play`). With the PC-9801-86, whose sample lines read zero, the
+decoded output is unchanged; the unit's memory cycles in playback, and the BRDY it shows during
+playback (`acmd_on_b ? ~ram_busy`), move one clock enable later. `LOCAL CHANGE (PC-98 core, ADPCM-B RAM
+ready)`: a memory read leaves STATE_WAIT1 only with a `ram_rdy` input high. It is a safety net only:
+`src/pc9821/audio/pc9821_adpcmb_ram.sv` answers every read from resident words within three clk,
+inside the fixed window (`RDWAIT = 4`), and asserts in simulation if a read ever has to wait
+(`tb_pc9821_spb_ram_stress` at every allowed clk_sys; the derivation in
+`docs/pc9821-port-status.md` "Sound"); `tb_pc9821_spb_ram_wait` exercises the wait with a slow RAM
+model, and a simulation assertion beside `fetch_pend` fails if a stalled fetch ever spans a whole
+55.5 kHz advance. The input reaches the unit on `LOCAL CHANGE (PC-98 core,
+ADPCM-B RAM ready)` port lines in `jtopna.v`, `jt08.v` and `jt12_top.v`; with the PC-9801-86 the
+glue holds it high. `LOCAL FIX (PC-98 core, ADPCM-B start latched at every 0x100 write)`: the unit
+reloads its CPU memory address (and the dummy reads) from the start register at every 0x100 write,
+not only when the start register changed, as ymfm latches it (`ymfm_adpcm.cpp`
+`adpcm_b_channel::write` `m_curaddress = LATCH_ADDRESS;`; `tb_pc9821_spb_adpcmb_ram`).
+`LOCAL CHANGE (PC-98 core, CPU-fed ADPCM-B)`: with 0x100's START set and MEMORY DATA clear the unit
+plays the bytes the CPU writes to 0x08 (YM2608 Application Manual, ADPCM synthesis from the CPU),
+which upstream never took into its decoder. At each byte slot of the delta-N counter the unit takes
+the byte 0x08 holds; a data write leaves BRDY as it is, a 0x110 = 80 flag reset clears BRDY only
+while a written byte waits for its take, and the take sets it again; 0x100 = 00 in playback sets
+EOS, and PCMBSY reads set from the START write. That is what a real Xe10's -86 shows
+(`docs/probes/ADPCMB2-XE10.TXT`, decoded in `docs/probes/ADPCMB2-steps-XE10.txt`), where ymfm clears
+BRDY at the 0x08 write and consumes a byte only while BRDY is clear (`ymfm_adpcm.cpp`
+`adpcm_b_channel::write`, `request_data`); `tb_pc9821_opna_adpcmb_cpu`. The only
 additions outside those trees are our own `RHYTHM_ROM.v`,
 `pc9821_rhythm_loader.sv` (under `src/pc9821/core/`), `pc9821_opna.sv`,
 `opna.qip` and this file. The file list is exactly the union
@@ -175,11 +239,9 @@ it instantiates - upstream leaves that write port unconnected, so the seam
 always existed but had no driver, and the port cannot be reached from outside
 this file because the instance lives here); the `fm_snd_left/right` outputs
 widened `[15:0]` -> `[19:0]` for the 20-bit FM+ADPCM junction (A-1); the
-`rhythm_gain_shift` input tied to `3'd0` (the 0 dB default) and the `ch3_mono`
-input (B-4, the NP2kai 3-channel mono re-pan) wired through to `jt08`. An
-earlier revision of this note called it "two hunks" and "byte for byte
-otherwise"; the audit on 2026-09-23 found four changes plus a cosmetic `module
-jtopna (` spacing change, all marked in-file. The read path is untouched and the
+`rhythm_gain_shift` input tied to `3'd0` (the 0 dB default), wired through to `jt08` and
+`jt12_top.v`; and the seams the sections above name (flag reset, `cen_nx`, `rst_nx`, ADPCM-B
+RAM ready). Each, and a cosmetic `module jtopna (` spacing change, is marked in-file. The read path is untouched and the
 vendored logic is otherwise unchanged.
 
 ## `rhythm_rom/RHYTHM_ROM.v` — written here, not vendor code

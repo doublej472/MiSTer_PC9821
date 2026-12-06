@@ -45,7 +45,6 @@ module tb_pc9821_ata_err_sticky;
 
   // ==== DUT ====
   pc9821_ata dut (
-      // The channel's slave (device 1): no image, so the master answers for DEV=1 as before.
 
       .clk(clk),
       .rst_n(rst_n),
@@ -112,7 +111,6 @@ module tb_pc9821_ata_err_sticky;
     repeat (4) @(negedge clk);
     write_byte(16'h0432, 8'h00);
 
-    // sec_diag (DEVICE RESET part)
     write_byte(16'h064C, 8'hA0);
     write_byte(16'h064E, 8'h08);
     repeat (3) @(negedge clk);
@@ -123,18 +121,15 @@ module tb_pc9821_ata_err_sticky;
     read_byte(16'h074C, value);
     if (value !== 8'h51) begin $display("ALTSTATUS after ERROR read %02x", value); fail("the ERROR read cleared STATUS.ERR"); end
 
-    // sec_irq: device/head write, then the status read the capture calls 'pre'
     write_byte(16'h064C, 8'hA0);
     read_byte(16'h064E, value);
     if (value !== 8'h51) begin $display("pre status %02x", value); fail("the 0x064C write changed STATUS (machine: pre = 51)"); end
 
-    // the next command clears it: IDENTIFY presents data, 'final' = 0x58
     write_byte(16'h064E, 8'hEC);
     repeat (3) @(negedge clk);
     read_byte(16'h064E, value);
     if (value !== 8'h58) begin $display("final status %02x", value); fail("IDENTIFY's status is not the machine's 0x58"); end
 
-    // The 0x064C write alone (no ERROR read before it): drain IDENTIFY, abort again.
     for (n = 0; n < 256; n = n + 1) begin
       read_byte(16'h0640, value);
       read_byte(16'h0641, value);
@@ -153,8 +148,6 @@ module tb_pc9821_ata_err_sticky;
     else $fatal(1, "TB_PC9821_ATA_ERR_STICKY: FAIL (%0d errors)", errors);
   end
 
-  // A DUT that never answers (a wait above that never ends) fails with a verdict here rather
-  // than hanging until the runner's outer timeout. Far above the bench's own run time.
   initial begin
     #10_000_000;
     $fatal(1, "TB_PC9821_ATA_ERR_STICKY: TIMEOUT");

@@ -14,9 +14,9 @@
 // holds a pad, so no row of the machine decides INSL directly.
 //
 // ==== DUT ====
-// pc9821_opna, the joystick lines driven as pc9821_gameport drives them (active low:
-// up, down, left, right, button 1, button 2 = bits 0..5).
 
+// pc9821_opna, the joystick lines driven as pc9821_gameport drives them (active low: up, down, left, right, button 1, button 2 = bits 0..5).
+//
 module tb_pc9821_opna_insl;
   localparam integer SYS_CLOCK_HZ = 50_000_000;
   localparam real    CLK_NS       = 1_000_000_000.0 / SYS_CLOCK_HZ;
@@ -32,7 +32,6 @@ module tb_pc9821_opna_insl;
   wire       io_rd_wait, io_rd_hold, io_wr_wait;
   wire       irq;
   wire signed [19:0] snd_l, snd_r;
-  // up (bit 0), right (bit 3) and button 1 (bit 4) held, the rest released: 0x0E = 0xE6
   reg  [5:0] joystick = 6'b10_0110;
 
   pc9821_opna #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) dut (
@@ -80,7 +79,6 @@ module tb_pc9821_opna_insl;
   endtask
 
   // ==== CHECKS ====
-  // One 0x0F value: write it, read 0x0E and 0x0F back.
   task automatic insl_row(input [7:0] r0f, input [7:0] want_0e);
     reg [7:0] v;
     begin
@@ -106,8 +104,8 @@ module tb_pc9821_opna_insl;
     rd_reg(8'h0F, v);
     if (v !== 8'hFF) fail("power-up: 0x0F is not the Xe10's FF");
 
-    insl_row(8'h80, {2'b11, 6'b10_0110});   // INSL clear: the pad
-    insl_row(8'hC0, 8'hFF);                 // INSL set: released
+    insl_row(8'h80, {2'b11, 6'b10_0110});
+    insl_row(8'hC0, 8'hFF);
     insl_row(8'h80, {2'b11, 6'b10_0110});
     insl_row(8'h40, 8'hFF);
     insl_row(8'hFF, 8'hFF);

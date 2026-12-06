@@ -1,0 +1,48 @@
+XE10N v2 /FDPORT on the core: two runs of one boot each, floppy (scratch D88) in drive 1,
+--dbg-fdc build of pc9821 e21f550a4 (the FDC is unchanged since). Rows only.
+
+run a:
+XE10T v2 sha=b2bf9fe17fc9f3d7 crc=AE09D12E imgcrc=AE09D12E size=33052 build=gas-xe10n args= /FDPORT /O FDPORT.TXT tag=-
+X FDPORT RD port=00BE v=FB,FB msr=80
+X FDPORT RD port=009E v=FF,FF msr=80
+X FDPORT RD port=01BE v=FF,FF msr=80
+X FDPORT RD port=00BF v=FF,FF msr=80
+X FDPORT RD port=009F v=FF,FF msr=80
+X FDPORT RD port=01BF v=FF,FF msr=80
+X FDPORT RD port=00C8 v=FF,FF msr=80
+X FDPORT RD port=00E8 v=FF,FF msr=80
+X FDPORT RD port=01C8 v=FF,FF msr=80
+X FDPORT RD port=00CA v=FF,FF msr=80
+X FDPORT RD port=00EA v=FF,FF msr=80
+X FDPORT RD port=01CA v=FF,FF msr=80
+X FDPORT RD port=00CC v=FF,FF msr=80
+X FDPORT RD port=00EC v=FF,FF msr=80
+X FDPORT RD port=01CC v=FF,FF msr=80
+X FDPORT RD port=04BE v=FE,FE msr=80
+X FDPORT RD port=05BE v=FF,FF msr=80
+X FDPORT MC0 be=03 irr_pre=10 rises_off=0 rises_on=0 t_ir11=- t_ir10=- irr_on=10 sis=80FF irr_end=10
+X FDPORT MC4 be=07 irr_pre=10 rises_off=0 rises_on=1 t_ir11=5 t_ir10=- irr_on=18 sis=C000,80FF irr_end=10
+XE10T DONE sections=4 sum=E47DEF58
+
+run b:
+XE10T v2 sha=b2bf9fe17fc9f3d7 crc=AE09D12E imgcrc=AE09D12E size=33052 build=gas-xe10n args= /FDPORT /O FDPORT.TXT tag=-
+X FDPORT RD port=00BE v=FB,FB msr=80
+X FDPORT RD port=009E v=FF,FF msr=80
+X FDPORT RD port=01BE v=FF,FF msr=80
+X FDPORT RD port=00BF v=FF,FF msr=80
+X FDPORT RD port=009F v=FF,FF msr=80
+X FDPORT RD port=01BF v=FF,FF msr=80
+X FDPORT RD port=00C8 v=FF,FF msr=80
+X FDPORT RD port=00E8 v=FF,FF msr=80
+X FDPORT RD port=01C8 v=FF,FF msr=80
+X FDPORT RD port=00CA v=FF,FF msr=80
+X FDPORT RD port=00EA v=FF,FF msr=80
+X FDPORT RD port=01CA v=FF,FF msr=80
+X FDPORT RD port=00CC v=FF,FF msr=80
+X FDPORT RD port=00EC v=FF,FF msr=80
+X FDPORT RD port=01CC v=FF,FF msr=80
+X FDPORT RD port=04BE v=FE,FE msr=80
+X FDPORT RD port=05BE v=FF,FF msr=80
+X FDPORT MC0 be=03 irr_pre=10 rises_off=0 rises_on=0 t_ir11=- t_ir10=- irr_on=10 sis=80FF irr_end=10
+X FDPORT MC4 be=07 irr_pre=10 rises_off=0 rises_on=1 t_ir11=4 t_ir10=- irr_on=18 sis=C000,80FF irr_end=10
+XE10T DONE sections=4 sum=4210C64A

@@ -12,31 +12,22 @@ module tb_pc9821_io_class;
   wire [15:0] device_io_addr;
   wire [7:0] device_io_din;
   reg [7:0] device_io_dout = 8'hC3;
-  // A device that presents its data in the strobe cycle, so it must not ask for
-  // the extra read cycle. Every port in this sweep is timed against THIS value,
-  // so the S_DEVWAIT cycle is never in the measurement: what is measured is the
-  // class table's own hold, which is the subject.
   reg       device_rd_wait = 1'b0;
   wire [3:0] top_bank;
   wire sound_extend;
   wire ide_rom_enable, bios_ram_gate;
-  wire ide_ram_gate;   // 0x1E8E's IDE work-RAM gate (the iobus drives it; unused here)
+  wire ide_ram_gate;
   wire [7:0] win0_sel;
-  wire       win0_sel_moved;   // pc9821_iobus's registered `win0_sel != 8'h08`
+  wire       win0_sel_moved;
   wire sys16m_en;
   wire        beep_mute;
-  wire [1:0]  beep_vol;   // 0x871E bits [3:2], the beeper volume (see pc9821_iobus)
+  wire [1:0]  beep_vol;
   wire a20_enable, cpu_reset_req;
   wire [15:0] unmapped_writes, unmapped_reads, last_unmapped_port;
   wire [7:0] post_code;
   wire post_write;
-  // The core's native whole-L1 flush handshake (iobus's cache_flush_req /
-  // cache_flush_busy / cache_flush_done), modelled here at ZERO LATENCY: this
-  // bench does not measure flush timing, and an unmodelled cache_flush_done
-  // would leave any flush-triggering write waiting in iobus's S_FLUSH forever.
-  // The real request/done contract is tb_pc9821_cache_flush's subject.
   wire cache_flush_req;
-  wire crt31k;   // 0x09A8 bit 0 (pc9821_iobus), named so .* binds it
+  wire crt31k;
   wire cache_flush_busy = 1'b0;
   wire cache_flush_done = cache_flush_req;
   wire [3:0] dbg_gate;
@@ -47,8 +38,6 @@ module tb_pc9821_io_class;
   wire        dbg_last_io_rd;
   wire        dbg_last_io_wr;
   wire        dbg_last_io_stb;
-  // The FDC's debug taps: named because the DUT is (.*), not exercised here
-  // (tb_pc9821_fdc_dbg pins them).
   wire [7:0]  dbg_fdc_state;
   wire [7:0]  dbg_fdc_cmd;
   wire [31:0] dbg_fdc_result;
@@ -56,7 +45,7 @@ module tb_pc9821_io_class;
   reg        cal_cdat = 0;
   wire [6:0] cfg_ram_mib = 7'd0;
   wire       cfg_seed_en = 1'b0;
-  wire       sdip_seed_pulse;   // the machine-reset seed's one-shot (pc9821_iobus)
+  wire       sdip_seed_pulse;
   reg        triple_fault_reset = 1'b0;
   reg        egc_gate = 1'b0;
   wire [15:0] egc_access, egc_fgbg, egc_ope, egc_fg, egc_mask, egc_bg,
@@ -64,102 +53,73 @@ module tb_pc9821_io_class;
   wire        egc_shift_we;
   wire [1:0] ems_state;
   wire top_shadow_en;
-  wire soft_reboot;   // pc9821_iobus's reboot strobe (0x534)
+  wire soft_reboot;
   wire        fdc_irq;
-  wire        fdc_irq10;   // IRQ10: the same FDC interrupt at its 2DD port window
+  wire        fdc_irq10;
 
 // ==== WHAT THIS PROVES ====
 // The min-profile I/O class table, measured end to end through the real pc9821_iobus: a full READ sweep of the 16-bit port space, with WRITES measured at the eight 8253 ports and 0x005F (no other port's write direction is swept), recovers exactly two values - an 8253 WRITE 0x0071/0x0073/0x0075/0x0077/0x3FD9-0x3FDF = 21 (one 2.4576 MHz PIT tick, the write-side floor the ITF's POST timer self-test needs), and EVERY other access = 4, the FSM floor - in place of the machine's measured ladder (WAIT 30 > 8253 21 > default 15 = IDE task file 15 > graphics GDC 13 > text GDC 8 = IDE data 8 > EGC 7). An 8253 READ is the FSM floor and not 21, because that floor is a WRITE-side requirement and the capture reads the 8253 at the default class (its PITD0/PITD1 rows in docs/probes/IO.TXT): measured here in both directions. The IDE data ports 0x0640/0x0641, the IDE task-file/interface registers 0x0642-0x064E/0x074C/0x074E/0x0430/0x0432/0x1E8E, the text GDC 0x0060/0x0062, the graphics GDC 0x00A0/0x00A2, the EGC ports 0x04A0-0x04AF/0x006A/0x007C/0x007E/0x00A6 (including the GRCG pair) and the default are all at the FSM floor, and so is 0x005F, measured here as a named arm in both directions (its read is the machine's default read class, XE10T R8_005F 788.4 ns; its write is posted, so its own access releases the CPU at the floor and its bus time, which tb_pc9821_io_5f measures, lands behind it); the 46 named ports keep their arms so the inventory stays exact, and the bench prints the floor and the survivor. And a MULTI-BYTE access is priced LANE BY LANE: on the machine each byte of an access is its own bus cycle and therefore carries its own class, so a two-lane read of 0x5E/0x5F costs 4 + 4 = 8 clk_sys (that ARTIC word read is the one the firmware does 20 times across BANK3/BANK6/BANK7/BIOS.ROM), two same-class lanes cost 4 + 4 = 8 where one class plus one cycle used to be charged, and the terminated high lane of a word read at 0x7C - which the machine never fetches - keeps its one cycle and pays no class.
-//
-// The table is the `io_access_cycles` function in pc9821_iobus.sv. This bench
-// exists because a measurement showed that every EGC port was charged its `default`
-// arm; it now pins every class at the floor plus the two floors the firmware
-// needs. The AUDIT lines are the finding; the assertions are only what
-// a wrong table would break.
 
   // ==== DUT ====
   reg device_rd_hold = 1'b0;
-  reg [3:0]  bios_set = 4'd0;      // OSD BIOS set: 0 = PC-9821Xe10 (the default strap)
-  // The OSD GDC Clock field (port 0x31 bit 7: 0 = the measured 2.5 MHz strap, 1 = 5 MHz).
-  // Static here: this bench is not about the strap and an UNDRIVEN input is 0, which is
-  // the machine's own state - tb_pc9821_bios_select and tb_pc9821_userdisk own the field.
+  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
-  reg  msw_hold = 1'b0;        // port 0x31 bit 4 at the measured machine's memory-switch init (0xF3)
-  reg  text_lines_20 = 1'b0;   // port 0x31 bit 3 at the measured 25 lines (0xF3)
-  reg  [1:0] floppy_mode = 2'd0;   // Auto (1M), 0x861E = 0xF7: the Floppy mode default
-  wire [23:0] setup_cfg;       // the OSD configuration pc9821_cg is built from (unread here)
-  reg device_wr_wait = 1'b0;   // write back-pressure: unused here (no device buffer is stressed), 0 = never stall
-  // The 0x9A0 query state input (pc9821_iobus): driven at 0 here - only
-  // tb_pc9821_readback_sysports exercises the query protocol.
+  reg  msw_hold = 1'b0;
+  reg  text_lines_20 = 1'b0;
+  reg  [1:0] floppy_mode = 2'd0;
+  wire [23:0] setup_cfg;
+  reg device_wr_wait = 1'b0;
   reg [10:0] gdc_ff2_state = 11'd0;
-  // The bus mouse's IRQ13 line and hps_io's parsed mouse packet - the ports
-  // pc9821_iobus carries for pc9821_mouse; not exercised by this bench.
   wire        mouse_irq;
   reg  [24:0] ps2_mouse = 25'd0;
-  // ---- pc9821_iobus's Phase-1 port groups, tied off: this bench drives NO floppy ----
-  // The wildcard instantiation connects every port by name, so the floppy media seam and
-  // the uPD71071's bus-master port need a signal here even though nothing in this bench
-  // uses them (tools/check_wiring.py requires exactly that). With `fdd_present` clear the
-  // FDC never takes its media path, so the data path this seam feeds is unreachable.
 /* verilator lint_off UNUSEDSIGNAL */
   wire [3:0]  fdd_present = 4'd0;
-  wire [3:0]  fdd_chg = 4'd0;          // no media change: the FDC's ready-change tag
+  wire [3:0]  fdd_chg = 4'd0;
   wire        fdd_frame_tick = 1'b0;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
-  wire [7:0]  fdd_tc;   // pc9821_iobus's physical-track pair (pc9821_fdc media_tc/media_hd)
+  wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
-  wire        fdd_2hd;   // pc9821_iobus's media-mode pair (pc9821_fdc media_2hd/media_rpm)
+  wire        fdd_2hd;
   wire        fdd_rpm;
   wire        fdd_ready = 1'b1, fdd_rdy = 1'b0, fdd_hdrv = 1'b0, fdd_err = 1'b0;
   wire [31:0] dma_mem_addr, dma_mem_din;
-  wire [31:0] dma_mem_addr_nx;   // the address dma_mem_addr loads next, and its load cycle (unused here)
+  wire [31:0] dma_mem_addr_nx;
   wire        dma_mem_load;
-  wire        dma_mem_load_we;   // pc9821_iobus dma_mem_load_we (the loading byte is a store); unread here
+  wire        dma_mem_load_we;
   wire [3:0]  dma_mem_be;
   wire        dma_mem_req, dma_mem_we;
   wire        dma_mem_ready = 1'b0;
   wire [31:0] dma_mem_dout = 32'd0;
   wire        dma_mem_resp_valid = 1'b0;
 /* verilator lint_on UNUSEDSIGNAL */
-  // Stage A's write-protect seam. Declared because pc9821_iobus is instantiated with `.*`
-  // here, which requires every one of its ports to resolve (tools/check_wiring.py).
   wire [3:0] fdd_wp = 4'b0000;
-  wire       fdd_req_wr;   // pc9821_iobus's write leg (unused here: no write is issued)
+  wire       fdd_req_wr;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
-  wire [1:0] d8_bank;   // 0x063C bits 1-0 (the 0xD8000 bank select); unused here
+  wire [1:0] d8_bank;
 
-  // P5: the device-bus chip selects are pc9821_iobus outputs now (its own one decode).
-  // This bench drives no device select of its own, so they are named here for the wildcard
-  // instantiation and left unused.
   wire pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs,
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
-  // The OSD's I/O timing field (pc9821_iobus io_timing_xe10): Fast, the default table.
   wire io_timing_xe10 = 1'b0;
+  wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
   pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   // ==== CHECKS ====
 
-
-  // The table's own arms, as pc9821_iobus.sv declares them, plus the two
-  // independently-known numbers the audit compares against. The 8253 arm is the one
-  // DIRECTION-dependent class in the min profile: the ITF self-test floor is
-  // a write-side requirement, and the capture's PITD0/PITD1 rows price an 8253 read at the
-  // default class, which in this profile is the FSM floor.
-  localparam integer CLASS_PITW = 21;     // an 8253 WRITE (IO_PIT_HOLD, kept)
-  localparam integer CLASS_PITR = 4;      // an 8253 READ: the default read class, the FSM floor
-  localparam integer CLASS_MIN  = 4;      // the FSM floor: every other class
-  localparam integer CLASS_IDE  = 4;      // 0x0640/0x0641
-  localparam integer CLASS_ATA  = 4;      // the task-file/interface registers
-  localparam integer CLASS_GDC1 = 4;      // 0x0060/0x0062
-  localparam integer CLASS_GDC2 = 4;      // 0x00A0/0x00A2
-  localparam integer CLASS_EGC  = 4;      // 0x04A0-0x04AF, 0x006A, 0x007C, 0x007E, 0x00A6
-  localparam integer CLASS_DEF  = 4;      // every other port
+  localparam integer CLASS_PITW = 21;
+  localparam integer CLASS_PITR = 4;
+  localparam integer CLASS_MIN  = 4;
+  localparam integer CLASS_IDE  = 4;
+  localparam integer CLASS_ATA  = 4;
+  localparam integer CLASS_GDC1 = 4;
+  localparam integer CLASS_GDC2 = 4;
+  localparam integer CLASS_EGC  = 4;
+  localparam integer CLASS_DEF  = 4;
   localparam real    NP2_FLAT   = 20.34;  // NP2kai: one 2.4576 MHz base clock
 
   function automatic integer class_of(input [15:0] p, input wr);
@@ -181,9 +141,6 @@ module tb_pc9821_io_class;
     end
   endfunction
 
-  // Every named class now shares the default's value (all are the FSM floor),
-  // so a value-equality count discriminates nothing; this predicate counts by ARM
-  // (coverage), not by value.
   function automatic integer is_named(input [15:0] p);
     begin
       if ((p & 16'hFFF0) == 16'h04A0)
@@ -207,11 +164,6 @@ module tb_pc9821_io_class;
   integer measured_cycles = 0;
   reg [15:0] probe_port = 16'h0000;
 
-  // One I/O read of `port`, counting clk_sys from the request to cpu_ready, the
-  // same idiom tb_pc9821_io_5f uses: cpu_addr carries the BASE (the port with
-  // its low two bits zero) and the LANE rides in cpu_be. The count is the class
-  // hold plus one, because the request is presented on the negedge it is counted
-  // from; `measured_cycles - 1` is the table value.
   task automatic measure_port;
     begin
       @(negedge clk);
@@ -237,15 +189,7 @@ module tb_pc9821_io_class;
     end
   endtask
 
-  // The same measurement for a MULTI-LANE access, exactly as a real `in ax,dx` presents it: ONE
-  // request, `base_port` the aligned base (its low two bits zero) and cpu_be carrying the lanes,
-  // so the DUT prices the whole access - which is what this check is about. `wr` selects the
-  // direction (the 8253 floor is write-only). Still `measured_cycles - 1` = the priced total.
   task automatic measure_lanes(input [15:0] base_port, input [3:0] be, input wr);
-    // No `disable measure_lanes` here on purpose: Verilator 5.052 mis-parses a `disable` of the
-    // enclosing task when the task HAS ports, and reports every call to it as "Too many
-    // arguments". The overrun flag below is the same safety net (the bench's own watchdog
-    // bounds a real hang).
     integer over;
     begin
       over = 0;
@@ -288,12 +232,11 @@ module tb_pc9821_io_class;
     end
   endtask
 
-  // Named arms plus the ports the campaign's EGC traffic uses.
   reg [15:0] audit [0:47];
   integer    audit_n = 0;
   integer    i = 0;
   integer    default_ports = 0, named_ports = 0;
-  integer    pitw_meas_min = -1;   // the shortest measured 8253 write
+  integer    pitw_meas_min = -1;
   integer    egc_fast = 0;
   integer    m = 0;
 
@@ -318,9 +261,6 @@ module tb_pc9821_io_class;
     audit[46] = 16'h3FDD; audit[47] = 16'h3FDF;
     audit_n = 48;
 
-    // One line per named port, then the class-by-class audit record. `measure_port` is a READ,
-    // so this loop compares against the read direction of the table (the 8253 arm's floor is
-    // write-only; the write direction is measured separately below).
     for (i = 0; i < audit_n; i = i + 1) begin
       probe_port = audit[i];
       measure_port;
@@ -339,7 +279,7 @@ module tb_pc9821_io_class;
     // the >1 PIT tick floor is for, and it is a WRITE-side requirement: the capture's own 8253
     // rows are READS at the default class (PITD0/PITD1, docs/probes/IO.TXT: 823.3 ns, xRTL
     // 10.3 against the old 21-clk read arm). So the read is the FSM floor and the write keeps
-    // IO_PIT_HOLD. FAIL-FIRST: before the fix the read measured 21 here.
+    // IO_PIT_HOLD.
     for (i = 40; i < audit_n; i = i + 1) begin
       probe_port = audit[i];
       measure_lanes({16'd0, probe_port[15:2], 2'b00}, 4'b0001 << probe_port[1:0], 1'b1);
@@ -371,8 +311,6 @@ module tb_pc9821_io_class;
       $display("FAIL port 005F WRITE released the CPU after %0d clk_sys, expected the floor %0d (the write is posted)", measured_cycles - 1, CLASS_MIN);
       errors = errors + 1;
     end else $display("  port 005F  WRITE modelled %4d clk_sys  (posted: the bus time lands behind it)", CLASS_MIN);
-    // Let the posted write's bus time (the W8_005F period, ~87 clk_sys at 50 MHz) run out, so it
-    // does not land on the next port measured here.
     repeat (400) @(negedge clk);
 
     $display("  --- audit ---");
@@ -396,8 +334,6 @@ module tb_pc9821_io_class;
     $display("  qemu-pc98: no I/O timing at all; R10.TXT/PORTS.TXT/EMS.TXT/WIN.TXT hold port VALUES, no timing row");
     $display("  -> every class is now at the FSM floor but the two the firmware measures; the machine's measured ladder is NOT modelled");
 
-    // The campaign's EGC ports carry the FSM floor like every other non-floor
-    // class now. The GRCG pair (0x007C mode, 0x007E tile) is a later addition:
     for (i = 20; i < 40; i = i + 1) begin
       probe_port = audit[i];
       measure_port;
@@ -409,7 +345,6 @@ module tb_pc9821_io_class;
     end
     $display("  EGC ports on the EGC class: %0d of %0d", egc_fast, 20);
 
-    // The whole 16-bit port space, so the inventory of the default is exact.
     for (i = 0; i <= 65535; i = i + 1) begin
       probe_port = i[15:0];
       measure_port;
@@ -425,11 +360,6 @@ module tb_pc9821_io_class;
     $display("  sweep: %0d ports modelled the default %0d, %0d ports carry a named class",
              default_ports, CLASS_DEF, named_ports);
 
-    // ---- the lanes: EVERY lane the access fetches pays its own class ----
-    // On the machine each byte of a multi-byte access is its own bus cycle, so its own class
-    // applies: `in ax,0x5E` (the ARTIC word read, 20 firmware sites) is 0x5E's class plus
-    // 0x5F's (both the default class now), and two same-class lanes are two classes.
-    // FAIL-FIRST: the old first-lane-only rule measured 5 for the 0x0000 word read.
     m = 0;
     check_lanes(16'h0000, 4'b0011, 1'b0, CLASS_DEF + CLASS_DEF, "word read, two default lanes 0x00/0x01");
     check_lanes(16'h005C, 4'b1100, 1'b0, CLASS_DEF + CLASS_DEF, "in ax,0x5E: the ARTIC word read, its high lane 0x5F at the default read class");
@@ -440,14 +370,8 @@ module tb_pc9821_io_class;
     // the 0x7C shape below.
     check_lanes(16'h0060, 4'b0011, 1'b0, CLASS_GDC1 + 1, "in ax,0x60: the text GDC status, its 0x61 lane terminated");
     check_lanes(16'h005C, 4'b1111, 1'b0, 4 * CLASS_DEF, "32-bit read of the ARTIC counter's 0x5C-0x5F lanes (four default-class lanes)");
-    // A lane that is requested but not charged: the terminated high lane of a word read at
-    // 0x7C (its 0xFF high byte, W007C `w1=FFFF`; port 0x7D is never fetched). Its one cycle is
-    // still spent, so the access is one class plus one cycle.
     check_lanes(16'h007C, 4'b0011, 1'b0, CLASS_DEF + 1, "word read at 0x7C: the 0x7D lane is terminated and pays no class");
 
-    // The bench's own table inventory (is_named counts the bench's class_of arms, not the DUT's):
-    // a check that this table still names the 46 ports the DUT's arms do, so the sweep's
-    // per-port comparison above compares against the intended table.
     if (default_ports != 65490 || named_ports != 46) begin
       $display("FAIL the table covers %0d default + %0d named ports, expected 65490 + 46",
                default_ports, named_ports);

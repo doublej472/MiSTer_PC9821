@@ -2,15 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // A READ ID that finds its header answers only once the ID field has passed the head, as the uPD765A reads it off the spinning medium (MAME src/devices/machine/upd765.cpp read_id_continue, the result only at COMMAND_DONE): back-to-back READ IDs complete one sector period of the track apart - REV / sectors at 360 rpm on the 1 MB interface and at 300 rpm once port 0x04BE selects it, within the Xe10's measured 0.92 of the nominal period (docs/probes/XE10T-XE10-FDC.TXT `c2c_art=5908/5917/9842` on an 8-sector track) and the full period - no answer ever comes within the 160 us an MFM ID field takes to read, the MSR shows CB alone (no RQM, no DIO) while the field is searched, and the seven-byte answer {hd<<2|us, 0, 0, C, H, R, N} still carries the track register and the header's R/N, so a driver that sets its "interrupt expected" bit after the last command byte (Windows 95 HSFLOP.PDR's media check, obj3 0x3015E8 `mov al,0x4a` .. 0x3015FD `or byte [0x100980],0x2`) cannot lose the interrupt to an instant answer.
-//
-// WHY THIS EXISTS. A debug-UART capture of Windows 95 opening a 720 KB disk on the core shows
-// every media-check READ ID answered with its interrupt in the same 10 us as the command's last
-// byte. HSFLOP.PDR sends READ ID through 0x1000A3 (which executes `sti` first) and only then
-// sets bit 1 of its flag word; its ISR (obj1 0x10010F) finds MSR CB set and that bit clear, so
-// it EOIs and leaves. The driver then waits 800 ms (VMM Set_Global_Time_Out 0x320), sends SENSE
-// DRIVE STATUS into the standing result phase, reads the READ ID's ST0 (0x00) as ST3, sees no
-// RDY and takes the drive for empty - a minute of retries with the system blocked.
-//
 // EXPECTED VALUES. The chip: READ ID reads "the first ID field it can find" (NEC uPD765A data
 // sheet), MAME upd765.cpp read_id_continue (SEARCH_ADDRESS_MARK_HEADER, then COMMAND_DONE) and
 // msr_r (PHASE_EXEC: CB, RQM only for a data byte). The machine: twenty back-to-back READ IDs on
@@ -19,9 +10,6 @@
 // CRC CRC) at 500 kbit/s = 160 us. The answer bytes: NP2kai fdcsend_success7 (io/fdc.c) with C
 // from the track register and R/N from the header (fdd_readid_d88). NP2kai answers at once and
 // defers only the interrupt by 512 CPU clocks; the chip and the capture are followed.
-//
-// The instance runs at SYS_CLOCK_HZ = 1.2 MHz: one revolution is 200,000 (360 rpm) or 240,000
-// (300 rpm) cycles, and 160 us is 192 cycles.
 
 // ==== DUT ====
 
@@ -32,9 +20,9 @@ module tb_pc9821_fdc_readid_wait;
   reg reset = 1;
 
   localparam integer HZ      = 1_200_000;
-  localparam integer REV_360 = HZ / 6;     // 200,000 cycles: 1/6 s
-  localparam integer REV_300 = HZ / 5;     // 240,000 cycles: 1/5 s
-  localparam integer ID_MIN  = HZ / 6250;  // 160 us: one MFM ID field at 500 kbit/s
+  localparam integer REV_360 = HZ / 6;
+  localparam integer REV_300 = HZ / 5;
+  localparam integer ID_MIN  = HZ / 6250;
 
   reg        cs = 0, wr = 0, rd = 0;
   reg  [2:0] addr = 0;
@@ -50,7 +38,7 @@ module tb_pc9821_fdc_readid_wait;
   wire [7:0] media_dma_dout;
   reg        sim_hdrv = 1'b0;
   reg  [7:0] sim_hr = 8'h00;
-  reg  [7:0] sim_hs = 8'd8;     // the track's sector count, set per case
+  reg  [7:0] sim_hs = 8'd8;
 
   pc9821_fdc #(.SYS_CLOCK_HZ(HZ)) dut (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
@@ -70,9 +58,6 @@ module tb_pc9821_fdc_readid_wait;
       .dma_dout(media_dma_dout)
   );
 
-  // The medium: a header request is answered on the next cycle with the idx-th header,
-  // R = idx + 1, N = 2, as pc9821_fdd_media answers a raw image (its hdrv level stands until
-  // the next request).
   always @(posedge clk)
     if (reset) sim_hdrv <= 1'b0;
     else if (media_req) begin
@@ -130,9 +115,6 @@ module tb_pc9821_fdc_readid_wait;
     end
   endtask
 
-  // One READ ID (MFM, unit 0, head 0): t = clocks from the last command byte to the interrupt.
-  // While it is pending the MSR is sampled at ID_MIN / 2 (the "guest sets its flag" moment):
-  // CB alone, no RQM and no DIO, and no interrupt yet.
   integer msr_ok;
   task automatic readid(input [7:0] want_r, input [8*40-1:0] what);
     begin
@@ -175,8 +157,6 @@ module tb_pc9821_fdc_readid_wait;
     end
   endtask
 
-  // RECALIBRATE unit 0 and drain its interrupt: the header ordinal starts again at 0 (NP2kai
-  // FDC_Recalibrate resets fdc.crcn), so the next READ ID answers R = 1.
   task automatic recal;
     begin
       wr8(3'd1, 8'h07); wr8(3'd1, 8'h00);
@@ -188,10 +168,7 @@ module tb_pc9821_fdc_readid_wait;
     end
   endtask
 
-  // Back-to-back READ IDs on a track of `spt` sectors at revolution `rev`: each completion
-  // after the first is one sector period after the previous completion, within
   // [0.85, 1.05] x rev / spt (the Xe10 reads 0.92 of the nominal period between neighbouring
-  // IDs). The first command starts at an arbitrary angle, so only ID_MIN binds it.
   integer per, lo, hi, cyc, last_done, c2c;
   always @(posedge clk) cyc <= reset ? 0 : cyc + 1;
   task automatic run(input integer rev, input integer spt, input [8*40-1:0] what);
@@ -222,15 +199,12 @@ module tb_pc9821_fdc_readid_wait;
       fails = fails + 1;
     end
 
-    // ---- 1.2 MB track: 8 sectors at 360 rpm (the capture's medium) ----
     sim_hs = 8'd8;
     run(REV_360, 8, "360 rpm, 8 sectors");
 
-    // ---- 9 sectors at 360 rpm (a 720 KB disk on the 1 MB interface, HSFLOP mode 0) ----
     sim_hs = 8'd9;
     run(REV_360, 9, "360 rpm, 9 sectors");
 
-    // ---- 18 sectors at 300 rpm: 0x04BE selects it for unit 0 (1.44 MB) ----
     wr8(3'd3, 8'h11);
     sim_hs = 8'd18;
     run(REV_300, 18, "300 rpm, 18 sectors");

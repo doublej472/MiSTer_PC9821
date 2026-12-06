@@ -1,9 +1,5 @@
 // PLANT: wire [3:0] n_skip = lane_rmw_hold ? g_datum : 4'd0; => wire [3:0] n_skip = lane_rmw_hold ? c_datum : 4'd0;
-// Combinational proof: pc9821_gvram_arb's GRCG zero-lane skip (lane_skip_hold) takes the same value
-// when the owner mux that chose between the plain, GRCG and EGC byte-zero flags is dropped in favour
-// of the GRCG's flags alone, for every owner state the arbiter can be in: the skip is applied only
-// under lane_rmw_hold, which requires cc_owns_grcg, and cc_owns_plain is by definition neither
-// owner. (cc_owns_egc and cc_owns_grcg are exclusive: the egc arm is tested first.)
+// Equivalence: pc9821_gvram_arb GRCG zero-lane skip, owner mux dropped for the GRCG flags alone.
 module m(input owns_egc_raw, input owns_grcg_raw, input ef_wr, input hold_rmw,
          input [3:0] c_datum, input [3:0] g_datum, input [3:0] e_datum, output mismatch);
   wire cc_owns_egc   = owns_egc_raw;

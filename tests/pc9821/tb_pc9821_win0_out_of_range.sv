@@ -2,18 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // A window-0 access whose TARGET page is not guest RAM behaves exactly like the direct encoding of that page: past guest_ram_bytes both are open bus with stores discarded, and under sys16m with win0 over 0xF00000-0xF7FFFF both reach the PEGC EVRAM at peg_base. out_of_range used to test cpu_addr (0x80000, inside RAM) instead of the biased d_addr, so the fallthrough emitted raw d_addr and the overlay reached ordinary SDRAM behind the map. FAIL-FIRST: the overlay's store lands in SDRAM and reads back where the direct encoding reads F's, and the two encodings disagree byte for byte over the PEGC window. A window page below 8 is a hole on the real Xe10 (docs/probes/KIT2-XE10-RISKY-461.TXT:5-17, RISKY /461): with 0x0461 = 00, 01, 02, 04 or 06 every window word at 0x80000-0x9FFFC reads FFFFFFFF while the conventional memory the page names keeps its contents, and a store through the window at pages 00 and 01 (the two rows whose marker the capture stored) never reaches that memory, while page 08 is the identity - FAIL-FIRST, the core aliased the conventional memory there.
-//
-// A window-0 (0x0461) access whose TARGET page is not guest RAM behaves exactly like the
-// direct encoding of that page: the overlay must not reach ordinary SDRAM where the direct
-// encoding serves open bus (past guest_ram_bytes), and it must reach the PEGC EVRAM where
-// the direct encoding serves the PEGC window (win0 over 0xF00000-0xF7FFFF with sys16m on).
-// The defect was out_of_range testing cpu_addr (0x80000, inside RAM) instead
-// of the biased d_addr (the target), so the fallthrough emitted raw d_addr to the backend.
-//
-// FAILS BEFORE: the overlay's store lands in SDRAM at the target and reads back through the
-// overlay while the direct encoding reads F's (case 1), and the overlay reaches SDRAM at
-// 0xF00000 while the direct encoding reads PEGC EVRAM (case 2).
-// PASSES AFTER: both encodings agree on every check, and no store reaches the wrong storage.
 
 `default_nettype none
 
@@ -25,7 +13,7 @@ module tb_pc9821_win0_out_of_range;
   reg ide_rom_enable = 0;
   reg bios_ram_gate = 0;
   reg top_shadow_en = 0;
-  reg  soft_reboot = 1'b0;   // no reboot strobe in this bench
+  reg  soft_reboot = 1'b0;
   reg [7:0] win0_sel = 8'h08;
   reg  sys16m_en = 1'b0;
   reg [31:0] pack_base = 32'h0010_0000;
@@ -80,8 +68,6 @@ module tb_pc9821_win0_out_of_range;
   reg [31:0] fmem_dout = 32'd0;
 
   wire [31:0] mem_addr, mem_din, mem_din_hi;
-  // The G3 gather session's qualifier and entries (pc9821_memory_subsystem's
-  // mem_gath* outputs, carried into the model so a grouped drain applies all its entries).
   wire        mem_gath;
   wire [440:0] mem_gath_extra;
   wire [31:0] mem_dout;
@@ -122,11 +108,7 @@ module tb_pc9821_win0_out_of_range;
   wire dbg_access_page, dbg_scan_page_q;
 
   // ==== DUT ====
-  // The PEGC view select (pc9821_crtc's mode2_256col): opened only for the
-  // [0xE0102] aperture-enable write (the machine's own flow), then closed.
   reg        pegc_256 = 1'b0;
-  // The 16-colour select (port 0x6A FF2 num 0): 0 = the digital mode the machine resets to,
-  // where 0xE0000-0xE7FFF is open bus (pc9821_memory_map e_plane_nc).
   reg        mode2_16color = 1'b0;
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (
       .mode2_16color(mode2_16color),
@@ -238,19 +220,18 @@ module tb_pc9821_win0_out_of_range;
     repeat (5) @(posedge clk);
     @(negedge clk);
     reset = 0;
-    // The minimal download pulse: saw_download -> rom_ready -> cpu_run, exactly
-    // as tb_pc9821_memory_subsystem releases the bus.
     @(negedge clk);
     ioctl_download = 1;
     repeat (2) @(negedge clk);
+    ioctl_addr = 27'h00F_FFFE; ioctl_dout = 16'hFFFF; ioctl_wr = 1;
+    @(negedge clk);
+    ioctl_wr = 0;
+    while (ioctl_wait) @(negedge clk);
     ioctl_download = 0;
     repeat (4) @(negedge clk);
     if (!rom_ready || !cpu_run)
       $fatal(1, "TB_PC9821_WIN0_OUT_OF_RANGE: the pack did not release the CPU");
 
-    // ==== Case 1 (A6): win0=0x20 at 1 MiB -- the target page is past RAM ====
-    // The direct encoding of 0x200000 is open bus (stores discarded); the overlay
-    // must be the same thing, not ordinary SDRAM behind the map.
     win0_sel = 8'h20;
     req(32'h0008_0000, 1'b1, 32'h1234_5678, rd);
     req(32'h0008_0000, 1'b0, 32'h0, rd);
@@ -265,12 +246,7 @@ module tb_pc9821_win0_out_of_range;
       errors = errors + 1;
     end
 
-    // ==== Case 2 (A6): win0=0xF0 under sys16m -- the target is the PEGC window ====
-    // The direct encoding serves PEGC EVRAM at peg_base; the overlay must reach
-    // the SAME bytes, not raw SDRAM at 0xF00000. The aperture is gated by the
-    // register file's [0xE0102] bit 0 (NP2kai memvgaf; MAME pegc_vram_view), so the
-    // machine's own enable flow runs first: open the view, write 0xE0102 = 1
-    // through the register file, close it.
+    // Aperture gate: [0xE0102] bit 0 (NP2kai memvgaf; MAME pegc_vram_view).
     pegc_256 = 1'b1;
     req(32'h000E_0100, 1'b1, 32'h0001_0000, rd);
     pegc_256 = 1'b0;
@@ -289,11 +265,6 @@ module tb_pc9821_win0_out_of_range;
     end
 
     // ==== Case 3: pages 00-06 are a hole (docs/probes/KIT2-XE10-RISKY-461.TXT:5-17) ====
-    // `R461 00 rb=01 win(80000 80400 90000 9FFFE)=FFFF FFFF FFFF FFFF dir=B625 7002 0001 82E8
-    // mark(win before/after, cell)=FFFF FFFF 3C5A`: the window reads FFFF where the page's own
-    // memory holds data, and the marker stored through it never reaches the cell. Page 01 is the
-    // same, marker included (line 7); pages 02, 04 and 06 read FFFF likewise (lines 9-15, no
-    // marker stored); page 08 is the identity (line 17).
     sys16m_en = 1'b0;
     win0_sel = 8'h08;
     req(32'h0000_0000, 1'b1, 32'h7002_B625, rd);
@@ -309,16 +280,12 @@ module tb_pc9821_win0_out_of_range;
     req(32'h0008_0000, 1'b1, 32'hC3A5_C3A5, rd);
     req(32'h0008_0000, 1'b0, 32'h0, rd);
     chk(rd, 32'hFFFF_FFFF, "R461 00: the marker reads back FFFF FFFF through the window");
-    // Page 01: `R461 01 ... win(...)=FFFF FFFF FFFF FFFF dir=0001 87E8 4558 0000 mark(win
-    // before/after, cell)=FFFF FFFF 3C5A` (line 7) - the second row whose marker was stored, so
-    // a store through the window is discarded there too.
     win0_sel = 8'h01;
     req(32'h0008_0000, 1'b0, 32'h0, rd);
     chk(rd, 32'hFFFF_FFFF, "R461 01: the window at 0x80000 reads FFFF FFFF");
     req(32'h0008_0000, 1'b1, 32'hC3A5_C3A5, rd);
     req(32'h0008_0000, 1'b0, 32'h0, rd);
     chk(rd, 32'hFFFF_FFFF, "R461 01: the marker reads back FFFF FFFF through the window");
-    // Page 02 is READ only: its row prints `mark(...)=-`, so the capture stored nothing there.
     win0_sel = 8'h02;
     req(32'h0008_0400, 1'b0, 32'h0, rd);
     chk(rd, 32'hFFFF_FFFF, "R461 02: the window at 0x80400 reads FFFF FFFF");
@@ -336,7 +303,6 @@ module tb_pc9821_win0_out_of_range;
     req(32'h0008_0000, 1'b0, 32'h0, rd);
     chk(rd, 32'h3A41_0808, "R461 08: page 08 is the identity");
 
-    // ==== Controls: a RAM-target window and direct RAM are untouched ====
     win0_sel = 8'h20;
     req(32'h0008_0000, 1'b1, 32'h0BAD_C0DE, rd);
     req(32'h0008_0000, 1'b0, 32'h0, rd);

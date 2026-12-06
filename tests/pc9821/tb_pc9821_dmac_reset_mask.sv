@@ -1,19 +1,11 @@
-// tb_pc9821_dmac_reset_mask - a hardware reset leaves every DMA channel masked.
 
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_DMAC_RESET_MASK: after a hardware reset every DMA channel is MASKED - each of the four checked from its own reset - so a device that raises its request on a channel the guest has programmed (mode, address, count) but not yet unmasked is never granted - no DACK, no memory access for 200 clocks - and the same request is served as soon as the guest clears the masks (register 0x1D), which proves the request path itself was live and only the reset mask held it off.
 
-// ---- where the expectation comes from ----
-//   uPD71071 / 8237-family datasheet: the RESET input clears the command, status, request and
-//     temporary registers and SETS the mask register (all four channels masked), so no channel
-//     serves a request until the CPU unmasks it. The chip's 0x1B master-clear command, which
-//     pc9821_dmac implements as a mask-all too (NP2kai io/dmac.c dmac_o1b), is the software
-//     twin of the same state.
-//   This bench pins only the reset side; the clear-masks (0x1D) side is the control.
-// FAIL-FIRST: a reset that leaves the mask register at 0 grants the request at once
-// (mutant: `mask <= 4'h0` in the reset block).
+// Expectation: uPD71071 / 8237-family datasheet, RESET sets the mask register (all channels
+// masked); NP2kai io/dmac.c dmac_o1b (0x1B master clear) is the software twin.
 
 module tb_pc9821_dmac_reset_mask;
 
@@ -69,8 +61,6 @@ module tb_pc9821_dmac_reset_mask;
   endtask
 
   // ==== CHECKS ====
-  // Each channel on its own, from its own reset: a reset that masks only SOME channels (the
-  // FDC's channel 2 or the IDE's channel 0 left open) fails on the channel it left open.
   integer c, d0, m0;
   reg [3:0] dack_seen;
   always @(posedge clk) dack_seen <= reset ? 4'h0 : (dack_seen | dack);
@@ -83,10 +73,9 @@ module tb_pc9821_dmac_reset_mask;
       repeat (4) @(negedge clk);
       d0 = dack_clks; m0 = mem_reqs;
 
-      // Channel c, memory to device, four bytes at 0: programmed but NOT unmasked.
-      reg_wr(5'd11, 8'h08 | c[7:0]);                         // mode (0x17), channel c
-      reg_wr(5'(2 * c), 8'h00); reg_wr(5'(2 * c), 8'h00);    // address
-      reg_wr(5'(2 * c + 1), 8'h03); reg_wr(5'(2 * c + 1), 8'h00);   // count
+      reg_wr(5'd11, 8'h08 | c[7:0]);
+      reg_wr(5'(2 * c), 8'h00); reg_wr(5'(2 * c), 8'h00);
+      reg_wr(5'(2 * c + 1), 8'h03); reg_wr(5'(2 * c + 1), 8'h00);
       drq[c] = 1'b1;
       repeat (200) @(negedge clk);
       if (dack_clks != d0 || mem_reqs != m0) begin
@@ -95,7 +84,6 @@ module tb_pc9821_dmac_reset_mask;
         errors = errors + 1;
       end
 
-      // Control: clearing the masks (0x1D) serves the same request, on its own channel.
       reg_wr(5'd14, 8'h00);
       repeat (200) @(negedge clk);
       drq[c] = 1'b0;

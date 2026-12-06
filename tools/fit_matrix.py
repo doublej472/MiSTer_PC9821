@@ -92,7 +92,7 @@ def load_matrix(path: Path) -> dict:
         if not (tree / "tools" / "seed_sweep.py").exists():
             raise SystemExit(f"{path}: cell {name}: {tree} has no tools/seed_sweep.py")
         argv = [str(a) for a in c.get("args", [])]
-        if argv and not argv[0].startswith("-"):      # a bare preset, as build_profile.py takes it
+        if argv and not argv[0].startswith("-"):
             argv = ["--profile", *argv]
         env = {str(k): str(v) for k, v in c.get("env", {}).items()}
         cells.append({"name": name, "tree": tree, "args": argv, "env": env,
@@ -138,8 +138,6 @@ def host_has_room(limit: int, mine: str = "") -> bool:
                                  capture_output=True, text=True, timeout=60).stdout
             ids = [line for line in out.splitlines() if mine in line]
     except (OSError, subprocess.TimeoutExpired) as exc:
-        # no room is the safe answer, but said once: a driver waiting on an unreachable runtime
-        # would otherwise look hung
         if not _RUNTIME_PROBE_FAILED:
             _RUNTIME_PROBE_FAILED.append(exc)
             log(f"the container runtime ({runtime}) does not answer ({exc}); "
@@ -164,8 +162,6 @@ def cmd_run(args) -> int:
     matrix = load_matrix(args.matrix)
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
-    # Prepare each cell once, sequentially: resolve, generate its PLL into the tree's shared
-    # cache and have Quartus check its qsf_set - a bad cell fails here, before any fit starts.
     for c in matrix["cells"]:
         cdir = root / c["name"]
         cdir.mkdir(exist_ok=True)
@@ -212,8 +208,6 @@ def cmd_run(args) -> int:
         while jobs and len(running) < args.jobs and host_has_room(args.max_containers, args.mine):
             slot = None
             if args.slots:
-                # THE ceiling: a slot is taken before anything starts and held until the job
-                # exits (tools/host_slots.py), shared with every other launcher on the host.
                 c, seed = jobs[0]
                 slot = host_slots.try_acquire(args.slots, args.slots_n, f"{c['name']}/{seed}",
                                               os.getpid(), args.mine,
@@ -273,7 +267,6 @@ def cmd_status(args) -> int:
     return 0
 
 
-# ---------------------------------------------------------------- report ----
 
 FIT_FIELDS = ["cell", "seed", "verdict", "attempts", "labs", "alms_needed", "map_alms", "registers",
               "clk_sys_setup", "clk_sys_tns", "clk_sys_hold", "clk_sdram_setup", "clk_sdram_tns",
@@ -281,9 +274,6 @@ FIT_FIELDS = ["cell", "seed", "verdict", "attempts", "labs", "alms_needed", "map
               "other_clock", "hdmi_setup", "hdmi_tns", "worst_setup", "interconnect", "map_min",
               "fit_min", "internal_errors", "crash_stage", "dtm_fallback", "source", "root"]
 
-# The deploy floor for the framework HDMI PLL, from its single home in tools/fit_metrics.py.
-# The non-inferiority band is one 2-SE window at 6 seeds per side (a within-source sd is
-# 0.11-0.41 ns), so a smaller mean shift is not measurable by a practical sweep at all.
 HDMI_FLOOR = fit_metrics.HDMI_FLOOR
 NI_BAND = 0.2
 
@@ -298,8 +288,6 @@ def load_fits(roots: list[Path]) -> list[dict]:
                 if not sd.is_dir() or not (sd / "summary.txt").exists():
                     continue
                 mpath = sd / "metrics.json"
-                # The verdict and attempts from the run; the numbers re-read from the kept reports
-                # and log, so a fit_metrics improvement reaches fits measured before it.
                 m = json.loads(mpath.read_text()) if mpath.exists() else {}
                 m.update(fit_metrics.fit_metrics(sd))
                 if "verdict" not in m:
@@ -309,8 +297,6 @@ def load_fits(roots: list[Path]) -> list[dict]:
                 row = {"cell": cdir.name, "seed": int(sd.name[4:]), **m,
                        "source": cell.get("source", "")[:10], "root": str(root)}
                 if "clk_sys_setup" in row:
-                    # Every clock that must close: both core clocks and the SDRAM pin interface
-                    # (only an old split-clock fit has a general[1] clk_sdram row).
                     row["worst_setup"] = min(row[k] for k in ("clk_sys_setup", "clk_sdram_setup",
                                                               "sdram_io_setup") if k in row)
                 rows.append(row)
@@ -338,9 +324,6 @@ def cell_rows(fits: list[dict], floor: float = HDMI_FLOOR) -> list[dict]:
                     "clk_sys_tns", "clk_sdram_tns", "sdram_io_setup", "other_setup", "fit_min"):
             med, lo, hi = dist([r[key] for r in ok if r.get(key) is not None])
             rec[f"{key}_med"], rec[f"{key}_min"], rec[f"{key}_max"] = med, lo, hi
-        # The pll_hdmi distribution, which a single median/min cannot express: the deploy
-        # decision is about how many of a sweep's draws clear the floor and how far the mean
-        # and the worst move, not about one seed.
         vals = [float(r["other_setup"]) for r in ok
                 if isinstance(r.get("other_setup"), (int, float))]
         rec["other_setup_n"] = len(vals)
@@ -402,21 +385,15 @@ def selftest() -> int:
                 "other_setup_frac_ge_floor": sum(1 for v in vals if v >= HDMI_FLOOR) / len(vals)}
     base = cell("base", [-0.10, -0.20, -0.05, 0.10, -0.15, -0.25])
     assert noninferiority(cell("same", [-0.10, -0.20, -0.05, 0.10, -0.15, -0.25]), base) == []
-    # A 0.1 ns mean shift with the worst seed inside the band: accepted (not measurable).
     assert noninferiority(cell("slightly-worse", [-0.20, -0.30, -0.15, 0.00, -0.25, -0.35]),
                           base) == []
-    # A mean regression beyond the band MUST fail.
     bad = noninferiority(cell("mean-regress", [-0.40] * 6), base)
     assert bad and "mean other_setup" in bad[0], bad
-    # A worse TAIL inside the mean band MUST fail (one seed 0.3 ns lower).
     bad = noninferiority(cell("tail-regress", [-0.10, -0.20, -0.05, 0.10, -0.15, -0.55]), base)
     assert bad and "worst seed" in " ".join(bad), bad
-    # A new below-floor seed MUST fail even when the mean is fine.
     bad = noninferiority(cell("new-floor", [-0.40] + [-0.10] * 5), base)
     assert bad and any("floor" in p for p in bad), bad
-    # A cell with no samples is not a pass.
     assert noninferiority({"cell": "empty", "other_setup_n": 0}, base)
-    # The report row: a cell with LABs but no STA summary prints its other deltas, no TypeError.
     keys = ("labs_med", "map_alms_med", "clk_sys_setup_med", "clk_sdram_setup_med",
             "other_setup_mean")
     full = dict(zip(keys, (4000, 30000, 0.5, 1.0, -0.1)))
@@ -426,12 +403,10 @@ def selftest() -> int:
     assert delta_suffix(dict(full, labs_med=None), full) == ""
     assert delta_suffix(dict(full, clk_sys_setup_med=0.25), full) == \
         "  dLAB +0 dmap +0 dsys -0.250 dsdram +0.000 doth +0.000"
-    # A median of exactly 0.0 sorts as 0.0, between +0.1 and missing, not as the best.
     rows = [{"cell": n, "clk_sys_setup_med": v} for n, v in
             (("zero", 0.0), ("none", None), ("pos", 0.1), ("neg", -0.1))]
     rows.sort(key=slack_key("clk_sys_setup_med"))
     assert [r["cell"] for r in rows] == ["pos", "zero", "neg", "none"], rows
-    # The --prepare reply is found wherever its line sits.
     assert prepared_config('x\nprepared: {"a": 1}\ntrailing note\n') == {"a": 1}
     try:
         prepared_config("nothing here\n")
@@ -523,8 +498,6 @@ def cmd_report(args) -> int:
         print(f"wrote {prefix}-fits.csv and {prefix}-cells.csv")
     if not base:
         return 0
-    # The non-inferiority gate. `--baseline` is not just a delta display: every other cell
-    # must hold its pll_hdmi distribution within the band, or this exits nonzero.
     print(f"\n== pll_hdmi non-inferiority against {base['cell']} "
           f"(band {NI_BAND:g} ns, floor {floor:+.3f} ns) ==")
     failed = 0

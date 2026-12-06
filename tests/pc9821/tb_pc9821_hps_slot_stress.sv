@@ -1,31 +1,17 @@
-// tb_pc9821_hps_slot_stress - every hps_io slot's own bytes reach its own consumer, whatever the other slots do.
 
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_HPS_SLOT_STRESS: With hard-disk reads and writes, both floppies' reads and writes, CD data reads and CD-DA streaming issued concurrently at random times against ONE hps_io-shaped host (one slot served at a time, one shared sd_buff_wr/addr/dout bus, a per-slot sd_ack high only for the slot being served), every sector the disk and floppy engine delivers is the host image's own sector, every byte it writes back is the byte its drive buffer presented, every CD data sector and every CD-DA sample is the CD image's own, and a second copy of the whole cluster fed through pc9821_hps_slot_demux (the shared bus's single owner) is cycle-for-cycle identical on every output to the copy wired straight to the shared bus; every expected byte comes from the host model's image functions, never the RTL's.
 
-// WHY THIS BENCH EXISTS. pc9821_block_io once counted the CD's CD-DA words into a hard-disk sector
-// because it consumed the shared sd_buff_wr without its slot's sd_ack (the Policenauts intro stall). tb_pc9821_hps_slot_integrity covers disk reads against CD-DA;
-// this bench widens it to every slot and direction in random interleaving, and adds the
-// equivalence of the demux wiring to the direct wiring.
-// FAIL-FIRST: with the pre-fix block_io (stream_word without sd_ack, git 07c04959) the DIRECT
-// cluster delivers corrupt sectors and the bench fails, while the demux cluster stays clean (the
-// demux protects even the defective engine); with the fix both clusters pass.
-
-// ---- file-level helpers shared by the clusters and the host model ----
-// the bytes of the write-back a drive buffer presents (a function of the write's nonce and index)
 function automatic [15:0] wfun(input [31:0] nonce, input [7:0] w);
   wfun = 16'(nonce * 32'h9E37 + {24'd0, w} * 32'h1F3 + 32'h5A5A) ^ {nonce[7:0], w};
 endfunction
 
 // ==== DUT ====
-// One copy of everything that consumes the shared bus: the disk/floppy engine, the CD, and (when
-// DEMUX) the demux between hps_io's bus and them.
 module hps_stress_cluster #(parameter DEMUX = 1) (
     input  wire        clk,
     input  wire        rst_n,
-    // requesters
     input  wire        a_img_mounted, input wire [63:0] a_img_size,
     input  wire        a_req_read, input wire a_req_write, input wire [31:0] a_req_lba,
     input  wire        b_img_mounted, input wire [63:0] b_img_size,
@@ -34,13 +20,10 @@ module hps_stress_cluster #(parameter DEMUX = 1) (
     input  wire        b_req_slot,
     input  wire [31:0] nonce_a, input wire [31:0] nonce_b,
     input  wire        cap_clr_a, input wire cap_clr_b,
-    // the host
     input  wire        a_ack, input wire b_ack, input wire c_ack, input wire cd_ack,
     input  wire        sd_buff_wr, input wire [12:0] sd_buff_addr, input wire [15:0] sd_buff_dout,
-    // CD port + media
     input  wire        io_rd, input wire io_wr, input wire [15:0] io_addr, input wire [7:0] io_din,
     input  wire        cd_img_mounted, input wire [63:0] cd_img_size,
-    // observations
     output wire        a_req_done, output wire a_req_error,
     output wire        b_req_done, output wire b_req_error,
     output wire [31:0] a_sd_lba, output wire [5:0] a_sd_blk_cnt, output wire a_sd_rd, output wire a_sd_wr,
@@ -107,12 +90,8 @@ module hps_stress_cluster #(parameter DEMUX = 1) (
       .dbg_hps_cycles(dbg_cycles)
   );
   /* verilator lint_on PINCONNECTEMPTY */
-  // hps_io samples the din of the slot it is serving; the engine drives the same value on all
   assign sd_buff_din = a_ack ? a_din : b_ack ? b_din : c_din;
 
-  // The CD-DA ring as the drive's read-ahead sees it: always room (four sectors' worth too), and
-  // each sector played the moment its last sample is written (CDDA_PLAYED one cycle after every
-  // 588th CDDA_WR since the last flush), so a play completes at its fetched end.
   wire       cdda_flush;
   reg  [9:0] pm_n = 0;
   reg        pm_played = 0;
@@ -136,7 +115,6 @@ module hps_stress_cluster #(parameter DEMUX = 1) (
       .log_byte(), .log_we(), .log_accept(1'b1)
   );
 
-  // ---- what the drive/floppy buffer holds at the edge its request completes ----
   reg [15:0] a_dbuf [0:255], a_sn [0:255], b_dbuf [0:255], b_sn [0:255];
   reg [31:0] a_dw = 0, b_dw = 0, a_dd = 0, b_dd = 0;
   reg        a_seen = 0, b_seen = 0;
@@ -174,7 +152,6 @@ module hps_stress_cluster #(parameter DEMUX = 1) (
     end
   end
 
-  // every output the rest of the machine could see, for the cycle-exact equivalence compare
   assign obs = {a_req_done, a_req_error, b_req_done, b_req_error, a_buf_we, b_buf_we, a_sd_rd, a_sd_wr,
                 b_sd_rd, b_sd_wr, c_sd_rd, c_sd_wr, cd_sd_rd, cdda_wr, cd_own, cd_irq,
                 a_buf_addr, b_buf_addr, a_buf_rd_addr, b_buf_rd_addr, cd_dout, a_sd_blk_cnt[3:0],
@@ -194,7 +171,6 @@ module tb_pc9821_hps_slot_stress;
   localparam integer PCD_SECS = 70;
   localparam integer N_HDD = 60, N_FLP = 40, N_CD = 14;
 
-  // ---- inputs shared by both clusters ----
   reg         a_img_mounted = 0, b_img_mounted = 0, c_img_mounted = 0, cd_img_mounted = 0;
   reg  [63:0] a_img_size = 0, b_img_size = 0, c_img_size = 0, cd_img_size = 0;
   reg         a_req_read = 0, a_req_write = 0, b_req_read = 0, b_req_write = 0, b_req_slot = 0;
@@ -210,7 +186,6 @@ module tb_pc9821_hps_slot_stress;
   reg  [15:0] io_addr = 0;
   reg  [ 7:0] io_din = 0;
 
-  // ---- the two clusters: [0] straight on the shared bus (the current wiring), [1] through the demux ----
   wire        a_done[2], a_err[2], b_done[2], b_err[2];
   wire [31:0] a_lba[2], b_lba[2], c_lba[2], cd_lba[2];
   wire [5:0]  a_blk[2], b_blk[2], c_blk[2], cd_blk[2];
@@ -250,12 +225,10 @@ module tb_pc9821_hps_slot_stress;
   end endgenerate
 
   // ==== STIMULUS ====
-  // ---- the host's images: every expected byte is a function of (slot, sector, index) plus the
-  // writes the host itself accepted; nothing is read from the RTL ----
   function automatic [7:0] hbyte(input integer sl, input integer s, input integer i);
     hbyte = 8'(s * 37 + i * 11 + (i >> 8) * 5 + 8'h5C + sl * 71);
   endfunction
-  reg [15:0] ovr [longint];   // {slot, sector, word} -> a word the host has been written
+  reg [15:0] ovr [longint];
   function automatic [15:0] host_word(input integer sl, input integer s, input integer w);
     longint k;
     k = (longint'(sl) << 40) | (longint'(s) << 8) | longint'(w);
@@ -310,7 +283,6 @@ module tb_pc9821_hps_slot_stress;
     end
   endtask
 
-  // ---- a small deterministic RNG (xorshift32) so the interleaving is reproducible ----
   reg [31:0] rng = 32'h2468ACE1;
   function automatic integer rnd(input integer n);
     begin
@@ -319,9 +291,8 @@ module tb_pc9821_hps_slot_stress;
     end
   endfunction
 
-  // ---- hps_io's side: ONE slot at a time, a per-slot ack, one shared word bus ----
-  integer n_xfer [0:4];                   // transfers served per slot (0 hdd,1 fdd0,2 fdd1,4 cd)
-  integer n_wr_words [0:4];               // words the host read back per slot's writes
+  integer n_xfer [0:4];
+  integer n_wr_words [0:4];
   integer wr_bad = 0;
   integer last_slot = 4;
   integer wr_lba_seen [0:4];
@@ -356,7 +327,6 @@ module tb_pc9821_hps_slot_stress;
       for (int w = 0; w < words; w++) begin
         sd_buff_addr = 13'(w);
         if (is_wr) begin
-          // the host reads the drive's buffer: hps_io samples sd_buff_din at its address
           @(negedge clk);
           begin
             reg [31:0] nn;
@@ -388,7 +358,6 @@ module tb_pc9821_hps_slot_stress;
     end
   end
 
-  // ---- cycle-exact equivalence of the two clusters ----
   integer eq_bad = 0, eq_cycles = 0;
   always @(negedge clk) if (rst_n) begin
     eq_cycles++;
@@ -399,10 +368,9 @@ module tb_pc9821_hps_slot_stress;
     end
   end
 
-  // ---- CD-DA samples, per cluster ----
   integer cdda_n [2];
   reg [31:0] cdda_log [2][0:(30 * 588)];
-  integer cdda_base [2];   // the sample count when the current play began
+  integer cdda_base [2];
   initial begin cdda_n[0] = 0; cdda_n[1] = 0; cdda_base[0] = 0; cdda_base[1] = 0; end
   always @(posedge clk) begin
     for (int c = 0; c < 2; c++) if (cdw[c]) begin
@@ -411,7 +379,6 @@ module tb_pc9821_hps_slot_stress;
     end
   end
 
-  // ---- checks of one delivered sector against the host image ----
   task automatic judge(input integer which, input integer sl, input integer lba,
                        input [4095:0] snap, input [31:0] dd, input string what);
     integer bad, first;
@@ -430,7 +397,6 @@ module tb_pc9821_hps_slot_stress;
     end
   endtask
 
-  // ---- the hard-disk thread ----
   integer hdd_done_threads = 0;
   integer hdd_reads = 0, hdd_writes = 0, last_hdd = 0;
   task automatic hdd_op(input bit wr, input integer lba);
@@ -460,7 +426,7 @@ module tb_pc9821_hps_slot_stress;
   initial begin : hdd_thread
     integer lba, wr;
     wait (rst_n);
-    repeat (30000) @(negedge clk);   // after the mounts and the CD header
+    repeat (30000) @(negedge clk);
     for (int i = 0; i < N_HDD; i++) begin
       repeat (rnd(200)) @(negedge clk);
       wr = (rnd(10) < 3);
@@ -472,7 +438,6 @@ module tb_pc9821_hps_slot_stress;
     hdd_done_threads = 1;
   end
 
-  // ---- the floppy thread (both drives, through the B port) ----
   integer flp_done = 0, flp_reads = 0, flp_writes = 0;
   initial begin : flp_thread
     integer sl, lba, wr, n, nw0;
@@ -506,7 +471,6 @@ module tb_pc9821_hps_slot_stress;
     flp_done = 1;
   end
 
-  // ---- the CD port (the iobus's one-cycle strobes) ----
   task automatic wr(input [15:0] a, input [7:0] d);
     begin
       @(negedge clk); io_addr = a; io_din = d; io_wr = 1;
@@ -559,13 +523,12 @@ module tb_pc9821_hps_slot_stress;
     integer s0, ns, n0, waited, l, f0, f1;
     wait (rst_n);
     wr(16'h0432, 8'h01); wr(16'h064C, 8'hA0);
-    packet(8'h5A, 0, 8'h0F, 0, 0, 0, 0, 0, 8'd24, 0);   // MODE SENSE 0x0F: NEC mode (BCD MSF)
+    packet(8'h5A, 0, 8'h0F, 0, 0, 0, 0, 0, 8'd24, 0);
     packet(8'h00, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     packet(8'h00, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     for (int i = 0; i < N_CD; i++) begin
       repeat (rnd(500)) @(negedge clk);
       if (rnd(3) != 0) begin
-        // CD-DA: a random run inside the audio tracks (sectors 10..69), streamed to the end
         s0 = 10 + rnd(40); ns = 3 + rnd(18);
         cdda_base[0] = cdda_n[0]; cdda_base[1] = cdda_n[1];
         n0 = cdda_n[1];
@@ -594,7 +557,6 @@ module tb_pc9821_hps_slot_stress;
         end
         cd_plays++;
       end else begin
-        // CD data: READ(10) of one or two data-track sectors, 2048 bytes each
         l = rnd(8); ns = 1 + rnd(2);
         packet(8'h28, 0, 0, 0, 0, 8'(l), 0, 0, 8'(ns), 0);
         if (rxq.size() != ns * 2048) begin
@@ -617,7 +579,6 @@ module tb_pc9821_hps_slot_stress;
     repeat (8) @(negedge clk);
     rst_n = 1;
     repeat (8) @(negedge clk);
-    // mount every medium (the pulses are single-cycle, as hps_io's are)
     a_img_size = 64'(DISK_SECS) * 512;
     b_img_size = 64'(FLP_SECS) * 512;
     c_img_size = 64'(FLP_SECS) * 512;

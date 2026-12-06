@@ -1,0 +1,130 @@
+## xe10-kit11.wav
+   alignment: 8 onsets, recorder clock -248 ppm against the ARTIC, worst onset residual 1.7 ms; band 20 Hz-20 kHz
+
+## per segment (dBFS; FM at 440.104 Hz, ADPCM-B at 866.67 Hz)
+   SEG 00 mark        
+   SEG 01 floor       band L  -85.85 R  -85.06  at 440 L -114.17 R -125.67  at 867 L -121.39 R -115.71
+   SEG 02 fmref       L   -18.21  R   -18.50
+   SEG 03 aref        L   -48.37  R   -48.67  11096 bytes 37159.1/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 04 astep    01 L   -64.03  R   -64.32  11096 bytes 37159.9/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 05 astep    02 L   -51.43  R   -51.73  11096 bytes 37157.9/s late 11095 st0 28 st1 E8 end 28 stall 0
+   SEG 06 astep    03 L   -65.64  R   -65.95  11096 bytes 37159.5/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 07 aref        L   -53.94  R   -54.23  11096 bytes 37156.7/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 08 astep    04 L   -75.47  R   -75.73  11096 bytes 37160.3/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 09 astep    05 L   -86.78  R   -87.31  11096 bytes 37160.8/s late 11095 st0 28 st1 28 end 28 stall 0
+   SEG 0A astep    06 L   -62.65  R   -63.08  11096 bytes 37157.1/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 0B aref        L   -59.30  R   -59.59  11096 bytes 37154.3/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 0C astep    07 L   -72.80  R   -73.21  11096 bytes 37155.5/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 0D astep    08 L   -89.38  R   -89.65  11096 bytes 37164.0/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 0E astep    09 L   -84.89  R   -85.40  11096 bytes 37151.8/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 0F aref        L   -65.77  R   -66.05  11096 bytes 37159.9/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 10 astep    0A L   -81.61  R   -82.23  11096 bytes 37161.2/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 11 astep    0B L  -116.40  R  -107.81  11096 bytes 37160.3/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 12 astep    0C L   -91.11  R   -90.71  11096 bytes 37162.4/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 13 aref        L   -63.40  R   -63.67  11096 bytes 37160.8/s late 11095 st0 28 st1 E8 end 28 stall 0
+   SEG 14 astep    0D L   -95.15  R   -96.63  11096 bytes 37158.3/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 15 astep    0E L  -119.41  R  -110.33  11096 bytes 37151.8/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 16 astep    0F L  -121.49  R  -119.67  11096 bytes 37155.9/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 17 aref        L   -54.49  R   -54.77  11096 bytes 37160.8/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 18 fm08        L   -33.70  R   -34.22
+   SEG 19 g_on        L   -18.22  R   -18.51
+   SEG 1A g_close     open [150,490] ms L  -18.22 R  -18.51  closed [520,890] ms L  -18.21 R  -18.51  reopen [920,1390] ms L  -18.21 R  -18.51
+   SEG 1B g_keyc      closed [150,590] ms L  -18.21 R  -18.51  reopen [620,1040] ms L  -18.21 R  -18.51
+   SEG 1C g_xw        L   -18.21  R   -18.51
+   SEG 1D l_off       L   -30.05  R   -30.35  AM   0.2 dB  carrier   -0.0 dB
+   SEG 1E l_on        L   -30.06  R   -30.36  AM  10.6 dB  carrier   -7.2 dB
+   SEG 1F l_store     L   -30.05  R   -30.34  AM   0.2 dB  carrier   +0.0 dB
+   SEG 20 l_closed    L   -30.06  R   -30.36  AM  10.5 dB  carrier   -7.2 dB
+   SEG 21 floor       band L  -85.86 R  -84.94  at 440 L -122.66 R -117.23  at 867 L -126.78 R -117.13
+   SEG 22 fmref       L   -18.21  R   -18.51
+   SEG 23 aref        L   -66.28  R   -66.58  11096 bytes 37162.4/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 24 astep    01 L   -56.59  R   -56.90  11096 bytes 37156.7/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 25 astep    02 L   -54.77  R   -55.06  11096 bytes 37155.9/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 26 astep    03 L   -69.53  R   -69.86  11096 bytes 37155.5/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 27 aref        L   -71.21  R   -71.47  11096 bytes 37155.9/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 28 astep    04 L   -72.88  R   -73.15  11096 bytes 37158.3/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 29 astep    05 L   -84.58  R   -85.02  11096 bytes 37159.9/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 2A astep    06 L   -53.10  R   -53.54  11096 bytes 37154.3/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 2B aref        L   -88.41  R   -88.56  11096 bytes 37153.5/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 2C astep    07 L   -58.71  R   -59.15  11096 bytes 37158.3/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 2D astep    08 L   -69.82  R   -70.35  11096 bytes 37159.5/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 2E astep    09 L   -68.61  R   -69.17  11096 bytes 37160.3/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 2F aref        L   -68.51  R   -68.90  11096 bytes 37156.7/s late 11095 st0 28 st1 E8 end 28 stall 0
+   SEG 30 astep    0A L   -88.02  R   -89.03  11096 bytes 37156.3/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 31 astep    0B L   -87.94  R   -88.33  11096 bytes 37154.7/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 32 astep    0C L   -94.13  R   -96.11  11096 bytes 37155.5/s late 11095 st0 28 st1 28 end 28 stall 0
+   SEG 33 aref        L   -75.23  R   -75.52  11096 bytes 37155.1/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 34 astep    0D L   -91.36  R   -92.18  11096 bytes 37157.5/s late 11095 st0 28 st1 E8 end 28 stall 0
+   SEG 35 astep    0E L  -108.83  R  -118.03  11096 bytes 37163.6/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 36 astep    0F L  -111.47  R  -114.55  11096 bytes 37164.0/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 37 aref        L   -50.93  R   -51.24  11096 bytes 37151.4/s late 11095 st0 28 st1 A8 end 28 stall 0
+   SEG 38 fm08        L   -33.71  R   -34.22
+   SEG 39 g_on        L   -18.22  R   -18.51
+   SEG 3A g_close     open [150,490] ms L  -18.21 R  -18.51  closed [520,890] ms L  -18.21 R  -18.51  reopen [920,1390] ms L  -18.21 R  -18.51
+   SEG 3B g_keyc      closed [150,590] ms L  -18.21 R  -18.51  reopen [620,1040] ms L  -18.21 R  -18.51
+   SEG 3C g_xw        L   -18.21  R   -18.51
+   SEG 3D l_off       L   -30.05  R   -30.34  AM   0.2 dB  carrier   +0.0 dB
+   SEG 3E l_on        L   -30.07  R   -30.36  AM  10.6 dB  carrier   -7.2 dB
+   SEG 3F l_store     L   -30.05  R   -30.35  AM   0.2 dB  carrier   +0.0 dB
+   SEG 40 l_closed    L   -30.07  R   -30.36  AM  10.6 dB  carrier   -7.2 dB
+   SEG 41 floor       band L  -85.86 R  -85.06  at 440 L -116.54 R -120.21  at 867 L -116.00 R -122.75
+   SEG 42 fmref       L   -18.21  R   -18.51
+   SEG 43 aref        L   -64.52  R   -64.79  11096 bytes 37155.5/s late 11095 st0 28 st1 A8 end 28 stall 0
+
+   floor: band RMS -85.4 dBFS; at 440 Hz -114.2, at 866.67 Hz -115.7 dBFS
+
+## select 000 (0xA466 <- 0v) on the ADPCM-B, against its own references, dB
+   model = the L/R mean; tol = the larger of half |L-R| and the two passes' sd; margin = over the silence floor at 866.67 Hz; B1 FM = this board's FM (PCMVOL2-steps-XE10-B1.txt); core = opna_gain
+byte          L        R    model    tol  n  margin    B1 FM       d     core
+01       -0.355   -0.376   -0.366 17.700  2    51.4   -0.912  +0.546   -0.913
+02       +6.848   +6.839   +6.843 10.074  2    60.6   -2.106  +8.949   -2.064
+03       -7.631   -7.667   -7.649  9.687  2    45.8   -3.599  -4.050   -3.500
+04       -5.958   -5.977   -5.967 18.223  2    40.0   -5.392  -0.575   -5.280
+05      -17.464  -17.698  -17.581 17.963  2    28.4   -7.516 -10.065   -7.376
+06      +10.340  +10.152  +10.246 23.146  2    52.6   -9.959 +20.205   -9.721
+07       +4.743   +4.595   +4.669 21.225  2    42.5  -12.667 +17.336  -12.317
+08       -9.103   -9.220   -9.162 25.095  2    26.1  -15.605  +6.443  -15.235
+09       -6.253   -6.510   -6.382 22.771  2    30.3  -18.702 +12.320  -18.309
+0A      -16.589  -17.090  -16.839  0.616  2    26.7  -21.962  +5.123  -21.450
+0B      -33.947  -29.537  -31.742 25.274  2    -0.7  -25.316  -6.426  -24.691
+0C      -24.395  -24.873  -24.634  3.016  2    19.6  -28.730  +4.096  -28.075
+0D      -32.245  -33.102  -32.673  6.087  2    19.1  -37.389  +4.716  -36.407
+0E      -53.108  -52.877  -52.993 10.405  2    -3.7  -65.584 +12.591  -63.942
+0F      -55.464  -55.807  -55.636 10.009  2    -5.8  -85.961 +30.325  -88.653
+   the FM at 08 in this run: -15.599, -15.599 dB (B1 FM -15.605)
+   verdict: other (01-0D within 20.20 dB of the board's FM law; widest step 55.6 dB)
+
+## verdicts, per pass
+   A  ADPCM-B level against the FM (both full volume): other
+      pass 1: other (ADPCM-B L -53.97 R -54.27, FM L -18.21 R -18.50 dBFS: -35.76 dB, the arithmetic +5.92 (floor at 866.67 Hz -115.7))
+      pass 2: other (ADPCM-B L -58.95 R -59.26, FM L -18.21 R -18.51 dBFS: -40.75 dB, the arithmetic +5.92 (floor at 866.67 Hz -115.7))
+   A  the feed's pace (BRDY): fast
+      pass 1: fast (median 37159.5 bytes/s against 6933.3, 232995 of 233016 writes late, 0 feeds stalled)
+      pass 2: fast (median 37156.5 bytes/s against 6933.3, 244090 of 244112 writes late, 0 feeds stalled)
+   G  channel 4 sounding at the close, while closed: continues
+      pass 1: continues (+0.0 dB against g_on (-18.4 dBFS))
+      pass 2: continues (+0.0 dB against g_on (-18.4 dBFS))
+   G  ... after reopening: sounds
+      pass 1: sounds (+0.0 dB against g_on (-18.4 dBFS))
+      pass 2: sounds (+0.0 dB against g_on (-18.4 dBFS))
+   G  channel 4 keyed (0x28 <- F4) while closed, while closed: sounds
+      pass 1: sounds (+0.0 dB against g_on (-18.4 dBFS))
+      pass 2: sounds (+0.0 dB against g_on (-18.4 dBFS))
+   G  ... after opening: sounds
+      pass 1: sounds (+0.0 dB against g_on (-18.4 dBFS))
+      pass 2: sounds (+0.0 dB against g_on (-18.4 dBFS))
+   G  channel 4 TL (0x140) written closed through 0x18C/0x18E: drop
+      pass 1: drop (+0.0 dB against g_on (-18.4 dBFS))
+      pass 2: drop (+0.0 dB against g_on (-18.4 dBFS))
+   L  0x22 <- 0D written closed, played open: drop
+      pass 1: drop (l_off AM 0.2 dB, carrier -0.0 dB (steady); l_on AM 10.6 dB, carrier -7.2 dB (lfo); l_store AM 0.2 dB, carrier +0.0 dB (steady); l_closed AM 10.5 dB, carrier -7.2 dB (lfo))
+      pass 2: drop (l_off AM 0.2 dB, carrier +0.0 dB (steady); l_on AM 10.6 dB, carrier -7.2 dB (lfo); l_store AM 0.2 dB, carrier +0.0 dB (steady); l_closed AM 10.6 dB, carrier -7.2 dB (lfo))
+   L  the LFO played closed (0x22 written open): present
+      pass 1: present (l_off AM 0.2 dB, carrier -0.0 dB (steady); l_on AM 10.6 dB, carrier -7.2 dB (lfo); l_store AM 0.2 dB, carrier +0.0 dB (steady); l_closed AM 10.5 dB, carrier -7.2 dB (lfo))
+      pass 2: present (l_off AM 0.2 dB, carrier +0.0 dB (steady); l_on AM 10.6 dB, carrier -7.2 dB (lfo); l_store AM 0.2 dB, carrier +0.0 dB (steady); l_closed AM 10.6 dB, carrier -7.2 dB (lfo))
+
+## the models
+   core: differs at adlev, g_closed, k_closed, l_store, sel000
+   mute: differs at adlev, g_closed, k_closed, l_store, pace, sel000
+   gate: differs at adlev, pace, sel000
+   split: differs at adlev, g_closed, g_reopen, k_closed, k_open, l_closed, pace, sel000, xw

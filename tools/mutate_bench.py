@@ -1,46 +1,19 @@
 #!/usr/bin/env python3
 """Prove a bench CAN FAIL: plant a mutation in a copy of one of its sources, require a FAIL.
 
-A green bench is evidence only if the same bench goes red when the behaviour it claims to
-check is broken. This tool plants that breakage in a COPY of one source (never the tree),
-builds and runs the bench through tools/bench.py's own run_one_bench -- so a mutant is
-judged by exactly the verdict rule the gate uses (the strict `<marker>: PASS` line AND
-exit 0) -- and reports, per mutant:
-
-  KILLED       the bench failed: it can see this defect (the result we want)
-  SURVIVED     the bench still PASSES with the defect in place: it cannot see it
-  BUILD-ERROR  the mutant does not compile, so it proves nothing either way
-  STALE        the `from` text is no longer in the file exactly once (the source moved;
-               re-point the mutation rather than guessing)
-
-and the CONTROL, the unmutated bench, which must PASS first: a mutant that "fails" on a
-bench that already fails proves nothing.
+Plants the breakage in a COPY of one source, runs the bench through tools/bench.py's
+run_one_bench and reports KILLED / SURVIVED / BUILD-ERROR / STALE (`from` not exactly
+once in the file) per mutant, after a CONTROL run of the unmutated bench that must PASS.
 
   tools/mutate_bench.py BENCH --file SRC --from OLD --to NEW [--why TEXT]
-  tools/mutate_bench.py --plan tests/pc9821/mutations.json [--only BENCH ...]
-  tools/mutate_bench.py --plan FILE --check-plan
-                                         without Verilator: every entry still names a
-                                         source its bench builds and its `from` text still
-                                         occurs exactly once (a record that has rotted is
-                                         evidence that no longer applies)
-  tools/mutate_bench.py --selftest       the substitution rules, without Verilator
+  tools/mutate_bench.py --plan FILE [--only BENCH ...]   several mutants at once, from an
+                                                         untracked JSON list (.build/)
+  tools/mutate_bench.py --selftest                 the substitution rules (no Verilator)
 
-The committed record is tests/pc9821/mutations.json: mutants each named bench KILLED
-when it was recorded. Re-run it after changing a bench's
-checks; re-point an entry whose source moved rather than deleting it.
-
-SRC is a repo-relative path the bench builds: one of its manifest sources, its own
-testbench (tests/pc9821/tb_pc9821_<name>.sv), or an `include file found through the
-bench include path (tests/pc9821/*.svh). Mutating a file the bench does not build would
-"survive" trivially, so it is refused. `from` must occur EXACTLY ONCE in SRC; use more
-context to disambiguate. A plan is a JSON list of {"bench", "file", "from", "to", "why"}.
-
-Exit 0 iff every control passed and every mutant was KILLED. A selection that runs nothing
-proves nothing, so it exits 2: an empty plan, or an `--only` name no plan entry carries
-(a typo used to run zero mutants and exit 0). Builds live under
-.build/mutate/<bench>/ (one object directory per bench, so its mutants rebuild
-incrementally) and are removed afterwards unless --keep; a Verilator object directory is
-large (docs/lanes.md: prune build trees).
+SRC is a repo-relative path the bench builds. Exit 0 iff every control passed and every
+mutant was KILLED; 2 when a selection runs nothing. Builds live under .build/mutate/<bench>/
+and are removed afterwards unless --keep. Mutants are run while a bench is written or
+strengthened and are not kept in the tree.
 """
 
 from __future__ import annotations
@@ -48,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -69,11 +43,31 @@ def apply_mutation(text: str, old: str, new: str) -> tuple[str | None, str]:
     return text.replace(old, new, 1), ""
 
 
+# Words a mutant may introduce that need not already be in the file it mutates.
+HDL_WORDS = frozenset("""
+    always always_comb always_ff always_latch and assign automatic begin bit byte case casex
+    casez default else end endcase endfunction endgenerate for function generate genvar if
+    initial inout input int integer localparam logic module negedge not or output parameter
+    posedge reg signed unsigned wire xor xnor
+""".split())
+LITERAL = re.compile(r"\d*'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_?]+|\b\d[\d_]*(?:\.\d+)?\b")
+STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+IDENT = re.compile(r"(?<![\w$`'.])[A-Za-z_][A-Za-z0-9_]*")   # a.b.c: only its root a
+
+
+def unknown_names(text: str, new: str) -> list[str]:
+    """Identifiers `new` uses that `text` never mentions (a mutant naming a deleted signal
+    cannot elaborate: it would report BUILD-ERROR, never KILLED)."""
+    body = LITERAL.sub(" ", COMMENT.sub(" ", STRING.sub(" ", new)))
+    known = set(IDENT.findall(text))
+    return sorted({w for w in IDENT.findall(body) if w not in HDL_WORDS and w not in known})
+
+
 def buildable(name: str, rel: str, files: list[str]) -> bool:
     """Is `rel` something this bench's build actually reads?"""
     if rel in files or rel == f"tests/pc9821/tb_pc9821_{name}.sv":
         return True
-    # An `include file is read through -I, not the file list.
     return rel.endswith((".svh", ".vh")) and (REPO_ROOT / rel).parent in (
         bench.TB_DIR, bench.Z486, bench.X87)
 
@@ -122,9 +116,15 @@ def mutate_bench(name: str, mutants: list[dict], manifest: dict, keep: bool) -> 
                 rows.append((label, "ERROR", f"{rel} is not built by this bench"))
                 continue
             src = REPO_ROOT / rel
-            mutated, why = apply_mutation(src.read_text(), m["from"], m["to"])
+            text = src.read_text()
+            mutated, why = apply_mutation(text, m["from"], m["to"])
             if mutated is None:
                 rows.append((label, "STALE", why))
+                continue
+            gone = unknown_names(text, m["to"]) if src.suffix in (".sv", ".v", ".svh", ".vh") else []
+            if gone:
+                rows.append((label, "ERROR", f"`to` names {', '.join(gone)}, which {rel} "
+                             "does not declare or use"))
                 continue
             copy = base / f"m{i}" / rel
             copy.parent.mkdir(parents=True, exist_ok=True)
@@ -140,35 +140,6 @@ def mutate_bench(name: str, mutants: list[dict], manifest: dict, keep: bool) -> 
         if not keep:
             shutil.rmtree(base, ignore_errors=True)
     return rows
-
-
-def check_plan(plan: list[dict], manifest: dict) -> int:
-    """Static: every entry applies to the tree as it is now."""
-    bad = []
-    for i, m in enumerate(plan):
-        missing = [k for k in ("bench", "file", "from", "to", "why") if k not in m]
-        if missing:
-            bad.append(f"entry {i}: missing {', '.join(missing)}")
-            continue
-        entry = manifest.get(m["bench"])
-        if entry is None:
-            bad.append(f"entry {i}: no such bench {m['bench']!r}")
-            continue
-        if not buildable(m["bench"], m["file"], entry[2]):
-            bad.append(f"entry {i} ({m['bench']}): {m['file']} is not built by this bench")
-            continue
-        path = REPO_ROOT / m["file"]
-        if not path.exists():
-            bad.append(f"entry {i} ({m['bench']}): {m['file']} does not exist")
-            continue
-        _t, why = apply_mutation(path.read_text(), m["from"], m["to"])
-        if _t is None:
-            bad.append(f"entry {i} ({m['bench']}: {m['why']}): STALE - {why}")
-    for b in bad:
-        print(f"  - {b}")
-    print(f"MUTATION PLAN: {'FAIL' if bad else 'PASS'} ({len(plan)} entries, "
-          f"{len({m.get('bench') for m in plan})} benches, {len(bad)} stale/invalid)")
-    return 1 if bad else 0
 
 
 def select_mutants(plan: list[dict], only: list[str]) -> dict[str, list[dict]]:
@@ -202,6 +173,17 @@ def selftest() -> int:
         got, _why = apply_mutation(text, old, new)
         if got != want:
             bad.append(f"apply_mutation({text!r}, {old!r}, {new!r}) = {got!r}, want {want!r}")
+    names = [
+        ("reg a_r; assign y = a_r;", "assign y = 1'b0 | a_r;", []),
+        ("reg a_r; assign y = a_r;", "assign y = c_dout_r;", ["c_dout_r"]),   # a deleted signal
+        ("reg a_r;", 'begin $display("c_dout_r %d", 8\'hFF); a_r <= 32\'d0; end', []),
+        ("reg a_r; sub u_top ();", "a_r <= u_top.u_sub.x_r; // x_r is the dynamic one", []),
+        ("reg a_r;", "a_r <= u_gone.x_r;", ["u_gone"]),
+    ]
+    for text, new, want in names:
+        got = unknown_names(text, new)
+        if got != want:
+            bad.append(f"unknown_names({text!r}, {new!r}) = {got!r}, want {want!r}")
     if not buildable("pit_ref", "tests/pc9821/egc_xe10_vectors.svh", []):
         bad.append("an .svh in the bench include path must count as built")
     if buildable("pit_ref", "src/pc9821/video/pc9821_crtc.sv", ["src/a.sv"]):
@@ -227,7 +209,7 @@ def selftest() -> int:
         for b in bad:
             print(f"  - {b}")
         return 1
-    print(f"MUTATE_BENCH SELFTEST: PASS ({len(cases) + 2 + len(selections)} cases)")
+    print(f"MUTATE_BENCH SELFTEST: PASS ({len(cases) + len(names) + 2 + len(selections)} cases)")
     return 0
 
 
@@ -242,18 +224,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--only", action="append", default=[],
                     help="with --plan: run only these benches (repeatable)")
     ap.add_argument("--keep", action="store_true", help="keep .build/mutate/<bench>/")
-    ap.add_argument("--check-plan", action="store_true",
-                    help="with --plan: check the entries still apply, without building")
     ap.add_argument("--selftest", action="store_true")
     opts = ap.parse_args(argv)
 
     if opts.selftest:
         return selftest()
     manifest = bench.load_manifest()
-    if opts.check_plan:
-        if not opts.plan:
-            die("--check-plan needs --plan FILE", code=2)
-        return check_plan(json.loads(Path(opts.plan).read_text()), manifest)
     by_bench: dict[str, list[dict]] = {}
     if opts.plan:
         by_bench = select_mutants(json.loads(Path(opts.plan).read_text()), opts.only)

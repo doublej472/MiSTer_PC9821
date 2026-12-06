@@ -1,20 +1,4 @@
-// The debug UART's arbiter: N record-oriented sources onto the one byte stream.
-//
-// Every debug-UART record is `0xA5, type, ...` and its total length is a function of the type
-// (dbg_rec_len below; tools/decode_dbglog.py carries the same table and
-// tools/check_dbglog_contract.py holds the two together). The mux grants the stream to one
-// source at a time, ROUND-ROBIN from the one after the last granted, and keeps the grant until
-// that source's whole record has been accepted - so records from different instruments never
-// interleave, however many are built. A source presents a byte (in_we) and holds it until its
-// in_accept; sources are the instruments' ring drains, whose bytes of one record come out
-// back-to-back in order (pc9821_dbg_ring).
-//
-// A byte that arrives while no record is in flight and is not 0xA5 is passed through as a
-// one-byte record and takes no grant (a source that is not a debug instrument). An unknown type
-// ends the record after the type byte; a source that emits a type missing from the table would
-// therefore lose its grant early - the table is the contract, and the contract check holds it.
 `default_nettype none
-// Power-up values only (no reset reaches the debug path: it must keep logging across a guest reset).
 /* verilator lint_off PROCASSINIT */
 module pc9821_dbg_mux #(
     parameter integer N = 3
@@ -27,14 +11,6 @@ module pc9821_dbg_mux #(
     output wire         out_we,
     input  wire         out_accept
 );
-  // Total record length in bytes, by type. THE TABLE (keep equal to decode_dbglog.py's LEN):
-  //   0x01-0x0B  the CD drive's command log (pc9821_atapi LOG_EN): 4 bytes of header + payload
-  //   0x10-0x18  a display-port write (pc9821_gdc_log)      0x19 a text-attribute run
-  //   0x1E       LOST display records                         0x1F ALIVE
-  //   0x20/0x21  the CPU sampler (0x21: the previous sample was lost)
-  //   0x30/0x31  a memory-snoop write / read beat             0x32 LOST snoop events
-  //   0x43       one frozen-trace entry                       0x44 the trigger record
-  //   0x50-0x56  a floppy-controller event (pc9821_fdc_log)   0x5E LOST, 0x5F ALIVE
   function automatic [5:0] dbg_rec_len(input [7:0] t);
     case (t)
       8'h01: dbg_rec_len = 6'd8;
@@ -61,15 +37,14 @@ module pc9821_dbg_mux #(
 
   localparam integer SW = (N <= 1) ? 1 : $clog2(N);
   reg            locked = 1'b0;
-  reg  [SW-1:0]  sel    = {SW{1'b0}};     // the granted source while locked
-  reg  [SW-1:0]  last   = {SW{1'b0}};     // the last grant, for the rotation
-  reg  [5:0]     left   = 6'd0;           // bytes of the record still to be accepted
-  reg            typed  = 1'b0;           // the type byte has been accepted
+  reg  [SW-1:0]  sel    = {SW{1'b0}};
+  reg  [SW-1:0]  last   = {SW{1'b0}};
+  reg  [5:0]     left   = 6'd0;
+  reg            typed  = 1'b0;
 
-  // the candidate source: the granted one, or the first requester after `last`
   reg            have;
   reg  [SW-1:0]  cur;
-  /* verilator lint_off UNUSEDSIGNAL */   // ci is a loop index: only its low SW bits are a source
+  /* verilator lint_off UNUSEDSIGNAL */
   integer        k, ci;
   /* verilator lint_on UNUSEDSIGNAL */
   always @* begin

@@ -2,13 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GFX_THROUGHPUT: the GVRAM store path measured where the frame budget feels it - the WALL CLOCK of a BACK-TO-BACK store stream, not a single store's CPU hold (no longer the cost). The stream presents the next CPU store the cycle its predecessor's ready is seen, which is z486's own shape, so what is measured is the array's throughput plus whatever the engine adds around it: `clk_sys per store` printed beside the array's own port-A access count for the same stream. A store that is one clk_sys shorter must not have dropped a lane, so every shape's access count is a FLOOR GUARD and every shape's result is read back byte-exact (the GRCG merge, the TDW tile, the active-low plane mask). The six shapes are TH05's: its per-frame sprite traffic is GRCG RMW (the capture's GT - TDW - reads zero in gameplay), with the 0xFF-datum pair-burst read-skip and the two-column TDW burst as the other arms. The bounds are upper bounds of two kinds: S1/S3/S4/S6 are the capture's GRCG store period (docs/probes/GFX2.TXT GRCG_RMW, (4614 - 2952) / 16 = 103.9 ns = 5 clk_sys at 50 MHz, bound 6), and S2/S5 (10) are this tree's own measurement re-pinned for trade T28 (the registered GRCG presentation adds one clk_sys to the walk), a project gate rather than a machine number.
-//
-// WHY A STREAM AND NOT A HOLD. The core decouples the store's ready from the walk, so a single
-// store's CPU hold is 0 and that number cannot move again. The render's cost is the stream: the
-// CPU presents the next store while the previous walk drains, and it is not accepted until the
-// client's FSM is free, so the pass's wall clock is (stores x per-store throughput). That is the
-// number this bench holds, and it is why a one-clk_sys presentation bubble is 17 % of the
-// sprite-erase shape.
 
 `default_nettype none
 
@@ -67,8 +60,6 @@ module tb_pc9821_gfx_throughput;
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
   // ==== THE ARRAY'S PORT A ====
-  // One clk_sys with the M10K's port A enabled is one array access. The scanout's port B is off for
-  // the whole bench, so every counted enable is a store stream's.
   integer acc_cnt = 0;
   always @(posedge clk) if (dut.gma_en) acc_cnt <= acc_cnt + 1;
   integer cyc_cnt = 0;
@@ -98,14 +89,8 @@ module tb_pc9821_gfx_throughput;
     end
   endtask
 
-  // Every owner back to idle: the array FSM, the GRCG's sequencer, the EGC's produce and the plain
-  // client's column walk.
   task automatic drain;
     begin
-      // EVERY OWNER IDLE AND THE GVRAM'S OWN ACCEPTANCE PERIOD SPENT. pc9821_gvram_arb's
-      // GVRAM_PERIODS makes a GVRAM access cost the machine's per-operation TIME; a stream that
-      // began in the middle of the previous operation's period would carry that period into its
-      // first interval and mis-price the shape.
       while ((dut.u_arb.gstate != 3'd0) || dut.u_arb.m_mode || (dut.u_arb.cs != 4'd0) ||
              (dut.u_grcg.gstate != 4'd0) || (dut.u_egc.state != 4'd0) ||
              (dut.u_arb.hold_left != 16'd0)) @(posedge clk);
@@ -113,7 +98,6 @@ module tb_pc9821_gfx_throughput;
     end
   endtask
 
-  // A plain (GRCG and EGC disarmed) byte store, to seed a plane.
   task automatic plain_byte(input [1:0] plane, input [14:0] col, input [7:0] v);
     begin
       egc_gate = 0;
@@ -129,7 +113,6 @@ module tb_pc9821_gfx_throughput;
     end
   endtask
 
-  // Plane p's byte at column c, through the PLAIN path (the GRCG and EGC disarmed).
   task automatic peek(input [1:0] p, input [14:0] c, output [7:0] v);
     reg [31:0] d;
     begin
@@ -148,12 +131,6 @@ module tb_pc9821_gfx_throughput;
     end
   endtask
 
-  // ---- THE MEASUREMENT: the back-to-back STORE STREAM ----
-  // `n` stores, each one column apart, the next presented the cycle the previous one's ready is
-  // seen (z486's shape: it completes an external store ON the ready and re-presents at once). The
-  // CPU's own hold is NOT counted - the decoupled store made it 0, and this bench is about the wall clock the
-  // array imposes on the stream, which is what a sprite pass's duration is made of. `accs` is the
-  // port-A enables over the whole stream, taken after every owner has drained.
   task automatic stream_store(input integer n, input [1:0] plane, input [14:0] base,
                               input [31:0] din, input [3:0] be,
                               output integer cycles, output integer accs);
@@ -176,11 +153,10 @@ module tb_pc9821_gfx_throughput;
     end
   endtask
 
-  // ---- THE PATTERNS ----
   localparam [14:0] BASE  = 15'h0800;
   localparam [1:0]  PLANE = 2'd0;
-  localparam integer N    = 256;    // stores per stream
-  localparam integer SLACK = 16;    // the stream's own fixed overhead (presentation + drain)
+  localparam integer N    = 256;
+  localparam integer SLACK = 16;
 
   localparam integer NS = 6;
   integer cyc[NS], acc[NS], want_acc[NS], max_cyc[NS];
@@ -188,15 +164,12 @@ module tb_pc9821_gfx_throughput;
   integer k, i, n;
   reg [7:0] bv;
 
-  // The merge the GRCG RMW performs on a plane byte: (old & ~d) | (tile & d), per PLANE BIT.
   function [7:0] rmw(input [7:0] old, input [7:0] d, input [7:0] tile);
     begin
       rmw = (old & ~d) | (tile & d);
     end
   endfunction
 
-  // Seed all four planes of the columns a stream will write, so every shape has something
-  // non-trivial to merge and the read-back can tell a dropped lane from a written one.
   task automatic seed_row(input [14:0] base, input integer ncols);
     integer q;
     begin
@@ -220,51 +193,23 @@ module tb_pc9821_gfx_throughput;
       sname[3] = "S4 GRCG RMW 16-bit, B plane only, datum FFFF";
       sname[4] = "S5 GRCG TDW 32-bit, all planes (pair burst)";
       sname[5] = "S6 GRCG TDW 16-bit, all planes (pair burst)";
-      // Array accesses for ONE store: the work itself. A shorter wall clock must not move these.
-      want_acc[0] = 4;   // two live lanes, each read then written
-      want_acc[1] = 8;   // four live lanes, same
-      want_acc[2] = 2;   // one two-word request: the 0xFF datum needs no read
+      want_acc[0] = 4;
+      want_acc[1] = 8;
+      want_acc[2] = 2;
       want_acc[3] = 2;
-      want_acc[4] = 4;   // two column pairs, one two-word request each
+      want_acc[4] = 4;
       want_acc[5] = 2;
-      // The per-store bound is the CAPTURE'S, not this bench's best tree. A GRCG store is priced at
       // the machine's own per-operation cost: docs/probes/GFX2.TXT's GRCG_RMW row
-      // (4614 - 2952 ns) / 16 stores = 103.9 ns = 5 clk_sys at 50 MHz, which is also the measured
-      // presentation-bubble number - so a bound of 6 keeps BOTH floors (the walk's own accesses
-      // and the machine's period), and fails on the pre-change tree's 5 (S1), 3 (S3/S4/S6) and
-      // 6 (S5) through the period, never through a dropped lane (want_acc above is that guard).
-      //
-      // ONE PERIOD PER CPU STORE, NOT PER REQUEST. A dword TDW store is served by the GRCG as TWO
-      // client requests (two column pairs), but pc9821_gvram_arb arms the period only on the
-      // request its capture cycle presents (`grcg_cl_cap || gr_arm_pend`): the second pair is
-      // presented with `cl_cap` LOW and the pend already consumed, so it merely WAITS OUT what
-      // remains of the first period and the store costs one period plus the second pair's own
-      // two-word walk - which is why S5's bound is 8 and not 12 (12 was this bench's measurement
-      // under the intermediate model, before that arming rule landed). tb_pc9821_gvram_porta_equiv
-      // encodes the same rule (its second pair is at acc + GVRAM_GR_HOLD and the path is next free
-      // at +GVRAM_GR_HOLD + 2) and would fail if the second pair re-armed.
-      // RE-PINNED (docs/trade-candidates.md T28): the GRCG's presentation is now
-      // the REGISTERED one, which takes the route decode off the GVRAM write-enable's clk_sys
-      // cone and adds exactly ONE clk_sys to the walk. These two bounds were this bench's own
-      // PRE-change measurement, not a machine number (the machine's GRCG_RMW row is 5 clk at
-      // 50 MHz, which the stream never met - the walk is what paces it); measured with the arm
-      // restored and the presentation deferred: S2 9.01 -> 10.01, S5 9.01 -> 10.01 clk_sys/store,
-      // with every array access count unchanged.
-      max_cyc[0] = 6;    // GRCG_RMW's own row, 103.9 ns at 50 MHz (unchanged: 6.01 measured)
-      max_cyc[1] = 10;   // RE-PINNED for trade T28: the registered presentation adds exactly
-                         // one clk_sys to the walk, 9.01 -> 10.01 (the walk, not the
-                         // period, paces this shape; access count unchanged at 8)
-      max_cyc[2] = 6;    // the pair burst is one request: one period (was 3)
-      max_cyc[3] = 6;    // (was 3)
-      max_cyc[4] = 10;   // RE-PINNED for trade T28: 8.01 -> 10.01 with the registered presentation
-      max_cyc[5] = 6;    // (was 3)
+      max_cyc[0] = 6;
+      max_cyc[1] = 10;
+      max_cyc[2] = 6;
+      max_cyc[3] = 6;
+      max_cyc[4] = 10;
+      max_cyc[5] = 6;
     end
   endtask
 
   // ==== CHECKS ====
-  // THE MEASURED NUMBER IS PRINTED FOR EVERY SHAPE, PASS OR FAIL, so the log carries it and a
-  // reader never has to infer it from the bound: `cyc[j]/N` is the stream's per-store clk_sys
-  // (the decoupled store made the CPU hold 0, so this is the device's wall clock, not the CPU's).
   task automatic check(input integer j);
     begin
       $display("NOTE gfx_throughput: %0s: %0d.%02d clk_sys/store (%0d for %0d), %0d array accesses/store (bound %0d)",
@@ -289,15 +234,11 @@ module tb_pc9821_gfx_throughput;
     repeat (20) @(posedge clk);
     describe;
 
-    // ---- S1: the sprite FOOTPRINT ERASE - two live byte lanes on a mixed datum, so each lane
-    //      reads its old word and writes its merged one. Four accesses is the floor. ----
     seed_row(BASE, 8);
     port_w(8'h7C, 8'hC0); put_tiles(T_B, T_R, T_G, T_E);
     stream_store(N, PLANE, BASE, 32'h0000_5A5A, 4'hF, cyc[0], acc[0]);
     port_w(8'h7C, 8'h00); drain;
     check(0);
-    // column BASE is lane 0 and BASE+1 lane 1: both merged, the columns the enables do not cover
-    // untouched.
     for (i = 0; i < 2; i = i + 1) begin
       peek(2'd0, BASE + i, bv); if (bv !== rmw(8'h3C, 8'h5A, T_B)) fail("S1 plane B merge");
       peek(2'd1, BASE + i, bv); if (bv !== rmw(8'h5A, 8'h5A, T_R)) fail("S1 plane R merge");
@@ -305,7 +246,6 @@ module tb_pc9821_gfx_throughput;
       peek(2'd3, BASE + i, bv); if (bv !== rmw(8'h7E, 8'h5A, T_E)) fail("S1 plane E merge");
     end
 
-    // ---- S2: the same merge over a full dword - eight accesses, the four-lane floor. ----
     seed_row(BASE, 8);
     port_w(8'h7C, 8'hC0); put_tiles(T_B, T_R, T_G, T_E);
     stream_store(N, PLANE, BASE, 32'h5A5A_5A5A, 4'hF, cyc[1], acc[1]);
@@ -316,8 +256,6 @@ module tb_pc9821_gfx_throughput;
       peek(2'd3, BASE + i, bv); if (bv !== rmw(8'h7E, 8'h5A, T_E)) fail("S2 plane E merge");
     end
 
-    // ---- S3: the 0xFF-datum pair burst - (old & ~0xFF) | (tile & 0xFF) is the TILE whatever the
-    //      old word was, so the pair needs no read and costs one two-word request. ----
     seed_row(BASE, 8);
     port_w(8'h7C, 8'hC0); put_tiles(T_B, T_R, T_G, T_E);
     stream_store(N, PLANE, BASE, 32'h0000_FFFF, 4'hF, cyc[2], acc[2]);
@@ -328,9 +266,8 @@ module tb_pc9821_gfx_throughput;
       peek(2'd3, BASE + i, bv); if (bv !== T_E) fail("S3 plane E must take the tile");
     end
 
-    // ---- S4: the same pair burst with ONE plane enabled (the active-low mask, 0xE = BLUE). ----
     seed_row(BASE, 8);
-    port_w(8'h7C, 8'hCE); put_tiles(T_B, T_R, T_G, T_E);   // 0xCE = RMW, active-LOW 1110: plane B only
+    port_w(8'h7C, 8'hCE); put_tiles(T_B, T_R, T_G, T_E);
     stream_store(N, PLANE, BASE, 32'h0000_FFFF, 4'hF, cyc[3], acc[3]);
     port_w(8'h7C, 8'h00); drain;
     check(3);
@@ -340,8 +277,6 @@ module tb_pc9821_gfx_throughput;
       peek(2'd3, BASE + i, bv); if (bv !== 8'h7E) fail("S4 a masked-out plane changed");
     end
 
-    // ---- S5/S6: the TDW burst, 32- and 16-bit - the tile is what the guest asked for and the
-    //      CPU datum is ignored. ----
     seed_row(BASE, 8);
     port_w(8'h7C, 8'h80); put_tiles(T_B, T_R, T_G, T_E);
     stream_store(N, PLANE, BASE, 32'hDEAD_BEEF, 4'hF, cyc[4], acc[4]);
@@ -363,9 +298,6 @@ module tb_pc9821_gfx_throughput;
     for (i = 2; i < 4; i = i + 1) begin
       peek(2'd0, BASE + i, bv); if (bv !== 8'h3C) fail("S6 clobbered a column outside the pair");
     end
-
-    // ---- The report is INSIDE check() above, so every shape's measured clk_sys/store prints
-    // whether it passes or fails and sits beside the bound it is measured against. ----
 
     if (errors != 0) begin
       $display("TB_PC9821_GFX_THROUGHPUT: FAIL (%0d checks)", errors);

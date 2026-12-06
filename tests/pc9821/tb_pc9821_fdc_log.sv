@@ -2,14 +2,10 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_FDC_LOG: The floppy-controller log (pc9821_fdc_log, the --dbg-fdc debug instrument) puts out the seven-byte record format tools/decode_dbglog.py reads: an ALIVE record (0x5F, a = 0x5A) at power-up; a 0x50 record for an FDC data-port write (0x92 and 0xCA driven) and a 0x51 for a data-port read (0x92 driven), each with the byte and the controller state; an MSR read (0x90 driven) only when its value differs from the previous MSR read, carrying the number of unlogged reads of the previous value (a 40-read poll of one value is one record); an interrupt-line edge as a 0x53 record with the new level, also when it coincides with a port access (queued, logged after the access); control-register writes and reads (0x94, 0xBE, 0x4BE and 0xBF driven) as 0x54 with the register code and a read flag; DMA writes (0x09, 0x0B, 0x15, 0x17, 0x19, 0x23, 0x29 and 0x0439 driven) as 0x55 and a read of 0x11 as 0x56, while other ports (0x60, 0x05, 0x21) are not logged; a 10 us time that advances; and, with the UART stalled until the ring fills, a LOST record (0x5E) carrying the exact count of dropped records once it drains.
-//
-// The expected values are this instrument's own record definitions (its header and
-// tools/decode_dbglog.py), not a hardware fact: the log describes what the guest did.
-//
 // ==== DUT ====
 module tb_pc9821_fdc_log;
   reg clk = 0;
-  always #10 clk = ~clk;          // 50 MHz: 500 clocks per 10 us tick
+  always #10 clk = ~clk;
   reg rst_n = 1;
   reg io_stb = 0, io_wr = 0;
   reg [15:0] io_addr = 0;
@@ -41,11 +37,10 @@ module tb_pc9821_fdc_log;
     begin
       @(negedge clk); io_stb = 1; io_wr = wr; io_addr = a; io_data = d;
       @(negedge clk); io_stb = 0;
-      repeat (20) @(negedge clk);           // an I/O access is tens of clocks long
+      repeat (20) @(negedge clk);
     end
   endtask
 
-  // the records in the capture, in order
   reg [7:0] rt [0:4095];
   reg [7:0] ra [0:4095];
   reg [7:0] rb [0:4095];
@@ -82,29 +77,26 @@ module tb_pc9821_fdc_log;
   integer i, nlost, nl, n0;
   initial begin
     repeat (200) @(negedge clk);
-    // the driver's SENSE DRIVE STATUS, as the log sees it
     fdc_state = 8'h00;
-    acc(1'b0, 16'h0090, 8'h80);                       // MSR 80: first read -> logged (count 0)
-    for (i = 0; i < 39; i = i + 1) acc(1'b0, 16'h0090, 8'h80);   // 39 more: none logged
-    acc(1'b1, 16'h0092, 8'h04);                       // command byte
+    acc(1'b0, 16'h0090, 8'h80);
+    for (i = 0; i < 39; i = i + 1) acc(1'b0, 16'h0090, 8'h80);
+    acc(1'b1, 16'h0092, 8'h04);
     fdc_state = 8'h08;
-    acc(1'b0, 16'h0090, 8'h90);                       // MSR changes -> logged with count 39
-    acc(1'b1, 16'h0092, 8'h00);                       // parameter
+    acc(1'b0, 16'h0090, 8'h90);
+    acc(1'b1, 16'h0092, 8'h00);
     fdc_state = 8'h18;
     acc(1'b0, 16'h0090, 8'hD0);
-    acc(1'b0, 16'h0092, 8'h38);                       // ST3
+    acc(1'b0, 16'h0092, 8'h38);
     fdc_state = 8'h00;
-    // the reset and the interrupt that follows; the edge lands in the same cycle as an access
     acc(1'b1, 16'h0094, 8'h98);
     acc(1'b1, 16'h0094, 8'h18);
     @(negedge clk); io_stb = 1; io_wr = 0; io_addr = 16'h00BE; io_data = 8'hFF; fdc_irq = 1; fdc_state = 8'h80;
     @(negedge clk); io_stb = 0;
     repeat (20) @(negedge clk);
     acc(1'b1, 16'h04BE, 8'h10);
-    acc(1'b1, 16'h00CA, 8'h08);                       // the 2DD window's data port
+    acc(1'b1, 16'h00CA, 8'h08);
     @(negedge clk); fdc_irq = 0; fdc_state = 8'h00;
     repeat (20) @(negedge clk);
-    // DMA channel 2 programming, and ports that are not logged
     acc(1'b1, 16'h0019, 8'h00);
     acc(1'b1, 16'h0017, 8'h46);
     acc(1'b1, 16'h0009, 8'h00);
@@ -147,8 +139,6 @@ module tb_pc9821_fdc_log;
     expect_rec(23, 8'h54, 8'h07, 8'h04, "0xBF write (0x60/0x05/0x21 writes and the 0x05 read not logged)");
     if (nrec != 24) begin $display("FAIL: %0d records, expected 24", nrec); errors = errors + 1; end
     if (!(rtm[23] > rtm[1])) begin $display("FAIL: the 10 us time did not advance (%0d .. %0d)", rtm[1], rtm[23]); errors = errors + 1; end
-    // the overrun: the UART stalls, 400 data writes fill the 2 KiB ring (292 records), the rest
-    // are counted; the LOST record carries the exact count
     n0 = nrec;
     acc_en = 1'b0;
     for (i = 0; i < 400; i = i + 1) acc(1'b1, 16'h0092, i[7:0]);

@@ -1,22 +1,8 @@
 #!/usr/bin/env python3
 """Write src/pc9821/core/pc9821_xe10_timing_pkg.sv: OSD I/O timing = Xe10's class table.
 
-THE SOURCE IS tools/xe10_classes.csv, one row per class: the device (gvram, tram, pegc), the class
-(direction, width, GRCG kind), the display mode (24 = 24 kHz, 31 = 31 kHz with the 256-colour
-display off, 48 = 31 kHz with it on, 24P = 24 kHz with it on), the raster phase (V = not on a graphics line, A = on one),
-the SHAPE (`latency`: a read the CPU waits for, so the CPU's own work adds on; `rate`: a store's
-accept-to-accept period, which the work between stores hides), the value in ns and the capture row
-it comes from. `tools/check_xe10_table.py` re-derives every value from that row; this script only
-validates the table's shape and renders it. The rendered package is generated, never edited
-(AGENTS.md: fix the generator, then regenerate).
-
-THE PACKAGE holds the ns values (x10, one decimal) as one packed vector, the class bases, each
-device's largest value (its counters' width guard: a max() the generator takes, not an OR list in
-the RTL), the conversion rule every device writes inline (nearest clk_sys, so a class is the same real
-time at every profile clock; inline because the SAT proofs' yosys reads no package function) and
-the cycle tables that rule gives at every preset build profile's clock (build_profile.py's
-PROFILES). Entry layout: class base + 2 * mode + phase, mode 0/1/2/3 = 24/31/48/24P,
-phase 0/1 = V/A; each class is XE10_PER_CLASS = 8 entries.
+Source: tools/xe10_classes.csv (tools/check_xe10_table.py re-derives every value from its capture row);
+this script validates the table's shape and renders the package.
 
 Usage:
   tools/gen_xe10_table.py           validate, then write the package
@@ -37,14 +23,14 @@ PKG = ROOT / "src/pc9821/core/pc9821_xe10_timing_pkg.sv"
 
 DEVICES = (("gvram", "GV"), ("tram", "TX"), ("pegc", "PK"))
 MODES = ("24", "31", "48", "24P")
-PER_CLASS = len(MODES) * 2   # entries per class: every mode, both phases
+PER_CLASS = len(MODES) * 2
 PHASES = ("V", "A")
 FIELDS = ("name", "device", "cls", "dir", "width", "kind", "mode", "phase", "shape", "ns",
           "basis", "source", "line", "quantity")
 QUANTITIES = ("pit", "net", "art", "rwipe", "pair")
 
 
-ENTRY_MAX = 0xFFFF           # each package entry is 16 bits wide ([16*i +: 16])
+ENTRY_MAX = 0xFFFF
 
 
 def read_rows(path: Path = CSV) -> list[dict]:
@@ -83,7 +69,6 @@ def problems(rows: list[dict]) -> list[str]:
         if not re.fullmatch(r"\d{2,4}\.\d", r["ns"]):
             out.append(f"{where}: ns {r['ns']!r} is not one-decimal")
         elif ns_x10(r) > ENTRY_MAX:
-            # every package entry is a 16'd literal (ns x10, and the cycle counts below it)
             out.append(f"{where}: ns {r['ns']} (x10 = {ns_x10(r)}) does not fit a 16-bit entry")
         if r["quantity"] not in QUANTITIES:
             out.append(f"{where}: quantity {r['quantity']!r}")
@@ -96,7 +81,6 @@ def problems(rows: list[dict]) -> list[str]:
         if r["basis"].startswith("fallback-") and r["basis"][-2:] == r["mode"]:
             out.append(f"{where}: a row cannot fall back to its own mode")
         order.append((r["device"], r["cls"], r["mode"], r["phase"]))
-    # each class is PER_CLASS consecutive rows in mode-then-phase order, devices in DEVICES order
     seen_cls = []
     for k in range(0, len(order), PER_CLASS):
         grp = order[k:k + PER_CLASS]
@@ -112,7 +96,6 @@ def problems(rows: list[dict]) -> list[str]:
     devs = [d for d, _ in seen_cls]
     if devs != sorted(devs, key=[d for d, _ in DEVICES].index):
         out.append("devices are not in gvram, tram, pegc order")
-    # a fallback row carries exactly the row it names
     by = {(r["device"], r["cls"], r["mode"], r["phase"]): r for r in rows}
     for r in rows:
         if r["basis"].startswith("fallback-"):

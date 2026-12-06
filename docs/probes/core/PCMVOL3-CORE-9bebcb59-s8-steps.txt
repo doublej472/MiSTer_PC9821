@@ -1,0 +1,77 @@
+# PCMVOL3 on the core (pc9821 9bebcb59 seed 8): the -86 rhythm's enable and select 000 from the HDMI audio
+#   transcript: docs/probes/core/PCMVOL3-CORE-9bebcb59-s8.TXT (PCMVOL3.COM sha256 4309587c, the kit-9
+#   image's binary; pcmvol2_decode.py --check: 76 segments match)
+#   recording: the core's HDMI audio through a capture card, 48000 Hz s16 stereo, 239.994 s
+#   (sha256 eef9ed79843190ee5a30d61563c1f897208a6def5cfbfda8c0771fffbb1864b3); not committed.
+#   The build plays the rhythm with the extension closed and models no line select but 101, and
+#   101 only on the PCM: every rhythm reference reads -24.90 dBFS, the enables change nothing and
+#   every row reads 0.000 dB, which validates the probe and the analysis, not the hardware
+#   (docs/probes/PCMVOL3-steps-XE10.txt).
+#   Produced by: python3 tools/hwprobe/pcmvol/pcmvol2_decode.py <transcript> <recording>
+
+## recording eef9ed79 (239.994 s)
+   alignment: 26 onsets, recorder clock +18 ppm against the ARTIC, worst onset residual 4.9 ms
+   PCM references: L -0.90 dBFS (spread 0.000), R -0.90 dBFS (spread 0.000)
+   FM  references: L -18.98 dBFS (spread 0.000), R -18.98 dBFS (spread 0.000)
+   RHY references: L -24.90 dBFS (spread 0.002), R -24.90 dBFS (spread 0.002)
+
+## the rhythm references in order, and each candidate enable (dBFS, 20 Hz-20 kHz RMS)
+   RHY ref as found                            L   -24.90  R   -24.90
+   RHY ref as found                            L   -24.90  R   -24.90
+   ACT 0x2D (prescaler, its reset setting)     
+   RHY ref after 2D                            L   -24.90  R   -24.90
+   ACT 0x29 <- 80                              
+   RHY ref after 29                            L   -24.90  R   -24.90
+   ACT 0xA460 <- 01 (OPNA mode)                
+   RHY ref after A460                          L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+   RHY ref                                     L   -24.90  R   -24.90
+
+## select 000 (0xA466 <- 0v): each source against its own references, dB
+   model = the L/R mean; tol = the larger of half |L-R| and the repeats' sd (FM: two passes); margin = over the silence floor at that source's frequency (RHY: 20 Hz-20 kHz RMS)
+byte         FM L / R / model (n) margin          SSG L / R / model margin          RHY L / R / model margin
+01                                    --                                --  -0.001   -0.000   -0.000 (2)  76.4
+02                                    --                                --  -0.000   -0.000   -0.000 (2)  76.4
+03                                    --                                --  -0.000   -0.000   -0.000 (2)  76.4
+04                                    --                                --  +0.000   +0.000   +0.000 (2)  76.4
+05                                    --                                --  +0.001   +0.001   +0.001 (2)  76.4
+06                                    --                                --  +0.000   +0.000   +0.000 (2)  76.4
+07                                    --                                --  -0.000   -0.000   -0.000 (2)  76.4
+08      +0.000   -0.000   -0.000 (1) 114.2                                --  -0.000   +0.000   -0.000 (2)  76.4
+09                                    --                                --  +0.000   +0.000   +0.000 (2)  76.4
+0A                                    --                                --  -0.000   -0.000   -0.000 (2)  76.4
+0B                                    --                                --  -0.000   -0.000   -0.000 (2)  76.4
+0C                                    --                                --  -0.000   -0.000   -0.000 (2)  76.4
+0D                                    --                                --  -0.000   +0.000   +0.000 (2)  76.4
+0E                                    --                                --  -0.000   +0.000   -0.000 (2)  76.4
+0F                                    --                                --  -0.000   -0.000   -0.000 (2)  76.4
+
+## the other selects at attenuation 8 and F: the L/R mean against each source's references, dB
+byte          FM       SSG       RHY       PCM  max |L-R|
+28            --        --    -0.001        --      0.000
+2F            --        --    +0.000        --      0.000
+48            --        --    +0.000        --      0.000
+4F            --        --    +0.000        --      0.000
+68            --        --    -0.000        --      0.000
+6F            --        --    -0.001        --      0.000
+88            --        --    -0.001        --      0.000
+8F            --        --    -0.000        --      0.000
+A8            --        --    -0.001        --      0.000
+AF            --        --    -0.001        --      0.000
+C8            --        --    +0.001        --      0.000
+CF            --        --    +0.000        --      0.000
+E8            --        --    +0.001        --      0.000
+EF            --        --    +0.000        --      0.000

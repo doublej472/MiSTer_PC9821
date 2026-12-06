@@ -11,7 +11,6 @@ module tb_pc9821_video_frame;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // The system's pixel enable: 21.0526 MHz from a 50 MHz clk (pc9821_system.sv).
   localparam [23:0] PIXEL_CE_INC = 24'd7063303;
   reg  [23:0] ce_acc = 24'd0;
   wire [24:0] ce_sum = {1'b0, ce_acc} + PIXEL_CE_INC;
@@ -25,10 +24,6 @@ module tb_pc9821_video_frame;
   localparam [8:0] LINES = 9'd400;
 
   // ==== DUT ====
-  // The raster GDC, clocked exactly as pc9821_system clocks it: clk_vid = clk_sys gated
-  // by the pixel enable (pc9821_system.sv:1293, `The video domain is clk_sys gated by pixel_ce`). It owns the raster and the
-  // line origin (gfx_line_addr); every signal below is declared because the (.*) instance
-  // matches ports by name, the same shape tb_pc9821_gdc2_scroll.sv uses.
   wire clk_sys    = clk;
   wire clk_vid    = clk;
   wire clk_vid_ce = pixel_ce;
@@ -39,7 +34,7 @@ module tb_pc9821_video_frame;
   wire [7:0] io_dout;
   wire gfx_access_page;
   wire [15:0] gfx_line_addr;
-  wire        gfx_walk_page;   // the packed walk's page bit; parked here so (.*) stays complete
+  wire        gfx_walk_page;
   reg  [13:0] tram_cpu_addr = 0;
   reg  [ 7:0] tram_cpu_din = 0;
   reg         tram_cpu_we = 0;
@@ -57,11 +52,11 @@ module tb_pc9821_video_frame;
   wire        font_word_valid = 1'b0;
   wire [31:0] font_word_data = 32'h0;
   reg         cg_record_restore = 0;
-  reg [3:0] bios_set = 4'd0;   // the record's model field: 0 = Xe10 (entry 0)
+  reg [3:0] bios_set = 4'd0;
   wire        vsync_active;
   reg         vsync_irq_arm = 0;
   wire        vsync_irq;
-  wire        vsync_edge;   // the frame boundary the vblank IRQ rises on; parked for (.*)
+  wire        vsync_edge;
   wire        disp_on;
   wire        gfx_disp;
   wire        gfx_egc_gate;
@@ -71,38 +66,27 @@ module tb_pc9821_video_frame;
   wire [15:0] dbg_sad;
   wire  [7:0] dbg_pitch;
   wire        dbg_col40, dbg_disp;
-  wire [15:0] dbg_wk_skips;   // the walker's skipped-walk counter
+  wire [15:0] dbg_wk_skips;
   wire        text_opaque, text_cell;
   wire [11:0] text_colour;
   wire  [9:0] pix_dot;
   wire        pix_h_active, pix_v_active;
   wire        gfx_mode16;
   wire [31:0] gfx_dig;
-  // The analogue palette table's CPU write port (pc9821_gfx_palette's MLAB).
   wire        pal_wr_en;
   wire [3:0]  pal_wr_idx;
   wire [1:0]  pal_wr_chan;
   wire [3:0]  pal_wr_data;
   wire        hs_out, vs_out, de_out;
 
-  // Mirrors pc9821_system.sv: any write to port 0x64 arms the VSYNC IRQ latch.
   always @* vsync_irq_arm = io_wr && (io_addr == 8'h64);
 
   wire cg_rd_hold, cg_win_byte_hold;
-  // Parked: the 200-line interleave's odd-line output (pc9821_crtc's seam; this bench
-  // does not check it - tb_pc9821_interleave_200 does).
   wire gfx_odd_line;
-  // The ONE OSD hardware-switch field, as a LIST POSITION at ENTRY 0 - the measured
-  // machine's own boot/FDD nibble (0x00). pc9821_crtc decodes and latches it and seeds its
-  // TRAM tail at machine reset; it is declared so the wildcard `.*` instance below connects
-  // it rather than leaving the port at zero. The base memory is hardcoded to 640 KB inside
-  // pc9821_crtc.
   reg [2:0] cfg_fdd_mode = 3'd0;
 
   pc9821_gdc_text_dut u_gdc (.*);
 
-  // ---- the line tick, as pc9821_system.sv builds it (one clk_sys pulse at the last
-  //      dot of the line, from a counter clocked by the pixel enable) ----
   reg  [9:0] gvram_h_count;
   reg        gvram_h_last;
   wire       gvram_at_last = (gvram_h_count == 10'd847);
@@ -117,8 +101,6 @@ module tb_pc9821_video_frame;
   end
   wire scan_line_tick = gvram_at_last & ~gvram_h_last;
 
-  // ---- the scanout: the four planes and their per-line fetch into the ping-pong line
-  //      buffer, wired to the raster exactly as pc9821_system.sv wires them ----
   reg  [1:0]  win_plane = 2'd0;
   reg  [14:0] win_offset = 15'd0;
   reg  [31:0] cpu_din = 32'd0;
@@ -154,13 +136,7 @@ module tb_pc9821_video_frame;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  
-
-  // The pixel pipeline's read side: the mixer owns the column address and the buffer
-  // select, exactly as pc9821_system wires it. Only the graphics arm is exercised.
   wire [7:0] r_out, g_out, b_out;
-  // The PEGC arm's inputs: tied off in the
-  // 16-colour benches; tb_pc9821_video_mixer drives them.
   reg        mix_pegc_256 = 1'b0;
   reg        mix_pal256_wr_en = 1'b0;
   reg  [7:0] mix_pal256_wr_idx = 8'd0, mix_pal256_wr_data = 8'd0;
@@ -202,8 +178,6 @@ module tb_pc9821_video_frame;
     end
   endtask
 
-  // A CPU store through a plane window: the plane index and the byte offset inside the
-  // plane, exactly what pc9821_memory_map emits.
   task automatic cpu_store(input [1:0] plane, input [14:0] off,
                            input [31:0] data, input [3:0] be);
     begin
@@ -228,26 +202,20 @@ module tb_pc9821_video_frame;
     end
   endtask
 
-  // One plane's byte at one word offset, byte position and enable taken from the
-  // offset's own low bits (the datapath's index is {win_offset[14:2], lane}).
   task automatic put_byte(input [1:0] plane, input [14:0] off, input [7:0] val);
     begin
       cpu_store(plane, off, {24'd0, val} << (off[1:0] * 8), 4'b0001 << off[1:0]);
     end
   endtask
 
-  // Paint picture line L into every column of its 80-word line so ANY word the fetch
-  // reads names its own picture line: the column word is {E=0, G=0, R=L[8], B=L[7:0]},
-  // which for L < 400 IS the number L. base(L) = L*80 words (SCROLL partition 1 at 0
-  // and 400 lines: g_start1 = 0, off1 = L*GDC2_ROW_BYTES = L*80).
   task automatic paint_line(input integer L);
     integer c;
     reg [14:0] off;
     begin
       for (c = 0; c < 80; c = c + 1) begin
         off = (L * 80 + c);
-        put_byte(2'd0, off, L[7:0]);        // B lane: the low byte
-        put_byte(2'd1, off, {7'd0, L[8]});  // R lane: bit 8
+        put_byte(2'd0, off, L[7:0]);
+        put_byte(2'd1, off, {7'd0, L[8]});
       end
     end
   endtask
@@ -260,35 +228,24 @@ module tb_pc9821_video_frame;
     reset <= 1'b0;
     repeat (4) @(posedge clk);
 
-    // 1. The raster configuration the games run the graphics display in: BCTRL on,
-    //    640x400 analogue (mode1[4] = 0, the 200-line flag clear), graphics display on.
     write_io(8'h62, 8'h0D);
     write_io(8'h68, 8'h08);
     write_io(8'h6A, 8'h01);
-    write_io(8'hA2, 8'h0D);   // GDC2 START: gfx_disp, the scanout's scan_enable
+    write_io(8'hA2, 8'h0D);
 
-    // 2. SCROLL: partition 1 start 0 words, 400 lines; partition 2 zero (never taken).
-    //    This makes base(L) = L*80 words, the picture's own line order.
     write_io(8'hA2, 8'h70);
-    write_io(8'hA0, 8'h00);   // dp1sta low
-    write_io(8'hA0, 8'h00);   // dp1sta high -> display start 0
-    write_io(8'hA0, 8'h00);   // dp1lin low
-    write_io(8'hA0, 8'h19);   // dp1lin high -> 400 lines
-    write_io(8'hA0, 8'h00);   // dp2sta low
-    write_io(8'hA0, 8'h00);   // dp2sta high
-    write_io(8'hA0, 8'h00);   // dp2lin low
-    write_io(8'hA0, 8'h00);   // dp2lin high -> 0 lines (partition 2 disabled)
+    write_io(8'hA0, 8'h00);
+    write_io(8'hA0, 8'h00);
+    write_io(8'hA0, 8'h00);
+    write_io(8'hA0, 8'h19);
+    write_io(8'hA0, 8'h00);
+    write_io(8'hA0, 8'h00);
+    write_io(8'hA0, 8'h00);
+    write_io(8'hA0, 8'h00);
 
-    // 3. Paint every picture line, every column, with its own line number.
     for (k = 0; k < 400; k = k + 1)
       paint_line(k);
 
-    // 4. Let the pipeline fill and the ping-pong settle over two frames, then check a
-    //    whole frame: the line displayed at raster line k must be picture line k.
-    //    The boundary is the raster's own frame_end, NOT a frame_cnt change: frame_cnt is the
-    //    character blink's count and advances once per CSRFORM `timing` frames,
-    //    so it is no longer a frame counter (it can hold for more than one
-    //    clk here, pixel_ce is not 1:1).
     while (u_gdc.u_crtc.frame_end) @(negedge clk);
     while (!u_gdc.u_crtc.frame_end) @(negedge clk);
     while (u_gdc.u_crtc.frame_end) @(negedge clk);
@@ -299,8 +256,6 @@ module tb_pc9821_video_frame;
       wait (u_gdc.u_crtc.vline == k[8:0]);
       wait (u_gdc.u_crtc.hdot == 10'd0);
       @(negedge clk);
-      // line_data is the displayed buffer's column-0 word {E,G,R,B}; the paint makes
-      // that word equal the picture line it belongs to, so the whole word IS k.
       obs = line_data;
       if (obs !== k) begin
         if (shown < 8)
@@ -321,8 +276,6 @@ module tb_pc9821_video_frame;
       $fatal(1, "TB_PC9821_VIDEO_FRAME: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog. The paint is ~64000 plane stores and the two settling frames are
-  // 2 x 848 x 440 dots, so ~2.5 M cycles of work; 200 ms is ~20 M cycles, 8x headroom.
   initial begin
     #200_000_000;
     $fatal(1, "TB_PC9821_VIDEO_FRAME: TIMEOUT");

@@ -3,12 +3,6 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_VIDEO_SCANOUT:
 // A line painted into the plane windows is scanned out as the pixels the raster asks for, at the machine's pixel-enable timing: the REAL pc9821_gvram fetch and its REGISTERED line buffer drive the REAL pc9821_video_mixer, so the read's one-clk latency and the mixer's column sequencer are both in the path, and every active dot's colour must be the fold of the column that dot belongs to -- dot d of column c is bit 7-d of that column's plane bytes -- for all 80 columns and all 8 dots; the sequencer this pins used to prefetch column c+1 on column c's last dot, which served the eighth dot of every column from the NEXT column's word, a static error every 8 pixels that no bench with a combinational line buffer can see.
-//
-// The two modules are wired exactly as pc9821_system.sv wires them: the mixer owns
-// the read address and the buffer select, and the gvram answers line_data from the
-// displayed buffer one clk later. This is the seam neither module's own bench covers:
-// tb_pc9821_gvram reads line_data with a hand-held address, and tb_pc9821_video_mixer
-// drives a combinational line buffer with no read latency at all.
 
 `default_nettype none
 
@@ -17,7 +11,6 @@ module tb_pc9821_video_scanout;
   always #5 clk = ~clk;
   reg reset = 1;
 
-  // The system's own pixel enable: 21.0526 MHz from a 50 MHz clk (pc9821_system.sv).
   localparam [23:0] PIXEL_CE_INC = 24'd7063303;
   reg  [23:0] ce_acc = 24'd0;
   wire [24:0] ce_sum = {1'b0, ce_acc} + PIXEL_CE_INC;
@@ -27,7 +20,6 @@ module tb_pc9821_video_scanout;
     else       ce_acc <= ce_sum[23:0];
   end
 
-  // The raster view the mixer is wired to (pc9821_gdc_text's hdot/vline).
   localparam HTOTAL = 848, HACTIVE = 640, VTOTAL = 440, VACTIVE = 400;
   reg [9:0] hdot  = 10'd0;
   reg [8:0] vline = 9'd0;
@@ -47,7 +39,6 @@ module tb_pc9821_video_scanout;
   end
 
   // ==== DUT ====
-  // The scanout: the four planes and their per-line fetch into the ping-pong line buffer.
   reg  [1:0]  win_plane = 2'd0;
   reg  [14:0] win_offset = 15'd0;
   reg  [31:0] cpu_din = 32'd0;
@@ -64,7 +55,6 @@ module tb_pc9821_video_scanout;
   wire        line_rd_sel;
 
   localparam [31:0] GVRAM_BASE = 32'h0300_0000;
-  // The GVRAM's two SDRAM requesters and the shared store behind them.
 
   pc9821_gvram_dut u_gvram (
       .clk(clk), .reset(reset),
@@ -84,24 +74,16 @@ module tb_pc9821_video_scanout;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-  
-
   reg        scan_enable    = 1'b0;
   reg        scan_line_tick = 1'b0;
   reg        scan_page      = 1'b0;
   reg [14:0] scan_line_base = 15'd0;
 
-  // The pixel pipeline: fold -> graphics palette -> compositor. Only the graphics
-  // arm is exercised, and the analogue table
-  // is loaded through its write port so the index is readable off
-  // r_out: entry k carries k in its red nibble, so r_out = {k,k}.
   reg         pal_we = 1'b0;
   reg  [3:0]  pal_widx = 4'd0;
   reg  [1:0]  pal_wchan = 2'd0;
   reg  [3:0]  pal_wdata = 4'd0;
   wire [7:0]  r_out, g_out, b_out;
-  // The PEGC arm's inputs: tied off in the
-  // 16-colour benches; tb_pc9821_video_mixer drives them.
   reg        mix_pegc_256 = 1'b0;
   reg        mix_pal256_wr_en = 1'b0;
   reg  [7:0] mix_pal256_wr_idx = 8'd0, mix_pal256_wr_data = 8'd0;
@@ -123,8 +105,6 @@ module tb_pc9821_video_scanout;
       .r_out(r_out), .g_out(g_out), .b_out(b_out)
   );
 
-  // Load entry k's red nibble with k through the table's write port: r_out[7:4] then
-  // reads the 4-bit index, which is what the raster checks.
   task automatic load_red_table;
     integer t;
     begin
@@ -148,8 +128,6 @@ module tb_pc9821_video_scanout;
     end
   endtask
 
-  // A CPU store through a plane window: the plane index and the byte offset
-  // inside the plane, exactly what pc9821_memory_map emits.
   task automatic cpu_store(input [1:0] plane, input [14:0] off,
                            input [31:0] data, input [3:0] be);
     begin
@@ -174,8 +152,6 @@ module tb_pc9821_video_scanout;
     end
   endtask
 
-  // One plane's byte at one column, byte position and enable taken from the
-  // column's own low bits (the datapath's index is {win_offset[14:2], lane}).
   task automatic put_byte(input [1:0] plane, input [14:0] off, input [7:0] val);
     begin
       cpu_store(plane, off, {24'd0, val} << (off[1:0] * 8), 4'b0001 << off[1:0]);
@@ -194,8 +170,6 @@ module tb_pc9821_video_scanout;
 
   integer n;
 
-  // The pixel the raster presents for the current hdot, sampled at the pixel
-  // enable exactly as the framework samples r_out/g_out/b_out.
   reg        armed = 1'b0;
   integer    seen  = 0;
   task automatic sample_and_check;
@@ -203,8 +177,6 @@ module tb_pc9821_video_scanout;
     begin
       c = hdot[9:3];
       d = hdot[2:0];
-      // The line at base 0x2000 carries B byte = column index, R/G/E zero, so the
-      // index at dot d of column c is bit (7-d) of c.
       if (r_out[7:4] !== {3'd0, (c[7:0] >> (7 - d)) & 8'd1}) begin
         $display("FAIL column %0d dot %0d: pixel index %0d, the column's word says %0d",
                  c, d, r_out[7:4], (c >> (7 - d)) & 1);
@@ -216,7 +188,6 @@ module tb_pc9821_video_scanout;
 
   // ==== CHECKS ====
   initial begin
-    // 1. Paint the displayed line's blue bytes at plane offset 0x2000, one per column.
     repeat (4) @(posedge clk);
     reset <= 1'b0;
     repeat (4) @(posedge clk);
@@ -224,8 +195,6 @@ module tb_pc9821_video_scanout;
     for (n = 0; n < 80; n = n + 1)
       put_byte(2'd0, 15'h2000 + n[14:0], n[7:0]);
 
-    // 2. Fetch it into the ping-pong buffer, then move it into the DISPLAYED
-    //    buffer: the line presented at a tick is displayed after the NEXT one.
     scan_enable = 1'b1;
     line_tick(15'h2000);
     for (n = 0; n < 2000 && !line_ready; n = n + 1) @(posedge clk);
@@ -234,7 +203,6 @@ module tb_pc9821_video_scanout;
     for (n = 0; n < 2000 && !line_ready; n = n + 1) @(posedge clk);
     if (!line_ready) fail("the displayed line never became ready");
 
-    // 3. Run one raster line and fold every dot against the column that owns it.
     rst_raster <= 1'b1;
     repeat (3) @(posedge clk);
     rst_raster <= 1'b0;
@@ -252,8 +220,6 @@ module tb_pc9821_video_scanout;
       $fatal(1, "TB_PC9821_VIDEO_SCANOUT: FAIL (%0d errors)", errors);
   end
 
-  // The pixel enable is exactly this: the framework latches r_out on the clk edge
-  // where pixel_ce is high, and hdot is still the edge's PRE-increment value.
   always @(posedge clk)
     if (!rst_raster && armed && pixel_ce && h_active && v_active)
       sample_and_check;

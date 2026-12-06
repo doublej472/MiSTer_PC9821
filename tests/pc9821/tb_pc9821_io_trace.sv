@@ -2,24 +2,9 @@
 
 // ==== WHAT THIS PROVES ====
 // The watchdog message names the most recent I/O access. pc9821_iobus latches the port, the byte and the direction where each access lands - a read in S_BYTE, a device read one cycle later in S_DEVWAIT, a write in S_BYTE - and the message renders that latch as IO/DR/IV, so a guest freeze loop that polls one port can be read straight out of a serial capture rather than inferred.
-//
-// WHY IT EXISTS. Touhou 5 freezes at startup with interrupts off and the FM silent, and the
-// freeze loop polls some I/O port. The message carried CS:EIP and the PIC and keyboard state but
-// not that port, so the poll was invisible in the capture. This bench pins the whole hop: a real
-// bus access -> the latch -> the message's IO/DR/IV bytes.
-//
 // ==== DUT ====
-// pc9821_iobus, with its dbg_last_io_* outputs wired to pc9821_watchdog_msg's IO/DR/IV inputs.
-//
 // ==== CHECKS ====
-// CHK-1 an I/O READ of a system port sets addr/data/rd and clears wr.
-// CHK-2 an I/O WRITE sets addr/data/wr and clears rd, and the write really landed (sound_extend moves).
-// CHK-3 a DEVICE read that asks for the extra cycle (S_DEVWAIT) still latches the port and byte.
-// CHK-4 the message renders the last WRITE's access as IO/DR/IV on the L line.
-// CHK-5 the message renders the last READ's access, with DR=1.
-//
 // ==== VERDICT ====
-// PASS when every check holds; FAIL with the measured values otherwise.
 
 module tb_pc9821_io_trace;
   reg clk = 0;
@@ -41,18 +26,13 @@ module tb_pc9821_io_trace;
   wire sound_extend;
   wire ide_rom_enable, bios_ram_gate;
   wire beep_mute, top_shadow_en;
-  wire soft_reboot;   // pc9821_iobus's reboot strobe (0x534)
+  wire soft_reboot;
   wire [7:0] win0_sel;
   wire sys16m_en;
   wire a20_enable, cpu_reset_req;
   wire [15:0] unmapped_writes, unmapped_reads, last_unmapped_port;
   wire [7:0] post_code;
   wire post_write;
-  // The core's native whole-L1 flush handshake (iobus's cache_flush_req /
-  // cache_flush_busy / cache_flush_done), modelled here at ZERO LATENCY: this
-  // bench does not measure flush timing, and an unmodelled cache_flush_done
-  // would leave any flush-triggering write waiting in iobus's S_FLUSH forever.
-  // The real request/done contract is tb_pc9821_cache_flush's subject.
   wire cache_flush_req;
   wire cache_flush_busy = 1'b0;
   wire cache_flush_done = cache_flush_req;
@@ -65,7 +45,6 @@ module tb_pc9821_io_trace;
   wire        dbg_last_io_wr;
   reg        cal_cdat = 0;
   reg        triple_fault_reset = 1'b0;
-  // OSD BIOS set: 0 = PC-9821Xe10 (the default strap), 1 = PC-9821Xe.
   reg [3:0]  bios_set = 4'd0;
   reg        egc_gate = 1'b0;
   wire [15:0] egc_access, egc_fgbg, egc_ope, egc_fg, egc_mask, egc_bg,
@@ -79,13 +58,9 @@ module tb_pc9821_io_trace;
   wire [7:0] msg_ch;
   reg [151:0] io_rendered;
 
-  // The 0x9A0 query state input (pc9821_iobus): driven at 0 here - only
-  // tb_pc9821_readback_sysports exercises the query protocol.
   reg [10:0] gdc_ff2_state = 11'd0;
-  // Stage A's write-protect seam. Declared because pc9821_iobus is instantiated with `.*`
-  // here, which requires every one of its ports to resolve (tools/check_wiring.py).
   wire [3:0] fdd_wp = 4'b0000;
-  wire       fdd_req_wr;   // pc9821_iobus's write leg (unused here: no write is issued)
+  wire       fdd_req_wr;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
@@ -118,7 +93,6 @@ module tb_pc9821_io_trace;
     .cache_flush_req(cache_flush_req), .cache_flush_busy(cache_flush_busy), .cache_flush_done(cache_flush_done)
   );
 
-  // The message, fed the iobus's own latch: the pair whose agreement is the point.
   pc9821_watchdog_msg u_msg (
     .clk(clk), .snap(msg_snap),
     .idx(msg_idx), .cpu_cs(16'h1234), .cpu_eip(32'h0), .io_debug_status(8'h0),
@@ -138,12 +112,6 @@ module tb_pc9821_io_trace;
     .ch(msg_ch)
   );
 
-  // The bus idiom: cpu_addr carries the BASE (the port with its low two bits cleared) and the
-  // lane rides in cpu_be. Passing the port itself as the address answers a different port.
-  // $fatal rather than a `disable <taskname>` guard: Verilator 5.052 drops a task's whole
-  // port list when its body names itself in a disable, so a guarded call site then reads
-  // "Too many arguments in call to task". A stuck access is a failure anyway, and the
-  // watchdog below bounds the run.
   task automatic read_port(input [15:0] rport, input [1:0] rlane);
     integer guard;
     begin
@@ -189,13 +157,10 @@ module tb_pc9821_io_trace;
     end
   endtask
 
-  // The record's IO/DR/IV fields, indices 251..269 (since the record became one line), read
-  // out one character at a time. tools/check_telemetry_contract.py requires this index to be the
-  // one the formatter puts the IO field's leading space at.
   task automatic capture_io;
     integer k;
     begin
-      msg_snap = 1'b1; @(posedge clk); #1; msg_snap = 1'b0;   // the record's snapshot at its accept
+      msg_snap = 1'b1; @(posedge clk); #1; msg_snap = 1'b0;
       io_rendered = 152'd0;
       for (k = 0; k < 19; k = k + 1) begin
         msg_idx = 16'd251 + k[15:0];
@@ -211,7 +176,6 @@ module tb_pc9821_io_trace;
     reset = 0;
     repeat (8) @(negedge clk);
 
-    // CHK-1 and CHK-5: a READ of a system port. 0x0EE0 answers debug_status.
     read_port(16'h0EE0, 2'd0);
     if (cpu_dout[7:0] !== 8'hA5) begin
       $display("FAIL the read of 0x0EE0 gave 0x%02X, not debug_status 0xA5", cpu_dout[7:0]);
@@ -230,7 +194,6 @@ module tb_pc9821_io_trace;
       errors = errors + 1;
     end
 
-    // CHK-2 and CHK-4: a WRITE that really lands. 0x0A460 bit 0 is sound_extend.
     write_port(16'h0A460, 8'h01, 2'd0);
     if (sound_extend !== 1'b1) begin
       $display("FAIL the write of 0x01 to 0x0A460 did not set sound_extend");
@@ -249,8 +212,6 @@ module tb_pc9821_io_trace;
       errors = errors + 1;
     end
 
-    // CHK-3: a DEVICE read that asks for the extra cycle. 0x0060 routes to the device fabric, so
-    // with device_rd_wait the data only lands in S_DEVWAIT - the arm that must not be skipped.
     device_io_dout = 8'h5A;
     device_rd_wait = 1'b1;
     read_port(16'h0060, 2'd0);
@@ -276,7 +237,6 @@ module tb_pc9821_io_trace;
     $finish;
   end
 
-  // A bench that stops making progress names itself instead of hanging the runner.
   initial begin
     #4_000_000;
     $fatal(1, "TB_PC9821_IO_TRACE: FAIL (timed out after 4M ns)");

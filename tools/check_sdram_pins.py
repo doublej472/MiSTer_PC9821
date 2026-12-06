@@ -39,9 +39,7 @@ DQ_PINS = ["SDRAM_DQ[%d]" % i for i in range(16)]
 
 def oe_problem(pin_bit: int, source: str, oe_register: str | None) -> str | None:
     """None if the pin's OE source and its OE-register placement are the intended pair."""
-    # The fitter's pin table names a source it inverts on the way to the OE as `<node> (inverted)`
-    # (the fabric dq_oe_q holds 1 = Hi-Z, so its OE is its inverse; a packed register can instead
-    # absorb the inversion, which is how the base build's dq_oen reads).
+    # Quartus fit report: an inverted OE source reads `<node> (inverted)`.
     source = re.sub(r" \(inverted\)$", "", source)
     if re.search(CTRL + r"g_out_ddio\.dq_oe_q\[%d\](~DUPLICATE)?$" % pin_bit, source):
         return None if oe_register == "no" else (
@@ -73,9 +71,7 @@ def table(text: str, title: str) -> dict[str, dict[str, str]]:
             header = cells
             continue
         row = dict(zip(header, cells))
-        # The table's trailing columns do not line up with its header in this Quartus (a row
-        # carries a load value the header does not name), so the output-enable source is read as
-        # what it is: the row's hierarchical node name, its last cell that holds a '|'.
+        # Quartus pin table: columns do not line up with the header; the OE source is the last cell holding a '|'.
         row["Output Enable Source"] = next((c for c in reversed(cells) if "|" in c), "")
         rows[cells[0]] = row
     return rows

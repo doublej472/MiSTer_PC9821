@@ -2,24 +2,6 @@
 
 // ==== WHAT THIS PROVES ====
 // The framework's write-only pll_cfg_hdmi and the full pll_cfg, each driven by its own copy of the real pc9821_vpll_ctl with identical stimulus (no write at power-up, where the PLL is in its generated 24 kHz configuration; the N counter at address 3, the M counter at address 4, the 32-bit fraction K at address 7 and a start at address 2 on the 24 kHz-to-31 kHz change and on the 31 kHz-to-24 kHz change), accept the same sequence of management writes and produce the same sequence of DPRIO writes (address and data, including the read-modify-write of the bypass-enable and odd-division registers at 0x15/0x17 and the fraction's two words at 0x18/0x19) and byte-identical 64-word PLL reconfiguration register files after every step, so swapping one core for the other cannot change the dot clock the guest's raster runs on; waitrequest pacing is allowed to differ and is not compared, the PLL model answers reads with the value last written two clocks after the address (where the vendor core's readLatency=3 capture point samples it), and the final registers are pinned to the words the stimulus wrote (N 0x10000 bypass at 3, M 0x0A0A 24 kHz / 0x0C0C 31 kHz at 4, K 0x35E50000 / 0x294C0000 at 7, the bypass/odd-division read-modify-write at 0x15/0x17, and every other register zero) rather than to either core's internal state. FAIL-FIRST: a pll_cfg_hdmi mutant that puts the M counter at the N counter's DPRIO address, or that never recognises the start register, makes the sequences or the register files differ, and both are compared; the bench also fails if the model's reads are not returned, because the bypass write-back would then not preserve the preloaded bits.
-//
-// THE REGISTER MAP is Altera's Cyclone V PLL reconfiguration interface (altera_pll_reconfig, as
-// sys/pll_cfg/pll_cfg_hdmi.v and altera_pll_reconfig_core.v drive it): management address 2 =
-// start, 3 = N counter, 4 = M counter, 5 = C counters, 7 = M's fraction K; a counter word is
-// {odd[17], bypass[16], high[15:8], low[7:0]}. pc9821_vpll_ctl writes N (bypass), M, K and start
-// (M 0x0A0A = 20 for the 24 kHz clock, 0x0C0C = 24 for the 31 kHz clock; K 0x35E50000 and
-// 0x294C0000), which both cores must program identically.
-//
-// WHY TWO CONTROLLERS. One controller per core: each waits on ITS OWN core's mgmt_waitrequest,
-// so a core that stalls longer does not desynchronise the other's write sequence -- that is the
-// stimulus an OSD change produces, replayed against both cores. The two accepted management
-// write sequences must still be equal, and the DPRIO programming they lead to must be equal.
-//
-// WHAT IT IS BLIND TO: the PLL's analog relock time (the model drops `locked` for LOCK_GAP
-// clocks after a start and then raises it) and the fitter's placement (which counter values the
-// real PLL starts from; the model begins at zero, as the core's own power-up init writes it, and
-// preloads the bypass/odd-division registers with a nonzero pattern so the read-modify-write is
-// actually exercised).
 
 module tb_pc9821_pll_cfg_lockstep;
   localparam integer SETTLE    = 64;
@@ -27,12 +9,11 @@ module tb_pc9821_pll_cfg_lockstep;
   localparam integer MAX_CYCLE = 200_000;
 
   reg clk = 0;
-  always #10 clk = ~clk;   // the 50 MHz reference both cores run on
+  always #10 clk = ~clk;
 
   integer cycle = 0;
   always @(posedge clk) cycle <= cycle + 1;
 
-  // A run that never settles fails here rather than hanging the gate.
   initial begin
     #(MAX_CYCLE * 20);
     $fatal(1, "TB_PC9821_PLL_CFG_LOCKSTEP: watchdog after %0d cycles", MAX_CYCLE);
@@ -42,7 +23,6 @@ module tb_pc9821_pll_cfg_lockstep;
   reg want_31k  = 1'b0;
   reg pll_locked = 1'b0;
 
-  // ---- side A: the full framework core (altera_pll_reconfig_top/-core) ----
   wire        a_wait, a_wr;
   wire  [5:0] a_addr;
   wire [31:0] a_wdata;
@@ -63,7 +43,6 @@ module tb_pc9821_pll_cfg_lockstep;
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
-  // ---- side B: the cut-down framework core the top level now instantiates ----
   wire        b_wait, b_wr;
   wire  [5:0] b_addr;
   wire [31:0] b_wdata;
@@ -82,11 +61,6 @@ module tb_pc9821_pll_cfg_lockstep;
     .reconfig_to_pll(b_to_pll), .reconfig_from_pll(b_from_pll)
   );
 
-  // ---- the PLL reconfiguration register-file model, one per core ----
-  // 64 x 16-bit DPRIO registers, reads returned two clocks after their address (the vendor
-  // core's comment: "Issue two consecutive reads then wait; readLatency=3", counting the issue
-  // cycle itself; its FOUR/FIVE capture registers sample the two reads one cycle apart), `locked`
-  // on bit 16 and phase_done tied low on bit 17 of reconfig_from_pll.
   localparam integer LAT = 2;
   reg [15:0] preg_a [0:63];
   reg [15:0] preg_b [0:63];
@@ -131,7 +105,6 @@ module tb_pc9821_pll_cfg_lockstep;
     if (!c) begin $display("FAIL: %s", what); fails++; end
   endtask
 
-  // The accepted management writes and the DPRIO writes each core produced, in order.
   localparam integer N_MGMT = 64;
   localparam integer N_DPRIO = 1024;
   reg  [5:0]  a_maddr [0:N_MGMT-1];
@@ -158,8 +131,6 @@ module tb_pc9821_pll_cfg_lockstep;
       b_mdata[b_nm] <= b_wdata;
       b_nm <= b_nm + 1;
     end
-    // The reconfiguration bus: a write is `reconfig_to_pll[2]`, its address [9:4] and its data
-    // [25:10]; byteen [27:26] is always 2'b11 for these counters.
     if (a_to_pll[2]) begin
       a_daddr[a_nd] <= a_to_pll[9:4];
       a_ddata[a_nd] <= a_to_pll[25:10];
@@ -172,8 +143,6 @@ module tb_pc9821_pll_cfg_lockstep;
     end
   end
 
-  // `locked` follows the model: high once enabled, dropped for LOCK_GAP clocks after any start
-  // write accepted by either core, then high again. `force_unlock` plays the lock-loss stimulus.
   reg        lock_enable = 1'b0;
   reg        force_unlock = 1'b0;
   reg [31:0] lock_gap = 0;
@@ -202,7 +171,6 @@ module tb_pc9821_pll_cfg_lockstep;
     expect_true(!a_busy && !b_busy, $sformatf("%s: both controllers release busy", what));
   endtask
 
-  // Every comparison of the two cores' programming, in one place.
   task automatic compare_all(input string what);
     integer k;
     expect_true(a_nm == b_nm,
@@ -223,11 +191,6 @@ module tb_pc9821_pll_cfg_lockstep;
                     what, k, preg_a[k], preg_b[k]));
   endtask
 
-  // The register file a 24 kHz / 31 kHz configuration must leave, from the model's own preloaded
-  // bits and the counter words the stimulus wrote -- never read out of either core. The full core
-  // codes N bypass as bit 5 of 0x15 and M bypass as bit 4 (clear here: M is programmed), the M/N
-  // odd-division bits as 0x17 bits 4/5, and the 32-bit fraction K as two 16-bit DPRIO words
-  // (low at 0x18, high at 0x19); N itself is not programmed when it is bypassed.
   task automatic expect_picture(input reg [15:0] m_word, input reg [31:0] k_word, input string what);
     integer k;
     expect_true(preg_a[6'h12] == m_word,
@@ -262,28 +225,23 @@ module tb_pc9821_pll_cfg_lockstep;
 
   integer w0, d0, busy_at;
   initial begin
-    // The core's power-up init writes all 64 DPRIO registers to zero; preload the preserved
-    // bits afterwards so the bypass/odd-division read-modify-write has something to preserve.
     #(450 * 20);
     preg_a[6'h15] = 16'h1234; preg_b[6'h15] = 16'h1234;
     preg_a[6'h17] = 16'h0F3F; preg_b[6'h17] = 16'h0F3F;
     lock_enable = 1'b1;
 
-    // ---- power-up: the PLL is at its generated (24 kHz) configuration: nothing to write ----
     expect_true(a_busy && b_busy, "busy at power-up");
     wait_idle("power-up");
     expect_true(a_31 == b_31 && !a_31, "both controllers name the 24 kHz configuration");
     expect_true(a_nm == 0 && b_nm == 0, $sformatf("power-up: %0d / %0d management writes, want none", a_nm, b_nm));
     compare_all("power-up");
 
-    // ---- nothing changes: no write on either side ----
     w0 = a_nm; d0 = a_nd;
     repeat (2000) @(posedge clk);
     expect_true(a_nm == w0 && b_nm == w0 && a_nd == d0 && !a_busy && !b_busy,
                 "idle: no management or DPRIO write, neither side busy");
     compare_all("idle");
 
-    // ---- 0x09A8 bit 0 set: both cores must reach the same new M and K ----
     @(posedge clk); want_31k = 1'b1;
     repeat (4) @(posedge clk);
     expect_true(a_busy && b_busy && a_31 && b_31, "busy and 31 kHz selected on the request");
@@ -292,7 +250,6 @@ module tb_pc9821_pll_cfg_lockstep;
     expect_picture(16'h0C0C, 32'h294C_0000, "31 kHz");
     compare_all("31 kHz");
 
-    // ---- back to the 24 kHz clock ----
     w0 = a_nm; d0 = a_nd;
     @(posedge clk); want_31k = 1'b0;
     repeat (4) @(posedge clk);
@@ -302,7 +259,6 @@ module tb_pc9821_pll_cfg_lockstep;
     expect_picture(16'h0A0A, 32'h35E5_0000, "24 kHz");
     compare_all("24 kHz");
 
-    // ---- lock lost while idle: busy until relocked and settled, and no write ----
     w0 = a_nm; d0 = a_nd;
     @(posedge clk); force_unlock = 1'b1;
     repeat (10) @(posedge clk);

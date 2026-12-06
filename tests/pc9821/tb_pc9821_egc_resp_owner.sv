@@ -2,11 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_EGC_RESP_OWNER: a GUARD for pc9821_gvram_arb's strobe-routed CPU response (the TB timing cut): an EGC-owned CPU word read, with the CPU holding its request through the ready edge as z486 does (src/z486/bus_unit.sv clears ext_valid_r at the accept edge) and a GDC draw visit already waiting so that pc9821_gvram_share grants it at the earliest legal cycle, is answered on the SAME cycle and with the SAME datum as the same read with no visit behind it - for a plain-store, a GRCG-routed-store and a plain-read visit - and every visit completes; in the EGC strobe's cycle the share still presents the CPU, which is the handshake fact that makes the cut cycle-identical to the old owner mux. Not fail-first: the old mux answers these reads too.
-//
-// The header above is the manifest claim VERBATIM (tools/check_tests.py holds the two together).
-// The shape: a reference EGC read alone (its latency from the accept and its datum), then the same
-// read with a GDC visit presented in the read's ready cycle - once as a plain store, once as a
-// GRCG-routed store, once as a plain read - each compared against the reference.
+
 `default_nettype none
 
 module tb_pc9821_egc_resp_owner;
@@ -104,7 +100,7 @@ module tb_pc9821_egc_resp_owner;
     end
   endtask
 
-  // A plain store, to give the read column a known pattern on every plane.
+
   task automatic plain_store(input [1:0] plane, input [14:0] off, input [31:0] d);
     begin
       egc_gate = 0;
@@ -119,10 +115,7 @@ module tb_pc9821_egc_resp_owner;
   endtask
 
   // ==== CHECKS ====
-  // An EGC word read of `off`. `visit` 0 = none; 1 = a plain GDC store, 2 = a GRCG-routed GDC
-  // store, 3 = a plain GDC read, each presented the cycle the CPU drops its accepted read (the
-  // first cycle pc9821_gvram_share can grant it). Returns the accept-to-strobe latency (-1 if the
-  // strobe never came), the datum, and whether the visit completed.
+
   task automatic egc_read(input [14:0] off, input integer visit,
                           output integer lat, output [31:0] dat, output reg visit_done);
     integer n;
@@ -133,11 +126,6 @@ module tb_pc9821_egc_resp_owner;
       win_plane = 2'd0; win_offset = off; cpu_be = 4'h3; cpu_write = 0; cpu_valid = 1;
       @(posedge clk); #1;
       while (!cpu_ready) begin @(posedge clk); #1; end
-      // The ready is high in this cycle (T0); the accept edge is the NEXT posedge. z486 holds its
-      // request through it (src/z486/bus_unit.sv `if (ready) begin` clears ext_valid_r AT the edge),
-      // so cpu_valid drops only after that edge, in the first loop iteration below. The GDC visit
-      // is already waiting in T0 (a master may present at any time): the share grants it as soon
-      // as cpu_req is low, which is the earliest legal grant.
       @(negedge clk);
       if (visit != 0) begin
         gdc_mem_valid = 1; gdc_mem_write = (visit != 3);
@@ -149,15 +137,13 @@ module tb_pc9821_egc_resp_owner;
       cpu_drop = 1;
       while (n < 400 && !(got && visit_done && !drop_next)) begin
         @(posedge clk); #1; n = n + 1;
-        if (cpu_drop) begin cpu_valid = 0; cpu_drop = 0; end   // after the accept edge
+        if (cpu_drop) begin cpu_valid = 0; cpu_drop = 0; end
         if (cpu_resp_valid && !got) begin
           got = 1; lat = n; dat = cpu_dout;
-          // The handshake argument the routing's identity rests on: in the strobe's cycle the
-          // share still presents the CPU (the visit's grant comes later).
+
           if (dut.u_gvr_share.gdc_own_q) fail("a GDC visit owned the port in the EGC strobe's cycle");
         end
-        // the visit holds its request through its ready's cycle and drops it after the edge that
-        // takes it, as pc9821_gdc2 does (pc9821_gvram_share R7)
+
         if (drop_next) begin
           gdc_mem_valid = 0; gdc_mem_write = 0; gdc_mem_route_grcg = 0; drop_next = 0;
         end
@@ -169,8 +155,7 @@ module tb_pc9821_egc_resp_owner;
       end
       if (!got) lat = -1;
       if (!got || !visit_done) begin
-        // A stuck cluster cannot be drained (and a visit must not be withdrawn before its ready,
-        // pc9821_gvram_share R7): report and stop here.
+
         $display("FAIL visit %0d: CPU answer %0s, visit %0s after %0d clk", visit,
                  got ? "seen" : "NEVER seen", visit_done ? "completed" : "NOT completed", n);
         $display("TB_PC9821_EGC_RESP_OWNER: FAIL");
@@ -191,13 +176,13 @@ module tb_pc9821_egc_resp_owner;
     reset = 1'b1;
     repeat (30) @(posedge clk);
     reset = 1'b0;
-    repeat (50) @(posedge clk);   // past the EGC's 32-cycle post-reset ring scrub
-    port_w(8'h7C, 8'h00);          // the GRCG off for the CPU's pattern stores
+    repeat (50) @(posedge clk);
+    port_w(8'h7C, 8'h00);
     plain_store(2'd0, 15'h0100, 32'h1234_5678);
     plain_store(2'd1, 15'h0100, 32'h9ABC_DEF0);
     plain_store(2'd2, 15'h0100, 32'h0F1E_2D3C);
     plain_store(2'd3, 15'h0100, 32'h4B5A_6978);
-    port_w(8'h7C, 8'h80);          // a GRCG mode for the GRCG-routed visit (TDW)
+    port_w(8'h7C, 8'h80);
 
     egc_read(15'h0100, 0, ref_lat, ref_dat, vdone);
     $display("reference EGC read: strobe %0d clk after the accept, datum %08x", ref_lat, ref_dat);

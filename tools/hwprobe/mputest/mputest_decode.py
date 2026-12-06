@@ -42,7 +42,7 @@ THE REFERENCE WIRE MODEL (`wire()`), per model:
          (mpu98ii_o2 `if (dat == 0xff) { mpu98.mode = 0; setrecvdata(MPUMSG_ACK);`); in
          intelligent mode 0xD0-0xD7 assemble one short message with running status expanded
          to a full status byte (sendmpumsg :793-813) and 0xDF passes a system message.
-  manual the core's reference (todo item 173): np2's wire, but the 0xFF that leaves UART mode
+  manual the core's reference (todo item 174): np2's wire, but the 0xFF that leaves UART mode
          is NOT ACKed, as the Roland MPU-401 Technical Reference Manual says (section 5.3, "The
          MPU-401 will not return an ACK ($FE) in this one case."; section 4.1, "An ACK will not
          be sent back upon sending a SYSTEM RESET to leave the UART MODE ($3F).") and as a real
@@ -77,7 +77,6 @@ RAW_DEFAULT = 200
 FIFO_LEN = 200
 
 
-# ---- MIDI message helpers ------------------------------------------------------------------
 def roland_dt1(model, addr, data, dev=0x10):
     """A Roland DT1 (command 0x12) SysEx: F0 41 dev model 12 addr.. data.. sum F7, the sum
     being the value that makes (addr + data + sum) a multiple of 128 (the Roland checksum)."""
@@ -126,20 +125,15 @@ def label(text):
     return [OP_LABEL] + list(text.encode("ascii")) + [0x24]
 
 
-# ---- the scripts ---------------------------------------------------------------------------
 def s_reset():
     return cmd(0xFF)
 
 
 def s_uart():
-    # enter UART mode, then 200 bytes back to back with BUSY polled (the FIFO row), then leave
     return cmd(0x3F) + [OP_FIFO, FIFO_LEN & 0xFF, FIFO_LEN >> 8] + cmd(0xFF)
 
 
 def s_raw():
-    # 100 ms after 0x3F first, so a reset burst (np2 model: 48 bytes, 15.4 ms) has drained and
-    # the blind run meets an empty output path; the lone F7 afterwards closes a SysEx whose
-    # own F7 was lost (a stray EOX is ignored by a receiver)
     return cmd(0x3F) + wait(100) + [OP_RAW] + wait(300) + data([0xF7]) + wait(100) + cmd(0xFF)
 
 
@@ -244,7 +238,6 @@ def tables_crc():
     return zlib.crc32(blob) & 0xFFFFFFFF
 
 
-# ---- the reference model -------------------------------------------------------------------
 MODELS = ("np2", "manual", "quiet")
 SHORT_LEN = {0x8: 3, 0x9: 3, 0xA: 3, 0xB: 3, 0xC: 2, 0xD: 2, 0xE: 3, 0xF: 1}
 BURST = [b for ch in range(16) for b in (0xB0 + ch, 0x7B, 0x00)]
@@ -257,12 +250,12 @@ class Card:
         assert model in MODELS
         self.model = model
         self.uart = False
-        self.phase = None     # None, 'short', 'long', 'follow'
+        self.phase = None
         self.rstat = 0
         self.msg = []
         self.need = 0
         self.wire = []
-        self.acks = []        # one bool per CMD: whether the reference ACKs it
+        self.acks = []
 
     def command(self, c):
         if self.uart:
@@ -318,7 +311,6 @@ class Card:
                 self.phase = None
         elif self.phase == "follow":
             self.phase = None
-        # idle: a stray data byte sends nothing
 
     def run(self, ops, raw_n=RAW_DEFAULT):
         for op in parse_ops(ops):
@@ -378,13 +370,12 @@ def expected(flow, model="manual", raw_n=RAW_DEFAULT):
     for s in flow_sections(flow):
         if s == "RESET":
             card.run(SCRIPTS["RESET"])
-            card.command(0x94)          # the IRQ section's ACK-only command (see mputest.s)
+            card.command(0x94)
         else:
             card.run(SCRIPTS[s], raw_n)
     return card
 
 
-# ---- generation ----------------------------------------------------------------------------
 def hexrows(bs, per=16, prefix="    .byte "):
     rows = []
     for i in range(0, len(bs), per):
@@ -444,7 +435,6 @@ def do_check():
     return bad
 
 
-# ---- capture parsing -----------------------------------------------------------------------
 HDR_RE = re.compile(r"^MPUTEST v(\d+) tables=([0-9A-F]{8}) flow=(\S+) raw=(\d+)")
 CMD_RE = re.compile(r"^CMD (\S+) (\w\w) ack=(\S\S) polls=([0-9A-F]+) t=([0-9A-F]+) "
                     r"extra=([0-9A-F]+)(?: busy=([0-9A-F]+))?")
@@ -545,8 +535,6 @@ def summarise(cap, out=print, strict=False):
         out("  IRQ: request seen on %s (IRR before %04X, ACK pending %04X, after read %04X, "
             "IMR %04X)" % (irq_bits(new) or "no line", q["before"], q["pend"], q["after"],
                            q["imr"]))
-        # Only IR6 (INT2, master bit 6) is the card's line: other lines that rise in the same
-        # window (a slave line and its master IR7 cascade on the Xe10 run) are not the card's.
         ir6 = 1 << 6
         if new & ir6:
             out("       after the ACK read the IR6 request is %s" %
@@ -591,7 +579,6 @@ def summarise(cap, out=print, strict=False):
     return 1 if cap["errors"] or (strict and ack_diff) else 0
 
 
-# ---- wire comparison -----------------------------------------------------------------------
 def messages(stream, drop_rt=True):
     """Parse a MIDI byte stream into complete messages, running status expanded, real-time
     bytes (F8-FF) dropped when drop_rt (what `amidi -r` does without -a/-c)."""
@@ -646,8 +633,6 @@ def compare_wire(got, want, out=print):
         % (len(got), len(want), n))
     out("        expected ..%s" % " ".join("%02X" % b for b in want[max(0, n - 4):n + 12]))
     out("        captured ..%s" % " ".join("%02X" % b for b in got[max(0, n - 4):n + 12]))
-    # a lone EOX (the F7 the /RAW section sends after its burst) is not a message: a
-    # message-level capture path (NP2kai's cmmidi, USB-MIDI) drops it
     mg = [m for m in messages(got) if m != ("STRAY-F7",)]
     mw = [m for m in messages(want) if m != ("STRAY-F7",)]
     if mg == mw:
@@ -682,7 +667,6 @@ def wire_report(cap, wire_bytes, model=None, out=print):
     return 0 if good else 1
 
 
-# ---- selftest ------------------------------------------------------------------------------
 def synth_capture(flow="DEFAULT", ack_all=True, truncate=False):
     card = expected(flow)
     rows = ["MPUTEST v1 tables=%08X flow=%s raw=%d" % (tables_crc(), flow, RAW_DEFAULT),
@@ -744,7 +728,9 @@ def selftest():
     check(len(q.wire) == len(b.wire) - 3 * 48, "quiet model: no bursts")
     check(messages([0x90, 0x3C, 0x40, 0x3E, 0x40]) == [(0x90, 0x3C, 0x40), (0x90, 0x3E, 0x40)],
           "message parser expands running status")
-    # a USB-MIDI style capture (running status re-inserted) matches at message level
+    check(messages([0x3C, 0x40, 0x90, 0x3C, 0x40]) == [("ORPHAN", 0x3C), ("ORPHAN", 0x40),
+                                                         (0x90, 0x3C, 0x40)],
+          "message parser flags data bytes with no running status as orphans")
     usb = []
     for m in messages(b.wire):
         usb += list(m)
@@ -756,7 +742,6 @@ def selftest():
     cap = parse_capture(synth_capture("BYTES"))
     out = []
     check(summarise(cap, out.append) == 0 and not cap["errors"], "a clean capture decodes")
-    # an ACK that disagrees with the manual model is counted, and fails under strict
     exact = parse_capture(synth_capture("DEFAULT", ack_all=False))
     check(summarise(exact, [].append, strict=True) == 0, "the manual model's own ACKs pass --strict")
     flip = synth_capture("DEFAULT", ack_all=False)

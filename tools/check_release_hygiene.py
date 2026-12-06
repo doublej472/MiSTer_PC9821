@@ -41,7 +41,6 @@ def load_names(path):
 
 
 def name_res(names):
-    # a '.' after the name ends a sentence unless a name character follows it (host.domain)
     return [(n, re.compile(r'(?<!%s)%s(?![A-Za-z0-9_-]|\.[A-Za-z0-9])' % (WORD, re.escape(n)), re.I))
             for n in names]
 
@@ -70,7 +69,7 @@ def scan_tree(root, names):
         with open(full, 'rb') as f:
             data = f.read()
         if b'\0' in data[:8192]:
-            continue  # binary
+            continue
         scan_text(rel, data.decode('utf-8', 'replace'), res, hits)
     return hits
 

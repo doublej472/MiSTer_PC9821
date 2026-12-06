@@ -1,17 +1,6 @@
-// Shared pc9821 I/O fabric decode constants.
-//
-// The 110 one-hot `hit[]` decode indices and the iobus access-FSM states were
-// module `localparam`s in pc9821_iobus.sv. Module localparams are not reachable
-// through the instance hierarchy, so white-box benches had to hardcode raw
-// integers (`dut.hit[182]`, `dut.state == 3'd1`); those go stale the moment a
-// lane inserts a decode entry (the hit[181] -> hit[182] shift fixed in
-// tb_pc9821_mouse.sv). They live here so benches name them instead.
-//
-// hit[] is the SYSTEM-port set only. The device ports (0x0000-0xA46E and the
-// MPU-PC98II's 0xE0D0/0xE0D2) are not in it: pc9821_device_select owns that claim
-// (dev_bus_cs) and pc9821_iobus instantiates it.
+// Shared pc9821 I/O fabric decode constants (hit[] indices, iobus access-FSM states).
+
 package pc9821_ports_pkg;
-  // The iobus access FSM states.
   localparam [2:0] S_IDLE    = 3'd0;
   localparam [2:0] S_BYTE    = 3'd1;
   localparam [2:0] S_FLUSH   = 3'd2;
@@ -20,7 +9,6 @@ package pc9821_ports_pkg;
   localparam [2:0] S_DEVWAIT = 3'd5;
   localparam [2:0] S_IOWAIT  = 3'd6;
 
-  // hit[] one-hot decode indices: system ports ascending in hit[0..109].
   localparam int HX_0001 = 0, HX_0003 = 1, HX_0005 = 2;
   localparam int HX_0007 = 3, HX_0009 = 4, HX_000B = 5, HX_000D = 6, HX_000F = 7, HX_0011 = 8, HX_0019 = 9, HX_001B = 10;
   localparam int HX_0021 = 11, HX_0023 = 12, HX_0025 = 13, HX_0027 = 14, HX_0029 = 15, HX_0031 = 16, HX_0032 = 17, HX_0033 = 18;

@@ -1,27 +1,12 @@
 #!/usr/bin/env python3
 """Dhrystone on the REAL SDRAM controller: the second Dhrystone line, a pinned gate.
 
-The CPU contract's Dhrystone (`make -C src/z486/tests dhrystone JOBS=4`, 242611 cycles) runs
-the z486 against the fork's idealised memory (first beat +5, store busy 3 cycles), which is the
-right instrument for the CPU and blind to the memory system. This tool runs the SAME binary
-and the SAME testbench with every non-I/O access timed by the core's SDRAM backend instead -
-split_sdram_backend over sdram_sync_bridge over src/memory/sdram.v at the shipping 90 MHz, CL2,
-ADQM=1, FAST_GRADE=0 - against sdram_chip_model with its protocol checks, the -7 grade's AC
-checks and the tREFI monitor on, so a controller change shows up as a cycle count here.
-
-The testbench is the fork's own src/z486/tests/dhrystone/tb_dhrystone.sv, patched at build time
-by the anchored insertions below (DHRY_REAL_SDRAM); nothing of the fork is copied into this tree,
-and an anchor that no longer matches the fork's file is a hard error, never a silent skip. The
-data still comes from the testbench's memory array (the controller is the timing slave: its ready
-pulse and per-beat resp_valid time each access). The figure is the cycle count from the first
-accepted access to the end, so the controller's 200 us power-up wait is not in it.
+The fork's tb_dhrystone.sv, patched at build time by the anchored insertions below (DHRY_REAL_SDRAM),
+with every non-I/O access timed by split_sdram_backend against sdram_chip_model at 90 MHz, CL2.
 
   tools/dhrystone_real.py                  build, run, and fail (exit 1) unless the figure is PINNED
   tools/dhrystone_real.py --expect N       ... against N instead (--expect 0: report only)
   tools/dhrystone_real.py --no-build       reuse the last build
-
-The binary is the gate's (src/z486/tests/dhrystone/build/dhrystone.hex); if it is missing the
-tool runs `make -C src/z486/tests dhrystone-pc98` once to build it.
 """
 
 from __future__ import annotations
@@ -39,11 +24,8 @@ CORE = ROOT / "src/z486"
 OUT = ROOT / ".build/dhrystone_real"
 HEX = DHRY / "build/dhrystone.hex"
 FREQ = 90_000_000
-# The pinned figure (the gate, AGENTS.md). A controller change that moves it reports the new value
-# with its attribution, as a CPU change does for the first Dhrystone line.
 PINNED = 271807
 
-# Text inserted before an anchor of the fork's tb_dhrystone.sv: the controller's request wires.
 INSERT_BEFORE = ("""`ifdef DHRY_INTERNAL_CPU_CACHE
     assign cpu_din = bus_din;
     assign read_ready = bus_ready;
@@ -55,9 +37,6 @@ INSERT_BEFORE = ("""`ifdef DHRY_INTERNAL_CPU_CACHE
 `endif
 """)
 
-# (anchor, replacement): the CPU's read/accept/response wiring goes to the controller for every
-# non-I/O access, the testbench's own memory model answers only I/O and interrupt acknowledges,
-# and the controller and chip model are instantiated beside it.
 REPLACE = [
     ("""    assign cpu_din = bus_din;
     assign read_ready = bus_ready;
@@ -158,7 +137,7 @@ def patched_tb() -> str:
 
 def build() -> Path:
     sys.path.insert(0, str(DHRY))
-    import run_dhrystone as rd  # the fork's own source list and microcode copy
+    import run_dhrystone as rd
     OUT.mkdir(parents=True, exist_ok=True)
     tb = OUT / "tb_dhrystone_real.sv"
     tb.write_text(patched_tb())
@@ -170,7 +149,7 @@ def build() -> Path:
     cmd = ["verilator", "--timing", "-Wall", "-Wno-fatal", "-Wno-UNOPTFLAT", "-Wno-SYNCASYNCNET",
            "-cc", "--exe", "-O3", "--build", "-j", os.environ.get("JOBS", "4"),
            f"-I{CORE}", f"-I{CORE / 'tests'}", f"-I{DHRY.parent}", f"-I{CORE / 'x87'}",
-           "-CFLAGS", "-std=c++14 -O3", "--trace-fst", "--trace-structs",   # sim_main_dhrystone.cpp links the tracer
+           "-CFLAGS", "-std=c++14 -O3", "--trace-fst", "--trace-structs",
            "+define+Z486_INTERNAL_CACHE", "+define+Z486_CURRENT_CORE", "+define+DHRY_PC98_MAP",
            "+define+DHRY_REAL_SDRAM", "--top-module", "tb_dhrystone", *map(str, srcs)]
     r = subprocess.run(cmd, cwd=OUT, capture_output=True, text=True)

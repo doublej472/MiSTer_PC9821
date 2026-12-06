@@ -1,43 +1,14 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_BIOS_MODEL: the four-bit Machine field reaches the port-0xF0 machine-ID
-// strap LUT and NOTHING ELSE. The pack file IS the firmware set (the MGL chooses it), and
-// the two ITFs read port 0xF0's bit 5 differently: the
 // PC-9821Xe10 ITF tests bits 5 and 6 together (BANK4@0xF8207), the PC-9821Xe ITF tests
 // bit 5 alone (BANK4@0xF81DF) and with bit 5 SET skips the 0xD8000 option-ROM shadow copy
 // its own boot needs. So the core answers the MEASURED Xe10 strap 0xA9 for set 0, 0x89
 // (the same byte with bit 5 clear) for set 1, and the measured Xe10 strap 0xA9 again for
-// the reserved sets 2..15 (pc9821_iobus's machine_id_strap).
-//
 // THE TWO ENDS, MEASURED. probes/PORTS.TXT:198 is a real PC-9821Xe10 reading
 // 0xF0 = 0xA9, and that is the config-less default. The Xe value is not a machine capture
 // (no Xe probe exists); it is fixed by what the Xe ITF's own branch requires -- with 0xA9
-// the authentic Xe set's IDE option ROM never runs (ATA cmds=0) and the guest runs away,
-// with 0x89 it takes the Xe10's shadow path and the ROM runs.
-//
-// WHY TWO INSTANCES. The field is a RUNTIME input (it comes from an OSD field, so it is
-// not a constant and cannot be a parameter). One build is swept across all sixteen set
-// indices; the second is held on the Xe set, so both machines' answers are on the same
-// bus at once. Both DUTs are driven from the same bus inputs and the read harness muxes
-// their outputs, so the reads are the same bus idiom against two builds of the block.
-// Each swept entry is APPLIED through a machine reset pulse: the set is reset-qualified
-// (pc9821_iobus's bios_set_eff latches the field on the reset/reload strobe only), so
-// this bench pins WHICH byte each set answers and tb_pc9821_bios_select pins WHEN the
-// set may change (mid-run flips move nothing until the next reset).
-//
-// WHY THE SET FIELD IS NOT status[5]. It was, once: status[5] and status[6]
-// already drive the DDR framebuffer's BGR/RGB and 1555/565 format (z486_mister.sv
-// fb_fmt[4:3]), so selecting the Xe set silently flipped BGR->RGB in every framebuffer
-// video mode. The field moved to O[31:28]. That collision is a TOP-LEVEL SOURCE-TEXT fact
 // - which status bits feed fb_fmt - that a Verilator bench cannot observe, so its guard
-// lives in tools/check_osd_contract.py; this bench pins the strap LUT the wiring feeds.
-//
-// WHAT IT ALSO PINS: the switch is NARROW. 0xF1 (open bus 0xFF) and 0xF2 (the A20 read,
 // 0xFF in the masked power-on state - it tracks the latch per NP2kai cpuio_if2, and
-// that dependence is tb_pc9821_iobus's case) are read beside 0xF0 and
-// must be identical for every set, so a change that moved another port's answer with the
-// set would fail here.
-//
-// THE MANIFEST'S CLAIM, word for word (one line, so the checker's whitespace-normalised match sees it):
 // The Machine field reaches port 0xF0's four-bit machine-ID strap LUT and nowhere else: set 0 (the config-less default) reads the MEASURED PC-9821Xe10 strap 0xA9, set 1 (PC-9821Xe) reads 0x89 (the same byte with bit 5 clear, the branch the Xe ITF needs to shadow the option ROM), and the reserved sets 2..15 read the measured Xe10 0xA9, while the neighbouring 0xF1 and 0xF2 straps stay put for every set (0xF1 open bus 0xFF; 0xF2 is the A20 read and answers 0xFF, its masked power-on state, tracking the latch per NP2kai cpuio_if2 as tb_pc9821_iobus pins). The set field is O[31:28], NOT the status[5]/status[6] pair the DDR framebuffer's fb_fmt assignment read until that descriptor was deleted - the reason the field moved; the OSD contract gate's field-disjointness check lives in tools/check_osd_contract.py. Without a non-Xe10 answer the authentic Xe set never runs its IDE option ROM (ATA cmds=0) and the guest runs away.
 
 `timescale 1ns/1ps
@@ -46,8 +17,6 @@ module tb_pc9821_bios_model;
   reg clk = 0;
   always #5 clk = ~clk;
 
-  // The bus inputs both DUTs share, and the configuration/device ties a read of 0xF0 needs
-  // no part of. Every one is named because the DUT instantiation below lists every port.
   reg  reset = 0;
   reg  triple_fault_reset = 0;
   reg  [31:0] cpu_addr = 0;
@@ -68,7 +37,6 @@ module tb_pc9821_bios_model;
   reg  [3:0] set_x10 = 4'd0;
   reg  [3:0] set_xe  = 4'd1;
 
-  // The outputs of BOTH instances, kept apart so each DUT drives its own nets.
   wire [31:0] cpu_dout_x10;
   wire [31:0] cpu_dout_xe;
   wire cpu_ready_x10;
@@ -149,18 +117,12 @@ module tb_pc9821_bios_model;
   wire dbg_last_io_rd_xe;
   wire dbg_last_io_wr_x10;
   wire dbg_last_io_wr_xe;
-  // The core's native whole-L1 flush handshake (iobus's cache_flush_req /
-  // cache_flush_busy / cache_flush_done), modelled here at ZERO LATENCY per DUT:
-  // this bench does not measure flush timing, and an unmodelled cache_flush_done
-  // would leave any flush-triggering write waiting in iobus's S_FLUSH forever.
-  // The real request/done contract is tb_pc9821_cache_flush's subject.
   wire cache_flush_req_x10, cache_flush_req_xe;
   wire cache_flush_busy_x10 = 1'b0;
   wire cache_flush_busy_xe  = 1'b0;
   wire cache_flush_done_x10 = cache_flush_req_x10;
   wire cache_flush_done_xe  = cache_flush_req_xe;
 
-  // Which DUT the harness is talking to: 0 = the swept DUT A, 1 = the Xe-held DUT B.
   reg  sel_xe = 1'b0;
   wire [31:0] cpu_dout       = sel_xe ? cpu_dout_xe       : cpu_dout_x10;
   wire        cpu_ready      = sel_xe ? cpu_ready_xe      : cpu_ready_x10;
@@ -168,13 +130,9 @@ module tb_pc9821_bios_model;
   wire [2:0]  state          = sel_xe ? xe_dut.state      : x10_dut.state;
 
   // ==== DUT ====
-  // The 0x9A0 query state input (pc9821_iobus): driven at 0 here - only
-  // tb_pc9821_readback_sysports exercises the query protocol.
   reg [10:0] gdc_ff2_state = 11'd0;
-  // Stage A's write-protect seam. Declared because pc9821_iobus is instantiated with `.*`
-  // here, which requires every one of its ports to resolve (tools/check_wiring.py).
   wire [3:0] fdd_wp = 4'b0000;
-  wire       fdd_req_wr;   // pc9821_iobus's write leg (unused here: no write is issued)
+  wire       fdd_req_wr;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
@@ -344,9 +302,6 @@ module tb_pc9821_bios_model;
     end
   endtask
 
-  // THE SET IS APPLIED THROUGH A MACHINE RESET: pc9821_iobus's bios_set_eff latches the
-  // OSD field on the reset/reload strobe only, so every entry needs a reset pulse before
-  // its read. The stability half of that contract is tb_pc9821_bios_select's.
   task automatic machine_reset;
     begin
       @(negedge clk);
@@ -359,10 +314,8 @@ module tb_pc9821_bios_model;
   endtask
 
   initial begin
-    // The first reset latches both DUTs' held sets: DUT A on set 0, DUT B on set 1.
     machine_reset;
 
-    // 1. THE STRAP LUT: sweep the four-bit set field across all sixteen entries, each
     //    applied by a machine reset. Set 0 (the
     //    config-less default) must read the MEASURED Xe10 strap, set 1 the Xe byte, and the
     //    reserved sets 2..15 the measured Xe10 strap again.
@@ -381,7 +334,6 @@ module tb_pc9821_bios_model;
     machine_reset;
     $display("  Machine field 0..15 -> 0xF0: 0xA9 except set 1 = 0x89 (the strap LUT)");
 
-    // 2. the two builds, latched: set 0 (the Xe10, restored above) and set 1 (the Xe).
     probe_port = 16'h00F0; read_port;
     $display("  Xe10 0xF0 -> %02x (the measured PC-9821Xe10 strap)", got);
     if (got !== 8'hA9) begin
@@ -397,7 +349,6 @@ module tb_pc9821_bios_model;
       errors = errors + 1;
     end
 
-    // 3. the switch is narrow: the neighbouring straps do not move with the set.
     probe_port = 16'h00F1; read_port;
     if (got !== 8'hFF) begin
       $display("FAIL Xe model 0xF1=%02x, want the open bus 0xFF", got);

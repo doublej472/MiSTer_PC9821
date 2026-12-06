@@ -1,0 +1,12 @@
+OPNAX v1: the built-in OPNA at 0x188 (/G the 0x29 gate of the ADPCM flags, /J 0x0E against 0x0F)
+STATE st188=03 a460=40 imrs=75 imrm=7D
+BEGIN:GATE
+GATE open a460=41 r29=29 id=01
+GATE r29=00 irqs=0000 isr_st=00 st0=08 st_end=0D irr_end=00 irr_rst=00 brdy_to=00
+GATE r29=04 irqs=0001 isr_st=8C st0=08 st_end=09 irr_end=00 irr_rst=00 brdy_to=00
+GATE r29=08 irqs=00C8 isr_st=89 st0=08 st_end=0D irr_end=10 irr_rst=10 brdy_to=00
+GATE r29=10 irqs=0000 isr_st=00 st0=08 st_end=0F irr_end=00 irr_rst=00 brdy_to=00
+GATE r29=1F irqs=008A isr_st=09 st0=08 st_end=0D irr_end=00 irr_rst=10 brdy_to=00
+RESTORE r29=29 a460=40 imrs=75 imrm=7D
+END:GATE
+OPNAX DONE

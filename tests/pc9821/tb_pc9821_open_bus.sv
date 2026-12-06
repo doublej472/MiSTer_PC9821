@@ -3,7 +3,6 @@
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_OPEN_BUS: the open-bus responder's phases: no combinational response, acceptance separate from the data response, all-ones data, and a line read answered as FOUR all-ones word beats on cpu_resp_valid (the L1's only fill form; there is no 128-bit line port since P3).
 
-
 module tb_pc9821_open_bus;
   reg clk = 0;
   always #5 clk = ~clk;
@@ -25,17 +24,17 @@ module tb_pc9821_open_bus;
     reset = 0;
     cpu_valid = 1;
 
-    @(negedge clk); // request captured, not accepted combinationally
+    @(negedge clk);
     if (cpu_ready || cpu_resp_valid) begin
       $display("FAIL early open-bus response");
       errors = errors + 1;
     end
-    @(negedge clk); // acceptance
+    @(negedge clk);
     if (!cpu_ready || cpu_resp_valid) begin
       $display("FAIL acceptance phase");
       errors = errors + 1;
     end
-    @(negedge clk); // separate read response
+    @(negedge clk);
     if (cpu_ready || !cpu_resp_valid || cpu_dout !== 32'hFFFF_FFFF) begin
       $display("FAIL DWORD response phase");
       errors = errors + 1;
@@ -46,8 +45,6 @@ module tb_pc9821_open_bus;
     cpu_valid = 1;
     cpu_line_read = 1;
     repeat (3) @(negedge clk);
-    // The response cycle itself carries no beat (it did carry the old line strobe); the four
-    // beats start the cycle after, exactly where the old converter put beat 0.
     if (cpu_resp_valid) begin
       $display("FAIL a line read answered in the response phase");
       errors = errors + 1;
@@ -89,9 +86,6 @@ module tb_pc9821_open_bus;
     else $fatal(1, "TB_PC9821_OPEN_BUS: FAIL (%0d errors)", errors);
   end
 
-  // In-bench watchdog. The runner also bounds wall time
-  // (BENCH_TIMEOUT) and greps the PASS marker, but a bench that
-  // blocks on a DUT signal with no bound would hang CI forever.
   initial begin
     #20_000_000;
     $fatal(1, "TB_PC9821_OPEN_BUS: TIMEOUT");

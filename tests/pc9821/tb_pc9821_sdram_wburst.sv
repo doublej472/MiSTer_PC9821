@@ -2,40 +2,18 @@
 
 // ==== WHAT THIS PROVES ====
 // Port 0's opt-in TWO-WORD SDRAM write is real and honest: one accepted burst_cnt=2 request writes two consecutive dwords -- word 0 on din0, word 1 on din0_hi -- and both read back IN COLUMN ORDER, while the same pair written as two single-word requests issues two BankActivates and the burst issues ONE; a partial-byte write with burst_cnt=2 still takes the read-modify-write path and preserves the other three bytes, and the single-word contract every other caller uses is unchanged.
-//
-// ROW-AWARE SPLITTING: a burst whose words do not all fit in the row it starts in is SPLIT at that boundary -- one ACT per row, the caller's words still returned in order -- so no caller has to clamp a burst to a 1 KiB row. Check E writes such a pair (word 1 in the next row) and Check F reads a 4-dword burst across the same boundary; both must issue exactly TWO ACTs, and Check G is the control: the same 4-dword read inside one row issues ONE.
-//
-// ---- where each expectation comes from ----
-//  * ONE ACT PER ROW: src/memory/sdram.v's header, its READ state's segment-boundary ACT and its
-//    WRITE_BURST/WRITE_BURST_ACT pair, each entered exactly when a segment's last half has gone out.
-//  * COLUMN ORDER AND CONTENT: the existing 4-word READ burst check in tb_pc9821_sdram. The
-//    controller's column arithmetic is shared, so a read burst that returns the right words is
-//    NOT evidence about the write path -- this bench writes both words itself and reads both back.
-//  * THE PARTIAL-WRITE RULE: tb_pc9821_sdram's DQM-less partial-write check, reused because the
-//    new path must not be reachable from it.
-//  * FREQ = 100 MHz (mediumoc), so the timing table takes the CL3 branch (sdram.v CAS_I, CL3 at
-//    100 MHz and up since the 2026-10-13 hardware cutover); the write path is latency-
-//    independent, and the shipping 80 MHz CL2 path is tb_pc9821_sdram_sync's.
 
 module tb_pc9821_sdram_wburst;
   localparam integer FREQ = 100_000_000;
-  localparam integer CYCLE_NS = 10;                  // 1/100MHz
-  localparam integer CAS = 3;                        // CL3 at 100 MHz and up (sdram.v CAS_I, the 2026-10-13 hardware cutover)
-  // The last dword of the 2 KiB row at 0x2000 on this 64 MB geometry, so XROW+4 is the first
-  // dword of the NEXT row: the pair and the read burst below split at that boundary.
+  localparam integer CYCLE_NS = 10;
+  localparam integer CAS = 3;
   localparam [26:0]  XROW = 27'h00_27FC;
-  // The LAST row of bank 1 and the cells on either side of its row boundary.
-  // 0x1FFF800 is {bank 1, row 0x1FFF, column 0}, so the 4-dword burst at LR_C510 and the
-  // pair at LR_C511 split across the boundary -- and the true successor of
-  // {bank 1, row 0x1FFF, ...} is row 0 of the NEXT bank: {bank 2, row 0, ...} = 0x2000000.
-  // POISON0/1 sit at the WRONG successor a plain row+1 wrap produces, {bank 1, row 0, ...},
-  // so the wrapped decode reads poison instead of the written words.
-  localparam [26:0]  LR_C510 = 27'h01FFFFF8;  // {b1, r8191, c510}
-  localparam [26:0]  LR_C511 = 27'h01FFFFFC;  // {b1, r8191, c511}
-  localparam [26:0]  NR_C0   = 27'h02000000;  // {b2, r0, c0} - the TRUE next row
-  localparam [26:0]  NR_C1   = 27'h02000004;  // {b2, r0, c1}
-  localparam [26:0]  POISON0 = 27'h01000000;  // {b1, r0, c0} - the WRAP target
-  localparam [26:0]  POISON1 = 27'h01000004;  // {b1, r0, c1}
+  localparam [26:0]  LR_C510 = 27'h01FFFFF8;
+  localparam [26:0]  LR_C511 = 27'h01FFFFFC;
+  localparam [26:0]  NR_C0   = 27'h02000000;
+  localparam [26:0]  NR_C1   = 27'h02000004;
+  localparam [26:0]  POISON0 = 27'h01000000;
+  localparam [26:0]  POISON1 = 27'h01000004;
 
   // ==== DUT ====
   reg clk = 0;
@@ -45,7 +23,7 @@ module tb_pc9821_sdram_wburst;
   integer cyc = 0;
   always @(posedge clk) cyc <= cyc + 1;
 
-  reg  [1:0]  sdram_size = 2'd2;                     // 64 MB, the DE10 default shape
+  reg  [1:0]  sdram_size = 2'd2;
   wire        busy;
 
   reg         valid0 = 0, wr0 = 0;
@@ -63,8 +41,6 @@ module tb_pc9821_sdram_wburst;
   wire [1:0]  SDRAM_DQM;
   wire        nWE, nRAS, nCAS, nCS, CKE;
 
-  // The other three requesters stay silent: the arbiter skips an idle slot, so an empty port
-  // cannot be charged for the burst's timing.
   sdram #(
       .FREQ(FREQ),
       .FAST_GRADE(1'b1)
@@ -85,16 +61,12 @@ module tb_pc9821_sdram_wburst;
       .SDRAM_CKE(CKE)
   );
 
-  // The model checks tRP for real: T_RP/T_WR are the controller's
-  // derived values for this config (100 MHz, FAST_GRADE=1: ns_to_cycles(18) = 2 and
-  // ns_to_cycles(12) = 2), sourced from the JEDEC minima rather than fitted to the RTL.
+  // T_RP/T_WR from the JEDEC minima.
   sdram_chip_model #(.CAS(CAS), .T_RP(2), .T_WR(2), .FREQ_HZ(FREQ), .GRADE(6)) chip (
       .clk(clk), .DQ(DQ), .A(SDRAM_A), .BA(SDRAM_BA),
       .nRAS(nRAS), .nCAS(nCAS), .nWE(nWE), .nCS(nCS)
   );
 
-  // BankActivate on the pins: nRAS low, nCAS high, nWE high -- the same decode the controller's
-  // own CMD_BankActivate uses.
   integer acts = 0;
   reg     count_acts = 1'b0;
   always @(posedge clk) begin
@@ -110,7 +82,6 @@ module tb_pc9821_sdram_wburst;
     end
   endtask
 
-  // One single-word write, burst_cnt = 1: the shape every other caller in the design presents.
   task automatic wr_single(input [26:0] a, input [31:0] d, input [3:0] be);
     integer guard;
     begin
@@ -125,7 +96,6 @@ module tb_pc9821_sdram_wburst;
     end
   endtask
 
-  // The two-word burst: ONE request, word 0 on din0 and word 1 on din0_hi.
   task automatic wr_pair(input [26:0] a, input [31:0] d0, input [31:0] d1);
     integer guard;
     begin
@@ -156,9 +126,6 @@ module tb_pc9821_sdram_wburst;
     end
   endtask
 
-  // A multi-dword read burst: `n` dwords from `a`, one resp_valid beat per dword in column order
-  // and one burst_done at the end. The beats are sampled after each edge (#1) because they can
-  // land on consecutive cycles and a wait-then-read loop would count one of them twice.
   task automatic rd_burst(input [26:0] a, input [3:0] n, output [31:0] w [0:3],
                           output integer beats, output integer done_seen);
     integer guard; integer i;
@@ -199,8 +166,6 @@ module tb_pc9821_sdram_wburst;
     if (busy) fail("the controller never left init");
     repeat (40) @(posedge clk);
 
-    // ---- Check A: two SINGLE-word writes -- the pre-burst shape, two ACTs ----
-    // 0x2400 is inside one 1 KiB row (the row is 0x400 bytes and 0x2400 is a multiple of it).
     count_acts = 1'b0;
     @(negedge clk); count_acts = 1'b1; acts = 0;
     wr_single(27'h00_2400, 32'h1111_0000, 4'hF);
@@ -212,7 +177,6 @@ module tb_pc9821_sdram_wburst;
     if (got0 !== 32'h1111_0000) begin fail("single-word write 0 did not read back"); $display("     got %08x", got0); end
     if (got1 !== 32'h2222_0001) begin fail("single-word write 1 did not read back"); $display("     got %08x", got1); end
 
-    // ---- Check B: the SAME pair as ONE burst_cnt = 2 request, ONE ACT ----
     count_acts = 1'b0;
     @(negedge clk); count_acts = 1'b1; acts = 0;
     wr_pair(27'h00_2800, 32'hAAAA_1111, 32'hBBBB_2222);
@@ -228,7 +192,6 @@ module tb_pc9821_sdram_wburst;
       fail("burst word 1 (din0_hi) did not land at the NEXT column");
       $display("     got %08x want BBBB2222", got1);
     end
-    // The neighbouring columns must be untouched by a burst that overran its two words.
     rd_word(27'h00_2808, got0, lat);
     if (got0 !== 32'hDEAD_BEEF && got0 !== 32'h0000_0000 && got0 != 32'hAAAA_1111)
       $display("NOTE sdram_wburst: the column after the burst held %08x (not asserted: it was written by no one)", got0);
@@ -239,9 +202,6 @@ module tb_pc9821_sdram_wburst;
     if (acts_pair != 1)
       fail("the two-word burst did not issue exactly ONE ACT (the row must open once)");
 
-    // ---- Check C: a partial-byte write is NOT a burst ----
-    // burst_cnt = 2 with be != 4'hF must keep the read-modify-write behaviour: only the enabled
-    // byte changes and the other three keep the old word's content.
     wr_single(27'h00_2C00, 32'h1122_3344, 4'hF);
     wr_single(27'h00_2C00, 32'h0000_00AA, 4'h1);
     rd_word(27'h00_2C00, got0, lat);
@@ -250,16 +210,12 @@ module tb_pc9821_sdram_wburst;
       $display("     got %08x want 112233AA", got0);
     end
 
-    // ---- Check D: the burst keeps the row, so the following row is unaffected ----
     wr_pair(27'h00_3000, 32'h3333_4444, 32'h5555_6666);
-    rd_word(27'h00_3400, got0, lat);   // the next 2 KiB row's start (the row is 2 KiB here)
+    rd_word(27'h00_3400, got0, lat);
     rd_word(27'h00_3000, got1, lat);
     if (got1 !== 32'h3333_4444) fail("the burst's word 0 was lost");
     if (got0 === 32'h5555_6666) fail("the burst's word 1 wrapped into the next row");
 
-    // ---- Check E: a pair that CROSSES a row boundary is split, both halves in order ----
-    // XROW is the last dword of its 2 KiB row, so XROW+4 opens the next row: the burst must
-    // issue TWO ACTs, one per row, and still read back in column order.
     count_acts = 1'b0;
     @(negedge clk); count_acts = 1'b1; acts = 0;
     wr_pair(XROW, 32'hC0DE_1111, 32'hC0DE_2222);
@@ -278,7 +234,6 @@ module tb_pc9821_sdram_wburst;
     if (acts_pair != 2)
       fail("a row-crossing pair must issue exactly TWO ACTs, one per row");
 
-    // ---- Check F: a 4-dword READ burst across the same boundary, in order, two ACTs ----
     for (i = 0; i < 4; i = i + 1) wr_single(XROW + i*(27'h4), 32'h4444_0000 + i, 4'hF);
     count_acts = 1'b0;
     @(negedge clk); count_acts = 1'b1; acts = 0;
@@ -295,7 +250,6 @@ module tb_pc9821_sdram_wburst;
     if (acts_pair != 2)
       fail("a row-crossing read burst must issue exactly TWO ACTs, one per row");
 
-    // ---- Check G: the CONTROL -- the same burst inside one row issues ONE ACT ----
     for (i = 0; i < 4; i = i + 1) wr_single(27'h00_3800 + i*(27'h4), 32'h5555_0000 + i, 4'hF);
     count_acts = 1'b0;
     @(negedge clk); count_acts = 1'b1; acts = 0;
@@ -308,9 +262,6 @@ module tb_pc9821_sdram_wburst;
     if (acts_pair != 1)
       fail("an in-row read burst must issue exactly ONE ACT (the split must not fire)");
 
-    // ---- Check H: the split is not a ONE-SHOT -- the next crossing burst splits too ----
-    // Same shape one row lower. A controller that latched "the second row is open" for the first
-    // crossing burst and never re-armed it answers this one out of the wrong row.
     for (i = 0; i < 4; i = i + 1)
       wr_single(27'h00_2FFC + i*(27'h4), 32'h6666_0000 + i, 4'hF);
     count_acts = 1'b0;
@@ -328,12 +279,6 @@ module tb_pc9821_sdram_wburst;
 
     $display("NOTE sdram_wburst: the row-crossing pair and both row-crossing 4-dword read bursts issued 2 ACTs each; the in-row 4-dword read burst issued 1");
 
-    // ---- Check I: at the LAST row of a bank the next row is the next BANK's row 0 (F5) ----
-    // Everything above crosses an ordinary row boundary where row+1 happens to be right. At
-    // row 0x1FFF the "row field + 1" arithmetic wrapped 8191 back to row 0 of the SAME bank:
-    // the read burst's words 2-3 and the pair's word 1 silently aliased onto
-    // {bank 1, row 0} instead of carrying into bank 2. The poison below sits at the wrap
-    // target, so the pre-fix decode reads BAD0xxxx where F00Dxxxx was written.
     errors_at_last_row = errors;
     wr_single(POISON0, 32'hBAD0_0000, 4'hF);
     wr_single(POISON1, 32'hBAD0_0001, 4'hF);
@@ -356,8 +301,6 @@ module tb_pc9821_sdram_wburst;
     if (acts_pair != 2)
       fail("a LAST-ROW-crossing read burst must issue exactly TWO ACTs, one per row");
 
-    // The pair, split at the very last dword of the last row: word 1 must land at the NEXT
-    // BANK's column 0 -- and the wrap target must still hold its poison.
     wr_pair(LR_C511, 32'hF11E_1111, 32'hF11E_2222);
     rd_word(LR_C511, got0, lat);
     rd_word(NR_C0,   got1, lat);

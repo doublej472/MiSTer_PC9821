@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_EGC_SHIFT: drives the real pc9821_egc shifter directly, through a four-plane D1 model, and asserts every emitted word byte-by-byte against a port of NP2kai mem/memegc.c's shifter (egcshift, shiftinput_incw/decw, egcsftb_*/egcsftw_*): the 0x28F0 shake form, where the source read feeds the shifter and the write stores the ROP src, and the 0x0CF0 write-feed form, where NP2kai's EGCOPE_SHIFTW feeds from the CPU word. It sweeps the sft src_bit/dst_bit field, the bit-length register (0x4AE) at 1, 8, 16, 17 and 640 dots, the descending direction (sft bit 12), and master.lib's egc_shift_left_all and egc_shift_left register values. It is FAIL-FIRST: the deviations recorded against NP2kai - the re-arm's un-cleared stack, the whole-byte src_bit/dst_bit difference sft_moved ignores, and the missing descending dnr window - make it fail, one named MISMATCH line per unit. Section 6 is a regression: a NO-ARM-AFTER-RESET store must be bit-correct (NP2kai's egc_reset arms remain = 16, so the first post-reset produce masks 0xFFFF and not 0x0080). Section 7 is the F2 regression: the MISALIGNED 16-bit split (be = 0110) is memegc_wr16/rd16 at an ODD address - two byte operations run HIGH-byte-first when sft bit 12 is set - driven in both feeding shapes (the 0x28F0 read-feed blit and the 0x0CF0 write feed), against the same NP2kai port with the byte feed (EGCOPE_SHIFTB / shiftinput_byte / egcsftb_*0).
+// TB_PC9821_EGC_SHIFT: drives the real pc9821_egc shifter directly, through a four-plane D1 model, and asserts every emitted word byte-by-byte against a port of NP2kai mem/memegc.c's shifter (egcshift, shiftinput_incw/decw, egcsftb_*/egcsftw_*): the 0x28F0 shake form, where the source read feeds the shifter and the write stores the ROP src, and the 0x0CF0 write-feed form, where NP2kai's EGCOPE_SHIFTW feeds from the CPU word. It sweeps the sft src_bit/dst_bit field, the bit-length register (0x4AE) at 1, 8, 16, 17 and 640 dots, the descending direction (sft bit 12), and master.lib's egc_shift_left_all and egc_shift_left register values. It is FAIL-FIRST: the deviations recorded against NP2kai - the re-arm's un-cleared stack, the whole-byte src_bit/dst_bit difference sft_moved ignores, and the missing descending dnr window - make it fail, one named MISMATCH line per unit. Section 6 is a regression: a NO-ARM-AFTER-RESET store must be bit-correct (NP2kai's egc_reset arms remain = 16, so the first post-reset produce masks 0xFFFF and not 0x0080). Section 7 is the F2 regression: the MISALIGNED 16-bit split (be = 0110) is memegc_wr16/rd16 at an ODD address - two byte operations run HIGH-byte-first when sft bit 12 is set - driven in both feeding shapes (the 0x28F0 read-feed blit and the 0x0CF0 write feed), against the same NP2kai port with the byte feed (EGCOPE_SHIFTB / shiftinput_byte / egcsftb_*0). Section 9 fires the shifter re-arm (0x4AC/0x4AE, reg_shift_we) MID-OP, 0..9 clocks after a posted 0x0CF0 write's accept, and asserts every destination word by value against NP2kai's atomic order (egc_opew completes the unit in flight under the old arm, then the port handler's egcshift() re-arms, io/egc.c cases 0x0c-0x0f), with a coverage check that the pulses landed in S_FEED, S_STEP_LO, S_STEP_HI, the plane loop and the write pass; pc9821_egc's produce-stability fence trips on a re-arm applied inside the produce. Sections 3, 7 and 8 (the descending direction, and a byte produce at dstbit 9-15 that NP2kai gates forever because its (UINT)(8 - dstbit) wraps) are NP2kai-only rows: their expected values come from that NP2kai port alone, with no Xe10 capture behind them.
 module tb_pc9821_egc_shift;
   reg clk = 0;
   always #5 clk = ~clk;
@@ -54,10 +54,7 @@ module tb_pc9821_egc_shift;
       .cl_rdata(cl_rdata), .cl_done(cl_done)
   );
 
-  // ==== D1 MODEL: four byte planes indexed by {page, column} ====
-  // One D1 column is one byte of every plane at cl_addr. A read request is the run
-  // [first .. last] the request's byte enables cover, answered one cl_done per column;
-  // a write is one column per request, or two when cl_burst carries cl_wdata2.
+
   reg [7:0] mem [0:3][0:65535];
 
   reg  [1:0]  mst    = 2'd0;
@@ -116,10 +113,7 @@ module tb_pc9821_egc_shift;
     end
   end
 
-  // ==== NP2KAI REFERENCE (mem/memegc.c): the shifter, ported for plane 0 ====
-  // The four planes carry identical bytes in every case here, so one plane's byte
-  // stream models them all. nbuf[n_inptr + 4p] is plane p's byte, so plane 0 is at
-  // n_inptr + 0/+1; the counter's byte stream is the only state that can diverge.
+  // NP2kai mem/memegc.c shifter, ported for plane 0 (the four planes carry identical bytes).
   reg  [7:0] nbuf [0:NBUF-1];
   integer n_inptr, n_outptr, n_remain, n_func, n_stack;
   integer n_srcbit, n_dstbit, n_sft8bitl, n_sft8bitr;
@@ -133,8 +127,7 @@ module tb_pc9821_egc_shift;
     end
   endfunction
 
-  // bytemask_u0[start][len-1]: start is the destination bit address, len the run length.
-  // NP2kai indexes it as dstbit + (len-1)*8, i.e. row = len-1, column = start.
+  // NP2kai indexes bytemask_u0 as dstbit + (len-1)*8.
   function [7:0] bm_u0(input integer start, input integer len1);
     begin
       bm_u0 = (8'hFF << (7 - len1)) >> start;
@@ -167,7 +160,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // egcsftb_*_sub: one output byte's mask and data.
+
   task automatic n_sub_upn(input integer ext);
     begin
       if (n_dstbit >= 8) begin n_dstbit -= 8; n_srcmask[ext] = 0; end
@@ -300,7 +293,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // egcsftw_*0: the stack gate, the two-byte produce and the re-arm.
+
   task automatic n_gate(input integer room);
     begin
       n_srcmask[0] = 0; n_srcmask[1] = 0;
@@ -392,8 +385,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // shiftinput_incw: the WORD feed's stack arithmetic and the feed's value, which the
-  // caller has already written at n_inptr (lo) and n_inptr+1 (hi).
+
   task automatic n_incw(input integer lo, input integer hi);
     begin
       n_inptr = n_inptr + 2;
@@ -446,10 +438,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // egcsftb_*0 (mem/memegc.c:372-570): the byte produce's stack gate, its stack spend
-  // and the bit-length re-arm around the _sub above. The gate's `(UINT)(8 - egc.dstbit)`
-  // wraps negative for dstbit 9..15 (a faithful NP2kai quirk), so a
-  // produce there is gated forever and only dstbit == 8 reaches the _sub's early return.
+  // egcsftb_*0 (mem/memegc.c:372-570): the gate `(UINT)(8 - egc.dstbit)` wraps for dstbit 9..15 (NP2kai quirk).
   task automatic n_b0(input integer ext);
     begin
       if ((n_dstbit > 8) || (n_stack < (8 - n_dstbit))) n_srcmask[ext] = 0;
@@ -465,8 +454,7 @@ module tb_pc9821_egc_shift;
   endtask
 
   // EGCOPE_SHIFTB + shiftinput_byte (mem/memegc.c:590-609, :639-648): the byte feed.
-  // The value lands at inptr in BOTH directions (the direction moves inptr after), and
-  // the produce is one egcsftb_*0 for ext = addr & 1.
+
   task automatic n_feed_byte(input integer ext, input [7:0] val);
     begin
       nbuf[n_inptr] = val;
@@ -481,9 +469,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // The reference side of one MISALIGNED word: memegc_wr16/rd16 at
-  // an ODD address is two byte operations, run HIGH-byte-first when sft bit 12 is set
-  // (memegc.c:1379-1413) - so the hi byte (ext 0, at addr+1) feeds first descending.
+  // memegc_wr16/rd16 at an odd address run HIGH-byte-first when sft bit 12 is set (memegc.c:1379-1413).
   task automatic n_feed_odd(input [15:0] val);
     begin
       if (!n_sft_d[12]) begin
@@ -521,10 +507,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // Each case starts from NP2kai's egc_reset(): the whole EGC struct is zeroed (state,
-  // the shifter and its 4096-byte buffer), then the arm above runs. Without a per-case
-  // reset the RTL's `sreg` and the reference's buffer would both carry the previous
-  // case's bytes, and a mismatch there would be the harness's, not the RTL's.
+  // Each case starts from NP2kai's egc_reset().
   task automatic reset_case;
     integer b;
     begin
@@ -542,10 +525,6 @@ module tb_pc9821_egc_shift;
       cpu_page = 1'b0; cpu_offset = off; cpu_plane = pl;
       cpu_be = off[1] ? 4'b1100 : 4'b0011; cpu_write = 1'b0; cpu_valid = 1'b1;
       while (!cpu_ready) @(negedge clk);
-      // Released at the ready edge (z486's shape, src/z486/bus_unit.sv:348-350 `ext_valid_r <= 1'b0`),
-      // before the pipelined produce's response cycle - held into it, the S_IDLE accept
-      // takes the request twice. Read values are unchanged (EGCREAD.CSV / the machine vectors).
-      // The negedge below is the old release's own wait, kept so the +1 stays in the cadence.
       cpu_valid = 1'b0; cpu_be = 4'b0;
       while (!cpu_resp_valid) @(negedge clk);
       #1 data = off[1] ? cpu_dout[31:16] : cpu_dout[15:0];
@@ -568,9 +547,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // A MISALIGNED 16-bit access at `off` (off & 3 == 1): ONE cycle with be = 0110, the
-  // operand's lo byte at lane 1 and its hi byte at lane 2 (calc_be's word at an odd
-  // lane, z486_pkg.sv:1169).
+  // calc_be's word at an odd lane: z486_pkg.sv:1205 `calc_be(`.
   task automatic cpu_write_odd(input [14:0] off, input [1:0] pl, input [15:0] data);
     begin
       @(negedge clk);
@@ -591,8 +568,7 @@ module tb_pc9821_egc_shift;
       cpu_page = 1'b0; cpu_offset = off & 15'h7FFC; cpu_plane = pl;
       cpu_be = 4'b0110; cpu_write = 1'b0; cpu_valid = 1'b1;
       while (!cpu_ready) @(negedge clk);
-      // Released at the ready edge, before the pipelined produce's response cycle (see cpu_read_word);
-      // the negedge below is the old release's own wait, kept so the +1 stays in the cadence.
+
       cpu_valid = 1'b0; cpu_be = 4'b0;
       while (!cpu_resp_valid) @(negedge clk);
       #1 data = cpu_dout[23:8];
@@ -601,7 +577,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // A single-byte access at `off` (its lane is off[1:0] within the dword, ext = off & 1).
+
   task automatic cpu_write_byte(input [14:0] off, input [1:0] pl, input [7:0] data);
     begin
       @(negedge clk);
@@ -623,8 +599,7 @@ module tb_pc9821_egc_shift;
       cpu_be = 4'b0001 << off[1:0];
       cpu_write = 1'b0; cpu_valid = 1'b1;
       while (!cpu_ready) @(negedge clk);
-      // Released at the ready edge, before the pipelined produce's response cycle (see cpu_read_word);
-      // the negedge below is the old release's own wait, kept so the +1 stays in the cadence.
+
       cpu_valid = 1'b0; cpu_be = 4'b0;
       while (!cpu_resp_valid) @(negedge clk);
       #1 data = cpu_dout[{off[1:0], 3'b000} +: 8];
@@ -633,7 +608,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // Fill every plane's row at `base` with a deterministic, position-dependent pattern.
+
   task automatic fill_row(input [14:0] base, input integer words);
     integer n;
     begin
@@ -673,9 +648,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // One 0x28F0 shake case: read the source row, feed the reference (NP2kai egc_readword's
-  // COMPAREREAD feed + egcsftb/egcsftw), write the emitted word, and compare every
-  // destination byte to the reference's sdata & srcmask.
+
   task automatic run_case(input [15:0] sft, input [15:0] leng,
                           input [8*120-1:0] title);
     integer n, bad;
@@ -686,7 +659,7 @@ module tb_pc9821_egc_shift;
       dst_base = 15'h2000 + case_no * 15'h0020;
       case_no = case_no + 1;
       bad = 0;
-      reg_ope = 16'h28F0;        // COMPAREREAD | WS_ROP | ROP 0xF0 (src)
+      reg_ope = 16'h28F0;
       reset_case;
       arm(sft, leng);
       clear_row(dst_base, 12);
@@ -711,9 +684,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // One 0x0CF0 write-feed case: WS_ROP | SHIFT_CPU | ROP 0xF0. NP2kai's EGCOPE_SHIFTW
-  // writes the CPU word at inptr and runs shiftinput_incw/decw, so this WRITE both feeds
-  // the shifter and stores its output.
+  // NP2kai's EGCOPE_SHIFTW writes the CPU word at inptr and runs shiftinput_incw/decw.
   task automatic run_writefeed(input [15:0] sft, input [15:0] leng,
                                input [8*120-1:0] title);
     integer n, bad;
@@ -724,7 +695,7 @@ module tb_pc9821_egc_shift;
       dst_base = 15'h2000 + case_no * 15'h0020;
       case_no = case_no + 1;
       bad = 0;
-      reg_ope = 16'h0CF0;        // WS_ROP | SHIFT_CPU | ROP 0xF0 (src)
+      reg_ope = 16'h0CF0;
       reset_case;
       arm(sft, leng);
       clear_row(dst_base, 12);
@@ -749,12 +720,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // One NO-ARM-AFTER-RESET store: NP2kai's egc_reset ends in
-  // egcshift() at leng 0x000F (io/egc.c:69-80), so the shifter's first post-reset
-  // produce has the FULL 16-dot bit length and masks the first word store 0xFFFF. A
-  // guest that stores before its first 0x4AC/0x4AE write (a plain WS_CPU copy) must
-  // therefore get a bit-exact store; with the RTL's old reset remain of 1 the first
-  // store was masked 0x0080 and 15 of its 16 bits never landed.
+  // NP2kai's egc_reset ends in egcshift() at leng 0x000F (io/egc.c:69-80): the first post-reset store is masked 0xFFFF.
   task automatic run_noarm(input [8*120-1:0] title);
     integer n, bad;
     reg [7:0] wlo, whi;
@@ -764,10 +730,9 @@ module tb_pc9821_egc_shift;
       dst_base = 15'h2000 + case_no * 15'h0020;
       case_no = case_no + 1;
       bad = 0;
-      reg_ope = 16'h0000;        // WS_CPU: the store is the CPU word through srcmask
+      reg_ope = 16'h0000;
       reset_case;
-      // The power-up register image (io/egc.c's egc_reset) and the reset arm, modelled
-      // WITHOUT the DUT's 0x4AC/0x4AE arm pulse.
+
       reg_sft = 16'h0000; reg_leng = 16'h000F;
       n_sft_d = 16'h0000; n_leng_d = 16'h000F;
       n_egcshift;
@@ -800,11 +765,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // One BYTE BLIT: each iteration is a
-  // single-byte READ feeding one egcsftb_*0 produce and a single-byte write of the ROP
-  // src. A DESCENDING byte produce must read the ring at the FIRST step's position -
-  // egcsftb_dnl_sub does outptr-- and THEN reads outptr[1]/outptr[0] (mem/memegc.c:
-  // 331-369), i.e. (pre, pre-1), not the second step's slot. All four lanes.
+  // egcsftb_dnl_sub does outptr-- and THEN reads outptr[1]/outptr[0] (mem/memegc.c:331-369).
   task automatic run_byte_blit(input [15:0] sft, input [15:0] leng,
                                input [8*120-1:0] title);
     integer k, bad;
@@ -814,18 +775,13 @@ module tb_pc9821_egc_shift;
       dst_base = 15'h2000 + case_no * 15'h0020;
       case_no = case_no + 1;
       bad = 0;
-      reg_ope = 16'h28F0;        // COMPAREREAD | WS_ROP | ROP 0xF0 (src)
+      reg_ope = 16'h28F0;
       reset_case;
       arm(sft, leng);
       clear_row(dst_base, 12);
       for (k = 0; k < 8; k = k + 1) begin
         cpu_read_byte(15'h1600 + k[14:0], 2'd0, rb);
-        // The MODEL is fed the row's own byte: the DUT's return here is NOT the raw plane byte.
-        // This case's ope (0x28F0) has bit 13 set, which on the machine is the colour-key COMPARE
-        // and only a mask when 0x4A2 names FG/BG (docs/probes/egc-conformance; pc9821_egc.sv's
-        // ope_cmprd). With 0x4A2 = 0x00FF (this bench) the return is the shifter's own output,
-        // so a model fed from it would shift an already-shifted byte - NP2kai's `mem[addr]` for
-        // this bit is what the old feeding assumed.
+        // Bit 13 of ope 0x28F0 is the colour-key compare on the machine, a mask only when 0x4A2 names FG/BG (docs/probes/egc-conformance); the model is fed the row's own byte.
         n_feed_byte(k & 1, mem[0][15'h1600 + k]);
         cpu_write_byte(dst_base + k[14:0], 2'd0, rb);
         units_checked = units_checked + 1;
@@ -851,10 +807,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // One MISALIGNED-WORD BLIT, the 0x28F0 read-feed form: each
-  // iteration is a be = 0110 READ feeding the shifter with memegc_rd16's two byte
-  // operations (HIGH-byte-first when descending) followed by a be = 0110 write of the
-  // ROP src per byte unit. Six misaligned words per case.
+
   task automatic run_odd_blit(input [15:0] sft, input [15:0] leng,
                               input [8*120-1:0] title);
     integer k, bad;
@@ -865,7 +818,7 @@ module tb_pc9821_egc_shift;
       dst_base = 15'h2000 + case_no * 15'h0020;
       case_no = case_no + 1;
       bad = 0;
-      reg_ope = 16'h28F0;        // COMPAREREAD | WS_ROP | ROP 0xF0 (src)
+      reg_ope = 16'h28F0;
       reset_case;
       arm(sft, leng);
       clear_row(dst_base, 12);
@@ -876,8 +829,8 @@ module tb_pc9821_egc_shift;
         d = dst_base + 4 * k + 1;
         cpu_write_odd(d, 2'd0, rw);
         units_checked = units_checked + 2;
-        blo = n_sdata[1] & n_srcmask[1];          // the byte at the odd address
-        bhi = n_sdata[0] & n_srcmask[0];          // its high neighbour
+        blo = n_sdata[1] & n_srcmask[1];
+        bhi = n_sdata[0] & n_srcmask[0];
         want = {bhi, blo};
         got  = {mem[0][d + 1], mem[0][d]};
         if (got !== want) begin
@@ -900,9 +853,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // One MISALIGNED-WORD WRITE FEED, the 0x0CF0 form: each be = 0110
-  // store feeds the CPU bytes through memegc_wr16's two byte operations (HIGH-byte-first
-  // when descending) and stores the ROP src per byte unit.
+
   task automatic run_odd_writefeed(input [15:0] sft, input [15:0] leng,
                                    input [8*120-1:0] title);
     integer k, bad;
@@ -913,7 +864,7 @@ module tb_pc9821_egc_shift;
       dst_base = 15'h2000 + case_no * 15'h0020;
       case_no = case_no + 1;
       bad = 0;
-      reg_ope = 16'h0CF0;        // WS_ROP | SHIFT_CPU | ROP 0xF0 (src)
+      reg_ope = 16'h0CF0;
       reset_case;
       arm(sft, leng);
       clear_row(dst_base, 12);
@@ -947,14 +898,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // One STACK-PEAK case (research-res-egc): the shifter bookkeeping was narrowed to a
-  // 6-bit stack, whose reachable peak is 32 -- two gated byte feeds climb 0 -> 8 -> 16
-  // (dstbit 9 makes the byte produce gate `stack < (8 - dstbit)` wrap huge, so each adds
-  // its 8 bits without spending) and a following word feed with srcbit 0 adds 16 at the
-  // 16-threshold, so stack_fed reaches 32 exactly. The narrowed width must hold that
-  // without wrap; the word's output is compared against the same NP2kai reference (integer
-  // stack, so it can never wrap). The arm's leng 0x0FFF also loads remain = 4096, the
-  // 13-bit remain peak.
+
   task automatic run_stack_peak(input [8*120-1:0] title);
     integer bad;
     reg [7:0] blo, bhi;
@@ -964,14 +908,13 @@ module tb_pc9821_egc_shift;
       dst_base = 15'h2000 + case_no * 15'h0020;
       case_no = case_no + 1;
       bad = 0;
-      reg_ope = 16'h0CF0;   // WS_ROP | SHIFT_CPU | ROP 0xF0: both byte and word feeds store the ROP src
+      reg_ope = 16'h0CF0;
       reset_case;
-      arm(16'h0090, 16'h0FFF);   // dstbit 9, srcbit 0, remain 4096
+      arm(16'h0090, 16'h0FFF);
       clear_row(dst_base, 12);
       cpu_write_byte(dst_base + 0, 2'd0, 8'hA1); n_feed_byte(0, 8'hA1);
       cpu_write_byte(dst_base + 1, 2'd0, 8'hB2); n_feed_byte(1, 8'hB2);
-      // The gated byte produce emits srcmask 0, so its two stores must leave the cleared
-      // destination bytes untouched.
+
       if (mem[0][dst_base + 0] !== 8'h00 || mem[0][dst_base + 1] !== 8'h00) begin
         bad = bad + 1; case_mismatch = case_mismatch + 1;
         $display("MISMATCH %0s: gated byte feed wrote %02x/%02x want 00/00",
@@ -1002,6 +945,73 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
+  // NP2kai's EGC op is atomic (egc_opew inside the memory write); the port handler runs egcshift() afterwards (io/egc.c cases 0x0c-0x0f).
+  integer midop_states = 0;
+  task automatic run_midop_rearm(input [15:0] sft_a, input [15:0] leng_a,
+                                 input [15:0] sft_b, input [15:0] leng_b,
+                                 input integer k, input integer dly,
+                                 input [8*120-1:0] title);
+    integer n, d, bad;
+    reg [7:0] wlo, whi;
+    reg [15:0] srcw, got, want;
+    reg [14:0] dst_base, off;
+    begin
+      dst_base = 15'h2000 + case_no * 15'h0020;
+      case_no = case_no + 1;
+      bad = 0;
+      reg_ope = 16'h0CF0;
+      reset_case;
+      arm(sft_a, leng_a);
+      clear_row(dst_base, 12);
+      for (n = 0; n < 12; n = n + 1) begin
+        srcw = {mem[0][15'h1200 + 2 * n + 1], mem[0][15'h1200 + 2 * n]};
+        off  = dst_base + 2 * n;
+        @(negedge clk);
+        cpu_page = 1'b0; cpu_offset = off; cpu_plane = 2'd0;
+        cpu_din = off[1] ? {srcw, 16'h0000} : {16'h0000, srcw};
+        cpu_be = off[1] ? 4'b1100 : 4'b0011;
+        cpu_write = 1'b1; cpu_valid = 1'b1;
+        while (!cpu_ready) @(negedge clk);
+        n_feed_write(srcw[7:0], srcw[15:8]);
+        if (n == k) begin
+
+          cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'b0;
+          for (d = 0; d < dly; d = d + 1) @(negedge clk);
+          midop_states = midop_states | (1 << dut.state);
+          reg_sft = sft_b; reg_leng = leng_b; reg_shift_we = 1'b1;
+          @(negedge clk);
+          reg_shift_we = 1'b0;
+          n_sft_d = sft_b; n_leng_d = leng_b;
+          n_egcshift;
+        end else begin
+          @(negedge clk);
+          cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'b0;
+        end
+        while (dut.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+        units_checked = units_checked + 1;
+        wlo = n_sdata[0] & n_srcmask[0];
+        whi = n_sdata[1] & n_srcmask[1];
+        want = {whi, wlo};
+        got  = {mem[0][dst_base + 2 * n + 1], mem[0][dst_base + 2 * n]};
+        if (got !== want) begin
+          bad = bad + 1; case_mismatch = case_mismatch + 1;
+          $display("MISMATCH %0s: A=%04x/%04x B=%04x/%04x re-arm after unit %0d +%0d clk: unit %0d src=%04x got=%04x want=%04x",
+                   title, sft_a, leng_a, sft_b, leng_b, k, dly, n, srcw, got, want);
+        end
+      end
+      cases_run = cases_run + 1;
+      if (bad == 0)
+        $display("PASS %0s (A=%04x B=%04x, unit %0d +%0d clk): 12/12 destination words match NP2kai",
+                 title, sft_a, sft_b, k, dly);
+      else begin
+        cases_failed = cases_failed + 1;
+        $display("FAIL %0s (A=%04x B=%04x, unit %0d +%0d clk): %0d/12 destination words differ from NP2kai",
+                 title, sft_a, sft_b, k, dly, bad);
+      end
+      reg_ope = 16'h28F0;
+    end
+  endtask
+
   initial begin : run
     integer si, li, ci;
     reg [15:0] lengs [0:4];
@@ -1013,28 +1023,24 @@ module tb_pc9821_egc_shift;
     reset = 0;
     repeat (2) @(posedge clk);
 
-    // The source rows every case reads; one for the shake feed, one for the write feed,
-    // one for the misaligned-word blit, one for the byte blit.
+
     fill_row(15'h1000, 12);
     fill_row(15'h1200, 12);
     fill_row(15'h1400, 12);
     fill_row(15'h1600, 12);
 
-    // 0x4AE is a dot count, so NP2kai's remain = LOW12(leng) + 1.
-    lengs[0] = 16'h000F;   // 16 dots
-    lengs[1] = 16'h0007;   // 8 dots
-    lengs[2] = 16'h0000;   // 1 dot
-    lengs[3] = 16'h0010;   // 17 dots
-    lengs[4] = 16'h027F;   // 640 dots
+    // 0x4AE is a dot count: NP2kai remain = LOW12(leng) + 1.
+    lengs[0] = 16'h000F;
+    lengs[1] = 16'h0007;
+    lengs[2] = 16'h0000;
+    lengs[3] = 16'h0010;
+    lengs[4] = 16'h027F;
     srcs[0] = 16'h0; srcs[1] = 16'h1; srcs[2] = 16'h2; srcs[3] = 16'h8; srcs[4] = 16'hF;
     dsts[0] = 16'h0; dsts[1] = 16'h1; dsts[2] = 16'h2; dsts[3] = 16'h8; dsts[4] = 16'hF;
 
-    // ============================================================
+
     $display("== egc_shift section 1: the shift magnitude (sft low nibble 0/8 and the 16-dot length) ==");
-    // ============================================================
-    // sft = 0x0000 is no sub-byte shift; 0x0008 is the one-byte boundary case that
-    // master.lib's egc_shift_left_all(8) writes; 0x0010 moves the destination bit
-    // address alone. Each is run across the bit-length register's variants.
+
     run_case(16'h0000, 16'h000F, "shift 0, 16-dot length");
     run_case(16'h0000, 16'h0007, "shift 0, 8-dot length");
     run_case(16'h0000, 16'h0000, "shift 0, 1-dot length");
@@ -1048,29 +1054,27 @@ module tb_pc9821_egc_shift;
     run_case(16'h0010, 16'h000F, "1-dot shift (src 0, dst 1), 16-dot length");
     run_case(16'h0010, 16'h027F, "1-dot shift (src 0, dst 1), 640 dots");
 
-    // ============================================================
+
     $display("== egc_shift section 2: the sub-byte sweep (src_bit x dst_bit) ==");
-    // ============================================================
-    // src_bit and dst_bit each 0..15; the byte-relative parts (bits 2:0) select the
-    // NP2kai sub function and the whole-byte part (bit 3) is the pointer offset.
+
     for (si = 0; si < 5; si = si + 1)
       for (li = 0; li < 5; li = li + 1) begin
         run_case(srcs[si] | (dsts[li] << 4), 16'h000F, "sub-byte sweep, 16-dot length");
         run_case(srcs[si] | (dsts[li] << 4), 16'h027F, "sub-byte sweep, 640-dot length");
       end
 
-    // ============================================================
+
     $display("== egc_shift section 3: the descending direction (master.lib's or 0x1000) ==");
-    // ============================================================
+
     for (si = 0; si < 5; si = si + 1)
       for (li = 0; li < 5; li = li + 1) begin
         run_case(16'h1000 | srcs[si] | (dsts[li] << 4), 16'h000F, "descending sweep, 16-dot length");
         run_case(16'h1000 | srcs[si] | (dsts[li] << 4), 16'h027F, "descending sweep, 640-dot length");
       end
 
-    // ============================================================
+
     $display("== egc_shift section 4: master.lib's own forms ==");
-    // ============================================================
+
     // egc_shift_left_all(dots): 0x4AC = dots & 0xF, 0x4AE = 639 - dots, dir = 0.
     for (ci = 0; ci < 5; ci = ci + 1) begin
       integer dots;
@@ -1081,26 +1085,23 @@ module tb_pc9821_egc_shift;
     run_case(16'h0002, 16'h0140, "egc_shift_left, x1=0x02 dots=0x02");
     run_case(16'h000E, 16'h0140, "egc_shift_left, dst 0x0E src 0x00");
 
-    // ============================================================
+
     $display("== egc_shift section 5: the 0x0CF0 write feed (EGCOPE_SHIFTW) ==");
-    // ============================================================
+
     for (li = 0; li < 4; li = li + 1) begin
       run_writefeed(16'h0002, lengs[li], "write feed, src 2 dst 0");
       run_writefeed(16'h1002, lengs[li], "write feed, descending src 2 dst 0");
       run_writefeed(16'h0008, lengs[li], "write feed, src bit 8");
     end
 
-    // ============================================================
+
     $display("== egc_shift section 6: the no-arm-after-reset store ==");
-    // ============================================================
+
     run_noarm("no-arm-after-reset WS_CPU store");
 
-    // ============================================================
+
     $display("== egc_shift section 7: the misaligned 16-bit split ==");
-    // ============================================================
-    // be = 0110 is memegc_wr16/rd16 at an ODD address: two byte operations, run
-    // HIGH-byte-first when sft bit 12 is set. Ascending controls and the
-    // descending shapes, in both feeding forms.
+
     run_odd_blit(16'h0002, 16'h000F, "misaligned blit, ascending src 2 dst 0");
     run_odd_blit(16'h000A, 16'h003F, "misaligned blit, ascending srcbit 10");
     run_odd_blit(16'h1002, 16'h000F, "misaligned blit, descending src 2 dst 0");
@@ -1109,25 +1110,38 @@ module tb_pc9821_egc_shift;
     run_odd_writefeed(16'h000A, 16'h003F, "misaligned write feed, ascending srcbit 10");
     run_odd_writefeed(16'h1002, 16'h000F, "misaligned write feed, descending src 2 dst 0");
     run_odd_writefeed(16'h100A, 16'h003F, "misaligned write feed, descending srcbit 10");
-    // The plain byte blit: the same produce path without the odd split, by value.
+
     run_byte_blit(16'h0002, 16'h000F, "byte blit, ascending src 2 dst 0");
     run_byte_blit(16'h000A, 16'h003F, "byte blit, ascending srcbit 10");
     run_byte_blit(16'h1002, 16'h000F, "byte blit, descending src 2 dst 0");
     run_byte_blit(16'h100A, 16'h003F, "byte blit, descending srcbit 10");
 
-    // ============================================================
+
     $display("== egc_shift section 8: the narrowed bookkeeping's boundaries (research-res-egc) ==");
-    // ============================================================
-    // remain = LOW12(leng) + 1 peaks at 4096 (leng 0x0FFF); the 13-bit remain must hold it.
+
     run_case(16'h0000, 16'h0FFF, "remain max 4096, shift 0");
     run_case(16'h0010, 16'h0FFF, "remain max 4096, 1-dot shift (src 0, dst 1)");
     run_case(16'h1002, 16'h0FFF, "remain max 4096, descending src 2 dst 0");
-    // A byte feed at dstbit 9 is gated forever (the wrap), so a run of byte blits climbs
-    // the 6-bit stack 0 -> 8 -> 16 -> 24 and gates the feed at the fourth.
+
     run_byte_blit(16'h0090, 16'h0FFF, "stack-gated byte blit (dstbit 9)");
-    // The stack's transient peak: two gated byte feeds (stack 16) then a word feed that
-    // adds 16 (stack_fed 32), with remain 4096 loaded by the same arm.
+
     run_stack_peak("stack peak 32 + remain 4096");
+
+
+    $display("== egc_shift section 9: the 0x4AC/0x4AE re-arm arriving mid-op ==");
+
+    for (ci = 0; ci < 10; ci = ci + 1) begin
+      run_midop_rearm(16'h0002, 16'h027F, 16'h0010, 16'h0007, 4, ci, "mid-op re-arm, ascending to ascending");
+      run_midop_rearm(16'h1002, 16'h027F, 16'h0003, 16'h000F, 5, ci, "mid-op re-arm, descending to ascending");
+      run_midop_rearm(16'h0000, 16'h0010, 16'h1010, 16'h027F, 3, ci, "mid-op re-arm, ascending to descending");
+    end
+
+    if ((midop_states & (1 << pc9821_egc_pkg::EGC_FEED))    == 0) fail("section 9: no re-arm landed in S_FEED");
+    if ((midop_states & (1 << pc9821_egc_pkg::EGC_STEP_LO)) == 0) fail("section 9: no re-arm landed in S_STEP_LO");
+    if ((midop_states & (1 << pc9821_egc_pkg::EGC_STEP_HI)) == 0) fail("section 9: no re-arm landed in S_STEP_HI");
+    if ((midop_states & (1 << pc9821_egc_pkg::EGC_COMMIT))  == 0) fail("section 9: no re-arm landed in the plane loop");
+    if ((midop_states & (1 << pc9821_egc_pkg::EGC_WR))      == 0) fail("section 9: no re-arm landed in the write pass");
+    $display("NOTE egc_shift section 9: re-arm states covered mask %04x", midop_states);
 
     // ==== VERDICT ====
     $display("NOTE egc_shift: %0d cases, %0d mismatched units of %0d checked, %0d cases with a mismatch",

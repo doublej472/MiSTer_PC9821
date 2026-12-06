@@ -2,33 +2,14 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GVRAM_BANDWIDTH: measures, on the REAL pc9821_gvram datapath over its block-RAM array (no SDRAM controller: the scanout reads its own port), the two bandwidths the flicker and the intro slowdown were made of - the CPU plane-window WRITE path (a stream of DWORD stores) and the scanout's 80-column line fetch, both alone and with the write stream saturating the CPU port - and reports each as an effective MB/s plus the worst-case line-fetch time against the 2014 clk_sys raster-line budget (reported, not asserted, beyond completion). It ASSERTS that every line under a saturating CPU write stream fetches all 80 columns inside its budget (counted on the scanout's fetch strobe), and that the ping-pong display swap only ever follows a COMPLETE fetch (a window too short to fetch the line holds the previous one instead of blending it) and resumes once a line fits its window. It does not read the fetched line data back (tb_pc9821_gvram and tb_pc9821_gvram_coherence do).
-//
-// WHY THIS EXISTS. The GVRAM once lived on SDRAM, where the CPU's plane accesses and the
-// scanout's line fetch competed for one controller. The two defects this bench was written
-// against are the intro running slow (the write path's per-access cost) and the sprites
-// flickering when many objects are on screen (the scanout's line fetch losing its deadline to
-// the write stream). The GVRAM is block RAM again (pc9821_gvram_mem, the scanout on its own
-// port), so this bench drives the real pc9821_gvram_dut with no SDRAM controller behind it.
-//
-// The 2014 clk_sys line budget is the machine's
-// own: 848 dots x 440 lines at the 21.0526 MHz dot clock is a 24.825 kHz line rate, 40.28 us.
-//
-// The bench ASSERTS the two defects it exists for are FIXED - the scanout fetches all 80 columns
-// of a line inside the line budget under a saturating CPU write stream, and the ping-pong display swap
-// only ever follows a COMPLETE fetch - and it REPORTS the write MB/s and the worst line-fetch
-// time without gating on the write path, which is still 3.6x the machine's and is not this
-// lane's lever.
 
 `default_nettype none
 
 module tb_pc9821_gvram_bandwidth;
-  // The built configuration: clk_sys = 50 MHz, the controller on the same clock.
   localparam integer FREQ     = 50_000_000;
   localparam integer CYCLE_NS = 20;
   localparam [31:0]  GVRAM_BASE = 32'h0300_0000;
 
-  // The raster line budget in clk_sys cycles (pc9821_gdc_text: 848 dots/line at 21.0526 MHz,
-  // 440 lines/frame at 56.42 Hz -> 40.28 us).
   localparam integer LINE_BUDGET = 2014;
   localparam integer LINE_COLS   = 80;
 
@@ -40,7 +21,6 @@ module tb_pc9821_gvram_bandwidth;
   always @(posedge clk) cyc <= cyc + 1;
 
   // ==== DUT ====
-  // The real GVRAM datapath, its client port and its two SDRAM requesters.
   reg        access_page = 1'b0;
   reg  [1:0] win_plane = 2'd0;
   reg [14:0] win_offset = 15'd0;
@@ -68,8 +48,6 @@ module tb_pc9821_gvram_bandwidth;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
 
-
-
   pc9821_gvram_dut dut (
       .clk(clk), .reset(reset),
       .access_page(access_page),
@@ -89,19 +67,10 @@ module tb_pc9821_gvram_bandwidth;
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
-
-  
-
   // ==== STIMULUS ====
-  // The CPU's write stream: cpu_valid held high so the client port is always asking, and the
-  // window offset advanced one DWORD (four plane columns) per completed store. That is the shape
-  // the ITF's `rep stosd` and the games' plane fills make. count = completed stores, txns =
-  // backend transactions accepted for the CPU port.
   reg        cpu_stream_en = 1'b0;
   integer    cpu_stores = 0;
   integer    cb_txns = 0;
-
-  // The GVRAM is block RAM now: there is no backend transaction to count.
 
   always @(posedge clk) begin
     if (reset) begin
@@ -113,8 +82,6 @@ module tb_pc9821_gvram_bandwidth;
       cpu_be    <= 4'hF;
       win_plane <= 2'd0;
       if (cpu_ready) begin
-        // Safe to move here: the plain path has left its last C_VAL, so win_offset and cpu_din
-        // are not sampled again until the walk's next C_VAL several cycles later.
         win_offset <= win_offset + 15'd4;
         cpu_din    <= cpu_din + 32'h0101_0101;
         cpu_stores <= cpu_stores + 1;
@@ -137,27 +104,16 @@ module tb_pc9821_gvram_bandwidth;
   integer a_cyc0, a_cyc1, a_st0, a_st1, a_tx0, a_tx1, a_win;
   real    wr_mbps, scan_mbps;
 
-  // One scanout line at the raster cadence: a tick, then a whole LINE_BUDGET window in which the
-  // fetch's 80 responses are counted. `cols` < 80 at the window's end means the fetch MISSED its
-  // deadline and the display buffer keeps the previous line's tail in the columns not fetched.
   integer scan_lines_run = 0, scan_misses = 0, scan_min_cols = 999, scan_worst = 0;
 
   integer i, no_load_worst, loaded_worst, no_load_misses, loaded_misses, loaded_min_cols;
 
-  // ---- THE INSTRUMENTS THE TWO FIXED DEFECTS ARE JUDGED BY ----
-  // The columns a line window delivered, and whether the ping-pong select moved in it. The array
-  // is block RAM now: the fetch reads one column per clk_sys on its own port, so there
-  // is no burst to size and no shared controller to lose the deadline to.
   integer   scan_cols = 0;
   integer   line_swaps = 0, line_holds = 0, guard_violations = 0, prev_window_beats;
   integer   short_swaps = 0, short_holds = 0, resume_swaps = 0;
 
   always @(posedge clk) if (dut.u_scan.fetch_req_d) scan_cols <= scan_cols + 1;
 
-  // The tick's line window, with the two quantities the swap guard is checked against: the beats
-  // the window delivered, and whether `line_sel` moved in it. The swap at a tick reflects the
-  // PREVIOUS window's fill (the guard samples the fill state at the tick), so the invariant below
-  // compares each window's swap against the window before it.
   task automatic scan_line(input [14:0] base);
     integer t0, cols, done_cyc;
     reg     sel_before;
@@ -190,10 +146,6 @@ module tb_pc9821_gvram_bandwidth;
     end
   endtask
 
-  // Windows SHORTER than a line fetch takes, so the guard is exercised: the fill cannot finish
-  // inside one, the swap must be deferred, and the display must hold the previous line rather
-  // than blend one. `count` ticks, each with a `win`-cycle window; returns how many moved the
-  // select, and folds every window into the same invariant the long windows use.
   task automatic scan_line_short(input [14:0] base, input integer win, input integer count,
                                  output integer swaps);
     integer t0, n, cols;
@@ -222,8 +174,6 @@ module tb_pc9821_gvram_bandwidth;
   endtask
 
   initial begin
-    // Release the GVRAM only after the controller has left its ~200 us init, so no fetch's
-    // measurement absorbs a calibration wait.
     reset  = 1'b1;
     repeat (8) @(posedge clk);
     i = 0;
@@ -231,10 +181,8 @@ module tb_pc9821_gvram_bandwidth;
     reset = 1'b0;
     repeat (20) @(posedge clk);
 
-
-    // ---- PHASE A: the CPU's plane-window write path, scanout idle ----
     cpu_stream_en = 1'b1;
-    repeat (4000) @(posedge clk);          // let the stream reach steady state
+    repeat (4000) @(posedge clk);
     a_cyc0 = cyc; a_st0 = cpu_stores; a_tx0 = cb_txns;
     a_win  = 40000;
     repeat (a_win) @(posedge clk);
@@ -250,11 +198,8 @@ module tb_pc9821_gvram_bandwidth;
              a_tx1 - a_tx0, a_st1 - a_st0, (a_cyc1 - a_cyc0) / (a_st1 - a_st0));
     $display("NOTE gvram_bandwidth: the real machine measured 13.8 MB/s plane-window WRITE (tools/hwprobe/gfxbench/gfxbench.s)");
 
-    // ---- PHASE B1: the scanout's line fetch alone ----
     scan_enable = 1'b1;
     scan_worst = 0; scan_misses = 0; scan_min_cols = 999; scan_lines_run = 0;
-    // No fill has been watched yet, so the first tick's swap (which the reset state permits, there
-    // being no line in flight) is not an incomplete one.
     prev_window_beats = LINE_COLS;
     for (i = 0; i < 12; i = i + 1) scan_line(15'(i * LINE_COLS));
     no_load_worst  = scan_worst;
@@ -266,9 +211,8 @@ module tb_pc9821_gvram_bandwidth;
     $display("NOTE gvram_bandwidth: scanout read rate while idle: %0.1f MB/s (%0d dwords/line, 1 line per %0d clk_sys)",
              scan_mbps, LINE_COLS, LINE_BUDGET);
 
-    // ---- PHASE B2: the scanout's line fetch under the saturating CPU write stream ----
     cpu_stream_en = 1'b1;
-    repeat (2000) @(posedge clk);          // the write stream is now filling port 0
+    repeat (2000) @(posedge clk);
     scan_worst = 0; scan_misses = 0; scan_min_cols = 999; scan_lines_run = 0;
     for (i = 0; i < 12; i = i + 1) scan_line(15'(15'h1000 + i * LINE_COLS));
     loaded_worst  = scan_worst;
@@ -281,15 +225,10 @@ module tb_pc9821_gvram_bandwidth;
     $display("NOTE gvram_bandwidth: BUDGET 2014 clk_sys = 848 dots x 440 lines at 21.0526 MHz = 40.28 us");
     $display("NOTE gvram_bandwidth: the swap is guarded on a COMPLETE fetch: a missed line holds the previous line instead of blending it with the one from two lines ago");
 
-    // ---- PHASE B4: the ping-pong swap may only follow a COMPLETE fetch. A window shorter than
-    // the fetch takes cannot complete a line, so the display must HOLD the previous line rather
-    // than switch to a half-filled buffer (the stale tail) or let the abandoned burst's late beat
-    // land under the raster. 150 cycles is under the ~218 an idle line fetch already takes.
     cpu_stream_en = 1'b1;
     repeat (2000) @(posedge clk);
     scan_line_short(15'h3000, 40, 12, short_swaps);
     short_holds = 12 - short_swaps;
-    // And the display is not frozen by the guard: a window the fetch fits in swaps again.
     line_swaps = 0;
     scan_worst = 0; scan_misses = 0; scan_min_cols = 999; scan_lines_run = 0;
     for (i = 0; i < 5; i = i + 1) scan_line(15'(15'h3000 + i * LINE_COLS));
@@ -300,27 +239,21 @@ module tb_pc9821_gvram_bandwidth;
     $display("NOTE gvram_bandwidth: resume at the real line budget: %0d/5 windows swapped", resume_swaps);
     $display("NOTE gvram_bandwidth: scanout columns issued from the M10K array: %0d", scan_cols);
 
-    // ---- CHECKS: the instruments ----
     if (cpu_stores == 0) fail("no CPU store completed at all");
     if (scan_lines_run != 5) fail("not every scanout line of the resume phase ran");
     if (no_load_worst == 0) fail("the idle scanout measured no line at all: the measurement is vacuous");
 
-    // ---- CHECKS: FIX 1 - the line completes under the write stream ----
-    // The lines are in block RAM now, so the fetch completes in 80 clk_sys on its own port; the
-    // "bursts wider than one dword" instrument was the SDRAM fetch's, and is gone with it.
     if (loaded_misses != 0)
       fail("a scanout line MISSED its deadline under a saturating CPU write stream: the flicker's cause is still open");
     if (loaded_min_cols != LINE_COLS)
       fail("a line fetched fewer than 80 columns under the CPU write stream");
 
-    // ---- CHECKS: FIX 3 - the swap never follows an incomplete fetch ----
     if (guard_violations != 0)
       fail("the display swapped to a buffer whose line fetch was incomplete (the stale-tail flicker)");
     if (short_holds < 11)
       fail("a window too short to fetch a line still swapped the display: the guard did not defer");
     if (resume_swaps < 4)
       fail("the display did not resume swapping once a line fit its window: the guard froze the picture");
-
 
     // ==== VERDICT ====
     if (errors == 0) begin

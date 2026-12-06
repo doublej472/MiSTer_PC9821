@@ -1,12 +1,5 @@
-// SPDX-License-Identifier: BSD-2-Clause
-// Copyright (c) 2014, Aleksander Osman; Copyright (C) 2017-2020 Alexey Melnikov.
 // The ten-channel volume concat, vol_en and the speaker shift follow ao486_MiSTer
 // rtl/soc/sound/sound.v (https://github.com/MiSTer-devel/ao486_MiSTer). Licence text: NOTICE,
-// part 4.
-// TEST REFERENCE: z486_mister.sv's CLK_AUDIO mix as of 105f3263 (the CD volume's vol_cd_cdc,
-// the speaker block, audio_volume_inst and the mix_tmp/mix_dry block), copied with only its
-// top-level wires turned into ports. It is the equivalence reference of
-// tb_pc9821_audio_mix_equiv (the OSD Audio page at 0 dB must be this mix); not maintained.
 `default_nettype none
 
 module pc9821_audio_mix_ref (
