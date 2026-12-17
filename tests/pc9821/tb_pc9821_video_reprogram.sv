@@ -103,10 +103,10 @@ module tb_pc9821_video_reprogram;
     .clk_sys(clk_sys), .ce(pix_ce),
     .r_in({8{text_opaque}}), .g_in(8'h40), .b_in(8'h20), .hs_in(hs_out), .vs_in(vs_out), .de_in(de_out),
     .dbl_on(run_dbl),
-    .clk_vid(clk_vid), .vclk_31(1'b0), .vid_rst(vid_rst),
+    .clk_vid(clk_vid), .vclk_31(1'b0), .vclk_15(1'b0), .vid_rst(vid_rst),
     .clk_video(), .ce_out(v_ce),
     .r_out(v_r), .g_out(v_g), .b_out(v_b), .hs_out(v_hs), .vs_out(v_vs), .de_out(v_de),
-    .dbl_active(v_dbl), .fifo_ev(v_ev)
+    .dbl_active(v_dbl), .il_active(), .il_field(), .fifo_ev(v_ev)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 
@@ -118,8 +118,8 @@ module tb_pc9821_video_reprogram;
   integer g_htotal, g_vtotal, g_hact, g_vact;
   integer g_hfp_d, g_hs_d, g_hs_start, g_vfp_e, g_v_rise, g_vs_w;
 
-  // The 24 kHz machine's gdcclk[1] (io/gdc.c:34): minx, maxx, miny, maxy. The Xe10 is strapped
-  // minx is 90, not gdcclk[1]'s 100: the real Xe10 runs an AW 64 block (x = 90) as a 720-dot line (docs/probes/KIT2-XE10-TXTMODE.TXT:36).
+  // The 24 kHz machine's gdcclk[1] (io/gdc.c:34): minx, maxx, miny, maxy, with
+  // minx 90, not gdcclk[1]'s 100: the real Xe10 runs an AW 64 block (x = 90) as a 720-dot line (docs/probes/KIT2-XE10-TXTMODE.TXT:36).
   localparam integer CLK_MINX = 90, CLK_MAXX = 112;
   localparam integer CLK_MINY = 400, CLK_MAXY = 575;
 
@@ -213,22 +213,25 @@ module tb_pc9821_video_reprogram;
   endtask
 
   task automatic check_after(input string name, input integer clk_per_dot);
-    integer want, want_lines;
+    integer want, want_lines, fk;
     begin
       np2_sync_geometry;
       want = clk_per_dot * g_htotal;
-      // block's VTOTAL, NP2kai's clamped y; the doubler emits every source line twice.
+      // Each line the block's HTOTAL in dots, each frame the block's VTOTAL, NP2kai's clamped y;
+      // the doubler emits every source line twice.
       want_lines = (run_dbl ? 2 : 1) * g_vtotal;
       wait_out_frames(1);
       $display("  %-34s transition frame: lines %0d..%0d clocks x %0d, %0d VS edges off HS, %0d DE in sync, %0d FIFO events",
                name, f_lo, f_hi, f_lines, f_vsoff, f_desync, f_ev);
       wait_out_frames(1);
-      wait_out_frames(1);
-      $display("  %-34s clean frame:      lines %0d..%0d clocks x %0d (want %0d x %0d), %0d VS edges off HS, %0d DE in sync, %0d FIFO events",
-               name, f_lo, f_hi, f_lines, want, want_lines, f_vsoff, f_desync, f_ev);
-      if (f_lo != want || f_hi != want || f_lines != want_lines || f_vsoff != 0 || f_desync != 0 || f_ev != 0) begin
-        $display("FAIL %0s: the output is not clean one frame after the change", name);
-        errors = errors + 1;
+      for (fk = 0; fk < 3; fk = fk + 1) begin
+        wait_out_frames(1);
+        $display("  %-34s clean frame %0d:    lines %0d..%0d clocks x %0d (want %0d x %0d), %0d VS edges off HS, %0d DE in sync, %0d FIFO events",
+                 name, fk + 2, f_lo, f_hi, f_lines, want, want_lines, f_vsoff, f_desync, f_ev);
+        if (f_lo != want || f_hi != want || f_lines != want_lines || f_vsoff != 0 || f_desync != 0 || f_ev != 0) begin
+          $display("FAIL %0s: output frame %0d after the change is not clean", name, fk + 2);
+          errors = errors + 1;
+        end
       end
     end
   endtask

@@ -1,17 +1,16 @@
-// tb_pc9821_audio_volume_table — the 32-entry gain table, read from its ROM, is bit-exact.
+// tb_pc9821_audio_volume_table — the 32-entry gain table, read from its ROM, is the ladder at the frame's scale.
 //
 // ==== WHAT THIS PROVES ====
-// The 32-entry volume gain table, read from its 32x17 M10K ROM (the true-zero table moved from a LUT-selected packed vector into a synchronous ROM), produces the exact documented 17-bit gain for every one of the 32 volume codes 0..31 - code 0 = 17'h00000 (true mute), code 31 = 17'h10000 (unity), the -60 dB..-2 dB ladder bit-identical to the packed vector it replaced - and the guarded wire drives the DSP multiply: at unity a 0x4000 sample passes through unchanged and at code 0 it contributes exactly zero.
-//
-// 0x10000 unity - so a LUT->ROM rewrite that mis-indexes, swaps nibbles or drops the
+// The 32-entry volume gain table, read from its 32x17 M10K ROM, holds for every one of the 32 volume codes 0..31 the documented Q16 2 dB ladder (code 0 = 0 (true mute), code 31 = 0x10000 (unity), the -60 dB..-2 dB entries 0x00042..0x0CB59) scaled to the engine's ten-cycle frame sum: round(ladder * 8 / 10) in Q19 (code 31 reads 52429, a frame's ten unity samples summing back to the sample); and the guarded wire drives the DSP multiply: at unity a 0x4000 sample held through the frame passes through unchanged and at code 0 it contributes exactly zero.
 //
 // ==== THE 4-STATE RUN ====
-// tools/bench.py --all runs Verilator (2-state); the X-lock fail-first for the
+// tools/bench.py runs Verilator (2-state); the X-lock fail-first for the sequencer's seeds is
+// tb_pc9821_audio_volume_x's 4-state run (tools/testing/check_4state_xlock.py).
 `timescale 1ns / 1ps
 
 module tb_pc9821_audio_volume_table;
 
-  localparam integer NUM_CH = 2;
+  localparam integer NUM_CH = 10;
   localparam integer SAMPLE_WIDTH = 16;
 
   reg clk = 0;
@@ -24,9 +23,10 @@ module tb_pc9821_audio_volume_table;
 
   // ==== DUT ====
   pc9821_audio_volume #(
-      .NUM_CH(NUM_CH), .SAMPLE_WIDTH(SAMPLE_WIDTH)
+      .NUM_CH(NUM_CH), .SAMPLE_WIDTH(SAMPLE_WIDTH), .PEAK({NUM_CH{16'h7FFF}})
   ) dut (
       .clk(clk),
+      .out_level(2'd0),
       .volumes_in(volumes_in),
       .samples_in(samples_in),
       .samples_out(samples_out),
@@ -43,42 +43,46 @@ module tb_pc9821_audio_volume_table;
     end
   endtask
 
-  function [16:0] expected_gain(input [4:0] code);
+  function [16:0] ladder(input [4:0] code);
     case (code)
-      5'd0:  expected_gain = 17'h00000;
-      5'd1:  expected_gain = 17'h00042;
-      5'd2:  expected_gain = 17'h00053;
-      5'd3:  expected_gain = 17'h00068;
-      5'd4:  expected_gain = 17'h00083;
-      5'd5:  expected_gain = 17'h000A5;
-      5'd6:  expected_gain = 17'h000CF;
-      5'd7:  expected_gain = 17'h00105;
-      5'd8:  expected_gain = 17'h00148;
-      5'd9:  expected_gain = 17'h0019E;
-      5'd10: expected_gain = 17'h00209;
-      5'd11: expected_gain = 17'h0028F;
-      5'd12: expected_gain = 17'h00339;
-      5'd13: expected_gain = 17'h0040F;
-      5'd14: expected_gain = 17'h0051C;
-      5'd15: expected_gain = 17'h0066E;
-      5'd16: expected_gain = 17'h00818;
-      5'd17: expected_gain = 17'h00A31;
-      5'd18: expected_gain = 17'h00CD5;
-      5'd19: expected_gain = 17'h01027;
-      5'd20: expected_gain = 17'h01456;
-      5'd21: expected_gain = 17'h0199A;
-      5'd22: expected_gain = 17'h0203A;
-      5'd23: expected_gain = 17'h02893;
-      5'd24: expected_gain = 17'h03314;
-      5'd25: expected_gain = 17'h0404E;
-      5'd26: expected_gain = 17'h050F4;
-      5'd27: expected_gain = 17'h065EA;
-      5'd28: expected_gain = 17'h0804E;
-      5'd29: expected_gain = 17'h0A186;
-      5'd30: expected_gain = 17'h0CB59;
-      5'd31: expected_gain = 17'h10000;
-      default: expected_gain = 17'h00000;
+      5'd0:  ladder = 17'h00000;
+      5'd1:  ladder = 17'h00042;
+      5'd2:  ladder = 17'h00053;
+      5'd3:  ladder = 17'h00068;
+      5'd4:  ladder = 17'h00083;
+      5'd5:  ladder = 17'h000A5;
+      5'd6:  ladder = 17'h000CF;
+      5'd7:  ladder = 17'h00105;
+      5'd8:  ladder = 17'h00148;
+      5'd9:  ladder = 17'h0019E;
+      5'd10: ladder = 17'h00209;
+      5'd11: ladder = 17'h0028F;
+      5'd12: ladder = 17'h00339;
+      5'd13: ladder = 17'h0040F;
+      5'd14: ladder = 17'h0051C;
+      5'd15: ladder = 17'h0066E;
+      5'd16: ladder = 17'h00818;
+      5'd17: ladder = 17'h00A31;
+      5'd18: ladder = 17'h00CD5;
+      5'd19: ladder = 17'h01027;
+      5'd20: ladder = 17'h01456;
+      5'd21: ladder = 17'h0199A;
+      5'd22: ladder = 17'h0203A;
+      5'd23: ladder = 17'h02893;
+      5'd24: ladder = 17'h03314;
+      5'd25: ladder = 17'h0404E;
+      5'd26: ladder = 17'h050F4;
+      5'd27: ladder = 17'h065EA;
+      5'd28: ladder = 17'h0804E;
+      5'd29: ladder = 17'h0A186;
+      5'd30: ladder = 17'h0CB59;
+      5'd31: ladder = 17'h10000;
+      default: ladder = 17'h00000;
     endcase
+  endfunction
+
+  function [16:0] expected_gain(input [4:0] code);
+    expected_gain = 17'((ladder(code) * 8 + 5) / 10);
   endfunction
 
   integer i;

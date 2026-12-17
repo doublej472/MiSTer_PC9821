@@ -91,10 +91,13 @@ start:
     mov cr0, ecx
 
     ; 6: instruction fetch from a PCD page is not allocated in the I-cache.
-    mov dword [0x30600], 0x000001b8   ; mov eax, 1 / ret
-    mov dword [0x30604], 0x0000c300
-    mov dword [0x31700], 0x000001b8
-    mov dword [0x31704], 0x0000c300
+    ; The code is written behind the caches: a CPU store to a line the
+    ; I-cache may fetch is kept for that fetch (the I-cache's store patch
+    ; queue), which only a snooped write replaces.
+    POKE 0x30600, 0x000001b8          ; mov eax, 1 / ret
+    POKE 0x30604, 0x0000c300
+    POKE 0x31700, 0x000001b8
+    POKE 0x31704, 0x0000c300
     or dword [PTE(0x30600)], PCD
     invlpg [0x30600]
     call (0x30600 - CODE_BASE)

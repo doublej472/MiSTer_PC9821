@@ -4,7 +4,7 @@
 #
 #   mkimg.sh FORMATTED.hdi DOSDISK1.hdm DOSDISK4.hdm KIT_DIR OUT.img
 #
-# FORMATTED.hdi: a blank disk (`tools/pc98_hdd_convert.py --new 40 blank.hdi`) partitioned and
+# FORMATTED.hdi: a blank disk (`tools/images/pc98_hdd_convert.py --new 40 blank.hdi`) partitioned and
 #   formatted by NEC MS-DOS 6.20's FORMAT with the system transferred. NEC's DOS is the user's
 #   own and is never committed; FORMAT needs a PC-98, so it was run in NP2kai with the disk as
 #   HDD1 and "MS-DOS 6.20 (installed with update) (Working disk #1)" in drive 1: FORMAT, Fixed

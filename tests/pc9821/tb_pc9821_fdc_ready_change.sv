@@ -11,7 +11,7 @@
 //                  `if ((!(fdc.chgreg & 4)) || (fdc.ctrlreg & 0x08)) { fdc.stat[drv] = FDCRLT_AI | drv; ... fdc_interrupt(); }`
 //   READY between: fdd_diskready is `fname[0] != 0` (diskimage/fddfile.c:639-645), and fdd_eject
 //                  has cleared it, so FDC_SenseDeviceStatus's RDY (io/fdc.c:367) is clear;
-//   SENSE INT:     FDC_SenceintStatus, io/fdc.c:657-701 - {stat, treg}, or the single IC1 0x80;
+//   SENSE INT:     FDC_SenceintStatus, io/fdc.c:657-710 - {stat, treg}, or the single IC1 0x80;
 //   the codes:     FDCRLT_NR = 0x08, FDCRLT_AI = 0xC0 (io/fdc.h).
 // NP2kai prefers stat[fdc.us] over the lowest pending drive in SENSE INTERRUPT STATUS; every
 // case here has ONE drive pending, so the two orders agree (the divergence is in the report).

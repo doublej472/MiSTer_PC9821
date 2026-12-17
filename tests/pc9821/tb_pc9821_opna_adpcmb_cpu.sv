@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The PC-9801-86's YM2608 ADPCM-B fed by the CPU (0x100 = 80: START, MEMORY DATA clear; delta-N 0x4000, one byte per 8 FM samples), as a real Xe10 plays it (docs/probes/ADPCMB2-XE10.TXT, kit 12 on sound board 1, decoded in docs/probes/ADPCMB2-steps-XE10.txt): idle, BRDY (0x18C bit 3) reads set, after a 0x110 <- 80 flag reset set again at 39 us, hidden under the 0x110 bit-3 mask and shown on unmasking (b_idle tags 01-05); START reads 28 (PCMBSY and BRDY) at once and through 2 ms with no data (tag 06), a flag reset with no byte waiting leaves it 28 (07), masked 20, unmasked 28 (08, 09); a data write never clears BRDY (tags 11-16, reads 0-177 ticks after each of six writes); a write then a flag reset clears it until the unit takes the byte, every step waiting for the take, one step per 8 FM samples (cons write-then-reset: 44.31 ARTIC ticks); a flag reset then a write lets the second step's byte in before the take, two steps per 8 FM samples (cons reset-then-write: 22.17 ticks); a flag reset alone and a write alone find BRDY at the first read (cons reset-only, write-only); 0x100 <- 00 in playback reads 0C and a flag reset then 08 at 39 us (tags 0A, 0B); the unit takes exactly one byte per 8 FM samples, the byte 0x08 holds; the 866.67 Hz stream (tools/hwprobe/adpcmb/adpcmb_decode.py stream(), its first 384 bytes) fed RESET-AFTER (wait BRDY, write, reset) takes every byte once in order and plays the tone clean, at least 20 dB over the rest of the output, as does the TIMED feed (each byte half a period after its slot, BRDY ignored), and RESET-BEFORE (wait BRDY, reset, write) writes two bytes per take and garbles, under 10 dB (TIMED and RESET-AFTER +33.8 dB, RESET-BEFORE -36.0 dB); at level 0x10B = FF the ADPCM-B tone stands 5.76 +-0.25 dB over an FM TL-0 carrier (TIMED +5.76, RESET-AFTER +5.77; the chip's arithmetic +5.92), and select 000 (pc9821_snd86_join opna_att) at attenuation 08 takes the ADPCM-B down by the FM's own step within 0.03 dB (the capture: within 0.02 dB at 01-0D), the two -86 boards' mean step at 08, -15.28 +-0.33 dB (docs/probes/PCMVOL2-steps-XE10-B1.txt, -B2.txt).
+// The PC-9801-86's YM2608 ADPCM-B fed by the CPU (0x100 = 80: START, MEMORY DATA clear; delta-N 0x4000, one byte per 8 FM samples), as a real Xe10 plays it (docs/probes/ADPCMB2-XE10.TXT, kit 12 on sound board 1, decoded in docs/probes/ADPCMB2-steps-XE10.txt): idle, BRDY (0x18C bit 3) reads set, after a 0x110 <- 80 flag reset set again at 39 us, hidden under the 0x110 bit-3 mask and shown on unmasking (b_idle tags 01-05); START reads 28 (PCMBSY and BRDY) at once and through 2 ms with no data (tag 06), a flag reset with no byte waiting reads 28 at the probe's first read 12 ticks later (07), masked 20, unmasked 28 (08, 09); a data write never clears BRDY (tags 11-16, reads 0-177 ticks after each of six writes); a write then a flag reset clears it until the unit takes the byte, every step waiting for the take, one step per 8 FM samples (cons write-then-reset: 44.31 ARTIC ticks); a flag reset then a write lets the second step's byte in before the take, two steps per 8 FM samples (cons reset-then-write: 22.17 ticks); a flag reset alone and a write alone find BRDY at the first read (cons reset-only, polled from 8 ticks after the reset as the probe's first poll comes, and write-only); 0x100 <- 00 in playback reads 0C and a flag reset then 08 at 39 us (tags 0A, 0B); the unit takes exactly one byte per 8 FM samples, the byte 0x08 holds; the 866.67 Hz stream (tools/hwprobe/adpcmb/adpcmb_decode.py stream(), its first 384 bytes) fed RESET-AFTER (wait BRDY, write, reset) takes every byte once in order and plays the tone clean, at least 20 dB over the rest of the output, as does the TIMED feed (each byte half a period after its slot, BRDY ignored), and RESET-BEFORE (wait BRDY, reset, write) writes two bytes per take and garbles, under 10 dB (TIMED and RESET-AFTER +33.8 dB, RESET-BEFORE -36.0 dB); at level 0x10B = FF the ADPCM-B tone stands 5.76 +-0.25 dB over an FM TL-0 carrier (TIMED +5.76, RESET-AFTER +5.77; the chip's arithmetic +5.92), and select 000 (pc9821_snd86_analog opna_att) at attenuation 08 takes the ADPCM-B down by the FM's own step within 0.03 dB (the capture: within 0.02 dB at 01-0D), the two -86 boards' mean step at 08, -15.28 +-0.33 dB (docs/probes/PCMVOL2-steps-XE10-B1.txt, -B2.txt).
 //
 // EXPECTED VALUES. docs/probes/ADPCMB2-XE10.TXT SEG 03-04 (and SEG 4F-50, the same) and the decode
 // docs/probes/ADPCMB2-steps-XE10.txt: b_idle `R 01 08`, `R 03 08` (first read 12 ticks after the
@@ -47,16 +47,23 @@ module tb_pc9821_opna_adpcmb_cpu;
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
-  // select 000 at attenuation 0 and 8 on the same output
-  wire signed [19:0] j0_l, j0_r, j8_l, j8_r;
-  pc9821_snd86_join join0 (
-    .clk(clk), .opna_l(snd_l), .opna_r(snd_r), .opna_att(4'h0),
-    .pcm_l(16'sd0), .pcm_r(16'sd0), .pcm_att(4'h0), .sum_l(j0_l), .sum_r(j0_r)
+  // select 000 at attenuation 0 and 8 on the same output: the bus each analog stage's join summed,
+  // read in the cycle of each strobe's edge, before it replaces it (pc9821_snd86_analog s0).
+  reg  signed [19:0] j0_l = 0, j0_r = 0, j8_l = 0, j8_r = 0;
+  wire signed [19:0] a0_ol, a0_or, a8_ol, a8_or;
+  pc9821_snd86_analog ana0 (
+    .clk(clk), .cen(dut.cen), .pcm_a_l(18'sd0), .pcm_a_r(18'sd0), .pcm_b_l(18'sd0), .pcm_b_r(18'sd0),
+    .pcm_phase(12'd0), .opna_l(snd_l), .opna_r(snd_r), .opna_att(4'h0), .pcm_att(4'h0),
+    .out_l(a0_ol), .out_r(a0_or)
   );
-  pc9821_snd86_join join8 (
-    .clk(clk), .opna_l(snd_l), .opna_r(snd_r), .opna_att(4'h8),
-    .pcm_l(16'sd0), .pcm_r(16'sd0), .pcm_att(4'h0), .sum_l(j8_l), .sum_r(j8_r)
+  pc9821_snd86_analog ana8 (
+    .clk(clk), .cen(dut.cen), .pcm_a_l(18'sd0), .pcm_a_r(18'sd0), .pcm_b_l(18'sd0), .pcm_b_r(18'sd0),
+    .pcm_phase(12'd0), .opna_l(snd_l), .opna_r(snd_r), .opna_att(4'h8), .pcm_att(4'h0),
+    .out_l(a8_ol), .out_r(a8_or)
   );
+  always @(posedge clk) if (ana0.stb_n) begin
+    j0_l <= ana0.s0_l; j0_r <= ana0.s0_r; j8_l <= ana8.s0_l; j8_r <= ana8.s0_r;
+  end
 
   // The FM sample clock (7.9872 MHz / 144) and the unit's takes.
   wire cen55    = dut.u_opna.u_jt08.u_jt12.u_mmr.u_div.clk_en_55;
@@ -269,14 +276,17 @@ module tb_pc9821_opna_adpcmb_cpu;
     opx(8'h10, 8'h00); st(s); expect_st("b_idle 05 unmasked", s, 8'h08);
     opx(8'h00, 8'h80); st(s); expect_st("b_idle 06 START", s, 8'h28);
     st_at(600.0, s); expect_st("b_idle 86 START, 600 ticks on", s, 8'h28);
-    opx(8'h10, 8'h80); st(s); expect_st("b_idle 07 flag reset in playback", s, 8'h28);
+    // ADPCMB2 reads tag 07 12 ticks after its flag reset (docs/probes/ADPCMB2-XE10.TXT
+    // `X 10 80 @000909`, `R 07 28 @000915`): a clear shorter than that is not resolved.
+    opx(8'h10, 8'h80); st_at(12.0, s); expect_st("b_idle 07 flag reset in playback, 12 ticks", s, 8'h28);
     opx(8'h10, 8'h08); opx(8'h10, 8'h80); st(s); expect_st("b_idle 08 masked", s, 8'h20);
     st_at(300.0, s); expect_st("b_idle 88 masked, 300 ticks on", s, 8'h20);
     opx(8'h10, 8'h00); st(s); expect_st("b_idle 09 unmasked", s, 8'h28);
-    // cons flag reset only, 48 steps: BRDY at the first read
+    // cons flag reset only, 48 steps: BRDY at the first read, made 8 ticks after the reset as the
+    // probe's first poll is (docs/probes/ADPCMB2-steps-XE10.txt `to BRDY 8-9 ticks, median 8`).
     nb = 0;
     for (k = 0; k < 48; k = k + 1) begin
-      opx(8'h10, 8'h80); brdy_wait(s1, polls); if (polls != 1) nb = nb + 1;
+      opx(8'h10, 8'h80); #(8.0 * TICK_NS); brdy_wait(s1, polls); if (polls != 1) nb = nb + 1;
     end
     $display("  cons reset-only: %0d of 48 steps waited (machine 0)", nb);
     if (nb != 0) fail("cons reset-only: a flag reset with no byte waiting cleared BRDY");

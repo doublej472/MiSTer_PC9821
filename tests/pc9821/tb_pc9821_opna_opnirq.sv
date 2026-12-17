@@ -21,7 +21,7 @@
 //   SR   `1.00.30.1F:00.00.00.00,1.1F.04.1C:81.81.10.00,1.1F.04.1C:00.00.00.00`
 // (the shadow fields name the last 0x29, 0x27 and 0x110 written, so a dropped closed write
 // shows the written value). BUSY (bit 7) is not compared: the core's BUSY follows its write
-// queue (todo item 155).
+// queue (todo/audio/opna-busy-write-loss.md).
 //
 // ==== DUT ====
 

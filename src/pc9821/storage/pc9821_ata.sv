@@ -59,7 +59,7 @@ module pc9821_ata (
 
   localparam [2:0] X_IDLE = 3'd0, X_WAIT_BLOCK = 3'd1, X_PIO_IDENT = 3'd2,
                    X_PIO_READ = 3'd3, X_PIO_WRITE = 3'd4, X_WAIT_WRITE = 3'd5,
-                   X_DRAIN = 3'd6;
+                   X_DRAIN = 3'd6, X_PIO_RBUF = 3'd7;
 
   // READ MULTIPLE interrupts once per block: NP2kai ideio.c readsec (mulcnt == 0), drv->mulmode = drv->sc. Word 47 stays 0:
   // the Xe10 ROM's READ MULTIPLE does not check DRQ (see identify_word).
@@ -84,8 +84,9 @@ module pc9821_ata (
   // 0x0432 bank select. Bit 0 picks the channel: QEMU `cur_bus = &bus[val & 1]`, NP2kai `(bank & 0x7f) < 2`.
   // Banks 0x02/0x03 read status 00/04 on the Xe10 (docs/probes/KIT1-XE10-IDE1.TXT:8,10), not modelled.
   // NP2kai drops the whole access when getidedrv() is NULL: cbus/ideio.c:50-60, ideio_i64e:1421-1442, ideio_i642:1324-1338,
-  // ideio_w16:1503-1515. The write direction is measured: docs/probes/ATA.TXT.
-  // Xe10 answers at bank 1 and floats bank 0 (docs/probes/IDE.TXT, ATA.TXT); NP2kai's default is HDD at unit 0, CD at unit 2.
+  // ideio_w16:1503-1515.
+  // Which bank holds the disk is the machine's setup: bank 1 with bank 0 floating in docs/probes/IDE.TXT, bank 0 in
+  // docs/probes/XAUTO2-XE10-IDE640.TXT:2-4; NP2kai's default is HDD at unit 0, CD at unit 2.
   // Xe10 IDE ROM registers an ATA disk at any master: BANK3@0x0A96 `or [0x5ba],1<<slot`; DA/UA numbered in slot order BANK3@0x0DC0-0x0DFB.
   wire bank_has_interface = !channel_reg[0] || mounted1;
   // NP2kai keeps one IDEDEV per bank (getidedev, `ideio.dev + bank`) and models no overlap; the Xe10 IDE ROM's INT 1Bh runs one command to completion.
@@ -119,6 +120,9 @@ module pc9821_ata (
   // Absent device 1: STATUS reads 0x00 and commands are not executed except EXECUTE DEVICE DIAGNOSTIC (ATA-3 r6 s.9.5.1).
   // The Xe10 firmware never probes a slave (BANK3@0x0789-0x07B7); Linux/98 pc98ide_identify (pc98_ide.c) gives up on STATUS 0x00 or 0xFF.
   wire        slave_sel     = drive_head[4];
+  // NP2kai getidedrv() is NULL for an absent drivesel (cbus/ideio.c:50-62): ideio_r16 then returns without touching bufpos
+  // (:1584-1595) and ideio_w16 skips the buffer (:1503-1515).
+  wire        data_live     = live_if && !slave_sel;
   function automatic slave_ignores(input [7:0] cmd);
     slave_ignores = drive_head[4] && (cmd != 8'h90);
   endfunction
@@ -144,7 +148,7 @@ module pc9821_ata (
 
   // IDENTIFY geometry of the 7,880,544-sector drive (docs/probes/IDE.TXT): factory w1=0x1E8A w3=0x0010 w4=0x7E00 w6=0x003F; current
   // w54=0xE259 w55=0x0008 w56=0x0011 w57/58=0x00783F48 (capacity rounded down to the geometry) w60/61=0x00783F60.
-  // NP2kai setidentify (ideio.c:115-120) puts the host geometry in w1/3/6; the capture wins.
+  // NP2kai setidentify puts the host geometry in w1/3/6 (ideio.c:92-95 `tmp[1] = sxsi->cylinders;` ... `tmp[6] = sxsi->sectors;`); the capture wins.
   reg [31:0] div_sq;
   /* verilator lint_off UNUSEDSIGNAL */
   reg [12:0] div_remainder;
@@ -164,10 +168,9 @@ module pc9821_ata (
   wire       buf_wr_guest = (xfer_state == X_PIO_WRITE);
   wire       buf_wr_fetch = block_buf_we &&
                             (xfer_state == X_WAIT_BLOCK || xfer_state == X_PIO_READ);
-  // NP2kai ideio_w16 needs getidedrv(): cbus/ideio.c:1503-1515.
   wire       buf_wr_en    = buf_wr_guest
                           ? (io_wr && io_addr == 16'h0641 && status_reg[3] &&
-                             live_if)
+                             data_live)
                           : buf_wr_fetch;
   wire [8:0]  buf_wr_addr = buf_wr_guest ? {active_buf, pio_byte[8:1]}
                                          : {fill_buf, block_buf_addr};
@@ -185,9 +188,8 @@ module pc9821_ata (
 
   always @(posedge clk) if (buf_wr_en) sector_buf[buf_wr_addr] <= buf_wr_data;
 
-  reg         block_dir_write;
-  wire        buf_rd_block = block_dir_write &&
-                             (xfer_state == X_WAIT_WRITE || xfer_state == X_DRAIN);
+  // hps_io serves a write's 'h18 words from sd_buff_din whatever sd_wr does once the host has latched it (sys/hps_io.sv:456 `io_dout <= sd_buff_din[sdn_ack];`).
+  wire        buf_rd_block = (xfer_state != X_PIO_READ) && (xfer_state != X_PIO_RBUF);
   wire [8:0]  buf_rd_addr  = buf_rd_block ? {1'b0, block_rd_addr}
                                           : {active_buf, pio_byte[8:1]};
   reg  [15:0] sector_word_q;
@@ -203,7 +205,7 @@ module pc9821_ata (
       : sector_word;
 
   // NP2kai ideio_r16 gates the data read on drv->bufdir == IDEDIR_IN; QEMU ide_data_readw requires ide_is_pio_out.
-  wire data_dir_in = (xfer_state == X_PIO_READ) || (xfer_state == X_PIO_IDENT);
+  wire data_dir_in = (xfer_state == X_PIO_READ) || (xfer_state == X_PIO_IDENT) || (xfer_state == X_PIO_RBUF);
 
   // Float of a bank with no interface: even task-file registers 0x0E, 0x74C/0x74E pair 0x0F, 0x0641 0xFF; the ROM's poll `test al,0x27` passes 0xFF but not 0x0E.
   wire aux_port = (io_addr == 16'h0430) || (io_addr == 16'h0432) ||
@@ -264,14 +266,14 @@ module pc9821_ata (
        ((xfer_state == X_WAIT_BLOCK) && (block_error || (sectors_left <= 9'd1))));
 
   wire prefetch_retire = (xfer_state == X_PIO_READ) && prefetch_busy && block_done;
-  wire last_word_take = io_rd && (io_addr == 16'h0641) && status_reg[3] &&
+  wire last_word_take = io_rd && (io_addr == 16'h0641) && status_reg[3] && !slave_sel &&
                         (xfer_state == X_PIO_READ) && (pio_byte == 9'd510) &&
                         (sectors_left > 9'd1) && prefetch_retire;
 
   // NP2kai ideio_o64e executes a command written during a PIO data phase (no BSY/DRQ test before `drv->cmd = dat`) and restarts
   // the buffer (`drv->bufpos = 0`); NOP (`case 0x00:`) leaves the data phase standing.
   wire pio_phase = (xfer_state == X_PIO_READ) || (xfer_state == X_PIO_WRITE) ||
-                   (xfer_state == X_PIO_IDENT);
+                   (xfer_state == X_PIO_IDENT) || (xfer_state == X_PIO_RBUF);
   reg       cmd_pend;
   reg [7:0] cmd_pend_byte;
   wire      takeover_defer = (xfer_state == X_PIO_READ) && prefetch_busy && !block_done;
@@ -292,7 +294,8 @@ module pc9821_ata (
                 (c == 8'hC4) || (c == 8'hC5);
   endfunction
   // A command written while a READ is busy replaces it once the outstanding sector is in: docs/probes/XAUTO-XE10-IDEK.TXT C2B_EC
-  // (one IDENTIFY page, no sector) and C2B_91 (no data, status 50). NP2kai ideio_o64e has no BSY test.
+  // (one 256-word block, no further sector) and C2B_91 (no data, status 50). The capture does not log the block's content; NP2kai
+  // ideio_o64e, which has no BSY test, makes it the IDENTIFY page.
   wire       busy_replace = !soft_reset && !block_done &&
                             ((xfer_state == X_WAIT_BLOCK) || (xfer_state == X_DRAIN && cmd_pend));
   wire       cmdw_guest   = io_wr && live_if && (io_addr == 16'h064E);
@@ -374,8 +377,9 @@ module pc9821_ata (
         // NP2kai tmp[64] = 0x0003.
         8'd64: identify_word = 16'h0003;
         8'd80: identify_word = 16'h0000;
-        // NP2kai tmp[82] = 0x4200; the Xe10's 0x7003 also claims READ/WRITE BUFFER, security and SMART.
-        8'd82: identify_word = 16'h4200;
+        // NOP (bit 14) as NP2kai's 0x4200 and the Xe10's 0x7003 (docs/probes/IDE.TXT:72); DEVICE RESET (bit 9) clear as the Xe10's,
+        // which aborts 0x08 (docs/probes/IDE.TXT:343).
+        8'd82: identify_word = 16'h4000;
         // Word 93: the Xe10 reads 0x4000; NP2kai's 0x407b (cbus/ideio.c:200) is a different device's.
         8'd93: identify_word = 16'h4000;
         8'd217: identify_word = 16'h0001;
@@ -386,11 +390,11 @@ module pc9821_ata (
 
   reg [ 7:0] chk_sum8;
   wire [15:0] identify_integrity = {8'h00 - chk_sum8 - 8'hA5, 8'hA5};
-  wire ident_step = io_rd && io_addr == 16'h0641 && status_reg[3] && live_if &&
+  wire ident_step = io_rd && io_addr == 16'h0641 && status_reg[3] && data_live &&
                     (xfer_state == X_PIO_IDENT) && (pio_byte[8:1] != 8'd255);
   always @(posedge clk) begin
     if (!rst_n || xfer_state != X_PIO_IDENT) chk_sum8 <= 8'd0;
-    else if (ident_step) chk_sum8 <= chk_sum8 + chk_word[7:0] + chk_word[15:8];
+    else if (ident_step) chk_sum8 <= ((pio_byte == 9'd0) ? 8'd0 : chk_sum8) + chk_word[7:0] + chk_word[15:8];
   end
 
   always @* begin
@@ -427,8 +431,10 @@ module pc9821_ata (
       // No drive on the selected channel: NP2kai getidedrv() returns NULL and every task-file handler returns 0xff (ideio_i64e, ideio_i646); QEMU pc98_ide_cmd_read the same.
       io_dout = 8'hFF;
     end else case (io_addr)
-      // 0x0430 bit 6 reads 0x41 on the Xe10, twice, with the internal IDE present; NP2kai and QEMU define bit 6 as slave present, so it is a strap bit here and not set.
-      16'h0430: io_dout = 8'h41;
+      // 0x0430 reads 40 on the Xe10 cold, after 0x0432 <- 00 and <- 01, and after DOS
+      // (docs/probes/XUNI-XE10-BOOTC.TXT `p430=40`, XUNI-XE10-XPBANK.TXT, XUNI-XE10-XPIDE.TXT
+      // `p430=40,40`); NP2kai and QEMU define bit 6 as slave present, so it is a strap bit here.
+      16'h0430: io_dout = 8'h40;
       // 0x0432 reads back masked. docs/probes/KIT1-XE10-IDE1.TXT:4-14 writes 00 01 02 03 2A 80, reads 00 01 00 01 22 00 (80 is the no-op write;
       // KIT1-XE10-IDEPROBE.TXT:15); KIT2-XE10-IDE2.TXT:4-18 writes 04 06 07 10 20 22 23 40, reads 00 00 01 10 20 22 23 FF.
       16'h0432: io_dout = c432_rd;
@@ -439,9 +445,11 @@ module pc9821_ata (
       16'h0435: io_dout = 8'h00;
       // With BSY and DRQ clear, 0x0641 reads 0xFF on the Xe10 (docs/probes/IDE.TXT:21, KIT1-XE10-IDEPROBE.TXT:21, :94 "odd partners 0641/0643 = FF FF"),
       // while NP2kai ideio_r16 and QEMU ide_data_readw return 0; the capture wins. 0x0640 reads changing bytes (06, 50, 51), not reproduced.
-      16'h0640: io_dout = (status_reg[3] && data_dir_in) ? pio_word[7:0] : 8'h00;
-      16'h0641: io_dout = (status_reg[3] && data_dir_in) ? pio_word[15:8] :
-                          (!status_reg[7] && !status_reg[3] && !slave_sel) ? 8'hFF : 8'h00;
+      // With the absent device 1 selected 0x0641 reads 0xFF too: docs/probes/XAUTO2-XE10-IDE640.TXT:4 `IDE bank=00 dh=B0 r640=06 r641=FF FF`.
+      16'h0640: io_dout = (status_reg[3] && data_dir_in && !slave_sel) ? pio_word[7:0] : 8'h00;
+      16'h0641: io_dout = slave_sel ? 8'hFF :
+                          (status_reg[3] && data_dir_in) ? pio_word[15:8] :
+                          (!status_reg[7] && !status_reg[3]) ? 8'hFF : 8'h00;
       // With the absent device 1 selected, 0x0642-0x064C read 0x0E: docs/probes/XAUTO-XE10-IDEK.TXT UNIT1 `regs=0E0E0E0E0E0E00`,
       // docs/probes/XAUTO2-XE10-IDEKI.TXT U1_* `err=0E`.
       16'h0642: io_dout = slave_sel ? 8'h0E : error_reg;
@@ -524,7 +532,6 @@ module pc9821_ata (
       current_lba <= lba;
       lba_plus1 <= 1'b0;
       block_read <= 1'b1;
-      block_dir_write <= 1'b0;
       sectors_left <= count;
       block_size <= block;
       block_pos  <= 8'd0;
@@ -658,6 +665,15 @@ module pc9821_ata (
         8'hF8: abort_measured(4'd9);
         // IDENTIFY PACKET DEVICE aborts: docs/probes/XE10Y-XE10-K3M.TXT:43 (`IDENT cmd=A1 ... tf1=04.01.01.3C.C3.A0.51`).
         8'hA1: abort_measured(4'd8);
+        // READ BUFFER: one 256-word block with INTRQ, then STATUS 50, ERROR 00 on the Xe10 (docs/probes/XAUTO-XE10-IDEK.TXT ABT_E4
+        // `st=50 err=00 blk=1 words=256 ... seq=0D0@7,158@12,050@60`); the words are the sector buffer's (ATA-3 READ BUFFER).
+        8'hE4: begin
+          error_reg  <= 8'd0;
+          status_reg <= ATA_READY | ATA_ST_DRQ;
+          xfer_state <= X_PIO_RBUF;
+          pio_byte   <= 9'd0;
+          irq_pend   <= irq_pend || !irq_disable;
+        end
         8'h00: ;  // NOP: NP2kai `case 0x00:` is an empty break (cbus/ideio.c).
         8'h40, 8'h41: begin  // READ VERIFY (with/without retry)
           // READ VERIFY: NP2kai clears BSY and raises the interrupt with no error; QEMU routes it to cmd_verify.
@@ -682,11 +698,14 @@ module pc9821_ata (
           irq_pend       <= irq_pend || !irq_disable;
         end
         8'h90: begin  // EXECUTE DEVICE DIAGNOSTIC
+          // The Xe10 reads ERROR 01, SC/SN 01/01, cylinder 00/00, drive/head 00 and raises INTRQ (docs/probes/XAUTO-XE10-IDEK.TXT DIAG
+          // `regs=01010100000050`, `seq=0D0@7,050@208,150@215`); ATA/ATAPI-4 gives the signature Device/Head 00h.
           error_reg     <= 8'h01;
           sector_count  <= 8'd1;
           sector_number <= 8'd1;
           cylinder_low  <= 8'd0;
           cylinder_high <= 8'd0;
+          drive_head    <= 8'h00;
           status_reg    <= ATA_READY;
           irq_pend       <= irq_pend || !irq_disable;
         end
@@ -767,7 +786,6 @@ module pc9821_ata (
       block_read     <= 1'b0;
       block_write    <= 1'b0;
       lba_plus1      <= 1'b0;
-      block_dir_write <= 1'b0;
       pio_lo         <= 8'd0;
       active_buf     <= 1'b0;
       fill_buf       <= 1'b0;
@@ -899,15 +917,14 @@ module pc9821_ata (
         irq_pend   <= irq_pend || !irq_disable;
       end
 
-      if (io_wr && io_addr == 16'h0640 && live_if) pio_lo <= io_din;
+      if (io_wr && io_addr == 16'h0640 && data_live) pio_lo <= io_din;
 
-      if (io_wr && io_addr == 16'h0641 && status_reg[3] && live_if &&
+      if (io_wr && io_addr == 16'h0641 && status_reg[3] && data_live &&
           xfer_state == X_PIO_WRITE) begin
         if (pio_byte == 9'd510) begin
           pio_byte    <= 9'd0;
           lba_plus1   <= 1'b0;
           block_write <= 1'b1;
-          block_dir_write <= 1'b1;
           status_reg  <= ATA_ST_BSY;
           xfer_state  <= X_WAIT_WRITE;
           // NP2kai never lowers irq outside the 0x064E ack.
@@ -936,18 +953,18 @@ module pc9821_ata (
         end
       end
 
-      // NP2kai ideio_r16 returns 0xff without advancing bufpos when getidedrv() is NULL (cbus/ideio.c:1584-1595).
-      if (io_rd && io_addr == 16'h0641 && status_reg[3] && live_if &&
-          ((xfer_state == X_PIO_READ) || (xfer_state == X_PIO_IDENT))) begin
+      if (io_rd && io_addr == 16'h0641 && status_reg[3] && data_live &&
+          ((xfer_state == X_PIO_READ) || (xfer_state == X_PIO_IDENT) ||
+           (xfer_state == X_PIO_RBUF))) begin
         if (pio_byte == 9'd510) begin
           pio_byte <= 9'd0;
-          if (xfer_state == X_PIO_IDENT || sectors_left <= 9'd1) begin
+          if (xfer_state != X_PIO_READ || sectors_left <= 9'd1) begin
             status_reg <= ATA_READY;
             xfer_state <= X_IDLE;
             // NP2kai ideio_r16 `drv->sc--` for 0x20/0x21/0x24/0xC4/0x29. After IDENTIFY's page the Xe10's count reads FF
             // (docs/probes/XE10Y-XE10-K3M.TXT:42 `tf2=00.FF`); NP2kai leaves it alone there.
             if (xfer_state == X_PIO_READ) sector_count <= 8'd0;
-            else sector_count <= sector_count - 8'd1;
+            else if (xfer_state == X_PIO_IDENT) sector_count <= sector_count - 8'd1;
             // NP2kai does not lower the data-phase interrupt at the last word: readsec's setintr stays pending until a 0x064E read (ideio_i64e).
             if (xfer_state == X_PIO_READ) advance_taskfile(current_lba + 28'd1);
           end else if (prefetch_valid || last_word_take) begin

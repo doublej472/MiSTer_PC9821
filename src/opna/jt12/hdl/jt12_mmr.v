@@ -202,7 +202,7 @@ reg csm, effect;
 
 reg [ 2:0] block_ch3op2,  block_ch3op3,  block_ch3op1;
 reg [10:0] fnum_ch3op2, fnum_ch3op3, fnum_ch3op1;
-reg [ 5:0] latch_fnum;
+reg [ 5:0] latch_fnum, latch_fnum3;   // latch_fnum3: LOCAL FIX (PC-98 core, CH3 F-number latch), see the 0xAC-0xAE case
 
 
 reg [2:0] up_ch;
@@ -324,7 +324,7 @@ always @(posedge clk) begin : memory_mapped_registers
         { block_ch3op1, fnum_ch3op1 } <= {3'd0, 11'd0 };
         { block_ch3op3, fnum_ch3op3 } <= {3'd0, 11'd0 };
         { block_ch3op2, fnum_ch3op2 } <= {3'd0, 11'd0 };
-        latch_fnum <= 0;
+        latch_fnum <= 0; latch_fnum3 <= 0;   // LOCAL FIX (CH3 F-number latch): the die's ic clears reg_ac (fmopna_impl.c:757)
         op_din     <= 0;
         part       <= 0;
     end else begin
@@ -343,7 +343,7 @@ always @(posedge clk) begin : memory_mapped_registers
             if( !addr[0] ) begin
                 selected_register <= din;  
                 part <= addr[1];        
-                if (!mask_div)
+                if (!mask_div && !addr[1] && div_setting != 2'b01)   // LOCAL CHANGE (prescaler stop, PC-98 core): see jt12_div.v
                 case(din)
                     // clock divider: should work only for ym2203
                     // and ym2608.
@@ -390,9 +390,9 @@ always @(posedge clk) begin : memory_mapped_registers
                         REG_LFO:    { lfo_en, lfo_freq } <= din[3:0];
                         `endif
                         `ifndef ALWAYS_3CH_FNUMS
-                        8'hA9: { block_ch3op1, fnum_ch3op1 } <= { latch_fnum, din };
-                        8'hA8: { block_ch3op3, fnum_ch3op3 } <= { latch_fnum, din };
-                        8'hAA: { block_ch3op2, fnum_ch3op2 } <= { latch_fnum, din };
+                        8'hA9: { block_ch3op1, fnum_ch3op1 } <= { latch_fnum3, din };   // LOCAL FIX (CH3 F-number latch)
+                        8'hA8: { block_ch3op3, fnum_ch3op3 } <= { latch_fnum3, din };   // LOCAL FIX (CH3 F-number latch)
+                        8'hAA: { block_ch3op2, fnum_ch3op2 } <= { latch_fnum3, din };   // LOCAL FIX (CH3 F-number latch)
                         `endif
                         default:;
                     endcase
@@ -401,13 +401,13 @@ always @(posedge clk) begin : memory_mapped_registers
                 // CH3 special registers
                 casez( selected_register)
                     `ifdef ALWAYS_3CH_FNUMS
-                    8'hA9: { block_ch3op1, fnum_ch3op1 } <= { latch_fnum, din };
-                    8'hA8: { block_ch3op3, fnum_ch3op3 } <= { latch_fnum, din };
-                    8'hAA: { block_ch3op2, fnum_ch3op2 } <= { latch_fnum, din };
+                    8'hA9: { block_ch3op1, fnum_ch3op1 } <= { latch_fnum3, din };   // LOCAL FIX (CH3 F-number latch)
+                    8'hA8: { block_ch3op3, fnum_ch3op3 } <= { latch_fnum3, din };   // LOCAL FIX (CH3 F-number latch)
+                    8'hAA: { block_ch3op2, fnum_ch3op2 } <= { latch_fnum3, din };   // LOCAL FIX (CH3 F-number latch)
                     `endif
-                    // According to http://www.mjsstuf.x10host.com/pages/vgmPlay/vgmPlay.htm
-                    // There is a single fnum latch for all channels
-                    8'hA4, 8'hA5, 8'hA6, 8'hAD, 8'hAC, 8'hAE: latch_fnum <= din[5:0];
+                    // LOCAL FIX (PC-98 core, CH3 F-number latch): 0xAC-0xAE latch apart from 0xA4-0xA6 (YM2608-LLE
+                    // fmopna_impl.c:782-785 reg_a4 / reg_ac; NP2kai sound/opngenc.c:575-591); upstream shared one latch.
+                    8'hA4, 8'hA5, 8'hA6: latch_fnum <= din[5:0];  8'hAD, 8'hAC, 8'hAE: latch_fnum3 <= din[5:0];
                     default:;   // avoid incomplete-case warning
                 endcase
 

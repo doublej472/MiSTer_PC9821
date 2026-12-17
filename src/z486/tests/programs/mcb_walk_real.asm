@@ -1,7 +1,7 @@
 ; mcb_walk_real.asm - PC-98 DIAGNOSTIC (re-vendor regression guard).
 ;
-; The DOS allocator's exact real-mode MCB-chain walk, from the owner's
-; MSDOS.SYS (../round-docs/oom-testplan-REPORT.md section 4). Touhou 5's OOM is
+; The DOS allocator's real-mode MCB-chain walk, in the instruction forms the
+; PC-98 MS-DOS kernel uses. The request that exercises it is
 ; `mov word [9ECh],5208h` -> `mov bx,[9ECh]` -> INT 21h AH=48h -> this walk.
 ; This program writes a three-block fake MCB chain into RAM and walks it with
 ; the kernel's own instruction forms:

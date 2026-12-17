@@ -70,9 +70,9 @@ STOP = 'stop'
 STEPS = [
     ('cold power-on: the CG RAM first, then the stores and the CPU',
      run('XE10CFG /CG', 'CG0.TXT', CFG) + run('XE10CFG', 'CFG0.TXT', CFG) + run('SELFMOD', 'SM.TXT', 'END:SELFMOD'),
-     RESET, 'needs a cold power-on (item 94: the CG RAM before any reset)'),
+     RESET, 'needs a cold power-on (todo/capture-pending/software-dip-store.md: the CG RAM before any reset)'),
     ('after RESET 1: the CG RAM', run('XE10CFG /CG', 'CGR1.TXT', CFG), RESET,
-     'item 94 asks what the RESET BUTTON does (all chips reset, not only the CPU)'),
+     'todo/capture-pending/software-dip-store.md asks what the RESET BUTTON does (all chips reset, not only the CPU)'),
     ('after RESET 2: the CG RAM', run('XE10CFG /CG', 'CGR2.TXT', CFG), RESET, 'the same'),
     ('after RESET 3: the CG RAM', run('XE10CFG /CG', 'CGR3.TXT', CFG), SOFT, 'the same'),
     ('after a software reboot: the CG RAM, then the /WR round trips',

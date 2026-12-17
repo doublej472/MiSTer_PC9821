@@ -547,7 +547,7 @@ module tb_pc9821_egc_shift;
     end
   endtask
 
-  // calc_be's word at an odd lane: z486_pkg.sv:1205 `calc_be(`.
+  // z486's word at an odd lane: z486_mmu_arb.sv:777 `cur_chunk_be = 4'h3 << cur_chunk_lin[1:0];`.
   task automatic cpu_write_odd(input [14:0] off, input [1:0] pl, input [15:0] data);
     begin
       @(negedge clk);

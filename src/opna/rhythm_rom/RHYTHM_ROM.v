@@ -16,7 +16,7 @@
 // up to +6,726 of DC, where the real image stays zero-mean and ends at 4-184.
 // The graceful no-image state does not exist; a missing image is a loud,
 // DC-carrying buzz with an abrupt cut on every trigger. Build the pack with
-// the real image (tools/build_pack.py --rhythm, auto-detected from --dumps).
+// the real image (tools/images/build_pack.py --rhythm, auto-detected from --dumps).
 //
 // An empty ROM needs no initialisation, and that is also what makes it
 // elaborate. Filling 8192 entries with a loop does not: Quartus 17 refuses it
@@ -43,8 +43,8 @@
 // cannot stall the channel -- but it is NOT silence either: that 0x00 byte is
 // ADPCM-A code 0 at step 0, a +2 delta per sample, so the channel produces the
 // loud, DC-carrying sawtooth the header above describes instead (AGENTS.md
-// "Firmware pack (runtime inputs)"; tools/build_pack.py warns on a zero region
-// and tools/check_pack.py fails on one).
+// "Firmware pack (runtime inputs)"; tools/images/build_pack.py warns on a zero region
+// and tools/images/check_pack.py fails on one).
 // ---------------------------------------------------------------------------
 //
 // ---------------------------------------------------------------------------
@@ -52,7 +52,7 @@
 //
 // The samples come from the ROM pack, exactly as the font does: a runtime file
 // the user supplies, not committed in the tree (README.md, "Licensing").
-// `tools/build_pack.py` writes the region at:
+// `tools/images/build_pack.py` writes the region at:
 //
 //     pack offset 0x49000, 8192 bytes
 //
@@ -65,7 +65,7 @@
 // per transfer, while the chip reads bytes; one download word writes the two
 // consecutive ROM bytes it carries. The source of the data, and the rule that a
 // user-supplied image is the only source (no substitute), is stated once in
-// tools/build_pack.py.
+// tools/images/build_pack.py.
 // ---------------------------------------------------------------------------
 
 `default_nettype none

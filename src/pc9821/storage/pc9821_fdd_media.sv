@@ -1,5 +1,5 @@
 // Floppy media for pc9821_fdc: D88, raw (XDF/HDM/FDD/BIN family) and Anex86 FDI images, two drives
-// sharing one engine over the shared HPS block adapter (docs/trade-candidates.md T9).
+// sharing one engine over the shared HPS block adapter (docs/dev/trade-candidates.md T9).
 //
 // D88 (NP2kai fdd/d88head.h): 0x2B0-byte header (protect at 0x1A, fd_type at 0x1B, trackp[164] LE32 at 0x20),
 // then per track [16-byte _D88SEC: c,h,r,n, sectors LE16 @4, mfm_flg @6, rpm_flg @13, size LE16 @14][data].
@@ -9,7 +9,7 @@
 // major 3 is also taken, as 2HD (d88_major_ok).
 // Raw: geometry from the file size, NP2kai's supportxdf table (diskimage/fd/fdd_xdf.c:20-74), offset
 // fdd_read_xdf :352-355. FDI: fdd_xdf.c fdd_set_fdi, :164-273.
-// READ ID walk: fdd_readid_d88 :494-552, fdd_readid_common diskimage/fddfile.c:319-345.
+// READ ID walk: fdd_readid_d88 :487-548, fdd_readid_common diskimage/fddfile.c:319-345.
 // A write is written back before the result: NP2kai writesector(), io/fdc.c:394-405.
 // D88 FORMAT TRACK: fdd_formating_d88 / endoftrack, diskimage/fd/fdd_d88.c:603-736. The track is rebuilt in place
 // only when it already exists and its extent (to the next track pointer, nexttrackptr :15-27) holds it; growing the
@@ -51,7 +51,7 @@ module pc9821_fdd_media (
     input  wire        req,
     input  wire        req_hdr,
     input  wire        req_wr,
-    // NP2kai fdcstatusreset drops a half-received write buffer: io/fdc.c:851-855.
+    // NP2kai fdcstatusreset drops a half-received write buffer: io/fdc.c:936-943.
     input  wire        abort,
     /* verilator lint_off UNUSEDSIGNAL */
     input  wire [1:0]  unit,
@@ -63,7 +63,7 @@ module pc9821_fdd_media (
     // RAW images are all MFM: NP2kai fdd_seeksector_common `(fdc.mf != 0xff) && (fdc.mf != 0x40)` -> 0xc0,
     // fdd_readid_common `!fdc.mf` -> 0xe0 (diskimage/fddfile.c); D88 header match: searchsector_d88 mfm_flg test.
     // An FM READ ID never sees an MFM ID field: MAME upd765.cpp read_id_start (0x4489 vs 0xf57e), SCAN_ID_FAILED ST1_ND|ST1_MA.
-    // Divergence: NP2kai's D88 READ ID does not test MF, only rpmcheck (fdd_readid_d88, fdd_d88.c:507); its raw path does.
+    // Divergence: NP2kai's D88 READ ID tests MF too (fdd_readid_d88, fdd_d88.c:531-532) but walks past a header of the other mode to the next one that matches; here the crcn-th header of the other mode fails the command.
     input  wire        req_mf,
     // Media mode: NP2kai CTRL_FDMEDIA, io/fdc.c fdc_obe; d88trk_read switch (fdd_d88.c) and
     // fdd_seeksector_common (diskimage/fddfile.c). The 2D track fold (fdd_d88.c:93-99) is not modelled.
@@ -342,14 +342,7 @@ module pc9821_fdd_media (
   wire [16:0] a_t9e      = {8'd0, a_track9};
   wire [ 7:0] a_sects    = raw_sects[unit[0]];
   wire [ 7:0] a_n        = raw_n[unit[0]];
-  wire [16:0] raw_ts     = (a_sects[0] ? a_t9e        : 17'd0)
-                         + (a_sects[1] ? (a_t9e << 1) : 17'd0)
-                         + (a_sects[2] ? (a_t9e << 2) : 17'd0)
-                         + (a_sects[3] ? (a_t9e << 3) : 17'd0)
-                         + (a_sects[4] ? (a_t9e << 4) : 17'd0)
-                         + (a_sects[5] ? (a_t9e << 5) : 17'd0)
-                         + (a_sects[6] ? (a_t9e << 6) : 17'd0)
-                         + (a_sects[7] ? (a_t9e << 7) : 17'd0);
+  wire [16:0] raw_ts     = a_t9e * {9'd0, a_sects};
   wire [24:0] raw_secno  = {8'd0, raw_ts} + {17'd0, req_r} - 25'd1;
   wire [24:0] raw_off_a  = (a_n == RAW_N1) ? (raw_secno <<  8) :
                            (a_n == RAW_N3) ? (raw_secno << 10) :
@@ -380,8 +373,15 @@ module pc9821_fdd_media (
   wire [7:0]  f_w    = (rq_idx < f_cap) ? rq_idx : f_cap;
   wire [7:0]  f_k    = rq_r - 8'd1;
   wire [15:0] f_fsz  = rq_sec_bytes + 16'd16;
-  wire [24:0] f_need = ({17'd0, f_w} << 4) + ({17'd0, f_w} << (4'd7 + f_nn));
-  wire [24:0] f_koff = ({17'd0, f_k} << 4) + ({17'd0, f_k} << (4'd7 + f_nn));
+  wire [23:0] f_need_d = {16'd0, f_w} * {8'd0, f_fsz};
+  wire [23:0] f_koff_d = {16'd0, f_k} * {8'd0, f_fsz};
+  wire [23:0] f_need_q, f_koff_q;
+  pc9821_static_stage #(.W(24), .DEPTH(1)) u_f_need (
+      .clk(clk), .d(f_need_d), .q(f_need_q), .chk_en(!reset && (st == ST_FCHK)));
+  pc9821_static_stage #(.W(24), .DEPTH(1)) u_f_koff (
+      .clk(clk), .d(f_koff_d), .q(f_koff_q), .chk_en(!reset && (st == ST_FCHK)));
+  wire [24:0] f_need = {1'b0, f_need_q};
+  wire [24:0] f_koff = {1'b0, f_koff_q};
   reg  [20:0] fptr;
   reg  [20:0] flast;
   reg         fs_v;

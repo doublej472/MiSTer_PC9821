@@ -1,4 +1,4 @@
-// TEST REFERENCE: a frozen copy of src/pc9821/video/pc9821_pegc.sv before its area rewrite, kept as the equivalence reference of tb_pc9821_pegc_equiv; not maintained, except that the bank registers' read-back (bits 5-0, 0xE0005/0xE0007 read 0) is mirrored from the shipped module so the pair stays comparable.
+// TEST REFERENCE: a frozen copy of src/pc9821/video/pc9821_pegc.sv before its area rewrite, kept as the equivalence reference of tb_pc9821_pegc_equiv; not maintained, except that the bank registers' read-back (bits 5-0, 0xE0005/0xE0007 read 0) and the 0xE0100-0xE019F read side (0xE0102 bit 0 only, docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50) are mirrored from the shipped module so the pair stays comparable.
 // PEGC register file, 0xE0000 window: NP2kai memvgaio (mem/memvga.c), installed when VOPBIT_VGA is set (i386c/cpumem.c); MAME pegc_mmio_map (pc9821.cpp).
 // Bank A 0xE0004 and bank B 0xE0006 (docs/probes/PEGC.TXT PPM rows); 0xE0100 stores bit 0 only (memvgaio_wr8 `value &= 0x1`); 0xE0102 stores the whole byte (memvgaf_rd8/wr8).
 // MAME maps 0xE0100/0xE0102 write-only, diverging from NP2kai's read-back (capture-pending); on the palette ports NP2kai reads back the bytes, MAME 0.
@@ -39,7 +39,7 @@ module pc9821_pegc_ref (
   function automatic [7:0] rd8(input [14:0] off);
     begin
       if      (off[14:2] == 13'd1) rd8 = mio1[off[1:0]];
-      else if (off[14:5] == 10'd8) rd8 = mio2[off[4:0]];
+      else if (off[14:5] == 10'd8) rd8 = (off[4:0] == 5'd2) ? {7'h00, mio2[2][0]} : 8'h00;   // mirrored: XAUTO2-XE10-PEGCR.TXT:43-50
       else                         rd8 = 8'h00;
     end
   endfunction

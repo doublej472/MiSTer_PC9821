@@ -1,12 +1,16 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_DMA_SNOOP_THROTTLE: DMA writes accepted by the backend inside a gated (cpu_ce=0) CPU run still invalidate every line they land in - one FDC byte held for the next enabled edge, then TWO back-to-back bytes of a software-request channel-0 transfer in ONE disabled run, each into a different cached line, with both re-reads coherent. It runs the REAL pc9821_system (real z486, real gated cpu_clk, real bridge, real iobus/FDC/uPD71071) at OSD CPU Speed = 1 MHz, so a disabled run spans the uPD71071's ~8-cycle byte cadence: a one-deep snoop hold would let the second accept replace the first address and leave the first line stale, and the bench also asserts no write was accepted while the bridge held a snoop (the back-pressure).
+// TB_PC9821_DMA_SNOOP_THROTTLE: DMA writes accepted by the backend inside a gated (cpu_ce=0) CPU run still invalidate every line they land in - one FDC byte held for the next enabled edge, then TWO back-to-back bytes of a software-request channel-0 transfer in ONE disabled run, each into a different cached line, with both re-reads coherent. It runs the REAL pc9821_system (real z486, real gated cpu_clk, real bridge, real iobus/FDC/uPD71071) at a 90 MHz clk_sys and OSD CPU Speed = 1 MHz, so a disabled run spans the uPD71071's ~8-cycle byte cadence: a one-deep snoop hold would let the second accept replace the first address and leave the first line stale, and the bench also asserts no write was accepted while the bridge held a snoop or owed the CPU its rest edge (the back-pressure). A third phase runs at 8 MHz (+sel3=N picks another setting): an unpaced 1024-byte FDC READ DATA burst on channel 3 while the guest loops a store, a DMAC status read and a marker OUT, and the CPU's longest gap between two passes inside the burst must stay within one 2HD byte time (16 us, the uPD765A's 500 kbit/s MFM rate) - with a snoop on every CPU edge the CPU stalls for the whole burst - with all 1024 bytes snooped and terminal count reached.
 
 `default_nettype none
 
 module tb_pc9821_dma_snoop_throttle;
-  localparam integer SYS_HZ  = 50_000_000;
+  localparam integer SYS_HZ  = 90_000_000;
+  // A 2HD byte reaches the FDC every 16 us (500 kbit/s MFM, uPD765A data rate), and the
+  // machine's CPU runs between the bytes of a floppy DMA.
+  localparam integer GAP_BOUND = SYS_HZ / 1_000_000 * 16;
+  localparam integer P3_BYTES  = 1024;
 
   reg clk_sys = 0;
   always #10 clk_sys = ~clk_sys;
@@ -91,6 +95,8 @@ module tb_pc9821_dma_snoop_throttle;
         end
       end
       if (m_xfer && dut.fdd_adv) m_ptr <= m_ptr + 16'd1;
+      // Phase 1's transfer ended at the DMA terminal count; the medium is ready again for phase 3.
+      if (debug_post_write && debug_post_code == 8'hB5) m_xfer <= 1'b0;
     end
   end
 
@@ -138,16 +144,49 @@ module tb_pc9821_dma_snoop_throttle;
         end
       end
       if (dut.dma_snoop_valid && !phase2) snoop_count <= snoop_count + 1;
-      if (dut.dma_snoop_valid && phase2) begin
+      if (dut.dma_snoop_valid && phase2 && !phase3) begin
         p2_snoops  <= p2_snoops + 1;
         p2_last_addr <= dut.dma_mem_addr;
         if (!dut.cpu_ce) p2_disabled <= p2_disabled + 1;
         if (dut.dma_mem_addr == 32'h0000_2020) p2_saw_2020 <= 1'b1;
         if (dut.dma_mem_addr == 32'h0000_201f) p2_saw_201f <= 1'b1;
       end
-      if (dut.dma_snoop_valid && dut.u_cpu_bridge.snoop_pend)
+      if (dut.dma_snoop_valid && dut.dma_snoop_busy)
         p2_accepts_while_busy <= p2_accepts_while_busy + 1;
     end
+  end
+
+  // ==== phase 3: the CPU's progress through an unpaced 1024-byte burst ====
+  reg     [3:0] sel3 = 4'd5;
+  reg           phase3 = 1'b0;
+  integer       p3_snoops = 0, p3_first = -1, p3_last = -1, p3_mark = 0, p3_gap = 0;
+  integer       p3_passes = 0;
+  always @(posedge clk_sys) if (phase3 && !reset) begin
+    if (dut.dma_snoop_valid) begin
+      if (p3_snoops == 0) begin p3_first <= tb_cycles; p3_mark <= tb_cycles; end
+      if (p3_snoops == P3_BYTES - 1 && tb_cycles - p3_mark > p3_gap) p3_gap <= tb_cycles - p3_mark;
+      p3_last   <= tb_cycles;
+      p3_snoops <= p3_snoops + 1;
+    end
+    if (debug_post_write && debug_post_code == 8'hB8 && p3_snoops > 0 && p3_snoops < P3_BYTES) begin
+      p3_passes <= p3_passes + 1;
+      if (tb_cycles - p3_mark > p3_gap) p3_gap <= tb_cycles - p3_mark;
+      p3_mark <= tb_cycles;
+    end
+  end
+
+  // The two lines under test must have been filled (and not only read) when their
+  // transfers start, or a lost invalidate could not show.
+  reg line_2000 = 1'b0, line_2010 = 1'b0, line_2020 = 1'b0;
+  reg cached_b1 = 1'b0, cached_b3 = 1'b0;
+  always @(posedge clk_sys) begin
+    if (ext_mem0_valid && ext_mem0_ready && !ext_mem0_write && ext_mem0_burstcount == 8'd4) begin
+      if (ext_mem0_addr[31:4] == 28'h000_0200) line_2000 <= 1'b1;
+      if (ext_mem0_addr[31:4] == 28'h000_0201) line_2010 <= 1'b1;
+      if (ext_mem0_addr[31:4] == 28'h000_0202) line_2020 <= 1'b1;
+    end
+    if (debug_post_write && debug_post_code == 8'hB1) cached_b1 <= line_2000;
+    if (debug_post_write && debug_post_code == 8'hB3) cached_b3 <= line_2010 && line_2020;
   end
 
   task automatic send_word(input [26:0] addr, input [15:0] data);
@@ -166,6 +205,7 @@ module tb_pc9821_dma_snoop_throttle;
   reg saw_b0 = 0, saw_b1 = 0, saw_b2 = 0, saw_pass = 0, saw_stale = 0, saw_notc = 0;
   reg saw_b3 = 0, saw_b4 = 0, saw_pass2 = 0, saw_stale2 = 0, saw_notc2 = 0;
   reg saw_stale_first = 0, saw_stale_second = 0;
+  reg saw_b5 = 0, saw_pass3 = 0, saw_notc3 = 0, saw_nodrain = 0;
   always @(posedge clk_sys) if (debug_post_write) begin
     case (debug_post_code)
       8'hB0: saw_b0 <= 1'b1;
@@ -188,6 +228,14 @@ module tb_pc9821_dma_snoop_throttle;
       8'hEC: begin saw_stale2 <= 1'b1; saw_stale_second <= 1'b1; end
       8'hE9: saw_notc <= 1'b1;
       8'hE8: saw_notc2 <= 1'b1;
+      8'hB5: begin
+        saw_b5 <= 1'b1;
+        phase3 <= 1'b1;
+        cpu_speed_sel <= sel3;
+      end
+      8'h5C: saw_pass3 <= 1'b1;
+      8'hE6: saw_notc3 <= 1'b1;
+      8'hE5: saw_nodrain <= 1'b1;
       default: ;
     endcase
   end
@@ -195,6 +243,7 @@ module tb_pc9821_dma_snoop_throttle;
   integer i;
   initial begin
     $readmemh("dma_snoop_pack.mem", pack_words);
+    if ($value$plusargs("sel3=%d", i)) sel3 = i[3:0];
     repeat (10) @(posedge clk_sys);
     @(negedge clk_sys);
     reset = 0;
@@ -216,10 +265,11 @@ module tb_pc9821_dma_snoop_throttle;
 
     fork
       begin
-        wait (saw_pass2 || saw_stale || saw_stale2 || saw_notc || saw_notc2);
+        wait (saw_pass3 || saw_notc3 || saw_nodrain || saw_stale || saw_stale2 || saw_notc || saw_notc2);
         repeat (20) @(posedge clk_sys);
         if (!saw_b0) $fatal(1, "the guest never emitted POST B0 (line not cached)");
         if (!saw_b1) $fatal(1, "the guest never emitted POST B1 (DMAC/FDC never armed)");
+        if (!cached_b1) $fatal(1, "the 0x2000 line was never filled before the FDC transfer - this run proves nothing");
         if (saw_notc) $fatal(1, "the FDC DMA never reached terminal count (no byte transferred)");
         if (!accept_seen || accept_disabled == 0)
           $fatal(1, "the FDC DMA accept never landed while cpu_ce was forced low - this run proves nothing");
@@ -232,6 +282,7 @@ module tb_pc9821_dma_snoop_throttle;
         if (!saw_pass)
           $fatal(1, "phase 1 reached no pass marker");
         if (!saw_b3) $fatal(1, "the guest never emitted POST B3 (phase 2 never ran)");
+        if (!cached_b3) $fatal(1, "the 0x2010 and 0x2020 lines were not both filled before the channel-0 transfer - this run proves nothing");
         if (saw_notc2) $fatal(1, "the two-byte channel-0 transfer never reached terminal count");
         if (!saw_b4)  $fatal(1, "the guest never emitted POST B4 (phase-2 terminal count)");
         if (p2_snoops != 2)
@@ -250,6 +301,19 @@ module tb_pc9821_dma_snoop_throttle;
           $fatal(1, "%0d DMA write(s) were ACCEPTED while the bridge still held a snoop - the back-pressure did not hold", p2_accepts_while_busy);
         if (!saw_pass2)
           $fatal(1, "the guest reached neither the pass nor a stale marker in phase 2");
+        if (saw_nodrain) $fatal(1, "the FDC never left phase 1's result phase (phase 3 never ran)");
+        if (!saw_b5) $fatal(1, "the guest never emitted POST B5 (phase 3 never ran)");
+        if (saw_notc3 || !saw_pass3) $fatal(1, "the 1024-byte channel-3 burst never reached terminal count");
+        if (p3_snoops != P3_BYTES)
+          $fatal(1, "the phase-3 burst raised %0d snoops, want exactly %0d", p3_snoops, P3_BYTES);
+        $display("NOTE dma_snoop_throttle: phase3 cpu_speed=%0d burst %0d bytes in %0d clk_sys (%0.1f us), %0d program passes inside it, longest gap %0d clk_sys (%0.2f us), bound %0d",
+                 sel3, p3_snoops, p3_last - p3_first, (p3_last - p3_first) * 1.0e6 / SYS_HZ,
+                 p3_passes, p3_gap, p3_gap * 1.0e6 / SYS_HZ, GAP_BOUND);
+        if (p3_last - p3_first <= GAP_BOUND)
+          $fatal(1, "the phase-3 burst lasted only %0d clk_sys - not longer than the bound, the stall check proves nothing", p3_last - p3_first);
+        if (sel3 == 4'd5 && p3_gap > GAP_BOUND)
+          $fatal(1, "the CPU stalled %0d clk_sys (%0.2f us) during the unpaced DMA burst at 8 MHz, more than one 2HD byte time (%0d clk_sys): a snoop landed on every CPU edge",
+                 p3_gap, p3_gap * 1.0e6 / SYS_HZ, GAP_BOUND);
         $display("NOTE dma_snoop_throttle: cpu_speed=%0d phase1_accepts=%0d phase1_snoops=%0d addr=%08x phase2_snoops=%0d phase2_disabled=%0d accepts_while_busy=%0d",
                  cpu_speed_sel, accept_disabled, snoop_count, accept_addr,
                  p2_snoops, p2_disabled, p2_accepts_while_busy);

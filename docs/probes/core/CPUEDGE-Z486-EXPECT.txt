@@ -511,7 +511,7 @@ Intel manual's and the other models' answers.
     j_d3_6(8001,0,1,0) fl=0002             00000002 00000000 00000001 00000000 fl=0803
   J-ICEBP
     j_icebp(0,0,0,0) fl=0002               v01 00000000 00000000 FFFF0FF0 00000000 ip=2989
-  refs: Intel486 PRM 9.9.6 Table 9-3: 82, D6, F1, 0F 07, 0F 10-13, F6/F7, C0/C1, D0-D3 xx are reserved and 'do not generate interrupt 6'; C6/C7 /1-7, FE /2-7, 8C /6-7 are not listed. J-ICEBP: ECX is DR6 after the trap
+  refs: Intel486 PRM 9.9.6 Table 9-3: 82, D6, F1, 0F 07, 0F 10-13, F6/F7, C0/C1, D0-D3 xx are reserved and 'do not generate interrupt 6'; C6/C7 /1-7, FE /2-7, 8C /6-7 are not listed. J-ICEBP: ECX is DR6 after the trap. J-SHIFT4-6-AF: the same D0-D3 shifts as /4 (SHL) and /6 side by side (Intel SDM vol. 2 SAL/SAR/SHL/SHR: AF undefined for a non-zero count, the flags not affected for a count of 0)
 
 [K]
   K-REP-BOTH
@@ -598,12 +598,12 @@ Intel manual's and the other models' answers.
   R-INT-FRAME        #DB before the INT 30h handler's first instruction (DR6=FFFF0FF1)
   R-DB-FRAME         #DB before the #DB handler's first instruction (DR6=FFFF0FF3)
   R-UD-CTL           no #DB: the #UD handler ran (DR6=FFFF0FF0)
-  refs: Intel486 PRM 11.3.1.2 (p. 11-7): a data breakpoint is a trap taken after the instruction that accesses the location, and 9.4 Table 9-2 services a debug trap by transferring to the handler's first instruction; the PRM does not say whether the pushes of an exception or #DB delivery (not part of an instruction) can match DR0-3
+  refs: Intel486 PRM 11.3.1.2 (p. 11-7): a data breakpoint is a trap taken after the instruction that accesses the location, and 9.4 Table 9-2 services a debug trap by transferring to the handler's first instruction; the PRM does not say whether the pushes of an exception or #DB delivery (not part of an instruction) can match DR0-3. The Intel SDM's DR6 text: 'Certain debug exceptions may clear bits 0-3' (R-DR6-STALE: does an ordinary data match; R-DB-TWO: two matches on one access)
 
 [J]
   J-0F07
     j_0f07(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=299D
-  refs: Intel486 PRM 9.9.6 Table 9-3: 82, D6, F1, 0F 07, 0F 10-13, F6/F7, C0/C1, D0-D3 xx are reserved and 'do not generate interrupt 6'; C6/C7 /1-7, FE /2-7, 8C /6-7 are not listed. J-ICEBP: ECX is DR6 after the trap
+  refs: Intel486 PRM 9.9.6 Table 9-3: 82, D6, F1, 0F 07, 0F 10-13, F6/F7, C0/C1, D0-D3 xx are reserved and 'do not generate interrupt 6'; C6/C7 /1-7, FE /2-7, 8C /6-7 are not listed. J-ICEBP: ECX is DR6 after the trap. J-SHIFT4-6-AF: the same D0-D3 shifts as /4 (SHL) and /6 side by side (Intel SDM vol. 2 SAL/SAR/SHL/SHR: AF undefined for a non-zero count, the flags not affected for a count of 0)
 
 [D]
   D-INT40-L0FF       #GP(0202) at the instruction

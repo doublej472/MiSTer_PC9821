@@ -1,6 +1,6 @@
 // PC-9821 serial calendar (uPD4990A, uPD4993A extended form): NP2kai io/upd4990.c, QEMU hw/misc/pc98-sys.c, reader BANK7@0x5DA2.
 // The firmware's TIMESET writer holds the command field at 7 and puts data on DATA (BANK7@0x5D76-0x5D8E); 4993A captures are 52 bits ending 1,0,0,0.
-// Tick and TIMESET probe rows: docs/calendar.md.
+// Tick and TIMESET probe rows: docs/dev/calendar.md.
 
 `default_nettype none
 
@@ -107,7 +107,7 @@ module pc9821_calendar #(
     endcase
   endfunction
 
-  // The tick is free-running, a 0x128 write does not restart it: docs/probes/KIT2-XE10-AUDIT2.TXT:31-41 (docs/calendar.md).
+  // The tick is free-running, a 0x128 write does not restart it: docs/probes/KIT2-XE10-AUDIT2.TXT:31-41 (docs/dev/calendar.md).
   localparam integer TICK64_N = SYS_CLOCK_HZ / 64;
   localparam integer TICK_W = (TICK64_N > 1) ? $clog2(TICK64_N) : 1;
   reg [TICK_W-1:0] tick_div;
@@ -149,7 +149,7 @@ module pc9821_calendar #(
   wire [7:0] bcd_inc  = bcd_next(bcd_src);
   wire [7:0] wday_inc = c_wday + 8'd1;
 
-  // TIMESET folds out-of-range digits as the Xe10 does: docs/probes/XE10Z-XE10.TXT:234-247 (docs/calendar.md). NP2kai's TIMESET loads nothing (io/upd4990.c `case 0x02`).
+  // TIMESET folds out-of-range digits as the Xe10 does: docs/probes/XE10Z-XE10.TXT:234-247 (docs/dev/calendar.md). NP2kai's TIMESET loads nothing (io/upd4990.c `case 0x02`).
   wire [7:0] ts_sec_b  = in_sreg[7:0];
   wire       ts_sec_uc = (ts_sec_b[3:0] >= 4'hA);
   wire [4:0] ts_sec_t  = {1'b0, ts_sec_b[7:4]} + {4'd0, ts_sec_uc};
@@ -194,7 +194,7 @@ module pc9821_calendar #(
       c_month <= month_dec_to_bcd(ts_month);
       c_wday  <= {4'h0, ts_wday};
       c_year  <= ts_year;
-      // A set restarts the second: docs/probes/XE10Z-XE10.TXT:234-247 (docs/calendar.md).
+      // A set restarts the second: docs/probes/XE10Z-XE10.TXT:234-247 (docs/dev/calendar.md).
       hz_div  <= ts_sec_tc ? HZ_DIV_MAX : 27'd0;
     end else if (hz_wrap_r) begin
       hz_div <= 27'd0;
@@ -231,7 +231,7 @@ module pc9821_calendar #(
       tick_low     <= '0;
     end else begin
 
-      // Tick rates, line shape and enable semantics: docs/probes/XE10T-XE10-AUDIT.TXT CAL rows, KIT2-XE10-AUDIT2.TXT:27-41 (docs/calendar.md).
+      // Tick rates, line shape and enable semantics: docs/probes/XE10T-XE10-AUDIT.TXT CAL rows, KIT2-XE10-AUDIT2.TXT:27-41 (docs/dev/calendar.md).
       // NP2kai upd4990_i128 lowers the request on a read (`pic_resetirq(15)`); the machine does not.
       tick_line <= tick_line_nx;
       tick_low  <= tick_low_nx;

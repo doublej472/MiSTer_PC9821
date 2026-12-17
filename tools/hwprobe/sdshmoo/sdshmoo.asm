@@ -38,7 +38,8 @@
 ;   4 0x0000FFFF / 0xFFFF0000 on alternate dwords (all 16 DQ switch together, both polarities)
 ;   5 bank/row/chip thrash: the region's two halves interleaved dword by dword (on a 128 MB module
 ;     the halves of a region past 64 MiB sit in different chips), hashed data
-;   6 row thrash: a 4100-byte stride through the region (a new row nearly every access)
+;   6 row thrash: a stride of about 4100 bytes through the region (a new row nearly every access),
+;     chosen per region coprime with its dword count so the walk reaches every dword
 ;   7 mixed byte enables: ~a, then one byte per dword at offset (i mod 4) and a misaligned word at
 ;     offset 1 every 8th dword, checked as merged
 ;   8 hashed random data (a per-pass seed)
@@ -976,16 +977,35 @@ thrash: mov  eax,ebx
         jb   .v
         ret
 
-; a 4100-byte stride, wrapping inside the region, size/4 accesses
+; a stride of s dwords, wrapping inside the region, size/4 accesses. The walk visits k*s mod N
+; (N = size/4), which covers every dword only when gcd(s, N) = 1: s is the first odd number from
+; 1025 (4100 bytes) with that property (1025 = 5^2 x 41 shares a factor 5 with an 80 MiB region).
+; ECX holds the stride in bytes through both loops (bad, KEEP and V_NADDR keep it).
 stride: mov  eax,ebx
         sub  eax,esi
         mov  [V_BASE+V_TMP],eax
         shr  eax,2
         mov  [V_BASE+V_TMP2],eax
+        or   eax,eax
+        jz   .x
+        mov  ecx,1025-2
+.g:     add  ecx,2
+        push ecx
+        mov  eax,[V_BASE+V_TMP2]
+.e:     xor  edx,edx
+        div  ecx                 ; Euclid: (a, b) -> (b, a mod b)
+        mov  eax,ecx
+        mov  ecx,edx
+        or   ecx,ecx
+        jnz  .e
+        pop  ecx
+        cmp  eax,1
+        jne  .g
+        shl  ecx,2
         mov  edi,esi
 .f:     V_NADDR
         mov  [es:edi],edx
-        add  edi,1004h
+        add  edi,ecx
         cmp  edi,ebx
         jb   .f1
         sub  edi,[V_BASE+V_TMP]
@@ -1001,14 +1021,14 @@ stride: mov  eax,ebx
         cmp  eax,edx
         je   .o
         call bad
-.o:     add  edi,1004h
+.o:     add  edi,ecx
         cmp  edi,ebx
         jb   .v1
         sub  edi,[V_BASE+V_TMP]
 .v1:    KEEP
         dec  dword [V_BASE+V_TMP2]
         jnz  .v
-        ret
+.x:     ret
 
 ; ~a, then a byte per dword and a misaligned word every 8th dword
 bytes:  mov  edi,esi

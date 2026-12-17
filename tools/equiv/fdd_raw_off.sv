@@ -1,6 +1,6 @@
 // SPAN: src/pc9821/storage/pc9821_fdd_media.sv | wire [ 8:0] a_track9 | (raw_secno <<  9);
 // PLANT: {req_tc, 1'b0} | {8'd0, req_hd} => {req_tc, 1'b0}
-// PLANT: + (a_sects[7] ? (a_t9e << 7) : 17'd0); => + (a_sects[7] ? (a_t9e << 6) : 17'd0);
+// PLANT: a_t9e * {9'd0, a_sects}; => a_t9e * {9'd0, a_sects[6:0], 1'b0};
 // Equivalence: pc9821_fdd_media raw file offset from live request fields against the latched form.
 // The raw reader locates a sector on the physical track: NP2kai diskimage/fddfile.c fdd_seeksector_common (`fdc.treg[fdc.us]`, `fdc.hd`).
 module m(input [7:0] req_tc, req_r, input req_hd, input [1:0] unit,

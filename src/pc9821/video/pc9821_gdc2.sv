@@ -34,14 +34,15 @@ module pc9821_gdc2 #(
     input wire        stat_vsync,
 
     output wire [15:0] gfx_line_addr,
-    // Packed page bit: NP2kai `LOW16(vad << 1)`, vram/makegrex.c:199; MAME pc9821.cpp:112 `& 0xffff`.
+    // Packed page bit: NP2kai `LOW16(vad << 1)`, vram/makegrex.c:204, :247; MAME pc9821.cpp:112 `& 0xffff`.
     output wire        gfx_walk_page,
     output wire        gfx_disp,
     output wire        gfx_win_off,
     // NP2kai makegrphex and makegrph both start at grph_vbp and stop at grphymax (MAME applies no window and is outranked).
     output wire        gfx_grph_on,
 
-    // Route latched per draw: NP2kai gdcpset_prepare io/gdc_pset.c:117-137; grcg.gdcwithgrcg = (dat >> 4) & 0x0c, io/crtc.c:28.
+    // EGC route latched per draw (NP2kai gdcpset_prepare io/gdc_pset.c:117-137); the GRCG's taken per unit as it is written
+    // (docs/probes/XAUTO2-XE10-GDCRUN.TXT:272-275 GCH_D104US: R and G hold 14 of 28 words after an off write mid-draw).
     input  wire        egc_mem_gate,
     input  wire        grcg_cg_gate,
     // NP2kai gdcpset_prepare/gdcsub_write take gdcs.access as the VRAM half.
@@ -106,23 +107,23 @@ module pc9821_gdc2 #(
                    D_WPACE = 3'd7;
   reg [2:0]  d_state;
   reg [15:0] d_left;
-  reg [18:0] d_waddr;
+  reg [19:0] d_waddr;
   reg  [1:0] d_rop;
   reg        d_gd;
   reg  [2:0] d_ope;
   reg [15:0] d_color;
   reg [15:0] d_mask;
-  reg        d_route_egc, d_route_grcg;
+  reg        d_route_egc;
   reg  [3:0] pend_wctl;
   reg        pend_wg;
   reg  [7:0] pend_code0, pend_code1;
   reg  [7:0] pend_csrw0, pend_csrw1;
-  reg  [2:0] pend_csrw2;
+  reg  [3:0] pend_csrw2;
   reg  [7:0] pend_mask0, pend_mask1;
   reg  [2:0] pend_dir;
   reg  [7:0] pend_vect1;
   reg  [6:0] pend_vect2;
-  reg        pend_egc, pend_grcg, pend_page;
+  reg        pend_egc, pend_page;
   reg        pend_valid;
 
   // Figure rules follow the Xe10 conformance capture (docs/probes/gdc-conformance/xe10-2.5MHz: GDCDRAW, GDCGCHR, GDCROP) and MAME
@@ -133,6 +134,17 @@ module pc9821_gdc2 #(
   localparam [2:0] T_DOT = 3'd0, T_LINE = 3'd1, T_ARC = 3'd2, T_RECT = 3'd3, T_CHAR = 3'd4;
   reg        fig_pend;
   reg        fig_gc;
+  // GCHRD's first dot and DRAWING come 2.24 us after the command: in XAUTO2-XE10-GDCRUN.TXT's GCH_D0 and GCH_IDLE rows (:261-293)
+  // the status reads clear up to the third GDC-port access after it and set by the fifth, none of the character reaching the
+  // GRCG written off at the first or second; at XE10T's 639 ns a 0xA0 read and 317 ns a 0x7C write
+  // (docs/probes/XE10T-XE10.TXT:312, :396) the rows put the rise at the fourth, 2.24 us. A FIGD reads DRAWING at once
+  // (docs/probes/gdc-conformance/xe10-2.5MHz/GDCFIFO.CSV DRAW_BURST, immediate-after-FIGD).
+  localparam integer GCH_START_NS = 2240;
+  localparam longint GCH_START_RAW = (longint'(GCH_START_NS) * longint'(SYS_FREQ) + 64'd999_999_999) / 64'd1_000_000_000;
+  localparam integer GCH_START_W = $clog2(GCH_START_RAW + 1);
+  localparam [GCH_START_W-1:0] GCH_START_CYC = GCH_START_W'(GCH_START_RAW);
+  reg  [GCH_START_W-1:0] f_wait;
+  wire       f_wait_done = (f_wait == '0);
   reg        d_fig;
   reg  [2:0] f_type;
   reg        f_slant;
@@ -213,14 +225,14 @@ module pc9821_gdc2 #(
   wire [15:0] pend_col_w = pend_wg ? pend_data_w :
                            (pend_code0[0] ? 16'hFFFF : 16'h0000);
   wire [15:0] pend_msk_w = pend_mask_w;
-  wire        pend_plain_w = !pend_egc && !pend_grcg;
+  wire        pend_plain_w = !pend_egc && !grcg_cg_gate;
   wire        pend_need_rd_w = pend_plain_w &&
                                !((pend_wctl[1:0] == 2'd00) && (pend_msk_w == 16'hFFFF));
   wire  [3:0] pend_be_w = pend_csrw0[0] ? 4'b1100 : 4'b0011;
   wire [31:0] pend_din_w = pend_csrw0[0] ? {rev16(pend_col_w & pend_msk_w), 16'h0000}
                                          : {16'h0000, rev16(pend_col_w & pend_msk_w)};
 
-  wire d_plain_w = !d_route_egc && !d_route_grcg;
+  wire d_plain_w = !d_route_egc && !grcg_cg_gate;
   wire d_need_rd_w = d_plain_w && !((d_rop == 2'd00) && (d_mask == 16'hFFFF));
   // Figure pattern bit: MAME upd7220.cpp get_pattern; Xe10 FIGD_ROP rows.
   wire [15:0] d_col_w = d_fig ? {16{d_color[0]}} : d_color;
@@ -234,7 +246,7 @@ module pc9821_gdc2 #(
   wire d_load_w = pend_valid && (d_state == D_IDLE);
 
   // Draw PITCH: Xe10 GDCADDR ADDR_PITCH_CARRY (GDCADDR.CSV), MAME next_pixel `m_ead += get_pitch()`; at 5 MHz the step stays 40 words
-  // (NP2kai io/gdc.c:1107). Display stride, im bit and the guests' PITCH values: NP2kai vram/makegrph.c:147-151, MAME upd7220.cpp:611/624; docs/gdc.md.
+  // (NP2kai io/gdc.c:1107). Display stride, im bit and the guests' PITCH values: NP2kai vram/makegrph.c:147-151, MAME upd7220.cpp:611/624; docs/dev/gdc.md.
   localparam [7:0] GDC2_PITCH    = 8'd40;
   // Partition fields: NP2kai vram/makegrph.c grphput_* (gpos 0, 4, 8, 12); start = LOW16(word << 1), lines = LOW14(length) >> 4, im = length bit 14.
   wire [15:0] g_start_w [0:3];
@@ -248,7 +260,7 @@ module pc9821_gdc2 #(
   end endgenerate
 
   // A WRITE unit advances one dot along the VECTW direction (vectdir, io/gdc_sub.c); the Xe10's WDAT_STEP rows refute NP2kai gdcsub_write's
-  // `adrs + 2`. x step rotates the mask: MAME next_pixel; GDCWDAT.CSV STEP_DC15_D2, GDCADDR.CSV BND_04000_D2. Evidence: docs/gdc.md.
+  // `adrs + 2`. x step rotates the mask: MAME next_pixel; GDCWDAT.CSV STEP_DC15_D2, GDCADDR.CSV BND_04000_D2. Evidence: docs/dev/gdc.md.
   wire  [2:0] f_eff_w;
   wire  [2:0] adv_dir_w = d_fig ? f_eff_w : d_ope;
   wire        adv_xp_w = (adv_dir_w == 3'd1) || (adv_dir_w == 3'd2) || (adv_dir_w == 3'd3);
@@ -262,16 +274,16 @@ module pc9821_gdc2 #(
                            d_mask;
   // DGD halves the pitch: GDPIT P063_D1_VLINE rows; MAME get_pitch `m_pitch >> m_figs.m_gd`.
   wire [15:0] adv_pitch_w = {8'd0, gdc_5m ? GDC2_PITCH : (d_gd ? {1'b0, gdc2_pitch[7:1]} : gdc2_pitch)};
-  wire [18:0] adv_delta_w = (adv_yp_w ? {3'd0, adv_pitch_w} :
-                             adv_ym_w ? (19'd0 - {3'd0, adv_pitch_w}) : 19'd0) +
-                            (adv_wrap_p_w ? 19'd1 :
-                             adv_wrap_m_w ? (19'd0 - 19'd1) : 19'd0);
-  wire [18:0] adv_sum_w   = d_waddr + adv_delta_w;
-  // Carries and borrows reach plane bits 15:14 and CSRR byte 2: GDCADDR BND_* and VP_039_D0 rows, GDCDRAW RECT_1x1_D*; docs/gdc.md.
-  wire [18:0] adv_waddr_w = adv_sum_w;
+  wire [19:0] adv_delta_w = (adv_yp_w ? {4'd0, adv_pitch_w} :
+                             adv_ym_w ? (20'd0 - {4'd0, adv_pitch_w}) : 20'd0) +
+                            (adv_wrap_p_w ? 20'd1 :
+                             adv_wrap_m_w ? (20'd0 - 20'd1) : 20'd0);
+  wire [19:0] adv_sum_w   = d_waddr + adv_delta_w;
+  // Carries and borrows reach plane bits 15:14 and CSRR byte 2: GDCADDR BND_* and VP_039_D0 rows, GDCDRAW RECT_1x1_D*; docs/dev/gdc.md.
+  wire [19:0] adv_waddr_w = adv_sum_w;
 
   wire p_fig_w   = p_cmd && ((p_din == 8'h6C) || (p_din == 8'h68));
-  wire f_start_w = fig_pend && (d_state == D_IDLE) && !pend_valid;
+  wire f_start_w = fig_pend && (d_state == D_IDLE) && !pend_valid && f_wait_done;
   // FIGS P1: MAME upd7220.cpp COMMAND_FIGS; one figure in NP2kai vectdraw's test order (io/gdc.c:211-225).
   wire [7:0]  v0_w = gdc2_vect[0];
   wire [2:0]  f_ntype_w = (fig_gc && v0_w[4]) ? T_CHAR :
@@ -283,7 +295,7 @@ module pc9821_gdc2 #(
   wire [13:0] v_dm_w = {gdc2_vect[10][5:0], gdc2_vect[9]};
 
   // MAME draw_line/draw_arc/draw_rectangle/draw_char. The arc is round(r - sqrt(r^2 - i^2)), r = D + 1; NP2kai gdcsub_vectc misrounds and takes r = D.
-  // The Xe10 matches dot for dot (docs/probes/KIT1-XE10-GDCFIG.BIN against the core capture); derivation: docs/gdc.md.
+  // The Xe10's arcs match dot for dot: docs/probes/KIT1-XE10-GDCFIG.BIN against the core build's docs/probes/core/KIT1-CORE-rc-e6db0f05-s3-GDCFIG.BIN; derivation: docs/dev/gdc.md.
   wire        f_axial_w = (f_type == T_LINE) ? f_d[13] : (!f_d[13] && (f_d != 14'd0));
   wire  [2:0] f_ldir_w  = d_ope + {2'd0, d_ope[0] ? f_axial_w : !f_axial_w};
   wire [13:0] f_d1m_w   = f_d1 - 14'd2;
@@ -363,25 +375,23 @@ module pc9821_gdc2 #(
       pend_code1 <= 8'h00;
       pend_csrw0 <= 8'h00;
       pend_csrw1 <= 8'h00;
-      pend_csrw2 <= 3'd0;
+      pend_csrw2 <= 4'd0;
       pend_mask0 <= 8'h00;
       pend_mask1 <= 8'h00;
       pend_dir <= 3'd0;
       pend_vect1 <= 8'h00;
       pend_vect2 <= 7'h00;
       pend_egc <= 1'b0;
-      pend_grcg <= 1'b0;
       pend_page <= 1'b0;
       d_state <= D_IDLE;
       d_left <= 16'd0;
-      d_waddr <= 19'd0;
+      d_waddr <= 20'd0;
       d_rop <= 2'd0;
       d_gd <= 1'b0;
       d_ope <= 3'd0;
       d_color <= 16'd0;
       d_mask <= 16'd0;
       d_route_egc <= 1'b0;
-      d_route_grcg <= 1'b0;
       mem_valid <= 1'b0;
       mem_write <= 1'b0;
       mem_route_egc <= 1'b0;
@@ -394,6 +404,7 @@ module pc9821_gdc2 #(
       gdc2_zoom <= 4'd0;
       fig_pend <= 1'b0;
       fig_gc <= 1'b0;
+      f_wait <= '0;
       d_fig <= 1'b0;
       f_type <= T_DOT;
       f_slant <= 1'b0;
@@ -428,7 +439,7 @@ module pc9821_gdc2 #(
         8'hE0: begin
           gdc2_snd[0] <= gdc2_csrw[0];
           gdc2_snd[1] <= gdc2_csrw[1];
-          // CURD bytes {EAD[7:0], EAD[15:8], 0xF0 | WG<<3 | EAD[18:16], MASK}: GDCCURS.CSV raw_curd `00-00-F0-01-00`, GDCWG.CSV `28-88-F8-FF-FF`
+          // CURD bytes {EAD[7:0], EAD[15:8], 0xF0 | EAD[19:16], MASK}, bit 3 both CSRW's WG and the walk's carry (XAUTO2-XE10-GDCRUN.TXT:241 `02 00 F8`): GDCCURS.CSV raw_curd `00-00-F0-01-00`, GDCWG.CSV `28-88-F8-FF-FF`
           // (docs/probes/gdc-conformance/xe10-2.5MHz), GDCADDR `BND_3FFFF_D2` F4; NP2kai io/gdc.c:328-337 answers {CSRW0, CSRW1, CSRW2 & 3, 0, 0} and is refuted.
           gdc2_snd[2] <= {4'hF, gdc2_csrw[2][3], gdc2_csrw[2][2:0]};
           gdc2_snd[3] <= gdc2_mask[0];
@@ -512,7 +523,7 @@ module pc9821_gdc2 #(
       end else if (gdc2_recv_left != 4'd0) begin
         case (gdc2_recv_tgt)
           RCV_CSRW: begin
-            gdc2_csrw[gdc2_recv_ptr[1:0]] <= (gdc2_recv_ptr[1:0] == 2'd2) ? (p_din & 8'hFB) : p_din;
+            gdc2_csrw[gdc2_recv_ptr[1:0]] <= p_din;   // CSRW byte 2 bit 2 loads EAD[18]: XAUTO2-XE10-GDCRUN.TXT:251 `FA FF F7` after CSRW 7FFFE - 4
             // CURS dAD loads the one-hot mask (uPD7220; Xe10 DOT_DAD00..15, GDCCURS CURS_MASK/MASK_ORDER).
             if (gdc2_recv_ptr[1:0] == 2'd2) begin
               gdc2_mask[0] <= (p_din[7] == 1'b0) ? (8'h01 << p_din[6:4]) : 8'h00;
@@ -551,7 +562,7 @@ module pc9821_gdc2 #(
       pend_code1 <= (gdc2_recv_ptr[0] == 1'b0) ? gdc2_code[1] : p_din;
       pend_csrw0 <= gdc2_csrw[0];
       pend_csrw1 <= gdc2_csrw[1];
-      pend_csrw2 <= gdc2_csrw[2][2:0];
+      pend_csrw2 <= gdc2_csrw[2][3:0];
       pend_mask0 <= gdc2_mask[0];
       pend_mask1 <= gdc2_mask[1];
       pend_dir   <= gdc2_vect[0][2:0];
@@ -559,7 +570,6 @@ module pc9821_gdc2 #(
       pend_vect2 <= gdc2_vect[2][6:0];
       // NP2kai gdcpset_prepare dispatch, io/gdc_pset.c:117-137.
       pend_egc   <= egc_mem_gate;
-      pend_grcg  <= grcg_cg_gate;
       pend_page  <= access_page;
       pend_valid <= 1'b1;
     end else if (d_load_w) begin
@@ -572,6 +582,8 @@ module pc9821_gdc2 #(
     cf_pop_v <= cf_pop_w || (cf_pop_v && !cf_take_w);
     fig_pend <= p_fig_w || (fig_pend && !f_start_w);
     if (p_fig_w) fig_gc <= (p_din == 8'h68);
+    f_wait <= (p_fig_w && (p_din == 8'h68)) ? GCH_START_CYC :
+              f_wait_done ? f_wait : f_wait - 1'b1;
     f_pace <= (f_start_w || f_adv_go_w) ? FIG_PACE :
               (pixel_ce && (f_pace != 4'd0)) ? f_pace - 4'd1 : f_pace;
 
@@ -583,14 +595,13 @@ module pc9821_gdc2 #(
         d_mask       <= pend_msk_w;
         d_waddr      <= {pend_csrw2, pend_csrw1, pend_csrw0};
         d_route_egc  <= pend_egc;
-        d_route_grcg <= pend_grcg;
         // DC is 14 bits, P3 bit 6 is DGD: Xe10 GDPIT `P063_D1_WD0` rows; MAME `m_dc = (m_pr[2] | (m_pr[3] << 8)) & 0x3fff`. NP2kai's 16-bit leng is refuted.
         d_left       <= {2'd0, pend_vect2[5:0], pend_vect1};   // NP2kai's leng - 1
         d_gd         <= pend_vect2[6];
         mem_valid      <= 1'b1;
         mem_write      <= !pend_need_rd_w;
         mem_route_egc  <= pend_egc;
-        mem_route_grcg <= pend_grcg;
+        mem_route_grcg <= grcg_cg_gate;
         mem_page       <= pend_page;
         mem_plane      <= pend_csrw1[7:6] - 2'd1;
         mem_offset     <= {pend_csrw1[5:0], pend_csrw0, 1'b0};
@@ -605,12 +616,11 @@ module pc9821_gdc2 #(
         f_slant      <= v0_w[7];
         d_ope        <= v0_w[2:0];
         d_rop        <= gdc2_wcmd[1:0];   // NP2kai vectdraw `ope = gdc.s.para[GDC_WRITE]`
-        d_waddr      <= {gdc2_csrw[2][2:0], gdc2_csrw[1], gdc2_csrw[0]};
+        d_waddr      <= {gdc2_csrw[2][3:0], gdc2_csrw[1], gdc2_csrw[0]};
         d_mask       <= {gdc2_mask[1], gdc2_mask[0]};
         // FIGD line pattern is PRAM bytes 8-9 (NP2kai vectdraw `textw = LOADINTELWORD(gdc.s.para + GDC_TEXTW)`; Xe10 LINE_A53C); GCHRD row RA15 (NP2kai textdraw; MAME draw_char).
         d_color      <= fig_gc ? {gdc2_scr[15], gdc2_scr[15]} : {gdc2_scr[9], gdc2_scr[8]};
         d_route_egc  <= egc_mem_gate;
-        d_route_grcg <= grcg_cg_gate;
         mem_route_egc  <= egc_mem_gate;
         mem_route_grcg <= grcg_cg_gate;
         mem_page       <= access_page;
@@ -664,7 +674,7 @@ module pc9821_gdc2 #(
           d_state <= D_IDLE;
           gdc2_csrw[0] <= adv_waddr_w[7:0];
           gdc2_csrw[1] <= adv_waddr_w[15:8];
-          gdc2_csrw[2][2:0] <= adv_waddr_w[18:16];
+          gdc2_csrw[2][3:0] <= adv_waddr_w[19:16];
           gdc2_mask[0] <= adv_mask_w[7:0];
           gdc2_mask[1] <= adv_mask_w[15:8];
         end else begin
@@ -681,6 +691,7 @@ module pc9821_gdc2 #(
         mem_din    <= d_need_rd_w ? 32'd0 : d_din_w;
         mem_plane  <= d_waddr[15:14] - 2'd1;
         mem_offset <= {d_waddr[13:0], 1'b0};
+        mem_route_grcg <= grcg_cg_gate;
         d_state    <= d_need_rd_w ? D_RD : D_WR;
       end
       D_FSTEP: if (f_visit_w) begin
@@ -690,6 +701,7 @@ module pc9821_gdc2 #(
         mem_din    <= d_need_rd_w ? 32'd0 : d_din_w;
         mem_plane  <= d_waddr[15:14] - 2'd1;
         mem_offset <= {d_waddr[13:0], 1'b0};
+        mem_route_grcg <= grcg_cg_gate;
         d_state    <= d_need_rd_w ? D_RD : D_WR;
       end else d_state <= D_FADV;
       D_FADV: if (f_adv_go_w) begin
@@ -745,7 +757,7 @@ module pc9821_gdc2 #(
           d_state <= D_IDLE;
           gdc2_csrw[0] <= adv_waddr_w[7:0];
           gdc2_csrw[1] <= adv_waddr_w[15:8];
-          gdc2_csrw[2][2:0] <= adv_waddr_w[18:16];
+          gdc2_csrw[2][3:0] <= adv_waddr_w[19:16];
           gdc2_mask[0] <= adv_mask_w[7:0];
           gdc2_mask[1] <= adv_mask_w[15:8];
         end else d_state <= D_FSTEP;
@@ -815,7 +827,7 @@ module pc9821_gdc2 #(
   reg [9:0]  v_glines1, v_glines2, v_glines3, v_glines4;
   reg [3:0]  v_gim;
   // Packed stride: NP2kai makegrphex (vram/makegrex.c:286-291) `pitch = para[GDC_PITCH]; if (!(gdc.clock & 0x80)) pitch <<= 1; pitch &= 0xfe;`;
-  // MAME `pitch << (im ^ 1)` (pc9821.cpp:103-106) is outranked. Win95 PEGCV8.DRV sends PITCH 0x80: docs/gdc.md.
+  // MAME `pitch << (im ^ 1)` (pc9821.cpp:103-106) is outranked. Win95 PEGCV8.DRV sends PITCH 0x80: docs/dev/gdc.md.
   reg [7:0]  v_pstride;
   // Planar PITCH: makegrph.c:147, one PITCH per rendered frame.
   reg [7:0]  v_gpitch;
@@ -905,7 +917,7 @@ module pc9821_gdc2 #(
   // as the probe never arms a read-back (tools/hwprobe/probe2/probe2.s:1684-1730 `sec_gdc:`). 0xA2 pops the queue, 0xFF when empty
   // (docs/probes/PROBE.TXT `GDC status 60 A0 A2: 05 04 ff`).
   // Bit 2: Xe10 slave status 0x04 idle, 0x01 after arming a read-back (docs/probes/RDBACK.TXT:172). Bit 3 DRAWING: 0x0C through a draw, 0x04 after (GDCFIFO DRAW_BURST/POST_DRAW).
-  wire       gdc2_drawing = (d_state != D_IDLE) || pend_valid || fig_pend;
+  wire       gdc2_drawing = (d_state != D_IDLE) || pend_valid || (fig_pend && f_wait_done);
   wire [7:0] gdc2_status = {1'b0, stat_blank, stat_vsync, 1'b0, gdc2_drawing,
                             (gdc2_snd_cnt == 3'd0) && !cf_busy_w, (cf_cnt == 5'd16),
                             (gdc2_snd_cnt != 3'd0)};

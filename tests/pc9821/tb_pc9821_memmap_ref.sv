@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// Every window the PC-9821 memory map decodes is driven against the reference decode and the RTL's answer is recorded: the first-megabyte RAM, window 0's 0x0461 alias (the identity, the 0x0C absent area, the 0x0E ROM window, page 0x00 as the hole the machine measures (docs/probes/KIT2-XE10-RISKY-461.TXT) and a 0x10 page past a 1 MiB guest's RAM as open bus), the A0000-BFFFF text/CG/plane windows, the 0xD8000 option-ROM window and its 8 KiB byte routing, the 0xC0000-D7FFF absent area and the 0xCC000-0xCFFFF PC-9801-86 SOUND.ROM window carved out of it, the E8000-F7FFF lower BIOS, the F8000-FFFFF banked ROM window (every bank selection plus the 0xFFFF8000 top-of-4G alias), the 0x043F EMS page window, the 0xF00000 PEGC window, the 0x043B system-space split (PEGC VRAM, the F80000-F9FFFF hole, and the FA0000-FFFFFF mirror onto the low routes), the open-bus responder's phases, and window 0's own 0x0A page (RAM of its own on the machine, docs/probes/DMAROUTE-XE10.TXT W1/W2, not QEMU's VRAM overlay), the E plane at 0xE0000 only in the 16-colour mode (the digital-mode slot is open bus, docs/probes/DMAROUTE-XE10.TXT P4 view V1 and WIN.TXT 0461=0E); the references are qemu-pc98 hw/i386/pc98-mem.c (the memory map) and NP2kai i386c/cpumem.c + mem/memvram.c + mem/memems.c, with the machine's own probes (docs/probes/WIN.TXT, EMS.TXT) where they disagree. Every decode row also asserts gvram_window, set or clear, so a non-plane address that raises it fails; three rows are reported divergences between the references, pinned at exactly three. The PEGC 256-colour window arms are driven the same way: the packed windows 0xA8000/0xB0000 splice to peg_base + {bank, offset[14:0]} and shadow the EMS overlay entirely, 0xB8000-0xBFFFF is not connected, 0xE0000-0xE7FFF is the register file's byte port under the view, plane mode (0xE0100 bit 0) reads open bus because the engine is ladder rung L3 and is not built, the flat aperture is gated by the register file's [0xE0102] bit 0 (open bus with it clear - the FAIL-FIRST row for that gate), and with the view down the planar arms are unchanged.
+// Every window the PC-9821 memory map decodes is driven against the reference decode and the RTL's answer is recorded: the first-megabyte RAM, window 0's 0x0461 alias (the identity, the 0x0C absent area, the 0x0E ROM window, page 0x00 as the hole the machine measures (docs/probes/KIT2-XE10-RISKY-461.TXT) and a 0x10 page past a 1 MiB guest's RAM as open bus), the A0000-BFFFF text/CG/plane windows, the 0xD8000 option-ROM window and its 8 KiB byte routing, the 0xC0000-D7FFF absent area and the 0xCC000-0xCFFFF PC-9801-86 SOUND.ROM window carved out of it, the E8000-F7FFF lower BIOS, the F8000-FFFFF banked ROM window (every bank selection plus the 0xFFFF8000 top-of-4G alias), the 0x043F EMS page window, the 0xF00000 PEGC window, the 0x043B system-space split (PEGC VRAM, the F80000-F9FFFF hole, and the FA0000-FFFFFF mirror onto the low routes), the open-bus responder's phases, and window 0's own 0x0A page (RAM of its own on the machine, docs/probes/DMAROUTE-XE10.TXT W1/W2, not QEMU's VRAM overlay), the E plane at 0xE0000 only in the 16-colour mode (the digital-mode slot is open bus, docs/probes/DMAROUTE-XE10.TXT P4 view V1 and WIN.TXT 0461=0E); the references are qemu-pc98 hw/i386/pc98-mem.c (the memory map) and NP2kai i386c/cpumem.c + mem/memvram.c + mem/memems.c, with the machine's own probes (docs/probes/WIN.TXT, EMS.TXT) where they disagree. Every decode row also asserts gvram_window, set or clear, so a non-plane address that raises it fails; three rows are reported divergences between the references: the one the RTL's route decides (the 0xFFFA0000 top mirror) is pinned at exactly one, the other two (0x0463 and the 0xC0000-0xDFFFF content) are printed notes. The PEGC 256-colour window arms are driven the same way: the packed windows 0xA8000/0xB0000 splice to peg_base + {bank, offset[14:0]} and shadow the EMS overlay entirely, 0xB8000-0xBFFFF is not connected, 0xE0000-0xE7FFF is the register file's byte port under the view, plane mode (0xE0100 bit 0) reads open bus because the engine is ladder rung L3 and is not built, the flat aperture is gated by the register file's [0xE0102] bit 0 (open bus with it clear - the FAIL-FIRST row for that gate), and with the view down the planar arms are unchanged.
 
 // ==== DUT ====
 
@@ -228,6 +228,7 @@ module tb_pc9821_memmap_ref;
   integer cases = 0;
   integer errors = 0;
   integer diverge = 0;
+  integer noted = 0;
   reg [2:0]  probe_route;
   reg [31:0] probe_target;
 
@@ -572,8 +573,8 @@ module tb_pc9821_memmap_ref;
     route_case(1'b1, 32'h000A_5000, R_OPEN, 32'h0, "0xA5000 (text VRAM tail)",
                "MEAS VRAM.TXT:141-142 nothing decodes there (outranks QEMU window-1 tvram 0x8000)");
     // 0x0463: QEMU maps it; NP2kai has no such register; docs/probes/WIN.TXT `0463=.. b=0020` throughout: no effect.
-    $display("DIVERGE  0x0463 window 1 is latched with no mapping effect   [QEMU mem_apply_window(1) vs MEAS WIN.TXT (no change) vs NP2 (no port)]");
-    cases = cases + 1; diverge = diverge + 1;
+    $display("NOTE     0x0463 window 1 is latched with no mapping effect   [QEMU mem_apply_window(1) vs MEAS WIN.TXT (no change) vs NP2 (no port)]");
+    noted = noted + 1;
 
     // NP2kai memvgaf; MAME pegc_vram_view gate the aperture on [0xE0102] bit 0.
     pegc_256 = 1'b1;
@@ -600,8 +601,8 @@ module tb_pc9821_memmap_ref;
                "QEMU pegc_high 0x80000 / NP2 memvgaf");
     route_note(1'b0, 32'hFFFA_0000, R_TRAM, "0xFFFA0000 top mirror",
                "QEMU top_mirror at 0xFFFA0000 / NP2 has no such decode (returns 0xFF)");
-    route_note(1'b0, 32'hFFC0_0000, R_OPEN, "0xFC0000 mirror of the absent area",
-               "QEMU Xa7 mirrors DRAM / NP2 C0000 is memems / MEAS: the area is absent");
+    route_case(1'b0, 32'h00FC_0000, R_OPEN, 32'h0, "0xFC0000 mirror = 0xC0000 (absent area)",
+               "NP2 memsys / QEMU sys16m_mirror -> 0xC0000; MEAS SHADOW.TXT REGION C0000..D7FFF reads 0xFF");
     sys16m_en = 1'b0;
     route_case(1'b1, 32'h00F0_0000, R_BACKEND, 32'h00F0_0000, "0xF00000 with 0x043B off",
                "QEMU ram_f00000 is enabled when sys16m is clear");
@@ -646,8 +647,8 @@ module tb_pc9821_memmap_ref;
 
     // docs/probes/KIT2-XE10-RISKY-43B.TXT:3 `ASFOUND 043B=FB` (at the DOS prompt); SHADOWW.TXT:226-231, SHADOW.TXT:201-213.
     // QEMU rom_empty carries a 0xCB RETF at each 2 KiB boundary and reads the gate back as 0x80/0x81, reset ON; the machine reads FE/FF.
-    $display("DIVERGE  0xC0000-0xDFFFF content: RTL all-ones absent area + the 0x1E8E-gated 8 KiB at 0xDA000 + FF-always tail at 0xDC000; QEMU non-PCI = rom_empty (0xFF/0xCB RETF fill) with the same gate but read-back 0x80/0x81 and reset ON   [QEMU non-PCI vs RTL]");
-    cases = cases + 1; diverge = diverge + 1;
+    $display("NOTE     0xC0000-0xDFFFF content: RTL all-ones absent area + the 0x1E8E-gated 8 KiB at 0xDA000 + FF-always tail at 0xDC000; QEMU non-PCI = rom_empty (0xFF/0xCB RETF fill) with the same gate but read-back 0x80/0x81 and reset ON   [QEMU non-PCI vs RTL]");
+    noted = noted + 1;
     begin
       guest_ram_bytes = 32'h0010_0000;
       win0_sel = 8'h10;
@@ -757,10 +758,10 @@ module tb_pc9821_memmap_ref;
     cpu_valid = 1'b0;
 
   // ==== VERDICT ====
-    $display("TB_PC9821_MEMMAP_REF: %0d reference cases, %0d mismatches, %0d reported divergences",
-             cases, errors, diverge);
-    if (diverge != 3) begin
-      $display("FAIL     the reported divergences changed: %0d, the adjudicated set is 3", diverge);
+    $display("TB_PC9821_MEMMAP_REF: %0d reference cases, %0d mismatches, %0d measured divergences, %0d noted",
+             cases, errors, diverge, noted);
+    if (diverge != 1) begin
+      $display("FAIL     the measured divergences changed: %0d, the adjudicated set is 1 (0xFFFA0000)", diverge);
       errors = errors + 1;
     end
     if (errors == 0) begin

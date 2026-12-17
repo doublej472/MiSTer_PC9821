@@ -119,6 +119,8 @@ def check(text, src=SRC):
     if d["setup_p"] != LINES_ZERO:
         bad.append(f"SETUP writes {d['setup_p']}, expected every line at 0: {LINES_ZERO}")
     fmt = int(d["setup"].get("fmt", "00"), 16)
+    if fmt & 0x70 != 0x30:
+        bad.append(f"the DAC format byte {fmt:02X} is not 16-bit stereo")
     segs = d["segs"]
     if len(segs) != len(tab):
         bad.append(f"{len(segs)} segments, the table has {len(tab)}")
@@ -154,6 +156,12 @@ def check(text, src=SRC):
             bad.append(f"{tag}: the FIFO never read empty after the feed")
         if abs(led["off"] - FEED_END) > 3072:
             bad.append(f"{tag}: the feed ended at {led['off'] / ARTIC_HZ:.3f} s")
+        if r["kind"] == 0:
+            if not led["on"] < 0.15 * ARTIC_HZ:
+                bad.append(f"{tag}: playback started {led['on'] / ARTIC_HZ:.3f} s into the segment")
+            want = PCM_RATE * (FEED_END - led["on"]) / ARTIC_HZ + 4096 + 256
+            if abs(led["frames"] - want) > 400:
+                bad.append(f"{tag}: {led['frames']} frames written, about {want:.0f} expected")
     imr = next((x for x in d["restore"] if x.startswith("RESTORE imr")), None)
     if imr is None or imr.split("=")[1].split()[:1] != imr.split("=")[1].split()[1:2]:
         bad.append(f"the IMR replay is missing or did not read back: {imr}")
@@ -328,7 +336,7 @@ def synth_transcript(tab, on=6000, ver=2):
                      f"empty=000000 drain=FFFFFF bound=000000")
         L.append(f"  P A466 {r['post']:02X}")
         end = SLOT + 3 + (i % 5)
-        L.append(f"  ENDSEG art={end:06X} bio=0019")
+        L.append(f"  ENDSEG art={end:06X} bio=0000")
         t += end + 400
     L += ["END:SEGMENTS", "BEGIN:RESTORE", "  P A468 00", "  P A468 08", "  P A468 00", "  P A46A 32",
           "  P A468 00"] + ["  P " + p for p in LINES_ZERO] + (["  W 29 00", "  P A460 00"] if ver == 3 else [])
@@ -407,7 +415,12 @@ def selftest():
                       ("a line left set at the end", lambda s: s.replace("  P A466 E0\r\nRESTORE", "RESTORE", 1)),
                       ("a different SSG period", lambda s: s.replace("  W 00 1C", "  W 00 1D", 1)),
                       ("a short rhythm run", lambda s: s.replace("  W 10 82\r\n  W 10 02\r\n", "", 1)),
-                      ("an underrun", lambda s: s.replace("empty=000000 drain=0130A0", "empty=000002 drain=0130A0", 1))):
+                      ("an underrun", lambda s: s.replace("empty=000000 drain=0130A0", "empty=000002 drain=0130A0", 1)),
+                      ("an 8-bit DAC format", lambda s: s.replace("fmt=32", "fmt=62", 1)),
+                      ("a late PCM start", lambda s: re.sub(r"  LED on=001770 (off=\w+ frames=\w+ full=000010)",
+                                                            r"  LED on=00C000 \1", s, count=1)),
+                      ("a short PCM feed", lambda s: re.sub(r"(  LED on=001770 off=\w+ frames=)\w+( full=000010)",
+                                                            r"\g<1>004000\2", s, count=1))):
         if not check(mut(good)):
             fails.append(f"check() accepts {name}")
     d = parse(good)
@@ -462,6 +475,8 @@ def main(argv):
         bad = check(text)
         for b in bad:
             print("CHECK FAIL: " + b)
+        if v1.bio_note(text):
+            print(v1.bio_note(text))
         print(f"{len(parse(text)['segs'])} segments: " + ("FAIL" if bad else "the transcript matches the table"))
         return 1 if bad else 0
     if len(argv) == 2:
@@ -469,6 +484,8 @@ def main(argv):
         bad = check(text)
         for b in bad:
             print("CHECK FAIL: " + b)
+        if v1.bio_note(text):
+            print(v1.bio_note(text))
         x, sr = v1.load(argv[1])
         report(analyse(parse(text), x, sr, table_for(text)), Path(argv[1]).name)
         return 1 if bad else 0

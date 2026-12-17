@@ -4,8 +4,10 @@
     gvdump_decode.py DUMP.BIN                 per-plane summary (bytes set, constant planes)
     gvdump_decode.py --png DUMP.BIN OUT.png   the picture, 16 colours (I,G,R,B -> palette index
                                               bits 3..0, the PC-98 order), a fixed default palette
-    gvdump_decode.py --compare A.BIN B.BIN    differing bytes per plane and the first rows that
-                                              differ (the machine vs the core, the same binary)
+    gvdump_decode.py --compare A.BIN B.BIN    differing bytes per plane and their full extent:
+                                              the bounding box (rows y0-y1, dots x0-x1) and the
+                                              number of differing rows inside it (the machine vs
+                                              the core, the same binary)
     gvdump_decode.py --selftest
 """
 from __future__ import annotations
@@ -35,8 +37,14 @@ def compare(a: bytes, b: bytes) -> list[str]:
     out = []
     for n, pa, pb in zip(NAMES, planes(a), planes(b)):
         diff = [i for i in range(PLANE) if pa[i] != pb[i]]
+        if not diff:
+            out.append(f'plane {n}: 0 bytes differ')
+            continue
         rows = sorted({i // 80 for i in diff})
-        out.append(f'plane {n}: {len(diff)} bytes differ' + (f', rows {rows[:8]}{"..." if len(rows) > 8 else ""}' if diff else ''))
+        dots = [8 * (i % 80) + bit for i in diff for bit in range(8)
+                if (pa[i] ^ pb[i]) & (0x80 >> bit)]
+        out.append(f'plane {n}: {len(diff)} bytes differ, rows {rows[0]}-{rows[-1]} '
+                   f'({len(rows)} rows differ), dots x {min(dots)}-{max(dots)}')
     return out
 
 
@@ -62,8 +70,14 @@ def selftest() -> int:
     a = bytes(4 * PLANE)
     b = bytearray(a)
     b[PLANE + 80 * 5] = 0x80
-    ok = compare(a, bytes(b))[1].startswith('plane R: 1 bytes differ, rows [5]') and \
+    ok = compare(a, bytes(b))[1] == 'plane R: 1 bytes differ, rows 5-5 (1 rows differ), dots x 0-0' and \
         summary(bytes(b))[1] == 'plane R: 1 dots set' and 'constant 00' in summary(a)[0]
+    # twelve differing rows: the extent reaches the last one, not the first eight
+    c = bytearray(a)
+    for y in range(372, 384):
+        c[2 * PLANE + 80 * y + 45] = 0x01
+    ok = ok and compare(a, bytes(c))[2] == \
+        'plane G: 12 bytes differ, rows 372-383 (12 rows differ), dots x 367-367'
     print(f'{"PASS" if ok else "FAIL"}: gvdump_decode selftest')
     return 0 if ok else 1
 

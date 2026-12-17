@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SPRITE_SCENE: models a busy Touhou-frame graphics scene - many EGC 0x3100 sprite put units per frame plus the plain plane-window restores - against the REAL src/memory/sdram.v controller and the REAL pc9821_gvram, and profiles the write path end to end: the EGC units per clk_sys, the GVRAM plane-byte rate in MB/s, and the scanout line fetch's worst latency against the 2014 clk_sys raster budget while the scene saturates the client. It ASSERTS the scene's writes land by value (the EGC 0x3100 read-then-write copies the source plane bytes to the destination, a plain restore reads back), that the EGC put reads its source dword ONCE (no more than 320 GVRAM reads accepted from the EGC for 64 puts: four column reads each, where the old re-read doubled them), and that the scanout still meets its deadline under the load.
+// TB_PC9821_SPRITE_SCENE: models a busy Touhou-frame graphics scene - many EGC 0x3100 sprite put units per frame plus the plain plane-window restores - against the block-RAM GVRAM (pc9821_gvram_dut) and profiles the write path end to end: the EGC units per clk_sys, the GVRAM plane-byte rate in MB/s, and the scanout line fetch's worst latency against the 2014 clk_sys raster budget while the scene saturates the client. It ASSERTS the scene's writes land by value (the EGC 0x3100 read-then-write copies the source plane bytes to the destination, a plain restore reads back), that the EGC put reads its source dword ONCE (no more than 320 GVRAM reads accepted from the EGC for 64 puts: four column reads each), and that the scanout still meets its deadline under both scenes' load.
 `default_nettype none
 
 module tb_pc9821_sprite_scene;
@@ -105,9 +105,7 @@ module tb_pc9821_sprite_scene;
   integer scan_t0 = 0, scan_beats = 0, scan_lines = 0, scan_misses = 0, scan_worst = 0;
   integer scan_pace = LINE_BUDGET;
   reg     scan_inflight = 0;
-  integer flush_t0 = 0, flush_cycles = 0, flush_max = 0;
   integer scan_start_lat = 0, scan_start_worst = 0;
-  reg     was_flushing = 0;
 
   always @(posedge clk) begin
     if (scan_enable) begin
@@ -144,13 +142,6 @@ module tb_pc9821_sprite_scene;
       scan_misses   <= scan_misses + 1;
       scan_inflight <= 0;
     end
-    if (!was_flushing && 1'b0) begin
-      flush_t0 <= cyc;
-    end else if (was_flushing && !1'b0) begin
-      if ((cyc - flush_t0) > flush_max) flush_max <= cyc - flush_t0;
-      flush_cycles <= flush_cycles + (cyc - flush_t0);
-    end
-    was_flushing <= 1'b0;
   end
 
   // ==== STIMULUS ====
@@ -365,8 +356,9 @@ module tb_pc9821_sprite_scene;
     $display("NOTE sprite_scene:   client accesses %0d", client_accesses);
     $display("NOTE sprite_scene:   scanout: %0d line(s) completed, worst %0d clk_sys of the %0d budget, %0d missed",
              scan_lines, scan_worst, LINE_BUDGET, scan_misses);
-    $display("NOTE sprite_scene:   flush: max %0d clk_sys, total %0d clk_sys; scanout fetch-start worst %0d clk_sys",
-             flush_max, flush_cycles, scan_start_worst);
+    $display("NOTE sprite_scene:   scanout fetch-start worst %0d clk_sys", scan_start_worst);
+    if (scan_misses != 0)
+      fail("a scanout line missed its deadline under the busy scene C");
 
     vo = FRAMES * RESTORES_PER_FRAME - 1;
     plain_load(2'd0, 15'h2000 + vo[14:0], rd);
@@ -398,7 +390,7 @@ module tb_pc9821_sprite_scene;
     client_accesses = 0;
     plane_bytes = 0; egc_read_units = 0; egc_write_units = 0;
     scan_lines = 0; scan_misses = 0; scan_worst = 0; scan_inflight = 0;
-    flush_t0 = 0; flush_cycles = 0; flush_max = 0; scan_start_lat = 0; scan_start_worst = 0;
+    scan_start_lat = 0; scan_start_worst = 0;
     c0 = cyc;
     for (f = 0; f < FRAMES; f = f + 1) begin
       for (s = 0; s < HEAVY_PUTS; s = s + 1) begin
@@ -418,8 +410,8 @@ module tb_pc9821_sprite_scene;
     $display("NOTE sprite_scene:   GVRAM plane-write rate = %0.1f MB/s, EGC units/cycle = %0.4f",
              plane_bytes * 1.0 * (FREQ/1_000_000.0) / (c1 - c0),
              (egc_read_units + egc_write_units) * 1.0 / (c1 - c0));
-    $display("NOTE sprite_scene:   scanout: %0d line(s), worst %0d clk_sys of %0d, %0d missed; flush max %0d clk_sys; fetch-start worst %0d clk_sys",
-             scan_lines, scan_worst, LINE_BUDGET, scan_misses, flush_max, scan_start_worst);
+    $display("NOTE sprite_scene:   scanout: %0d line(s), worst %0d clk_sys of %0d, %0d missed; fetch-start worst %0d clk_sys",
+             scan_lines, scan_worst, LINE_BUDGET, scan_misses, scan_start_worst);
 
     // ==== CHECKS ====
     if ((egc_read_units == 0) || (egc_write_units == 0))

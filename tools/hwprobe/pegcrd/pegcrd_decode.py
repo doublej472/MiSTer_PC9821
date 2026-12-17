@@ -22,8 +22,18 @@ The decoder classifies every row and prints the verdict:
 
 The 16-colour rows are the control: that path's mirror is the one already used
 by the core's 16-entry readback, so the 256-colour answer is read beside it.
-Entries 5A and A5 are in the pattern to separate an unmasked 8-bit index from a
-4-bit-masked one; the decoder says which the 256-colour reads imply.
+Each `16`/`256` row reads its entry straight after writing it, so it shows what a
+read returns, not how many entries are stored. The index width comes only from
+the marker rows: ALIAS16 (16-colour) and ALIAS256 (256-colour: markers at 0A, 05
+and 15 written before the pattern, then 0A, 05, 15, 01, 5A, A5 read after the last
+write). For ALIAS256 the decoder names the storage the rows fit:
+
+    256-entry table   every row returns its own bytes
+    16-entry table    0A returns 5A's bytes, 05 and 15 return A5's (index & 15)
+    last-write latch  every row returns A5's bytes (the last write)
+
+A capture without ALIAS256 rows (docs/probes/PEGCRD-XE10.TXT,
+KIT1-XE10-PEGCRD.TXT) does not measure the 256-colour index width or storage.
 
 The port order is PC-98's: 0xA8 = index, 0xAA = green, 0xAC = red, 0xAE = blue.
 WROTE_R is the byte written to 0xAC, WROTE_G to 0xAA, WROTE_B to 0xAE; READ_*
@@ -39,7 +49,7 @@ import re
 import sys
 
 ROW = re.compile(
-    r"^(16|256|ALIAS16)\s+ENTRY=([0-9A-F]{2})\s+"
+    r"^(16|256|ALIAS16|ALIAS256)\s+ENTRY=([0-9A-F]{2})\s+"
     r"WROTE_R=([0-9A-F]{2})\s+(?:WROTE_)?G=([0-9A-F]{2})\s+(?:WROTE_)?B=([0-9A-F]{2})\s+"
     r"READ_R=([0-9A-F]{2})\s+(?:READ_)?G=([0-9A-F]{2})\s+(?:READ_)?B=([0-9A-F]{2})\s*$")
 MODE = re.compile(
@@ -58,6 +68,24 @@ def classify(w, r):
 
 
 ALIAS_SOURCE = {0x0A: 0x5A, 0x05: 0xA5}
+# ALIAS256 rows: entry -> the entry whose write lands on it at index & 15
+ALIAS256_MASKED = {0x0A: 0x5A, 0x05: 0xA5, 0x15: 0xA5, 0x01: 0x01, 0x5A: 0x5A, 0xA5: 0xA5}
+LAST_WRITE = 0xA5
+
+
+def storage256(rows):
+    """Classify ALIAS256 rows [(entry, wrote, read, kind)] -> a storage name."""
+    if not rows:
+        return None
+    wrote = {e: w for e, w, _, _ in rows}
+    if all(r == w for _, w, r, _ in rows):
+        return "256-entry table (every row returns its own bytes)"
+    if LAST_WRITE in wrote and all(r == wrote[LAST_WRITE] for _, _, r, _ in rows):
+        return "last-write latch (every row returns the last write's bytes)"
+    if all(ALIAS256_MASKED.get(e) in wrote and r == wrote[ALIAS256_MASKED[e]]
+           for e, _, r, _ in rows):
+        return "16-entry table at index & 15"
+    return "none of the three models"
 
 
 def selftest_capture(alias_reads):
@@ -74,12 +102,44 @@ def selftest_capture(alias_reads):
         "END:PEGCRD", ""])
 
 
+def alias256_capture(model):
+    """ALIAS256 rows as a 256-entry table, a 16-entry table or a latch would read them."""
+    wrote = {0x0A: (0x07, 0x08, 0x09), 0x05: (0x0D, 0x0E, 0x0C), 0x15: (0x31, 0x32, 0x33),
+             0x01: (0x12, 0x34, 0x56), 0x5A: (0x11, 0x22, 0x33), 0xA5: (0x44, 0x55, 0x66)}
+    out = []
+    for e, w in wrote.items():
+        r = {"full": w, "latch": wrote[0xA5], "masked": wrote[ALIAS256_MASKED[e]]}[model]
+        out.append("ALIAS256 ENTRY=%02X WROTE_R=%02X G=%02X B=%02X READ_R=%02X G=%02X B=%02X"
+                   % ((e,) + w + r))
+    return out
+
+
 def selftest() -> int:
     import contextlib
     import io
     import os
     import tempfile
     fails = 0
+    base256 = ["BEGIN:PEGCRD", "MODE 6A=00 9A0_04=00 9A0_07=00 9A0_08=01 9A0_0A=01",
+               "256 ENTRY=5A WROTE_R=11 G=22 B=33 READ_R=11 G=22 B=33",
+               "256 ENTRY=A5 WROTE_R=44 G=55 B=66 READ_R=44 G=55 B=66"]
+    cases = [(base256 + ["END:PEGCRD", ""], "storage NOT measured", "full 8-bit"),
+             (base256 + alias256_capture("full") + ["END:PEGCRD", ""],
+              "STORAGE: 256-entry table", "latch"),
+             (base256 + alias256_capture("latch") + ["END:PEGCRD", ""],
+              "STORAGE: last-write latch", "256-entry table ("),
+             (base256 + alias256_capture("masked") + ["END:PEGCRD", ""],
+              "STORAGE: 16-entry table", "latch (")]
+    for lines, want, other in cases:
+        with tempfile.NamedTemporaryFile("w", suffix=".TXT", delete=False) as f:
+            f.write("\n".join(lines))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["x", f.name])
+        os.unlink(f.name)
+        ok = rc == 0 and want in buf.getvalue() and other not in buf.getvalue()
+        print(f'{"PASS" if ok else "FAIL"} 256: {want}')
+        fails += 0 if ok else 1
     four_bit = selftest_capture({0x0A: (0x01, 0x02, 0x03), 0x05: (0x04, 0x05, 0x06)})
     eight_bit = selftest_capture({0x0A: (0x07, 0x08, 0x09), 0x05: (0x0D, 0x0E, 0x0C)})
     for text, want, other in ((four_bit, "VERDICT: 4-bit index", "VERDICT: 8-bit index"),
@@ -105,7 +165,7 @@ def main(argv):
         return 2
     text = open(argv[1], "rb").read().decode("ascii", "replace")
     modes = []
-    rows = {"16": [], "256": [], "ALIAS16": []}
+    rows = {"16": [], "256": [], "ALIAS16": [], "ALIAS256": []}
     for line in text.splitlines():
         m = MODE.match(line)
         if m:
@@ -143,7 +203,7 @@ def main(argv):
         if mode == "16":
             print("  (the 16-entry table indexes 0xA8 with palnum & 15: the 5A and A5 "
                   "rows land on entries 0A and 05, so their readback is the alias's, "
-                  "not their own - the 256 rows are the index-width test.)")
+                  "not their own; the ALIAS16 rows are the index-width test.)")
 
     print("\n== verdict ==")
     last = {}
@@ -178,29 +238,23 @@ def main(argv):
     if rows["256"]:
         kinds = {kind for _, w, _, kind in rows["256"] if w != (0, 0, 0)}
         if kinds == {"byte"}:
-            print("  256-colour: the read is real -> keep the pal256 mirror "
-                  "(NP2kai's model); T69 is the only palette cut left.")
+            print("  256-colour: a read returns the byte just written (not MAME's 0).")
         elif kinds == {"zero"}:
-            print("  256-colour: the machine answers 0 -> delete the pal256 "
-                  "mirror, its three read registers and its 3 M10K with no "
-                  "replacement (MAME's model). T68/T69 are then moot.")
+            print("  256-colour: the machine answers 0 (MAME's model).")
         else:
             print("  256-colour: not a clean byte-or-zero answer; the printed "
                   "rows are the new evidence.")
-    if rows["256"]:
-        d = {entry: (w, r) for entry, w, r, _ in rows["256"]}
-        if 0x5A in d and 0xA5 in d:
-            ok5a = d[0x5A][1] == d[0x5A][0] and any(d[0x5A][1])
-            ok5b = d[0xA5][1] == d[0xA5][0] and any(d[0xA5][1])
-            if ok5a and ok5b:
-                print("  index: 5A and A5 return their own bytes -> the 256-colour "
-                      "index is the full 8-bit 0xA8 value.")
-            elif d[0x5A][1] == (0, 0, 0) and d[0xA5][1] == (0, 0, 0):
-                print("  index: 5A and A5 read 0 (consistent with a masked index "
-                      "or a write-only port).")
-            else:
-                print("  index: 5A/A5 do not both return their own bytes; "
-                      "compare with entries 0A/05 before calling the index width.")
+        st = storage256(rows["ALIAS256"])
+        if st is None:
+            print("  256-colour index width and storage NOT measured: each 256 row reads")
+            print("  the entry just written, which a 256-entry table, a 16-entry table at")
+            print("  index & 15 and a last-write latch all return (no ALIAS256 rows).")
+        else:
+            print("\n== the 256-colour 0xA8 index width and storage (ALIAS256) ==")
+            for entry, w, r, _ in rows["ALIAS256"]:
+                print(f"  entry {entry:02X}: last wrote {w[0]:02X} {w[1]:02X} {w[2]:02X}, "
+                      f"read {r[0]:02X} {r[1]:02X} {r[2]:02X}")
+            print(f"  STORAGE: {st}")
     if rows["ALIAS16"]:
         print("\n== the 16-colour 0xA8 index width (ALIAS16) ==")
         pat = {e: w for e, w, _, _ in rows["16"]}

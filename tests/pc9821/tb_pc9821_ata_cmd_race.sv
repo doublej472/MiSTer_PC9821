@@ -211,7 +211,8 @@ module tb_pc9821_ata_cmd_race;
     read_sectors_lba(8'h02, 8'h30);
     wait_issued;
     // A command written while a READ is busy replaces it once the outstanding sector is in:
-    // docs/probes/XAUTO-XE10-IDEK.TXT C2B_EC (`c2_over=D0`, one IDENTIFY page, no sector).
+    // docs/probes/XAUTO-XE10-IDEK.TXT C2B_EC (`c2_over=D0`, one 256-word block, no further sector; the block's content is
+    // not logged, NP2kai ideio_o64e makes it the IDENTIFY page).
     write_byte(16'h064E, 8'hEC);
     repeat (8) @(negedge clk);
     read_byte(16'h074C, value);

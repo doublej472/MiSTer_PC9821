@@ -12,9 +12,9 @@
  * (status) and 0x064C. 0x064C goes back to its as-found read before the bank is left; 0x0432
  * last. No command register is ever written.
  *
- * EXPECTED (ide640_decode.py): 0x0641 on the idle bank: the core 00, the machine as found FF
- * (KIT1-XE10-IDEPROBE.TXT:8 `0640=06 0641=FF`); on the live bank, device 0, BSY/DRQ clear: FF
- * (:21 `0640=50 0641=FF`) on both.
+ * THE MACHINE (docs/probes/XAUTO2-XE10-IDE640.TXT:2-7): 0x0641 reads FF FF on every row, both
+ * banks and both devices; 0x0640 reads 06 on bank 00 and A0 (device 0) / 0E (device 1) on bank
+ * 01. ide640_decode.py prints a core capture beside it (core first, then the machine).
  *
  * BUILD: make -C tools/hwprobe ide640/ide640.com
  */

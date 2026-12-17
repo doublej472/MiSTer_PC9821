@@ -32,14 +32,15 @@
  * up as a disagreement and the ARTIC column serves (the decoder enforces this
  * and drops PIT for ARTIC windows over 26 000 ticks).
  *
- * STRAP ASSUMPTION: 8:1 is the 2.4576 MHz PIT strap's ratio (the 0x6000 divisor
- * the BIOS picks here).  On the 1.9968 MHz strap (0x4E00, work-area 0501 bit 7)
- * the ratio is 6.5:1, so chk_pair would flag EVERY window and the run would look
- * like a total instrument failure.  The SETUP PITDIV line names the strap the
- * scan read, so check it before believing a SELFCHECK failure - and a PIT delta
- * that wrapped its 16-bit period (the longest window here, CAL TSTAMP, is tens
- * of thousands of counts) reads as a failure too, since the check sees only the
- * truncated delta.
+ * STRAP ASSUMPTION: 8:1 is the 2.4576 MHz PIT strap's ratio.  On the 1.9968 MHz
+ * strap (work-area 0501 bit 7) the ratio is 6.5:1, so chk_pair would flag EVERY
+ * window and the run would look like a total instrument failure.  The SETUP
+ * PITDIV line cannot name the strap: in both committed runs channel 0 sweeps the
+ * whole 16-bit range (IDELAT-clean.TXT `coherent max=FFFF`, IDELAT.TXT FFED), so
+ * it is not reloading at a BIOS divisor during the run.  The decoder takes the
+ * strap from the run's own PIT:ARTIC ratio.  A PIT delta that wrapped its 16-bit
+ * period (65536 counts while channel 0 runs free) reads as a failure too, since
+ * the check sees only the truncated delta.
  *
  * SIGN CONVENTION (the defect the first capture exposed).  PIT channel 0 counts
  * DOWN and the ARTIC counter counts UP, so a window's PIT delta is start - end
@@ -1157,8 +1158,8 @@ sec_restore:
  * ================================================================== */
 /* ts_mark: [ts_p] = PIT channel-0's latched count (measured byte order),
  * [ts_a] = the ARTIC free-running counter.  PIT is read first at every
- * boundary, so a PIT window is narrower than its ARTIC window by one counter
- * read per side (the TSTAMP row measures that overhead).  Read-only. */
+ * boundary, so both windows have the same width, the PIT one one ARTIC read
+ * earlier (the TSTAMP row measures the pair's cost).  Read-only. */
 ts_mark:
     push    ax
     call    pit_read
@@ -1320,30 +1321,32 @@ irq9_unmask:
 
 /* artic_read: EAX = the free-running counter at 005C (bits 15:0) / 005F
  * (bits 23:16).  005D and 005E both mirror cnt[15:8]; 005F is cnt[23:16].
- * The low word wraps every 213 ms at the documented 307200 Hz and the 24-bit
- * value every 54.6 s, so it is read again after the high byte and a low-word
- * wrap bumps the high byte.  Read-only. */
+ * Read high, low, high: when the two high bytes differ the carry landed between
+ * them, and a low word at or above 0x8000 was read before it, so it goes with the
+ * first high byte (crt31k.s's reader).  Read-only. */
 artic_read:
     push    dx
-    push    bx
-    push    cx
-    mov     dx, 0x005c
-    in      ax, dx
-    movzx   ebx, ax
-    mov     dx, 0x005f
+    push    ebx
+    push    ecx
+    mov     dx, 0x005F
     in      al, dx
-    movzx   ecx, al
-    mov     dx, 0x005c
+    movzx   ebx, al
+    mov     dx, 0x005C
     in      ax, dx
-    cmp     ax, bx
-    jae     ar_nowrap
-    inc     ecx
-ar_nowrap:
-    movzx   eax, ax
-    shl     ecx, 16
+    movzx   ecx, ax
+    mov     dx, 0x005F
+    in      al, dx
+    movzx   eax, al
+    cmp     eax, ebx
+    je      ar_same
+    cmp     ecx, 0x8000
+    jb      ar_same
+    mov     eax, ebx
+ar_same:
+    shl     eax, 16
     or      eax, ecx
-    pop     cx
-    pop     bx
+    pop     ecx
+    pop     ebx
     pop     dx
     ret
 
@@ -1643,7 +1646,8 @@ msg_geo:        .ascii "  GEO w1 w3 w6 w49 w60 w61 = $"
 msg_range:      .ascii "  RANGE cyl=0000 head=00 nsec=$"
 msg_range_spt:  .ascii " spt=$"
 msg_rates:
-    .ascii "  RATES pit_hz=2457600 artic_hz=307200 (r13/215 8:1, r13/219, raster-checked)\r\n$"
+    .ascii "  RATES (constants, not measured here) pit_hz=2457600 artic_hz=307200; this run's\r\n"
+    .ascii "  PIT:ARTIC ratio is in its CAL rows\r\n$"
 msg_end_setup:  .ascii "END:SETUP\r\n$"
 
 msg_begin_cal:  .ascii "BEGIN:CAL\r\n$"

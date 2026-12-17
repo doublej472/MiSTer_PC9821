@@ -42,13 +42,14 @@ THE REFERENCE WIRE MODEL (`wire()`), per model:
          (mpu98ii_o2 `if (dat == 0xff) { mpu98.mode = 0; setrecvdata(MPUMSG_ACK);`); in
          intelligent mode 0xD0-0xD7 assemble one short message with running status expanded
          to a full status byte (sendmpumsg :793-813) and 0xDF passes a system message.
-  manual the core's reference (todo item 174): np2's wire, but the 0xFF that leaves UART mode
-         is NOT ACKed, as the Roland MPU-401 Technical Reference Manual says (section 5.3, "The
-         MPU-401 will not return an ACK ($FE) in this one case."; section 4.1, "An ACK will not
+  manual the core's reference (todo/audio/mpu-midi-wire.md): np2's wire, but the 0xFF that leaves
+         UART mode is NOT ACKed, as the Roland MPU-401 Technical Reference Manual says (section 5.3,
+         "The MPU-401 will not return an ACK ($FE) in this one case."; section 4.1, "An ACK will not
          be sent back upon sending a SYSTEM RESET to leave the UART MODE ($3F).") and as a real
          MPU-PC98 does (docs/probes/MPUTEST-XE10.TXT, MPUTEST-XE10-BYTES.TXT: `ack=--`, 4 of 4).
-         The manual is silent on MIDI OUT at a reset, so the bursts stay NP2kai's (item 174).
-         Its wire is byte-identical to np2's; only the ACK expectation differs.
+         The manual is silent on MIDI OUT at a reset, so the bursts stay NP2kai's
+         (todo/audio/mpu-midi-wire.md). Its wire is byte-identical to np2's; only the ACK
+         expectation differs.
   quiet  manual's ACKs, but neither 0xFF nor 0x3F puts any byte on the line: what a card does
          if its reset only silences its own sequencer. It is a decoding hypothesis for a real
          card's capture (MPU-PC98 vs MPU-PC98II), not a claim; the decoder reports which
@@ -367,10 +368,12 @@ def flow_sections(flow):
 
 def expected(flow, model="manual", raw_n=RAW_DEFAULT):
     card = Card(model)
+    noirq = "NOIRQ" in flow.upper().split(",")
     for s in flow_sections(flow):
         if s == "RESET":
             card.run(SCRIPTS["RESET"])
-            card.command(0x94)
+            if not noirq:
+                card.command(0x94)
         else:
             card.run(SCRIPTS[s], raw_n)
     return card
@@ -517,6 +520,16 @@ def us(ticks):
     return ticks * 1e6 / ARTIC_HZ
 
 
+def irq_lines(q):
+    """(rose, the card's, others): the lines that rose between `before` and `pend`; of them, the
+    ones the ACK read withdrew (the card's request), and the ones still set after it."""
+    new = q["pend"] & ~q["before"]
+    card_line = new & ~q["after"]
+    if not card_line:
+        return new, new, 0
+    return new, card_line, new & ~card_line
+
+
 def summarise(cap, out=print, strict=False):
     """Print the capture's tables; 1 on a structural error, and with strict also when a CMD
     row's ACK disagrees with the reference (the MPU-401 manual model). The disagreement is
@@ -531,10 +544,13 @@ def summarise(cap, out=print, strict=False):
     out("  card base: %s" % ("%04X" % cap["found"] if cap["found"] is not None else "NONE"))
     if cap["irq"]:
         q = cap["irq"]
-        new = q["pend"] & ~q["before"]
+        new, card_line, other = irq_lines(q)
         out("  IRQ: request seen on %s (IRR before %04X, ACK pending %04X, after read %04X, "
-            "IMR %04X)" % (irq_bits(new) or "no line", q["before"], q["pend"], q["after"],
+            "IMR %04X)" % (irq_bits(card_line) or "no line", q["before"], q["pend"], q["after"],
                            q["imr"]))
+        if other:
+            out("       also rose in the window and stayed after the ACK read (not the card's): %s"
+                % irq_bits(other))
         ir6 = 1 << 6
         if new & ir6:
             out("       after the ACK read the IR6 request is %s" %
@@ -672,15 +688,16 @@ def synth_capture(flow="DEFAULT", ack_all=True, truncate=False):
     rows = ["MPUTEST v1 tables=%08X flow=%s raw=%d" % (tables_crc(), flow, RAW_DEFAULT),
             "BEGIN:DETECT", "PORT base=E0D0 st=80 dat=FE", "FOUND base=E0D0", "END:DETECT"]
     secs = flow_sections(flow)
+    irq = "NOIRQ" not in flow.upper().split(",")
     ci = 0
     for s in secs:
         rows.append("BEGIN:%s" % s)
-        n = sum(1 for o in parse_ops(SCRIPTS[s]) if o[0] == "CMD") + (1 if s == "RESET" else 0)
+        n = sum(1 for o in parse_ops(SCRIPTS[s]) if o[0] == "CMD") + (1 if s == "RESET" and irq else 0)
         for _ in range(n):
             rows.append("CMD %s %02X ack=%s polls=0003 t=0001 extra=00" % (
                 s, 0xFF, "FE" if (ack_all or card.acks[ci]) else "--"))
             ci += 1
-        if s == "RESET":
+        if s == "RESET" and irq:
             rows.append("IRQ imr=BFF8 before=0000 pend=0040 after=0040 ack=FE")
         if s == "UART":
             rows.append("FIFO n=00C8 first_busy=0010 busy_polls=00001234 t=00004CCC "
@@ -761,6 +778,17 @@ def selftest():
     cap = parse_capture(synth_capture("DEFAULT"))
     check(cap["irq"] and irq_bits(cap["irq"]["pend"] & ~cap["irq"]["before"]) == [6],
           "IRR word 0040 decodes to IRQ6")
+    noirq = parse_capture(synth_capture("DEFAULT,NOIRQ", ack_all=False))
+    o3 = []
+    check(not noirq["irq"] and summarise(noirq, o3.append, strict=True) == 0 and
+          not any("WARNING" in ln for ln in o3),
+          "a /NOIRQ capture pairs every CMD row with its own command")
+    xe = dict(before=0x1001, pend=0x9841, after=0x9801, imr=0xBFF8)
+    o4 = []
+    summarise(dict(cap, irq=xe), o4.append)
+    check(irq_lines(xe)[1:] == (0x0040, 0x8800) and
+          any(ln.startswith("  IRQ: request seen on [6] ") for ln in o4),
+          "MPUTEST-XE10.TXT:37: only IR6, withdrawn by the ACK read, is the card's line")
     check(wire_report(parse_capture(synth_capture("BYTES")), b.wire, None, lines.append) == 0,
           "wire report: an exact manual stream passes")
     check(wire_report(parse_capture(synth_capture("BYTES")), lost, "np2", lines.append) == 1,

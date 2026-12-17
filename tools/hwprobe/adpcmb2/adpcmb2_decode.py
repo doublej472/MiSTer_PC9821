@@ -11,7 +11,7 @@ is kit 11's (tools/hwprobe/adpcmb/adpcmb_decode.py --gen: 866.67 Hz, 1.6 s, delt
 USAGE
   adpcmb2_decode.py --check ADPCMB2.TXT      the transcript against the scripts, the BRDY rule, the feeds' pace
   adpcmb2_decode.py ADPCMB2.TXT RECORDING    the above, per-segment levels, each feed's tone, level and select 000
-  adpcmb2_decode.py --selftest               synthetic runs of three chips: latched, ymfm, core
+  adpcmb2_decode.py --selftest               synthetic runs of three chips: latched, ymfm, unfed
 
 THE BRDY RULE (from the transcript alone). A data write CLEARS BRDY when the first read after
 most b_write writes (tags 11-16; BRDY set before them, tag 10) finds it clear. A flag reset
@@ -21,8 +21,9 @@ tags 31-34). The unit's PERIOD is fitted to the times BRDY was found again over 
 reset clears it and it comes back on its own, at the period (within 10 % of 576/13 ticks = one
 byte at 6933.3 bytes/s). The rule: `latched` (set at START and by each take, cleared by the flag
 reset only), `ymfm` (cleared by a data write, set by the take, the flag reset leaves it:
-ymfm ymfm_adpcm.cpp adpcm_b_channel::write and request_data), `level` (neither clears it: set
-throughout), or `other`. The mask (0x110 bit 3): `hides` (no BRDY under it, set on unmasking),
+ymfm ymfm_adpcm.cpp adpcm_b_channel::write and request_data), `pending` (neither a data write
+nor a flag reset alone clears it, a flag reset after a data write does: the write-then-reset
+steps wait for the take, at the period), `level` (nothing clears it: set throughout), or `other`. The mask (0x110 bit 3): `hides` (no BRDY under it, set on unmasking),
 `blocks` (no BRDY under it nor on unmasking) or `none` (BRDY shows under it).
 
 THE FEEDS. Each feed's pace is its bytes per second between its first and last write, against
@@ -34,7 +35,7 @@ when neither the tone stands 15 dB over the floor at 866.67 Hz nor the band 10 d
 On a valid feed: the ADPCM-B's level against the FM reference of its pass, next to the chip's
 arithmetic (+5.92 dB, adpcmb_decode.adpcm_fm_db), and the select-000 table (each step against its
 two nearest references) beside this board's FM law (docs/probes/PCMVOL2-steps-XE10-B1.txt) and
-the core's (src/pc9821/audio/pc9821_snd86_join.sv opna_gain), as kit 11's decoder prints them.
+the core's (src/pc9821/audio/pc9821_snd86_analog.sv opna_gain), as kit 11's decoder prints them.
 """
 
 import copy
@@ -239,6 +240,7 @@ AD_RE = re.compile(r"^  ADPCM m=([0-9A-F]{2}) bytes=([0-9A-F]{4}) rdy=([0-9A-F]{
                    r"st0=([0-9A-F]{2}) st1=([0-9A-F]{2}) end=([0-9A-F]{2}) stall=([0-9A-F]{2})$")
 AD_KEYS = ("m", "bytes", "rdy", "polls", "tmo", "busy", "lock", "t0", "t1", "st0", "st1", "end", "stall")
 END_RE = k11.END_RE
+bio_note = k11.bio_note
 TC_RE = re.compile(r"^  TCAL n=([0-9A-F]{4}) span=([0-9A-F]{6}) min=([0-9A-F]{4}) max=([0-9A-F]{4}) "
                    r"per=([0-9A-F]{8}) use=([0-9A-F]{2})$")
 TC_KEYS = ("n", "span", "min", "max", "per", "use")
@@ -534,12 +536,17 @@ def waited(o):
 def brdy_rule(o):
     """(the rule's facts, the rule's name) from one occurrence. A data write clears BRDY when the
     write-only cons steps wait for it, the flag reset when the reset-only steps do; the first reads
-    after the single writes and resets must agree (some clear, or none)."""
+    after the single writes and resets must agree (some clear, or none). `pending`: neither alone
+    clears it, a flag reset after a data write does (the write-then-reset steps wait for the take,
+    some first reads after tags 21-24 are clear); `level`: nothing clears it."""
     r = {}
     wt = waited(o)
     r["start_sets"] = o["start"] is not None and brdy(o["start"])
     r["write_clears"] = wt.get(3, False)
     r["reset_clears"] = wt.get(2, False)
+    r["write_reset_clears"] = wt.get(1, False)
+    wr = [a for a, _b in o["after_write_reset"] if a is not None]
+    r["write_reset_reads"] = (sum(1 for v in wr if not brdy(v)), len(wr))
     writes = [a for a, _b in o["after_write"] if a is not None]
     resets = [a for a, _b in o["after_reset"] if a is not None] + (
         [o["play_reset_first"]] if o["play_reset_first"] is not None else [])
@@ -562,6 +569,8 @@ def brdy_rule(o):
         name = "latched"
     elif r["write_clears"] and not r["reset_clears"] and r["take_sets"]:
         name = "ymfm"
+    elif not r["write_clears"] and not r["reset_clears"] and r["write_reset_clears"]:
+        name = "pending" if r["take_sets"] and r["write_reset_reads"][0] > 0 else "other"
     elif not r["write_clears"] and not r["reset_clears"]:
         name = "level"
     else:
@@ -610,7 +619,9 @@ def brdy_section(d, run, samp, scripts):
         print(f"      rule: {name}. START sets BRDY: {'yes' if r['start_sets'] else 'no'}; a data write clears it: "
               f"{'yes' if r['write_clears'] else 'no'} (first read clear after {r['write_reads'][0]} of "
               f"{r['write_reads'][1]} single writes); the flag reset clears it: {'yes' if r['reset_clears'] else 'no'} "
-              f"(after {r['reset_reads'][0]} of {r['reset_reads'][1]} resets)"
+              f"(after {r['reset_reads'][0]} of {r['reset_reads'][1]} resets); a write then the flag reset "
+              f"clears it: {'yes' if r['write_reset_clears'] else 'no'} (after {r['write_reset_reads'][0]} of "
+              f"{r['write_reset_reads'][1]})"
               f"{'' if r['agree'] else ' - THE SINGLE READS DISAGREE WITH THE CONS STEPS'}; "
               f"set again by the take: {'yes' if r['take_sets'] else 'no'} (period {per}, against {BYTE_T:.2f}); "
               f"mask: {r['mask']}")
@@ -652,6 +663,12 @@ def tcal_of(d):
     return next((s["tcal"] for s in d["segs"] if s.get("tcal")), None)
 
 
+def lock_on_first_poll(fs):
+    """How many TIMED feeds locked on their first 0x18C read: the lock loop is the one poll that
+    is not a byte's, so polls = bytes + 1 means BRDY was already set and no take was waited for."""
+    return sum(1 for q in fs if q["lock"] != 0xFFFF and q["polls"] == q["bytes"] + 1)
+
+
 def feeds_section(d, run):
     eq = equs()
     tc = tcal_of(d)
@@ -675,11 +692,14 @@ def feeds_section(d, run):
         paces[m] = pace_class(rates, stalls)
         tot = sum(q["bytes"] for q in fs)
         locks = [q["lock"] for q in fs if q["lock"] != 0xFFFF]
+        first = lock_on_first_poll(fs)
         print(f"   {FEEDS[m]:<13} {len(fs)} feeds, {min(rates) if rates else 0:.1f}-{max(rates) if rates else 0:.1f} "
               f"bytes/s ({paces[m]}); BRDY found set {sum(q['rdy'] for q in fs)} of {tot} writes; "
               f"timed out/late {sum(q['tmo'] for q in fs)}; BUSY at the write {sum(q['busy'] for q in fs)}; "
               f"{stalls} stalled; polls/byte {sum(q['polls'] for q in fs) / max(tot, 1):.1f}"
-              + (f"; lock {min(locks)}-{max(locks)} ticks ({len(locks)} of {len(fs)})" if m == 1 else ""))
+              + (f"; lock {min(locks)}-{max(locks)} ticks ({len(locks)} of {len(fs)})" if m == 1 and locks else "")
+              + (f"; NO TAKE SEEN: {first} of {len(locks)} locks fired on the first poll (polls = bytes + 1), "
+                 "so the lock is the probe's own latency after the reset, not a BRDY a take set" if m == 1 and first else ""))
     return paces
 
 
@@ -861,14 +881,14 @@ QUESTIONS = [("rule", "the BRDY rule")] + [(f"p{f}", f"{FEEDS[f]} feed: pace") f
 # take, cleared only by the flag reset; the unit takes its one-byte latch every byte period, so
 # the BRDY feed writes too fast and plays noise, and every paced feed plays the tone. YMFM
 # (ymfm_adpcm.cpp): a data write clears BRDY, the take sets it, the flag reset leaves it; every
-# feed plays. CORE (this tree, jt08_adpcm_drvB.v: BRDY set while the memory port is idle in
-# playback, nibbles only from memory): BRDY set throughout, no tone from any feed.
+# feed plays. UNFED (a chip that takes no CPU byte and holds BRDY set in playback): BRDY set
+# throughout, no tone from any feed.
 MODELS = {
     "latched": dict(rule="latched", p0="fast", p1="paced", p2="paced", p3="paced", t0="garbled", t1="valid",
                     t2="valid", t3="valid", adlev="dac", sel000="fm-law"),
     "ymfm": dict(rule="ymfm", p0="paced", p1="paced", p2="paced", p3="paced", t0="valid", t1="valid",
                  t2="valid", t3="valid", adlev="dac", sel000="fm-law"),
-    "core": dict(rule="level", p0="fast", p1="paced", p2="fast", p3="fast", t0="none", t1="none", t2="none",
+    "unfed": dict(rule="level", p0="fast", p1="paced", p2="fast", p3="fast", t0="none", t1="none", t2="none",
                  t3="none", adlev="none", sel000="none"),
 }
 
@@ -992,7 +1012,7 @@ class Chip:
         elif reg == 0x10:
             if not val & 0x80:
                 self.mask = val & 0x1F
-            elif self.model != "ymfm" and not (self.model == "core" and self.started):
+            elif self.model != "ymfm" and not (self.model == "unfed" and self.started):
                 self.brdy = False
                 if not self.started and not self.hold:
                     self.idle_set = t + 8.0
@@ -1265,7 +1285,7 @@ def synth_transcript(model, src=SRC, a460=0x40, fmt=0xB0, cache=None):
             L.append(ad)
             taken[i] = tk
         end = slot + 5 + i % 7
-        L.append(f"  ENDSEG art={end:06X} bio=0020")
+        L.append(f"  ENDSEG art={end:06X} bio=0000")
         T += end + 2500
     L += ["END:SEGMENTS", "BEGIN:RESTORE"]
     setup = dict(a460=f"{a460:02X}", a468="00", a46a=f"{fmt:02X}")
@@ -1378,6 +1398,16 @@ def selftest():
     if sel000_verdict({v: dict(model=0.1, tol=0.05, margin=60) for v in range(1, 16)})[0] != "untouched" or \
             sel000_verdict({v: dict(model=LAW_B1[v], tol=0.05, margin=60) for v in range(1, 16)})[0] != "fm-law":
         fails.append("sel000_verdict does not tell the FM law from an untouched ADPCM-B")
+    probes = Path(__file__).resolve().parents[3] / "docs" / "probes"
+    for cap, want in (("ADPCMB2-XE10.TXT", "pending"), ("core/ADPCMB2-CORE-d4f06ba2-s1.TXT", "level")):
+        if (probes / cap).exists():
+            dc = parse((probes / cap).read_bytes().decode("ascii", "replace"))
+            rule, _r = quiet(brdy_section, dc, run, samp, scripts)
+            if rule != want:
+                fails.append(f"docs/probes/{cap}: the BRDY rule reads {rule}, its write-then-reset steps say {want}")
+            fs = feed_stats(dc, run).get(1, [])
+            if cap.startswith("ADPCMB2") and lock_on_first_poll(fs) != len(fs):
+                fails.append(f"docs/probes/{cap}: {lock_on_first_poll(fs)} of {len(fs)} TIMED locks on the first poll")
     results = {}
     for model in MODELS:
         text, taken = synth_transcript(model)
@@ -1450,6 +1480,8 @@ def main(argv):
         bad = check(text)
         for b in bad:
             print("CHECK FAIL: " + b)
+        if bio_note(text):
+            print(bio_note(text))
         d = parse(text)
         scripts, run, samp = load_table()
         print(f"{len(d['segs'])} segments: " + ("FAIL" if bad else "the transcript matches the scripts"))

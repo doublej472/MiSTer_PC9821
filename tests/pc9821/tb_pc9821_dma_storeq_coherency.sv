@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_DMA_STOREQ_COHERENCY: a CPU store still in the write-through store queue when an external (DMA) write lands in the same line stays coherent on the CPU's next read - the queue forwards the youngest store, the external-writer snoop invalidates the written set, and the final memory holds the CPU's store (it drains after the external write that overtook it) - while a drained cached line is invalidated by the same snoop, so its next read is the external writer's bytes; the pre-T24 whole-L1 walk drained the store queue before invalidating and the per-write snoop does not, so this pins the equivalence that drain used to provide, with expected values from the memory ordering and not from the RTL. It also pins the CR0.NW=1 case: the 486 ignores EADS# while its write-through policy is disabled, so the same snoop is suppressed and the drained cached line survives - a deliberate, reference-backed divergence from the pre-T24 walk, stated as such.
+// TB_PC9821_DMA_STOREQ_COHERENCY: a CPU store still in the write-through store queue when an external (DMA) write lands in the same line stays coherent on the CPU's next read - the queue forwards the youngest store, the external-writer snoop invalidates the written set, and the final memory holds the CPU's store (it drains after the external write that overtook it) - while a drained cached line is invalidated by the same snoop, so its next read is the external writer's bytes; a whole-L1 walk would drain the store queue before invalidating and the per-write snoop does not, so this pins that forwarding plus drain order give the same final values, with expected values from the memory ordering and not from the RTL. It also pins the CR0.CD=1/NW=1 case (the only legal NW=1 mode; CD=0/NW=1 takes #GP(0) on MOV CR0): with write-throughs and invalidation cycles disabled (Intel 64 and IA-32 SDM Vol. 3A, Table 11-5 'Cache Operating Modes', the Intel486 CD=1 NW=1 row) the same snoop is ignored and the drained cached line still answers the read.
 
 `default_nettype none
 
@@ -34,6 +34,7 @@ module tb_pc9821_dma_storeq_coherency;
   reg         f3_snoop = 1'b0;
   reg  [31:0] f3_addr  = 32'h0;
   reg         nw       = 1'b0;
+  reg         cd       = 1'b0;
   wire        cf_busy, cf_done;
 
   // ==== DUT ====
@@ -50,7 +51,7 @@ module tb_pc9821_dma_storeq_coherency;
       .A20_MASK_OFF(32'h000F_FFFF)
   ) u_mem (
       .clk(clk), .reset_n(~reset), .a20_enable(1'b1),
-      .cache_enable(1'b1), .x87_off(1'b0), .cache_nw(nw),
+      .cache_enable(1'b1), .x87_off(1'b0), .cache_nw(nw), .cache_cd(cd),
       .device_mmio_enable(1'b1), .device_mmio_base(32'h0200_0000),
       .ram_cache_top(32'hFFFF_FFFF), .win0_unmapped(1'b0),
       .dcache_req_valid(mcpu_valid),
@@ -74,7 +75,7 @@ module tb_pc9821_dma_storeq_coherency;
       .dcache_vipt_probe_valid(1'b0), .dcache_vipt_probe_offset(12'h0),
       .dcache_vipt_probe_ready(), .dcache_vipt_probe_accepted(),
       .dcache_vipt_probe_direct_accepted(),
-      .dcache_vipt_resolve_valid(1'b0), .dcache_vipt_resolve_phys_addr_raw(32'h0), .dcache_vipt_resolve_tlb_phys_raw(32'h0), .dcache_vipt_resolve_alt_phys_raw(32'h0), .dcache_vipt_resolve_use_tlb(1'b0),
+      .dcache_vipt_resolve_valid(1'b0), .dcache_vipt_resolve_phys_addr_raw(32'h0),
       .dcache_vipt_resolve_hit(), .dcache_vipt_resolve_data(),
       .x87_req_selected(), .x87_req_accepted(1'b0), .x87_req_complete(1'b0),
       .x87_read_complete(1'b0), .x87_rdata(32'h0),
@@ -233,11 +234,13 @@ module tb_pc9821_dma_storeq_coherency;
     rd_dword(Z, rdv);
     chk(rdv, STALE_C, "phaseC stale cached dword (NW=0)");
     repeat (200) @(posedge clk);
+    cd = 1'b1;
     nw = 1'b1;
     dma_write_line(Z, V_DMA3);
     rd_dword(Z, rdv);
-    chk(rdv, STALE_C, "phaseC the read with CR0.NW=1 (EADS# ignored, line survives)");
+    chk(rdv, STALE_C, "phaseC the read with CR0.CD=1/NW=1 (EADS# ignored, the valid line still hits)");
     nw = 1'b0;
+    cd = 1'b0;
 
     $display("NOTE dma_storeq_coherency: %0d check(s), %0d mismatch(es)", checks, errors);
   // ==== VERDICT ====

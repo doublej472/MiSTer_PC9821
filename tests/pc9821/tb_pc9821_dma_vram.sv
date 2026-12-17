@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The uPD71071 DMA engine's memory-side behaviour against NP2kai's reference: a byte transfer reads and writes the right byte, lane and address in both directions on every channel, a programmed count of N moves N+1 bytes, the 0x21-0x27 bank byte reaches address bits 23:16 (so a VRAM target at 0xA8000 and a banked target at 0x0B0000 both land where programmed while the low 64 KiB is untouched), autoinitialize reloads the address and count, and decrement walks down. B1 pins what a bank write ZEROES: address bits 30:24 go to zero on every 0x21-0x27 write (NP2kai dmac_o21, io/dmac.c:242), so a bank reprogram after an increment carried out of bit 23 returns the channel to the low 16 MiB (FAIL-FIRST against the stale upper bits running the block at 0x01xxxxxx). Plus the cases the reference disagrees on or the RTL does not model, each named with its reference: the 0x29 address-mode field that MAME's PC-9801 uses to decide whether the counter carries across a 64 KiB page is latched and never applied, so a block crossing 0xFFFF carries into the bank byte where MAME's default wraps within the page; single-transfer mode moves the whole block for a held DRQ where the 8237 moves one byte per request; and there is no memory-to-memory mode, so a VRAM-to-VRAM blit cannot be programmed.
+// The uPD71071 DMA engine's memory-side behaviour against NP2kai's reference: a byte transfer reads and writes the right byte, lane and address in both directions on every channel, a programmed count of N moves N+1 bytes, the 0x21-0x27 bank byte reaches address bits 23:16 (so a VRAM target at 0xA8000 and a banked target at 0x0B0000 both land where programmed while the low 64 KiB is untouched), autoinitialize reloads the address and count, and decrement walks down. B1 pins what a bank write ZEROES: address bits 30:24 go to zero on every 0x21-0x27 write (NP2kai dmac_o21, io/dmac.c:242), so a bank reprogram after an increment carried out of bit 23 returns the channel to the low 16 MiB (FAIL-FIRST against the stale upper bits running the block at 0x01xxxxxx). A block crossing 0xFFFF under 0x29 mode 0 wraps inside its bank (docs/probes/XAUTO2-XE10-DMAK.TXT WRAP m=0, MAME's default), and the carries that A2 and B1 exercise run under mode 3. Plus the cases the reference disagrees on or the RTL does not model, each named with its reference: single-transfer mode moves the whole block for a held DRQ where the 8237 moves one byte per request; and there is no memory-to-memory mode, so a VRAM-to-VRAM blit cannot be programmed.
 
 module tb_pc9821_dma_vram;
 
@@ -11,7 +11,7 @@ module tb_pc9821_dma_vram;
   reg        sel = 0, write = 0;
   reg [4:0]  idx = 0;
   reg [7:0]  din = 0;
-  wire [7:0] dout;
+  wire [7:0] dout_comb;
 
   reg  [3:0] drq = 0;
   wire [3:0] dack;
@@ -31,7 +31,7 @@ module tb_pc9821_dma_vram;
 
   pc9821_dmac dut (
     .clk(clk), .reset(reset),
-    .sel(sel), .write(write), .idx(idx), .din(din), .dout(dout),
+    .sel(sel), .write(write), .idx(idx), .din(din), .dout_comb(dout_comb),
     .dev_drq(drq), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(dev_din),
 .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),
@@ -127,7 +127,8 @@ module tb_pc9821_dma_vram;
   task automatic reg_rd(input [4:0] i);
     begin
       @(negedge clk); sel = 1'b1; write = 1'b0; idx = i;
-      @(negedge clk); rd_val = dout; sel = 1'b0;
+      #1 rd_val = dout_comb;
+      @(negedge clk); sel = 1'b0;
     end
   endtask
 
@@ -269,11 +270,14 @@ module tb_pc9821_dma_vram;
           $sformatf("A1: the second block did not restart at 0x700 (%02x,%02x,%02x)", got[0], got[1], got[2]));
 
     // NP2kai dmac_o21 writes adrs only and dmax86 never reloads: this is the 8237 behaviour.
+    // 0x29 mode 3 carries the block across 0xFFFF into the bank (docs/probes/XAUTO2-XE10-DMAK.TXT:42).
     cold();
+    reg_wr(5'd20, 8'h0C);
     mem[24'h0AFFFF] = 8'hD1; mem[24'h0B0000] = 8'hD2;
     setup_ch(2'd0, 24'h0AFFFF, 16'h0001, 8'h18);
     got_n = 0;
     run(4'b0001, 176);
+    reg_wr(5'd20, 8'h00);
     check(got_n >= 4 && (got_n % 2) == 0,
           $sformatf("A2: the banked autoinitialize moved %0d bytes, expected whole two-byte blocks", got_n));
     check(got[0] === 8'hD1 && got[1] === 8'hD2 && got[2] === 8'hD1 && got[3] === 8'hD2,
@@ -312,7 +316,8 @@ module tb_pc9821_dma_vram;
     check(mem[24'h0B0000] === 8'hC0 && mem[24'h0B0001] === 8'hC1 && mem[24'h0B0002] === 8'hC2,
           $sformatf("V3: bank 0x0B wrote (%02x,%02x,%02x), expected C0,C1,C2", mem[24'h0B0000], mem[24'h0B0001], mem[24'h0B0002]));
 
-    // MAME splits the address: A0-A15 wrap at 0xFFFF, the high byte moves only per 0x29's field (dmapg8_w).
+    // 0x29 mode 0 wraps A0-A15 inside the bank (docs/probes/XAUTO2-XE10-DMAK.TXT:36 WRAP m=0; MAME
+    // pc9801.cpp dma_read_byte with m_dma_autoinc=0).
     cold();
     mem[24'h00FFFF] = 8'hE1; mem[24'h010000] = 8'hE2; mem[24'h000000] = 8'hE3;
     setup_ch(2'd0, 24'h00FFFF, 16'h0001, 8'h08);
@@ -320,11 +325,8 @@ module tb_pc9821_dma_vram;
     run(4'b0001, 120);
     check(got_n == 2 && got[0] === 8'hE1,
           $sformatf("P1: the byte at 0xFFFF read %02x", got_n ? got[0] : 8'hxx));
-    if (got_n > 1 && got[1] === 8'hE2)
-      divergence($sformatf("P1: the byte after 0xFFFF came from 0x10000 (%02x). MAME pc9801.cpp dma_read_byte with m_dma_autoinc=0 (its reset value, :1796) wraps A0-A15 and leaves the bank byte frozen, so it reads 0x0000 -> E3. NP2kai dmax86 carries adrs.d and reads 0x10000 -> E2, and this RTL matches NP2kai. The RTL latches 0x29 into ch_bound and never applies it, so the field cannot select MAME's modes 0/1/2 at all.", got[1]));
-    else
-      check(got_n > 1 && got[1] === 8'hE3,
-            $sformatf("P1: the byte after 0xFFFF is %02x, neither MAME's E3 nor NP2kai's E2", got_n > 1 ? got[1] : 8'hxx));
+    check(got_n > 1 && got[1] === 8'hE3,
+          $sformatf("P1: the byte after 0xFFFF is %02x, expected the bank's own 0x0000 (E3), not 0x10000 (E2)", got_n > 1 ? got[1] : 8'hxx));
     reg_rd(5'd20);
     check(rd_val === 8'h00, $sformatf("P1: reading 0x29 after an autoinc 0 program returned %02x", rd_val));
 
@@ -332,7 +334,6 @@ module tb_pc9821_dma_vram;
     reg_wr(5'd20, 8'h0C);   // MAME dmapg8_w: field = (data>>2)&3 = 3, channel 0
     reg_rd(5'd20);
     check(rd_val === 8'h03, $sformatf("P2: 0x29 readback after mode 3 is %02x, channel 0's bound 3 in bits 1:0", rd_val));
-    divergence("P2: 0x29's address-mode field is latched into ch_bound but never read by the engine, so modes 1 (increment the 20-bit nibble only) and 3 (increment the bank byte) and 0/2 (freeze it) all produce the same carry. MAME pc9801.cpp:1298/1324 applies it; NP2kai dmax86 ignores it and the RTL matches NP2kai.");
 
     cold();
     mem[24'h000900] = 8'h55;
@@ -397,6 +398,7 @@ module tb_pc9821_dma_vram;
 
     // NP2kai dmac_o21 zeroes adrs.b[DMA32_HIGH + DMA16_HIGH] on a bank write (io/dmac.c:242); the engine's adrs.d += 1 is mem/dmax86.c:38.
     cold();
+    reg_wr(5'd20, 8'h0C);
     reg_wr(5'd12, 8'h00);
     reg_wr(5'd11, 8'h08);
     reg_wr(5'd0, 8'hFF); reg_wr(5'd0, 8'hFF);

@@ -7,17 +7,22 @@
  * THE METHOD is probe2's /SHADOW (probe2.s sec_shadow / sh_st_loop / sh_restore_bank), without
  * its memory write: every row runs with interrupts off (cli) and makes no BIOS or DOS call until
  * the window is back, so a bank switch never unmaps code that runs; this program and its data
- * are conventional memory. Per row: the as-found 0x053D (the writable-copy gate, bit 1, left as
- * found: the gate is ON at a DOS prompt, SHADOWW.TXT:112 `053D=1F`) is rewritten, the row's
+ * are conventional memory. Per row: 0x053D (the writable-copy gate, bit 1) is written 1F, the
+ * gate-on byte the SHADOWW run wrote (SHADOWW.TXT:146 `gate-on/gate-off = 1F 1D`; its read is
+ * a strap, not this byte), then the known start 043D=00, 043F=E8 (BANK4, the ITF on the Xe10,
+ * SHADOWW.TXT st04), so no row inherits the bank the row before it selected; then the row's
  * writes are made in order (an I/O-wait delay after each, probe2's io_delay), and the window's
  * signature is read: F8000:0000-0007, the byte sum of F8000:0000-0FFF, and F8E8F/F8E90 (the
  * byte the shadow holds as 04 and BANK7's ROM as 00 at a DOS prompt, SHADOWW.TXT st01 `00/04`,
- * st05 `00/00`). Then 0x053D and 0x043F go back to their first-touch bytes and 0x043D is
- * restored by probe2's search (its read is a strap, 0xFF): the first of 02 00 10 12 18 that
+ * st05 `00/00`). Then the window is put back: 0x053D <- 1F, 043D=00, 043F=E8 (a known select;
+ * 0x043F's read is a strap, SHADOWW.TXT:241 `043F/0461/0463/053D read back a strap`, so its
+ * first-touch byte is never written), and
+ * 0x043D by probe2's search (its read is a strap, 0xFF): the first of 02 00 10 12 18 that
  * reproduces the as-found signature. A row line is committed to disk (INT 21h AH=68h) before
  * each row's writes, so a hang leaves the row's name as the file's last line.
  *
- * THE ROWS (tools/hwprobe/shbank/shbank_decode.py names each signature, and the core's answer):
+ * THE ROWS, each after the 043D=00, 043F=E8 start (tools/hwprobe/shbank/shbank_decode.py names
+ * each signature, and the core's answer):
  *   REF x    043D=00, 043F=x                 the signature of bank x, x = E0 E2 .. EE (the
  *                                            references for every other row: SHADOWW st04/st05)
  *   AFT x    043D=02, 043F=x, 043D=00        (uncaptured 1) a 0x043F select made under 02 and
@@ -106,10 +111,7 @@ _start:
     movzx   cx, byte ptr [si]       /* the number of writes */
     add     si, 3
     cli
-    mov     dx, 0x053D
-    mov     al, [was53d]
-    out     dx, al
-    call    io_delay
+    call    known_start
 3:  mov     dx, [si]
     mov     al, [si + 2]
     out     dx, al
@@ -157,21 +159,30 @@ _start:
     mov     ax, 0x4C00
     int     0x21
 
-/* restore: 0x053D and 0x043F to their first-touch bytes, then 0x043D by search (probe2.s
- * sh_restore_bank): the first candidate whose window signature equals the as-found one. Under
- * cli. [rest43d] = the value left written, [rest_ok] = 1 when one reproduced it (else 02 left). */
+/* known_start: 0x053D <- 1F (the gate on), 043D <- 00, 043F <- E8 (BANK4, SHADOWW.TXT st04) */
+known_start:
+    mov     dx, 0x053D
+    mov     al, 0x1F
+    out     dx, al
+    call    io_delay
+    mov     dx, 0x043D
+    xor     al, al
+    out     dx, al
+    call    io_delay
+    mov     dx, 0x043F
+    mov     al, 0xE8
+    out     dx, al
+    call    io_delay
+    ret
+
+/* restore: the known start, then 0x043D by search (probe2.s sh_restore_bank): the first
+ * candidate whose window signature equals the as-found one. Under cli. [rest43d] = the value
+ * left written, [rest_ok] = 1 when one reproduced it (else 02 left). */
 restore:
     push    si
     push    di
     push    cx
-    mov     dx, 0x053D
-    mov     al, [was53d]
-    out     dx, al
-    call    io_delay
-    mov     dx, 0x043F
-    mov     al, [was43f]
-    out     dx, al
-    call    io_delay
+    call    known_start
     mov     byte ptr [rest_ok], 0
     mov     si, offset cands
 1:  mov     al, [si]

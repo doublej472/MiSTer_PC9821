@@ -81,7 +81,7 @@ initial clk_en_666 = 1'b0;
 
 reg [1:0] div2=2'b0;
 
-// LOCAL PATCH (PC-98 core, timing; src/opna/LICENSE-SCOPE.md): the six clock enables are
+// LOCAL PATCH (PC-98 core, timing; docs/dev/opna-vendoring.md): the six clock enables are
 // registered on the RISING edge from the next cycle's values, instead of on the FALLING edge.
 // WHY. Upstream samples `cen & cen_int` on negedge clk: the whole chip's enable (`cen`, which
 // Quartus implements as one direct clock-enable net, IMPLEMENT_AS_CLOCK_ENABLE, ~1000 loads)
@@ -121,6 +121,18 @@ reg [1:0] div2=2'b0;
 //       `endif
 //   end
 wire [1:0] div2_nx = cen ? (div2==2'b10 ? 2'b00 : (div2+2'b01)) : div2;
+// LOCAL CHANGE (prescaler stop, PC-98 core; docs/dev/opna-vendoring.md): div_setting 01 is the
+// YM2608's prescaler select 1, which its divider does not decode: no clock pulse is made and
+// the whole chip stops until IC (YM2608-LLE fmopna_impl.c:95-112, `int prescaler_of = 0;` and
+// a `switch (chip->prescaler_sel[1])` with cases 2, 0 and 3 only). On the Xe10, Timer A never
+// overflows after 0x2D 0x2F 0x2E (docs/probes/XAUD-XE10-PRESC.TXT `X PRESC P2FE` tmo=8).
+// Upstream decoded 01 as 1/2. jt12_mmr.v's select decode carries the same marker: a select reaches
+// the prescaler from the base bank only, and not while select 1 has stopped the chip, whose own
+// write path needs the clocks that stopped (YM2608-LLE fmopna_impl.c:395-409, the 9-bit
+// `ADDRESS_MATCH(0x2d)` under write2_en; ymfm ym2608::write_address_hi sets no prescale). On the
+// Xe10 a 0x2D after the stop leaves Timer A stopped (docs/probes/XAUD-XE10-PRESC.TXT `X PRESC END`).
+wire cen_run = cen_nx & (div_setting != 2'b01);
+// END LOCAL CHANGE
 
 always @(posedge clk) begin
     `ifdef FASTDIV
@@ -131,12 +143,12 @@ always @(posedge clk) begin
     clk_en_666 <= 1'b1;
     clk_en_55  <= 1'b1;
     `else
-    clk_en     <= cen_nx & (opn_cnt == 4'd0);
-    clk_en_2   <= cen_nx && (div2_nx==2'b00);
-    clk_en_ssg <= use_ssg ? (cen_nx & (ssg_cnt == 3'd0)) : 1'b0;
-    clk_en_666 <= cen_nx & (adpcm_cnt666 == 5'd0);
-    clk_en_111 <= cen_nx & (adpcm_cnt666 == 5'd0) & (adpcm_cnt111 == 3'd0);
-    clk_en_55  <= cen_nx & (adpcm_cnt666 == 5'd0) & (adpcm_cnt111 == 3'd0) & (adpcm_cnt55 == 3'd0);
+    clk_en     <= cen_run & (opn_cnt == 4'd0);
+    clk_en_2   <= cen_run && (div2_nx==2'b00);
+    clk_en_ssg <= use_ssg ? (cen_run & (ssg_cnt == 3'd0)) : 1'b0;
+    clk_en_666 <= cen_run & (adpcm_cnt666 == 5'd0);
+    clk_en_111 <= cen_run & (adpcm_cnt666 == 5'd0) & (adpcm_cnt111 == 3'd0);
+    clk_en_55  <= cen_run & (adpcm_cnt666 == 5'd0) & (adpcm_cnt111 == 3'd0) & (adpcm_cnt55 == 3'd0);
     `endif
 end
 // END LOCAL PATCH

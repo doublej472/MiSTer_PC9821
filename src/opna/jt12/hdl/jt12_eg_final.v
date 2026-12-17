@@ -35,8 +35,13 @@ reg	[11:0]	sum_eg_tl_am;
 reg	[ 5:0]	am_inverted;
 reg [ 9:0]	eg_pream;
 
+// LOCAL FIX (PC-98 core, LFO AM polarity): the AM value is cnt[5:0] ^ 63 while LFO counter
+// bit 6 is clear and cnt[5:0] while it is set, so counter 0 (the LFO off) gives the maximum
+// (YM2608-LLE fmopna_impl.c:1300-1303 `if (chip->lfo_cnt_load & 64) chip->lfo_am =
+// chip->lfo_cnt_load & 63; else chip->lfo_am = (chip->lfo_cnt_load & 63) ^ 63;`; ymfm_opn.cpp:205-210,
+// :229-234; docs/probes/XAUTO2-XE10-AUDENV-decode.txt ENVF OAMK). Upstream had the halves swapped.
 always @(*) begin
-	am_inverted = lfo_mod[6] ? ~lfo_mod[5:0] : lfo_mod[5:0];
+	am_inverted = lfo_mod[6] ? lfo_mod[5:0] : ~lfo_mod[5:0];
 end
 
 always @(*) begin

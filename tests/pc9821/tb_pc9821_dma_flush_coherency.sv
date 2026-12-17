@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_DMA_FLUSH_COHERENCY: a floppy sector the real FDC and uPD71071 DMA write into a buffer the CPU has already cached is visible on the CPU's next read - every bus-master byte the backend ACCEPTS snoops its line in both L1s (the 486's EADS#, one invalidate per accepted write), and the re-fetch returns the sector's own bytes where an unsnooped read returns the stale cached dword, with NO whole-L1 cache_flush walk raised on the DMA path; a differential replays a scenario suite (partial-line, multi-set/way, interleaved, wrap-around, back-to-back, wait-state) and six seeded fuzz sequences against the pre-T24 whole-L1 walk and requires every CPU read of a DMA-written address byte-identical, checking every read against a media-seeded oracle, and the tied-off, one-cycle-delayed, wrong-address and request-gated snoop mutants are each killed. A real 486 snoops EADS# per external write and software does not flush after a floppy DMA, so without the snoop the disk buffer is stale." ;;
+// TB_PC9821_DMA_FLUSH_COHERENCY: a floppy sector the real FDC and uPD71071 DMA write into a buffer the CPU has already cached is visible on the CPU's next read when every bus-master byte the backend ACCEPTS drives one EADS# snoop of its line into both L1s - a snoop this bench derives from the accept itself (pc9821_system's snoop bridge, dma_write_hold and pc9821_memory_subsystem's registered, window-0-moved snoop address are not instantiated, so this bench proves the L1s' response to that snoop, not the platform's generation of it) - and the re-fetch returns the sector's own bytes where an unsnooped read returns the stale cached dword, with NO whole-L1 cache_flush walk raised on the DMA path; a differential replays a scenario suite (partial-line, multi-set/way, interleaved, wrap-around, back-to-back, wait-state) and six seeded fuzz sequences against a whole-L1 cache_flush walk at each transfer's end and requires every CPU read of a DMA-written address byte-identical, checking every read against a media-seeded oracle, and the tied-off, one-cycle-delayed, wrong-address and request-gated mutants of that derived snoop are each killed. A real 486 snoops EADS# per external write and software does not flush after a floppy DMA, so without the snoop the disk buffer is stale.
 
 `default_nettype none
 
@@ -103,7 +103,7 @@ module tb_pc9821_dma_flush_coherency;
   reg         dma_mem_resp_valid = 1'b0;
   wire        dma_snoop_valid = dma_mem_req && dma_mem_we && dma_mem_ready;
 
-  // ==== THE T24 DIFFERENTIAL SEAM ====
+  // ==== THE DIFFERENTIAL SEAM ====
   reg         diff_old = 1'b0;
   reg         dma_snoop_valid_q = 1'b0;
   always @(posedge clk) dma_snoop_valid_q <= dma_snoop_valid;
@@ -190,7 +190,7 @@ module tb_pc9821_dma_flush_coherency;
       .dcache_vipt_probe_valid(1'b0), .dcache_vipt_probe_offset(12'h0),
       .dcache_vipt_probe_ready(), .dcache_vipt_probe_accepted(),
       .dcache_vipt_probe_direct_accepted(),
-      .dcache_vipt_resolve_valid(1'b0), .dcache_vipt_resolve_phys_addr_raw(32'h0), .dcache_vipt_resolve_tlb_phys_raw(32'h0), .dcache_vipt_resolve_alt_phys_raw(32'h0), .dcache_vipt_resolve_use_tlb(1'b0),
+      .dcache_vipt_resolve_valid(1'b0), .dcache_vipt_resolve_phys_addr_raw(32'h0),
       .dcache_vipt_resolve_hit(), .dcache_vipt_resolve_data(),
       .x87_req_selected(), .x87_req_accepted(1'b0), .x87_req_complete(1'b0),
       .x87_read_complete(1'b0), .x87_rdata(32'h0),

@@ -1,9 +1,9 @@
 // ==== WHAT THIS PROVES ====
-// The GDC status byte's resample family comes up at its reset state: the first two port-0x60 status reads after a reset return the reset raster's BLANK (bit 6) / NO-VSYNC (bit 5) values with bit 2 set and bit 0 RESOLVED - stat_dr <= ~stat_dr is the same self-fed X-lock shape as audio_volume's channel counter and was X forever in 4-state sim - bit 0 holds over 8 clk_sys with no read and flips exactly once per one-clk_sys 0x60 read strobe (the Xe10 toggles it once per IN 0x60: docs/probes/XAUTO2-XE10-RAST2.TXT DRS), and the steady-state byte never goes X. The X-lock half is proven only under iverilog (tools/check_4state_xlock.py, run by hand): Verilator is 2-state, so the battery's run of this bench cannot see bit 0 go X and asserts the reset values alone.
+// The GDC status byte's resample family comes up at its reset state: the first two port-0x60 status reads after a reset return the reset raster's BLANK (bit 6) / NO-VSYNC (bit 5) values with bit 2 set and bit 0 RESOLVED - stat_dr <= ~stat_dr is the same self-fed X-lock shape as audio_volume's channel counter and was X forever in 4-state sim - bit 0 holds over 8 clk_sys with no read and flips exactly once per one-clk_sys 0x60 read strobe (the Xe10 toggles it once per IN 0x60: docs/probes/XAUTO2-XE10-RAST2.TXT DRS), and the steady-state byte never goes X. The X-lock half is proven only under iverilog (tools/testing/check_4state_xlock.py, run by hand): Verilator is 2-state, so the battery's run of this bench cannot see bit 0 go X and asserts the reset values alone.
 // ==== THE 4-STATE RUN ====
 // tools/bench.py --all runs Verilator, which is 2-STATE and zero-initialised, so the
 // self-fed-toggle half of the claim above is NOT part of what the gate proves. The backing
-// run is `python3 tools/check_4state_xlock.py crtc_stat_seed` (iverilog, 4-state, by
+// run is `python3 tools/testing/check_4state_xlock.py crtc_stat_seed` (iverilog, 4-state, by
 // hand, outside the build path); its `--selftest` drops stat_dr's `= 1'b0` and REQUIRES the
 // run to FAIL ("stat_dr (status bit 0) is X: the self-fed toggle never resolves in
 // 4-state"). The resample flops' half needs no 4-state and is already in the gate:

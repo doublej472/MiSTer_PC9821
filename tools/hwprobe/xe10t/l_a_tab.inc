@@ -1,6 +1,6 @@
 /* l_a_tab.inc - XE10A.COM (l_tab.inc): ALL_MASK, the section table and keywords (bits from 2),
  * and the section files. MARKB (bit 2) and MARKE (bit 8) are selected by the value keys /MARK=nn
- * (both), /MARKB=nn and /MARKE=nn; /ALL is the four item sections. */
+ * (both), /MARKB=nn and /MARKE=nn; /ALL is the five item sections (PCMFMT ADPB ENVF ENVS BEEP). */
     .equ ALL_MASK, 0x000000F8
     .macro SECTAB_L
     .word   nm_markb,  sec_markb,  tc_mark,   tl_none, 2

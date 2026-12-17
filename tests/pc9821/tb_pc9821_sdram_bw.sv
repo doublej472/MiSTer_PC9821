@@ -365,6 +365,10 @@ module tb_pc9821_sdram_bw;
     repeat (ADV_CYCLES) @(posedge clk_sys);
     cyc1 = cyc_sys; dwords1 = supply_dwords;
     mode = 0;
+    // The chip model judges a refresh gap only when the next AUTO REFRESH arrives; the gap still open
+    // at the end of the saturating window is judged here.
+    if (!chip.ref_seen || chip.ref_gap > (SYS_MHZ * 1_000_000 / 128_000))
+      fail("AUTO REFRESH was starved through the end of the all-four-saturating window");
     adv_dwords = dwords1 - dwords0;
     adv_total_mbps = (cyc1 > cyc0) ? (adv_dwords * 4.0 * SYS_MHZ) / (cyc1 - cyc0) : 0.0;
     $display("NOTE sdram_bw adversarial: port0 %0d, font %0d, pcm %0d, scan %0d accepts (scan held valid %0d clk_sys); aggregate port0-only %0.1f MB/s",

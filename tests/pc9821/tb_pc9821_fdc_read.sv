@@ -283,7 +283,7 @@ module tb_pc9821_fdc_read;
     check_req(0, 0, 0, 8'h00, 8'h00, 8'h01, 8'h03, "T1 request");
     if (irq) begin $display("  FAIL: T1 the interrupt must clear with the result drain"); fails = fails + 1; end
 
-    // EOT_NT: C/H/R stay the last sector's, docs/probes/XE10T-XE10-FDC2A.TXT:43 `st0=40 st1=80 st2=00 c=00 h=00 r=08` (-FDC2C.TXT st0=41), uPD765A EN, MAME upd765.cpp. NP2kai (FDC_ReadData :484-495) steps C+1, R=1; the capture outranks it.
+    // EOT_NT: C/H/R stay the last sector's, docs/probes/XE10T-XE10-FDC2A.TXT:43 `st0=40 st1=80 st2=00 c=00 h=00 r=08` (-FDC2C.TXT st0=41), uPD765A EN, MAME upd765.cpp. NP2kai (FDC_ReadData :555-575) steps C+1, R=1; the capture outranks it.
     reset_dut();
     arm_dma(4096);
     read_cmd(8'h06, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h01);
@@ -347,7 +347,7 @@ module tb_pc9821_fdc_read;
     wait_irq(ND_WAIT);
     get_result;
     expecti(g_rlen, 7, "T5 result length");
-    expect8(g_rs[0], 8'h40, "T5 ST0 = IC0 (readsector :417-427)");
+    expect8(g_rs[0], 8'h40, "T5 ST0 = IC0 (readsector :498-508)");
     expect8(g_rs[1], 8'h04, "T5 ST1 = ND");
     expect8(g_rs[3], 8'h00, "T5 C");
     expect8(g_rs[5], 8'h01, "T5 R");
@@ -495,7 +495,7 @@ module tb_pc9821_fdc_read;
     get_result;
     expect8(g_rs[0], 8'h80, "T9d then nothing pending");
 
-    // NP2kai FDC_Seek (io/fdc.c:773-779) on a ready drive sets treg := NCN.
+    // NP2kai FDC_Seek (io/fdc.c:822-855) on a ready drive sets treg := NCN.
     reset_dut();
     wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h07);
     wait_irq(200000);
@@ -514,7 +514,7 @@ module tb_pc9821_fdc_read;
       fails = fails + 1;
     end
 
-    // NP2kai FDC_Recalibrate (io/fdc.c:527-563) on a ready drive sets treg := 0.
+    // NP2kai FDC_Recalibrate (io/fdc.c:600-644) on a ready drive sets treg := 0.
     reset_dut();
     wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h0B);
     wait_irq(200000);
@@ -526,7 +526,7 @@ module tb_pc9821_fdc_read;
     expect8(g_rs[0], 8'h20, "T11 ST0 = SE|us");
     expect8(g_rs[1], 8'h00, "T11 PCN = 0 after the recalibrate");
 
-    // NP2kai fdc_o94 (io/fdc.c:996-1032): a bit-4 change or 0->1 raises 0x98 (BANK7@0x7467).
+    // NP2kai fdc_o94 (io/fdc.c:1078-1121): a bit-4 change or 0->1 raises 0x98 (BANK7@0x7467).
     reset_dut();
     wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h03);
     repeat (20) @(negedge clk);
@@ -575,7 +575,7 @@ module tb_pc9821_fdc_read;
       wr8(3'd1, 8'h03); wr8(3'd1, 8'hDF); wr8(3'd1, 8'h02);
     end
 
-    // Xe10 /FDC run: docs/probes/XE10T-XE10-FDC.TXT `X READ1` (unit 1, st0=01, EOT=8); this medium is unit 0 so ST0 = 00.
+    // Xe10 /FDC run: docs/probes/XE10T-XE10-FDC.TXT `X READ1` (unit 1, st0=01, EOT=1); this medium is unit 0 so ST0 = 00.
     reset_dut();
     arm_dma(1024);
     read_cmd(8'h46, 8'h00, 8'h00, 8'h00, 8'h01, 8'h03, 8'h01);

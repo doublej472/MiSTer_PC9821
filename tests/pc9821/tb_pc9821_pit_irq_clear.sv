@@ -28,6 +28,7 @@ module tb_pc9821_pit_irq_clear;
   wire [7:0] dbg_s_imr, dbg_s_isr;
 
   // ==== DUT ====
+  wire cpu_reset_n = 1'b1;
   pc9821_interrupts #(.SYS_CLOCK_HZ(50_000_000)) dut (.*);
 
   integer errors = 0;

@@ -225,7 +225,7 @@ module tb_pc9821_readback_sysports;
     // The width is TWO bits, not NP2kai's one (gdc_i9a8 returns bit 0 only): the machine
     // reads 02 after a write of FE (docs/probes/XE10CFG-XE10-CFGWR.TXT
     // `RT 09A8 was=00 wrote=FE got=02 p31=12 back=00`), so bit 1 latches and bits 7:2 do not.
-    rd_is(16'h09A8, 8'h00, "9A8 power-up reads 00 (RDBACK.TXT before=00)");
+    rd_is(16'h09A8, 8'h00, "9A8 reads 00 after reset (RDBACK.TXT before=00, the as-found state at the DOS prompt)");
     wr(16'h09A8, 8'h01); rd_is(16'h09A8, 8'h01, "9A8 write 01 reads 01 (RDBACK.TXT after=01)");
     wr(16'h09A8, 8'h00); rd_is(16'h09A8, 8'h00, "9A8 restore 00 reads 00 (RDBACK.TXT back=00)");
     wr(16'h09A8, 8'hFE); rd_is(16'h09A8, 8'h02, "9A8 write FE reads 02 (XE10CFG-XE10-CFGWR.TXT got=02)");

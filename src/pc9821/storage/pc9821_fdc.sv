@@ -2,18 +2,19 @@
 // 0xC8/0xCA/0xCC mirror 0x90/0x92/0x94; the 0x00BE strap (chgreg bit 0) picks the window, IRQ (11 vs 10) and DMA channel (2 vs 3).
 // The inactive window reads 0xFF: NP2kai io/fdc.c fdc_i90; docs/probes/FDMODE-XE10.TXT `PORT 00C8=FF`.
 // 0x00BE bit 2 (fd_auto): set with bit 0, POST skips the 640 KB window (BANK7@0x7CAE) and INT 1Bh answers AH=0x40 (BANK7@0x74D3; FDMODE-XE10.TXT `SENSE DA=70 AH=40 CF=1`); clear, the IPL retry toggles the interface (BANK7@0x7E2E-0x7E5E, 0x7736; docs/probes/FDMODE-XE10-FDMF3.TXT).
-// MSR is NP2kai's fdc.status verbatim (fdc_i90, io/fdc.c:1035-1043).
-// Where the machine differs from NP2kai (terminal count, EOT, DMA-mode MSR): docs/probes/XE10T-XE10-FDC.TXT READ1/READ8, XE10T-XE10-FDC2A.TXT `DMA_MSR`; see `stp_*` and X_WEND.
+// MSR is NP2kai's fdc.status verbatim (fdc_i90, io/fdc.c:1123-1132).
+// Where the machine differs from NP2kai (terminal count, EOT, DMA-mode MSR): docs/probes/XE10T-XE10-FDC.TXT READ1/READ8, XE10T-XE10-FDC2A.TXT `TC_R3`, `DMA_MSR`; see `stp_*` and X_WEND.
 
 `default_nettype none
 
 module pc9821_fdc #(
     parameter integer SYS_CLOCK_HZ = 50_000_000,
+    // Not the machine's seek time: the Xe10 steps (16 - SRT) ms plus about 1 ms (docs/probes/XAUTO-XE10-FDW.TXT:41 `X FDW SEEK s=C1 from=0 to=40 art=50638`, 3.255 us ART ticks); NP2kai waits 6 frames (io/fdc.c:38 `#define FDC_INT_DELAY 6`); a known issue in docs/user/troubleshooting.md.
     parameter [15:0] RECAL_CYCLES = 16'(SYS_CLOCK_HZ / 50_000)
 ) (
     input  wire       clk,
     input  wire       reset,
-    // SETUP's floppy disk mode, 0x00BE bits 3:2: docs/probes/XE10CFG-XE10-CFGF0/CFGF1/CFG0/CFGF3.TXT (0x00BE = F4/F0/FF/FB); MAME fdc_mode_r `(m_dsw3->read() & 3) << 2`; BIOS BANK7@0x5982-0x598A.
+    // SETUP's floppy disk mode, 0x00BE bits 3:2: docs/probes/XE10CFG-XE10-CFGF0/CFGF1/CFG0/CFGF3.TXT (0x00BE = F4/F0/FD/FB); MAME fdc_mode_r `(m_dsw3->read() & 3) << 2`; BIOS BANK7@0x5982-0x598A.
     input  wire       fd_640k,
     input  wire       fd_auto,
     input  wire       cs,
@@ -45,7 +46,7 @@ module pc9821_fdc #(
     output wire [7:0] media_h,
     output wire [7:0] media_tc,
     output wire       media_hd,
-    // NP2kai get_mtmfsk, io/fdc.c; the BIOS boot tries FM first and retries MFM on ND.
+    // NP2kai get_mtmfsk, io/fdc.c; the BIOS boot tries FM first and retries MFM when it fails.
     output wire       media_mf,
     // NP2kai CTRL_FDMEDIA (io/fdc.c fdc_obe), fdc.rpm[us].
     output wire       media_2hd,
@@ -56,7 +57,7 @@ module pc9821_fdc #(
     // NP2kai writesector: fdd_write() runs before fdcsend_success7, io/fdc.c:394-405, :457-485.
     output wire       media_wr,
     output wire [7:0] media_din,
-    // NP2kai stops reading at a terminal count inside a sector (io/fdc.c:1016-1026); fdcstatusreset drops the event (:851-855).
+    // NP2kai stops reading at a terminal count inside a sector (io/fdc.c:1016-1026); fdcstatusreset drops the event (:936-943).
     output wire       media_abort,
     input  wire       media_ready,
     input  wire       media_rdy,
@@ -102,27 +103,28 @@ module pc9821_fdc #(
   reg [7:0]  exec_st0;
   reg        exec_res;
 
-  // busy/nd: NP2kai fdc.status low nibble and NDM (io/fdc.c:1035-1043; busy claimed :562-563, 773-774, 300-302, 111-113, 148-150, cleared :907-909; nd :265).
+  // busy/nd: NP2kai fdc.status low nibble and NDM (io/fdc.c:1123-1132; busy claimed :643-644, 854-855, 381-382, 111-113, 148-150, cleared :994-996; nd :345).
   // The machine sets no busy bit for READ DATA / READ ID (MSR 10 then D0): docs/probes/XE10T-XE10-FDC2A.TXT, -FDC2C.TXT `DMA_MSR`, `NRID`/`NRRD`; uPD765A datasheet D0B-D3B.
+  // Nor for WRITE DATA / FORMAT: docs/probes/XAUTO2-XE10-FDW.TXT:82 `WR1 ... msr=10:11583:5`, :78 `FMT74H0 ... msr=10:25209:5`.
   reg [3:0]  busy;
   reg        nd;
 
-  // NP2kai fdc.treg[us], io/fdc.h:66-79; ST3 T0 io/fdc.c:277-281.
+  // NP2kai fdc.treg[us], io/fdc.h:66-79; ST3 T0 io/fdc.c:364-366.
   reg [7:0]  treg [0:3];
-  // NP2kai fdc_lasttreg (io/fdc.c:21, set in FDC_Seek :850): READ/WRITE DATA replace treg with C only when it differs (:301-303, :435-437). Not the uPD765 datasheet; followed as the primary reference.
+  // NP2kai fdc_lasttreg (io/fdc.c:21, set in FDC_Seek :850): READ/WRITE DATA replace treg with C only when it differs (:549-551, :435-437). Not the uPD765 datasheet; followed as the primary reference.
   reg [7:0]  lasttreg [0:3];
-  reg [7:0]  crcn;             // READ ID's per-track header ordinal (fdd_d88.c:494-552)
+  reg [7:0]  crcn;             // READ ID's per-track header ordinal (fdd_d88.c:487-548)
 
-  // 0x04BE: NP2kai io/fdc.c:1117-1134.
+  // 0x04BE: NP2kai fdc_o4be/fdc_i4be io/fdc.c:1205-1222.
   reg [1:0]  reg144_sel;
   reg [3:0]  rpm;
 
-  // 0x00BE/0x00BF: NP2kai fdc_obe/fdc_ibe io/fdc.c:1096-1114, :1202; fdc_reset chgreg = 3; bit 2 gates the insert's ready interrupt (fdd/diskdrv.c:239).
+  // 0x00BE/0x00BF: NP2kai fdc_obe/fdc_ibe io/fdc.c:1182-1194, :1196-1203; fdc_reset chgreg = 3 (:1250); bit 2 gates the insert's ready interrupt (fdd/diskdrv.c:239).
   /* verilator lint_off UNUSEDSIGNAL */
   reg [7:0]  chgreg;
   /* verilator lint_on UNUSEDSIGNAL */
 
-  // 0x94/0xCC write: NP2kai fdc_o94 io/fdc.c:996-1032 stores the byte and resets the controller on a bit-4 change or a 0->1 bit-7 edge.
+  // 0x94/0xCC write: NP2kai fdc_o94 io/fdc.c:1078-1121 stores the byte and resets the controller on a bit-4 change or a 0->1 bit-7 edge.
   reg [7:0]  ctrlreg;
 
   reg [3:0]  pend;
@@ -194,14 +196,14 @@ module pc9821_fdc #(
   wire [REV_W:0]   idw_next = idw + {{(REV_W-7){1'b0}}, idw_hs};
   wire             idw_done = (idw_next >= idw_rev);
 
-  // The BIOS probe recalibrates four units (BANK7 0xFF6CC -> 0xFF22B) and marks one present when its SIS ST0 has neither IC bit (BANK7 0xFF716). Units 2/3: SENSE DRIVE STATUS answers fault bit 0x80 (NP2kai fdc.c:281-283, qemu pc98-fdc.c:2234).
+  // The BIOS probe recalibrates four units (BANK7 0xFF6CC -> 0xFF22B) and marks one present when its SIS ST0 has neither IC bit (BANK7 0xFF716). Units 2/3: SENSE DRIVE STATUS answers fault bit 0x80 (NP2kai fdc.c:374-376, qemu pc98-fdc.c:2234).
   localparam [1:0] FDD_DRIVES = 2'd2;
   function automatic bit drive_equipped(input [1:0] u);
     drive_equipped = (u < FDD_DRIVES);
   endfunction
 
   // An equipped empty drive reads PRESENT: NP2kai FDC_Recalibrate SE|NR (io/fdc.c:613-621), BIOS test BANK7 0xFF716.
-  // The machine ends an empty drive's RECALIBRATE with ST0 68|u: docs/probes/XE10T-XE10-FDC2A.TXT:32, -FDC2B.TXT:31, -FDC2C.TXT:31; NP2kai's 28|u is kept (todo item 59).
+  // The machine ends an empty drive's RECALIBRATE with ST0 68|u: docs/probes/XE10T-XE10-FDC2A.TXT:32, -FDC2B.TXT:31, -FDC2C.TXT:31; NP2kai's 28|u is kept (todo/storage/fdc-empty-drive.md).
   // docs/probes/itf-paired-7287bed6/*/D2{COLD,WARM}.TXT read 0x01 with drive 1 unpowered: not evidence.
 
   // Opcode is the low five bits (NP2kai dispatches on fdc.cmd & 0x1f); parameter counts: NP2kai FDCCMD_TABLE fdc.c:30. The BIOS waits at BANK7 0x7D0A.
@@ -224,7 +226,7 @@ module pc9821_fdc #(
     end
   endfunction
 
-  // NP2kai FDC_Ope[0x02]/[0x06]/[0x0C] reach FDC_ReadData, fdc.c:802-843.
+  // NP2kai FDC_Ope[0x02]/[0x06]/[0x0C] reach FDC_ReadData, fdc.c:883-931.
   function automatic bit cmd_is_read(input [4:0] c);
     cmd_is_read = (c == 5'h02) || (c == 5'h06) || (c == 5'h0C);
   endfunction
@@ -295,7 +297,7 @@ module pc9821_fdc #(
   end
 
   // VFO timer, 0x94/0xCC bit 0 TTRG / bit 2 TMSK: undoc98 io_fdd.txt (0094h/00CCh write). The machine raises one interrupt 91.2 / 90.0 ms after 0x94 <- 09, 0C, SIS answers 80, and the line then stays high: docs/probes/XE10T-XE10-FDC2A.TXT `VFO ... t_irq_art=28018`, -FDC2C.TXT `t_irq_art=27649`.
-  // The BIOS IRQ11 handler re-triggers with 0D, 0C while [0x0485] is non-zero (BANK7@0x7AAB-0x7AD1). An expiry while TMSK is clear is held until TMSK is set: docs/probes/KIT2-XE10-FD0.TXT:4.
+  // The BIOS IRQ11 handler re-triggers with 0D, 0C while [0x0485] is non-zero (BANK7@0x7AAB-0x7AD1). After 0x94 <- 09, 08, 200 ms, 0C the line is up within 3 ARTIC ticks of the 0C (docs/probes/KIT2-XE10-FD0.TXT:4 `rise=00000003`), modelled as an expiry held while TMSK is clear; a line that idles high without a trigger also fits the row.
   localparam integer VFO_CYCLES = int'((64'(SYS_CLOCK_HZ) * 64'd906) / 64'd10000);
   localparam integer VFO_W      = $clog2(VFO_CYCLES + 1);
   wire              vfo_trig = dor_wr && din[0];
@@ -326,7 +328,7 @@ module pc9821_fdc #(
   end
 
   // RDY pin, 0xCC bit 4 (640K I/F): undoc98 io_fdd.txt (I/O 0094h,00CCh [READ]); uPD765A drive polling. BIOS: BANK7@0x7E67-0x7E7E, 0x74E7-0x750D, 0x7525-0x7535; [0x500] bit 2 is set only by INT 1Bh 83h (undoc98 memsys.txt; BANK7@0x765C).
-  // The machine: docs/probes/FDMODE-XE10-FDMF0.TXT, -FDMF1.TXT read 0xCC = 64 at the DOS prompt. NP2kai fdc_i94 has no motor term; MAME pc9801.cpp:580 does. The capture that pins the timing: todo item 180.
+  // The machine: docs/probes/FDMODE-XE10-FDMF0.TXT, -FDMF1.TXT read 0xCC = 64 at the DOS prompt. NP2kai fdc_i94 has no motor term; MAME pc9801.cpp:580 does. The capture that pins the timing: todo/capture-pending/port-0cc-rdy.md.
   reg  [1:0]        sel_u;
   reg  [POLL_W-1:0] sel_cnt;
   wire       sel_set  = cs && wr && (addr == A_DATA) && (st == ST_PARAM) && (p_idx == 3'd0) &&
@@ -365,14 +367,14 @@ module pc9821_fdc #(
   wire       int_set   = int_done || ((int_rdy || int_def) && poll_idle);
 
   // RECALIBRATE/SEEK that cannot be served: NP2kai FDC_Recalibrate io/fdc.c:592-628 (not equipped 0x68|u; forced ready 0x70|u :604-611; equipped, no media 0x28|u :613-621).
-  // The machine ends an empty equipped drive's RECALIBRATE 0x68|u: docs/probes/XE10T-XE10-FDC2A.TXT:32, -FDC2B.TXT:31 (todo item 59).
+  // The machine ends an empty equipped drive's RECALIBRATE 0x68|u: docs/probes/XE10T-XE10-FDC2A.TXT:32, -FDC2B.TXT:31 (todo/storage/fdc-empty-drive.md).
   wire [7:0] rec_st0 =
         drv_media[cur_u]                           ? (8'h20 | {6'd0, cur_u}) :
         !drv_equipped[cur_u]                       ? ((ctrlreg[6] ? 8'h70 : 8'h68) |
                                                       {6'd0, cur_u}) :
                                                      (8'h28 | {6'd0, cur_u});
 
-  // Data command on a drive that cannot serve it: the machine answers ST0 48|u (READ ID on unequipped unit 2: 4A): docs/probes/XE10T-XE10-FDC2A.TXT, -FDC2B.TXT, -FDC2C.TXT rows NRID, NRRD, NRID_U2. NP2kai FDC_DriveCheck io/fdc.c:175-186; its READ ID (FDC_ReadID :494-560) has no NR.
+  // Data command on a drive that cannot serve it: the machine answers ST0 48|u (READ ID on unequipped unit 2: 4A): docs/probes/XE10T-XE10-FDC2A.TXT, -FDC2B.TXT, -FDC2C.TXT rows NRID, NRRD, NRID_U2. NP2kai FDC_DriveCheck io/fdc.c:175-186; its READ ID (FDC_ReadID :712-736) has no NR.
   wire [7:0] data_st0 = 8'h48 | {5'd0, cur_hd, cur_u};
   // Not-ready execution phase, ARTIC ticks of 3.255 us: READ DATA result at 6 ticks (docs/probes/XE10T-XE10-FDC2A.TXT `NRRD ... msr=D0:1:6`), READ ID interrupt at 9 ticks (-FDC2B.TXT `NRID da=90 end=I t_end_art=9`).
   localparam [15:0] NR_DATA_CYCLES = 16'(SYS_CLOCK_HZ / 100_000);
@@ -385,8 +387,8 @@ module pc9821_fdc #(
   // NP2kai clamps N >= 8 to 128 << 8: diskimage/fd/fdd_d88.c fdd_read_d88, fdd_write_d88.
   wire [15:0] x_secbytes = (x_n[7:3] != 5'd0) ? 16'd32768 : (16'd128 << x_n[2:0]);
 
-  // End-of-sector step: uPD765A datasheet C/H/R/N table; MAME upd765.cpp read_data_continue / write_data_continue. Also applied at a terminal count: docs/probes/XE10T-XE10-FDC.TXT `X READ8 sectors=8 ... c=01 h=00 r=01`, DMAROUTE-XE10.TXT `RES=01000001000102`.
-  // NP2kai differs there (fdc_dataread :1016-1026; FDC_WriteData). A terminal count before EOT is not captured.
+  // End-of-sector step: uPD765A datasheet C/H/R/N table; MAME upd765.cpp read_data_continue / write_data_continue. Also applied at a terminal count: at R = EOT the machine answers the step, docs/probes/XE10T-XE10-FDC.TXT `X READ8 sectors=8 ... c=01 h=00 r=01`, DMAROUTE-XE10.TXT `RES=01000001000102`; below EOT too, docs/probes/XE10T-XE10-FDC2A.TXT:37 `TC_R3 da=90 r0=03 mt=00 eot=08 sectors=1`, ending `r=04`.
+  // NP2kai differs there (fdc_dataread :1016-1026; FDC_WriteData). A write's TC below EOT: docs/probes/XAUTO2-XE10-FDW.TXT:86 `WRTCEOT ... c=4A h=00 r=05`.
   wire       stp_eot  = (x_r == x_eot);
   wire       stp_flip = stp_eot && x_mt;
   wire       stp_cinc = stp_eot && (!x_mt || (x_h == 8'h01));
@@ -394,7 +396,7 @@ module pc9821_fdc #(
   wire [7:0] stp_h    = stp_flip ? (x_h ^ 8'h01) : x_h;
   wire [7:0] stp_c    = stp_cinc ? (x_c + 8'd1) : x_c;
 
-  // NP2kai track: fdd_readid_d88 `trkseek(fdd, (fdc.treg[us] << 1) + fdc.hd)` :494-500; READ DATA sets treg = C (FDC_ReadData :468-470).
+  // NP2kai track: fdd_readid_d88 `trkseek(fdd, (fdc.treg[us] << 1) + fdc.hd)` :494-500; READ DATA sets treg = C (FDC_ReadData :549-551).
   assign media_req     = (x_st == X_REQ) && !x_req_sent && media_ready;
   assign media_req_hdr = x_isid || x_fmt;
   assign media_unit    = x_us;
@@ -415,13 +417,13 @@ module pc9821_fdc #(
   wire xfer_dma  = (st == ST_IDLE) && dma_dack && dma_stb;
   wire xfer_pio  = cs && rd && (addr == A_DATA);
   wire xfer_go   = xfer_now && (xfer_dma || xfer_pio);
-  // NP2kai fdc_datawrite in FDCEVENT_BUFRECV, io/fdc.c:945-956; after a mid-sector terminal count it writes its stale buffer tail (:952), here the medium's own bytes.
+  // A WRITE cut by a mid-sector terminal count pads the sector with 0x00: docs/probes/XAUTO2-XE10-FDW.TXT:92 `RB74H0 ... sec=1024.4.4,1024.726.1`; NP2kai writes its stale buffer tail (io/fdc.c:952).
   wire wx_ok     = x_disc || m_rdy;
   wire wx_dma    = xfer_dma && dma_we;
   wire wx_pio    = cs && wr && (addr == A_DATA);
   wire wx_go     = (x_st == X_XFER) && x_wr && wx_ok && (x_pad || wx_dma || wx_pio);
   wire wx_tcnow  = !x_pad && wx_dma && dma_tc;
-  wire [7:0] din_go  = (x_fmt && x_pad) ? cmds[4] : x_pad ? media_dout : (wx_dma ? dma_din : din);
+  wire [7:0] din_go  = (x_fmt && x_pad) ? cmds[4] : x_pad ? 8'h00 : (wx_dma ? dma_din : din);
   wire       adv_go  = xfer_go || (wx_go && !x_disc);
   assign media_wr  = x_wr;
   assign dma_drq   = xfer_now || ((x_st == X_XFER) && x_wr && !x_pad && wx_ok);
@@ -471,7 +473,7 @@ module pc9821_fdc #(
       reg144_sel <= 2'd0;
       ctrlreg <= 8'h00;
       rpm <= 4'h0;
-      chgreg <= 8'h03;   // NP2kai fdc_reset: fdc.chgreg = 3 (io/fdc.c:1159)
+      chgreg <= 8'h03;   // NP2kai fdc_reset: fdc.chgreg = 3 (io/fdc.c:1250)
       crcn <= 8'h00;
       for (k = 0; k < 4; k = k + 1) treg[k] <= 8'h00;
       for (k = 0; k < 4; k = k + 1) lasttreg[k] <= 8'h00;
@@ -575,7 +577,7 @@ module pc9821_fdc #(
         cmds[p_idx] <= din;
         if (param_left == 4'd1) begin
           if (cmd == 5'h03) begin
-            nd <= din[0];   // NP2kai fdc.c:265: fdc.nd = fdc.cmds[1] & 1
+            nd <= din[0];   // NP2kai fdc.c:345: fdc.nd = fdc.cmds[1] & 1
             st <= ST_IDLE;
           end else if (cmd == 5'h04) begin
             // ST3: NP2kai FDC_SenseDeviceStatus fdc.c:354-384 (RDY :367 includes forced ready, WP :370-372); qemu pc98-fdc.c:2234.
@@ -589,13 +591,14 @@ module pc9821_fdc #(
             res_rel <= 1'b1;
             res_irq <= 1'b0;
             res_drv <= din[1:0];
-            busy[din[1:0]] <= 1'b1;  // (fdc.c:300-302)
+            busy[din[1:0]] <= 1'b1;  // (fdc.c:381-382)
             res_idx <= 3'd0;
             st <= ST_RESULT;
           end else if (drive_equipped(cur_u) &&
                        ((cmd == 5'h0F) ? drv_media[cur_u]
                                        : ((cmd == 5'h07) && (drv_media[cur_u] || ctrlreg[6])))) begin
-            // SEEK/RECALIBRATE on a ready drive: NP2kai FDC_Seek io/fdc.c:773-779 and FDC_Recalibrate :527-563 set treg, claim the drive and complete SE|us. Forced ready (ctrlreg & 0x40) reaches this for RECALIBRATE only (:613-621); an unequipped unit stays 0x70|u (:604-611).
+            // SEEK/RECALIBRATE on a ready drive: NP2kai FDC_Seek io/fdc.c:822-855 and FDC_Recalibrate :600-644 set treg, claim the drive and complete SE|us. Forced ready (ctrlreg & 0x40) reaches this for RECALIBRATE only (:613-621); an unequipped unit stays 0x70|u (:604-611).
+            // Divergence: NP2kai sets READ ID's ordinal to 1 here (`fdc.R = 1; fdc.crcn = fdc.R;`, FDC_Seek :831-832, FDC_Recalibrate :616-617, :627-628), so its next D88 READ ID on a one-header track walks past the header and fails (fdd_d88.c:507-547); the uPD765A datasheet's READ ID answers the first ID field it reads.
             crcn <= 8'h00;
             x_st <= X_IDLE;
             drv  <= cur_u;
@@ -633,7 +636,6 @@ module pc9821_fdc #(
               x_wr <= 1'b1;
               x_st <= X_REQ;
               x_req_sent <= 1'b0;
-              busy[cur_p0[1:0]] <= 1'b1;
             end else if ((cmd == 5'h0D) && !writeprotect[cur_p0[1:0]]) begin
               // FORMAT: NP2kai FDC_WriteID io/fdc.c:738-800; fdd_formatinit_xdf writes SC sectors of 128 << N bytes of D and answers success7 with no ID byte; a D88 medium (media_hdrv at its ready) takes the 4-byte ID of each sector first (fdd_formating_d88).
               x_c   <= treg[cur_p0[1:0]];
@@ -648,7 +650,6 @@ module pc9821_fdc #(
               crcn  <= 8'h01;
               x_st  <= X_REQ;
               x_req_sent <= 1'b0;
-              busy[cur_p0[1:0]] <= 1'b1;
             end else if (cmd_is_write(cmd) || (cmd == 5'h0D)) begin
               // Protected medium: NP2kai FDC_DriveCheck(TRUE) io/fdc.c:175-193, fdcsend_error7 :98-119.
               x_st <= X_IDLE;
@@ -674,7 +675,7 @@ module pc9821_fdc #(
             end
           end else begin
             drv <= cur_p0[1:0];
-            // NP2kai claim points: fdc.c:562-563, 773-774, 111-113, 148-150.
+            // NP2kai claim points: fdc.c:643-644, 854-855, 111-113, 148-150.
             exec_st0 <= deferred_st0;
             st <= ST_EXEC;
             if ((cmd == 5'h07) || (cmd == 5'h0F)) begin
@@ -699,7 +700,6 @@ module pc9821_fdc #(
                 x_r <= cmds[3];
                 x_n <= cmds[4];
               end
-              if (cmd_is_write(cmd) || (cmd == 5'h0D)) busy[cur_p0[1:0]] <= 1'b1;
             end
           end
         end else begin
@@ -781,7 +781,7 @@ module pc9821_fdc #(
           end
         end else if (xfer_go) begin
           if (dma_tc && xfer_dma) begin
-            // Terminal count: the machine reports the end-of-sector step, docs/probes/XE10T-XE10-FDC.TXT `X READ1 ... c=01 h=00 r=01`; NP2kai forces R = 1 (fdc_dataread :1016-1026).
+            // Terminal count: at R = EOT the machine reports the end-of-sector step, docs/probes/XE10T-XE10-FDC.TXT `X READ1 ... c=01 h=00 r=01`; below EOT the same step (XE10T-XE10-FDC2A.TXT `TC_R3`, r=03 -> r=04); NP2kai forces R = 1 (fdc_dataread :1016-1026).
             x_st <= X_IDLE;
             res_drv <= x_us;
             res0 <= {5'd0, x_hd, x_us};
@@ -802,7 +802,7 @@ module pc9821_fdc #(
           end
         end
 
-        // NP2kai writesector: fdd_write precedes the next sector and the result (io/fdc.c:457-485); failure is `us|hd<<2|IC0|ND` error7 (:400-403); success7 sends fdc.hd (flipped at EOT under MT). MAME sets HD from the last sector when a terminal count ends it (upd765.cpp read_data_continue). Not captured.
+        // NP2kai writesector: fdd_write precedes the next sector and the result (io/fdc.c:457-485); failure is `us|hd<<2|IC0|ND` error7 (:400-403); success7 sends fdc.hd (flipped at EOT under MT). MAME sets HD from the last sector when a terminal count ends it (upd765.cpp read_data_continue). An MT write's TC on side 1: docs/probes/XAUTO2-XE10-FDW.TXT:90 `WRMT ... st0=04 ... h=01 r=03`.
         X_WEND: if (x_disc || (media_ready && media_err)) begin
           x_st <= X_IDLE;
           x_wr <= 1'b0;
@@ -816,9 +816,11 @@ module pc9821_fdc #(
           res_irq <= 1'b1;
           res_idx <= 3'd0;
           st <= ST_RESULT;
-        end else if (!x_wr && stp_cinc) begin
-          // A read reaching EOT without a terminal count ends abnormally (ST0 IC=01, ST1 EN, C/H/R unstepped): docs/probes/XE10T-XE10-FDC2A.TXT:43 `EOT_NT`, :45 `EOT_MT`, -FDC2C.TXT; uPD765A datasheet EN; MAME read_data_continue. NP2kai ends normally with C+1, R=1 (FDC_ReadData :484-495). A write at EOT is not captured.
+        end else if (stp_cinc && (!x_wr || (!x_fmt && !x_tc && media_ready))) begin
+          // A read reaching EOT without a terminal count ends abnormally (ST0 IC=01, ST1 EN, C/H/R unstepped): docs/probes/XE10T-XE10-FDC2A.TXT:43 `EOT_NT`, :45 `EOT_MT`, -FDC2C.TXT; uPD765A datasheet EN; MAME read_data_continue. NP2kai ends normally with C+1, R=1 (FDC_ReadData :555-575).
+          // A write too, once its last sector is stored: docs/probes/XAUTO2-XE10-FDW.TXT:88 `WREOT ... st0=40 st1=80 st2=00 c=4A h=00 r=06`.
           x_st <= X_IDLE;
+          x_wr <= 1'b0;
           res_drv <= x_us;
           res0 <= 8'h40 | {5'd0, x_hd, x_us};
           res1 <= 8'h80;
@@ -854,13 +856,13 @@ module pc9821_fdc #(
           end
         end
 
-        // ID search that finds nothing: uPD765A/uPD72065 ND after two index holes; MAME upd765.cpp index_callback SCAN_ID `fi.counter == 2`. NP2kai answers at once and defers the interrupt 512 CPU clocks (readsector :417-427; fdc_interrupt); Star Cruiser's loader (0060:1011 then `mov [0x100],3`) hangs on an instant answer. Result: ST0 us|hd<<2|IC0, ST1 ND (fdcsend_error7 :98-119).
+        // ID search that finds nothing: uPD765A/uPD72065 ND after two index holes; MAME upd765.cpp index_callback SCAN_ID `fi.counter == 2`. NP2kai answers at once and defers the interrupt 512 CPU clocks (readsector :498-508; fdc_interrupt); Star Cruiser's loader (0060:1011 then `mov [0x100],3`) hangs on an instant answer. Result: ST0 us|hd<<2|IC0, ST1 ND (fdcsend_error7 :98-119); READ ID answers ST1 MA, docs/probes/XAUTO2-XE10-FDW.TXT:58 `SETTLE i=0 ... st0=40 st1=01 st2=00` (NP2kai FDC_ReadID answers ND, :728-730).
         X_NDW: if (idx_pulse) begin
           if (nd_idx) begin
             x_st <= X_IDLE;
             res_drv <= x_us;
             res0 <= 8'h40 | {5'd0, x_hd, x_us};
-            res1 <= 8'h04;
+            res1 <= x_isid ? 8'h01 : 8'h04;
             res_len <= 3'd7;
             res_pop <= 1'b0;
             res_rel <= 1'b1;
@@ -914,7 +916,7 @@ module pc9821_fdc #(
 
       if (cs && wr && (addr == A_CHGREG)) chgreg <= din;
 
-      // 0x94/0xCC write: NP2kai fdc_o94 (io/fdc.c:996-1032) calls fdcstatusreset (:851-855) on a bit-4 change or a 0->1 bit-7 edge; the BIOS resets with 0x98 (BANK7@0x7467). pend is NP2kai's int_stat[], untouched.
+      // 0x94/0xCC write: NP2kai fdc_o94 (io/fdc.c:1078-1121) calls fdcstatusreset (:936-943) on a bit-4 change or a 0->1 bit-7 edge; the BIOS resets with 0x98 (BANK7@0x7467). pend is NP2kai's int_stat[], untouched.
       if (cs && wr && (addr == A_DOR)) begin
         if (|((ctrlreg ^ din) & 8'h10) ||
             (|((ctrlreg ^ din) & 8'h80) && din[7])) begin
@@ -933,17 +935,17 @@ module pc9821_fdc #(
 
   always @(posedge clk) chg_q <= media_chg[1:0];
 
-  // NDM: NP2kai `if (fdc.nd) fdc.status |= FDCSTAT_NDM`, fdc.c:362-366, 450-454, 686-690.
+  // NDM: NP2kai `if (fdc.nd) fdc.status |= FDCSTAT_NDM`, fdc.c:446-448, 534-536, 770-772.
   wire ndm_run = nd && (((st == ST_EXEC) && ((cmd == 5'h06) || (cmd == 5'h0D))) ||
                         ((x_st != X_IDLE) && !x_isid));
 
   always @* begin
     dout = 8'hFF;
     if (cs) case (addr)
-      // MSR: NP2kai readsector :450-454 and fdcsend_success7 :141-143 (non-DMA data and result phases carry DIO), FDC_WriteData CMDRECV :441-446 (write: RQM|CB), fdc_dataread drops RQM between sectors. READ ID search: MAME upd765.cpp msr_r PHASE_EXEC `msr |= MSR_CB`.
-      // A DMA-mode read shows CB alone through its data phase: docs/probes/XE10T-XE10-FDC2A.TXT `DMA_MSR ... msr=10:18698:6,D0:65535:98835`, -FDC2C.TXT; uPD765A datasheet DMA mode. NP2kai shows RQM|DIO.
+      // MSR: NP2kai readsector :531-536 and fdcsend_success7 :148-150 (non-DMA data and result phases carry DIO), FDC_WriteData CMDRECV :443-445 (write: RQM|CB), fdc_dataread drops RQM between sectors. READ ID search: MAME upd765.cpp msr_r PHASE_EXEC `msr |= MSR_CB`.
+      // A DMA-mode read shows CB alone through its data phase: docs/probes/XE10T-XE10-FDC2A.TXT `DMA_MSR ... msr=10:18698:6,D0:65535:98835`, -FDC2C.TXT; uPD765A datasheet DMA mode. NP2kai shows RQM|DIO. A DMA-mode WRITE/FORMAT too: docs/probes/XAUTO2-XE10-FDW.TXT:82 `WR1 ... msr=10:11583:5`; a PIO write keeps RQM (not captured; NP2kai FDC_WriteData).
       A_MSR:  dout = ((x_st != X_IDLE)  ? (x_isid ? 8'h10 :
-                                           x_wr ? (wx_ok ? 8'h90 : 8'h10)
+                                           x_wr ? ((nd && wx_ok) ? 8'h90 : 8'h10)
                                                 : (!nd ? 8'h10 : xfer_now ? 8'hD0 : 8'h50)) :
                       // NP2kai ends SEEK's command phase at once (FDC_Seek: RQM set, CB cleared).
                       (st == ST_EXEC)  ? 8'h10 :
@@ -954,11 +956,11 @@ module pc9821_fdc #(
                      | (ndm_run ? 8'h20 : 8'h00);
       A_DATA: dout = (st == ST_RESULT) ? res_byte :
                      (x_st == X_XFER)  ? media_dout : 8'h80;
-      // 0x94/0xCC read: NP2kai fdc_i94 io/fdc.c:1064-1078. The machine: 2HD door 0x44 (docs/probes/FDMODE-XE10.TXT `PORT 0094=44`), 2DD door 0x64 in the 640K I/F mode (FDMODE-XE10-FDMF0.TXT, -FDMF1.TXT `PORT 00CC=64`); bits: undoc98 io_fdd.txt. NP2kai sets bit 4 on every 2DD read (0x74); MAME pc9801.cpp:580 ORs the drive ready; BIOS 640K read path BANK7@0x7E7A.
+      // 0x94/0xCC read: NP2kai fdc_i94 io/fdc.c:1152-1179. The machine: 2HD door 0x44 (docs/probes/FDMODE-XE10.TXT `PORT 0094=44`), 2DD door 0x64 in the 640K I/F mode (FDMODE-XE10-FDMF0.TXT, -FDMF1.TXT `PORT 00CC=64`); bits: undoc98 io_fdd.txt. NP2kai sets bit 4 on every 2DD read (0x74); MAME pc9801.cpp:580 ORs the drive ready; BIOS 640K read path BANK7@0x7E7A.
       A_DOR:  dout = win_2dd ? {3'b011, sel_rdy, 4'b0100} : 8'h44;
       // 0x04BE read: NP2kai fdc_i4be (rpm[reg144[6:5]], constant 0xFE); undoc98 io_fdd.txt (04BEh read): bit 4 reads 0 in the 640KB I/F mode. The machine: `PORT 04BE=EE` with the strap at 0, FE at 1 (docs/probes/FDMODE-XE10-FDMF0.TXT, -FDMF1.TXT, FDMODE-XE10.TXT, -FDMF3.TXT, -FDM0.TXT).
       A_REG144: dout = {3'b111, chgreg[0], 3'b111, rpm[reg144_sel]};
-      // 0x00BE read: docs/probes/FDMODE-XE10.TXT `PORT 00BE=FF`; MAME pc9801.cpp fdc_mode_r; NP2kai fdc_ibe `(fdc.chgreg & 3) | 8 | 0xf0`.
+      // 0x00BE read: bits 7:2 docs/probes/FDMODE-XE10.TXT `PORT 00BE=FF`, MAME pc9801.cpp fdc_mode_r; bits 1:0 the last write, NP2kai fdc_ibe `(fdc.chgreg & 3) | 8 | 0xf0` (the machine's DOS prompt reads FD before an INT 1Bh SENSE and FF after it, docs/probes/FDMODE-XE10-FDM0.TXT:6, :30).
       A_CHGREG: dout = {4'b1111, ~fd_640k, ~fd_auto, chgreg[1:0]};
       default: dout = 8'hFF;
     endcase

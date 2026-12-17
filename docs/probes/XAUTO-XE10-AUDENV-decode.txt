@@ -1,0 +1,63 @@
+# docs/probes/XAUTO-XE10-AUDENV.TXT on xe10-auto.wav (sha256 e8c3572a3435aabb..., not committed): tools/hwprobe/xe10t/xauto_audio.py xe10-auto.wav XAUTO-XE10-AUDENV.TXT; args=/ENVF /ENVS /MARK=22 /O AUDENV.TXT
+# alignment: id 22 at 0:24:59.409, recorder -248 ppm
+ENVF FREF peak=-0.00 t_peak=0.281 attack3=0.000 l100=-0.27 l250=-0.08 rel20=0.004 rel40=0.014
+ENVF AR08 peak=-0.00 t_peak=0.970 attack3=0.469 l100=-47.70 l250=-16.03 l500=-2.56 l1000=-0.82 rel20=0.004 rel40=0.014
+ENVF AR12 peak=0.00 t_peak=0.970 attack3=0.118 l100=-5.68 l250=-0.05 l500=-0.48 rel20=0.002 rel40=0.014
+ENVF AR16 peak=0.00 t_peak=0.118 attack3=0.030 l100=-0.34 l250=-0.05 l500=-0.49 rel20=0.002 rel40=0.012
+ENVF DR06 peak=-0.12 t_peak=0.020 attack3=0.000 l100=-0.79 l250=-1.22 l500=-3.00 l1000=-5.89 rel20=0.004 rel40=0.014
+ENVF DR10 peak=-0.17 t_peak=0.004 attack3=0.000 l100=-2.25 l250=-4.93 l500=-10.58 rel20=0.002 rel40=0.014
+ENVF SL04 peak=-0.22 t_peak=0.004 attack3=0.000 l100=-4.28 l250=-9.95 l500=-12.38 l1000=-12.72 rel20=0.002 rel40=0.014
+ENVF SR08 peak=-0.31 t_peak=0.004 attack3=0.000 l100=-4.26 l250=-9.92 l500=-14.44 l1000=-19.83 rel20=0.004 rel40=-
+ENVF RR03 peak=0.00 t_peak=0.257 attack3=0.000 l100=-0.49 l250=-0.01 rel20=- rel40=-
+ENVF RR07 peak=0.00 t_peak=0.020 attack3=0.000 l100=-0.49 l250=-0.01 rel20=0.184 rel40=0.371
+ENVF RR11 peak=0.01 t_peak=0.020 attack3=0.000 l100=-0.51 l250=-0.01 rel20=0.012 rel40=0.024
+ENVF KS0L peak=2.44 t_peak=0.006 attack3=0.002 l100=-7.43 l250=-10.29 l500=-5.59 l1000=-14.10 rel20=0.008 rel40=0.036
+ENVF KS0H peak=-0.59 t_peak=0.010 attack3=0.000 l100=-1.12 l250=-2.89 l500=-5.93 l1000=-11.87 rel20=0.002 rel40=0.004
+ENVF KS3L peak=2.26 t_peak=0.006 attack3=0.002 l100=-10.33 l250=-18.05 l500=-21.50 l1000=-45.43 rel20=- rel40=-
+ENVF KS3H peak=-2.09 t_peak=0.002 attack3=0.000 l100=-54.31 l250=-60.04 l500=-59.25 l1000=-60.48 rel20=- rel40=-
+ENVF AM0 peak=0.01 t_peak=0.004 rate=0.577 depth=0.01 res=0.65 lfo_hz=3.98
+ENVF AM1 peak=0.02 t_peak=0.004 rate=0.444 depth=0.02 res=0.80 lfo_hz=5.56
+ENVF AM2 peak=0.01 t_peak=0.004 rate=0.426 depth=0.02 res=0.80 lfo_hz=6.02
+ENVF AM3 peak=0.02 t_peak=0.004 rate=0.540 depth=0.02 res=0.80 lfo_hz=6.37
+ENVF AM4 peak=0.01 t_peak=0.004 rate=0.417 depth=0.02 res=0.80 lfo_hz=6.88
+ENVF AM5 peak=0.01 t_peak=0.004 rate=0.438 depth=0.02 res=0.80 lfo_hz=9.63
+ENVF AM6 peak=0.01 t_peak=0.004 rate=0.146 depth=0.03 res=1.33 lfo_hz=48.10
+ENVF AM7 peak=0.00 t_peak=0.152 rate=0.122 depth=0.03 res=1.33 lfo_hz=72.20
+ENVF PM3 peak=0.00 t_peak=0.307 rate=99.444 depth_cents=1.3 res=0.80 lfo_hz=6.37
+ENVF PM7 peak=0.00 t_peak=0.455 rate=100.844 depth_cents=1.3 res=1.33 lfo_hz=72.20
+ENVF FREF peak=0.00 t_peak=0.062 attack3=0.000 l100=-0.87 l250=-0.08 rel20=0.002 rel40=0.014
+ENVS E0S peak=-1.17 t_peak=0.002 period=0.0100 acf=0.79 first=-4.16 last=-60.49
+ENVS E1S peak=-0.60 t_peak=0.000 period=0.0100 acf=0.79 first=-4.13 last=-60.48
+ENVS E2S peak=-1.10 t_peak=0.002 period=0.0100 acf=0.79 first=-4.11 last=-60.12
+ENVS E3S peak=-1.07 t_peak=0.002 period=0.0100 acf=0.80 first=-4.17 last=-60.83
+ENVS E4S peak=-3.33 t_peak=0.261 period=0.0100 acf=0.93 first=-52.06 last=-61.67
+ENVS E5S peak=-3.29 t_peak=0.255 period=0.0100 acf=0.93 first=-52.22 last=-60.89
+ENVS E6S peak=-3.26 t_peak=0.261 period=0.0100 acf=0.93 first=-52.13 last=-61.00
+ENVS E7S peak=-3.30 t_peak=0.255 period=0.0100 acf=0.93 first=-52.03 last=-60.69
+ENVS E8S peak=-0.61 t_peak=0.000 period=0.2634 acf=0.78 first=-4.15 last=-22.44
+ENVS E9S peak=-1.07 t_peak=0.000 period=0.0100 acf=0.79 first=-4.10 last=-59.92
+ENVS EAS peak=-1.11 t_peak=0.002 period=0.0100 acf=0.92 first=-4.14 last=-19.62
+ENVS EBS peak=-0.91 t_peak=0.263 period=0.0100 acf=0.94 first=-4.18 last=-3.33
+ENVS ECS peak=-3.21 t_peak=1.050 period=0.0100 acf=0.89 first=-41.42 last=-23.55
+ENVS EDS peak=-3.23 t_peak=0.285 period=0.0100 acf=0.97 first=-42.64 last=-3.33
+ENVS EES peak=-3.28 t_peak=0.780 period=0.0100 acf=0.97 first=-30.28 last=-24.57
+ENVS EFS peak=-3.32 t_peak=0.255 period=0.0100 acf=0.93 first=-51.49 last=-61.60
+ENVS E8F peak=-0.65 t_peak=0.000 period=0.0499 acf=0.86 first=-10.09 last=-12.95
+ENVS E9F peak=-1.83 t_peak=0.000 period=0.0100 acf=0.40 first=-10.29 last=-61.47
+ENVS EAF peak=-0.80 t_peak=0.000 period=0.0978 acf=0.83 first=-10.26 last=-7.64
+ENVS EBF peak=-0.99 t_peak=0.050 period=0.0100 acf=0.68 first=-10.11 last=-3.34
+ENVS ECF peak=-2.16 t_peak=0.343 period=0.0499 acf=0.87 first=-26.67 last=-9.84
+ENVS EDF peak=-2.42 t_peak=0.048 period=0.0100 acf=0.79 first=-30.06 last=-3.33
+ENVS EEF peak=-2.07 t_peak=0.343 period=0.0978 acf=0.83 first=-25.93 last=-23.45
+ENVS EFF peak=-3.58 t_peak=0.048 period=0.0100 acf=0.68 first=-29.89 last=-62.11
+ENVS N01 peak=-9.76 t_peak=0.000 centroid=9329 rms=-13.96
+ENVS N04 peak=-8.85 t_peak=0.002 centroid=7322 rms=-9.46
+ENVS N10 peak=-9.53 t_peak=0.000 centroid=2641 rms=-8.72
+ENVS N1F peak=-8.43 t_peak=0.000 centroid=1642 rms=-8.64
+ENVS DBD peak=-45.85 t_peak=0.002 onset=-0.020 dur20=- dur40=-
+ENVS DSD peak=-56.48 t_peak=0.716 onset=-0.020 dur20=- dur40=-
+ENVS DTOP peak=-56.73 t_peak=0.068 onset=-0.020 dur20=- dur40=-
+ENVS DHH peak=-57.32 t_peak=0.130 onset=-0.020 dur20=- dur40=-
+ENVS DTOM peak=-55.26 t_peak=0.662 onset=-0.020 dur20=- dur40=-
+ENVS DRIM peak=-57.41 t_peak=0.796 attack3=0.006 l100=-5.18 l250=-4.84 l500=-5.74 l1000=-4.94 rel20=- rel40=- onset=-0.020 dur20=- dur40=-
+ENVS DENSE peak=22.43 t_peak=0.976 peak_dbfs=-1.09 clip_frac=0.00287 crest=4.90

@@ -67,39 +67,64 @@ module tb_pc9821_gdc_raster;
   localparam real    H_WANT_HZ      = DOT_HZ / 848.0;
   localparam real    V_WANT_HZ      = H_WANT_HZ / 440.0;
 
-  reg hs_d, vs_d;
-  always @(posedge clk_vid) begin hs_d <= hs_out; vs_d <= vs_out; end
-  wire hs_rise = hs_out & ~hs_d;
-  wire vs_rise = vs_out & ~vs_d;
 
-  localparam integer WINDOW_CYCLES = 2 * 848 * 440;
+  localparam integer WINDOW_CYCLES = 4 * 848 * 440;
 
-  reg [31:0] n_cyc, n_hsf, n_vsf, n_de, n_aline;
-  reg        hs_q, vs_q, measuring, line_had_de;
+  // Every period is measured on its own, between consecutive sync falls: the dots of each line, the
+  // DE dots of each active line, the lines and active lines of each frame; min and max over the window.
+  reg [31:0] cyc, last_hs_cyc, line_de, frame_lines, frame_alines;
+  reg [31:0] dots_min, dots_max, de_min, de_max, flines_min, flines_max, falines_min, falines_max;
+  reg [31:0] n_hsf, n_vsf, n_frames;
+  reg        hs_q, vs_q, measuring, seen_hs, seen_vs;
+  reg [31:0] fl_now, fal_now;
   always @(posedge clk_vid) begin
     if (measuring) begin
-      n_cyc <= n_cyc + 1;
+      cyc <= cyc + 1;
+      fl_now  = frame_lines;
+      fal_now = frame_alines;
       if (hs_q && !hs_out) begin
         n_hsf <= n_hsf + 1;
-        if (line_had_de) n_aline <= n_aline + 1;
-        line_had_de <= 1'b0;
+        if (seen_hs) begin
+          if (cyc - last_hs_cyc < dots_min) dots_min <= cyc - last_hs_cyc;
+          if (cyc - last_hs_cyc > dots_max) dots_max <= cyc - last_hs_cyc;
+        end
+        last_hs_cyc <= cyc;
+        seen_hs <= 1'b1;
+        if (line_de != 0) begin
+          if (seen_hs && line_de < de_min) de_min <= line_de;
+          if (seen_hs && line_de > de_max) de_max <= line_de;
+          fal_now = fal_now + 1;
+        end
+        fl_now = fl_now + 1;
       end
-      if (vs_q && !vs_out) n_vsf <= n_vsf + 1;
-      if (de_out) begin
-        n_de <= n_de + 1;
-        line_had_de <= 1'b1;
+      if (vs_q && !vs_out) begin
+        n_vsf <= n_vsf + 1;
+        if (seen_vs) begin
+          n_frames <= n_frames + 1;
+          if (fl_now < flines_min)   flines_min  <= fl_now;
+          if (fl_now > flines_max)   flines_max  <= fl_now;
+          if (fal_now < falines_min) falines_min <= fal_now;
+          if (fal_now > falines_max) falines_max <= fal_now;
+        end
+        seen_vs <= 1'b1;
+        fl_now = 0;
+        fal_now = 0;
       end
+      frame_lines  <= fl_now;
+      frame_alines <= fal_now;
+      if (hs_q && !hs_out) line_de <= de_out ? 32'd1 : 32'd0;
+      else if (de_out)     line_de <= line_de + 1;
     end
     hs_q <= hs_out;
     vs_q <= vs_out;
   end
 
-  integer line_dots, active_per_line, lines_per_frame, active_lines;
-  integer i;
-
   initial begin
     measuring = 0;
-    n_cyc = 0; n_hsf = 0; n_vsf = 0; n_de = 0; n_aline = 0; line_had_de = 1'b0;
+    cyc = 0; last_hs_cyc = 0; line_de = 0; frame_lines = 0; frame_alines = 0;
+    dots_min = 32'hFFFF_FFFF; dots_max = 0; de_min = 32'hFFFF_FFFF; de_max = 0;
+    flines_min = 32'hFFFF_FFFF; flines_max = 0; falines_min = 32'hFFFF_FFFF; falines_max = 0;
+    n_hsf = 0; n_vsf = 0; n_frames = 0; seen_hs = 1'b0; seen_vs = 1'b0;
     repeat (8) @(negedge clk_vid);
     rst_n = 1;
     repeat (4000) @(negedge clk_vid);
@@ -108,28 +133,21 @@ module tb_pc9821_gdc_raster;
     measuring = 0;
     @(posedge clk_vid);
 
-    line_dots       = n_cyc   / n_hsf;
-    lines_per_frame = n_hsf   / n_vsf;
-    active_per_line = n_de    / n_aline;
-    active_lines    = n_aline / n_vsf;
-
-    $display("RASTER cyc=%0d hsync=%0d vsync=%0d de_dots=%0d aline=%0d",
-             n_cyc, n_hsf, n_vsf, n_de, n_aline);
-    $display("RASTER line_dots=%0d active_line=%0d lines_per_frame=%0d active_lines=%0d",
-             line_dots, active_per_line, lines_per_frame, active_lines);
+    $display("RASTER hsync=%0d vsync=%0d whole frames=%0d", n_hsf, n_vsf, n_frames);
+    $display("RASTER line_dots=%0d..%0d active_line=%0d..%0d lines_per_frame=%0d..%0d active_lines=%0d..%0d",
+             dots_min, dots_max, de_min, de_max, flines_min, flines_max, falines_min, falines_max);
     $display("RASTER hrate=%.0f Hz (want %.0f)  vrate=%.2f Hz (want %.2f)",
-             DOT_HZ / line_dots, H_WANT_HZ,
-             DOT_HZ / line_dots / lines_per_frame, V_WANT_HZ);
+             DOT_HZ / dots_max, H_WANT_HZ, DOT_HZ / dots_max / flines_max, V_WANT_HZ);
 
-    if (n_vsf == 0) fail("no vertical sync at all in two frames' worth of dots");
-    if (active_per_line != H_ACTIVE_WANT)
-      fail("the active line is not the machine's 640 dots");
-    if (line_dots != LINE_WANT)
-      fail("the line is not the machine's 848 dots");
-    if (lines_per_frame != LINES_WANT)
-      fail("the frame is not the machine's 440 lines");
-    if (active_lines != V_ACTIVE_WANT)
-      fail("the active field is not the machine's 400 lines");
+    if (n_frames < 2) fail("fewer than two whole frames between vertical syncs in four frames' worth of dots");
+    if (de_min !== H_ACTIVE_WANT || de_max !== H_ACTIVE_WANT)
+      fail("an active line is not the machine's 640 dots");
+    if (dots_min !== LINE_WANT || dots_max !== LINE_WANT)
+      fail("a line is not the machine's 848 dots");
+    if (flines_min !== LINES_WANT || flines_max !== LINES_WANT)
+      fail("a frame is not the machine's 440 lines");
+    if (falines_min !== V_ACTIVE_WANT || falines_max !== V_ACTIVE_WANT)
+      fail("an active field is not the machine's 400 lines");
 
     // ==== VERDICT ====
     if (errors == 0) begin
@@ -140,7 +158,7 @@ module tb_pc9821_gdc_raster;
   end
 
   initial begin
-    repeat (1_119_360) @(posedge clk_vid);
+    repeat (1_600_000) @(posedge clk_vid);
     $fatal(1, "TB_PC9821_GDC_RASTER: TIMEOUT (the raster produced no frame)");
   end
 endmodule

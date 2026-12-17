@@ -23,18 +23,25 @@
  *      1 KiB 4 times: the cache-on control), then PKW PKR PKRS (PKR at one address); _C<round>
  *   N  the same rows with the L1 cache off (CR0.CD = 1, NW = 1, then WBINVD; CR0 put back and
  *      WBINVD after, a RESTORE line): RLWH must slow down, or the cache was not off; _N<round>
- *   D  the C rows with a drain read before every window (time_call: a byte read of 0xA87FF0,
- *      VRAM, which a 486 does not take ahead of its buffered writes); _D<round>
+ *   D  the C rows with a drain read before every window (time_call: a byte read of A800:7FF0,
+ *      linear 0xAFFF0: plane B, or the packed bank 0 with the 256-colour mode on); _D<round>.
+ *      It cannot test the write buffer: time_call's artic_sync and pit_read IN instructions
+ *      follow it before the window opens, and a 486 runs an I/O read only after its buffered
+ *      writes, so the C rows' windows already start with the buffer empty
  * Before every row (lib.inc run_case, [k3_rowst]) a STATE line gives the 0x9A0 queries 04 07 08
  * 0A, the BDA 0x054C/0x054D, port 0x09A8, CR0, the PEGC registers E0004 E0006 E0100 E0102 as read,
  * the ARTIC ticks since the last m2_pegc_on (or -), whether the drain is on, and the row's
  * destination and source as its own setup code leaves them (the setup is run alone in a
  * sandbox, SECBUF+0x700): dst=ES:DI lin= al4= (lin mod 4) al16= (lin mod 16) src=DS:SI.
+ * Those reads (0x9A0 written and read, 0x9A8, E0004-E0102) run right before every M and R row,
+ * which /MISAL2's and /RDLAT's own runs do not do; /NOSTATE (HV2) leaves them out (a ROW line
+ * names each row instead), so /PKAB /AB and /PKAB /AB /NOSTATE in one boot compare the two.
  * The decoder (xe10t_decode.py pkab) prints every PKW figure per sequence, round and factor and
  * names the factor that moves it.
  *
- * /CELLS - item 151: the class-table cells no capture measures, by the /RDLAT method (n = 512
- * per window, DI += 4, every row swept at rd_ks's 0..64 nops, tags FAM_<MODE><PH>, PH A or V):
+ * /CELLS - todo/video/gvram-store-period.md: the class-table cells no capture measures, by the
+ * /RDLAT method (n = 512 per window, DI += 4, every row swept at rd_ks's 0..64 nops, tags
+ * FAM_<MODE><PH>, PH A or V):
  *   MODE 31 (640x400 at 31 kHz, 256 colours off): the two-word classes - TCRWM (the TCR word
  *      read at DI = 1, /MISAL2's TCRW_1) and TCRD (dword), GWM and GD (plain store, word at
  *      DI = 1 and dword), TDWM TDD (TDW), RMWM RMD (RMW), XCRM XCWM (text code word at 0xA1001)
@@ -44,14 +51,16 @@
  *      packed banks, so B8000 is where a plane access could still go; X B8 says what it is)
  *   MODE 3P (640x400 at 31 kHz with the 256-colour mode on): XCR XCW XCRM XCWM PKR PKW BRW BW
  *   MODE 48 (AH=30h BH=31, 640x480 256 colours, /RDLAT's mode 48): XCRM XCWM BRW BRD BW BD
- *   THE APERTURE (2P and 48): 0x043B bit 2 set (the 15-16 MiB system space; risky /43B wrote it
- *      on the machine, docs/probes/KIT2-XE10-RISKY-43B.TXT), A20 opened if it was closed, 0xE0102
+ *   THE APERTURE (2P and 48): 0x043B read and left as found (FB: the 15-16 MiB system space;
+ *      FF puts plain RAM at 0xF00000, docs/probes/KIT2-XE10-RISKY-43B.TXT:9, and binary
+ *      1ae8793520ce4dc9, which set bit 2, timed RAM there: XE10Y-XE10-APER.TXT), A20 opened if
+ *      it was closed, 0xE0102
  *      <- 01 (the PEGC's linear-VRAM enable, pc9821_pegc.sv), FS with a 4 GiB limit (unreal
  *      mode, risky.s unreal_fs): PAW (word store at 0xF00000 + EDI), PAR (word load), PAD (dword
  *      store); X APER first proves the window (a word stored through 0xA8000 read at 0xF00000,
  *      and one stored at 0xF00002 read at 0xA8002, each read again after a WBINVD, and the
  *      0xF00002 word read back through the aperture: f0_rb2). Put back: 0xE0102 <- 00, 0x043B as found
- *      (read-back RESTORE), A20 as found (a wrap test, RESTORE), WBINVD after each 0x043B write.
+ *      (read-back RESTORE), A20 as found (a wrap test, RESTORE).
  * The mode switching, the TRAM save and every restore are /RDLAT's (rd_set, rd_exit).
  *
  * /K3M - small read-mostly rows for the open items a probe on this machine can answer:
@@ -68,20 +77,22 @@
  *      same load and IDENTIFY PACKET DEVICE 0xA1 on it (TF3 at BSY clear: an ATA disk aborts it,
  *      ERR + ABRT). Slave IMR bit 1 masked around each command, 0x0432 put back, output held
  *      while another bank is selected (as /IDE). No ATAPI device is addressed.
- *   IDIV (item 168 A): AX = B0F8h / BL = 1Eh (US 5,689,721's worked example): AX after it, or #DE
- *      (an INT 0 stub that skips the 2-byte idiv).
- *   E0000 (item 31): the 0xE0000 dword in the as-found colour mode (read only), then with 0x6A
- *      <- 01 (16 colours): read, 00 FF 55 AA written, read back, the bytes put back, the mode put
- *      back (0x9A0 query 04 RESTORE).
+ *   IDIV (todo/owner-decisions/cpusuite-silicon.md A): AX = B0F8h / BL = 1Eh (US 5,689,721's worked
+ *      example): AX after it, or #DE (an INT 0 stub that skips the 2-byte idiv).
+ *   E0000 (todo/capture-pending/e0000-dma-write.md): the 0xE0000 dword in the as-found colour mode
+ *      (read only), then with 0x6A <- 01 (16 colours): read, 00 FF 55 AA written, read back, the
+ *      bytes put back, the mode put back (0x9A0 query 04 RESTORE).
  *   PIT (one-byte count writes): channel 0 under cli with IRQ0 masked as found: mode 0 count 1234h, then a
  *      LSB-only mode-0 write of 56h (retained high byte: 1256h counts, 1.9 ms; zeroed: 56h,
  *      35 us), and count 12F0h then an MSB-only write of 01h (01F0h: 202 us; 0100h: 104 us).
  *      Each to OUT: ARTIC ticks to the read-back status's OUT bit (0x77 <- E2h) and to the
- *      master IRR bit 0, polled; then channel 0 back to mode 0 with CAL's modulus (as /IRQ).
+ *      master IRR bit 0, polled; then channel 0 back to its as-found mode (the read-back
+ *      status before the first write) with CAL's modulus.
  *      Skipped when IRQ0 is unmasked as found.
- *   HBL (item 85): the master GDC's status (0x60) polled 2048 times under cli from the VSYNC
- *      rise, and the slave's (0xA0) the same, each window timed on the ARTIC: the run lengths of
- *      (VSYNC, HBLANK) give where the blank sits in the line against the VSYNC edge, in polls.
+ *   HBL (todo/video/gdc-sync-raster.md): the master GDC's status (0x60) polled 2048 times under cli
+ *      from the VSYNC rise, and the slave's (0xA0) the same, each window timed on the ARTIC: the
+ *      run lengths of (VSYNC, HBLANK) give where the blank sits in the line against the VSYNC edge,
+ *      in polls.
  */
 
     .equ K3_ROUNDS, 3
@@ -169,8 +180,14 @@ tab_c_ap:                                   /* the 0xF00000 aperture */
 tl_cells:   .word tab_c_31, tab_c_31r, tab_c_31p, tab_c_tx2, tab_c_tx1, tab_c_tx1s, tab_c_b8, tab_c_b8s, tab_rd_pk, tab_c_ap, 0
 
 tc_pkab:    .asciz "RAM buffer(scribbled) GVRAM-B/PEGC-bank0(scribbled) TRAM 0xA0000-0xA3FFF(saved,restored) 0x7C=80/C0/00 0x7E 0x6A E0004/E0006/E0100 CR0.CD/NW(restored) INT18h AH=41/42/40 then as found"
+    .ifdef HV2
+tc_cells:   .asciz "RAM buffer GVRAM-B/G,PEGC(scribbled) TRAM(saved,restored) 0x7C 0x7E 0x6A E0004/E0006/E0100 E0102=01/00 0x043B(read,as found) 0xF6 A20(as found) FS 4GiB limit INT18h AH=30/31/0C/41/42/40 then as found"
+tc_k3m:     .asciz "0x432(bank,restored) 0x0A IMR bit1 0x642-0x64E(task file: loaded, IDENTIFY 0xEC, IDENTIFY PACKET 0xA1) IVT 00(stub,restored) 0x6A=01/as found E0000(4 bytes,restored) PIT ch0(as-found mode, CAL modulus after) OCW3"
+kw_k3nost:  .asciz "NOSTATE"
+    .else
 tc_cells:   .asciz "RAM buffer GVRAM-B/G,PEGC(scribbled) TRAM(saved,restored) 0x7C 0x7E 0x6A E0004/E0006/E0100 E0102=01/00 0x043B bit2(readback) 0xF6 A20(as found) FS 4GiB limit INT18h AH=30/31/0C/41/42/40 then as found"
 tc_k3m:     .asciz "0x432(bank,restored) 0x0A IMR bit1 0x642-0x64E(task file: loaded, IDENTIFY 0xEC, IDENTIFY PACKET 0xA1) IVT 00(stub,restored) 0x6A=01/as found E0000(4 bytes,restored) PIT ch0(mode0, CAL modulus after) OCW3"
+    .endif
 nm_pkab:    .asciz "PKAB"
 kw_pkab:    .asciz "PKAB"
 nm_cells:   .asciz "CELLS"
@@ -535,7 +552,13 @@ sec_pkab:
     call    out_nl
     mov     si, offset tg_ras_g
     call    ms_raster
+    .ifdef HV2
+    mov     al, 1                       /* /NOSTATE: no per-row STATE reads */
+    sub     al, byte ptr [m_k3nost]
+    mov     byte ptr [k3_rowst], al
+    .else
     mov     byte ptr [k3_rowst], 1
+    .endif
     mov     word ptr [k3_round], 1
     mov     al, byte ptr [m_k3ab]
     or      al, byte ptr [m_k3d]
@@ -770,7 +793,7 @@ k3_aper_on:
     mov     byte ptr [k3_43b], al
     mov     byte ptr [k3_apon], 1
     /* 0x043B is left as found: bit 2 SET puts plain RAM at 0xF00000-0xFFFFFF on the Xe10
-     * (docs/probes/KIT2-XE10-RISKY-43B.TXT:7, FF), so kit 3's second image, which set it, timed
+     * (docs/probes/KIT2-XE10-RISKY-43B.TXT:9, FF), so kit 3's second image, which set it, timed
      * main memory there (docs/probes/XE10Y-XE10-APER.TXT: PAR 65 ns, 30 ns net); the as-found
      * FB is the 15-16 MiB system space the aperture lives in */
     cmp     byte ptr [k3_a20m], 0
@@ -1584,9 +1607,8 @@ k3_pit:
     mov     ax, 0x12F0
     mov     cx, 0x0120
     call    k3_pit1
-    /* channel 0 back to its as-found mode with CAL's modulus (kit 3's first run left it in
-     * mode 0 where the BIOS had mode 3, CAL's PITEDGE vmin=2 vmax=65534, and the next program
-     * froze before its first line: docs/probes/XE10Y-XE10-K3M.TXT); a read-back that is not a
+    /* channel 0 back to its as-found mode with CAL's modulus (the Xe10 reads st=30, LSB+MSB
+     * mode 0, as found: docs/probes/XE10Y-XE10-K3M2.TXT:37); a read-back that is not a
      * channel-0 LSB+MSB status falls back to mode 3 */
     mov     al, byte ptr [k3_pst0]
     mov     ah, al
@@ -1782,6 +1804,9 @@ k3_iphase:  .byte 0
 m_k3ab:     .byte 0
 m_k3d:      .byte 0
 m_k3n:      .byte 0
+    .ifdef HV2
+m_k3nost:   .byte 0
+    .endif
 m_k3ap:     .byte 0
 m_k3noap:   .byte 0
 k3_pctl:    .byte 0

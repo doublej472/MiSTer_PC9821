@@ -9,9 +9,14 @@
  *   E8/E9: E7 08, E0 64, then E8 40 / E9 40 (acks printed).
  * FIFO: UART mode (0x3F), a 200-byte SysEx to ID 7D (F0 7D 00..7F.. F7) written with DRR (0xE0D2
  *   bit 6) polled before each byte: w = PIT counts of each of the first 32 waits, `T MPU2
- *   WAIT` over bytes 32-95, fb = the first byte that found DRR set, art = the whole stream; then
- *   0xFF (no ACK expected in UART mode: 100 ms) and 0xFF again.
- * DITH: E7 05, an idle of 0, 0, 7, 13, 50 ms (and 0 after a second reset), 0x95, 16 FD intervals.
+ *   WAIT` over bytes 32-94 (63 waits), fb = the first byte that found DRR set, art = the whole
+ *   stream; then 0xFF (no ACK expected in UART mode: 100 ms) and 0xFF again.
+ * DITH: a reset, E7 05, an idle of 0, 0, 7, 13, 50 ms (i=0-4), 0 after a second reset (i=5),
+ *   then 0 twice more (i=6, 7: the i=0 procedure repeated), 0x95, 16 FD intervals, 0x94. The
+ *   rotation carries state from row to row, so each row also logs fd_pre (FD bytes read and
+ *   dropped while waiting for the 0x95 ack), fd_post (dropped after 0x94: its ack wait and the
+ *   drain), first (ARTIC from the 0x95 write to the first FD the row times, - for none) and gap
+ *   (ARTIC from the previous row's 0x94 write to this row's 0x95 write; i=0: from FIFO's end).
  */
     .equ QM_DAT, 0xE0D0
     .equ QM_ST,  0xE0D2
@@ -57,7 +62,7 @@ qm_rows:
     .word qm_te9
     .byte 0xE7, 0, 0x08, 1, 0xE0, 0, 0x64, 1, 0xE9, 0, 0x40, 1, 0, 0
     .word 0
-qm_idle:    .word 0, 0, 2150, 3994, 15360, 0, 0xFFFF
+qm_idle:    .word 0, 0, 2150, 3994, 15360, 0, 0, 0, 0xFFFF
 
 /* ---------------------------------------------------------------- the card */
 /* qm_since: EAX = ARTIC ticks since [qm_t] */
@@ -111,6 +116,9 @@ qm_cmd:
     mov     dx, QM_ST
     cmp     al, 0xFE
     je      3f
+    cmp     al, 0xFD
+    jne     2f
+    inc     word ptr [qm_fdc]           /* an FD read and dropped before the ack */
 2:  call    wd_check
     push    eax
     call    qm_since
@@ -140,7 +148,10 @@ qm_drain:                               /* waiting bytes read and dropped, at mo
     jnz     2f
     mov     dx, QM_DAT
     in      al, dx
-    loop    1b
+    cmp     al, 0xFD
+    jne     3f
+    inc     word ptr [qm_fdc]
+3:  loop    1b
 2:  pop     dx
     pop     cx
     pop     ax
@@ -345,7 +356,7 @@ qm_fifo:
     mov     dword ptr [qm_w + bx], eax
     pop     bx
     jmp     7f
-6:  cmp     bx, 96
+6:  cmp     bx, 95
     jae     7f
     push    bx
     xor     bx, bx
@@ -419,11 +430,17 @@ qm_dith:
     test    eax, eax
     jz      3f
     call    mk_wait
-3:  mov     al, 0x95
+3:  mov     word ptr [qm_fdc], 0
+    mov     al, 0x95
     call    qm_cmd
+    mov     eax, dword ptr [qm_t]
+    mov     dword ptr [qm_t95], eax     /* the 0x95 write */
+    mov     ax, word ptr [qm_fdc]
+    mov     word ptr [qm_fdp], ax
     mov     dword ptr [qm_lim], T_500MS
     mov     word ptr [qm_max], 17
     call    qm_fd
+    mov     word ptr [qm_fdc], 0
     mov     al, 0x94
     call    qm_cmd
     call    qm_drain
@@ -437,6 +454,29 @@ qm_dith:
     PS      " idle="
     movzx   eax, word ptr [qm_s]
     call    out_d
+    PS      " fd_pre="
+    movzx   eax, word ptr [qm_fdp]
+    call    out_d
+    PS      " fd_post="
+    movzx   eax, word ptr [qm_fdc]
+    call    out_d
+    PS      " first="
+    cmp     word ptr [qm_n], 0
+    jne     81f
+    PS      "-"
+    jmp     82f
+81: mov     eax, dword ptr [qm_t1]
+    sub     eax, dword ptr [qm_t95]
+    and     eax, 0x00FFFFFF
+    call    out_d
+82:
+    PS      " gap="
+    mov     eax, dword ptr [qm_t95]
+    sub     eax, dword ptr [qm_t94]
+    and     eax, 0x00FFFFFF
+    call    out_d
+    mov     eax, dword ptr [qm_t]
+    mov     dword ptr [qm_t94], eax     /* this row's 0x94 write */
     mov     byte ptr [qm_nd], 16
     call    qm_pfd
     mov     byte ptr [qm_nd], 8
@@ -493,6 +533,8 @@ sec_mpu2:
     call    qm_rate
     jmp     3b
 4:  call    qm_fifo
+    call    artic_read
+    mov     dword ptr [qm_t94], eax
     call    qm_dith
 qm_exit:
     call    sec_disarm
@@ -527,6 +569,8 @@ qm_t1:      .long 0
 qm_tl:      .long 0
 qm_lim:     .long 0
 qm_span:    .long 0
+qm_t95:     .long 0
+qm_t94:     .long 0
 qm_d:       .space 64
 qm_w:       .space 128
 qm_n:       .word 0
@@ -534,6 +578,8 @@ qm_oth:     .word 0
 qm_max:     .word 0
 qm_s:       .word 0
 qm_fb:      .word 0
+qm_fdc:     .word 0
+qm_fdp:     .word 0
 qm_ab:      .space 4
 qm_ack:     .byte 0
 qm_st0:     .byte 0

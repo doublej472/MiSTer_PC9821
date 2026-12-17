@@ -2,12 +2,14 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PIT_TICK:
-// TB_PC9821_PIT_TICK: The 8253 arm of the I/O class table is DERIVED from the profile clock, so the ITF's POST self-test floor holds at every clock the tree can be built for and not only at the 50 MHz base profile: with the iobus parameterised at 85 MHz (the `production` clock) an 8253 WRITE still outlasts one 2.4576 MHz PIT tick, where a fixed 21-cycle arm delivered 22 cycles = 259 ns and fell 148 ns short. The floor is asserted on the WRITE because that is the direction it exists for -- the ITF's self-test programs a count into the counter and reads it back, while the machine READS 8253 count registers at the default class (its PITD0/PITD1 rows in docs/probes/IO.TXT), so the read carries no floor at all. The bench asserts the property -- the delivered write, converted at SYS_CLOCK_HZ, covers one tick -- on every 8253 port, 0x0071/0x0073/0x0075/0x0077 and the 0x3FD9/0x3FDB/0x3FDD/0x3FDF aliases, and that the arm still fits the bus's 12-bit hold field.
+// TB_PC9821_PIT_TICK: The 8253 arm of the I/O class table is DERIVED from the profile clock, so the ITF's POST self-test floor holds at every clock the tree can be built for: with the iobus parameterised at 25 MHz (build_profile.py CLK_SYS_MIN_HZ), 90 MHz (the base preset), 100 and 120 MHz (mediumoc, heavyoc) and 133 MHz (CLK_SYS_MAX_HZ), an 8253 WRITE outlasts one 2.4576 MHz PIT tick at each. The floor is asserted on the WRITE because that is the direction it exists for -- the ITF's self-test programs a count into the counter and reads it back, while the machine READS 8253 count registers at the default class (its PITD0/PITD1 rows in docs/probes/IO.TXT), so the read carries no floor at all. The bench asserts the property -- the delivered write, converted at SYS_CLOCK_HZ, covers one tick -- on every 8253 port, 0x0071/0x0073/0x0075/0x0077 and the 0x3FD9/0x3FDB/0x3FDD/0x3FDF aliases, and that the arm still fits the bus's 12-bit hold field.
 
 `default_nettype none
 
-module tb_pc9821_pit_tick;
-  localparam integer CLK_HZ   = 85_000_000;
+module tb_pit_tick_at #(parameter integer CLK_HZ = 90_000_000) (
+    output reg        done,
+    output reg [31:0] nerr
+);
   localparam integer PIT_HZ   = 2_457_600;
   localparam integer PIT_TICK = (CLK_HZ + PIT_HZ - 1) / PIT_HZ;
 
@@ -188,19 +190,42 @@ module tb_pc9821_pit_tick;
     $display("  pit_tick: clk=%0d Hz tick=%0d ns derived_arm=%0d real=%0d alias=%0d cycles",
              CLK_HZ, 1_000_000_000 / PIT_HZ, PIT_TICK, c_real, c_alias);
 
+    nerr = errors;
+    done = 1'b1;
+  end
+
+  initial begin
+    done = 1'b0;
+    nerr = 32'd0;
+  end
+
+endmodule
+
+module tb_pc9821_pit_tick;
+  // build_profile.py: CLK_SYS_MIN_HZ 25 MHz, the base preset's 90 MHz, mediumoc 100 MHz, heavyoc 120 MHz, CLK_SYS_MAX_HZ 133 MHz.
+  wire [4:0] done;
+  wire [31:0] nerr [0:4];
+  tb_pit_tick_at #(.CLK_HZ(25_000_000))  at25  (.done(done[0]), .nerr(nerr[0]));
+  tb_pit_tick_at #(.CLK_HZ(90_000_000))  at90  (.done(done[1]), .nerr(nerr[1]));
+  tb_pit_tick_at #(.CLK_HZ(100_000_000)) at100 (.done(done[2]), .nerr(nerr[2]));
+  tb_pit_tick_at #(.CLK_HZ(120_000_000)) at120 (.done(done[3]), .nerr(nerr[3]));
+  tb_pit_tick_at #(.CLK_HZ(133_000_000)) at133 (.done(done[4]), .nerr(nerr[4]));
+
   // ==== VERDICT ====
-    if (errors == 0) begin
+  initial begin
+    wait (&done);
+    if (nerr[0] + nerr[1] + nerr[2] + nerr[3] + nerr[4] == 0) begin
       $display("TB_PC9821_PIT_TICK: PASS");
       $finish;
     end
-    else $fatal(1, "TB_PC9821_PIT_TICK: FAIL (%0d errors)", errors);
+    else $fatal(1, "TB_PC9821_PIT_TICK: FAIL (%0d errors)", nerr[0] + nerr[1] + nerr[2] + nerr[3] + nerr[4]);
   end
 
   initial begin
     #20_000_000;
     $fatal(1, "TB_PC9821_PIT_TICK: TIMEOUT");
   end
-
 endmodule
+
 
 `default_nettype wire

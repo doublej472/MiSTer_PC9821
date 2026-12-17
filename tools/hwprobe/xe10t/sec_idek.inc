@@ -17,14 +17,24 @@
  * (0x074C write: nIEN, SRST) is never written: IRQ9's vector reads 0000:0000 as found
  * (docs/probes/IDE.TXT BEGIN:IRQ), so the IRQ fields see INTRQ only as the BIOS leaves nIEN.
  *
- *   ID           IDENTIFY DEVICE: the words the rows depend on
+ *   ID           IDENTIFY DEVICE: the bank found (bank=) and the words the rows depend on
  *   WREGION      the partition ends, the capacity, the write region and its verdict
  * K8.1:
  *   BSYn_PPP     READ SECTORS n (1, 8) at the middle LBA, the status port PPP (064E, 074C) and
  *                IRR bit 1 logged at every change with its ARTIC time ("ISS@t": I = IRR)
+ * The irq/irqs fields are sampled, not timed: IRR is read before each status read and never
+ * during a block's transfer, so irq= is the first sample that saw the rise (after the block,
+ * when INTRQ rose during it); a 0x064E status read clears INTRQ, so on a 0x064E-polled row a
+ * rise between the IRR sample and the deciding status read is never seen (most FLUSH/ND_*
+ * trials print none); on 0x074C nothing acknowledges INTRQ between blocks, so irqs counts at
+ * most one rise per command. The T rows' irq column is min/median/max with "none" sorted in.
+ * INTRQ timing questions are /IDEKI's (sec_idekirq.inc).
  *   C2B_cc/C2D_cc  READ SECTORS spt (CHS: the last head, sector 1, count = sectors per track,
  *                so a taken 0x91 sets the as-found geometry) with a second command cc (20, EC,
- *                91) written at the first status poll / at the first DRQ
+ *                91) written at the first status poll / at the first DRQ; b0w0/b0ck = word 0
+ *                and CRC-16 of the first block kept (EEEE / the CRC of EE bytes: none landed),
+ *                against the `I IDEK C2REF` line: the IDENTIFY page (idck, idw0) and that
+ *                READ's first sector read alone (sck, sw0)
  * K8.2:
  *   DIAG         EXECUTE DEVICE DIAGNOSTIC, the alternate status and IRR logged for 50 ms with
  *                no status read, then the error register (the diagnostic code) and signature
@@ -32,9 +42,12 @@
  *   ABT_cc       commands the device need not support: E4 (READ BUFFER), B0 (SMART, no key),
  *                00 (NOP): status, error, the words a DRQ offered
  *   F8SN         READ NATIVE MAX ADDRESS with the LBA registers preloaded 5A/A5/3C
- * K8.4 (T rows, 8 trials): READ SECTORS 1 at LBA 0, 1000, 20000 and the last; at LBA 1000 the
- *   data read by `rep insw`, by 256 `in ax,dx` and by 512 `in al,dx` (checksum and the status
- *   after); READ MULTIPLE of 1, 8, 63 and 128 sectors at the largest accepted count
+ *   REF          (an I line) the reference sector: the first of LBA 1000, 136-263 that is not
+ *                one byte value throughout, its words 0, 1, 255 and CRC-16 (ok=0: none was)
+ * K8.4 (T rows, 8 trials): READ SECTORS 1 at LBA 0, 1000, 20000 and the last; at the reference
+ *   sector the data read by `rep insw`, by 256 `in ax,dx` and by 512 `in al,dx` (CRC-16 and
+ *   words 0, 1, 255 against the `rep insw` read, and the status after); READ MULTIPLE of 1, 8,
+ *   63 and 128 sectors at the largest accepted count
  * K8.5: SET MULTIPLE 1 2 3 4 8 16 32 64 128 255 (status, error, word 59 after); READ MULTIPLE
  *   of 16 sectors at each accepted count of 1 2 4 8 16: blocks, words, IRQ9 rises
  * K8.3: WRITE SECTORS 1/8/63 and WRITE MULTIPLE 8 into the write region (command -> DRQ,
@@ -43,7 +56,10 @@
  *   DEVICE PARAMETERS and SET MULTIPLE with the as-found values, CHECK POWER MODE, IDLE
  *   IMMEDIATE, READ VERIFY 8: command -> not busy, command -> IRQ9 rise
  * C5: INITIALIZE DEVICE PARAMETERS (8,17) (4,17) (16,63) (15,63): IDENTIFY words 1 3 6 53-58,
- *   LBA 1000 read by CHS in that geometry against its LBA read
+ *   the reference sector read by CHS in that geometry against its LBA read (CRC-16, words 0,
+ *   1, 255)
+ * ck/ck_ref are CRC-16s (nk_sum). WVERIFY reads back the write region, which holds the bytes
+ * read there first, so its check is only as strong as that content.
  */
 tc_idek:    .asciz "0x0A(IMR bit1,restored) 0x08(OCW3 0A,left 0B) 0x642-0x64E(task file: EC 20 C4 40 90 91 C6 E4 B0 00 F8 E5 E1 E7 EF(AA) to device 0, EC to device 1; 30 C5 only into the last 64 sectors past every partition and 64 MiB, the bytes read there first) 0x64C(restored)"
 nm_idek:    .asciz "IDEK"
@@ -321,9 +337,9 @@ nk_defaults:
     ret
 
 /* nk_findbank: [nk_bank] = the 0x0432 bank whose master answers IDENTIFY DEVICE as an ATA device,
- * bank 1 first (at a DOS prompt the Xe10 leaves bank 00 selected and the disk is on 01:
- * docs/probes/KIT1-XE10-IDEPROBE.TXT `0432=00`, docs/probes/IDE.TXT `task file with 0432=01`);
- * the as-found bank is back before it returns, under cli throughout. CF = none found. */
+ * bank 1 first, then bank 0 (the Xe10's CF card answers on bank 00:
+ * docs/probes/XAUTO2-XE10-IDEKI.TXT `X IDEKI ID bank=00`); the ID row prints the bank found.
+ * The as-found bank is back before it returns, under cli throughout. CF = none found. */
 nk_findbank:
     pushf
     cli
@@ -398,27 +414,105 @@ nk_ident:
 1:  stc
     ret
 
-/* nk_sum: AX = the word sum of CX sectors from segment BX. */
+/* nk_sum: AX = the CRC-16 (lib.inc crc16_step_bl, from 0xFFFF) of CX sectors from segment BX,
+ * in byte order: a wrong sector, a byte swap or a shifted read changes it. */
 nk_sum:
     push    bx
     push    cx
+    push    dx
     push    si
-    push    ds
-    xor     ax, ax
-1:  mov     ds, bx
+    push    es
+    mov     ax, 0xFFFF
+1:  mov     es, bx
     xor     si, si
-    push    cx
-    mov     cx, 256
-2:  add     ax, word ptr [si]
-    add     si, 2
-    loop    2b
-    pop     cx
+    mov     dx, 512
+2:  push    bx
+    mov     bl, byte ptr es:[si]
+    call    crc16_step_bl
+    pop     bx
+    inc     si
+    dec     dx
+    jnz     2b
     add     bx, 0x20
     loop    1b
-    pop     ds
+    pop     es
     pop     si
+    pop     dx
     pop     cx
     pop     bx
+    ret
+
+/* nk_findref: [nk_ref] = the reference sector of the SHAPE and GEOM rows: the first of LBA
+ * 1000, then LBA 136-263, whose 512 bytes are not all one value (a blank sector reads the same
+ * through a wrong sector, a byte order or a shift); LBA 1000 with ok=0 when none is. Prints
+ * `I IDEK ref lba= ok= w0= w1= w255= ck=` from a read of it. */
+nk_findref:
+    mov     dword ptr [nk_ref], 1000
+    mov     byte ptr [nk_refok], 0
+    mov     eax, 1000
+1:  mov     dword ptr [nk_lbav], eax
+    mov     byte ptr [nk_shv], 0
+    call    nk_s_rd
+    call    nk_cmd
+    cmp     byte ptr [nk_to], 0
+    jne     3f
+    test    byte ptr [nk_st], 0x01
+    jnz     3f
+    push    es
+    mov     es, word ptr [buf_seg]
+    mov     al, byte ptr es:[0]
+    xor     di, di
+    mov     cx, 512
+    cld
+    repe    scasb
+    pop     es
+    jne     4f
+3:  mov     eax, dword ptr [nk_lbav]
+    cmp     eax, 1000
+    jne     31f
+    mov     eax, 135
+31: inc     eax
+    cmp     eax, 264
+    jb      1b
+    jmp     5f
+4:  mov     eax, dword ptr [nk_lbav]
+    mov     dword ptr [nk_ref], eax
+    mov     byte ptr [nk_refok], 1
+5:  mov     eax, dword ptr [nk_ref]
+    mov     dword ptr [nk_lbav], eax
+    mov     byte ptr [nk_shv], 0
+    call    nk_s_rd
+    call    nk_cmd
+    mov     si, offset k_I
+    call    info_start
+    PS      "IDEK ref lba="
+    mov     eax, dword ptr [nk_ref]
+    call    out_d
+    PS      " ok="
+    movzx   eax, byte ptr [nk_refok]
+    call    out_d
+    call    nk_w3
+    mov     bx, word ptr [buf_seg]
+    mov     cx, 1
+    call    nk_sum
+    mov     si, offset nk_k_ck1
+    call    nx_kx4
+    jmp     out_nl
+
+/* nk_w3: " w0= w1= w255=" of the sector at buf_seg. */
+nk_w3:
+    push    es
+    mov     es, word ptr [buf_seg]
+    mov     si, offset nk_k_w0
+    mov     ax, word ptr es:[0]
+    call    nx_kx4
+    mov     si, offset nk_k_w1
+    mov     ax, word ptr es:[2]
+    call    nx_kx4
+    mov     si, offset nk_k_w255
+    mov     ax, word ptr es:[510]
+    call    nx_kx4
+    pop     es
     ret
 
 /* nk_pr: " st= err= blk= words= drq0= xfer= post= end= irq= irqs= [to=]" */
@@ -731,6 +825,9 @@ sec_idek:
     jmp     idek_exit
 3:  mov     si, offset nk_t_id
     call    nk_row
+    PS      " bank="
+    mov     al, byte ptr [nk_bank]
+    call    out_x2
     mov     si, offset nk_idw
     call    nk_pwords
     call    nk_pr
@@ -765,6 +862,7 @@ sec_idek:
     ja      4f
     mov     byte ptr [nk_geov], 1
 4:  call    nk_region
+    call    nk_findref
     call    nx_wdre
     mov     si, offset nk_bsyl
 5:  lodsw
@@ -804,6 +902,46 @@ sec_idek:
     jmp     7f
 61: mov     si, offset nk_t_c2
     call    nk_mark
+    /* what a C2 block can be: the IDENTIFY page (idck/idw0, as found) or the READ's first
+     * sector (sck/sw0, read here alone) */
+    mov     al, 0xA0
+    call    nk_ident
+    mov     bx, cs
+    add     bx, SECBUF >> 4
+    mov     cx, 1
+    call    nk_sum
+    mov     word ptr [nk_idck], ax
+    call    nk_defaults
+    call    nk_s_chs
+    mov     byte ptr [nk_tf+1], 1
+    mov     word ptr [nk_nsec], 1
+    call    nk_cmd
+    mov     bx, word ptr [buf_seg]
+    mov     cx, 1
+    call    nk_sum
+    mov     si, offset k_I
+    call    info_start
+    PS      "IDEK C2REF"
+    mov     si, offset nk_k_idck
+    push    ax
+    mov     ax, word ptr [nk_idck]
+    call    nx_kx4
+    mov     si, offset nk_k_idw0
+    mov     ax, word ptr [SECBUF]
+    call    nx_kx4
+    pop     ax
+    mov     si, offset nk_k_sck
+    call    nx_kx4
+    push    es
+    mov     es, word ptr [buf_seg]
+    mov     ax, word ptr es:[0]
+    pop     es
+    mov     si, offset nk_k_sw0
+    call    nx_kx4
+    mov     si, offset kk_st
+    mov     al, byte ptr [nk_st]
+    call    nx_kx2
+    call    out_nl
     mov     byte ptr [nk_dirty], 1
     mov     si, offset nk_c2l
 62: lodsw
@@ -820,6 +958,14 @@ sec_idek:
     mov     byte ptr [nk_c2at], ah
     mov     byte ptr [nk_log], 1
     mov     word ptr [nk_sp], 0x074C
+    push    es                          /* the first block's place: EE bytes until one lands */
+    mov     es, word ptr [buf_seg]
+    xor     di, di
+    mov     cx, 256
+    mov     ax, 0xEEEE
+    cld
+    rep     stosw
+    pop     es
     call    nk_cmd
     call    ata_drain
     mov     si, word ptr [nk_tag]
@@ -828,6 +974,17 @@ sec_idek:
     mov     si, offset nk_k_c2st
     mov     al, byte ptr [nk_c2st]
     call    nx_kx2
+    push    es
+    mov     es, word ptr [buf_seg]
+    mov     ax, word ptr es:[0]
+    pop     es
+    mov     si, offset nk_k_b0w0
+    call    nx_kx4
+    mov     bx, word ptr [buf_seg]
+    mov     cx, 1
+    call    nk_sum
+    mov     si, offset nk_k_b0ck
+    call    nx_kx4
     PS      " seq="
     call    nx_lprint
     call    out_nl
@@ -983,7 +1140,8 @@ sec_idek:
     pop     si
     add     si, 4
     jmp     14b
-15: mov     dword ptr [nk_lbav], 1000
+15: mov     eax, dword ptr [nk_ref]
+    mov     dword ptr [nk_lbav], eax
     mov     byte ptr [nk_shv], 0
     mov     si, offset nk_t_sh0
     call    nk_mark
@@ -1218,7 +1376,8 @@ sec_idek:
     call    nx_wdre
     cmp     byte ptr [nk_geov], 0
     je      29f
-    mov     dword ptr [nk_lbav], 1000
+    mov     eax, dword ptr [nk_ref]
+    mov     dword ptr [nk_lbav], eax
     mov     byte ptr [nk_shv], 0
     call    nk_s_rd
     call    nk_cmd
@@ -1264,7 +1423,7 @@ sec_idek:
     mov     si, offset nk_geow
     call    nk_pwords
     call    nk_defaults
-    mov     eax, 1000
+    mov     eax, dword ptr [nk_ref]
     movzx   ecx, byte ptr [nk_gv+1]
     xor     edx, edx
     div     ecx
@@ -1290,6 +1449,7 @@ sec_idek:
     mov     si, offset nk_k_ck0
     mov     ax, word ptr [nk_ck0]
     call    nx_kx4
+    call    nk_w3
     mov     si, offset kk_st
     mov     al, byte ptr [nk_st]
     call    nx_kx2
@@ -1378,8 +1538,8 @@ nk_s_chs:
     mov     byte ptr [nk_tf+6], 0x20
     ret
 
-/* nk_shape_row: SI = tag: 8 trials of READ SECTORS 1 at LBA 1000 in shape [nk_shv], then
- * one more for the checksum and the status after. */
+/* nk_shape_row: SI = tag: 8 trials of READ SECTORS 1 at the reference sector in shape
+ * [nk_shv], then one more for the CRC-16, words 0, 1, 255 and the status after. */
 nk_shape_row:
     push    si
     call    nk_mark
@@ -1396,6 +1556,7 @@ nk_shape_row:
     mov     si, offset nk_k_ck0
     mov     ax, word ptr [nk_ck0]
     call    nx_kx4
+    call    nk_w3
     call    nk_pr
     jmp     out_nl
 
@@ -1654,6 +1815,15 @@ nk_k_st0:   .asciz "st_dev0"
 nk_k_w59:   .asciz "w59"
 nk_k_ck0:   .asciz "ck_ref"
 nk_k_ck1:   .asciz "ck"
+nk_k_w0:    .asciz "w0"
+nk_k_idck:  .asciz "idck"
+nk_k_idw0:  .asciz "idw0"
+nk_k_sck:   .asciz "sck"
+nk_k_sw0:   .asciz "sw0"
+nk_k_b0w0:  .asciz "b0w0"
+nk_k_b0ck:  .asciz "b0ck"
+nk_k_w1:    .asciz "w1"
+nk_k_w255:  .asciz "w255"
 nk_k_h:     .asciz "h"
 nk_k_s:     .asciz "s"
 nk_k_np:    .asciz "parts"
@@ -1693,6 +1863,7 @@ nk_midv:    .long 0
 nk_pend:    .long 0
 nk_wlba:    .long 0
 nk_lbav:    .long 0
+nk_ref:     .long 0
 nk_v24:     .long 0
 nk_ndv:     .long 0
 nk_bd:      .space NK_BMAX * 4
@@ -1716,6 +1887,8 @@ nk_w59:     .word 0
 nk_w82:     .word 0
 nk_w85:     .word 0
 nk_ck0:     .word 0
+nk_idck:    .word 0
+nk_refok:   .byte 0
 nk_macc:    .word 0
 nk_mv:      .word 0
 nk_cnt:     .word 0

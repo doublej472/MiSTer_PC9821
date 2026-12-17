@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The GDC graphics mode against NP2kai io/gdc.c and vram/makegrph.c (PRIMARY) and QEMU pc98-vga.c: the fixed 24 kHz 848x440 / 640x400 raster in graphics mode (the 15 kHz and 31 kHz selects on 0x6A/0x6E are UNIMPLEMENTED), the CRTC registers 0x70-0x7A (a written value reads back five bits wide, NP2kai crtc_o70; the reset values the machine probe reads back are asserted by tb_pc9821_readback_gdc), the SCROLL display-start word with the partition-2 wrap, the slave CSRFORM line repeat, and the graphics GDC's START/STOP compositor gate. Both Round-3 mismatches are fixed and asserted: the scanout fetch is enabled by mode1[7] (the DISP; with both GDCs started, DISP clear blanks the graphics plane) and a burst that crosses the 32 KiB plane end clamps per burst instead of reading the next plane. The four plane windows read back their own lane.
+// The GDC graphics mode against NP2kai io/gdc.c and vram/makegrph.c (PRIMARY) and QEMU pc98-vga.c: the 24 kHz 848x440 / 640x400 raster in graphics mode, which 0x6A 0x21 (NP2kai gdc_analogext, the 256-colour mode) and 0x6E 0x01 (NP2kai crt15khz, not modelled) leave unmoved (the 31 kHz raster is port 0x09A8's, tb_pc9821_crt31k_video), the CRTC registers 0x70-0x7A (a written value reads back five bits wide, NP2kai crtc_o70; the reset values the machine probe reads back are asserted by tb_pc9821_readback_gdc), the SCROLL display-start word with the partition-2 wrap, the slave CSRFORM line repeat, and the graphics GDC's START/STOP compositor gate. Both Round-3 mismatches are fixed and asserted: the scanout fetch is enabled by mode1[7] (the DISP; with both GDCs started, DISP clear blanks the graphics plane) and a burst that crosses the 32 KiB plane end clamps per burst instead of reading the next plane. The four plane windows read back their own lane.
 
 `default_nettype none
 
@@ -496,7 +496,7 @@ module tb_pc9821_gdc_graphics;
     if (line_dots != 848 || lines_per_frame != 440 || de_per_frame != 256000)
       fail("raster_31khz_15khz_control: the raster moved, which is not the core's documented fixed raster");
     else begin
-      $display("UNIMPLEMENTED raster_31khz_15khz_control: core keeps 848x440 (24 kHz); NP2kai gdc_o6a dat 0x20/0x21 (31 kHz, io/gdc.c:552-560) and gdc_o6e (io/gdc.c:608-618) select other sync sets");
+      $display("NOTE     raster_31khz_15khz_control: 848x440 kept; NP2kai gdc_o6a 0x20/0x21 is gdc_analogext (io/gdc.c:551-560), gdc_o6e sets crt15khz (io/gdc.c:605-618); 31 kHz is port 0x09A8 (tb_pc9821_crt31k_video)");
       notes = notes + 1;
     end
     write_io(8'h6A, 8'h01);
@@ -547,20 +547,20 @@ module tb_pc9821_gdc_graphics;
     for (c = 80; c < 160; c = c + 1)
       put_column(c[14:0], 8'h00, 8'hFF, 8'h00, 8'h00);
     capture_raster(9'd0);
-    if ({cap_r[0], cap_g[0], cap_b[0]} !== BLUE)
+    if (!cap_seen[0] || {cap_r[0], cap_g[0], cap_b[0]} !== BLUE)
       fail("line_double_csrform_lr2: raster 0 col 0 is not GDC line 0");
     capture_raster(9'd1);
-    if ({cap_r[0], cap_g[0], cap_b[0]} !== BLUE)
+    if (!cap_seen[0] || {cap_r[0], cap_g[0], cap_b[0]} !== BLUE)
       fail("line_double_csrform_lr2: raster 1 col 0 is not GDC line 0 held twice");
     capture_raster(9'd2);
-    if ({cap_r[0], cap_g[0], cap_b[0]} !== RED)
+    if (!cap_seen[0] || {cap_r[0], cap_g[0], cap_b[0]} !== RED)
       fail("line_double_csrform_lr2: raster 2 col 0 is not GDC line 1");
     if (errors == sec_errors)
       $display("ok       line_double_csrform_lr2 (raster 0/1 = GDC line 0, raster 2 = GDC line 1)");
 
     write_io(8'h68, 8'h09);
     capture_raster(9'd1);
-    if ({cap_r[0], cap_g[0], cap_b[0]} !== BLUE) begin
+    if (!cap_seen[0] || {cap_r[0], cap_g[0], cap_b[0]} !== BLUE) begin
       fail("line_double_mode1_4_blank: expected the core's duplicate (blue) in the 200-line mode");
     end else begin
       $display("KNOWN-DEVIATION line_double_mode1_4_blank: core raster 1 col 0 = %02x%02x%02x (GDC line 0 duplicated); NP2kai makegrph.c:155 and QEMU pc98-vga.c:4475 blank the repeated line when mode1[4] is set - a documented deviation",

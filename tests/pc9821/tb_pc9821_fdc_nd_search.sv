@@ -1,14 +1,16 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// A READ DATA whose sector is not on the track, and a READ ID that finds no header, end at the controller's SECOND index pulse, as the uPD765A/uPD72065 searches the IDs (MAME src/devices/machine/upd765.cpp index_callback, SCAN_ID: `if(fi.counter == 2)`): from every starting angle of the spindle there is no interrupt for at least one revolution and the IC0/ND answer {0x40, 0x04, 0x00, C, H, R, N} comes with the interrupt by the end of the second - 360 rpm (1/6 s) on the 1 MB interface, 300 rpm (1/5 s) once port 0x04BE selects it for the unit - while the MSR shows the command busy (CB alone, 10: the real Xe10's READ DATA sets no drive-busy bit, docs/probes/XE10T-XE10-FDC2A.TXT DMA_MSR); so a guest that marks its command pending after the last parameter byte (Star Cruiser's IRQ0-stepped loader, 0060:1011 then `mov [0x100],3`) cannot lose the interrupt to an answer that comes before that store.
+// A READ DATA whose sector is not on the track, and a READ ID that finds no header, end at the controller's SECOND index pulse, as the uPD765A/uPD72065 searches the IDs (MAME src/devices/machine/upd765.cpp index_callback, SCAN_ID: `if(fi.counter == 2)`): from every starting angle of the spindle there is no interrupt for at least one revolution and the IC0 answer comes with the interrupt by the end of the second, ST1 ND {0x40, 0x04, 0x00, C, H, R, N} for READ DATA and ST1 MA {0x40, 0x01, 0x00, ...} for READ ID (the real Xe10: docs/probes/XAUTO2-XE10-FDW.TXT:58 `SETTLE ... st0=40 st1=01 st2=00`) - 360 rpm (1/6 s) on the 1 MB interface, 300 rpm (1/5 s) once port 0x04BE selects it for the unit - while the MSR shows the command busy (CB alone, 10: the real Xe10's READ DATA sets no drive-busy bit, docs/probes/XE10T-XE10-FDC2A.TXT DMA_MSR); so a guest that marks its command pending after the last parameter byte (Star Cruiser's IRQ0-stepped loader, 0060:1011 then `mov [0x100],3`) cannot lose the interrupt to an answer that comes before that store.
 // EXPECTED VALUES. The chip: "If the FDC detects the Index Hole twice without finding the
 // right sector (indicated in R), then the FDC sets the ND (No Data) flag" (NEC uPD765A data
 // sheet, READ DATA; Intel 8272A identical), modelled by MAME upd765.cpp (counter == 2 ->
 // SCAN_ID_FAILED). The spindle: 360 rpm for 1.2 MB media on the 1 MB interface, 300 rpm when
 // the 3-mode drive is switched to 1.44 MB through 0x04BE (NP2kai io/fdc.c fdc_o4be
-// `fdc.rpm[...]`). The answer bytes: NP2kai readsector's missing-sector class (io/fdc.c
-// :417-427, fdcsend_error7 :98-119). NP2kai itself answers at once and only defers the
+// `fdc.rpm[...]`). The READ DATA answer bytes: NP2kai readsector's missing-sector class
+// (io/fdc.c:498-508, fdcsend_error7 :98-119). The READ ID answer: the Xe10 on an unformatted
+// cylinder, docs/probes/XAUTO2-XE10-FDW.TXT:58 `SETTLE i=0 ... st0=40 st1=01 st2=00` (NP2kai
+// FDC_ReadID answers ND, io/fdc.c:728-730). NP2kai itself answers at once and only defers the
 // interrupt by 512 CPU clocks; the chip is followed (pc9821_fdc X_NDW records the divergence).
 
 // ==== DUT ====
@@ -134,7 +136,8 @@ module tb_pc9821_fdc_nd_search;
         fails = fails + 1;
       end
       expect8(g_rs[0], 8'h40, {what, ": ST0 = IC0|us"});
-      expect8(g_rs[1], 8'h04, {what, ": ST1 = ND"});
+      if (readid != 0) expect8(g_rs[1], 8'h01, {what, ": ST1 = MA"});
+      else             expect8(g_rs[1], 8'h04, {what, ": ST1 = ND"});
       expect8(g_rs[2], 8'h00, {what, ": ST2"});
       if (readid == 0) begin
         expect8(g_rs[3], 8'h01, {what, ": C"});

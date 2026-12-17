@@ -28,8 +28,9 @@
  * Run it from a plain DOS prompt (`RBOOT`); it prints one line, waits for a key (Esc quits)
  * and reboots. `RBOOT /Y` (any other argument) skips the key, for AUTOEXEC.BAT.
  *
- * THE RESET-SET VARIANT (todo item 170): what the reboot leaves behind, in two invocations
- * with a file between them, because nothing in memory is known to survive the reboot:
+ * THE RESET-SET VARIANT (todo/reverification/software-reboot-reset.md): what the reboot leaves
+ * behind, in two invocations with a file between them, because nothing in memory is known to
+ * survive the reboot:
  *
  *   RBOOT /S   reads the set below as found and writes it to RBOOT.TXT (`RB BEFORE ...`);
  *              then, under cli, moves the three latches whose read-back follows a write -

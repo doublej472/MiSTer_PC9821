@@ -11,7 +11,7 @@
 //     with fdc_lasttreg set only by FDC_Seek (`fdc_lasttreg[fdc.us] = fdc.treg[fdc.us];`) and
 //     RECALIBRATE zeroing treg alone - so after a SEEK the head stays put, and after a
 //     RECALIBRATE that left the two different the command's C is adopted;
-//   * READ ID answers C = the track register (fdd_readid_d88 :494-552);
+//   * READ ID answers C = the track register (fdd_readid_d88, fdd_d88.c:487-548);
 //   * the seven-byte result {ST0,ST1,ST2,C,H,R,N}; a one-sector read (EOT = R) ended by the
 //     terminal count answers C+1 and R = 1, the real Xe10's answer
 //     (docs/probes/XE10T-XE10-FDC.TXT READ1; NP2kai keeps C there), and

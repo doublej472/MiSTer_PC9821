@@ -95,7 +95,7 @@ module tb_pc9821_reset_align;
 
   // ==== STIMULUS ====
   localparam integer FRAME_CLK = 848 * 440 * 4275 / 1000;
-  integer i, k, wait_clk, waited, errors = 0;
+  integer i, k, wait_clk, waited, held, errors = 0;
   integer seed = 32'h5eed_0001;
   reg cur_held = 1'b0;
   initial begin
@@ -107,14 +107,22 @@ module tb_pc9821_reset_align;
       k = taken;
       cur_held = (i % 3 == 2);
       req <= 1'b1;
-      if (i % 3 == 2) repeat (20_000 + (i * 997) % 30_000) @(posedge clk_sys);
-      else @(posedge clk_sys);
+      if (i % 3 == 2) begin
+        held = 20_000 + (i * 997) % 30_000;
+        repeat (held) @(posedge clk_sys);
+      end else begin
+        held = 1;
+        @(posedge clk_sys);
+      end
       req <= 1'b0;
       waited = 0;
       while (taken == k && waited < 2 * FRAME_CLK) begin @(posedge clk_sys); waited = waited + 1; end
       if (taken == k) begin
         errors = errors + 1;
         $display("REQUEST %0d was never taken", i);
+      end else if (held + waited > FRAME_CLK + 16) begin
+        errors = errors + 1;
+        $display("REQUEST %0d was taken %0d clk_sys after it rose, more than one frame (%0d)", i, held + waited, FRAME_CLK);
       end
       repeat (2 * FRAME_CLK) @(posedge clk_sys);
     end

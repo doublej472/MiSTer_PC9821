@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The GDC's SYNC command OWNS the raster: the eight-parameter sync block a guest programs through 0x62/0x60 decides the line length, the active width, every porch and the frame length exactly as NP2kai's gdc_updateclock() derives them (io/gdc.c:370-444, the only reference that derives a raster - qemu-pc98 latches the same bytes and then syncs on a fixed 18 ms), and the machine's power-on block still gives the measured default. The expectations are NP2kai's, computed in the bench from the block bytes by a transcription of gdc_updateclock(), never read out of the DUT; the DUT is measured only through its own sync outputs and raster counters (dots per line, lines per frame, active dots per line, active lines, the dot the hsync pulse starts on, the hsync width, the vline the vsync pulse rises on and its width in lines, and the hs_out/vs_out PINS' low time per frame). Seven cases: the default block {10 4e 07 25 07 07 90 65} -> 848x440 total with 640x400 active, front porch 80, hsync 64 and back porch 64 dots (the uPD7220's field map, MAME upd7220.cpp:1243-1246 - NP2kai only sums those fields into the line), VFP 7, an 8-line VSYNC pulse rising on vline 407, VBP 25, 56.42 Hz; defsyncm15 written on a 24 kHz machine -> x = 112 characters = 896 dots and the raw 260-line frame CLAMPED to the machine's 400-line minimum; a hand-built 550-line block (lf 480, vs 10, vfp 20, vbp 40) whose pulse rises on vline 500 at 45.1 Hz; and TXTMODE /D's AW 64 and AW 78 blocks (C/R 0x3E and 0x4C), whose lines run 720 and 832 dots (66.45 Hz / 29.24 kHz and 57.51 Hz / 25.30 kHz) as on the real Xe10 (docs/probes/KIT2-XE10-TXTMODE.TXT:36 `ticks=000120F1` and :27 `ticks=00014DE4` against the default's :9 `ticks=0001544F` = 848 dots), the 24 kHz x floor being the machine's 90, not NP2kai's gdcclk[1] minx 100; and the upper clamps of gdcclk[1], a raw x of 120 running 112 characters (896 dots) and a raw y of 600 a 575-line frame. The default's pulse width is the block's vs field because the machine's own 2M-sample status histogram measures bit 5 high for 36 385 of 2 097 152 samples = 1.735 % = 8 of 440 lines once its loop's x1.048 duty bias is divided out (the factor its bit 6 carries against the 208/848 horizontal blank), where the '2.8 % = 12 lines' the tree used to carry divided the same count by 1 310 720 instead of the capture's own 2^21. FAIL-FIRST: before the kit-2 change case 4's line is clamped to 800 dots; on the pre-change tree cases 2 and 3 cannot move the raster at all, case 1's pulse is 12 lines wide and case 2's line never leaves 848; and on the tree before 2026-10-15 the default's hsync started at dot 768 (HFP 128) and was 56 dots wide, a 24-dot back porch; and the VSYNC pin moved 128 dots after the HSYNC leading edge (at the first active dot), where the uPD7220 moves it WITH the HSYNC leading edge (MAME upd7220.cpp update_vsync_timer) - every VSYNC-pin edge is now checked to land on an HSYNC-pin leading edge.
+// The GDC's SYNC command OWNS the raster: the eight-parameter sync block a guest programs through 0x62/0x60 decides the line length, the active width, every porch and the frame length exactly as NP2kai's gdc_updateclock() derives them (io/gdc.c:370-444, the only reference that derives a raster - qemu-pc98 latches the same bytes and then syncs on a fixed 18 ms), and the machine's power-on block still gives the measured default. The expectations are NP2kai's, computed in the bench from the block bytes by a transcription of gdc_updateclock(), never read out of the DUT; the DUT is measured only through its own sync outputs and raster counters (dots per line, lines per frame, active dots per line, active lines, the dot the hsync pulse starts on, the hsync width, the vline the vsync pulse rises on and its width in lines, and the hs_out/vs_out PINS' low time per frame). Seven cases: the default block {10 4e 07 25 07 07 90 65} -> 848x440 total with 640x400 active, front porch 80, hsync 64 and back porch 64 dots (the uPD7220's field map, MAME upd7220.cpp:1243-1246 - NP2kai only sums those fields into the line), VFP 7, an 8-line VSYNC pulse rising on vline 407, VBP 25, 56.42 Hz; defsyncm15 written on a 24 kHz machine -> x = 112 characters = 896 dots and the raw 260-line frame CLAMPED to the machine's 400-line minimum; a hand-built 550-line block (lf 480, vs 10, vfp 20, vbp 40) whose pulse rises on vline 500 at 45.1 Hz; and TXTMODE /D's AW 64 and AW 78 blocks (C/R 0x3E and 0x4C), whose lines run 720 and 832 dots (66.45 Hz / 29.24 kHz and 57.51 Hz / 25.30 kHz) as on the real Xe10 (docs/probes/KIT2-XE10-TXTMODE.TXT:36 `ticks=000120F1` and :27 `ticks=00014DE4` against the default's :9 `ticks=0001544F` = 848 dots), the 24 kHz x floor being the machine's 90, not NP2kai's gdcclk[1] minx 100; and the upper clamps of gdcclk[1], a raw x of 120 running 112 characters (896 dots) and a raw y of 600 a 575-line frame. The default's pulse width is the block's vs field because the machine's own 2M-sample status histogram measures bit 5 high for 36 385 of 2 097 152 samples = 1.735 % = 8 of 440 lines once its loop's x1.048 duty bias is divided out (the factor its bit 6 carries against the 208/848 horizontal blank), where the '2.8 % = 12 lines' the tree used to carry divided the same count by 1 310 720 instead of the capture's own 2^21. FAIL-FIRST: before the kit-2 change case 4's line is clamped to 800 dots; on the pre-change tree cases 2 and 3 cannot move the raster at all, case 1's pulse is 12 lines wide and case 2's line never leaves 848; and before the MAME porch split the default's hsync started at dot 768 (HFP 128) and was 56 dots wide, a 24-dot back porch; and the VSYNC pin moved 128 dots after the HSYNC leading edge (at the first active dot), where the uPD7220 moves it WITH the HSYNC leading edge (MAME upd7220.cpp update_vsync_timer) - every VSYNC-pin edge is now checked to land on an HSYNC-pin leading edge.
 
 module tb_pc9821_gdc_sync_raster;
   reg clk_sys = 0;
@@ -173,6 +173,38 @@ module tb_pc9821_gdc_sync_raster;
       if (!(pin_hs_q && !hs_out)) n_pin_vs_off = n_pin_vs_off + 1;
     end
   end
+  // Per-period measurement: the lines between consecutive vsync rises and the dots between
+  // consecutive hsync rises, each period on its own (min and max over the window).
+  reg        pm = 1'b0, pm_hq = 1'b0, pm_vq = 1'b0, pm_seen_hs = 1'b0, pm_seen_vs = 1'b0;
+  integer    pm_cyc = 0, pm_last_hs = 0, pm_lines = 0, pm_frames = 0;
+  integer    pm_lmin = 0, pm_lmax = 0, pm_dmin = 0, pm_dmax = 0;
+  always @(posedge clk_sys) begin
+    pm_hq <= in_hs;
+    pm_vq <= in_vs;
+    if (!pm) begin
+      pm_cyc <= 0; pm_lines <= 0; pm_frames <= 0; pm_seen_hs <= 1'b0; pm_seen_vs <= 1'b0;
+      pm_lmin <= 32'h7FFF_FFFF; pm_lmax <= 0; pm_dmin <= 32'h7FFF_FFFF; pm_dmax <= 0;
+    end else begin
+      pm_cyc <= pm_cyc + 1;
+      if (in_hs && !pm_hq) begin
+        if (pm_seen_hs) begin
+          if (pm_cyc - pm_last_hs < pm_dmin) pm_dmin <= pm_cyc - pm_last_hs;
+          if (pm_cyc - pm_last_hs > pm_dmax) pm_dmax <= pm_cyc - pm_last_hs;
+        end
+        pm_last_hs <= pm_cyc;
+        pm_seen_hs <= 1'b1;
+      end
+      if (in_vs && !pm_vq) begin
+        if (pm_seen_vs) begin
+          pm_frames <= pm_frames + 1;
+          if (pm_lines < pm_lmin) pm_lmin <= pm_lines;
+          if (pm_lines > pm_lmax) pm_lmax <= pm_lines;
+        end
+        pm_seen_vs <= 1'b1;
+        pm_lines <= (in_hs && !pm_hq) ? 1 : 0;
+      end else if (in_hs && !pm_hq) pm_lines <= pm_lines + 1;
+    end
+  end
   reg [31:0] n_cyc, n_hs, n_vs, n_de, n_aline, n_hsdots, n_pulse, n_irq;
   always @(posedge clk_sys) begin
     if (meas) begin
@@ -293,6 +325,18 @@ module tb_pc9821_gdc_sync_raster;
       expect_eq(rise_vline,  g_v_rise,  "vsync rise vline (VACTIVE + VFP)");
       expect_eq(pulse_lines, g_vs_w,    "vsync width in lines (VSYNC_W)");
       expect_eq(n_irq, 1, "armed VSYNC IRQ pulses in one frame");
+
+      @(negedge clk_sys);
+      pm = 1'b1;
+      repeat (3 * g_htotal * g_vtotal + 2 * g_htotal) @(negedge clk_sys);
+      pm = 1'b0;
+      $display("SYNC   periods: %0d whole frames of %0d..%0d lines, lines of %0d..%0d dots",
+               pm_frames, pm_lmin, pm_lmax, pm_dmin, pm_dmax);
+      if (pm_frames < 2) fail("fewer than two whole frames between vsync rises in three frames' worth of dots");
+      expect_eq(pm_lmin, g_vtotal, "shortest frame between vsync rises (VTOTAL)");
+      expect_eq(pm_lmax, g_vtotal, "longest frame between vsync rises (VTOTAL)");
+      expect_eq(pm_dmin, g_htotal, "shortest line between hsync rises (HTOTAL)");
+      expect_eq(pm_dmax, g_htotal, "longest line between hsync rises (HTOTAL)");
     end
   endtask
 
@@ -391,7 +435,7 @@ module tb_pc9821_gdc_sync_raster;
   end
 
   initial begin
-    repeat (16_000_000) @(posedge clk_sys);
+    repeat (48_000_000) @(posedge clk_sys);
     $fatal(1, "TB_PC9821_GDC_SYNC_RASTER: TIMEOUT (the raster produced no frame)");
   end
 endmodule

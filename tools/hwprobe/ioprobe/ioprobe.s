@@ -1,27 +1,20 @@
 /* ioprobe.s - a real-machine PC-9821 I/O wait-state probe for EVERY port class.
  *
  * WHY. The core prices one I/O access in src/pc9821/core/pc9821_iobus.sv's
- * io_access_cycles() with a small class table: the 0x5F wait port 81 clk_sys, the
- * text GDC (0x60/0x62) 23, the graphics GDC (0xA0/0xA2) 34, the EGC block
- * (0x4A0-0x4AF, 0x6A, 0x7C, 0xA6) 20, the IDE PIO data port (0x640/0x641) 42, and
- * EVERY other port 42. That table is now known to be wrong somewhere: the fresh
- * IDE probe (tools/hwprobe/ideprobe/ideprobe.s /TIME) measured the IDE data port at 8.5
- * clk_sys and the task file at ~14.8 against its own 0x5F row, while the class
- * table says 42. The earlier class ladder went through the PIT
- * byte-order bug and the dead-RTC OPNA-Timer-B workaround, so it is only half
- * trusted. This probe re-measures EVERY port class with the self-calibrating
- * method the fixed IDE probe uses, so the table can be corrected.
+ * io_access_cycles(). This probe measures the cost of one access to every port
+ * class on the machine, so that table's classes can be checked against it.
  *
  * METHOD (identical to ideprobe.s /TIME, which is the fixed self-calibrating form):
  *   - For each port, TM_N=1024 back-to-back accesses in a cli window.
- *   - Immediately before each port row, the SAME loop with the bus access replaced
- *     by a register move: the interleaved BASE control. A class's excess over its
- *     control is pit - base, and the run's own time base cancels in the ratio
- *     (pit-base) / (WAIT5F pit-base).
- *   - The 0x005F write row is the machine's documented 600 ns = 30 clk_sys I/O-wait
- *     port, so the class's clk_sys = 30 * (pit-base) / (WAIT5F pit-base). No
- *     absolute time base is assumed anywhere; the PIT divisor is MEASURED and
- *     printed, not assumed (the IDE probe's run reads 0xCEF3, not 0x6000).
+ *   - Immediately before each port row, the interleaved BASE control: a loop of
+ *     the same shape (one instruction, dec, jnz) with a register move in place of
+ *     the bus access, so pit - base is the access's own cost and carries no loop
+ *     shell. The run's own time base cancels in the ratio (pit-base) / (WAIT5F
+ *     pit-base).
+ *   - The 0x005F write row is the I/O-wait port, the ratio's anchor; the decoder
+ *     scales it to 30 (the documented 600 ns at 50 MHz). The PIT divisor is
+ *     MEASURED and printed, not assumed (the IDE probe's run reads 0xCEF3, not
+ *     0x6000).
  *   - The count comes from the PIT channel-0 counter through its latch command
  *     (0x0077 <- 0x00, 0x0071 x2), with the byte order MEASURED per run (pit_cal)
  *     and printed as RAW counts (16-bit mod 65536, NO halving: a raster check on the
@@ -55,7 +48,8 @@
  * an alias) and the control-port byte at 0x94 vs 0xCC are the two behaviours the
  * design study could not settle from the references, and equal timing classes on
  * 0x90 and 0xC8 would independently confirm the one register file they agree on.
- * The strap is saved in BEGIN:FDCSTRAP and put back at the end of the run.
+ * The strap's bit 0 is saved in BEGIN:FDCSTRAP and put back at the end of the run,
+ * where BEGIN:FDCRESTORE prints 0x00BE read again.
  *
  * OUTPUT. One BEGIN:IO<port><mode> / END:IO<port><mode> section per measured access,
  * so a port that hangs the machine is the one whose BEGIN: has no END:. Inside,
@@ -64,11 +58,13 @@
  *     WAIT5F  port=005F mode=W pit=03F2 base=00C3 artic=0001A2B3 bartic=00004567
  *     FDC90   port=0090 mode=R pit=... base=... artic=... bartic=... val=80
  *
- * pit/base are the mode-3 oscillator counts for the port and its interleaved
+ * pit/base are the raw PIT channel-0 counts for the port and its interleaved
  * control; artic/bartic are the ARTIC-counter deltas for the same two windows.
  * `val=` is the byte ONE extra read returned after the timed window, and it is
  * printed for READ rows only (reading back a port the probe just wrote is a
- * different access class, and on a write-only port a different question). The
+ * different access class, and on a write-only port a different question), and
+ * not for the 8253 data ports 0x71/0x73/0x75, where one unlatched read would
+ * flip the channel's LSB/MSB read flip-flop for every later pit_read. The
  * field is optional and trailing, so the decoder and every existing capture are
  * unaffected by it.
  * tools/hwprobe/ioprobe/ioprobe_decode.py turns pit/base into clk_sys and ns against the
@@ -79,18 +75,21 @@
  *     port below is timed in the read direction.
  *   - A curated subset is also timed in the WRITE direction: 0x005F (the wait port,
  *     write-only), the EGC named ports and the EGC file, and the -86 sound pair.
- *     Every write is the CONSTANT 0x00: the EGC/GRCG/mode-off state and the -86
+ *     Every write is the CONSTANT 0x00 (AL is loaded after the counter reads,
+ *     which return in AX): the EGC/GRCG/mode-off state and the -86
  *     register-0/data-0 select, the same bytes egcport.com leaves. 0x0077 <- 0x00
  *     is the PIT latch-channel-0 command, which is safe and repeated anyway. NO
  *     write is made to the PIC, the PIT control beyond the latch, the calendar, the
  *     GDC command registers, or the ATA task file.
  *   - 0x0041 (keyboard data) is read: with nothing typed it returns the idle byte;
  *     it does not call DOS inside the cli window.
- *   - 0x00BE (the FDC interface/media strap) is READ into fdc_strap_sv at start-up
- *     and WRITTEN back at the end of the run; the FDC rows in between read-modify-
- *     write it to select a port window and touch bit 0 only, which is the firmware's
- *     own idiom (BANK7 0x741B). Nothing else writes it, and the capture prints the
- *     saved and the restored value so the restore is verifiable from the log.
+ *   - 0x00BE (the FDC interface/media strap) is READ into fdc_strap_sv at start-up.
+ *     Its read is not its write (NP2kai io/fdc.c:1202 fdc_ibe returns
+ *     `(fdc.chgreg & 3) | 8 | 0xf0`, :1186 fdc_obe stores all eight bits), so it is
+ *     only ever WRITTEN in the firmware's form (BANK7 0x741B: `in al,0xBE / and
+ *     al,0x1 / or al,0x2 / out 0xBE,al`): 0x02 | bit 0. The FDC rows write 0x03 or
+ *     0x02 to select a port window, and the end of the run writes 0x02 | the saved
+ *     bit 0, then READS 0x00BE again and prints that byte beside the saved one.
  *   - DOS is only called (puts/putc) OUTSIDE the cli windows; the measurements
  *     buffer into variables first. No command is issued to any device.
  *
@@ -138,10 +137,8 @@ _start:
     mov     dx, offset msg_end_setup
     call    puts
 
-    /* The FDC's interface strap, SAVED before any row touches it: the 0x00BE rows
-     * below set bit 0 to select a port window and the run puts this value back at
-     * the end (only bit 0 is ever written, so the media strap in bit 1 and every
-     * other bit keep whatever the machine booted with). */
+    /* The FDC's interface strap, SAVED before any row touches it; only its bit 0
+     * goes back, in the firmware's write form (see strap_set). */
     mov     dx, 0x00BE
     in      al, dx
     mov     [fdc_strap_sv], al
@@ -150,18 +147,26 @@ _start:
     mov     al, [fdc_strap_sv]
     call    puthex8
     call    putnl
+    mov     dx, offset msg_end_strapsec
+    call    puts
 
     call    io_loop
 
-    /* restore it, and say so in the capture */
+    /* put bit 0 back in the firmware's form, then read the port again so the
+     * capture shows what it answers after the restore */
     mov     al, [fdc_strap_sv]
+    and     al, 0x01
+    or      al, 0x02
     mov     dx, 0x00BE
     out     dx, al
     mov     dx, offset msg_end_strap
     call    puts
-    mov     al, [fdc_strap_sv]
+    mov     dx, 0x00BE
+    in      al, dx
     call    puthex8
     call    putnl
+    mov     dx, offset msg_end_restsec
+    call    puts
 
     mov     dx, offset msg_done
     call    puts
@@ -262,6 +267,13 @@ tm_nostrap:
      * access class (and on a write-only port, a different question). */
     cmp     byte ptr [si+2], 1
     jne     tm_noval
+    mov     ax, [tm_port]
+    cmp     ax, 0x0071
+    je      tm_noval
+    cmp     ax, 0x0073
+    je      tm_noval
+    cmp     ax, 0x0075
+    je      tm_noval
     mov     dx, offset msg_r_val
     call    puts
     mov     dx, [tm_port]
@@ -283,13 +295,11 @@ tm_noval:
     ret
 
 /* tm_run: time one window. [tm_kind] = 0 base (a register move), 1 read (in al,dx),
- * 2 write (out dx,al, AL held at 0 so the write is the safe constant). [tm_port]
- * is the port. Leaves the ARTIC delta in [tm_ad] and the PIT oscillator counts in
- * [tm_pd]. The inner loop has the same instruction count for the read and the write
- * arms (eight) and a shorter base arm (five), so the read arm and the write arm
- * carry the same loop overhead and the base cancels it: a WAIT5F write anchor and a
- * read class stay comparable. The kind is hoisted to BL so AL stays free for the
- * constant 0x00 the write arm emits. */
+ * 2 write (out dx,al with AL = 0). [tm_port] is the port. Leaves the ARTIC delta
+ * in [tm_ad] and the PIT counts in [tm_pd]. The kind is dispatched BEFORE the
+ * window's loop, so each kind runs its own loop of the same shape (one
+ * instruction, dec cx, jnz), each 16-byte aligned: the base differs from an access
+ * only in that one instruction. */
 tm_run:
     push    ax
     push    bx
@@ -298,28 +308,36 @@ tm_run:
     push    di
     mov     dx, [tm_port]
     mov     bl, [tm_kind]
-    xor     al, al
     cli
     call    artic_read
     mov     [tm_a0], eax
     call    pit_read
     mov     [tm_p0], ax
     mov     cx, TM_N
-tmr_loop:
+    xor     al, al
     test    bl, bl
     jz      tmr_base
     cmp     bl, 2
     je      tmr_out
+    jmp     tmr_in
+    .p2align 4
+tmr_in:
     in      al, dx
-    jmp     tmr_next
+    dec     cx
+    jnz     tmr_in
+    jmp     tmr_end
+    .p2align 4
 tmr_out:
     out     dx, al
-    jmp     tmr_next
+    dec     cx
+    jnz     tmr_out
+    jmp     tmr_end
+    .p2align 4
 tmr_base:
     mov     al, 0
-tmr_next:
     dec     cx
-    jnz     tmr_loop
+    jnz     tmr_base
+tmr_end:
     call    pit_read
     mov     [tm_p1], ax
     call    artic_read
@@ -329,9 +347,10 @@ tmr_next:
     sub     eax, [tm_a0]
     mov     [tm_ad], eax
     /* Raw count distance, 16-bit mod 65536, NO halving: a raster check on the machine
-     * found the machine's channel 0 counts once per oscillator clock (8 raw
-     * counts per ARTIC tick, three windows, 0.5%), so the old mode-3 /2 was 2x
-     * wrong. One negative distance means the counter reloaded inside the
+     * found its channel 0 counting once per oscillator clock in the state the
+     * BIOS leaves (8 raw counts per ARTIC tick, three windows, 0.5%); a mode-3
+     * channel would step by two (Intel 8253 datasheet), which the decoder
+     * detects from the base rows' own PIT:ARTIC ratio. One negative distance means the counter reloaded inside the
      * window; one divisor (only when tm_div_probe measured one coherently)
      * recovers it. A torn or doubly-wrapped window stays wrong and is caught
      * by the decoder's 8:1 PIT:ARTIC check, which is why both columns print. */
@@ -418,30 +437,33 @@ tdp_out:
  * the two counters (copied from ideprobe.s, which carries the PIT fix)
  * ================================================================== */
 /* artic_read: EAX = the free-running counter at 005C (bits 15:0) / 005F (bits
- * 23:16). 005D and 005E both mirror cnt[15:8]; 005F is cnt[23:16]. The low word
- * wraps every 213 ms, so it is read again after the high byte and a wrap bumps the
- * high byte. Read-only. */
+ * 23:16). 005D and 005E both mirror cnt[15:8]; 005F is cnt[23:16]. Read high,
+ * low, high: when the two high bytes differ the carry landed between them, and a
+ * low word at or above 0x8000 was read before it, so it goes with the first high
+ * byte (crt31k.s's reader). Read-only. */
 artic_read:
     push    dx
-    push    bx
-    push    cx
-    mov     dx, 0x005c
-    in      ax, dx
-    movzx   ebx, ax
-    mov     dx, 0x005f
+    push    ebx
+    push    ecx
+    mov     dx, 0x005F
     in      al, dx
-    movzx   ecx, al
-    mov     dx, 0x005c
+    movzx   ebx, al
+    mov     dx, 0x005C
     in      ax, dx
-    cmp     ax, bx
-    jae     ar_nowrap
-    inc     ecx
-ar_nowrap:
-    movzx   eax, ax
-    shl     ecx, 16
+    movzx   ecx, ax
+    mov     dx, 0x005F
+    in      al, dx
+    movzx   eax, al
+    cmp     eax, ebx
+    je      ar_same
+    cmp     ecx, 0x8000
+    jb      ar_same
+    mov     eax, ebx
+ar_same:
+    shl     eax, 16
     or      eax, ecx
-    pop     cx
-    pop     bx
+    pop     ecx
+    pop     ebx
     pop     dx
     ret
 
@@ -496,9 +518,10 @@ pit_bytes:
     pop     dx
     ret
 
-/* pit_cal: set pit_swap by watching which of the two bytes 0071 returns moves. Mode
- * 3 decrements the count every oscillator clock, so over 32 paired reads the LSB
- * falls on almost every sample and the MSB on almost none; the byte that falls more
+/* pit_cal: set pit_swap by watching which of the two bytes 0071 returns moves. The
+ * count falls on every oscillator clock (by one, or by two in mode 3: Intel 8253
+ * datasheet, mode 3), so over 32 paired reads the LSB falls on almost every
+ * sample and the MSB on almost none; the byte that falls more
  * often is the LSB. The latch command does not restore the read pointer on this
  * machine, so the order is measured, not assumed. */
 pit_cal:
@@ -574,23 +597,19 @@ putnl:
     pop     dx
     ret
 
-/* strap_set: AL = 1 -> 0x00BE bit 0 SET (the 2HD window is selected), AL = 2 ->
- * bit 0 CLEAR (the 2DD window at 0xC8-0xCC). Read-modify-write on the LIVE value,
- * which is the firmware's own idiom (BANK7 0x741B: `in al,0xBE / and al,0x1 /
- * or al,0x2 / out 0xBE,al`), so nothing but bit 0 can move. */
+/* strap_set: AL = 1 -> 0x00BE <- 0x03 (bit 0 SET, the 2HD window), AL = 2 ->
+ * 0x00BE <- 0x02 (bit 0 CLEAR, the 2DD window at 0xC8-0xCC). The firmware's write
+ * form (BANK7 0x741B: `in al,0xBE / and al,0x1 / or al,0x2 / out 0xBE,al`) with
+ * bit 0 chosen: the read-back's bits 7:1 are never written. */
 strap_set:
     push    ax
     push    dx
-    mov     ah, al
-    mov     dx, 0x00BE
-    in      al, dx
-    cmp     ah, 2
-    je      sts_clr
+    cmp     al, 2
+    mov     al, 0x02
+    je      sts_wr
     or      al, 0x01
-    jmp     sts_wr
-sts_clr:
-    and     al, 0xFE
 sts_wr:
+    mov     dx, 0x00BE
     out     dx, al
     pop     dx
     pop     ax
@@ -919,7 +938,7 @@ io_tab:
      * TWO PORT WINDOWS: 0x90/0x92/0x94 is the 2HD interface and 0xC8/0xCA/0xCC the
      * 2DD one, with the 0x00BE strap (bit 0) deciding which answers (NP2kai binds
      * the same fdco90/fdci90 handler table at both, gated by `((port >> 4) ^
-     * fdc.chgreg) & 1`, io/fdc.c:975/996/1040/1050/1068; the machine's own
+     * fdc.chgreg) & 1`, io/fdc.c:1063/1084/1128/1138/1156; the machine's own
      * firmware branches on the same bit before every FDC access and programs DMA
      * channel 2 or 3 from it). The strap byte in each entry SELECTS the window for
      * that row, and every read row prints the byte it got, so ONE capture settles
@@ -1173,22 +1192,22 @@ msg_banner:
     .ascii "IOPROBE - PC-9821 real-machine I/O wait-state probe (tools/hwprobe/ioprobe/ioprobe.s)\r\n"
     .ascii "Each row: TM_N=1024 back-to-back accesses in a cli window, timed with the PIT\r\n"
     .ascii "channel-0 counter and an interleaved control (pit-/base-), with the ARTIC counter\r\n"
-    .ascii "(artic-/bartic-) as the cross-check. pit/base are RAW counts (1 count = 406.9 ns,\r\n"
-    .ascii "8 per ARTIC tick, r13/215) and artic/bartic are ticks (1 = 3255.2 ns), so both\r\n"
-    .ascii "give absolute ns with no run-local scale. clk_sys = 30 * (pit-base) / (WAIT5F\r\n"
-    .ascii "pit-base), where 0x005F is the documented 600 ns / 30 clk_sys I/O-wait port, so\r\n"
-    .ascii "the value is the ratio the core's pc9821_iobus.sv io_access_cycles should carry\r\n"
-    .ascii "for the port.\r\n"
+    .ascii "(artic-/bartic-) as the cross-check. pit/base are RAW counts (1 count = 406.9 ns\r\n"
+    .ascii "at 2.4576 MHz) and artic/bartic are ticks (1 = 3255.2 ns). The control loop has\r\n"
+    .ascii "the access's shape with a register move in its place. The decoder states each\r\n"
+    .ascii "row's excess as a ratio to the 0x005F write row (the I/O-wait port).\r\n"
     .ascii "Reads are the safe direction; the write rows write the constant 0x00 (the EGC/\r\n"
     .ascii "GRCG/mode off state, the -86 register 0, and the PIT latch command at 0x0077).\r\n"
     .ascii "Every READ row ends with val=HH, the byte one extra read returned after the\r\n"
     .ascii "timed window (write rows print no val: reading back what was just written is a\r\n"
-    .ascii "different access class). The FDC's two port windows - 0x90/0x92/0x94 for the 2HD\r\n"
-    .ascii "interface, 0xC8/0xCA/0xCC for the 2DD one, selected by 0x00BE bit 0 - are each\r\n"
+    .ascii "different access class; the 8253 data ports print none either). The FDC's\r\n"
+    .ascii "two port windows - 0x90/0x92/0x94 for the 2HD interface, 0xC8/0xCA/0xCC for\r\n"
+    .ascii "the 2DD one, selected by 0x00BE bit 0 - are each\r\n"
     .ascii "timed while selected (FDC90/FDC2DC8) and while NOT selected (FDC2HC8/FDC2D90),\r\n"
     .ascii "so one capture answers what the unselected window returns and what the control\r\n"
-    .ascii "port reads at 0x94 vs 0xCC. The strap is saved in BEGIN:FDCSTRAP and put back\r\n"
-    .ascii "(bit 0 only, read-modify-write) after the last row.\r\n"
+    .ascii "port reads at 0x94 vs 0xCC. 0x00BE is written only in the firmware's form\r\n"
+    .ascii "(0x02 | bit 0); its bit 0 is saved in BEGIN:FDCSTRAP and put back after the\r\n"
+    .ascii "last row, and the line after it is 0x00BE read again.\r\n"
     .ascii "Sections are bracketed BEGIN/END pairs named IO<port><mode>: a hang leaves\r\n"
     .ascii "a BEGIN with no END, and the capture before it is still valid.\r\n$"
 msg_begin_setup: .ascii "BEGIN:SETUP\r\n$"
@@ -1196,7 +1215,9 @@ msg_time_div:   .ascii "  PIT channel-0 measured divisor = $"
 msg_time_div_n: .ascii " coherent pairs = $"
 msg_end_setup:  .ascii "END:SETUP\r\n$"
 msg_begin_strap: .ascii "BEGIN:FDCSTRAP\r\n  strap saved from 0x00BE = $"
-msg_end_strap:  .ascii "  strap put back to 0x00BE = $"
+msg_end_strapsec: .ascii "END:FDCSTRAP\r\n$"
+msg_end_strap:  .ascii "BEGIN:FDCRESTORE\r\n  0x00BE read after the restore = $"
+msg_end_restsec: .ascii "END:FDCRESTORE\r\n$"
 msg_done:       .ascii "IOPROBE DONE\r\n$"
 
 msg_begin_io:   .ascii "BEGIN:IO$"

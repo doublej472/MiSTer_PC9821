@@ -35,7 +35,7 @@ module pc9821_gdc2_ref (
     // NP2kai makegrphex starts at `mg.liney = dsync.grph_vbp` and stops at `>= dsync.grphymax` like the planar walk; MAME applies no window.
     output wire        gfx_grph_on,
 
-    // Route latched once per draw: NP2kai gdcpset_prepare, io/gdc_pset.c:117-137. `grcg_cg_gate` is mode
+    // EGC route latched once per draw: NP2kai gdcpset_prepare, io/gdc_pset.c:117-137; the GRCG's per unit (mirrored). `grcg_cg_gate` is mode
     // bit 7 = bit 3 of `grcg.gdcwithgrcg = (dat >> 4) & 0x0c`, io/crtc.c:28; the EGC gate adds VOPBIT_EGC.
     input  wire        egc_mem_gate,
     input  wire        grcg_cg_gate,
@@ -100,22 +100,22 @@ module pc9821_gdc2_ref (
                    D_WR = 3'd3, D_NEXT = 3'd4;
   reg [2:0]  d_state;
   reg [16:0] d_left;      // units still to paint: VECTW[1..2] + 1, NP2kai's leng
-  reg [18:0] d_waddr;
+  reg [19:0] d_waddr;
   reg  [1:0] d_rop;
   reg        d_gd;
   reg  [2:0] d_ope;
   reg [15:0] d_color;
   reg [15:0] d_mask;
-  reg        d_route_egc, d_route_grcg;
+  reg        d_route_egc;
   reg  [3:0] pend_wctl;
   reg        pend_wg;
   reg  [7:0] pend_code0, pend_code1;
   reg  [7:0] pend_csrw0, pend_csrw1;
-  reg  [2:0] pend_csrw2;
+  reg  [3:0] pend_csrw2;
   reg  [7:0] pend_mask0, pend_mask1;
   reg  [2:0] pend_dir;
   reg  [7:0] pend_vect1, pend_vect2;
-  reg        pend_egc, pend_grcg, pend_page;
+  reg        pend_egc, pend_page;
   reg        pend_valid;
 
   // The uPD7220 bit order: bit 0 of a word is the leftmost pixel, so a CPU read reverses each byte's bits
@@ -161,14 +161,14 @@ module pc9821_gdc2_ref (
   wire [15:0] pend_col_w = pend_wg ? pend_data_w :
                            (pend_code0[0] ? 16'hFFFF : 16'h0000);
   wire [15:0] pend_msk_w = pend_mask_w;
-  wire        pend_plain_w = !pend_egc && !pend_grcg;
+  wire        pend_plain_w = !pend_egc && !grcg_cg_gate;
   wire        pend_need_rd_w = pend_plain_w &&
                                !((pend_wctl[1:0] == 2'd00) && (pend_msk_w == 16'hFFFF));
   wire  [3:0] pend_be_w = pend_csrw0[0] ? 4'b1100 : 4'b0011;
   wire [31:0] pend_din_w = pend_csrw0[0] ? {rev16(pend_col_w & pend_msk_w), 16'h0000}
                                          : {16'h0000, rev16(pend_col_w & pend_msk_w)};
 
-  wire d_plain_w = !d_route_egc && !d_route_grcg;
+  wire d_plain_w = !d_route_egc && !grcg_cg_gate;
   wire d_need_rd_w = d_plain_w && !((d_rop == 2'd00) && (d_mask == 16'hFFFF));
   wire [3:0]  d_be_w = d_waddr[0] ? 4'b1100 : 4'b0011;
   wire [31:0] d_din_w = d_waddr[0] ? {rev16(d_color & d_mask), 16'h0000}
@@ -205,10 +205,10 @@ module pc9821_gdc2_ref (
                            adv_xm_w ? {d_mask[0], d_mask[15:1]} :
                            d_mask;
   wire [15:0] adv_pitch_w = {8'd0, gdc_5m ? GDC2_PITCH : (d_gd ? {1'b0, gdc2_pitch[7:1]} : gdc2_pitch)};
-  wire [18:0] adv_waddr_w = (adv_yp_w ? d_waddr + {3'd0, adv_pitch_w} :
-                             adv_ym_w ? d_waddr - {3'd0, adv_pitch_w} : d_waddr) +
-                            (adv_wrap_p_w ? 19'd1 :
-                             adv_wrap_m_w ? (19'd0 - 19'd1) : 19'd0);
+  wire [19:0] adv_waddr_w = (adv_yp_w ? d_waddr + {4'd0, adv_pitch_w} :
+                             adv_ym_w ? d_waddr - {4'd0, adv_pitch_w} : d_waddr) +
+                            (adv_wrap_p_w ? 20'd1 :
+                             adv_wrap_m_w ? (20'd0 - 20'd1) : 20'd0);
   reg  d_csrw_touch, d_mask_touch;
   wire wb_csrw_w = io_wr && (io_addr == 8'hA0) && !gdc2_sync_pend &&
                    (gdc2_recv_tgt == RCV_CSRW) && (gdc2_recv_left != 4'd0);
@@ -249,28 +249,26 @@ module pc9821_gdc2_ref (
       pend_code1 <= 8'h00;
       pend_csrw0 <= 8'h00;
       pend_csrw1 <= 8'h00;
-      pend_csrw2 <= 3'd0;
+      pend_csrw2 <= 4'd0;
       pend_mask0 <= 8'h00;
       pend_mask1 <= 8'h00;
       pend_dir <= 3'd0;
       pend_vect1 <= 8'h00;
       pend_vect2 <= 8'h00;
       pend_egc <= 1'b0;
-      pend_grcg <= 1'b0;
       pend_page <= 1'b0;
       draw_drops <= 4'd0;
       d_csrw_touch <= 1'b0;
       d_mask_touch <= 1'b0;
       d_state <= D_IDLE;
       d_left <= 17'd0;
-      d_waddr <= 19'd0;
+      d_waddr <= 20'd0;
       d_rop <= 2'd0;
       d_gd <= 1'b0;
       d_ope <= 3'd0;
       d_color <= 16'd0;
       d_mask <= 16'd0;
       d_route_egc <= 1'b0;
-      d_route_grcg <= 1'b0;
       mem_valid <= 1'b0;
       mem_write <= 1'b0;
       mem_route_egc <= 1'b0;
@@ -373,7 +371,7 @@ module pc9821_gdc2_ref (
       end else if (gdc2_recv_left != 4'd0) begin
         case (gdc2_recv_tgt)
           RCV_CSRW: begin
-            gdc2_csrw[gdc2_recv_ptr[1:0]] <= (gdc2_recv_ptr[1:0] == 2'd2) ? (io_din & 8'hFB) : io_din;
+            gdc2_csrw[gdc2_recv_ptr[1:0]] <= io_din;
             if (gdc2_recv_ptr[1:0] == 2'd2) begin
               gdc2_mask[0] <= (io_din[7] == 1'b0) ? (8'h01 << io_din[6:4]) : 8'h00;
               gdc2_mask[1] <= (io_din[7] == 1'b1) ? (8'h01 << io_din[6:4]) : 8'h00;
@@ -408,7 +406,7 @@ module pc9821_gdc2_ref (
       pend_code1 <= (gdc2_recv_ptr[0] == 1'b0) ? gdc2_code[1] : io_din;
       pend_csrw0 <= gdc2_csrw[0];
       pend_csrw1 <= gdc2_csrw[1];
-      pend_csrw2 <= gdc2_csrw[2][2:0];
+      pend_csrw2 <= gdc2_csrw[2][3:0];
       pend_mask0 <= gdc2_mask[0];
       pend_mask1 <= gdc2_mask[1];
       pend_dir   <= gdc2_vect[0][2:0];
@@ -416,7 +414,6 @@ module pc9821_gdc2_ref (
       pend_vect2 <= gdc2_vect[2];
       // Once-per-draw dispatch: NP2kai gdcpset_prepare, io/gdc_pset.c:117-137.
       pend_egc   <= egc_mem_gate;
-      pend_grcg  <= grcg_cg_gate;
       pend_page  <= access_page;
       pend_valid <= 1'b1;
     end else if (d_load_w) begin
@@ -436,12 +433,11 @@ module pc9821_gdc2_ref (
         d_waddr      <= {pend_csrw2, pend_csrw1, pend_csrw0};
         d_gd         <= pend_vect2[6];
         d_route_egc  <= pend_egc;
-        d_route_grcg <= pend_grcg;
         d_left       <= {3'd0, pend_vect2[5:0], pend_vect1} + 17'd1;
         mem_valid      <= 1'b1;
         mem_write      <= !pend_need_rd_w;
         mem_route_egc  <= pend_egc;
-        mem_route_grcg <= pend_grcg;
+        mem_route_grcg <= grcg_cg_gate;
         mem_page       <= pend_page;
         mem_plane      <= pend_csrw1[7:6] - 2'd1;
         mem_offset     <= {pend_csrw1[5:0], pend_csrw0, 1'b0};
@@ -467,7 +463,7 @@ module pc9821_gdc2_ref (
           if (!d_csrw_touch && !wb_csrw_w) begin
             gdc2_csrw[0] <= adv_waddr_w[7:0];
             gdc2_csrw[1] <= adv_waddr_w[15:8];
-            gdc2_csrw[2][2:0] <= adv_waddr_w[18:16];
+            gdc2_csrw[2][3:0] <= adv_waddr_w[19:16];
           end
           if (!d_mask_touch && !wb_mask_w) begin
             gdc2_mask[0] <= adv_mask_w[7:0];
@@ -487,6 +483,7 @@ module pc9821_gdc2_ref (
         mem_din    <= d_need_rd_w ? 32'd0 : d_din_w;
         mem_plane  <= d_waddr[15:14] - 2'd1;
         mem_offset <= {d_waddr[13:0], 1'b0};
+        mem_route_grcg <= grcg_cg_gate;
         d_state    <= d_need_rd_w ? D_RD : D_WR;
       end
       default: d_state <= D_IDLE;

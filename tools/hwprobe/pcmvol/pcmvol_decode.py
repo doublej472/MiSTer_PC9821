@@ -115,6 +115,16 @@ def parse(text):
     return dict(segs=segs, setup=setup, restore=restore, done=done)
 
 
+def bio_note(text):
+    """A note when every ENDSEG's bio field is 0000: the 0040:006C word is the IBM-PC BIOS tick
+    count, which the PC-98 BIOS does not keep, so the field checks nothing (None otherwise)."""
+    bios = [int(m.group(2), 16) for m in (END_RE.match(ln.rstrip("\r")) for ln in text.splitlines()) if m]
+    if bios and not any(bios):
+        return (f"NOTE: all {len(bios)} ENDSEG bio fields read 0000 (the IBM-PC tick word at 0040:006C, "
+                "not a PC-98 counter): the slot length is checked against the ARTIC alone")
+    return None
+
+
 def pcm_writes(row, fmt):
     open_ = ["A468 00", "A468 08", "A468 00", f"A46A {fmt:02X}", f"A466 {row['vol']:02X}"]
     close = ["A468 00", "A468 08", "A468 00"]
@@ -362,7 +372,7 @@ def report(o, name):
               f"floor at 689 Hz {o['floor'][ch][4]:.1f} dBFS")
     print("\n## the 0xA466 steps (select 101): attenuation against the nearest A0 references, dB")
     print("   mean +- sd (n) per channel; model = the L/R mean, the level both channels are modelled at "
-          "(an L/R difference is analog component tolerance, docs/policies.md); tol = the larger of "
+          "(an L/R difference is analog component tolerance, docs/dev/policies.md); tol = the larger of "
           "half |L-R| and the repeats' sd; margin = the step's level over the silence floor; "
           "NP2kai's linear law in brackets")
     print(f"{'byte':<6}{'L':>22}{'R':>22}{'L-R':>8}{'model':>9}{'tol':>7}{'margin':>8}{'NP2kai':>9}")
@@ -430,7 +440,7 @@ def synth_transcript(tab, setup="01", on=6000, mutate=None):
         if r["kind"]:
             L += ["  W 28 00"]
         end = SLOT + 3 + (i % 5)
-        L.append(f"  ENDSEG art={end:06X} bio=0019")
+        L.append(f"  ENDSEG art={end:06X} bio=0000")
         t += end + 400
     L += ["END:SEGMENTS", "BEGIN:RESTORE", "  P A468 00", "  P A468 08", "  P A468 00", "  P A46A 32",
           "  P A468 00", "  P A466 A0", "RESTORE imr(saved,now)=7F 7F a468=00 a46a=32", "END:RESTORE",
@@ -496,6 +506,8 @@ def selftest():
     good = synth_transcript(tab)
     if check(good):
         fails.append("check() rejects a well-formed transcript: " + "; ".join(check(good)[:3]))
+    if bio_note(good) is None or bio_note(good.replace("bio=0000", "bio=0019")) is not None:
+        fails.append("bio_note does not single out a bio field that never moves")
     for name, mut in (("a wrong 0xA466 byte", lambda s: s.replace("vol=A7 ", "vol=A6 ", 1)),
                       ("no DONE line", lambda s: s.replace("PCMVOL DONE", "")),
                       ("an underrun", lambda s: s.replace("empty=000000 drain=0130A0", "empty=000003 drain=0130A0", 1)),
@@ -553,6 +565,8 @@ def main(argv):
         bad = check(text)
         for b in bad:
             print("CHECK FAIL: " + b)
+        if bio_note(text):
+            print(bio_note(text))
         print(f"{len(parse(text)['segs'])} segments: " + ("FAIL" if bad else "the transcript matches the table"))
         return 1 if bad else 0
     if len(argv) == 2:
@@ -560,6 +574,8 @@ def main(argv):
         bad = check(text)
         for b in bad:
             print("CHECK FAIL: " + b)
+        if bio_note(text):
+            print(bio_note(text))
         x, sr = load(argv[1])
         report(analyse(parse(text), x, sr), Path(argv[1]).name)
         return 1 if bad else 0

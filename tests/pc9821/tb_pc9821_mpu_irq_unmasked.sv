@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_MPU_IRQ_UNMASKED: the MPU-PC98II's IR6 request is withdrawn when the card lowers its line, with IR6 masked or unmasked, as NP2kai does (cbus/mpu98ii.c mpu98ii_i0 :1101-1106 calls pic_resetirq when a read leaves nothing queued; io/pic.c pic_resetirq :267-275 clears the IRR bit with no look at the IMR): with the master IMR 0xBF (only IR6 open) and no acknowledge (IF = 0), a command's 0xFE ACK raises IRR bit 6 and INT, and reading the ACK from 0xE0D0 clears IRR bit 6 and drops INT, so nothing is delivered afterwards (Star Cruiser 2's NMD.COM polls each command's ACK with interrupts off, 0x14F1, and its IR6 handler 0xB59 waits with IF = 0 for a byte when entered: a stale request hangs it); a read that leaves a byte queued (0xAC: the ACK then the version byte) still leaves IRR bit 6 set and is delivered as vector 0x0E; and with IR6 masked the ACK read still clears IRR bit 6 (docs/probes/MPUTEST-XE10.TXT `IRQ imr=757D before=1001 pend=9841 after=9801 ack=FE`) - FAIL-FIRST, the master PIC held IR6's request while unmasked (WD_UNMASKED 8'h83): IRR bit 6 stayed set and INT stayed high after the ACK read. A byte left unread with IR6 unmasked keeps the request latched through every re-poke of the line, one 0x8E ACK and 0xAC's ACK and version byte on consecutive cycles (NP2kai io/pic.c:262 `pi[1].irr |= bit;`: IR6 withdraw filtered, WD_FILTER 8'h42, and a re-poke one low cycle) - FAIL-FIRST for that section, IRR bit 6 cleared on 3 cycles (unfiltered IR6 withdraw while unmasked), then 1 cycle with the filter alone (two consecutive re-pokes).
+// TB_PC9821_MPU_IRQ_UNMASKED: the MPU-PC98II's IR6 request is withdrawn when the card lowers its line, with IR6 masked or unmasked, as NP2kai does (cbus/mpu98ii.c mpu98ii_i0 :1101-1106 calls pic_resetirq when a read leaves nothing queued; io/pic.c pic_resetirq :267-275 clears the IRR bit with no look at the IMR): with the master IMR 0xBF (only IR6 open) and no acknowledge (IF = 0), a command's 0xFE ACK raises IRR bit 6 and INT, and reading the ACK from 0xE0D0 clears IRR bit 6 and drops INT, so nothing is delivered afterwards (Star Cruiser 2's NMD.COM polls each command's ACK with interrupts off, 0x14F1, and its IR6 handler 0xB59 waits with IF = 0 for a byte when entered: a stale request hangs it); a read that leaves a byte queued (0xAC: the ACK then the version byte) still leaves IRR bit 6 set and is delivered as vector 0x0E; and with IR6 masked the ACK read still clears IRR bit 6 (docs/probes/MPUTEST-XE10.TXT `IRQ imr=757D before=1001 pend=9841 after=9801 ack=FE`) - FAIL-FIRST, the master PIC held IR6's request while unmasked (WD_UNMASKED 8'h83): IRR bit 6 stayed set and INT stayed high after the ACK read. A byte left unread with IR6 unmasked keeps the request latched through every re-poke of the line, one 0x8E ACK and 0xAC's ACK and version byte on consecutive cycles (NP2kai io/pic.c:238 `pi[0].irr |= bit;`: IR6 withdraw filtered, WD_FILTER 8'h42, and a re-poke one low cycle) - FAIL-FIRST for that section, IRR bit 6 cleared on 3 cycles (unfiltered IR6 withdraw while unmasked), then 1 cycle with the filter alone (two consecutive re-pokes).
 
 `default_nettype none
 
@@ -25,6 +25,7 @@ module tb_pc9821_mpu_irq_unmasked;
   wire        cpu_inta_ready, pit_out0, pit_out1, pit_out2;
   wire [7:0]  dbg_imr, dbg_irr, dbg_isr, dbg_s_imr, dbg_s_isr;
 
+  wire cpu_reset_n = 1'b1;
   pc9821_interrupts #(.SYS_CLOCK_HZ(50_000_000)) pics (.*);
 
   reg         mpu_cs = 0;
@@ -149,7 +150,7 @@ module tb_pc9821_mpu_irq_unmasked;
 
     // 4) Unmasked, IF = 0, a byte left unread: an ACK queued behind it (0x8E: one push) and 0xAC's
     //    ACK and version byte (two pushes on consecutive cycles) re-poke the line, and the latched
-    //    request must hold through every re-poke (NP2kai io/pic.c:262 `pi[1].irr |= bit;` on a second
+    //    request must hold through every re-poke (NP2kai io/pic.c:238 `pi[0].irr |= bit;` on a second
     //    event; a cycle with the bit clear is a window in which an acknowledge reads the spurious 0x0F).
     wr(16'h0002, 8'hBF);
     while (mpu.pend_now) rd(16'hE0D0, b);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# zclick.py - a uinput mouse on the MiSTer (runs ON the MiSTer; tools/mister_regress.py copies it to
+# zclick.py - a uinput mouse on the MiSTer (runs ON the MiSTer; tools/mister/mister_regress.py copies it to
 # /tmp/zreg/ and deletes it afterwards): an optional relative move (dx dy), then a left click.
 # Usage: zclick.py [options] [dx dy]
 #   dx dy         relative move in mickeys, in --steps steps of dx//steps, dy//steps each (default 10)

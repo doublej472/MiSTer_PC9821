@@ -1,4 +1,6 @@
-// The Altera `*_lcell_comb` atoms generic_lcell_comb (sys/pll_cfg/
+// Simulation models of the Altera `*_lcell_comb` atoms that generic_lcell_comb
+// (sys/pll_cfg/altera_pll_reconfig_core.v:2112 `module generic_lcell_comb`) selects between: a 6-input LUT whose
+// `lut_mask` is indexed {dataf, datae, datad, datac, datab, dataa}.
 module cyclonev_lcell_comb #(
 	parameter [63:0] lut_mask   = 64'hFFFF_FFFF_FFFF_FFFF,
 	parameter        dont_touch = "off"

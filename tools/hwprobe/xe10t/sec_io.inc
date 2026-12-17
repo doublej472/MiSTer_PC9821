@@ -19,7 +19,9 @@
  *     status, mode) 0x21 (DMA bank) 0x43B 0x43F 0x461 0x463 0x9A0 0xFAA (system);
  *   FDMODE-XE10.TXT: 0xBE (read once: FF); R10.TXT: 0x9A8 (read five times: 00);
  *   word reads: 0x5C (every capture: lib.inc artic_lo reads the ARTIC with `in ax, dx`) and
- *     0x188 (two byte cycles at 0x188/0x189 on the 8-bit OPNA; 0x189 read in PORTS.TXT).
+ *     0x188 (0x189 read in PORTS.TXT). On the Xe10 a word read at either costs one byte read,
+ *     not two: docs/probes/XE10T-XE10.TXT:380 `R IO R16_0188 ... art=254/255/255` against :328
+ *     `R IO R8_0188 ... art=254/255/256`, and :378 R16_005C against :288 R8_005C.
  * Left out, with the reason:
  *   the 0x4A0/0x4A1 alternation (ALT_) and the 16-bit read at 0x4A0 - never done on the
  *     machine, the prime suspect of the freeze;

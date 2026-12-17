@@ -10,22 +10,27 @@ a BEGIN:IO<port><mode>/END:IO<port><mode> section:
 
     WAIT5F  port=005F mode=W pit=03F2 base=00C3 artic=0001A2B3 bartic=00004567
 
-pit/base are the PIT mode-3 oscillator counts for the access and its interleaved
+    FDC90   port=0090 mode=R pit=... base=... artic=... bartic=... val=80
+
+pit/base are the raw PIT channel-0 counts for the access and its interleaved
 control (a register move); artic/bartic are the ARTIC-counter deltas for the same
-two windows. This script converts a port's excess over its control, as a fraction
-of the 0x005F write row's excess, into clk_sys and ns:
+two windows; val= (read rows of the current binary) is the byte one more read
+returned. This script states a port's excess over its control as a ratio to the
+0x005F write row's excess, scaled to 30:
 
-    clk_sys = 30 * (pit - base) / (WAIT5F pit - base)
-    ns      = 600 * (pit - base) / (WAIT5F pit - base)
+    clk30 = 30 * (pit - base) / (WAIT5F pit - base)
+    ns600 = 600 * (pit - base) / (WAIT5F pit - base)
 
-because 0x005F is the machine's documented 600 ns = 30 clk_sys I/O-wait port. No
-absolute time base is assumed: the run's own scale cancels. The ARTIC columns give
-a second, independent ratio (clk_a) from the same windows; a row where clk_sys and
-clk_a disagree is flagged, which is how a wrapped/tearing PIT window shows up.
+30 / 600 ns is the documented 0x005F figure at 50 MHz; the capture's own absolute
+anchor (abs_ns) is printed beside it, so clk30 is a ratio, not the clk_sys count
+io_access_cycles() returns at the build clock. The ARTIC columns give a second,
+independent ratio (clk_a) from the same windows; a row where clk30 and clk_a
+disagree is flagged, which is how a wrapped/tearing PIT window shows up.
 
-The clk_sys column for a port is the number pc9821_iobus.sv io_access_cycles()
-should return for that port's class. The RTL column prints the arm the class table
-carries today, so the diff is one line per port.
+The RTL / RTL_ns columns print what io_access_cycles() charges the port's arm,
+with its localparams evaluated at the build clock (z486_mister.sv CLOCK_RATE_HZ,
+which pc9821_system.sv passes as SYS_CLOCK_HZ); the EXPECTED_RTL contract is
+pinned at the module's default SYS_CLOCK_HZ.
 
 THE 0x5F ANCHOR'S xBASE CURRENCY: the ratio "quote only xBASE" refers to is the clk_sys
 column (the class's excess over its own paired control as a ratio to the WAIT5F
@@ -103,7 +108,7 @@ def xe10_class(port: int, mode: str) -> str:
     independently of the parser's arm structure: the net_ns of the Xe10's XE10T
     /IO rows (docs/probes/XE10T-XE10.TXT), which the RTL's comment lists row by
     row. The EGC file's EVEN-read class is charged as measured; its mechanism is
-    still unresolved (item 82)."""
+    still unresolved (todo/capture-pending/xe10-io-timing-egc.md)."""
     wr = mode == "W"
     if port & 0xFFF0 == 0x04A0:
         if wr:
@@ -153,6 +158,7 @@ class RtlTable:
     default: RtlArm
     top_clock_hz: int | None
     mode: str
+    path: Path = IOBUS_SV
 
     def arm_of(self, port: int) -> RtlArm:
         for arm in self.arms:
@@ -230,7 +236,7 @@ def _const_expr(expr: str, env: dict[str, int]) -> int:
 def _short_label(comment: str | None, fallback: str) -> str:
     """The arm's own trailing comment, cut to a column label."""
     if not comment:
-        return fallback
+        return " ".join(fallback.split())
     text = re.sub(r"//", "", comment).strip()
     text = re.sub(r"^(the|The)\s+", "", text)
     for cut in "(,.:":
@@ -371,10 +377,11 @@ def _parse_branch(branch: str, env: dict[str, int]
     return arms, default_arm
 
 
-def parse_io_access_cycles(path: Path = IOBUS_SV, mode: str = "fast") -> RtlTable:
+def parse_io_access_cycles(path: Path = IOBUS_SV, mode: str = "fast",
+                           sys_clock_hz: int | None = None) -> RtlTable:
     """io_access_cycles()'s arms and constants, read from the RTL source.
 
-    Parsed: SYS_CLOCK_HZ's default, every modeled localparam (the two firmware
+    Parsed: SYS_CLOCK_HZ's default (or `sys_clock_hz` when given), every modeled localparam (the two firmware
     floors, the Xe10 IO_NS_* class times and its CPU share), and the block arm and
     case arms of the branch I/O timing `mode` selects ("fast": `if (!xe10)`,
     "xe10": its else) - each arm's trailing comment as its label and its READ/WRITE
@@ -389,7 +396,8 @@ def parse_io_access_cycles(path: Path = IOBUS_SV, mode: str = "fast") -> RtlTabl
     m = re.search(r"parameter\s*(?:\[[^\]]*\]\s*)?SYS_CLOCK_HZ\s*=\s*([^,;)\n]+)", text)
     if not m:
         raise RtlParseError("SYS_CLOCK_HZ's default not found")
-    env["SYS_CLOCK_HZ"] = _const_expr(m.group(1), env)
+    env["SYS_CLOCK_HZ"] = (sys_clock_hz if sys_clock_hz is not None
+                           else _const_expr(m.group(1), env))
 
     consts: dict[str, str] = {
         n: e for n, e in re.findall(
@@ -431,7 +439,14 @@ def parse_io_access_cycles(path: Path = IOBUS_SV, mode: str = "fast") -> RtlTabl
 
     return RtlTable(env["SYS_CLOCK_HZ"],
                     {name: env[name] for name in sorted(modeled)},
-                    tuple(arms), default_arm, _top_clock_hz(TOP_SV), mode)
+                    tuple(arms), default_arm, _top_clock_hz(TOP_SV), mode, path)
+
+
+def priced(table: RtlTable | None) -> RtlTable | None:
+    """`table` re-evaluated at the build clock: the cycles the built core charges."""
+    if table is None or table.top_clock_hz is None or table.top_clock_hz == table.clock_hz:
+        return table
+    return parse_io_access_cycles(table.path, table.mode, table.top_clock_hz)
 
 
 try:
@@ -542,6 +557,7 @@ ROW_RE = re.compile(
     r"base=(?P<base>[0-9A-Fa-f]+)\s+"
     r"artic=(?P<artic>[0-9A-Fa-f]+)\s+"
     r"bartic=(?P<bartic>[0-9A-Fa-f]+)"
+    r"(?:\s+val=(?P<val>[0-9A-Fa-f]{2}))?"
 )
 
 
@@ -560,9 +576,17 @@ def parse_rows(lines: list[str]) -> list[dict]:
                     "base": int(d["base"], 16),
                     "artic": int(d["artic"], 16),
                     "bartic": int(d["bartic"], 16),
+                    "val": d["val"].upper() if d["val"] else None,
                 }
             )
     return rows
+
+
+def counts_per_tick(rows: list[dict]) -> float | None:
+    """The run's own PIT:ARTIC ratio over the base (control) windows: their summed raw
+    counts over their summed ticks."""
+    ticks = sum(r["bartic"] for r in rows)
+    return sum(r["base"] for r in rows) / ticks if ticks else None
 
 
 def excess(x: int, y: int) -> int:
@@ -628,12 +652,12 @@ def print_table(rows: list[dict], scale: int) -> None:
         )
     if w_ex <= 0:
         print("  (the anchor's PIT excess is not positive: read the ARTIC columns only)")
-    clock = ((RTL.clock_hz if RTL.mode == "xe10" else (RTL.top_clock_hz or RTL.clock_hz))
-             if RTL else 50_000_000)
+    built = priced(RTL)
+    clock = built.clock_hz if built else 50_000_000
     print(
         f"  {'port':5} {'md':2} {'label':8} {'pit':>6} {'base':>6} {'excess':>6} "
-        f"{'clk_sys':>7} {'ns':>6} {'clk_a':>7} {'abs_ns':>8} {'via':>3} "
-        f"{'RTL':>4} {'RTL_ns':>7} {'xRTL':>5} arm"
+        f"{'clk30':>7} {'ns600':>6} {'clk_a':>7} {'abs_ns':>8} {'via':>3} "
+        f"{'RTL':>4} {'RTL_ns':>7} {'xRTL':>5} val arm"
     )
     for r in sorted(rows, key=lambda r: (r["port"], r["mode"])):
         ex = excess(r["pit"], r["base"]) * scale
@@ -641,12 +665,12 @@ def print_table(rows: list[dict], scale: int) -> None:
         art = excess(r["artic"], r["bartic"])
         clk_a, _ = clk_and_ns(art, w_art)
         abs_ns, which = pick_ns(ex, art)
-        if RTL is not None:
-            cycles = RTL.cycles(r["port"], r["mode"] == "W")
-            price_ns = RTL.ns(cycles, clock)
+        if built is not None:
+            cycles = built.cycles(r["port"], r["mode"] == "W")
+            price_ns = built.ns(cycles, clock)
             rtl_s, rtl_ns_s = f"{cycles}", f"{price_ns:.0f}"
             ratio_s = f"{abs_ns / TM_N / price_ns:.1f}" if price_ns > 0 else "-"
-            rtl_arm = RTL.arm_of(r["port"]).label
+            rtl_arm = built.arm_of(r["port"]).label
         else:
             rtl_s, rtl_ns_s, ratio_s = "-", "-", "-"
             rtl_arm = f"RTL UNREADABLE ({RTL_ERROR})"
@@ -660,26 +684,28 @@ def print_table(rows: list[dict], scale: int) -> None:
         if clk is not None and clk_a is not None and max(clk, clk_a) > 0:
             if abs(clk - clk_a) / max(clk, clk_a) > 0.05:
                 flag = "  <-- PIT/ARTIC disagree beyond 5% (wrapped/torn PIT window? read clk_a)"
+        val_s = r.get("val")
         print(
             f"  {r['port']:04X}  {r['mode']:2} {r['label']:8} {r['pit']:6d} "
             f"{r['base']:6d} {ex:6d} {clk_s:>7} {ns_s:>6} {clk_a_s:>7} "
             f"{abs_ns / TM_N:>8.1f} {which:>3} {rtl_s:>4} {rtl_ns_s:>7} {ratio_s:>5} "
-            f"{rtl_arm}{flag}"
+            f"{val_s if val_s is not None else '--':>3} {rtl_arm}{flag}"
         )
     print(
-        f"  clk_sys is anchored so 0x005F = {WAIT_CLK} clk (the DOCUMENTED 600 ns).\n"
+        f"  clk30/ns600 scale the ratio to the WAIT5F row so 0x005F = {WAIT_CLK} (the"
+        " DOCUMENTED\n  600 ns at 50 MHz); they are ratios, not clk_sys at the build clock.\n"
         f"  RTL and RTL_ns are what src/pc9821/core/pc9821_iobus.sv io_access_cycles()\n"
         f"  prices TODAY in the {RTL.mode if RTL else 'fast'} I/O timing table (--io-timing),"
-        f" parsed from that function\n  at {clock / 1e6:.0f} MHz (Xe10: the iobus default clock,"
-        " whose classes are real times;\n  Fast: the profile's CLOCK_RATE_HZ, whose floors are"
-        " clk_sys counts); xRTL = abs_ns / RTL_ns.\n"
+        f" its localparams\n  evaluated at the build clock, {clock / 1e6:.0f} MHz;"
+        " xRTL = abs_ns / RTL_ns.\n"
+        "  val is the byte the port answered (read rows; -- where the row has none).\n"
         "  abs_ns is ABSOLUTE (device clocks, both columns refereed at 8 raw PIT counts per\n"
         "  ARTIC tick): per-access ns over the row's own control, comparable across runs.\n"
-        "  THE 0x5F ANCHOR'S xBASE CURRENCY: the ratio to quote from this table is the clk_sys column\n"
+        "  THE 0x5F ANCHOR'S xBASE CURRENCY: the ratio to quote from this table is the clk30 column\n"
         "  (the class's excess over its own paired control as a ratio to the WAIT5F anchor; the\n"
         "  run's own scale cancels) - \"quote only xBASE\" means this column, not the ns ones.\n"
         "  xRTL 10x on a Fast floor row is EXPECTED, not a decoder bug: Fast drops every class but\n"
-        "  the 8253 write to IO_MIN_HOLD deliberately (the OSD's I/O timing field, item 82;\n"
+        "  the 8253 write to IO_MIN_HOLD deliberately (the OSD's I/O timing field, todo/capture-pending/xe10-io-timing-egc.md;\n"
         "  Xe10 is the measured table).  What the column is for is making sure the RTL\n"
         "  figure you read is the one the FSM actually carries."
     )
@@ -691,9 +717,9 @@ def print_class_summary(rows: list[dict], scale: int = 1) -> None:
     The arms are the function's own (their labels come from its comments), so a
     port priced at the FSM floor groups under the floor and the summary cannot
     imply a class price the core no longer carries.  meas_ns/RTL_ns compares the two
-    in ns at the profile clock: a large ratio is item 82's stall-budget gap.  `scale` is
-    print_table's legacy x2 for halved-era PIT columns, applied the same way so meas_ns
-    stays equal to the per-row abs_ns column on a sub-tick anchor.
+    in ns at the profile clock: a large ratio is todo/capture-pending/xe10-io-timing-egc.md's
+    stall-budget gap.  `scale` is print_table's legacy x2 for halved-era PIT columns, applied the
+    same way so meas_ns stays equal to the per-row abs_ns column on a sub-tick anchor.
     """
     wait = next((r for r in rows if r["port"] == 0x005F and r["mode"] == "W"), None)
     if wait is None:
@@ -701,8 +727,8 @@ def print_class_summary(rows: list[dict], scale: int = 1) -> None:
     w_ex = excess(wait["pit"], wait["base"])
     if w_ex <= 0:
         return
-    clock = ((RTL.clock_hz if RTL.mode == "xe10" else (RTL.top_clock_hz or RTL.clock_hz))
-             if RTL else 50_000_000)
+    built = priced(RTL)
+    clock = built.clock_hz if built else 50_000_000
     anchor_ns = pick_ns(excess(wait["pit"], wait["base"]) * scale,
                         excess(wait["artic"], wait["bartic"]))[0] / TM_N
     groups: dict[tuple[str, str], list[tuple[int, str, float]]] = {}
@@ -712,7 +738,7 @@ def print_class_summary(rows: list[dict], scale: int = 1) -> None:
         clk, _ = clk_and_ns(excess(r["pit"], r["base"]), w_ex)
         if clk is None:
             continue
-        arm = RTL.arm_of(r["port"]) if RTL else None
+        arm = built.arm_of(r["port"]) if built else None
         groups.setdefault((arm.label if arm else "?", r["mode"]), []).append(
             (r["port"], r["mode"], clk))
     print(
@@ -722,8 +748,8 @@ def print_class_summary(rows: list[dict], scale: int = 1) -> None:
     for (arm_name, mode), entries in sorted(groups.items()):
         vals = [c for _, _, c in entries]
         wr = mode == "W"
-        cycles = RTL.cycles(entries[0][0], wr) if RTL else 0
-        price_ns = RTL.ns(cycles, clock) if RTL else float("nan")
+        cycles = built.cycles(entries[0][0], wr) if built else 0
+        price_ns = built.ns(cycles, clock) if built else float("nan")
         lo, med, hi = min(vals), statistics.median(vals), max(vals)
         meas_ns = med / WAIT_CLK * anchor_ns
         print(
@@ -737,7 +763,7 @@ def print_class_summary(rows: list[dict], scale: int = 1) -> None:
         f"  documented WAIT alone, so the two are not the same quantity; see docs/probes/IO.TXT).\n"
         "  RTL/RTL_ns is what io_access_cycles() prices that arm today at the profile\n"
         "  clock.  xRTL > 1 is the machine costing more than the core bills it - that gap\n"
-        "  IS item 82's stall-budget decision, and the FSM-floor change chose the floor\n"
+        "  IS todo/capture-pending/xe10-io-timing-egc.md's stall-budget decision, and the FSM-floor change chose the floor\n"
         "  deliberately, so a large xRTL on an FSM-floor arm is expected rather than a\n"
         "  defect.  Ports whose median is an outlier within their own arm are candidates\n"
         "  for their own arm."
@@ -746,22 +772,30 @@ def print_class_summary(rows: list[dict], scale: int = 1) -> None:
 
 def print_completeness(opens: list[str], closes: list[str]) -> None:
     """Was the run complete?  A hung section is the one whose BEGIN: has no END:;
-    a census port with no section was never reached.  The DONE trailer is checked
-    too, so a capture truncated after its last END: is not read as complete."""
-    closed = set(closes)
-    hung = [o for o in opens if o not in closed]
-    census = set(CENSUS)
+    a census port with no section was never reached.  io_tab measures some ports
+    twice (the FDC windows under both straps), so opens, closes and the census are
+    compared as counts per name: a second pass that hangs or is never reached is
+    reported even though its first pass closed."""
+    from collections import Counter
+    open_n, close_n = Counter(opens), Counter(closes)
+    hung = [f"{o} (pass {close_n[o] + 1})" if open_n[o] > 1 else o
+            for o in open_n if open_n[o] > close_n[o]]
+    census = list(CENSUS)
     if "FDCSTRAP" not in opens:
-        census -= FDCSTRAP_ROWS
-    census_names = {f"IO{p:04X}{m}" for p, m in census}
-    io_seen = {o for o in opens if o.startswith("IO")}
-    missing = sorted(census_names - io_seen)
-    extra = sorted(io_seen - census_names)
-    print(f"  BEGIN: markers: {len(opens)} ({len(io_seen)} IO-prefixed section(s) + "
-          f"{len(opens) - len(io_seen)} other); the census expects {len(census_names)} "
+        # the binary before the strap rows measured each remaining port once
+        census = list(dict.fromkeys(c for c in census if c not in FDCSTRAP_ROWS))
+    census_n = Counter(f"IO{p:04X}{m}" for p, m in census)
+    io_n = Counter({o: n for o, n in open_n.items() if o.startswith("IO")})
+    missing = sorted(f"{n} (x{census_n[n] - io_n[n]})" if census_n[n] - io_n[n] > 1 else n
+                     for n in census_n if census_n[n] > io_n[n])
+    extra = sorted(n for n in io_n if io_n[n] > census_n[n])
+    io_total = sum(io_n.values())
+    print(f"  BEGIN: markers: {len(opens)} ({io_total} IO-prefixed section(s) + "
+          f"{len(opens) - io_total} other); the census expects {sum(census_n.values())} "
           f"(io_tab entries)")
-    print(f"  IO-prefixed names matching the census: {len(io_seen - set(extra))}; "
-          f"not in the census: {len(extra)}")
+    print(f"  IO-prefixed sections matching the census: "
+          f"{sum(min(io_n[n], census_n[n]) for n in io_n)}; "
+          f"beyond the census: {sum(io_n[n] - census_n[n] for n in extra)}")
     if hung:
         print(f"  HUNG (BEGIN: with no END:): {', '.join(hung)}")
     if missing:
@@ -837,9 +871,24 @@ def decode(text: str) -> list[str]:
     else:
         print("  (no divisor line)")
 
+    for sec, label in (("FDCSTRAP", "0x00BE as found"),
+                       ("FDCRESTORE", "0x00BE read after the restore")):
+        m = re.search(r"=\s*([0-9A-Fa-f]{2})\s*$", "\n".join(found.get(sec, [])), re.M)
+        if m:
+            print(f"  {label} = {m.group(1).upper()}")
+
     rows: list[dict] = []
     for name, lines in found.items():
         rows.extend(parse_rows(lines))
+
+    per_tick = counts_per_tick(rows)
+    if per_tick is not None:
+        print(f"  PIT counts per ARTIC tick over the base rows = {per_tick * scale:.2f}")
+        if not 7.0 <= per_tick * scale <= 9.0:
+            print("  ** the PIT does not count 8 per ARTIC tick in this run (a mode-3"
+                  " channel steps\n     by two, Intel 8253 datasheet): the PIT columns"
+                  " and the 8:1 referee do not hold;\n     read abs_ns from the ARTIC"
+                  " columns and clk_a. **")
 
     print("\n== per-port access cost ==")
     print_table(rows, scale)

@@ -16,7 +16,7 @@ before it runs; DEL A:\\KIT3\\*.FLG starts the sequence again):
                                                         16-colour mode, the GDC blank in the line,
                                                         IDENTIFY DEVICE / PACKET task-file read-back
   S02  XE10Y /PKAB                           PKAB.TXT   the PEGC store A/B (three rounds)
-  S03  XE10Y /CELLS                          CELLS.TXT  item 151's class-table cells
+  S03  XE10Y /CELLS                          CELLS.TXT  todo/video/gvram-store-period.md's class-table cells
   S04  XE10Y /MISAL2 /RDLAT /REP 2           REP.TXT    both earlier kits' sections in one binary,
                                                         twice, interleaved (the /REP spread)
   S05  XE10CG3 /CG                           CG.TXT     the CG window, read-only (XE10CFG with

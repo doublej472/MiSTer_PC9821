@@ -1,5 +1,5 @@
 /* sec_opna3.inc - /OPNA3 (opt-in, outside /ALL): the YM2608's rhythm registers written back to
- * back, the way MDRV2 writes them.
+ * back.
  *
  * WHY. Touhou 1's music driver (MDRV2 3.4F) sets the six rhythm instrument levels at song
  * start back to back, each write behind one BUSY poll: poll 0x188 bit 7, select, data, next
@@ -12,9 +12,19 @@
  * rhythm_setreg applies every 0x18-0x1D write at once) and ymfm (adpcm_a_engine::write stores
  * every register) keep every write. Which the real chip does depends on how long it holds
  * BUSY after a level write; /OPNA2 measured BUSY only after FM/SSG/rhythm 0x10/0x11 writes,
- * one write at a time. This section records, raw, BUSY after each of MDRV2's back-to-back
- * level writes, and (with /LISTEN only) plays the bass drum so an ear can tell whether the
- * first of six back-to-back level writes survived. Nothing is interpreted on the machine.
+ * one write at a time. This section records, raw, BUSY after each of six back-to-back level
+ * writes (MDRV2's values), and (with /LISTEN only) plays the bass drum so an ear can tell
+ * whether the first of six back-to-back level writes survived. Nothing is interpreted on the
+ * machine.
+ *
+ * THE BURST (B2B rows, PHASES 2 and 3) is not MDRV2's write sequence. It polls BUSY once, then
+ * per write: select, O3_SD5F `out 5Fh`, data, and the status read at once until bit 7 reads
+ * clear. That first read comes before the data write's BUSY has risen in 176 of the 384 writes
+ * (docs/probes/XE10T-XE10-OPNA3.TXT B2B_RHYLVL/B2B_RHYKEY: each of the 150 such writes that is
+ * not a trial's last is followed by a write that waits 14-19 polls, ending 70-76 PIT counts
+ * after the earlier write's stamp, an isolated write's full BUSY), so the next select
+ * and data go in while the previous write is still busy. MDRV2 3.4F waits 28 `out 5Fh` between select and data and one after the data
+ * (docs/dev/pc9821-port-status.md), so its poll sees the BUSY; PHASE 4 writes that way.
  *
  * Every row runs on 0x188 with the 86 board's extension open (0xA460 bit 0 set; NP2kai
  * cbus/board86.c extendchannel dumps the rhythm `rhythm_setreg(..., 0x10, 0xff)` when it is
@@ -23,9 +33,9 @@
  * 1. BUSY_RHY18 (128 trials): one level write 0x18 <- 00 (pan off: silent) at the swept
  *    phase delay (i * 37) mod 128 `out 5Fh`, exactly as /OPNA2's BUSY_RHY10: a T row, a
  *    histogram (i=H) and the first 32 raw trials (sec_opna2.inc o2_busy).
- * 2. B2B_RHYLVL (32 trials): MDRV2's six level writes 0x18..0x1D <- DF DE DF DA DF DD back to
+ * 2. B2B_RHYLVL (32 trials): MDRV2's six level values 0x18..0x1D <- DF DE DF DA DF DD back to
  *    back: one BUSY poll before the first select, then per write select, data, and the status
- *    polled until bit 7 clears (that poll is the next write's BUSY poll, as in MDRV2). Each
+ *    polled until bit 7 reads clear (that poll is the next write's BUSY poll). Each
  *    trial starts after (i * 37) mod 128 `out 5Fh`. Per write: the polls of the wait after the
  *    data write, its PIT time (stamped between the select and the data write, as /OPNA2) and
  *    `dd`, the PIT time from the previous data write's stamp (the write spacing). Level writes
@@ -34,7 +44,7 @@
  * 3. B2B_RHYKEY (32 trials): the same with six key writes 0x10 <- BF 01 BF 08 BF 3F (dump/key
  *    pairs) after the six levels are set to 00 (pan off, written one at a time): keyed drums
  *    are routed to neither output, so they are silent.
- * 4. /LISTEN only (audible, about 14 s): 0x11 <- 36 (MDRV2's REIMU value), then three phases,
+ * 4. /LISTEN only (audible, about 19 s): 0x11 <- 36 (MDRV2's REIMU value), then four phases,
  *    each labelled on the screen, each keying the bass drum alone (0x10 <- 01, 200 ms, dump
  *    0x10 <- 81, 50 ms) 8 times, starting 50 ms after its level writes (so a level word still
  *    pending at the last write has been taken by the first key), with a 2 s pause after it:
@@ -45,9 +55,12 @@
  *                       (BUSY polls only);
  *      PHASE 3 B2B-REV  all six <- C0 slowly, then 0x1D..0x19 <- C0 back to back and
  *                       0x18 <- DF LAST.
- *    A row per phase logs the polls and PIT times of its level writes. If phase 2 is as loud
- *    as phase 1, the chip keeps every back-to-back level write; if phase 2 is quiet and phase
- *    3 loud, it holds one pending level word as jt12 does.
+ *      PHASE 4 MDRV2    as phase 2, each write with MDRV2 3.4F's waits: 28 `out 5Fh`
+ *                       between select and data, one after the data, then the BUSY poll.
+ *    A row per phase logs the polls and PIT times of its level writes. Phases 2 and 3 write
+ *    inside the previous write's BUSY (THE BURST above): if phase 2 is as loud as phase 1, the
+ *    chip keeps every level write even then; if phase 2 is quiet and phase 3 loud, it holds
+ *    one pending level word as jt12 does. Phase 4 is the answer for MDRV2's own sequence.
  * 5. /SWEEP only (instead of 1-4; audible, about 45 s for all 20 steps): 0x11 <- 36, then per
  *    step 0x18 <- DF, a set gap, 0x19 <- C0, and 4 bass-drum hits; the screen names each step
  *    and its measured gap before its hits, and the ear finds the shortest gap at which the
@@ -81,6 +94,7 @@
  * waits 28 `out 5Fh` there. Binaries before this constant (no `sd5f=` on the STATE line)
  * wrote the SWEEP pair's data one access after its select, and lost the select. */
     .equ O3_SD5F,  1
+    .equ O3_MDSD,  28                   /* MDRV2 3.4F's `out 5Fh` between select and data */
 
 tc_opna3:   .asciz "OPNA 0x188/0x18A rhythm 10 11 18-1D (silent values; /LISTEN: bass drum keyed 24 times, 0x11=36; /SWEEP: 4 per step), 0xA460 bit 0, 0x5F (gap)"
 n_opna3r:   .asciz "OPNA3_REGS"
@@ -90,6 +104,7 @@ tg_b2brk:   .asciz "B2B_RHYKEY"
 tg_lslow:   .asciz "LISTEN_SLOW"
 tg_lb2b:    .asciz "LISTEN_B2B"
 tg_lrev:    .asciz "LISTEN_B2B_REV"
+tg_lmdrv:   .asciz "LISTEN_MDRV"
 k_w:        .asciz "w"
 k_reg:      .asciz "reg"
 k_dd:       .asciz "dd"
@@ -98,10 +113,11 @@ k_regs:     .asciz "regs"
 k_slow:     .asciz "slow"
 k_keys:     .asciz "keys"
 k_writes:   .asciz "writes"
-con_lhead:  .asciz "\r\nOPNA3 LISTEN: three phases of 8 bass-drum hits. Compare phase 2 with phase 1.\r\n"
+con_lhead:  .asciz "\r\nOPNA3 LISTEN: four phases of 8 bass-drum hits. Compare phases 2 and 4 with phase 1.\r\n"
 con_l1:     .asciz "PHASE 1 SLOW (levels written 200 us apart)\r\n"
 con_l2:     .asciz "PHASE 2 B2B (levels back to back, bass drum first)\r\n"
 con_l3:     .asciz "PHASE 3 B2B-REV (levels back to back, bass drum last)\r\n"
+con_l4:     .asciz "PHASE 4 MDRV2 (as phase 2 with MDRV2's waits, bass drum first)\r\n"
 
 o3_rhy18:
     O2C "BUSY_RHY18",  0x18, 0x00, 1
@@ -136,8 +152,8 @@ o3_spin:
     ret
 
 /* o3_burst: SI = six-word write list, DI = first array index, CX = phase-delay `out 5Fh`
- * count, [o3_slow] = 1 for a 200 us wait after each write's BUSY wait. MDRV2's sequence:
- * one BUSY poll, then per write select, O3_SD5F `out 5Fh`, data, and the status polled until
+ * count, [o3_slow] = 1 for a 200 us wait after each write's BUSY wait. One BUSY poll, then
+ * per write select, [o3_sd] `out 5Fh`, data, [o3_post] `out 5Fh`, and the status polled until
  * bit 7 clears.
  * Per write k (index DI + k): O3_POLL = the polls, O3_PIT = PIT counts from the stamp
  * before the data write to the clear read, O3_DD = PIT counts from the previous write's
@@ -155,8 +171,8 @@ o3_burst:
 3:  lodsw                               /* AL = register, AH = data */
     out     dx, al                      /* the select */
     mov     bl, ah
-    mov     cx, O3_SD5F
-11: out     0x5F, al                    /* select-to-data spacing (O3_SD5F) */
+    movzx   cx, byte ptr [o3_sd]
+11: out     0x5F, al                    /* select-to-data spacing ([o3_sd]) */
     loop    11b
     call    pit_read
     mov     word ptr [o3_t0], ax
@@ -164,7 +180,11 @@ o3_burst:
     mov     al, bl
     out     dx, al                      /* the data write */
     sub     dx, 2
-    xor     cx, cx
+    movzx   cx, byte ptr [o3_post]
+    jcxz    12f
+13: out     0x5F, al                    /* data-to-poll spacing ([o3_post]) */
+    loop    13b
+12: xor     cx, cx
 4:  in      al, dx
     inc     cx
     test    al, 0x80
@@ -1469,6 +1489,15 @@ sec_opna3:
     mov     dx, offset con_l3
     mov     al, 0
     call    o3_phase
+    mov     byte ptr [o3_sd], O3_MDSD
+    mov     byte ptr [o3_post], 1
+    mov     si, offset o3_fwd
+    mov     bx, offset tg_lmdrv
+    mov     dx, offset con_l4
+    mov     al, 0
+    call    o3_phase
+    mov     byte ptr [o3_sd], O3_SD5F
+    mov     byte ptr [o3_post], 0
 o3_exit:
     call    sec_disarm
     cmp     byte ptr [o3_ran], 0
@@ -1497,6 +1526,8 @@ o3_prev:    .word 0
 o3_lst:     .word 0
 o3_st:      .byte 0
 o3_slow:    .byte 0
+o3_sd:      .byte O3_SD5F
+o3_post:    .byte 0
 o3_wd:      .byte 0
 o3_ran:     .byte 0
     .p2align 1

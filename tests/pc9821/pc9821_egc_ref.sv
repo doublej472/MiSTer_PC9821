@@ -639,7 +639,7 @@ module pc9821_egc_ref;
           mask2 = mask2 & srcmask;
           if ((r_fgbg & 16'h6000) == 16'h2000) begin
             for (integer p = 0; p < 4; p = p + 1) dqw[p] = bgc[p];
-          end else if ((r_fgbg & 16'h6000) == 16'h4000) begin
+          end else if ((r_fgbg & 16'h4000) == 16'h4000) begin   // 0x6000 too, machine over NP2kai: XAUTO2-XE10-GVST.TXT:65 (G11)
             for (integer p = 0; p < 4; p = p + 1) dqw[p] = fgc[p];
           end else begin
             for (integer p = 0; p < 4; p = p + 1) dqw[p] = patreg[p];
@@ -654,6 +654,12 @@ module pc9821_egc_ref;
     end
   endtask
 
+  function automatic [15:0] aligned_word(input integer page, input integer plane, input [14:0] off);
+    begin
+      aligned_word = {mem[plane][page][(off | 15'd1) & 15'h7FFF], mem[plane][page][off & 15'h7FFE]};
+    end
+  endfunction
+
   // memegc.c egc_readbyte/writebyte/readword/writeword
   task automatic write8(input integer page, input integer plane, input [14:0] off, input [7:0] value);
     integer ext;
@@ -661,9 +667,10 @@ module pc9821_egc_ref;
     reg [7:0] old;
     begin
       ext = off & 1;
+      // A byte access loads the whole aligned word (docs/probes/XAUTO2-XE10-GVST.TXT:31, :33); NP2kai loads one byte.
       if ((r_ope & 16'h0300) == 16'h0200)
         for (p = 0; p < 4; p = p + 1)
-          patreg[p][8*ext +: 8] = mem[p][page][off & 15'h7FFF];
+          patreg[p] = aligned_word(page, p, off);
       egc_opeb({page, 8'd0, off}, value);
       if (mask2[8*ext +: 8] != 8'h00)
         for (p = 0; p < 4; p = p + 1)
@@ -713,9 +720,9 @@ module pc9821_egc_ref;
       if ((r_ope & 16'h0300) == 16'h0100) begin
         if ((r_ope & 16'h2000) != 0)
           for (p = 0; p < 4; p = p + 1)
-            patreg[p][8*ext +: 8] = mem[p][page][off & 15'h7FFF];
+            patreg[p] = aligned_word(page, p, off);
         else
-          patreg[pl][8*ext +: 8] = mem[pl][page][off & 15'h7FFF];
+          patreg[pl] = aligned_word(page, pl, off);
       end
       if ((r_ope & 16'h2000) == 0) begin
         if ((r_ope & 16'h0400) == 0) dout = sft_q[pl][8*ext +: 8];

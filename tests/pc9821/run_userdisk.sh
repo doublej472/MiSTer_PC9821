@@ -29,7 +29,7 @@ LATE_MOUNT=${USERDISK_LATE_MOUNT:-0}
 
 # The I/O timing variant (USERDISK_IO=xe10): the same source built with -DIO_XE10, which
 # ties the tier's pc9821_system io_timing_xe10 input high - the OSD's I/O timing field at
-# Xe10, the machine's measured access TIMES (docs/probes/XE10T-XE10.TXT /IO). On the card it is
+# Xe10, the machine's measured access TIMES (docs/probes/XE10T-XE10.TXT /IO).
 IO_VARIANT=${USERDISK_IO:-fast}
 IO_DEFINE=()
 VARIANT_SUFFIX=""
@@ -59,9 +59,10 @@ if [[ -n $VARIANT_SUFFIX ]]; then
   mkdir -p "$RUN_DIR"
 fi
 
-#   PC98_PACK   the pack. Defaults to build/pc98pack.bin, which is where
-# through port 0x043F and then execute what 0xF8000 shows (BANK4@0x253E/0x2551
-# select bank 3/4, BANK6@0x5308 writes 0xE2 and copies 0x21F8 words out of the
+#   PC98_PACK   the pack. Defaults to build/pc98pack.bin.
+# The ITF and main BIOS select the banks through port 0x043F and then execute what 0xF8000 shows
+# (BANK4@0x253E/0x2551 select bank 3/4, BANK6@0x5308 writes 0xE2 and copies 0x21F8 words out of the
+# window), so a pack built without them hands the guest 0xFF where its own code should be.
 PACK=${PC98_PACK:-build/pc98pack.bin}
 if [[ ! -f "$PACK" ]] && [[ $COMPILE_ONLY == 1 ]]; then
   echo "note: compile-only, and no pack at $PACK: not needed to elaborate the tier" >&2
@@ -88,7 +89,7 @@ DUMPS=${PC98_DUMPS:-${PC98_BANKS:-}}
 if [[ -n "$DUMPS" ]] && [[ -f "$PACK" ]] && [[ -f "$PACK_MEM" ]]; then
   rhythm_args=()
   if [[ -n "${PC98_RHYTHM:-}" ]]; then rhythm_args=(--rhythm "$PC98_RHYTHM"); fi
-  python3 tools/check_pack.py \
+  python3 tools/images/check_pack.py \
     --pack "$PACK" \
     --mem "$PACK_MEM" \
     --itf "$DUMPS/BANK4.BIN" \
@@ -137,7 +138,7 @@ PY
   echo "$KEY" > "$MEMKEY"
 fi
 
-for hex in ucode.hex pla_entry_rom.hex pla_group_entry.hex; do
+for hex in ucode.hex dispatch_op.hex dispatch_grp.hex; do
   ln -sfn "$ROOT/src/z486/$hex" "$RUN_DIR/$hex"
 done
 

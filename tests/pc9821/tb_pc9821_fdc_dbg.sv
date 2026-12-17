@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The FDC's own diagnostics reach the stall record's storage fields end to end: FST packs {IRQ, DRQ, st[2:0], x_st[2:0]} and reads 0x00 after reset, 0x08 mid-parameter, 0x01 waiting on the media's answer, 0x42 with a sector byte waiting on the DMA engine and 0x98 in the result phase with the interrupt raised; FCM carries the command byte's {MT, opcode}; FRS carries {res0, res1, res2, exec_st0} and reads the missing-sector error7 answer 40040000 (ST0 IC0 with ST1 ND, NP2kai readsector fdc.c:417-427); and FCH names the sector in flight {C, H, R, N} from the command's parameters 1..4, so a capture says where a floppy transfer stopped and why it stopped.
+// The FDC's own diagnostics reach the stall record's storage fields end to end: FST packs {IRQ, DRQ, st[2:0], x_st[2:0]} and reads 0x00 after reset, 0x08 mid-parameter, 0x01 waiting on the media's answer, 0x42 with a sector byte waiting on the DMA engine and 0x98 in the result phase with the interrupt raised; FCM carries the command byte's {MT, opcode}; FRS carries {res0, res1, res2, exec_st0} and reads the missing-sector error7 answer 40040000 (ST0 IC0 with ST1 ND, NP2kai readsector fdc.c:498-508); and FCH names the sector in flight {C, H, R, N} from the command's parameters 1..4, so a capture says where a floppy transfer stopped and why it stopped.
 
 
 module tb_pc9821_fdc_dbg;
@@ -221,7 +221,7 @@ module tb_pc9821_fdc_dbg;
     snap;
     expect_field(FST_DIG0, 2, 32'h00, "DOR reset: both FSMs idle");
 
-    // NP2kai readsector :417-427 / fdcsend_error7 :98-119: error7 {ST0 = 0x40, ST1 = ND = 0x04, ST2 = 0}.
+    // NP2kai readsector :498-508 / fdcsend_error7 :98-119: error7 {ST0 = 0x40, ST1 = ND = 0x04, ST2 = 0}.
     wr8(3'd1, 8'h06);
     read_data_params;
     media_err = 1;

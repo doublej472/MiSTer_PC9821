@@ -21,19 +21,32 @@
  *
  * IRQ0 is the special case: it has no acking access, so its section masks IRQ0
  * and polls the master IRR bit 0 for a 1->0 transition (the STEELGUN idiom),
- * counting transitions. PITOUT is its control - it reads the PIT channel-0 OUT
- * pin back (the 8254 read-back status bit 7) and counts ITS transitions, so the
- * IRQ0 result is interpretable: PIT out toggling and IRR bit0 never falling is a
- * real HOLD; a static OUT means the timer was not running and the row is void.
- * PITCH0 is the second timer case (NP2kai io/pit.c:378/471 clears the request on
- * a channel-0 write).
+ * counting transitions. When channel 0 is not in mode 3 as found, the section
+ * first programs it to mode 3, divisor 0x1000 (pit_reprog = 01 in the IRQ0IN
+ * row). Its control is the PIT channel-0 OUT pin (the 8254 read-back status bit
+ * 7), sampled INSIDE the same poll loop, in the mode the loop runs in: OUT
+ * toggling and IRR bit0 never falling is a real HOLD; a static OUT voids the
+ * row. PITOUT samples OUT in the as-found mode, before any reprogramming. All
+ * poll counters are 32-bit. PITCH0 is the second timer case (NP2kai
+ * io/pit.c:378/471 clears the request on a channel-0 write); it runs after the
+ * IRQ0 section's restore, so its starting state is the one that restore leaves.
+ *
+ * The acked IRR is read right after the acking access. IRQ9 prints the ack's
+ * status byte and the 0x0432 bank in an IRQ9DET row, with the IRR read again
+ * after the data drain and the bank restore. IRQ12 first resets both OPNA timer
+ * flags and waits for the slave IRR bit 4 to clear (the pre-arm IRR is in its
+ * IRQ12DET row), and reads the post-ack IRR again after a wait of at least
+ * 100 us, past the YM2608's IRQ drop 12.21 us after the 0x27 reset write
+ * (docs/probes/XE10T-XE10-OPNA2.TXT).
  *
  * SAFETY: read-first; the as-found master/slave IMRs, the 0x0432 bank byte and
- * the PIT channel-0 count are saved and restored (the PIT is only ever sent the
- * READ-BACK command 0xC2 and the stateless latch command 0x00 - its mode and
- * divisor are never changed), and the restore is printed. The OPNA timers are
- * left stopped with both flags cleared. No disk write, no vector write, no
- * memory write. Every spin is bounded.
+ * the calendar rate are saved and restored, and the restore is printed. PIT
+ * channel 0: when IRQ0 reprograms it, it is written back with its as-found
+ * mode/RL/BCD and the count latched before the change; the 8253 cannot read
+ * back the reload value the BIOS loaded, so that is not restored. The OPNA timers
+ * are left stopped with both flags cleared. The IRQ1 prompt goes to stderr
+ * (INT 21h AH=40h, handle 2) before the line is masked. No disk write, no vector
+ * write, no memory write. Every spin is bounded.
  */
 
     .code16
@@ -157,10 +170,12 @@ sec_pitout:
     mov     al, [pit_stat]
     and     al, 0x80
     mov     bl, al                 /* prev OUT */
-    mov     word ptr [out_lo], 0
-    mov     word ptr [out_hi], 0
-    mov     word ptr [out_fall], 0
-    mov     word ptr [out_rise], 0
+    xor     eax, eax
+    mov     [out_lo], eax
+    mov     [out_hi], eax
+    mov     [out_fall], eax
+    mov     [out_rise], eax
+    mov     al, bl
     mov     bp, 0x0004
 po_outer:
     mov     cx, 0xFFFF
@@ -170,16 +185,16 @@ po_inner:
     and     al, 0x80
     cmp     al, 0
     jne     po_high
-    inc     word ptr [out_lo]
+    inc     dword ptr [out_lo]
     cmp     bl, 0x80
     jne     po_next
-    inc     word ptr [out_fall]
+    inc     dword ptr [out_fall]
     jmp     po_next
 po_high:
-    inc     word ptr [out_hi]
+    inc     dword ptr [out_hi]
     cmp     bl, 0
     jne     po_next
-    inc     word ptr [out_rise]
+    inc     dword ptr [out_rise]
 po_next:
     mov     bl, al
     loop    po_inner
@@ -193,20 +208,20 @@ po_next:
     call    puthex8
     mov     dl, ' '
     call    putc
-    mov     ax, [out_lo]
-    call    putdec16
+    mov     eax, [out_lo]
+    call    putdec32
     mov     dl, ' '
     call    putc
-    mov     ax, [out_hi]
-    call    putdec16
+    mov     eax, [out_hi]
+    call    putdec32
     mov     dl, ' '
     call    putc
-    mov     ax, [out_fall]
-    call    putdec16
+    mov     eax, [out_fall]
+    call    putdec32
     mov     dl, ' '
     call    putc
-    mov     ax, [out_rise]
-    call    putdec16
+    mov     eax, [out_rise]
+    call    putdec32
     call    putnl
     mov     dx, offset msg_end_pitout
     call    puts
@@ -262,6 +277,7 @@ sec_irq0:
      * The as-found mode/RL/BCD and count are written back afterwards. */
     call    pit_status_count
     mov     al, [pit_stat]
+    mov     [pit_found], al
     and     al, 0x0E
     cmp     al, 0x06                /* mode 3 = bits3:1 == 011 */
     je      irq0_ready
@@ -281,13 +297,21 @@ irq0_ready:
     or      al, 0x01                /* mask IRQ0 */
     out     dx, al
 
+    call    pit_status
+    mov     al, [pit_stat]
+    mov     [pit_eff], al
+    and     al, 0x80
+    mov     bh, al                  /* prev OUT */
     call    pic_irr_m
     and     al, 0x01
-    mov     bl, al                  /* prev */
-    mov     word ptr [n_lo], 0
-    mov     word ptr [n_hi], 0
-    mov     word ptr [n_fall], 0
-    mov     word ptr [n_rise], 0
+    mov     bl, al                  /* prev IRR bit 0 */
+    xor     eax, eax
+    mov     [n_lo], eax
+    mov     [n_hi], eax
+    mov     [n_fall], eax
+    mov     [n_rise], eax
+    mov     [n_ofall], eax
+    mov     [n_orise], eax
 
     mov     bp, 0x0020              /* outer x 65535 polls */
 irq0_outer:
@@ -297,18 +321,31 @@ irq0_inner:
     and     al, 0x01
     cmp     al, 0
     jne     irq0_high
-    inc     word ptr [n_lo]
+    inc     dword ptr [n_lo]
     cmp     bl, 1
     jne     irq0_next
-    inc     word ptr [n_fall]
+    inc     dword ptr [n_fall]
     jmp     irq0_next
 irq0_high:
-    inc     word ptr [n_hi]
+    inc     dword ptr [n_hi]
     cmp     bl, 0
     jne     irq0_next
-    inc     word ptr [n_rise]
+    inc     dword ptr [n_rise]
 irq0_next:
     mov     bl, al
+    call    pit_status
+    mov     al, [pit_stat]
+    and     al, 0x80
+    cmp     al, bh
+    je      irq0_onext
+    test    al, al
+    jz      irq0_ofall
+    inc     dword ptr [n_orise]
+    jmp     irq0_onext
+irq0_ofall:
+    inc     dword ptr [n_ofall]
+irq0_onext:
+    mov     bh, al
     loop    irq0_inner
     dec     bp
     jnz     irq0_outer
@@ -333,24 +370,41 @@ irq0_no_restore:
 
     mov     dx, offset msg_irq0_row
     call    puts
-    mov     al, [pit_stat]
+    mov     al, [pit_found]
     call    puthex8
     mov     dl, ' '
     call    putc
-    mov     ax, [n_lo]
-    call    putdec16
+    mov     eax, [n_lo]
+    call    putdec32
     mov     dl, ' '
     call    putc
-    mov     ax, [n_hi]
-    call    putdec16
+    mov     eax, [n_hi]
+    call    putdec32
     mov     dl, ' '
     call    putc
-    mov     ax, [n_fall]
-    call    putdec16
+    mov     eax, [n_fall]
+    call    putdec32
     mov     dl, ' '
     call    putc
-    mov     ax, [n_rise]
-    call    putdec16
+    mov     eax, [n_rise]
+    call    putdec32
+    call    putnl
+    mov     dx, offset msg_irq0in_row
+    call    puts
+    mov     al, [pit_eff]
+    call    puthex8
+    mov     dl, ' '
+    call    putc
+    mov     al, [pit_reprog]
+    call    puthex8
+    mov     dl, ' '
+    call    putc
+    mov     eax, [n_ofall]
+    call    putdec32
+    mov     dl, ' '
+    call    putc
+    mov     eax, [n_orise]
+    call    putdec32
     call    putnl
     mov     dx, offset msg_end_irq0
     call    puts
@@ -411,18 +465,18 @@ p0_have:
 sec_irq1:
     mov     dx, offset msg_begin_irq1
     call    puts
+    /* the prompt, on the console (stderr is not redirected by `>`) and in the
+     * capture, before the line is masked */
+    mov     dx, offset msg_irq1_prompt
+    call    puts_con
+    mov     dx, offset msg_irq1_prompt
+    call    puts
     cli
     mov     word ptr [tgt_port], MPIC_CMD
     mov     byte ptr [tgt_bit], 0x02
     mov     byte ptr [tgt_m_imr], 0xFD       /* only IRQ1 clear */
     mov     byte ptr [tgt_s_imr], 0xFF
     call    begin_test
-    /* the prompt goes to the SCREEN as well as stdout, so it is visible when
-     * the capture is redirected to IRQWD.TXT */
-    mov     dx, offset msg_irq1_prompt
-    call    puts_bios
-    mov     dx, offset msg_irq1_prompt
-    call    puts
     call    spin_latch
     mov     byte ptr [trig_ok], 0
     jc      irq1_ack
@@ -482,7 +536,10 @@ irq9_ack:
     mov     dx, 0x064E
     in      al, dx
     mov     [ata_st], al
-    test    al, 0x08                         /* DRQ: drain the block, bounded */
+    call    pic_irr_tgt
+    mov     [post_irr], al
+    mov     byte ptr [post_early], 1
+    test    byte ptr [ata_st], 0x08          /* DRQ: drain the block, bounded */
     jz      irq9_done
     mov     dx, 0x0640
     mov     cx, 256
@@ -498,11 +555,26 @@ irq9_done:
     mov     dx, 0x0432
     mov     al, [bank_save]
     out     dx, al
+    call    pic_irr_tgt
+    mov     [post2_irr], al
     call    end_test
 
     mov     dx, offset msg_row9
     call    puts
     call    put_row
+    mov     dx, offset msg_row9det
+    call    puts
+    mov     al, [ata_st]
+    call    puthex8
+    mov     dl, ' '
+    call    putc
+    mov     al, [bank_save]
+    call    puthex8
+    mov     dl, ' '
+    call    putc
+    mov     al, [post2_irr]
+    call    puthex8
+    call    putnl
     mov     dx, offset msg_end_irq9
     call    puts
     ret
@@ -519,6 +591,23 @@ sec_irq12:
     mov     byte ptr [tgt_m_imr], 0x7F
     mov     byte ptr [tgt_s_imr], 0xEF       /* only IRQ12 clear */
     call    begin_test
+
+    /* both timer flags reset and stopped first, then a bounded wait for the
+     * slave IRR bit 4 to clear, so the latch below is a fresh Timer B request */
+    mov     dx, 0x0188
+    mov     al, 0x27
+    out     dx, al
+    mov     dx, 0x018A
+    mov     al, 0x30
+    out     dx, al
+    mov     cx, 0x4000
+irq12_pre:
+    call    pic_irr_tgt
+    test    al, 0x10
+    jz      irq12_pre_ok
+    loop    irq12_pre
+irq12_pre_ok:
+    mov     [prearm_irr], al
 
     /* Timer B: period 0x26 <- 0, then 0x27 <- 0x2A (run B + IRQ enable + clear) */
     mov     dx, 0x0188
@@ -547,11 +636,37 @@ irq12_ack:
     mov     dx, 0x018A
     mov     al, 0x30                         /* stop both, clear both flags */
     out     dx, al
+    call    pic_irr_tgt
+    mov     [post2_irr], al                  /* right after the reset write */
+    /* >= 100 us on the ARTIC counter (005C, the documented 307200 Hz: 33 ticks span
+     * more than 32 = 104 us), bounded */
+    push    bx
+    mov     dx, 0x005C
+    in      ax, dx
+    mov     bx, ax
+    mov     cx, 0xFFFF
+irq12_wait:
+    in      ax, dx
+    sub     ax, bx
+    cmp     ax, 33
+    jae     irq12_waited
+    loop    irq12_wait
+irq12_waited:
+    pop     bx
 irq12_done:
     call    end_test
     mov     dx, offset msg_row12
     call    puts
     call    put_row
+    mov     dx, offset msg_row12det
+    call    puts
+    mov     al, [prearm_irr]
+    call    puthex8
+    mov     dl, ' '
+    call    putc
+    mov     al, [post2_irr]
+    call    puthex8
+    call    putnl
     mov     dx, offset msg_end_irq12
     call    puts
     ret
@@ -609,22 +724,22 @@ sec_verdict:
 
     mov     dx, offset msg_v_pitout
     call    puts
-    mov     ax, [out_fall]
-    call    putdec16
+    mov     eax, [out_fall]
+    call    putdec32
     mov     dl, ' '
     call    putc
-    mov     ax, [out_rise]
-    call    putdec16
+    mov     eax, [out_rise]
+    call    putdec32
     call    putnl
 
     mov     dx, offset msg_v_irq0
     call    puts
-    mov     ax, [n_fall]
-    call    putdec16
+    mov     eax, [n_fall]
+    call    putdec32
     mov     dl, ' '
     call    putc
-    mov     ax, [n_rise]
-    call    putdec16
+    mov     eax, [n_rise]
+    call    putdec32
     call    putnl
 
     mov     dx, offset msg_v_pitch0
@@ -715,18 +830,24 @@ begin_test:
     out     dx, al
     mov     byte ptr [latched], 0
     mov     byte ptr [post_irr], 0
+    mov     byte ptr [post_early], 0
+    mov     byte ptr [post2_irr], 0
     pop     dx
     pop     ax
     ret
 
-/* end_test: post-ack IRR, then restore both IMRs. The caller's section ends with
+/* end_test: post-ack IRR (unless the section read it already: post_early), then
+ * restore both IMRs. The caller's section ends with
  * sti, at which point a still-latched request is delivered to the device's real
  * handler (which does the device ack) exactly as it would to any guest. */
 end_test:
     push    ax
     push    dx
+    cmp     byte ptr [post_early], 0
+    jne     et_have
     call    pic_irr_tgt
     mov     [post_irr], al
+et_have:
     mov     dx, MPIC_IMR
     mov     al, [m_imr_save]
     out     dx, al
@@ -849,24 +970,27 @@ puts:
     pop     ax
     ret
 
-/* puts_bios: DX = '$'-terminated string, printed to the SCREEN via INT 10h
- * AH=0Eh (so a redirected stdout still shows the prompt). */
-puts_bios:
+/* puts_con: DX = '$'-terminated string, written to handle 2 (stderr) with
+ * INT 21h AH=40h, so it reaches the console while stdout goes to the file. */
+puts_con:
     push    ax
     push    bx
+    push    cx
     push    si
     mov     si, dx
-pb_loop:
-    mov     al, [si]
-    cmp     al, '$'
-    je      pb_done
-    mov     ah, 0x0E
-    mov     bx, 0x0007
-    int     0x10
+    xor     cx, cx
+pc_len:
+    cmp     byte ptr [si], '$'
+    je      pc_write
     inc     si
-    jmp     pb_loop
-pb_done:
+    inc     cx
+    jmp     pc_len
+pc_write:
+    mov     ah, 0x40
+    mov     bx, 2
+    int     0x21
     pop     si
+    pop     cx
     pop     bx
     pop     ax
     ret
@@ -906,6 +1030,31 @@ phd_out:
     call    putc
     ret
 
+putdec32:                       /* EAX */
+    push    eax
+    push    ebx
+    push    cx
+    push    edx
+    mov     ebx, 10
+    xor     cx, cx
+pd32_div:
+    xor     edx, edx
+    div     ebx
+    push    dx
+    inc     cx
+    test    eax, eax
+    jnz     pd32_div
+pd32_out:
+    pop     dx
+    add     dl, '0'
+    call    putc
+    loop    pd32_out
+    pop     edx
+    pop     cx
+    pop     ebx
+    pop     eax
+    ret
+
 putdec16:                       /* AX */
     push    ax
     push    bx
@@ -941,7 +1090,8 @@ msg_banner:
     .ascii "  machine HOLDS the request (edge latch); bit CLEAR = it WITHDRAWS it.\r\n"
     .ascii "  Nothing is delivered and no vector is touched. IRQ0's row is the\r\n"
     .ascii "  1->0 transition count on the master IRR while masked (the STEELGUN\r\n"
-    .ascii "  idiom); PITOUT is its control (the PIT ch0 OUT pin, read back).\r\n$"
+    .ascii "  idiom); IRQ0IN is its control (the PIT ch0 OUT pin, read back in the\r\n"
+    .ascii "  same loop).\r\n$"
 
 msg_begin_state: .ascii "BEGIN:STATE\r\n$"
 msg_state_m:     .ascii "  master IMR IRR ISR = $"
@@ -952,17 +1102,19 @@ msg_begin_pitout: .ascii "BEGIN:PITOUT\r\n$"
 msg_pitout_row:   .ascii "  PITOUT ch0_status lo hi falls rises = $"
 msg_end_pitout:
     .ascii "END:PITOUT\r\n"
-    .ascii "  falls/rises > 0 = the PIT channel-0 OUT pin is toggling, so the\r\n"
-    .ascii "  IRQ0 row below is interpretable. Static OUT = the timer was not\r\n"
-    .ascii "  running and the IRQ0 row is void. ch0_status bit7 is the OUT pin\r\n"
-    .ascii "  and bits3:1 are the mode (3 = square wave).\r\n$"
+    .ascii "  PITOUT samples the channel-0 OUT pin in the AS-FOUND mode. ch0_status\r\n"
+    .ascii "  bit7 is the OUT pin and bits3:1 are the mode (3 = square wave). The\r\n"
+    .ascii "  IRQ0 row's own control is IRQ0IN, sampled in the mode its loop ran in.\r\n$"
 
 msg_begin_irq0:  .ascii "BEGIN:IRQ0\r\n$"
 msg_irq0_row:    .ascii "  IRQ0 masked poll ch0_status lo hi falls rises = $"
+msg_irq0in_row:  .ascii "  IRQ0IN loop_status reprog out_falls out_rises = $"
 msg_end_irq0:
     .ascii "END:IRQ0\r\n"
-    .ascii "  falls>0 = the machine clears the masked IRQ0 request as the PIT runs;\r\n"
-    .ascii "  falls=0 with PITOUT toggling = the request latches and is HELD.\r\n$"
+    .ascii "  ch0_status is as found; loop_status is the mode the loop ran in, and\r\n"
+    .ascii "  reprog=01 means the probe set mode 3 for it. falls>0 = the machine\r\n"
+    .ascii "  clears the masked IRQ0 request as the PIT runs; falls=0 with the\r\n"
+    .ascii "  in-loop OUT toggling = the request latches and is HELD.\r\n$"
 
 msg_begin_pitch0: .ascii "BEGIN:PITCH0\r\n$"
 msg_pitch0_row:   .ascii "  PITCH0 IRR before ch0-write after = $"
@@ -979,10 +1131,12 @@ msg_end_irq1:     .ascii "END:IRQ1\r\n$"
 
 msg_begin_irq9:  .ascii "BEGIN:IRQ9\r\n$"
 msg_row9:         .ascii "  IRQ9  IDE 0x64E ack$"
+msg_row9det:      .ascii "  IRQ9DET ack_status bank_before after_drain_bank_irr = $"
 msg_end_irq9:     .ascii "END:IRQ9\r\n$"
 
 msg_begin_irq12: .ascii "BEGIN:IRQ12\r\n$"
 msg_row12:        .ascii "  IRQ12 OPNA reg 0x27 ack$"
+msg_row12det:     .ascii "  IRQ12DET prearm_irr at_reset_irr = $"
 msg_end_irq12:    .ascii "END:IRQ12\r\n$"
 
 msg_begin_irq15: .ascii "BEGIN:IRQ15\r\n$"
@@ -999,10 +1153,10 @@ msg_v_irq0:   .ascii "  IRQ0 falls/rises=$"
 msg_v_pitch0: .ascii "  PITCH0 before/after bit0=$"
 msg_end_verdict:
     .ascii "END:VERDICT\r\n"
-    .ascii "  Decode: PITOUT falls/rises>0 -> the PIT toggles. IRQ0 falls>0 -> the\r\n"
-    .ascii "  machine clears the masked timer (adopt the timer clear); falls=0 with\r\n"
-    .ascii "  PITOUT toggling -> HOLD. PITCH0 after=0 -> clear. IRQ1/9/12/15: the\r\n"
-    .ascii "  postack_irr bit set -> HOLD, clear -> WITHDRAW.\r\n$"
+    .ascii "  Decode: IRQ0 falls>0 -> the machine clears the masked timer; falls=0\r\n"
+    .ascii "  with the IRQ0IN OUT toggling -> HOLD. PITCH0 after=0 -> clear.\r\n"
+    .ascii "  IRQ1/9/12/15: the postack_irr bit set -> HOLD, clear -> WITHDRAW;\r\n"
+    .ascii "  IRQ12 is void when its prearm_irr still has bit 4 set.\r\n$"
 
 msg_begin_restore: .ascii "BEGIN:RESTORE\r\n$"
 msg_restore_m:     .ascii "  master IMR as-found $"
@@ -1011,7 +1165,9 @@ msg_arrow:         .ascii " -> now $"
 msg_end_restore:
     .ascii "END:RESTORE\r\n"
     .ascii "  No interrupt vector was written. The OPNA timers are left stopped\r\n"
-    .ascii "  with both flags cleared. The PIT was never reprogrammed.\r\n$"
+    .ascii "  with both flags cleared. PIT channel 0, when IRQ0IN reprog=01, was\r\n"
+    .ascii "  written back with its as-found mode and the count latched before the\r\n"
+    .ascii "  change, not the BIOS's reload value (the 8253 cannot read it back).\r\n$"
 
 msg_done: .ascii "END:IRQWD\r\n$"
 
@@ -1040,19 +1196,26 @@ pit_stat:     .byte 0
 pit_cl:       .byte 0
 pit_ch:       .byte 0
 pit_reprog:   .byte 0
+pit_found:    .byte 0
+pit_eff:      .byte 0
+post_early:   .byte 0
+post2_irr:    .byte 0
+prearm_irr:   .byte 0
 p0_pre:       .byte 0
 p0_post:      .byte 0
 ata_st:       .byte 0
 cal_rate:     .byte 0
 
-n_lo:         .word 0
-n_hi:         .word 0
-n_fall:       .word 0
-n_rise:       .word 0
+n_lo:         .long 0
+n_hi:         .long 0
+n_fall:       .long 0
+n_rise:       .long 0
+n_ofall:      .long 0
+n_orise:      .long 0
 
-out_lo:       .word 0
-out_hi:       .word 0
-out_fall:     .word 0
-out_rise:     .word 0
+out_lo:       .long 0
+out_hi:       .long 0
+out_fall:     .long 0
+out_rise:     .long 0
 
 drain_buf:    .space 512

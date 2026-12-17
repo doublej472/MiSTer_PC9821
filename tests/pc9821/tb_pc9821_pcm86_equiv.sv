@@ -1,5 +1,5 @@
 // ==== WHAT THIS PROVES ====
-// The 86-PCM block's area rewrite (the IRQ threshold held as an 8-bit count plus a ceiling flag, the 0xA466 volume leaving the block as its attenuation nibble for the board's join instead of a multiply, the SDRAM write FIFO's entries as unreset memory, the buffer address concatenated under the 32 KiB-aligned base instead of added, and the read request's don't-care write data left alone) is cycle-for-cycle identical to the pre-rewrite block (pc9821_pcm86_ref.sv, the two modules as of 3b134fe4): over a random mix of 0xA466/0xA468/0xA46A/0xA46C writes (buffer resets, every rate and format, thresholds including 0xFF, byte bursts that fill the write FIFO) against a random-latency SDRAM, the read data whenever the address is one of the block's seven ports 0xA462-0xA46E (the decode the system reads it under) and, on every clock, the write wait, the interrupt, the DAC words (the reference's held frame while playing, before its volume multiply), the attenuation nibble (the complement of the reference's vol5), the logical count and the SDRAM request (valid, write, byte enable, burst count, and the address and write data whenever they are meaningful) match. The 0xA46A DAC control's Xe10 read-back and its taking of a low-nibble-F write (tb_pc9821_pcm86, docs/probes/XAUTO2-XE10-PCMK.TXT DACRB) are the one intended difference: the reference's 0xA46A read is compared through (v | 80) & F7, and a DAC-control write with a low nibble of F is driven as E.
+// The 86-PCM block's area rewrite (the IRQ threshold held as an 8-bit count plus a ceiling flag, the 0xA466 volume leaving the block as its attenuation nibble for the board's join instead of a multiply, the SDRAM write FIFO's entries as unreset memory, the buffer address concatenated under the 32 KiB-aligned base instead of added, and the read request's don't-care write data left alone) is cycle-for-cycle identical to the pre-rewrite block (pc9821_pcm86_ref.sv, the two modules as of 3b134fe4; its 0xA466 bits 7:5 read through the Xe10's per-flag, per-format lag after a 0xA46C write, docs/probes/XUNI-XE10-PCMST.TXT LATG): over a random mix of 0xA466/0xA468/0xA46A/0xA46C writes (buffer resets, every rate and format, thresholds including 0xFF, byte bursts that fill the write FIFO) against a random-latency SDRAM, the read data whenever the address is one of the block's seven ports 0xA462-0xA46E (the decode the system reads it under) and, on every clock, the write wait, the interrupt, the DAC words (the reference's held frame while playing, before its volume multiply), the attenuation nibble (the complement of the reference's vol5), the logical count and the SDRAM request (valid, write, byte enable, burst count, and the address and write data whenever they are meaningful) match. The 0xA46A DAC control's Xe10 read-back, its taking of a low-nibble-F write (tb_pc9821_pcm86, docs/probes/XAUTO2-XE10-PCMK.TXT DACRB) and its bit-0 mute (tb_pc9821_pcm86_dacmute, docs/probes/XAUTO2-XE10-AUDFMT.TXT) are the intended differences: the reference's 0xA46A read is compared through (v | 80) & F7, a DAC-control write with a low nibble of F is driven as E, and the reference's DAC words are compared as 0 while its DAC control's bit 0 is set.
 // ==== DUT ====
 // ==== CHECKS ====
 // ==== VERDICT ====
@@ -64,8 +64,8 @@ module tb_pc9821_pcm86_equiv;
   wire        d_rw, r_rw, d_ww, r_ww, d_irq, r_irq;
   wire signed [15:0] d_sl, r_sl, d_sr, r_sr;
   wire        [3:0]  d_att;
-  wire signed [15:0] r_wl = ref0.fifo[7] ? ref0.hold_l : 16'sd0;
-  wire signed [15:0] r_wr = ref0.fifo[7] ? ref0.hold_r : 16'sd0;
+  wire signed [15:0] r_wl = (ref0.fifo[7] && !ref0.dactrl[0]) ? ref0.hold_l : 16'sd0;
+  wire signed [15:0] r_wr = (ref0.fifo[7] && !ref0.dactrl[0]) ? ref0.hold_r : 16'sd0;
   wire [15:0] d_cnt, r_cnt;
   wire        d_v, r_v, d_rdy, r_rdy, d_w, r_w, d_resp, r_resp;
   wire [31:0] d_a, r_a, d_din, r_din, d_dq, r_dq;
@@ -102,8 +102,39 @@ module tb_pc9821_pcm86_equiv;
     end
   endtask
 
+  // 0xA466 bits 7:5: the reference's flags, each held after a 0xA46C write for its Xe10 window (full
+  // and bit 5 by format, 90/300/510 ns for 1/2/4-byte frames, empty 300 ns) and settled at once by a
+  // FIFO reset (docs/probes/XUNI-XE10-PCMST.TXT LATG).
+  localparam integer LAG_F1 = ((SYS_CLOCK_HZ / 1000) *  90 + 500_000) / 1_000_000;
+  localparam integer LAG_F2 = ((SYS_CLOCK_HZ / 1000) * 300 + 500_000) / 1_000_000;
+  localparam integer LAG_F4 = ((SYS_CLOCK_HZ / 1000) * 510 + 500_000) / 1_000_000;
+  localparam integer LAG_E  = ((SYS_CLOCK_HZ / 1000) * 300 + 500_000) / 1_000_000;
+  wire       r_wr_data = io_wr && (io_addr[3:1] == 3'b110);
+  reg  [2:0] r_st_q = 3'b010;
+  integer    r_age = 255;
+  wire integer r_lag_full = (ref0.nbytes == 3'd1) ? LAG_F1 : (ref0.nbytes == 3'd4) ? LAG_F4 : LAG_F2;
+  always @(posedge clk) begin
+    if (reset) begin
+      r_st_q <= 3'b010; r_age <= 255;
+    end else begin
+      if (r_wr_data) begin
+        r_age  <= 0;
+        r_st_q <= {ref0.buf_full, ref0.buf_empty, ref0.ovf_seen};
+      end else if (ref0.buf_rst)    r_age <= 255;
+      else if (r_age != 255)    r_age <= r_age + 1;
+      if (r_age >= r_lag_full) begin
+        r_st_q[2] <= ref0.buf_full;
+        r_st_q[0] <= ref0.ovf_seen;
+      end
+      if (r_age >= LAG_E)
+        r_st_q[1] <= ref0.buf_empty;
+      if (ref0.buf_rst)
+        r_st_q <= 3'b010;
+    end
+  end
   // 0xA46A: the reference's read through the Xe10's (v | 80) & F7 (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB).
-  wire [7:0] r_dout_x = (io_addr == 16'hA46A) ? ((r_dout | 8'h80) & 8'hF7) : r_dout;
+  wire [7:0] r_dout_x = (io_addr == 16'hA46A) ? ((r_dout | 8'h80) & 8'hF7) :
+                        (io_addr == 16'hA466) ? {r_st_q, r_dout[4:0]} : r_dout;
 
   wire pcm_cs = (io_addr == 16'hA462) || (io_addr == 16'hA464) || (io_addr == 16'hA466) ||
                 (io_addr == 16'hA468) || (io_addr == 16'hA46A) || (io_addr == 16'hA46C) ||

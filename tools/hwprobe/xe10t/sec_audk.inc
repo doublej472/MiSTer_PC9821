@@ -60,14 +60,19 @@
  * Rows: `X ENVF <tag> t= on= off= end= [m2= m3=] a460=` (on/off: the key-on and key-off;
  * 4294967295: none; m2/m3 marks where a segment sets them; a460: 0xA460 read at its end).
  *
- * BEEP (K9.14). An FM reference (BREF), then for bank A (0x8F1F = 80) and bank B (0x8F1F = C0)
- * each low nibble 0-F of 0x871E (bits 7:4 kept as found): the write, its read-back, the beeper on
- * for 0.7 s at PIT channel 1's 2 kHz count, off, the as-found byte written back and read. Bits
- * 3:2 are the volume in NP2kai io/dipsw.c (`set = (value >> 2) & 0x03`). The beeper is switched
- * by the BIOS (INT 18h AH=17h on, 18h off: NP2kai bios/bios18.c writes 0x37 <- 06 / 07); this
- * program never writes 0x37. Then PIT channel 1 (0x3FDF <- 76, 0x3FDB) divisors 0100-FFFF at the
- * as-found volume, 0.7 s each, and the reference again.
- * Rows: `X BEEP Av|Bv t= on= off= wr= rb= back=`, `X BEEP Pdddd t= on= off= div=`.
+ * BEEP (K9.14). An FM reference (BREF), then the Q row: the beeper on for 0.7 s at PIT channel
+ * 1's 2 kHz count through 0x37 <- 06 and off through 0x37 <- 07 directly (the writes NP2kai
+ * bios/bios18.c makes for INT 18h AH=17h/18h), 0x871E as found. Then for bank A (0x8F1F = 80)
+ * and bank B (0x8F1F = C0) each low nibble 0-F of 0x871E (bits 7:4 kept as found): the write,
+ * its read-back, the beeper on for 0.7 s, off, the as-found byte written back and read. Bits
+ * 3:2 are the volume in NP2kai io/dipsw.c (`set = (value >> 2) & 0x03`). These rows switch the
+ * beeper through the BIOS (INT 18h AH=17h on, 18h off). Then PIT channel 1 (0x3FDF <- 76,
+ * 0x3FDB) divisors 0100-FFFF at the as-found volume, 0.7 s each, and the reference again. Every
+ * row reads system port C (0x35; bit 3 the buzzer, 0 = on: NP2kai sound/beepc.c
+ * `buz = (sysport.c & 8)?0:1`) after the on and after the off, so a row whose beeper never
+ * sounded shows it.
+ * Rows: `X BEEP Q|Av|Bv t= on= off= c35on= c35off= [wr= rb= back=]`,
+ * `X BEEP Pdddd t= on= off= c35on= c35off= div=`.
  *
  * SAFETY. No disk access but the capture; no prompt, no key. IRQ 12 is masked in the slave IMR
  * for every section and put back from its read-back. Every source is silenced between segments
@@ -1766,21 +1771,37 @@ bp_def:
     mov     ax, 998
 1:  ret
 
-/* bp_tone: the beeper on for BP_ON ticks; [bp_t] = the row start, bp_on/bp_off set */
+/* bp_tone: the beeper on for BP_ON ticks; [bp_t] = the row start, bp_on/bp_off set; system
+ * port C (0x35) read after the on and after the off into bp_c35. [bp_dir] 0: through the BIOS
+ * (INT 18h AH=17h/18h), 1: 0x37 <- 06 / 07 directly (the writes NP2kai bios/bios18.c makes). */
 bp_tone:
     call    au_kick
     call    au_now
     mov     dword ptr [bp_t], eax
+    mov     al, 0x06
     mov     ah, 0x17
-    int     0x18
+    call    bp_sw
+    in      al, 0x35
+    mov     byte ptr [bp_c35], al
     call    au_now
     mov     dword ptr [bp_on], eax
     add     eax, BP_ON
     call    au_until
+    mov     al, 0x07
     mov     ah, 0x18
-    int     0x18
+    call    bp_sw
+    in      al, 0x35
+    mov     byte ptr [bp_c35 + 1], al
     call    au_now
     mov     dword ptr [bp_off], eax
+    ret
+/* bp_sw: AH = the INT 18h function, AL = the 0x37 byte; [bp_dir] picks the path */
+bp_sw:
+    cmp     byte ptr [bp_dir], 0
+    jne     1f
+    int     0x18
+    ret
+1:  out     0x37, al
     ret
 
 /* bp_vrow: one 0x871E row: CL = the low nibble, [bp_bank] 0 A / 1 B */
@@ -1855,7 +1876,13 @@ bp_rowt:
     call    au_rel
     mov     eax, dword ptr [bp_off]
     mov     si, offset au_k_off
-    jmp     au_rel
+    call    au_rel
+    PS      " c35on="
+    mov     al, byte ptr [bp_c35]
+    call    out_x2
+    PS      " c35off="
+    mov     al, byte ptr [bp_c35 + 1]
+    jmp     out_x2
 
 sec_beep:
     mov     si, offset nm_beep
@@ -1903,6 +1930,16 @@ sec_beep:
     mov     byte ptr [bp_pitw], 1
     call    bp_def
     call    bp_pit
+    /* Q: the beeper through 0x37 directly, 0x871E as found */
+    mov     byte ptr [bp_dir], 1
+    call    bp_tone
+    mov     byte ptr [bp_dir], 0
+    mov     word ptr [bp_tag], 'Q'
+    call    bp_rowt
+    call    out_nl
+    mov     eax, dword ptr [bp_off]
+    add     eax, BP_GAP
+    call    au_until
     mov     byte ptr [bp_bank], 0
 1:  xor     cl, cl
 2:  call    bp_vrow
@@ -2077,6 +2114,8 @@ bp_rb:      .byte 0
 bp_back:    .byte 0
 bp_dirty:   .byte 0
 bp_pitw:    .byte 0
+bp_dir:     .byte 0
+bp_c35:     .byte 0, 0
 bp_tag:     .space 8
     .p2align 1
 pf_buf:     .space 256

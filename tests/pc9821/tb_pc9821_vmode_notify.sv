@@ -45,10 +45,10 @@ module tb_pc9821_vmode_notify;
     .clk_sys(clk_sys), .ce(ce),
     .r_in(hx[7:0]), .g_in(vy[7:0]), .b_in(8'd0), .hs_in(r_hs), .vs_in(r_vs), .de_in(r_de),
     .dbl_on(1'b0),
-    .clk_vid(clk_vid), .vclk_31(vclk_31), .vid_rst(busy),
+    .clk_vid(clk_vid), .vclk_31(vclk_31), .vclk_15(1'b0), .vid_rst(busy),
     .clk_video(), .ce_out(ce_out),
     .r_out(r_out), .g_out(g_out), .b_out(b_out), .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out),
-    .dbl_active(dbl_active), .vmode_31(vmode_31), .fifo_ev(fifo_ev)
+    .dbl_active(dbl_active), .il_active(), .il_field(), .vmode_31(vmode_31), .fifo_ev(fifo_ev)
   );
 
   // sys/sys_top.v:1716 `sync_fix sync_v(clk_vid, vs_emu, vs_fix)` makes the syncs active high; the core's are active low.

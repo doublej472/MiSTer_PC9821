@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_MOUSE_SYSTEM: the bus mouse's periodic interrupt reaches the slave 8259 as IRQ13 through pc9821_system's own wiring: with the mouse's INT# cleared by the guest's 0x7FDF bit-reset write (0x08) the slave PIC's IR5 input rises once per mouse interval, (SYS_CLOCK_HZ/120) at 0xBFDB timing 0 (NP2kai io/mouseif.c mouseint and mouseif_obfdb; the 120 Hz base qemu and MAME agree on), while no other slave input moves with it; and with INT# set again (0x7FDF 0x09) the line stays quiet for two intervals - so a pc9821_system that drops the mouse's line or moves it to another slave input fails here, not only in tools/check_wiring.py.
+// TB_PC9821_MOUSE_SYSTEM: the bus mouse's periodic interrupt reaches the slave 8259 as IRQ13 through pc9821_system's own wiring: with the mouse's INT# cleared by the guest's 0x7FDF bit-reset write (0x08) the slave PIC's IR5 input rises once per mouse interval, (SYS_CLOCK_HZ/120) at 0xBFDB timing 0 (NP2kai io/mouseif.c mouseint and mouseif_obfdb; the 120 Hz base qemu and MAME agree on), while no other slave input moves with it; and with INT# set again (0x7FDF 0x09) the line stays quiet for two intervals - so a pc9821_system that drops the mouse's line or moves it to another slave input fails here, not only in tools/check/check_wiring.py.
 // ==== DUT ====
 
 `default_nettype none

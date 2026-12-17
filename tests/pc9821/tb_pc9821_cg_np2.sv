@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The character generator's class table and page mapping are swept against NP2kai's own decoder -- io/cgrom.c cgwindowset (:11-53) for the 0xA4000 window and cgrom_ia9 (:189-226) for port 0xA9 -- over every one-byte code and a two-byte set that crosses each class boundary, using a font image that TAGS each byte with the class and row it came from, so the byte a read returns names the class and page the RTL chose; every agreement is asserted and every divergence is printed with its exact code, page and the NP2kai rule it breaks; The 20 configuration cells (the software-DIP record at store 0x810..0x81D and the six CPU/size cells) are a SANCTIONED divergence from NP2kai's writable-fontrom model (a deliberate requirement): NP2kai's cgwindowset/cgrom_ia9 answer a tagged store there, while the machine's battery-backed cells survive writes - the Xa7C9W runtime capture holds the record intact after its boot's stage-1A KANJI wipe (qemu-pc98 roms/pc98bios/memsw.inc), a machine capture that outranks the software reference - and the core models that as a static read-only view with a transient write-through read echo. A sweep read of one of those cells must answer the configuration byte captured after the tagged load (the transient read echo, cleared at the `out 0xF0` re-POST), and that check replaces the class check there; the cell VALUES are pinned against the dumps in tb_pc9821_cg_read_path. the window's only gate is the 0xA4000 address decode (port 0x53E is a read-only strap and the window-0 bank cannot move a 0xA4000 access), and the 16x16 JIS fetch is pinned to its FONT.ROM block (0x7C20 for code 0x4109, 0xCC20 for 0x2110). The decoder's class is overridden in two places: a one-byte code 0x09-0x0B reads the ANK class through port 0xA9, as the Xe10 does (docs/probes/XE10CG3-XE10-CG.TXT:731 `CGX 0009 P20=0461 P00=0461`, :875 and :923 alike), where NP2kai reads its zeroed slot; and a two-byte code in rows 0x5D-0x7F, past FONT.ROM's last row 0x5C, reads 0x00 through both, NP2kai's zeroed fontrom there (font/fontv98.c copies rows to 0x5C).
+// The character generator's class table and page mapping are swept against NP2kai's own decoder -- io/cgrom.c cgwindowset (:11-53) for the 0xA4000 window and cgrom_ia9 (:189-226) for port 0xA9 -- over every one-byte code and a two-byte set that crosses each class boundary, using a font image that TAGS each byte with the class and row it came from, so the byte a read returns names the class and page the RTL chose; every agreement is asserted and every divergence is printed with its exact code, page and the NP2kai rule it breaks; The 20 configuration cells (the software-DIP record at store 0x810..0x81D and the six CPU/size cells) are a SANCTIONED divergence from NP2kai's writable-fontrom model (a deliberate requirement): NP2kai's cgwindowset/cgrom_ia9 answer a tagged store there, while the machine's battery-backed cells survive writes - the Xa7C9W runtime capture holds the record intact after its boot's stage-1A KANJI wipe (qemu-pc98 roms/pc98bios/memsw.inc), a machine capture that outranks the software reference - and the core models that as a static read-only view with a transient write-through read echo. A sweep read of one of those cells must answer the configuration byte captured after the tagged load (the transient read echo, cleared at the `out 0xF0` re-POST), and that check replaces the class check there; the cell VALUES are pinned against the dumps in tb_pc9821_cg_read_path. the window's only gate is the 0xA4000 address decode (port 0x53E is a read-only strap and the window-0 bank cannot move a 0xA4000 access), and the 16x16 JIS fetch is pinned to its FONT.ROM block (0x7C20 for code 0x4109, 0xCC20 for 0x2110). The decoder's class is overridden in two places: a one-byte code 0x09-0x0B reads the ANK class through port 0xA9, as the Xe10 does (docs/probes/XE10CG3-XE10-CG-USERCG.TXT:729 `CGX 0009 P20=0461 P00=0461`, :873 and :921 alike), where NP2kai reads its zeroed slot; and a two-byte code in rows 0x5D-0x7F, past FONT.ROM's last row 0x5C, reads 0x00 through both, NP2kai's zeroed fontrom there (font/fontv98.c copies rows to 0x5C).
 
 `default_nettype none
 
@@ -194,7 +194,7 @@ module tb_pc9821_cg_np2;
 
   integer errors = 0;
   integer findings = 0;
-  integer i, k, l, r, w;
+  integer i, k, l, r, w, oc;
   reg [7:0] value;
   reg [7:0] store_before;
   reg [7:0] cfg_expect [0:19];
@@ -247,7 +247,7 @@ module tb_pc9821_cg_np2;
       if ((t >= 8'h09) && (t < 8'h0c) && (code[15:8] != 8'h00)) begin
         // The ver0.78 branch is the FULL low byte tested FIRST (cgrom.c:197). For a ONE-byte code NP2kai
         // reads a zeroed slot (font/font.c:145-151); the Xe10 reads the ANK glyph, the capture's override
-        // (docs/probes/XE10CG3-XE10-CG.TXT:731 `CGX 0009 P20=0461 P00=0461 ... W00O=0461`).
+        // (docs/probes/XE10CG3-XE10-CG-USERCG.TXT:729 `CGX 0009 P20=0461 P00=0461 ... W00O=0461`).
         np2_port = !lr ? C_JISL : C_DUMMY;
       end else if (code[15:8] != 8'h00) begin
         if ((c7 == 7'h56) || (c7 == 7'h57)) np2_port = C_STORE;
@@ -515,13 +515,11 @@ module tb_pc9821_cg_np2;
     capture_cfg_cells;
 
     // ---- the class sweep vs NP2kai.
-    check_code(16'h0000); check_code(16'h0001); check_code(16'h0008);
-    check_code(16'h0009); check_code(16'h000A); check_code(16'h000B);
-    check_code(16'h000C); check_code(16'h000F); check_code(16'h0010);
-    check_code(16'h0041); check_code(16'h0055); check_code(16'h0056);
-    check_code(16'h0057); check_code(16'h0058); check_code(16'h005F);
-    check_code(16'h0060); check_code(16'h007F); check_code(16'h0089);
-    check_code(16'h008A); check_code(16'h008B); check_code(16'h00FF);
+    for (oc = 0; oc < 256; oc = oc + 1) begin
+      check_code({8'h00, oc[7:0]});
+      check_port({8'h00, oc[7:0]}, 1'b0, 16);
+      check_port({8'h00, oc[7:0]}, 1'b1, 31);
+    end
     for (i = 0; i < 5; i = i + 1) begin
       case (i)
         0: begin check_code(16'h1009); check_code(16'h100A); check_code(16'h100B);

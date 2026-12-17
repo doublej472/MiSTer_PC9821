@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_ASPECT: the OSD "Aspect ratio" field reaches video_freak with square dots: with pc9821_aspect fed the picture video_freak receives, "Original" (option 0) gives ARX:ARY equal in ratio to 640 : the displayed lines - 640:400 (16:10) for a 640x400 picture (the 24 kHz 848 x 440 raster, which is also the 200-line mode's raster, and the 31 kHz 800 x 449 one) and for the analog doubler's 640x800 copy of it, 640:480 (4:3) for a 640x480 picture, 640:448 for a 640x448 picture and 640:200 for a 200-row raster (NEC display sheets: PC-KD854 d077 640x400 表示面積 240*150; PC-KD1522 d059 400 lines 260*163, 480 lines 260*195; PC-KD871 d087 200/400 lines 240*150 - square dots in every mode), including a 480-line frame whose last line ends on the very pixel enable VS rises on; the shape moves only within two clocks of a VS rising edge, one frame cut short (a relock flush) does not flip it, and frames with no DE line or more lines than 12 bits hold keep the previous shape; options 1-3 stay 3:0, 1:0 and 2:0 in every mode; power-up is 640:400; and through the framework's own video_freak (1920x1080 HDMI) Scale 0 passes the ratio through, while V-Integer, Narrower and Wider HV-Integer give 1280x800 for 400 lines, 1280x960 for 480 lines and 1280x896 for 448 lines, the exact 2x of square dots. FAIL-FIRST: the previous 480-line threshold rule gives 640x448 the 16:10 shape, so Original is 16:10 instead of 640:448, V-Integer gives 1433x896 and Wider HV-Integer 1920x896.
+// TB_PC9821_ASPECT: the OSD "Aspect ratio" field reaches video_freak with square dots: with pc9821_aspect fed the picture video_freak receives, "Original" (option 0) gives ARX:ARY equal in ratio to 640 : the displayed lines - 640:400 (16:10) for a 640x400 picture (the 24 kHz 848 x 440 raster, which is also the 200-line mode's raster, and the 31 kHz 800 x 449 one), 640:480 (4:3) for a 640x480 picture, 640:448 for a 640x448 picture, 640:480 for an interlaced picture of 240-line fields whose VS rises once every two fields (pc9821_hdmi_ce's vs_frame: two fields make the 480-line frame) and 640:200 for a 200-row raster (NEC display sheets: PC-KD854 d077 640x400 表示面積 240*150; PC-KD1522 d059 400 lines 260*163, 480 lines 260*195; PC-KD871 d087 200/400 lines 240*150 - square dots in every mode), including a 480-line frame whose last line ends on the very pixel enable VS rises on; the shape moves only within two clocks of a VS rising edge, one frame cut short (a relock flush) does not flip it, and frames with no DE line or more lines than 12 bits hold keep the previous shape; options 1-3 stay 3:0, 1:0 and 2:0 in every mode; power-up is 640:400; and through the framework's own video_freak (1920x1080 HDMI) Scale 0 passes the ratio through, while V-Integer, Narrower and Wider HV-Integer give 1280x800 for 400 lines, 1280x960 for 480 lines and 1280x896 for 448 lines, the exact 2x of square dots. FAIL-FIRST: the previous 480-line threshold rule gives 640x448 the 16:10 shape, so Original is 16:10 instead of 640:448, V-Integer gives 1433x896 and Wider HV-Integer 1920x896.
 //
 // THE EXPECTED VALUES are square dots, never read out of the DUT: NEC's display sheets give the
 // 640x400 area as 240*150 (d077, d087) or 260*163 (d059) and the 640x480 area as 260*195 (d059),
@@ -42,7 +42,7 @@ module tb_pc9821_aspect;
   reg        coinc = 1'b0, ncoinc = 1'b0;
   reg        cut = 1'b0, ncut = 1'b0;
   reg        blank = 1'b0, nblank = 1'b0;
-  reg        dbl = 1'b0;
+  reg        il = 1'b0;
   reg [12:0] hx = '0, vy = '0;
   always @(posedge clk) if (ce) begin
     if (hx == HT - 1) begin
@@ -55,14 +55,21 @@ module tb_pc9821_aspect;
     end else hx <= hx + 1'd1;
   end
   wire de = (hx < HA) && (vy < VA) && !(cut && vy >= 13'd100) && !blank;
-  wire vs = coinc ? (((vy == VA - 1) && (hx >= HA)) || ((vy >= VA) && (vy < VA + VSW)))
-                  : ((vy >= VA + VFP) && (vy < VA + VFP + VSW));
+  wire vs_f = coinc ? (((vy == VA - 1) && (hx >= HA)) || ((vy >= VA) && (vy < VA + VSW)))
+                    : ((vy >= VA + VFP) && (vy < VA + VFP + VSW));
+  // il: VS rises once every two fields, as pc9821_hdmi_ce's vs_frame
+  reg  vs_fq = 1'b0, fld = 1'b0;
+  always @(posedge clk) if (ce) begin
+    vs_fq <= vs_f;
+    if (vs_fq && !vs_f) fld <= ~fld;
+  end
+  wire vs = vs_f & ~(il & fld);
 
   // ==== DUT ====
   reg  [2:0]  ar = 3'd0;
   reg  [2:0]  scale = 3'd0;
   wire [11:0] arx, ary;
-  pc9821_aspect dut (.clk(clk), .ce(ce), .vs(vs), .de(de), .dbl(dbl), .ar(ar), .arx(arx), .ary(ary));
+  pc9821_aspect dut (.clk(clk), .ce(ce), .vs(vs), .de(de), .ar(ar), .arx(arx), .ary(ary));
   wire [12:0] varx, vary;
   /* verilator lint_off PINCONNECTEMPTY */
   video_freak vf (
@@ -119,8 +126,8 @@ module tb_pc9821_aspect;
     @(posedge clk);
   endtask
   task automatic mode(input [12:0] ht, input [12:0] ha, input [12:0] vt, input [12:0] va,
-                      input [12:0] vfp, input [12:0] vsw, input bit c, input bit d);
-    nHT = ht; nHA = ha; nVT = vt; nVA = va; nVFP = vfp; nVSW = vsw; ncoinc = c; dbl = d;
+                      input [12:0] vfp, input [12:0] vsw, input bit c);
+    nHT = ht; nHA = ha; nVT = vt; nVA = va; nVFP = vfp; nVSW = vsw; ncoinc = c;
     frames(4);
   endtask
   task automatic options(input string m, input integer n);
@@ -165,7 +172,7 @@ module tb_pc9821_aspect;
     freak("640x400 24 kHz", 3'd2, 12'd1280, 12'd800);
     freak("640x400 24 kHz", 3'd3, 12'd1280, 12'd800);
 
-    mode(13'd800, 13'd640, 13'd525, 13'd480, 13'd10, 13'd2, 1'b0, 1'b0);
+    mode(13'd800, 13'd640, 13'd525, 13'd480, 13'd10, 13'd2, 1'b0);
     options("640x480", 480);
     freak0("640x480", 480);
     freak("640x480", 3'd1, 12'd1280, 12'd960);
@@ -189,30 +196,33 @@ module tb_pc9821_aspect;
     watch = 1'b0;
     check(flips == 0, $sformatf("640x480 around 4 frames with no DE line: left 640:480 on %0d clock(s)", flips));
 
-    mode(13'd800, 13'd640, 13'd525, 13'd480, 13'd0, 13'd2, 1'b1, 1'b0);
+    mode(13'd800, 13'd640, 13'd525, 13'd480, 13'd0, 13'd2, 1'b1);
     check(square(arx, ary, 480), $sformatf("640x480, coincident VS: %0d:%0d (want the ratio 640:480)", arx, ary));
 
-    mode(13'd848, 13'd640, 13'd488, 13'd448, 13'd7, 13'd8, 1'b0, 1'b0);
+    mode(13'd848, 13'd640, 13'd488, 13'd448, 13'd7, 13'd8, 1'b0);
     options("640x448", 448);
     freak0("640x448", 448);
     freak("640x448", 3'd1, 12'd1280, 12'd896);
     freak("640x448", 3'd2, 12'd1280, 12'd896);
     freak("640x448", 3'd3, 12'd1280, 12'd896);
 
-    mode(13'd800, 13'd640, 13'd449, 13'd400, 13'd13, 13'd2, 1'b0, 1'b0);
+    il = 1'b1;
+    mode(13'd785, 13'd640, 13'd278, 13'd240, 13'd20, 13'd3, 1'b0);
+    options("480i, 240-line fields", 480);
+    freak0("480i, 240-line fields", 480);
+    il = 1'b0;
+
+    mode(13'd800, 13'd640, 13'd449, 13'd400, 13'd13, 13'd2, 1'b0);
     options("640x400 31 kHz", 400);
 
-    mode(13'd848, 13'd640, 13'd440, 13'd200, 13'd7, 13'd8, 1'b0, 1'b0);
+    mode(13'd848, 13'd640, 13'd440, 13'd200, 13'd7, 13'd8, 1'b0);
     options("640x200 rows", 200);
 
-    mode(13'd848, 13'd640, 13'd880, 13'd800, 13'd14, 13'd6, 1'b0, 1'b1);
-    options("640x400 doubled (640x800)", 400);
-
-    mode(13'd800, 13'd640, 13'd525, 13'd480, 13'd10, 13'd2, 1'b0, 1'b0);
+    mode(13'd800, 13'd640, 13'd525, 13'd480, 13'd10, 13'd2, 1'b0);
     check(square(arx, ary, 480), $sformatf("640x480 again: %0d:%0d (want the ratio 640:480)", arx, ary));
     flips = 0;
     watch = 1'b1;
-    mode(13'd8, 13'd4, 13'd4200, 13'd4150, 13'd10, 13'd4, 1'b0, 1'b0);
+    mode(13'd8, 13'd4, 13'd4200, 13'd4150, 13'd10, 13'd4, 1'b0);
     watch = 1'b0;
     check(flips == 0, $sformatf("a 4150-line raster: left 640:480 on %0d clock(s)", flips));
 

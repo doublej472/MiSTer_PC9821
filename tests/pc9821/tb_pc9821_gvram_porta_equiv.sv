@@ -1,11 +1,12 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_GVRAM_PORTA_EQUIV: a CYCLE-EXACT EQUIVALENCE (characterization, not a hardware claim) for the CPU-request -> GVRAM write-enable cone - an 80 MHz fit's worst same-clock family, ext_addr_r -> u_gmem's altsyncram port-A write captures. The array's port-A pins as the array reads them ({en, we, addr} on EVERY capturing clk_sys edge, {be, din} on every capturing write edge) must be bit-identical (and en/we idle-identical every cycle) to a golden computed from the documented semantics in independent arithmetic: the device-alias/window decode transcribed from pc9821_memory_subsystem/pc9821_memory_map, the one-visit walk and G_IDLE/G_RDC/G_RMWC tails of pc9821_gvram_arb, the GRCG capture-cycle presentation of pc9821_grcg (TDW pair bursts incl the both-pairs form, RMW mixed / 0xFF read-skip / 0x00 dead lane / holed datums, TCR read runs) and the EGC unit walk and column write issue of pc9821_egc (WS_CPU word-unit bursts and byte-unit singles, COMPAREREAD runs), with the RMW merge bytes from the golden's own array image. The same stream through the device aliases (the 15-16 MiB mirror, window-0 bias, the PEGC high alias and the EMS-shaded window, whose silence is pinned), posted back-to-back stores with the accept stall, read-after-write same/adjacent words, scanout line ticks during a walk, mid-walk 0x7C/0x7E writes, win0_sel/sys16m_en/ems_state changes between requests, a mid-walk reset and a cpu_run stall (the array is not reset: captures up to the reset edge are kept and pinned, later ones must vanish). The altsyncram has no input-register stage (OUTDATA_REG_A=UNREGISTERED, no INDATA/WRCONTROL/ADDRESS regs), so the block's edge capture IS the port contract this pins.
+// TB_PC9821_GVRAM_PORTA_EQUIV: a CYCLE-EXACT EQUIVALENCE (characterization, not a hardware claim) for the CPU-request -> GVRAM write-enable cone - an 80 MHz fit's worst same-clock family, ext_addr_r -> u_gmem's altsyncram port-A write captures. The array's port-A pins as the array reads them ({en, we, addr} on EVERY capturing clk_sys edge, {be, din} on every capturing write edge) must be bit-identical (and en/we idle-identical every cycle) to a golden computed from the documented semantics in independent arithmetic: the device-alias/window decode transcribed from pc9821_memory_subsystem/pc9821_memory_map, the one-visit walk and G_IDLE/G_RDC/G_RMWC tails of pc9821_gvram_arb, the GRCG presentation of pc9821_grcg (one clk_sys after the capture at this bench's 100 MHz clk_sys, trade T28; TDW pair bursts incl the both-pairs form, RMW mixed / 0xFF read-skip / 0x00 dead lane / holed datums, TCR read runs) and the EGC unit walk and column write issue of pc9821_egc (WS_CPU word-unit bursts and byte-unit singles, COMPAREREAD runs), with the RMW merge bytes from the golden's own array image. The same stream through the device aliases (the 15-16 MiB mirror, window-0 bias, the PEGC high alias and the EMS-shaded window, whose silence is pinned), posted back-to-back stores with the accept stall, read-after-write same/adjacent words, scanout line ticks during a walk, mid-walk 0x7C/0x7E writes, win0_sel/sys16m_en/ems_state changes between requests, a mid-walk reset and a cpu_run stall (the array is not reset: captures up to the reset edge are kept and pinned, later ones must vanish). The altsyncram has no input-register stage (OUTDATA_REG_A=UNREGISTERED, no INDATA/WRCONTROL/ADDRESS regs), so the block's edge capture IS the port contract this pins.
 
 `default_nettype none
 
 module tb_pc9821_gvram_porta_equiv;
+  localparam integer SYS_HZ = 100_000_000;
   wire hps_apply_reset = 1'b0;
   wire pack_load_hold;
   reg clk = 0;
@@ -174,7 +175,7 @@ module tb_pc9821_gvram_porta_equiv;
   reg  [1:0] d8_bank = 2'b00;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
+  pc9821_memory_subsystem #(.SYS_CLOCK_HZ(SYS_HZ)) dut (.*);
   `else
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
@@ -186,7 +187,7 @@ module tb_pc9821_gvram_porta_equiv;
   wire        dma_ready, dma_resp_valid;
   wire [31:0] dma_dout;
 /* verilator lint_on UNUSEDSIGNAL */
-  pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
+  pc9821_memory_subsystem #(.SYS_CLOCK_HZ(SYS_HZ)) dut (.*);
   `endif
 
   wire        p_en   = dut.gma_en;
@@ -209,6 +210,9 @@ module tb_pc9821_gvram_porta_equiv;
   // ==========================================================================
   // ==========================================================================
   localparam integer MAXEV = 20000;
+  // docs/dev/trade-candidates.md T28: at a clk_sys of 80 MHz or more a GRCG store reaches the array
+  // one clk_sys after its capture.
+  localparam integer GR_PRES = (SYS_HZ >= 80_000_000) ? 1 : 0;
   integer ev_n = 0, ev_i = 0;
   integer    ev_cyc  [0:MAXEV-1];
   reg        ev_we   [0:MAXEV-1];
@@ -341,6 +345,7 @@ module tb_pc9821_gvram_porta_equiv;
     begin
       decode_req(a);
       gr_wbe = ~mode[3:0];
+      if (dec_hit) acc = acc + GR_PRES;
       begin : pair_class
         reg p0, p1, plo, phi, pboth;
         p0 = (be[1:0] == 2'b11) && (!mode[6] || ((din[7:0] == 8'hFF) && (din[15:8] == 8'hFF)));

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import struct
 import sys
 import zlib
@@ -164,6 +165,13 @@ class Dos:
             self.deleted.append(p)
             self.files.pop(p, None)
             return ret()
+        if ah == 0x42:
+            h = self.handles.get(bx)
+            if h is None:
+                return ret(6, cf=True)
+            off = (cx << 16) | dx
+            h[1] = {0: off, 1: h[1] + off, 2: len(self.files[h[0]]) + off}[al]
+            return ret(h[1] & 0xFFFF, dx_=h[1] >> 16)
         if ah == 0x4C:
             self.exit_code = al
             uc.emu_stop()
@@ -193,6 +201,11 @@ class Dos:
                 t = uc.mem_read(tbase + 1, 1)[0]
                 fr, sc, mn, ctl = self.tracks[t]
                 uc.mem_write(tbase, bytes([11, t, fr, sc, mn, 0, ctl]))
+            elif code == 6:
+                uc.mem_write(tbase, bytes([6, 0x90, 0x03, 0, 0]))
+                status = 0x0300
+            elif code == 15:
+                uc.mem_write(tbase, bytes([15, 0, 0]) + bytes(8))
             else:
                 status = 0x8103
         elif cmd in (132, 133):
@@ -277,6 +290,10 @@ def main():
     check(d.exit_code == 0 and 'INTEG END FAILS=0000' in t, "V clean: FAILS=0, exit 0", t)
     check(file_ok_rows(t) == 4 and 'BAD  ' not in t, "V clean: four FILE rows OK, no BAD row", t)
     check(d.wrote == [] and d.created == [], "V writes nothing")
+    rows = [ln for ln in t.splitlines() if ln.startswith('FILE ')]
+    check(all(re.search(r' CHECKED=([0-9A-F]{8}) FSIZE=\1 ', ln) for ln in rows),
+          "FILE rows: CHECKED (bytes compared) and FSIZE (the DOS size) agree on a whole file", t)
+    check('PLAY STATE' not in t, "no PLAY STATE row without /PLAY", t)
     check(getattr(d, 'vectors', {}).get(0x24) is not None, "INT 24h is hooked (a Not-ready drive must not block on Abort/Retry/Fail)")
 
     starman = im.manifest_text(((p, d_) for p, d_ in files.items()), '*:').encode()
@@ -392,6 +409,8 @@ def main():
           "every request length is the documented one: "
           + ", ".join(f"cmd {r[2]} len {r[0]}" for _, r in d.requests))
     check('PLAY OK DRV=04 TRACK=02' in t, "PLAY row names the drive and track", t)
+    check('PLAY STATE BUSY=1 PAUSED=0 DEVST=00000390' in t and t.index('PLAY STATE') < t.index('PLAY STOPPED'),
+          "PLAY STATE row (IOCTL 6 busy bit, IOCTL 15 paused) before the stop", t)
     check(d.exit_code == 0, "V /PLAY on a clean volume: exit 0", t)
 
     d = Dos(vol())
@@ -399,7 +418,7 @@ def main():
     check(len([1 for _, r in d.requests if r[2] == 132]) == 1 and not [1 for _, r in d.requests if r[2] == 133], "P: plays and does NOT stop", t)
     d = Dos(vol())
     t = run(com, d, 'S')
-    check(len([1 for _, r in d.requests if r[2] == 133]) == 1, "S: stops", t)
+    check(len([1 for _, r in d.requests if r[2] == 133]) == 1 and 'PLAY STATE BUSY=' in t, "S: reports the play state, then stops", t)
 
     d = Dos(vol())
     d.mscdex = False

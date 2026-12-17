@@ -11,9 +11,9 @@ specific language governing permissions and limitations under the License.
 
 What the Apache License 2.0 covers: the code and documentation written for this
 project - its own RTL (src/pc9821/, src/pcm86/, src/memory/, src/soc/,
-src/common/ and the glue in src/opna/ that src/opna/LICENSE-SCOPE.md marks as
-written here), tools/, tests/, docs/, the firmware/ test pack and the build
-files - except the parts listed below.
+src/common/ and the glue in src/opna/ that docs/dev/opna-vendoring.md marks as
+written here), tools/, tests/, docs/ and the build files - except the parts
+listed below.
 
 What it does not cover: the parts listed below keep their own licences, stated
 in each part, and this project does not relicense them. A file of part 1, 2, 3,
@@ -30,22 +30,25 @@ This project is built on, and redistributes, work by others:
 --------------------------------------------------------------------------------
    Copyright 2026 nand2mario. https://github.com/nand2mario/z486
    Apache License 2.0 (src/z486/LICENSE), with the scope set by
-   src/z486/LICENSE-SCOPE.md: the grant covers *.sv, *.svh, *.py and *.md only.
-   ucode.hex is expressly excluded, and the other data files (the other *.hex
-   images and the *.mif files) fall outside the grant as well.
-   Those data files (ucode.hex, the other *.hex images and the *.mif microcode
-   and table files, which the bitstream embeds) carry no licence statement of
-   their own: their licence is to be confirmed by their authors; until
-   then this project cannot license them.
+   src/z486/LICENSE-SCOPE.md: the grant covers every original file of the
+   fork, including its *.sv, *.svh, *.py and *.md files and its clean-room
+   microcode sources and generated ROM images (microcode/, *.hex and *.mif,
+   which the bitstream embeds). The extracted Intel 80386 microcode image of
+   the fork's legacy 1.x branch is not part of this tree.
    Two CPU test programs, src/z486/tests/programs/x87_qemu_exceptions.asm and
    x87_qemu_special.asm, are ported from QEMU's tests and carry their own
    header, SPDX GPL-2.0-or-later; they are test inputs, not in the bitstream.
-   src/z486/tests/lockstep/ is the fork's lockstep test harness (z486 against
-   the 86Box CPU model), GNU General Public License version 3
-   (src/z486/tests/lockstep/LICENSE), excluded from the Apache grant by
-   src/z486/LICENSE-SCOPE.md. It follows Tetrium's GPL-3 testbench; its build
-   script fetches Tetrium and 86Box at pinned commits, and neither is included
-   here. It is test-only: nothing in it is part of the synthesized core.
+   Four CPU test programs in src/z486/tests/programs/ (divtest_ref.asm,
+   flags_restore.asm, cs_indirect_call.asm and div_edges.asm) and
+   tools/hwprobe/cpusuite/triage/tri_div_edges.asm, a variant of the last, are
+   adapted from Zet98_486_MiSTer
+   (https://github.com/Elrinth/Zet98_486_MiSTer, commit d4a3789), GNU General
+   Public License version 3 or (at your option) any later version; the GPL
+   version 3 text is in src/opna/jt12/LICENSE. They are test inputs, not in the
+   bitstream.
+   src/z486/tests/dhrystone/ holds the Dhrystone 2.1 benchmark by Reinhold P.
+   Weicker (dhry.h, dhry_1.c, dhry_2.c, with its header kept); a test program,
+   not in the bitstream.
 
 --------------------------------------------------------------------------------
 2. MiSTer framework - sys/
@@ -74,10 +77,10 @@ This project is built on, and redistributes, work by others:
    https://github.com/jotego/jt12 and https://github.com/jotego/jt49,
    as carried (with the YM2608 fork jt08) by
    https://github.com/MiSTer-devel/PC88_MiSTer at the commit pinned in
-   src/opna/LICENSE-SCOPE.md.
+   docs/dev/opna-vendoring.md.
    GNU General Public License, version 3 or later (src/opna/jt12/LICENSE,
    src/opna/jt49/LICENSE). Local changes are listed in
-   src/opna/LICENSE-SCOPE.md and marked in each file.
+   docs/dev/opna-vendoring.md and marked in each file.
    src/opna/jtopna.v is PC88_MiSTer's wrapper; it has no per-file header and is
    covered by that repository's notice, GNU GPL version 2 or later.
    The YM2608 rhythm sample ROM is NOT included.
@@ -96,9 +99,8 @@ This project is built on, and redistributes, work by others:
      src/pc9821/core/pc9821_gameport.sv (the game port's axis one-shot
        formula, its shift-and-subtract form of 1000/255 and its 1.1 us tick,
        from ao486 rtl/soc/joystick.v)
-     tests/pc9821/cdda_ref.v, tests/pc9821/pc9821_audio_volume_ref.sv,
-       tests/pc9821/pc9821_audio_mix_ref.sv
-       (simulation-only copies of the three above)
+     tests/pc9821/cdda_ref.v
+       (a simulation-only copy of cdda.v above)
    Facts only, no ao486 code: src/pc9821/interrupts/pc9821_pic.sv follows
    ao486 rtl/soc/pic/pic.v's behaviour of rotating the priorities on an
    auto-EOI (a documented 8259A behaviour); the logic is written here.
@@ -129,6 +131,13 @@ This project is built on, and redistributes, work by others:
    OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
    OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+   From ao486_MiSTer's top level ao486.sv (not its BSD rtl/ directory; GNU GPL
+   version 2 or later, Copyright (C) 2017-2020 Alexey Melnikov):
+     src/pc9821/audio/pc9821_mt32pi_link.sv (the MT32-Pi routing, the
+       mt32_info_disp code table, the LCD hold and the overlay's RGB_in
+       expression follow ao486.sv's MT32pi block); those portions keep that
+       licence.
+
 --------------------------------------------------------------------------------
 5. Original MiSTer port
 --------------------------------------------------------------------------------
@@ -144,9 +153,10 @@ This project is built on, and redistributes, work by others:
        Copyright (C) 2017-2020 Alexey Melnikov, and carry gameport/MIDI wiring
        contributed by odiaboeeu)
      z486_mister.qsf, z486_mister.qpf, z486_mister.clk_sys_top_setup.tcl,
-     backend.qip, rtl/pll/pll_0002.qip, Makefile, .gitignore, build_profile.py,
-     tools/profile/z486_mister.sdc.in, tools/fit_metrics.py,
-     tools/check_sdram_pins.py,
+     backend.qip, tools/profile/pll_0002.qip (installed as rtl/pll/pll_0002.qip),
+     Makefile, .gitignore, build_profile.py,
+     tools/profile/z486_mister.sdc.in, tools/fit/fit_metrics.py,
+     tools/check/check_sdram_pins.py,
      src/memory/sdram.v, src/memory/split_sdram_backend.sv,
      src/memory/sdram_sync_bridge.sv, src/common/uart_tx_V2.v,
      src/pc9821/interrupts/pc9821_inta_bridge.sv
@@ -187,7 +197,7 @@ This project is built on, and redistributes, work by others:
    each file applies: use is limited to programming Altera devices.
 
 --------------------------------------------------------------------------------
-8. NP2kai and Main_MiSTer tables
+8. NP2kai, Main_MiSTer, YM2608-LLE and fdlibm tables
 --------------------------------------------------------------------------------
    Small data tables are transcribed from NP2kai
    (https://github.com/AZO234/NP2kai):
@@ -197,7 +207,7 @@ This project is built on, and redistributes, work by others:
      for key codes 0x00-0x34, and the arrow keys of row 0x38) in
      tools/mister/ztype.py (BIOS_NORMAL, BIOS_SHIFT, ARROW_PC98, test data);
    - the PC-98 key numbers and the symbols the BIOS key table gives (keystat.tbl
-     names, bios/keytable.res) in tools/gen_keymap_table.py (PC98_KEYS);
+     names, bios/keytable.res) in tools/gen/gen_keymap_table.py (PC98_KEYS);
    - the FDC command parameter counts (FDCCMD_TABLE, io/fdc.c) in
      src/pc9821/storage/pc9821_fdc.sv (cmd_params);
    - the graphics-GDC and text-GDC command parameter counts (gdc_cmd.tbl,
@@ -250,15 +260,46 @@ This project is built on, and redistributes, work by others:
    A subset of the PS/2 set-2 key codes of Main_MiSTer's input.cpp ev2ps2[]
    table (https://github.com/MiSTer-devel/Main_MiSTer, GNU General Public
    License version 3) is transcribed in tools/mister/ztype.py (EV2PS2, test
-   data) and tools/gen_keymap_table.py (the set-2 codes of PC_KEYS). The values
+   data) and tools/gen/gen_keymap_table.py (the set-2 codes of PC_KEYS). The values
    are the standard PS/2 scan-code set 2 assignments; they are listed here so
    their source is on record. No other Main_MiSTer code is copied.
+
+   The YM2608 SSG DAC table, entries lut[160..191] of
+   src/opna/jt49/hdl/jt49_exp.v, is transcribed from the volume_lut[32] table
+   of fmopna_impl.c in nukeykt's YM2608-LLE
+   (https://github.com/nukeykt/YM2608-LLE, Copyright (C) 2023-2024 nukeykt,
+   GNU General Public License version 2 or (at your option) any later version;
+   the GPL version 2 text is in LICENSES/GPL-2.0.txt), each value scaled by
+   1023 and rounded; it is listed here so its source is on record. No other
+   YM2608-LLE code or table is in the bitstream.
+
+   Transcribed into benches only (simulation, not in the bitstream):
+   - tests/pc9821/tb_pc9821_adpcma_law.sv: the ADPCM-A step table and step
+     adjustment of fmopna_impl.c (YM2608-LLE, licence as above);
+   - tests/pc9821/tb_pc9821_text_modes.sv: maketext() of NP2kai's
+     vram/maketext.c;
+   - tests/pc9821/tb_pc9821_gdc2_figure.sv: the drawing step rules
+     (draw_line, draw_rectangle, draw_char, next_pixel) of MAME's
+     src/devices/video/upd7220.cpp, Copyright Angelo Salese, Miodrag Milanovic,
+     Carl and Brian Johnson, BSD 3-Clause License; its text is in
+     LICENSES/BSD-3-Clause.txt.
+
+   The x87 sine, cosine and arctangent coefficients and the arctangent
+   reduction thresholds in src/z486/x87/build_x87_poly.py, and the
+   x87_poly_rom.svh it generates, are from fdlibm's k_sin.c, k_cos.c and
+   s_atan.c (https://www.netlib.org/fdlibm/), which carry this notice:
+
+     Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+     Developed at SunSoft, a Sun Microsystems, Inc. business.
+     Permission to use, copy, modify, and distribute this software is freely
+     granted, provided that this notice is preserved.
 
    Other projects (NP2kai, qemu-pc98, MAME, ymfm, nukeykt's YM2608-LLE, ReC98)
    are cited in comments as behavioural references. The tables, functions and
    files named in this part and in part 4 are what this project took from them;
    the other citations are behaviour and register values, and the reference
-   models in tests/ are written from the cited behaviour.
+   models in tests/ are written from the cited behaviour, except those listed in
+   this part.
 
 --------------------------------------------------------------------------------
 9. Not included
@@ -272,14 +313,15 @@ This project is built on, and redistributes, work by others:
 The compiled bitstream
 --------------------------------------------------------------------------------
    The FPGA bitstream (.rbf) combines this project's Apache-2.0 code with the
-   parts above, among them GPL code: the framework (part 2) and the sound
-   cores (part 3). The GNU General Public License terms of those parts apply
-   to the bitstream, and this repository is its corresponding source.
+   parts above, among them GPL code: the framework (part 2), the sound
+   cores (part 3) and the ao486.sv portions of parts 4 and 5. The GNU General
+   Public License terms of those parts apply to the bitstream, and this
+   repository is its corresponding source.
    The Apache License 2.0 is compatible with GPL version 3 (not with GPL
    version 2 alone). The GPL parts here state "version 2 or later" or
    "version 3 or later" in their headers, or "GPL Licensed" with no version;
    the sys/ files with no header carry only the Template_MiSTer repository's
    LICENSE, the GPL version 2 text. No file in sys/ or src/opna/ states
-   "version 2 only". See each file's header. The BSD (part 4) and MIT (part 8)
-   parts are compatible with GPL version 3. Part 6 is used only in simulation
+   "version 2 only". See each file's header. Part 4's BSD files and the MIT
+   part 8 are compatible with GPL version 3. Part 6 is used only in simulation
    and is not in the bitstream. Part 5, part 7 and the data files of part 1 are described in their sections.

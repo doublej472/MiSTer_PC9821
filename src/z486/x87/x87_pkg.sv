@@ -49,6 +49,25 @@ function automatic x87_reg_t x87_one();
     return value;
 endfunction
 
+function automatic x87_reg_t x87_infinity(input logic sign);
+    x87_reg_t value;
+    value = x87_empty();
+    value.sign = sign;
+    value.exp = 15'h7fff;
+    value.sig = {1'b1, 52'h0};
+    value.class_id = X87_INFINITY;
+    return value;
+endfunction
+
+// Leading zeros of a significand (a denormal's normalizing shift).
+function automatic logic [5:0] x87_leading_zeros(input logic [52:0] sig);
+    logic [5:0] count;
+    count = 6'd53;
+    for (int i = 0; i < 53; i++)
+        if (sig[i]) count = 6'(52 - i);
+    return count;
+endfunction
+
 function automatic x87_reg_t x87_indefinite();
     x87_reg_t value;
     value = '0;

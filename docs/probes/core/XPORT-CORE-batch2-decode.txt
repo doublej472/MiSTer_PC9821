@@ -1,0 +1,42 @@
+### XP45F: docs/probes/XPORT-XE10-XP45F.TXT against docs/probes/core/XPORT-CORE-batch2-XP45F.TXT
+quantity                                     10-XP45F.TXT h2-XP45F.TXT      B/A
+CAL.ratio                                             8.0          8.0    1.000 
+CAL.vsync_ticks                                    5445.0       5444.6    1.000 
+0 quantities outside +-10%
+
+### XP63E: docs/probes/XPORT-XE10-XP63E.TXT against docs/probes/core/XPORT-CORE-batch2-XP63E.TXT
+quantity                                     10-XP63E.TXT h2-XP63E.TXT      B/A
+CAL.ratio                                             8.0          8.0    1.000 
+CAL.vsync_ticks                                    5445.0       5444.6    1.000 
+0 quantities outside +-10%
+
+### XPIDE: docs/probes/XPORT-XE10-XPIDE.TXT against docs/probes/core/XPORT-CORE-batch2-XPIDE.TXT
+quantity                                     10-XPIDE.TXT h2-XPIDE.TXT      B/A
+CAL.ratio                                             8.0          8.0    1.000 
+CAL.vsync_ticks                                    5445.0       5444.6    1.000 
+0 quantities outside +-10%
+
+### XPMB: docs/probes/XPORT-XE10-XPMB.TXT against docs/probes/core/XPORT-CORE-batch2-XPMB.TXT
+quantity                                     E10-XPMB.TXT ch2-XPMB.TXT      B/A
+CAL.ratio                                             8.0          8.0    1.000 
+CAL.vsync_ticks                                    5444.9       5444.6    1.000 
+0 quantities outside +-10%
+
+### XPCB: docs/probes/XPORT-XE10-XPCB.TXT against docs/probes/core/XPORT-CORE-batch2-XPCB.TXT
+quantity                                     E10-XPCB.TXT ch2-XPCB.TXT      B/A
+CAL.ratio                                             8.0          8.0    1.000 
+CAL.vsync_ticks                                    5445.0       5444.6    1.000 
+0 quantities outside +-10%
+
+### XPMBS: docs/probes/XPORT-XE10-XPMBS.TXT against docs/probes/core/XPORT-CORE-batch2-XPMBS.TXT
+quantity                                     10-XPMBS.TXT h2-XPMBS.TXT      B/A
+CAL.ratio                                             8.0          8.0    1.000 
+CAL.vsync_ticks                                    5445.0       5444.6    1.000 
+0 quantities outside +-10%
+
+### XPCBS: docs/probes/XPORT-XE10-XPCBS.TXT against docs/probes/core/XPORT-CORE-batch2-XPCBS.TXT
+quantity                                     10-XPCBS.TXT h2-XPCBS.TXT      B/A
+CAL.ratio                                             8.0          8.0    1.000 
+CAL.vsync_ticks                                    5445.0       5444.6    1.000 
+0 quantities outside +-10%
+

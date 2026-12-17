@@ -14,7 +14,8 @@
  *         Pure CPU, no I/O; it runs first.
  *   D29   port 0x29, the DMA bank-boundary register: what a READ returns after writes that name
  *         different channels (the core returns channel 0's bound whatever was written last).
- *         Ends with the firmware's own writes (0x06, 0x07: BANK4@0x6238-0x623F) and 0x00/0x01.
+ *         Ends by writing back each channel's as-found bound, read from the as-found byte as
+ *         the machine packs it (channel n in bits 2n+1:2n, docs/probes/XE10Z-XE10.TXT D29).
  *   SDIP  the software-DIP store's write masks at 0x841E (bank A and bank B, bits 1 and 0) and at
  *         0x861E (both banks, bit 7, a control): `out 0x8F1F,bank`, was/wrote/got/back, then
  *         `out 0x8F1F,0x80` (the firmware's resting value). Each round trip under cli, restored.
@@ -306,8 +307,10 @@ z4_c1m32: .byte 0x66, 0xC1, 0x27, 0x01
 /* ======================================================================================== */
 /* The writes name channels 1, 2, 3, 0, 1 with bounds 3, 0, 2, 2, 1, so the "channel 0" model
  * (the core) reads asfound, asfound, asfound, 02, 02, 02 and the "last write" model 03, 00, 02,
- * 02, 01, 01. The restore is the firmware's state: ch0/ch1 bound 0 (the power-up value), ch2
- * and ch3 bound 1 (BANK4@0x6238 `mov al,6 / out 0x29,al / mov al,7 / out 0x29,al`). */
+ * 02, 01, 01. The restore writes channel n's bound from bits 2n+1:2n of the as-found read (the
+ * Xe10 reads all four bounds packed so, docs/probes/XE10Z-XE10.TXT:205 `00 0C 0C 8C 8E 86 86 50`;
+ * at its DOS prompt docs/probes/RDBACK.TXT:157 `before=00`), so on the machine the final read
+ * equals the as-found one. */
 sec_d29:
     mov     dx, offset s_b_d29
     call    puts
@@ -327,16 +330,19 @@ sec_d29:
     call    iodly
     in      al, 0x29            /* again, no write between */
     stosb
-    mov     al, 0x00
+    mov     bl, [d29_r]         /* the as-found read */
+    xor     cl, cl              /* channel */
+3:  mov     al, bl
+    and     al, 3
+    shl     al, 2
+    or      al, cl              /* bound << 2 | channel */
     out     0x29, al
-    mov     al, 0x01
-    out     0x29, al
-    mov     al, 0x06
-    out     0x29, al
-    mov     al, 0x07
-    out     0x29, al
+    shr     bl, 2
+    inc     cl
+    cmp     cl, 4
+    jb      3b
     call    iodly
-    in      al, 0x29            /* after the restore: the last write is ch3 bound 1 */
+    in      al, 0x29            /* after the restore */
     stosb
     popf
     mov     dx, offset s_d29

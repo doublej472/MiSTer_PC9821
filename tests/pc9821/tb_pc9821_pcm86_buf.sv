@@ -150,6 +150,8 @@ module tb_pc9821_pcm86_buf;
     end
     rd(15'h7FFF, got);
     if (got !== 8'hE7) begin $display("FAIL: addr 7FFF: wanted 0xE7, got %02x", got); errors = errors + 1; end
+    rd(15'd0, got);
+    if (got !== 8'hA0) begin $display("FAIL: addr 0000 after the address-bit walk: wanted 0xA0, got %02x", got); errors = errors + 1; end
 
     begin : burst1
       integer n_ok, waits;
@@ -180,8 +182,8 @@ module tb_pc9821_pcm86_buf;
     // ==== VERDICT ====
     if (errors == 0) begin
       $display("TB_PC9821_PCM86_BUF: PASS");
-      $display("  %0d checks: 4 lanes, neighbour isolation, an 8-deep back-to-back burst,", cyc);
-      $display("  and a read interleaved with a pending write.", cyc);
+      $display("  %0d cycles: 4 lanes, neighbour isolation, an 8-deep back-to-back burst,", cyc);
+      $display("  an address-bit walk and a read interleaved with a pending write.");
       $finish;
     end
     else $fatal(1, "TB_PC9821_PCM86_BUF: FAIL (%0d errors)", errors);

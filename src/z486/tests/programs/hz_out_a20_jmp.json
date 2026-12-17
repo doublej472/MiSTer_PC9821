@@ -1,0 +1,19 @@
+{
+  "asm": "hz_out_a20_jmp.asm",
+  "start_mode": "real",
+  "cr0": 0,
+  "cr3": 0,
+  "eip": 0,
+  "initial_selectors": {
+    "DS": 0,
+    "SS": 0,
+    "ES": 0,
+    "FS": 0,
+    "GS": 0
+  },
+  "d_init": 0,
+  "page_tables": [],
+  "mem_latency": 5,
+  "cycles": 100000,
+  "requires_bigmem": true
+}

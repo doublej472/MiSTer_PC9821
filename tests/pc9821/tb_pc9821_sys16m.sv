@@ -366,9 +366,15 @@ module tb_pc9821_sys16m;
       errors = errors + 1;
     end
 
-    drive_addr(32'h0010_0000, 1'b1);
-    if (!(mem_valid === 1'b1 && mem_addr === 32'h0010_0000)) begin
+    drive_addr(32'h0100_0000, 1'b1);
+    if (!(mem_valid === 1'b1 && mem_addr === 32'h0100_0000)) begin
       $display("FAIL CHK-8 control: 0x1000000 is above the window and must stay identity RAM, got mem_valid=%b mem_addr=%08x",
+               mem_valid, mem_addr);
+      errors = errors + 1;
+    end
+    drive_addr(32'h0180_0000, 1'b1);
+    if (!(mem_valid === 1'b1 && mem_addr === 32'h0180_0000)) begin
+      $display("FAIL CHK-8 control: 0x1800000 is above the window and must stay identity RAM, got mem_valid=%b mem_addr=%08x",
                mem_valid, mem_addr);
       errors = errors + 1;
     end

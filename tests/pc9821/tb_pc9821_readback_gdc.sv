@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The GDC block's parameter read-back and mode read-back against NP2kai (and the palette row): 0x62 pops the text GDC's parameter queue (CSRR 0xE0 answers {CSRW0, CSRW1, CSRW2&3, 0, 0} and LPEN 0xC0 the three never-written LPEN slot bytes 00 00 00, one byte per read, 0xFF when empty), 0xA2 does the same for the graphics GDC, whose CSRR answer is the Xe10's {EAD[7:0], EAD[15:8], 0xF0|EAD[17:16], MASK[7:0], MASK[15:8]} (docs/probes/gdc-conformance/xe10-2.5MHz/GDCCURS.CSV raw_curd; GDCWG's WG row reads F8 in byte 2) instead of returning a second status byte (the machine's own `GDC status 60 A0 A2: 05 04 ff` pins the empty answer at 0xFF) and 0xA0 status bit 0 flags that queue nonempty (read-back data available), 0x6A reads 00 whatever MODE FF2 holds (the Xe10, docs/probes/KIT1-XE10-PEGCRD.TXT `MODE 6A=00` in the 16- and 256-colour states, where NP2kai gdc_i6a returns its mode2), and the 16-colour analogue palette data ports answer the LOW NIBBLE of the byte the guest wrote with the upper four bits 0 (the probed Xe10, docs/probes/PEGCRD-XE10.TXT: wrote R=FF G=00 B=7F read 0F 00 0F; wrote 12 34 56 read 02 04 06; entries 5A and A5 index the 16-entry table as 0A and 05), the 0xA8 index register round-trips the FULL byte (`out 0xA8,0xAB / in 0xA8` reads 0xAB, not 0x0B: NP2kai io/gdc.c:841 stores `gdc.palnum = dat` unmasked and :913-919 returns it verbatim), the 16-colour palette read mirror is 16 entries indexed palnum & 15 (the Xe10's 16-colour palette), and the PEGC 256-colour mirror is 256 entries at the UNMASKED 8-bit index with full-byte channels read back verbatim (NP2kai anareg[16*3 + palnum*4 + c], io/gdc.c:852-953; MAME returns 0 in 256-colour mode - the recorded divergence, capture-pending), with the 16-entry mirror unchanged after the mode round trip. FAIL-FIRST: on the pre-fix tree the index reads 0x0B, the 0x15 write aliases onto entry 5 (masked), and the 16-colour channels read the full byte instead of the capture's nibble. Plus the CG block's three register ports: 0xA1/0xA3/0xA5 READ BACK their latches (docs/probes/PORTS.TXT reads 00A1=2F 00A3=57 00A5=0F with the open ports 0xA7/0xAB/0xAD/0xAF beside them all FF, and six more read-only captures repeat those bytes), where NP2kai's cgromia1 (a read handler only at index 4) and the old open-0xFF arm are both wrong. The slave's 0xA0 status bit 2 (FIFO empty) is the queue's complement - 0x04 empty, 0x01 once a read-back is armed (Xe10 capture docs/probes/RDBACK.TXT:172-173) - and the six CRTC render registers 0x70..0x7A read back as found (00 0F 10 00 00 00, RDBACK.TXT:82-87) and store five bits each (NP2kai crtc_o70 `dat &= 0x1f`). The graphics display/access page latches 0xA4/0xA6 read back their own bit (as found 0, RDBACK.TXT:100-101).
+// The GDC block's parameter read-back and mode read-back against NP2kai (and the palette row): 0x62 pops the text GDC's parameter queue (CSRR 0xE0 answers {CSRW0, CSRW1, CSRW2&3} as NP2kai and then FF FF as the Xe10, docs/probes/XUNI-XE10-GDCM.TXT:61 `d=24 03 00 FF FF`, and LPEN 0xC0 the three never-written LPEN slot bytes 00 00 00, one byte per read, 0xFF when empty), 0xA2 does the same for the graphics GDC, whose CSRR answer is the Xe10's {EAD[7:0], EAD[15:8], 0xF0|EAD[19:16], MASK[7:0], MASK[15:8]} (docs/probes/gdc-conformance/xe10-2.5MHz/GDCCURS.CSV raw_curd; GDCWG's WG row reads F8 in byte 2) instead of returning a second status byte (the machine's own `GDC status 60 A0 A2: 05 04 ff` pins the empty answer at 0xFF) and 0xA0 status bit 0 flags that queue nonempty (read-back data available), 0x6A reads 00 whatever MODE FF2 holds (the Xe10, docs/probes/KIT1-XE10-PEGCRD.TXT `MODE 6A=00` in the 16- and 256-colour states, where NP2kai gdc_i6a returns its mode2), and the 16-colour analogue palette data ports answer the LOW NIBBLE of the byte the guest wrote with the upper four bits 0 (the probed Xe10, docs/probes/PEGCRD-XE10.TXT: wrote R=FF G=00 B=7F read 0F 00 0F; wrote 12 34 56 read 02 04 06; entries 5A and A5 index the 16-entry table as 0A and 05), the 16-colour 0xA8 index reads back its low four bits (`out 0xA8,0xAB / in 0xA8` reads 0x0B, as the Xe10 does: docs/probes/XAUTO2-XE10-GDCM.TXT:53 `A16 was=0F a8=0B`; NP2kai io/gdc.c:841 and :913-919 keep and return the whole byte), the 16-colour palette read mirror is 16 entries indexed palnum & 15 (the Xe10's 16-colour palette), and the PEGC 256-colour mirror is 256 entries at the UNMASKED 8-bit index with full-byte channels read back verbatim (NP2kai anareg[16*3 + palnum*4 + c], io/gdc.c:852-953; MAME returns 0 in 256-colour mode - the recorded divergence, capture-pending), with the 16-entry mirror unchanged after the mode round trip. FAIL-FIRST: on the pre-fix tree the 0x15 write aliases onto entry 5 (masked), and the 16-colour channels read the full byte instead of the capture's nibble. Plus the CG block's three register ports: 0xA1/0xA3/0xA5 READ BACK their latches (docs/probes/PORTS.TXT reads 00A1=2F 00A3=57 00A5=0F with the open ports 0xA7/0xAB/0xAD/0xAF beside them all FF, and six more read-only captures repeat those bytes), where NP2kai's cgromia1 (a read handler only at index 4) and the old open-0xFF arm are both wrong. The slave's 0xA0 status bit 2 (FIFO empty) is the queue's complement - 0x04 empty, 0x01 once a read-back is armed (Xe10 capture docs/probes/RDBACK.TXT:172-173) - and the six CRTC render registers 0x70..0x7A read back as found (00 0F 10 00 00 00, RDBACK.TXT:82-87) and store five bits each (NP2kai crtc_o70 `dat &= 0x1f`). The graphics display/access page latches 0xA4/0xA6 read back their own bit (as found 0, RDBACK.TXT:100-101).
 //
 
 module tb_pc9821_readback_gdc;
@@ -177,8 +177,9 @@ module tb_pc9821_readback_gdc;
     read_io(8'h62, value); check("csrr_byte0_ead_low",  {8'h00, value}, 16'h0012);
     read_io(8'h62, value); check("csrr_byte1_ead_high", {8'h00, value}, 16'h0034);
     read_io(8'h62, value); check("csrr_byte2_ead_hi2_masked", {8'h00, value}, 16'h0003);
-    read_io(8'h62, value); check("csrr_byte3_zero", {8'h00, value}, 16'h0000);
-    read_io(8'h62, value); check("csrr_byte4_zero", {8'h00, value}, 16'h0000);
+    // The Xe10's master answers FF for the two bytes after the address (docs/probes/XUNI-XE10-GDCM.TXT:61 `d=24 03 00 FF FF`), where NP2kai queues 00 00.
+    read_io(8'h62, value); check("csrr_byte3_ff", {8'h00, value}, 16'h00ff);
+    read_io(8'h62, value); check("csrr_byte4_ff", {8'h00, value}, 16'h00ff);
     read_io(8'h62, value); check("queue_drained_is_ff", {8'h00, value}, 16'h00ff);
 
     write_io(8'h62, 8'hE0);
@@ -217,7 +218,8 @@ module tb_pc9821_readback_gdc;
     read_io(8'hA2, value); check("slave_csrr_byte1", {8'h00, value}, 16'h00cd);
     // The Xe10's five CURD bytes (docs/probes/gdc-conformance/xe10-2.5MHz/GDCCURS.CSV
     // raw_curd; NP2kai's {CSRW0, CSRW1, CSRW2 & 3, 0, 0} is refuted): CSRW dAD 0 -> mask 0001.
-    read_io(8'hA2, value); check("slave_csrr_byte2_f0_or_ead17_16", {8'h00, value}, 16'h00f3);
+    // Byte 2 bit 2 is the CSRW's EAD bit 18 (XAUTO2-XE10-GDCRUN.TXT:251, CSRW 7FFFE then -4 reads F7).
+    read_io(8'hA2, value); check("slave_csrr_byte2_f0_or_ead18_16", {8'h00, value}, 16'h00f7);
     read_io(8'hA2, value); check("slave_csrr_byte3_mask_lo", {8'h00, value}, 16'h0001);
     read_io(8'hA2, value); check("slave_csrr_byte4_mask_hi", {8'h00, value}, 16'h0000);
     read_io(8'hA2, value); check("slave_queue_drained_is_ff", {8'h00, value}, 16'h00ff);
@@ -304,11 +306,11 @@ module tb_pc9821_readback_gdc;
       write_io(8'hA8, 8'h05);
       read_io(8'hAA, value); check("pal16_cap_A5_is_05", {8'h00, value}, 16'h0005);
     end
-    // ==== the 0xA8 index register round-trips the FULL byte ===
-    // NP2kai io/gdc.c:841 `gdc.palnum = dat` and :913-919 return gdc.palnum
-    // verbatim, so 0xAB in is 0xAB out; the old 4-bit register answered 0x0B.
+    // ==== the 16-colour 0xA8 index reads back its low four bits ===
+    // docs/probes/XAUTO2-XE10-GDCM.TXT:53 `X GDCM A8 A16 was=0F a8=0B` (0xAB written); NP2kai
+    // io/gdc.c:841 and :913-919 keep and return the whole byte.
     write_io(8'hA8, 8'hAB);
-    read_io(8'hA8, value); check("palette_index_full_byte", {8'h00, value}, 16'h00ab);
+    read_io(8'hA8, value); check("palette_index_16_low_nibble", {8'h00, value}, 16'h000b);
     write_io(8'hA8, 8'h15);
     write_io(8'hAA, 8'h77);
     write_io(8'hA8, 8'h05);
@@ -324,7 +326,7 @@ module tb_pc9821_readback_gdc;
     end
 
     write_io(8'hA8, 8'h12);
-    read_io(8'hAA, value); check("alias_reset_poweron", {8'h00, value}, 16'h0000);
+    read_io(8'hAC, value); check("palnum12_masks_to_entry2_r", {8'h00, value}, 16'h000F);
 
     // The 8-colour digital readback is unchanged and stays. 0xA8 in digital
     // mode is degpal[3] both ways (io/gdc.c:844 gdc_setdegpalpack(3, dat),

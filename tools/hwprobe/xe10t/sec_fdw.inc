@@ -11,7 +11,8 @@
  * K6.2:
  *   SEEK s a b        SPECIFY s 46 (s = C1, AF, DF), RECALIBRATE, SEEK 0->1->0->10->0->40->0,
  *                     each SEEK command to its seek-end status (SENSE INTERRUPT STATUS polled)
- *   SETTLE i          SEEK 0 -> 10, then READ ID at once: the seek and the READ ID times (x8)
+ *   SETTLE i          SEEK 0 -> 9 (the last prepared cylinder), then READ ID at once: the seek
+ *                     and the READ ID times (x8)
  *   ANGLE k           READ ID until R = 8 comes back, k/8 of a turn later READ DATA R1 (x8)
  *   MOTOR             0x94 <- 0x00 (the motor off) 2 s, 0x94 <- 0x08: READ ID until one
  *                     succeeds; a READ ID with no end in 2 s takes the controller reset
@@ -28,6 +29,7 @@
  *   RB74H0 / RB74H1   READ DATA of the track back: per sector, bytes equal to what was
  *                     written / 0x00 / 0xE5 (the format fill)
  *   RECALMSR / SEEKMSR the MSR histogram for 400 ms after RECALIBRATE / SEEK 74, then SIS
+ *                     (sis = ST0 then PCN)
  * K6.6 (cylinder 72, head 0): FORMAT with IDs R1 R2 R1(again) (C80 H1 R4) R5 R6 R7 R8, WRITE
  *   DATA R1, WRITE DATA C80 H1 R4, WRITE DELETED DATA R6, WRITE DATA R7 cut by TC at 300
  *   bytes; then READ DATA R1 at three turn phases, READ DATA C72/C80 R4, READ DATA R6 (SK 0
@@ -291,7 +293,7 @@ sec_fdw:
     mov     word ptr [fw_i], 0
 4:  mov     al, 0
     call    nx_seek
-    mov     al, 10
+    mov     al, 9                       /* the last prepared cylinder (mkscratch.py CYLS) */
     call    nx_seek
     mov     eax, dword ptr [fd_dt]
     mov     dword ptr [fw_t1], eax
@@ -546,8 +548,9 @@ fw_msrrow:
     call    fw_x
     PS      " msr="
     call    nx_hprint
-    PS      " sis="
+    PS      " sis="                     /* ST0 then PCN, as sec_fdport.inc and FDC2 print it */
     mov     ax, word ptr [fw_st]
+    xchg    al, ah
     call    out_x4
     jmp     out_nl
 

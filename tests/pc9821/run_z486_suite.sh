@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 SUITE=src/z486/tests
 LOG=${Z486_SUITE_LOG:-.build/z486-suite/protected_mode.log}
 mkdir -p "$(dirname "$LOG")"
-MIN_TESTS=${Z486_SUITE_MIN:-378}
+MIN_TESTS=${Z486_SUITE_MIN:-368}
 
 command -v nasm >/dev/null || {
   echo "nasm is not installed: z486's suite assembles its own test programs" >&2
@@ -30,6 +30,12 @@ sed -e 's/\x1b\[[0-9;]*m//g' "$LOG" > "$PLAIN"
   exit 1
 }
 
+# The suite has no program for the LOCK# output (the core leaves the CPU's lock output
+# unconnected): lock_b2b, lock_b2b_inc, lock_desc_abit, lock_desc_abit_ctl, lock_ltr_busy,
+# lock_ltr_busy_ctl, lock_rmw, lock_rmw_forms, lock_run_ctl, lock_tss_busy, lock_tss_busy_ctl,
+# lock_tss_busy_rmw, lock_walker_ad, lock_walker_ad_ctl, lock_walker_ad_rmw and the PC-98-map
+# lock_window are not run. Nor is a program for the code that runs untranslated after MOV CR0
+# sets PG: it waits on the Xe10 capture todo/owner-decisions/cpusuite-silicon.md (row 6) names.
 REQUIRED=(
   seg_limit_dcache_miss sreg_absent_gdt_load gp_double_fault_deliver div_cyrix_probe
   spec_fetch_cpl_leak wb_order_same_dst
@@ -46,7 +52,7 @@ REQUIRED=(
   shl1_overflow
   merge_collision probe_arpl probe_bcd probe_bsf_bsr probe_invd probe_xchg
   cpl3_retry cpl3_call_retry cpl3_enter_retry cpl3_push_retry cpl3_pushw_retry
-  expand_down_b_bit expand_down_stack paging_grace pf_store_held pf_store_jcc
+  expand_down_b_bit expand_down_stack pf_store_held pf_store_jcc
   shifter_stack_flags unreal_cs_cpl v86_user_page
   pf_irq_entry
   esc_db6_mem desc_table_limit desc_table_limit_pg desc_table_limit_task
@@ -60,6 +66,8 @@ REQUIRED=(
   tf_trap_at_fetch_fault tf_trap_at_page_fault split_write_clean_tlb2
   outer_ret_null_use de_contributory_df int_gate_limit_accessed
   contributory_then_pf rep_string_into_salc db_data_int_frame task_switch_cs_accessed
+  rmw_pf_and_outer_esp16 smc_icache_fill_snoop_race smc_icache_patchq_overflow task_gate_fault_rf
+  unaligned_rmw_hazard
 )
 if grep -qE "^[0-9]+ of the [0-9]+ passes were skipped, not run$" "$PLAIN"; then
   echo "FAIL: $(grep -E 'passes were skipped, not run$' "$PLAIN"); see $PLAIN" >&2

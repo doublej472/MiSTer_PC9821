@@ -40,14 +40,11 @@ module jt12_top (
     output          irq_n,
     // Configuration
     input           en_hifi_pcm,  // high to enable PCM interpolation on YM2612 mode
-    // LOCAL CHANGE (this repository): the RHYTHM (ADPCM-A) bus
-    // attenuation is a RUNTIME 3-bit SHIFT, not a parameter, because the OSD's
-    // "Rhythm volume" field drives it. It is applied to EACH of the six ADPCM-A drums
-    // inside jt08_adpcm_acc, BEFORE the accumulator that sums them, because that sum
-    // is hard-limited to 16 bits: four or more loud drums overlapping clamp it, and an
-    // attenuation applied to the summed result (as an earlier local change did here) could only
-    // scale an already distorted, flat-topped value. Steps 0..5 are 0/-6/-12/-18/-24/-30
-    // dB; 0 = bit-identical to upstream, and is what a card with no config file passes.
+    // LOCAL CHANGE (this repository): the RHYTHM (ADPCM-A) attenuation is a 3-bit
+    // SHIFT input, not a parameter. It is applied to EACH of the six ADPCM-A drums
+    // inside jt08_adpcm_acc, BEFORE the die's 16-bit wrapping six-drum sum, so the sum
+    // wraps as the die's does at every setting. Steps 0..5 are 0/-6/-12/-18/-24/-30
+    // dB; 0 applies no shift, and is what jtopna.v ties it to.
     input   [2:0]   rhythm_gain_shift,
     // ADPCM pins
     output  [19:0]  adpcma_addr,  // real hardware has 10 pins multiplexed through RMPX pin
@@ -91,9 +88,12 @@ module jt12_top (
     // sound/opntimer.c opna_settimer `opna->s.status &= ~((cData & 0x30) >> 4);`), but
     // the glue feeds the register port through a queue (pc9821_opna.sv), so the reset
     // comes in here at the write instead and the queued copy no longer carries it.
-    // [1] is also held high, a level, while the guest's 0x110 Timer-B mask (bit 1)
-    // stands: a real Xe10 keeps that flag clear under the mask while the timer runs
-    // (pc9821_opna.sv tmr_mask_b, docs/probes/KIT1-XE10-OPNA.TXT STATUS3).
+    // [1] ([0]) is also held high, a level, while the guest's 0x110 Timer-B (Timer-A)
+    // mask, bit 1 (bit 0), stands: a real Xe10 keeps that flag clear under the mask
+    // while the timer runs (pc9821_opna.sv tmr_mask_b / tmr_mask_a,
+    // docs/probes/KIT1-XE10-OPNA.TXT STATUS3), and the die resets each timer's status
+    // under its mask bit (YM2608-LLE fmopna_impl.c:690-694 `|| irq_rst ||
+    // (chip->reg_mask[1] & 1) != 0` for timer A, :720-724 `& 2` for timer B).
     //   Only the YM2608 configuration (use_adpcm == 2) takes it.
     input           [ 1:0] host_clr_tmr,
     // The same seam carries the timer registers themselves: the glue's copy of 0x24
@@ -340,8 +340,7 @@ if( use_adpcm==2 ) begin: gen_adpcm
     // The RHYTHM (ADPCM-A) drum bus: jt08_adpcm_acc's accumulator is the die's
     // 16-BIT WRAPPING six-drum sum (fmopna_impl.c:5370), sign-extended here, and
     // jt08_acc's output is the single clamp (the ymfm clamp16 junction on
-    // FM+ADPCM-A). The 16-bit module ports adpcmA_l/r keep their old, clamped
-    // meaning below for any external consumer.
+    // FM+ADPCM-A). The 16-bit module ports adpcmA_l/r carry the wrapped bus.
     wire signed [19:0] adpcmA_sum_l, adpcmA_sum_r;
 
     jt12_rst u_rst(
@@ -375,19 +374,16 @@ if( use_adpcm==2 ) begin: gen_adpcm
         .aon_cmd    ( aon_a         ),    // ADPCM ON equivalent to key on for FM
         .up_aon     ( up_aon        ),
 
-        // RHYTHM GAIN KNOB: each of the six drums is attenuated BEFORE the
-        // 6-channel sum below, so lowering it removes the sum's clamp instead of
-        // scaling an already flat-topped result. See jt08_adpcm_acc.v.
+        // RHYTHM GAIN: each of the six drums is attenuated BEFORE the
+        // 6-channel sum below. See jt08_adpcm_acc.v.
         .gain_shift ( rhythm_gain_shift ),
         .pcm55_l    ( adpcmA_sum_l  ),
         .pcm55_r    ( adpcmA_sum_r  ),
         .ch_enable  ( ch_enable     )
     );
     assign adpcma_flags = 6'b000000;
-    assign adpcmA_l = (adpcmA_sum_l > 20'sd32767)  ? 16'sh7FFF :
-                      (adpcmA_sum_l < -20'sd32768) ? 16'sh8000 : adpcmA_sum_l[15:0];
-    assign adpcmA_r = (adpcmA_sum_r > 20'sd32767)  ? 16'sh7FFF :
-                      (adpcmA_sum_r < -20'sd32768) ? 16'sh8000 : adpcmA_sum_r[15:0];
+    assign adpcmA_l = adpcmA_sum_l[15:0];
+    assign adpcmA_r = adpcmA_sum_r[15:0];
     
     jt08_adpcm_drvB u_adpcm_b(
         .rst_n      ( rst_n         ),
@@ -647,15 +643,15 @@ generate
         // (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT and -OPNIRQ2.TXT, xe10t_decode.py verdict
         // `enable27 FLAG-HOLDS`), as the die model's line ORs only the status bits under 0x29
         // (YM2608-LLE fmopna_impl.c:5630-5640 `if (chip->reg_irq[1] & 1) chip->o_irq_pull |=
-        // chip->status_timer_a;`, the enable at :702-705 gating only the status set) and ymfm
+        // chip->status_timer_a;`, the enable at :702-706 gating only the status set) and ymfm
         // (ymfm_fm.ipp engine_timer_expired sets the status under the enable). Register 0x29
         // bits 0 and 1 gate the timer terms as upstream has them: on the Xe10 timer A interrupts
         // with 0x29 = 01, 03, 1F and not with 00, 02, 08, 1C, its flag set in every case, and
         // 0x29 <- 01 with the flag up raises the line (the same captures, verdicts `tagate
         // GATE`, `gatelate LEVEL`). Timer B's bit-1 gate follows the die model (the same lines),
         // ymfm and qemu; no capture measures it.
-        // LOCAL CHANGE (flag-reset seam): the enables are the glue's host_irq_mask (was
-        // jt12_mmr's queued irq_mask).
+        // LOCAL CHANGE (flag-reset seam): the enables are the glue's host_irq_mask, in place
+        // of jt12_mmr's queued irq_mask.
         assign irq_n = ~( (flag_A&host_irq_mask[0]&flag_mask[0]) | (flag_B&host_irq_mask[1]&flag_mask[1]) | (|(adpcmb_flag2[2:0]&flag_mask[4:2]&host_irq_mask[4:2])) );
 
     end else begin

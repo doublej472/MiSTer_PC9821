@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""cpuedge_decode.py - decode a CPUEDGE capture (todo item 291): one answer per case, against z486.
+"""cpuedge_decode.py - decode a CPUEDGE capture: one answer per case, against z486
+(todo/capture-pending/cpuedge-core-recapture.md).
 
     cpuedge_decode.py CAPTURE.TXT              each row's answer, z486's, and the references'
     cpuedge_decode.py --compare A.TXT B.TXT    the two captures' answers side by side (core vs machine)
@@ -13,10 +14,11 @@ addresses) taken out, so two runs or two machines compare directly. Groups H-O a
 each trial's inputs are read from cpuedge.asm itself (its TE tables, TROW rows and FLAGS lists), and
 its answer is "--" and EAX EBX ECX EDX FLAGS, or the vector taken and EAX EBX ECX EDX at the handler
 and the pushed IP. z486's answers are the core's capture docs/probes/core/CPUEDGE-CORE-r6-c3ef0e7b-s5.TXT
-(z486 fork e6a6ae3; the vendored fork commit 2dbd0bc answers A, K, M, R-DB-FRAME, I-DAA and I-DAS
-as the Xe10 does, and a core capture of it replaces this one, todo item 291); for groups A-G and P-R
-they are also written out in Z486 below, and the selftest holds the two together. REFS is what the Intel manual and the other models say
-where item 291 names them.
+(z486 fork e6a6ae3; the vendored z486 answers A, K, M, R-DB-FRAME, I-DAA and I-DAS
+as the Xe10 does, and a core capture of it replaces this one,
+todo/capture-pending/cpuedge-core-recapture.md); for groups A-G and P-R they are also written out in
+Z486 below, and the selftest holds the two together. REFS is what the Intel manual and the other
+models say where todo/capture-pending/cpuedge-core-recapture.md names them.
 """
 from __future__ import annotations
 
@@ -100,7 +102,7 @@ Z486 = {
     "P-PF-IDTPF": "#DF(0000) at the instruction, CR2 = the access (N0)",
 }
 
-# the other answers item 291 names (todo/3-capture-pending.md), per case group
+# the other answers todo/capture-pending/cpuedge-core-recapture.md names, per case group
 REFS = {
     "A": "the Intel486 PRM states the transfer-time check (#GP(0) before any effect, CALL pushes "
          "nothing) for protected mode and is silent for real and V86 mode; the Intel SDM's JMP/CALL "
@@ -124,7 +126,9 @@ REFS = {
          "inputs (AAA AX=00FA, AAS AX=0103 AF=1, DAA AL=9A, DAS AL=03 AF=1)",
     "J": "Intel486 PRM 9.9.6 Table 9-3: 82, D6, F1, 0F 07, 0F 10-13, F6/F7, C0/C1, D0-D3 xx are "
          "reserved and 'do not generate interrupt 6'; C6/C7 /1-7, FE /2-7, 8C /6-7 are not listed. "
-         "J-ICEBP: ECX is DR6 after the trap",
+         "J-ICEBP: ECX is DR6 after the trap. J-SHIFT4-6-AF: the same D0-D3 shifts as /4 (SHL) and "
+         "/6 side by side (Intel SDM vol. 2 SAL/SAR/SHL/SHR: AF undefined for a non-zero count, the "
+         "flags not affected for a count of 0)",
     "K": "the manuals do not say which of F2/F3 wins when both prefix one string instruction",
     "L": "Intel486 PRM POPA/POP/PUSHA/LEAVE (real mode: interrupt 13 when any part of the operand is "
          "outside 0-FFFFh; PUSHA at SP 7/9/11/13/15: exception 13) against Table 22-1 (stack "
@@ -138,6 +142,12 @@ REFS = {
          "is the question (EDX low word = bytes 4-5; z486 stores AB as with a 32-bit operand size)",
     "D": "Intel486 PRM 9.4 p. 9-6: a shutdown; the INT n pseudo-code and 9.9.13: #GP(vector*8+2+EXT); "
          "86Box: #GP. D-INT40-L007 is a triple fault on every model (the reset-return control)",
+    "S": "S-W: the width of a real-mode stack whose SS was last loaded in protected mode: 86Box keeps the "
+         "B bit, as the Xe10 does (docs/probes/CPUEDGE-XE10-SEGS.TXT), NP2kai clears it with PE, MAME with a "
+         "real-mode SS load. S-L: 86Box keeps type and limit, and refuses a read-modify-write of a "
+         "kept read-only segment. S-V: Intel486 PRM limit checking (type 6 is valid above its limit; no byte "
+         "beyond the limit); #SS after #SS is a double fault (Table 9-4); 86Box checks no limit there. "
+         "S-T: 86Box loads every selector of the new task before any descriptor fault",
     "Q": "Intel486 PRM 9.9.8 Table 9-4 (p. 9-17): #DE (0) is contributory with 10-13, so #DE then "
          "#NP or #GP is a double fault; the 486DX data sheet 2.7.8 and the 1995 databook 4.8.8 make "
          "#DF only for 'the segment exceptions (10, 11, 12 or 13)', so #DE then #NP/#GP is "
@@ -146,7 +156,9 @@ REFS = {
     "R": "Intel486 PRM 11.3.1.2 (p. 11-7): a data breakpoint is a trap taken after the instruction "
          "that accesses the location, and 9.4 Table 9-2 services a debug trap by transferring to the "
          "handler's first instruction; the PRM does not say whether the pushes of an exception or "
-         "#DB delivery (not part of an instruction) can match DR0-3",
+         "#DB delivery (not part of an instruction) can match DR0-3. The Intel SDM's DR6 text: "
+         "'Certain debug exceptions may clear bits 0-3' (R-DR6-STALE: does an ordinary data match; "
+         "R-DB-TWO: two matches on one access)",
     "P": "Intel486 PRM 9.9.8 (p. 9-17): a page fault followed by another page fault is a double "
          "fault; the 486DX data sheet 2.7.8 and the 1995 databook 4.8.8: a double fault 'when the "
          "processor attempts to invoke the Page Fault (exception 14) service routine, and detects an "
@@ -223,6 +235,10 @@ def sub_flags(a: int, b: int, bits: int) -> int:
 G_FIRST = {"G-REPNE-SCASB": (0x00, 0x80, 8), "G-REPNE-SCASW-DF1": (0x0000, 0x8000, 16),
            "G-REPE-CMPSB": (0x33, 0x33, 8), "G-REPNE-CMPSB": (0x10, 0x90, 8)}
 ARITH = 0x8D5
+# the R rows whose #DB is an ordinary data match on a MOV: what DR6 B0-B3 say
+R_MOV = {"R-DR6-STALE": {0x2: "the stale B2-B3 cleared (B1 alone: replaced)",
+                         0xE: "the stale B2-B3 kept (ORed in)"},
+         "R-DB-TWO": {0x3: "B0 and B1 both set", 0x1: "B0 only", 0x2: "B1 only"}}
 # group B: the index in the row's ty= list (SEL_TSSH, SEL_TSSA, SEL_TSSS, SEL_TSSSB, SEL_T286,
 # SEL_T286S) of the short TSS a failing case targets while it is still available
 B_TARGET = {"B-JMP-TSS": 2, "B-JMP-GATE": 2, "B-CALL-TSS": 2, "B-CALL-GATE": 2, "B-INT-GATE": 2,
@@ -235,10 +251,11 @@ def trials(f: dict) -> list[str]:
         if not rec:
             continue
         v, a, b, c, d, x = rec.split(",")
+        hi = "" if x[:4] == "0000" else " hi=%s" % x[:4]    # EFLAGS 31:16 (AC, ID) or IP 31:16
         if v == "--":
-            out.append("%s %s %s %s fl=%s" % (a, b, c, d, x[4:]))
+            out.append("%s %s %s %s fl=%s%s" % (a, b, c, d, x[4:], hi))
         else:
-            out.append("%s %s %s %s %s ip=%s" % (NAMES.get(int(v, 16), "v" + v), a, b, c, d, x[4:]))
+            out.append("%s %s %s %s %s ip=%s%s" % (NAMES.get(int(v, 16), "v" + v), a, b, c, d, x[4:], hi))
     if f.get("o") == "RESET":
         out.append("RESET (shutdown)")
     return out
@@ -279,8 +296,58 @@ def trial_labels() -> dict:
     return out
 
 
+S_OFFS = ["10", "FFD", "FFF", "1000", "8000", "FFFC", "FFFE", "10000", "18000"]   # segs.inc s_offs
+
+
+def answer_s(rid: str, f: dict) -> str:
+    """group S (segs.inc)"""
+    kind = rid.split("-")[1]
+    reset = "RESET (shutdown)" if f.get("o") == "RESET" else ""
+    if kind == "W":
+        if f.get("v", "FF") != "FF":
+            return "%s at a stack access" % NAMES.get(hexs(f["v"]), "INT " + f["v"])
+        s = f.get("s", "").split(",")
+        if len(s) < 8:
+            return reset or "?"
+        wrote = [n for n, w in (("SP", "wa"), ("ESP", "wb")) if set(f.get(w, "")) - {"E"}]
+        where = " and ".join(wrote) or "neither window"
+        if len(wrote) == 2 and f["wa"] == f["wb"]:
+            where = "SP = ESP"
+        seen = 5 if reset else 8
+        return "%spushes at base+%s, ESP %s, popped %s" % (
+            reset + ", " if reset else "", where, " ".join(x.lstrip("0") or "0" for x in s[:min(6, seen)]),
+            " ".join(s[6:8]))
+    if kind == "L":
+        t = f.get("t", "")
+        if len(t) != 6 * len(S_OFFS):
+            return reset or "?"
+        out = []
+        for i, off in enumerate(S_OFFS):
+            c = [t[6 * i + 2 * j:6 * i + 2 * j + 2] for j in range(3)]
+            v = ["ok" if x == "--" else NAMES.get(hexs(x), x) for x in c]
+            out.append("%s %s" % (off, v[0] if len(set(v)) == 1 else "r:%s w:%s rmw:%s" % tuple(v)))
+        return ("%s, " % reset if reset else "") + ", ".join(out)
+    if reset:
+        return reset
+    if f.get("o") == "NONE":
+        return "no fault"
+    v, w = hexs(f["v"]), words(f["f"])
+    ec = "(%04X)" % (w[0] & 0xFFFF) if v in EC_VECTORS else ""
+    name = NAMES.get(v, "INT %02Xh" % v) + ec
+    if kind == "V":
+        return name + (" through the task gate: SS0 refused the frame" if f["tr"] == "0038" else
+                       " on SS0, ESP=%s" % f["sp"])
+    s = f.get("s", "").split(",")
+    if f["tr"] == "0040":
+        return name + ", the new task's TSS holds " + " ".join(
+            "%s=%s" % (n, x[-4:]) for n, x in zip(("ES", "CS", "SS", "DS", "FS", "GS"), s[2:8]))
+    return name + ", the handler sees SS=%s ES=%s FS=%s GS=%s" % (f["ss"], *(x[-4:] for x in s[:3]))
+
+
 def answer(rid: str, f: dict) -> str:
     o = f.get("o")
+    if o is not None and rid[0] == "S":
+        return answer_s(rid, f)
     if o == "RESET" and "t" not in f:
         return "RESET (shutdown)"
     if o is None:
@@ -413,6 +480,9 @@ def answer(rid: str, f: dict) -> str:
         if ip >= hs and k < 0x41 and r in (0, 6):
             return "#DB %s the %s handler's first instruction (%s)" % (
                 "before" if r == 0 else "after", R_NAMES.get(k, "vector %02X" % k), d6)
+        if f["at"] == "EXIT" and rid in R_MOV:
+            low = hexs(f.get("d6", "0")) & 0xF
+            return "#DB after the MOV, %s (%s)" % (R_MOV[rid].get(low, "B0-B3 = %X" % low), d6)
         if f["at"] == "EXIT":
             return "#DB after the instruction only (its own frame push took none) (%s)" % d6
         return "#DB at %04X (%s)" % (ip, d6)
@@ -446,7 +516,10 @@ def show(rid: str, ans: str, ref: str | None, labels: dict, tag_b: str = "z486")
     """print one row (trial rows one trial per line); returns the number of differences"""
     if rid not in labels or ans.startswith("NO RESULT"):
         print("  %-18s %s" % (rid, ans))
-        if ref is not None and ans != ref:
+        if ref is None:
+            print("  %-18s   (%s: no row)" % ("", tag_b))
+            return 0
+        if ans != ref:
             print("  %-18s   %s: %s" % ("", tag_b, ref))
             return 1
         print("  %-18s   (= %s)" % ("", tag_b))
@@ -616,6 +689,44 @@ def selftest() -> int:
          "#DB after the instruction only (its own frame push took none) (DR6=FFFF0FF2)")
     want("I-AAA", "I-AAA o=NONE t=--,00000200,0,0,0,00000013;0C,1,2,3,4,00002AFB;",
          "00000200 0 0 0 fl=0013 ; #SS 1 2 3 4 ip=2AFB")
+    want("N-CR4-CPUID-AC", "N-CR4-CPUID-AC o=NONE t=--,0,0,0,0,00040046;06,1,2,3,4,00012AFB;",
+         "0 0 0 0 fl=0046 hi=0004 ; #UD 1 2 3 4 ip=2AFB hi=0001")
+    want("R-DR6-STALE", plant("R-DR6-STALE", v="01", at="EXIT", ip="00003600", d6="FFFF0FF2",
+                              hs="03C9"),
+         "#DB after the MOV, the stale B2-B3 cleared (B1 alone: replaced) (DR6=FFFF0FF2)")
+    want("R-DR6-STALE", plant("R-DR6-STALE", v="01", at="EXIT", ip="00003600", d6="FFFF0FFE",
+                              hs="03C9"),
+         "#DB after the MOV, the stale B2-B3 kept (ORed in) (DR6=FFFF0FFE)")
+    want("R-DB-TWO", plant("R-DB-TWO", v="01", at="EXIT", ip="00003600", d6="FFFF0FF3", hs="03C9"),
+         "#DB after the MOV, B0 and B1 both set (DR6=FFFF0FF3)")
+    want("R-DB-TWO", plant("R-DB-TWO", v="01", at="EXIT", ip="00003600", d6="FFFF0FF2", hs="03C9"),
+         "#DB after the MOV, B1 only (DR6=FFFF0FF2)")
+    # S
+    e, hit = "EE" * 32, "EE" * 18 + "FE4D00104600333344441111" + "EE" * 2
+    sv = "0001001E,0001001A,00010018,0001001A,00010014,0001001A,44443333,00001111"
+    for wa, wb, at in ((e, hit, "ESP"), (hit, e, "SP"), (hit, hit, "SP = ESP")):
+        want("S-W-32-K", "S-W-32-K o=NONE s=%s v=FF wa=%s wb=%s" % (sv, wa, wb),
+             "pushes at base+%s, ESP 1001E 1001A 10018 1001A 10014 1001A, popped 44443333 00001111" % at)
+    want("S-W-DN32-K", "S-W-DN32-K o=RESET edx=00000432", "RESET (shutdown)")
+    want("S-L-RO-K", "S-L-RO-K o=NONE t=" + "--0D0D" * 2 + "------" * 5 + "0D0D0D" * 2,
+         "10 r:ok w:#GP rmw:#GP, FFD r:ok w:#GP rmw:#GP, FFF ok, 1000 ok, 8000 ok, FFFC ok, FFFE ok, "
+         "10000 #GP, 18000 #GP")
+    want("S-V-DN32", plant("S-V-DN32", ec="00000000", tr="0030", sp="00007FD8", ss="0070"),
+         "#GP(0000) on SS0, ESP=00007FD8")
+    want("S-V-LIM-1", plant("S-V-LIM-1", v="0C", ec="00000071", tr="0038", f="00000071" + ",0" * 9),
+         "#SS(0071) through the task gate: SS0 refused the frame")
+    want("S-T-SS-TG", plant("S-T-SS-TG", v="0A", ec="00000070", tr="0040", f="00000070" + ",0" * 9,
+                            s="0,0,00000010,00000008,00000070,00000010,00000010,00000010"),
+         "#TS(0070), the new task's TSS holds ES=0010 CS=0008 SS=0070 DS=0010 FS=0010 GS=0010")
+    want("S-T-DS-IG", plant("S-T-DS-IG", v="0B", ec="00000070", tr="0038", ss="0028",
+                            f="00000070" + ",0" * 9, s="00000010,00000028,00000028"),
+         "#NP(0070), the handler sees SS=0028 ES=0010 FS=0028 GS=0028")
+    offs = re.search(r"^s_offs: dd\s+(.*)$", open(os.path.join(HERE, "segs.inc")).read(), re.M)
+    if [int(x, 0) for x in offs[1].split(",")] != [int(x, 16) for x in S_OFFS]:
+        bad.append("S_OFFS differs from segs.inc's s_offs")
+    lab = trial_labels()
+    if len(lab.get("J-SHIFT4-6-AF", [])) != 56:
+        bad.append("J-SHIFT4-6-AF: %d trial labels, want 56" % len(lab.get("J-SHIFT4-6-AF", [])))
     # the committed core capture decodes to the z486 table, row for row
     if os.path.exists(CORE_CAPTURE):
         cap = parse(open(CORE_CAPTURE, "rb").read().decode("ascii", "replace"))

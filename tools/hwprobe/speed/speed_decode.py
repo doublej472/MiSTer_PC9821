@@ -15,9 +15,11 @@ passed> ... PASS|FAIL`, `ROW <name> n=<ops> bytes=<bytes> art=<fastest of 3> t=<
 Derived:
   - Dhrystone/s per run, and the slope (t100000 - t10000) / 90000 iterations, which removes the
     two marker interrupts; DMIPS = Dhrystone/s / 1757 (VAX 11/780 = 1757 Dhrystone/s, the
-    convention docs/dhrystone-numbers.md uses).
+    convention docs/dev/dhrystone-numbers.md uses).
   - ROW ns/op (gross). ALU, IN02 and INA0 are loops of the LOOP row's shell (dec ecx / jnz) plus
     their body, so their net ns/op subtracts LOOP's ns/iteration. String rows give MB/s.
+  - The core runs the LOOP shell at 4 or at 2 clocks a pass, settled by how the loop is entered: a
+    trial at half the slowest one's time is the 2-clock state and is left out (fast_loops counts them).
   - PITCAL pit/art: 8.0 (2.4576 MHz) or 6.5 (1.9968 MHz, by the 0x0501 strap): the ARTIC is the
     time base only if this matches.
 """
@@ -35,6 +37,11 @@ PIT_RE = re.compile(r'PITCAL strap0501=([0-9A-F]{2}) order=(\d) pitmax=(\d+) win
 DHRY_RE = re.compile(r'DHRY iters=(\d+) art=(\d+) total=(\d+) marks=(\d+) result=([0-9A-F]{8}) '
                      r'fault=(\d) dps=(\d+|-) (PASS|FAIL)$')
 ROW_RE = re.compile(r'ROW (\w+) n=(\d+) bytes=(\d+) art=(\d+) t=(\d+),(\d+),(\d+)$')
+# the rows speed.asm prints, in order (its ROW table)
+ROWS = ('LOOP', 'ALU', 'IN02', 'INA0', 'MOVSD', 'STOSD', 'LODSB', 'GSTOSB', 'GSTOSW', 'GSTOSD',
+        'TSTOSW')
+DHRY_N = 3                  # one 10000-iteration run and two 100000-iteration runs
+SPREAD = 0.02               # trials of one row further apart than this are flagged
 
 
 class Capture:
@@ -45,8 +52,13 @@ class Capture:
         self.dhry = []
         self.rows = {}
         self.end = False
+        self.bad = []
+        self.fast_loops = 0
         for ln in text.splitlines():
             ln = ln.strip()
+            if ln.startswith(('ID ', 'PITCAL', 'DHRY', 'ROW')) and not any(
+                    r.match(ln) for r in (ID_RE, PIT_RE, DHRY_RE, ROW_RE)):
+                self.bad.append(ln)
             if m := ID_RE.match(ln):
                 self.id = (int(m[1]), m[2], int(m[3]))
             elif m := PIT_RE.match(ln):
@@ -60,6 +72,11 @@ class Capture:
                                        t=[int(m[5]), int(m[6]), int(m[7])])
             elif ln == 'END:SPEED':
                 self.end = True
+        r = self.rows.get('LOOP')
+        if r:
+            slow = [t for t in r['t'] if abs(2 * t - max(r['t'])) > 4]
+            self.fast_loops = len(r['t']) - len(slow)
+            r['t'], r['art'] = slow, min(slow)
 
     def problems(self) -> list:
         p = []
@@ -70,6 +87,19 @@ class Capture:
         for d in self.dhry:
             if not d['ok']:
                 p.append(f"DHRY {d['iters']}: FAIL result={d['result']:08X} fault={d['fault']} marks={d['marks']}")
+        for ln in self.bad:
+            p.append(f'unreadable line: {ln[:60]}')
+        if not self.pit:
+            p.append('no PITCAL line (the time-base check is missing)')
+        if len(self.dhry) != DHRY_N:
+            p.append(f'{len(self.dhry)} DHRY lines, want {DHRY_N}')
+        missing = [r for r in ROWS if r not in self.rows]
+        if missing:
+            p.append('missing ROW ' + ' '.join(missing))
+        for name, r in self.rows.items():
+            lo, hi = min(r['t']), max(r['t'])
+            if lo and (hi - lo) / lo > SPREAD:
+                p.append(f"ROW {name}: trials {r['t']} differ by more than {SPREAD:.0%}")
         if self.pit and self.pit['win']:
             r = self.pit_ratio()
             if not (abs(r - 8.0) < 0.02 or abs(r - 6.5) < 0.02):
@@ -155,7 +185,14 @@ DHRY iters=100000 art=614410 total=614470 marks=2 result=00000000 fault=0 dps=49
 ROW LOOP n=4000000 bytes=0 art=122880 t=122880,122881,122882\r
 ROW ALU n=4000000 bytes=0 art=245760 t=245760,245760,245761\r
 ROW IN02 n=200000 bytes=0 art=61440 t=61440,61441,61440\r
+ROW INA0 n=200000 bytes=0 art=61440 t=61440,61441,61440\r
 ROW MOVSD n=1048576 bytes=4194304 art=30720 t=30720,30720,30720\r
+ROW STOSD n=1048576 bytes=4194304 art=30720 t=30720,30720,30720\r
+ROW LODSB n=1048576 bytes=1048576 art=30720 t=30720,30720,30720\r
+ROW GSTOSB n=524288 bytes=524288 art=30720 t=30720,30720,30720\r
+ROW GSTOSW n=262144 bytes=524288 art=30720 t=30720,30720,30720\r
+ROW GSTOSD n=131072 bytes=524288 art=30720 t=30720,30720,30720\r
+ROW TSTOSW n=131072 bytes=262144 art=30720 t=30720,30720,30720\r
 RESTORE vram=put-back grcg=off\r
 END:SPEED\r
 """
@@ -184,6 +221,19 @@ def selftest() -> int:
     bad = Capture(SELFTEST.replace('result=00000000 fault=0 dps=50000 PASS', 'result=D0000006 fault=0 dps=50000 FAIL', 1)
                   .replace('END:SPEED', ''), 'bad')
     chk(len(bad.problems()) == 2, 'FAIL row and missing END reported')
+    torn = Capture(SELFTEST.replace('ROW LOOP n=4000000 bytes=0 art=122880 t=122880,122881,122882',
+                                    'ROW LOOP n=4000000 by', 1)
+                   .replace('PITCAL strap0501=24 order=0 pitmax=65532 win=8 art=48000 pit=384000\r\n', '', 1)
+                   .replace('ROW IN02 n=200000 bytes=0 art=61440 t=61440,61441,61440',
+                            'ROW IN02 n=200000 bytes=0 art=61440 t=61440,61441,65000', 1), 'torn')
+    half = Capture(SELFTEST.replace('art=122880 t=122880,122881,122882', 'art=61440 t=122880,61440,122882', 1), 'half')
+    chk(half.problems() == [] and half.fast_loops == 1 and abs(half.ns('LOOP') - 100.0) < 1e-6,
+        f'a half-time LOOP trial is left out: {half.problems()}')
+    third = Capture(SELFTEST.replace('art=122880 t=122880,122881,122882', 'art=81920 t=122880,81920,122882', 1), 'third')
+    chk(any('ROW LOOP: trials' in x for x in third.problems()), 'any other LOOP spread is still reported')
+    tp = ' | '.join(torn.problems())
+    chk('unreadable line' in tp and 'missing ROW LOOP' in tp and 'no PITCAL' in tp
+        and 'ROW IN02: trials' in tp, f'torn/missing/spread rows reported: {tp}')
     chk('DHRY10000' not in bad.dps(), 'a FAIL run is not counted')
     fast = Capture(SELFTEST.replace('ROW ALU n=4000000 bytes=0 art=245760', 'ROW ALU n=4000000 bytes=0 art=184320'), 'fast')
     cmp = compare(c, fast)

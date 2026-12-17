@@ -1,8 +1,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// Every Set-2 key the controller maps reaches the guest as the right make and break byte, the modifier keys (SHIFT/CTRL/GRPH/KANA/NFER/XFER) pass through in the order pressed, a re-sent make of an already-held key emits no second byte, and the 0x9D LED query and 0x43 status report what NP2kai reports. The Round-3 remaps (LAlt->NFER, RAlt->XFER, RCtrl->GRPH) and the newly decoded RO/Yen/PrintScreen/Win/Menu keys are asserted and the 0x96 ID byte is 0x83; both Shift keys reach NEC 0x70; KANA (NEC 0x72) is bound to the Menu/Application key and its toggle is driven alongside CAPS; read in the JIS layout (NP2kai sdlcnv106 is a JIS 106-key map), the JIS ] key (set-2 0x5D) reaches the PC-98 ] key 0x28, and the per-key count (99 agree, 1 wrong value, 9 controller-only, 2 unmapped, 2 mapped by neither) is pinned.
-// Every Set-2 key the controller maps reaches the guest as the right make and break byte, the modifier keys (SHIFT/CTRL/GRPH/KANA/NFER/XFER) pass through in the order pressed, a re-sent make of an already-held key emits no second byte (the locking keys included: one toggle per PHYSICAL press, M2), and the 0x9D LED query and 0x43 status report what NP2kai reports. The Round-3 remaps (LAlt->NFER, RAlt->XFER, RCtrl->GRPH) and the newly decoded RO/Yen/PrintScreen/Win/Menu keys are asserted and the 0x96 ID byte is 0x83; both Shift keys reach NEC 0x70; KANA (NEC 0x72) is bound to the Menu/Application key and its toggle is driven alongside CAPS; read in the JIS layout (NP2kai sdlcnv106 is a JIS 106-key map), the JIS ] key (set-2 0x5D) reaches the PC-98 ] key 0x28, and the per-key count (99 agree, 1 wrong value, 9 controller-only, 2 unmapped, 2 mapped by neither) is pinned.
+// Every Set-2 key the controller maps reaches the guest as the right make and break byte, the modifier keys (SHIFT/CTRL/GRPH/KANA/NFER/XFER) pass through in the order pressed, a re-sent make of an already-held key emits no second byte (the locking keys included: one toggle per physical press), the 0x9D LED query answers what the Xe10 answers (docs/probes/XAUTO2-XE10-KBDK.TXT:50 `b=FA04`: the LED bits with no 0x70 base, where NP2kai answers 0x70 + LED state) and the 0x43 status reports what NP2kai reports. The remaps (LAlt->NFER, RAlt->XFER, RCtrl->GRPH) and the RO/Yen/PrintScreen/Win/Menu keys are asserted and the 0x96 ID byte is 0x83; both Shift keys reach NEC 0x70; KANA (NEC 0x72) is bound to the Menu/Application key and its toggle is driven alongside CAPS; read in the JIS layout (NP2kai sdlcnv106 is a JIS 106-key map), the JIS ] key (set-2 0x5D) reaches the PC-98 ] key 0x28, and the per-key count (99 agree, 1 wrong value, 9 controller-only, 2 unmapped, 2 mapped by neither) is pinned.
 // Expected bytes: NP2kai sdl/kbtrans.c sdlcnv106 and keystat.tbl; qemu-pc98 hw/input/pc98-kbd.c at_set1_to_pc98;
 // BIOS BANK7@0x632B ([0x0D] = 0x5C '\\', [0x28] = 0x5D ']').
 
@@ -386,11 +385,11 @@ module tb_pc9821_kbd_codes;
     cmd_div = 0;
     write_port(1'b0, 8'h9d);  read_byte(8'hfa);
     write_port(1'b0, 8'h60);  read_byte(8'hfa);
-    read_byte(8'h70);
+    read_byte(8'h00);
     send_key(1'b1, 1'b0, 8'h58);  read_byte(8'h71);
     write_port(1'b0, 8'h9d);  read_byte(8'hfa);
     write_port(1'b0, 8'h60);  read_byte(8'hfa);
-    read_byte(8'h74);
+    read_byte(8'h04);
     send_key(1'b0, 1'b0, 8'h58);
     send_key(1'b1, 1'b0, 8'h58);  read_byte(8'hf1);
     send_key(1'b0, 1'b0, 8'h58);

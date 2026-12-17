@@ -177,7 +177,7 @@ module tb_pc9821_iowait_release;
       wr_waited_write(8'h40 + idx[7:0], hold);
       if (t_strobe < 0) fail("no device strobe was seen for a write");
       else begin
-        if ((t_strobe - t_present) < 3)
+        if ((t_strobe - t_present) < class_h)
           fail("the write landed BEFORE its bus-time class hold expired");
         release_bound = ((t_fall - t_present) > class_h) ? (t_fall - t_present) : class_h;
         if ((t_strobe - t_present) > (release_bound + 2)) begin

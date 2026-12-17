@@ -9,12 +9,12 @@
 // table and the other-selects table.
 //
 // ==== DUT ====
-// pc9821_pcm86 (its 0xA466 decode) feeding pc9821_snd86_join's two attenuation inputs; the YM2608 and
-// PCM words driven by the bench.
+// pc9821_pcm86 (its 0xA466 decode) feeding pc9821_snd86_analog's two attenuation inputs; the YM2608
+// and PCM words driven by the bench; the join's bus is read once per strobe.
 //
 // ==== STIMULUS ====
 // 0xA466 writes on the pcm86 port; a 16384-sample sine on one input at a time (the YM2608 input at
-// peak 70000, the PCM at 32767), period 64.37 samples, one word per clk.
+// the analog stage's OPNA_PEAK, the PCM at 32767), period 64.37 samples, one word per analog strobe.
 //
 // ==== CHECKS ====
 // CHK-1 select 000 at 01..0E: the YM2608 input's step inside the captures' band.
@@ -52,9 +52,27 @@ module tb_pc9821_snd86_opna_att;
       .sdram_addr(), .sdram_din(), .sdram_dout(32'd0), .sdram_resp_valid(1'b0),
       .sdram_be(), .sdram_burstcount());
 
-  pc9821_snd86_join join_u (
-      .clk(clk), .opna_l(opna_l), .opna_r(-opna_l), .opna_att(att_opna),
-      .pcm_l(pcm_l), .pcm_r(-pcm_l), .pcm_att(att), .sum_l(sum_l), .sum_r(sum_r));
+  wire signed [17:0] pcm_w = 18'(pcm_l), pcm_n = -18'(pcm_l);
+  wire signed [19:0] opna_n = -opna_l;
+  wire signed [19:0] out_l, out_r;
+  reg cen = 1'b0;
+  pc9821_snd86_analog ana (
+      .clk(clk), .cen(cen), .pcm_a_l(pcm_w), .pcm_a_r(pcm_n), .pcm_b_l(pcm_w), .pcm_b_r(pcm_n),
+      .pcm_phase(12'd0), .opna_l(opna_l), .opna_r(opna_n), .opna_att(att_opna), .pcm_att(att),
+      .out_l(out_l), .out_r(out_r));
+
+  // One analog strobe (sixteen clock enables, two cycles apart); the bus its join summed, read before
+  // the strobe's edge replaces it (pc9821_snd86_analog s0, the line-out stage's input).
+  reg signed [19:0] bus_l = 0, bus_r = 0;
+  assign sum_l = bus_l;
+  assign sum_r = bus_r;
+  task automatic join_round();
+    begin
+      repeat (15) begin @(negedge clk); cen = 1'b1; @(negedge clk); cen = 1'b0; end
+      bus_l = ana.s0_l; bus_r = ana.s0_r;
+      @(negedge clk); cen = 1'b1; @(negedge clk); cen = 1'b0;
+    end
+  endtask
 
   integer errors = 0;
   task automatic fail(input [8*200-1:0] message);
@@ -83,28 +101,33 @@ module tb_pc9821_snd86_opna_att;
 
   localparam integer NSAMP = 16384;
   localparam real    PERIOD = 64.37;
-  localparam integer LAT = 2;
+  // The strobes from a word to the bus: the YM2608's join round (2); the PCM's strobe, its post-filter
+  // round and the join's round (3).
+  localparam integer LAT = 3;
 
+  localparam integer SETTLE = 8192;   // strobes: an eased 0xA466 gain change settles exactly (tb_pc9821_snd86_vstep)
   real    amp_l, amp_r;
   integer n_nz;
   real    s [0:NSAMP+LAT];
   // which = 0: the YM2608 input carries the sine; 1: the PCM input.
   task automatic measure(input integer which);
-    integer n;
+    integer n, lat;
     real    pl, pr, ss, v;
     begin
+      repeat (SETTLE) join_round();
       pl = 0.0; pr = 0.0; ss = 0.0; n_nz = 0;
+      lat = (which == 0) ? 2 : 3;
       for (n = 0; n < NSAMP + LAT; n = n + 1) begin
-        @(negedge clk);
+        join_round();
         s[n] = $sin(2.0 * 3.14159265358979 * n / PERIOD);
-        v = ((which == 0) ? 70000.0 : 32767.0) * s[n];
+        v = ((which == 0) ? real'(ana.OPNA_PEAK) : 32767.0) * s[n];
         if (which == 0) opna_l = 20'((v >= 0.0) ? $rtoi(v + 0.5) : -$rtoi(-v + 0.5));
         else            pcm_l  = 16'((v >= 0.0) ? $rtoi(v + 0.5) : -$rtoi(-v + 0.5));
         if (n >= LAT) begin
           if ($isunknown({sum_l, sum_r})) fail("the join output is X");
-          pl = pl + sum_l * s[n - LAT];
-          pr = pr - sum_r * s[n - LAT];
-          ss = ss + s[n - LAT] * s[n - LAT];
+          pl = pl + sum_l * s[n - lat];
+          pr = pr - sum_r * s[n - lat];
+          ss = ss + s[n - lat] * s[n - lat];
           if (sum_l != 0 && sum_l != -1) n_nz = n_nz + 1;
         end
       end
@@ -191,7 +214,7 @@ module tb_pc9821_snd86_opna_att;
   end
 
   initial begin
-    #50_000_000;
+    #2_000_000_000;
     $fatal(1, "TB_PC9821_SND86_OPNA_ATT: watchdog expired");
   end
 endmodule

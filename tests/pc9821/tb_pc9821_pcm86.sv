@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The PC-9801-86's 86-PCM block through the real I/O bus: 0xA460 answering the board sound ID 0x40 with the extension latch in bit 0 and the ID nibble read-only, 0xA468 reading back what was written and 0xA46A multiplexed between the IRQ threshold and the DAC control, the DAC control taking every value written (a low nibble of F included) and reading back (v | 80) & F7 as the Xe10 does (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB), the reset values 0x00 and 0x32 (read B2), 0xA466 full/empty/phase status whose full bit only a real 32 KiB buffer can set (and that reads 1 at exactly 32768 bytes, a byte past full counting on with bit 5 set in its place, docs/probes/XAUTO2-XE10-PCMOVF.TXT LAT/DEEP), the drain stopping while playback is disabled and then consuming one sample frame per sample period at the selected rate, the 16-bit big-endian (mono and the reset format's stereo, left word first) and 8-bit left-justified sample decode as the exact DAC word, the 0xA466 attenuation nibble presented on snd_att for a select-101 write (bit 4 ignored, the DAC word unchanged by it) with a 0xA466 write whose top bits are not 101 ignored, and the buffer-low interrupt at 0xA468 bit 4 as a LATCH, gated by the IRQ enable (bit 5), that sets while playing when the draining count passes threshold-1 (not at the threshold itself) and that a bit-4-clear write clears even with the buffer still below the threshold (docs/probes/XAUTO2-XE10-PCMOVF.TXT IRQX L c0=A0, THR). It does NOT cover DMA, which neither reference models, and it does not assert the analogue output.
+// The PC-9801-86's 86-PCM block through the real I/O bus: 0xA460 answering the board sound ID 0x40 with the extension latch in bit 0, bit 1 stored and read back (docs/probes/XAUD-XE10-A460.TXT A460W rb=42,43,40), and the ID nibble read-only, 0xA468 reading back what was written and 0xA46A multiplexed between the IRQ threshold and the DAC control, the DAC control taking every value written (a low nibble of F included) and reading back (v | 80) & F7 as the Xe10 does (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB), the reset values 0x08 and 0x30 (read 08 and B0, docs/probes/XUNI-XE10-BOOTC.TXT), the mute bit (0xA46A bit 0) of a write while playing not taken (docs/probes/XUNI-XE10-PSTOP.TXT PDCMU rb=B0) and taken while stopped, 0xA466 full/empty/phase status whose full bit only a real 32 KiB buffer can set (and that reads 1 at exactly 32768 bytes, a byte past full counting on with bit 5 set in its place, docs/probes/XAUTO2-XE10-PCMOVF.TXT LAT/DEEP), the drain stopping while playback is disabled and then consuming one sample frame per sample period at the selected rate, the 16-bit big-endian (mono and the reset format's stereo, left word first) and 8-bit left-justified sample decode as the exact DAC word, the 0xA466 attenuation nibble presented on snd_att for a select-101 write (bit 4 ignored, the DAC word unchanged by it) with a 0xA466 write whose top bits are not 101 ignored, and the buffer-low interrupt at 0xA468 bit 4 as a LATCH, gated by the IRQ enable (bit 5), that sets while playing when the draining count passes threshold-1 (not at the threshold itself) and that a bit-4-clear write clears even with the buffer still below the threshold (docs/probes/XAUTO2-XE10-PCMOVF.TXT IRQX L c0=A0, THR). It does NOT cover DMA, which neither reference models, and it does not assert the analogue output.
 
 module tb_pc9821_pcm86;
   reg [3:0]  bios_set = 4'd0;
@@ -167,6 +167,8 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
   task automatic read_raw(input [15:0] portnum, output [7:0] data);
     reg [1:0] lane;
     begin
+      // a settled read: 0xA466 bits 7:5 lag a 0xA46C write on the Xe10 (docs/probes/XAUTO2-XE10-PCMOVF.TXT LAT `st=00 80`)
+      if (portnum == 16'h0A466) repeat (200) @(negedge clk);   // 2 us
       lane = portnum[1:0];
       @(negedge clk);
       cpu_addr = {16'd0, portnum[15:2], 2'b00};
@@ -247,11 +249,11 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
     write_byte(16'h0A460, 8'h73);
     if (sound_extend !== 1'b1)
       fail("0xA460 bit 0 did not set the extension enable");
-    read_byte(16'h0A460, 8'h41, "0xA460 after the ITF write-back");
+    read_byte(16'h0A460, 8'h43, "0xA460 after the ITF write-back");   // bits 1:0 stored (docs/probes/XAUD-XE10-A460.TXT A460W rb=42,43,40)
 
-    read_byte(16'h0A468, 8'h00, "0xA468 reset");
-    // NP2kai's reset dactrl 0x32 through the Xe10's read: (v | 80) & F7.
-    read_byte(16'h0A46A, 8'hB2, "0xA46A reset dactrl");
+    // The Xe10 reads 08 and B0 cold (docs/probes/XUNI-XE10-BOOTC.TXT a468=08 a46a=B0).
+    read_byte(16'h0A468, 8'h08, "0xA468 reset");
+    read_byte(16'h0A46A, 8'hB0, "0xA46A reset dactrl");
     read_raw(16'h0A466, v);
     if ((v & 8'hFE) !== 8'h40)
       fail("0xA466 reset status is not the empty bit alone");
@@ -261,7 +263,7 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
     // the port writes (val + 1) << 7 and 0xA46A keeps reading the DAC control.
     write_byte(16'h0A468, 8'h20);
     write_byte(16'h0A46A, 8'h07);
-    read_byte(16'h0A46A, 8'hB2, "0xA46A reads dactrl after a threshold write");
+    read_byte(16'h0A46A, 8'hB0, "0xA46A reads dactrl after a threshold write");
     // With bit 5 clear the port is the DAC control register: every value is taken, a
     // low nibble of F included, and reads back (v | 80) & F7
     // (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB, v=00/40/80/C0 rows of 64).
@@ -278,6 +280,15 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
     read_byte(16'h0A46A, 8'hE7, "0xA46A takes 0x6F (DACRB)");
     if (pcm86.fmt_sel !== 3'd6)
       fail("a 0xA46A write of 0x6F did not select format 6");
+    // While playing, the mute bit of a DAC-control write is not taken (docs/probes/XUNI-XE10-PSTOP.TXT
+    // PDCMU: 0xA46A <- 31 with 0xA468 bit 7 set reads back B0); stopped, it is.
+    write_byte(16'h0A46A, 8'h30);
+    write_byte(16'h0A468, 8'h80);
+    write_byte(16'h0A46A, 8'h31);
+    read_byte(16'h0A46A, 8'hB0, "0xA46A <- 31 while playing: the mute bit is not taken (PSTOP PDCMU rb=B0)");
+    write_byte(16'h0A468, 8'h00);
+    write_byte(16'h0A46A, 8'h31);
+    read_byte(16'h0A46A, 8'hB1, "0xA46A <- 31 while stopped is taken");
     write_byte(16'h0A46A, 8'h60);
     read_byte(16'h0A46A, 8'hE0, "0xA46A dactrl read-back");
 

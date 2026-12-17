@@ -8,7 +8,7 @@
 // pcm86io.c); 0x18A reads follow NP2kai's board shadow (opna_i18a), which master.lib's
 // read-modify-write of SSG register 7 depends on (rec98 libs/master.lib/js_start.asm:67-72, quoted
 // at the SSG shadow below). 0x188 is the chip's own status, so bit 7 is its BUSY and clears in
-// bounded time: drivers poll it before each write (docs/pc9821-port-status.md "Sound": MDRV2
+// bounded time: drivers poll it before each write (docs/dev/pc9821-port-status.md "Sound": MDRV2
 // 3.4F polls BUSY).
 // Clocking: the chip's 7.9872 MHz as a 32-bit DDS carry on clk (NP2kai OPNA_CLOCK doubled).
 // Register writes are latched and presented to the chip at its own rate, because the vendored
@@ -52,8 +52,8 @@ module pc9821_opna #(
     // 0xA460 bit 0: the -86's extension enable. Latched by pc9821_iobus.
     input  wire        extend,
 
-    // The Speak Board is selected instead of the PC-9801-86 (todo item 243; held for a whole
-    // reset epoch by pc9821_system). Three behaviours differ (NP2kai cbus/boardspb.c): 0x188
+    // The Speak Board is selected instead of the PC-9801-86 (todo/audio/speak-board.md; held for a
+    // whole reset epoch by pc9821_system). Three behaviours differ (NP2kai cbus/boardspb.c): 0x188
     // reads the merged status, 0x18A/0x18E read back the register file (the shadow below), and
     // the ADPCM-B memory bus reaches the sample RAM below. The pan bits reach the chip as the
     // guest wrote them: NP2kai's OPNA_HAS_VR register swap (sound/opna.c `case 0x40: case 0x80:
@@ -97,7 +97,7 @@ module pc9821_opna #(
     // (clamped FM+ADPCM [+-32,767] + zero-mean SSG, three channels spanning
     // 0..6,329 before the coupling). The SSG is added AFTER the FM clamp, exactly as ymfm adds
     // it after its clamp16. The LAST saturation of the whole -86 chain is the
-    // FINAL DAC (z486_mister's mix_dry saturator, NP2kai's _saturation_s16),
+    // FINAL DAC (pc9821_audio_out's output word, NP2kai's _saturation_s16),
     // which catches this tail.
     output wire signed [19:0] snd_l,
     output wire signed [19:0] snd_r,
@@ -105,13 +105,16 @@ module pc9821_opna #(
     // Timer IRQ, active high, to the 8259's slave IR4 (system IRQ12, vector 0x14).
     output wire        irq,
 
+    // The 7.9872 MHz clock enable, for pc9821_snd86_analog's strobe.
+    output wire        cen_out,
+
     // Rhythm ROM pack-loader write port (pc9821_rhythm_loader -> jtopna ->
     // RHYTHM_ROM). With no user-supplied image the ROM reads as zeros, and that
     // is NOT silence: an all-zero ADPCM-A nibble is code 0 at step 0, a +2 delta
     // per sample, so every drum becomes a loud DC-carrying sawtooth (AGENTS.md
-    // "Firmware pack (runtime inputs)"; tools/build_pack.py warns on a zero
-    // region and tools/check_pack.py fails on one). See
-    // src/opna/rhythm_rom/RHYTHM_ROM.v and the layout in tools/build_pack.py.
+    // "Firmware pack (runtime inputs)"; tools/images/build_pack.py warns on a zero
+    // region and tools/images/check_pack.py fails on one). See
+    // src/opna/rhythm_rom/RHYTHM_ROM.v and the layout in tools/images/build_pack.py.
     input  wire        rhythm_we,
     input  wire [11:0] rhythm_waddr,
     input  wire [15:0] rhythm_wdata
@@ -131,10 +134,9 @@ module pc9821_opna #(
   /* verilator lint_on WIDTHTRUNC */
   /* verilator lint_on WIDTHEXPAND */
 
-  // `cen` is a REGISTER, not the adder's carry. It fans out to the whole chip's enables
-  // (jt12_div registers `cen & cen_int` on the NEGEDGE of clk, a half-cycle path), so a
-  // combinational carry out of a 32-bit add in front of that fan-out is the longest
-  // half-cycle path in the YM2608. The accumulator therefore runs ONE STEP AHEAD:
+  // `cen` is a REGISTER, not the adder's carry. It fans out to the whole chip's enables, and
+  // jt12_div loads its own from cen_nx (below), so a combinational carry out of a 32-bit add
+  // would sit in front of that fan-out. The accumulator therefore runs ONE STEP AHEAD:
   // cen_acc_ahead holds acc(t+1) = acc(t) + CEN_STEP of the plain DDS (acc(0) = 0), and the
   // carry of acc(t+1) + CEN_STEP is registered into cen for cycle t+1. The pulse train is the
   // plain DDS's clock for clock (out of reset cen = carry(0 + CEN_STEP) = 0, which the reset
@@ -157,10 +159,11 @@ module pc9821_opna #(
   // edge from `cen` (a half-cycle path off the chip's ~1000-load enable net) are loaded one edge
   // earlier from this, a full-cycle path, with the same value at every rising edge.
   wire        cen_nx = !reset && cen_sum[32];
+  assign cen_out = cen;
 
   // ------------------------------------------------------------------
   // Reset: jt12 wants rst held for at least six clk&cen cycles
-  // (jt12/hdl/jt08.v:23), so stretch it on the chip's own clock enable.
+  // (jt12/hdl/jt08.v:29), so stretch it on the chip's own clock enable.
   // ------------------------------------------------------------------
   reg [4:0] rst_cnt;
   // op_rst is a REGISTER clocked by this same clk and stretched for 16 cen cycles, and jt12
@@ -208,8 +211,9 @@ module pc9821_opna #(
   // a 16-bit access as its own port and leaves it open bus, as NP2kai does).
   wire [1:0] op_addr   = {io_addr[2], io_addr[1]};
   wire       op_ext    = io_addr[2];
-  // 0x18C/0x18E gated by 0xA460[0]: FM channel 4's TL written there closed is dropped
-  // (docs/probes/ADPCMB-XE10.TXT g_xw, both passes).
+  // 0x18C/0x18E gated by 0xA460[0] (NP2kai cbus/board86.c `if (g_opna[0].s.extend)`): closed, 0x18C
+  // reads FF (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT) and FM channel 4's TL written through the pair does
+  // not reach 0x140 (docs/probes/ADPCMB-XE10.TXT g_xw); a closed write after an open select: no capture.
   wire       op_sel    = !op_ext || extend;
 
   // 128 words = 64 select/data pairs. A polling guest sees BUSY only once this is half
@@ -220,7 +224,7 @@ module pc9821_opna #(
   localparam integer WRQ_DEPTH = 128;  // power of two
   localparam integer WRQ_BITS  = 7;    // log2(WRQ_DEPTH)
   // The gap after a stretched chip write, in `cen` cycles: 36 clock enables = 216 cen,
-  // 27.0 us. clk_en = cen/6 with the fixed 1/6 divider (jt12_div.v:60-62, mask_div=1).
+  // 27.0 us. clk_en = cen/6 at the reset prescaler (jt12_div.v:67-70; cen/3, cen/2 after 0x2D-0x2F).
   //   * The hold the register file needs is 25 enables (150 cen): it commits a pending
   //     operator write when its scan reaches the slot (jt12_reg.v
   //     `wire update_op_I  = cur == req_opch_I;`), the scan visits each of its 24 slots
@@ -364,18 +368,18 @@ module pc9821_opna #(
   endfunction
   wire                wrq_flagc = op_addr[0] &&
       is_flag_register(op_addr[1], op_addr[1] ? sel_hi : sel_lo);
-  // While 0xA460 bit 0 holds the extension closed the Xe10 drops base-bank data writes to the
-  // rhythm registers (0x10-0x1F), the LFO (0x22), 0x29 and the FM pan/LFO registers 0xB4-0xB7:
-  // the chip keeps the value written open (docs/probes/RHYEN-XE10.TXT, both passes: b_pan and
-  // b_tl play the pan and total level written open, c_key's cymbal keyed while closed never
-  // sounds, e_cw and e_store play the 0xB4 written open, f_store keys channel 1 as 0x29 = 00
-  // does after 0x29 <- 80 written closed; docs/probes/ADPCMB-XE10.TXT, both passes: l_store
-  // plays steady after 0x22 <- 0D written closed), and the same selects read FF while closed
-  // (reads_ff_closed). Closing keys nothing off and mutes nothing: a sounding cymbal closed
-  // 60 ms in measures as the reference in every window (d_close), a close/open cycle keeps the
-  // rhythm registers (c_cycle), FM channel 4 sounding at the close plays on at +0.0 dB and
-  // keyed (0x28 <- F4) while closed it sounds (ADPCMB g_close, g_keyc), and an LFO set open
-  // keeps modulating closed (l_closed; decoded in docs/probes/ADPCMB-steps-XE10.txt).
+  // While 0xA460 bit 0 holds the extension closed the Xe10 does not apply base-bank writes to the rhythm
+  // registers (0x10-0x1F), the LFO (0x22), 0x29 and the FM pan/LFO registers 0xB4-0xB7: the chip keeps the
+  // value written open (docs/probes/RHYEN-XE10.TXT, both passes: b_pan and b_tl play the pan and level
+  // written open, c_key's cymbal keyed closed never sounds, e_cw and e_store play the 0xB4 written open,
+  // f_store keys channel 1 as 0x29 = 00 does after 0x29 <- 80 written closed; docs/probes/ADPCMB-XE10.TXT,
+  // both passes: l_store plays steady after 0x22 <- 0D written closed), and the same selects read FF closed
+  // (reads_ff_closed). The captures park the select on 0x0B before the close and never read it back, so
+  // whether the board drops the data or the select is not observed; the core drops the data byte. Closing
+  // keys nothing off and mutes nothing: a sounding cymbal closed 60 ms in measures as the reference in every
+  // window (d_close), a close/open cycle keeps the rhythm registers (c_cycle), FM channel 4 sounding at the
+  // close plays on at +0.0 dB and keyed (0x28 <- F4) closed it sounds (ADPCMB g_close, g_keyc, channel 1
+  // holding the same voice), and an LFO set open keeps modulating closed (l_closed; ADPCMB-steps-XE10.txt).
   function automatic drops_closed(input [7:0] sel);
     drops_closed = (sel[7:4] == 4'h1) || (sel == 8'h22) || (sel == 8'h29) ||
                    (sel[7:2] == 6'b1011_01);
@@ -453,11 +457,11 @@ module pc9821_opna #(
   end
   wire [1:0]          host_clr_tmr = host_clr_pls | {tmr_mask_b, tmr_mask_a};
 
-  // THE TIMER REGISTERS act at the guest's bus write too (owner, 2026-11-01, item 155 b).
-  // 0x24 (NA bits 9-2), 0x25 (NA bits 1-0), 0x26 (NB) and 0x27 bits 3-0 (enable B, enable
-  // A, load B, load A) are latched here on the accepted write and drive the chip's timers
-  // through the same seam (host_tmr). The chip takes them at the write: ymfm
-  // engine_mode_write `update_timer(0, m_regs.load_timer_a(), 0);` starts a timer at the
+  // THE TIMER REGISTERS act at the guest's bus write too (todo/audio/opna-busy-write-loss.md b).
+  // 0x24 (NA bits 9-2), 0x25 (NA bits 1-0), 0x26 (NB) and 0x27 bits 3-0 (enable B, enable A, load
+  // B, load A) are latched here on the accepted write and drive the chip's timers through the same
+  // seam (host_tmr). The chip takes them at the write:
+  // ymfm engine_mode_write `update_timer(0, m_regs.load_timer_a(), 0);` starts a timer at the
   // 0x27 write and NP2kai sound/opntimer.c:196 `if (!nevent_iswork(...))` the same; queued,
   // a start or a 0x26 tempo change behind a polling driver's FM stream would land up to
   // 64 words (0.86 ms) late.
@@ -507,26 +511,26 @@ module pc9821_opna #(
   assign                io_wr_wait = op_sel && (wrq_cnt[WRQ_BITS] || (spb && !reg_ok));
 
   // THE GUEST-VISIBLE BUSY (status bit 7 at 0x188 and 0x18C) is set while the queue is at
-  // least half full (64 words). With an
-  // idle queue it is clear at once, which is what the machine shows: on the Xe10 the FIRST status read after every
-  // write class - the address write, FM data 0x30/0x40/0xA0/0xB0, SSG 0x08, rhythm 0x11,
-  // ADPCM-B 0x00 - finds BUSY clear (docs/probes/XE10T-XE10.TXT /OPNA, every T row
-  // `polls=1/1/...`: min and median 1 poll of 32 trials), and that read completes about
-  // 1.65 us after the data `out` starts. Neither the chip's own flag (jt12_mmr's 32
-  // synthesizer-cycle busy, 192 cen = 24.0 us at 7.9872 MHz, which the guest saw as
-  // 25.2 us after an SSG or rhythm write) nor this queue's drain (DRAIN_GAP, 27 us after
-  // an FM data write) is therefore shown to the guest. jt12's busy is a status bit only:
-  // nothing in the vendored chip gates a write on it, so masking it loses nothing. NP2kai
-  // agrees with the common case: its 0x188 read returns the timer flags alone, with no
-  // busy bit (cbus/board86.c opna_i188 `return g_opna[0].s.status;`).
-  //   The capture's tail is NOT modelled. XE10T /OPNA2 (docs/probes/XE10T-XE10-OPNA2.TXT,
-  // 128 write phases per class) finds every DATA write class busy at the first poll in
-  // 18-27% of trials, then for 28-29 polls (28.5-30.1 us from the write, about 25 us of
-  // BUSY): the YM2608's 32-cycle busy, 192 master clocks = 24.04 us (ymfm ymfm_opn.cpp
-  // ym2608::write_data `ymfm_set_busy_end(32 * m_fm.clock_prescale())`); an address write
-  // is never busy. The core reads clear at the first poll every time, which is faster;
-  // whether to model the tail is item 155's owner question, and no guest can depend on
-  // waiting, so the common case is the model.
+  // least half full (64 words), so with an idle queue it reads clear at once.
+  //   The Xe10 is busy after every data write, and its BUSY rises a few us after the write.
+  // XE10T /OPNA2 (docs/probes/XE10T-XE10-OPNA2.TXT, 128 write phases per class) reads every
+  // DATA write class clear at the probe's first poll, about 1.65 us after the data `out`, in
+  // 73-82% of trials and busy for 28-29 polls (28.5-30.1 us from the write) in the rest; an
+  // address write is never busy (`T OPNA2 BUSY_ADDR trials=128 busy_pit=10/11/16 polls=1/1/1`).
+  // XE10T /OPNA3's back-to-back rows show that a write whose first poll read clear was busy
+  // after all: the next write waits out the full BUSY from the earlier stamp
+  // (docs/probes/XE10T-XE10-OPNA3.TXT `B2B_RHYLVL i=1 dly=37 polls=1,19,... pit=11,50,...
+  // dd=0,22,...`: 22 + 50 = 72 PIT counts, the 70-73 of a BUSY seen whole). That BUSY is the
+  // YM2608's 32-cycle busy, 192 master clocks = 24.04 us (ymfm ymfm_opn.cpp
+  // ym2608::write_data `ymfm_set_busy_end(32 * m_fm.clock_prescale())`; jt12_mmr's 32
+  // synthesizer-cycle busy, 192 cen at 7.9872 MHz).
+  //   The core shows neither that BUSY nor this queue's drain (DRAIN_GAP, 27 us after an FM
+  // data write) to the guest: it never reads BUSY after a single write, which is faster than
+  // the machine; whether to model the chip's BUSY is todo/audio/opna-busy-write-loss.md's owner
+  // question. jt12's busy is a status bit only: nothing in the vendored chip gates a write on it,
+  // so masking it loses nothing. NP2kai's 0x188 read returns the timer flags alone, with no busy
+  // bit (cbus/board86.c opna_i188 `return g_opna[0].s.status;`), and the guests poll BUSY with
+  // no timeout, so none of them can depend on waiting.
   //   What the guest does not see is the queue's drain: a polling driver (PMD's rdychk,
   // master.lib's WAITREADY, MDRV2's busy mode all spin on bit 7 with no timeout) stacks
   // words at the bus's own rate and waits only once 64 are queued. That half-full point
@@ -630,8 +634,9 @@ module pc9821_opna #(
   //   An ADPCM enable (bits 4-2) that a write sets while a flag-class write the guest made
   // before it is still queued or settling (flg_cnt, flg_fly) is held off until that write
   // has reached the chip (irq_hold), so the line never rises on a flag the guest has already
-  // reset or masked (a 0x110 = 80 queued behind an FM stream, then 0x29 <- 04: the chip
-  // resets EOS at the write, docs/probes/XAUTO2-XE10-OPNAXG2.TXT row 04 `irr_rst=00`). A
+  // reset or masked (a 0x110 = 80 queued behind an FM stream, then 0x29 <- 04: the chip resets
+  // the flags at the 0x110 write, ymfm ym2608::write_data_hi `m_fm.set_reset_status(0, 0xff);`;
+  // no capture orders that pair). A
   // cleared enable acts at once. The timer flags have no such lag: their resets and masks
   // act at the write (host_clr_tmr).
   //   Reset 1F, jt12_mmr's `irq_mask <= 5'b11111;`.
@@ -757,23 +762,23 @@ module pc9821_opna #(
       ram_s_nxt_q <= ram_s_nxt;
     end
   end
-  // THE 0x108 READ WITH THE SPEAK BOARD. The chip starts a memory read cycle on a data-port
-  // read with register 0x08 selected, at its clock enable and from idle (jt08_adpcm_drvB.v
-  // `else if (!rd_n) begin // (start READ sequence here)`), and answers the read with the byte
-  // of the previous cycle (`STATE_POST: ... bus_dout <= ram_din;`). The guest's read strobe is
-  // one clk, so here it is held (io_rd_hold) until the queue ahead of it has drained and the
-  // unit is idle, then presented to the chip on one enable (rr_fire); the byte the guest
-  // takes is the chip's data port at that moment. With the -86 the read goes straight to the
-  // chip, as before.
-  wire       ramrd_host = spb && host_rd && (op_addr == 2'b11) && (sel_hi == 8'h08);
-  reg        rr_pend;
+  // THE 0x108 READ. The chip starts a memory read cycle on a data-port read with register 0x08 selected, at
+  // its clock enable and from idle (jt08_adpcm_drvB.v `else if (!rd_n) begin // (start READ sequence
+  // here)`), answering with the byte of the previous cycle (`STATE_POST: ... bus_dout <= ram_din;`); each
+  // such read moves the address on (NP2kai sound/adpcmg.c adpcm_readsample `pos += 8;`, ymfm
+  // adpcm_b_channel::read -> read_ram). The one-clk strobe is kept (rr_pend) and presented on one enable
+  // once the queue ahead has drained and the unit is idle (rr_fire). The Speak Board holds the read until
+  // then (io_rd_hold); the -86 answers at the strobe and counts the reads still to present (rr_cnt).
+  wire       ramrd_host = host_rd && (op_addr == 2'b11) && (sel_hi == 8'h08);
+  reg  [7:0] rr_cnt;
+  wire       rr_pend    = (rr_cnt != 8'd0);
   wire       rr_fire    = rr_pend && cen && wrq_empty && (dr_state == 2'd0) && !dr_fire &&
-                          mem_quiet && !io_wr && ram_ready_next;
+                          mem_quiet && !io_wr && !host_rd && (!spb || ram_ready_next);
   always @(posedge clk) begin
-    if (reset) rr_pend <= 1'b0;
-    else       rr_pend <= ramrd_host || (rr_pend && !rr_fire);
+    // ramrd_host needs a host read and rr_fire a host-free cycle, so the two never meet.
+    rr_cnt <= reset ? 8'd0 : rr_cnt + {7'd0, ramrd_host && (rr_cnt != 8'hFF)} - {7'd0, rr_fire};
   end
-  assign io_rd_hold = (rd_hold_q && flg_pend) || rr_pend;
+  assign io_rd_hold = (rd_hold_q && flg_pend) || (spb && rr_pend);
 
   // synthesis translate_off
   // SIM-ONLY (R8): the flag-class count's two events never meet, and it never underflows
@@ -788,7 +793,7 @@ module pc9821_opna #(
         $fatal(1, "pc9821_opna: more flag-class words than queued words");
       if (rd_hold_q && !flg_pend && dr_go_q)
         $fatal(1, "pc9821_opna: a held status read released right after a drain fire");
-      if (ramrd_host && rr_pend)
+      if (spb && ramrd_host && rr_pend)
         $fatal(1, "pc9821_opna: a 0x108 read strobe while one is still held");
       if (rr_fire && dr_go)
         $fatal(1, "pc9821_opna: a 0x108 read and a drain fire in one cycle");
@@ -802,29 +807,28 @@ module pc9821_opna #(
 
   wire [7:0] op_dout;
   wire       op_irq_n;
-  // THE 0x188 READ'S BITS 3:2. On a real Xe10's -86 board a 0x188 read returns in bits 3:2 the
-  // EOS and BRDY bits of the last 0x18C read that reached the chip; a 0x18C read with the
-  // extension closed answers FF and leaves them (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT and
-  // -OPNIRQ2.TXT, every sample `<0x188>.<0x18C>` against the previous open 0x18C: 242 of 248
-  // consecutive pairs, the six others the RE rows, whose ADE step reads 0x18C between two
-  // samples; docs/probes/KIT1-XE10-OPNA.TXT `S3 B0 0110<-1F 0188=08 018C=00`, `S3 B1 +100ms
-  // 0188=00`). The die model drives only bits 7, 1 and 0 at that read (YM2608-LLE
-  // fmopna_impl.c:5660-5667). With the Speak Board 0x188 is the chip's extended status
-  // (chip_rd_addr below), so the latch stays out of it.
+  // THE 0x188 READ'S BITS 6:2. On a real Xe10's -86 board a 0x188 read returns in bits 6:2 those of the last
+  // byte read through 0x18A, 0x18C or 0x18E; the die drives only bits 7, 1 and 0 there (YM2608-LLE
+  // fmopna_impl.c:5660-5667). docs/probes/KIT2-XE10-OPNA4.TXT: `RD29_O v29=1F pre=29 post=29` (0x18A),
+  // then `S3A_A0 seen=1 st188=29 st18C=09`, `S3A_A1 seen=1 st188=09`, `S3A_C1 seen=1 st188=09` after C0's
+  // 0x18C 88; docs/probes/XE10T-XE10-OPNA2.TXT `B2B_SSG i=1 v1=12 v2=23 st=A3` after i=0's `r0c=22`, and
+  // `IDC b=0188 ext=0 ... wa5=A5 st=27`, an 0x18A read with the extension closed. A closed 0x18C read
+  // answers FF and leaves them (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT and -OPNIRQ2.TXT, every sample
+  // `<0x188>.<0x18C>` against the previous open 0x18C: 242 of 248 pairs, the six others the RE rows,
+  // whose ADE step reads 0x18C between samples). With the Speak Board 0x188 is the chip's extended status.
   reg        xs_pend;
-  reg  [1:0] xs_eb_q;
-  wire [1:0] xs_eb = spb ? 2'b00 : xs_eb_q;
+  reg  [6:2] xs_bus;
   always @(posedge clk) begin
     if (reset) begin
       xs_pend <= 1'b0;
-      xs_eb_q <= 2'b00;
+      xs_bus  <= 5'b00000;
     end else begin
-      xs_pend <= (host_rd && (op_addr == 2'b10)) || (xs_pend && io_rd_hold);
-      if (xs_pend && !io_rd_hold) xs_eb_q <= op_dout[3:2];
+      xs_pend <= (host_rd && (op_addr != 2'b00)) || (xs_pend && io_rd_hold);
+      if (xs_pend && !io_rd_hold) xs_bus <= io_dout[6:2];
     end
   end
 
-  // The chip-side read: a held 0x108 read reaches the chip only as rr_fire. With the Speak
+  // The chip-side read: a 0x108 read reaches the chip only as rr_fire. With the Speak
   // Board a 0x188 read is the chip's A1 = 1 status (NP2kai cbus/boardspb.c spb_i188
   // `return opna_readExtendedStatus(...)`, sound/opna.c:379-399: the timer flags OR the ADPCM
   // flags), the byte 0x18C reads.
@@ -872,7 +876,7 @@ module pc9821_opna #(
     // gated with dr_go (S1): on a fire cycle the host claims, the chip sees the
     // host's own access alone and the write retries next cycle.
     .din            (dr_go ? dr_data : dr_din_q),
-    .addr           (dr_go ? dr_addr : chip_rd_addr),
+    .addr           (dr_go ? dr_addr : (rr_fire ? 2'b11 : chip_rd_addr)),
     .cs_n           (~(chip_rd | dr_go | rr_fire)),
     .wr_n           (~dr_go),
     .rd_n           (~(chip_rd | rr_fire)),
@@ -887,14 +891,14 @@ module pc9821_opna #(
     .IOB_oe         (),
     // The PC-9801-86 has no ADPCM-B sample RAM: the chip's memory data lines carry only what the
     // chip itself drives in its own write cycle, and read zero otherwise, so playback
-    // and RAM reads see zeros (open: todo item 298). The unit latches the lines into its
-    // +6 read byte at the end of every memory cycle, a write included (jt08_adpcm_drvB.v
+    // and RAM reads see zeros (open: todo/audio/adpcmb-cpu-fed.md). The unit latches the lines into
+    // its +6 read byte at the end of every memory cycle, a write included (jt08_adpcm_drvB.v
     // `STATE_POST:` ... `bus_dout    <= ram_din;`, while its write strobe is still low),
     // so a 0x108 read after a memory write answers the byte just written, as the Xe10
     // does (docs/probes/XE10T-XE10-OPNA2.TXT `ADB_END st=0C s6=80` after 40 bytes of
     // 0x80; the core read `s6=00`, docs/probes/core/XE10T-CORE-opnasafe-OPNA2.TXT;
     // tb_pc9821_opna_adpcmb_mem). What a read returns after a write of a pattern is not
-    // captured (item 298's read-back half).
+    // captured (todo/audio/adpcmb-cpu-fed.md's read-back half).
     // With the Speak Board the lines carry the RAM's byte outside a write cycle, and the
     // chip waits for it (adpcm_rdy).
     .adpcm_addr     (op_adpcm_addr),
@@ -916,13 +920,13 @@ module pc9821_opna #(
   );
 
   // ------------------------------------------------------------------
-  // Port read model (NP2kai cbus/board86.c:55-76).
+  // Port read model (NP2kai cbus/board86.c:54-109).
   // ------------------------------------------------------------------
   reg [7:0] last_data;   // last byte written through any data port: NP2kai's s.data
 
   // ------------------------------------------------------------------
-  // The SSG read shadow (the Speak Board register file below). It is ONE block RAM, not 128 flip-flops plus a
-  // 16:1 read mux: one write port and one registered read is a simple dual port,
+  // The SSG read shadow (the Speak Board register file below). It is ONE block RAM, not 2048 flip-flops plus a
+  // 256:1 read mux: one write port and one registered read is a simple dual port,
   // and a block memory holds it for no logic ALMs at all -- where the flop array
   // costs 2.00 registers per ALM (a fit measured 256 flops = exactly 128 ALMs; the report is not kept in the tree)
   // on top of the mux -- while block RAM is the resource this design does NOT
@@ -984,11 +988,11 @@ module pc9821_opna #(
   // DISCONNECTED and an SSG that stays silent however the guest programs its
   // periods and amplitudes.
   // SCOPE: this is the BOARD's read shadow, the read the guest sees. The
-  // CHIP's own copy of the register (the vendored jt49 regarray[7], a LOCAL
-  // PATCH at src/opna/jt49/hdl/jt49.v:240) still powers up 0xBF, so shadow and
-  // chip disagree until the guest writes reg 7; that is an AUDIO-side decision
-  // with its own bench (tb_pc9821_opna_ssg_powon) and is deliberately NOT
-  // changed with this read-back fix.
+  // CHIP's own copy of the register (the vendored jt49 regarray[7]) powers up
+  // 00 as well: from a fresh boot the Xe10 sounds tone AND noise on an SSG
+  // channel given only a tone period and a level, register 7 never written
+  // (docs/probes/XAUD-XE10-decode.txt `FRESH R7 ... class=tone+noise`,
+  // tb_pc9821_opna_ssg_powon).
   // Register 0x0E is SHADOW-ONLY here - 0x18A answers it from the joystick
   // (opna_i18a, above), so this byte can never be read back - but NP2kai holds
   // 0xFF there and an exact shadow is the point of this block.
@@ -1013,11 +1017,11 @@ module pc9821_opna #(
   always @(posedge clk) ssg_rd_q <= ssg_reg[sel_lo];
 
   // The reset a memory cannot take, written back through its OWN port: one entry per clk for
-  // the 16 clk AFTER the reset lifts (during the reset the counter holds 0 and re-writes entry
+  // the 256 clk AFTER the reset lifts (during the reset the counter holds 0 and re-writes entry
   // 0 with the same 0x00).
   //
   // THE SWEEP IS THE RESET, AND IT IS ATOMIC FROM THE GUEST'S SIDE BY CONSTRUCTION
-  // A bare 16-clk sweep has NEITHER of the two facts below; both are
+  // A bare sweep has NEITHER of the two facts below; both are
   // module state, and neither is a margin against the CPU reset gate's hold:
   //   * ssg_ok[a] means entry a's array word is THIS epoch's byte - the sweep has reached it,
   //     or the guest wrote it since this reset. A read of an entry that is neither answers the
@@ -1030,12 +1034,12 @@ module pc9821_opna #(
   //     write's own cycle, and the sweep still visited entry 10 later.
   // So a guest write arriving inside the window STICKS (it is not deferred and not lost), and
   // the read side answers the INTENDED post-reset value for the entries the sweep has not
-  // reached. Nothing here depends on the ~1-clk margin between the 16-clk sweep and the CPU
+  // reached. Nothing here depends on the ~1-clk margin between the sweep's first 16 clk and the CPU
   // reset gate's 15-cycle hold, which the audit found nothing pinning.
   //
   // Holding the guest off until the sweep finishes would not do: it only DEFERS a write, and a
   // write presented inside the window would still be clobbered (F2). The cost of this form is
-  // ssg_ok's 16 flops; the 16-entry array and its inference are untouched.
+  // ssg_ok's 16 flops; the 256-entry array and its inference are untouched.
   //
   // The Speak Board's entries 0x10-0xFF are swept on after entry 0x0F, 256 clk in all, and
   // without ssg_ok: while the sweep runs, a Speak Board write through the board's ports waits
@@ -1113,7 +1117,7 @@ module pc9821_opna #(
       spb_r10f  <= 8'h00;
     end else begin
       // 0x188 sets the low-bank register latch AND the data shadow.
-      // NP2kai's opna_o188 (cbus/board86.c:14-19) assigns BOTH s.addrl and
+      // NP2kai's opna_o188 (cbus/board86.c:15-20) assigns BOTH s.addrl and
       // s.data, and opna_i18a returns s.data for every low address that is not
       // 0x0E, 0xFF or below 0x10. So a 0x188 write alone must make a following
       // 0x18A read answer the byte just written; with the shadow untouched it
@@ -1137,8 +1141,8 @@ module pc9821_opna #(
       // answers from (the shadow's own write port is beside its declaration).
       if (io_wr && op_sel && (op_addr == 2'b01))
         last_data <= io_din;
-      // 0x18E is the extended bank's data byte, and NP2kai's opna_o18e
-      // (cbus/board86.c:92-110) only reads the CHIP for addrh 0x08 and 0x0F;
+      // 0x18E is the extended bank's data byte, and NP2kai's opna_i18e
+      // (cbus/board86.c:93-109) only reads the CHIP for addrh 0x08 and 0x0F;
       // every other extended address returns s.data. Answering the chip for all
       // of them is a wider read than the board gives.
       if (io_wr && op_sel && (op_addr == 2'b11)) begin
@@ -1169,12 +1173,12 @@ module pc9821_opna #(
   always @* begin
     case (op_addr)
       // Chip status: the chip's flags with BUSY replaced by the queue's back-pressure
-      // (wrq_busy, see its declaration: the machine reads BUSY clear at the first poll).
-      2'b00: io_dout = {wrq_busy, op_dout[6:4], op_dout[3:2] | xs_eb, op_dout[1:0]};    // chip status
+      // (wrq_busy, see its declaration), bits 6:2 the last read byte's (xs_bus).
+      2'b00: io_dout = spb ? {wrq_busy, op_dout[6:0]} : {wrq_busy, xs_bus, op_dout[1:0]};
       // The board's joystick register, register 0x0E: the connector's six switch lines while
       // 0x0F bit 6 (INSL, ssg_insl above) is clear, released while it is set, active low (NP2kai fmboard_getjoy, which returns its result masked to 0x3F). The
       // two upper bits stay 1: NP2kai ORs the chip's own interrupt flags into them
-      // (sound/fmboard.c:92-93), and the machine's measured idle byte is 0xFF (probes/JOY.TXT),
+      // (sound/fmboard.c:92-93), and the machine's idle byte with no pad is 0xFF (probes/JOY.TXT),
       // so only the six switch lines are this register's live part.
       // Register 0x10 (the rhythm dump/key) reads 0xFF while 0xA460 bit 0 holds the
       // extension closed: the Xe10 reads FF there with the extension closed and the select
@@ -1199,11 +1203,11 @@ module pc9821_opna #(
                        (!extend && reads_ff_closed(sel_lo)) ? 8'hFF :
                        (sel_lo < 8'h10)  ? reg_rd : last_data;
       // Extended status. Bit 7 is the chip's BUSY (jt12_dout 2'b10: {busy, 0,
-      // adpcmb_flag2, flag_B, flag_A}), replaced exactly as at 0x188 (the capture's
-      // BUSY_ADPCMB00 row polls 0x188 after a 0x18C/0x18E write: polls=1/1/1).
+      // adpcmb_flag2, flag_B, flag_A}), replaced as at 0x188 (an ADPCM-B write, extension open, is busy as an
+      // FM write is: docs/probes/XE10T-XE10-OPNA2.TXT `T OPNA2 BUSY_ADB100 trials=128 busy_pit=10/11/73 polls=1/1/29`).
       2'b10: io_dout = extend ? {wrq_busy, op_dout[6:0]} : 8'hFF;   // extended status
       // Extended data: the chip answers only for addrh 0x08 and 0x0F; every
-      // other extended register reads back the data shadow (NP2kai opna_o18e), with the
+      // other extended register reads back the data shadow (NP2kai opna_i18e), with the
       // Speak Board the base-bank entry sel_lo names, and 0x0F the byte last written there
       // (spb_i18e).
       default: io_dout = !extend          ? 8'hFF :
@@ -1218,11 +1222,11 @@ module pc9821_opna #(
   // carried in 20 bits. The FM+ADPCM sum was already clamped to 16 bits at the
   // jt08_acc junction (ymfm's clamp16, ymfm_opn.cpp:1407-1413); the SSG joins
   // here, after that clamp, and the chain's LAST saturation is the final DAC
-  // (z486_mister's mix_dry).
+  // (pc9821_audio_out's output word).
   //
   // THE JOIN IS psg * 33/16 = the upstream PC-88 board-mix BASELINE (psg << 2)
-  // times the -86 board's SSG:FM summing ratio, MEASURED from the owner's
-  // paired SNDTEST captures.
+  // times the -86 board's SSG:FM summing ratio, MEASURED from paired SNDTEST
+  // captures.
   //   * baseline = psg << 2: upstream PC-88's heard board mix joins the SSG at
   //     `psg_snd => sndPSG(13 downto 2)` (PC88MiSTer.vhd:2505, joined at
   //     :2509-2513) and qemu's closed ratio SSG_ch:FM_op = 8,160:8,192 = 1.0
@@ -1240,12 +1244,12 @@ module pc9821_opna #(
   //     `o_analog`, a separate mono ANALOG pin, fmopna_impl.c:2438-2441, while
   //     FM+ADPCM leave as the YM3016 DAC word - so the ratio between the two
   //     paths is the BOARD's analog summing network and is in NO chip model).
-  //     The owner ran SNDTEST (the same register stimulus) on the real Xe10 twice and on this core once, with
+  //     SNDTEST (the same register stimulus) ran on the real Xe10 twice and on this core once, with
   //     un-normalised line-out recordings; the WITHIN-SIDE ratio
   //     SSG(max)/FM(max) is immune to the two recorders' unrelated gains. It is
   //     measured on each segment's own STEADY-STATE plateau by class (SEG 07's
   //     440 Hz square against SEG 01's 440 Hz sine; the plateau reader and the
-  //     pairing are tools/sndtest_balance.py, output in
+  //     pairing are tools/debug/sndtest_balance.py, output in
   //     docs/probes/SNDTEST-balance-2026-09-25.txt):
   //       XE10 + PMD -8.79 dB   XE10 no PMD -8.79 dB   this core -3.03 dB
   //     and the INDEPENDENT second pairing (the SSWP 100 Hz row against the
@@ -1258,8 +1262,8 @@ module pc9821_opna #(
   //     it lands this core at -8.77 dB against the machine's -8.79 (0.02 dB),
   //     where the nearest single-shift constant (psg << 1, -6.02 dB) lands at
   //     -9.03 and misses by 0.26 dB - real, not noise, at a repeatability of
-  //     0.01-0.05 dB. Verified against the module before landing:
-  //     tb_pc9821_opna_sndtest_balance measures -2.99 dB with the old join,
+  //     0.01-0.05 dB.
+  //     tb_pc9821_opna_sndtest_balance measures -2.99 dB with a psg << 2 join,
   //     i.e. the capture and the RTL agree to 0.04 dB on this side.
   //     The analog capture chain cannot have distorted this ratio materially:
   //     the machine's own SSG sweep is flat within 0.35 dB from 100 Hz to 4 kHz
@@ -1272,11 +1276,10 @@ module pc9821_opna #(
   //   * the drum/FM side is unchanged and die-exact (drum-hit/bed matches the
   //     machine to 0.0 +/- 0.3 dB paired; the die's gain laws are 0-mismatch
   //     against YM2608-LLE).
-  //   * the owner's re-ranking is recorded: for the FM/SSG BALANCE the upstream
-  //     PC-88 Verilog is the baseline OVER NP2kai's absolute SSG gain (a
-  //     software mix knob) - and the real machine outranks both for the board
-  //     trim ("when the real hardware says something different from both, the
-  //     hardware wins"). ymfm's s_amplitudes[31] = 16,382/ch (its MixTo1 2/3
+  //   * for the FM/SSG BALANCE the upstream PC-88 Verilog is the baseline OVER
+  //     NP2kai's absolute SSG gain (a software mix knob), and the real machine
+  //     outranks both for the board trim (docs/dev/policies.md, evidence order).
+  //     ymfm's s_amplitudes[31] = 16,382/ch (its MixTo1 2/3
   //     mix puts a max channel at 0.333 of its clamp rail, 6.4-7.5 dB above
   //     the machine's ~0.14-0.16, 20*log10(0.333/0.14..0.16)) and NP2kai's vol_ssg absolutes are
   //     deliberately unused. The baseline and the correction are stated
@@ -1291,7 +1294,7 @@ module pc9821_opna #(
   //   y[n] = x[n] - x[n-1] + a*y[n-1],  a = 1 - 2^-N
   // clocked on the SSG's own sample rate. The SSG sample word (jt49's `sound`,
   // jt49.v:174-193) updates once every 4 clk_en_ssg pulses; jt12_div divides cen
-  // by 4 for the SSG at the YM2608 reset setting (jt12_div.v:60-99), so that is
+  // by 4 for the SSG at the YM2608 reset setting (jt12_div.v:67-70), so that is
   // once every 16 cen = 7.9872 MHz / 16 = 499.2 kHz. N=14 puts the cutoff at
   // fc = fs*2^-N/2pi ~= 4.85 Hz - coupling-cap-like and well below 20 Hz (the
   // exact -86 cap value is not published, so this corner is chosen, not sourced).

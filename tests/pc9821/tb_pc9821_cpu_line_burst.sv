@@ -64,7 +64,7 @@ module tb_pc9821_cpu_line_burst;
       .stores_drained(stores_drained),
       .vipt_probe_offset(12'd0), .vipt_probe_valid(1'b0), .vipt_probe_ready(),
       .vipt_probe_accepted(), .vipt_probe_direct_accepted(),
-      .vipt_resolve_phys_addr(32'd0), .vipt_resolve_tlb_phys(32'd0), .vipt_resolve_alt_phys(32'd0), .vipt_resolve_use_tlb(1'b0), .vipt_resolve_valid(1'b0),
+      .vipt_resolve_phys_addr(32'd0), .vipt_resolve_valid(1'b0),
       .vipt_resolve_data(), .vipt_resolve_hit(),
       .mem_addr(cache_addr), .mem_din(cache_din), .mem_dout(p0_dout),
       .mem_line_dout(128'd0), .mem_be(cache_be), .mem_burstcount(cache_burst),
@@ -101,13 +101,23 @@ module tb_pc9821_cpu_line_burst;
   );
 
   integer accepts = 0, beats = 0;
+  integer acts = 0, rds_ap = 0, pres = 0;
   reg [7:0] last_burst = 8'd0;
   reg       clr = 1'b0;
+  wire cmd_act = !nCS && !nRAS &&  nCAS &&  nWE;
+  wire cmd_rd  = !nCS &&  nRAS && !nCAS &&  nWE;
+  wire cmd_pre = !nCS && !nRAS &&  nCAS && !nWE;
   always @(posedge clk_sys) begin
     if (clr) begin
       accepts <= 0;
       beats   <= 0;
+      acts    <= 0;
+      rds_ap  <= 0;
+      pres    <= 0;
     end else begin
+      if (cmd_act) acts <= acts + 1;
+      if (cmd_rd && SDRAM_A[10]) rds_ap <= rds_ap + 1;
+      if (cmd_pre) pres <= pres + 1;
       if (p0_ready) begin
         accepts <= accepts + 1;
         last_burst <= p0_burst;
@@ -188,7 +198,7 @@ module tb_pc9821_cpu_line_burst;
 
   initial begin
     integer ref_accepts, fill_accepts, fill2_accepts;
-    integer b1;
+    integer b1, fill_acts, fill_rds_ap, fill_pres;
     reg [31:0] got;
 
     repeat (4) @(posedge clk_sys);
@@ -225,6 +235,9 @@ module tb_pc9821_cpu_line_burst;
     repeat (8) @(posedge clk_sys);
     fill_accepts = accepts;
     b1 = beats;
+    fill_acts = acts;
+    fill_rds_ap = rds_ap;
+    fill_pres = pres;
 
     tb_drive = 1'b1;
     repeat (SETTLE) @(posedge clk_sys);
@@ -254,6 +267,12 @@ module tb_pc9821_cpu_line_burst;
       fail("the L1 line fill did not return exactly four response beats");
     if (fill2_accepts != 1)
       fail("a second line's fill was not exactly one transaction");
+    $display("NOTE cpu_line_burst: the line fill issued %0d ACT, %0d READ with auto-precharge, %0d PRECHARGE on the chip pins",
+             fill_acts, fill_rds_ap, fill_pres);
+    if (fill_acts != 1)
+      fail("the L1 line fill did not open exactly ONE row (BankActivate count on the chip pins)");
+    if (fill_rds_ap != 1 || fill_pres != 0)
+      fail("the L1 line fill's row was not closed by exactly one auto-precharged READ (and no PRECHARGE)");
 
     if (errors == 0) begin
       $display("TB_PC9821_CPU_LINE_BURST: PASS");

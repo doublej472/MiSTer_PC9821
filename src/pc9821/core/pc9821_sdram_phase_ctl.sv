@@ -1,4 +1,4 @@
-// Run-time SDRAM_CLK phase shift, a measurement instrument for --dbg-sdram-phase builds only (docs/sdram-margin.md).
+// Run-time SDRAM_CLK phase shift, a measurement instrument for --dbg-sdram-phase builds only (docs/dev/sdram-margin.md).
 // PLL DPS protocol: Intel Cyclone V Device Handbook, "Dynamic Phase Shift"; one PHASEEN pulse is one VCO/8 step.
 // Ports 0x5FF0/0x5FF2 are named by neither NP2kai's nor MAME's PC-9821 port map.
 

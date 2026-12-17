@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SPB_ROM_WINDOW: the 0xCC000-0xCFFFF option-ROM window serves the fitted sound board's ROM: with the PC-9801-86 the pack's SOUND.ROM region (pack 0xC6800, tools/pack_layout.py SOUND_OFFSET), with the Speak Board the pack's Speak Board region (pack 0xCC000, SPEAK_OFFSET), at the window's first and last dwords and inside it (MAME bus/pc98_cbus/speakboard.cpp maps the board's 16 KiB ROM at `0xcc000, 0xcffff`), bounded by the absent area's 0xFF at 0xCBFFC and 0xD0000 with either board, and read-only with either board (a store is dropped and the pack's bytes survive, as for every ROM window: NP2kai cpumem.c:135 memnc_wr8).
+// TB_PC9821_SPB_ROM_WINDOW: the 0xCC000-0xCFFFF option-ROM window serves the fitted sound board's ROM: with the PC-9801-86 the pack's SOUND.ROM region (pack 0xC6800, tools/images/pack_layout.py SOUND_OFFSET), with the Speak Board the pack's Speak Board region (pack 0xCC000, SPEAK_OFFSET), at the window's first and last dwords and inside it (MAME bus/pc98_cbus/speakboard.cpp maps the board's 16 KiB ROM at `0xcc000, 0xcffff`), bounded by the absent area's 0xFF at 0xCBFFC and 0xD0000 with either board, and read-only with either board (a store is dropped and the pack's bytes survive, as for every ROM window: NP2kai cpumem.c:135 memnc_wr8).
 module tb_pc9821_spb_rom_window;
   reg clk = 0;
   always #5 clk = ~clk;
@@ -209,6 +209,12 @@ module tb_pc9821_spb_rom_window;
     check_dword(32'h000C_FFFC, 32'h8686_3FFC, "-86 CFFFC", "pack SOUND.ROM +0x3FFC");
     check_dword(32'h000C_BFFC, 32'hFFFFFFFF, "-86 CBFFC absent", "SHADOW.TXT REGION C0000..D7FFF");
     check_dword(32'h000D_0000, 32'hFFFFFFFF, "-86 D0000 absent", "SHADOW.TXT REGION C0000..D7FFF");
+    cpu_write_byte(32'h000C_C000, 8'hA5);
+    check_dword(32'h000C_C000, 32'h8686_0000, "-86 CC000 after a store (dropped)", "read-only");
+    if (backend.peek(32'h000C_6800) !== 32'h8686_0000 || backend.peek(32'h000C_C000) !== 32'h5B5B_0000) begin
+      $display("FAIL     a -86 window store reached the pack");
+      errors = errors + 1;
+    end
 
     // ==== the Speak Board ====
     sound_spb = 1'b1;

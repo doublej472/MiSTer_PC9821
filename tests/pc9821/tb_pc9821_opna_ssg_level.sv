@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The SSG joins the -86 card's mix AC-COUPLED (zero-mean), not DC-coupled: the real board takes the YM2608's SSG off pin 27 (a YM2149-style unipolar output carrying a ~2 V DC offset, which jt49 models), passes it through the series coupling capacitor C7C1, and only then sums it equally into the YM3016 FM/DAC L/R (the PC-9801-86 board design). A series cap is a 1-pole high-pass y[n]=x[n]-x[n-1]+a*y[n-1], a=1-2^-14, clocked at the SSG sample rate (499.2 kHz = cen/16). This bench is the fail-first for that DC block: BEFORE the DC block the unipolar term has mean ~= +1054 (one full-scale channel is a 0..2109 square at the join scale) and never goes negative; AFTER the DC block it is zero-mean and peaks near +-2109/2 = +-1054.5. The join scale is psg * 33/16 = (psg << 2) * 33/64 - the upstream PC-88 board mix BASELINE (PC88MiSTer.vhd:2505-2513) times the -86 board's SSG:FM summing ratio, MEASURED from the paired SNDTEST captures on each segment's own steady-state plateau (the within-side SSG(max)/FM(max) is XE10+PMD -8.79 dB, XE10 no-PMD -8.79 dB and this core -3.03 dB before the trim; tb_pc9821_opna_sndtest_balance is that ratio's fail-first, and pc9821_opna.sv's SSG_JOIN_NUM/SSG_JOIN_SHIFT carry the derivation) - and the per-channel unit is jt49_exp.v's LUT peak 1023 (upstream-identical file); the coupling cap's analytic droop (2109/(1+a^640) ~= 1075, period register 0x140 -> half period 640 SSG samples) lands in the checks' band +-1040..+-1110 (analytic peak +-3%). ymfm's s_amplitudes and NP2kai's vol_ssg absolutes are deliberately unused (their FM operator units do not close; NP2kai's absolute SSG path is demoted below the captures).
+// The SSG joins the -86 card's mix AC-COUPLED (zero-mean), not DC-coupled: the real board takes the YM2608's SSG off pin 27 (a YM2149-style unipolar output carrying a ~2 V DC offset, which jt49 models), passes it through the series coupling capacitor C7C1, and only then sums it equally into the YM3016 FM/DAC L/R (the PC-9801-86 board design). A series cap is a 1-pole high-pass y[n]=x[n]-x[n-1]+a*y[n-1], a=1-2^-14, clocked at the SSG sample rate (499.2 kHz = cen/16). This bench is the fail-first for that DC block: BEFORE the DC block the unipolar term has mean ~= +1054 (one full-scale channel is a 0..2109 square at the join scale) and never goes negative; AFTER the DC block it is zero-mean and peaks near +-2109/2 = +-1054.5. The join scale is psg * 33/16 = (psg << 2) * 33/64 - the upstream PC-88 board mix BASELINE (PC88MiSTer.vhd:2505-2513) times the -86 board's SSG:FM summing ratio, MEASURED from the paired SNDTEST captures on each segment's own steady-state plateau (the within-side SSG(max)/FM(max) is XE10+PMD -8.79 dB, XE10 no-PMD -8.79 dB and this core -3.03 dB before the trim; tb_pc9821_opna_sndtest_balance is that ratio's fail-first, and pc9821_opna.sv's SSG_JOIN_NUM/SSG_JOIN_SHIFT carry the derivation) - and the per-channel unit is jt49_exp.v's LUT peak 1023 (table 5, the die's volume_lut scaled to 1023); the coupling cap's analytic droop (2109/(1+a^640) ~= 1075, period register 0x140 -> half period 640 SSG samples) lands in the checks' band +-1040..+-1110 (analytic peak +-3%). ymfm's s_amplitudes and NP2kai's vol_ssg absolutes are deliberately unused (their FM operator units do not close; NP2kai's absolute SSG path is demoted below the captures).
 //
 // ---- the bench's own account of where every expected number comes from ----
 // [the join scale] psg * 33/16 = (psg << 2) * 33/64: upstream PC-88's board-mix
@@ -12,7 +12,7 @@
 //     -86 board's SSG:FM summing ratio, MEASURED from the paired SNDTEST
 //     captures on each segment's own steady-state plateau. The within-side ratio
 //     SSG(max)/FM(max) is XE10+PMD -8.79 dB, XE10 no-PMD -8.79 dB and this core
-//     -3.03 dB (SEG 07 over SEG 01; tools/sndtest_balance.py, output
+//     -3.03 dB (SEG 07 over SEG 01; tools/debug/sndtest_balance.py, output
 //     docs/probes/SNDTEST-balance-2026-09-25.txt), and the frequency sweeps' own
 //     pairing in the same files agrees to 0.05 dB. So 5.76 dB of SSG leg was
 //     hot; 33/16 = 2.0625 is -5.756 dB off the baseline and is what
@@ -20,8 +20,8 @@
 //     and citations next to them. tb_pc9821_opna_sndtest_balance is the
 //     fail-first for the RATIO; this bench characterizes the JOIN SCALE that
 //     ratio is built on.
-// [the per-channel unit] jt49_exp.v's LUT (upstream-identical file) peaks at
-//     1023 for a max-level channel (comp=0, din=31), so one channel at the join
+// [the per-channel unit] jt49_exp.v's table 5 (the die's volume_lut scaled
+//     to 1023) peaks at 1023 for a max-level channel (comp=5, din=31), so one channel at the join
 //     scale is (1023 * 33) >> 4 = 2109 unipolar.
 // [the coupling cap] a series capacitor has zero DC gain: a 50%-duty square wave
 //     that is 0..2109 unipolar becomes a zero-mean square centred on its mean, i.e.
@@ -121,7 +121,7 @@ module tb_pc9821_opna_ssg_level;
     end
   endtask
 
-  // SSG join psg * 33/16 (the PC88 board baseline psg << 2 times the measured
+  // SSG join psg * 33/16: the PC88 board baseline psg << 2 times the measured board trim 33/64.
   localparam integer REF_CH        = 1054;
   localparam integer REF_THREE     = 3162;
   localparam integer REF_PEAK      = 1075;

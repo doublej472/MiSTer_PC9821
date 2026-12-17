@@ -13,6 +13,7 @@
  *   XE10U /OPNA4  XE10U /AUDIT2  (XE10U.COM)  XE10V /MISAL (XE10V.COM)  the second/third binary
  *   XE10W /MISAL2 (XE10W.COM: XE10V plus /MISAL2)                       the fourth
  *   XE10X /RDLAT  (XE10X.COM: XE10W plus /RDLAT)                         the fifth
+ *   XE10K: XE10Y plus /K1I /K1S /K1C, on the v2 harness (HV2: below)
  *   XE10T /SELFTEST   XE10T /DRY                             internal checks / the plan
  *   XE10T /ALL /SKIP IO   XE10T /ALL /FROM IRQ                 bypass a section / resume
  *
@@ -69,10 +70,28 @@
     .global _start
 
 /* ---------------------------------------------------------------- layout */
+/* HV2, the v2 harness (XE10K.COM and XE10M.COM): CAL times an empty case (R CAL WINDOW: the window's fixed
+ * part, which a store row's gross per unit carries as O / n) and prints its VSYNC PIT sum
+ * (v1 overwrites the sum's low word with offset k_P before printing it); /CPU's CHASE64 runs
+ * before the rows that write the buffer, and STOSD256K needs the whole 256 KiB; /FROM clears
+ * the sections before the named one in sec_tab's order; /RDLAT prints the 256-colour state
+ * its PEGC rows run in; /PKAB /NOSTATE runs its rows without the per-row STATE reads; /IOK
+ * reads 0xE8000/0xF8000 at a 16-byte stride as well. The other binaries keep the v1 harness,
+ * byte for byte the binaries of their captures. */
+    .ifdef XE10K
+    .equ HV2,           1
+    .endif
+    .ifdef LGM
+    .equ HV2,           1
+    .endif
     .ifdef LGN
     .equ VERSION,       2
     .else
+    .ifdef HV2
+    .equ VERSION,       2
+    .else
     .equ VERSION,       1
+    .endif
     .endif
     .equ BSS_BASE,      0xC000          /* the image must end below this */
     .equ OUTBUF,        0xC000          /* 4 KiB output buffer */
@@ -104,6 +123,7 @@
     .equ CF_BUF,     4                  /* needs the 256 KiB RAM buffer */
     .equ CF_POLL,    8                  /* the body has a bounded poll: report to= */
     .equ CF_TRAM,    16                 /* needs the TRAM save (buffer) */
+    .equ CF_BIG,     32                 /* writes past 128 KiB of the buffer (HV2) */
     .equ CD_TAG,   0
     .equ CD_UNIT,  2
     .equ CD_N,     4
@@ -420,6 +440,9 @@ kw_tab:
     .word   kw_k3ap, 2, m_k3ap
     .word   kw_k3noap, 2, m_k3noap
     .word   kw_k3ata, 2, m_k3ata
+    .ifdef HV2
+    .word   kw_k3nost, 2, m_k3nost
+    .endif
     .endif
     .endif
     .endif
@@ -585,11 +608,30 @@ pa_done:
     and     dword ptr [sel_mask], eax
     movzx   cx, byte ptr [from_bit]
     jcxz    2f
+    .ifdef HV2
+    push    bx                          /* the bits of the sections before it in sec_tab */
+    mov     bx, offset sec_tab
+3:  cmp     word ptr [bx], 0
+    je      4f
+    cmp     word ptr [bx+8], cx
+    je      4f
+    push    cx
+    mov     cl, byte ptr [bx+8]
+    mov     eax, 1
+    shl     eax, cl
+    not     eax
+    and     dword ptr [sel_mask], eax
+    pop     cx
+    add     bx, SECT_SIZE
+    jmp     3b
+4:  pop     bx
+    .else
     mov     eax, 1
     shl     eax, cl
     dec     eax                         /* the sections before it in table (= bit) order */
     not     eax
     and     dword ptr [sel_mask], eax
+    .endif
 2:  ret
 
 pa_isdelim:                             /* ZF = AL is a separator */
@@ -859,6 +901,22 @@ header:
     .endif
     .ifdef LGQ
     PS      " build=gas-xe10q args="
+    .endif
+    .ifdef LGB
+    PS      " build=gas-xe10b args="
+    .endif
+    .ifdef LGP
+    PS      " build=gas-xe10p args="
+    .endif
+    .ifdef LGE
+    PS      " build=gas-xe10e args="
+    .endif
+    .ifdef LGF
+    .ifdef LGG
+    PS      " build=gas-xe10g args="
+    .else
+    PS      " build=gas-xe10f args="
+    .endif
     .endif
     .else
     .ifndef XE10U
@@ -1382,6 +1440,10 @@ cal_edge:
     div     dword ptr [c_sum_art]
     mov     dword ptr [c_ratio], eax
 8:  call    cal_vsync
+    .ifdef HV2
+    mov     si, offset tab_calwin
+    call    run_list
+    .endif
     cmp     byte ptr [has_tsc], 0
     je      cal_verdict
     call    cal_tsc
@@ -1433,6 +1495,15 @@ cal_exit:
     call    sec_disarm
     call    sec_end
     ret
+
+    .ifdef HV2
+/* R CAL WINDOW: an empty case (no setup, access, step or post, one pass), so its window is the
+ * harness's fixed part alone: the latch reads, pushad/call/popad, mov ebp, the loop's one pass */
+TPL cw_nil, ""
+tab_calwin:
+    CASE "WINDOW", "-", 1, 1, 1, cw_nil, cw_nil, cw_nil, cw_nil
+    ENDTAB
+    .endif
 
 /* pit_wait_reload: wait until the PIT count goes UP (a reload); AX = the count after it.
  * CF = 1 on the deadline. Caller has called dl_start. */
@@ -1513,8 +1584,13 @@ cal_vsync:
     add     esi, eax
     pop     edx
     sti
+    .ifdef HV2
+    push    esi
+    mov     si, offset k_P
+    .else
     mov     si, offset k_P
     push    esi
+    .endif
     call    row_start
     pop     esi
     PS      "VSYNC edges=60 art="
@@ -1850,6 +1926,22 @@ def_out:    .asciz "XE10A.TXT"
     .ifdef LGQ
 def_out:    .asciz "XE10Q.TXT"
     .endif
+    .ifdef LGB
+def_out:    .asciz "XE10B.TXT"
+    .endif
+    .ifdef LGP
+def_out:    .asciz "XE10P.TXT"
+    .endif
+    .ifdef LGE
+def_out:    .asciz "XE10E.TXT"
+    .endif
+    .ifdef LGF
+    .ifdef LGG
+def_out:    .asciz "XE10G.TXT"
+    .else
+def_out:    .asciz "XE10F.TXT"
+    .endif
+    .endif
     .else
     .ifndef XE10U
 def_out:    .asciz "XE10T.TXT"
@@ -1878,6 +1970,9 @@ def_out:    .asciz "XE10K.TXT"
     .endif
     .endif
 rs_nobuf:   .asciz "nobuffer"
+    .ifdef HV2
+rs_buf256:  .asciz "buffer_under_256k"
+    .endif
 rs_codebig: .asciz "codesize"
 rs_artic:   .asciz "artic_dead"
 rs_v86:     .asciz "v86"

@@ -12,9 +12,11 @@
  *     that returns 0 for these ports.
  *   This core follows NP2kai (pc9821_crtc.sv's pal256_{g,r,b} mirror, 3 M10K).
  *
- * The divergence is recorded in pc9821_crtc.sv's mirror comment; the machine has not
- * been measured on this row (docs/probes/PEGCRD-XE10.TXT). The Xe10 answers the full
- * byte in 256-colour mode (the mirror stays) and only the low nibble in 16-colour mode.
+ * The Xe10 answers the byte just written in 256-colour mode and only the low nibble in
+ * 16-colour mode (docs/probes/PEGCRD-XE10.TXT, docs/probes/KIT1-XE10-PEGCRD.TXT). Those
+ * 256 rows read each entry straight after writing it, so they cannot tell a 256-entry
+ * table from a 16-entry one at index & 15 or from a single last-write latch; the
+ * ALIAS256 rows below can.
  *
  * METHOD. Write a six-entry pattern (00, 01, 02, 0B, 5A, A5 - the last two separate an
  * 8-bit index from a 4-bit-masked one), then read 0xAA/0xAC/0xAE back. Both analogue
@@ -24,6 +26,10 @@
  *     The reference for the 256-colour result: the 16-colour mirror is the known path.
  *   256-colour PEGC (`0x6A` dat 0x07 = FF2 num 3 / register write enable, then dat
  *     0x21 = FF2 num 0x10 / GDCANALOG_256): the 256-entry table, unmasked 8-bit index.
+ *     ALIAS256: markers go to entries 0A, 05 and 15 BEFORE the pattern, and after the last
+ *     pattern write 0A, 05, 15, 01, 5A and A5 are read back. A 256-entry table returns
+ *     every byte as written; a 16-entry table at index & 15 returns 5A's bytes at 0A and
+ *     A5's at 05 and 15; a last-write latch returns A5's bytes on every row.
  *
  * WHAT IT WRITES, AND HOW IT IS RESTORED. The probe runs from a freshly booted plain
  * DOS prompt, where 0x6A reads 0x00 (digital 8-colour text). It saves that byte and the
@@ -32,7 +38,7 @@
  *     test (the same six-entry read path), or from the NEC power-on table (itf.rom
  *     0x042F, the same {R,G,B} table pc9821_gfx_palette seeds) when every as-found
  *     channel read 0, and prints which source it used;
- *   - zeroes the six 256-colour entries it wrote (NP2kai's palette powers up zeroed);
+ *   - zeroes the nine 256-colour entries it wrote (NP2kai's palette powers up zeroed);
  *   - clears 256 mode, clears FF2 num 3, then restores the saved FF2 bits one at a time;
  *   - writes 0xA8 <- 0 (the boot palette index; the hidden analogue index cannot be read
  *     back in digital mode, so this is the documented boot value, not a saved one).
@@ -52,6 +58,8 @@
     .global _start
 
     .equ PATTERN_N, 6
+    .equ ALIAS256_N, 3
+    .equ LATE256_N, 6
 
 _start:
     mov     si, offset msg_begin
@@ -157,6 +165,13 @@ p16_restored:
     call    iowait
     call    mode_state
 
+    mov     si, offset alias256
+    mov     cx, ALIAS256_N
+p256_mark:
+    call    write_entry
+    add     si, 4
+    loop    p256_mark
+
     mov     si, offset pattern
     mov     cx, PATTERN_N
 p256_loop:
@@ -172,6 +187,22 @@ p256_loop:
     add     si, 4
     pop     cx
     loop    p256_loop
+
+    /* ALIAS256: every write is done; read the late list back */
+    mov     si, offset late256
+    mov     cx, LATE256_N
+p256_late:
+    push    cx
+    mov     al, [si]
+    mov     dx, 0x00A8
+    out     dx, al
+    call    iowait
+    call    read_entry
+    mov     di, offset prealias256
+    call    print_entry
+    add     si, 4
+    pop     cx
+    loop    p256_late
 
     call    restore_pal256
     call    reset_a8                 /* the boot analogue index, set while analogue */
@@ -411,14 +442,28 @@ rp16_loop:
     pop     ax
     ret
 
-/* restore_pal256: zero the six entries the pattern wrote (NP2kai powers up zeroed). */
+/* restore_pal256: zero the entries the pattern and the ALIAS256 markers wrote (NP2kai
+ * powers up zeroed). */
 restore_pal256:
     push    ax
     push    cx
     push    dx
     push    si
+    mov     si, offset alias256
+    mov     cx, ALIAS256_N
+    call    zero_list
     mov     si, offset pattern
     mov     cx, PATTERN_N
+    call    zero_list
+    call    iowait
+    pop     si
+    pop     dx
+    pop     cx
+    pop     ax
+    ret
+
+/* zero_list: DS:SI -> CX {index, R, G, B} entries; writes 0 to each one's three channels. */
+zero_list:
 rp256_loop:
     mov     al, [si]
     mov     dx, 0x00A8
@@ -432,11 +477,6 @@ rp256_loop:
     out     dx, al                  /* blue 0 */
     add     si, 4
     loop    rp256_loop
-    call    iowait
-    pop     si
-    pop     dx
-    pop     cx
-    pop     ax
     ret
 
 /* restore_mode_bits: restore the four FF2 bits saved in mode_found/qegc/qwren. */
@@ -630,6 +670,20 @@ alias_pre:
     .byte 0x0A, 0x07, 0x08, 0x09
     .byte 0x05, 0x0D, 0x0E, 0x0C
 
+/* the 256-colour markers, and the late read list: each entry with the bytes last
+ * written to it at its full 8-bit index. */
+alias256:
+    .byte 0x0A, 0x07, 0x08, 0x09
+    .byte 0x05, 0x0D, 0x0E, 0x0C
+    .byte 0x15, 0x31, 0x32, 0x33
+late256:
+    .byte 0x0A, 0x07, 0x08, 0x09
+    .byte 0x05, 0x0D, 0x0E, 0x0C
+    .byte 0x15, 0x31, 0x32, 0x33
+    .byte 0x01, 0x12, 0x34, 0x56
+    .byte 0x5A, 0x11, 0x22, 0x33
+    .byte 0xA5, 0x44, 0x55, 0x66
+
 /* NEC power-on 16-colour analogue table, {R,G,B} nibbles, itf.rom 0x042F. */
 pal16:
     .byte 0,0,0,     0,0,7,     7,0,0,     7,0,7
@@ -646,6 +700,7 @@ msg_q0a:     .asciz " 9A0_0A="
 pre16:       .asciz "16  "
 pre256:      .asciz "256 "
 prealias:    .asciz "ALIAS16 "
+prealias256: .asciz "ALIAS256 "
 msg_entry:   .asciz "ENTRY="
 msg_wrote:   .asciz " WROTE_R="
 msg_g:       .asciz " G="

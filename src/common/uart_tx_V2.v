@@ -8,7 +8,7 @@ module uart_tx_V2(
 );
 
 // The line idles high from power-up. The value sits on an internal register: Quartus ignores a
-// power-up value on an output port (docs/policies.md, the power-up rule).
+// power-up value on an output port (docs/dev/policies.md, the power-up rule).
 reg tx_r = 1'b1;
 assign tx_p = tx_r;
 

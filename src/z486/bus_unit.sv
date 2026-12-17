@@ -2,13 +2,13 @@
 // Bus Interface Unit
 // External bus arbitration, cycle types and response tracking for the caches, I/O and x87
 //
+(* altera_attribute = "-name OPTIMIZATION_TECHNIQUE AREA; -name QII_AUTO_PACKED_REGISTERS NORMAL" *)
 module bus_unit
     import z486_pkg::*;
 #(
     parameter ENABLE_X87 = 0,
-    // Form the direct-launch decision on the paging unit's two mem_req arms
-    // (memory.sv CLASS_SPLIT); 0 forms it from the request as presented.
-    parameter SPLIT = 0
+    // 1: the PC/AT VGA and IDE PIO ports below may pass older posted stores
+    parameter AT_IO_UNORDERED = 1
 )
 (
     // Clock and reset
@@ -23,15 +23,10 @@ module bus_unit
     input  logic [31:0] dcache_direct_wdata,
     input  logic dcache_req_is_io,
     input  logic dcache_req_is_inta,
-    input  logic dcache_req_is_vga_mem,
+    input  logic dcache_req_is_uncached,  // VGA page or a template uncached window
+    input  logic dcache_req_unordered,    // the VGA window: may pass older posted stores
+    input  logic dcache_req_is_direct,    // template DIRECT window
     input  logic dcache_req_is_x87,
-    // The request's routing on both mem_req arms (read only with SPLIT):
-    // {valid, is_io, is_inta, is_vga_mem, write} and {is_direct, is_uncached}.
-    input  logic [4:0] dcache_req_route_m1,
-    input  logic [4:0] dcache_req_route_m0,
-    input  logic [1:0] dcache_req_cls_m1,
-    input  logic [1:0] dcache_req_cls_m0,
-    input  logic dcache_req_split_sel,
     output logic dcache_req_accepted,
     output logic dcache_req_complete,
     output logic dcache_read_complete,
@@ -50,8 +45,6 @@ module bus_unit
     // Cache unit: request routing and D-cache CPU response
     input  logic normal_cache_req,
     input  logic dcache_req_is_device_mmio,
-    input  logic dcache_req_is_uncached,
-    input  logic dcache_req_is_direct,
     input  logic [31:0] dcache_req_phys_addr,
     input  logic dcache_cpu_ready,
     input  logic dcache_cpu_wr_ready,
@@ -77,16 +70,10 @@ module bus_unit
     output logic icache_mem_resp_valid,
     output logic icache_mem_line_resp_valid,
     output logic ext_valid_r,
+    output logic dcache_write_inflight,
     output logic direct_rd_pending,
     output logic dcache_read_pending,
     output logic icache_read_pending,
-
-    // External coherence (snoop invalidation) and the merged I-cache
-    // invalidation forwarded to the cache unit.
-    input  logic [31:0] snoop_addr,
-    input  logic snoop_valid,
-    output logic icache_invalidate_valid,
-    output logic [31:0] icache_invalidate_addr,
 
     // External bus (XA/XD)
     output logic valid,
@@ -101,7 +88,14 @@ module bus_unit
     output logic [31:0] dout,
     input  logic [31:0] din,
     input  logic resp_valid,
-    input  logic line_resp_valid
+    input  logic line_resp_valid,
+
+    // I-cache invalidation: the external snoop merged with DIRECT-window writes
+    input  logic [31:0] snoop_addr,
+    input  logic snoop_valid,
+    output logic icache_invalidate_valid,
+    output logic [31:0] icache_invalidate_addr,
+    output logic icache_invalidate_held   // a DIRECT-write invalidate waits behind the snoop
 );
 
 
@@ -126,132 +120,44 @@ assign icache_read_pending = (icache_rd_pending != 8'd0);
 // DSP command lets DMA consume it.  VGA memory already bypasses the posted
 // queue, so direct VGA accesses remain mutually ordered without draining
 // unrelated normal-RAM stores first.
-wire direct_req_ordered = dcache_req_is_vga_mem || dcache_stores_drained;
-wire ext_direct_req;
-wire dcache_req_direct_inval;
-wire ext_direct_req_whole = dcache_direct_req && direct_req_ordered &&
+// Template DIRECT and NO_ALLOC windows other than VGA are ordered like I/O.
+// Non-DMA VGA register ports (0x3B0-0x3DF) and IDE PIO data ports (0x1F0/0x170)
+// never trigger SDRAM bus-master DMA, so they do not need to drain the SDRAM
+// posted store queue first (VGA I/O ordering vs posted VGA writes is enforced
+// in main_memory/iobus_adapter via vga_wr_pending).
+wire io_no_dma_port = AT_IO_UNORDERED && dcache_req_is_io && (
+    (dcache_req_phys_addr[15:4] == 12'h03B) ||
+    (dcache_req_phys_addr[15:4] == 12'h03C) ||
+    (dcache_req_phys_addr[15:4] == 12'h03D) ||
+    (dcache_req_phys_addr[15:2] == 14'h007C) ||
+    (dcache_req_phys_addr[15:2] == 14'h005C)
+);
+wire direct_req_ordered = dcache_req_unordered || io_no_dma_port || dcache_stores_drained;
+wire ext_direct_req = dcache_direct_req && direct_req_ordered &&
                       !direct_rd_pending &&
                       !dcache_read_pending && !icache_read_pending;
-// A template DIRECT-window write invalidates its I-cache line in the first
-// bus-valid cycle, without feeding external ready into the I-cache/prefetch
-// merge.  Only DIRECT (not NO_ALLOC) writes need this: NO_ALLOC never installs
-// a line, so there is nothing stale to clear.
-wire dcache_req_direct_inval_whole = dcache_req_is_direct && dcache_req_write &&
+// A CPU write to a template DIRECT window bypasses the D-cache, so the I-cache
+// line it hits is invalidated (not patched) in the write's first bus-valid
+// cycle. A colliding invalidate waits in one slot while the snoop owns the
+// port, and the next invalidating write is held off until the slot drains.
+// Only DIRECT writes: a NO_ALLOC window never installs a line.
+wire dcache_req_direct_inval = dcache_req_is_direct && dcache_req_write &&
                                !dcache_req_is_io && !dcache_req_is_inta &&
                                !dcache_req_is_device_mmio;
-wire icache_direct_inval_held;
-// Hold off the next invalidating direct write while the one-entry slot is
-// stranded, so it cannot overwrite the queued address.  Only the launch is
-// gated; ext_direct_req still blocks other ext requests, so the store stalls
-// rather than being dropped.
-wire ext_direct_launch_whole = ext_direct_req_whole &&
-                         !(icache_direct_inval_held && dcache_req_direct_inval_whole);
-// The same three decisions on each mem_req arm, mem_req (the segment verdict)
-// selecting last (Shannon; the x87, device-MMIO and drain terms are taken as
-// they are); tests/equiv/req_route_split.v proves the selected arms equal to
-// the decisions above.
-// x87 / device-MMIO / drain / pending / held terms common to both arms.
-wire route_x87  = x87_req_selected || x87_sink;
-wire route_idle = !direct_rd_pending && !dcache_read_pending && !icache_read_pending;
-function automatic [2:0] route_of(input [4:0] rt, input [1:0] cls, input x87, input mmio,
-                                  input drained, input idle, input held);
-    logic v, io, inta, vga, wr, dir, unc, ddr, edr, inval;
-    begin
-        {v, io, inta, vga, wr} = rt;
-        {dir, unc} = cls;
-        ddr   = v && !x87 && (io || inta || unc || mmio);
-        edr   = ddr && (vga || drained) && idle;
-        inval = dir && wr && !io && !inta && !mmio;
-        route_of = {edr, edr && !(held && inval), inval};
-    end
-endfunction
-wire [2:0] route_r1 = route_of(dcache_req_route_m1, dcache_req_cls_m1, route_x87,
-                               dcache_req_is_device_mmio, dcache_stores_drained,
-                               route_idle, icache_direct_inval_held);
-wire [2:0] route_r0 = route_of(dcache_req_route_m0, dcache_req_cls_m0, route_x87,
-                               dcache_req_is_device_mmio, dcache_stores_drained,
-                               route_idle, icache_direct_inval_held);
-wire [2:0] route_split = dcache_req_split_sel ? route_r1 : route_r0;
-assign ext_direct_req          = SPLIT ? route_split[2] : ext_direct_req_whole;
-wire   ext_direct_launch       = SPLIT ? route_split[1] : ext_direct_launch_whole;
-assign dcache_req_direct_inval = SPLIT ? route_split[0] : dcache_req_direct_inval_whole;
-// synthesis translate_off
-always @(posedge clk)
-    if (reset_n && SPLIT &&
-        ({ext_direct_req, ext_direct_launch, dcache_req_direct_inval} !==
-         {ext_direct_req_whole, ext_direct_launch_whole, dcache_req_direct_inval_whole}))
-        $fatal(1, "bus_unit: the split direct launch %b disagrees with the request's %b",
-               {ext_direct_req, ext_direct_launch, dcache_req_direct_inval},
-               {ext_direct_req_whole, ext_direct_launch_whole, dcache_req_direct_inval_whole});
-// synthesis translate_on
-wire ext_dcache_req = dcache_mem_valid && !ext_direct_req &&
-                      !direct_rd_pending && !icache_read_pending;
-wire ext_icache_req = icache_mem_valid && !ext_direct_req && !ext_dcache_req &&
-                      !direct_rd_pending && !dcache_read_pending;
-
-// Instruction-cache coherence for CPU stores into a template DIRECT window: the
-// store bypasses the D-cache, so the matching I-cache line must be invalidated
-// rather than patched.  A colliding invalidate waits in one pending slot, and
-// the next invalidating direct write is held off until it drains.  Inert (and
-// folded away) without template windows: dcache_req_is_direct is then 0.
-logic        ext_direct_inval_r; // first bus-valid cycle of an invalidating write
+logic        ext_direct_inval_r;
 logic        icache_direct_inval_pending;
 logic [31:0] icache_direct_inval_addr_r;
-wire icache_direct_inval = ext_direct_inval_r;
-wire [31:0] icache_direct_inval_addr = {ext_addr_r, 2'b00};
-
-// The snoop owns the single-address port, so a queued invalidate is stranded
-// for as long as the snoop is asserted.
-assign icache_direct_inval_held = icache_direct_inval_pending && snoop_valid;
-
-assign icache_invalidate_valid = snoop_valid || icache_direct_inval_pending ||
-                                 icache_direct_inval;
-assign icache_invalidate_addr = snoop_valid ? snoop_addr :
-                                icache_direct_inval_pending ? icache_direct_inval_addr_r :
-                                icache_direct_inval_addr;
-
-// Launch excludes pending reads; ext_valid_r blocks refills until the write is
-// accepted. Thus an early invalidate cannot reinstall old data.
-always_ff @(posedge clk) begin
-    if (!reset_n)
-        ext_direct_inval_r <= 1'b0;
-    else
-        ext_direct_inval_r <= !ext_valid_r && ext_direct_launch &&
-                              dcache_req_direct_inval;
-end
-
-always_ff @(posedge clk) begin
-    if (!reset_n) begin
-        icache_direct_inval_pending <= 1'b0;
-        icache_direct_inval_addr_r <= 32'h0;
-    end else if (icache_direct_inval &&
-                 (snoop_valid || icache_direct_inval_pending)) begin
-        // Snoop owns the port this cycle: hold this invalidate.
-        icache_direct_inval_pending <= 1'b1;
-        icache_direct_inval_addr_r <= icache_direct_inval_addr;
-    end else if (icache_direct_inval_pending && !snoop_valid) begin
-        icache_direct_inval_pending <= 1'b0;
-    end
-end
-
-// synthesis translate_off
-// SIM-ONLY invariants of the DIRECT-window I-cache invalidate: the invalidate is
-// presented in the first bus-valid cycle of an exclusive direct write, and a
-// queued invalidate is never overwritten before the I-cache consumes it (with
-// the snoop low the queued entry is presented that cycle, so replacing it then
-// loses nothing).
-always @(posedge clk) begin
-    if (reset_n && icache_direct_inval &&
-        (!ext_valid_r || ext_src_r != EXT_SRC_DIRECT || !ext_write_r ||
-         ext_io_r || ext_inta_r || icache_read_pending ||
-         dcache_read_pending || direct_rd_pending))
-        $fatal(1, "bus_unit: DIRECT invalidate without exclusive write ownership");
-    if (reset_n && icache_direct_inval && icache_direct_inval_pending &&
-        snoop_valid)
-        $fatal(1, "bus_unit: queued direct-write I-cache invalidate %08x overwritten un-consumed by %08x (snoop owns the port)",
-               icache_direct_inval_addr_r, icache_direct_inval_addr);
-end
-// synthesis translate_on
+wire icache_direct_inval_held = icache_direct_inval_pending && snoop_valid;
+assign icache_invalidate_held = icache_direct_inval_pending ||
+                                (ext_direct_inval_r && snoop_valid);
+wire ext_direct_launch = ext_direct_req &&
+                         !(icache_direct_inval_held && dcache_req_direct_inval);
+wire ext_dcache_req = dcache_mem_valid && !ext_direct_req &&
+                      !direct_rd_pending && !dcache_read_pending &&
+                      !icache_read_pending;
+wire ext_icache_req = icache_mem_valid && dcache_stores_drained &&
+                      !ext_direct_req && !ext_dcache_req &&
+                      !direct_rd_pending && !dcache_read_pending;
 
 localparam [1:0] EXT_SRC_NONE   = 2'd0;
 localparam [1:0] EXT_SRC_DIRECT = 2'd1;
@@ -269,9 +175,14 @@ logic        ext_write_r;
 logic        ext_io_r;
 logic        ext_inta_r;
 
-wire ext_direct_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_DIRECT);
-wire ext_dcache_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_DCACHE);
-wire ext_icache_accept = ext_valid_r && ready && (ext_src_r == EXT_SRC_ICACHE);
+assign dcache_write_inflight = ext_valid_r && ext_write_r &&
+                               (ext_src_r == EXT_SRC_DCACHE);
+
+wire bus_can_pipe_dcache = !ext_valid_r || (ready && dcache_write_inflight);
+wire dcache_wr_accept    = bus_can_pipe_dcache && ext_dcache_req && dcache_mem_write;
+wire ext_direct_accept   = ext_valid_r && ready && (ext_src_r == EXT_SRC_DIRECT);
+wire ext_dcache_rd_accept= ext_valid_r && ready && (ext_src_r == EXT_SRC_DCACHE) && !ext_write_r;
+wire ext_icache_accept   = ext_valid_r && ready && (ext_src_r == EXT_SRC_ICACHE);
 wire direct_rd_resp_now = resp_valid &&
                           (direct_rd_pending || (ext_direct_accept && !ext_write_r));
 
@@ -309,14 +220,15 @@ assign write      = ext_valid_r && ext_write_r;
 assign io         = ext_valid_r && ext_io_r;
 assign inta       = ext_valid_r && ext_inta_r;
 
-assign dcache_mem_ready = ext_dcache_accept;
+assign dcache_mem_ready = dcache_mem_write ? dcache_wr_accept : ext_dcache_rd_accept;
 assign icache_mem_ready = ext_icache_accept;
 // Bus contract: a read's response (a beat on resp_valid, or the whole line on
 // line_resp_valid) may arrive in the cycle the read is accepted (valid &&
-// ready) or in any later cycle; one read is outstanding at a time.  A beat in
-// the accept cycle belongs to the read being accepted, as for a DIRECT read.
-wire dcache_fill_accept = ext_dcache_accept && !ext_write_r;
-wire dcache_resp_window = dcache_read_pending || dcache_fill_accept;
+// ready) or in any later one, and one read is outstanding at a time. So a
+// response in the accept cycle belongs to the read being accepted, as it does
+// for a DIRECT read (direct_rd_resp_now). A throttled CPU sees the two
+// together whenever its clock period is longer than the memory's latency.
+wire dcache_resp_window = dcache_read_pending || ext_dcache_rd_accept;
 wire icache_resp_window = icache_read_pending || ext_icache_accept;
 assign dcache_mem_resp_valid = dcache_resp_window && resp_valid;
 assign icache_mem_resp_valid = icache_resp_window && resp_valid;
@@ -339,16 +251,30 @@ always_ff @(posedge clk) begin
         icache_rd_pending <= 8'd0;
         direct_rd_pending <= 1'b0;
     end else begin
-        // Data is speculative until ext_src_r selects its registered owner.
-        // Capturing both sources unconditionally prevents request arbitration
-        // and live translation from becoming clock-enable muxes on dout.
-        ext_direct_dout_r <= dcache_direct_wdata;
-        ext_dcache_dout_r <= dcache_mem_din;
+        // Hold write data stable while an external request is stalled (!ready);
+        // capture freely whenever idle or completing on this edge.
+        if (!ext_valid_r || ready) begin
+            ext_direct_dout_r <= dcache_direct_wdata;
+            ext_dcache_dout_r <= dcache_mem_din;
+        end
 
         if (ext_valid_r) begin
             if (ready) begin
-                ext_valid_r <= 1'b0;
-                ext_src_r <= EXT_SRC_NONE;
+                if (dcache_write_inflight && ext_dcache_req) begin
+                    // Back-to-back dcache store drain (or store -> fill read)
+                    // at 1 request/clock with zero dead bus cycle.
+                    ext_valid_r <= 1'b1;
+                    ext_src_r <= EXT_SRC_DCACHE;
+                    ext_addr_r <= dcache_mem_addr[31:2];
+                    ext_be_r <= dcache_mem_be;
+                    ext_burstcount_r <= dcache_mem_burstcount;
+                    ext_write_r <= dcache_mem_write;
+                    ext_io_r <= 1'b0;
+                    ext_inta_r <= 1'b0;
+                end else begin
+                    ext_valid_r <= 1'b0;
+                    ext_src_r <= EXT_SRC_NONE;
+                end
             end
         end else if (ext_direct_launch) begin
             ext_valid_r <= 1'b1;
@@ -379,8 +305,7 @@ always_ff @(posedge clk) begin
             ext_inta_r <= 1'b0;
         end
 
-        // The accept cycle's own response counts against the new read.
-        if (dcache_fill_accept)
+        if (ext_dcache_rd_accept)
             dcache_rd_pending <= line_resp_valid ? 8'd0 :
                                  ext_burstcount_r - {7'd0, resp_valid};
         else if (dcache_read_pending && line_resp_valid)
@@ -403,6 +328,43 @@ always_ff @(posedge clk) begin
     end
 end
 
+wire icache_direct_inval = ext_direct_inval_r;
+wire [31:0] icache_direct_inval_addr = {ext_addr_r, 2'b00};
+assign icache_invalidate_valid = snoop_valid || icache_direct_inval_pending ||
+                                 icache_direct_inval;
+assign icache_invalidate_addr = snoop_valid ? snoop_addr :
+                                icache_direct_inval_pending ? icache_direct_inval_addr_r :
+                                icache_direct_inval_addr;
 
+// The launch excludes pending reads and ext_valid_r blocks refills until the
+// write is accepted, so the early invalidate cannot be undone by a refill.
+always_ff @(posedge clk) begin
+    if (!reset_n) begin
+        ext_direct_inval_r <= 1'b0;
+        icache_direct_inval_pending <= 1'b0;
+        icache_direct_inval_addr_r <= 32'h0;
+    end else begin
+        ext_direct_inval_r <= !ext_valid_r && ext_direct_launch && dcache_req_direct_inval;
+        if (icache_direct_inval && (snoop_valid || icache_direct_inval_pending)) begin
+            icache_direct_inval_pending <= 1'b1;
+            icache_direct_inval_addr_r <= icache_direct_inval_addr;
+        end else if (icache_direct_inval_pending && !snoop_valid) begin
+            icache_direct_inval_pending <= 1'b0;
+        end
+    end
+end
+
+// synthesis translate_off
+always @(posedge clk) begin
+    if (reset_n && icache_direct_inval &&
+        (!ext_valid_r || ext_src_r != EXT_SRC_DIRECT || !ext_write_r ||
+         ext_io_r || ext_inta_r || icache_read_pending ||
+         dcache_read_pending || direct_rd_pending))
+        $fatal(1, "bus_unit: DIRECT invalidate without exclusive write ownership");
+    if (reset_n && icache_direct_inval && icache_direct_inval_pending && snoop_valid)
+        $fatal(1, "bus_unit: queued direct-write I-cache invalidate %08x overwritten by %08x",
+               icache_direct_inval_addr_r, icache_direct_inval_addr);
+end
+// synthesis translate_on
 
 endmodule

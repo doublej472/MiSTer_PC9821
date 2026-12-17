@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// With the -86 card's sample bus crossing from clk_sys (50 MHz) to CLK_AUDIO (24.576 MHz) through the held cdc_vector_handshake_continuous that z486_mister.sv now instantiates, exactly as the CD path already does, every 86-PCM sample pair driven on the bus arrives at the destination intact and in order - including the full-scale 0x7FFFF and 0x80000 OF THE 20-BIT BUS and a walk of every bit - and the destination never holds a value whose L and R halves differ, which is the old/new bit-mix a per-bit or unsynchronised crossing produces; the crossing's latency is bounded and printed. The L/R-halves check can only see a LOGIC-level mix (a half registered on another strobe); a 2-state zero-delay simulation cannot produce a metastable capture, so the unsynchronised-crossing case it names is argued from the structure, not observed.
+// With the -86 card's sample bus crossing from clk_sys (50 MHz) to CLK_AUDIO (24.576 MHz) through the change-flagged handshake z486_mister.sv instantiates (pc9821_sample_cdc: a new value is held, a request toggles, and the destination loads the held word when the synchronised request arrives, the source sending again only after the acknowledge returns), every 86-PCM sample pair driven on the bus arrives at the destination intact and in order - including the full-scale 0x7FFFF and 0x80000 OF THE 20-BIT BUS and a walk of every bit - and the destination never holds a value whose L and R halves differ, which is the old/new bit-mix a per-bit or unsynchronised crossing produces; and each value arrives a FIXED time after it changes: the spread of the latencies over the walk is at most one CLK_AUDIO period plus one clk_sys period (the two clocks' own grids), so the crossing adds no timing of its own to a held source's steps. FAIL-FIRST: the continuous handshake, which re-samples the bus at its own loop period, spread the latency over its loop. The L/R-halves check can only see a LOGIC-level mix (a half registered on another strobe); a 2-state zero-delay simulation cannot produce a metastable capture, so the unsynchronised-crossing case it names is argued from the structure, not observed.
 
 module tb_pc9821_pcm86_cdc;
   localparam integer CYCLE_SYS_NS   = 20;
@@ -17,7 +17,7 @@ module tb_pc9821_pcm86_cdc;
   reg  [2*W-1:0] data_in  = 0;
   wire [2*W-1:0] data_out;
 
-  cdc_vector_handshake_continuous #(.DATA_WIDTH(2*W)) sample_86_cdc (
+  pc9821_sample_cdc #(.DATA_WIDTH(2*W)) sample_86_cdc (
       .clk_in  (clk_sys),
       .clk_out (clk_audio),
       .data_in (data_in),
@@ -51,6 +51,7 @@ module tb_pc9821_pcm86_cdc;
   time       t0;
   integer    i, guard, arrived = 0;
   real       max_lat_ns = 0.0;
+  real       min_lat_ns = 1.0e9;
 
   localparam integer CEIL_N = 24;
   integer    p, ceil_p = 0, opna_distinct = 0, fast_distinct = 0;
@@ -82,6 +83,7 @@ module tb_pc9821_pcm86_cdc;
       end else begin
         arrived = arrived + 1;
         if (($time - t0) > max_lat_ns) max_lat_ns = $time - t0;
+        if (i != 0 && ($time - t0) < min_lat_ns) min_lat_ns = $time - t0;
       end
       repeat (20) @(posedge clk_sys);
     end
@@ -115,6 +117,11 @@ module tb_pc9821_pcm86_cdc;
       $display("       %0d/%0d values delivered at P=4", fast_distinct, CEIL_N);
     end
 
+    if (max_lat_ns - min_lat_ns > CYCLE_AUDIO_NS + CYCLE_SYS_NS + 0.01) begin
+      fail("the crossing's latency moves by more than one CLK_AUDIO plus one clk_sys period");
+      $display("       latency %0.1f .. %0.1f ns", min_lat_ns, max_lat_ns);
+    end
+
     // ==== VERDICT ====
     if (half_mix != 0) begin
       fail("the destination held a value with differing L/R halves -- a mid-flight capture");
@@ -123,8 +130,8 @@ module tb_pc9821_pcm86_cdc;
 
     $display("TB_PC9821_PCM86_CDC: %0d/%0d sample pairs arrived intact, order preserved",
              arrived, N);
-    $display("TB_PC9821_PCM86_CDC: crossing latency <= %0.1f ns (%0.1f CLK_AUDIO cycles)",
-             max_lat_ns, max_lat_ns / CYCLE_AUDIO_NS);
+    $display("TB_PC9821_PCM86_CDC: crossing latency %0.1f .. %0.1f ns (%0.1f CLK_AUDIO cycles at most)",
+             min_lat_ns, max_lat_ns, max_lat_ns / CYCLE_AUDIO_NS);
     $display("TB_PC9821_PCM86_CDC: %0d/%0d delivered at P=38 (the OPNA's 1.3312 MHz rate)",
              opna_distinct, CEIL_N);
     $display("TB_PC9821_PCM86_CDC: %0d/%0d delivered at P=4 (10x that rate) -- no back-pressure",

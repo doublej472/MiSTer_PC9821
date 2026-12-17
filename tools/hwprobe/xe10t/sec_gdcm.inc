@@ -2,16 +2,20 @@
  *
  *  LPEN  (K2.11) the LPEN command (0xC0) on the slave (0xA0/0xA2) and the master (0x60/0x62)
  *        at five places in the frame (ARTIC ticks after the VSYNC fall) and after a CSRR
- *        (0xE0) drained the FIFO: the status before and after the command and four data reads
- *        (X GDCM LPEN). One sample so far: slave 00 00 F0, master FF FF FF with status 05
- *        (docs/probes/RDBACK.TXT:171-173).
+ *        (0xE0) drained the FIFO: the FIFO first read out until the status shows DATA READY
+ *        clear (dr= the reads, 32 = it stayed set), the status before and after the command
+ *        and four data reads (X GDCM LPEN). Then per GDC, drained, eight status and data
+ *        reads with no command (X GDCM IDLE): what an idle read port answers. One sample so
+ *        far: slave 00 00 F0, master FF FF FF with status 05 (docs/probes/RDBACK.TXT:171-173).
  *  TCR   (K4.7) the GRCG compare read with planes disabled (0x7C = 80, 81, 85, 8E) and with
  *        mode bits 5:4 set (B0, F0, 30), byte/word/dword at 0xA8000; then a byte store 0x0F
  *        under C0, F0, 80, B0 and 30, read back per plane with the GRCG off (X GDCM TCR/TWR).
  *        Plane p holds D_p and its tile is D_p with bit p flipped, so bit p of a compare byte
  *        is 0 exactly when plane p took part.
- *  A8    (K4.8) port 0xA8 written 0xAB and read back, with 0xAA/0xAC/0xAE, in the 16-colour
- *        analogue mode and in the 256-colour mode (X GDCM A8).
+ *  A8    (K4.8) port 0xA8 read (was=), written (w=) and read back, with 0xAA/0xAC/0xAE: AB in
+ *        the 16-colour analogue mode, C5 in the 256-colour mode, AB in 16 colours again, C5 in
+ *        256 again (X GDCM A8). A16_AFTER's was= tells separate indices (0B) from one shared
+ *        index read through four bits (05); A256_AFTER's was= the same for the 256-colour one.
  *  K37   (K3.7) the master GDC: CSRR, CSRW (the as-found cursor), PITCH 0x50, the 16-byte PRAM
  *        burst (one 400-line partition at word 0) and SYNC 0x0F + START with the BIOS's 24 kHz
  *        block, 8 trials each: PIT counts to write the bytes (waiting on FIFO FULL), to drain
@@ -52,9 +56,11 @@ n_gmgv:     .asciz "GVRAM_0_7"
 n_gma8:     .asciz "PA8"
 n_gmcsr:    .asciz "MASTER_EAD"
 tl_gdcm:    .word 0
-tc_gdcm:    .asciz "0x62/0x60(LPEN C0, CSRR E0, CSRW, PITCH 50, PRAM 70 x16, SYNC 0F defsyncm24 + START; restored) 0xA2(LPEN C0, CSRR E0) 0x7C 0x7E GVRAM 0-7 x4 planes(saved,restored) 0xA8(AB, restored) 0x6A=01/07,21,06/07,20,06 INT18h AH=0A/0C"
+tc_gdcm:    .asciz "0x62/0x60(LPEN C0, CSRR E0, CSRW, PITCH 50, PRAM 70 x16, SYNC 0F defsyncm24 + START; restored) 0xA2(LPEN C0, CSRR E0) 0x7C 0x7E GVRAM 0-7 x4 planes(saved,restored) 0xA8(AB C5, restored) 0x6A=01/07,21,06/07,20,06 INT18h AH=0A/0C"
 nm_gdcm:    .asciz "GDCM"
 
+/* gm_rd: DATA READY polled up to 1000 times, then the data port read: AL = data, AH = the
+ * last status; [gm_rto] counts the reads that ran out of polls. */
 gm_rd:
     push    cx
     mov     cx, 1000
@@ -62,6 +68,7 @@ gm_rd:
     test    al, 0x01
     jnz     2f
     loop    1b
+    inc     byte ptr [gm_rto]
 2:  mov     ah, al
     add     dx, 2
     in      al, dx
@@ -69,10 +76,82 @@ gm_rd:
     pop     cx
     ret
 
+/* gm_drain: DX = status port: data reads until the status reads DATA READY (bit 0) clear,
+ * at most 32; [gm_dn] = the reads taken (32: it stayed set). */
+gm_drain:
+    push    eax
+    push    cx
+    xor     cx, cx
+1:  in      al, dx
+    test    al, 0x01
+    jz      2f
+    cmp     cx, 32
+    jae     2f
+    add     dx, 2
+    in      al, dx
+    sub     dx, 2
+    inc     cx
+    jmp     1b
+2:  mov     byte ptr [gm_dn], cl
+    pop     cx
+    pop     eax
+    ret
+
+/* gm_pdn: " dr=<gm_dn>" */
+gm_pdn:
+    PS      " dr="
+    movzx   eax, byte ptr [gm_dn]
+    jmp     out_d
+
+/* gm_idle: DX = status port: drained, then eight (status, data) reads with no command
+ * (X GDCM IDLE S|M dr= s= d=): what the data port answers with nothing to send. */
+gm_idle:
+    pushad
+    cli
+    call    gm_drain
+    xor     bx, bx
+1:  in      al, dx
+    mov     byte ptr [gm_b+bx], al
+    add     dx, 2
+    in      al, dx
+    sub     dx, 2
+    mov     byte ptr [gm_ib+bx], al
+    inc     bx
+    cmp     bx, 8
+    jb      1b
+    sti
+    mov     si, offset k_X
+    call    row_start
+    PS      "IDLE "
+    mov     al, 'S'
+    cmp     dx, 0xA0
+    je      2f
+    mov     al, 'M'
+2:  call    out_c
+    call    gm_pdn
+    PS      " s="
+    xor     bx, bx
+3:  mov     al, byte ptr [gm_b+bx]
+    call    vc_x2s
+    inc     bx
+    cmp     bx, 8
+    jb      3b
+    PS      "d="
+    xor     bx, bx
+4:  mov     al, byte ptr [gm_ib+bx]
+    call    vc_x2s
+    inc     bx
+    cmp     bx, 8
+    jb      4b
+    call    out_nl
+    popad
+    ret
+
 gm_lpen1:
     pushad
     mov     dword ptr [gm_t], eax
     cli
+    call    gm_drain
     cmp     eax, 0xFFFFFFFF
     jne     1f
     mov     al, 0xE0
@@ -112,6 +191,7 @@ gm_lpen1:
     PS      " ph="
     mov     eax, dword ptr [gm_t]
     call    out_x8
+    call    gm_pdn
     PS      " st0="
     mov     al, byte ptr [gm_b]
     call    out_x2
@@ -149,7 +229,10 @@ gm_lpen:
     add     si, 4
     cmp     eax, 0xFFFFFFFF
     jne     1b
-    ret
+    mov     dx, 0xA0
+    call    gm_idle
+    mov     dx, 0x60
+    jmp     gm_idle
 
 gm_planes:
     pushad
@@ -323,7 +406,7 @@ gm_hex2:
 gm_a8row:
     in      al, 0xA8
     mov     byte ptr [gm_b], al
-    mov     al, 0xAB
+    mov     al, byte ptr [gm_a8v]
     out     0xA8, al
     in      al, 0xA8
     mov     byte ptr [gm_b+1], al
@@ -341,6 +424,9 @@ gm_a8row:
     call    out_s
     PS      " was="
     mov     al, byte ptr [gm_b]
+    call    out_x2
+    PS      " w="
+    mov     al, byte ptr [gm_a8v]
     call    out_x2
     PS      " a8="
     mov     al, byte ptr [gm_b+1]
@@ -365,25 +451,35 @@ gm_a8:
     mov     byte ptr [gm_a8w], 1
     mov     al, 0x01
     out     0x6A, al
+    mov     byte ptr [gm_a8v], 0xAB
     mov     si, offset gm_ta16
     call    gm_a8row
     mov     al, byte ptr [gm_b]
     mov     byte ptr [gm_a8a], al
     call    vc_pgon
+    mov     byte ptr [gm_a8v], 0xC5     /* low nibble 5, not the 16-colour write's B */
     mov     si, offset gm_ta256
     call    gm_a8row
+    call    gm_a8off
+    mov     byte ptr [gm_a8v], 0xAB
+    mov     si, offset gm_ta16b
+    call    gm_a8row
+    call    vc_pgon
+    mov     byte ptr [gm_a8v], 0xC5
+    mov     si, offset gm_ta256b
+    call    gm_a8row
+gm_a8off:
     mov     al, 0x07
     out     0x6A, al
     mov     al, 0x20
     out     0x6A, al
     mov     al, 0x06
     out     0x6A, al
-    mov     si, offset gm_ta16b
-    call    gm_a8row
     ret
 gm_ta16:    .asciz "A16"
 gm_ta256:   .asciz "A256"
 gm_ta16b:   .asciz "A16_AFTER"
+gm_ta256b:  .asciz "A256_AFTER"
 
 gm_trial:
     pushad
@@ -715,6 +811,10 @@ gm_t1:      .long 0
 gm_csrw:    .byte 1, 0x49, 2, 0, 2, 0, 2, 0, 0, 0
 gm_tag:     .space 8
 gm_b:       .space 12
+gm_ib:      .space 8
+gm_dn:      .byte 0
+gm_rto:     .byte 0
+gm_a8v:     .byte 0
 gm_sv:      .space 32
 gm_tr:      .space 24
 gm_csr:     .space 6

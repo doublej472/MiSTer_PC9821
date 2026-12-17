@@ -115,7 +115,8 @@ module pc9821_atapi #(
     if (!rst_n) bank_b2 <= 1'b0;
     else if (io_wr && io_addr == 16'h0432 && !io_din[7]) bank_b2 <= io_din[2];
   end
-  // The data port keeps the bank window in that state, as pc9821_ata's does (todo item 27).
+  // The data port keeps the bank window in that state, as pc9821_ata's does
+  // (todo/storage/ide-bank-select.md).
   wire data_port = (io_addr == 16'h0640) || (io_addr == 16'h0641);
   assign io_own = bank1 && tf_port && (!bank_b2 || data_port);
 
@@ -637,8 +638,11 @@ module pc9821_atapi #(
   wire data_in = (st == S_DATA) && status[3];
   always @* begin
     io_dout = 8'hFF;
-    if (!sel && (io_addr == 16'h064E || io_addr == 16'h074C ||
-                 io_addr == 16'h0640 || io_addr == 16'h0641)) io_dout = 8'h00;
+    // DEV 1 on bank 1: docs/probes/XAUTO2-XE10-IDE640.TXT:7 `IDE bank=01 dh=B0 r640=0E r641=FF FF r64E=0E r64C=0E`.
+    // No capture reads 0x0642-0x064A or 0x074C there (todo/storage/ide-absent-readback.md).
+    if (!sel && (io_addr == 16'h0640 || io_addr == 16'h064C || io_addr == 16'h064E)) io_dout = 8'h0E;
+    else if (!sel && io_addr == 16'h0641) io_dout = 8'hFF;
+    else if (!sel && io_addr == 16'h074C) io_dout = 8'h00;
     else case (io_addr)
       16'h0640: io_dout = data_in ? buf_q[7:0]  : 8'h00;
       16'h0641: io_dout = data_in ? buf_q[15:8] : 8'h00;
@@ -1295,7 +1299,7 @@ module pc9821_atapi #(
              daplaypos, dacurpos);
   // synthesis translate_on
 
-  // LOG_EN: the CD's conversation on the debug UART; record format in tools/decode_cdlog.py.
+  // LOG_EN: the CD's conversation on the debug UART; record format in tools/debug/decode_cdlog.py.
   generate if (LOG_EN) begin : g_log
     localparam integer MS_DIV = LOG_CLK_HZ / 1000;
     reg [31:0] lg_div = 32'd0;

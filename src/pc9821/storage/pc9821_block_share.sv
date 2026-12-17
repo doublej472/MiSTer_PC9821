@@ -1,4 +1,4 @@
-// One HPS block engine shared by the hard disks and both floppy drives (docs/trade-candidates.md T9).
+// One HPS block engine shared by the hard disks and both floppy drives (docs/dev/trade-candidates.md T9).
 // The real machine overlaps FDC and IDE transfers: NP2kai io/fdc.c:88 and :56-58, cbus/ideio.c:306-321; qemu hw/ide/core.c:705, hw/block/fdc.c:1647. Neither reference models a shared medium adapter.
 
 `default_nettype none
@@ -217,11 +217,11 @@ module pc9821_block_share (
   wire bio_win_flush  = (a_img_mounted && !win_unit) || (d_img_mounted && win_unit) ||
                         win_unit_change;
 
-  assign bio_img_mounted  = (arb == ARB_META) | md_inplace;
+  assign bio_img_mounted  = md_inplace;
   wire [31:0] md_cap_now  = owner_sel[1] ? {15'd0, (owner_sel[0] ? c_cap_d : b_cap_d)}
                                          : ((|md_size[63:41]) ? 32'hFFFFFFFF : md_size[40:9]);
-  assign bio_img_size     = {23'd0, (md_inplace ? md_cap_now : md_capacity), 9'd0};
-  assign bio_img_readonly = md_inplace ? md_readonly : md_latch_ro;
+  assign bio_img_size     = {23'd0, md_cap_now, 9'd0};
+  assign bio_img_readonly = md_readonly;
 
   wire b_mnt_grant = owner_slot ? c_img_mounted : b_img_mounted;
   wire kill_now    = (arb == ARB_REQ) && owner && grant_write && (w_kill || b_mnt_grant);
@@ -244,8 +244,13 @@ module pc9821_block_share (
   wire        bio_sd_wr;
   wire [15:0] bio_sd_buff_din;
 
-  pc9821_block_io #(.SERIAL_REQ(1)) engine (
+  // hps_io reads a write's 'h18 words from the slot it acknowledges (sys/hps_io.sv:362 `'h0X18: begin sd_ack <= disk[VD:0]; sdn_ack <= io_din[11:8]; end`),
+  // which a reset of this module does not end.
+  wire fdd_rd_sel = b_sd_ack | c_sd_ack;
+
+  pc9821_block_io #(.SERIAL_REQ(1), .EXT_MEDIA(1)) engine (
       .clk(clk), .rst_n(rst_n),
+      .ext_mounted(|md_capacity), .ext_readonly(md_latch_ro), .ext_capacity(md_capacity),
       .img_mounted(bio_img_mounted), .img_readonly(bio_img_readonly), .img_size(bio_img_size),
       /* verilator lint_off PINCONNECTEMPTY */
       .mounted(), .readonly(), .capacity(),
@@ -254,7 +259,7 @@ module pc9821_block_share (
       .req_window(bio_req_window), .win_flush(bio_win_flush),
       .req_done(bio_req_done), .req_error(bio_req_error),
       .buf_we(bio_buf_we), .buf_addr(bio_buf_addr), .buf_data(bio_buf_data),
-      .buf_rd_addr(bio_buf_rd_addr), .buf_rd_data(eng_owner ? b_buf_rd_data : a_buf_rd_data),
+      .buf_rd_addr(bio_buf_rd_addr), .buf_rd_data(fdd_rd_sel ? b_buf_rd_data : a_buf_rd_data),
       .sd_lba(bio_sd_lba), .sd_blk_cnt(bio_sd_blk_cnt), .sd_rd(bio_sd_rd), .sd_wr(bio_sd_wr),
       .sd_ack(bio_sd_ack),
       .sd_buff_wr(sd_buff_wr), .sd_buff_addr(sd_buff_addr), .sd_buff_dout(sd_buff_dout),

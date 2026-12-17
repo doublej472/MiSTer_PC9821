@@ -34,6 +34,7 @@ module pc9821_gvram_arb #(
     input wire egc_gate,
 
     input  wire        grcg_cl_cap,
+    input  wire        grcg_cl_arm,
     input  wire        grcg_cl_cap_rmw,
     input  wire        grcg_cl_cap_burst,
     input  wire        grcg_cl_cap_pair_high,
@@ -164,10 +165,6 @@ module pc9821_gvram_arb #(
                     cc_owns_grcg  ? grcg_cl_write : egc_cl_write;
   assign cc_addr  = cc_owns_plain ? c_cl_addr :
                     cc_owns_grcg  ? grcg_cl_addr : egc_cl_addr;
-  /* verilator lint_off UNUSEDSIGNAL */
-  wire [31:0] cc_wdata = cc_owns_plain ? c_cl_wdata :
-                         cc_owns_grcg  ? grcg_cl_wdata : egc_cl_wdata;
-  /* verilator lint_on UNUSEDSIGNAL */
   assign cc_wbe   = cc_owns_plain ? c_cl_wbe :
                     cc_owns_grcg  ? grcg_cl_wbe : egc_cl_wbe;
   wire        cc_burst;
@@ -204,12 +201,12 @@ module pc9821_gvram_arb #(
   wire  [3:0] cpu_din_datum0 = cpu_din_z;
   wire  [3:0] cpu_din_datmid = ~cpu_din_z & ~cpu_din_f;
 
-  // GVRAM per-access timing from the Xe10 captures (docs/probes GFX2/GFXB/XE10X RDLAT/MISAL): docs/gvram-timing.md.
+  // GVRAM per-access timing from the Xe10 captures (docs/probes GFX2/GFXB/XE10X RDLAT/MISAL): docs/dev/gvram-timing.md.
   localparam [15:0] GVRAM_RD_HOLD = 16'((SYS_CLOCK_HZ * 64'd478 + 64'd500_000_000) / 64'd1_000_000_000);
   localparam [15:0] GVRAM_WR_HOLD = 16'((SYS_CLOCK_HZ * 64'd142 + 64'd500_000_000) / 64'd1_000_000_000);
   localparam [15:0] GVRAM_GR_HOLD = 16'((SYS_CLOCK_HZ * 64'd104 + 64'd500_000_000) / 64'd1_000_000_000);
 
-  // Xe10 timing table, store/read shapes and the core CPU share: docs/gvram-timing.md.
+  // Xe10 timing table, store/read shapes and the core CPU share: docs/dev/gvram-timing.md.
   localparam integer XE10_MEM_CPU_CYC = 8;
   localparam integer XE10_RD_PORT_PLAIN = 2;
   localparam integer XE10_RD_PORT_TCR   = 3;
@@ -290,7 +287,7 @@ module pc9821_gvram_arb #(
       gr_arm_pend <= 1'b0;
     end else begin
       if (cc_ready && cc_owns_grcg) gr_arm_pend <= 1'b0;
-      else if (grcg_cl_cap)         gr_arm_pend <= 1'b1;
+      else if (grcg_cl_arm)         gr_arm_pend <= 1'b1;
       if (cc_ready && acc_arm)
         hold_left <= acc_ld;
       else if (hold_left != {HOLD_BITS{1'b0}}) hold_left <= hold_left - 1'b1;
@@ -388,7 +385,7 @@ module pc9821_gvram_arb #(
           end
         end
 
-        C_RESP:  if (c_write_q) cs <= C_IDLE; else if (!rd_hold || c_line_mode) cs <= C_RESP2;
+        C_RESP:  if (!rd_hold || c_line_mode) cs <= C_RESP2;
         C_RESP2: cs <= C_IDLE;
         default: cs <= C_IDLE;
       endcase
@@ -645,7 +642,7 @@ module pc9821_gvram_arb #(
               p_we   = x_ef_wr && !x_gr_merge;
             end else if (x_g_single) begin
               p_en   = 1'b1;
-              p_we   = x_rd_burst ? 1'b0 : x_burst_fits ? 1'b1 : (x_ef_wr && !x_gr_merge);
+              p_we   = x_rd_burst ? 1'b0 : x_burst_fits ? 1'b1 : x_ef_wr;
             end
           end
           G_RMWC: begin
@@ -748,7 +745,6 @@ module pc9821_gvram_arb #(
               b_w2_hi_q <= cc_wdata2_hi;
               gstate <= G_W2B;
             end
-            else if (ef_wr && gr_merge) gstate <= G_RMWC;
             else if (ef_wr) b_done_r <= 1'b1;
             else gstate <= G_RDC;
           end
@@ -767,10 +763,8 @@ module pc9821_gvram_arb #(
         end
 
         G_RMWC: begin
-          if (m_mode) begin
-            if (w_next_lane == 3'd4) begin m_mode <= 1'b0; b_done_r <= 1'b1; end
-            else m_lane <= w_next_lane;
-          end else b_done_r <= 1'b1;
+          if (w_next_lane == 3'd4) begin m_mode <= 1'b0; b_done_r <= 1'b1; end
+          else m_lane <= w_next_lane;
           gstate <= G_IDLE;
         end
 
@@ -796,7 +790,7 @@ module pc9821_gvram_arb #(
     end
   end
 
-  assign cpu_ready           = cc_owns_plain ? (((cs == C_RESP) && !c_line_mode && !(rd_hold && !c_write_q)) ||
+  assign cpu_ready           = cc_owns_plain ? (((cs == C_RESP) && !c_line_mode && !rd_hold) ||
                                                 c_store_ready_q || c_line_ready_q) :
                                cc_owns_grcg  ? grcg_cpu_ready : egc_cpu_ready;
   wire plain_resp2 = (cs == C_RESP2);

@@ -20,15 +20,17 @@ divisor near 0x4E00 means the BIOS work-area 0501 bit-7 strap selects the
 anything unrecognised keeps 2.4576 MHz with a loud warning.
 
 REFEREE: **ARTIC is preferred whenever its delta is >= 1 tick** -
-at these scales the 24-bit counter cannot wrap (54.6 s) and its reads cannot
-tear, while the PIT's 16-bit raw delta wraps silently above one 65536-count
+at these scales the 24-bit counter cannot wrap (54.6 s), and the probe reads it
+high-low-high (a binary before that could count a low-word carry twice, +65536
+ticks, which this cross-check flags), while the PIT's 16-bit raw delta wraps silently above one 65536-count
 period and the torn latch word mis-assembles.  The
 worked example: a 70000-count truth (3 PIT reloads) reads as raw16 =
 61808 - 11% low, INSIDE the old 25% band - exactly the cold command->first-DRQ
 regime.  PIT is kept only for sub-tick windows (ARTIC delta 0).  The 8:1
 cross-check is retained as a health label with the machine-measured 0.5-5%
 agreement band: ok / WRAP (the -8192-count reload signature, explicitly
-rejected) / neq (disagreement beyond 5%) / sub (sub-tick, PIT used).
+rejected) / WRAP64K (one 65536-count period short: channel 0 runs free in the
+committed captures) / neq (disagreement beyond 5%) / sub (sub-tick, PIT used).
 
 LEGACY x2 RULE: the archived /TIME and T2R captures print halved-era PIT ns
 (the mode-3 /2 that a raster check on the machine refuted), so any quoted ns from
@@ -58,12 +60,18 @@ data that look like constants.  A refusal exits 1; a quoted-but-defective captur
 exits 0.
 
 STRAP ASSUMPTION.  The 8:1 law the tables and the self-check referee against is
-the 2.4576 MHz PIT strap's.  On the 1.9968 MHz strap
-(divisor 0x4E00, which this decoder does recognise below) the ratio is 6.5 raw
+the 2.4576 MHz PIT strap's.  On the 1.9968 MHz strap the ratio is 6.5 raw
 counts per ARTIC tick, so the probe's `chk_pair` would fail EVERY window and a
-SELFCHECK failure there is the strap, not a sign or order defect - the PITDIV
-line is the discriminator (and a 16-bit PIT wrap in the longest CAL window would
-present as a failure too).
+SELFCHECK failure there is the strap, not a sign or order defect.  The PITDIV
+line cannot name the strap (channel 0 sweeps the whole 16-bit range in both
+committed captures), so the strap is read from the run's own PIT:ARTIC ratio over
+the CAL windows.
+
+READ1 command -> first DRQ is bimodal in IDELAT-clean.TXT (about 78 us and about
+1 ms, about one command in three), and the modes do not follow the probe's
+`warm` flag; the decoder reports both modes, not cold/warm medians.  READN k>1
+rows with polls=1 had DRQ up at the first status read, so their drq gap is the
+probe's own bookkeeping between two windows: an upper bound, not media time.
 
 The output ends with the DECISION CONSTANTS block: the numbers the IDE timing
 work aims for, each with the row it came from.  Nothing here talks to
@@ -107,9 +115,24 @@ def sections(text: str) -> tuple[dict[str, list[str]], list[str], list[str]]:
 
 def referee(pit: int, art: int) -> tuple[str, str]:
     """(which column to trust, health label) for one raw window: ARTIC whenever its delta is
-    >= 1 tick, PIT for a sub-tick window; the label is hwtime.referee()'s at the 8:1 law."""
+    >= 1 tick, PIT for a sub-tick window; the label is hwtime.referee()'s at the 8:1 law,
+    plus WRAP64K for a PIT delta one free-running 65536-count period short."""
     label = hwtime.referee(pit, art)
+    if label == "neq" and art >= 1:
+        ref = art * 8
+        if abs(ref - pit - 65536) <= max(32, 0.02 * ref):
+            label = "WRAP64K"
     return ("pit" if label == "sub" else "art"), label
+
+
+DRQ_MODE_SPLIT_NS = 300_000
+
+
+def ratio_from_cal(cal: list[dict]) -> float | None:
+    """The run's own raw PIT counts per ARTIC tick over the CAL windows (controls included)."""
+    pit = sum(r["pit"] + r["base"] for r in cal if r["artic"] >= 8 and r["bartic"] >= 8)
+    art = sum(r["artic"] + r["bartic"] for r in cal if r["artic"] >= 8 and r["bartic"] >= 8)
+    return pit / art if art else None
 
 
 def pick(pit: int, art: int) -> tuple[float, str]:
@@ -333,7 +356,7 @@ def own_cross_check(
             skipped += 1
             continue
         checked += 1
-        if label_kind in ("ok", "WRAP"):
+        if label_kind in ("ok", "WRAP", "WRAP64K"):
             agree += 1
         else:
             failing.append(f"{label}: pit={pit} vs 8 x artic={art * 8} ({label_kind})")
@@ -448,23 +471,28 @@ def print_read1(rows: list[dict], cal: dict[str, float]) -> dict[str, float]:
         if r["to"] == 0:
             (warm_drq if r["warm"] else cold_drq).append(drq_ns)
             (warm_xfer if r["warm"] else cold_xfer).append(xfer_ns)
-    if cold_drq:
-        out["cold_drq_ns"] = med(cold_drq)
-        out["cold_xfer_ns"] = med(cold_xfer)
-    if warm_drq:
-        out["warm_drq_ns"] = med(warm_drq)
-        out["warm_xfer_ns"] = med(warm_xfer)
-    if cold_drq and warm_drq:
+    drq_all = cold_drq + warm_drq
+    fast = [v for v in drq_all if v < DRQ_MODE_SPLIT_NS]
+    slow = [v for v in drq_all if v >= DRQ_MODE_SPLIT_NS]
+    if fast:
+        out["drq_fast_ns"] = med(fast)
+    if slow:
+        out["drq_slow_ns"] = med(slow)
+    out["drq_counts"] = (len(fast), len(slow))
+    xfer_all = cold_xfer + warm_xfer
+    if xfer_all:
+        out["xfer_ns"] = med(xfer_all)
+    if drq_all:
         print(
-            f"  cold medians: drq {med(cold_drq) / 1e3:.2f} us, xfer "
-            f"{med(cold_xfer) / 1e3:.2f} us ({med(cold_xfer) / 256:.1f} ns/word);"
-            f" warm medians: drq {med(warm_drq) / 1e3:.2f} us, xfer "
-            f"{med(warm_xfer) / 1e3:.2f} us"
+            f"  command -> first DRQ over all {len(drq_all)} rows: "
+            f"{len(fast)} below {DRQ_MODE_SPLIT_NS / 1e3:.0f} us"
+            + (f" ({min(fast) / 1e3:.1f}..{max(fast) / 1e3:.1f} us)" if fast else "")
+            + f", {len(slow)} at or above"
+            + (f" ({min(slow) / 1e3:.1f}..{max(slow) / 1e3:.1f} us)" if slow else "")
         )
         print(
-            "  'first-touch this probe' vs 'immediate re-read': the warm rows show the"
-            "\n  drive's own cache effect on command->DRQ.  TH5's speech loads are mostly"
-            "\n  cold reads across many sectors: aim at the cold figures."
+            "  The two modes do not follow the warm flag (a warm re-read can take the slow"
+            "\n  mode), so the flag says nothing about the device's cache here."
         )
     return out
 
@@ -481,11 +509,13 @@ def print_readn(rows: list[dict], ends: list[dict], cal: dict[str, float]) -> di
         drq_ns, drq_lab = pick_read(r["dpit"], r["dart"])
         xfer_ns, xfer_lab = pick_read(r["xpit"], r["xart"])
         check = f"{drq_lab}/{xfer_lab}"
+        bound = "  <= (polls=1: DRQ already up; the gap is the probe's own bookkeeping)" \
+            if r["k"] > 1 and r["polls"] == 1 else ""
         print(
             f"  {r['t']:>2} {r['k']:>2} {r['sec']:>3} {drq_ns / 1e3:>8.2f} "
             f"{xfer_ns / 1e3:>8.2f} {(drq_ns + xfer_ns) / 1e3:>8.2f} "
             f"{xfer_ns / 256:>7.1f} {r['polls']:>7} "
-            f"{r['st']} {r['ck']:04X} {r['to']}  {check}"
+            f"{r['st']} {r['ck']:04X} {r['to']}  {check}{bound}"
         )
     for e in ends:
         done_ns, done_w = pick_read(e["dpit"], e["dart"])
@@ -500,7 +530,7 @@ def print_readn(rows: list[dict], ends: list[dict], cal: dict[str, float]) -> di
                 f"  t={e['t']} END: completion {done_ns / 1e3:.2f} us after the last word;"
                 f" total {total / 1e3:.1f} us for {n} sectors"
                 f" = {total / n / 1e3:.2f} us/sector effective,"
-                f" media+transfer tail increment {tail_incr / 1e3:.2f} us/sector,"
+                f" tail increment (drq gap + transfer) {tail_incr / 1e3:.2f} us/sector,"
                 f" throughput {512 * n / (total / 1e9) / 1e6:.2f} MB/s"
             )
             if e["t"] == 1:
@@ -513,9 +543,9 @@ def print_readn(rows: list[dict], ends: list[dict], cal: dict[str, float]) -> di
                 out["multi_warm_per_sector_ns"] = total / n
     print(
         "  k=1's drq is command issue -> first DRQ; k>1's drq is the previous word's"
-        "\n  end -> next DRQ; incr = that gap plus the sector's own transfer.  The k>1"
-        "\n  increment is the per-sector media cost inside one command (no per-command"
-        "\n  overhead): compare it with READ1's single-sector total."
+        "\n  end -> next DRQ; incr = that gap plus the sector's own transfer.  Where a"
+        "\n  k>1 row has polls=1 the device was ready before the first status read, so"
+        "\n  its gap is an upper bound set by the instrument, not the device's time."
     )
     return out
 
@@ -529,18 +559,20 @@ def print_decisions(cal: dict[str, float], r1: dict[str, float], rn: dict[str, f
             "  See the banner above; re-run with the fixed IDELAT.COM before quoting them.)"
         )
     rows = [
-        ("command issue -> first DRQ, cold", r1.get("cold_drq_ns"),
-         "READ1 cold rows, drq_gross (net of poll cost in drq_net)"),
-        ("command issue -> first DRQ, warm cache", r1.get("warm_drq_ns"),
-         "READ1 warm rows"),
-        ("single-sector PIO transfer (256 words)", r1.get("cold_xfer_ns"),
-         "READ1 cold rows, xfer"),
-        ("per-word PIO transfer", (r1.get("cold_xfer_ns") or float("nan")) / 256,
-         "READ1 cold xfer / 256; CAL DATWORD is the access floor"),
+        ("command issue -> first DRQ, fast mode", r1.get("drq_fast_ns"),
+         f"READ1 rows below {DRQ_MODE_SPLIT_NS // 1000} us, median"
+         f" ({r1.get('drq_counts', (0, 0))[0]} rows)"),
+        ("command issue -> first DRQ, slow mode", r1.get("drq_slow_ns"),
+         f"READ1 rows at or above {DRQ_MODE_SPLIT_NS // 1000} us, median"
+         f" ({r1.get('drq_counts', (0, 0))[1]} rows)"),
+        ("single-sector PIO transfer (256 words)", r1.get("xfer_ns"),
+         "READ1 rows, xfer median"),
+        ("per-word PIO transfer", (r1.get("xfer_ns") or float("nan")) / 256,
+         "READ1 xfer / 256; CAL DATWORD is the access floor"),
         ("multi-sector first sector (incl. command)", rn.get("multi_cold_first_ns"),
          "READN t=1 k=1"),
         ("multi-sector per-sector incremental", rn.get("multi_cold_tail_incr_ns"),
-         "READN t=1 k>1 median (drq gap + transfer)"),
+         "READN t=1 k>1 median (drq gap + transfer; an upper bound where polls=1)"),
         ("multi-sector effective per sector", rn.get("multi_cold_per_sector_ns"),
          "READN t=1 total / N"),
         ("one status poll iteration", cal.get("POLLLP+tot"),
@@ -607,18 +639,22 @@ def decode(text: str) -> bool:
         div = int(m.group(1), 16)
         acc, tot = int(m.group(2), 16), int(m.group(3), 16)
         note = "" if tot == 0 or acc * 2 >= tot else " (low coherence: the latch read still tears - timing unaffected, PIT is refereed per window)"
-        print(f"  PITDIV diagnostic: 0x{div:04X} coherent pairs {acc}/{tot}{note}")
-        if 0x4800 <= div <= 0x5400:
+        print(f"  PITDIV diagnostic: 0x{div:04X} coherent pairs {acc}/{tot}{note}"
+              + (" (near 0xFFFF: channel 0 runs free, so the max names no strap)"
+                 if div >= 0xF000 else ""))
+    ratio = ratio_from_cal(cal_rows)
+    if ratio is not None:
+        if 7.6 <= ratio <= 8.4:
+            print(f"  PIT STRAP: {ratio:.2f} raw counts per ARTIC tick over the CAL windows"
+                  " -> the 2.4576 MHz oscillator")
+        elif 6.1 <= ratio <= 6.9:
             PIT_HZ = hwtime.PIT_HZ_19968
-            print("  PIT STRAP: divisor ~= 0x4E00 -> the 1.9968 MHz oscillator"
-                  " (work-area 0501 bit 7); PIT rate switched to 1996800 counts/s")
-        elif 0x5A00 <= div <= 0x6600:
-            print("  PIT STRAP: divisor ~= 0x6000 -> the 2.4576 MHz oscillator"
-                  " (work-area 0501 bit 7)")
+            print(f"  PIT STRAP: {ratio:.2f} raw counts per ARTIC tick over the CAL windows"
+                  " -> the 1.9968 MHz oscillator; PIT rate switched to 1996800 counts/s")
         else:
-            print(f"  ** PIT STRAP UNRECOGNIZED: divisor 0x{div:04X} is neither 0x6000"
-                  " nor 0x4E00 (tearing?). Assuming 2.4576 MHz; the absolute PIT"
-                  " columns (sub-tick windows only) may be skewed. **")
+            print(f"  ** PIT STRAP UNRECOGNIZED: {ratio:.2f} raw counts per ARTIC tick is"
+                  " neither 8 nor 6.5. Assuming 2.4576 MHz; the absolute PIT columns"
+                  " (sub-tick windows only) may be skewed. **")
 
     print()
     if selfcheck is not None:
@@ -725,12 +761,32 @@ def decode(text: str) -> bool:
     return refuse
 
 
+def selftest() -> int:
+    """A READ1 section whose every row timed out still yields the decisions dict."""
+    import contextlib
+    import io
+    row = {"t": 0, "sec": 1, "warm": 0, "dpit": 100, "dart": 12, "polls": 0,
+           "xpit": 100, "xart": 12, "st0": "50", "st1": "58", "ck": 0, "to": 1}
+    with contextlib.redirect_stdout(io.StringIO()):
+        r1 = print_read1([row], {})
+    if not isinstance(r1, dict) or r1.get("drq_counts") != (0, 0):
+        print(f"idelat_decode selftest: FAIL - print_read1 with no usable row returned {r1!r}")
+        return 1
+    print("idelat_decode selftest: PASS")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    ap.add_argument("captures", nargs="+", help="IDELAT capture file(s)")
+    ap.add_argument("captures", nargs="*", help="IDELAT capture file(s)")
+    ap.add_argument("--selftest", action="store_true", help="run the decoder's self-test")
     args = ap.parse_args()
+    if args.selftest:
+        return selftest()
+    if not args.captures:
+        ap.error("no capture given")
     refused = False
     for path in args.captures:
         try:

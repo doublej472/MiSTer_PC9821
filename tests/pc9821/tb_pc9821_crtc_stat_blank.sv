@@ -1,6 +1,6 @@
 // ==== WHAT THIS PROVES ====
-// GDC status bit 6 (port 0x60, mirrored by the graphics GDC's 0xA0) follows the HORIZONTAL blank of every line, vertical-blank lines included: over two whole default frames it is high for 208 of every 848 dots (24.5 %, the machine's capture reads 23.4 % against the 208/848 horizontal blank and not the ~31 % a frame-blank signal gives) and it rises once per line, 440 times a frame, where the previous model held it high for the whole 40-line vertical blank and low across every active line's active dots only.
-// Expected values: docs/probes/TIME.TXT:183 "high 1.7% of the time and bit6 23.4%", the horizontal blank's 208/848.
+// GDC status bit 6 (port 0x60, mirrored by the graphics GDC's 0xA0) follows the HORIZONTAL blank of every line, vertical-blank lines included: over two whole default frames it is high for 208 of every 848 dots (24.5 %, the machine's capture reads 23.4 % against the 208/848 horizontal blank and not the ~31 % a frame-blank signal gives) and it rises once per line, 440 times a frame.
+// Expected values: docs/probes/GDC.TXT:144-151 (port 00A0, 0x200000 samples: `bit05 count=00008DB2` 1.7 %, `bit06 count=00078045` 23.4 %), the horizontal blank's 208/848.
 
 `timescale 1ns / 1ps
 

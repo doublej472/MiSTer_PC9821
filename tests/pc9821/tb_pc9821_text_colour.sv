@@ -216,7 +216,7 @@ module tb_pc9821_text_colour;
     end
   endfunction
 
-  // Xe10 memory-switch record at 0xA3FE2+4i: 48 05 0C 00 01 40 00 81 (docs/probes/MEMSW.TXT TRAM TAIL).
+  // Xe10 memory-switch record at 0xA3FE2+4i: 48 05 0C 00 01 00 00 81 (docs/probes/MEMSW.TXT:151).
   function automatic [7:0] expect_msw(input integer n);
     begin
       case (n)

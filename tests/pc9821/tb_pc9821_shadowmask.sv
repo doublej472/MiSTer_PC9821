@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The oracle module below is an earlier revision of Template_MiSTer sys/shadowmask.sv,
+// Copyright (c) 2021 Sorgelig (https://github.com/MiSTer-devel/Template_MiSTer).
+// See NOTICE, part 2.
 
 `timescale 1ns/1ps
 

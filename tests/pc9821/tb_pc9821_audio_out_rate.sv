@@ -17,7 +17,7 @@ module tb_pc9821_audio_out_rate;
   always #5 clk = ~clk;
 
   reg                valid = 0;
-  reg  signed [15:0] in_l = 0, in_r = 0;
+  reg  signed [19:0] in_l = 0, in_r = 0;
   wire signed [15:0] out_l, out_r;
 
   pc9821_audio_out dut (

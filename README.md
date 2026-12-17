@@ -1,126 +1,132 @@
-# PC-9821 z486 MiSTer core
+# PC-9821 Xe10 core for MiSTer
 
-A PC-9821 (NEC Xe10) core for [MiSTer](https://github.com/MiSTer-devel/Main_MiSTer), built on
-the z486 486 CPU. It boots NEC's own Xe10 firmware to MS-DOS and runs PC-98 DOS software and
-Windows 95, from hard-disk, CD-ROM and floppy images.
+This core turns a [MiSTer](https://github.com/MiSTer-devel/Main_MiSTer) into an NEC PC-9821Xe10, a
+486 PC-98 from the 1990s. It runs NEC's own firmware, PC-98 MS-DOS software and Windows 95 from
+hard-disk, CD-ROM and floppy images.
 
-Screenshots and video clips of software running on the core: <https://pc98.doublej472.com>.
+- **Machine**: a 486-class CPU without an FPU, with adjustable speed, and up to 96 MB of RAM
+- **Graphics**: the 8-, 16- and 256-colour modes
+- **Video output**: the machine's native 24 kHz picture over HDMI and analog VGA, with optional line doubling.
+- **Sound**: the PC-9801-86 board or the Speak Board, CD audio, the beeper, and MIDI through MidiLink or an MT32-Pi
+- **Input**: keyboard (US or JIS layout), mouse and joypad
+- **Extension**: an interlaced 15 kHz output for TVs and RGB monitors (RGB, S-Video or composite).
+  This is an addition of the core, not a mode of the original machine.
 
-## Hardware features
+Screenshots and videos: <https://pc98.doublej472.com>. Tested software:
+[compatibility list](docs/user/compatibility.md).
 
-Each line links to the details.
+## Running it
 
-- **Machine**: the PC-9821Xe10 with its own firmware (the Xe set does not boot yet), 1-96 MB of
-  RAM, calendar clock, the DIP switches and SETUP items on an OSD page
-  ([machine](docs/user/hardware.md#machine-and-cpu)).
-- **CPU**: the z486, a 486-class CPU without an FPU; **CPU Speed** slows it from `Full` to
-  0.5 MHz for software that runs too fast ([CPU](docs/user/hardware.md#machine-and-cpu)).
-- **Graphics**: text with ANK and JIS kanji, 640x400 8/16-colour graphics, the GDC drawing
-  commands, GRCG and EGC, PEGC 256-colour display at 640x400 and 640x480, the 31 kHz mode
-  ([graphics](docs/user/hardware.md#graphics)).
-- **Sound**: the PC-9801-86 board (YM2608 OPNA: FM, SSG, rhythm, ADPCM; and its PCM) or the Speak
-  Board (the same YM2608 with ADPCM sample RAM), the beeper
-  and CD audio, each with its own level ([sound](docs/user/hardware.md#sound)).
-- **MIDI**: an MPU-PC98II interface played through MiSTer's MidiLink (software synths, a USB MIDI
-  device or the network) or an MT32-Pi on the user port ([MIDI](docs/user/hardware.md#midi)).
-- **Storage**: an IDE hard disk, an ATAPI CD-ROM drive with CD audio (or a second hard disk in its
-  place) and two floppy drives, from raw, HDI, VHD, D88, HDM, FDI, ISO and PCD images
-  ([storage](docs/user/hardware.md#storage), [formats](docs/user/images.md#formats)).
-- **Input**: the PC-98 keyboard with a US or JIS layout, the bus mouse and a two-button joypad
-  ([input](docs/user/input.md)).
-- **Video output**: HDMI through MiSTer's scaler with integer scaling; analog VGA at the native
-  24 kHz or scan-doubled to 49 kHz, with scanlines
-  ([video output](docs/user/hardware.md#video-output)).
-- **OSD pages**: the main page, **DIP Switch**, **Audio**, and the **I/O timing** option for
-  software that times itself by the machine's port speed ([options](docs/user/options.md)).
+You need an SDRAM board ([which ones work](docs/user/setup.md#what-you-need)) and the
+[BIOS pack](#the-bios-pack-boot0rom), which you can build from your own Xe10 / pc-9801-86 ROM dumps.
 
-[`docs/user/compatibility.md`](docs/user/compatibility.md) lists every title tested on the core,
-with the setup each one needs.
+1. **Install the core.** Follow the setup steps of the
+   [PC-9821 update database](https://github.com/doublej472/PC9821_DB_MiSTer), then run `update` or
+   `update_all`: this installs the core and keeps it current. To install by hand, copy
+   `PC9821Z486.rbf` from the [latest release](https://github.com/doublej472/MiSTer_PC9821/releases)
+   to `_Computer/`.
+2. **Fill the [games folder](#the-games-folder)** with `boot0.rom` and your disk images.
+3. **Start the core** from MiSTer's **Computer** menu and press F12 for its menu.
+4. **Mount a disk**: **Mount HDD** for a hard disk, or **Mount FDD1** and a reset for a floppy.
+5. **Keep your settings** with **Save settings** (F12, then Right).
 
-## What you need
+No DOS disk yet? [Set one up](docs/user/dos-windows.md#setting-up-dos-on-a-new-hard-disk).
+CD titles and Windows 95 need drivers: see [DOS and Windows 95](docs/user/dos-windows.md).
 
-- **Current MiSTer firmware** (run the update script).
-- **An SDRAM board**: a two-chip 128 MB board, the MiSTer Pi's 128 MB board, or a one-chip 32 MB
-  or 64 MB board (with less guest RAM). Boards built from pairs of 8-bit chips and slower or
-  low-power chips are not supported ([details](docs/user/setup.md#what-you-need)).
-- **The Xe10 BIOS pack** (not included): download it from
-  <https://archive.org/download/PC9821-xe-xe10-bios>, or build it from your own Xe10 ROM dumps
-  ([Building the BIOS pack](docs/user/setup.md#building-the-bios-pack-from-your-own-dumps)).
-- **A PC-98 hard-disk image** with NEC MS-DOS installed, or a blank one and an NEC MS-DOS boot
-  floppy.
+## The games folder
 
-## Install and first start
+Everything except the core itself goes in `games/PC9821/` on the SD card, where the core's file
+browser opens. Only `boot0.rom` is required:
 
-1. Copy `PC9821Z486.rbf` to `_Computer/`, and save the BIOS pack as `games/PC9821/boot0.rom` on
-   the SD card: the core loads it automatically at every start. Images can go anywhere; the file
-   browser opens in `games/PC9821/`.
-2. Choose **PC9821Z486** under **Computer**.
-3. Choose **Mount HDD** and pick your hard-disk image. The machine restarts and boots from it.
-4. To keep OSD changes, choose **Save settings** on the system page (F12, then Right).
+```
+games/PC9821/
+    boot0.rom        the BIOS pack, loaded at every start
+    boot.vhd         optional: the hard disk to mount at every start
+    boot1.vhd        optional: the floppy to put in drive 1 at every start
+    boot2.vhd        optional: the floppy to put in drive 2 at every start
+    MS-DOS.hdi       your other images, under any name,
+    CDs/Disc.pcd     in folders if you like: mount them from the menu
+```
 
-## Recipes
+The `boot` files must end in `.vhd` whatever format they hold: rename an `.img`, `.hdi` or floppy
+image as it is ([details](docs/user/images.md#starting-with-disks-already-mounted)).
 
-**Set up DOS on a blank hard disk** ([full steps](docs/user/dos-windows.md#setting-up-dos-on-a-new-hard-disk))
+## The BIOS pack (`boot0.rom`)
 
-1. On a computer: `python3 tools/pc98_hdd_convert.py --new 500 NEW.img`.
-2. **Mount HDD** the new image and **Mount FDD1** an NEC MS-DOS boot floppy.
-3. Run `FORMAT` on the fixed disk: initialize, allocate, transfer the system.
-4. Eject the floppy and reset: DOS starts from the hard disk.
+`boot0.rom` holds the PC-9821Xe10's ROMs in one file of exactly 1 MiB (1,048,576 bytes). The core
+loads it at every start and does not run without it. Put your own ROM dumps, under the names below,
+in one folder and build it on a computer from a copy of this repository:
 
-**Use an existing hard-disk image** ([converting](docs/user/images.md#converting-hard-disk-images))
+```
+python3 tools/images/build_pack.py --dumps DUMPS --out boot0.rom
+python3 tools/images/check_pack.py --pack boot0.rom --dumps DUMPS
+```
 
-1. Check it: `python3 tools/pc98_hdd_convert.py --info IMAGE`.
-2. If it is not 512-byte sectors in 8 heads x 17 sectors, convert it:
-   `python3 tools/pc98_hdd_convert.py OLD.hdi NEW.img`.
-3. **Mount HDD** the result.
+Each ROM goes to a fixed place in the pack:
 
-**Play a CD title** ([full steps](docs/user/dos-windows.md#playing-a-cd-title))
+| pack address | ROM file | contents |
+|---|---|---|
+| `0x00000`-`0x07FFF` | `BANK4.BIN` | power-on test and startup code (ITF) |
+| `0x10000`-`0x1FFFF` | `BIOS.ROM`, first 64 KiB | main BIOS, lower part |
+| `0x20000`-`0x27FFF` | `BANK7.BIN` | main BIOS, top 32 KiB |
+| `0x30000`-`0x30FFF` | `FONT.ROM`, bytes `0x0800`-`0x17FF` | 8x16 text font |
+| `0x31000`-`0x38FFF` | `BANK0.BIN` | extended ROM |
+| `0x39000`-`0x40FFF` | `BANK1.BIN` | extended ROM |
+| `0x41000`-`0x48FFF` | `BANK2.BIN` | extended ROM |
+| `0x49000`-`0x4AFFF` | `OPNA_ADPCM.ROM` | YM2608 rhythm (drum) samples |
+| `0x70000`-`0x77FFF` | `BANK3.BIN` | IDE BIOS |
+| `0x80000`-`0xC67FF` | `FONT.ROM`, whole file | text and kanji font |
+| `0xC6800`-`0xCA7FF` | `SOUND.ROM` (optional) | PC-9801-86 sound BIOS |
+| `0xCC000`-`0xCFFFF` | `SPEAKBOARD.ROM` (optional) | Speak Board sound BIOS |
 
-1. On a computer, convert a CUE/BIN set for CD audio: `python3 tools/cue2pcd.py GAME.cue`.
-2. Load `NECCD.SYS` in `CONFIG.SYS` and `MSCDEX.EXE` in `AUTOEXEC.BAT`
-   ([DOS setup](docs/user/dos-windows.md#configsys-and-autoexecbat)).
-3. **Mount CD-ROM** the `.pcd` (or `.iso`) and start the title from the CD's drive letter.
+Every other byte is `0xFF`. The build tool also asks for `BANK5.BIN` and `BANK6.BIN`, which repeat the
+first 64 KiB of `BIOS.ROM`. File sizes and the rhythm ROM's format are in the
+[setup guide](docs/user/setup.md#building-the-bios-pack-from-your-own-dumps).
 
-**Use MIDI with MidiLink** ([details](docs/user/hardware.md#midi))
+## Supported images
 
-1. On the system page, set **UART mode** to `MIDI` and choose **Save**.
-2. Choose MidiLink's output: a software synth, a USB MIDI device or the network.
-3. Pick the MPU-PC98II in the program's sound setup.
+| drive | files | notes |
+|---|---|---|
+| Hard disk | `.img` (raw), `.hdi`, `.vhd` (fixed size) | 512-byte sectors, 8 heads x 17 sectors per track |
+| CD-ROM | `.iso`, `.bin`, `.pcd` | use `.pcd` for CD audio |
+| Floppy | `.d88`, `.hdm`, `.xdf`, `.fdd` (raw) | 2DD and 2HD; rename `.fdi` to `.hdm` |
 
-**Windows 95** ([details](docs/user/dos-windows.md#windows-95))
+Convert other images on a computer with Python 3. The tools never change the original file:
 
-1. Use a hard-disk image with the PC-98 version of Windows 95 installed.
-2. Load `HIMEM.SYS` and `EMM386.EXE /UMB` in `CONFIG.SYS`.
-3. If `CONFIG.SYS` loads `NECCDM.SYS`, add it under `[SafeList]` in `C:\WINDOWS\IOS.INI`.
-
-**Floppy titles** ([formats](docs/user/images.md#formats))
-
-1. Convert NFD and Virtual98 images on a computer: `python3 tools/fdconv.py DISK.nfd`.
-2. **Mount FDD1** (and **FDD2**) and reset; when the title asks for another disk, mount it from
-   the OSD.
-3. Leave **DIP Switch > Floppy mode** at its default `Auto (1M)`: some 2DD boot disks stay black
-   at `1M`.
-
-## Documentation
-
-| | |
+| you have | run |
 |---|---|
-| [Troubleshooting](docs/user/troubleshooting.md) | common problems by symptom, and the known issues |
-| [Compatibility](docs/user/compatibility.md) | every tested title and what it needs |
-| [Installing and starting](docs/user/setup.md) | requirements, building the BIOS pack, SD card layout |
-| [OSD options](docs/user/options.md) | every option, its values and defaults, saving settings |
-| [Disk and CD images](docs/user/images.md) | formats and the image converters |
-| [DOS and Windows 95](docs/user/dos-windows.md) | `FORMAT`, `CONFIG.SYS`, drivers, Windows 95 |
-| [Keyboard, mouse and joypad](docs/user/input.md) | the key table for both layouts |
-| [Hardware](docs/user/hardware.md) | the emulated hardware in detail, MIDI, video output, LEDs |
-| [All documentation](docs/README.md) | the index of every document |
+| a hard disk with another layout, or an NHD | `python3 tools/images/pc98_hdd_convert.py OLD.hdi NEW.img` |
+| a CUE/BIN or CloneCD set | `python3 tools/images/cue2pcd.py DISC.cue` |
+| an NFD or Virtual98 floppy | `python3 tools/images/fdconv.py DISK.nfd` |
 
-Building the core or working on it: see [`AGENTS.md`](AGENTS.md).
+[Disk and CD images](docs/user/images.md) covers every format, blank disks and mounting disks at start.
 
-## Licensing
+## Troubleshooting
 
-No NEC, Yamaha or other copyrighted firmware is included: you supply the BIOS, font and YM2608
-rhythm ROMs and the disk images yourself.
+| what you see | what to do |
+|---|---|
+| Black screen when the core starts | Check that the [BIOS pack](#the-bios-pack-boot0rom) is `games/PC9821/boot0.rom` and exactly 1,048,576 bytes, and compare it with the [checksum of a known good pack](docs/user/setup.md#checking-a-pack). |
+| Black screen or "insert system disk" with a hard disk mounted | The image has another disk layout: [convert it](docs/user/images.md#converting-hard-disk-images). |
+| Startup stops after the memory count | A floppy that is not a boot disk is in drive 1: [eject it](docs/user/images.md#ejecting-an-image) and reset. |
+| A floppy drive stays empty after mounting | Rename `.fdi` to `.hdm`; convert NFD and Virtual98 images. |
+| No picture on a VGA monitor | Set **Analog video** to `Doubled 49kHz`. |
+| No CD audio | Convert the CUE/BIN set to `.pcd`; a `.bin` or `.iso` holds only the data. |
+| No CD-ROM drive in DOS | Set **IDE bank 1** to `CD-ROM` and [load the CD drivers](docs/user/dos-windows.md#recommended-drivers). |
+| Drums sound like a loud buzz | The BIOS pack has no rhythm ROM: [rebuild it](docs/user/setup.md#building-the-bios-pack-from-your-own-dumps). |
+| Loud passages crackle | Lower **Output level** on the Audio page. |
+| Software runs too fast | Lower **CPU Speed**. |
+| A **DIP Switch** change does nothing | Change DIP switch settings in the OSD, then reset. |
 
-See [`LICENSE`](LICENSE) for this project's own code and [`NOTICE`](NOTICE) for the third-party
-parts and their licences.
+More problems and the known issues: [Troubleshooting](docs/user/troubleshooting.md).
+
+## More documentation
+
+- **Using the core**: [setup](docs/user/setup.md), [menu options](docs/user/options.md),
+  [images](docs/user/images.md), [DOS and Windows 95](docs/user/dos-windows.md),
+  [keyboard, mouse and joypad](docs/user/input.md), [hardware and MIDI](docs/user/hardware.md)
+- **Developing it**: [`AGENTS.md`](AGENTS.md) and the [documentation index](docs/README.md)
+
+## Licence
+
+[`LICENSE`](LICENSE) covers this project's own code and [`NOTICE`](NOTICE) lists the third-party
+parts. This repository contains no NEC or Yamaha firmware and no disk images.

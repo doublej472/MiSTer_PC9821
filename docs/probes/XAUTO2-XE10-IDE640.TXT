@@ -1,0 +1,9 @@
+IDE640 v1: 0x0640/0x0641 per bank (0x0432) and device (0x064C), no command
+IDE bank=00 dh=-- r640=06 r641=FF FF r64E=50 r64C=A4
+IDE bank=00 dh=A0 r640=06 r641=FF FF r64E=50 r64C=A0
+IDE bank=00 dh=B0 r640=06 r641=FF FF r64E=00 r64C=0E
+IDE bank=01 dh=-- r640=A0 r641=FF FF r64E=50 r64C=A0
+IDE bank=01 dh=A0 r640=A0 r641=FF FF r64E=50 r64C=A0
+IDE bank=01 dh=B0 r640=0E r641=FF FF r64E=0E r64C=0E
+RESTORE 0432 was=00 now=00
+IDE640 DONE

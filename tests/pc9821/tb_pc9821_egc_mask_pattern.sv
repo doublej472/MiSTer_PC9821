@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_EGC_MASK_PATTERN:
-// The EGC's mask register and its fgbg colour-quad / pattern selection, driven directly at the pc9821_egc D1 port, against NP2kai's egc_writebyte / egc_writeword: the mask register's byte-lane placement on the addressed lane (full, partial and zero masks merged into the destination byte-by-byte), the fgbg&0x6000 fgc/bgc quads expanded per plane from the fg/bg low nibble (both bytes of a word fill, on every plane), the fgbg-selected pattern register as a colour source, and the srcmask NP2kai's EGCOPE_SHIFTB ANDs on the BYTE path at ope 0x1000 under the default fgbg selections 0x0000 and 0x6000 (the 0x2000/0x4000 quads take no srcmask there).
+// The EGC's mask register and its fgbg colour-quad / pattern selection, driven directly at the pc9821_egc D1 port, against NP2kai's egc_writebyte / egc_writeword: the mask register's byte-lane placement on the addressed lane (full, partial and zero masks merged into the destination byte-by-byte), the fgbg&0x6000 fgc/bgc quads expanded per plane from the fg/bg low nibble (both bytes of a word fill, on every plane), the fgbg-selected pattern register as a colour source, and the srcmask NP2kai's EGCOPE_SHIFTB ANDs on the BYTE path at ope 0x1000 under the default fgbg selections 0x0000 and 0x6000 (the 0x2000/0x4000 quads take no srcmask there). Three rows follow the Xe10 over NP2kai: a WORD store at ope 1000 under the reserved fgbg selector 11 (0x6000) writes the FG colour, not the pattern register (docs/probes/XAUTO2-XE10-GVST.TXT:65, row G11: FG 9 gives planes 0-2 FFFF/0000/0000 over a pattern of 0809/4849/8889); and a BYTE store at 0x0F0B under ope 1200 (PWB, :31) or a byte compare read there under ope 3100 (PRB, :33) loads the whole aligned word 0A0B/4A4B/8A8B into the pattern register, where NP2kai loads the one byte (08 0B, the PW8 load's low half kept).
 //
 // Expected values: NP2kai mem/memegc.c egc_writebyte/egc_writeword and io/egc.c maskword[]; the shifter stays at sft = 0.
 
@@ -415,11 +415,13 @@ module tb_pc9821_egc_mask_pattern;
     chk("F1 patreg p3 lo", 3, 15'h0600, 8'h88);
     chk("F1 patreg p3 hi", 3, 15'h0601, 8'h77);
 
+    // fgbg 0x6000: the word takes the FG colour (0 here), not the pattern register NP2kai writes
+    // (memegc.c:1057-1065): the Xe10's G11 row, docs/probes/XAUTO2-XE10-GVST.TXT:65 (case H1 below).
     set_ope_fgbg(16'h1000, 16'h6000);
     word_write(32'h0000_0000, 4'b0011, 15'h0620);
-    chk("F2 patreg6000 p0 lo", 0, 15'h0620, 8'h22);
-    chk("F2 patreg6000 p0 hi", 0, 15'h0621, 8'h11);
-    chk("F2 patreg6000 p3 hi", 3, 15'h0621, 8'h77);
+    chk("F2 fgbg6000 FG p0 lo", 0, 15'h0620, 8'h00);
+    chk("F2 fgbg6000 FG p0 hi", 0, 15'h0621, 8'h00);
+    chk("F2 fgbg6000 FG p3 hi", 3, 15'h0621, 8'h00);
 
     // NP2kai egc_writeword latches patreg from the destination before egc_opew runs.
     begin_case(16'hFFF0, 16'h00FF, 16'h1200, 16'd0, 16'd0, 16'hFFFF, 16'd0, 16'h000F);
@@ -442,6 +444,48 @@ module tb_pc9821_egc_mask_pattern;
     chk("F3 memwrite p2 hi", 2, 15'h0721, 8'h0F);
     chk("F3 memwrite p3 lo", 3, 15'h0720, 8'h1A);
     chk("F3 memwrite p3 hi", 3, 15'h0721, 8'h1B);
+
+    // XE10L /GVST EGC G11 (docs/probes/XAUTO2-XE10-GVST.TXT:65, GVSTS/GVSTS2 and run 1 alike;
+    // sec_gvst.inc gs_xg3): FG 9, BG 6, fgbg 60FF (the reserved selector 11), ope 1000, a word store at
+    // 0x0F04: planes 0-2 read FFFF/0000/0000, FG 9's planes (the G10 row reads the same), not the
+    // pattern register 0809/4849/8889 the fill and a load from 0x0F08 leave.
+    begin_case(16'hFFF0, 16'h00FF, 16'h1200, 16'h0009, 16'h0006, 16'hFFFF, 16'd0, 16'h000F);
+    for (p = 0; p < 4; p = p + 1)
+      for (integer i = 0; i < 16; i = i + 1) poke(p, 15'h0F00 + i, (p == 3) ? 8'hFF : (8'h40 * p + i));
+    word_write(32'h0000_0FF0, 4'b0011, 15'h0F08);
+    set_ope_fgbg(16'h1000, 16'h60FF);
+    word_write(32'h0000_0FF0, 4'b0011, 15'h0F04);
+    chk("H1 fgbg 11 word p0 lo", 0, 15'h0F04, 8'hFF);
+    chk("H1 fgbg 11 word p0 hi", 0, 15'h0F05, 8'hFF);
+    chk("H1 fgbg 11 word p1 lo", 1, 15'h0F04, 8'h00);
+    chk("H1 fgbg 11 word p1 hi", 1, 15'h0F05, 8'h00);
+    chk("H1 fgbg 11 word p2 lo", 2, 15'h0F04, 8'h00);
+    chk("H1 fgbg 11 word p2 hi", 2, 15'h0F05, 8'h00);
+
+    // XE10L /GVST pattern rows (docs/probes/XAUTO2-XE10-GVST.TXT:29-33, GVSTS/GVSTS2 alike): plane p byte
+    // 0x0F00+i holds p*40h+i; PW8 (ope 1200, word store at 0x0F08) loads 08 09; a byte store (PWB, ope
+    // 1200) or a compare read (PRB, ope 3100) at 0x0F0B then loads the whole aligned word 0A 0B, which
+    // the dump (ope 1000, word store at 0x0F04) writes to bytes 4-5.
+    for (integer g = 0; g < 2; g = g + 1) begin
+      begin_case(16'hFFF0, 16'h00FF, 16'h1200, 16'd0, 16'd0, 16'hFFFF, 16'd0, 16'h000F);
+      for (p = 0; p < 4; p = p + 1)
+        for (integer i = 0; i < 16; i = i + 1) poke(p, 15'h0F00 + i, (p == 3) ? 8'hFF : (8'h40 * p + i));
+      word_write(32'h0000_0FF0, 4'b0011, 15'h0F08);
+      // Each step rewrites SFT 0000 and LENG 000F before its access (sec_gvst.inc gs_plw/gs_plc/gs_pd).
+      set_ope_fgbg((g == 0) ? 16'h1200 : 16'h3100, 16'h00FF);
+      @(negedge clk); reg_sft = 16'd0; reg_leng = 16'h000F; reg_shift_we = 1'b1;
+      @(negedge clk); reg_shift_we = 1'b0;
+      if (g == 0) byte_write(15'h0F08, 2'd3, 8'h3C);
+      else        word_read(15'h0F08, 2'd0, 4'b1000);
+      set_ope_fgbg(16'h1000, 16'h00FF);
+      @(negedge clk); reg_sft = 16'd0; reg_leng = 16'h000F; reg_shift_we = 1'b1;
+      @(negedge clk); reg_shift_we = 1'b0;
+      word_write(32'h0000_0FF0, 4'b0011, 15'h0F04);
+      for (p = 0; p < 3; p = p + 1) begin
+        chk(g ? "G2 PRB pattern lo" : "G1 PWB pattern lo", p, 15'h0F04, 8'h40 * p + 8'h0A);
+        chk(g ? "G2 PRB pattern hi" : "G1 PWB pattern hi", p, 15'h0F05, 8'h40 * p + 8'h0B);
+      end
+    end
 
     // ==== VERDICT ====
     if (mismatches == 0) begin

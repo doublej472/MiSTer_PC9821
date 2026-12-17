@@ -1,0 +1,6 @@
+FDWRITE v1 - write a .FDW floppy image through the DISK BIOS
+image BOOTPRB.FDW: 2 tracks -> drive 1 (DA/UA 90), format + write + verify
+SENSE AH=01
+C00 H0 MFM 8x1024 ok
+C00 H1 MFM 8x1024 ok
+DONE: every track written and verified (2 tracks). END:FDWRITE

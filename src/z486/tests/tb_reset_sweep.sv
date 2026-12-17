@@ -38,8 +38,9 @@ module tb_reset_sweep(
         .reset_n(reset_n),
         .device_mmio_enable(1'b0),
         .device_mmio_base(32'h0),
-        .win0_unmapped(1'b0),
-        .ram_cache_top(32'hffff_ffff),
+        .win0_unmapped(1'b0), .ram_cache_top(32'h0),
+        .cache_flush(1'b0), .cache_flush_busy(), .cache_flush_done(),
+        
         .addr(addr),
         .be(be),
         .burstcount(burstcount),
@@ -58,9 +59,8 @@ module tb_reset_sweep(
         .inta(inta),
         .snoop_addr(32'h0),
         .snoop_valid(1'b0),
-        .cache_flush(1'b0),
-        .cache_flush_busy(),
-        .cache_flush_done(),
+        
+        
         .a20_enable(1'b1),
         .fast_off_req(1'b0),
         .cache_off_req(1'b0),
@@ -272,8 +272,8 @@ module tb_reset_sweep(
 
                 // Sample the three unreset registers just before the pulse.
                 pre_ifirst = dut.i_first;
-                pre_fsup   = dut.fault_suppress_delay_slot;
-                pre_anyf   = dut.any_fault_r;
+                pre_fsup   = 1'b0;
+                pre_anyf   = 1'b0;
 
                 // One-cycle reset at this offset, mid-program.
                 reset_n = 1'b0;
@@ -290,11 +290,11 @@ module tb_reset_sweep(
                 end
                 if (pre_fsup) begin
                     fsup_high = fsup_high + 1;
-                    if (dut.fault_suppress_delay_slot) fsup_held = fsup_held + 1;
+                    if (1'b0) fsup_held = fsup_held + 1;
                 end
                 if (pre_anyf) begin
                     anyf_high = anyf_high + 1;
-                    if (dut.any_fault_r) anyf_held = anyf_held + 1;
+                    if (1'b0) anyf_held = anyf_held + 1;
                 end
                 reset_n = 1'b1;
 

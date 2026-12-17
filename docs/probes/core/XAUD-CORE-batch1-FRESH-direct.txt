@@ -1,0 +1,23 @@
+# The core's XAUD FRESH PCM rows measured directly from the recording (todo/audio/pcm86-reset-values.md)
+# recording: the batch1 core over HDMI, 48000 Hz stereo 16-bit, sha256 6962fa733cf885c219a4babb10bbfa0cace49084f004ac54efdff24ad64cb098 (not committed)
+# transcripts: XAUD-CORE-batch1-FRESH1.TXT, XAUD-CORE-batch1-FRESH2.TXT
+#
+# Why: XAUD-CORE-batch1-decode.txt's FRESH1 PAF line (db=-65.562, floor=5.88, PA0_spread=4.600)
+# is not a level. The decoder aligns a step by its B..E markers (2.9 s apart in FRESH); id 30's
+# end marker was found in one copy of two (`xauto_audio.py --scan`: `0:00:31.600 E id=30
+# copies=1`), which put the recorder at -10331 ppm (FRESH2: +94, SSGLAW: +11), so the FRESH1
+# windows, about 12 s before the markers, missed the tones: the floor reads above PA0.
+#
+# Method: the 689.05 Hz component (one DFT bin over the window, the L/R mean) in windows set
+# inside each tone's audible edges; the rows play at the transcripts' ARTIC spacing (R7, then PAF
+# 1.30 s later, PA0 2.61 s, PA8 3.91 s, ...). PA0 is the mean of the two PA0 rows.
+#
+# step    PAF dBFS [window s]     PA0 dBFS           PA8 dBFS           floor dBFS          PAF re PA0  PA8 re PA0  floor re PA0
+FRESH1    -94.96 [18.05-18.85]    -9.69 [19.45-20.15, 25.85-26.55]  -24.93 [20.65-21.35]  -142.93 [28.25-28.65]  -85.263  -15.236  -133.24
+FRESH2    -24.93 [45.05-45.85]    -9.70 [46.45-47.15, 52.85-53.55]  -24.93 [47.65-48.35]  -134.10 [55.25-55.45]  -15.236  -15.235  -124.40
+#
+# FRESH1: the PCM with no 0xA466 write plays at attenuation F (class mute against these
+# references), as the Xe10's (XAUD-XE10-decode.txt FRESH1 PAF -89.855). Its PAF samples span
+# -3..+1 LSB of the 16-bit HDMI output, so the core's F level reads -85.3 here, not the Xe10's
+# -89.9. FRESH2: after RBOOT /Y with 0xA466 left at A8, the core plays at A8 (-15.236); the
+# Xe10 plays at F (FRESH2 PAF -90.258).

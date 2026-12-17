@@ -18,7 +18,7 @@ module tb_pc9821_cpu_clk;
 
   // ==== DUT ====
   wire ce_next;
-  cpu_throttle #(.CLOCK_RATE_KHZ(SYS_KHZ)) u_thr (
+  pc9821_cpu_throttle #(.CLOCK_RATE_KHZ(SYS_KHZ)) u_thr (
       .clk(clk), .reset_n(reset_n), .speed_sel(speed_sel), .cpu_ce(ce_next));
 
   wire [NROUTE-1:0] ce, gclk;

@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_OSD_AUDIO_LEVELS:
-// The OSD Audio page's PC-9801-86 and Beeper fields, decoded: each of the eight list positions of each field (0 dB, -2 dB, -4 dB, -6 dB, -8 dB, -10 dB, -12 dB, Off) selects the pc9821_audio_volume gain code its label names (31,30,29,28,27,26,25,0: code 31 is 0 dB, each step down is -2 dB, code 0 is exact mute), so position 0 - what a card with no config file passes - is 0 dB, the unity level both sources had before the page existed; each field drives only its own code (moving one field leaves the other two codes where they were, the CD audio code included), and both fields decode the same way in a build without the CD drive's audio player (CD_AUDIO_EN 0), where only the CD code is held at 0.
+// The OSD Audio page's PC-9801-86 and Beeper fields, decoded: each of the eight list positions of each field (0 dB, -2 dB, -4 dB, -6 dB, -8 dB, -10 dB, -12 dB, Off) selects the pc9821_audio_volume gain code its label names (31,30,29,28,27,26,25,0: code 31 is 0 dB, each step down is -2 dB, code 0 is exact mute), so position 0 - what a card with no config file passes - is 0 dB (unity); each field drives only its own code (moving one field leaves the other two codes where they were, the CD audio code included), and both fields decode the same way in a build without the CD drive's audio player (CD_AUDIO_EN 0), where only the CD code is held at 0.
 //
 
 module tb_pc9821_osd_audio_levels;

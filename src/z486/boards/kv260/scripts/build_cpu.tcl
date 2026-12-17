@@ -13,9 +13,9 @@ set build_dir [file join $board_dir "build-cpu${suffix}"]
 set period_ns [expr {1000.0 / double($cpu_mhz)}]
 file mkdir $build_dir
 foreach image [list \
+        [file join $cpu_dir dispatch_op.hex] \
+        [file join $cpu_dir dispatch_grp.hex] \
         [file join $cpu_dir ucode.hex] \
-        [file join $cpu_dir pla_entry_rom.hex] \
-        [file join $cpu_dir pla_group_entry.hex] \
         [file join $cpu_dir x87 x87_ucode.mem]] {
     file copy -force $image [file join $build_dir [file tail $image]]
 }
@@ -41,8 +41,8 @@ set constraints [open $constraints_file w]
 puts $constraints [format {create_clock -name cpu_clk -period %.6f [get_ports clk]} \
     $period_ns]
 puts $constraints {set_false_path -from [get_ports reset_n]}
-puts $constraints {set_input_delay -clock cpu_clk 0.0 [get_ports {din[*] ready resp_valid intr nmi snoop_addr[*] snoop_valid a20_enable cache_flush win0_unmapped ram_cache_top[*] single_step}]}
-puts $constraints {set_output_delay -clock cpu_clk 0.0 [get_ports {addr[*] be[*] burstcount[*] dout[*] valid write io inta cache_flush_busy cache_flush_done dbg_CS[*] dbg_EIP[*] dbg_CS_base[*] dbg_pe dbg_vm dbg_x87_state[*] triple_fault_reset dbg_gate_read dbg_gate_addr[*] dbg_pf_code[*] dbg_pf_addr[*] dbg_eflags[*] dbg_page_fault dbg_walk_pde[*] dbg_walk_pte[*] dbg_cr3[*] dbg_SP[*] dbg_issue dbg_issue_eip[*]}]}
+puts $constraints {set_input_delay -clock cpu_clk 0.0 [get_ports {din[*] ready resp_valid intr nmi snoop_addr[*] snoop_valid a20_enable single_step}]}
+puts $constraints {set_output_delay -clock cpu_clk 0.0 [get_ports {addr[*] be[*] burstcount[*] dout[*] valid write io inta dbg_CS[*] dbg_EIP[*] dbg_CS_base[*] dbg_pe dbg_vm dbg_x87_state[*] triple_fault_reset}]}
 close $constraints
 read_xdc $constraints_file
 

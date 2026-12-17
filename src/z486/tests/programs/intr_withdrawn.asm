@@ -20,7 +20,7 @@
 ;         nesting level 31), low long before its boundary.
 ; Case 4: control - INTR held until acknowledged, IF=1: taken exactly once.
 ;
-; The INTR pulse port 0xDC: bits 31:16 delay, bits 15:0 width (platform
+; The INTR pulse port 0xD0: bits 31:16 delay, bits 15:0 width (platform
 ; cycles); INTR also falls at the second INTA.
 
 BITS 16
@@ -29,7 +29,7 @@ org 0
 STATUS_PORT        equ 0xE0
 DATA_PORT          equ 0xE4
 SIGNAL_VECTOR_PORT equ 0xF4
-INTR_PULSE_PORT    equ 0xDC
+INTR_PULSE_PORT    equ 0xD0
 
 STATUS_PASS equ 0x01
 STATUS_FAIL equ 0xFF

@@ -78,6 +78,7 @@ module tb_pc9821_sysclk_invariance;
   wire [15:0] cal_ticks_50, cal_ticks_100;
   wire [15:0] cal64_ticks_50, cal64_ticks_100;
   wire [15:0] cal16_ticks_50, cal16_ticks_100;
+  wire [15:0] cal0_ticks_50, cal0_ticks_100;
   wire [31:0] cal_hz_50, cal_hz_100, cal_tick_50, cal_tick_100;
   wire [31:0] cal64_tick_50, cal64_tick_100, cal16_tick_50, cal16_tick_100;
   wire [47:0] cal_ser_50, cal_ser_100;
@@ -144,6 +145,10 @@ module tb_pc9821_sysclk_invariance;
                                        .ticks(cal16_ticks_50), .hz_max(), .tick_period(cal16_tick_50));
   cal_probe #(.HZ(CLK100_HZ), .TICK_RATE(2'd3)) cal16_100 (.clk(clk100), .reset(reset), .sample(sample),
                                        .ticks(cal16_ticks_100), .hz_max(), .tick_period(cal16_tick_100));
+  cal_probe #(.HZ(CLK50_HZ),  .TICK_RATE(2'd2)) cal0_50  (.clk(clk50),  .reset(reset), .sample(sample),
+                                       .ticks(cal0_ticks_50), .hz_max(), .tick_period());
+  cal_probe #(.HZ(CLK100_HZ), .TICK_RATE(2'd2)) cal0_100 (.clk(clk100), .reset(reset), .sample(sample),
+                                       .ticks(cal0_ticks_100), .hz_max(), .tick_period());
   cal_serial_probe #(.HZ(CLK50_HZ))  calser50  (.clk(clk50),  .reset(reset), .word(cal_ser_50),
                                                 .clocks(cal_ser_n_50));
   cal_serial_probe #(.HZ(CLK100_HZ)) calser100 (.clk(clk100), .reset(reset), .word(cal_ser_100),
@@ -288,7 +293,7 @@ module tb_pc9821_sysclk_invariance;
   integer fns_egcf_e_50, fns_egcf_e_100, fns_egcf_o_50, fns_egcf_o_100;
   localparam integer TOL50  = 20;
   localparam integer TOL100 = 10;
-  // PIT ch0 100 Hz: BIOS divisor 0x6000 at 2.4576 MHz (docs/probes/TIME.TXT).
+  // PIT ch0 100 Hz: divisor 0x6000 at 2.4576 MHz (NP2kai PCBASECLOCK25 2457600; docs/probes/XE10T-XE10.TXT CAL).
   localparam integer PIT_EXPECTED    = 9;
   localparam integer PITDRV_EXPECTED = 994;
   // Calendar serial read: uPD4993A protocol, BANK7@0x5DA2, NP2kai io/upd4990.c:24-49,81-90.
@@ -458,14 +463,20 @@ module tb_pc9821_sysclk_invariance;
       fail($sformatf("the CRTC's active width is %0d / %0d dots, not the block's %0d (cr = 80 characters)", de_line_50, de_line_100, DE_LINE));
     if ((line_ns_50 > LINE_NS + 100) || (line_ns_50 < LINE_NS - 100))
       fail($sformatf("the CRTC's line period is %0d ns, not the block's %0d (848 dots / 21.0526 MHz)", line_ns_50, LINE_NS));
-    if (line_ns_50 > line_ns_100 + 30)
+    if ((line_ns_100 > LINE_NS + 100) || (line_ns_100 < LINE_NS - 100))
+      fail($sformatf("the CRTC's line period at 100 MHz is %0d ns, not the block's %0d (848 dots / 21.0526 MHz)", line_ns_100, LINE_NS));
+    if ((line_ns_50 > line_ns_100 + 30) || (line_ns_100 > line_ns_50 + 30))
       fail($sformatf("the CRTC's line period is not clock-invariant: %0d ns at 50 MHz, %0d ns at 100 MHz", line_ns_50, line_ns_100));
     if ((frame_ns_50 > FRAME_NS + 50_000) || (frame_ns_50 < FRAME_NS - 50_000))
       fail($sformatf("the CRTC's frame period is %0d ns, not the block's %0d (848 x 440 dots / 21.0526 MHz)", frame_ns_50, FRAME_NS));
-    if (frame_ns_50 > frame_ns_100 + 1_000)
+    if ((frame_ns_100 > FRAME_NS + 50_000) || (frame_ns_100 < FRAME_NS - 50_000))
+      fail($sformatf("the CRTC's frame period at 100 MHz is %0d ns, not the block's %0d (848 x 440 dots / 21.0526 MHz)", frame_ns_100, FRAME_NS));
+    if ((frame_ns_50 > frame_ns_100 + 1_000) || (frame_ns_100 > frame_ns_50 + 1_000))
       fail($sformatf("the CRTC's frame period is not clock-invariant: %0d ns at 50 MHz, %0d ns at 100 MHz", frame_ns_50, frame_ns_100));
     if ((hs_w_50 > HS_WIDTH_NS + 100) || (hs_w_50 < HS_WIDTH_NS - 100))
       fail($sformatf("the CRTC's hsync pulse is %0d ns wide, not the block's %0d (hs = 7 => 64 dots)", hs_w_50, HS_WIDTH_NS));
+    if ((hs_w_100 > HS_WIDTH_NS + 100) || (hs_w_100 < HS_WIDTH_NS - 100))
+      fail($sformatf("the CRTC's hsync pulse at 100 MHz is %0d ns wide, not the block's %0d (hs = 7 => 64 dots)", hs_w_100, HS_WIDTH_NS));
     note($sformatf("crtc raster: %0d lines / %0d frames over 99.5 ms, active %0d dots/line, line %0d / %0d ns, frame %0d / %0d ns, hsync %0d / %0d ns",
          lin_50, frm_50, de_line_50, line_ns_50, line_ns_100, frame_ns_50, frame_ns_100, hs_w_50, hs_w_100));
 
@@ -504,6 +515,9 @@ module tb_pc9821_sysclk_invariance;
       fail($sformatf("calendar 1/16 s tick count %0d over 99.5 ms is not the register's 1/16 s (%0d)", cal16_ticks_50, CAL16_EXPECTED));
     if (cal16_tick_50 !== (CLK50_HZ / 16 - 1) || cal16_tick_100 !== (CLK100_HZ / 16 - 1))
       fail($sformatf("calendar 1/16 s divider is not SYS_CLOCK_HZ/16-1 (%0d at 50 MHz, %0d at 100 MHz)", cal16_tick_50, cal16_tick_100));
+    // 0x128 rate 2 is off: NP2kai upd4990_o128 `case 2: uPD4990HRT.hrtimerdiv = 0; uPD4990HRT.hrtimerclock = 0;`.
+    if (cal0_ticks_50 !== 16'd0 || cal0_ticks_100 !== 16'd0)
+      fail($sformatf("calendar rate 2 (off) raised %0d / %0d ticks over 99.5 ms, want none", cal0_ticks_50, cal0_ticks_100));
     note($sformatf("calendar rates: 1/64 s %0d / %0d ticks (divider %0d / %0d), 1/16 s %0d / %0d ticks (divider %0d / %0d)",
          cal64_ticks_50, cal64_ticks_100, cal64_tick_50, cal64_tick_100,
          cal16_ticks_50, cal16_ticks_100, cal16_tick_50, cal16_tick_100));
@@ -648,9 +662,6 @@ module tb_pc9821_sysclk_invariance;
       fail($sformatf("the PRODUCTION video_ce (pc9821_system's pixel_ce) is not clock-invariant: %0d edges at 50 MHz, %0d at 100 MHz over 99.5 ms", ce_edges_50, ce_edges_100));
     if ((ce_edges_50 > 32'(CE_EXPECTED + 200)) || (ce_edges_50 < 32'(CE_EXPECTED - 200)))
       fail($sformatf("the PRODUCTION video_ce produced %0d dot enables over 99.5 ms, not the 21.0526 MHz dot rate (%0d)", ce_edges_50, CE_EXPECTED));
-    if (sys_hs_50 !== sys_hs_100 || sys_vs_50 !== sys_vs_100)
-      fail($sformatf("pc9821_system's own raster counters are clock-dependent: %0d / %0d lines, %0d / %0d frames",
-           sys_hs_50, sys_hs_100, sys_vs_50, sys_vs_100));
     note($sformatf("PRODUCTION video: video_ce %0d / %0d dot enables over 99.5 ms (21.0526 MHz; the enable is ungated by cpu_run, which is what makes it the production divider's rate), pc9821_system's own raster %0d / %0d lines (held in reset without a loaded pack - the raster checks above are the standalone CRTC driven by this same enable)",
          ce_edges_50, ce_edges_100, sys_hs_50, sys_hs_100));
 
@@ -794,7 +805,7 @@ module cal_probe #(parameter integer HZ = 50_000_000,
 
   always @(posedge clk) begin
     irq_d <= irq;
-    if (irq && !irq_d && !sample && (TICK_RATE != 2'd2)) begin
+    if (irq && !irq_d && !sample) begin
       ticks <= ticks + 16'd1;
       clear_pend <= 3'd2;
     end else if (clear_pend != 3'd0) begin
@@ -1257,9 +1268,9 @@ module sys_probe #(parameter integer HZ = 50_000_000) (
       .ram_size(3'd5), .ram_size_max(3'd7), .bios_set(4'd0),
       .video_ce(video_ce), .video_blank_n(), .video_hsync(video_hsync), .video_vsync(video_vsync),
       .video_r(), .video_g(), .video_b(),
-      .sample_86_l(), .sample_86_r(), .speaker_out(),
-      .vol_master_l(), .vol_master_r(), .vol_voice_l(), .vol_voice_r(),
-      .vol_cd_l(), .vol_cd_r(), .vol_midi_l(), .vol_midi_r(),
+      .sample_86_l(), .sample_86_r(), .speaker_out(), .beep_on(),
+      .vol_voice_l(), .vol_voice_r(),
+      .vol_cd_l(), .vol_cd_r(),
       .vol_line_l(), .vol_line_r(), .vol_spk(), .beep_vol(), .vol_en(),
       .debug_boot_stage(), .debug_sd_error(), .debug_bios_loaded(),
       .debug_first_instruction(), .debug_post_code(), .debug_post_write(),
@@ -1289,9 +1300,7 @@ module sys_probe #(parameter integer HZ = 50_000_000) (
 endmodule
 
 // OPNA timers: 144*(1024-NA) and 2304*(256-NB) master clocks (jt12_timers.v; NP2kai sound/opntimer.c:30,53).
-module opna_probe #(parameter integer HZ = 50_000_000,
-                    parameter [9:0] TA_VALUE = 10'd1000,
-                    parameter [7:0] TB_VALUE = 8'd254) (
+module opna_probe #(parameter integer HZ = 50_000_000) (
     input wire clk,
     input wire reset,
     input wire sample,

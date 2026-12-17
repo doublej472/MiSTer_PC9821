@@ -1,95 +1,160 @@
-# OSD option reference
+# Menu options
 
-Every entry of the core's OSD menu. Open it with F12; press Right on its first page for MiSTer's
-system page (**UART mode**, **Save settings**). Mounting or ejecting a hard disk restarts the
-machine (HDD2 only while **IDE bank 1** is `HDD2`); a floppy or CD does not. On a **Mount**
-entry, the `` ` `` key lists recently mounted files.
+Every entry of the core's menu. Press F12 to open it. Press Right on its first page for MiSTer's
+system page, which holds **UART mode** and **Save settings**. The defaults suit most software.
 
 ## Main page
 
-| option | values (default first) | what |
+In these tables the default value comes first.
+
+| option | values | what it does |
 |---|---|---|
-| **Load BIOS ROM** | | load a BIOS pack by hand (normally not needed: `boot0.rom` loads at every start) |
-| **Mount / Eject HDD**, **HDD2**, **CD-ROM**, **FDD1**, **FDD2** | | insert or remove an image; each Eject is below its Mount ([image formats](images.md)) |
-| **IDE bank 1** | `CD-ROM`, `HDD2` | what the second IDE connector holds ([A second hard disk](images.md#a-second-hard-disk)) |
-| **RAM Size** | `16M`, `32M`, `64M`, `96M`, `1M`, `2M`, `4M`, `8M` | guest memory, capped by the SDRAM board (16 MB on 32 MB, 32 MB on 64 MB, 96 MB on 128 MB); applies at reset |
-| **CPU Speed** | `Full`, `33 MHz` ... `0.5 MHz` | slows the CPU for software that runs too fast (approximate speeds; device timers keep real time) |
-| **I/O timing** | `Fast`, `Xe10` | how long an I/O port access and a graphics-memory store take: `Fast` is the shortest wait the core allows; `Xe10` is the measured PC-9821Xe10's time per port and its graphics and text memory timing (GRCG drawing, 32-bit stores, the 256-colour mode, reads that wait as on the machine, 24 and 31 kHz modes), for software that times itself by its port accesses or its drawing; applies at once |
-| **Keyboard** | `US`, `JIS` | your keyboard's layout ([Keyboard](input.md#keyboard)) |
-| **DIP Switch** | | the [DIP Switch page](#dip-switch-page) |
-| **Audio** | | the [Audio page](#audio-page) |
-| **Aspect ratio** | `Original`, `Full Screen`, and MiSTer's custom ratios | HDMI aspect ratio: `Original` is the shape of NEC's own monitors (square dots): 640 wide by the picture's line count, so 16:10 for a 640x400 (or 200-line) picture, 4:3 for a 640x480 one and the same dot shape for any other height, following the mode the software sets |
-| **Scale** | `Normal`, `V-Integer`, `Narrower HV-Integer`, `Wider HV-Integer` | HDMI scaling (integer scaling) |
-| **Analog video** | `Native 24kHz`, `Doubled 49kHz` | the VGA port's signal ([Analog video](#analog-video)) |
-| **Scanlines (doubled)** | `None`, `25%`, `50%`, `75%` | darkens every other line of the doubled picture, on HDMI too while doubled |
-| **Reset**, **Reset and close OSD** | | restart the machine |
+| **Load BIOS ROM** | | Loads a BIOS pack by hand. Not normally needed: `boot0.rom` loads at every start. |
+| **Mount HDD**, **HDD2**, **CD-ROM**, **FDD1**, **FDD2** | | Inserts [an image](images.md) or [ejects it](images.md#ejecting-an-image). The `` ` `` key lists recent files. |
+| **IDE bank 1** | `CD-ROM`, `HDD2` | Connects the CD-ROM drive or a [second hard disk](images.md#a-second-hard-disk). |
+| **RAM Size** | `16M`, `32M`, `64M`, `96M`, `1M`, `2M`, `4M`, `8M` | Memory, up to [your SDRAM board's limit](setup.md#what-you-need). Applies at reset. |
+| **CPU Speed** | `Full`, `33 MHz` to `0.5 MHz` | Slows the CPU for software that runs too fast. Speeds are approximate. |
+| **I/O timing** | `Fast`, `Xe10` | `Xe10` uses the real machine's port and graphics-memory speed. Try it if software still runs too fast. |
+| **Keyboard** | `US`, `JIS` | Your [keyboard's layout](input.md#keyboard). |
+| **DIP Switch** | | Opens the [DIP Switch page](#dip-switch-page). |
+| **Audio** | | Opens the [Audio page](#audio-page). |
+| **Aspect ratio** | `Original`, `Full Screen`, MiSTer's custom ratios | HDMI picture shape. `Original` has square dots, as on NEC's monitors: 640x400 is 16:10 and 640x480 is 4:3. |
+| **Scale** | `Normal`, `V-Integer`, `Narrower HV-Integer`, `Wider HV-Integer` | HDMI scaling. The integer settings need **Aspect ratio** at `Original`. |
+| **Analog video** | `Native 24kHz`, `Doubled 49kHz`, `Interlaced 15kHz` | The VGA port's signal: see [Analog video](#analog-video). |
+| **Scanlines (doubled)** | `None`, `25%`, `50%`, `75%` | Darkens every other line of the `Doubled 49kHz` picture. HDMI is not affected. |
+| **Reset**, **Reset and close OSD** | | Restarts the machine. |
 
 ### Analog video
 
-`Native 24kHz` is the machine's own 640x400 signal (24.8 kHz / 56.4 Hz) for a multisync monitor.
-`Doubled 49kHz` sends each line twice (640x800, 49.7 kHz) for VGA monitors that cannot sync to
-24 kHz; `forced_scandoubler=1` in `MiSTer.ini` selects it. Software that switches to the machine's
-31 kHz mode gets 31.5 kHz / 70 Hz in either setting (it is never doubled). For monitors that take
-neither, set `vga_scaler=1` in `MiSTer.ini`. Apart from **Scanlines (doubled)**, these settings do
-not change the HDMI picture. There is no 15 kHz output.
+Choose the setting that matches your screen:
+
+| screen | setting |
+|---|---|
+| multisync monitor that accepts 24 kHz | `Native 24kHz`, the machine's own signal (24.8 kHz, 56.4 Hz) |
+| ordinary VGA monitor | `Doubled 49kHz`, each line sent twice (49.7 kHz) |
+| 15 kHz RGB monitor or TV | `Interlaced 15kHz` |
+| TV with S-Video or composite, through the MiSTer YC board | `Interlaced 15kHz` |
+| monitor that accepts none of these | set `vga_scaler=1` in `MiSTer.ini` |
+
+`forced_scandoubler=1` in `MiSTer.ini` also selects the doubled picture.
+
+Some software switches to the machine's 31 kHz mode. It then leaves the VGA port at 31.5 kHz in every
+setting: 70 Hz with 400 lines, 59.9 Hz with 480 lines.
+
+#### 15 kHz screens
+
+For a cable or set that takes composite sync, such as many SCART cables, set `composite_sync=1` in
+`MiSTer.ini`. For the YC board, set:
+
+| line in `MiSTer.ini` | for |
+|---|---|
+| `composite_sync=1` | always |
+| `vga_mode=svideo` or `vga_mode=cvbs` | S-Video or composite |
+| `ntsc_mode=1` or `ntsc_mode=2` | only for sets that need PAL-60 or PAL-M colour instead of NTSC |
+
+What to expect:
+
+- The picture is interlaced (480i) with black bands above and below.
+- It runs at 15.71 kHz and 56.4 Hz, not a TV's usual 59.94 Hz. Some sets may not hold it.
+- A 15 kHz set cannot show the 31 kHz mode. Programs that set up their own 24 kHz timing may not
+  display correctly.
+- 256-colour pictures are reduced to 4096 possible colours. The 8- and 16-colour modes are exact.
+- The machine's 200-line modes flicker.
+- On HDMI, moving objects show combing: alternate lines are a frame apart. Still pictures are exact.
+
+### Smooth scrolling over HDMI
+
+The machine runs at 56.4 Hz, so scrolling judders on MiSTer's default 60 Hz output. If your display
+accepts it, match the output to the core in `MiSTer.ini`:
+
+```
+[PC9821]
+vsync_adjust=1
+```
+
+The `[PC9821]` section limits the setting to this core. `vsync_adjust=2` is MiSTer's low-latency mode.
+A display with variable refresh rate can use `vrr_mode` instead. The screen may blank for a moment
+when a program switches between the 24 kHz and 31 kHz modes.
 
 ## DIP Switch page
 
-The machine's switches and the settings its BIOS SETUP menu would store (set them here; the core
-does not use SETUP). **Every option takes effect at the next reset.**
+These replace the machine's switches and its BIOS SETUP menu, which the core does not use.
+**Changes take effect at the next reset.**
 
-| option | values (default first) | what |
+| option | values | what it does |
 |---|---|---|
-| **Machine** | `Xe10`, `Xe (not working)` | the firmware set; leave it on `Xe10` |
-| **GDC Clock** | `2.5 MHz`, `5 MHz` | some games refuse to run, or scroll differently, at the other setting |
-| **Text lines** | `25`, `20` | lines on the BIOS screens; DOS keeps its own 25 lines |
-| **Memory switch** | `Initialise`, `Keep` | reset the memory switches (DOS `SWITCH` settings) at every start, or keep what software set; a **Boot order** other than `Auto` always keeps them |
-| **Floppy mode** | `Auto (1M)`, `1M`, `Auto (640K)`, `640K` | start the floppy drives as 1 MB or 640 KB (2DD) drives; the `Auto` entries also set up the other floppy interface, which some 2DD boot disks need (they show a black screen with `1M`) |
-| **Boot order** | `Auto`, `640K`, `1M`, `MO`, `SASI1`, `SASI2`, `SCSI` | `Auto` tries every drive; any other entry boots only that device, with no fallback: `640K`/`1M` the floppies in that mode (this also sets the floppy interface, whatever **Floppy mode** says), `SASI1` the first two hard disks, `SASI2` the next two, `MO` the ATAPI drives, `SCSI` nothing (no SCSI board) |
+| **Machine** | `Xe10` | Leave it on `Xe10`. |
+| **GDC Clock** | `2.5 MHz`, `5 MHz` | Graphics clock. Some games refuse to run, or scroll differently, at the wrong setting. |
+| **Text lines** | `25`, `20` | Lines on the BIOS screens. DOS keeps its own 25 lines. |
+| **Memory switch** | `Initialise`, `Keep` | Clears the settings made with DOS `SWITCH` at every start, or keeps them. |
+| **Floppy mode** | `Auto (1M)`, `1M`, `Auto (640K)`, `640K` | Starts the drives as 1 MB or 640 KB (2DD) drives. Some 2DD boot disks need an `Auto` setting. |
+| **Boot order** | `Auto`, `640K`, `1M`, `MO`, `SASI1`, `SASI2`, `SCSI` | Which drive to boot from; see below. |
+
+**Boot order** `Auto` tries every drive. Any other value tries only that device:
+
+| value | boots from |
+|---|---|
+| `640K`, `1M` | floppies in that mode, whatever **Floppy mode** says |
+| `SASI1` | the first two hard disks |
+| `SASI2` | the next two hard disks |
+| `MO` | ATAPI drives; booting from a CD is not supported |
+| `SCSI` | nothing (no SCSI board) |
+
+With any value other than `Auto`, the memory switches are always kept.
 
 ## Audio page
 
-**Sound board** picks the sound card fitted: `PC-9801-86` (default, the Xe10's own) or
-`Speak Board` (Idol Japan's YM2608 card with 256 KB of ADPCM sample RAM and no PCM; see
-[Hardware](hardware.md#sound)). It takes effect at the next reset.
-
-The levels set each source against the others: `0 dB` (default), `-2 dB` to `-12 dB` in 2 dB
-steps, or `Off`. Changes apply at once; a program's own volume settings still apply on top.
-
-| option | what |
-|---|---|
-| **Board level** | the whole sound board: FM, SSG, rhythm, ADPCM, and the -86's PCM |
-| **Beeper** | the built-in beeper |
-| **CD audio** | CD audio tracks |
-| **MT32-pi level** | an MT32-Pi's audio (shown only while one is connected) |
-
-With an [MT32-Pi](hardware.md#mt32-pi) connected to the user port, the page also shows:
-
-| option | values | what |
+| option | values | what it does |
 |---|---|---|
-| **MT32-pi** | `On`, `Off` | `On` (default) sends the MIDI card's output to the Pi; `Off` sends it to MidiLink as UART mode says |
-| **MT32-pi synth** | `Munt`, `FluidSynth` | the synth the Pi starts with |
-| **MT32-pi ROM** | `MT-32 v1`, `MT-32 v2`, `CM-32L` | the ROM set Munt starts with |
-| **MT32-pi SoundFont** | `0` to `7` | the SoundFont FluidSynth starts with |
+| **Sound board** | `PC-9801-86`, `Speak Board` | The [sound card fitted](hardware.md#sound). Applies at the next reset. |
+| **Output level** | `0 dB`, `-6 dB`, `-12 dB` | Volume of everything together. Lower it if loud passages crackle. |
+| **Board level** | `0 dB` to `-12 dB`, `Off` | The whole sound board: music, drums and samples. |
+| **Beeper** | `0 dB` to `-12 dB`, `Off` | The built-in beeper. |
+| **CD audio** | `0 dB` to `-12 dB`, `Off` | CD audio tracks. |
 
-The synth, ROM and SoundFont take effect when the Pi next asks the core for them, after a reset.
+The levels apply at once, on top of the program's own volume settings. If you lower **Output level**,
+turn up the amplifier or TV to make up for it.
 
-MIDI from MidiLink's software synths is mixed in by MiSTer after the core: set its level with
-`FSYNTH_VOLUME` / `MUNT_VOLUME` in `MidiLink.INI` and MiSTer's own volume control.
+### MT32-Pi options
+
+These appear only while an [MT32-Pi](hardware.md#mt32-pi) is connected.
+
+| option | values | what it does |
+|---|---|---|
+| **MT32-pi** | `On`, `Off` | Sends MIDI to the Pi, or to [MidiLink](hardware.md#midi). |
+| **MT32-pi level** | `0 dB` to `-12 dB`, `Off` | The Pi's volume. |
+| **MT32-pi synth** | `Munt`, `FluidSynth` | The synth the Pi starts with. |
+| **MT32-pi ROM** | `MT-32 v1`, `MT-32 v2`, `CM-32L` | The ROM set Munt starts with. |
+| **MT32-pi SoundFont** | `0` to `7` | The SoundFont FluidSynth starts with. |
+| **MT32-pi info** | `No`, `Yes`, `LCD on`, `LCD auto` | What to show on screen; see below. |
+
+The synth, ROM and SoundFont take effect after a reset. For **MT32-pi info**:
+
+- `Yes` shows a message when the Pi changes synth, ROM or SoundFont.
+- `LCD on` shows the Pi's display in the top-left corner.
+- `LCD auto` shows that display for two seconds after each change.
+
+### Audio filter
+
+MiSTer's default audio filter makes cymbals, hi-hats and CD audio duller than on the real machine.
+For the original sound, choose a filter that is flat up to 20 kHz.
+
+Set **Audio filter** on MiSTer's system page while this core is running, because MiSTer keeps it per
+core. You can also set `afilter_default` in `MiSTer.ini`.
 
 ## System page: UART mode
 
-**UART mode** on MiSTer's system page selects `MIDI` for the core's MPU-PC98II MIDI interface
-([MIDI](hardware.md#midi)); with an MT32-Pi connected and its **MT32-pi** entry at `On`, the card is
-there in any UART mode. Save it with that page's **Save** entry. Changing the mode removes or
-re-inserts the MIDI card (a reset), so set it before starting a program.
+Set **UART mode** to `MIDI` to connect the MIDI card to MidiLink, then save it with that page's own
+**Save** entry. Do this before starting a program. The steps are under [MIDI](hardware.md#midi).
 
 ## Saving the settings
 
-OSD changes last until the core is loaded again. To keep them, choose **Save settings** on the
-system page: every OSD option (including the DIP Switch and Audio pages) is written to
-`config/PC9821.CFG` and read at every start. **Reset settings** restores and saves the defaults.
-The UART mode is saved by its own page's **Save** entry.
+Changes last only until the core is loaded again. To keep them, choose **Save settings** on the system
+page. This saves every option, including the DIP Switch and Audio pages, to `config/PC9821.CFG`.
+**Reset settings** restores and saves the defaults.
 
-Mounted images are not saved: mount them again after a restart. The BIOS pack loads from
-`boot0.rom` at every start.
+Two things are not included:
+
+- **UART mode** has its own **Save** entry.
+- Mounted images are not saved.
+  [Name them to mount at every start](images.md#starting-with-disks-already-mounted) instead.

@@ -32,7 +32,7 @@ import os
 import re
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fit"))
 import profile_gen  # noqa: E402  (the video PLL settings the RTL programs: pc9821_vclk_pkg)
 
 RETIMED_RX = re.compile(r"_OTERM\d|_NEW_REG\d")

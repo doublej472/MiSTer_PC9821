@@ -5,6 +5,7 @@ predict for that row.
 
     pcm86ovf_decode.py CAPTURE [CAPTURE2]   one capture, or two (core first, then the machine)
     pcm86ovf_decode.py --selftest           the classifiers on captures planted from each model
+    A `PCMOVF /S` capture (PCMST.TXT: LATG and B5 only) decodes the same way.
 
 THE MODELS (what each predicts, not which is right):
   core     the core at fbd1d1a7 (src/pcm86/pc9821_pcm86.sv at that commit, the build of
@@ -20,9 +21,11 @@ THE MODELS (what each predicts, not which is right):
            flags never see). Its 0xA468 bit 4 read is gated by the write-to-IRQ delay heuristic
            (sound/pcm86c.c pcm86gen_intrq, `curclk - g_pcm86.lastclockforwait >= datawriteirqwait`)
            and reads 0 within it, which covers every THR row (each read follows a data write).
-  The machine's OVF/PLAY rows are classified against: SATURATE (holds 32768, full stays 1: the
-  excess dropped, or NP2kai's flag view), CORE-SLIP4, MORE (holds 32768 + d), WRAP (holds about d:
-  the count wrapped), OTHER. Stage 1 cannot tell "the new byte dropped" from "the oldest byte
+  The machine's OVF/PLAY rows are classified against: SATURATE (holds the fill, full stays 1: the
+  excess dropped, or NP2kai's flag view), CORE-SLIP4, MORE (holds the fill + d, every status past
+  full: bit 7, or bit 5 as the Xe10 reads it, LAT), WRAP (holds about d: the count wrapped), OTHER.
+  The fill is the DRAIN rows' n= (the section fills to CAP, FILL first_full: 32769 on the Xe10,
+  whose full flag reads 1 one read late), not 32768. Stage 1 cannot tell "the new byte dropped" from "the oldest byte
   overwritten" when both hold 32768: that is stage 2 (pcm86ovf_audio.py).
 
 Times are ARTIC ticks (307200 Hz). The bytes a drain held are (t_empty - a) / b, a and b fitted
@@ -55,7 +58,8 @@ def num(v):
 def parse(text: str) -> dict:
     cap = {"fill": [], "drain": [], "thr": [], "ovf": [], "play": None, "restore": [],
            "state": {}, "wcost": None, "lines": [], "lat": [], "irqx": {"S": [], "L": [], "T": []},
-           "runl_ref": None, "runl": [], "deep": [], "skips": []}
+           "runl_ref": None, "runl": [], "deep": [], "skips": [],
+           "latg_cal": [], "latg_k": None, "latg": [], "b5": [], "b5_drain": []}
     for raw in text.splitlines():
         line = raw.strip()
         cap["lines"].append(line)
@@ -89,6 +93,25 @@ def parse(text: str) -> dict:
             cap["runl_ref"] = kv(line)
         elif line.startswith("RUNL d=") or line.startswith("DEEP d="):
             cap["runl" if line[0] == "R" else "deep"].append(_wrow(line))
+        elif line.startswith("LATG CAL "):
+            cap["latg_cal"].append(kv(line))
+        elif line.startswith("LATG K "):
+            head, _, ks = line.partition(" k=")
+            cap["latg_k"] = (int(kv(head)["ps"]), [int(x) for x in ks.split()])
+        elif line.startswith("LATG f="):
+            head, _, rest = line.partition(" st=")
+            st, _, sett = rest.partition(" set=")
+            r = kv(head)
+            r["st"] = [int(x, 16) for x in st.split()]
+            r["set"] = [int(x, 16) for x in sett.split()]
+            cap["latg"].append(r)
+        elif line.startswith("B5 DRAIN "):
+            head, _, tl = line.partition(" tl=")
+            r = kv(head)
+            r["tl"] = [(int(a), int(b, 16)) for a, b in (x.split(":") for x in tl.split())]
+            cap["b5_drain"].append(r)
+        elif line.startswith("B5 a="):
+            cap["b5"].append(kv(line))
         elif " SKIP " in line or line.startswith("RUNL STALL"):
             cap["skips"].append(line)
     cap["done"] = any(x == "PCMOVF DONE" for x in cap["lines"])
@@ -120,8 +143,14 @@ def core_status(k: int) -> int:
     return 0x80 if core_count_after(k) >= FULL else 0x00
 
 
-def models_held(d: int) -> dict:
-    return {"SATURATE": FULL, "CORE-SLIP4": core_count_after(d), "MORE": FULL + d, "WRAP": d}
+def models_held(d: int, n0: int = FULL) -> dict:
+    return {"SATURATE": n0, "CORE-SLIP4": core_count_after(d), "MORE": n0 + d, "WRAP": d}
+
+
+def fill_n(cap) -> int:
+    """the bytes OVF and PLAY filled before their extra writes: the DRAIN rows' n= (CAP)"""
+    ns = [int(x["n"]) for x in cap["drain"] if x["tag"] in ("OVF", "PLAY") and not x["skip"] and "n" in x]
+    return ns[0] if ns else FULL
 
 
 def fit_cal(cap, tag="CAL", dac=None):
@@ -151,7 +180,7 @@ def held(d, fit, bias=0.0):
 
 
 def full_bias(cap, fit) -> float:
-    """the drain-from-full offset, from the OVF d = 0 rows (exactly full: 32768 held by every model).
+    """the drain-from-full offset, from the OVF d = 0 rows (exactly the fill, fill_n, held by every model).
     A drain's first sample comes at a phase that depends on how long the fill took: the core's
     rate accumulator is zeroed by the FIFO reset (pc9821_pcm86.sv buf_rst `phase <= 32'd0;`) and
     free-runs through the fill, so a 32768-byte fill and a CAL fill start playback at different
@@ -159,20 +188,21 @@ def full_bias(cap, fit) -> float:
     OVF and PLAY rows; 0 when there is no d = 0 row."""
     hs = [held(x, fit) for x in cap["drain"] if x["tag"] == "OVF" and not x["skip"] and x.get("d") == "0"]
     hs = [h for h in hs if h is not None]
-    return sum(hs) / len(hs) - FULL if hs and fit else 0.0
+    return sum(hs) / len(hs) - fill_n(cap) if hs and fit else 0.0
 
 
-def classify(d: int, st: list, h: float, tol: float) -> str:
+def classify(d: int, st: list, h: float, tol: float, n0: int = FULL) -> str:
     """the OVF verdict: among the models whose status pattern fits, the one whose held count is
     nearest (within tol); "~" marks a runner-up within half a byte"""
     if h is None:
         return "NODATA"
     if d == 0:
-        return "FULL-HOLDS-32768" if abs(h - FULL) <= tol else "OTHER"
+        return "FULL-HOLDS-%d" % n0 if abs(h - n0) <= tol else "OTHER"
     full_all = all(s & 0x80 for s in st)
+    past_all = all(s & 0xA0 for s in st)
     core_pat = all((s & 0xC0) == core_status(k + 1) for k, s in enumerate(st))
-    fits = {"SATURATE": full_all, "CORE-SLIP4": core_pat, "MORE": full_all, "WRAP": True}
-    cand = sorted((abs(h - hv), name) for name, hv in models_held(d).items() if fits[name])
+    fits = {"SATURATE": full_all, "CORE-SLIP4": core_pat, "MORE": past_all, "WRAP": True}
+    cand = sorted((abs(h - hv), name) for name, hv in models_held(d, n0).items() if fits[name])
     if not cand or cand[0][0] > tol:
         return "OTHER"
     if len(cand) > 1 and cand[1][0] - cand[0][0] < 0.5 and cand[1][0] <= tol:
@@ -215,6 +245,8 @@ def report(cap) -> list:
         out.append("CAL fit: not enough drains (nodrain?)")
         tol = 1.0
     bias = full_bias(cap, fit)
+    n0 = fill_n(cap)
+    out.append("fill before the extra writes: %d bytes (the DRAIN rows' n=)" % n0)
     out.append("full-drain offset from the d=0 rows: %+.2f byte (subtracted from the PLAY/OVF held counts)" % bias)
     for d in cap["drain"]:
         if d["tag"] != "CAL" or d["skip"]:
@@ -246,13 +278,13 @@ def report(cap) -> list:
                    "(nearly) every write; WRAP small; a write that WAITS for room shows as us/write >> WCOST%s" % (
                        "  -> STALL (OVF skipped)" if cap["stall"] else ""))
         if h is not None:
-            if abs(h - FULL) <= tol and int(p["full"]) >= w * 0.9:
+            if abs(h - n0) <= tol and int(p["full"]) >= w * 0.9:
                 v = "SATURATE"
-            elif 32765 - tol <= h <= FULL + tol:
-                v = "CORE-SLIP4" if int(p["full"]) < w * 0.5 else "HOLDS-ABOUT-32768"
-            elif h < FULL / 2:
+            elif 32765 - tol <= h <= n0 + tol:
+                v = "CORE-SLIP4" if int(p["full"]) < w * 0.5 else "HOLDS-ABOUT-%d" % n0
+            elif h < n0 / 2:
                 v = "WRAP"
-            elif h > FULL + tol:
+            elif h > n0 + tol:
                 v = "MORE"
             else:
                 v = "OTHER"
@@ -268,10 +300,10 @@ def report(cap) -> list:
             d, o["tr"], o["pre"], o["a468"], " ".join("%02X" % s for s in o["st"]) or "-"))
         if o["st"]:
             out.append("  pred st: core %s | NP2kai %s" % (pred_core, " ".join("80" for _ in o["st"])))
-        mh = models_held(d)
+        mh = models_held(d, n0)
         out.append("  held=%s (core %d, NP2kai/SATURATE %d, MORE %d, WRAP %d) nf=%s -> %s" % (
             "%.1f" % h if h is not None else "-", mh["CORE-SLIP4"], mh["SATURATE"], mh["MORE"], mh["WRAP"],
-            nf if nf is not None else "-", classify(d, o["st"], h, tol)))
+            nf if nf is not None else "-", classify(d, o["st"], h, tol, n0)))
     out += new_report(cap)
     for r in cap["restore"]:
         out.append(r)
@@ -330,9 +362,11 @@ def thr_report(cap) -> list:
 
 
 def plant(model: str) -> str:
-    """a capture as a machine following MODEL would print it (44100 B/s, latency 12 ticks)"""
+    """a capture as a machine following MODEL would print it (44100 B/s, latency 12 ticks); "xe10" is
+    MORE as the Xe10 shows it: filled to 32769 (full one read late) and bit 5, not bit 7, past full"""
     b = ARTIC_HZ / 44100.0
     a = 12.0
+    n0 = 32769 if model == "xe10" else FULL
 
     def t(nbytes):
         return int(round(a + b * nbytes))
@@ -346,6 +380,8 @@ def plant(model: str) -> str:
             c = FULL + k
         elif model == "wrap":
             c = k if k else FULL
+        elif model == "xe10":
+            return n0 + k, 0x20 | (k & 1)
         return c, (0x80 if (c >= FULL if model != "wrap" else k == 0) else 0x00)
 
     L = ["PCMOVF v1 rate=44100 thr_drain=3F play_w=2048 artic=307200",
@@ -381,7 +417,7 @@ def plant(model: str) -> str:
         pst, pfull, ph = [0x80] * 64, 2048, FULL
     L.append("PLAY d=2048 tr=1 pre=80 a468=B0 art=1050 full=%d fnf=%d st=%s" % (
         pfull, 0 if pfull == 2048 else 1, " ".join("%02X" % s for s in pst)))
-    L.append(drain("PLAY", "E0", FULL, 2048, 1, ph))
+    L.append(drain("PLAY", "E0", n0, 2048, 1, ph))
     L += ["END:PLAY", "BEGIN:OVF"]
     for d in DEPTHS:
         for tr in (1, 2):
@@ -390,7 +426,7 @@ def plant(model: str) -> str:
             c = after(d)[0]
             L.append("OVF d=%d tr=%d pre=80 a468=00 art=%d full=%d fnf=0 st=%s" % (
                 d, tr, d, sum(1 for s in st if s & 0x80), " ".join("%02X" % s for s in st)))
-            L.append(drain("OVF", "E0", FULL, d, tr, c))
+            L.append(drain("OVF", "E0", n0, d, tr, c))
     L += ["END:OVF", "RESTORE A468 was=08 now=08 OK", "RESTORE A46A was=B0 now=B0 OK",
           "RESTORE IMRS was=75 now=75 OK", "RESTORE A466 now=41", "PCMOVF DONE"]
     return "\r\n".join(L) + "\r\n"
@@ -461,7 +497,10 @@ def irqx_s_pred(n: int) -> dict:
     T = DRAIN_THR
     return {"LEVEL<=": (int(n <= T), n if n <= T else T),
             "LEVEL<-PLAYING": (0, n if n < T else T - 1),
-            "CROSSING": (0, None if n < T else T - 1)}
+            "CROSSING": (0, None if n < T else T - 1),
+            # a latch set while playing when the count reaches threshold-1 (by a drain step or a
+            # write) or when playback starts on it: n = T-1 sets at the start, n < T-1 never
+            "LATCH": (0, None if n < T - 1 else T - 1)}
 
 
 def irqx_report(cap, fit) -> list:
@@ -477,6 +516,12 @@ def irqx_report(cap, fit) -> list:
         ok = {m: True for m in irqx_s_pred(0)}
         for r in xs["S"]:
             n = int(r["n"])
+            emp = num(r.get("empty"))
+            hn = None if emp is None else (emp - a) / b
+            if hn is not None and abs(hn - n) > max(64.0, 0.01 * n):
+                out.append("  n=%-5d tr=%s VOID: the drain held %.0f bytes, not n (the FIFO was not as filled)" % (
+                    n, r["tr"], hn))
+                continue
             irq = num(r.get("irq"))
             left = None if irq is None else n - max(0.0, (irq - a) / b)
             obs = (b4(r["a1ms"]), left)
@@ -505,9 +550,11 @@ def irqx_report(cap, fit) -> list:
                    "bytes below the threshold; r0/r1 = after 4096 bytes, before/after a clear; t2 = to bit 4 again")
         out.append("  pred (l c0 c1ms w0 w10ms r0 r1): core 10 1 1 1 1 1 0 | NP2kai level with the write delay "
                    "10 1 1 0 1 0 0 | LEVEL-PLAYING 10 1 1 1 1 0 0 | LATCH-EDGE 10 0 0 0 0 0 0 and t2 set | "
-                   "HOLD-CLEAR (bit 4 written 0 holds the flag clear) 10 0 0 0 0 0 0 and t2 never")
+                   "HOLD-CLEAR (bit 4 written 0 holds the flag clear) 10 0 0 0 0 0 0 and t2 never | LATCH (set "
+                   "as the count reaches threshold-1 by a drain or a write: the 4096 bytes pass it) 10 0 0 0 0 1 0")
         pv = {"CORE": (10, 1, 1, 1, 1, 1, 0), "NP2KAI-WRITE-DELAY": (10, 1, 1, 0, 1, 0, 0),
-              "LEVEL-PLAYING": (10, 1, 1, 1, 1, 0, 0), "LATCH-EDGE": (10, 0, 0, 0, 0, 0, 0)}
+              "LEVEL-PLAYING": (10, 1, 1, 1, 1, 0, 0), "LATCH-EDGE": (10, 0, 0, 0, 0, 0, 0),
+              "LATCH": (10, 0, 0, 0, 0, 1, 0)}
         votes = []
         for r in xs["L"]:
             if r.get("ok") != "1":
@@ -671,6 +718,85 @@ def new_report(cap) -> list:
     out += irqx_report(cap, fitn)
     out += runl_report(cap, fitn)
     out += deep_report(cap, fitn)
+    out += latg_report(cap)
+    out += b5_report(cap)
+    return out
+
+
+# /S (PCMST.TXT): LATG, the 0xA466 read lag as a time; B5, what clears bit 5.
+# todo/audio/pcm86-status.md test steps 1 and 5. Bit 0 (the sample clock) is masked everywhere.
+def latg_report(cap) -> list:
+    """per row: the stale trials at each g (a read differing from the settled read 1 ms later), the
+    smallest g from which every later g is clean (the window), and whether a stale read returns"""
+    if not cap["latg"]:
+        return []
+    ps, ks = cap["latg_k"] if cap["latg_k"] else (0, [])
+    out = ["LATG the n-th byte, k loop turns (%d ps each), ONE 0xA466 read; stale = differs from the "
+           "read 1 ms later (bit 0 masked)" % ps]
+    rows = {}
+    for r in cap["latg"]:
+        key = (r["f"], int(r["r"]), int(r["n"]))
+        rows.setdefault(key, {})[int(r["g"])] = r
+    wins = []
+    for key in sorted(rows):
+        gs = rows[key]
+        stale = {}
+        for g, r in gs.items():
+            stale[g] = sum(1 for a, b in zip(r["st"], r["set"]) if (a & 0xFE) != (b & 0xFE))
+        order = sorted(stale)
+        settle = None
+        for i, g in enumerate(order):
+            if all(stale[h] == 0 for h in order[i:]):
+                settle = g
+                break
+        first_clean = next((g for g in order if stale[g] == 0), None)
+        back = first_clean is not None and any(stale[g] for g in order if g > first_clean)
+        ns = (lambda g: ks[g] * ps / 1000.0 if g is not None and g < len(ks) else None)
+        stale_any = any(stale.values())
+        if settle is None:
+            v = "NO-SETTLE"
+        elif not stale_any:
+            v = "IMMEDIATE"
+        else:
+            v = "WINDOW below %.0f ns (g=%d), above %.0f ns" % (ns(settle), settle, ns(settle - 1) if settle else 0)
+            wins.append((key, ns(settle)))
+        out.append("  f=%s r=%d n=%d set=%02X stale/8 by g: %s -> %s%s" % (
+            key[0], key[1], key[2], gs[order[-1]]["set"][0] & 0xFE, " ".join(str(stale[g]) for g in order), v,
+            " (a stale read RETURNS after a clean g)" if back else ""))
+    if wins:
+        lo = min(w for _, w in wins)
+        hi = max(w for _, w in wins)
+        out.append("  verdict LATG: %s window, settled by %.0f-%.0f ns after the write's OUT%s" % (
+            "a flat" if hi - lo <= 250 else "a format- or rate-dependent", lo, hi,
+            "" if hi - lo <= 250 else " (rows differ by more than one g step)"))
+    else:
+        out.append("  verdict LATG: IMMEDIATE (no row shows a stale read)")
+    return out
+
+
+def b5_report(cap) -> list:
+    if not (cap["b5"] or cap["b5_drain"]):
+        return []
+    out = ["B5 32770 bytes (bit 5 set), one action, 0xA466 at 1 ms and 100 ms after it"]
+    clears = []
+    for r in cap["b5"]:
+        pre, p1, p100 = (int(r[k], 16) for k in ("pre", "p1", "p100"))
+        c = "clears" if (pre & 0x20) and not (p1 & 0x20) else "clears late" if (pre & 0x20) and not (p100 & 0x20) \
+            else "keeps" if pre & 0x20 else "pre has no bit 5"
+        out.append("  a=%s tr=%s pre=%02X p1=%02X p100=%02X -> %s" % (r["a"], r["tr"], pre, p1, p100, c))
+        if c.startswith("clears"):
+            clears.append(r["a"])
+    for r in cap["b5_drain"]:
+        t5 = next((t for t, st in r["tl"] if not st & 0x20), None)
+        emp = num(r.get("empty"))
+        out.append("  DRAIN tr=%s st0=%s empty=%s tl=%s -> bit 5 %s" % (
+            r["tr"], r.get("st0"), r.get("empty"), " ".join("%d:%02X" % x for x in r["tl"]),
+            "never clears before empty" if t5 is None else "clears at %d ticks (about %d bytes played, %d left)" % (
+                t5, round(t5 * 44100 / ARTIC_HZ), 34000 - round(t5 * 44100 / ARTIC_HZ))))
+        if t5 is not None:
+            clears.append("DRAIN")
+    out.append("  verdict B5: %s" % ("cleared by " + ",".join(sorted(set(clears))) if clears
+                                     else "none of the actions or the drain clears bit 5 (only a FIFO reset)"))
     return out
 
 
@@ -707,12 +833,13 @@ def plant_new(model: str) -> list:
             if model == "core":
                 bit, left = irqx_s_pred(n)["LEVEL<="]
             else:
-                bit, left = irqx_s_pred(n)["CROSSING"]
+                bit, left = irqx_s_pred(n)["LATCH"]
             irq = "-" if left is None else str(int(round(a + b * (n - left))))
             L.append("IRQX S n=%d tr=%d o0=03 o1=00 i0=10 a0=%02X a1ms=%02X st0=00 i1=10 irq=%s off=- nirq=9 "
                      "irr=3 empty=%d polls=%d tmo=00" % (n, tr, 0x20 | bit << 4, 0x20 | bit << 4, irq, t(n), t(n) // 6))
     for tr in (1, 2, 3):
-        v = (10, 1, 1, 1, 1, 1, 0) if model == "core" else (10, 0, 0, 0, 0, 0, 0)
+        v = ((10, 1, 1, 1, 1, 1, 0) if model == "core" else (10, 0, 0, 0, 0, 0, 0) if model == "hold"
+             else (10, 0, 0, 0, 0, 1, 0))
         h = lambda x: "%02X" % (0xA0 | x << 4)   # noqa: E731
         L.append("IRQX L tr=%d ok=1 o0=03 o1=00 i0=10 irq=%d ia=10 l=%d c0=%s c100=%s c1ms=%s ic=10 w0=%s w100=%s "
                  "w1ms=%s w10ms=%s r0=%s r1=%s t2=%s" % (tr, t(4097), v[0], h(v[1]), h(v[1]), h(v[2]), h(v[3]),
@@ -765,7 +892,7 @@ def plant_new(model: str) -> list:
 NEW_WANT = {
     "core": {"LAT": "IMMEDIATE", "IRQX S": "LEVEL<=", "IRQX L": "CORE", "IRQX T": "AT-RAISE",
              "RUNL": "CORE-SLIP4", "DEEP": "CORE-SLIP4"},
-    "machine": {"LAT": "LAG", "IRQX S": "CROSSING", "IRQX L": "LATCH-EDGE", "IRQX T": "NEVER",
+    "machine": {"LAT": "LAG", "IRQX S": "=LATCH", "IRQX L": "=LATCH", "IRQX T": "NEVER",
                 "RUNL": "every byte kept", "DEEP": "MORE - every row"},
     "hold": {"IRQX L": "HOLD-CLEAR"},
     "sat64": {"LAT": "LAG", "RUNL": "d=40960 LOSES", "DEEP": "SAT64K"},
@@ -783,7 +910,8 @@ def selftest_new() -> int:
         rep = new_report(cap)
         for key, frag in want.items():
             got = [ln for ln in rep if ln.startswith("  verdict %s:" % key)]
-            if not got or frag not in got[0]:
+            exact = frag.startswith("=")       # "=X": the verdict is X alone
+            if not got or (got[0].split(": ", 1)[1] != frag[1:] if exact else frag not in got[0]):
                 print("selftest v2 %s %s: want %r, got %s" % (model, key, frag, got))
                 bad += 1
     skip = ["V2 SKIP cap (FILL read full before 32768 bytes)", "LAT SKIP stall n=32769"]
@@ -796,17 +924,58 @@ def selftest_new() -> int:
     return bad
 
 
+def plant_st(model: str) -> str:
+    """a PCMOVF /S capture: model 'lag' (a 1.2 us window, bit 5 cleared only by a reset; the core at
+    2273b5f75) or 'now' (no window, bit 5 cleared when the drain falls below 32768)"""
+    ps = 75000
+    ks = [round(g * 200000 / ps) for g in range(21)]
+    L = ["PCMST v1 /S: LATG and B5 dac=dac8 artic=307200", "BEGIN:LATG"]
+    L += ["LATG CAL turns=200000 tr=%d ticks=921" % t for t in (1, 2, 3)]
+    L.append("LATG K ps=%d k=%s" % (ps, " ".join(map(str, ks))))
+    flags = {1: (0x40, 0x00), 32767: (0x00, 0x00), 32768: (0x00, 0x80), 32769: (0x80, 0x20)}
+    for f, r, n in (("E0", 0, 1), ("E0", 0, 32767), ("E0", 0, 32768), ("E0", 0, 32769), ("B0", 0, 32768),
+                    ("E0", 6, 32768)):
+        before, after = flags[n]
+        for g in range(21):
+            stale = model == "lag" and ks[g] * ps / 1000.0 < 1200
+            st = [(before if stale else after) | (tr & 1) for tr in range(8)]
+            L.append("LATG f=%s r=%d n=%d g=%d k=%d st=%s set=%s" % (
+                f, r, n, g, ks[g], " ".join("%02X" % x for x in st), " ".join("%02X" % after for _ in st)))
+    L += ["END:LATG", "BEGIN:B5"]
+    for a in ("NONE", "STOP", "START", "FLAGCLR", "FMT", "FMTB0", "VOL", "A460"):
+        for tr in (1, 2):
+            p = 0x00 if (model == "now" and a == "START") else 0x20
+            L.append("B5 a=%s tr=%d pre=20 p1=%02X p100=%02X" % (a, tr, 0x20 if a != "START" else p, p))
+    for tr in (1, 2):
+        tl = "1:20 200000:60" if model == "lag" else "1:20 8300:00 200000:40"
+        L.append("B5 DRAIN n=34000 tr=%d st0=20 empty=236850 tmo=00 tl=%s" % (tr, tl))
+    L += ["END:B5", "PCMOVF DONE"]
+    return "\r\n".join(L) + "\r\n"
+
+
+def selftest_st() -> int:
+    bad = 0
+    want = {"lag": ("verdict LATG: a flat window, settled by 1200-1200 ns", "verdict B5: none of the actions"),
+            "now": ("verdict LATG: IMMEDIATE", "verdict B5: cleared by DRAIN,START")}
+    for model, (wl, wb) in want.items():
+        rep = latg_report(parse(plant_st(model))) + b5_report(parse(plant_st(model)))
+        for w in (wl, wb):
+            if not any(w in ln for ln in rep):
+                print("selftest /S %s: want %r in\n  %s" % (model, w, "\n  ".join(rep)))
+                bad += 1
+    print("selftest /S (LATG, B5): %s" % ("PASS" if not bad else "FAIL"))
+    return bad
+
+
 def selftest() -> int:
-    want = {"core": "CORE-SLIP4", "saturate": "SATURATE", "more": "MORE", "wrap": "WRAP"}
+    want = {"core": "CORE-SLIP4", "saturate": "SATURATE", "more": "MORE", "wrap": "WRAP", "xe10": "MORE"}
     bad = 0
     for model, verdict in want.items():
         cap = parse(plant(model))
         rep = report(cap)
         ovf = [ln for ln in rep if ln.startswith("  held=")]
         for d, ln in zip([d for d in DEPTHS for _ in (1, 2)], ovf):
-            exp = verdict if d else "FULL-HOLDS-32768"
-            if model == "wrap" and d == 0:
-                exp = "FULL-HOLDS-32768"
+            exp = verdict if d else "FULL-HOLDS-%d" % (32769 if model == "xe10" else FULL)
             got = ln.rsplit("-> ", 1)[1]
             if got != exp:
                 print("selftest %s d=%d: got %s want %s" % (model, d, got, exp))
@@ -823,6 +992,7 @@ def selftest() -> int:
         if not cap["done"]:
             bad += 1
     bad += selftest_new()
+    bad += selftest_st()
     print("selftest: %s" % ("PASS" if not bad else "FAIL"))
     return 1 if bad else 0
 

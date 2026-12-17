@@ -25,6 +25,8 @@ localparam S_XFER  = 3'd4;
 
 reg [2:0] state;
 reg inta_responded;
+reg       vec_load;
+reg [7:0] vec_q;
 
 wire inta_gate    = (state == S_IDLE) || (state == S_INTA2);
 wire inta_present = cpu_inta && inta_gate;
@@ -38,28 +40,37 @@ always @(posedge clk) begin
         cpu_inta_ready <= 1'b0;
         cpu_inta_din <= 32'h0;
         inta_responded <= 1'b0;
+        vec_load <= 1'b0;
+        vec_q <= 8'h0;
     end else begin
         pic_interrupt_done <= 1'b0;
         cpu_inta_ready <= 1'b0;
+        vec_load <= 1'b0;
+        if (vec_load) vec_q <= pic_interrupt_vector;
 
         cpu_intr <= pic_interrupt_do;
 
         case (state)
+            // 8086 mode: the 8259A sets ISR and resets IRR on the first INTA and drives the
+            // vector on the second (Intel 8259A data sheet, interrupt sequence). MAME
+            // pic8259.cpp:98-115 (`m_irr &= ~mask;`, `return m_current_level + m_base;`) and
+            // NP2kai io/pic.c:199-208 (`p->pi[0].isr |= bit;`) do both in one acknowledge.
             S_IDLE: begin
                 if (inta_arm) begin
+                    pic_interrupt_done <= 1'b1;
                     cpu_inta_din <= 32'h0;
                     cpu_inta_ready <= 1'b1;
                     state <= S_INTA1;
                 end
             end
 
-            S_INTA1: state <= S_INTA2;
+            S_INTA1: begin
+                vec_load <= 1'b1;
+                state <= S_INTA2;
+            end
 
             S_INTA2: begin
-                if (inta_arm) begin
-                    pic_interrupt_done <= 1'b1;
-                    state <= S_ACK;
-                end
+                if (inta_arm) state <= S_ACK;
             end
 
             S_ACK: begin
@@ -67,7 +78,7 @@ always @(posedge clk) begin
             end
 
             S_XFER: begin
-                cpu_inta_din <= {24'h0, pic_interrupt_vector};
+                cpu_inta_din <= {24'h0, vec_q};
                 cpu_inta_ready <= 1'b1;
                 state <= S_IDLE;
             end
@@ -91,6 +102,8 @@ end
         $error("pc9821_inta_bridge: the taken flag cleared while inta is still asserted - a held strobe would be answered twice (R5/R6)");
       if (ready_q && cpu_inta_ready)
         $error("pc9821_inta_bridge: cpu_inta_ready in two consecutive cycles - one INTA strobe answered twice (R8)");
+      if (vec_load && state != S_INTA2)
+        $error("pc9821_inta_bridge: the vector latch outside the first INTA's follow-on - the second INTA would hand a vector the first did not acknowledge (R8)");
       inta_arm_q <= inta_arm;
       ready_q    <= cpu_inta_ready;
     end

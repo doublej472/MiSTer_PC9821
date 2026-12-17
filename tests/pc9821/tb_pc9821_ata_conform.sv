@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// A conformance sweep of the PC-9821 ATA interface against NP2kai's cbus/ideio.c: the port register file (0x0430/0x0432/0x0433/0x0435 and the 0x064x/0x074x block), a PIO sector read and write, the status/error semantics (a command abort, an ERROR-register read, READ VERIFY) and the reset paths (software reset, DEVICE RESET, EXECUTE DEVICE DIAGNOSTIC, NOP) are each compared word for word with the reference, while the IDENTIFY words are asserted against the machine's capture with the PIO-only core's documented capability substitutions (docs/probes/IDE.TXT) for the same capacity. The NP2kai divergences Round 3 fixed are asserted; nine documented divergences (the measured 0x0430/0x074E/0x064C, the 0x0644/0x0646 post-reset default, the unmeasured 0x90 diagnostic interrupt, and the withdrawn multiple-mode words 47/59) print a WAIVED line, EXECUTE DEVICE DIAGNOSTIC's ERROR is asserted against the machine (0x01, docs/probes/IDE.TXT:342) where NP2kai's 0x81 disagrees, while DEVICE RESET is asserted against the MACHINE (status 0x51 / ERROR 0x04, docs/probes/IDE.TXT:343) where NP2kai's 0x01|0x80 disagrees, and so is the ERROR-register read, which keeps STATUS.ERR on the machine (IDE.TXT:343,349) where NP2kai's ideio_i642 clears it; a command abort and the refusal of a run past the image read the Xe10's STATUS 0x51 (docs/probes/XAUTO2-XE10-IDEKI.TXT EF_0M, docs/probes/XAUTO-XE10-IDEK.TXT SETMULT) where NP2kai's cmdabort answers 0x41. READ NATIVE MAX ADDRESS (0xF8) is asserted against the machine too: ABORTED with ERROR 0x04 and STATUS 0x51, Sector Count and Sector Number rewritten to 01/01 and the cylinder and drive/head kept, for both drive/head forms, as the Xe10's HPA-less drive answers (docs/probes/XE10Z-XE10.TXT:217-219) and the ATA spec requires of a device whose IDENTIFY word 82 has bit 10 clear, where NP2kai loads the sector count (FAIL-FIRST: the core answered 0x50 with the count). IDENTIFY PACKET DEVICE (0xA1) to the hard disk is asserted against the machine: ERROR 0x04, STATUS 0x51, SC/SN 01/01 and the cylinder and drive/head kept (docs/probes/XE10Y-XE10-K3M.TXT IDENT cmd=A1), where NP2kai's cmdabort answers 0x41; and IDENTIFY DEVICE reads Sector Count 00 while the page is presented and FF after it (K3M IDENT cmd=EC), where NP2kai leaves it alone.
+// A conformance sweep of the PC-9821 ATA interface against NP2kai's cbus/ideio.c: the port register file (0x0430/0x0432/0x0433/0x0435 and the 0x064x/0x074x block), a PIO sector read and write, the status/error semantics (a command abort, an ERROR-register read, READ VERIFY) and the reset paths (software reset, DEVICE RESET, EXECUTE DEVICE DIAGNOSTIC, NOP) are each compared word for word with the reference, while the IDENTIFY words are asserted against the machine's capture with the PIO-only core's documented capability substitutions (docs/probes/IDE.TXT) for the same capacity. The NP2kai divergences Round 3 fixed are asserted; eight documented divergences (the measured 0x0430/0x074E/0x064C, the 0x0644/0x0646 post-reset default, and the withdrawn multiple-mode words 47/59) print a WAIVED line, EXECUTE DEVICE DIAGNOSTIC's ERROR is asserted against the machine (0x01, docs/probes/IDE.TXT:342) where NP2kai's 0x81 disagrees and so is its interrupt (docs/probes/XAUTO-XE10-IDEK.TXT DIAG, IRR set after BSY clears) where NP2kai's 0x90 raises none, while DEVICE RESET is asserted against the MACHINE (status 0x51 / ERROR 0x04, docs/probes/IDE.TXT:343) where NP2kai's 0x01|0x80 disagrees, and so is the ERROR-register read, which keeps STATUS.ERR on the machine (IDE.TXT:343,349) where NP2kai's ideio_i642 clears it; a command abort and the refusal of a run past the image read the Xe10's STATUS 0x51 (docs/probes/XAUTO2-XE10-IDEKI.TXT EF_0M, docs/probes/XAUTO-XE10-IDEK.TXT SETMULT) where NP2kai's cmdabort answers 0x41. READ NATIVE MAX ADDRESS (0xF8) is asserted against the machine too: ABORTED with ERROR 0x04 and STATUS 0x51, Sector Count and Sector Number rewritten to 01/01 and the cylinder and drive/head kept, for both drive/head forms, as the Xe10's HPA-less drive answers (docs/probes/XE10Z-XE10.TXT:217-219) and the ATA spec requires of a device whose IDENTIFY word 82 has bit 10 clear, where NP2kai loads the sector count (FAIL-FIRST: the core answered 0x50 with the count). IDENTIFY PACKET DEVICE (0xA1) to the hard disk is asserted against the machine: ERROR 0x04, STATUS 0x51, SC/SN 01/01 and the cylinder and drive/head kept (docs/probes/XE10Y-XE10-K3M.TXT IDENT cmd=A1), where NP2kai's cmdabort answers 0x41; and IDENTIFY DEVICE reads Sector Count 00 while the page is presented and FF after it (K3M IDENT cmd=EC), where NP2kai leaves it alone.
 
 module tb_pc9821_ata_conform;
 
@@ -80,7 +80,8 @@ module tb_pc9821_ata_conform;
     end
   endtask
 
-  // reference split (the 0x90 interrupt), or a reference split the core answers with qemu. PRINT the bytes and
+  // A waived case prints the bytes and counts a waiver: a measured-probe override, an unmeasured reference split,
+  // or a split the core answers with qemu.
   task automatic waive(input [8*40-1:0] name, input [15:0] got, input [15:0] np2);
     begin
       cases = cases + 1;
@@ -211,6 +212,8 @@ module tb_pc9821_ata_conform;
     write_byte(16'h0432, 8'h00);
 
     // NP2kai devinit (cbus/ideio.c) leaves drv->device = IDETYPE_NONE when its sxsi is
+    // not READY, getidedrv() then returns NULL, and every task-file handler returns
+    // 0xff (ideio_i64e, ideio_i646).
     mounted = 0;
     repeat (8) @(posedge clk);
     read_byte(16'h064E, value); check("noimage_status", value, 8'hFF);
@@ -239,7 +242,7 @@ module tb_pc9821_ata_conform;
     read_byte(16'h064C, value); waive("reg_64c_reset_drivehead", value, 8'h00);
 
     // NP2kai ideio_i74e returns 0xc0 | (~hd & 0xf) << 2 | (drivesel == 0 ? 2 : 1), so a
-    // head of 0 reads 0xFE. qemu pc98_ide_drive_addr_read is the same formula. This core
+    // head of 0 reads 0xFE. qemu pc98_ide_drive_addr_read is the same formula.
     read_byte(16'h074E, value); waive("reg_74e_drive_addr_head0", value, 8'hFE);
     write_byte(16'h064C, 8'hA5);
     read_byte(16'h074E, value); waive("reg_74e_drive_addr_head5", value, 8'hEA);
@@ -281,7 +284,8 @@ module tb_pc9821_ata_conform;
     check("id_word_60_lba_capacity_low", idw[60], 16'd13600);
     check("id_word_64_pio_modes", idw[64], 16'h0003);
     check("id_word_80_ata_levels", idw[80], 16'h0000);
-    check("id_word_82_features", idw[82], 16'h4200);
+    // NOP only: DEVICE RESET (bit 9) clear as the machine's 0x7003 (docs/probes/IDE.TXT:72), which aborts 0x08 (:343).
+    check("id_word_82_features", idw[82], 16'h4000);
     check("id_word_93_hw_config", idw[93], 16'h4000);
 
     write_byte(16'h0644, 8'h01);
@@ -349,9 +353,9 @@ module tb_pc9821_ata_conform;
     read_byte(16'h074C, value); check("read_verify_status", value, 8'h50);
     read_byte(16'h0642, value); check("read_verify_error", value, 8'h00);
 
-    // NP2kai ideio_o74c on SRST assert sets status = 0 and error = 0 for both drives; it
-    // block transfer is still draining). The 0x00 is NP2kai's value: the machine's status
-    // DURING a held SRST is unmeasured. (qemu's ide_ctrl_write calls ide_bus_reset, which
+    // NP2kai ideio_o74c on SRST assert sets status = 0 and error = 0 for both drives and
+    // does not set BSY. The machine's status during a held SRST is unmeasured. (qemu's
+    // ide_ctrl_write calls ide_bus_reset, which leaves READY|SEEK and error 0.)
     write_byte(16'h074C, 8'h04);
     read_byte(16'h074C, value); check("srst_assert_status", value, 8'h00);
     write_byte(16'h074C, 8'h00);
@@ -375,21 +379,22 @@ module tb_pc9821_ata_conform;
     check("nop_irq", irq, 16'd0);
     read_byte(16'h0642, value); check("nop_error_unchanged", value, 8'h01);
 
-    // The machine's own DIAG section is the expected value here, not NP2kai: the probe
-    // (docs/probes/IDE.TXT:343, tools/hwprobe/ideprobe/ideprobe.s:826 (`/* DEVICE RESET */`)). NP2kai's
+    // The machine, not NP2kai: the probe polls 0x064E for !BSY and then reads 0x0642 -- status 0x51, ERROR 0x04
+    // (docs/probes/IDE.TXT:343, tools/hwprobe/ideprobe/ideprobe.s:1111 (`/* DEVICE RESET */`)).
     srst;
     read_byte(16'h064E, value);
     write_byte(16'h064E, 8'h08);
     read_byte(16'h074C, value); check_machine("device_reset_status", value, 8'h51);
     read_byte(16'h0642, value); check_machine("device_reset_error", value, 8'h04);
 
-    // NP2kai EXECUTE DEVICE DIAGNOSTIC (0x90) sets the same error signature and RETURNS
+    // NP2kai EXECUTE DEVICE DIAGNOSTIC (0x90) sets the same error signature and returns
+    // without setintr; the machine answers "after 0x90 status = 50 ;
     // after 0x90 ERROR(0642) = 01" (docs/probes/IDE.TXT:342), outranking NP2kai's 0x81.
     srst;
     read_byte(16'h064E, value);
     write_byte(16'h064E, 8'h90);
     read_byte(16'h074C, value); check("diagnostic_status", value, 8'h50);
-    waive("diagnostic_irq", {15'b0, irq}, 16'd0);
+    check_machine("diagnostic_irq", {15'b0, irq}, 16'd1);
     read_byte(16'h0642, value); check_machine("diagnostic_error", value, 8'h01);
 
     srst;
@@ -445,7 +450,9 @@ module tb_pc9821_ata_conform;
     check("eoi_write_count256_no_oor", oor_writes, 0);
 
     // ABORTED for both drive/head forms: the Xe10's drive answers F8 with ERROR 0x04 and
+    // STATUS 0x51 for dh=E0 and dh=A0 and Sector Count / Sector Number 01/01, Cylinder
     // Low/High and drive/head as they were (docs/probes/XE10Z-XE10.TXT:218-219 `NMX F8 dh=E0
+    // tmo=00 st0=50 err=04 sc_sn_cl_ch_dh= 01 01 09 00 E0  st=51`).
     // command. NP2kai instead loads the sector count (ideio.c:1162-1173). A distinct value is
     srst;
     read_byte(16'h064E, value);
@@ -482,8 +489,9 @@ module tb_pc9821_ata_conform;
     read_byte(16'h0644, value); check_machine("native_max_lba_sector_count", value, 8'h01);
 
     // The Xe10's drive aborts it with ERROR 0x04 and STATUS 0x51 and rewrites Sector Count and
-    // 5A/A5/3C/C3/A0 (docs/probes/XE10Y-XE10-K3M.TXT:43 `X K3M IDENT cmd=A1 bank=00
-    // NP2kai's cmdabort gives 0x41 with the task file untouched. FAIL-FIRST: the core answered
+    // Sector Number to 01/01, Cylinder Low/High and drive/head kept, from a preload of
+    // 5A/A5/3C/C3/A0 (docs/probes/XE10Y-XE10-K3M.TXT:43 `tf1=04.01.01.3C.C3.A0.51`).
+    // NP2kai's cmdabort gives 0x41 with the task file untouched.
     srst;
     read_byte(16'h064E, value);
     write_byte(16'h0644, 8'h5A);
@@ -502,8 +510,9 @@ module tb_pc9821_ata_conform;
     read_byte(16'h064E, value); check_machine("ident_packet_hdd_status_064e", value, 8'h51);
 
     // The Xe10's drive reads SC 00 while the page is presented and FF once it has been taken,
-    // Sector Number and the cylinder untouched (docs/probes/XE10Y-XE10-K3M.TXT:42 `X K3M IDENT
-    // tf2=00.FF.A5.3C.C3.A0.50.00.50`). NP2kai leaves the count alone (ideio_r16 counts down
+    // Sector Number and the cylinder untouched (docs/probes/XE10Y-XE10-K3M.TXT:42
+    // `tf2=00.FF.A5.3C.C3.A0.50.00.50`). NP2kai leaves the count alone (ideio_r16 counts down
+    // for the sector reads only).
     srst;
     read_byte(16'h064E, value);
     write_byte(16'h0644, 8'h5A);

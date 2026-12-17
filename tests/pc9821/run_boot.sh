@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The integrated boot tier: the diagnostic pack through the real CPU/memory/IO path.
 #
-#   bash tests/pc9821/run_boot.sh                 build and run (golden CYCLES used=1706091)
+#   bash tests/pc9821/run_boot.sh                 build and run (golden CYCLES used=1706055)
 #   bash tests/pc9821/run_boot.sh --compile-only  elaborate the tier only, no run
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -17,10 +17,10 @@ for arg in "$@"; do
   esac
 done
 
-./firmware/diagnostic/build.py \
+./tests/pc9821/diagnostic/build.py \
   --out "$BUILD/diagnostic_pack.bin" \
   --mem "$BUILD/diagnostic_pack.mem"
-for hex in ucode.hex pla_entry_rom.hex pla_group_entry.hex; do
+for hex in ucode.hex dispatch_op.hex dispatch_grp.hex; do
   ln -sfn "$ROOT/src/z486/$hex" "$BUILD/$hex"
 done
 
@@ -40,7 +40,7 @@ if [[ $COMPILE_ONLY == 1 ]]; then
 fi
 (cd "$BUILD" && timeout "${BENCH_TIMEOUT_INT:-300}" ./obj_boot/Vtb_pc9821_boot) | tee "$BOOT_LOG"
 
-if ! grep -qE '^CYCLES used=1706091 of 20000000 .*backend= *real timing$' "$BOOT_LOG"; then
-  echo "run_boot.sh: the boot did not report the required 'CYCLES used=1706091 ... backend=real timing' line" >&2
+if ! grep -qE '^CYCLES used=1706055 of 20000000 .*backend= *real timing$' "$BOOT_LOG"; then
+  echo "run_boot.sh: the boot did not report the required 'CYCLES used=1706055 ... backend=real timing' line" >&2
   exit 1
 fi

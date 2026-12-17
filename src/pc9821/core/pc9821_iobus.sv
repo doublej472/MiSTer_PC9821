@@ -108,7 +108,7 @@ module pc9821_iobus #(
     // The Speak Board is fitted instead of the -86: 0xA460 is not decoded (NP2kai
     // cbus/boardspb.c attaches no 0xA460 handler; io/iocore.c definp8 `return(0xff);`).
     input wire sound_spb,
-    // It is a MUTE, not an enable: SET silences the speaker, CLEAR lets the PIT's channel-2 square
+    // It is a MUTE, not an enable: SET silences the speaker, CLEAR lets the PIT's channel-1 square
     // wave through (NP2kai sound/beepc.c ANDs the PIT output with this bit). The firmware has the
     // same polarity -- the ITF unmutes before stage 0x1F and re-mutes after (BANK4@0x37F clears bit
     // 3, BANK4@0x3CB sets it).
@@ -398,7 +398,7 @@ module pc9821_iobus #(
   assign dbg_gate = {ide_rom_enable, rom_gate_ide, pci_d8_select[1:0]};
   assign d8_bank = pci_d8_select[1:0];
 
-  wire [109:0] hit;
+  wire [115:0] hit;
 
   // synthesis translate_off
 `ifdef VERILATOR
@@ -547,6 +547,7 @@ module pc9821_iobus #(
   wire hb_05 = (port_addr[15:8] == 8'h05);
   wire hb_06 = (port_addr[15:8] == 8'h06);
   wire hb_09 = (port_addr[15:8] == 8'h09);
+  wire hb_0B = (port_addr[15:8] == 8'h0B);
   wire hb_0E = (port_addr[15:8] == 8'h0E);
   wire hb_0F = (port_addr[15:8] == 8'h0F);
   wire hb_18 = (port_addr[15:8] == 8'h18);
@@ -567,6 +568,7 @@ module pc9821_iobus #(
   wire lb_0F = (port_addr[7:0] == 8'h0F);
   wire lb_10 = (port_addr[7:0] == 8'h10);
   wire lb_11 = (port_addr[7:0] == 8'h11);
+  wire lb_13 = (port_addr[7:0] == 8'h13);
   wire lb_19 = (port_addr[7:0] == 8'h19);
   wire lb_1B = (port_addr[7:0] == 8'h1B);
   wire lb_21 = (port_addr[7:0] == 8'h21);
@@ -673,13 +675,13 @@ module pc9821_iobus #(
   assign hit[HX_0094] = (hb_00 && lb_94);
   assign hit[HX_00A7] = (hb_00 && lb_A7);
   // The FDC's channel-group (2HD/2DD media) register at 0x00BE/0x00BF (NP2kai fdc_obe/fdc_ibe,
-  // io/fdc.c:1096-1114): same class as the 0x04BE RPM register above, routed to the same pc9821_fdc
+  // io/fdc.c:1182-1203): same class as the 0x04BE RPM register above, routed to the same pc9821_fdc
   // instance. NP2kai attaches the pair wide (its 0x0cff mask); the decode stays exact, aliases
   // unmeasured on this machine.
   assign hit[HX_00BE] = (hb_00 && lb_BE);
   assign hit[HX_00BF] = (hb_00 && lb_BF);
   // NP2kai binds the SAME handler table at 0x0090 and 0x00C8 with the 0x00f9 mask (fdc_bind,
-  // io/fdc.c:1162-1171), so (port >> 1) & 3 indexes the register in either bank; qemu-pc98's one
+  // io/fdc.c:1253-1258), so (port >> 1) & 3 indexes the register in either bank; qemu-pc98's one
   // FDCtrl has `case 0x90` and `case 0xc8` as adjacent arms of one switch
   // (hw/block/pc98-fdc.c:2808-2818) and registers DMA ch2 AND ch3 to the same transfer handler
   // (:2986-2987); MAME maps one upd765a_device at both windows (pc9821.cpp:725,732) under its own
@@ -700,6 +702,11 @@ module pc9821_iobus #(
   assign hit[HX_043B] = (hb_04 && lb_3B);
   assign hit[HX_043D] = (hb_04 && lb_3D);
   assign hit[HX_043F] = (hb_04 && lb_3F);
+  // The motherboard configurator (undoc98 io_mbcfg.txt), index 0x0411, data 0x0413.
+  assign hit[HX_0411] = (hb_04 && lb_11);
+  assign hit[HX_0413] = (hb_04 && lb_13);
+  // The OUT 5Fh wait setting (undoc98 io_tstmp.txt).
+  assign hit[HX_045F] = (hb_04 && lb_5F);
   assign hit[HX_0461] = (hb_04 && lb_61);
   assign hit[HX_0463] = (hb_04 && lb_63);
   assign hit[HX_04A0] = (hb_04 && lb_A0);
@@ -718,7 +725,7 @@ module pc9821_iobus #(
   assign hit[HX_04AD] = (hb_04 && lb_AD);
   assign hit[HX_04AE] = (hb_04 && lb_AE);
   assign hit[HX_04AF] = (hb_04 && lb_AF);
-  // The FDC's 1.44M/RPM register (NP2kai io/fdc.c:1117-1134, fdc_o4be/fdc_i4be; support144 = 1 on
+  // The FDC's 1.44M/RPM register (NP2kai io/fdc.c:1205-1222, fdc_o4be/fdc_i4be; support144 = 1 on
   // every PC-9821, so the Xe10's 1.44M FDD has it). NP2kai attaches 0x00BE wide (aliases unmeasured
   // on this machine, so the decode stays exact).
   assign hit[HX_04BE] = (hb_04 && lb_BE);
@@ -740,6 +747,11 @@ module pc9821_iobus #(
   assign hit[HX_09A0] = (hb_09 && lb_A0);
   assign hit[HX_09A8] = (hb_09 && lb_A8);
   assign hit[HX_09AE] = (hb_09 && lb_AE);
+  // The C-bus control on non-PCI machines (undoc98 io_mbcfg.txt): the index word at 0x0B00/0x0B01,
+  // data 0x0B02.
+  assign hit[HX_0B00] = (hb_0B && lb_00);
+  assign hit[HX_0B01] = (hb_0B && lb_01);
+  assign hit[HX_0B02] = (hb_0B && lb_02);
   assign hit[HX_0E00] = (hb_0E && lb_00);
   assign hit[HX_0E02] = (hb_0E && lb_02);
   assign hit[HX_0E05] = (hb_0E && lb_05);
@@ -795,21 +807,36 @@ module pc9821_iobus #(
   // and the put-back `W989 9892 F0 -> ... 9892=F8` (line 47) is ignored; 0x9894 the same (lines
   // 49-58), each port on its own.
   reg r9892_b3, r9894_b3;
+  // 0x0411 reads back the index written (docs/probes/XPORT-XE10-XPMB.TXT, 23 of 23 rows' `ix=`;
+  // `X XPMB AF i411=63,63` as found) and index 00 steps a four-read sequence (`X XPMB I00
+  // v=13,53,93,D3,13,53,93,D3`). No capture writes 0x0413, so its writes are dropped. Any 0x0411
+  // write restarts the sequence, the same index rewritten included (docs/probes/XUNI-XE10-XPMBPH.TXT:
+  // every K<k>A<t> and K<k>S<t> row reads `post=13,53,93,D3`).
+  reg [7:0]  mbcfg_idx;
+  reg        a460_b1;   // 0xA460 bit 1: stored and read back, no effect on the output (docs/probes/XAUD-XE10-decode.txt A460W: rb=42,43,40, every level 0.00 dB)
+  reg [1:0]  mbcfg_ph;
+  // 0x0B00 reads back the word written (docs/probes/XPORT-XE10-XPCB.TXT `X XPCB AF
+  // i0b00=0069,0069`, every row's `ix=`). No capture writes 0x0B02, so its writes are dropped.
+  reg [15:0] cbctl_idx;
+  // 0x0530/0x0531: twenty cells indexed by bits 7 and 3:0 of the 0x0530 latch (bits 6:4 are not
+  // decoded: 0x79 reads 0x09's byte and 0xF9 0x89's, docs/probes/XUNI-XE10-MEMRW.TXT). A cell
+  // reads its power-up byte until a guest write to it, then the byte written.
   reg [7:0] msw_addr;
-  reg       msw_79_written;
-  (* ramstyle = "M10K, no_rw_check" *) reg [7:0] msw_reg [0:255];
+  wire [4:0] msw_cell = {msw_addr[7], msw_addr[3:0]};
+  reg [31:0] msw_written;
+  (* ramstyle = "M10K, no_rw_check" *) reg [7:0] msw_reg [0:31];
   initial begin : msw_init
     integer j;
     msw_addr = 8'h00;
-    for (j = 0; j < 256; j = j + 1) msw_reg[j] = 8'h00;
-    msw_79_written = 1'b0;
+    for (j = 0; j < 32; j = j + 1) msw_reg[j] = 8'h00;
+    msw_written = 32'd0;
   end
 
   reg [7:0] msw_rdata;
   always @(posedge clk) begin
     if ((state == S_BYTE) && request_write && (hit[HX_0531]))
-      msw_reg[msw_addr] <= lane_wdata;
-    msw_rdata <= msw_reg[msw_addr];
+      msw_reg[msw_cell] <= lane_wdata;
+    msw_rdata <= msw_reg[msw_cell];
   end
 
   /* verilator lint_off PROCASSINIT */
@@ -818,7 +845,21 @@ module pc9821_iobus #(
   always @(posedge clk) begin
     if (reset) cfg_ram_mib_eff <= cfg_ram_mib;
   end
-  wire [7:0] msw_79_strap = (cfg_ram_mib_eff > 7'd2) ? ({1'b0, cfg_ram_mib_eff} - 8'd2) : 8'h00;
+  wire [7:0] msw_size = (cfg_ram_mib_eff > 7'd2) ? ({1'b0, cfg_ram_mib_eff} - 8'd2) : 8'h00;
+  // The power-up bytes a 32 MiB Xe10 reads (docs/probes/XUNI-XE10-MEMRW.TXT `0530=00`..`0530=89`):
+  // 0x89 is the size cell (1E at 32 MiB, docs/probes/MEMSW-XE10-MEMSW0.TXT:145-146, total - 2);
+  // the others are that machine's bytes at its one measured size.
+  function automatic [7:0] msw_seed(input [4:0] c, input [7:0] size);
+    case (c)
+      5'h00, 5'h01, 5'h08, 5'h09: msw_seed = 8'h10;
+      5'h02, 5'h03, 5'h04, 5'h05: msw_seed = 8'h20;
+      5'h06, 5'h07:               msw_seed = 8'h7E;
+      5'h10, 5'h18:               msw_seed = 8'h0E;
+      5'h11, 5'h12, 5'h13, 5'h14, 5'h15: msw_seed = 8'h1E;
+      5'h19:                      msw_seed = size;
+      default:                    msw_seed = 8'h00;
+    endcase
+  endfunction
 
   // 0x18F0/0x18F2: the pair the authentic ITF drives immediately before its stage-0x1B VRAM fill
   // and READS BACK at BANK4@0x054A6. THE INTERFACE IS FORCED BY THE FIRMWARE, NOT INVENTED: the
@@ -871,7 +912,7 @@ module pc9821_iobus #(
       .clk(clk), .reset(reset),
       .sel(dma_sel), .write(request_write), .idx(dma_idx), .din(lane_wdata),
       /* verilator lint_off PINCONNECTEMPTY */
-      .dout(), .dout_comb(dma_reg_dout),
+      .dout_comb(dma_reg_dout),
       /* verilator lint_on PINCONNECTEMPTY */
       // Channel 2 is the 2HD interface and channel 3 the 2DD one -- NP2kai FDC_DMACH2HD = 2 /
       // FDC_DMACH2DD = 3 (io/fdc.c:22-27), attached by the one fdc_reset and chosen per event by
@@ -1038,7 +1079,7 @@ module pc9821_iobus #(
   wire sdip_ctrl_port = (port_addr == 16'h8F1F);
 
   // ==================== THE OSD-OWNED SEED BYTE ==================== One bank-A byte of the image
-  // holds a SETUP item the OSD carries (docs/bios-setup.md, DIP switch 2): 0x871E bit 5, the memory
+  // holds a SETUP item the OSD carries (docs/dev/bios-setup.md, DIP switch 2): 0x871E bit 5, the memory
   // switch (1 = initialise, 0 = keep: SETUP writes the item there, BANK3@0x1581/@0x15F7, and NP2kai
   // io/dipsw.c makes the same bit its port-0x31 bit 4, `set = (value & 0x20) >> 1;`).
   function automatic [7:0] sdip_odd7(input [6:0] d);
@@ -1145,7 +1186,7 @@ module pc9821_iobus #(
   /* verilator lint_on UNUSEDSIGNAL */
 
   wire device_port = dev_bus_cs;
-  wire system_port = |hit[109:0] || sdip_data_port || sdip_ctrl_port || dma_port;
+  wire system_port = |hit[115:0] || sdip_data_port || sdip_ctrl_port || dma_port;
   assign device_io_addr = port_addr;
   assign device_io_din = lane_wdata;
   wire lane_wr_wait = device_port && request_write && device_wr_wait;
@@ -1155,7 +1196,7 @@ module pc9821_iobus #(
   // The unselected window is not decoded here at all, so it falls through to the open bus 0xFF and
   // its writes are dropped -- exactly NP2kai's gate, `if (((port >> 4) ^ fdc.chgreg) & 1) return
   // 0xff;` in fdc_i90/fdc_i92/fdc_i94 and the same test at the top of fdc_o92/fdc_o94
-  // (io/fdc.c:1040, 1050, 1068, 975, 996). qemu-pc98 does NOT gate (both windows route to one
+  // (io/fdc.c:1128, 1138, 1156, 1063, 1084). qemu-pc98 does NOT gate (both windows route to one
   // handler, hw/block/pc98-fdc.c:2808-2818) and MAME aliases with a TODO saying it should not
   // (pc9801.cpp:567-569, pc9801.h:162): the two are recorded as a dissent, and NP2kai's documented
   // behaviour is what is modelled.
@@ -1216,9 +1257,6 @@ module pc9821_iobus #(
       .ps2_mouse(ps2_mouse), .irq(mouse_irq)
   );
 
-  // The pack file IS the firmware set; the two ITFs read this byte's bit 5 differently - the Xe10
-  // tests bits 5 AND 6 together (BANK4@0xF8207: and al,0x60; xor al,0x60), the Xe tests BIT 5 ALONE
-  // (BANK4@0xF81DF: test al,0x20).
   function automatic [7:0] gdc_ff2_query(input [7:0] idx, input [10:0] s);
     reg [7:0] ret;
     begin
@@ -1249,6 +1287,46 @@ module pc9821_iobus #(
     end
   endfunction
 
+  // docs/probes/XPORT-XE10-XPMBS.TXT S01-SF0, one read per index 01-FF; the XPMB rows read the
+  // same values twice.
+  function automatic [7:0] mbcfg_table(input [7:0] ix);
+    case (ix)
+      8'h01, 8'h03, 8'h04, 8'h05, 8'h06,
+      8'h63, 8'h71, 8'h83, 8'h93:                mbcfg_table = 8'h00;
+      8'h21, 8'h31, 8'h61, 8'h81, 8'h82,
+      8'h91, 8'hA1, 8'hA2, 8'hB1, 8'hB2:         mbcfg_table = 8'h01;
+      8'h92:                                     mbcfg_table = 8'h02;
+      8'h32:                                     mbcfg_table = 8'h03;
+      default:                                   mbcfg_table = 8'hFF;
+    endcase
+  endfunction
+  // docs/probes/XPORT-XE10-XPCBS.TXT S00-SF0, one read per index 0000-00FF; no index above 00FF
+  // was read.
+  function automatic [7:0] cbctl_table(input [15:0] ix);
+    case (ix)
+      16'h0000, 16'h005C, 16'h00A0: cbctl_table = 8'hFC;
+      16'h0050, 16'h0058:           cbctl_table = 8'h70;
+      16'h0051:                     cbctl_table = 8'h71;
+      16'h0052:                     cbctl_table = 8'h72;
+      16'h0053:                     cbctl_table = 8'h7F;
+      16'h0054:                     cbctl_table = 8'h74;
+      16'h0055:                     cbctl_table = 8'h75;
+      16'h0057:                     cbctl_table = 8'h77;
+      16'h0059:                     cbctl_table = 8'h79;
+      16'h005A:                     cbctl_table = 8'h7A;
+      16'h005B:                     cbctl_table = 8'h7B;
+      16'h005D:                     cbctl_table = 8'h7D;
+      16'h005E:                     cbctl_table = 8'h7E;
+      16'h0068:                     cbctl_table = 8'h76;
+      16'h0069:                     cbctl_table = 8'hFD;
+      16'h00F1:                     cbctl_table = 8'hBF;
+      default:                      cbctl_table = 8'hFF;
+    endcase
+  endfunction
+
+  // The pack file IS the firmware set; the two ITFs read port 0xF0's bit 5 differently - the Xe10
+  // tests bits 5 AND 6 together (BANK4@0xF8207: and al,0x60; xor al,0x60), the Xe tests BIT 5 ALONE
+  // (BANK4@0xF81DF: test al,0x20).
   function automatic [7:0] machine_id_strap(input [3:0] set);
     case (set)
       4'd0:    machine_id_strap = 8'hA9;
@@ -1309,7 +1387,7 @@ module pc9821_iobus #(
       // (io/fdc.c:1265 `iocore_attachsysinpex(0x00be, 0x0cff, fdcibe, 1);`).
       hit[HX_00BF]: lane_rdata = 8'hFF;
       // 0x043B bit 2 round-trips the guest's own request bit (NP2kai echoes the live latch:
-      // necio_o043b stores `dat & 0x04` and necio_i043b returns it, io/necio.c:24-27) on the
+      // necio_o043b stores `dat & 0x04` and necio_i043b returns it, io/necio.c:15-23) on the
       // machine's measured base byte.
       hit[HX_043B]: lane_rdata = sys16m_en ? 8'hFB : 8'hFF;
       hit[HX_1E8E]: lane_rdata = {7'b1111_111, ide_ram_gate};
@@ -1322,7 +1400,7 @@ module pc9821_iobus #(
       // capture (PORTS.TXT `0044 81`), which NP2kai's 0x00 static disagrees with.
       hit[HX_0044]: lane_rdata = prt_i44_data;
       hit[HX_00F4]: lane_rdata = 8'hFC;
-      hit[HX_0134]: lane_rdata = 8'h0F;
+      hit[HX_0134]: lane_rdata = 8'h0F;   // docs/probes/PORTS.TXT:215 `013440F`
       hit[HX_0434]: lane_rdata = 8'hBE;
       hit[HX_053E]: lane_rdata = 8'hFC;
       // 0xF6 reads the machine's constant 0x5E, released OR masked: a20map masks with `out
@@ -1336,7 +1414,7 @@ module pc9821_iobus #(
                                  | {1'b0, !ide_unit2_present, 6'b000000};
       hit[HX_00F1]: lane_rdata = 8'hFF;
       // 0xF2 tracks the A20 state: NP2kai's cpuio_if2 returns 0xFF - bit20(CPU_ADRSMASK)
-      // (io/cpuio.c:71-78), i.e.
+      // (io/cpuio.c:71-78).
       hit[HX_00F2]: lane_rdata = a20_enable ? 8'hFE : 8'hFF;
       // Measured on a PC-9821Xe10 (tools/hwprobe): DIP switch 2 reads 0xF3, i.e. bit 7 SET, which
       // is the BIOS's 2.5 MHz GDC clock (BIOS.ROM@0xFD93C).
@@ -1370,6 +1448,13 @@ module pc9821_iobus #(
       hit[HX_0463]: lane_rdata = win1_sel | 8'h01;
       hit[HX_063D]: lane_rdata = 8'hEC;
       hit[HX_063E]: lane_rdata = 8'hFE;
+      hit[HX_0411]: lane_rdata = mbcfg_idx;
+      hit[HX_0413]: lane_rdata = (mbcfg_idx == 8'h00) ? {mbcfg_ph, 6'h13} : mbcfg_table(mbcfg_idx);
+      // docs/probes/XPORT-XE10-XP45F.TXT `X XP45F RD port=045F v=6F,6F,6F,6F`; never written there.
+      hit[HX_045F]: lane_rdata = 8'h6F;
+      hit[HX_0B00]: lane_rdata = cbctl_idx[7:0];
+      hit[HX_0B01]: lane_rdata = cbctl_idx[15:8];
+      hit[HX_0B02]: lane_rdata = cbctl_table(cbctl_idx);
       hit[HX_063F]: lane_rdata = config_63f;
       hit[HX_0534]: lane_rdata = cpu_mode_strap;
       hit[HX_053D]: lane_rdata = {3'b000, rom_gate_ide, 2'b11, bios_ram_gate, 1'b1};
@@ -1388,11 +1473,11 @@ module pc9821_iobus #(
       // POST drives it as a byte port three times in BANK4 (0xFC103, 0xFC2F7, 0xFC2FB), so it is
       // real traffic.
       hit[HX_00A7]: lane_rdata = 8'hFF;
-      // The DMA extended bank registers (QEMU hw/dma/pc98-dma.c marks them write-only; NP2kai
-      // attaches output handlers only), the 0x0E00/0x0E02 word pair and 0x0E0F, and the
-      // accelerator's 0xFAA/0xFAB index/data pair with its 0xFAC relay latch have NO readable state
-      // in any reference and no machine measurement, so they have no read arm and fall through to
-      // the open bus below.
+      // The DMA extended bank registers read 70 each as found on the Xe10
+      // (docs/probes/XAUTO2-XE10-DMAK.TXT:31 PORTS); no capture reads one after a write.
+      hit[HX_0E05], hit[HX_0E07], hit[HX_0E09], hit[HX_0E0B]: lane_rdata = 8'h70;
+      // The 0x0E00/0x0E02 pair, 0x0E0F and the accelerator's 0xFAA/0xFAB index/data pair with its
+      // 0xFAC relay latch have NO readable state in any reference and no measurement: open bus.
       hit[HX_04A0], hit[HX_04A1], hit[HX_04A2], hit[HX_04A3],
       hit[HX_04A4], hit[HX_04A5], hit[HX_04A6], hit[HX_04A7],
       hit[HX_04A8], hit[HX_04A9], hit[HX_04AA], hit[HX_04AB],
@@ -1400,9 +1485,9 @@ module pc9821_iobus #(
       hit[HX_18F0], hit[HX_18F1]: lane_rdata = unk_sel;
       hit[HX_18F2], hit[HX_18F3]: lane_rdata = unk_rdata;
       hit[HX_0530]: lane_rdata = msw_addr;
-      hit[HX_0531]: lane_rdata = (cfg_seed_en && (msw_addr == 8'h79) && !msw_79_written)
-                             ? msw_79_strap : msw_rdata;
-      hit[HX_A460]: lane_rdata = sound_spb ? 8'hFF : (8'h40 | {7'b0, sound_extend});
+      hit[HX_0531]: lane_rdata = (cfg_seed_en && !msw_written[msw_cell])
+                             ? msw_seed(msw_cell, msw_size) : msw_rdata;
+      hit[HX_A460]: lane_rdata = sound_spb ? 8'hFF : {6'b010000, a460_b1, sound_extend};
       default:  lane_rdata = sdip_data_port ? sdip_read_byte : 8'hFF;
     endcase
   end
@@ -1467,7 +1552,7 @@ module pc9821_iobus #(
       prt_select_busy  <= 1'b0;
       // On the PC-98 the gate clears physical bit 20 (the Xe10's A20MAP verdict BIT20-ONLY,
       // docs/probes/A20MAP-XE10.TXT; NP2kai and QEMU model it as a 1 MiB wrap) and power-on leaves
-      // it closed: NP2kai's CPU reset sets CPU_ADRSMASK = 0x000fffff (i386c/ia32/interface.c:87)
+      // it closed: NP2kai's CPU reset sets CPU_ADRSMASK = 0x000fffff (i386c/ia32/interface.c:88)
       // and QEMU's PC-98 CPU resets a20_mask to 0xfffff (target/i386/cpu.c:9421, the pc98-a20-mask
       // property).
       a20_enable <= 1'b0;
@@ -1492,14 +1577,18 @@ module pc9821_iobus #(
       border_6c  <= 4'h0;  // 00 as found (KIT1-XE10-CFGWR.TXT:8 `was=00`)
       r9892_b3   <= 1'b0;  // F0 as found (KIT2-XE10-RISKY-989.TXT:6,8)
       r9894_b3   <= 1'b0;
+      mbcfg_idx  <= 8'h63;     // XPORT-XE10-XPMB.TXT `i411=63,63` as found
+      mbcfg_ph   <= 2'd0;      // XPORT-XE10-XPMB.TXT I00's first read 13
+      cbctl_idx  <= 16'h0069;  // XPORT-XE10-XPCB.TXT `i0b00=0069,0069` as found
       // The -86 extension bank is closed out of reset: 0x18C/0x18E answer 0xFF until a 0xA460 bit-0
       // write opens it (NP2kai).
       sound_extend <= 1'b0;
+      a460_b1      <= 1'b0;
       win0_sel   <= 8'h08;
       win0_sel_moved <= 1'b0;
       win1_sel   <= 8'h0A;  // QEMU win_map[1] resets to 0x0a; measured 0x0B
       itf_stage  <= 8'h00;
-      // Power-up values are NP2kai's egc_reset() (mem/memegc.c:69-80): access 0xFFF0 (all four
+      // Power-up values are NP2kai's egc_reset() (io/egc.c:118-125): access 0xFFF0 (all four
       // planes enabled -- the field is active low), fgbg 0x00FF (read plane B, no colour-register
       // pattern select, so the mask register IS writable), mask 0xFFFF, leng 0x000F, ope/fg/bg/sft
       // 0.
@@ -1746,7 +1835,7 @@ module pc9821_iobus #(
               hit[HX_18F0]: begin unk_sel <= lane_wdata; unk_ptr <= 6'd0; end
               hit[HX_18F2], hit[HX_18F3]: ;
               hit[HX_0530]: msw_addr <= lane_wdata;
-              hit[HX_0531]: if (msw_addr == 8'h79) msw_79_written <= 1'b1;
+              hit[HX_0531]: msw_written[msw_cell] <= 1'b1;
               hit[HX_0610]: itf_stage  <= lane_wdata;
               hit[HX_0436]: config_436 <= lane_wdata;
               hit[HX_0439]: config_439 <= lane_wdata;
@@ -1758,7 +1847,14 @@ module pc9821_iobus #(
               hit[HX_0463]: win1_sel   <= lane_wdata;
               hit[HX_0149]: latch_149  <= lane_wdata;
               hit[HX_006C]: border_6c  <= lane_wdata[7:4];
-              hit[HX_A460]: if (!sound_spb) sound_extend <= lane_wdata[0];
+              hit[HX_0411]: begin
+                mbcfg_idx <= lane_wdata;
+                mbcfg_ph  <= 2'd0;
+              end
+              hit[HX_0B00]: cbctl_idx[7:0]  <= lane_wdata;
+              hit[HX_0B01]: cbctl_idx[15:8] <= lane_wdata;
+              hit[HX_0413], hit[HX_045F], hit[HX_0B02]: ;
+              hit[HX_A460]: if (!sound_spb) {a460_b1, sound_extend} <= lane_wdata[1:0];
               hit[HX_0534]: if (lane_wdata[0]) begin
                 cpu_reset_req   <= 1'b1;
                 a20_enable      <= 1'b0;
@@ -1790,6 +1886,7 @@ module pc9821_iobus #(
             // dmac_i11, io/dmac.c:290-295) and 0x42 consumes its one-shot SELECT-BUSY (prt_i42,
             // io/printif.c:83-112).
             if (hit[HX_0042]) prt_select_busy <= 1'b0;
+            if (hit[HX_0413] && (mbcfg_idx == 8'h00)) mbcfg_ph <= mbcfg_ph + 2'd1;
           end
           state <= flush_required ? S_FLUSH :
                    (last_lane ? S_REPLY : S_BYTE);

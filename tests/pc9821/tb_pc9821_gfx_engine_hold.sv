@@ -195,7 +195,8 @@ module tb_pc9821_gfx_engine_hold;
       max_hold[5] = 6;
       max_hold[6] = 12;
       max_hold[7] = 12;
-      // Machine read cost: docs/probes/GFX2-rerun.TXT EGC3100SP, 975 ns per 16-bit unit.
+      // docs/probes/GFX2-rerun.TXT EGC3100SP: 975 ns per row, gross (an EGC read, an EGC store and the loop
+      // shell), tools/hwprobe/gfxbenc2/gfxbenc2_decode.py:206 `the EGC and text rows are gross-only`.
       max_hold[8] = 20;
     end
   endtask

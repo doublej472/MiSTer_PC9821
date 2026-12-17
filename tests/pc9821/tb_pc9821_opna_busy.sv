@@ -1,8 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_OPNA_BUSY:
-// TB_PC9821_OPNA_BUSY: the OPNA status BUSY bit (0x188 bit 7) after every write class the real Xe10 capture times (docs/probes/XE10T-XE10.TXT /OPNA: the address write, FM data 0x30/0x40/0xA0/0xB0, SSG 0x08, rhythm 0x11, ADPCM-B 0x00 through 0x18C/0x18E) reads CLEAR at the first status read after the write, through the real I/O bus and the real board glue: 32 trials per row, each run as the probe's opna_trial (wait clear, select, wait clear, write, poll 0x188 and count), give min and median 1 poll on every row and a max no higher than the capture's (29 polls on the FM and SSG rows, 1 on the address, rhythm and ADPCM-B rows), where the core used to hold BUSY 25-29 us after FM, SSG and rhythm writes; every write of the run still reaches the chip but the row's 32 rhythm data writes, made like the probe's with 0xA460 bit 0 clear, which the board drops (docs/probes/PCMVOL3-XE10.TXT: the snare silent until 0xA460 <- 01).
+// TB_PC9821_OPNA_BUSY: the OPNA status BUSY bit (0x188 bit 7) after every write class the real Xe10 captures time reads CLEAR at the first status read after the write, through the real I/O bus and the real board glue: the /OPNA rows (docs/probes/XE10T-XE10.TXT: the address write, FM data 0x30/0x40/0xA0/0xB0, SSG 0x08, rhythm 0x11 and ADPCM-B 0x00 through 0x18C/0x18E, the last two made as the probe made them, with 0xA460 bit 0 clear) and the /OPNA2 rows made with the extension open (docs/probes/XE10T-XE10-OPNA2.TXT: rhythm 0x11 and ADPCM-B 0x00 through 0x18C/0x18E); 32 trials per row, each run as the probe's opna_trial (wait clear, select, wait clear, write, poll 0x188 and count), give min and median 1 poll on every row and a max no higher than the capture's (29 polls on the FM, SSG and open-extension rows, 1 on the address row and the two closed-extension rows); every write of the run reaches the chip but those the board drops with 0xA460 bit 0 clear: the 32 rhythm data writes (docs/probes/RHYEN-XE10.TXT b_pan: a pan written closed is lost after reopening) and the 32 ADPCM-B select and data pairs (NP2kai cbus/board86.c opna_o18c/opna_o18e write only `if (g_opna[0].s.extend)`).
 
 module tb_pc9821_opna_busy;
 
@@ -209,10 +208,13 @@ module tb_pc9821_opna_busy;
 
   integer guest_writes = 0;
   integer chip_writes  = 0;
-  // The rhythm data writes made with 0xA460 bit 0 clear, as the probe makes BUSY_RHY11 (XE10T
-  // sec_dev.inc sec_opna writes no 0xA460): the board drops them (docs/probes/PCMVOL3-XE10.TXT,
-  // the snare silent until 0xA460 <- 01; docs/probes/RHYEN-XE10.TXT b_pan, b_tl).
+  // The writes made with 0xA460 bit 0 clear, as the probe makes BUSY_RHY11 and BUSY_ADPCMB00
+  // (XE10T sec_dev.inc sec_opna writes no 0xA460; every Xe10 capture that logs it reads a460=40
+  // at the DOS prompt, docs/probes/KIT2-XE10-OPNA4.TXT:25): the board drops the rhythm data
+  // write (docs/probes/RHYEN-XE10.TXT b_pan, b_tl) and both bytes of the extended pair (NP2kai
+  // cbus/board86.c opna_o18c/opna_o18e: `if (g_opna[0].s.extend)`).
   integer rhy_closed   = 0;
+  integer ext_closed   = 0;
   always @(posedge clk)
     if (!reset && sound.u_opna.u_jt08.u_jt12.u_mmr.write) chip_writes = chip_writes + 1;
 
@@ -226,6 +228,7 @@ module tb_pc9821_opna_busy;
         opna_wait;
         write_byte(aport + 16'd2, data); guest_writes = guest_writes + 1;
         if (aport == 16'h0188 && regi[7:4] == 4'h1 && !sound_extend) rhy_closed = rhy_closed + 1;
+        if (aport == 16'h018C && !sound_extend) ext_closed = ext_closed + 2;
       end else begin
         write_byte(aport, regi); guest_writes = guest_writes + 1;
       end
@@ -273,10 +276,16 @@ module tb_pc9821_opna_busy;
     row("BUSY_FMA0",     16'h0188, 8'hA0, 8'h00, 1'b1, 29);
     row("BUSY_FMB0",     16'h0188, 8'hB0, 8'h00, 1'b1, 29);
     row("BUSY_SSG08",    16'h0188, 8'h08, 8'h00, 1'b1, 29);
+    if (sound_extend !== 1'b0) fail("the extended pair is open at reset");
     row("BUSY_RHY11",    16'h0188, 8'h11, 8'h00, 1'b1, 1);
+    row("BUSY_ADPCMB00", 16'h018C, 8'h00, 8'h00, 1'b1, 1);
+    // The /OPNA2 rows, made with the extension open (docs/probes/XE10T-XE10-OPNA2.TXT:348
+    // `T OPNA2 BUSY_RHY11 trials=128 busy_pit=10/11/73 polls=1/1/29`, :383
+    // `T OPNA2 BUSY_ADB100 trials=128 busy_pit=10/11/73 polls=1/1/29`).
     write_byte(16'hA460, 8'h01);
     if (sound_extend !== 1'b1) fail("0xA460 bit 0 did not open the extended pair");
-    row("BUSY_ADPCMB00", 16'h018C, 8'h00, 8'h00, 1'b1, 1);
+    row("BUSY_RHY11_O",  16'h0188, 8'h11, 8'h00, 1'b1, 29);
+    row("BUSY_ADB100",   16'h018C, 8'h00, 8'h00, 1'b1, 29);
     write_byte(16'hA460, 8'h00);
 
     begin : drain
@@ -287,13 +296,13 @@ module tb_pc9821_opna_busy;
       end
     end
     if (rhy_closed != 32) fail($sformatf("%0d rhythm writes with the extension closed, the row makes 32", rhy_closed));
-    // Closing the extension writes nothing to the chip (docs/probes/RHYEN-XE10.TXT d_close).
-    if (chip_writes != guest_writes - rhy_closed)
-      fail($sformatf("the chip took %0d writes, the guest made %0d (-%0d rhythm with the extension closed)",
-                     chip_writes, guest_writes, rhy_closed));
+    if (ext_closed != 64) fail($sformatf("%0d extended-pair writes with the extension closed, the row makes 64", ext_closed));
+    if (chip_writes != guest_writes - rhy_closed - ext_closed)
+      fail($sformatf("the chip took %0d writes, the guest made %0d (-%0d rhythm, -%0d extended pair with the extension closed)",
+                     chip_writes, guest_writes, rhy_closed, ext_closed));
     else
-      $display("  every write reached the chip: %0d guest - %0d rhythm with the extension closed",
-               guest_writes, rhy_closed);
+      $display("  every write reached the chip: %0d guest - %0d rhythm - %0d extended pair with the extension closed",
+               guest_writes, rhy_closed, ext_closed);
 
   // ==== VERDICT ====
     if (errors == 0) begin

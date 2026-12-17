@@ -1,0 +1,170 @@
+# xauto_audio.py <recording> XAUD-CORE-batch1-{FRESH1,FRESH2,SSGLAW,A460,HF,PRESC,HEADRM1,HEADRM2}.TXT
+# recording: the core (batch1 seed 4 build) over HDMI, 48000 Hz stereo 16-bit; XE10B before the A460 marker-label fix (the decoder reads its mislabelled A460 rows)
+# docs/probes/core/XAUD-CORE-batch1-FRESH1.TXT: args=/FRESH /MARK=30 /LEAVE /O FRESH1.TXT
+LEAVE a466=A8 r07was=00 r07=38
+# alignment: id 30 at 0:00:28.724, recorder -10331 ppm
+FRESH STATE f_st188=03 f_a460=40 f_a466=40 f_a468=00 f_a46a=B2 f_ssg=0000000000000000000000000000FFFF
+FRESH REGS r06=00 r07=00
+FRESH R7 fund=-52.74 band=-44.80 (re S7T) S7N_fund=-1.81 S7N_band=2.75 class=silent
+FRESH PAF db=-65.562 (re PA0) PA8=-19.125 floor=5.88 PA0_spread=4.600 class=A8
+# docs/probes/core/XAUD-CORE-batch1-FRESH2.TXT: args=/FRESH /MARK=31 /O FRESH2.TXT
+# alignment: id 31 at 0:00:55.686, recorder +94 ppm
+FRESH STATE f_st188=03 f_a460=40 f_a466=40 f_a468=00 f_a46a=B2 f_ssg=0000000000000000000000000000FFFF
+FRESH REGS r06=00 r07=00
+FRESH R7 fund=-106.13 band=-13.09 (re S7T) S7N_fund=-5.99 S7N_band=51.51 class=silent
+FRESH PAF db=-15.235 (re PA0) PA8=-15.235 floor=-124.48 PA0_spread=0.000 class=A8
+# docs/probes/core/XAUD-CORE-batch1-SSGLAW.TXT: args=/SSGLAW /MARK=32 /O SSGLAW.TXT
+# alignment: id 32 at 0:01:10.958, recorder +11 ppm
+SSGLAW REF n=5 spread=0.000
+SSGLAW A15.1 L=-9.66 R=-9.66 re_ref=-9.664 floor=-87.51
+SSGLAW A14.1 L=-12.13 R=-12.13 re_ref=-12.126 floor=-92.51
+SSGLAW A13.1 L=-15.34 R=-15.34 re_ref=-15.339 floor=-92.08
+SSGLAW A12.1 L=-17.73 R=-17.73 re_ref=-17.731 floor=-96.95
+SSGLAW A11.1 L=-21.13 R=-21.13 re_ref=-21.132 floor=-98.16
+SSGLAW A10.1 L=-23.61 R=-23.61 re_ref=-23.606 floor=-93.99
+SSGLAW A09.1 L=-26.82 R=-26.82 re_ref=-26.817 floor=-103.79
+SSGLAW A08.1 L=-29.28 R=-29.28 re_ref=-29.275 floor=-97.40
+SSGLAW A07.1 L=-32.69 R=-32.70 re_ref=-32.695 floor=-105.39
+SSGLAW A06.1 L=-35.01 R=-35.01 re_ref=-35.006 floor=-110.57
+SSGLAW A05.1 L=-38.14 R=-38.13 re_ref=-38.135 floor=-101.31
+SSGLAW A04.1 L=-41.12 R=-41.12 re_ref=-41.118 floor=-98.84
+SSGLAW A03.1 L=-44.41 R=-44.41 re_ref=-44.406 floor=-100.08
+SSGLAW A02.1 L=-47.98 R=-47.99 re_ref=-47.986 floor=-115.18
+SSGLAW A01.1 L=-50.23 R=-50.24 re_ref=-50.233 floor=-103.55
+SSGLAW A00.1 L=-130.37 R=-123.00 re_ref=-126.685 floor=-110.41
+SSGLAW A00.2 L=-93.29 R=-118.53 re_ref=-105.908 floor=-106.07
+SSGLAW A01.2 L=-50.21 R=-50.20 re_ref=-50.204 floor=-107.17
+SSGLAW A02.2 L=-48.00 R=-48.00 re_ref=-47.996 floor=-108.90
+SSGLAW A03.2 L=-44.41 R=-44.41 re_ref=-44.407 floor=-104.53
+SSGLAW A04.2 L=-41.12 R=-41.11 re_ref=-41.116 floor=-99.05
+SSGLAW A05.2 L=-38.13 R=-38.13 re_ref=-38.130 floor=-110.67
+SSGLAW A06.2 L=-35.01 R=-35.01 re_ref=-35.007 floor=-102.02
+SSGLAW A07.2 L=-32.70 R=-32.70 re_ref=-32.698 floor=-104.19
+SSGLAW A08.2 L=-29.28 R=-29.27 re_ref=-29.274 floor=-97.61
+SSGLAW A09.2 L=-26.82 R=-26.82 re_ref=-26.817 floor=-98.48
+SSGLAW A10.2 L=-23.61 R=-23.61 re_ref=-23.606 floor=-93.35
+SSGLAW A11.2 L=-21.13 R=-21.13 re_ref=-21.133 floor=-97.00
+SSGLAW A12.2 L=-17.73 R=-17.73 re_ref=-17.731 floor=-98.45
+SSGLAW A13.2 L=-15.34 R=-15.34 re_ref=-15.339 floor=-95.24
+SSGLAW A14.2 L=-12.13 R=-12.13 re_ref=-12.126 floor=-94.22
+SSGLAW A15.2 L=-9.66 R=-9.66 re_ref=-9.662 floor=-87.31
+SSGLAW A15.3 L=-9.66 R=-9.66 re_ref=-9.662 floor=-87.82
+SSGLAW B15.1 L=-9.66 R=-9.66 re_ref=-9.662 floor=-87.83
+SSGLAW C15.1 L=-9.66 R=-9.66 re_ref=-9.662 floor=-87.80
+SSGLAW A15.4 L=-9.66 R=-9.66 re_ref=-9.662 floor=-88.28
+SSGLAW B15.2 L=-9.66 R=-9.66 re_ref=-9.662 floor=-87.80
+SSGLAW C15.2 L=-9.66 R=-9.66 re_ref=-9.662 floor=-87.89
+SSGLAW A15.5 L=-9.66 R=-9.66 re_ref=-9.662 floor=-87.42
+SSGLAW B15.3 L=-9.66 R=-9.66 re_ref=-9.662 floor=-87.33
+SSGLAW C15.3 L=-9.66 R=-9.66 re_ref=-9.662 floor=-87.92
+SSGLAW A15.6 L=-9.66 R=-9.66 re_ref=-9.662 floor=-87.51
+SSGLAW A08.3 L=-29.27 R=-29.27 re_ref=-29.274 floor=-97.14
+SSGLAW A02.3 L=-47.96 R=-47.96 re_ref=-47.965 floor=-111.41
+SSGLAW A12.3 L=-17.73 R=-17.73 re_ref=-17.731 floor=-97.36
+SSGLAW A01.3 L=-50.31 R=-50.31 re_ref=-50.307 floor=-106.40
+SSGLAW A04.3 L=-41.11 R=-41.11 re_ref=-41.114 floor=-104.50
+SSGLAW A15 re_ref=-9.662 floor=-97.61 (the law below is dB re A15, mean +- sd of the repeats)
+SSGLAW LAW15 n=6 db=0.000 sd=0.001 margin=88.0
+SSGLAW LAW14 n=2 db=-2.463 sd=0.000 margin=85.5
+SSGLAW LAW13 n=2 db=-5.677 sd=0.000 margin=82.3
+SSGLAW LAW12 n=3 db=-8.069 sd=0.000 margin=79.9
+SSGLAW LAW11 n=2 db=-11.470 sd=0.000 margin=76.5
+SSGLAW LAW10 n=2 db=-13.944 sd=0.000 margin=74.0
+SSGLAW LAW09 n=2 db=-17.155 sd=0.000 margin=70.8
+SSGLAW LAW08 n=3 db=-19.613 sd=0.001 margin=68.3
+SSGLAW LAW07 n=2 db=-23.034 sd=0.002 margin=64.9
+SSGLAW LAW06 n=2 db=-25.344 sd=0.000 margin=62.6
+SSGLAW LAW05 n=2 db=-28.470 sd=0.004 margin=59.5
+SSGLAW LAW04 n=3 db=-31.453 sd=0.002 margin=56.5
+SSGLAW LAW03 n=2 db=-34.744 sd=0.000 margin=53.2
+SSGLAW LAW02 n=3 db=-38.320 sd=0.016 margin=49.6
+SSGLAW LAW01 n=3 db=-40.586 sd=0.053 margin=47.4
+SSGLAW LAW00 n=2 db=-106.634 sd=14.691 margin=-18.7
+SSGLAW BALB n=3 db=0.000 sd=0.000
+SSGLAW BALC n=3 db=0.000 sd=0.000
+# docs/probes/core/XAUD-CORE-batch1-A460.TXT: args=/A460 /MARK=33 /O A460.TXT
+# alignment: id 33 at 0:02:33.958, recorder +11 ppm
+A460 A460C t=1291874: m3/m4 read from the mislabelled row (XE10B before the lv_mkn fix: m3 printed as m4, m4 under a garbage key)
+A460 A460C.1 rb=- fm=-0.00/-0.00/-0.00 ssg=-0.00/0.00/0.00 pcm=0.00/-0.00/0.00
+A460 A460W t=2612881: m3/m4 read from the mislabelled row (XE10B before the lv_mkn fix: m3 printed as m4, m4 under a garbage key)
+A460 A460W.1 rb=40,41,40 fm=-0.00/-0.00/0.00 ssg=0.00/0.00/0.00 pcm=0.00/-0.00/0.00
+A460 A460W t=3933887: m3/m4 read from the mislabelled row (XE10B before the lv_mkn fix: m3 printed as m4, m4 under a garbage key)
+A460 A460W.2 rb=40,41,40 fm=-0.00/-0.00/-0.00 ssg=-0.00/0.00/0.00 pcm=0.00/0.00/-0.00
+A460 A460C t=5254893: m3/m4 read from the mislabelled row (XE10B before the lv_mkn fix: m3 printed as m4, m4 under a garbage key)
+A460 A460C.2 rb=- fm=-0.00/-0.00/-0.00 ssg=-0.00/-0.00/-0.00 pcm=0.00/0.00/0.00
+A460 A460W t=6575900: m3/m4 read from the mislabelled row (XE10B before the lv_mkn fix: m3 printed as m4, m4 under a garbage key)
+A460 A460W.3 rb=40,41,40 fm=-0.00/-0.00/-0.00 ssg=0.00/0.00/0.00 pcm=-0.00/-0.00/-0.00
+A460 A460C t=7896906: m3/m4 read from the mislabelled row (XE10B before the lv_mkn fix: m3 printed as m4, m4 under a garbage key)
+A460 A460C.3 rb=- fm=-0.00/-0.00/-0.00 ssg=0.00/-0.00/0.00 pcm=-0.00/0.00/0.00
+A460 FM W=-0.00/-0.00/-0.00 C=-0.00/-0.00/-0.00 verdict=02:kept,03:kept,AF:kept
+A460 SSG W=0.00/0.00/0.00 C=-0.00/0.00/0.00 verdict=02:kept,03:kept,AF:kept
+A460 PCM W=-0.00/0.00/-0.00 C=0.00/0.00/0.00 verdict=02:kept,03:kept,AF:kept
+# docs/probes/core/XAUD-CORE-batch1-HF.TXT: args=/HF /MARK=34 /O HF.TXT
+# alignment: id 34 at 0:03:17.964, recorder +20 ppm
+HF FM01K f=1000.4 db=0.000 sd=0.000 n=2 re=FM01K
+HF FM05K f=5000.3 db=-0.234 sd=0.000 n=2 re=FM01K
+HF FM08K f=8003.1 db=-0.648 sd=0.000 n=2 re=FM01K
+HF FM10K f=10000.5 db=-1.088 sd=0.000 n=2 re=FM01K
+HF FM12K f=12004.7 db=-1.737 sd=0.000 n=2 re=FM01K
+HF FM14K f=14005.5 db=-2.706 sd=0.000 n=2 re=FM01K
+HF FM16K f=16006.2 db=-4.166 sd=0.000 n=2 re=FM01K
+HF FM18K f=17996.9 db=-6.304 sd=0.000 n=2 re=FM01K
+HF FM20K f=20001.0 db=-9.423 sd=0.000 n=2 re=FM01K
+HF P0S04 f=689.1 db=0.000 sd=0.000 n=2 re=P0S04
+HF P0S10 f=2756.2 db=-0.085 sd=0.000 n=2 re=P0S04
+HF P0S40 f=11025.0 db=-1.729 sd=0.001 n=2 re=P0S04
+HF P0S50 f=13781.2 db=-3.121 sd=0.000 n=2 re=P0S04
+HF P0S60 f=16537.5 db=-5.465 sd=0.000 n=2 re=P0S04
+HF P0S68 f=17915.6 db=-7.159 sd=0.000 n=2 re=P0S04
+HF P0S70 f=19293.8 db=-9.301 sd=0.000 n=2 re=P0S04
+HF P4S10 f=689.1 db=-0.052 sd=0.000 n=2 re=P0S04 fs=11025.02 f0=689.06 img1-=-24.21@10336 img1+=-25.59@11714
+HF P5S10 f=516.8 db=-0.053 sd=0.000 n=2 re=P0S04 fs=8268.77 f0=516.80 img1-=-23.85@7752 img1+=-25.05@8786 img2-=-32.79@16021 img2+=-34.17@17054
+HF P6S10 f=344.5 db=-0.057 sd=0.000 n=2 re=P0S04 fs=5512.50 f0=344.53 img1-=-23.65@5168 img1+=-24.78@5857 img2-=-30.57@10680 img2+=-31.26@11370 img3-=-36.52@16193 img3+=-37.45@16882
+HF P7S10 f=258.4 db=-0.063 sd=0.000 n=2 re=P0S04 fs=4134.38 f0=258.40 img1-=-23.58@3876 img1+=-24.69@4393 img2-=-30.17@8010 img2+=-30.77@8527 img3-=-34.53@12145 img3+=-35.05@12662 img4-=-39.13@16279 img4+=-39.82@16796
+HF ST284 f=439.4 db=0.000 sd=0.000 n=2 re=ST125
+HF ST125 f=998.4 db=0.000 sd=0.000 n=2 re=ST125
+HF ST025 f=4992.0 db=-0.122 sd=0.000 n=2 re=ST125
+HF ST012 f=10400.0 db=-0.694 sd=0.000 n=2 re=ST125
+HF ST010 f=12480.0 db=-1.202 sd=0.001 n=2 re=ST125
+HF ST009 f=13866.7 db=-1.718 sd=0.002 n=2 re=ST125
+HF ST008 f=15600.0 db=-2.665 sd=0.002 n=2 re=ST125
+HF ST007 f=17828.6 db=-4.568 sd=0.000 n=2 re=ST125
+HF ST006 f=20800.0 db=-9.155 sd=0.003 n=2 re=ST125
+# docs/probes/core/XAUD-CORE-batch1-PRESC.TXT: args=/PRESC /O PRESC.TXT
+PRESC AF period=1414.6 min=1413 max=1418 tmo=0 ratio=1.0000 div=6.00
+PRESC P2D period=1414.5 min=1413 max=1417 tmo=0 ratio=0.9999 div=6.00
+PRESC P2E period=1414.6 min=1414 max=1417 tmo=0 ratio=1.0000 div=6.00
+PRESC P2F period=1414.6 min=1413 max=1417 tmo=0 ratio=1.0000 div=6.00
+PRESC P2EF period=1414.5 min=1414 max=1416 tmo=0 ratio=0.9999 div=6.00
+PRESC P2FE period=1414.6 min=1414 max=1415 tmo=0 ratio=1.0000 div=6.00
+PRESC END period=1414.1 min=1413 max=1415 tmo=0 ratio=0.9996 div=6.00
+# docs/probes/core/XAUD-CORE-batch1-HEADRM1.TXT: args=/HEADRM /MARK=35 /O HEADRM1.TXT
+# alignment: id 35 at 0:05:07.956, recorder -639 ppm
+HEADRM ALONE pcm_peak_dbfs=-9.69 fm1_peak_dbfs=-24.99 ssg_peak_dbfs=-34.84 pcm_re_fm=15.31
+HEADRM S n=3 peak_dbfs=-34.84 pred_dbfs=-34.84 pred_re_p=-25.14 ssg=0.000 rclip=0.00000 verdict=linear
+HEADRM REF n=3 peak_dbfs=-24.99 pred_dbfs=-24.99 pred_re_p=-15.30 fm=0.000 h3=-82.8 rclip=0.00000 verdict=linear
+HEADRM F2 n=3 peak_dbfs=-18.99 pred_dbfs=-18.97 pred_re_p=-9.28 fm=-0.008 h3=-82.3 rclip=0.00000 verdict=linear
+HEADRM F4 n=3 peak_dbfs=-12.99 pred_dbfs=-12.95 pred_re_p=-3.26 fm=-0.033 h3=-82.8 rclip=0.00000 verdict=linear
+HEADRM P n=3 peak_dbfs=-9.69 pred_dbfs=-9.69 pred_re_p=0.00 pcm=0.000 rclip=0.00000 verdict=linear
+HEADRM F6 n=3 peak_dbfs=-9.51 pred_dbfs=-9.43 pred_re_p=0.26 fm=-0.069 h3=-83.1 rclip=0.00000 verdict=linear
+HEADRM PF1 n=3 peak_dbfs=-8.32 pred_dbfs=-8.32 pred_re_p=1.38 pcm=-0.182 fm=-1.328 imd3=-90.5 rclip=0.00000 verdict=COMPRESSED
+HEADRM PF2 n=3 peak_dbfs=-7.13 pred_dbfs=-7.13 pred_re_p=2.57 pcm=-0.000 fm=-0.003 imd3=-107.7 rclip=0.00000 verdict=linear
+HEADRM PF4 n=3 peak_dbfs=-5.17 pred_dbfs=-5.15 pred_re_p=4.54 pcm=0.000 fm=-0.030 imd3=-107.3 rclip=0.00000 verdict=linear
+HEADRM PF6 n=3 peak_dbfs=-3.58 pred_dbfs=-3.54 pred_re_p=6.15 pcm=0.000 fm=-0.065 imd3=-107.4 rclip=0.00000 verdict=linear
+HEADRM PF6S n=3 peak_dbfs=-3.39 pred_dbfs=-3.31 pred_re_p=6.39 pcm=-0.000 fm=-0.073 ssg=-0.002 imd3=-111.2 rclip=0.00000 verdict=linear
+HEADRM CEILING last_linear=F6@0.26 first_compressed=PF1@1.38 ceiling_re_p=1.37 (pred_re_p: the predicted peak, ceiling_re_p: the highest measured peak of a compressed row, in dB re the PCM alone)
+# docs/probes/core/XAUD-CORE-batch1-HEADRM2.TXT: args=/HEADRM /MARK=36 /O HEADRM2.TXT
+# alignment: id 36 at 0:06:23.984, recorder +18 ppm
+HEADRM ALONE pcm_peak_dbfs=-9.69 fm1_peak_dbfs=-24.99 ssg_peak_dbfs=-34.85 pcm_re_fm=15.31
+HEADRM S n=3 peak_dbfs=-34.85 pred_dbfs=-34.85 pred_re_p=-25.16 ssg=0.000 rclip=0.00000 verdict=linear
+HEADRM REF n=3 peak_dbfs=-24.99 pred_dbfs=-24.99 pred_re_p=-15.30 fm=0.000 h3=-82.2 rclip=0.00000 verdict=linear
+HEADRM F2 n=3 peak_dbfs=-18.99 pred_dbfs=-18.97 pred_re_p=-9.28 fm=-0.011 h3=-82.3 rclip=0.00000 verdict=linear
+HEADRM F4 n=3 peak_dbfs=-12.99 pred_dbfs=-12.95 pred_re_p=-3.26 fm=-0.032 h3=-82.7 rclip=0.00000 verdict=linear
+HEADRM P n=3 peak_dbfs=-9.69 pred_dbfs=-9.69 pred_re_p=0.00 pcm=0.000 rclip=0.00000 verdict=linear
+HEADRM F6 n=3 peak_dbfs=-9.51 pred_dbfs=-9.43 pred_re_p=0.26 fm=-0.070 h3=-83.1 rclip=0.00000 verdict=linear
+HEADRM PF1 n=3 peak_dbfs=-8.32 pred_dbfs=-8.32 pred_re_p=1.38 pcm=0.000 fm=0.000 imd3=-107.1 rclip=0.00000 verdict=linear
+HEADRM PF2 n=3 peak_dbfs=-7.13 pred_dbfs=-7.13 pred_re_p=2.57 pcm=0.000 fm=-0.011 imd3=-105.6 rclip=0.00000 verdict=linear
+HEADRM PF4 n=3 peak_dbfs=-5.17 pred_dbfs=-5.15 pred_re_p=4.54 pcm=0.000 fm=-0.030 imd3=-108.1 rclip=0.00000 verdict=linear
+HEADRM PF6 n=3 peak_dbfs=-3.58 pred_dbfs=-3.54 pred_re_p=6.15 pcm=0.000 fm=-0.073 imd3=-107.5 rclip=0.00000 verdict=linear
+HEADRM PF6S n=3 peak_dbfs=-3.37 pred_dbfs=-3.31 pred_re_p=6.39 pcm=-0.000 fm=-0.070 ssg=-0.002 imd3=-105.3 rclip=0.00000 verdict=linear
+HEADRM CEILING last_linear=PF6S@6.39 first_compressed=none ceiling_re_p=- (pred_re_p: the predicted peak, ceiling_re_p: the highest measured peak of a compressed row, in dB re the PCM alone)

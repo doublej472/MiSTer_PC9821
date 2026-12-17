@@ -252,6 +252,8 @@ module tb_pc9821_grcg_cpu;
       .intr(1'b0),
       .nmi(1'b0),
       .inta(z_inta),
+      .x87_ferr(),
+      .x87_ignne(1'b0),
       .snoop_addr(32'h0),
       .snoop_valid(1'b0),
       .cache_flush(1'b0),
@@ -266,6 +268,10 @@ module tb_pc9821_grcg_cpu;
       .dbg_pe(),
       .dbg_vm(),
       .dbg_x87_state(),
+      .hw_dbg_sel(5'd0), .hw_dbg_data(),
+      .hw_dbg_issue_valid(), .hw_dbg_issue_eip(), .hw_dbg_issue_cs(), .hw_dbg_uip(),
+      .hw_dbg_event_valid(), .hw_dbg_event_vector(), .hw_dbg_exc_valid(), .hw_dbg_exc_vector(),
+      .hw_dbg_halted(), .hw_dbg_fetch_valid(), .hw_dbg_fetch_eip(),
       .triple_fault_reset()
   );
 
@@ -409,46 +415,19 @@ module tb_pc9821_grcg_cpu;
     end
   endtask
 
-  z486_pkg::seg_desc_t cs_desc;
-  z486_pkg::seg_desc_t es_desc;
-
+  // Real-mode reset: CS = F000h with base FFFF0000h, EIP = FFF0h (Intel486
+  // Programmer's Reference Manual 1992, section 10.1, Table 10-1); the bench
+  // RAM aliases the vector to 0xFFFF0, where a stub loads ES and jumps to the
+  // program: mov ax,A800h / mov es,ax / jmp far PROG_SEG:0000.
   task automatic core_reset;
     begin
       reset_n_sys = 1'b0;
-      #30;
-
-      cs_desc = z486_pkg::seg_desc_real_mode_code(PROG_SEG);
-      force cpu.seg_unit.seg_init_cs = cs_desc;
-      es_desc = z486_pkg::seg_desc_real_mode(16'hA800);
-      force cpu.seg_unit.seg_init_es = es_desc;
-      force cpu.seg_unit.seg_init_ds = z486_pkg::seg_desc_real_mode(16'h0000);
-      force cpu.seg_unit.seg_init_ss = z486_pkg::seg_desc_real_mode(16'h0000);
-      force cpu.seg_unit.seg_init_fs = z486_pkg::seg_desc_real_mode(16'h0000);
-      force cpu.seg_unit.seg_init_gs = z486_pkg::seg_desc_real_mode(16'h0000);
-      force cpu.CR0 = 32'h0;
-      force cpu.CS  = PROG_SEG;
-      force cpu.DS  = 16'h0000;
-      force cpu.ES  = 16'hA800;
-      force cpu.SS  = 16'h0000;
-      force cpu.EIP = 32'd0;
-      // pf_fetch_addr is the linear address (prefetch.sv:101 `reg [31:0] pf_fetch_addr;`): CS.base + EIP.
-      force cpu.prefetch_inst.pf_fetch_addr = PROG_BASE;
-
-      #50;
+      mem[32'h000F_FFF0] = 8'hB8; mem[32'h000F_FFF1] = 8'h00; mem[32'h000F_FFF2] = 8'hA8;
+      mem[32'h000F_FFF3] = 8'h8E; mem[32'h000F_FFF4] = 8'hC0;
+      mem[32'h000F_FFF5] = 8'hEA; mem[32'h000F_FFF6] = 8'h00; mem[32'h000F_FFF7] = 8'h00;
+      mem[32'h000F_FFF8] = PROG_SEG[7:0]; mem[32'h000F_FFF9] = PROG_SEG[15:8];
+      #80;
       reset_n_sys = 1'b1;
-      release cpu.CR0;
-      release cpu.CS;
-      release cpu.DS;
-      release cpu.ES;
-      release cpu.SS;
-      release cpu.EIP;
-      release cpu.prefetch_inst.pf_fetch_addr;
-      release cpu.seg_unit.seg_init_cs;
-      release cpu.seg_unit.seg_init_ds;
-      release cpu.seg_unit.seg_init_es;
-      release cpu.seg_unit.seg_init_ss;
-      release cpu.seg_unit.seg_init_fs;
-      release cpu.seg_unit.seg_init_gs;
     end
   endtask
 
@@ -456,18 +435,18 @@ module tb_pc9821_grcg_cpu;
     integer c;
     begin
       c = 0;
-      while (c < 400000 && !cpu.stall_wio) begin
+      while (c < 400000 && !cpu.halted) begin
         @(posedge clk);
         c = c + 1;
       end
       if (c >= 400000) begin
         $display("PC98 GRCG CPU FAIL: %0s timeout (halted=%b) cs=%04x eip=%08x",
-                 name, cpu.stall_wio, cpu.CS, cpu.EIP);
+                 name, cpu.halted, cpu.CS, cpu.EIP);
         $fatal(1);
       end
       $display("PHASE_CYCLES %0s: %0d", name, c);
       c = 0;
-      while (c < 4000 && !cpu.memory_inst.dcache_stores_drained) begin
+      while (c < 4000 && !cpu.dcache_stores_drained) begin
         @(posedge clk);
         c = c + 1;
       end

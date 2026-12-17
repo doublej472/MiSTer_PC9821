@@ -13,15 +13,18 @@ the current core reads "DIFFERS" from the step-Z0 model on those rows:
   SAL   per row (one form, operand and FLAGS image): SAME-AS-SHL when /6's result and its
         OF/SF/ZF/PF/CF equal /4's (AF is undefined for a shift and masked; OF is compared only for a
         count of 1, the count it is defined for, and FLAGS for a count of 0 must be unchanged),
-        else DIFF naming the flag bits. The OLD z486 the core vendors leaves OF unchanged for /6
-        by one (so its rows whose OF-in differs from CF XOR the result's top bit read DIFF on OF);
-        the z486 fork's fix, the 80386EX SingleStepTests captures and NP2kai write OF as SHL does.
+        else DIFF naming the flag bits. The step-Z0 core's z486 left OF unchanged for /6 by one
+        (so its rows whose OF-in differs from CF XOR the result's top bit read DIFF on OF); the
+        z486 the core now vendors (src/z486/tests/programs/sal6_count1_of), the
+        80386EX SingleStepTests captures and NP2kai write OF as SHL does.
         /4 itself is checked against the SDM's SHL (result, CF = the last bit out, OF = CF XOR
         the top bit for a count of 1, SF/ZF/PF of the result).
   D29   CH0   a read of 0x29 returns channel 0's bound (the step-Z0 core)
         LAST  a read returns the bound of the channel the last write named
         PACKED a read returns all four channels' bounds, channel n in bits 2n+1:2n (the machine;
-              the core since, pc9821_dmac.sv bound_rd)
+              the core since, pc9821_dmac.sv bound_rd). The final read follows the restore: a
+              binary that writes back the as-found bounds reads the as-found byte there; the
+              earlier binary wrote 00/01/06/07 and reads 50.
   SDIP  per round trip: STORED (got == wrote), WITHHELD (got == was), OTHER. The core withholds
         bit 1 of 0x841E in BOTH banks (the step-Z0 core's sdip_data_mask); NP2kai is
         bankless and withholds bits 1:0 of 0x841E (io/dipsw.c `set = value & 0xfc;`); qemu-pc98
@@ -29,7 +32,11 @@ the current core reads "DIFFERS" from the step-Z0 model on those rows:
   NMX   ABORT (ERR, error ABRT: a device without the Host Protected Area feature, word 82 bit
         10 = 0, per the ATA spec), COUNT (the address read is the capacity: NP2kai ideio.c
         `drv->sn = sxsi->totals & 0xff;`, the core), MAXLBA (capacity - 1: the ATA spec's maximum
-        address, qemu ide_set_sector(s, s->nb_sectors - 1)).
+        address, qemu ide_set_sector(s, s->nb_sectors - 1)). A row sent with LBA=0 (dh bit 6
+        clear) answers in CHS (cylinder CL/CH, head DH[3:0], sector SN, per the ATA spec): it is
+        printed as C/H/S with no address verdict.
+  ROWS  every section that ran is checked for the row count the binary prints (SAL 200, SDIP 7,
+        NMX F8 2, MPU 8, CAL 14); a line that starts like a row but does not parse is UNPARSED.
   MPU   the FD interval sequence per E7 data byte v = 4q + f, in internal clocks (the v=04 row's
         median interval is one clock): NP2kai cbus/mpu98ii.c hclk_step1 {0000, 1000, 1010,
         1110} indexed by a counter that wraps at 4 (`hclk_cnt & 3`), mean q + f/4; the core
@@ -175,7 +182,7 @@ def core_cal_valid(p: bytes) -> bool:
 
 def parse(text: str) -> dict:
     cap = {"sal": [], "d29": None, "sdip": [], "nmx_id": None, "nmx": [], "mpu": [], "cal": [], "cal_live": None,
-           "cal_rs": None, "begins": [], "ends": [], "done": False}
+           "cal_rs": None, "begins": [], "ends": [], "done": False, "unparsed": []}
     for ln in text.splitlines():
         ln = ln.strip()
         if ln.startswith("BEGIN:"):
@@ -186,7 +193,9 @@ def parse(text: str) -> dict:
             cap["done"] = True
         elif ln.startswith("SAL "):
             m = re.match(r"SAL (\w+) v=(\w{8}) i=(\w{4}) r6=(\w{8}) f6=(\w{4}) r4=(\w{8}) f4=(\w{4})", ln)
-            if m:
+            if not m:
+                cap["unparsed"].append(ln)
+            else:
                 cap["sal"].append({"form": m.group(1), "v": int(m.group(2), 16), "i": int(m.group(3), 16),
                                    "r6": int(m.group(4), 16), "f6": int(m.group(5), 16),
                                    "r4": int(m.group(6), 16), "f4": int(m.group(7), 16)})
@@ -198,7 +207,9 @@ def parse(text: str) -> dict:
             cap["nmx_id"] = dict(kv.split("=") for kv in ln.split()[2:])
         elif ln.startswith("NMX F8 "):
             m = re.match(r"NMX F8 dh=(\w+) tmo=(\w+) st0=(\w+) err=(\w+) sc_sn_cl_ch_dh= ((?:\w+ ){5}) ?st=(\w+)", ln)
-            if m:
+            if not m:
+                cap["unparsed"].append(ln)
+            else:
                 tf = [int(x, 16) for x in m.group(5).split()]
                 cap["nmx"].append({"dh": int(m.group(1), 16), "tmo": int(m.group(2), 16),
                                    "err": int(m.group(4), 16), "tf": tf, "st": int(m.group(6), 16)})
@@ -214,7 +225,9 @@ def parse(text: str) -> dict:
                 cap["cal_live"] = (bytes.fromhex(m.group(1)), bytes.fromhex(m.group(2)))
         elif ln.startswith("CAL set="):
             m = re.match(r"CAL set=(\w{12}) r0=(\w{12}) r1=(\w{12}) r2=(\w{12})", ln)
-            if m:
+            if not m:
+                cap["unparsed"].append(ln)
+            else:
                 cap["cal"].append(tuple(bytes.fromhex(m.group(i)) for i in range(1, 5)))
         elif ln.startswith("CAL restore"):
             cap["cal_rs"] = ln
@@ -225,9 +238,12 @@ def d29_verdict(r):
     if not r or len(r) != 8:
         return "no D29 row"
     a = r[0] & 3
-    ch0 = [a, a, a, 2, 2, 2, 0]
-    last = [3, 0, 2, 2, 1, 1, 1]
     lo = [x & 3 for x in r[1:]]
+    # the final read follows the restore: 00/01/06/07 (the earlier binary) leaves channel 0 at 0 and
+    # the last write naming channel 3 at 1; the as-found write-back leaves channel 0 at a and ends on
+    # channel 3's as-found bits
+    ch0 = [a, a, a, 2, 2, 2, lo[6] if lo[6] in (0, a) else 0]
+    last = [3, 0, 2, 2, 1, 1, lo[6] if lo[6] in (1, (r[0] >> 6) & 3) else 1]
     hi = any(x & 0xFC for x in r)
     b = [(r[0] >> (2 * c)) & 3 for c in range(4)]
     packed = []
@@ -235,7 +251,10 @@ def d29_verdict(r):
         for w in ws:
             b[w & 3] = (w >> 2) & 3
         packed.append(b[0] | b[1] << 2 | b[2] << 4 | b[3] << 6)
-    v = ("PACKED (all four bounds, channel 0 lowest)" if list(r[1:]) == packed
+    restored = packed[:6] + [r[0]]
+    v = ("PACKED (all four bounds, channel 0 lowest), the as-found bounds restored" if list(r[1:]) == restored
+         else "PACKED (all four bounds, channel 0 lowest), left at 00/01/06/07 by the earlier binary"
+         if list(r[1:]) == packed
          else "CH0 (the step-Z0 core)" if lo == ch0 and not hi
          else "LAST (the last write's channel)" if lo == last and not hi else "OTHER")
     return "%s; reads %s%s" % (v, " ".join("%02X" % x for x in r), "; UPPER BITS SET" if hi else "")
@@ -270,6 +289,10 @@ def nmx_verdicts(cap):
             continue
         if (r["st"] & 1) and (r["err"] & 4):
             out.append("F8 dh=%02X: ABORT st=%02X err=%02X" % (r["dh"], r["st"], r["err"]))
+            continue
+        if not r["dh"] & 0x40:
+            out.append("F8 dh=%02X: st=%02X CHS cylinder %d head %d sector %d (LBA=0: no address verdict)" % (
+                r["dh"], r["st"], ch << 8 | cl, dh & 0x0F, sn))
             continue
         lba = ((dh & 0x0F) << 24) | (ch << 16) | (cl << 8) | sn
         v = "COUNT (NP2kai, the core)" if lba == cap_n else "MAXLBA (ATA spec, qemu)" if lba == cap_n - 1 else "OTHER"
@@ -336,6 +359,20 @@ def cal_verdicts(cap):
     return out
 
 
+def expected_rows() -> dict:
+    """The row count each section prints: {BEGIN name: (cap key, n)}."""
+    return {"SAL": ("sal", sum(len(SAL_VALS[sal_form(f)[2]]) * len(SAL_FI) for f in SAL_FORMS)),
+            "SDIP": ("sdip", len(SDIP_CORE)), "NMX": ("nmx", 2), "MPU": ("mpu", 8), "CAL": ("cal", len(PATS))}
+
+
+def row_checks(cap) -> list[str]:
+    out = ["UNPARSED: %s" % ln for ln in cap["unparsed"]]
+    for sec, (key, n) in expected_rows().items():
+        if sec in cap["begins"] and len(cap[key]) != n:
+            out.append("SHORT: section %s has %d rows, the binary prints %d" % (sec, len(cap[key]), n))
+    return out
+
+
 def report(cap) -> list[str]:
     lines = []
     missing = [b for b in cap["begins"] if b not in cap["ends"]]
@@ -343,6 +380,7 @@ def report(cap) -> list[str]:
         lines.append("HUNG in section %s (BEGIN with no END)" % missing[0])
     if not cap["done"]:
         lines.append("no XE10Z DONE row: the run did not finish")
+    lines += row_checks(cap)
     lines += ["[SAL]  " + x for x in sal_verdicts(cap["sal"])]
     lines.append("[D29]  " + d29_verdict(cap["d29"]))
     lines += ["[SDIP] " + x for x in sdip_verdicts(cap["sdip"])]
@@ -377,9 +415,9 @@ def plant(model: str) -> str:
           "NMX ID bank=00 dh0=A0 idok=01 st=50 w60=3520 w61=0000 w82=4200 w83=4000 w86=0000"]
     cap_n = 0x3520 if core else 0x3520 - 1
     sn, cl, ch = cap_n & 0xFF, (cap_n >> 8) & 0xFF, (cap_n >> 16) & 0xFF
-    for dh in (0xE0, 0xA0):
-        L.append("NMX F8 dh=%02X tmo=00 st0=50 err=00 sc_sn_cl_ch_dh= 01 %02X %02X %02X %02X  st=50" % (
-            dh, sn, cl, ch, dh))
+    L.append("NMX F8 dh=E0 tmo=00 st0=50 err=00 sc_sn_cl_ch_dh= 01 %02X %02X %02X E0  st=50" % (sn, cl, ch))
+    # LBA=0: the maximum address in CHS (cylinder 0x0352, head 15, sector 63)
+    L.append("NMX F8 dh=A0 tmo=00 st0=50 err=00 sc_sn_cl_ch_dh= 01 3F 52 03 AF  st=50")
     L += ["END:NMX", "BEGIN:MPU", "MPU reset ack=FE"]
     for v in range(4, 12):
         q, f, np2, cm = mpu_models(v, 32)
@@ -418,8 +456,18 @@ def selftest() -> int:
         ("machine D29 PACKED", "PACKED" in d29_verdict(bytes([0x00, 0x0C, 0x0C, 0x8C, 0x8E, 0x86, 0x86, 0x50]))),
         ("core SDIP all agree", not any("DIFFERS" in x for x in c if x.startswith("[SDIP]"))),
         ("alt SDIP bank B 841E differs", any("bank B 841E bit 02: STORED" in x and "DIFFERS" in x for x in a)),
-        ("core NMX COUNT", sum("COUNT" in x for x in c) == 2),
-        ("alt NMX MAXLBA", sum("MAXLBA" in x for x in a) == 2),
+        ("core NMX COUNT", sum("COUNT" in x for x in c) == 1),
+        ("alt NMX MAXLBA", sum("MAXLBA" in x for x in a) == 1),
+        ("NMX LBA=0 row read as CHS", all(any("CHS cylinder 850 head 15 sector 63" in x for x in z) for z in (c, a))),
+        ("CH0 core, as-found 01 written back", "CH0" in d29_verdict(bytes([1, 1, 1, 1, 2, 2, 2, 1]))),
+        ("LAST core, as-found 01 written back", "LAST" in d29_verdict(bytes([1, 3, 0, 2, 2, 1, 1, 0]))),
+        ("machine D29 as-found restored", "as-found bounds restored" in d29_verdict(
+            bytes([0x00, 0x0C, 0x0C, 0x8C, 0x8E, 0x86, 0x86, 0x00]))),
+        ("no SHORT or UNPARSED in a full plant", not any(x.startswith(("SHORT", "UNPARSED")) for x in c + a)),
+        ("a dropped SAL row is SHORT", any("SHORT: section SAL has %d rows" % (n_rows - 1) in x for x in report(parse(
+            re.sub(r"SAL D1r16c1 v=A5A54000 i=02D7[^\r]*\r\n", "", plant("alt"), count=1))))),
+        ("a torn CAL row is UNPARSED", any(x.startswith("UNPARSED: CAL set=") for x in report(parse(
+            re.sub(r"(CAL set=\w{12}) r0=", r"\1 r0", plant("alt"), count=1))))),
         ("core MPU 8-phase", sum("CORE (8-phase)" in x for x in c) == 6),
         ("alt MPU 4-phase", sum("NP2KAI (4-phase)" in x for x in a) == 6),
         ("core CAL agrees", not any("DIFFERS" in x for x in c if x.startswith("[CAL]"))),

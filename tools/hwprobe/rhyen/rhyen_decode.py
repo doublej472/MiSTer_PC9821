@@ -202,6 +202,16 @@ PCM_RE = re.compile(r"^  PCM frames=([0-9A-F]{6}) empty=([0-9A-F]{6}) drain=([0-
 END_RE = re.compile(r"^  ENDSEG art=([0-9A-F]{6}) bio=([0-9A-F]{4})$")
 
 
+def bio_note(text):
+    """A note when every ENDSEG's bio field is 0000: the 0040:006C word is the IBM-PC BIOS tick
+    count, which the PC-98 BIOS does not keep, so the field checks nothing (None otherwise)."""
+    bios = [int(m.group(2), 16) for m in (END_RE.match(ln.rstrip("\r")) for ln in text.splitlines()) if m]
+    if bios and not any(bios):
+        return (f"NOTE: all {len(bios)} ENDSEG bio fields read 0000 (the IBM-PC tick word at 0040:006C, "
+                "not a PC-98 counter): the slot length is checked against the ARTIC alone")
+    return None
+
+
 def parse(text):
     d = dict(setup=None, setup_w=[], segs=[], restore_w=[], restore=None, done=False, lost=0)
     sect, cur = None, None
@@ -461,6 +471,11 @@ def rel_class(level, ref, floor):
     return "same" if level - ref >= -6 else "partial"
 
 
+def rekey_class(level, ref, floor):
+    """a later key without rewriting: sounds / silent, or partial (6-35 dB under the reference)"""
+    return {"same": "sounds", "silent": "silent"}.get(rel_class(level, ref, floor), "partial")
+
+
 def side(L, R, fl):
     if L <= fl[0] + 15 and R <= fl[1] + 15:
         return "silent"
@@ -541,7 +556,7 @@ def verdicts(m):
         why["q2_reopen"] = f"{lev - ref:+.1f} dB against the reference ({lev:.1f} dBFS)"
         lev2 = pmean(*lv(k2, k2 + 0.300))
         ref2 = pmean(*(pmean(*lv(rr["key"][0], rr["key"][0] + 0.300)) for rr in refs))
-        v["q2_rekey"] = "sounds" if rel_class(lev2, ref2, fl_m) == "same" else "silent"
+        v["q2_rekey"] = rekey_class(lev2, ref2, fl_m)
         why["q2_rekey"] = f"{lev2 - ref2:+.1f} dB"
         # Q3
         r = g("c_key")
@@ -550,7 +565,7 @@ def verdicts(m):
         v["q3"] = {"same": "mute", "silent": "drop"}.get(rel_class(lev, ref, fl_m), "partial")
         why["q3"] = f"{lev - ref:+.1f} dB against the reference ({lev:.1f} dBFS)"
         lev2 = pmean(*lv(k2, k2 + 0.300))
-        v["q3_rekey"] = "sounds" if rel_class(lev2, ref2, fl_m) == "same" else "silent"
+        v["q3_rekey"] = rekey_class(lev2, ref2, fl_m)
         why["q3_rekey"] = f"{lev2 - ref2:+.1f} dB"
         # Q4
         r = g("e_store")
@@ -695,7 +710,7 @@ def synth_transcript(scripts, run, a460=0x40, fmt=0xB0):
         if name == "mark":
             L.append("  PCM frames=00B000 empty=000000 drain=0618A0")
         end = SLOT + 5 + i % 7
-        L.append(f"  ENDSEG art={end:06X} bio=0020")
+        L.append(f"  ENDSEG art={end:06X} bio=0000")
         T += end + 2500
     L += ["END:SEGMENTS", "BEGIN:RESTORE"]
     rw = ([("P", 0xA460, 1)] + ALL_OFF + [("W", 0x29, 0), ("P", 0xA468, 0), ("P", 0xA468, 8),
@@ -818,6 +833,8 @@ def selftest():
     good = synth_transcript(scripts, run)
     if check(good):
         fails.append("check() rejects a well-formed transcript: " + "; ".join(check(good)[:3]))
+    if [rekey_class(lv, -20.0, -90.0) for lv in (-20.0, -40.0, -80.0)] != ["sounds", "partial", "silent"]:
+        fails.append("a re-key 20 dB under its reference is not 'partial'")
     first_close = good.index("  P A460 00", good.index("BEGIN:SEGMENTS"))
     for name, mut in (
             ("no DONE line", lambda s: s.replace("RHYEN DONE", "")),
@@ -867,6 +884,8 @@ def main(argv):
         bad = check(text)
         for b in bad:
             print("CHECK FAIL: " + b)
+        if bio_note(text):
+            print(bio_note(text))
         print(f"{len(parse(text)['segs'])} segments: " + ("FAIL" if bad else "the transcript matches the scripts"))
         return 1 if bad else 0
     if len(argv) == 2:
@@ -874,6 +893,8 @@ def main(argv):
         bad = check(text)
         for b in bad:
             print("CHECK FAIL: " + b)
+        if bio_note(text):
+            print(bio_note(text))
         _scripts, run = load_table()
         x, sr = load(argv[1])
         report(parse(text), run, x, sr, Path(argv[1]).name)

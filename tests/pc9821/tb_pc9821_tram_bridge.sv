@@ -129,7 +129,7 @@ module tb_pc9821_tram_bridge;
     end
     end_request();
 
-    // Attribute half is even-only; an odd byte reads back 0xFF: docs/probes/VRAM.TXT:134-136
+    // Attribute half is even-only; an odd byte reads back 0xFF: docs/probes/VRAM.TXT:137-138
     // (`00 FF 55 AA` written at A2000 reads `00 FF 55 FF`); NP2kai mem/memtram.c:82-99/130-161 gate stores on `!(address & 1)`.
     start_request(14'h2000, 32'h44332211, 4'b1111, 1'b1, 1'b0);
     end_request();

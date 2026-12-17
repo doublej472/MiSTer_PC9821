@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_OPNA_TIMERS:
-// The PC-9801-86's two hardware timers actually fire, at the rate the machine's master clock implies, and reach the guest both ways a driver can use them: the overflow flag appears in the 0x188 status read, and the board's IRQ line asserts; the periods are measured in clk cycles against the YM2608's own formula at this board's 7.9872 MHz master clock, and two ratio checks assume no clock at all: the measured Timer B 16-count period is 4x the measured Timer A 64-count period (2304/144 = 16), and doubling Timer A's count doubles its measured period. It also proves where that IRQ LANDS once wired as the board's factory-default INT5 = IRQ12 (the slave 8259's IR4; this bench's own wiring, pc9821_system's is pinned by tools/check_wiring.py): the real pc9821_interrupts pair raises the master's cascade and not IRQ5, and an INTA cycle answers vector 0x14. A register 0x29 write made with 0xA460 bit 0 closed (this bench's board) does not reach the chip: after 0x29 <- 00 or 02 written closed Timer A still interrupts at its own period, as the Xe10 does (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT row CA, verdict closed29 DROPPED). PMD - the driver Touhou's sound runs through - drives playback from Timer B and effects from Timer A, both as interrupts, so "the timer registers exist" is not the property that matters; "an interrupt arrives at the right rate and the flag says so" is.
+// The PC-9801-86's two hardware timers actually fire, at the rate the machine's master clock implies, and reach the guest both ways a driver can use them: the overflow flag appears in the 0x188 status read, and the board's IRQ line asserts; the periods are measured in clk cycles against the YM2608's own formula at this board's 7.9872 MHz master clock, and two ratio checks assume no clock at all: the measured Timer B 16-count period is 4x the measured Timer A 64-count period (2304/144 = 16), and doubling Timer A's count doubles its measured period. It also proves where that IRQ LANDS once wired as the board's factory-default INT5 = IRQ12 (the slave 8259's IR4; this bench's own wiring, pc9821_system's is pinned by tools/check/check_wiring.py): the real pc9821_interrupts pair raises the master's cascade and not IRQ5, and an INTA cycle answers vector 0x14. A register 0x29 write made with 0xA460 bit 0 closed (this bench's board) does not reach the chip: after 0x29 <- 00 or 02 written closed Timer A still interrupts at its own period, as the Xe10 does (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT row CA, verdict closed29 DROPPED). PMD - the driver Touhou's sound runs through - drives playback from Timer B and effects from Timer A, both as interrupts, so "the timer registers exist" is not the property that matters; "an interrupt arrives at the right rate and the flag says so" is.
 //
 // ==== DUT ====
 // The board glue pc9821_opna driven at its own host port, so every access goes through the addressing a driver uses: 0x188 selects a register and reads the chip status, 0x18A writes the selected register.
@@ -27,7 +27,7 @@
 //   * Phi M for this board is 7.9872 MHz: NP2kai sound/opngen.h:13 has
 //     OPNA_CLOCK = 3993600 and sound/opna.c:123 doubles it for the FM engine,
 //     and the glue's clock enable runs at that doubled rate
-//     (pc9821_opna.sv:125 `CEN_STEP = 2**32 * 7.9872e6 / SYS_CLOCK_HZ`).
+//     (pc9821_opna.sv:128 `CEN_STEP = 2**32 * 7.9872e6 / SYS_CLOCK_HZ`).
 //   * Which bit does what is NP2kai sound/opntimer.c:172-231 (opna_settimer),
 //     cross-checked against sound/opntimer.c:104-145 (fmport_a/fmport_b):
 //     0x27 bit0 starts Timer A, bit1 starts Timer B, bit2 enables A's IRQ,
@@ -48,7 +48,7 @@
 //
 
 module tb_pc9821_opna_timers;
-  // 50 MHz, the core's own SYS_FREQ (pc9821_system.sv:226 `parameter SYS_FREQ = 50_000_000;`), so the glue's
+  // 50 MHz, the core's own SYS_FREQ (pc9821_system.sv:223 `parameter SYS_FREQ = 50_000_000;`), so the glue's
   // clock-enable divider runs at the ratio it runs at on hardware.
   localparam integer SYS_CLOCK_HZ  = 50_000_000;
   localparam real    CLK_NS        = 1_000_000_000.0 / SYS_CLOCK_HZ;
@@ -58,8 +58,6 @@ module tb_pc9821_opna_timers;
   localparam real    TICK_A_CLK = 144.0  * SYS_CLOCK_HZ / OPNA_CLOCK_HZ;
   localparam real    TICK_B_CLK = 2304.0 * SYS_CLOCK_HZ / OPNA_CLOCK_HZ;
 
-  //     jt12_reg.v:189-202), so a start can land up to one wrap from a decrement
-  //     below the nominal and the shortfall grows with the interval. Measured:
   localparam real    TOL_FRAC = 0.02;
   localparam integer TOL_CLK  = 300;
 
@@ -99,7 +97,7 @@ module tb_pc9821_opna_timers;
   wire        pic_pit_out0, pic_pit_out1, pic_pit_out2;
 
   pc9821_interrupts #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) pic (
-    .clk(clk), .reset_n(pic_rst_n),
+    .clk(clk), .reset_n(pic_rst_n), .cpu_reset_n(1'b1),
     .io_wr(pic_wr), .io_rd(pic_rd), .io_addr(pic_addr), .io_din(pic_din),
     .master_cs(pic_master_cs), .slave_cs(pic_slave_cs), .pit_cs(pic_pit_cs),
     .io_dout(pic_dout),
@@ -225,7 +223,7 @@ module tb_pc9821_opna_timers;
     repeat (40) @(posedge clk);
     @(negedge clk); reset = 0;
     // The glue stretches the chip's reset over 16 clk&cen cycles
-    // (pc9821_opna.sv:164-178, `rst_cnt <= 5'd16;`); let it finish before any register access.
+    // (pc9821_opna.sv:168-182, `rst_cnt <= 5'd16;`); let it finish before any register access.
     repeat (2000) @(posedge clk);
 
     read_status(st);
@@ -234,7 +232,6 @@ module tb_pc9821_opna_timers;
     if (irq !== 1'b0)
       fail("the IRQ was up before any timer was started");
 
-    // which is 770x the tolerance, so the rate is measured tightly.
     stop_and_clear;
     sound_o(8'h26, 8'hF0);
     exp_b = 16.0 * TICK_B_CLK;
@@ -263,7 +260,7 @@ module tb_pc9821_opna_timers;
     end
 
     // gate the status-flag set too, not just the IRQ line: NP2kai's fmport_b
-    // guards `status |= 0x02` with (reg[0x27] & 0x08) (opntimer.c:113-116),
+    // guards `status |= 0x02` with (reg[0x27] & 0x08) (opntimer.c:131-134),
     // ymfm's engine_timer_expired gates set_reset_status on enable_timer_b()
     // (ymfm_fm.ipp:1520-1525), and qemu's TimerBOver gates on (mode & 0x08)
     // (fmopn.c:853). So neither the flag nor the line may assert.
@@ -307,10 +304,9 @@ module tb_pc9821_opna_timers;
     measure_start_to_irq(8'h05, 3000000, n_cycles);
     check_period(n_cycles, 2.0 * exp_a, "Timer A 128 counts");
 
-    // This is where NP2kai and the chip differ, and the bench follows the
-    // CHIP. opna_settimer (opntimer.c:190-195) drops the event when the start
-    // clr_flag (jt12_timers.v:120-126). So stopping a timer must LEAVE its flag
-    // reading why it stopped. Asserting NP2kai's behaviour here would have
+    // A stop leaves the flag set; only the timer's reset bit (0x27 bit 4 for A, bit 5 for B)
+    // clears it: ymfm fm_engine_base::engine_mode_write builds its status reset mask from
+    // the reset bits alone (`if (m_regs.reset_timer_b()) reset_mask |= STATUS_TIMERB;`).
     stop_and_clear;
     sound_o(8'h26, 8'hF0);
     sound_o(8'h27, 8'h0A);
@@ -354,7 +350,7 @@ module tb_pc9821_opna_timers;
     sound_o(8'h29, 8'h1F);
     repeat (200) @(posedge clk);
 
-    // line every check above measured must land on the SLAVE and answer vector 0x14, not
+    // The line every check above measured must answer vector 0x14 on the slave (IR4, IRQ12).
     pic_rst_n = 1;
     repeat (4) @(posedge clk);
     pic_write(16'h0000, 8'h11); pic_write(16'h0002, 8'h08);

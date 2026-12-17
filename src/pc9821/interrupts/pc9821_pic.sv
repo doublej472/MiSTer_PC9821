@@ -1,4 +1,4 @@
-// 8259A. Per-line request withdraw (WD_*): docs/interrupts.md.
+// 8259A. Per-line request withdraw (WD_*): docs/dev/interrupts.md.
 
 `default_nettype none
 
@@ -79,7 +79,7 @@ module pc9821_pic #(
   wire    [7:0] ir_set = ir_in & ~ir_prev;
   wire    [7:0] ir_clr = inta ? highest_oh : 8'h00;
   wire    [7:0] ir_fall   = ~ir_in & ir_prev;
-  // NP2kai has no withdraw on a second event while pending: io/pic.c:262 `pi[1].irr |= bit;`.
+  // NP2kai has no withdraw on a second event while pending: io/pic.c:238 `pi[0].irr |= bit;` (master), :262 `pi[1].irr |= bit;` (slave).
   wire    [7:0] ir_fall_held = ~ir_in & ~ir_prev & ir_prev2;
   wire    [7:0] ir_wd_fall   = (ir_fall & ~WD_FILTER) | (ir_fall_held & WD_FILTER);
   wire    [7:0] ir_wd_eff = ir_wd_fall & ((WD_MASK & imr) | WD_UNMASKED);

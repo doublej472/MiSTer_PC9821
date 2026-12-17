@@ -167,28 +167,30 @@ jt12_sh #( .width(1), .stages(4*num_ch) ) u_cntsh(
     .drop   ( cnt_in_II )
 );
 
-jt12_sh_rst #( .width(10), .stages(4*num_ch-3), .rstval(1'b1) ) u_egsh(
+// LOCAL CHANGE (PC-98 core, area): u_egsh and u_egstate hold their values inverted, with
+// rstval 0, and u_ssg_inv rides in u_egsh. Quartus builds a reset shift chain as an
+// altshift_taps RAM only when its reset value is 0 (the generated shift_taps clears the RAM's
+// q through aclr0, as u_konsh and jt12_pg's u_phsh already infer); upstream's rstval 1 kept
+// these 282 bits in flip-flops. Every drop is upstream's value at every edge.
+wire [9:0] eg_in_n_I;
+wire [2:0] state_in_n_I;
+assign eg_in_I    = ~eg_in_n_I;
+assign state_in_I = ~state_in_n_I;
+
+jt12_sh_rst #( .width(11), .stages(4*num_ch-3), .rstval(1'b0) ) u_egsh(
     .clk    ( clk       ),
     .clk_en ( clk_en    ),
     .rst    ( rst       ),
-    .din    ( eg_in_IV  ),
-    .drop   ( eg_in_I   )
+    .din    ( { ssg_inv_IV,   ~eg_in_IV } ),
+    .drop   ( { ssg_inv_in_I, eg_in_n_I } )
 );
 
-jt12_sh_rst #( .width(3), .stages(4*num_ch), .rstval(1'b1) ) u_egstate(
+jt12_sh_rst #( .width(3), .stages(4*num_ch), .rstval(1'b0) ) u_egstate(
     .clk    ( clk       ),
     .clk_en ( clk_en    ),
     .rst    ( rst       ),
-    .din    ( state_next_I  ),
-    .drop   ( state_in_I    )
-);
-
-jt12_sh_rst #( .width(1), .stages(4*num_ch-3), .rstval(1'b0) ) u_ssg_inv(
-    .clk    ( clk           ),
-    .clk_en ( clk_en        ),
-    .rst    ( rst           ),
-    .din    ( ssg_inv_IV    ),
-    .drop   ( ssg_inv_in_I  )
+    .din    ( ~state_next_I ),
+    .drop   ( state_in_n_I  )
 );
 
 jt12_sh_rst #( .width(1), .stages(4*num_ch), .rstval(1'b0) ) u_konsh(

@@ -38,7 +38,15 @@
  *   INTEG BEGIN V1
  *   INTEG CMD V MAN=INTEG.MAN
  *   PLAY OK DRV=04 TRACK=01 START=00020000 SECTORS=0000A3D4        (only with /PLAY or P)
- *   FILE E:\GAME\DATA.BIN SIZE=00100000 CRC=1A2B3C4D WANT=1A2B3C4D BADBLK=00000000 OK
+ *   FILE E:\GAME\DATA.BIN CHECKED=00100000 FSIZE=00100000 CRC=1A2B3C4D WANT=1A2B3C4D BADBLK=00000000 OK
+ *       (CHECKED = the bytes read and compared, the manifest's size; FSIZE = the size DOS
+ *       reports for the open file, LSEEK to the end: larger than CHECKED when the manifest
+ *       was cut by integ_manifest.py --max-bytes, or when the directory entry grew)
+ *   PLAY STATE BUSY=1 PAUSED=0 DEVST=00000390   (after every V/W with /PLAY, and before S's
+ *       stop: MSCDEX IOCTL input 6 device status and 15 audio status; BUSY is the request
+ *       status word's bit 9, which a playing drive sets)
+ *   CACHE SMARTDRV     (mode W, when INT 2Fh AX=4A10h answers BABEh: the read-back may come
+ *       from the cache, not the disk)
  *   BAD  E:\GAME\DATA.BIN OFF=00004200 BLK=00000021 GOT=... WANT=... DATA=xx xx ... (16 bytes)
  *   FILE ... FAIL
  *   INTEG END FAILS=0001
@@ -49,12 +57,13 @@
  * (created, written, closed, read back and deleted; the row names it). /PLAY and P
  * issue MSCDEX play requests and nothing else to the drive. No port is touched.
  *
- * /PLAY IS UNVERIFIED ON HARDWARE. The MSCDEX request layout (INT 2Fh AX=1510h, play
- * audio = command 132, IOCTL input codes 10/11) is the documented MSCDEX 2.x one; it
- * has been executed against a model of MSCDEX in integ_selftest.py and has not yet run
- * on the core or the Xe10. If the NEC driver does not answer, the PLAY row says so
- * (NOMSCDEX / NOCD / NOAUDIO / FAIL) and the verify still runs, silent; then play audio
- * some other way (a CD player program, or the game itself).
+ * /PLAY. The MSCDEX request layout (INT 2Fh AX=1510h, play audio = command 132, stop 133,
+ * IOCTL input codes 6/10/11/15) is the documented MSCDEX 2.x one, run against a model of
+ * MSCDEX in integ_selftest.py; no /PLAY capture is committed under docs/probes. If the
+ * driver does not answer, the PLAY row says so (NOMSCDEX / NOCD / NOAUDIO / FAIL) and the
+ * verify still runs, silent. A driver may refuse data reads while audio plays (the CD
+ * verify then fails by design); the PLAY STATE rows say whether audio was still playing
+ * when each command finished.
  */
 
     .code16
@@ -141,10 +150,13 @@ _start:
 4:  call    wmode
 5:  cmp     byte ptr [do_play], 0
     je      finish
+    call    cd_state
     cmp     byte ptr [do_keep], 0
     jne     finish
+    jmp     7f
 do_stop_cmd:
-    call    cd_stop
+    call    cd_state
+7:  call    cd_stop
 finish:
     mov     si, offset s_end
     call    puts
@@ -686,6 +698,18 @@ df_eol:
     ret
 df_open:
     mov     [f_h], ax
+    mov     bx, ax                  /* the size DOS reports: LSEEK to the end, then back */
+    mov     ax, 0x4202
+    xor     cx, cx
+    xor     dx, dx
+    int     0x21
+    mov     [f_fsize], ax
+    mov     [f_fsize + 2], dx
+    mov     bx, [f_h]
+    mov     ax, 0x4200
+    xor     cx, cx
+    xor     dx, dx
+    int     0x21
     mov     dword ptr [f_pos], 0
     mov     dword ptr [f_blk], 0
     mov     dword ptr [f_bad], 0
@@ -824,6 +848,10 @@ df_v4:
     call    puts
     mov     eax, [f_pos]
     call    put_hex32
+    mov     si, offset s_fsize
+    call    puts
+    mov     eax, [f_fsize]
+    call    put_hex32
     mov     si, offset s_crc
     call    puts
     mov     eax, [f_crc]
@@ -949,6 +977,15 @@ gb_l:
     ret
 
 wmode:
+    mov     ax, 0x4A10              /* SMARTDRV 4+ installation check: AX = BABEh */
+    xor     bx, bx
+    int     0x2F
+    cmp     ax, 0xBABE
+    jne     1f
+    mov     si, offset s_cache
+    call    puts
+    call    putnl
+1:
     /* the path: X:\INTEGTMP.DAT */
     mov     al, [wdrive]
     mov     [wpath], al
@@ -1409,6 +1446,62 @@ rb2frames:                          /* EAX = frame|sec<<8|min<<16 -> EAX = total
     pop     ebx
     ret
 
+/* cd_state: PLAY STATE BUSY=b PAUSED=p DEVST=dddddddd - IOCTL input 6 (device status; the
+ * request status word's bit 9 = busy) and 15 (audio status; bit 0 = paused). Nothing without
+ * MSCDEX. */
+cd_state:
+    mov     ax, 0x1500
+    xor     bx, bx
+    int     0x2F
+    or      bx, bx
+    jz      cst_ret
+    mov     [cd_drv], cx
+    call    req_clear
+    mov     byte ptr [reqbuf], 26
+    mov     byte ptr [reqbuf + 2], 3
+    mov     word ptr [reqbuf + 14], offset ctlbuf
+    mov     word ptr [reqbuf + 16], cs
+    mov     word ptr [reqbuf + 18], 5
+    mov     dword ptr [ctlbuf], 0
+    mov     byte ptr [ctlbuf + 4], 0
+    mov     byte ptr [ctlbuf], 6
+    mov     cx, [cd_drv]
+    call    mscdex_call
+    mov     ax, [reqbuf + 3]
+    shr     ax, 9
+    and     al, 1
+    mov     [st_busy], al
+    mov     eax, [ctlbuf + 1]
+    mov     [cd_devst], eax
+    call    req_clear
+    mov     byte ptr [reqbuf], 26
+    mov     byte ptr [reqbuf + 2], 3
+    mov     word ptr [reqbuf + 14], offset ctlbuf
+    mov     word ptr [reqbuf + 16], cs
+    mov     word ptr [reqbuf + 18], 11
+    mov     word ptr [ctlbuf + 1], 0
+    mov     byte ptr [ctlbuf], 15
+    mov     cx, [cd_drv]
+    call    mscdex_call
+    mov     si, offset s_state
+    call    puts
+    mov     al, [st_busy]
+    add     al, '0'
+    call    putc
+    mov     si, offset s_paused
+    call    puts
+    mov     al, [ctlbuf + 1]
+    and     al, 1
+    add     al, '0'
+    call    putc
+    mov     si, offset s_devst
+    call    puts
+    mov     eax, [cd_devst]
+    call    put_hex32
+    call    putnl
+cst_ret:
+    ret
+
 cd_stop:
     cmp     byte ptr [playing], 0
     jne     cs_do
@@ -1448,7 +1541,12 @@ s_manfail:  .asciz "INTEG MANIFEST OPENFAIL AX="
 s_malformed:.asciz "INTEG MANIFEST MALFORMED"
 s_nofiles:  .asciz "INTEG MANIFEST NOFILES"
 s_file:     .asciz "FILE "
-s_size:     .asciz " SIZE="
+s_size:     .asciz " CHECKED="
+s_fsize:    .asciz " FSIZE="
+s_state:    .asciz "PLAY STATE BUSY="
+s_paused:   .asciz " PAUSED="
+s_devst:    .asciz " DEVST="
+s_cache:    .asciz "CACHE SMARTDRV (the read-back may come from the cache, not the disk)"
 s_crc:      .asciz " CRC="
 s_want:     .asciz " WANT="
 s_badblk:   .asciz " BADBLK="
@@ -1493,6 +1591,8 @@ f_size:     .long 0
 f_want:     .long 0
 f_crc:      .long 0
 f_pos:      .long 0
+f_fsize:    .long 0
+st_busy:    .byte 0
 f_blk:      .long 0
 f_bad:      .long 0
 blk_got:    .long 0
@@ -1537,6 +1637,7 @@ cd_trk:     .byte 0
     .balign 2
 reqbuf:     .space 40
 ctlbuf:     .space 16
+cd_devst:   .long 0
 img_end:
 
 /* The image must end below BUF_IO (0x4000): integ_selftest.py asserts the built size. */

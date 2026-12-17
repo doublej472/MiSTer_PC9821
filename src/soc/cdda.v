@@ -35,7 +35,13 @@ module cdda #(parameter CLK_AUDIO_RATE, parameter RING_WORDS = 6144)
 	input             CLK_AUDIO,
 	output reg        AUDIO_CE = 0,
 	output reg [15:0] AUDIO_L = 0,
-	output reg [15:0] AUDIO_R = 0
+	output reg [15:0] AUDIO_R = 0,
+	// LOCAL CHANGE (PC-9821 core): the 44.1 kHz divider's state, for pc9821_audio_interp's sample
+	// phase. DIV_TOG is clk_44100 and DIV_CNT is clk_44100_cnt (its residue past the last toggle, in
+	// units of 1/DIV_STEP CLK_AUDIO cycle), both on CLK_AUDIO; AUDIO_CE is the cycle after a rising
+	// toggle.
+	output            DIV_TOG,
+	output     [15:0] DIV_CNT
 );
 
 localparam SECTOR_SIZE  = 2352*8/32;
@@ -77,6 +83,14 @@ localparam [CNT_W-1:0] DIV_WRAP_V = DIV_WRAP;
 // silence until the first CDDA_WR.
 reg         clk_44100 = 0;
 reg  [CNT_W-1:0] clk_44100_cnt = 0;
+// LOCAL CHANGE (PC-9821 core): the divider's state out (DIV_TOG/DIV_CNT above). DIV_CNT is 16 bits,
+// CNT_W at 24.576 MHz; a narrower divider (a slower CLK_AUDIO_RATE) is zero-extended.
+assign DIV_TOG = clk_44100;
+generate if (CNT_W >= 16) begin : g_div_cnt
+	assign DIV_CNT = clk_44100_cnt[15:0];
+end else begin : g_div_cnt_narrow
+	assign DIV_CNT = {{(16-CNT_W){1'b0}}, clk_44100_cnt};
+end endgenerate
 // 88200 = 2 x 44100, the accumulator step that makes CLK_AUDIO_RATE (24576000, the wrap
 // threshold and the named side of this arithmetic) the sample rate: the counter adds a toggle
 // period's worth per CLK_AUDIO cycle, so clk_44100 toggles every CLK_AUDIO_RATE/88200 = 278.64

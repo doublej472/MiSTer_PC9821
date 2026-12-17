@@ -21,9 +21,9 @@ module pc9821_device_select #(
     output wire ata_cs,
     output wire opna_cs,
     output wire pcm_cs,
-    // The card answers all eight addresses alike: NP2kai cbus/board118.c:816-822.
+    // The card answers all eight addresses alike: NP2kai cbus/board118.c:860-866.
     output wire gameport_cs,
-    // MPU-PC98II ports at `port` and `port | 2`: NP2kai cbus/mpu98ii.c:1177-1179.
+    // MPU-PC98II ports at `port` and `port | 2`: NP2kai cbus/mpu98ii.c:1200-1205.
     output wire mpu_cs,
     // 0x5FF0/0x5FF2 are named by neither NP2kai's nor MAME's PC-9821 port map.
     output wire sdph_cs,
@@ -48,7 +48,7 @@ module pc9821_device_select #(
                      (addr == 16'h0A46A) || (addr == 16'h0A46C) ||
                      (addr == 16'h0A46E));
     assign gameport_cs = GAMEPORT_118 && (addr[15:3] == 13'h0290);
-    // MAME's map lists the window 0xE0D0-0xE0D3 (pc9821.cpp:768); NP2kai attaches two ports, as here.
+    // MAME's map lists the window 0xE0D0-0xE0D3 (pc9821.cpp:774); NP2kai attaches two ports, as here.
     assign mpu_cs = MPU_EN && ((addr == 16'hE0D0) || (addr == 16'hE0D2));
     assign sdph_cs = SDRAM_PHASE_DYN && ((addr == 16'h5FF0) || (addr == 16'h5FF2));
     assign gdc_cs = !(interrupt_cs || kbd_cs || ata_cs || cal_cs || opna_cs || pcm_cs ||

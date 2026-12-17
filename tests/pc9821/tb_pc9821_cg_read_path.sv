@@ -1,11 +1,11 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The character generator's read path: the four code classes NP2kai's cgrom_ia9 decides, driven through port 0xA9 and through the memory-mapped 0xA4000 window, with every byte the classes return coming from the machine's own FONT.ROM rows loaded into the read path's two sources here -- the ANK class from the pack's 8x16 slice, the JIS classes from the pack's FONT.ROM copy at pack_base + 0x80000 -- so the assertion is the dump's bytes (FONT.ROM[0x800+0x41*16], FONT.ROM[0x7C20], FONT.ROM[0xCC20]) and not a model of them. It does NOT drive the scanout (a text-plane cell holding a two-byte code still draws nothing) and it does not test the pack layout itself: it supplies the font region through the SDRAM's second port exactly as a real pack would. Plus the 20 configuration cells - the 14 software-DIP record bytes at CG store 0x810..0x81D and the six CPU/size cells - are a STATIC READ-ONLY VIEW of the OSD settings with a WRITE-THROUGH READ ECHO: a guest store through port 0xA9 or the 0xA4000 window commits NOTHING to the stored configuration, but the read echoes the byte the guest just wrote until the ITF's out 0xF0 re-POST (cfg_seed_reload) clears the echo, because the machine's own battery-backed record cells survive the ITF's stage-1A KANJI CG-RAM wipe (the Xa7C9W runtime capture holds the record intact at code 0x2056 rows 0..0xD, qemu-pc98 roms/pc98bios/memsw.inc) and the EMM386 fix's read fallback is structural. The record IMAGE is the OSD Machine field's own model table - Xe10 = the ITF's factory table BANK4@0x4924, Xe = bios/xe/BANK4.BIN@0x48E8 - with row 4 bit 1 SET (SETUP's Sound item stored 1 = "not used", the owner's Xe10 as found: docs/bios-setup.md "The Xe10 as found", 0x881E 0x7C in docs/probes/XE10CFG-XE10-CFG0.TXT; the ITF's sound POST reads that bit at BANK4@0x2967), so row 4 is 0xCF where the factory tables carry 0xCD, and its SUM-CHECK byte is COMPUTED as row 0x81A = -(sum of rows 0x811..0x819) mod 256, so the ITF's marker/sum check (BANK4@0xFC677-0xFC6B5) passes for either model: at this bench's OSD configuration (GDC 2.5 MHz, 1M) 0xE5 for the Xe10 and 0xE6 for the Xe, the dumps' own 0x67/0x68 less the two row 4 adds and plus the 0x80 that row 2 drops at 2.5 MHz (row 2 bit 7 is SETUP's GDC clock, stored inverted: 0x0C where the factory 5 MHz row is 0x8C). FAIL-FIRST: on the static-no-echo design the guest's write read back as the seed (the KANJI CG RAM ERROR defect), and on a constant-image design the Xe selection still answers the Xe10 rows.
+// The character generator's read path: the four code classes NP2kai's cgrom_ia9 decides, driven through port 0xA9 and through the memory-mapped 0xA4000 window, with every byte the classes return coming from the machine's own FONT.ROM rows loaded into the read path's two sources here -- the ANK class from the pack's 8x16 slice, the JIS classes from the pack's FONT.ROM copy at pack_base + 0x80000 -- so the assertion is the dump's bytes (FONT.ROM[0x800+0x41*16], FONT.ROM[0x7C20], FONT.ROM[0xCC20]) and not a model of them. It does NOT drive the scanout (a text-plane cell holding a two-byte code still draws nothing) and it does not test the pack layout itself: it supplies the font region through the SDRAM's second port exactly as a real pack would. Plus the 20 configuration cells - the 14 software-DIP record bytes at CG store 0x810..0x81D and the six CPU/size cells - are a STATIC READ-ONLY VIEW of the OSD settings with a WRITE-THROUGH READ ECHO: a guest store through port 0xA9 or the 0xA4000 window commits NOTHING to the stored configuration, but the read echoes the byte the guest just wrote until the ITF's out 0xF0 re-POST (cfg_seed_reload) clears the echo, because the machine's own battery-backed record cells survive the ITF's stage-1A KANJI CG-RAM wipe (the Xa7C9W runtime capture holds the record intact at code 0x2056 rows 0..0xD, qemu-pc98 roms/pc98bios/memsw.inc) and the EMM386 fix's read fallback is structural. The record IMAGE is the OSD Machine field's own model table - Xe10 = the ITF's factory table BANK4@0x4924, Xe = bios/xe/BANK4.BIN@0x48E8 - with row 4 bit 1 SET (SETUP's Sound item stored 1 = "not used", the owner's Xe10 as found: docs/dev/bios-setup.md "The Xe10 as found", 0x881E 0x7C in docs/probes/XE10CFG-XE10-CFG0.TXT; the ITF's sound POST reads that bit at BANK4@0x2967), so row 4 is 0xCF where the factory tables carry 0xCD, and its SUM-CHECK byte is COMPUTED as row 0x81A = -(sum of rows 0x811..0x819) mod 256, so the ITF's marker/sum check (BANK4@0xFC677-0xFC6B5) passes for either model: at this bench's OSD configuration (GDC 2.5 MHz, 1M) 0xE5 for the Xe10 and 0xE6 for the Xe, the dumps' own 0x67/0x68 less the two row 4 adds and plus the 0x80 that row 2 drops at 2.5 MHz (row 2 bit 7 is SETUP's GDC clock, stored inverted: 0x0C where the factory 5 MHz row is 0x8C). FAIL-FIRST: on the static-no-echo design the guest's write read back as the seed (the KANJI CG RAM ERROR defect), and on a constant-image design the Xe selection still answers the Xe10 rows.
 // Plus the read-back splits: port 0xA9's ver0.78 test is the FULL low byte (io/cgrom.c:197), so low byte
 // 0x89-0x8B takes the JIS branch with the half offset when two-byte (io/cgrom.c:208-217) or the ANK table
 // when one-byte (:219-227); one-byte 0x09-0x0B reads its ANK glyph with NO fetch and no read stall, the
-// window's odd bytes, as the Xe10 does (docs/probes/XE10CG3-XE10-CG.TXT:731,875,923 `CGX 0009 P20=0461
+// window's odd bytes, as the Xe10 does (docs/probes/XE10CG3-XE10-CG-USERCG.TXT:729,873,921 `CGX 0009 P20=0461
 // P00=0461 ... W20O=0461`, CRC 0461/45E2/6F68 over the pack's FONT.ROM[0x890]/[0x8A0]/[0x8B0]; NP2kai
 // reads a ZeroMemory'd slot, font/font.c:145-151); and the window's unused page is the dummy 0x8F
 // (docs/probes/VRAM.TXT, the user-CG class; NP2kai has one dummy page shared by all of them,
@@ -83,9 +83,9 @@ module tb_pc9821_cg_read_path;
   // FONT.ROM[0x890 .. +16): ANK entry for one-byte 0x89-0x8B (io/cgrom.c:219-227).
   localparam [127:0] ANK_89 = 128'h4444447c444444001f04040404040400;
   // FONT.ROM[0x890], [0x8A0], [0x8B0]: the ANK slots of one-byte 0x09, 0x0A, 0x0B (the pack's 8x16 window
-  // is FONT.ROM[0x800:0x1800], tools/pack_layout.py); their CRC-16/CCITT-FALSE is the Xe10's port and
-  // window CRC (docs/probes/XE10CG3-XE10-CG.TXT:731 `CGX 0009 P20=0461`, :875 `CGX 000A P20=45E2`,
-  // :923 `CGX 000B P20=6F68`).
+  // is FONT.ROM[0x800:0x1800], tools/images/pack_layout.py); their CRC-16/CCITT-FALSE is the Xe10's port and
+  // window CRC (docs/probes/XE10CG3-XE10-CG-USERCG.TXT:729 `CGX 0009 P20=0461`, :873 `CGX 000A P20=45E2`,
+  // :921 `CGX 000B P20=6F68`).
   localparam [383:0] ANK_09_0B = {128'h4444447c444444001f04040404040400,
                                   128'h4040404040407c001f10101e10101000,
                                   128'h4444447c44444400111b1b1515111100};
@@ -251,10 +251,11 @@ module tb_pc9821_cg_read_path;
   integer errors = 0;
   integer i, r;
   reg [7:0] value;
+  reg [7:0] port_value;
   reg [7:0] want;
 
   // From the ITF factory table BANK4@0x4924 (C1 8C 81 CD FF 00 00 AA 55 67) with Sound "not used" as in the owner's Xe10:
-  // docs/bios-setup.md "The Xe10 as found", 0x881E 0x7C in docs/probes/XE10CFG-XE10-CFG0.TXT (0xDC with Sound used, XE10CFG-XE10-CFGSND.TXT).
+  // docs/dev/bios-setup.md "The Xe10 as found", 0x881E 0x7C in docs/probes/XE10CFG-XE10-CFG0.TXT (0xDC with Sound used, XE10CFG-XE10-CFGSND.TXT).
   // Row 4 bit 1 = not used, read by the sound POST at BANK4@0x2967: row 4 = 0xCF, sum byte 0x65.
   localparam [7:0] RECORD_BYTES [0:13] = '{8'h04, 8'hC1, 8'h0C, 8'h81, 8'hCF, 8'hFF,
                                            8'h00, 8'h00, 8'hAA, 8'h55, 8'hE5, 8'h86,
@@ -504,7 +505,7 @@ module tb_pc9821_cg_read_path;
     read_io(8'hA9, value);
     if (value !== 8'h5A) fail("user CG write/read through port 0xA9");
     select_glyph(8'h00, 8'h56);
-    write_io(8'hA5, 8'h00);
+    write_io(8'hA5, 8'h03);
     read_io(8'hA9, value);
     if (value === 8'h5A) fail("a one-byte code 0x0056 read back user CG data");
 
@@ -563,10 +564,12 @@ module tb_pc9821_cg_read_path;
 
     select_glyph(8'h41, 8'h09);
     write_io(8'hA5, 8'h20 | 8'h05);
-    read_io(8'hA9, value);
+    read_io(8'hA9, port_value);
     want = b256(JIS_A, 5);
     mem_read_byte(32'h000A_4000 + 11, value);
-    if (value !== want)
+    if (port_value !== want)
+      fail("port 0xA9 does not read the glyph byte");
+    if (value !== port_value)
       fail("the window and port 0xA9 disagree about the same glyph byte");
 
     // 6. the port-0xA9 ver0.78 class mask is the FULL low byte: NP2kai's cgrom_ia9 tests `type = cr->code &
@@ -605,7 +608,7 @@ module tb_pc9821_cg_read_path;
     if (value !== want)
       fail("ver0.78 code 0x410B with the half clear did not read the slot's left half");
 
-    // One-byte 0x09-0x0B: the ANK class on the port as in the window (docs/probes/XE10CG3-XE10-CG.TXT:731,875,923
+    // One-byte 0x09-0x0B: the ANK class on the port as in the window (docs/probes/XE10CG3-XE10-CG-USERCG.TXT:729,873,921
     // `P20=P00=W20O=W00O`), with no fetch and no stall; NP2kai's zeroed slot (font/font.c:145-151) is refuted.
     for (i = 0; i < 3; i = i + 1) begin : ver078_ank
       reg [15:0] crc_l, crc_r;
@@ -648,7 +651,7 @@ module tb_pc9821_cg_read_path;
         end
       end
       if (crc_l !== ANK_09_0B_CRC[47 - i*16 -: 16] || crc_r !== ANK_09_0B_CRC[47 - i*16 -: 16]) begin
-        $display("FAIL: one-byte 0x%02x port CRC P20=%04x P00=%04x, the Xe10 reads %04x (XE10CG3-XE10-CG.TXT CGX 00%02x)",
+        $display("FAIL: one-byte 0x%02x port CRC P20=%04x P00=%04x, the Xe10 reads %04x (XE10CG3-XE10-CG-USERCG.TXT CGX 00%02x)",
                  8'h09 + i, crc_l, crc_r, ANK_09_0B_CRC[47 - i*16 -: 16], 8'h09 + i);
         errors = errors + 1;
       end
@@ -685,7 +688,8 @@ module tb_pc9821_cg_read_path;
     // 0d. the record IMAGE is the OSD Machine field's own model table with the SUM-CHECK BYTE COMPUTED: row A
     // = -(sum of rows 1..9) mod 256, so the ITF's marker/sum check (BANK4@0xFC677-0xFC6B5) passes for either
     // model - the DUMPS' own bytes 0x67 at the Xe10 table (BANK4@0x4924) and 0x68 at the Xe's
-    // (bios/xe/BANK4.BIN@0x48E8), each less the 2 that row 4's Sound "not used" bit adds (the Xe10 as found;
+    // (bios/xe/BANK4.BIN@0x48E8), each less the 2 that row 4's Sound "not used" bit adds (the Xe10 as found,
+    // docs/dev/bios-setup.md "The Xe10 as found").
     begin
       integer sum, rr;
       sum = 0;

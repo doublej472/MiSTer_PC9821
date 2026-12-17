@@ -227,7 +227,8 @@ module tb_pc9821_sdram_gd;
     expect_dword(A3, 32'h1122_33EE, "check C merge (the other three lanes must survive)");
     expect_dword(A4, 32'h0000_0055, "check C stranger");
 
-    // tRAS (the datasheet promises no tRAS lockout).
+    // The AS4C32M16SB datasheet promises no tRAS lockout, so a lone half written at tRCD would begin
+    // its auto-precharge inside tRAS: the other half is written fully masked and carries it.
     counts_start;
     gath_req(1, A2, 32'h0000_0077, 4'h1, 441'd0);
     repeat (40) @(posedge clk_sys);

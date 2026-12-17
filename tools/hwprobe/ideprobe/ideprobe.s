@@ -23,14 +23,21 @@
  *            select behaviour: the value that makes the task file answer and
  *            whether bit 7 gates it. This is the single most important capture
  *            for the core, whose pc9821_ata.sv gates the block on 0432 bit 7.
- *   REG      the task-file register read-back with the live bank selected.
- *   TIME     the I/O wait-state class table: N back-to-back accesses per IDE
- *            task-file port, each bracketed by an interleaved control row, timed
- *            with the ARTIC counter (005C/005F) and the PIT counter-latch read,
- *            exactly as probe2.s /TIME does. The 005F row is the documented
- *            600 ns / 30 clk reference, so the IDE class's ratio to it gives the
- *            clk_sys value the core's class table should carry (it currently
- *            carries 42 for the IDE data port; the old value was 30).
+ *   BANKS    which device answers on each 0432 bank (0 and 1): the status after
+ *            selecting device 0, then IDENTIFY DEVICE 0xEC: DRQ = an ATA disk
+ *            (its 256 words are drained), ABRT with the 0648/064A signature
+ *            14/EB = an ATAPI device. Each row prints `BANK nn DEV=...`, and the
+ *            first ATA bank is the DISKBANK every later section selects and names
+ *            in its header (bank 01 when no ATA device answered).
+ *   REG      the task-file register read-back with the disk bank selected.
+ *   TIME     the I/O access time per IDE port: N back-to-back accesses, each
+ *            beside an interleaved control row of the same loop shape, timed with
+ *            the ARTIC counter (005C/005F) and the PIT counter-latch read. The PIT
+ *            channel-0 read-back status is printed first; pit is raw counts,
+ *            halved only when that status says mode 3 (Intel 8253/8254 datasheet:
+ *            mode 3 decrements by two). artic is the absolute time base
+ *            (307200 Hz). IDEDATW times `in ax,dx` on the data port with DRQ
+ *            clear.
  *   IDENTIFY ATA IDENTIFY DEVICE 0xEC: the full 256-word response, one word per
  *            line, plus the geometry words 1/3/6, word 49 (LBA/CHS), word 47
  *            (multiple), words 0/53/54-56/60-61/64/82/93 and the CHS capacity.
@@ -39,11 +46,14 @@
  *            visible, then the register read-back.
  *   IRQ      the IDE interrupt: the PIC mask as found, the IRR/ISR as found and
  *            during an IDENTIFY, the slave IRQ bit (bit 1 = IRQ9 = vector 0x11),
- *            the vector 0x11 owner, and the stub count. This settles which IRQ
- *            the drive asserts and whether IRQ9 is masked at the prompt.
- *   DRVSEL   the 0x64C drive/head write read-back: re-write the as-found byte
- *            and read ERROR(0642)/STATUS(064E) back, settling whether a
- *            0x64C write clears a pending ERR bit at idle.
+ *            the vector 0x11 owner, and the stub count. The section waits for
+ *            BSY to clear before the 064C write and again before the command,
+ *            and prints both poll counts and a busy flag each: a count of 0 is
+ *            an answer only when neither wait ran out.
+ *   DRVSEL   the 0x64C drive/head write read-back: a NOP (0x00, which ATA
+ *            always aborts) sets a pending ERR first, then the as-found byte is
+ *            re-written and ERROR(0642)/alternate STATUS(074C) are read back,
+ *            settling whether a 0x64C write clears a pending ERR bit at idle.
  *   RESTORE  the 0432 bank byte put back and re-read, so the machine is left as
  *            it was found.
  *
@@ -53,8 +63,9 @@
  *   0430 read   connection register (the machine reads 0x41; bit 6 = slave)
  *   0432 read/write  channel/device bank; NP2kai latches dat & 0x71 only when
  *                    dat bit 7 is CLEAR, and getidedev uses bank[1] & 0x7f.
- *                    Value 1 = the built-in IDE (bit 7 clear). A write with bit
- *                    7 set is a NO-OP in NP2kai, NOT a map gate.
+ *                    Which device a bank holds depends on the machine's setup
+ *                    (BANKS prints it). A write with bit 7 set is a NO-OP in
+ *                    NP2kai, NOT a map gate.
  *   0433 read   IRQ source/acknowledge (NP2kai returns 0x02 when bank 1 is live)
  *   0435 read   0x00
  *   0640/0641   16-bit PIO data port (low byte / high byte)
@@ -87,8 +98,10 @@
  *     to justify writing it). 0432 is written because the machine's own option
  *     ROM issues nine writes to it, so switching banks is normal use; the
  *     as-found byte is put back in RESTORE.
- *   - The data port 0640/0641 is read only when the status register says no data
- *     is pending (DRQ and BSY clear), because a read there drains a word.
+ *   - The register dumps read the data port 0640/0641 only when the status
+ *     register says no data is pending (DRQ and BSY clear), because a read there
+ *     drains a word. The TIME data-port rows (IDEDAT0/IDEDAT1/IDEDATW) read it
+ *     1024 times with no DRQ check, and BANKS/IDENTIFY drain an IDENTIFY block.
  *
  * Built by build_ideprobe.sh: GNU as --32, linked at 0x100, .text only.
  */
@@ -99,6 +112,11 @@
 
     .equ TM_N,        1024          /* timed accesses per class */
     .equ RECAL_MAX,   64            /* status transitions buffered */
+    .equ DEV_NONE,    0
+    .equ DEV_ATA,     1
+    .equ DEV_ATAPI,   2
+    .equ DEV_BUSY,    3
+    .equ DEV_UNKNOWN, 4
 
 _start:
     push    cs
@@ -110,6 +128,7 @@ _start:
     call    puts
 
     call    sec_portmap
+    call    sec_banks
     call    sec_reg
     call    sec_drvsel
     call    sec_time
@@ -242,14 +261,191 @@ pm_bank:
     ret
 
 /* ==================================================================
- * section: REG - the task-file read-back with the live bank selected
+ * section: BANKS - which device answers on 0432 bank 0 and bank 1
+ * ================================================================== */
+sec_banks:
+    mov     dx, offset msg_begin_banks
+    call    puts
+    mov     byte ptr [disk_bank], 0x01
+    mov     byte ptr [disk_found], 0
+    xor     si, si
+bk_loop:
+    cli
+    call    irq9_mask
+    mov     dx, 0x0432
+    mov     ax, si
+    out     dx, al
+    call    ata_settle
+    mov     dx, 0x064C
+    mov     al, 0xA0
+    out     dx, al
+    call    ata_settle
+    mov     bx, 0x0004
+    call    ata_wait_nbsy
+    mov     [bk_st0+si], al
+    mov     byte ptr [bk_dev+si], DEV_BUSY
+    jc      bk_regs
+    mov     byte ptr [bk_dev+si], DEV_NONE
+    test    al, 0x08            /* DRQ at idle (0xFF, or IDE.TXT's floating 0E) */
+    jnz     bk_regs
+    mov     dx, 0x064E
+    mov     al, 0xEC            /* IDENTIFY DEVICE */
+    out     dx, al
+    call    ata_settle
+    call    ata_wait_drq
+    mov     byte ptr [bk_dev+si], DEV_ATA
+    jnc     bk_drain
+    mov     byte ptr [bk_dev+si], DEV_UNKNOWN
+    cmp     ah, 1
+    jne     bk_regs
+    mov     dx, 0x0648
+    in      al, dx
+    cmp     al, 0x14
+    jne     bk_regs
+    mov     dx, 0x064A
+    in      al, dx
+    cmp     al, 0xEB
+    jne     bk_regs
+    mov     byte ptr [bk_dev+si], DEV_ATAPI
+    jmp     bk_regs
+bk_drain:
+    mov     dx, 0x0640
+    mov     cx, 256
+    mov     di, offset id_buf
+    cld
+bk_drain_loop:
+    in      ax, dx
+    stosw
+    loop    bk_drain_loop
+    test    byte ptr [id_buf+1], 0x80   /* word 0 bit 15 clear = an ATA device */
+    jz      bk_isata
+    mov     byte ptr [bk_dev+si], DEV_UNKNOWN
+    jmp     bk_regs
+bk_isata:
+    cmp     byte ptr [disk_found], 0
+    jne     bk_regs
+    mov     ax, si
+    mov     [disk_bank], al
+    mov     byte ptr [disk_found], 1
+bk_regs:
+    mov     bx, si
+    shl     bx, 2
+    mov     dx, 0x0644
+    in      al, dx
+    mov     [bk_sig+bx], al
+    mov     dx, 0x0646
+    in      al, dx
+    mov     [bk_sig+bx+1], al
+    mov     dx, 0x0648
+    in      al, dx
+    mov     [bk_sig+bx+2], al
+    mov     dx, 0x064A
+    in      al, dx
+    mov     [bk_sig+bx+3], al
+    mov     dx, 0x064E          /* the status read acknowledges the command */
+    in      al, dx
+    mov     [bk_st1+si], al
+    call    irq9_unmask
+    sti
+    inc     si
+    cmp     si, 2
+    jb      bk_loop
+
+    xor     si, si
+bk_print:
+    mov     dx, offset msg_bk_bank
+    call    puts
+    mov     ax, si
+    call    puthex8
+    mov     dx, offset msg_bk_dev
+    call    puts
+    mov     al, [bk_dev+si]
+    call    pr_devname
+    mov     dx, offset msg_bk_st
+    call    puts
+    mov     al, [bk_st0+si]
+    call    puthex8
+    mov     dl, ' '
+    call    putc
+    mov     al, [bk_st1+si]
+    call    puthex8
+    mov     dx, offset msg_bk_sig
+    call    puts
+    mov     bx, si
+    shl     bx, 2
+    mov     cx, 4
+bk_sigp:
+    mov     al, [bk_sig+bx]
+    call    puthex8
+    mov     dl, ' '
+    call    putc
+    inc     bx
+    loop    bk_sigp
+    call    putnl
+    inc     si
+    cmp     si, 2
+    jb      bk_print
+
+    mov     dx, offset msg_bk_disk
+    call    puts
+    mov     al, [disk_bank]
+    call    puthex8
+    mov     dx, offset msg_bk_found
+    cmp     byte ptr [disk_found], 0
+    jne     bk_df
+    mov     dx, offset msg_bk_nfound
+bk_df:
+    call    puts
+    mov     dx, offset msg_end_banks
+    call    puts
+    ret
+
+/* pr_devname: AL = DEV_* -> its name. */
+pr_devname:
+    push    ax
+    push    bx
+    push    dx
+    xor     ah, ah
+    mov     bx, ax
+    shl     bx, 1
+    mov     dx, [dev_names+bx]
+    call    puts
+    pop     dx
+    pop     bx
+    pop     ax
+    ret
+
+/* pr_bankdev: the section's bank line, "  BANK nn DEV=xxx". */
+pr_bankdev:
+    push    ax
+    push    bx
+    push    dx
+    mov     dx, offset msg_bk_bank
+    call    puts
+    mov     al, [disk_bank]
+    call    puthex8
+    mov     dx, offset msg_bk_dev
+    call    puts
+    movzx   bx, byte ptr [disk_bank]
+    and     bx, 1
+    mov     al, [bk_dev+bx]
+    call    pr_devname
+    call    putnl
+    pop     dx
+    pop     bx
+    pop     ax
+    ret
+
+/* ==================================================================
+ * section: REG - the task-file read-back with the disk bank selected
  * ================================================================== */
 sec_reg:
     mov     dx, offset msg_begin_reg
     call    puts
+    call    pr_bankdev
     cli
     mov     dx, 0x0432
-    mov     al, 0x01            /* the value the machine's ROM uses (bit 7 clear) */
+    mov     al, [disk_bank]
     out     dx, al
     call    ata_settle
     sti
@@ -267,14 +463,32 @@ sec_reg:
 sec_drvsel:
     mov     dx, offset msg_begin_drvsel
     call    puts
+    call    pr_bankdev
     cli
+    call    irq9_mask
+    mov     dx, 0x0432
+    mov     al, [disk_bank]
+    out     dx, al
+    call    ata_settle
     mov     dx, 0x064C
     in      al, dx
     mov     [drvsel_save], al
+
+    /* the pending ERR: NOP (0x00), which an ATA device always aborts */
+    mov     bx, 0x0004
+    call    ata_wait_nbsy
+    mov     dx, 0x064E
+    mov     al, 0x00
+    out     dx, al
+    call    ata_settle
+    mov     bx, 0x0004
+    call    ata_wait_nbsy
+    mov     [drvsel_nop], al
+
     mov     dx, 0x0642
     in      al, dx
     mov     [drvsel_err0], al
-    mov     dx, 0x064E
+    mov     dx, 0x074C
     in      al, dx
     mov     [drvsel_st0], al
 
@@ -287,18 +501,21 @@ sec_drvsel:
     mov     dx, 0x0642
     in      al, dx
     mov     [drvsel_err1], al
-    mov     dx, 0x064E
+    mov     dx, 0x074C
     in      al, dx
     mov     [drvsel_st1], al
-
-    mov     dx, 0x064C
-    mov     al, [drvsel_save]
-    out     dx, al
-    call    ata_settle
+    mov     dx, 0x064E          /* the status read acknowledges the NOP's INTRQ */
+    in      al, dx
+    call    irq9_unmask
     sti
 
     mov     dx, offset msg_drvsel_hdr
     call    puts
+    mov     dx, offset msg_drvsel_nop
+    call    puts
+    mov     al, [drvsel_nop]
+    call    puthex8
+    call    putnl
 
     mov     dx, offset msg_drvsel_64c
     call    puts
@@ -342,18 +559,53 @@ sec_drvsel:
 sec_time:
     mov     dx, offset msg_begin_time
     call    puts
+    call    pr_bankdev
     cli
     mov     dx, 0x0432
-    mov     al, 0x01
+    mov     al, [disk_bank]
     out     dx, al
+    /* channel 0's mode, by the read-back command with only the status latched
+     * (8254: 11 COUNT=1 STATUS=0 CNT0) */
+    mov     dx, 0x0077
+    mov     al, 0xE2
+    out     dx, al
+    mov     dx, 0x0071
+    in      al, dx
+    mov     [pit_st], al
+    shr     al, 1
+    and     al, 0x03            /* modes 6/7 are 2/3 */
+    mov     [pit_mode], al
     call    tm_div_probe
     sti
     mov     dx, offset msg_time_hdr
     call    puts
+    mov     dx, offset msg_time_pst
+    call    puts
+    mov     al, [pit_st]
+    call    puthex8
+    mov     dx, offset msg_time_halved
+    call    puts
+    xor     al, al
+    cmp     byte ptr [pit_mode], 3
+    jne     tm_h0
+    mov     al, 1
+tm_h0:
+    call    puthex8
+    call    putnl
     mov     dx, offset msg_time_div
     call    puts
     mov     ax, [tm_div]
     call    puthex16
+    cmp     byte ptr [pit_mode], 2
+    jb      tm_div_nl
+    cmp     ax, 0x4000
+    jb      tm_div_bad
+    cmp     ax, 0x7000
+    jbe     tm_div_nl
+tm_div_bad:
+    mov     dx, offset msg_time_divbad
+    call    puts
+tm_div_nl:
     call    putnl
     mov     dx, offset msg_time_cols
     call    puts
@@ -389,8 +641,11 @@ tcl_done:
     ret
 
 /* tm_run: DS:SI -> entry. Runs TM_N back-to-back accesses of the class inside one
- * cli window and stores the ARTIC delta in [tm_ad] and the PIT oscillator counts
- * in [tm_pd]. kind 0 = base (register move), 1 = in al,dx, 2 = out dx,al. */
+ * cli window and stores the ARTIC delta in [tm_ad] and the PIT count distance in
+ * [tm_pd]. kind 0 = base (register move), 1 = in al,dx, 2 = out dx,al, 3 = in
+ * ax,dx. The kind is dispatched before the window's loop: each kind runs its own
+ * 16-byte aligned loop of one instruction, dec cx, jnz, so the base differs from
+ * an access only in that instruction. */
 tm_run:
     push    ax
     push    bx
@@ -410,22 +665,38 @@ tm_run:
     call    pit_read
     mov     [tm_p0], ax
     mov     cx, TM_N
-tmL_loop:
-    mov     al, [tm_kind]
-    test    al, al
+    xor     al, al
+    test    bl, bl
     jz      tmL_base
-    cmp     al, 2
+    cmp     bl, 2
     je      tmL_out
+    cmp     bl, 3
+    je      tmL_inw
+    jmp     tmL_in
+    .p2align 4
+tmL_in:
     in      al, dx
-    jmp     tmL_next
+    dec     cx
+    jnz     tmL_in
+    jmp     tmL_end
+    .p2align 4
 tmL_out:
     out     dx, al
-    jmp     tmL_next
+    dec     cx
+    jnz     tmL_out
+    jmp     tmL_end
+    .p2align 4
+tmL_inw:
+    in      ax, dx
+    dec     cx
+    jnz     tmL_inw
+    jmp     tmL_end
+    .p2align 4
 tmL_base:
     mov     al, bl
-tmL_next:
     dec     cx
-    jnz     tmL_loop
+    jnz     tmL_base
+tmL_end:
     call    pit_read
     mov     [tm_p1], ax
     call    artic_read
@@ -434,19 +705,26 @@ tmL_next:
     mov     eax, [tm_a1]
     sub     eax, [tm_a0]
     mov     [tm_ad], eax
-    /* PIT: mode 3 decrements the count by two per oscillator clock, so the
-     * signed 16-bit distance ps-pe is twice the clocks moved inside one period,
-     * and a negative raw difference means the counter reloaded - one divisor
-     * more. A 1 ms window can contain at most one reload. [tm_div] is measured by
-     * tm_div_probe. */
+    /* PIT: a negative raw difference means the counter passed its reload inside
+     * the window (a 1 ms window holds at most one): one period more, the measured
+     * divisor in modes 2/3, 0x10000 otherwise. Mode 3 steps by two per clock
+     * (Intel 8253/8254 datasheet), so only then is the distance halved. */
     movzx   eax, word ptr [tm_p0]
     movzx   ecx, word ptr [tm_p1]
     sub     eax, ecx
     jns     tmL_half
+    cmp     byte ptr [pit_mode], 2
+    jb      tmL_wrap64k
     movzx   ecx, word ptr [tm_div]
     add     eax, ecx
+    jmp     tmL_half
+tmL_wrap64k:
+    add     eax, 0x10000
 tmL_half:
+    cmp     byte ptr [pit_mode], 3
+    jne     tmL_store
     shr     eax, 1
+tmL_store:
     mov     [tm_pd], eax
     pop     di
     pop     si
@@ -501,10 +779,9 @@ tpr_mode_done:
     pop     ax
     ret
 
-/* tm_div_probe: the PIT's own divisor, by watching the counter over a window
- * bounded by the ARTIC counter (6144 ticks = 20 ms at the documented 307200 Hz),
- * longer than one 100 Hz period, so the largest value the counter shows is the
- * divisor (mode 3 sweeps divisor..0 in steps of 2). */
+/* tm_div_probe: the largest count channel 0 shows over a window bounded by the
+ * ARTIC counter (6144 ticks = 20 ms at the documented 307200 Hz), longer than one
+ * 100 Hz period: in mode 2/3 that is the divisor. */
 tm_div_probe:
     push    ax
     push    cx
@@ -539,8 +816,13 @@ tdp_done:
 sec_identify:
     mov     dx, offset msg_begin_ident
     call    puts
+    call    pr_bankdev
     cli
     call    irq9_mask
+    mov     dx, 0x0432
+    mov     al, [disk_bank]
+    out     dx, al
+    call    ata_settle
     mov     dx, 0x064C
     mov     al, 0xA0            /* master, CHS, head 0 */
     out     dx, al
@@ -553,10 +835,7 @@ sec_identify:
     out     dx, al
     call    ata_settle
     call    ata_wait_drq
-    mov     byte ptr [ident_cf], 0
-    jnc     ident_have
-    mov     byte ptr [ident_cf], 1
-ident_have:
+    mov     [ident_cf], ah
     jc      ident_noread
     mov     dx, 0x0640
     mov     di, offset id_buf
@@ -678,8 +957,13 @@ ident_w:
 sec_recal:
     mov     dx, offset msg_begin_recal
     call    puts
+    call    pr_bankdev
     cli
     call    irq9_mask
+    mov     dx, 0x0432
+    mov     al, [disk_bank]
+    out     dx, al
+    call    ata_settle
     mov     dx, 0x064C
     mov     al, 0xA0
     out     dx, al
@@ -695,7 +979,7 @@ sec_recal:
     /* Poll the status register, recording every CHANGE with the poll count, until
      * BSY clears. The sequence is buffered because this runs with interrupts
      * disabled and DOS may not be called in that window. */
-    mov     word ptr [recal_cnt], 0
+    mov     dword ptr [recal_cnt], 0
     mov     word ptr [recal_nseq], 0
     xor     si, si
     mov     byte ptr [recal_prev], 0xFF
@@ -705,7 +989,7 @@ recal_outer:
 recal_inner:
     mov     dx, 0x064E
     in      al, dx
-    inc     word ptr [recal_cnt]
+    inc     dword ptr [recal_cnt]
     cmp     al, [recal_prev]
     je      recal_same
     mov     [recal_prev], al
@@ -713,9 +997,9 @@ recal_inner:
     jae     recal_same
     mov     [recal_st+si], al
     mov     bx, si
-    shl     bx, 1
-    mov     ax, [recal_cnt]
-    mov     [recal_n+bx], ax
+    shl     bx, 2
+    mov     eax, [recal_cnt]
+    mov     [recal_n+bx], eax
     inc     si
 recal_same:
     test    byte ptr [recal_prev], 0x80
@@ -741,8 +1025,8 @@ recal_ready:
     call    puthex8
     mov     dx, offset msg_recal_total
     call    puts
-    mov     ax, [recal_cnt]
-    call    putdec16
+    mov     eax, [recal_cnt]
+    call    putdec32
     call    putnl
 
     mov     dx, offset msg_recal_seq_hdr
@@ -756,9 +1040,9 @@ recal_seq_loop:
     mov     dx, offset msg_recal_seq
     call    puts
     mov     bx, si
-    shl     bx, 1
-    mov     ax, [recal_n+bx]
-    call    putdec16
+    shl     bx, 2
+    mov     eax, [recal_n+bx]
+    call    putdec32
     mov     dl, ' '
     call    putc
     mov     al, [recal_st+si]
@@ -786,10 +1070,11 @@ recal_seq_done:
 sec_diag:
     mov     dx, offset msg_begin_diag
     call    puts
+    call    pr_bankdev
     cli
     call    irq9_mask
     mov     dx, 0x0432
-    mov     al, 0x01
+    mov     al, [disk_bank]
     out     dx, al
     call    ata_settle
     mov     dx, 0x064C
@@ -880,6 +1165,7 @@ diag08_ready:
 sec_irq:
     mov     dx, offset msg_begin_irq
     call    puts
+    call    pr_bankdev
     cli
     /* The as-found vector 0x11 (IRQ9's vector) and the PIC state. Read through
      * segment 0: in a .COM, DS = CS = PSP, so a bare [0x0044] reads the PSP, not
@@ -924,13 +1210,28 @@ sec_irq:
 
     mov     word ptr [irq_count], 0
     mov     byte ptr [irq_status], 0
+    mov     dx, 0x0432
+    mov     al, [disk_bank]
+    out     dx, al
+    call    ata_settle
+    /* the device must be idle before it takes the select and the command */
+    mov     bx, 0x0010
+    call    ata_wait_nbsy
+    mov     eax, [nbsy_polls]
+    mov     [irq_poll0], eax
+    setc    byte ptr [irq_busy0]
     mov     dx, 0x064C
     mov     al, 0xA0
     out     dx, al
+    call    ata_settle
+    mov     bx, 0x0010
+    call    ata_wait_nbsy
+    mov     eax, [nbsy_polls]
+    mov     [irq_poll1], eax
+    setc    byte ptr [irq_busy1]
     mov     dx, 0x064E
     in      al, dx
     mov     [irq_pre], al
-    call    ata_settle
     mov     dx, 0x064E
     mov     al, 0xEC
     out     dx, al
@@ -992,6 +1293,23 @@ irq_nodrain:
     sti
 
     /* Print the whole capture. */
+    mov     dx, offset msg_irq_wait
+    call    puts
+    mov     eax, [irq_poll0]
+    call    putdec32
+    mov     dx, offset msg_irq_busy
+    call    puts
+    mov     al, [irq_busy0]
+    call    puthex8
+    mov     dx, offset msg_irq_wait2
+    call    puts
+    mov     eax, [irq_poll1]
+    call    putdec32
+    mov     dx, offset msg_irq_busy
+    call    puts
+    mov     al, [irq_busy1]
+    call    puthex8
+    call    putnl
     mov     dx, offset msg_irq_vec
     call    puts
     mov     ax, [vec_seg]
@@ -1203,63 +1521,89 @@ asl_loop:
     pop     ax
     ret
 
-/* ata_wait_drq: wait for DRQ or ERR with a bounded poll (CF set on error or
- * timeout). Runs inside a cli window. */
-ata_wait_drq:
-    push    ax
+/* ata_wait_nbsy: BX = outer bound (x 65536 polls of the alternate status 074C,
+ * which does not acknowledge INTRQ). Returns AL = the last status, the poll count
+ * in [nbsy_polls], CF set when BSY never cleared. */
+ata_wait_nbsy:
     push    bx
     push    cx
     push    dx
-    mov     bx, 0x10
-aw_outer:
-    mov     cx, 0
-aw_inner:
-    mov     dx, 0x064E
+    mov     dword ptr [nbsy_polls], 0
+    mov     dx, 0x074C
+anb_outer:
+    xor     cx, cx
+anb_inner:
     in      al, dx
+    inc     dword ptr [nbsy_polls]
+    test    al, 0x80
+    jz      anb_ok
+    loop    anb_inner
+    dec     bx
+    jnz     anb_outer
+    stc
+    jmp     anb_done
+anb_ok:
+    clc
+anb_done:
+    pop     dx
+    pop     cx
+    pop     bx
+    ret
+
+/* ata_wait_drq: wait for BSY to clear (bounded), then decide on DRQ or ERR, which
+ * ATA leaves undefined while BSY is set. AH = 0 DRQ (CF clear), 1 ERR, 2 timeout
+ * or neither (CF set). Runs inside a cli window. */
+ata_wait_drq:
+    push    bx
+    push    dx
+    mov     bx, 0x10
+    mov     ah, 2
+    call    ata_wait_nbsy
+    jc      aw_fail
     test    al, 0x08            /* DRQ */
     jnz     aw_ok
     test    al, 0x01            /* ERR */
-    jnz     aw_fail
-    loop    aw_inner
-    dec     bx
-    jnz     aw_outer
+    jz      aw_fail
+    mov     ah, 1
 aw_fail:
     stc
     jmp     aw_done
 aw_ok:
+    xor     ah, ah
     clc
 aw_done:
     pop     dx
-    pop     cx
     pop     bx
-    pop     ax
     ret
 
 /* artic_read: EAX = the free-running counter at 005C (bits 15:0) / 005F
- * (bits 23:16). 005D and 005E both mirror cnt[15:8]; 005F is cnt[23:16]. The low
- * word wraps every 213 ms at the documented 307200 Hz, so it is read again after
- * the high byte and a wrap bumps the high byte. Read-only. */
+ * (bits 23:16). 005D and 005E both mirror cnt[15:8]; 005F is cnt[23:16]. Read
+ * high, low, high: when the two high bytes differ the carry landed between them,
+ * and a low word at or above 0x8000 was read before it, so it goes with the first
+ * high byte (crt31k.s's reader). Read-only. */
 artic_read:
     push    dx
-    push    bx
-    push    cx
-    mov     dx, 0x005c
-    in      ax, dx
-    movzx   ebx, ax
-    mov     dx, 0x005f
+    push    ebx
+    push    ecx
+    mov     dx, 0x005F
     in      al, dx
-    movzx   ecx, al
-    mov     dx, 0x005c
+    movzx   ebx, al
+    mov     dx, 0x005C
     in      ax, dx
-    cmp     ax, bx
-    jae     ar_nowrap
-    inc     ecx
-ar_nowrap:
-    movzx   eax, ax
-    shl     ecx, 16
+    movzx   ecx, ax
+    mov     dx, 0x005F
+    in      al, dx
+    movzx   eax, al
+    cmp     eax, ebx
+    je      ar_same
+    cmp     ecx, 0x8000
+    jb      ar_same
+    mov     eax, ebx
+ar_same:
+    shl     eax, 16
     or      eax, ecx
-    pop     cx
-    pop     bx
+    pop     ecx
+    pop     ebx
     pop     dx
     ret
 
@@ -1316,7 +1660,7 @@ pit_bytes:
     ret
 
 /* pit_cal: set pit_swap by watching which of the two bytes 0071 returns moves.
- * Mode 3 decrements the count every oscillator clock, so over 32 paired reads the
+ * The count falls on every oscillator clock, so over 32 paired reads the
  * LSB falls on almost every sample and the MSB on almost none; the byte that
  * falls more often is the LSB. The latch command does not restore the read
  * pointer on this machine, so the order is measured, not assumed. */
@@ -1464,6 +1808,31 @@ pd_out:
     pop     ax
     ret
 
+putdec32:                       /* EAX, unsigned decimal */
+    push    eax
+    push    ebx
+    push    cx
+    push    edx
+    mov     ebx, 10
+    xor     cx, cx
+pd32_loop:
+    xor     edx, edx
+    div     ebx
+    push    dx
+    inc     cx
+    test    eax, eax
+    jnz     pd32_loop
+pd32_out:
+    pop     dx
+    add     dl, '0'
+    call    putc
+    loop    pd32_out
+    pop     edx
+    pop     cx
+    pop     ebx
+    pop     eax
+    ret
+
 putbit:                         /* AL bit 0 -> '0'/'1' */
     push    ax
     push    dx
@@ -1552,7 +1921,7 @@ rb0:
     ret
 rb1:
     push    dx
-    mov     dx, 0x074E
+    mov     dx, 0x074C
     in      al, dx
     pop     dx
     test    al, 0x88
@@ -1640,8 +2009,8 @@ tab_legacy:
     .word 0x005C, 0x005D, 0x005E, 0x005F
     .word 0xFFFF
 
-/* tm_tab: {port word, kind byte, pad, label word}. kind 0 = base, 1 = in, 2 =
- * out. The base is interleaved between every pair of classes AND after the last,
+/* tm_tab: {port word, kind byte, pad, label word}. kind 0 = base, 1 = in al, 2 =
+ * out, 3 = in ax. The base is interleaved between every pair of classes AND after the last,
  * so each class's control sits beside it. */
 tm_tab:
     .word 0x0000
@@ -1662,6 +2031,12 @@ tm_tab:
     .word 0x0641
     .byte 1, 0
     .word lbl_tm_ided1
+    .word 0x0000
+    .byte 0, 0
+    .word lbl_tm_base
+    .word 0x0640
+    .byte 3, 0
+    .word lbl_tm_idedw
     .word 0x0000
     .byte 0, 0
     .word lbl_tm_base
@@ -1747,6 +2122,7 @@ lbl_tm_base:    .ascii "BASE    $"
 lbl_tm_wait:    .ascii "WAIT5F  $"
 lbl_tm_ided0:   .ascii "IDEDAT0 $"
 lbl_tm_ided1:   .ascii "IDEDAT1 $"
+lbl_tm_idedw:   .ascii "IDEDATW $"
 lbl_tm_stat:    .ascii "ATASTAT $"
 lbl_tm_err:     .ascii "ATAERR  $"
 lbl_tm_cnt:     .ascii "ATACNT  $"
@@ -1794,18 +2170,39 @@ msg_bank_st:    .ascii " st=$"
 msg_bank_after: .ascii "  BANK 0432 restored rb=$"
 msg_end_portmap: .ascii "END:PORTMAP\r\n$"
 
+msg_begin_banks: .ascii "BEGIN:BANKS\r\n$"
+msg_bk_bank:    .ascii "  BANK $"
+msg_bk_dev:     .ascii " DEV=$"
+msg_bk_st:      .ascii " st=$"
+msg_bk_sig:     .ascii " sig=$"
+msg_bk_disk:    .ascii "  DISKBANK = $"
+msg_bk_found:   .ascii " (the first bank whose device answered IDENTIFY with DRQ)\r\n$"
+msg_bk_nfound:  .ascii " (no bank answered IDENTIFY with DRQ: bank 01 is used)\r\n$"
+msg_end_banks:
+    .ascii "END:BANKS\r\n"
+    .ascii "  st = status after selecting device 0 / after IDENTIFY; sig = 0644 0646\r\n"
+    .ascii "  0648 064A after it. NONE = DRQ already set at idle (an open bus); ATA =\r\n"
+    .ascii "  DRQ with IDENTIFY word 0 bit 15 clear; ATAPI = ERR with 0648/064A = 14/EB.\r\n$"
+dev_names:      .word dn_none, dn_ata, dn_atapi, dn_busy, dn_unk
+dn_none:        .ascii "NONE$"
+dn_ata:         .ascii "ATA$"
+dn_atapi:       .ascii "ATAPI$"
+dn_busy:        .ascii "BUSY$"
+dn_unk:         .ascii "UNKNOWN$"
+
 msg_begin_reg:  .ascii "BEGIN:REG\r\n$"
-msg_reg_hdr:    .ascii "  task file with 0432=01 (live bank):\r\n$"
+msg_reg_hdr:    .ascii "  task file with 0432 = the bank named above:\r\n$"
 msg_end_reg:    .ascii "END:REG\r\n$"
 
 msg_begin_drvsel: .ascii "BEGIN:DRVSEL\r\n$"
 msg_drvsel_hdr:
-    .ascii "  0x64C drive/head write read-back (io-audit F3): re-write the as-found\r\n"
-    .ascii "  byte, then read ERROR/STATUS back, to see whether the write clears a\r\n"
-    .ascii "  pending ERR bit at idle.\r\n$"
+    .ascii "  0x64C drive/head write read-back (io-audit F3): a NOP (0x00) sets a\r\n"
+    .ascii "  pending ERR, then the as-found byte is re-written and ERROR/alternate\r\n"
+    .ascii "  STATUS (074C) are read back: does the write clear the pending ERR?\r\n$"
+msg_drvsel_nop:  .ascii "  NOP abort status (074C) = $"
 msg_drvsel_64c:  .ascii "  064C as-found = $"
-msg_drvsel_err:  .ascii "  0642 ERROR as-found -> after = $"
-msg_drvsel_st:   .ascii "  064E STATUS as-found -> after = $"
+msg_drvsel_err:  .ascii "  0642 ERROR before -> after = $"
+msg_drvsel_st:   .ascii "  074C STATUS before -> after = $"
 msg_drvsel_arrow: .ascii " -> $"
 msg_drvsel_restore: .ascii "  064C restored = $"
 msg_end_drvsel:  .ascii "END:DRVSEL\r\n$"
@@ -1813,11 +2210,13 @@ msg_end_drvsel:  .ascii "END:DRVSEL\r\n$"
 msg_begin_time: .ascii "BEGIN:TIME\r\n$"
 msg_time_hdr:
     .ascii "  I/O access time, TM_N=1024 back-to-back accesses per class in a cli window.\r\n"
-    .ascii "  pit is the mode-3 oscillator counts (byte order measured); artic is the 005C/005F\r\n"
-    .ascii "  counter delta for diagnosis. base is the interleaved control measured BESIDE the\r\n"
-    .ascii "  class, so (pit-base)/(WAIT5F pit-base) is the class's ratio to the machine's own\r\n"
-    .ascii "  0x5F 600 ns wait = 30 clk_sys. That ratio x30 is the value the core's class table\r\n"
-    .ascii "  for this port should carry (the IDE data port is currently 42, the old value 30).\r\n$"
+    .ascii "  pit is the PIT channel-0 count distance (byte order measured), halved only in\r\n"
+    .ascii "  mode 3; artic is the 005C/005F counter delta (307200 Hz), the absolute time\r\n"
+    .ascii "  base. base is the interleaved control of the same loop shape, measured BESIDE\r\n"
+    .ascii "  the class, so pit-base is the class's own cost.\r\n$"
+msg_time_pst:   .ascii "  PIT ch0 read-back status = $"
+msg_time_halved: .ascii " pit_halved = $"
+msg_time_divbad: .ascii "  PIT DIVISOR OUT OF RANGE$"
 msg_time_div:   .ascii "  PIT channel-0 measured divisor = $"
 msg_time_cols:  .ascii "  class    port mode pit  base artic\r\n$"
 msg_end_time:   .ascii "END:TIME\r\n$"
@@ -1829,11 +2228,13 @@ msg_tm_artic:   .ascii " artic=$"
 
 msg_begin_ident: .ascii "BEGIN:IDENTIFY\r\n$"
 msg_ident_st:   .ascii "  IDENTIFY status before/after = $"
-msg_ident_wait: .ascii " wait_ok= $"
+msg_ident_wait: .ascii " fail= $"
 msg_geom:       .ascii "  IDKEY $"
 msg_idw_hdr:    .ascii "  IDW <word index> <word value>, one per line:\r\n$"
 msg_idw:        .ascii "  IDW $"
-msg_end_ident:  .ascii "END:IDENTIFY\r\n$"
+msg_end_ident:
+    .ascii "END:IDENTIFY\r\n"
+    .ascii "  fail: 00 = DRQ, 01 = ERR, 02 = BSY never cleared or neither DRQ nor ERR.\r\n$"
 
 msg_begin_recal: .ascii "BEGIN:RECAL\r\n$"
 msg_recal_st:   .ascii "  RECALIBRATE 0x10 status before/after = $"
@@ -1853,6 +2254,9 @@ msg_diag_err08: .ascii " ; after 0x08 ERROR(0642) = $"
 msg_end_diag:   .ascii "END:DIAG\r\n$"
 
 msg_begin_irq:  .ascii "BEGIN:IRQ\r\n$"
+msg_irq_wait:   .ascii "  BSY wait before 064C polls = $"
+msg_irq_wait2:  .ascii " ; before 0xEC polls = $"
+msg_irq_busy:   .ascii " busy = $"
 msg_irq_vec:    .ascii "  vector 0x11 (IRQ9) as found = $"
 msg_irq_found:  .ascii "  PIC as found m_imr s_imr m_irr m_isr s_irr s_isr = $"
 msg_irq_during: .ascii "  during IDENTIFY s_irr s_isr m_irr m_isr = $"
@@ -1862,7 +2266,8 @@ msg_irq_stat3:  .ascii " pre/final status = $"
 msg_end_irq:
     .ascii "END:IRQ\r\n"
     .ascii "  note: slave bit1 is IRQ9 (master cascade bit7); IRQ9 vector is 0x11.\r\n"
-    .ascii "  count>0 with s_isr bit1 set = the drive asserts IRQ9 and it reached the CPU.\r\n$"
+    .ascii "  count>0 with s_isr bit1 set = the drive asserts IRQ9 and it reached the CPU;\r\n"
+    .ascii "  count=0 says nothing when either busy flag above is 01.\r\n$"
 
 msg_begin_restore: .ascii "BEGIN:RESTORE\r\n$"
 msg_restore_432: .ascii "  0432 was $"
@@ -1891,6 +2296,21 @@ drvsel_err0:    .byte 0
 drvsel_err1:    .byte 0
 drvsel_st0:     .byte 0
 drvsel_st1:     .byte 0
+drvsel_nop:     .byte 0
+
+disk_bank:      .byte 1
+disk_found:     .byte 0
+bk_dev:         .byte 0, 0
+bk_st0:         .byte 0, 0
+bk_st1:         .byte 0, 0
+bk_sig:         .space 8
+nbsy_polls:     .long 0
+irq_poll0:      .long 0
+irq_poll1:      .long 0
+irq_busy0:      .byte 0
+irq_busy1:      .byte 0
+pit_st:         .byte 0
+pit_mode:       .byte 0
 
 imr_s_save:     .byte 0
 imr_m_save:     .byte 0
@@ -1922,9 +2342,9 @@ recal_st0:      .byte 0
 recal_st1:      .byte 0
 recal_prev:     .byte 0
 recal_nseq:     .word 0
-recal_cnt:      .word 0
+recal_cnt:      .long 0
 recal_st:       .space RECAL_MAX
-recal_n:        .space RECAL_MAX * 2
+recal_n:        .space RECAL_MAX * 4
 
 diag_st0:       .byte 0
 diag_st90:      .byte 0

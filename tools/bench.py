@@ -2,14 +2,15 @@
 """Run PC-9821 unit benches under Verilator -- one, or all of them.
 
 A bench PASSes only when its runner exited 0, its own PASS marker is alone on a line of the
-output, and no line opens with FAIL or MISMATCH. The manifest is tools/gen_bench_sources.py.
+output, and no line opens with FAIL or MISMATCH. The manifest is tools/gen/gen_bench_sources.py.
 
   tools/bench.py --list          the manifest: what each bench proves
   tools/bench.py <name>          one bench, built and run alone, output streamed
   tools/bench.py --all           every bench, BENCH_JOBS at a time (default NCPU)
   tools/bench.py --changed [REV] the benches whose sources or testbench differ from REV (default
                                  HEAD, the working tree and untracked files included); every bench
-                                 when a changed RTL or include file is in no bench's source list
+                                 when a changed RTL, include or $readmem image is in no bench's
+                                 source list
   tools/bench.py --selftest      the verdict rules on planted outputs, without Verilator
 
 Environment: BENCH_JOBS (parallel benches, default NCPU), VERILATOR_JOBS (-j per build,
@@ -53,7 +54,7 @@ VERILATOR_WARN_FLAGS = [
 
 def load_manifest() -> dict:
     """The bench table, imported as Python so the file list is a list, not a string."""
-    source = TOOLS_DIR / "gen_bench_sources.py"
+    source = TOOLS_DIR / "gen" / "gen_bench_sources.py"
     spec = importlib.util.spec_from_file_location("gen_bench_sources", source)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -96,7 +97,7 @@ def run_one_bench(name: str, manifest: dict, *, verilator_jobs: int, vflags: str
                   log_root: Path | None = None) -> tuple[str, bool, float, str]:
     """Build and run one bench; (name, passed, seconds, why-not).
 
-    `substitute`, `run_dir` and `log_root` are for tools/mutate_bench.py: a mutant build
+    `substitute`, `run_dir` and `log_root` are for tools/testing/mutate_bench.py: a mutant build
     replaces some of the bench's sources and is judged by the same verdict rule."""
     entry = manifest.get(name)
     if entry is None:
@@ -192,6 +193,11 @@ def save_times(results: dict[str, tuple[bool, float, str]]) -> None:
     TIMES.write_text(json.dumps(times, indent=1, sort_keys=True) + "\n")
 
 
+# RTL, includes, and the images RTL loads with $readmemh/$readmemb (src/z486/ucode.hex and the
+# PLA tables reach every bench through run_one_bench's symlinks, never through a manifest list)
+HDL_OR_DATA = re.compile(r"^(src|tests/pc9821|sys)/.*\.(sv|svh|v|vh|hex|mem|mif)$")
+
+
 def changed_benches(manifest: dict, rev: str, changed: set[str] | None = None) -> tuple[list[str], str]:
     """(benches to run, why). Paths are repo-relative, as the manifest lists them; `changed`
     replaces the git query (the selftest)."""
@@ -204,7 +210,7 @@ def changed_benches(manifest: dict, rev: str, changed: set[str] | None = None) -
         changed = set(git("diff", "--name-only", rev)) | set(git("ls-files", "--others", "--exclude-standard"))
     if not changed:
         return [], f"nothing differs from {rev}"
-    if changed & {"tools/bench.py", "tools/gen_bench_sources.py", "tools/proc.py"}:
+    if changed & {"tools/bench.py", "tools/gen/gen_bench_sources.py", "tools/proc.py"}:
         return names(manifest), "the bench runner or its manifest changed"
     used: set[str] = set()
     picked = []
@@ -213,10 +219,9 @@ def changed_benches(manifest: dict, rev: str, changed: set[str] | None = None) -
         used |= srcs
         if srcs & changed:
             picked.append(name)
-    hdl = re.compile(r"^(src|tests/pc9821|sys)/.*\.(sv|svh|v|vh)$")
-    unlisted = sorted(p for p in changed if hdl.match(p) and p not in used)
+    unlisted = sorted(p for p in changed if HDL_OR_DATA.match(p) and p not in used)
     if unlisted:
-        return names(manifest), f"{unlisted[0]} is in no bench's source list (an include?)"
+        return names(manifest), f"{unlisted[0]} is in no bench's source list (an include or a $readmem image?)"
     return sorted(picked), f"{len(changed)} changed file(s) since {rev}"
 
 
@@ -299,12 +304,22 @@ def selftest() -> int:
             bad.append(f"{label}: marker_present is {not want_marker}")
         if failure_line(out) != want_fail:
             bad.append(f"{label}: failure_line is {failure_line(out)!r}, want {want_fail!r}")
+    manifest = {"a": ("TB_PC9821_A", "", ["src/a.sv"]), "b": ("TB_PC9821_B", "", ["src/b.sv"])}
+    for label, changed, want in (
+            ("a listed source", {"src/a.sv"}, ["a"]),
+            ("an unlisted include", {"src/inc.svh"}, ["a", "b"]),
+            ("the microcode image", {"src/z486/ucode.hex"}, ["a", "b"]),
+            ("an x87 ROM image", {"src/z486/x87/x87_ucode.mem"}, ["a", "b"]),
+            ("a document", {"docs/dev/build.md"}, [])):
+        got = changed_benches(manifest, "REV", changed)[0]
+        if sorted(got) != want:
+            bad.append(f"--changed on {label}: picks {got}, want {want}")
     if bad:
         print("BENCH VERDICT SELFTEST: FAIL")
         for b in bad:
             print(f"  - {b}")
         return 1
-    print(f"BENCH VERDICT SELFTEST: PASS ({len(cases)} planted outputs)")
+    print(f"BENCH VERDICT SELFTEST: PASS ({len(cases)} planted outputs, 5 --changed selections)")
     return 0
 
 

@@ -1,3 +1,9 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Derived from tests/hardware/flags_probe.asm of Zet98_486_MiSTer
+; (https://github.com/Elrinth/Zet98_486_MiSTer, commit d4a3789), which carries
+; that licence. Not covered by this repository's Apache-2.0 grant: see
+; LICENSE-SCOPE.md.
+;
 ; flags_restore.asm - real-mode FLAGS/EFLAGS restoration round-trips.
 ;
 ; Adapted from the Zet98 reference at d4a3789 (tests/hardware/flags_probe.asm,

@@ -1,9 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The ARTIC timestamp counter read the way the FIRMWARE reads it - as a 16-bit word at port 0x5E - returns cnt[23:8] on the data lines the guest expects (0x5E mirror of 0x5D in the low byte and 0x5F cnt[23:16] in the high byte) and ADVANCES every 256 ticks, so the deadline the option ROM delay() helper spins on is reachable in 833 us per unit rather than the 213 ms the old four-independent-byte layout produced. Every other bench in this tree drives one byte enable at a time, so the word path the firmware actually uses had no test.
-//
-// The I/O bus: the A20 gate (masked at power-on, and moved only by 0xF0/0xF2/0xF6 -- the system PPI's port C is a plain latch and not a second control), the 0x534 soft reset (only bit 0 requests one, and it masks A20), the ARTIC timestamp counter, the snoop log over a full sweep, POST writes, and open-bus behaviour.
+// The ARTIC timestamp counter read the way the FIRMWARE reads it - as a 16-bit word at port 0x5E - returns cnt[23:8] on the data lines the guest expects (0x5E mirror of 0x5D in the low byte and 0x5F cnt[23:16] in the high byte) and ADVANCES every 256 ticks, so the deadline the option ROM delay() helper spins on is reachable in 833 us per unit (NP2kai io/artic.c artic_r16: `if (port & 2) { cnt >>= 8; }`, port 0x5E having bit 1 set).
 
 module tb_pc9821_artic_word;
   reg clk = 0;

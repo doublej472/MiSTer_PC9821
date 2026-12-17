@@ -26,7 +26,8 @@ HZ = 307200.0
 CLS = {1: 'I18', 2: 'PATCH', 3: 'NOMATCH', 4: 'I60', 5: 'I64', 6: 'S60', 7: 'S64', 8: 'EXEC',
        9: 'EXIT', 10: 'STOP', 0x0B: 'OPPATCH', 0x0C: 'OPNOMATCH', 0x0D: 'OPEXIT', 0x0E: 'D21',
        0x0F: 'R21', 0x10: 'R21C', 0x11: 'D1B', 0x12: 'R1B', 0x13: 'R1BC', 0x14: 'I24'}
-# the PPS voice: 10892 bytes of 4-bit samples at 34650/306 Hz (PDR.COM's divisor) = 2.712 s
+# the PPS voice: 10892 bytes of 4-bit samples at 2457600/306 Hz (the 2.4576 MHz PIT clock over
+# PDR.COM's divisor 306) = 2.712 s
 VOICE_S = 21784 / 8031.4
 
 
@@ -66,6 +67,8 @@ def parse(path: str) -> list[dict]:
 
 def summary(r: dict) -> dict:
     out = {'tag': r['kv'].get('TAG', '?'), 'opt': r['kv'].get('OPT', '')}
+    v = r['kv'].get('V', '1')
+    out['v'] = int(v) if v.isdigit() else 1
     cal = r.get('CAL', {})
     if cal.get('LOOP1M'):
         out['loop_ns'] = int(cal['LOOP1M']) / HZ * 1e9 / 1e6
@@ -223,6 +226,17 @@ def med(v: list, width: int, prec: int) -> str:
     return f"{statistics.median(v):{width}.{prec}f}" if v else f"{'n/a':>{width}}"
 
 
+def wipe_if(s: dict) -> str:
+    """The wipe's IF. V>=3 logs FLAGS after the /C cli; V<3 logged them before it, and under
+    /C its T1 and its ISR counts include an IRQ held pending through the wipe (serviced at the
+    popf that came before the T1 stamp)."""
+    if s['v'] >= 3 or 'C' not in s['opt']:
+        return f"wipe FLAGS={s['flags']} (IF={(int(s['flags'], 16) >> 9) & 1}) IMR={s['imr']}"
+    return (f"wipe IF=0 (/C; V<3 logged FLAGS={s['flags']} before the cli) IMR={s['imr']}; "
+            f"V<3 /C: the isr rows are IRQs held through the wipe and serviced at its end, "
+            f"inside T1")
+
+
 def show(path: str, steps: bool, events: bool = False) -> list[dict]:
     rs = [summary(r) for r in parse(path)]
     print(f'== {path}')
@@ -243,7 +257,7 @@ def show(path: str, steps: bool, events: bool = False) -> list[dict]:
         if s.get('isr'):
             extra.append('isr ' + ' '.join(f'{v}:{n}/{t:.2f}ms' for v, n, t in s['isr']))
         if 'flags' in s:
-            extra.append(f"wipe FLAGS={s['flags']} (IF={(int(s['flags'], 16) >> 9) & 1}) IMR={s['imr']}")
+            extra.append(wipe_if(s))
         if 'start_to_41_ms' in s:
             extra.append(f"start->AH41 {s['start_to_41_ms']:.1f} ms, AH41->wipe {s['41_to_wipe_ms']:.1f} ms")
         mus = [f'{c}:{ax:04X}@{t:.0f}ms' for t, c, ax, nm in s['events'] if c in ('I60', 'I64')]
@@ -263,7 +277,26 @@ def show(path: str, steps: bool, events: bool = False) -> list[dict]:
     return rs
 
 
+def selftest() -> int:
+    fails = []
+    base = {'flags': '7216', 'imr': '7D/75'}
+    if 'IF=0' not in wipe_if(base | {'v': 1, 'opt': 'C-'}):
+        fails.append('a V=1 /C run reads IF=1 from flags logged before the cli')
+    if 'IF=1' not in wipe_if(base | {'v': 1, 'opt': 'S-'}):
+        fails.append('a run without /C loses its IF')
+    if 'IF=0' not in wipe_if({'flags': '7016', 'imr': '7D/75', 'v': 3, 'opt': 'C-'}):
+        fails.append('a V=3 /C run does not read its own FLAGS')
+    if abs(VOICE_S - 10892 * 2 / (2457600 / 306)) > 0.001:
+        fails.append('VOICE_S is not 10892 bytes x 2 samples at 2457600/306 Hz')
+    for f in fails:
+        print('FAIL:', f)
+    print('rwipe_decode selftest:', 'FAIL' if fails else 'PASS')
+    return 1 if fails else 0
+
+
 def main() -> int:
+    if sys.argv[1:] == ['--selftest']:
+        return selftest()
     ap = argparse.ArgumentParser()
     ap.add_argument('log')
     ap.add_argument('--steps', action='store_true')

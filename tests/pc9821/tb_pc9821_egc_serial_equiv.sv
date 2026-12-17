@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_EGC_SERIAL_EQUIV: the PLANE-SERIAL pc9821_egc is indistinguishable from the PLANE-PARALLEL engine it replaced (kept verbatim as the bench-only tests/pc9821/pc9821_egc_par.sv) - two complete GVRAM stacks (pc9821_gvram_share + pc9821_gvram_arb + pc9821_gvram_mem + the engine), seeded with the same random GVRAM, run the same randomized register programs and CPU access streams (every OPE bit pattern, random ROPs, plane enables, masks, FG/BG, both shift directions with random source/destination bit addresses and lengths, every byte-enable set, both pages, 0-5 idle cycles between accesses so posted writes and back-to-back reads collide) plus forced COMPAREREAD and shifted-read/shifted-copy phases, and must agree on EVERY CPU read datum, on the ordered stream of GVRAM port-A writes (address, enables, enabled bytes) and on the final GVRAM; while the serial stack runs, its scanout port B samples a GVRAM word every cycle and every sample must be a WHOLE word some write of the reference committed (never some planes old and some new); and, with expected values from independent arithmetic, a CPU read issued the cycle after a posted WS_CPU write is accepted returns the written word on each of the four planes and in the compare mask. FAIL-FIRST: a planted serial-path bug (stage B dropping plane 3 from the compare AND) fails the read-datum comparison.
+// TB_PC9821_EGC_SERIAL_EQUIV: the PLANE-SERIAL pc9821_egc is indistinguishable from the PLANE-PARALLEL engine it replaced (kept verbatim as the bench-only tests/pc9821/pc9821_egc_par.sv) - two complete GVRAM stacks (pc9821_gvram_share + pc9821_gvram_arb + pc9821_gvram_mem + the engine), seeded with the same random GVRAM, run the same randomized register programs and CPU access streams (every OPE bit pattern, random ROPs, plane enables, masks, FG/BG, both shift directions with random source/destination bit addresses and lengths, every byte-enable set, both pages, 0-5 idle cycles between accesses so posted writes and back-to-back reads collide) plus forced COMPAREREAD and shifted-read/shifted-copy phases, and must agree on EVERY CPU read datum, on the ordered stream of GVRAM port-A writes (address, enables, enabled bytes) and on the final GVRAM; while the serial stack runs, its scanout port B samples a GVRAM word every cycle and every sample must be a WHOLE word some write of the reference committed (never some planes old and some new); and, with expected values from independent arithmetic, a CPU read issued the cycle after a posted WS_CPU write is accepted returns the written word on each of the four planes and in the compare mask. The fgbg selector 11 is left out of the random programs: there the serial engine's word data follows the Xe10's G11 row (docs/probes/XAUTO2-XE10-GVST.TXT:65), which the frozen copy predates; so is a byte access under a pattern-load selector (ope[9:8] 01 or 10), where the serial engine loads the whole aligned word as the Xe10's PWB/PRB rows do (docs/probes/XAUTO2-XE10-GVST.TXT:31, :33) and the frozen copy loads one byte. FAIL-FIRST: a planted serial-path bug (stage B dropping plane 3 from the compare AND) fails the read-datum comparison.
 
 
 `default_nettype none
@@ -99,7 +99,7 @@ module egc_eq_stack #(
       .cpu_line_word_valid(gvr_line_word_valid),
       .grcg_expand_gate(gvr_gate_grcg), .grcg_tcr_gate(gvr_gate_tcr),
       .egc_gate(gvr_gate_egc),
-      .grcg_cl_cap(1'b0), .grcg_cl_cap_rmw(1'b0), .grcg_cl_cap_burst(1'b0), .grcg_cl_cap_pair_high(1'b0),
+      .grcg_cl_cap(1'b0), .grcg_cl_arm(1'b0), .grcg_cl_cap_rmw(1'b0), .grcg_cl_cap_burst(1'b0), .grcg_cl_cap_pair_high(1'b0),
       .grcg_cl_cap_addr(16'd0), .grcg_cl_cap_wbe(4'd0), .grcg_cl_cap_wdata(32'd0),
       .grcg_cl_cap_wdata2(64'd0), .grcg_cl_cap_be(4'd0),
       .grcg_cl_hold_valid(1'b0), .grcg_cl_hold_write(1'b0), .grcg_cl_hold_burst(1'b0),
@@ -290,8 +290,21 @@ module tb_pc9821_egc_serial_equiv;
   function automatic integer rnd(input integer n);
     rnd = {$random(seed)} % n;
   endfunction
+  // fgbg selector 11 is left out: the serial engine's word data under it follows the Xe10's G11 row
+  // (docs/probes/XAUTO2-XE10-GVST.TXT:65), which the frozen plane-parallel copy predates.
+  function automatic [15:0] no_sel11(input [15:0] v);
+    no_sel11 = (v[14:13] == 2'b11) ? (v & 16'hDFFF) : v;
+  endfunction
+  // A byte access under a pattern-load selector (ope[9:8] = 01 or 10) is left out: the serial engine loads the
+  // whole aligned word there, as the Xe10 does (docs/probes/XAUTO2-XE10-GVST.TXT:31, :33); the frozen copy loads one byte.
+  reg [15:0] gen_ope = 16'h0000;
+  function automatic [3:0] no_byte_pload(input [3:0] be);
+    no_byte_pload = ((gen_ope[9:8] == 2'b01) || (gen_ope[9:8] == 2'b10))
+                    ? (be | {be[2], be[3], be[0], be[1]}) : be;
+  endfunction
   task automatic add_reg(input integer r, input [15:0] v);
-    begin op_kind[nops] = K_REG; op_reg[nops] = r; op_val[nops] = v; op_gap[nops] = rnd(3);
+    begin if (r == 2) gen_ope = v;
+          op_kind[nops] = K_REG; op_reg[nops] = r; op_val[nops] = v; op_gap[nops] = rnd(3);
           nops = nops + 1; end
   endtask
   task automatic add_arm(input [15:0] sft, input [15:0] leng);
@@ -301,7 +314,7 @@ module tb_pc9821_egc_serial_equiv;
   task automatic add_acc(input wr, input pg, input [14:0] off, input [3:0] be, input [31:0] din,
                          input integer gap);
     begin op_kind[nops] = K_ACC; op_wr[nops] = wr; op_pg[nops] = pg; op_off[nops] = off;
-          op_be[nops] = be; op_din[nops] = din; op_gap[nops] = gap; nops = nops + 1; end
+          op_be[nops] = no_byte_pload(be); op_din[nops] = din; op_gap[nops] = gap; nops = nops + 1; end
   endtask
   function automatic [3:0] rnd_be(input integer dummy);
     reg [3:0] b;
@@ -358,7 +371,7 @@ module tb_pc9821_egc_serial_equiv;
       for (k = 0; k < n; k = k + 1) begin
         case (rnd(12))
           0: add_reg(0, rnd_access(0));
-          1: add_reg(1, rnd(65536));
+          1: add_reg(1, no_sel11(rnd(65536)));
           2: add_reg(2, rnd(65536) & 16'h3FFF);
           3: add_reg(3, rnd(16));
           4: add_reg(4, rnd(3) == 0 ? rnd(65536) : 16'hFFFF);
@@ -377,7 +390,7 @@ module tb_pc9821_egc_serial_equiv;
       for (k = 0; k < n; k = k + 1) begin
         if (rnd(4) == 0) add_reg(3, rnd(16));
         if (rnd(4) == 0) add_reg(0, rnd_access(0));
-        if (rnd(6) == 0) add_reg(1, {1'b0, 2'(rnd(4)), 3'b000, 2'(rnd(4)), 8'hFF});
+        if (rnd(6) == 0) add_reg(1, no_sel11({1'b0, 2'(rnd(4)), 3'b000, 2'(rnd(4)), 8'hFF}));
         add_reg(2, 16'h2000 | (rnd(2) ? 16'h0100 : 16'h0000) | (rnd(2) ? 16'h0400 : 16'h0000) |
                    (rnd(256)));
         add_acc(1'b0, rnd(2), rnd_off(0), rnd_be(0), 32'd0, rnd(3));

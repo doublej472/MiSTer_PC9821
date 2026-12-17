@@ -1,6 +1,6 @@
 // PC-98 dot enable on clk_sys: 400/19 MHz (24 kHz mode), or 25.168 MHz while 0x09A8 bit 0 is set (31 kHz mode).
 // Rates, capture and exact ratios: pc9821_vclk_pkg. 400/19 MHz is a modelling assumption; the raster
-// corroborates it (probed horizontal blank 208/848 of a line, docs/pc9821-port-status.md "Pixel clock and the video pipeline").
+// corroborates it (probed horizontal blank 208/848 of a line, docs/dev/pc9821-port-status.md "Pixel clock and the video pipeline").
 `timescale 1ns / 1ps
 
 module pc9821_dot_ce #(

@@ -3,11 +3,11 @@
 module pc9821_audio_cic4 (
     input  wire               clk,
     input  wire               valid,
-    input  wire signed [15:0] in_l,
-    input  wire signed [15:0] in_r,
+    input  wire signed [19:0] in_l,
+    input  wire signed [19:0] in_r,
     output wire               out_valid,
-    output wire signed [15:0] out_l,
-    output wire signed [15:0] out_r
+    output wire signed [19:0] out_l,
+    output wire signed [19:0] out_r
 );
 
     /* verilator lint_off PROCASSINIT */
@@ -17,7 +17,8 @@ module pc9821_audio_cic4 (
     reg [4:0] saddr = 0;
     reg       wr_pend = 0;
     reg [4:0] waddr_q = 0;
-    reg signed [15:0] in_l_q = 0;
+    reg signed [19:0] in_l_q = 0;
+    reg signed [19:0] in_r_q = 0;
     /* verilator lint_on PROCASSINIT */
 
     always @(posedge clk) begin
@@ -27,6 +28,7 @@ module pc9821_audio_cic4 (
             wr_pend <= 1'b1;
             waddr_q <= wptr;
             in_l_q  <= in_l;
+            in_r_q  <= in_r;
             wptr    <= wptr + 5'd1;
             vcnt    <= vcnt + 2'd1;
             if (vcnt == 2'd3) begin
@@ -63,11 +65,11 @@ module pc9821_audio_cic4 (
     always @(posedge clk) coef_q <= coeff[coef_addr];
 
     pc9821_audio_fir_engine #(
-        .TAPS(16), .STRIDE(1), .RAM_AW(5), .CMIRROR(15), .COEF_AW(4), .SHIFT(17), .HOLD_OUT(0), .SAT(0),
+        .TAPS(16), .STRIDE(1), .RAM_AW(5), .CMIRROR(15), .COEF_AW(4), .SHIFT(17), .DW(20), .OW(20), .HOLD_OUT(0), .SAT(0),
         .MIRROR(0)
     ) u_fir_a (
         .clk(clk),
-        .wr_en(wr_pend), .wr_addr(waddr_q), .wr_l(in_l_q), .wr_r(in_r),
+        .wr_en(wr_pend), .wr_addr(waddr_q), .wr_l(in_l_q), .wr_r(in_r_q),
         .start(start), .start_addr(saddr), .phase(3'd0),
         .coef_addr(coef_addr), .coef_data(coef_q),
         /* verilator lint_off PINCONNECTEMPTY */

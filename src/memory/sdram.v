@@ -14,8 +14,8 @@
 //   is one word whatever its count says (`ef_wr_burst`'s port term): only port 0 has an upper
 //   payload word to write.
 // - Refresh is done automatically at the next IDLE after the counter expires (refresh_allowed==1).
-// - FOUR requesters are served ROUND-ROBIN, not by fixed priority (see the arbiter below).
-//   The scheme that stood here starved the non-CPU requesters.
+// - FOUR requesters are served ROUND-ROBIN, not by fixed priority (see the arbiter below):
+//   a fixed priority starves the non-CPU requesters.
 // - PORT 0's GATHER-RMW SESSION (G3): a write with `gath0` set carries up to
 //   GATHER_K same-row partial stores (the PEGC posted store buffer's drain; entry 0 on
 //   addr0/din0/be0, entries 1.. on gath0_extra), and is serviced as ONE session:
@@ -33,7 +33,7 @@ module sdram
     // pins. 1: the byte mask rides A[12:11] (the MiSTer 128MB XSDS module wires the chips'
     // DQML/DQMH to A11/A12), so the byte mask is placed on a[12:11] during a WRITE and no
     // read-modify-write is needed. 0: a partial store is a read-modify-write. See
-    // docs/sdram.md, "DQM wiring".
+    // docs/dev/sdram.md, "DQM wiring".
     parameter         ADQM = 1'b0,
     parameter         FAST_GRADE = 1'b1,  // 1: Alliance -6 speed grade, 0: -7 speed grade
     // G3 gather-RMW session: the most entries one session carries (1..GATHER_MAX). The
@@ -64,7 +64,7 @@ module sdram
     // --dbg-sdram-trcd-cycles; 0 in every preset, where they do nothing): DBG_CL forces the CAS
     // latency, DBG_TRCD_TRP the tRCD and tRP cycle counts (tDAL follows tRP), in place of the
     // values derived from FREQ below. They exist to separate a timing-table cause from an I/O
-    // window cause at one clock (docs/sdram-margin.md, the 100 MHz CL2 test point).
+    // window cause at one clock (docs/dev/sdram-margin.md, the 100 MHz CL2 test point).
     parameter integer DBG_CL = 0,
     parameter integer DBG_TRCD_TRP = 0
 )
@@ -162,7 +162,7 @@ function integer ns_to_cycles;
     end
 endfunction
 
-// The timing constants meet the SLOWEST part of the supported set (docs/sdram.md) at every clock,
+// The timing constants meet the SLOWEST part of the supported set (docs/dev/sdram.md) at every clock,
 // in nanoseconds converted to cycles by ns_to_cycles. -7 (FAST_GRADE=0, the grade z486_mister.sv
 // builds): tRCD = tRP = 21 ns, the AS4C32M16SB-7's figure (Alliance AS4C32M16SB datasheet Rev 1.4,
 // Table 16); tRC = 68 ns and tWR = 15 ns, the supported set's bounds (the -7 part itself needs 63
@@ -186,7 +186,7 @@ localparam integer T_WR_DS_NS = FAST_GRADE ? 12 : 14;
 // disk-integrity probe): CL2 failed on one board for 9 of 11 placements; CL3 passed on both
 // boards for 4 of the first 6 placements screened (the other 2 failed on both boards, the
 // pattern of an internal-path placement failure, not the SDRAM). 95 MHz CL2 passed the full
-// 8-item regression on both boards. Timing model: tools/profile_gen.py derive_sdram_phase
+// 8-item regression on both boards. Timing model: tools/fit/profile_gen.py derive_sdram_phase
 // gives a worst I/O slack of +0.246 ns at 80..95 MHz (out_hold; read capture in_setup +0.351
 // at 95) but +0.035 ns at 100 MHz (in_setup, the read capture, slow 100C corner), and at
 // 100 MHz CL2's tCK = 10 ns is exactly the AS4C32M16SB's CL2 minimum for both grades (Table 16:
@@ -229,10 +229,9 @@ localparam integer RD_SHIFT2  = (T_RAS_I > T_RCD_I + 2) ? (T_RAS_I - T_RCD_I - 2
 localparam integer WR_SHIFT1  = (T_RAS_WR_I > T_RCD_I) ? (T_RAS_WR_I - T_RCD_I) : 0;
 localparam         RD_GUARD   = (RD_SHIFT2 != 0);
 
-// The write exits' trim. A write state used to return to IDLE one clock later than tDAL and tRC
-// needed (its exit was set before the IDLE latch and the ACT stage existed): the next ACT, two
-// clocks after the exit (IDLE, then the ACT stage), came tDAL + 1 after the last WRITE. EXIT_TRIM
-// takes that clock back, so the next ACT lands exactly tDAL after the last WRITE (and, for a
+// The write exits' trim. The next ACT comes two clocks after a write state's exit (IDLE, then
+// the ACT stage); an exit at tDAL after the last WRITE would put it at tDAL + 1. EXIT_TRIM moves
+// the exit one clock earlier, so the next ACT lands exactly tDAL after the last WRITE (and, for a
 // single store, tRCD + tDAL + 1 >= tRC after its own ACT, held at elaboration below). An AUTO
 // REFRESH is issued from IDLE itself, one clock before an ACT could be, so a trimmed exit sets
 // rp_hold and IDLE holds a pending refresh for that one clock. Off where tDAL is under three
@@ -240,15 +239,18 @@ localparam         RD_GUARD   = (RD_SHIFT2 != 0);
 // too, where the trimmed single store's ACT-to-ACT (tRCD + tDAL + 1) would fall short of tRC:
 // 133 MHz on the -7 table (3 + 5 + 1 = 9 < 10 clocks), whose exit stays the untrimmed one.
 localparam integer EXIT_TRIM  = ((T_DAL_I >= 3) && (T_RCD_I + T_DAL_I + 1 >= T_RC_I)) ? 1 : 0;
+// A row-crossing write pair's second ACT goes to row + 1, normally in the same bank, from
+// WRITE_BURST_ACT: tRCD + tDAL + 1 clocks after the first segment's ACT, plus SPLIT_ACT_WAIT, the
+// clocks that distance falls short of tRC (133 MHz on the -7 table: 3 + 5 + 1 = 9 < 10, so 1).
+localparam integer SPLIT_ACT_WAIT = (T_RCD_I + T_DAL_I + 1 < T_RC_I) ? (T_RC_I - T_RCD_I - T_DAL_I - 1) : 0;
 
 // CAS and the timing intervals are declared at their MINIMUM width, and every comparison
 // against them elsewhere in this file zero-extends the parameter. Verilator reports each one as
 // WIDTHEXPAND; the extension is EXACT, because each value is bounded well inside 4 bits at any
 // supported FREQ (T_RC is the largest, 10 cycles at 133 MHz). Widening these to match their
-// comparands was tried and does NOT remove the warnings - it moves them onto the initialisers,
-// because the values arrive through `integer` - so they are waived where they fire instead.
-// T_WR had no reader at all: the write path reaches T_WR_I through T_DAL_I. Removed rather than
-// left looking like a timing knob that nothing consults.
+// comparands does NOT remove the warnings - it moves them onto the initialisers, because the
+// values arrive through `integer` - so they are waived where they fire instead. There is no
+// 4-bit T_WR: the write path reaches T_WR_I through T_DAL_I.
 localparam [3:0] CAS   = CAS_I[3:0];
 localparam [3:0] T_MRD = T_MRD_I[3:0];
 localparam [3:0] T_RP  = T_RP_I[3:0];
@@ -311,7 +313,7 @@ wire [15:0] dq_in = SDRAM_DQ;
 // the READ/RMW_READ capture thresholds below are pushed out by 1.
 // The cell is chosen by DQ_IN_DDIO (the parameter's note): either way dq_r is dq_in one clk
 // edge later, so the capture thresholds below do not depend on it. The SDC names the capture
-// register of the selected branch (tools/profile_gen.py, render_sdc).
+// register of the selected branch (tools/fit/profile_gen.py, render_sdc).
 wire [15:0] dq_r;
 generate if (DQ_IN_DDIO) begin : g_dq_ddio
 `ifdef VERILATOR
@@ -340,17 +342,16 @@ end else begin : g_dq_ff
 end endgenerate
 
 // Command/address
-// THE COMMAND REGISTER MUST POWER UP IN NOP (2026-10-05). tb_pc9821_sdram_strict, driving this
-// controller into the XSDS strict module model, caught the module being handed a
-// MODE_REGISTER_SET at 5.5 ns. The cause is here: the strobes are combinational from `cmd`
-// (assign below), `cmd` had no power-up value, and 3'b000 IS CMD_SetModeReg - so from the
-// moment the FPGA configured until the reset arm clocked once, the module's pins carried CS=0
-// with RAS=CAS=WE=0, an MRS whose address carried mode register 0 (an illegal CL0, a wrong
-// burst length). The SDRAM controller guide warns that a violated power-up sequence "may lead to
-// unpredictable start-up modes", and an unpredictable mode register IS a wrong CAS latency -
-// stale or corrupt reads. The 200 us hold itself already existed (rst_cnt below, counted after
-// resetn rises, so the FPGA's configuration time adds to it); this initialiser is the missing
-// half. `a` is given one too so no address is left undefined either.
+// THE COMMAND REGISTER MUST POWER UP IN NOP. The strobes are combinational from `cmd` (assign
+// below) and 3'b000 IS CMD_SetModeReg: without a power-up value, from the moment the FPGA
+// configures until the reset arm clocks once, the module's pins could carry CS=0 with
+// RAS=CAS=WE=0, an MRS whose address carries mode register 0 (an illegal CL0, a wrong burst
+// length); tb_pc9821_sdram_strict's XSDS strict module model rejects such a command. The SDRAM
+// controller guide warns that a violated power-up sequence "may lead to unpredictable start-up
+// modes", and an unpredictable mode register IS a wrong CAS latency - stale or corrupt reads.
+// The 200 us hold is rst_cnt below, counted after resetn rises (so the FPGA's configuration time
+// adds to it); this initialiser covers the time before it. `a` is given one too so no address is
+// left undefined either.
 /* verilator lint_off PROCASSINIT */   // the initialisers ARE the power-up values (the note above);
                                       // the FSM then assigns both procedurally, as intended
 reg [2:0]  cmd = 3'b111;   // NOP at power-up (see the note above; 3'b000 is CMD_SetModeReg)
@@ -358,7 +359,7 @@ reg [12:0] a = 13'd0;
 // dqm_a: a TWIN of a[12:11] for the SDRAM_DQML/DQMH pins.
 // Every full-width write of `a` goes through ax() into {dqm_a, a}, so dqm_a == a[12:11] on every
 // cycle by construction (the two partial writes, a[10] and a[10:0], never touch bits 12:11), and
-// the pins carry exactly what they carried when they were wired to a[12:11]. Its reason is
+// the DQM pins carry exactly a[12:11]. Its reason is
 // Quartus 17.0.2: with one register driving both SDRAM_A[12:11] and SDRAM_DQM*, the fitter
 // duplicates it into the two fast output registers, and on some netlists that duplication ends
 // in the DTM internal error (dtm_node.cpp:772). dont_merge keeps
@@ -500,16 +501,15 @@ reg        wr_split;          // the pair starts in the row's LAST column, so it
 reg        wr_second;         // WRITE_BURST is writing the pair's second row
 reg [2:0]  wr_seg_h;          // halves in the write burst's CURRENT row segment
 // The two-word write: burst_cnt == 2 EXACTLY, ON PORT 0 ONLY. Any other count - and any other
-// port, whose upper payload word does not exist - selects the single-word path, which is what a
-// write's burst count has ALWAYS meant here: the controller writes one word and the count is
-// ignored, so no existing caller's behaviour moves. Port 0's one caller that presents 2 is
+// port, whose upper payload word does not exist - selects the single-word path: the controller
+// writes one word and the count is ignored. Port 0's one caller that presents 2 is
 // pc9821_pegc_storebuf's pair drain (full dwords only; the pair mask contract below).
-// THE PORT TERM IS THE FIX, not a tidiness change: without it a burst_cnt == 2
-// write on ports 1/2/3 took this path as well, latched port 0's `din0_hi` as its second word (tied
-// to 32'd0 in this machine) and wrote four zero bytes the caller never asked for. Latent until
-// then - no live caller presents 2 (z486's L1 store drain 8'd1, its line fill 8'd4 on a READ, the
-// loader and the PCM buffer 8'd1, the font reader 8) - so tb_pc9821_sdram's port-1 arm is the
-// stimulus that reaches it, and split_sdram_backend's port-0 guard names the next caller that asks.
+// The port term is required: without it a burst_cnt == 2 write on ports 1/2/3 takes this path as
+// well, latches port 0's `din0_hi` as its second word (tied to 32'd0 in this machine) and writes
+// four zero bytes the caller never asked for. No live caller on those ports presents 2 (z486's L1
+// store drain 8'd1, its line fill 8'd4 on a READ, the loader and the PCM buffer 8'd1, the font
+// reader 8), so tb_pc9821_sdram's port-1 arm is the stimulus that reaches it, and
+// split_sdram_backend's port-0 guard names the next caller that asks.
 // A gather request is NEVER the pair: burst_buf is its entry count, not a burst shape.
 wire [3:0] ef_wr_burst = ((req_id_buf == 2'd0) && !req_gath_buf && (burst_buf == 4'd2)) ? 4'd2 : 4'd1;
 reg        req_gath_buf;        // the granted request is a gather session
@@ -584,13 +584,13 @@ reg  [5:0] gk_wc;               // write-phase cycle counter (the session outgro
 reg  [3:0] gk_rmap [0:2*GATHER_MAX-1];   // {entry[2:0], half}
 reg  [3:0] gk_wmap [0:2*GATHER_MAX-1];
 reg  [5:0] gk_rtot, gk_wtot;
-// The maps are formed ONE CYCLE AFTER the accept (docs/timing.md S2-b), from the be masks and the
+// The maps are formed ONE CYCLE AFTER the accept (docs/dev/timing.md S2-b), from the be masks and the
 // entry count the accept latched (gk_be[], burst_buf), so the arbiter's request mux (arb_pick ->
 // req_be/gath0_extra) does not feed the scan. The accept is followed by ACT, so the first
 // consumer (GATH_RD's read issue and gk_w0, and the look-ahead's first load for a write, GATH_RD's
 // last cycle) is still >= 2 cycles after the accept and reads the formed maps: the same function
 // of the same values, one cycle earlier than anything reads it. Asserted (VERILATOR) against the
-// earlier accept-time form below.
+// accept-time form below.
 reg        gk_map_d;
 reg        gk_padded;           // ADQM: the session was padded to two write slots (gk_map_form)
 // rp_hold: the previous cycle left a write state with exactly tDAL to an ACT, which is one clock
@@ -704,8 +704,8 @@ end
 // exception, la_gw, reads gk_wtot rather than gk_wtot_n: gk_wtot changes only in the cycle after
 // a gather accept (gk_map_d, state ACT), whose next state is GATH_RD, never GATH_WR, the only
 // reader. The SIM-ONLY check after the register block holds every flop against its live form.
-// No reader moves a cycle; the pins are value- and cycle-identical (tools/check_sdram_pin_equiv.py
-// runs this controller beside its pre-cut self and compares every pin on every cycle).
+// No reader moves a cycle; the pins are value- and cycle-identical
+// to those live forms.
 reg        la_c0, la_crp, la_crc, la_crcmrd, la_c2rc;   // cycle == 0 / T_RP / T_RC / T_RC+T_MRD / 2 T_RC
 reg        la_cwr0, la_crcd1, la_cge_rcd;               // cycle == wr_c0 / T_RCD+1, cycle >= T_RCD
 reg  [4:0] la_wb_h;                                     // WRITE_BURST's half index, cycle - T_RCD
@@ -721,21 +721,18 @@ reg        la_gw;                                       // GATH_WR: a write slot
 // bank instead of wrapping back into row 0 of the same one, and on a 128MB module (two
 // complementary-CS chips) the bank wrap at chip 0's end carries into chip 1. The split paths'
 // ACT uses rc_next, and -- just as importantly -- the second segment's READ/WRITE COMMANDS
-// must carry the same bank/chip: before the carry they could keep addr_buf's bank because the
-// next row was always in it.
+// must carry the same bank/chip, which need not be addr_buf's.
 // The next-row field, REGISTERED ONE CYCLE AFTER THE ACCEPT from the accept's own latches
-// (docs/timing.md S2-a). It was first registered AT the accept from the live request mux (a
-// re-test of S4b's refuted candidate, measured with a sweep per side), which took the incrementer,
-// its geometry mux and the rc_chip compare off the READ/WRITE command mux but left them behind
-// the arbiter's request mux (`req_addr`), in the clk_sys S2 cone (storebuf pass_req -> the
-// arbiter's Mux -> rc_of's adder -> rc_chip_buf). Now they read addr_buf/req_large_buf/
-// req_chip_buf and the accept's latched geometry (rc_sz3_buf) in the cycle after the accept
-// (rc_acc_d), so their inputs are registers. EXACT: every reader is a row-crossing second segment
-// (the split ACT and rd_row2 commands in READ, wr_second in WRITE_BURST, the WRITE_BURST_ACT /
-// GATH second row), none of which can run in the cycle after an accept - that cycle is ACT
-// (new_req) or the first READ cycle with rd_row2 = 0 and nothing issued (pnd_take) - and in
-// every later cycle rc_* holds the same function of the same latches as before. Both facts are
-// asserted (VERILATOR, rc_next_chk below: the earlier accept-time form kept as a check register),
+// (docs/dev/timing.md S2-a). Registered AT the accept, the incrementer, its geometry mux and the
+// rc_chip compare sit behind the arbiter's request mux (`req_addr`), in the clk_sys S2 cone
+// (storebuf pass_req -> the arbiter's Mux -> rc_of's adder -> rc_chip_buf). Here they read
+// addr_buf/req_large_buf/req_chip_buf and the accept's latched geometry (rc_sz3_buf) in the cycle
+// after the accept (rc_acc_d), so their inputs are registers. EXACT: every reader is a
+// row-crossing second segment (the split ACT and rd_row2 commands in READ, wr_second in
+// WRITE_BURST, the WRITE_BURST_ACT / GATH second row), none of which can run in the cycle after
+// an accept - that cycle is ACT (new_req) or the first READ cycle with rd_row2 = 0 and nothing
+// issued (pnd_take) - and in every later cycle rc_* holds the accept-time form's value. Both
+// facts are asserted (VERILATOR, rc_next_chk below: the accept-time form as a check register),
 // so every bench that runs the controller - the row-crossing ones included (sdram_act, sdram_col16,
 // sdram_wburst, sdram_strict) - checks them on every cycle.
 /* verilator lint_off UNUSEDSIGNAL */   // reason: rc_of reads the {bank,row} field
@@ -751,7 +748,7 @@ reg         rc_chip_buf;
 reg         rc_acc_d;     // the cycle after an accept: rc_* are formed from its latches here
 reg         rc_sz3_buf;   // the accept's (sdram_size == 3), the two-chip geometry
 `ifdef VERILATOR
-reg  [14:0] rc_next_chk;  // the earlier form, registered AT the accept from the live request
+reg  [14:0] rc_next_chk;  // the accept-time form, registered AT the accept from the live request
 reg         rc_chip_chk;
 `endif
 
@@ -1151,9 +1148,8 @@ always @* begin
         // Note 11 Power up Sequence: "A minimum of 2 Auto-Refresh dummy cycles"); eight is what
         // other SDR parts' power-up sequences ask for (the AS4C64M8SD's section 3.2: "A minimum
         // of eight Auto Refresh cycles (CBR) are also required"), and costs six tRC once at power-up.
-        // They stay BEFORE the Mode Register Set, the same order this sequence always used. The
-        // first lands tRP after PRECHARGE ALL and each of the rest tRC after its predecessor
-        // (tRFC <= tRC, Table 16), matching the tRC-spaced pair this replaces.
+        // They come BEFORE the Mode Register Set. The first lands tRP after PRECHARGE ALL and
+        // each of the rest tRC after its predecessor (tRFC <= tRC, Table 16).
         //
         // The 5-bit `cycle` saturates at 31 and cannot count T_RP + 8*T_RC + T_MRD (60 at
         // 100MHz), so instead of three fixed compare points the CBR slot re-bases `cycle`
@@ -1314,7 +1310,7 @@ always @* begin
                 // state case) from the be masks and the entry count latched here.
                 gk_map_d_n = 1'b1;
 `ifdef VERILATOR
-                // ... and the earlier accept-time form, kept as the check of that (gk_contract2).
+                // ... and the accept-time form, the check of that (gk_contract2).
                 begin : gk_map_latch
                     integer mi, mh, mra, mwa;
                     reg [3:0] mbe_i, mbe_h, mn_ns;
@@ -1357,11 +1353,10 @@ always @* begin
     end
 
     // ACT to the selected bank/row, from the request latched in IDLE. This is the registered
-    // address stage: SDRAM_A/SDRAM_BA/SDRAM_nCS
-    // are driven from the
-    // latches, so the arbiter -> address mux -> pin-register path loses a logic stage and the
-    // pins gain one clk_sys cycle. The scheduler counter is re-armed here, so T_RCD, T_DAL
-    // and T_RC are counted from the ACT on the pins exactly as they were counted from IDLE.
+    // address stage: SDRAM_A/SDRAM_BA/SDRAM_nCS are driven from the latches, so the arbiter ->
+    // address mux path ends at those latches rather than at the pin registers, at the cost of one
+    // clk_sys cycle before the pins. The scheduler counter is re-armed here, so T_RCD, T_DAL and
+    // T_RC are counted from the ACT on the pins.
     ACT: begin
         cmd_n       = CMD_BankActivate;
         sd_ncs_n = req_chip_buf;
@@ -1392,13 +1387,14 @@ always @* begin
             end else if (ADQM) begin
                 // MiSTer standard (JTFRAME's ADQM): the chip's DQM is wired to A[12:11], so a
                 // partial store is ONE masked WRITE -- the mask rides a[12:11], with no read and
-                // no re-activated merge write. docs/sdram.md, "DQM wiring".
+                // no re-activated merge write. docs/dev/sdram.md, "DQM wiring".
                 // BOTH halves are always written, a half no byte enable touches with DQM = 11
                 // (it writes nothing). That keeps the auto-precharge on the second half, at
                 // T_RCD+1, which is what meets tRAS (the guards' note: one half at T_RCD puts the
                 // precharge 36 ns after the ACT at 90 MHz), and it is what makes a store with no
-                // byte enabled at all close its row: with neither half written there was no WRITE,
-                // so no auto-precharge, and the bank stayed open into the next ACT or refresh.
+                // byte enabled at all close its row: with neither half written there would be no
+                // WRITE, so no auto-precharge, and the bank would stay open into the next ACT or
+                // refresh.
                 // The exit does not move (it is T_RCD + T_DAL_I either way).
                 wr_halfs_n = 2'b11;
                 state_n    = WRITE;
@@ -1742,12 +1738,11 @@ always @* begin
         end
     end
 
-    // The second row of a split write pair.
-    // Entered at the exit the whole burst would
-    // have taken, so the ACT is one T_DAL_I after the first row's last WRITE -- exactly where the
-    // next transaction's ACT would have been -- and the second row's writes follow T_RCD later.
+    // The second row of a split write pair. Its ACT is T_DAL_I after the first row's last WRITE,
+    // or later by SPLIT_ACT_WAIT where that would fall inside tRC of the first row's ACT, and the
+    // second row's writes follow T_RCD after it.
     WRITE_BURST_ACT: begin
-        if (la_c0) begin
+        if ((SPLIT_ACT_WAIT == 0) ? la_c0 : (cycle == SPLIT_ACT_WAIT[4:0])) begin
             cmd_n       = CMD_BankActivate;
             sd_ncs_n = rc_chip_buf;
             sd_ba_n  = rc_next_buf[14:13];
@@ -1758,17 +1753,11 @@ always @* begin
     end
 
     REFRESH: begin
-        // A 128 MB module is two chips with complementary CS, and EACH needs its own
-        // AutoRefresh. Two REFRESH commands are separated by tRC exactly as two ACTs are,
-        // and the CONFIG sequence above already spaces its own pair by T_RC
-        // (cycle == T_RP + T_RC). This path issued the second one on the cycle after the
-        // first, which is a tRC violation, and tRC is not a tolerance: a refresh inside
-        // another refresh's tRC window is undefined behaviour. The exit moves out with it
-        // so the next ACTIVATE still has T_RC after the second REFRESH.
-        //
-        // Coverage note: the refresh path was in NO test before this - every bench's
-        // transactions complete inside the auto-refresh interval, so no bench had
-        // ever seen a REFRESH command at all. tb_pc9821_sdram now drives one to happen.
+        // A 128 MB module is two chips with complementary CS (docs/dev/sdram.md), each refreshed by
+        // its own AutoRefresh: chip 0's from IDLE, chip 1's T_RC later, and the exit at 2*T_RC,
+        // so the next ACTIVATE is T_RC after the later one. tRC binds each chip's own commands
+        // only; issuing the two refreshes back to back is a latency trade
+        // (todo/reverification/branches-kept.md, REFRESH_PAIR).
         if (la_crc && (sdram_size == 2'd3)) begin
             cmd_n = CMD_AutoRefresh;
             sd_ncs_n = 1'b1;
@@ -2147,11 +2136,11 @@ end
 //    dont_merge FABRIC register per pin (dq_oe_q), kept out of the I/O cell (build_profile.py
 //    writes FAST_OUTPUT_ENABLE_REGISTER OFF for SDRAM_DQ[*] as the qsf's last such line); its
 //    path to the pin is timed by the SDC's SDRAM output delays like the data. Neither I/O-cell
-//    form works: driven by a cyclonev_ddio_oe atom the build was black on hardware (2026-10-22,
-//    one fit; Intel's own Cyclone V DQ path, Quartus ip/altera/altdq_dqs2/
-//    altdq_dqs2_acv_cyclonev.sv, has that instance commented out), and packed into the pins one
-//    per pin (Intel's pattern; hardware-good, 2bb5d1fb) it still hit the DTM io_obuf crash
-//    (one seed of 12). tools/check_sdram_pins.py fails a fit that is not this form.
+//    form works: driven by a cyclonev_ddio_oe atom the build was black on hardware (one
+//    fit; Intel's own Cyclone V DQ path, Quartus ip/altera/altdq_dqs2/
+//    altdq_dqs2_acv_cyclonev.sv, has that instance commented out), and packed into the pins
+//    one per pin (Intel's pattern; hardware-good, 2bb5d1fb) it still hit the DTM io_obuf crash
+//    (one seed of 12). tools/check/check_sdram_pins.py fails a fit that is not this form.
 //  * 0: the fabric registers drive the pins and the qsf's FAST_OUTPUT_REGISTER /
 //    FAST_OUTPUT_ENABLE_REGISTER pack them (the fitter duplicates dq_oen into 16 OE registers).
 // Power-up: NOP on the command pins (cmd's note), zero on the rest, DQ released (dq_oen).
@@ -2262,8 +2251,10 @@ always @(posedge clk) begin
     end
 
     if (!resetn) begin
-        rst_cnt  <= {RST_W{1'b0}};
-        rst_done <= 1'b0;
+        rst_cnt     <= {RST_W{1'b0}};
+        rst_done    <= 1'b0;
+        rst_done_p1 <= 1'b0;
+        cfg_now     <= 1'b0;
     end
 end
 /* verilator lint_on WIDTHEXPAND */

@@ -4,14 +4,18 @@
 module pc9821_audio_out (
     input  wire               clk,
     input  wire               valid,
-    input  wire signed [15:0] in_l,
-    input  wire signed [15:0] in_r,
+    input  wire signed [19:0] in_l,
+    input  wire signed [19:0] in_r,
     output reg  signed [15:0] out_l,
     output reg  signed [15:0] out_r
 );
 
+    // The accepted range, |in_l/r| <= IN_PEAK (tools/formal/check_fir_acc_bound.py proves the mix's sums inside
+    // and stage B's 20-bit word within its width for it).
+    localparam integer IN_PEAK = 393216;
+
     wire               cic_valid;
-    wire signed [15:0] cic_l, cic_r;
+    wire signed [19:0] cic_l, cic_r;
 
     pc9821_audio_cic4 u_cic (
         .clk(clk), .valid(valid), .in_l(in_l), .in_r(in_r),
@@ -26,7 +30,7 @@ module pc9821_audio_out (
     reg         b_start = 0;
     reg  [4:0]  b_saddr = 0;
     wire        b_done;
-    wire signed [15:0] b_l, b_r;
+    wire signed [19:0] b_l, b_r;
     wire [3:0]  b_caddr;
 
     always @(posedge clk) begin
@@ -167,7 +171,8 @@ module pc9821_audio_out (
     end
 
     pc9821_audio_fir_engine #(
-        .TAPS(19), .STRIDE(1), .RAM_AW(5), .CMIRROR(9), .COEF_AW(4), .SHIFT(17), .HOLD_OUT(0)
+        .TAPS(19), .STRIDE(1), .RAM_AW(5), .CMIRROR(9), .COEF_AW(4), .SHIFT(17), .DW(20), .OW(20),
+        .HOLD_OUT(0), .SAT(0)
     ) u_fir_b (
         .clk(clk),
         .wr_en(b_wr), .wr_addr(b_waddr), .wr_l(cic_l), .wr_r(cic_r),
@@ -179,8 +184,10 @@ module pc9821_audio_out (
         .done(b_done), .out_l(b_l), .out_r(b_r)
     );
 
+    // The mix's one saturation, at the DAC word: NP2kai sdl/soundmng.c:787 `_saturation_s16(SINT16 *dst, const SINT32 *src, UINT size)`.
     pc9821_audio_fir_engine #(
-        .TAPS(247), .STRIDE(5), .RAM_AW(8), .CMIRROR(617), .COEF_AW(10), .SHIFT(17)
+        .TAPS(247), .STRIDE(5), .RAM_AW(8), .CMIRROR(617), .COEF_AW(10), .SHIFT(17), .DW(20), .OW(16),
+        .HOLD_OUT(1), .SAT(1)
     ) u_fir_c (
         .clk(clk),
         .wr_en(c_wr), .wr_addr(c_waddr), .wr_l(b_l), .wr_r(b_r),
@@ -203,6 +210,12 @@ module pc9821_audio_out (
             out_r <= c_r;
         end
     end
+
+    // synthesis translate_off
+    always @(posedge clk)
+        if (valid && (int'(in_l) > IN_PEAK || int'(in_l) < -IN_PEAK || int'(in_r) > IN_PEAK || int'(in_r) < -IN_PEAK))
+            $fatal(1, "pc9821_audio_out: input %0d/%0d outside IN_PEAK", in_l, in_r);
+    // synthesis translate_on
 
 endmodule
 

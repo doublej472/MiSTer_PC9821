@@ -3,8 +3,6 @@
 // ==== WHAT THIS PROVES ====
 // The PC-9801-86 board's DATA SHADOW through the real I/O bus: after a write to the low select port 0x188 alone, a read of the data port 0x18A answers the byte that write carried, and the extended data port 0x18E answers that shadow for every extended register except 0x08 and 0x0F, which are the only two NP2kai reads from the chip - and 0x0F IS answered from the chip (NP2kai s.reg[0x10F], 0x00 after reset), not the shadow; the 0x08 side (adpcm_readsample) is not asserted. Both expectations come from the board model itself (NP2kai cbus/board86.c opna_o188 assigns s.addrl AND s.data; opna_i18a returns s.data above 0x0F and below 0xFF; opna_o18e reads the chip only for addrh 0x08 and 0x0F), not from this RTL. It does NOT assert the 3ch/6ch stereo switch, which needs a vendored file, and it does not assert the chip's own register contents. It also pins the S1 same-cycle case: a queued write's drain fire meeting a host status read's S_BYTE must never corrupt the read - the fire holds the chip port to the host and retries - across a swept-phase stream of 0x188 reads whose bytes must all show the flags 0x00, never the data-port case.
 //
-// The PC-9801-86 board's DATA SHADOW through the real I/O bus: after a write to the low select port 0x188 alone, a read of the data port 0x18A answers the byte that write carried, and the extended data port 0x18E answers that shadow for every extended register except 0x08 and 0x0F, which are the only two NP2kai reads from the chip. Both expectations come from the board model itself (NP2kai cbus/board86.c opna_o188 assigns s.addrl AND s.data; opna_i18a returns s.data above 0x0F and below 0xFF; opna_o18e reads the chip only for addrh 0x08 and 0x0F), not from this RTL. It does NOT assert the 3ch/6ch stereo switch, which needs a vendored file, and it does not assert the chip's own register contents.
-//
 // WHY THIS IS THE PORT MODEL AND NOT THE CHIP: a guest reaches the OPNA only
 // through the board's four ports. A shadow that answers the wrong byte is
 // invisible to every chip-level test and visible to every driver that reads
@@ -210,10 +208,9 @@ module tb_pc9821_opna_port;
     reset = 0;
     repeat (40) @(negedge clk);
 
-    // probes/OPNA.TXT, section CHIPID: `0x18A with 0x188=07 (SSG register 7; the
-    // answered 0xBF, copied from NP2kai's opna_reset seed (sound/opna.c:137) -
-    // which NP2kai itself answers - so the machine is the SOLE source here.
-    // The consequence is master.lib's js_start (rec98 libs/master.lib/
+    // docs/probes/OPNA.TXT:16 (CHIPID) `0x18A with 0x188=07 (SSG register 7; the references' reset seed is BF): 00`;
+    // NP2kai seeds 0xBF (sound/opna.c:137 `opna->s.reg[0x07] = 0xbf;`), so the machine is the
+    // sole source here, and master.lib's js_start read-modify-write lands on 0x80.
     write_byte(16'h0188, 8'h07);
     read_raw (16'h018A, got);
     if (got !== 8'h00)
@@ -223,7 +220,8 @@ module tb_pc9821_opna_port;
     if (got !== 8'h80)
       fail($sformatf("js_start's reg-7 read-modify-write landed on %02h; from the machine's 00 it must be 80", got));
 
-    // NP2kai cbus/board86.c:14-19 opna_o188 assigns s.addrl AND s.data. So with
+    // NP2kai cbus/board86.c:15-20 opna_o188 assigns s.addrl AND s.data, so a 0x188 write alone
+    // sets the byte 0x18A answers for a register >= 0x10.
     write_byte(16'h018A, 8'h3C);
     write_byte(16'h0188, 8'h27);
     read_raw (16'h018A, got);
@@ -264,7 +262,8 @@ module tb_pc9821_opna_port;
     if (!sound_extend)
       fail("writing 0xA460 bit 0 must latch the extension; pc9821_iobus owns the latch");
 
-    // NP2kai cbus/board86.c:92-110 opna_o18e reads the CHIP only when addrh is
+    // NP2kai cbus/board86.c:92-109 opna_i18e reads the chip only when addrh is 0x08 or 0x0F and
+    // answers s.data, the last byte written to any port, otherwise.
     write_byte(16'h018C, 8'h20);
     write_byte(16'h018E, 8'hA5);
     read_raw (16'h018E, got);
@@ -277,9 +276,9 @@ module tb_pc9821_opna_port;
     if (got !== 8'h7E)
       fail("the extended data shadow must follow the extended select byte to any address outside 0x08/0x0F");
 
-    // The other half of opna_i18e (cbus/board86.c:100-102: `if ((nAddress == 0x08)
-    // returns s.reg[0x10F] (sound/opna.c:629 `return opna->s.reg[nAddress + 0x100];`),
-    // which opna_reset's memset leaves 0 (sound/opna.c:133, and :137-140 seed only
+    // The other half of opna_i18e (cbus/board86.c:99 `if ((nAddress == 0x08) || (nAddress == 0x0f))`):
+    // extended 0x0F returns s.reg[0x10F] (sound/opna.c:629 `return opna->s.reg[nAddress + 0x100];`),
+    // which opna_reset's memset leaves 0 (sound/opna.c:133; :137-140 seed only base-bank entries).
     write_byte(16'h018C, 8'h0F);
     read_raw (16'h018E, got);
     if (got !== 8'h00)
@@ -291,7 +290,6 @@ module tb_pc9821_opna_port;
     if (got === 8'h5A)
       fail("0x18C must answer the chip's extended status, not the data shadow");
 
-    // and jt12_dout (which re-latches dout from addr every clk) captured the
     begin : s1
       integer k, n, q;
       reg [7:0] b;

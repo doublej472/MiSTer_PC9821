@@ -65,7 +65,10 @@ start:
     mov ecx, 1
     TIME_CHAIN {add dword [edi], ecx}, 0x100, 0x108, fail10, fail11
 
-    ; A byte-sized unary chain takes the same overlay.
+    ; A byte-sized unary chain takes the same overlay.  Timed on the second
+    ; pass, so a cold code-line fill is not counted.
+    mov ebx, 2
+byte_pass:
     mov eax, [MB]
     times 8 nop
     in eax, CYCLE_PORT
@@ -90,6 +93,8 @@ start:
     sub eax, esi
     sub eax, ebp
     out DATA_PORT, eax
+    dec ebx
+    jnz byte_pass
     cmp byte [MB], 0xf8
     jne fail12
     cmp eax, MAX_CHAIN

@@ -1,11 +1,11 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_CG_TEN_LOW: a CPU read of a two-byte CG code whose column byte (0xA1) is 0x01-0x1F answers the glyph of column 0x20 in the same row, as the real Xe10 does (docs/probes/KIT1-XE10-CG0-USERCG.TXT:533-724, the CGX table: for 0xA3 = 0x01, 0x10 and 0x22 every 0xA1 from 0x01 to 0x20 reads 16 zero bytes in both halves, CRC 6A0A, and for 0xA3 = 0x5C every 0xA1 from 0x01 to 0x20 reads 16 0xFF bytes, CRC 6A4B, which is FONT.ROM's column-0x20 slot of each row: all 188 two-byte rows of that table match the column-0x20 address and 119 do not match the wrapped address the core used, docs/probes/core/KIT1-CORE-rc-e6db0f05-s3-CG0.TXT), through port 0xA9 (both halves by 0xA5 bit 5, all 16 rows) and through the 0xA4000 window (the odd bytes, and for the plain JIS rows the even bytes too), for 0xA1 = 0x01, 0x10, 0x1A, 0x1B and 0x1F in rows 0xA3 = 0x01, 0x10, 0x22 and 0x5C, against a font whose every byte is tagged by its own offset; column 0x21 keeps its own slot and the user-CG class 0x56 at 0xA1 = 0x10 (the record code 0x1056) keeps reading the CG RAM, not the font. The window's EVEN page is keyed on the class: it reads 0xFF for a one-byte code (docs/probes/KIT1-XE10-CG0-USERCG.TXT:533 `CGX 0001 P20=A97D P00=A97D W20E=6A4B`; codes 0x0001, 0x0010, 0x0022 and 0x005C, every row, both 0xA5 halves) and for a row 0x5C code (:710 `CGX 215C P20=AB09 P00=4386 W20E=6A4B`), and stays 0x8F for the user-CG code 0x1056 (:518 `CGW 1056 00 8FFF8F02`); and kit 2's rows (docs/probes/KIT2-XE10-CG2-USERCG.TXT, 0xA1 = 0x01, 0x21 and 0x2F, both 0xA5 halves): the even page reads 0xFF in row 0x09 (:758 `CGX 2109 ... W20E=6A4B ... W00O=6A0A`) and row 0x0C (:806 `CGX 210C ... W20E=6A4B`) and 0x8F in row 0x58 (:822 `CGX 0158 ... W20E=A0DD`), not row 0x5C's 0xFF, and row 0x09's odd page with bit 5 clear reads 0x00. FAIL-FIRST: before the kit-2 change rows 0x09 and 0x0C read 0x8F on the even page, row 0x58 0xFF and row 0x09's odd page with bit 5 clear 0x8F (336 mismatching bytes). Kit 3's rows (docs/probes/XE10CG3-XE10-CG.TXT, 0xA1 = 0x00, 0x01, 0x21 and 0x2F, both 0xA5 halves): the even page reads 0xFF in rows 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x59, 0x5A and 0x5B (:908 `CGX 210A ... W20E=6A4B`, :1004 `CGX 210D ... W20E=6A4B`, :1148 `CGX 2159 ... W20E=6A4B`) and 0x8F in rows 0x5D, 0x5E and 0x5F as in row 0x58 (:1292 `CGX 215D ... W20E=A0DD`), 0xFF for 0xA1 = 0x00 in every row (:1259 `CGX 005D ... W20E=6A4B`), and rows 0x0A/0x0B's odd page with bit 5 clear reads 0x00 (:908 `W00O=6A0A`); before the kit-3 change rows 0x0A, 0x0B and 0x0D-0x0F read 0x8F there, rows 0x0A/0x0B's odd page 0x8F and rows 0x5D-0x5F 0xFF. A two-byte code in rows 0x5D-0x7F, past FONT.ROM's last row 0x5C (the pack's 0x46800-byte copy), reads 0x00 through port 0xA9 (both halves) and the window's odd page for 0xA1 = 0x01, 0x21, 0x2F and 0x7E, NP2kai's zeroed fontrom there and the Xe10's majority value (docs/probes/XAUTO2-XE10-CG3A.TXT, -CG3B.TXT), while the last block inside the grid (row 0x5C, column 0x7F) keeps its slot; FAIL-FIRST: before the 0x00 fill those rows read the pack bytes behind FONT.ROM.
+// TB_PC9821_CG_TEN_LOW: a CPU read of a two-byte CG code whose column byte (0xA1) is 0x01-0x1F answers the glyph of column 0x20 in the same row, as the real Xe10 does (docs/probes/KIT1-XE10-CG0-USERCG.TXT:533-724, the CGX table: for 0xA3 = 0x01, 0x10 and 0x22 every 0xA1 from 0x01 to 0x20 reads 16 zero bytes in both halves, CRC 6A0A, and for 0xA3 = 0x5C every 0xA1 from 0x01 to 0x20 reads 16 0xFF bytes, CRC 6A4B, which is FONT.ROM's column-0x20 slot of each row: all 188 two-byte rows of that table match the column-0x20 address and 119 do not match the wrapped address the core used, docs/probes/core/KIT1-CORE-rc-e6db0f05-s3-CG0.TXT), through port 0xA9 (both halves by 0xA5 bit 5, all 16 rows) and through the 0xA4000 window (the odd bytes, and for the plain JIS rows the even bytes too), for 0xA1 = 0x01, 0x10, 0x1A, 0x1B and 0x1F in rows 0xA3 = 0x01, 0x10, 0x22 and 0x5C, against a font whose every byte is tagged by its own offset; column 0x21 keeps its own slot and the user-CG class 0x56 at 0xA1 = 0x10 (the record code 0x1056) keeps reading the CG RAM, not the font. The window's EVEN page is keyed on the class: it reads 0xFF for a one-byte code (docs/probes/KIT1-XE10-CG0-USERCG.TXT:533 `CGX 0001 P20=A97D P00=A97D W20E=6A4B`; codes 0x0001, 0x0010, 0x0022 and 0x005C, every row, both 0xA5 halves) and for a row 0x5C code (:710 `CGX 215C P20=AB09 P00=4386 W20E=6A4B`), and stays 0x8F for the user-CG code 0x1056 (:518 `CGW 1056 00 8FFF8F02`); and kit 2's rows (docs/probes/KIT2-XE10-CG2-USERCG.TXT, 0xA1 = 0x01, 0x21 and 0x2F, both 0xA5 halves): the even page reads 0xFF in row 0x09 (:758 `CGX 2109 ... W20E=6A4B ... W00O=6A0A`) and row 0x0C (:806 `CGX 210C ... W20E=6A4B`) and 0x8F in row 0x58 (:822 `CGX 0158 ... W20E=A0DD`), not row 0x5C's 0xFF, and row 0x09's odd page with bit 5 clear reads 0x00. FAIL-FIRST: before the kit-2 change rows 0x09 and 0x0C read 0x8F on the even page, row 0x58 0xFF and row 0x09's odd page with bit 5 clear 0x8F (336 mismatching bytes). Kit 3's rows (docs/probes/XE10CG3-XE10-CG-USERCG.TXT, 0xA1 = 0x00, 0x01, 0x21 and 0x2F, both 0xA5 halves): the even page reads 0xFF in rows 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x59, 0x5A and 0x5B (:906 `CGX 210A ... W20E=6A4B`, :1002 `CGX 210D ... W20E=6A4B`, :1146 `CGX 2159 ... W20E=6A4B`) and 0x8F in rows 0x5D, 0x5E and 0x5F as in row 0x58 (:1290 `CGX 215D ... W20E=A0DD`), 0xFF for 0xA1 = 0x00 in every row (:1257 `CGX 005D ... W20E=6A4B`), and rows 0x0A/0x0B's odd page with bit 5 clear reads 0x00 (:906 `W00O=6A0A`); before the kit-3 change rows 0x0A, 0x0B and 0x0D-0x0F read 0x8F there, rows 0x0A/0x0B's odd page 0x8F and rows 0x5D-0x5F 0xFF. A two-byte code in rows 0x5D-0x7F, past FONT.ROM's last row 0x5C (the pack's 0x46800-byte copy), reads 0x00 through port 0xA9 (both halves) and the window's odd page for 0xA1 = 0x01, 0x21, 0x2F and 0x7E, NP2kai's zeroed fontrom there and the Xe10's majority value (docs/probes/XAUTO2-XE10-CG3A-USERCG.TXT, -CG3B-USERCG.TXT), while the last block inside the grid (row 0x5C, column 0x7F) keeps its slot; FAIL-FIRST: before the 0x00 fill those rows read the pack bytes behind FONT.ROM.
 // KIT 2 added rows 0x09, 0x0C and 0x58 (docs/probes/KIT2-XE10-CG2-USERCG.TXT): their window pages that
 // read a CONSTANT are asserted (the even page in both 0xA5 halves, row 0x09's odd page with bit 5 clear);
 // row 0x58's odd page and port reads are unstable on the machine (the window and the port disagree on 20
-// of 48 codes) and are not. KIT 3 read the remaining rows (docs/probes/XE10CG3-XE10-CG.TXT): the even page
+// of 48 codes) and are not. KIT 3 read the remaining rows (docs/probes/XE10CG3-XE10-CG-USERCG.TXT): the even page
 // of the ver0.78 rows 0x0A/0x0B, the wide rows 0x0D-0x0F and 0x59-0x5B, rows 0x5D-0x5F and 0xA1 = 0x00 of
 // each, and rows 0x0A/0x0B's odd page with bit 5 clear, are asserted; rows 0x5D-0x5F's odd page is
 // unstable on the machine, like row 0x58's, and is not.
@@ -297,15 +297,17 @@ module tb_pc9821_cg_ten_low;
                        hi, lo, half == 0 ? 8'h20 : 8'h00, r, value, ten_want, want);
             errors = errors + 1;
           end
-          // even bytes: the left half for a plain JIS row; 0xFF for a row 0x58-0x5F code
-          // (KIT1-XE10-CG0-USERCG.TXT:710 `CGX 215C P20=AB09 P00=4386 W20E=6A4B`, 6A4B = 16 x FF)
+          // even bytes: the left half for a plain JIS row; 0xFF for a row 0x59-0x5C code
+          // (KIT1-XE10-CG0-USERCG.TXT:710 `CGX 215C P20=AB09 P00=4386 W20E=6A4B`, 6A4B = 16 x FF) and 0x8F for
+          // rows 0x58 and 0x5D-0x5F (KIT2-XE10-CG2-USERCG.TXT:822 `CGX 0158 ... W20E=A0DD`)
           mem_read_byte(32'h000A_4000 + (r * 2), value);
-          want = wide ? 8'hFF : slot_byte(ten_want, lo, 0, r);
+          want = !wide ? slot_byte(ten_want, lo, 0, r) :
+                 ((lo[6:0] == 7'h58) || (lo[6:0] >= 7'h5D)) ? 8'h8F : 8'hFF;
           begin
             if (value !== want) begin
               if (errors < 16)
                 $display("FAIL: window even byte code A1=%02x A3=%02x row %0d read %02x, want %02x (%s)",
-                         hi, lo, r, value, want, wide ? "the Xe10's 0xFF, CGX xx5C W20E=6A4B" : "column 0x20's slot");
+                         hi, lo, r, value, want, wide ? "the Xe10's wide-row even page" : "column 0x20's slot");
               errors = errors + 1;
             end
           end
@@ -330,8 +332,8 @@ module tb_pc9821_cg_ten_low;
       errors = errors + 1;
     end
 
-    for (ri = 0; ri < 4; ri = ri + 1) begin
-      a3 = (ri == 0) ? 8'h01 : (ri == 1) ? 8'h10 : (ri == 2) ? 8'h22 : 8'h5C;
+    for (ri = 0; ri < 5; ri = ri + 1) begin
+      a3 = (ri == 0) ? 8'h01 : (ri == 1) ? 8'h10 : (ri == 2) ? 8'h22 : (ri == 3) ? 8'h5C : 8'h58;
       for (ai = 0; ai < 5; ai = ai + 1) begin
         a1 = (ai == 0) ? 8'h01 : (ai == 1) ? 8'h10 : (ai == 2) ? 8'h1A : (ai == 3) ? 8'h1B : 8'h1F;
         check_code(a1, a3, 8'h20);
@@ -393,10 +395,10 @@ module tb_pc9821_cg_ten_low;
       end
     end
 
-    // Kit 3's rows (docs/probes/XE10CG3-XE10-CG.TXT, CGX for 0xA1 = 0x00..0x2F, both 0xA5 halves): the even
+    // Kit 3's rows (docs/probes/XE10CG3-XE10-CG-USERCG.TXT, CGX for 0xA1 = 0x00..0x2F, both 0xA5 halves): the even
     // page reads 0xFF in the ver0.78 rows 0x0A/0x0B, the wide rows 0x0D-0x0F and rows 0x59-0x5B, and 0x8F
     // (A0DD) in rows 0x5D-0x5F, like row 0x58; 0xA1 = 0x00 is a one-byte code and reads 0xFF in every row;
-    // rows 0x0A/0x0B's odd page with bit 5 clear reads 0x00 (the CGX rows at docs/probes/XE10CG3-XE10-CG.TXT:908-1402).
+    // rows 0x0A/0x0B's odd page with bit 5 clear reads 0x00 (the CGX rows at docs/probes/XE10CG3-XE10-CG-USERCG.TXT:906-1400).
     for (ri = 0; ri < 12; ri = ri + 1) begin
       a3 = (ri == 0) ? 8'h0A : (ri == 1) ? 8'h0B : (ri == 2) ? 8'h0D : (ri == 3) ? 8'h0E :
            (ri == 4) ? 8'h0F : (ri == 5) ? 8'h59 : (ri == 6) ? 8'h5A : (ri == 7) ? 8'h5B :
@@ -411,7 +413,7 @@ module tb_pc9821_cg_ten_low;
             want = (a1 != 8'h00 && (a3 == 8'h58 || a3 >= 8'h5D)) ? 8'h8F : 8'hFF;
             if (value !== want) begin
               if (errors < 48)
-                $display("FAIL: window even byte code A1=%02x A3=%02x A5=%02x row %0d read %02x, the Xe10 reads %02x (XE10CG3-XE10-CG.TXT CGX %02x%02x)",
+                $display("FAIL: window even byte code A1=%02x A3=%02x A5=%02x row %0d read %02x, the Xe10 reads %02x (XE10CG3-XE10-CG-USERCG.TXT CGX %02x%02x)",
                          a1, a3, half == 0 ? 8'h20 : 8'h00, r, value, want, a1, a3);
               errors = errors + 1;
             end
@@ -419,7 +421,7 @@ module tb_pc9821_cg_ten_low;
               mem_read_byte(32'h000A_4000 + (r * 2 + 1), value);
               if (value !== 8'h00) begin
                 if (errors < 48)
-                  $display("FAIL: window odd byte code A1=%02x A3=%02x A5=00 row %0d read %02x, the Xe10 reads 00 (XE10CG3-XE10-CG.TXT CGX %02x%02x W00O=6A0A)",
+                  $display("FAIL: window odd byte code A1=%02x A3=%02x A5=00 row %0d read %02x, the Xe10 reads 00 (XE10CG3-XE10-CG-USERCG.TXT CGX %02x%02x W00O=6A0A)",
                            a1, a3, r, value, a1, a3);
                 errors = errors + 1;
               end
@@ -429,11 +431,11 @@ module tb_pc9821_cg_ten_low;
       end
     end
 
-    // Rows past FONT.ROM's last row 0x5C (the pack's FONT.ROM copy is 0x46800 bytes, tools/pack_layout.py
+    // Rows past FONT.ROM's last row 0x5C (the pack's FONT.ROM copy is 0x46800 bytes, tools/images/pack_layout.py
     // FONT_SIZE): a CPU read serves 0x00, NP2kai's zeroed fontrom there (font/font.c ZeroMemory,
     // font/fontv98.c `v98knjcpy(fontrom, v98fnt, 0x58, 0x5d);`) and the majority of the Xe10's reads, whose
-    // other columns change between boots (docs/probes/XAUTO2-XE10-CG3A.TXT, -CG3B.TXT CGX xx5D-xx5F;
-    // docs/cg.md). Port 0xA9 both halves, and the window's odd page under both 0xA5 halves.
+    // other columns change between boots (docs/probes/XAUTO2-XE10-CG3A-USERCG.TXT, -CG3B-USERCG.TXT CGX xx5D-xx5F;
+    // docs/dev/cg.md). Port 0xA9 both halves, and the window's odd page under both 0xA5 halves.
     for (ri = 0; ri < 5; ri = ri + 1) begin
       a3 = (ri == 0) ? 8'h5D : (ri == 1) ? 8'h5E : (ri == 2) ? 8'h5F : (ri == 3) ? 8'h60 : 8'h7F;
       for (ai = 0; ai < 4; ai = ai + 1) begin

@@ -34,8 +34,8 @@ com_name = $(if $(COM_NAME_$(1)),$(COM_NAME_$(1)),$(1))
 
 # The binaries built by a rule of their own (not the TOOLS pattern): `all` builds and `clean`
 # removes this one list (with each one's .o/.elf), so the two cannot drift apart.
-EXTRA_COMS := tcrpm/tcrpm.com sdshmoo/sdshmoo.com xe10t/xe10t.com xe10t/xe10u.com xe10t/xe10v.com \
-              xe10t/xe10w.com xe10t/xe10x.com xe10t/xe10y.com xe10t/xe10k.com xe10t/xe10l.com xe10t/xe10m.com xe10t/xe10n.com xe10t/xe10a.com xe10t/xe10q.com xe10cfg/xe10cg3.com mputest/mputest.com \
+EXTRA_COMS := sdshmoo/sdshmoo.com xe10t/xe10t.com xe10t/xe10u.com xe10t/xe10v.com \
+              xe10t/xe10w.com xe10t/xe10x.com xe10t/xe10y.com xe10t/xe10k.com xe10t/xe10l.com xe10t/xe10m.com xe10t/xe10n.com xe10t/xe10a.com xe10t/xe10q.com xe10t/xe10b.com xe10t/xe10p.com xe10t/xe10e.com xe10t/xe10f.com xe10t/xe10g.com xe10cfg/xe10cg3.com mputest/mputest.com \
               speed/speed.com cpuedge/cpuedge.com pcmvol/pcmvol2.com pcmvol/pcmvol3.com
 
 all: $(foreach t,$(TOOLS),$(t)/$(call com_name,$(t)).com) cpusuite $(EXTRA_COMS)
@@ -51,12 +51,6 @@ cpusuite/cpusuite.com: cpusuite/cpusuite.asm
 	@if [ `wc -c < $@` -gt $(COM_MAX) ]; then echo "ERROR: $@ is over the DOS .COM limit"; rm -f $@; exit 1; fi
 	@echo "built $@"
 
-# TCRPM is NASM too: it switches to 32-bit protected mode and back (README).
-tcrpm/tcrpm.com: tcrpm/tcrpm.asm
-	nasm -f bin -o $@ $<
-	@if [ `wc -c < $@` -gt $(COM_MAX) ]; then echo "ERROR: $@ is over the DOS .COM limit"; rm -f $@; exit 1; fi
-	@echo "built $@"
-
 # SDSHMOO is NASM too: the SDRAM_CLK phase shmoo, 32-bit protected mode run from GVRAM (README).
 sdshmoo/sdshmoo.com: sdshmoo/sdshmoo.asm
 	nasm -f bin -o $@ $<
@@ -64,7 +58,7 @@ sdshmoo/sdshmoo.com: sdshmoo/sdshmoo.asm
 	@echo "built $@"
 
 # CPUEDGE is NASM too: it enters real-mode, protected-mode, V86 and task-switch cases itself (README).
-cpuedge/cpuedge.com: cpuedge/cpuedge.asm
+cpuedge/cpuedge.com: cpuedge/cpuedge.asm cpuedge/segs.inc
 	nasm -f bin -o $@ $<
 	@if [ `wc -c < $@` -gt 32512 ]; then echo "ERROR: $@ reaches its tables at 0x8000"; rm -f $@; exit 1; fi
 	@echo "built $@"
@@ -96,6 +90,7 @@ pcmvol/pcmvol2.com: pcmvol/pcmvol.s
 	as --32 --defsym V2=1 -o pcmvol/pcmvol2.o pcmvol/pcmvol.s
 	ld -m elf_i386 -Ttext 0x100 -e 0x100 -o pcmvol/pcmvol2.elf pcmvol/pcmvol2.o
 	objcopy -O binary -j .text pcmvol/pcmvol2.elf $@
+	@if [ `wc -c < $@` -gt $(COM_MAX) ]; then echo "ERROR: $@ is over the DOS .COM limit"; rm -f $@; exit 1; fi
 	rm -f pcmvol/pcmvol2.o pcmvol/pcmvol2.elf
 	@echo "built $@"
 
@@ -104,6 +99,7 @@ pcmvol/pcmvol3.com: pcmvol/pcmvol.s
 	as --32 --defsym V2=1 --defsym V3=1 -o pcmvol/pcmvol3.o pcmvol/pcmvol.s
 	ld -m elf_i386 -Ttext 0x100 -e 0x100 -o pcmvol/pcmvol3.elf pcmvol/pcmvol3.o
 	objcopy -O binary -j .text pcmvol/pcmvol3.elf $@
+	@if [ `wc -c < $@` -gt $(COM_MAX) ]; then echo "ERROR: $@ is over the DOS .COM limit"; rm -f $@; exit 1; fi
 	rm -f pcmvol/pcmvol3.o pcmvol/pcmvol3.elf
 	@echo "built $@"
 
@@ -115,6 +111,7 @@ xe10cfg/xe10cg3.com: xe10cfg/xe10cfg.s xe10cfg/xe10cfg_ext.inc
 	as --32 --defsym CG3=1 -o xe10cfg/xe10cg3.o xe10cfg/xe10cfg.s
 	ld -m elf_i386 -Ttext 0x100 -e 0x100 -o xe10cfg/xe10cg3.elf xe10cfg/xe10cg3.o
 	objcopy -O binary -j .text xe10cfg/xe10cg3.elf $@
+	@if [ `wc -c < $@` -gt $(COM_MAX) ]; then echo "ERROR: $@ is over the DOS .COM limit"; rm -f $@; exit 1; fi
 	rm -f xe10cfg/xe10cg3.o xe10cfg/xe10cg3.elf
 	@echo "built $@"
 txtmode/txtmode.com: txtmode/txtmode_d.inc
@@ -235,7 +232,9 @@ xe10t/xe10k.com: $(XE10T_SRC) xe10t/xe10t_decode.py
 
 # The XE10L family: the XE10 harness (ID, CAL, SELFTEST, RESTORE) without the XE10T-K sections,
 # one group of the unattended kit's sections per binary (xe10t/l_tab.inc): XE10L video, XE10M
-# system and silent sound, XE10N storage, XE10A recorded audio, XE10Q the -86 board's interrupt line.
+# system and silent sound, XE10N storage, XE10A recorded audio, XE10Q the -86 board's interrupt line,
+# XE10B the line-out session (XE10A's sections plus xe10t/sec_audl.inc), XE10P the port families the
+# core does not decode (xe10t/sec_xport.inc).
 define XE10L_RULE
 xe10t/$(1).com: $$(XE10T_SRC) xe10t/xe10t_decode.py
 	python3 -I xe10t/xe10t_decode.py --check-source xe10t/xe10t.s
@@ -254,6 +253,34 @@ $(eval $(call XE10L_RULE,xe10m,LGM))
 $(eval $(call XE10L_RULE,xe10n,LGN))
 $(eval $(call XE10L_RULE,xe10a,LGA))
 $(eval $(call XE10L_RULE,xe10q,LGQ))
+$(eval $(call XE10L_RULE,xe10b,LGB))
+$(eval $(call XE10L_RULE,xe10p,LGP))
+$(eval $(call XE10L_RULE,xe10e,LGE))
+$(eval $(call XE10L_RULE,xe10f,LGF))
+
+# XE10G.COM: XE10F with LGG defined as well (/KBDR paced to the keyboard's 37 us DRY minimum, and
+# /M640, xe10t/sec_m640.inc), so xe10f.com stays the binary of the XUNI-XE10 captures.
+xe10t/xe10g.com: $(XE10T_SRC) xe10t/xe10t_decode.py
+	python3 -I xe10t/xe10t_decode.py --check-source xe10t/xe10t.s
+	as --32 --defsym XE10L=1 --defsym LGF=1 --defsym LGG=1 -I xe10t -o xe10t/xe10g.o xe10t/xe10t.s
+	ld -m elf_i386 -Ttext 0x100 -e 0x100 -o xe10t/xe10g.elf xe10t/xe10g.o
+	objcopy -O binary -j .text xe10t/xe10g.elf $@
+	@if [ `wc -c < $@` -gt $(XE10T_MAX) ]; then \
+	  echo "ERROR: $@ is `wc -c < $@` bytes - over the $(XE10T_MAX)-byte limit (buffers at 0xC000)"; \
+	  rm -f $@; exit 1; fi
+	python3 -I xe10t/xe10t_decode.py --stamp $@
+	rm -f xe10t/xe10g.o xe10t/xe10g.elf
+	@echo "built $@"
+
+# BOOTPRB: the boot-sector probe, a 1024-byte C0 H0 R1 image (linked at 0, not a .COM);
+# bootprb/mkbootprb.py puts it on a 2HD FDW (FDWRITE) and D88 (the core).
+bootprb/bootprb.bin: bootprb/bootprb.s
+	as --32 -o bootprb/bootprb.o $<
+	ld -m elf_i386 -Ttext 0 -e 0 -o bootprb/bootprb.elf bootprb/bootprb.o
+	objcopy -O binary -j .text bootprb/bootprb.elf $@
+	@if [ `wc -c < $@` -gt 1024 ]; then echo "ERROR: $@ is over 1024 bytes"; rm -f $@; exit 1; fi
+	rm -f bootprb/bootprb.o bootprb/bootprb.elf
+	@echo "built $@ (`wc -c < $@` bytes)"
 
 # SPEED: the speed reference (NASM loader + the gate's own Dhrystone). The Dhrystone objects are
 # built by the gate's Makefile itself (its CFLAGS, -O2), at two DHRY_ITERS, into speed/build/;
@@ -304,7 +331,9 @@ kit: $(KIT_COMS)
 	cp xe10kit/W95/TEST720.TXT $(KIT_DIR)/W95/
 	python3 -c "import sys; sys.stdout.buffer.write(bytes(i % 251 for i in range(300000)))" \
 	  > $(KIT_DIR)/W95/PATTERN.BIN
-	cp xe10kit/RUNLIST.TXT $(KIT_DIR)/
+	# RUNLIST.TXT is UTF-8 in the tree; DOS's TYPE on the Xe10 reads Shift-JIS (CP932)
+	python3 -c "import sys; sys.stdout.buffer.write(open(sys.argv[1], encoding='utf-8').read().encode('cp932'))" \
+	  xe10kit/RUNLIST.TXT > $(KIT_DIR)/RUNLIST.TXT
 	(cd $(KIT_DIR) && find . -type f ! -name SHA256SUMS.TXT | sort | xargs sha256sum > SHA256SUMS.TXT)
 	@echo "kit in $(KIT_DIR)"
 

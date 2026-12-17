@@ -632,7 +632,7 @@ module tb_pc9821_block_hostcost;
 
     $display("PATTERN 8");
     // ==== 8. the floppy's own sequential read, 8 blocks, no disk traffic ====
-    // per block (docs/trade-candidates.md T7/T8: wall clock on the floppy is traded
+    // per block (docs/dev/trade-candidates.md T7/T8: wall clock on the floppy is traded
     // for area, bounded by the machine's own capture) - because the shared engine's burst
     begin_pattern;
     for (sector_i = 0; sector_i < 8; sector_i = sector_i + 1)

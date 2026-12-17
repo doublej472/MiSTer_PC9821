@@ -1,18 +1,21 @@
 # The CPU-throttle tier's guest (tests/pc9821/tb_pc9821_throttle.sv). GNU as, 16-bit real
-# mode, assembled into the 32 KiB ITF bank by firmware/diagnostic/build.py --itf-src.
+# mode, assembled into the 32 KiB ITF bank by tests/pc9821/diagnostic/build.py --itf-src.
 #
-# It drives every platform<->CPU handshake the gated clock has to carry (fork
-# src/z486/docs/cpu-review2-2026-10-10.md section 7 point 9): a CPU reset (`out 0xF0`), I/O writes and
+# It drives every platform<->CPU handshake the gated clock has to carry: a CPU reset (`out 0xF0`), I/O writes and
 # an I/O read, burst line fills (the timed code runs from cacheable RAM, and the checksum
 # re-reads the filled region after a whole-L1 flush), the 0x043F cache flush, and INTA (the
-# VSYNC interrupt on IRQ2, as the diagnostic POST takes it). The two timed sections are a
-# 12288-dword REP STOSD and a 4096-iteration DEC/JNZ, the shapes of the fork's own
-# test_throttle_rate.py: a throttle that acts only at instruction boundaries runs the REP
-# unthrottled.
+# VSYNC interrupt on IRQ2, as the diagnostic POST takes it), and a code fetch from the absent
+# ROM area (the platform's fastest line response). The timed sections are a 12288-dword REP
+# STOSD and a 4096-iteration DEC/JNZ, the shapes of the fork's own test_throttle_rate.py (a
+# throttle that acts only at instruction boundaries runs the REP unthrottled), and a
+# 4096-iteration INC/DEC/JNZ. The clock ratio is taken from the INC/DEC/JNZ: z486's prefetch
+# queue runs the two-instruction loop in 2 or in 4 CPU clocks an iteration, whichever state
+# the loop is entered in (todo/cpu/tight-loop-refetch.md), and a third instruction leaves one.
 #
 # POST codes on port 0x0EE0 (the bench keys on them):
-#   C8 the reset leg (then `out 0xF0`)   C0 REP start   C1 REP end / loop start
-#   C2 loop end    C3 checksum stored at 0000:0610    C4 the interrupt was taken
+#   C8 the reset leg (then `out 0xF0`)   C0 REP start   C1 REP end / DEC/JNZ start
+#   C2 DEC/JNZ end / INC/DEC/JNZ start   CA INC/DEC/JNZ end
+#   C7 the absent-area fetch raised #UD at its own address   C3 checksum stored at 0000:0610    C4 the interrupt was taken
 #   C6 the re-request leg starts (IRQ0 + IRQ2)   C5 IRQ0 was taken after the IRQ2 ack
 #   CF done        EF the interrupt never arrived
 
@@ -79,6 +82,14 @@ payload:
     jnz 2b
     mov al, 0xc2
     out dx, al
+    # Timed 3: INC/DEC/JNZ x 4096 (cached, CPU-bound).
+    mov cx, 4096
+    xor bx, bx
+10: inc bx
+    dec cx
+    jnz 10b
+    mov al, 0xca
+    out dx, al
 
     # Data-dependent work over the first 1024 dwords: each result feeds the next.
     mov ax, 0x1000
@@ -117,6 +128,15 @@ payload:
     mov al, 0xc3
     mov dx, 0x0ee0
     out dx, al
+
+    # A code fetch from DC000h, which reads FFh (docs/probes/SHADOW.TXT:201-213): FF /7 is
+    # undefined, so the 486 raises #UD (vector 6) with the faulting CS:IP on the stack.
+    xor ax, ax
+    mov es, ax
+    mov word ptr es:[0x18], PAYLOAD + (int_ud - payload)
+    mov word ptr es:[0x1a], 0
+    ljmp 0xdc00, 0x0000
+ud_done:
 
     # INTA: the VSYNC interrupt on IRQ2 (vector 0x0A), as post.s takes it.
     xor ax, ax
@@ -176,6 +196,16 @@ payload:
     mov al, 0xcf
     out dx, al
 8:  jmp 8b
+
+int_ud:
+    mov bp, sp
+    cmp dword ptr [bp], 0xdc000000
+1:  jne 1b
+    add sp, 6
+    mov al, 0xc7
+    mov dx, 0x0ee0
+    out dx, al
+    ljmp 0x0000, PAYLOAD + (ud_done - payload)
 
 int_irq0:
     push ax

@@ -1,484 +1,506 @@
 # Compatibility
 
-What has been run on the core, and what it needed. Every title and program here was started on
-real MiSTer hardware (or, for a few noted ones, in simulation) and judged from screenshots; audio
-was judged only where a row says so. A title that was never run is not listed.
-
-## How to read it
-
-- **Firmware:** all results are for the NEC Xe10 firmware set. The Xe set does not run yet.
-- **Build:** each result is from a core build between 2026-10-20 and 2026-11-30, run on a
-  DE10-Nano card or a MiSTer Pi card; later builds re-ran a sample of the titles, so a title
-  outside a sample was not re-run on that build. A date at the end of a note is the build that
-  run used.
-- **Status:**
-  - **works**: reached the title, menu or game and it looked right, with the title's own setup:
-    its disks in the order it asks for them, its own disk prompts, menus and questions, picking its
-    sound driver, a key or click it asks for, and the drivers and memory manager its image ships
-    with. The note may say how far it was taken, or record a difference that is not established as
-    a core fault.
-  - **works with notes**: runs, but only after the user does something unusual for the core: an OSD
-    setting (such as CPU Speed or Floppy mode), a memory-manager setup other than the one the image
-    ships with (EMS through VEM486 + VEMEMM.SYS, HIMEM only, no VEM486), a specific boot or mount
-    order, or another workaround (shown in the note).
-  - **partial**: reached something, but stopped short or was not taken further.
-  - **fails**: does not run. The note says whether it is an open core bug or not.
-  - **missing feature**: needs hardware or a machine mode the core does not provide (for example a
-    PC-98 of the 8 MHz clock family); the real PC-9821Xe10 lacks it too, so this is not a fault,
-    but the core could add it.
-  - **not a core bug**: the title does not start for a reason outside the core: a data disk that
-    is not bootable, a title that fails the same way on other emulators or on a 286+ CPU, or a
-    set that was not complete.
-- **Media:** *HDD image* is a hard-disk image booted on the core; *CD* is a CD image mounted in
-  the CD slot with a hard-disk image to boot from (MSCDEX plus a CD driver); *CD + boot floppy*
-  boots from the title's own CD boot disk instead; *Floppy* is one or
-  more floppy images (D88/HDM). Most hard-disk images must be converted first
-  ([Converting hard-disk images](images.md#converting-hard-disk-images)).
-- Many floppy titles ask for another disk during play; mount it from the OSD (FDD1/FDD2).
-- A floppy in drive 1 that is not a boot disk stops the boot: the machine runs the floppy's own
-  boot code, which prints `No system files` and stops (a disk formatted on a PC/AT leaves the
-  screen black), the same as NP2kai with the same firmware. Mount data disks after DOS starts, or
-  set **Boot order** to `SASI1`.
-
-## Summary
+Which games and programs run on the core, and what each needs from you. Find your title in the
+tables; an empty note means there is nothing special to do.
 
 | Section | Entries | works | works with notes | partial | fails | missing feature | not a core bug |
 |---|---|---|---|---|---|---|---|
-| HDD-installed games | 144 | 125 | 15 | 3 | 0 | 0 | 1 |
-| CD-ROM titles | 54 | 44 | 8 | 1 | 0 | 0 | 1 |
-| Floppy titles | 178 | 159 | 3 | 1 | 2 | 1 | 12 |
+| [HDD-installed games](#hdd-installed-games) | 144 | 126 | 14 | 3 | 0 | 0 | 1 |
+| [CD-ROM titles](#cd-rom-titles) | 54 | 44 | 8 | 0 | 0 | 0 | 2 |
+| [Floppy titles](#floppy-titles) | 178 | 154 | 9 | 1 | 5 | 1 | 8 |
 
-## Open, cause unknown
+There is also a short table for [Windows 95](#windows-95) and one for
+[DOS utilities and drivers](#dos-utilities-and-drivers). A title that is not listed has not been
+tried, or has no result yet.
 
-- **Star Cruiser 2** (CD) stops on its first intro text with no CD audio and no response to keys, with FM and with MIDI (LA or GS); NP2kai stops on the same page. Pressing Enter during the Arsys logo skips the intro and the game plays.
-- **Policenauts** (CD) skips the montage music after the opening song; NP2kai behaves the same, so not established as a core bug.
-- **Olivia's Mystery** (HDD): its attract matches a real PC-9821Xe10, but no way from the attract into play was found (keys and clicks tried, 2026-11-11 build); not established as a core bug.
-- **Metajo SP** (HDD) booted from its own FreeDOS(98) image stops after the R-FORCE logo on a black screen with a text cursor, where NP2kai reaches the title menu with the same image; the vendor shell RUN.EXE sits in its own error loop. From an NEC MS-DOS boot the game runs.
+## How to read it
 
-- **Solitaire Royale** (Floppy) stays black on the core, where NP2kai with the same firmware reaches the title; NP2kai boots floppies through its own boot code, so whether a real Xe10 boots this 15x512 2HD disk is not known.
+Every title was checked from screenshots, with the Xe10 firmware. Most were taken to the title, the
+menu or the first scenes, not played through. Sound was checked for only a few.
+
+| Status | Meaning |
+|---|---|
+| **works** | reached the title, menu or game and looked right |
+| **works with notes** | runs, but needs an unusual setting or setup, or has a problem to know about: see its note |
+| **partial** | starts, but stopped short of the game |
+| **fails** | does not run |
+| **missing feature** | needs hardware that neither the core nor a real PC-9821Xe10 has |
+| **not a core bug** | does not run for a reason outside the core, such as a disk that cannot boot or a game that cannot run on this CPU |
+
+| Media | Meaning |
+|---|---|
+| **HDD image** | a hard-disk image with the title installed. Most must be [converted](images.md#converting-hard-disk-images) first |
+| **CD + HDD image** | a CD image, with DOS and a [CD driver](dos-windows.md#recommended-drivers) on a hard-disk image |
+| **CD + boot floppy** | a CD image, started from the title's own boot floppy |
+| **Floppy** | one or more floppy images |
+
+## Setup many titles share
+
+Start from the [recommended drivers](dos-windows.md#recommended-drivers). A title's note says only what it
+needs beyond them or instead of them.
+
+### Floppy disks
+
+- When a title asks for another disk, mount it from the OSD: **Mount FDD1** is drive 1, **Mount FDD2**
+  is drive 2.
+- A disk that cannot boot stops the machine at `No system files`, or on a black screen. Mount it
+  after DOS has started, or set **Boot order** to `SASI1`.
+
+### EMS memory
+
+Load both `VEM486.EXE /U` and `VEMEMM.SYS` in `CONFIG.SYS`. Without EMS these titles stop with a
+message such as "not enough free memory".
+
+### HIMEM only
+
+Some titles refuse to start under a memory manager, often with a message about virtual-86 mode.
+
+- **HIMEM only:** load `HIMEM.SYS` in `CONFIG.SYS`, and remove the `EMM386` and `VEM486` lines.
+- **Without VEM486:** remove the `VEM486` line.
 
 ## HDD-installed games
 
 | Title | Media | Status | Notes |
 |---|---|---|---|
-| 3x3 Eyes - Sanjiyan Henjou | HDD image | works | Setup menu waits for a mouse click |
+| 3x3 Eyes - Sanjiyan Henjou | HDD image | works | Use the mouse in the setup menu. |
 | 46 Okunen Monogatari - The Shinkaron | HDD image | works |  |
 | A Ressha de Ikou IV | HDD image | works |  |
 | AD&D Eye of the Beholder II - The Legend of Darkmoon | HDD image | works |  |
-| Advanced Power Dolls 2 | HDD image | works | QMOUSE accelerates the pointer: move it slowly to click Game Start in the setup menu. The title menu (Start, Data Load, Opening, Quit) was reached; not taken further (2026-11-11) |
+| Advanced Power Dolls 2 | HDD image | works | Move the mouse slowly in the setup menu: the pointer speeds up. [Mouse speed](input.md#mouse-speed) slows it. |
 | alchem | HDD image | works |  |
-| Alice no Yakata III | HDD image | works | 256 colours |
-| Battle Skin Panic 9821 | HDD image | works | The name entry takes mouse clicks only (a kana, then 終わり to finish); Enter does nothing there. Then the opening, title and a classroom scene with the entered name |
-| Brandish 2 - The Planet Buster | HDD image | works | Mouse-driven launcher: click Game Start |
-| Brandish 3 - Spirit of Balcan | HDD image | works | Mouse-driven launcher: click to continue |
+| Alice no Yakata III | HDD image | works |  |
+| Battle Skin Panic 9821 | HDD image | works | Enter your name with the mouse, then click 終わり. |
+| Brandish 2 - The Planet Buster | HDD image | works | Click Game Start in the launcher. |
+| Brandish 3 - Spirit of Balcan | HDD image | works | The launcher needs the mouse. |
 | Brandish VT | HDD image | works |  |
 | Branmarker 2 | HDD image | works |  |
-| Call of Cthulhu - Shadow of the Comet | HDD image | works | Display and sound setup (256 colours, 86-type sound), the lighthouse intro, credits and the opening dialogue scenes (2026-11-11) |
+| Call of Cthulhu - Shadow of the Comet | HDD image | works |  |
 | Classic Road 4 | HDD image | works |  |
 | Crusher Joe - Kanraku Wakusei no Inbou | HDD image | works |  |
-| Cybernetic Hi-School IV | HDD image | works | Asks for the system disk in drive 1 |
-| Daikoukai Jidai II | HDD image | works | The game checks for its Disk A in floppy drive 1; with it mounted it reaches the menu and the save list. The red DISK ERROR bar is that check (2026-11-03) |
+| Cybernetic Hi-School IV | HDD image | works | Asks for the system disk in drive 1. |
+| Daikoukai Jidai II | HDD image | works | Keep Disk A in floppy drive 1. Without it a red DISK ERROR bar appears. |
 | Dalk | HDD image | works |  |
-| Dawn Patrol - Yoake no Pilot | HDD image | works with notes | Use plain VEM486 /U. The NP2kai-specific option /U=A5-A7,D1-DF,E8-F4 in the image's CONFIG.SYS makes VEM486 stop with a general protection error |
-| Dead of the Brain 2 | HDD image | works | Music-board select, name prompt, title menu and a story scene with text |
-| Devil Force Trilogy | HDD image | works | Boot menu: press 1 (then pick 1-4 in the launcher) |
+| Dawn Patrol - Yoake no Pilot | HDD image | works with notes | Load VEM486 with the `/U` option alone. Remove any address range after it in `CONFIG.SYS`. |
+| Dead of the Brain 2 | HDD image | works |  |
+| Devil Force Trilogy | HDD image | works | At the boot menu, press 1, then pick a game. |
 | Disc Station Vol. 09-10-11 | HDD image | works |  |
-| DOOM (installed on the hard disk) | HDD image | works with notes | HIMEM only, no EMM386 or VEM486: its DX386 extender refuses V86 mode. Under EMM386 /UMB it stops with "already running in virtual-86 mode" |
+| DOOM (installed on the hard disk) | HDD image | works with notes | Run it with [HIMEM only](#himem-only). |
 | Doukyuusei | HDD image | works |  |
-| Doukyuusei 2 | HDD image | works | Boot menu: press 1 (Enter alone does not pick) |
+| Doukyuusei 2 | HDD image | works | At the boot menu, press 1. |
 | Dr. Brain - Puzzle no Shiro | HDD image | works |  |
 | Dr. Stop! | HDD image | works |  |
-| Dracula Hakushaku | HDD image | works | Opens on the sound-source select menu, whose cursor moves; the test did not pick a source, so not played further |
+| Dracula Hakushaku | HDD image | works | Opens on a menu where you pick the sound source. |
 | Dragon Knight II | HDD image | works |  |
 | Dragon Knight III | HDD image | works |  |
 | Dragon Slayer - The Legend of Heroes (Eiyuu Densetsu) II | HDD image | works |  |
 | Dragon Wars | HDD image | works |  |
-| Dungeon Master II - Skullkeep | HDD image | works | Asks for the Disk B key disk in drive 2 (key disk prompt is normal) |
-| Edge | HDD image | works | Title menu, intro narration and dialogue scenes with portraits |
+| Dungeon Master II - Skullkeep | HDD image | works | Put the key disk (Disk B) in drive 2 when it asks. |
+| Edge | HDD image | works |  |
 | Eisei Meijin II | HDD image | works |  |
-| Elm Knight - A Living Body Armor (FD version) | HDD image | works | The start menu moves with keypad 2 and confirms with Space (cursor keys and Return do nothing). From the beginning, it asks for Game Disk 1 in a floppy drive and then plays the opening (2026-11-11) |
+| Elm Knight - A Living Body Armor (FD version) | HDD image | works | In the start menu, use keypad 2 to move and Space to confirm. Then it asks for Game Disk 1. |
 | Eve Burst Error | HDD image | works |  |
-| Farland Story - Juuou no Akashi | HDD image | works | Pick the sound source at its prompt (FM, 86, GS, CD or none). With GS the opening plays its music over the MPU-401 interface (UART mode `MIDI` on MiSTer's system page, MidiLink to an external module; checked with a recording on an SC-88 Pro, 2026-11-05), then the title and its menu. Without a key the opening runs about two and a half minutes before the title (a key or click skips to the title); a new game reached the first story scene |
-| Farland Story - Kamigami no Isan | HDD image | works | The floppy set only installs (Disk A holds the installer and an archive), so it runs from a hard-disk install. Pick the sound source at its prompt (FM, 86, GS, CD or none); the title waits for a choice; a new game reached the first battle |
+| Farland Story - Juuou no Akashi | HDD image | works | Pick the sound source at its prompt. GS needs [MIDI](hardware.md#midi) set up. Any key skips the opening. |
+| Farland Story - Kamigami no Isan | HDD image | works | Install it to a hard disk first. Pick the sound source at its prompt. |
 | Final Breaker | HDD image | works |  |
-| First Queen III | HDD image | works | Save-slot list, battle scenes and town dialogue |
-| Flame Zapper Kotsujin | HDD image | works with notes | Use EMM386.EXE /UMB. With NEC's 1989 EMM.SYS as the EMS driver the intro runs slowly with uncleared sprites, or the screen stays black |
+| First Queen III | HDD image | works |  |
+| Flame Zapper Kotsujin | HDD image | works with notes | Use `EMM386.EXE /UMB`. With NEC's `EMM.SYS` the intro is slow and garbled, or the screen stays black. |
 | Flashback | HDD image | works |  |
 | Foxy 2 | HDD image | works |  |
-| Fushigi no Umi no Nadia | HDD image | works | Display selector needs a mouse click; not played further |
+| Fushigi no Umi no Nadia | HDD image | works | Use the mouse in the display menu. |
 | G.R. - Gravity Response | HDD image | works |  |
 | Gaias Lord | HDD image | works |  |
-| Gaogao! 1st | HDD image | works with notes | Set **Sound board** to `Speak Board` (OSD, applied at reset): its PMDB2/PMDPCM driver finds the board and plays its ADPCM samples ([Hardware](hardware.md#sound)) (2026-11-30) |
-| Genpei Kassen | HDD image | works with notes | Needs EMS: VEM486 + VEMEMM.SYS enabled in CONFIG.SYS. Then asks for a key disk (disk prompt is normal). Without EMS: "not enough free memory" |
+| Gaogao! 1st | HDD image | works with notes | Set **Sound board** to `Speak Board` in the OSD, then reset. See [Speak Board](hardware.md#sound). |
+| Genpei Kassen | HDD image | works with notes | Needs [EMS memory](#ems-memory). Asks for its key disk. |
 | Gensei Kitan - Disc Saga III | HDD image | works |  |
 | Giten Megami Tensei - Tokyo Mokushiroku | HDD image | works |  |
 | Hal | HDD image | works |  |
-| J. League Professional Soccer 1995 | HDD image | works | Boot from the title's own HD Boot disk in drive 1 with the hard-disk image mounted: its AUTOEXEC.BAT loads the game's FM driver (MDR.EXE) and mouse driver, asks for the Program disk in drive 1 (swap it in, click 確認) and starts the game from the hard disk. It plays the Will logo and the opening to the title, the main menu (Game Start, Exhibition), the score-book list and the club select (2026-11-09). The hard-disk image booted on its own goes black after `j3`, the same in NP2kai: its AUTOEXEC.BAT lacks the drivers the boot disk loads |
+| J. League Professional Soccer 1995 | HDD image | works | Start it from its HD Boot disk: [steps](#j-league-professional-soccer-1995). |
 | Janou Touryuumon II | HDD image | works |  |
 | Jinn - Eternal Hero | HDD image | works |  |
-| Kakyuusei | HDD image | works | Boot menu: press 1 (Enter alone does not pick) |
+| Kakyuusei | HDD image | works | At the boot menu, press 1. |
 | King's Quest V | HDD image | works |  |
 | Kizuato | HDD image | works |  |
 | Kono Yo no Hate de Koi o Utau Shoujo YU-NO | HDD image | works |  |
-| Konpeki no Kantai | HDD image | not a core bug | The installed image stops at "hardware was changed, reinstall": the game compares a checksum of the BIOS ROM area (F800:0000-7FFE) with the one the installer stored in KONPEKI\PRACTICE.DBF, so any machine other than the install machine stops the same way. Reinstalling on this machine (or rewriting that stored checksum) gets past it to the title and menus |
-| Kyrandia II - The Hand of Fate | HDD image | works | Intro with Japanese subtitles, then play in Zanthia's laboratory: clicks walk her around and she speaks (2026-11-11) |
-| Lands of Lore | HDD image | works | Logo, title and the king's throne room with the animated character select; not taken further (2026-11-11) |
-| Lemmings | HDD image | works | Title, level info and levels play. The view can scroll past the edge of a level into an all-black area while the timer runs on; the minimap shows where the view is |
-| Lunatic Dawn | HDD image | works | Title and intro, New Game, the character make (by mouse; the extra points must be spent before it closes) and the first town with its shop, training hall and town information |
+| Konpeki no Kantai | HDD image | not a core bug | An installed copy only runs on the machine it was installed on. Install it again on the core. |
+| Kyrandia II - The Hand of Fate | HDD image | works |  |
+| Lands of Lore | HDD image | works |  |
+| Lemmings | HDD image | works | The view can scroll past the edge of a level into black. The minimap shows where you are. |
+| Lunatic Dawn | HDD image | works | Spend all the extra points when you make a character. |
 | Madou Monogatari A.R.S | HDD image | works |  |
 | Mahjong Fantasia (Mahjong Gensoukyoku) II | HDD image | works |  |
 | Mahjong Fantasia the 3rd Stage (Mahjong Gensoukyoku III) | HDD image | works |  |
-| Makyouden | HDD image | works | Asks for Disk B in drive 2 |
-| Martial Age | HDD image | works | The installed hard-disk version: the Tenshindo logo, the NEW GAME / LOAD GAME / EXTRA MODE menu and the opening story scenes (2026-11-03) |
-| Mega lo Mania | HDD image | partial | Logo, intro, title art, credits and the Player Select screen. The pointer moves and changes over the names, but no pick registered (left, long and right clicks, Space, Enter, a click on a portrait); not established as a core bug (2026-11-11) |
-| Metajo SP | HDD image | works with notes | Run its files from an NEC MS-DOS 6.20 boot with HIMEM: the intro (ANJIN logo, starfield, the game's logo, battle demos, R-FORCE logo) plays to the title menu, also after another program left the PC-9801-86's PCM interrupt enabled (Riql before it, as on a real PC-9821Xe10). The image's own FreeDOS(98) boot still stops after the R-FORCE logo (open, see above) |
-| Metal Force | HDD image | works with notes | The Speak Board version: set **Sound board** to `Speak Board` (OSD, applied at reset); its MDZS driver finds the board and the sampled voices play ([Hardware](hardware.md#sound)) (2026-11-30) |
+| Makyouden | HDD image | works | Asks for Disk B in drive 2. |
+| Martial Age | HDD image | works |  |
+| Mega lo Mania | HDD image | partial | Reaches the Player Select screen, but no choice was accepted. |
+| Metajo SP | HDD image | works with notes | Start it from NEC MS-DOS 6.20 with `HIMEM.SYS`. From its own FreeDOS it stops on a black screen after the R-FORCE logo. |
+| Metal Force | HDD image | works | Also supports the [Speak Board](hardware.md#sound): choose it under **Sound board** in the OSD, then reset. |
 | Microsoft Flight Simulator Version 5.0a | HDD image | works |  |
 | Microsoft Space Simulator - 42-oku Kounen no Fantasy | HDD image | works |  |
 | Might and Magic - World of Xeen | HDD image | works |  |
-| Might and Magic III | HDD image | works | Intro and title |
+| Might and Magic III | HDD image | works |  |
 | Might and Magic IV - Clouds of Xeen | HDD image | works |  |
-| Might and Magic V - Darkside of Xeen (256-color version) | HDD image | partial | Intro with Japanese subtitles and the title menu. S did not start a game, and the pointer jumps across the screen under QMOUSE, so Start was not clicked; not established as a core bug (2026-11-11) |
-| Mouryou Senki Madara | HDD image | works | Launch from the DOS prompt; asks for Game disk 1 |
-| Necronomicon | HDD image | works | Runs from the hard disk with no CD driver loaded (tested with its CD mounted; enabling the image's CD driver lines gives the same result). Sound select, credits and a story scene with text |
+| Might and Magic V - Darkside of Xeen (256-color version) | HDD image | partial | Reaches the title menu, but no game was started: S did nothing, and the mouse pointer jumps about. |
+| Mouryou Senki Madara | HDD image | works | Start it from the DOS prompt. Asks for Game disk 1. |
+| Necronomicon | HDD image | works | Runs without its CD and without a CD driver. |
 | New 3D Golf Simulation | HDD image | works |  |
 | Nobunaga no Yabou - Haouden | HDD image | works |  |
-| Nobunaga no Yabou - Tenshouki | HDD image | works with notes | Needs EMS: VEM486 + VEMEMM.SYS enabled in CONFIG.SYS; reaches its menu. Without EMS: "not enough free memory" |
-| Olivia's Mystery | HDD image | partial | VEM486 /U and QMOUSE. The title's sliding-tile attract (black empty slots, displaced tiles that slowly assemble the picture) runs as on a real PC-9821Xe10 (2026-11-08), but no way into play was found: the splash and attract loop, and no key (Enter, Space, Esc, F1, digits, arrows) or click (left, right, double, held) starts a game. Unchanged on the 2026-11-11 build. The floppy set's Program disk is not a boot disk ("No system files") and holds the same program |
+| Nobunaga no Yabou - Tenshouki | HDD image | works with notes | Needs [EMS memory](#ems-memory). |
+| Olivia's Mystery | HDD image | partial | The title and demo run, but no way to start a game was found. |
 | Otome Senki | HDD image | works |  |
 | Phantasie IV | HDD image | works |  |
-| Pia Carrot e Youkoso!! | HDD image | works | Title, then the name-entry panel, where typed text appears; a name was not completed in testing, so not played further |
+| Pia Carrot e Youkoso!! | HDD image | works |  |
 | Police Quest II | HDD image | works |  |
 | Popful Mail | HDD image | works |  |
-| Possessioner | HDD image | works | Start menu, city intro with narration and story scenes |
-| Power Dolls 2 | HDD image | works | Launch from the DOS prompt; asks for the Briefing disk |
-| Powermonger | HDD image | works | Its launcher asks for the language (2 = Japanese); name prompt, main menu and the new-conquest map of islands (2026-11-11) |
+| Possessioner | HDD image | works |  |
+| Power Dolls 2 | HDD image | works | Start it from the DOS prompt. Asks for the Briefing disk. |
+| Powermonger | HDD image | works | In the launcher, 2 selects Japanese. |
 | Prince of Persia 2 | HDD image | works |  |
-| Princess Maker 2 | HDD image | works | Display selector: click Colour with the mouse |
+| Princess Maker 2 | HDD image | works | Click Colour in the display menu. |
 | Puyo Puyo 2 | HDD image | works |  |
 | Ragnarokkr | HDD image | works |  |
-| Railroad Tycoon Deluxe | HDD image | works | Intro, title, map and level choice, world generation and the first game screen (2026-11-11) |
-| Rance 4.1 | HDD image | works | 256 colours |
+| Railroad Tycoon Deluxe | HDD image | works |  |
+| Rance 4.1 | HDD image | works |  |
 | Rance II | HDD image | works |  |
 | Rance III | HDD image | works |  |
 | Rance IV | HDD image | works |  |
 | Revival Xanadu | HDD image | works |  |
-| Riql | HDD image | works | VEM486 with VEMEMM, and QMOUSE. The lace-framed box above the menu stays empty: the same on a real PC-9821Xe10 (2026-11-08) |
-| Rusty | HDD image | works | Intro art and text sequence. At CPU Speed `Full` the C-Lab logo's PCM voice is cut short (about 1.8 s of its 2.7 s), and a real PC-9821Xe10 cuts it at a similar point: the next program (OP.COM) stops the voice after searching every drive letter. At `16 MHz` it plays complete, as reported on the real machine. With **I/O timing** `Xe10` the logo's sine wipe takes 0.35 s, within 6 % of the real machine's 0.33 s (`docs/probes/RWIPE-XE10.TXT`); with `Fast` it takes about 0.22 s |
-| Sangokushi IV | HDD image | works | Settings dialog, then asks for the game disk in a floppy drive |
-| Sangokushi V | HDD image | works with notes | Needs EMS: VEM486 + VEMEMM.SYS enabled in CONFIG.SYS (without it: "not enough free memory"). Opening, title, New Game, scenario and ruler selection, game settings and the strategic map with its first events (2026-11-09). The menus move the pointer 2 px per mouse step; a click outside the menu box quits to DOS through the "set the startup disk" prompt, as on NP2kai |
-| ShadowCaster | HDD image | works | Boot from the title's HD Boot disk with the hard-disk image mounted (the image itself has no autostart). Story intro with Japanese text, the menu, and a new game in the 3D view (2026-11-11) |
+| Riql | HDD image | works | The box with the lace frame above the menu is empty, as on a real PC-9821Xe10. |
+| Rusty | HDD image | works | At CPU Speed `Full` the opening's voice is cut short, as on a real PC-9821Xe10. At `16 MHz` it plays complete. |
+| Sangokushi IV | HDD image | works | Asks for the game disk in a floppy drive. |
+| Sangokushi V | HDD image | works with notes | Needs [EMS memory](#ems-memory). A click outside the menu box quits to DOS. |
+| ShadowCaster | HDD image | works | Boot from the game's HD Boot disk with the hard disk mounted. |
 | Shizuku | HDD image | works |  |
 | Sichuan | HDD image | works |  |
-| Sid Meier's Civilization | HDD image | works | Intro, title menu, new-game choices and play on the map at 4000 BC (2026-11-11) |
-| SimAnt | HDD image | works with notes | The program asks for drive B (the first floppy drive under a hard-disk boot): mount the Data disk in FDD1 once DOS is up and answer R; then the title (2026-11-11) |
-| SimCity 2000 DX | HDD image | works with notes | The vendor's boot floppy loads no memory manager and no mouse driver, so it was run from the hard disk with VEM486 removed from CONFIG.SYS and AUTOEXEC starting it (QMOUSE loaded). Mouse-driven, 640x480: a new city, its newspaper, and the simulation date advancing |
-| SimEarth | HDD image | works | Opens on the world map with its windows and Japanese menus. A hint strip in the text layer stays drawn over windows (the text layer overlays graphics on a PC-98); not compared with a real machine. No new planet was started |
+| Sid Meier's Civilization | HDD image | works |  |
+| SimAnt | HDD image | works with notes | Once DOS is up, put the Data disk in floppy drive 1. Answer R when the game asks for drive B. |
+| SimCity 2000 DX | HDD image | works with notes | Run it from the hard disk [without VEM486](#himem-only), with a mouse driver loaded. |
+| SimEarth | HDD image | works | A hint strip stays drawn over the windows. It was not compared with a real machine. |
 | Slayers | HDD image | works |  |
 | Space Hulk | HDD image | works |  |
 | Space Quest IV | HDD image | works |  |
-| Strike Commander | HDD image | works with notes | Tested without VEM486 (32-bit DOS extender, 256 colours); reaches the main menu |
-| Super Real Mahjong PII & PIII | HDD image | works | Title, mode menu and a hand in play |
+| Strike Commander | HDD image | works with notes | Run it [without VEM486](#himem-only). |
+| Super Real Mahjong PII & PIII | HDD image | works |  |
 | Sword World PC | HDD image | works |  |
-| Syndicate (256-color version) | HDD image | works | Boot from the title's HD Boot disk with the hard-disk image mounted (the image itself has no autostart). Intro, main menu (f-keys) and the mission world map (2026-11-11) |
-| Taikou Risshiden II | HDD image | works | Display selector and settings box need mouse clicks (Analog Display, then Standard and Decide); then the opening date card and story text |
-| Teitoku no Ketsudan III | HDD image | works with notes | Needs EMS: VEM486 + VEMEMM.SYS enabled in CONFIG.SYS. Then asks for the Powerup Kit disk. Without EMS: "not enough free memory" |
-| Tenbu - Mankan Zenseki | HDD image | works | Answer n to the "MIDI sound?" question |
+| Syndicate (256-color version) | HDD image | works | Boot from the game's HD Boot disk with the hard disk mounted. |
+| Taikou Risshiden II | HDD image | works | Use the mouse in the display and settings menus. |
+| Teitoku no Ketsudan III | HDD image | works with notes | Needs [EMS memory](#ems-memory). Asks for the Powerup Kit disk. |
+| Tenbu - Mankan Zenseki | HDD image | works | Press N at the "MIDI sound?" question, unless you use MIDI. |
 | Tetris | HDD image | works |  |
 | Tetris 2 + Bombliss | HDD image | works |  |
 | The Atlas II | HDD image | works |  |
 | The Legend of Heroes (Eiyuu Densetsu) III - Shiroki Majo | HDD image | works |  |
 | The Magic Candle | HDD image | works |  |
 | The Story of King Aress (Aress Ou no Monogatari) | HDD image | works |  |
-| Tokyo Twilight Busters | HDD image | works | Logo, opening credits, the start menu and the load list (2026-11-11) |
+| Tokyo Twilight Busters | HDD image | works |  |
 | Touhou 1 Reiiden | HDD image | works |  |
 | Touhou 2 Fuumaroku | HDD image | works |  |
 | Touhou 3 Yumejikuu | HDD image | works |  |
 | Touhou 4 Gensoukyou | HDD image | works |  |
-| Touhou 5 (Mystic Square) | HDD image | works | Sound select, title, demo and sprite-heavy gameplay |
+| Touhou 5 (Mystic Square) | HDD image | works |  |
 | Toushin Toshi | HDD image | works |  |
 | Toushin Toshi II | HDD image | works |  |
-| Ultima VIII - Pagan | HDD image | works | 256 colours; reaches the copy-protection keyword screen |
+| Ultima VIII - Pagan | HDD image | works | Asks for a keyword from the manual. |
 | Urban Soldier | HDD image | works |  |
-| Winning Post 2 Plus | HDD image | works with notes | Needs EMS: VEM486 + VEMEMM.SYS enabled in CONFIG.SYS; opening, title and main menu (2026-11-03). Without EMS: "Not Memory Error!" |
-| Wizardry VI | HDD image | works with notes | The installed floppy build runs: title, party creation and the dungeon view. The hard-disk image stops at "FORGE SYSTEM ERROR: Unable to Load System Fonts"; its CONFIG.SYS lacks the driver lines of the floppy build; not established as a core fault (2026-11-03) |
-| Wolfenstein 3D | HDD image | works | Runs with no memory manager, as the image ships. Title, Options menu, episode and skill select, then gameplay on episode 1, floor 1 with a clean status bar |
+| Winning Post 2 Plus | HDD image | works with notes | Needs [EMS memory](#ems-memory). |
+| Wizardry VI | HDD image | works with notes | Use a copy installed from the floppies. The hard-disk image tested stops with a font error. |
+| Wolfenstein 3D | HDD image | works | Tested without a memory manager. |
 | Words Worth | HDD image | works |  |
-| Yougekitai - Jashin Koumaroku | HDD image | works | Setup menu needs a mouse click on Initial Start; then the logo, intro and story scenes with text |
+| Yougekitai - Jashin Koumaroku | HDD image | works | Click Initial Start in the setup menu. |
+
+### J. League Professional Soccer 1995
+
+The hard disk alone stops on a black screen, because it lacks the drivers the boot disk loads.
+
+1. Mount the hard-disk image, put the game's HD Boot disk in drive 1 and start the machine.
+2. When it asks for the Program disk, put it in drive 1 and click 確認.
 
 ## CD-ROM titles
-
-The boot hard-disk image of each, or the title's own CD boot floppy where the Media column says
-*CD + boot floppy*, loads a CD driver and MSCDEX (see "DOS utilities and drivers").
 
 | Title | Media | Status | Notes |
 |---|---|---|---|
 | Alone in the Dark 2 | CD + HDD image | works |  |
-| Alone in the Dark 3 | CD + HDD image | works | HIMEM only, no VEM486 (as the image ships). Intro, title, credits and the start menu in 256 colours; not played further. CD audio from the disc plays at the correct pitch and speed (checked with a recording) |
-| Brandish 2 Renewal | CD + HDD image | works | Mouse-driven launcher: click BR2 Start (upper right). Reached, but the test's click missed it, so not played further |
+| Alone in the Dark 3 | CD + HDD image | works | Tested with [HIMEM only](#himem-only). |
+| Brandish 2 Renewal | CD + HDD image | works | Click BR2 Start in the upper right of the launcher. |
 | Brandish 3 - Spirit of Balcan | CD + HDD image | works |  |
-| Brandish 3 Renewal | CD + HDD image | works | Mouse-driven launcher, as on the hard-disk version; reached, but the test's clicks did not hit a button, so not played further |
+| Brandish 3 Renewal | CD + HDD image | works | The launcher needs the mouse. |
 | Brandish Renewal | CD + HDD image | works |  |
 | Brandish VT | CD + HDD image | works |  |
 | Cyber War | CD + HDD image | works |  |
-| Disc Station Vol. 11 | CD + HDD image | works | The set has no boot disk: boot any DOS hard-disk image with the CD driver and MSCDEX, then run DS from the CD. Title art and the menu with descriptions; the games on it were not started (2026-11-11) |
-| Doom | CD + HDD image | works with notes | HIMEM only, no EMM386 or VEM486: the DX386 extender refuses to start in V86 mode. 256-colour 3D view and episode menu run |
+| Disc Station Vol. 11 | CD + HDD image | works | Has no boot disk: start DOS with a CD driver, then run `DS` from the CD. |
+| Doom | CD + HDD image | works with notes | Run it with [HIMEM only](#himem-only). |
 | Dragon Lore | CD + HDD image | works |  |
-| Eimmy to Yobanaide | CD + HDD image | works | Uses CDXNP.SYS as its CD driver |
+| Eimmy to Yobanaide | CD + HDD image | works | Tested with `CDXNP.SYS` as the CD driver. |
 | El-Hazard - The Magnificent World | CD + HDD image | works |  |
-| Emit Vol. 1 - Toki no Maigo | CD + boot floppy | works | Boots from the title's CD boot disk (VEM486 + VEMEMM.SYS). Logo, animation and the main menu. CD audio from the disc plays at the correct pitch and speed (checked with a recording) |
-| Emit Vol. 3 - Watashi ni Sayonara o | CD + boot floppy | works | Boots from the title's CD boot disk (VEM486 + VEMEMM.SYS). Loading screen and the main menu (2026-11-11) |
-| F-117A Nighthawk Stealth Fighter 2.0 (256-color version) | CD + HDD image | works | Answer its setup questions with n (joystick), 2 (sound) and 1 (256 colours); it then reaches the squadron bulletin board in 256 colours |
+| Emit Vol. 1 - Toki no Maigo | CD + boot floppy | works | Boots from the game's own CD boot disk. |
+| Emit Vol. 3 - Watashi ni Sayonara o | CD + boot floppy | works | Boots from the game's own CD boot disk. |
+| F-117A Nighthawk Stealth Fighter 2.0 (256-color version) | CD + HDD image | works | Answer the setup questions with N (joystick), 2 (sound) and 1 (256 colours). |
 | Gakuen King | CD + HDD image | works |  |
 | Giten Megami Tensei - Tokyo Mokushiroku | CD + HDD image | works |  |
-| Golf Links 386 Pro | CD + HDD image | works with notes | Run without VEM486: under it, its extender stops with "the 386 is in virtual 8086 mode". Logo and main menu |
+| Golf Links 386 Pro | CD + HDD image | works with notes | Run it [without VEM486](#himem-only). |
 | Inherit the Earth - Quest for the Orb | CD + HDD image | works |  |
-| Macross - Skull Leader Complete Pack | CD + HDD image | works | Asks which drive to save to (buttons A-Z, mouse): pick the hard disk's letter. Then the intro, the title menu, scenario select and Episode 1's story scenes (battles not reached; 2026-11-09) |
-| Magical Squadron | CD + HDD image | works | First start opens the setup menu (a right click leaves it); title menu and the campaign map menu (2026-11-11) |
-| Ms. Detective #1 - Iwami Ginzan Satsujin Jiken | CD + boot floppy | works | Boots from the title's installed CD boot disk with the CanBe-compatible CD (the only CD image in the set). Logo, opening photos and the first scene (2026-11-11) |
-| Mugen Houyou | CD + HDD image | works | 256-colour picture |
+| Macross - Skull Leader Complete Pack | CD + HDD image | works | When it asks where to save, pick the hard disk's letter. |
+| Magical Squadron | CD + HDD image | works | Right-click to leave the setup menu on the first start. |
+| Ms. Detective #1 - Iwami Ginzan Satsujin Jiken | CD + boot floppy | works | Boots from the game's own CD boot disk. Tested with the CanBe version of the CD. |
+| Mugen Houyou | CD + HDD image | works |  |
 | My Home Dream 2 | CD + HDD image | works |  |
 | Only You - Seikimatsu no Juliet-tachi | CD + HDD image | works |  |
-| PGA Tour Golf III | CD + HDD image | works with notes | Run without VEM486: under it, the game stops with a VEM486 general protection error. Title, main menu and hole select |
+| PGA Tour Golf III | CD + HDD image | works with notes | Run it [without VEM486](#himem-only). |
 | Photo Genic | CD + HDD image | works |  |
-| Policenauts | CD + HDD image | works | PATACD.SYS + MSCDEX; the intro reaches the logo; CD audio from the disc plays correctly (checked with a recording). The newspaper montage after the opening song plays without music: the game checks the drive 91 s into the 94 s song, sees it still playing and skips the next track. NP2kai does the same; real hardware not checked |
-| Professional Baseball 1996 | CD + HDD image | works with notes | Needs EMS: VEM486 + VEMEMM.SYS enabled in CONFIG.SYS; intro, then the title menu with the mouse cursor. Without EMS it prints an EMS install failure and returns to DOS |
-| Psychic Detective Series Vol. 1 - Invitation | CD + boot floppy | works | Boots from the title's CD boot disk. Intro text, title and the first scenes with text |
-| Psychic Detective Series Vol. 2 - Memories | CD + boot floppy | works | Boots from the title's CD boot disk. Intro, save-slot prompt and the command menu with the mouse cursor. CD audio from the disc plays at the correct pitch and speed (checked with a recording) |
-| Psychic Detective Series Vol. 3 - Aya | CD + boot floppy | works | Boots from the title's CD boot disk. Opening scenes with text |
-| Race into Space - Uchuu e no Chousen | CD + HDD image | works with notes | HIMEM only, no VEM486: its DX386 extender refuses V86 mode. Intro and main menu with the mouse cursor |
+| Policenauts | CD + HDD image | works | Use the Oak CD driver, `NECCDD.SYS`. With Sony's driver part of the opening has no music: [tested setup](#policenauts). |
+| Professional Baseball 1996 | CD + HDD image | works with notes | Needs [EMS memory](#ems-memory). |
+| Psychic Detective Series Vol. 1 - Invitation | CD + boot floppy | works | Boots from the game's own CD boot disk. |
+| Psychic Detective Series Vol. 2 - Memories | CD + boot floppy | works | Boots from the game's own CD boot disk. |
+| Psychic Detective Series Vol. 3 - Aya | CD + boot floppy | works | Boots from the game's own CD boot disk. |
+| Race into Space - Uchuu e no Chousen | CD + HDD image | works with notes | Run it with [HIMEM only](#himem-only). |
 | Revival Xanadu | CD + HDD image | works |  |
 | Revival Xanadu II Remix | CD + HDD image | works |  |
-| Sangokushi V | CD + HDD image | works with notes | Needs EMS: VEM486 + VEMEMM.SYS enabled in CONFIG.SYS. Oak CD driver + MSCDEX; the settings box, file copy from the CD, the opening and the main menu. New Game reaches the scenario list in NP2kai with the same images; on the core it was not driven past the menu |
+| Sangokushi V | CD + HDD image | works with notes | Needs [EMS memory](#ems-memory). |
 | Schwarzschild GX - Sabita Sousei | CD + HDD image | works |  |
-| Shamhat - The Holy Circlet | CD + boot floppy | works | Boots from the title's installed CD boot disk. Logo, the prologue and the first museum scenes (2026-11-11) |
-| Star Cruiser 2 | CD + boot floppy | partial | Boots from the game disk (EMM386, NECCD.SYS + MSCDEX; the NECCD.SYS on the disk is the Oak OTI-011 driver). The MIDI menu (LA or GS through the MPU-PC98II), the LA initialisation transfer, the FM balance select and the Arsys logo run; the first intro text then stays static, with no CD audio, and Enter, Space, Esc and clicks do nothing there. NP2kai stops on the same page, with FM only as well as with MIDI. Pressing Enter during the Arsys logo skips the intro: the cockpit and the in-game menu answer, with the MT32-pi. Cause of the stop open. With EMM386 removed from the disk's CONFIG.SYS the game stops at once with its own "invalid interrupt 67H" message, so it needs the EMS the disk sets up |
-| Strike Commander Plus | CD + HDD image | works | Needs its CD mounted: without it the launcher returns to DOS and the option program reports that no graphics driver is found. With the CD, the 256-colour intro and the main menu (2026-11-11) |
-| Super Real Mahjong PIV Final | CD + HDD image | works | Mode menu, title and a hand in play |
-| TFX | CD + HDD image | not a core bug | Hangs at "DOS/4GW Protected Mode Run-time 1.97 ... Loading..." under VEM486; NP2kai stops at the same point. Without VEM486 the DOS/16M extender reports an 8042 keyboard-controller timeout (it probes an AT controller) |
-| The Legend of Heroes III - Shiroki Majo Renewal | CD + HDD image | works | Menu, logo, title and the prologue with scrolling text |
+| Shamhat - The Holy Circlet | CD + boot floppy | works | Boots from the game's own CD boot disk. |
+| Star Cruiser 2 | CD + boot floppy | not a core bug | Stops at the first text of the intro. Press Enter during the Arsys logo to skip it. Keep `EMM386` in its `CONFIG.SYS`. |
+| Strike Commander Plus | CD + HDD image | works | Keep the CD mounted: it does not start without it. |
+| Super Real Mahjong PIV Final | CD + HDD image | works |  |
+| TFX | CD + HDD image | not a core bug | Hangs while loading. |
+| The Legend of Heroes III - Shiroki Majo Renewal | CD + HDD image | works |  |
 | The Legend of Heroes (Eiyuu Densetsu) IV - Akai Shizuku | CD + HDD image | works |  |
-| The Legend of Kyrandia | CD + boot floppy | works | Boots from the title's CD boot disk (EMM386). Intro, a cutscene with Japanese text and the game screen |
-| Theme Park | CD + HDD image | works with notes | HIMEM only, no VEM486: its DX386 extender refuses V86 mode. Intro and title run |
-| Tokio 2 - Kaitaku Imin Boshuuchuu! | CD + HDD image | works | Asks for an ID number from the manual's code table; then sound select, player data and play on the city map (2026-11-11) |
-| Touhou Project CD (with Touhou 5 HDD install) | CD + HDD image | works | The CD compilation of Touhou 1-5, run with Touhou 5 from its hard-disk install: sound select and title. The Touhou 1-5 rows under HDD-installed games are the separately installed releases |
-| Toushin Toshi II - Soshite, Sorekara | CD + HDD image | works | A separate release from Toushin Toshi II: a 1995 CD side story (the disc's volume label and `VERSION.ALS` read 闘神都市２外伝, with its own scenario files and its own install directory), read as text pages. Title box, menu, story text pages, the character profiles with their pictures and the glossary. CD audio from the disc plays at the correct pitch and speed (checked with a recording) |
-| Viper CTR - Asuka | CD + HDD image | works | Sogna logo, logo zoom and menu |
-| Viper F-40 | CD + HDD image | works with notes | SGSCD resident driver + MSCDEX; tested without VEM486; start the game with SGS21 after the driver. Reaches the 256-colour title |
-| Warcraft | CD + HDD image | works | HIMEM only (as the image ships). Intro, title menu, scenario select and mission text; Japanese text draws cleanly |
+| The Legend of Kyrandia | CD + boot floppy | works | Boots from the game's own CD boot disk. |
+| Theme Park | CD + HDD image | works with notes | Run it with [HIMEM only](#himem-only). |
+| Tokio 2 - Kaitaku Imin Boshuuchuu! | CD + HDD image | works | Asks for a code from the manual's table. |
+| Touhou Project CD (with Touhou 5 HDD install) | CD + HDD image | works | A CD with Touhou 1 to 5. Touhou 5 was tested here. |
+| Toushin Toshi II - Soshite, Sorekara | CD + HDD image | works | A separate side story on CD, not the same release as Toushin Toshi II. |
+| Viper CTR - Asuka | CD + HDD image | works |  |
+| Viper F-40 | CD + HDD image | works with notes | Load the `SGSCD` driver and MSCDEX, [without VEM486](#himem-only), then run `SGS21`. |
+| Warcraft | CD + HDD image | works | Tested with [HIMEM only](#himem-only). |
 | Xenon - Mugen no Shitai | CD + HDD image | works |  |
+
+### Policenauts
+
+- **CD driver:** `NECCDD.SYS`, the Oak OTI-011 driver, with MSCDEX. With Sony's driver version 2.10, often
+  named `NECCD.SYS`, the newspaper montage after the opening song has no music.
+- **Also loaded in the tested setup:** `VEM486 /U`, `VEMEMM.SYS` and `AVSDRV.SYS /E`.
 
 ## Floppy titles
 
 | Title | Media | Status | Notes |
 |---|---|---|---|
-| 46 Okunen Monogatari - The Shinkaron | Floppy | works | Boot from Disk 1 (user disk) and put Disk 2 in drive 2. The System disk alone is not a boot disk ("No system files") |
+| 46 Okunen Monogatari - The Shinkaron | Floppy | works | Boot from Disk 1, the user disk, with Disk 2 in drive 2. |
 | 7N2BXW | Floppy | works |  |
 | A Ressha de Ikou | Floppy | works |  |
-| A Ressha de Ikou III | Floppy | works | Asks for the user disk in drive 2 and a mouse click |
+| A Ressha de Ikou III | Floppy | works | Put the user disk in drive 2, then click the mouse. |
 | Acrojet | Floppy | works |  |
 | AD&D Pool of Radiance | Floppy | works |  |
-| Advanced Lord Monarch | Floppy | works | Program disk with the User disk in drive 2: display select, title, difficulty select. Its "please load a map" message is answered with the MAP LOAD icon (left panel), which loads a map with the four lords; the lords' status panel, the speed menu and the tax slider open. The day counter stayed at 0 after a speed was chosen, the same in NP2kai with the same steps, so play itself was not reached in testing (2026-11-09) |
-| Albatross | Floppy | works | Asks a sound-board Y/N question (a key answers it) |
+| Advanced Lord Monarch | Floppy | works | Put the User disk in drive 2. Click MAP LOAD to load a map. The day counter did not advance in testing. |
+| Albatross | Floppy | works | Answer the sound-board question with Y or N. |
 | Alpha | Floppy | works |  |
 | Angelus - Akuma no Fukuin | Floppy | works |  |
 | Arcus | Floppy | works |  |
-| Arcus II | Floppy | works | Disks 1 and 2 load; asks for Disk 3 mid-game (disk swap) |
+| Arcus II | Floppy | works | Asks for Disk 3 partway through. |
 | Arcus III | Floppy | works |  |
-| Arcush | Floppy | works | Boots and plays |
+| Arcush | Floppy | works |  |
 | Arguice no Tsubasa | Floppy | works |  |
 | Arkanoid | Floppy | works |  |
 | Asteka | Floppy | works |  |
 | Battle Chess | Floppy | works |  |
-| Bible Master | Floppy | works | Wants the System and Data disks in the drives (only the system and opening disks were supplied) |
+| Bible Master | Floppy | works | Boot from the System disk, with the Data disk in drive 2. |
 | Bomberman - Panic Bomber | Floppy | works |  |
 | Brandish | Floppy | works |  |
-| Bubblegum Crisis | Floppy | works | Asks 1 (start from the beginning) or 2 (load data): type the number, then Return (Enter alone is not an answer). With 1 it reaches the first scene and its command choice |
+| Bubblegum Crisis | Floppy | works | Type 1 to start or 2 to load, then press Return. |
 | Burai Part 1 (Joukan) | Floppy | works |  |
-| Burai Part 2 (Gekan) - Kanketsuhen | Floppy | works with notes | The first chapter asks for Disk 3 in drive 2: mount it within about 10 s of the prompt, no key needed (or mount Disk 1 in drive 1 and Disk 3 in drive 2 before power-on). A later mount is not seen: by then the BIOS has stopped the floppy motor and the drive raises no ready change, as NP2kai's drive model does under the same BIOS setting; whether a real Xe10 behaves the same is item 194. Then play on the field map with dialogue (2026-11-11) |
+| Burai Part 2 (Gekan) - Kanketsuhen | Floppy | works with notes | When the first chapter asks for Disk 3, put it in drive 2 within about 10 seconds: [details](#burai-part-2). |
 | Cluju | Floppy | works |  |
 | Creastar - Planets in Legend | Floppy | works |  |
-| Crimson III | Floppy | not a core bug | Install master disk: "boot from an MS-DOS opening disk"; no game on it |
-| Cruise Chaser Blassty | Floppy | works | Answer n to the "NO ANIMATION MODE" prompt (Enter is not an answer). An n pressed just as the prompt appears is ignored, so press it again once the prompt has settled. At OLD/NEW CHARACTER, keypad 2 moves to NEW CHARACTER; then the name and age entry |
+| Crimson III | Floppy | works | Boot from the installed Opening disk, not the install master. Then it asks for the Game and Scenario disks. |
+| Cruise Chaser Blassty | Floppy | works | Press N at the "NO ANIMATION MODE" prompt, again if the first press is ignored. Keypad 2 moves to NEW CHARACTER. |
 | Crystal Chaser - Tenkuu no Mashoukyuu | Floppy | works |  |
-| Cybernetic Hi-School | Floppy | works | Boot disk (MS-DOS 3.30) then asks for Disks A and B; type DEN. Answer the mouse/keyboard prompt with 2. The GAINAX logo, the letter, the title and the school map menu play, with music (checked by ear). It needs the YM2608's timer interrupts to keep running after it writes register 0x29 = 0: with 0xA460 bit 0 clear (the board's state after boot) the Xe10 drops that write, and so does the core (`docs/probes/XAUTO2-XE10-OPNIRQ1.TXT`, rows CA and CB) |
+| Cybernetic Hi-School | Floppy | works | Put in Disks A and B when asked, and type `DEN` to start. Answer the mouse or keyboard question with 2. |
 | Daikairei - Dai Nippon Teikoku Kaigun no Kiseki | Floppy | works |  |
 | Daikoukai Jidai | Floppy | works |  |
 | Daisenryaku IV | Floppy | works |  |
-| Daiva Story 7 | Floppy | not a core bug | Draws a blue empty window then loops: a real-mode LODSW at offset FFFF, a #GP on a 286 or newer CPU. Expected to hang on a real 486 too (not confirmed on a real Xe10); NP2kai and MAME do not model it |
-| Das Schwert des Paracelsus (Paracelsus no Maken) | Floppy | works |  |
-| Dead of the Brain | Floppy | works | Disk A + Disk B; title menu, then the first room with text and MORE prompts. If Disk B is not in drive 2 at boot, the game shows a drive-B error bar; mount Disk B from the OSD and press Return to continue |
+| Daiva Story 7 | Floppy | not a core bug | Stops at an empty blue window: the game uses an instruction that 286 and newer CPUs reject. |
+| Das Schwert des Paracelsus (Paracelsus no Maken) | Floppy | works with notes | About 1 start in 80 stays on a black screen, a fault of the game. Reset and try again. |
+| Dead of the Brain | Floppy | works | Put Disk B in drive 2 before booting. If a drive B error appears, mount it and press Return. |
 | Death Bringer | Floppy | works |  |
 | Derby Stallion | Floppy | works |  |
 | Dezeni Land | Floppy | works |  |
-| Dinosaur | Floppy | works | Program disk in drive 1, Scenario disk 1 in drive 2 |
+| Dinosaur | Floppy | works | Put Scenario disk 1 in drive 2. |
 | Dios | Floppy | works |  |
 | Disc Station 98 #01 - Soukangou | Floppy | works |  |
 | Disc Station 98 #14 | Floppy | works |  |
-| Disc Station 98 #20 | Floppy | works | Its installer formatted a blank disk in drive 2 and wrote files (FDC format and write work) |
-| Doom II | Floppy | not a core bug | Disk 1 is not a boot disk ("No system files"); the CD version is the booting one |
+| Disc Station 98 #20 | Floppy | works | Its installer needs a [blank disk](images.md#making-a-blank-floppy) in drive 2. |
+| Doom II | Floppy | works with notes | Install it to the hard disk and start from the HD Boot floppy, with [HIMEM only](#himem-only). |
 | Door Door | Floppy | works |  |
-| Dragon Half | Floppy | works | Asks for the save disk in drive 2 |
+| Dragon Half | Floppy | works | Asks for the save disk in drive 2. |
 | Dragon Knight | Floppy | works |  |
 | Dragon Princess - Ryuu no Densetsu | Floppy | works |  |
 | Eisei Meijin III | Floppy | works |  |
 | Elysion | Floppy | works |  |
 | Emerald Dragon | Floppy | works |  |
-| Fantasian | Floppy | works | Played into the game: character making, the shop, the first-person ruins and a battle. Menus use the numeric keypad: 2 and 8 move the cursor, + raises a stat in character making, 0 goes back, Enter selects |
-| Fantasy Knight | Floppy | works | RAM-disk prompt: type 1 (2 gives the game's own "RAM card not installed") |
-| Farland Story | Floppy | works | Disk A boots to its sound-source prompt and the title menu; Disk B in drive 2. The opening is a separate program on Disk D: boot that disk alone (it has its own sound prompt and loops). A new game reached the first battle |
-| Farland Story - Daichi no Kizuna | Floppy | works | Disk A boots, Disk B in drive 2; pick the sound source at its prompt. A new game first asks for the barcode digits from the box (clicked on its on-screen keypad) and which letter it shows (A); it reached the first battle |
-| Farland Story - Tenshi no Namida | Floppy | works | Disk A boots, Disk B in drive 2: the opening plays by itself after the sound prompt, then the title menu. A new game then asks for Disk C (not swapped in this run); play to the first battle was checked on a hard-disk install of the same release |
-| Farland Story - Hakugin no Tsubasa | Floppy | works | Disk A boots, Disk B in drive 2: the opening plays by itself after the sound prompt, then the title menu. A new game then asks for Disk C (not swapped in this run); play to the first battle was checked on a hard-disk install of the same release |
-| Farland Story Denki - Arc Ou no Ensei | Floppy | works | Disk A boots to its sound-source prompt and the title menu; Disk B in drive 2. The opening is a separate program on Disk D: boot that disk alone (it loops). A new game reached the first battle |
-| Fray | Floppy | works | Disk 1 and Disk 2: drive-mode menu, the opening, the title and play on the field map with dialogue (2026-11-11) |
+| Fantasian | Floppy | works | Menus use the numeric keypad: 2 and 8 move, 0 goes back, + raises a stat. Enter selects. |
+| Fantasy Knight | Floppy | works | At the RAM disk prompt, type 1. |
+| Farland Story | Floppy | works | Put Disk B in drive 2. The opening is on Disk D: boot that disk alone to watch it. |
+| Farland Story - Daichi no Kizuna | Floppy | works | Put Disk B in drive 2. A new game asks for the barcode digits from the box and the letter it shows (A). |
+| Farland Story - Tenshi no Namida | Floppy | works | Put Disk B in drive 2. A new game asks for Disk C. |
+| Farland Story - Hakugin no Tsubasa | Floppy | works | Put Disk B in drive 2. A new game asks for Disk C. |
+| Farland Story Denki - Arc Ou no Ensei | Floppy | works | Put Disk B in drive 2. The opening is on Disk D: boot that disk alone to watch it. |
+| Fray | Floppy | works | Uses Disk 1 and Disk 2. |
 | Galaga | Floppy | works |  |
-| Galf Streem | Floppy | works with notes | Set CPU Speed to `4 MHz` before booting: the game then runs at a usable pace, and its intro played through on every test run at that setting. The game runs far too fast at `Full`, even on a real PC-9821Xe10 (its main menu cannot be used), and at `Full` (and at some other settings, `8 MHz` among them) its intro can also hang to a black screen: a race in the game itself that NP2kai shares (`docs/probes/GALF-SPEED.md`) |
-| Gambler Jikochuushinha | Floppy | not a core bug | The game runs LOCK MOV, which is an invalid opcode on a 386/486; NP2kai ignores LOCK. Expected to fail on a real 486 too (not confirmed on a real Xe10). Screen stays black |
+| Galf Streem | Floppy | works with notes | Set CPU Speed to `4 MHz` before booting. At `Full` it runs far too fast, as on a real PC-9821, and the intro can hang. |
+| Gambler Jikochuushinha | Floppy | not a core bug | Stays on a black screen: the game uses an instruction that 386 and newer CPUs reject. |
 | Gandhara | Floppy | works |  |
-| Ginga Eiyuu Densetsu | Floppy | works |  |
-| Godzilla | Floppy | not a core bug | Disk 1 alone is not a boot disk ("No system files"); the full set was not available |
+| Ginga Eiyuu Densetsu | Floppy | fails | Stays on a black screen. The cause is not known yet. |
+| Godzilla | Floppy | works with notes | Has no boot disk: copy the disks to a hard disk and start it from DOS. |
 | Ground Master - Ushinawareta Houju no Densetsu | Floppy | works |  |
-| Gulf War - Soukouden | Floppy | works | Boot Disk 1 with the user disk (Disk 4) in drive 2. It asks for Disk 3 in drive 1 and a reset, then for Disk 2 in drive 2; then the new-game menu |
-| Hideger | Floppy | works | Intro scene, the MENU screen, and the first map in play. The menu takes the numeric keypad: keypad 3 (start anew) initialises the maps on the user disk, then keypad digits pick the map and the level. |
-| Hiouden | Floppy | works |  |
-| Hiouden II | Floppy | works |  |
+| Gulf War - Soukouden | Floppy | works | Put the user disk (Disk 4) in drive 2 before booting. Change disks and reset when it asks. |
+| Hideger | Floppy | works | The menu uses the numeric keypad. Press 3 to start a new game. |
+| Hiouden | Floppy | works | Put the User disk in drive 2 before booting. A new game asks for Disk 3 in drive 2. |
+| Hiouden II | Floppy | works | Put Disk 3 in drive 2 to see the opening. A new game then asks for Disk 2. |
 | Hokuto no Ken | Floppy | works |  |
-| Hozonban Lode Runner | Floppy | works | Title, attract demo, mode select and play (2026-11-11) |
+| Hozonban Lode Runner | Floppy | works |  |
 | Hydlide | Floppy | works |  |
 | Hydlide 3 SV | Floppy | works |  |
-| Illusion City | Floppy | works | Configuration menus |
+| Illusion City | Floppy | works |  |
 | Imperial Force | Floppy | works |  |
-| Janou Touryuumon | Floppy | works | Menu works; asks for the user disk in drive 2 |
+| Janou Touryuumon | Floppy | works | Asks for the user disk in drive 2. |
 | Jesus II | Floppy | works |  |
-| Jotunn | Floppy | missing feature | Needs a PC-98 of the 8 MHz clock family (1.9968 MHz system clock): it reads the clock strap (port 0x42 bit 5) at boot and stops at "set to 8 MHz and press the reset button". The Xe10 is a 2.4576 MHz machine with no clock switch (its captures read 0x42 = 0x94), so a real Xe10 stops the same way; the CPU Speed setting does not change it. NP2kai runs it with its base clock at 1.9968 MHz. Unchanged on the 2026-11-11 build |
+| Jotunn | Floppy | missing feature | Does not start: it needs an older PC-98 with an 8 MHz system clock. CPU Speed does not help. |
 | Klax | Floppy | works |  |
-| Last Armageddon | Floppy | works | Disk A + Disk B; story slides and animation |
+| Last Armageddon | Floppy | works | Uses Disk A and Disk B. |
 | Lode Runner | Floppy | works |  |
-| Lord Monarch | Floppy | works | Needs a user disk in drive 2 ("Drive-2 not ready" without it) |
-| Madou Monogatari 1-2-3 | Floppy | works | System disk + Sampling disk in drive 2; the System disk alone stays black |
-| Madou Monogatari A.R.S | Floppy | works | Needs all three disks (game, data, demo); with only two it asks for the third |
+| Lord Monarch | Floppy | works | Put a user disk or map disk in drive 2. |
+| Madou Monogatari 1-2-3 | Floppy | works | Put the Sampling disk in drive 2: without it the screen stays black. |
+| Madou Monogatari A.R.S | Floppy | works | Needs all three disks: game, data and demo. |
 | Majinkyuu | Floppy | works |  |
 | Mario Bros. Special | Floppy | works |  |
-| Martial Age | Floppy | not a core bug | The floppy set (Disk A + B) is not a boot disk on its own: it prints only an MS-DOS boot message and needs an MS-DOS system disk; the hard-disk image is the one that boots (2026-11-03) |
+| Martial Age | Floppy | works with notes | Copy the disks to a hard disk and start it from DOS. |
 | Master of Monsters | Floppy | works |  |
 | Metal Eye | Floppy | works |  |
-| Mid-Garts | Floppy | works |  |
-| Might and Magic III (Disk A+B) | Floppy | not a core bug | Disk A is not a boot disk ("No system files"); the hard-disk version is the one that boots |
+| Mid-Garts | Floppy | not a core bug | Freezes on the Wolf Team logo, as on a real PC-9821Xe10. |
+| Might and Magic III (Disk A+B) | Floppy | not a core bug | Disk A is not a boot disk. Use the hard-disk version. |
 | Misty Vol. 1 | Floppy | works |  |
-| Mugen Senshi Valis | Floppy | works | Wait about 20 s for the logo jingle |
-| Mugen Senshi Valis II | Floppy | works | Display select, then asks for Disk A in drive 1 and Disk C in drive 2 (3 disks) |
-| Multi Paint | Floppy | works | The paint program (C-Lab, 1992): boots to its tool palette and draws with the mouse through its own built-in mouse driver. Keep the disk writable: it stores temporary files on the boot disk and stops with "System drive is write-protected or destroyed" on a write-protected image (2026-11-30) |
+| Mugen Senshi Valis | Floppy | works | Wait about 20 seconds for the logo. |
+| Mugen Senshi Valis II | Floppy | works | Asks for Disk A in drive 1 and Disk C in drive 2. |
+| Multi Paint | Floppy | works | Keep the boot disk writable: the program stores temporary files on it. |
 | Murder Club | Floppy | works |  |
 | Nazo Puyo | Floppy | works |  |
 | Nectaris | Floppy | works |  |
 | Nobunaga no Yabou | Floppy | works |  |
-| Nobunaga no Yabou - Zenkoku-ban | Floppy | works | Disk A + Disk B in drive 2 ("New game or Load data"). Disk A alone is a data disk |
-| Nobunaga no Yabou Haouden (floppy) | Floppy | works | Display select and logo, then asks for the Scenario disk in drive 1 (disk swap) |
-| Pirates! | Floppy | works | Disk 1 and Disk 2: title, new-career setup and the opening, including its manual question (2026-11-11) |
+| Nobunaga no Yabou - Zenkoku-ban | Floppy | works | Put Disk B in drive 2 before booting. |
+| Nobunaga no Yabou Haouden (floppy) | Floppy | works | Asks for the Scenario disk in drive 1. |
+| Pirates! | Floppy | works | Uses Disk 1 and Disk 2. Asks a question from the manual. |
 | Popful Mail | Floppy | works |  |
-| Populous | Floppy | works | The title menu takes F1 (Tutorial), F2 (Conquest) or F3 (Custom); not played further |
-| Populous II Expert | Floppy | works | Disk 1 + Disk 2. Intro art, then the mode menu; the test's clicks missed its entries, so not played further |
-| Princess Maker | Floppy | works | Disk A + Disk B in the two drives; with a user disk instead of Disk B it asks for Disk B |
-| Princess Minerva | Floppy | works | Asks for the scenario disk in drive 2 |
-| Psy-O-Blade | Floppy | works | Program disk in drive 1, Data disk in drive 2. At the data-load prompt click いいえ; the story continues |
-| Puyo Puyo | Floppy | works | Game disk + Demo disk in drive 2 (the game disk alone cannot find DEMO.OVL) |
+| Populous | Floppy | works | On the title menu, press F1 (Tutorial), F2 (Conquest) or F3 (Custom). |
+| Populous II Expert | Floppy | works | Uses Disk 1 and Disk 2. |
+| Princess Maker | Floppy | works | Put Disk B in drive 2 before booting. |
+| Princess Minerva | Floppy | works | Asks for the scenario disk in drive 2. |
+| Psy-O-Blade | Floppy | works | Put the Data disk in drive 2. At the load prompt, click いいえ for a new game. |
+| Puyo Puyo | Floppy | works | Put the Demo disk in drive 2. |
 | Quarth | Floppy | works |  |
-| Quest for Glory | Floppy | not a core bug | Disk 1 is not a boot disk ("No system files") |
-| Ranma 1-2 - Hiryuu Densetsu | Floppy | works | Asks for Disk 4 in drive 1 (disk swap) |
+| Quest for Glory | Floppy | works with notes | Install it to a hard disk and start it from DOS. |
+| Ranma 1-2 - Hiryuu Densetsu | Floppy | works | Asks for Disk 4 in drive 1. |
 | Reichsritter - Teikoku Kishidan | Floppy | works |  |
 | Rogue | Floppy | works |  |
-| Rogue Alliance | Floppy | works |  |
-| Romancia | Floppy | works | Boots with the default Floppy mode `Auto (1M)` |
-| Royal Blood | Floppy | works | Asks for a blank user disk in drive 2 |
-| Rune Worth - Kokui no Kikoushi | Floppy | works | Player-register menu; asks for the user disk |
-| Rune Worth 3 - Shinseiki Kourin | Floppy | works | Disk A in drive 1 and the User disk in drive 2 (with Disk B there it asks for the User disk). Prologue and play in the first town (2026-11-11) |
+| Rogue Alliance | Floppy | works | Put the Scenario disk in drive 2. |
+| Romancia | Floppy | works | Leave **Floppy mode** at `Auto (1M)`. |
+| Royal Blood | Floppy | works | Asks for a [blank](images.md#making-a-blank-floppy) user disk in drive 2. |
+| Rune Worth - Kokui no Kikoushi | Floppy | works | Asks for the user disk. |
+| Rune Worth 3 - Shinseiki Kourin | Floppy | works | Put the User disk in drive 2. |
 | Ryu - Naki no Ryu yori | Floppy | works |  |
 | Saisoku Densetsu Racer X | Floppy | works |  |
-| Salad no Kuni no Tomato-hime | Floppy | works | At the loader prompt type START then Return. Its IPL uses the 640 KB interface, which the default Floppy mode `Auto (1M)` sets up |
+| Salad no Kuni no Tomato-hime | Floppy | works | At the prompt, type `START` and press Return. Leave **Floppy mode** at `Auto (1M)`. |
 | Sangokushi II | Floppy | works |  |
-| Savior | Floppy | fails | Stays black with Disk 1 and Disk 2 in either order (2DD 16x256 sectors, the IPL reads then retries forever). NP2kai also stays black, so likely a dump or protection issue; cause not established. The set's NFD dumps converted to D88 stay black too (2026-11-11) |
-| Schwarzschild IV - The Cradle End | Floppy | works | Disk A and the User disk; Disk B into drive 1 when the opening asks for it. Opening and the main menu (2026-11-11) |
+| Savior | Floppy | fails | Stays on a black screen. The cause is not known yet. |
+| Schwarzschild IV - The Cradle End | Floppy | works | Put the User disk in drive 2. The opening asks for Disk B in drive 1. |
 | Seilane | Floppy | works |  |
-| Shanghai II | Floppy | works | Logo, title and the tile board (2026-11-11) |
+| Shanghai II | Floppy | works |  |
 | Shin Kugyokuden | Floppy | works |  |
 | Shuten Douji | Floppy | works |  |
-| Silent Mobius | Floppy | works | Disk 1 and Disk 2: mouse-driven start menu, name entry and the opening (2026-11-11) |
-| SimAnt | Floppy | works | The installed Program disk with the Data disk in drive 2: game select and play in the nest (2026-11-11) |
-| Solitaire Royale | Floppy | fails | A 2HD disk of 77 cylinders with 15 sectors of 512 bytes per track (the 1.2 MB 5-inch layout); stays black, also from the set's NFD dump converted to D88 (2026-11-11). NP2kai with the same Xe10 firmware boots it to the Game Arts logo, the title and the tour name prompt; NP2kai boots floppies through its own boot code, so this does not settle what a real Xe10 does. Cause open |
-| Sorcerian | Floppy | works | Title and main menu; asks for the user disk in drive 2 to load. Character creation works up to the bonus-point sheet; a scenario load was not reached in testing |
-| Sorcerian System Scenario Vol. 3 - Pyramid Sorcerian | Floppy | not a core bug | Scenario data disk; needs the Sorcerian program disk |
+| Silent Mobius | Floppy | works | Uses Disk 1 and Disk 2. The start menu needs the mouse. |
+| SimAnt | Floppy | works | Boot the installed Program disk with the Data disk in drive 2. |
+| Solitaire Royale | Floppy | fails | Stays on a black screen. The cause is not known yet. |
+| Sorcerian | Floppy | works | Asks for the user disk in drive 2. |
+| Sorcerian System Scenario Vol. 3 - Pyramid Sorcerian | Floppy | not a core bug | A data disk for Sorcerian. It does not boot on its own. |
 | Span of Dream | Floppy | works |  |
 | Spindizzy II | Floppy | works |  |
-| Star Cruiser | Floppy | works | Reaches the cockpit and the in-game menu. It needs the floppy controller to report a missing sector after the disk's second index pulse, as the real chip does |
+| Star Cruiser | Floppy | fails | Freezes on the Arsys logo at every CPU Speed tried. |
 | Star Trader | Floppy | works |  |
 | Suikoden - Tenmei no Chikai | Floppy | works |  |
-| Super Battle Skin Panic | Floppy | partial | Disk A and Disk B (also the 400-line Disk A): display prompt, logo and the title, which asks whether to play with the mouse or the keyboard; no choice registered (clicks, keypad, Return). NP2kai stops at the same screen with the same inputs; not established as a core bug (2026-11-11) |
-| Suzaku | Floppy | works |  |
-| Templo del Sol (Taiyou no Shinden) - Asteka II | Floppy | works | Space at the title, then play on the jungle map with the keypad (2026-11-11) |
-| Ten to Chi to | Floppy | works | Art, then asks for game Disk B in drive 2 |
-| Tenbu - Sangokushi Seishi | Floppy | works | Art, then asks for the scenario disk (disk swap) |
+| Super Battle Skin Panic | Floppy | partial | Reaches the title, but the mouse or keyboard choice was not accepted. |
+| Suzaku | Floppy | works with notes | Set CPU Speed to `16 MHz` before booting. At `Full` the opening rushes past. Long pauses between scenes remain. |
+| Templo del Sol (Taiyou no Shinden) - Asteka II | Floppy | works | Press Space at the title, then move with the numeric keypad. |
+| Ten to Chi to | Floppy | works | Asks for game Disk B in drive 2. |
+| Tenbu - Sangokushi Seishi | Floppy | works | Asks for the scenario disk. |
 | Tenka Touitsu | Floppy | works |  |
 | The 4th Unit | Floppy | works |  |
 | The Bard's Tale III | Floppy | works |  |
 | The Legend of Heroes (Eiyuu Densetsu) IV - Akai Shizuku | Floppy | works |  |
 | Thexder | Floppy | works |  |
 | Thunder Force | Floppy | works |  |
-| Tir-nan-og - Descendants of Danaan | Floppy | works | Program disk and User disk. The menus take the keypad digits only (the main-row digits do nothing): scenario select and play on the overland map (2026-11-11) |
-| Tritorn II | Floppy | works | Its MENU box. |
-| Ultima Underworld | Floppy | not a core bug | Disk 1 is not a boot disk ("No system files"); wants a hard-disk install |
+| Tir-nan-og - Descendants of Danaan | Floppy | works | Uses the Program and User disks. Menus take the numeric keypad digits only. |
+| Tritorn II | Floppy | works |  |
+| Ultima Underworld | Floppy | not a core bug | Disk 1 is not a boot disk. It needs a hard-disk install. |
 | Ultima V | Floppy | works |  |
 | Vain Dream | Floppy | works |  |
 | Will - The Death Trap 2 | Floppy | works |  |
-| Wing Commander - Armada | Floppy | not a core bug | Disk 1 is not a boot disk ("No system files") |
-| Wing Man 2 | Floppy | works | Asks to press the KANA key |
-| Wings | Floppy | works with notes | Set CPU Speed `8 MHz` before booting. The game times itself by the CPU: the same unattended sortie (take-off from the carrier to the landing, no input) lasted about 10 s at `Full`, 25 s at `16 MHz` and 55 s at `8 MHz` (2026-11-10 runs), so at `Full` it runs several times faster than at the clock of the 8-10 MHz PC-9801 models of its time. Which setting matches the original machines has not been measured; `8 MHz` is the closest named clock |
+| Wing Commander - Armada | Floppy | not a core bug | Disk 1 is not a boot disk. |
+| Wing Man 2 | Floppy | works | Press the KANA key when it asks. |
+| Wings | Floppy | works with notes | Set CPU Speed to `8 MHz` before booting. At `Full` it runs several times too fast. |
 | Wizardry | Floppy | works |  |
 | World Golf III | Floppy | works |  |
 | Xak - The Art of Visual Stage | Floppy | works |  |
 | Xak - The Tower of Gazzel | Floppy | works |  |
 | Xak II - Rising of The Redmoon | Floppy | works |  |
-| Xak III - The Eternal Recurrence | Floppy | works | Menu, then asks for the user disk in drive 1 |
-| Xanadu | Floppy | works | Disks A-B + Disk C (user disk) in drive 2 |
-| Xanadu Scenario II | Floppy | not a core bug | The library's Disk C (User) image holds only side-1 tracks (74 odd tracks; cylinder 0 head 0 is missing). The game's user disk is meant to be created from a blank disk at boot (checked 2026-11-03) |
-| Xevious | Floppy | works | Title waits for SPACE |
+| Xak III - The Eternal Recurrence | Floppy | works | Asks for the user disk in drive 1. |
+| Xanadu | Floppy | works | Put Disk C, the user disk, in drive 2. |
+| Xanadu Scenario II | Floppy | not a core bug | The user disk image tested is incomplete. Make a new one from a blank disk. |
+| Xevious | Floppy | works | Press Space at the title. |
 | XZR (Exile) | Floppy | works |  |
-| Yaksa | Floppy | works |  |
-| Ys | Floppy | works | Boots and plays |
-| Ys II | Floppy | works | Intro art, then asks for Disk A in drive 1 (disk swap) |
+| Yaksa | Floppy | fails | Freezes on the Wolf Team logo. |
+| Ys | Floppy | works |  |
+| Ys II | Floppy | works | Asks for Disk A in drive 1. |
 | Ys III - Wanderers from Ys | Floppy | works |  |
-| Zan - Kagerou no Toki | Floppy | works | Asks for the Data disk in drive 1 (disk swap) |
+| Zan - Kagerou no Toki | Floppy | works | Asks for the Data disk in drive 1. |
 | Zarth | Floppy | works |  |
-| Zavas II | Floppy | works | Boot the Start disk with the System Data disk in drive 2; at "put the Opening disk in drive 1" swap the Opening disk in, then press the key and hold it briefly: the game checks the keyboard about every 150 ms and takes only a key still held at that check, so a quick tap can be ignored (NP2kai behaves the same). The Opening disk is a data disk and does not boot on its own |
+| Zavas II | Floppy | works | Put the System Data disk in drive 2, and hold the key at the disk prompt: [steps](#zavas-ii). |
+
+### Burai Part 2
+
+A disk mounted later than about 10 seconds after the prompt is not noticed. You do not need to press
+a key. You can also avoid the prompt: mount Disk 1 in drive 1 and Disk 3 in drive 2 before you start
+the machine.
+
+### Zavas II
+
+1. Boot the Start disk with the System Data disk in drive 2.
+2. When it asks for the Opening disk, put it in drive 1.
+3. Press a key and hold it briefly. The game can miss a quick tap.
 
 ## Windows 95
 
 | Title | Media | Status | Notes |
 |---|---|---|---|
-| Windows 95 (PC-98) | HDD image | works | Boots to the desktop and the Welcome dialog at 640x480 with 256 colours; the clock advances; the boot log runs to the end. Needs `HIMEM.SYS` and `EMM386.EXE /UMB`. Display drivers checked: 640x480 256-colour (PEGC), 640x400 256-colour (Windows shows its own display-settings error dialog) and 640x400 16-colour (`EGCN4.DRV`), all drawing correctly. The Start menu, **Run**, Explorer and Notepad work: a 1.44 MB floppy in drive B: lists and opens its files, and a file copied onto it is intact in the image afterwards. A 720 KB floppy image hangs Windows on its first access when `NECCDM.SYS` is loaded in `CONFIG.SYS`: IOS then runs every drive in MS-DOS compatibility mode and deadlocks on the BIOS's 720 KB path; a real Xe10 with the same image does the same. Adding `NECCDM.SYS` under `[SafeList]` in `C:\WINDOWS\IOS.INI` fixes it on the core and on the Xe10 ([Windows 95](dos-windows.md#windows-95)). **Restart the computer** and **Shut down > MS-DOS mode** followed by `exit` return to the desktop; **Shut down the computer** reaches the safe-to-turn-off screen. The startup sound plays at the correct speed (checked against the WAV file with a recording, 2026-11-05). On the 2026-11-09 build: desktop, B: listing a 1.2 MB and a 720 KB floppy (the latter with the IOS.INI fix), D: listing the CD |
+| Windows 95 (PC-98) | HDD image | works | Needs `HIMEM.SYS` and `EMM386.EXE /UMB`. Read [Windows 95](dos-windows.md#windows-95) first if you use `NECCDM.SYS`. |
 
 ## DOS utilities and drivers
 
+Which drivers to use is under [Recommended drivers](dos-windows.md#recommended-drivers). This table lists
+every one that was tried.
+
 | Item | Status | Notes |
 |---|---|---|
-| `HIMEM.SYS` | works | Needed by almost everything (`DOS=HIGH`). |
-| `EMM386.EXE /UMB` (NEC MS-DOS 6.2) | works | EMS and upper memory. Does not suit software that refuses V86 mode (see DX386 below). |
-| NEC `EMM.SYS` (1989) | works with notes | One title's intro misbehaves under it (slow, uncleared sprites, or black); `EMM386.EXE /UMB` is fine. |
-| `VEM486.EXE /U` + `VEMEMM.SYS` | works | The memory manager some Koei images use. Without `VEMEMM.SYS` those titles stop with "not enough free memory". Use plain `/U`: the NP2kai-specific range `/U=A5-A7,D1-DF,E8-F4` makes VEM486 fault. |
-| `HSB.EXE` (HSB-98) | works | Resident use is fine; `HSB.EXE IGDC:31` switches to the 31 kHz mode. |
-| MSCDEX 2.23 + `NECCD.SYS` | works | Match the `/D:` name on both lines ([DOS setup](dos-windows.md#configsys-and-autoexecbat)). CD audio plays; while a track plays `NECCD.SYS` refuses file reads (`Not ready`), as on real hardware. |
-| `NECCDD.SYS`, `NECCDM.SYS` | works | Ran on the CD-version images (NECCDD on eight, NECCDM with CD audio on one). |
-| `PATACD.SYS` | works with notes | Reads files and plays CD audio; rejects some direct driver calls. |
+| `HIMEM.SYS` | works | Almost everything needs it. |
+| `EMM386.EXE /UMB` (NEC MS-DOS 6.2) | works | Gives EMS and upper memory. Some titles need [HIMEM only](#himem-only) instead. |
+| NEC `EMM.SYS` (1989) | works with notes | One title's intro is slow and garbled, or black, under it. Use `EMM386.EXE /UMB`. |
+| `VEM486.EXE /U` + `VEMEMM.SYS` | works | Some Koei titles use it for [EMS](#ems-memory). Use plain `/U`: an address range after it can stop VEM486 with an error. |
+| `HSB.EXE` (HSB-98) | works | `HSB.EXE IGDC:31` switches to the 31 kHz mode. |
+| MSCDEX 2.23 + `NECCD.SYS` | works | The `/D:` name must match on both lines. Files cannot be read while CD audio plays, as on real hardware. |
+| `NECCDD.SYS` (Oak OTI-011 CD driver) + MSCDEX | works | The recommended CD driver. |
+| `NECCDM.SYS` | works | Needs an extra setting under [Windows 95](dos-windows.md#windows-95). |
+| `PATACD.SYS` | works with notes | Reads files and plays CD audio. Rejects some direct driver calls. |
 | `CDXNP.SYS` | works | The CD driver one title uses. |
-| Oak OTI-011 CD driver + MSCDEX | works | Used by several CD-version images (drive Q:). |
-| `SGSCD` resident driver | works | Needed by the SGS-engine CD title; load it before the game. |
-| DX386 DOS extender (DOOM, Theme Park) | works with notes | Refuses to run in V86 mode ("already running in virtual-86 mode"): boot with HIMEM only. |
-| DOS/4GW extender | not a core bug | Hangs at "Loading..." under VEM486 on one title; NP2kai does the same. |
-| DOS/16M extender | not a core bug | Reports an 8042 timeout without VEM486 (it probes an AT keyboard controller for A20). |
-| 32-bit extender titles (256-colour) | works | Run without VEM486: one flight sim, one adventure, one 3D adventure. |
-| Mouse driver (`QMOUSE`) | works | Mouse-driven menus and clicks work. `QMOUSE -z` is the driver most of the tested hard-disk images load; some games read the bus mouse directly and load none. |
-| Floppy FORMAT | works with notes | Raw (`.hdm`) images format: a disc-station installer formatted one in drive 2 and wrote files. D88 images format a track only within the space it already takes in the file (the image does not grow); MS-DOS FORMAT on a D88 is not yet checked on a card. |
-| Keyboard mapping check (typing a directory listing) | works | `\` and `!` reach DOS. |
-| File-integrity probe on HDD, floppy and CD | works | Passes without CD audio. With CD audio playing, the HDD and floppy checks pass; CD reads are refused by NECCD.SYS while audio plays, as on hardware, so the CD part is not judged then. |
-| 31 kHz mode probe | works | Reached its end with no timeout; the dot clock matched the Xe10 capture within 10 ppm. |
-| CPU test programs run from DOS (268 programs) | works | 1340 of 1340 passes over five passes, on the last regression run (2026-11-09 build). |
+| `SGSCD` resident driver | works | Viper F-40 needs it: load it before the game. |
+| DX386 DOS extender (DOOM, Theme Park) | works with notes | Boot with [HIMEM only](#himem-only). |
+| DOS/4GW extender | not a core bug | Hangs at "Loading..." under VEM486 in one title. |
+| DOS/16M extender | not a core bug | Stops with a keyboard-controller (8042) timeout without VEM486 in one title. |
+| 32-bit extender titles (256-colour) | works | Run them [without VEM486](#himem-only). |
+| Mouse driver (`QMOUSE`) | works | Most mouse-driven hard-disk titles load it. Some games need no driver. |
+| Floppy `FORMAT` | works with notes | Use a raw `.hdm` image, or a [blank D88 made for it](images.md#making-a-blank-floppy). |

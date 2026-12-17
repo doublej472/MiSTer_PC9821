@@ -83,12 +83,14 @@ module tb_pc9821_cg_window;
   integer backend_writes = 0;
   reg [31:0] backend_last_addr = 0;
   integer window_hits = 0;
+  integer window_captures = 0;
   always @(posedge clk_sys) begin
     if (mem_valid && mem_ready) begin
       backend_last_addr <= mem_addr;
       if (mem_write) backend_writes <= backend_writes + 1;
     end
     if (cg_win_rd && mem_valid) window_hits <= window_hits + 1;
+    if (cg_win_rd || cg_win_we) window_captures <= window_captures + 1;
   end
 
   // ==== DUT ====
@@ -203,7 +205,7 @@ module tb_pc9821_cg_window;
   localparam [7:0] RECORD_BYTES [0:9] = '{8'hc1, 8'h8c, 8'h81, 8'hcd, 8'hff,
                                           8'h00, 8'h00, 8'haa, 8'h55, 8'h67};
   // The record a fresh power-up store holds: the factory table above with the one item the owner's Xe10 as
-  // found differs in, Sound "not used" (docs/bios-setup.md "The Xe10 as found"; its 0x881E reads 0x7C in
+  // found differs in, Sound "not used" (docs/dev/bios-setup.md "The Xe10 as found"; its 0x881E reads 0x7C in
   // docs/probes/XE10CFG-XE10-CFG0.TXT).
   localparam [7:0] POWERUP_RECORD [0:9] = '{8'hc1, 8'h0c, 8'h81, 8'hcf, 8'hff,
                                             8'h00, 8'h00, 8'haa, 8'h55, 8'he5};
@@ -441,7 +443,7 @@ module tb_pc9821_cg_window;
     // stores (docs/probes/VRAM.TXT:141-142, `A600wrote= 00 FF 55 AA` / `got= FF FF FF FF`, reproduced in
     // VRAM2.TXT:153-154, with the neighbouring A000/A200 TRAM and A800/B000/B800 plane rows round-tripping in
     // the same capture).
-    window_hits = 0;
+    window_captures = 0;
     backend_writes = 0;
     backend_addr_before = backend_last_addr;
     mem_write_byte(32'h000A_5000, 8'h99);
@@ -449,13 +451,13 @@ module tb_pc9821_cg_window;
       fail("0xA5000 store reached the ordinary backend: the machine discards it");
     if (backend_last_addr !== backend_addr_before)
       fail("0xA5000 store was translated onto the ordinary backend");
-    if (window_hits != 0) fail("0xA5000 store was captured by the CG window");
+    if (window_captures != 0) fail("0xA5000 store was captured by the CG window");
     mem_read_byte(32'h000A_5000, rval);
     if (rval !== 8'hFF)
       fail("0xA5000 did not answer the machine's all-ones absent value");
     if (backend_last_addr !== backend_addr_before)
       fail("0xA5000 read reached the ordinary backend");
-    if (window_hits != 0) fail("0xA5000 read was captured by the CG window");
+    if (window_captures != 0) fail("0xA5000 read was captured by the CG window");
     mem_read_byte(32'h000A_4007, rval);
     if (rval !== 8'h3C) fail("window byte changed by an out-of-window store");
 

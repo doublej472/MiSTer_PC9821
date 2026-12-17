@@ -1,9 +1,9 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_EGC_CONFORMANCE: a DIFFERENTIAL conformance suite for the EGC. The REAL pc9821_egc (through the REAL pc9821_gvram client and its on-chip plane store, tests/pc9821/pc9821_gvram_dut.sv) and the behavioural REFERENCE model tests/pc9821/pc9821_egc_ref.sv - a function-for-function transcription of NP2kai's mem/memegc.c and io/egc.c - are driven through the same matrix of registers and CPU accesses and must agree BYTE FOR BYTE on the resulting GVRAM and on every read datum. Each case gets its own 16-byte window on both pages. The matrix covers the three write modes (WS_CPU 0x0000, WS_ROP 0x0800/0x0B00/0x0CF0, WS_PATREG 0x1000/0x1400), all 256 ROP codes, the read modes (COMPAREREAD 0x2000, SHIFT_CPU 0x0400, RL_MEMREAD 0x0100), the colour-quad selects, the plane-enable register (each plane disabled alone, and all four enabled), the mask register, byte/word/dword and odd-word accesses over every byte-enable set, the shift register (both directions, moved and byte-aligned sub-byte shifts, srcbit >= 8), and the shape already bit by an optimization: a posted write followed by a same-word read. It does NOT measure timing or column counts; those are tb_pc9821_egc.sv's sections 12-14, 16 and 17 and tb_pc9821_egc_xe10_pace.sv.
+// TB_PC9821_EGC_CONFORMANCE: a DIFFERENTIAL conformance suite for the EGC. The REAL pc9821_egc (through the REAL pc9821_gvram client and its on-chip plane store, tests/pc9821/pc9821_gvram_dut.sv) and the behavioural REFERENCE model tests/pc9821/pc9821_egc_ref.sv - a function-for-function transcription of NP2kai's mem/memegc.c and io/egc.c - are driven through the same matrix of registers and CPU accesses and must agree BYTE FOR BYTE on the resulting GVRAM and on every read datum. Each case gets its own 16-byte window on both pages. The matrix covers the three write modes (WS_CPU 0x0000, WS_ROP 0x0800/0x0B00/0x0CF0, WS_PATREG 0x1000/0x1400), all 256 ROP codes, the read modes (COMPAREREAD 0x2000, SHIFT_CPU 0x0400, RL_MEMREAD 0x0100), the colour-quad selects, the plane-enable register (each plane disabled alone, and all four enabled), the mask register, byte/word/dword and odd-word accesses over every byte-enable set, the shift register (both directions, moved and byte-aligned sub-byte shifts, srcbit >= 8), and the shape already bit by an optimization: a posted write followed by a same-word read. The reference model departs from NP2kai in two places, by the Xe10's captures: a word under ope 1000 with the fgbg selector 11 takes fgc (docs/probes/XAUTO2-XE10-GVST.TXT:65, row G11), and a byte store under ope[9:8] = 10 or a byte read under 01 loads the whole aligned word into the pattern register (:31 PWB, :33 PRB; section 12). It does NOT measure timing or column counts; those are tb_pc9821_egc.sv's sections 12-14, 16 and 17 and tb_pc9821_egc_xe10_pace.sv.
 //
-// Gold: pc9821_egc_ref.sv transcribes NP2kai mem/memegc.c (dispatch :1379-1424); beat splits are z486_pkg.sv:1205 `calc_be(`, :1262 `calc_be_first(`, :1278 `calc_be_second(`.
+// Gold: pc9821_egc_ref.sv transcribes NP2kai mem/memegc.c (dispatch :1379-1424); beat splits are z486_mmu_arb.sv:774-777 `cur_chunk_be = 4'h1 << cur_chunk_lin[1:0];`, one beat per in-dword chunk: z486_mmu_arb.sv:774 `cur_chunk_len = (rem_b < max_in_dw) ? rem_b : max_in_dw;`.
 
 `default_nettype none
 
@@ -190,7 +190,7 @@ module tb_pc9821_egc_conformance;
     end
   endtask
 
-  // The gold takes memegc's own dispatch verbatim (pc9821_egc_ref op8/op16/op32 = memegc.c:1379-1424); the DUT sees the z486 beats (calc_be/calc_be_first/calc_be_second).
+  // The gold takes memegc's own dispatch verbatim (pc9821_egc_ref op8/op16/op32 = memegc.c:1379-1424); the DUT sees the z486 beats (one per in-dword chunk, z486_mmu_arb.sv `cur_chunk_be`).
   task automatic shape_op(input integer idx, input [8*40-1:0] tag,
                           input integer kind,
                           input integer aa,
@@ -405,7 +405,7 @@ module tb_pc9821_egc_conformance;
       for (rp = 0; rp < 4; rp = rp + 1) begin
         for (mode = 0; mode < 4; mode = mode + 1) begin
           seed_win(wi);
-          cfg(16'hFFF0, {6'd0, rp[1:0], 16'h00FF}, (mode == 1) ? 16'h2000 :
+          cfg(16'hFFF0, {6'd0, rp[1:0], 8'hFF}, (mode == 1) ? 16'h2000 :
               (mode == 2) ? 16'h0400 : (mode == 3) ? 16'h2400 : 16'h0000,
               16'h0000, 16'hFFFF, 16'h0000, 16'h0000, 16'h000F);
           egc_op(wi, "read mode", 1'b0, 2'd0, win_base(wi) + 4, 32'd0, 4'hF, 1'b0);
@@ -552,7 +552,7 @@ module tb_pc9821_egc_conformance;
       $display("NOTE egc_conf: section 9 misaligned word split + byte produce - 12 cases");
     end
 
-    // z486 splits a dword at addr 1/3 into 1110+0001 / 1000+0111 (z486_pkg.sv:1262 `calc_be_first(`, :1278 `calc_be_second(`); NP2kai runs four byte ops (memegc_wr32 -> memegc_wr16, memegc.c:1421-1424, :1397-1413) and egcshift() re-arms at remain = 0 (:372-381).
+    // z486 splits a dword at addr 1/3 into 1110+0001 / 1000+0111 (z486_mmu_arb.sv:774 `cur_chunk_len = (rem_b < max_in_dw) ? rem_b : max_in_dw;`); NP2kai runs four byte ops (memegc_wr32 -> memegc_wr16, memegc.c:1421-1424, :1397-1413) and egcshift() re-arms at remain = 0 (:372-381).
     begin : beat3_feeding
       integer a, c;
       reg [15:0] oos [0:1];
@@ -603,6 +603,25 @@ module tb_pc9821_egc_conformance;
         end
       end
       $display("NOTE egc_conf: section 11 stack-gated feed ring write - 11 cases");
+    end
+
+    // A byte store under ope 1200 or a byte compare read under ope 3100 loads the aligned word into the
+    // pattern register (docs/probes/XAUTO2-XE10-GVST.TXT:31, :33); a word store under ope 1000 dumps it.
+    begin : byte_pload
+      integer a, w;
+      for (w = 0; w < 2; w = w + 1)
+        for (a = 0; a < 4; a = a + 1) begin
+          seed_win(3920 + w*4 + a);
+          cfg(16'hFFF0, 16'h00FF, (w == 0) ? 16'h1200 : 16'h3100, 16'h0000, 16'hFFFF, 16'h0000,
+              16'h0000, 16'h000F);
+          egc_op(3920 + w*4 + a, "byte pload", 1'b0, 2'd0, win_base(3920 + w*4 + a) + 4,
+                 32'h3C3C_3C3C, 4'b0001 << a, (w == 0));
+          cfg(16'hFFF0, 16'h00FF, 16'h1000, 16'h0000, 16'hFFFF, 16'h0000, 16'h0000, 16'h000F);
+          egc_op(3920 + w*4 + a, "pattern dump", 1'b0, 2'd0, win_base(3920 + w*4 + a) + 8,
+                 32'd0, 4'b0011, 1'b1);
+          cmp_win(3920 + w*4 + a, "byte pload");
+        end
+      $display("NOTE egc_conf: section 12 byte pattern loads - 16 cases");
     end
 
     // ==== VERDICT ====

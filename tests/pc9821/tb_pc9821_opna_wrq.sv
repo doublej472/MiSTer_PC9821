@@ -589,8 +589,8 @@ module tb_pc9821_opna_wrq;
       wait_drain(400);
       lg_after = log_n;
       bus_read(16'h018C, rd);
-      // The close itself writes nothing to the chip (docs/probes/RHYEN-XE10.TXT d_close: a
-      // sounding cymbal plays on through it), and the 0x18C/0x18E writes above are gated.
+      // The 0x18C/0x18E writes made while closed are gated (NP2kai cbus/board86.c opna_o18c and
+      // opna_o18e write only `if (g_opna[0].s.extend)`).
       if (lg_after !== lg_before)
         fail($sformatf("T7: chip saw %0d writes while the extension was closed, want none", lg_after - lg_before));
       if (rd !== 8'hFF) fail($sformatf("T7: 0x18C read %02h with extension closed, want FF", rd));
@@ -694,11 +694,12 @@ module tb_pc9821_opna_wrq;
         pushed = pushed + 1; if (drop) dropped_p = dropped_p + 1;
       end
       wait_drain(20000);
+      note($sformatf("T9b: class-4 polled burst: %0d host writes, %0d dropped at the full queue, %0d delivered",
+                    pushed, dropped_p, log_n));
       if (dropped_p !== 0)
         fail($sformatf("T9b: a WAITREADY-polled class-4 burst dropped %0d of %0d writes", dropped_p, pushed));
-      else
-        note($sformatf("T9b: class-4 polled burst: 0 drops in %0d host writes (the guest's WAITREADY covers the reduced cadence)",
-                      pushed));
+      if (log_n !== pushed)
+        fail($sformatf("T9b: the chip saw %0d of %0d WAITREADY-polled class-4 burst writes", log_n, pushed));
     end
 
     // ==== VERDICT ====

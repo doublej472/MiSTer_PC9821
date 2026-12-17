@@ -1,6 +1,7 @@
 /* xe10cfg.s - the machine's configuration stores: the BIOS SETUP record, the software DIP
- * switches, the DIP-switch ports and the memory-switch cells (todo items 172, 99, 94;
- * the dip-audit questions P1, P2, P4, P6).
+ * switches, the DIP-switch ports and the memory-switch cells
+ * (todo/capture-pending/bios-setup-items.md, todo/capture-pending/osd-machine-settings.md,
+ * todo/capture-pending/software-dip-store.md; the dip-audit questions P1, P2, P4, P6).
  *
  * WHY A NEW PROGRAM. probe2 holds most read-only sections but has under 400 bytes left below
  * the DOS .COM limit (tools/hwprobe/Makefile COM_MAX), so this set lives in its own small
@@ -13,9 +14,11 @@
  *                              then the firmware's resting 0x80, see below)
  *   XE10CFG /WR > CFGWR.TXT    the write-then-read round trips, each restored at once:
  *                              P1 (0x871E bit 5 -> port 0x31 bit 4?), P2 (does port 0x31
- *                              latch a write?), the parity-bit masks of 0x851E/0x881E/0x8B1E
- *                              (the DIP store parity bits, settled: stored), 0x9A8's width (settled: 2 bits), a 0x68 mode write
- *                              and the 0xDC000 work-RAM marker with 0x1E8E = 0x81
+ *                              latch a write?), the parity-bit masks of 0x851E/0x881E/0x8B1E,
+ *                              0x851E written 5A, A5, E3 (which bits it keeps, and whether
+ *                              port 0x31 follows each write), 0x9A8's width, the 0x6C
+ *                              latch, 0x063F written as-found ^ FF, and the 0x68 mode
+ *                              flip-flop FF6 set (0x0D) and cleared (0x0C), each read back
  *   XE10CFG /MSW5 xx           writes memory switch 5 (the cell at 0xA3FF2) = xx through the
  *                              mode flip-flop's memory-switch write enable (0x68 <- 0x0D,
  *                              store, 0x68 <- 0x0C, as the ITF's own init does at
@@ -28,7 +31,7 @@
  *                              next POST (BANK4@0x5B9A-0x5BE0).
  *
  * THE CG READS follow BANK3@0x2322, SETUP's own record helper: A1 <- 0x20 + (row >> 4),
- * A3 <- 0x56, A5 <- row & 0x0F, read 0xA9 (docs/bios-setup.md, "How SETUP stores a setting").
+ * A3 <- 0x56, A5 <- row & 0x0F, read 0xA9 (docs/dev/bios-setup.md, "How SETUP stores a setting").
  * The dump reads code 0x2056 rows 0x00-0x0F and 0x20-0x2F, code 0x2156 rows 0x00-0x0F (rows 3/4
  * are the record's 0x13/0x14), code 0x0156 rows 0x00-0x0F and 0x20-0x2F (the software-DIP
  * mirror, bank A then bank B) and code 0x3056 rows 0x00-0x0F. Interrupts are off across the CG
@@ -45,8 +48,7 @@
  *
  * Every write in /WR is made under cli and undone before sti; each prints
  * `RT port was=.. wrote=.. got=.. back=..` (and port 0x31 after the write and after the
- * restore). No DOS call is made inside a cli window. Plain DOS, no EMM386 (the 0xDC000 test
- * maps the IDE work RAM there).
+ * restore). No DOS call is made inside a cli window.
  *
  * Build: make -C tools/hwprobe xe10cfg/xe10cfg.com
  */
@@ -267,6 +269,33 @@ dump_all:
     add     si, 2
     jmp     1b
 2:
+    /* 0x063F read eight times back to back, then eight times with io_delay between */
+    mov     dx, offset s_p63f
+    call    puts
+    mov     dx, 0x063F
+    mov     cx, 8
+    mov     di, offset p63f_buf
+    pushf
+    cli
+6:  in      al, dx
+    mov     [di], al
+    inc     di
+    loop    6b
+    mov     cx, 8
+7:  call    io_delay
+    in      al, dx
+    mov     [di], al
+    inc     di
+    loop    7b
+    popf
+    mov     si, offset p63f_buf
+    mov     cx, 8
+    call    print_bytes
+    mov     dx, offset s_p63f2
+    call    puts
+    mov     cx, 8
+    call    print_bytes
+    call    putnl
     /* 2. the software-DIP banks */
     mov     dx, offset s_sdip_a0
     call    puts
@@ -512,7 +541,7 @@ write_tests:
     add     si, 4
     jmp     1b
 2:  call    mode68_test
-    call    mode68off_test      /* 0x68 with the display off (the 0xDC000 test is closed and no longer run) */
+    call    mode68off_test      /* 0x68 with the display off */
     ret
 
 /* round_trip: DX = port, BL = value, BH = 0 write BL, 1 write was ^ BL.
@@ -584,109 +613,36 @@ round_trip:
     pop     si
     ret
 
-/* mode68_test: 0x68 read, `out 0x68,0x0C` (memory-switch write protect: the ITF's MSW init
- * opens the cells with `out 0x68,0x0D` at BANK4@0x5BA0 and closes them with 0x0C at
- * BANK4@0x5BDC, so 0x0C is the state it leaves), 0x68 read. */
+/* mode68_test: 0x68 read, `out 0x68,0x0D` (the memory-switch write enable FF6 set, as the
+ * ITF's MSW init opens the cells at BANK4@0x5BA0), 0x68 read, `out 0x68,0x0C` (FF6 clear, as
+ * it closes them at BANK4@0x5BDC, the state it leaves), 0x68 read. */
 mode68_test:
     mov     dx, offset s_m68
     call    puts
     mov     dx, 0x0068
+    pushf
+    cli
     in      al, dx
-    call    puthex8
-    call    putsp
+    mov     [m68_a], al
+    mov     al, 0x0D
+    out     dx, al
+    call    io_delay
+    in      al, dx
+    mov     [m68_b], al
     mov     al, 0x0C
     out     dx, al
     call    io_delay
     in      al, dx
-    call    puthex8
-    call    putnl
-    ret
-
-/* dc000_test: 0xDC000-0xDC00F with the IDE work-RAM gate 0x1E8E = 0x81. The as-found
- * 0x1E8E is read and written back, as probe2 /SHADOW does (docs/probes/SHADOWW.TXT: FE, 81 ->
- * FF, FE back). Under the gate the 16 bytes are saved, 5A A5 is stored at DC000/DC001, the 16
- * are read, the saved 16 are put back and read again. */
-dc000_test:
-    push    es
-    mov     ax, 0xDC00
-    mov     es, ax
-    mov     dx, 0x1E8E
-    in      al, dx
-    mov     [dc_was1e], al
-    /* gate as found: the 16 bytes (read-only) */
-    mov     di, offset dc_off
-    call    dc_read16
-    pushf
-    cli
-    mov     dx, 0x1E8E
-    mov     al, 0x81
-    out     dx, al
-    call    io_delay
-    in      al, dx
-    mov     [dc_on1e], al
-    mov     di, offset dc_save
-    call    dc_read16
-    mov     byte ptr es:[0], 0x5A
-    mov     byte ptr es:[1], 0xA5
-    mov     di, offset dc_mark
-    call    dc_read16
-    /* put the saved 16 back */
-    xor     bx, bx
-1:  mov     al, [dc_save + bx]
-    mov     es:[bx], al
-    inc     bx
-    cmp     bx, 16
-    jb      1b
-    mov     di, offset dc_after
-    call    dc_read16
-    mov     dx, 0x1E8E
-    mov     al, [dc_was1e]
-    out     dx, al
-    call    io_delay
-    in      al, dx
-    mov     [dc_back1e], al
+    mov     [m68_c], al
     popf
-    pop     es
-    mov     dx, offset s_dc_1e
-    call    puts
-    mov     al, [dc_was1e]
+    mov     al, [m68_a]
     call    puthex8
     call    putsp
-    mov     al, [dc_on1e]
+    mov     al, [m68_b]
     call    puthex8
     call    putsp
-    mov     al, [dc_back1e]
+    mov     al, [m68_c]
     call    puthex8
-    call    putnl
-    mov     dx, offset s_dc_off
-    mov     si, offset dc_off
-    call    dc_print
-    mov     dx, offset s_dc_save
-    mov     si, offset dc_save
-    call    dc_print
-    mov     dx, offset s_dc_mark
-    mov     si, offset dc_mark
-    call    dc_print
-    mov     dx, offset s_dc_after
-    mov     si, offset dc_after
-    call    dc_print
-    ret
-dc_read16:                      /* ES:0..15 -> DS:DI */
-    xor     bx, bx
-1:  mov     al, es:[bx]
-    mov     [di + bx], al
-    inc     bx
-    cmp     bx, 16
-    jb      1b
-    ret
-dc_print:                       /* DX = label, SI = 16 bytes */
-    call    puts
-    mov     cx, 16
-1:  mov     al, [si]
-    call    puthex8
-    call    putsp
-    inc     si
-    loop    1b
     call    putnl
     ret
 
@@ -883,20 +839,19 @@ s_rt_got:   .ascii " got=$"
 s_rt_p31:   .ascii " p31=$"
 s_rt_back:  .ascii " back=$"
 s_rt_diff:  .ascii " NOT-RESTORED$"
-s_m68:      .ascii "MODE68 before/after-0C $"
-s_dc_1e:    .ascii "DC000 1E8E was/gate/back $"
-s_dc_off:   .ascii "DC000 asfound $"
-s_dc_save:  .ascii "DC000 gate81 $"
-s_dc_mark:  .ascii "DC000 marked $"
-s_dc_after: .ascii "DC000 restored $"
+s_p63f:     .ascii "P63F nodelay $"
+s_p63f2:    .ascii " delay $"
+s_m68:      .ascii "MODE68RT before/after-0D/after-0C $"
 s_msw5:     .ascii "MSW5 A3FF2 was=$"
 s_wrote:    .ascii " wrote=$"
 s_now:      .ascii " now=$"
 s_m68w:     .ascii "MODE68 before/after-0D/after-0C $"
 
-/* The read-only port set: item 172 (1), item 99 (0x7FDB/0x7FDD/0x7FDF), the latches
- * 0x66/0x67/0x6C/0x6D, item 27 (0x0432/0x0433), 0x68, and the 0x9A8 width. 0xA46C is
- * the -86 FIFO data port; XE10T /AUDIT read it on the machine (docs/probes/XE10T-XE10-AUDIT.TXT
+/* The read-only port set: todo/capture-pending/bios-setup-items.md (1),
+ * todo/capture-pending/osd-machine-settings.md (0x7FDB/0x7FDD/0x7FDF), the latches
+ * 0x66/0x67/0x6C/0x6D, todo/storage/ide-bank-select.md (0x0432/0x0433), 0x68, and the 0x9A8 width.
+ * 0xA46C is the -86 FIFO data port; XE10T /AUDIT read it on the machine
+ * (docs/probes/XE10T-XE10-AUDIT.TXT
  * BA46C v=EE v2=EE), so a read with the FIFO idle is known to be harmless. */
 porttab:
     .word 0x0031, 0x0033, 0x0035, 0x0037, 0x0042, 0x0066, 0x0067, 0x0068, 0x006C, 0x006D
@@ -910,10 +865,10 @@ porttab:
     .word 0xFFFF
 memtab:
     .word 0x0480, 0x0494, 0x0500, 0x0501, 0x055C, 0x055D, 0x055E, 0x055F
-    .word 0x059A, 0x059B        /* item 66: the IDE ROM's standby-settle word [0:59A] */
+    .word 0x059A, 0x059B        /* the IDE ROM's standby-settle word [0:59A] */
     .word 0xFFFF
 
-/* CG rows: A1, A3, first A5, count (docs/bios-setup.md; BANK3@0x2322). */
+/* CG rows: A1, A3, first A5, count (docs/dev/bios-setup.md; BANK3@0x2322). */
 cgtab:
     .byte 0x20, 0x56, 0x00, 16      /* the record, rows 0..0xF (left half) */
     .byte 0x20, 0x56, 0x20, 16      /* the same code, right half */
@@ -927,7 +882,8 @@ CG_TOTAL = 96
 /* /WR round trips: port, value, mode (0 = write the value, 1 = write was ^ value).
  *   0x0031 0x0C       P2: the complement of the measured F3 - does port 0x31 latch it?
  *   0x871E ^0x20      P1: the SETUP memory-switch bit (BANK3@0x1581); watch p31 bit 4
- *   0x851E ^0x10      its parity bit (bit 4; docs/bios-setup.md) - item 94
+ *   0x851E ^0x10      its parity bit (bit 4; docs/dev/bios-setup.md)
+ *                     - todo/capture-pending/software-dip-store.md
  *   0x881E 0xDC       the parity-bit write (the factory byte; the measured machine reads 7C)
  *   0x8B1E 0x7F       the parity-bit write
  *   0x09A8 ^0xFE      the latch width (bit 0, the 31 kHz select, kept as found) */
@@ -938,6 +894,12 @@ rttab:
     .byte 0x20, 1
     .word 0x851E
     .byte 0x10, 1
+    .word 0x851E
+    .byte 0x5A, 0
+    .word 0x851E
+    .byte 0xA5, 0
+    .word 0x851E
+    .byte 0xE3, 0
     .word 0x881E
     .byte 0xDC, 0
     .word 0x8B1E
@@ -948,6 +910,8 @@ rttab:
     .byte 0x70, 0
     .word 0x006C
     .byte 0x5A, 0
+    .word 0x063F
+    .byte 0xFF, 1
     .word 0xFFFF
 
 mode:       .byte 0
@@ -960,22 +924,18 @@ m68_c:      .byte 0
 cg_a1:      .byte 0
 cg_a3:      .byte 0
 cg_a5:      .byte 0
+p63f_buf:   .space 16
 rt_was:     .byte 0
 rt_wrote:   .byte 0
 rt_got:     .byte 0
 rt_back:    .byte 0
 rt_p31a:    .byte 0
 rt_p31b:    .byte 0
-dc_was1e:   .byte 0
-dc_on1e:    .byte 0
-dc_back1e:  .byte 0
+
     .balign 2
 rt_port:    .word 0
 sdip_buf:   .space 12
-dc_off:     .space 16
-dc_save:    .space 16
-dc_mark:    .space 16
-dc_after:   .space 16
+
 cg_buf:     .space CG_TOTAL
 obuf_n:     .word 0
 obuf:       .space 512

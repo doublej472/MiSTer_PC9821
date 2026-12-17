@@ -273,7 +273,7 @@ module tb_pc9821_watchdog;
       $fatal(1, "the record's only LF is at %0d, not at the end (350)", lf_at);
 
     if (got_a[349] !== "?")
-      $fatal(1, "the second-to-last byte is %02x, not '?': pc9821_dbg_record substitutes the trigger there and tools/check_telemetry_contract.py checks the index", got_a[349]);
+      $fatal(1, "the second-to-last byte is %02x, not '?': pc9821_dbg_record substitutes the trigger there and tools/check/check_telemetry_contract.py checks the index", got_a[349]);
 
     diff_ab = 0;
     for (i = 0; i < 351; i = i + 1) if (got_a[i] !== got_b[i]) diff_ab = diff_ab + 1;

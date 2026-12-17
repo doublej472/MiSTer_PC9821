@@ -50,7 +50,7 @@ module tb_pc9821_device_select;
   integer sdph_hits;
 
   // Port attach tables: NP2kai io/i8259.c (0x00/02/08/0A), io/calendar.c, io/i8253.c, cbus/ideio.c:2009-2012/2043-2046,
-  // cbus/board118.c:821-822; machine captures docs/probes/PORTS.TXT (0x0188-0x018E, 0x0640-0x064E, `0740 0F ... 074A 0F`, 0xA462-0xA46E);
+  // cbus/board118.c:865-866; machine captures docs/probes/PORTS.TXT (0x0188-0x018E, 0x0640-0x064E, `0740 0F ... 074A 0F`, 0xA462-0xA46E);
   // NP2kai attaches only 0x74C/0x74E of the 0x0740 mirror.
   localparam [15:0] fixture_addr [0:69] = {
     16'h0000, 16'h0002, 16'h0008, 16'h000A, 16'h0020, 16'h0022, 16'h0041, 16'h0043,
@@ -92,7 +92,7 @@ module tb_pc9821_device_select;
     16'h3FD9, 16'h3FDB, 16'h3FDD, 16'h3FDF, 16'h0A462, 16'h0A464, 16'h0A466, 16'h0A468,
     16'h0A46A, 16'h0A46C, 16'h0A46E, 16'hE0D0, 16'hE0D2
   };
-  // The MPU-PC98II's two ports, NP2kai cbus/mpu98ii.c:1177-1179 (the card's base and base|2).
+  // The MPU-PC98II's two ports, NP2kai cbus/mpu98ii.c:1200-1205 (the card's base and base|2).
   localparam [15:0] MPU_ADDR_0 = 16'hE0D0;
   localparam [15:0] MPU_ADDR_2 = 16'hE0D2;
 

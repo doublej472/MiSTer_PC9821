@@ -1,16 +1,16 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SND86_PCM_LEVEL: the PC-9801-86 PCM level against the FM at the board's join (pc9821_opna into pc9821_snd86_join) matches the Xe10's line out: SNDTEST SEG 2D's FM program (one 440.104 Hz sine at TL 0, replayed write for write from docs/probes/SNDTEST-XE10-PCM.TXT) is measured at the join's output with the PCM silent, then SEG 2E's PCM tone (the 64-entry 689.0625 Hz sine at 44100 Hz, peak 7FFF, the same word on L and R, as the 86-PCM block delivers it at 0xA466 = A0) with the FM keyed off and released, and the RMS ratio PCM86/FM on EACH channel must land in +15.21..+15.41 dB around the capture's +15.31 dB (docs/probes/SNDTEST-balance-XE10-PCM.txt: mono +15.31, L +15.37, R +15.25; the PCM at unit gain reads about +18.1 dB and fails); it also checks the join is silent unprogrammed, that the FM arm swings both ways and that the FM release is finished before the PCM arm is measured.
+// TB_PC9821_SND86_PCM_LEVEL: the PC-9801-86 PCM level against the FM at the board's join (pc9821_opna into the join in pc9821_snd86_analog) matches the Xe10's line out: SNDTEST SEG 2D's FM program (one 440.104 Hz sine at TL 0, replayed write for write from docs/probes/SNDTEST-XE10-PCM.TXT) is measured at the join's output with the PCM silent, then SEG 2E's PCM tone (the 64-entry 689.0625 Hz sine at 44100 Hz, peak 7FFF, the same word on L and R, as the 86-PCM block delivers it at 0xA466 = A0) with the FM keyed off and released, and the RMS ratio PCM86/FM on EACH channel must land in +15.21..+15.41 dB around the capture's +15.31 dB (docs/probes/SNDTEST-balance-XE10-PCM.txt: mono +15.31, L +15.37, R +15.25; the PCM at unit gain reads about +18.1 dB and fails); it also checks the join is silent unprogrammed, that the FM arm swings both ways and that the FM release is finished before the PCM arm is measured.
 
 // ==== DUT ====
-// pc9821_opna (the YM2608 board mix) feeding pc9821_snd86_join; the 86-PCM DAC word is driven by
-// the bench at 44100 Hz.
+// pc9821_opna (the YM2608 board mix) feeding pc9821_snd86_analog's join; the 86-PCM DAC word is
+// driven by the bench at 44100 Hz (both hold points); the bus is read at each analog strobe.
 //
 // ==== STIMULUS ====
 // SEG 2D's register writes in the transcript's order, then SEG 2E's sine: sndtest.s sine_tab,
 // round(32767 * sin(2 pi k / 64)), each word the DAC word itself (pc9821_pcm86.sv snd_l = hold_l
-// while playing), with the join's attenuation input at A0.
+// while playing), with both attenuation inputs at A0.
 //
 // ==== CHECKS ====
 // CHK-1 nothing programmed -> the join reads exactly 0.
@@ -48,10 +48,18 @@ module tb_pc9821_snd86_pcm_level;
     .rhythm_we(1'b0), .rhythm_waddr(12'd0), .rhythm_wdata(16'd0)
   );
 
-  pc9821_snd86_join join_u (
-    .clk(clk), .opna_l(snd_l), .opna_r(snd_r), .pcm_l(pcm_l), .pcm_r(pcm_r),
-    .pcm_att(4'h0), .opna_att(4'h0), .sum_l(sum_l), .sum_r(sum_r)
+  wire signed [17:0] pcm_wl = 18'(pcm_l), pcm_wr = 18'(pcm_r);
+  wire signed [19:0] out_l, out_r;
+  pc9821_snd86_analog ana (
+    .clk(clk), .cen(dut.cen), .pcm_a_l(pcm_wl), .pcm_a_r(pcm_wr), .pcm_b_l(pcm_wl), .pcm_b_r(pcm_wr),
+    .pcm_phase(12'd0), .opna_l(snd_l), .opna_r(snd_r), .opna_att(4'h0), .pcm_att(4'h0),
+    .out_l(out_l), .out_r(out_r)
   );
+  // The bus the join summed, read in the cycle of each strobe's edge, before it replaces it
+  // (pc9821_snd86_analog s0, the line-out stage's input).
+  wire tick = dut.cen && (ana.cdiv == 4'd15);
+  assign sum_l = ana.s0_l;
+  assign sum_r = ana.s0_r;
 
   integer errors = 0;
   task automatic fail(input [8*200-1:0] message);
@@ -84,21 +92,22 @@ module tb_pc9821_snd86_pcm_level;
   endtask
 
   real    sl, sr;
-  integer cnt, swing_lo, swing_hi, absmax;
+  integer cnt, nt, swing_lo, swing_hi, absmax;
   task automatic fm_rms(input integer ncens, output real rl, output real rr);
     begin
-      sl = 0.0; sr = 0.0; cnt = 0; swing_lo = 1_000_000; swing_hi = -1_000_000;
+      sl = 0.0; sr = 0.0; cnt = 0; nt = 0; swing_lo = 1_000_000; swing_hi = -1_000_000;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) begin
-          cnt = cnt + 1;
+        if (dut.cen) cnt = cnt + 1;
+        if (tick) begin
+          nt = nt + 1;
           sl = sl + $itor(sum_l) * $itor(sum_l);
           sr = sr + $itor(sum_r) * $itor(sum_r);
           if (sum_l < swing_lo) swing_lo = sum_l;
           if (sum_l > swing_hi) swing_hi = sum_l;
         end
       end
-      rl = $sqrt(sl / cnt); rr = $sqrt(sr / cnt);
+      rl = $sqrt(sl / nt); rr = $sqrt(sr / nt);
     end
   endtask
 
@@ -107,8 +116,8 @@ module tb_pc9821_snd86_pcm_level;
       cnt = 0; vabsmax = 0;
       while (cnt < ncens) begin
         @(posedge clk);
-        if (dut.cen) begin
-          cnt = cnt + 1;
+        if (dut.cen) cnt = cnt + 1;
+        if (tick) begin
           if (sum_l > vabsmax) vabsmax = sum_l;
           if (-sum_l > vabsmax) vabsmax = -sum_l;
           if (sum_r > vabsmax) vabsmax = sum_r;
@@ -132,16 +141,17 @@ module tb_pc9821_snd86_pcm_level;
   integer acc, frame, k;
   task automatic pcm_rms(output real rl, output real rr);
     begin
-      sl = 0.0; sr = 0.0; acc = 0; frame = 0; k = 0;
+      sl = 0.0; sr = 0.0; acc = 0; frame = 0; k = 0; nt = 0;
       while (frame < 64 * (PCM_PERIODS + 2)) begin
         @(posedge clk);
+        if (tick && frame >= 128 && frame < 64 * (PCM_PERIODS + 2)) begin
+          nt = nt + 1;
+          sl = sl + $itor(sum_l) * $itor(sum_l);
+          sr = sr + $itor(sum_r) * $itor(sum_r);
+        end
         acc = acc + 44100;
         if (acc >= SYS_CLOCK_HZ) begin
           acc = acc - SYS_CLOCK_HZ;
-          if (frame >= 128) begin
-            sl = sl + $itor(sum_l) * $itor(sum_l);
-            sr = sr + $itor(sum_r) * $itor(sum_r);
-          end
           @(negedge clk);
           pcm_l = a0_word(k); pcm_r = a0_word(k);
           k = (k + 1) % 64;
@@ -149,7 +159,7 @@ module tb_pc9821_snd86_pcm_level;
         end
       end
       @(negedge clk); pcm_l = 16'sd0; pcm_r = 16'sd0;
-      rl = $sqrt(sl / (64 * PCM_PERIODS)); rr = $sqrt(sr / (64 * PCM_PERIODS));
+      rl = $sqrt(sl / nt); rr = $sqrt(sr / nt);
     end
   endtask
 

@@ -9,7 +9,7 @@
  * (master / 144) times delta-N / 65536 (ymfm adpcm_b_channel::clock), so delta-N 0x4000 at
  * 7.9872 MHz is 13866.67 nibbles a second and 6933.3 bytes. ad_data is a 866.67 Hz sine (16
  * nibbles a period) at half the decoder's range, 1.6 s long, encoded at build time by
- * adpcmb_decode.py --gen. This run asks (todo item 298):
+ * adpcmb_decode.py --gen. This run asks (todo/audio/adpcmb-cpu-fed.md):
  *   1. the ADPCM-B's level against the FM's (both at full volume: 0x10B = FF, TL 0), and the
  *      ADPCM-B at every select-000 attenuation 01-0F (0xA466 <- 0v) against its own reference;
  *   2. FM channel 4 (0x29 = 80, programmed through 0x18C/0x18E) while closed: keyed open and
@@ -48,7 +48,7 @@
  *             many found BRDY already set at the first read after BUSY, the 0x18C reads, the
  *             first and last write, 0x18C after the START write, after the feed and before the
  *             stop, 01 when BRDY never came before the deadline and 02 when the deadline came
- *             between writes); then `  ENDSEG art=XXXXXX bio=XXXX`.
+ *             between writes); then `  ENDSEG art=XXXXXX bio=XXXX` (bio: 0000 on a PC-98, see bios_tick).
  *   RESTORE   what was put back
  * `ADPCMB DONE` is the last line. Decode: tools/hwprobe/adpcmb/adpcmb_decode.py.
  *
@@ -1224,7 +1224,7 @@ ar_same:
     pop     ebx
     ret
 
-/* bios_tick: AX = the BIOS timer-tick word at 0040:006C (a cross-check only). */
+/* bios_tick: AX = the word at 0040:006C (the IBM-PC tick count; constant on a PC-98). */
 bios_tick:
     push    es
     push    bx

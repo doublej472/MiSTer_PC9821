@@ -1,6 +1,6 @@
 /* sec_fdc2.inc - /FDC2 (opt-in): the floppy controller's answers the core's model infers
- * (todo items 59 and 180, and the answers the core now follows). Raw register values,
- * ARTIC-timed.
+ * (todo/storage/fdc-empty-drive.md and todo/capture-pending/port-0cc-rdy.md, and the answers the
+ * core now follows). Raw register values, ARTIC-timed.
  *
  * NOTHING WRITES A DISK. The only commands are SENSE DRIVE STATUS, SENSE INTERRUPT STATUS,
  * SPECIFY (03 C1 46, Windows 95 HSFLOP.PDR's bytes, only after this section reset the
@@ -9,10 +9,12 @@
  * which drive holds a diskette.
  *
  * 1 MB MODE (the default, 0x00BE bit 0 = 1; the FDC at 0x90/0x92/0x94, IRQ11, DMA ch 2):
- *   STATE      the BDA floppy bytes (0x055C: item 59), the ports of both windows read once
+ *   STATE      the BDA floppy bytes (0x055C: todo/storage/fdc-empty-drive.md), the ports of both
+ *              windows read once
  *   SENSE u    INT 1Bh AH=04h on DA 0x90 / 0x91 (AH, CF): class D (CF=0) or E (CF=1)
  *   UNIT u     ST3 before the motor, the motor on as the BIOS does it (0x0480 bit 4), 500 ms,
- *              ST3 again, RECALIBRATE -> ST0/PCN (item 59: an empty powered drive)
+ *              ST3 again, RECALIBRATE -> ST0/PCN (todo/storage/fdc-empty-drive.md: an empty
+ *              powered drive)
  *   on the disk unit d (DA= names it, else the first class-D unit):
  *   GEOM       READ IDs until R repeats: N and the sectors per track (spt = EOT below)
  *   TC_R3      READ DATA C0 H0 R3, EOT=spt, a 1-sector DMA count (TC before EOT)
@@ -24,7 +26,9 @@
  *              bit 3 after the result and 10 ms later, then IRQ11 counted for 10 ms unmasked
  *              (1 = something holds the request, 0 = it is withdrawn)
  *   VFO        0x94 <- 0x09, 0x0C alone (the BIOS's hand-back): IRR bit 3 for 400 ms, then
- *              counted unmasked, then SENSE INTERRUPT STATUS (the 100 ms VFO timer)
+ *              counted unmasked, then SENSE INTERRUPT STATUS (the 100 ms VFO timer); then
+ *              0x94 <- 0x08 (TMSK clear) and irr_clr = IRR 1 ms later: a VFO output still
+ *              held high would leave IR11 high and hide every later row's interrupt edge
  *   DMA_REF / DMA_MSR / DMA_92   three spt-sector reads of C0 H0 by DMA: a reference, one
  *              with MSR sampled throughout (every distinct value, its count and first time),
  *              one that also reads 0x92 four times inside the transfer; each buffer is
@@ -69,13 +73,20 @@ f2_now:
     mov     eax, dword ptr [f2_t0]
     jmp     artic_since
 
-/* f2_dmacnt: AX = DMA channel 2's current count (0xFFFF after the terminal count). */
+/* f2_dmacnt: AX = DMA channel 2's current count (0xFFFF after the terminal count). The count
+ * is read low, high, low, high until both high bytes agree, so a decrement between a low and a
+ * high read (0x0100 -> 0x00FF) cannot compose 0x0000; the second pair is returned. */
 f2_dmacnt:
     push    dx
     out     0x19, al
+1:  in      al, 0x0B
+    in      al, 0x0B
+    mov     dh, al
     in      al, 0x0B
     mov     dl, al
     in      al, 0x0B
+    cmp     al, dh
+    jne     1b
     mov     ah, al
     mov     al, dl
     pop     dx
@@ -424,9 +435,7 @@ dw_lp:
     in      al, 0x90
     call    f2_hadd
 1:  call    f2_dmacnt
-    cmp     ax, 0xFFFF
-    je      dw_tc
-    test    ax, ax
+    cmp     ax, 0xFFFF                  /* a count of 0 still has one byte to move */
     je      dw_tc
     cmp     byte ptr [f2_r92], 0
     je      dw_nx
@@ -1252,6 +1261,18 @@ f2_tdone:
     mov     byte ptr [f2_msre], al
     mov     di, offset f2_sis
     call    f2_drain
+    /* TMSK cleared (0x94 <- 08, fd_motor_on's write) so the held VFO output no longer holds
+     * IR11 for the rows after this one; irr_clr = the slave IRR 1 ms later. */
+    cli
+    mov     al, 0x08
+    out     0x94, al
+    out     0x5F, al
+    sti
+    mov     byte ptr [fd_mwr], 1
+    mov     eax, T_1MS
+    call    f2_wait
+    call    f2_irr
+    mov     byte ptr [f2_irrc], al
     mov     si, offset tg2_vfo
     call    f2_x
     PS      " irr_pre="
@@ -1275,8 +1296,10 @@ f2_tdone:
     PS      " sis="
     mov     di, offset f2_sis
     call    f2_plist
+    PS      " irr_clr="
+    mov     al, byte ptr [f2_irrc]
+    call    out_x2
     call    out_nl
-    mov     byte ptr [fd_mwr], 2       /* 0x94 left as the BIOS leaves it */
 f2_dma:
     /* ---- 177: DMA_REF, DMA_MSR, DMA_92 ---- */
     movzx   cx, byte ptr [f2_spt]
@@ -1706,6 +1729,7 @@ f2_im:      .byte 8
 f2_imr:     .byte 0
 f2_irr0:    .byte 0
 f2_irra:    .byte 0
+f2_irrc:    .byte 0
 f2_irrb:    .byte 0
 f2_end:     .byte 0
 f2_low:     .byte 0

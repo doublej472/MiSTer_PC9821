@@ -72,7 +72,6 @@ module pc9821_rom_loader #(
 
   reg  [1:0]  state;
   reg         tee_needed;
-  reg  [31:0] tee_addr;
   wire        busy = (state != S_IDLE);
 
   wire sel_edge = selected && !download_d;
@@ -99,7 +98,6 @@ module pc9821_rom_loader #(
       mem_be <= 4'd0;
       state <= S_IDLE;
       tee_needed <= 1'b0;
-      tee_addr <= 32'd0;
     end else begin
       download_d <= selected;
 
@@ -121,7 +119,6 @@ module pc9821_rom_loader #(
               mem_din <= {16'd0, ioctl_dout};
               mem_be <= 4'b0011;
             end
-            tee_addr   <= {shadow_base[31:15], stage_off[14:0]};
             tee_needed <= stage_in_top;
             mem_valid  <= 1'b1;
             state      <= S_PACK;
@@ -135,7 +132,7 @@ module pc9821_rom_loader #(
         end
       end
       S_GAP: begin
-        mem_addr  <= tee_addr;
+        mem_addr  <= {shadow_base[31:15], mem_addr[14:0]};
         mem_valid <= 1'b1;
         state     <= S_SHADOW;
       end

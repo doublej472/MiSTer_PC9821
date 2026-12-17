@@ -14,7 +14,6 @@ module tb_pc9821_dmac_reset_mask;
   reg        sel = 0, write = 0;
   reg  [4:0] idx = 0;
   reg  [7:0] din = 0;
-  wire [7:0] dout;
   reg  [3:0] drq = 0;
   wire [3:0] dack;
   wire       dev_we, dev_stb, dev_tc;
@@ -31,7 +30,7 @@ module tb_pc9821_dmac_reset_mask;
   // ==== DUT ====
   pc9821_dmac dut (
     .clk(clk), .reset(reset),
-    .sel(sel), .write(write), .idx(idx), .din(din), .dout(dout), .dout_comb(dout_comb_unused),
+    .sel(sel), .write(write), .idx(idx), .din(din), .dout_comb(dout_comb_unused),
     .dev_drq(drq), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(8'h5A),
     .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),

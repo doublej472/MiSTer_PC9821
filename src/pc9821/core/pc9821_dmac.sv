@@ -1,10 +1,12 @@
 // NEC's uPD71071: 8237-compatible, four channels, PC-98 addressing; register behaviour is
 // NP2kai's io/dmac.c (chip: nec-core-survey section 6; windows: IO-11).
 
-// Write-only registers answer rather than float: 0xFF at 0x13/0x15/0x17/0x19/0x1D/0x1F, 0x00 at 0x11/0x1B.
+// Write-only registers answer rather than float: 0xFF at 0x13/0x15/0x17/0x19/0x1D/0x1F, 0x00 at 0x1B.
 // 0x1B does not clear the byte flip-flop (NP2kai io/dmac.c:202-215).
 // Count is N+1: NP2kai mem/dmax86.c:19-24 tests before decrementing; ITF self-test BANK4@0xF83EF cannot tell.
-// Not modelled: 16-bit transfers, memory-to-memory, mode pacing, the 0xE05-0xE0B window.
+// Not modelled: 16-bit transfers, memory-to-memory, mode pacing. The 0xE05-0xE0B bank ports are
+// answered in pc9821_iobus.sv (docs/probes/XAUTO2-XE10-DMAK.TXT:31
+// `p0E05=70`), not here.
 
 `default_nettype none
 
@@ -16,7 +18,6 @@ module pc9821_dmac (
     input  wire        write,
     input  wire [4:0]  idx,
     input  wire [7:0]  din,
-    output reg  [7:0]  dout,
     output reg  [7:0]  dout_comb,
 
     input  wire [3:0]  dev_drq,
@@ -143,9 +144,15 @@ module pc9821_dmac (
   wire [3:0] sw_cpu_val = (sw_req_wr && din[2]) ? sw_cpu_wr : 4'h0;
 
   // Count is N+1: NP2kai mem/dmax86.c tests before decrementing. Direction is mode bit 5.
-  wire [30:0] addr_base = (fin_tc && autoinit) ? {7'd0, org_q[23:0]}
-                        : (ch_mode[cur][5] ? (cur_addr_q - 31'd1)
-                                           : (cur_addr_q + 31'd1));
+  wire [30:0] addr_lin  = ch_mode[cur][5] ? (cur_addr_q - 31'd1) : (cur_addr_q + 31'd1);
+  // 0x29 bound modes 0 and 2 keep the address inside its 64 KiB bank, 1 and 3 carry into the bank
+  // (docs/probes/XAUTO2-XE10-DMAK.TXT:36-46 WRAP rows); 1 carries inside the bank's low nibble, 3
+  // through it (MAME src/mame/nec/pc9801.cpp:1344-1354).
+  wire [1:0]  bound_cur = ch_bound[cur];
+  wire [30:0] addr_step = !bound_cur[0] ? {cur_addr_q[30:16], addr_lin[15:0]}
+                        : !bound_cur[1] ? {cur_addr_q[30:20], addr_lin[19:0]}
+                        : addr_lin;
+  wire [30:0] addr_base = (fin_tc && autoinit) ? {7'd0, org_q[23:0]} : addr_step;
   wire [15:0] cnt_base  = fin_tc ? (autoinit ? org_q[39:24] : 16'hFFFF)
                                  : (ch_count[cur] - 16'd1);
   wire addr_hit = (cpu_addr_half && (cpu_chan == cur)) ||
@@ -203,7 +210,6 @@ module pc9821_dmac (
       mem_req   <= 1'b0;
       mem_addr  <= 32'd0;
       mem_din   <= 32'd0;
-      dout      <= 8'hFF;
       for (i = 0; i < 4; i = i + 1) begin
         ch_addr[i]      <= 31'd0;
         ch_count[i]     <= 16'd0;
@@ -264,34 +270,8 @@ module pc9821_dmac (
         endcase
       end
 
-      if (sel && !write) begin
-        case (idx)
-          // Reads of the address/count halves toggle the byte flip-flop too (NP2kai dmac_i01/dmac_i03); not firmware-proven.
-          5'd0, 5'd2, 5'd4, 5'd6: begin
-            dout <= lh ? ch_addr[idx[2:1]][15:8] : ch_addr[idx[2:1]][7:0];
-            lh   <= ~lh;
-          end
-          5'd1, 5'd3, 5'd5, 5'd7: begin
-            dout <= lh ? ch_count[idx[2:1]][15:8] : ch_count[idx[2:1]][7:0];
-            lh   <= ~lh;
-          end
-          // A status read clears stat[3:0] only: NP2kai dmac_i11 `dmac.stat &= 0xf0` (io/dmac.c:290-294).
-          5'd8: begin
-            dout      <= stat;
-          end
-          // 0x1B reads 0x00 on the machine (the capture wins over NP2kai's float).
-          R_MASTER: dout <= 8'h00;
-          // The bank port reads its low nibble only: docs/probes/RDBACK.TXT:153-156 (0xA5 written, 0x05 read).
-          // NP2kai has no read handler (io/dmac.c:354); qemu returns the whole byte (hw/dma/pc98-dma.c:296-298).
-          5'd16, 5'd17, 5'd18, 5'd19:
-            dout <= {4'b0000, ch_addr[idx[1:0] + 2'd1][19:16]};
-          // 0x29 packs all four channels' bounds, channel n in bits 2n+1:2n: docs/probes/XE10Z-XE10.TXT:205, docs/probes/RDBACK.TXT:157.
-          // NP2kai and qemu-pc98 have no read handler (io/dmac.c:336-338; hw/dma/pc98-dma.c:273-276).
-          R_BOUND: dout <= bound_rd;
-          5'd9, 5'd10, 5'd11, R_CLEAR_FF, R_ALLMSK: dout <= 8'hFF;
-          default: dout <= 8'hFF;
-        endcase
-      end
+      // Reads of the address/count halves toggle the byte flip-flop too (NP2kai dmac_i01/dmac_i03); not firmware-proven.
+      if (sel && !write && idx[4:3] == 2'b00) lh <= ~lh;
 
       case (state)
         S_IDLE: if (any_want) begin
@@ -356,10 +336,16 @@ module pc9821_dmac (
       case (idx)
         5'd0, 5'd2, 5'd4, 5'd6: dout_comb = lh ? ch_addr[idx[2:1]][15:8] : ch_addr[idx[2:1]][7:0];
         5'd1, 5'd3, 5'd5, 5'd7: dout_comb = lh ? ch_count[idx[2:1]][15:8] : ch_count[idx[2:1]][7:0];
+        // A status read clears stat[3:0] only: NP2kai dmac_i11 `dmac.stat &= 0xf0` (io/dmac.c:290-294).
         5'd8: dout_comb = stat;
+        // 0x1B reads 0x00 on the machine (the capture wins over NP2kai's float).
         R_MASTER: dout_comb = 8'h00;
+        // The bank port reads its low nibble only: docs/probes/RDBACK.TXT:153-156 (0xA5 written, 0x05 read).
+        // NP2kai has no read handler (io/dmac.c:354); qemu returns the whole byte (hw/dma/pc98-dma.c:296-298).
         5'd16, 5'd17, 5'd18, 5'd19:
           dout_comb = {4'b0000, ch_addr[idx[1:0] + 2'd1][19:16]};
+        // 0x29 packs all four channels' bounds, channel n in bits 2n+1:2n: docs/probes/XE10Z-XE10.TXT:205, docs/probes/RDBACK.TXT:157.
+        // NP2kai and qemu-pc98 have no read handler (io/dmac.c:336-338; hw/dma/pc98-dma.c:273-276).
         R_BOUND: dout_comb = bound_rd;
         default: dout_comb = 8'hFF;
       endcase

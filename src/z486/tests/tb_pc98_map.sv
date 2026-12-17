@@ -322,23 +322,27 @@ module tb_pc98_map;
         end
     end
 
-    // Track the direct store port by physical address: the cached RMW's write
-    // (fs_*, at rmw_fast_phys_r) and a posted plain store (ps_*, data_access
-    // st_take at st_phys) - the two sources of fast_store_valid.
+    // Track the direct store port by physical address: a plain store (ps_*)
+    // targets W_*, the RMW one DWORD after it (fs_*).
     always @(posedge clk) begin
-        if (reset_n && dut.fast_store_valid && dut.st_take) begin
-            case (dut.st_phys)
-                W_RAM:   ps_ram <= ps_ram + 1;
-                W_HR:    ps_hr <= ps_hr + 1;
-                W_R96:   ps_r96 <= ps_r96 + 1;
-                default: ps_other <= ps_other + 1;
-            endcase
-        end else if (reset_n && dut.fast_store_valid) begin
-            case (dut.rmw_fast_phys_r)
+        if (reset_n && dut.fast_store_valid && dut.fast_store_accepted) begin
+            case (dut.fast_store_phys_addr_raw)
+                W_RAM:     ps_ram <= ps_ram + 1;
+                W_HR:      ps_hr <= ps_hr + 1;
+                W_R96:     ps_r96 <= ps_r96 + 1;
                 W_RAM + 4: fs_ram <= fs_ram + 1;
                 W_HR + 4:  fs_hr <= fs_hr + 1;
                 W_R96 + 4: fs_r96 <= fs_r96 + 1;
-                default:   fs_other <= fs_other + 1;
+                default: begin
+                    // Any other direct-port store must be plain RAM (stack pushes).
+                    if (!((dut.fast_store_phys_addr_raw < 32'h000A_0000 &&
+                           !(win0_unmapped && dut.fast_store_phys_addr_raw >= W_W0)) ||
+                          (dut.fast_store_phys_addr_raw >= 32'h0010_0000 &&
+                           dut.fast_store_phys_addr_raw < 32'h00F0_0000) ||
+                          (dut.fast_store_phys_addr_raw >= 32'h0100_0000 &&
+                           dut.fast_store_phys_addr_raw < `Z486_PC98_NO_ALLOC_BOUND)))
+                        ps_other <= ps_other + 1;
+                end
             endcase
         end
     end
@@ -582,53 +586,47 @@ module tb_pc98_map;
     reg [31:0] dwl_mark_a;
     reg [31:0] dwl_mark_b;
 
-    z486_pkg::seg_desc_t cs_desc;
-    z486_pkg::seg_desc_t ds_desc;
+    // Reset entry: the CPU starts at the reset vector (Intel486 PRM Table 10-1:
+    // CS base FFFF0000, EIP FFF0), which this 32 MiB model decodes at
+    // 0x1FFFFF0 (0x1EFFFF0 with A20 off). The stub there jumps to F000:E000,
+    // which enters protected mode with flat 4 GiB code (32-bit) and data
+    // selectors, sets ESP to 10000h and jumps to the program. Written on every
+    // reset because a phase may overwrite the aliased cells.
+    localparam integer STUB_PM   = 32'h000F_E000;
+    localparam integer STUB_GDT  = 32'h000F_E200;
+    localparam integer STUB_PM32 = 32'h000F_E100;
+
+    task automatic put_bytes(input integer at, input integer n, input [8*24-1:0] b);
+        for (integer k = 0; k < n; k = k + 1)
+            mem[(at + k) & MEM_MASK] = b[8*(n-1-k) +: 8];
+    endtask
 
     task automatic core_reset(input [31:0] start_eip);
+        reg [31:0] rel;
         begin
             reset_n = 1'b0;
-            #30;
-
-            // 32-bit flat code segment so a program can run from any physical
-            // address, including the extended-RAM and NO_ALLOC fetch targets.
-            cs_desc = z486_pkg::seg_desc_real_mode_code(16'h0000);
-            cs_desc.D_B = 1'b1;
-            cs_desc.limit = 20'hfffff;
-            cs_desc.G = 1'b1;
-            force dut.seg_unit.seg_init_cs = cs_desc;
-            // Flat data segment: base 0, 4 GiB limit (G=1).
-            ds_desc = z486_pkg::seg_desc_real_mode(16'h0000);
-            ds_desc.limit = 20'hfffff;
-            ds_desc.G = 1'b1;
-            force dut.seg_unit.seg_init_ds = ds_desc;
-            force dut.seg_unit.seg_init_es = z486_pkg::seg_desc_real_mode(16'h0000);
-            force dut.seg_unit.seg_init_ss = z486_pkg::seg_desc_real_mode(16'h0000);
-            force dut.seg_unit.seg_init_fs = z486_pkg::seg_desc_real_mode(16'h0000);
-            force dut.seg_unit.seg_init_gs = z486_pkg::seg_desc_real_mode(16'h0000);
-            force dut.CR0 = 32'h0;
-            force dut.CS = 16'h0000;
-            force dut.DS = 16'h0000;
-            force dut.ES = 16'h0000;
-            force dut.SS = 16'h0000;
-            force dut.EIP = start_eip;
-            force dut.prefetch_inst.pf_fetch_addr = start_eip;
-
+            // jmp far F000:E000
+            put_bytes(32'h01FF_FFF0, 5, {8'hEA, 8'h00, 8'hE0, 8'h00, 8'hF0});
+            put_bytes(32'h01EF_FFF0, 5, {8'hEA, 8'h00, 8'hE0, 8'h00, 8'hF0});
+            // cli; lgdt cs:[E200+18] (o32); mov eax,cr0; or al,1; mov cr0,eax;
+            // jmp far dword 0008:000FE100
+            put_bytes(STUB_PM, 8, {8'hFA, 8'h66, 8'h2E, 8'h0F, 8'h01, 8'h16, 8'h18, 8'hE2});
+            put_bytes(STUB_PM + 8, 8, {8'h0F, 8'h20, 8'hC0, 8'h0C, 8'h01, 8'h0F, 8'h22, 8'hC0});
+            put_bytes(STUB_PM + 16, 8, {8'h66, 8'hEA, 8'h00, 8'hE1, 8'h0F, 8'h00, 8'h08, 8'h00});
+            // GDT: null, 08 = flat 32-bit code, 10 = flat data; GDTR at +18h
+            put_bytes(STUB_GDT, 8, 64'h0);
+            put_bytes(STUB_GDT + 8, 8, {8'hFF, 8'hFF, 8'h00, 8'h00, 8'h00, 8'h9A, 8'hCF, 8'h00});
+            put_bytes(STUB_GDT + 16, 8, {8'hFF, 8'hFF, 8'h00, 8'h00, 8'h00, 8'h92, 8'hCF, 8'h00});
+            put_bytes(STUB_GDT + 24, 6, {8'h17, 8'h00, 8'h00, 8'hE2, 8'h0F, 8'h00});
+            // 32-bit: mov ax,10h; mov ds/es/fs/gs/ss,ax; mov esp,10000h; jmp start
+            put_bytes(STUB_PM32, 4, {8'h66, 8'hB8, 8'h10, 8'h00});
+            put_bytes(STUB_PM32 + 4, 10, {8'h8E, 8'hD8, 8'h8E, 8'hC0, 8'h8E, 8'hE0,
+                                          8'h8E, 8'hE8, 8'h8E, 8'hD0});
+            put_bytes(STUB_PM32 + 14, 5, {8'hBC, 8'h00, 8'h00, 8'h01, 8'h00});
+            rel = start_eip - (STUB_PM32 + 24);
+            put_bytes(STUB_PM32 + 19, 5, {8'hE9, rel[7:0], rel[15:8], rel[23:16], rel[31:24]});
             #50;
             reset_n = 1'b1;
-            release dut.CR0;
-            release dut.CS;
-            release dut.DS;
-            release dut.ES;
-            release dut.SS;
-            release dut.EIP;
-            release dut.prefetch_inst.pf_fetch_addr;
-            release dut.seg_unit.seg_init_cs;
-            release dut.seg_unit.seg_init_ds;
-            release dut.seg_unit.seg_init_es;
-            release dut.seg_unit.seg_init_ss;
-            release dut.seg_unit.seg_init_fs;
-            release dut.seg_unit.seg_init_gs;
         end
     endtask
 
@@ -636,18 +634,18 @@ module tb_pc98_map;
         integer c;
         begin
             c = 0;
-            while (c < 40000 && !dut.stall_wio) begin
+            while (c < 40000 && !dut.halted) begin
                 @(posedge clk);
                 c = c + 1;
             end
             if (c >= 40000) begin
-                $display("PC98 MAP TEST FAIL: %s timeout (halted=%b)", name, dut.stall_wio);
+                $display("PC98 MAP TEST FAIL: %s timeout (halted=%b)", name, dut.halted);
                 $fatal(1);
             end
             $display("PHASE_CYCLES %s: %0d", name, c);
             // Drain posted stores before sampling the transaction counters.
             c = 0;
-            while (c < 500 && !dut.memory_inst.dcache_stores_drained) begin
+            while (c < 500 && !dut.dcache_stores_drained) begin
                 @(posedge clk);
                 c = c + 1;
             end
@@ -783,6 +781,9 @@ module tb_pc98_map;
         emit_load_eax(W_RAM);
         emit_load_eax(W_HR);
         emit_load_eax(W_R96);
+        // Let the last warm fill finish, so the first store finds the L1
+        // store port free (the new core posts a store only then).
+        for (integer n = 0; n < 16; n = n + 1) emit_nop;
         // A plain store and a fast RMW per window, one DWORD apart.
         emit_store_eax(W_RAM);   emit_nop; emit_nop; emit_nop; emit_nop; emit_add_mem_eax(W_RAM + 4);
         emit_store_eax(W_AP);    emit_nop; emit_nop; emit_nop; emit_nop; emit_inc_mem(W_AP + 4);
@@ -864,6 +865,24 @@ module tb_pc98_map;
         check_int("A20-on read is a cacheable line fill", a20on_single_n, 0);
         check_int("A20-off read wraps to the low 20 bits", a20off_fill_n, 1);
         check_int("A20-off wrapped read is a cacheable line fill", a20off_single_n, 0);
+
+        // Phase 4b: with A20 off a store to 0x0010_5000 is a store to the
+        // cached line at 0x0000_5000 (one physical cell, Xe10 A20MAP): the
+        // next load of 0x0000_5000 must return it.
+        clear_counts();
+        a20_enable = 1'b1;
+        prog_pc = 0;
+        emit_out_al(8'hF0);                           // A20 off
+        emit_load_eax(A20_WRAP);                      // cache the line at 0x5000
+        emit_store_imm(A20_RAW, 32'h1357_2468);       // aliased store
+        emit_load_eax(A20_WRAP);
+        emit_store_eax(32'h0000_6000);
+        emit_out_al(8'hF4);                           // A20 on again
+        emit_hlt();
+        core_reset(32'h0);
+        run_to_hlt("A20 alias store");
+        check_int("A20-off aliased store reaches the cached line",
+                  {mem[32'h6003], mem[32'h6002], mem[32'h6001], mem[32'h6000]}, 32'h1357_2468);
 
         // Phase 5: instruction fetch from NO_ALLOC (pass-through, no install).
         clear_counts();

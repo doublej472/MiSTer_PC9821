@@ -1,6 +1,6 @@
 // ==== WHAT THIS PROVES ====
-// The real pc9821_kbd drives the real master 8259 (pc9821_interrupts, through its INTA bridge): with a delivered byte left unread and IF off across several transfer ticks, the keyboard's one-clk re-poke dip does not withdraw the latched IRQ1 request, so an acknowledge swept across every cycle of the tick (the dip and its recovery included) returns the keyboard vector 0x09 and sets ISR bit 1 every time, never the master's spurious 0x0F; NP2kai io/pic.c:262 (`pi[1].irr |= bit;`) only sets the request while the byte waits and io/serial.c keyboard_callback re-pokes it, it never drops it. FAIL-FIRST: with IRQ1's withdraw unfiltered the acknowledge on the dip's recovery cycle read 0x0F.
-// NP2kai io/pic.c:262 `pi[1].irr |= bit;`: a re-poke while the request is pending leaves it pending.
+// The real pc9821_kbd drives the real master 8259 (pc9821_interrupts, through its INTA bridge): with a delivered byte left unread and IF off across several transfer ticks, the keyboard's one-clk re-poke dip does not withdraw the latched IRQ1 request, so an acknowledge swept across every cycle of the tick (the dip and its recovery included) returns the keyboard vector 0x09 and sets ISR bit 1 every time, never the master's spurious 0x0F; NP2kai io/pic.c:238 (`pi[0].irr |= bit;`) only sets the request while the byte waits and io/serial.c keyboard_callback re-pokes it, it never drops it. FAIL-FIRST: with IRQ1's withdraw unfiltered the acknowledge on the dip's recovery cycle read 0x0F.
+// NP2kai io/pic.c:238 `pi[0].irr |= bit;`: a re-poke while the request is pending leaves it pending.
 
 `timescale 1ns / 1ps
 
@@ -36,7 +36,7 @@ module tb_pc9821_kbd_pic_dip;
   );
 
   pc9821_interrupts #(.SYS_CLOCK_HZ(50_000_000)) irqblk (
-      .clk(clk), .reset_n(rst_n),
+      .clk(clk), .reset_n(rst_n), .cpu_reset_n(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(irq_dout),
       .master_cs(master_cs), .slave_cs(1'b0), .pit_cs(1'b0),
       .keyboard_irq(kbd_irq), .vsync_irq(1'b0), .master_aux_irq(4'b0000), .slave_irq(8'h00),

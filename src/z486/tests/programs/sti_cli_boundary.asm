@@ -115,6 +115,9 @@ start:
     cli
 ..@d_cli_end:
     times 12 nop
+    mov cx, SWEEP                   ; IF clear: let a late request reach INTR
+.d_wait:                            ; before the drain below looks for it
+    loop .d_wait
     cmp word [count], 0
     je .d_none
     cmp word [count], 1

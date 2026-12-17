@@ -173,7 +173,7 @@ module pc9821_system (
     input   [2:0] cfg_fdd_mode,
     input   [3:0] cpu_speed_sel,
     input         io_timing_xe10,
-    // The sound board: 0 = PC-9801-86, 1 = Speak Board (todo item 243). Taken at each reset.
+    // Sound board: 0 = PC-9801-86, 1 = Speak Board (todo/audio/speak-board.md), set at reset.
     input         sound_board_spb,
 	output wire        video_ce,
 	output wire        video_31k,
@@ -190,15 +190,12 @@ module pc9821_system (
 	output [19:0] sample_86_r,
 
 	output        speaker_out,
+	output        beep_on,
 	
-	output  [4:0] vol_master_l,
-	output  [4:0] vol_master_r,
 	output  [4:0] vol_voice_l,
 	output  [4:0] vol_voice_r,
 	output  [4:0] vol_cd_l,
 	output  [4:0] vol_cd_r,
-	output  [4:0] vol_midi_l,
-	output  [4:0] vol_midi_r,
 	output  [4:0] vol_line_l,
 	output  [4:0] vol_line_r,
 	output  [1:0] vol_spk,
@@ -341,7 +338,7 @@ wire gdc_egc_gate_nx;
 wire crt31k;
 // 0x9A0 query bits: NP2kai gdc_i9a0 table.
 wire [10:0] gdc_ff2_state;
-// The EGC register file is gated by the mode latch alone (NP2kai io/egc.c:24); a GVRAM store also needs GRCG CG-mode bit 7 (i386c/cpumem.c:287-295).
+// The EGC register file is gated by the mode latch alone (NP2kai io/egc.c:24); a GVRAM store also needs GRCG CG-mode bit 7 (i386c/cpumem.c:482-498, vacctbl: memtdw0_wr8 at index 0x80, memegc_wr8 at 0xa0).
 wire mem_grcg_expand;
 wire mem_grcg_expand_nx;
 wire gdc_egc_mem_gate;
@@ -544,7 +541,7 @@ wire win0_unmapped = win0_sel_moved;
 
 localparam int CPU_THROTTLE_KHZ = SYS_FREQ / 1000;
 wire cpu_ce_next, cpu_ce, cpu_clk;
-cpu_throttle #(.CLOCK_RATE_KHZ(CPU_THROTTLE_KHZ)) u_cpu_throttle (
+pc9821_cpu_throttle #(.CLOCK_RATE_KHZ(CPU_THROTTLE_KHZ)) u_cpu_throttle (
     .clk(clk_sys), .reset_n(cpu_reset_n), .speed_sel(cpu_speed_sel), .cpu_ce(cpu_ce_next)
 );
 pc9821_cpu_clk u_cpu_clk (.clk(clk_sys), .ce_next(cpu_ce_next), .ce(cpu_ce), .gclk(cpu_clk));
@@ -552,6 +549,10 @@ wire zc_flush_req, zc_flush_busy, zc_flush_done, zc_triple_fault;
 wire zc_snoop_valid;
 wire [31:0] zc_snoop_addr;
 wire [2:0] zc_dbg_pulse;
+wire  [4:0] zc_hw_dbg_sel;
+wire [31:0] zc_hw_dbg_data, zc_hw_dbg_issue_eip;
+wire        zc_hw_dbg_issue_valid, zc_hw_dbg_event_valid, zc_hw_dbg_exc_valid;
+wire  [7:0] zc_hw_dbg_event_vector, zc_hw_dbg_exc_vector;
 pc9821_cpu_bus_bridge u_cpu_bridge (
     .clk(clk_sys), .reset_n(cpu_reset_n), .cpu_ce(cpu_ce),
     .c_valid(zc_valid), .c_inta(zc_inta), .p_valid(z_valid), .p_inta(z_inta),
@@ -577,7 +578,8 @@ z486 #(
     .ENABLE_DEVICE_MMIO(0),
     // Xe10 A20MAP is BIT20-ONLY, overruling NP2kai CPU_ADRSMASK and QEMU a20_mask 0x000FFFFF.
     `Z486_PC98_MAP_PARAMS,
-    .RAM_BOUND_ENABLE(1)
+    .RAM_BOUND_ENABLE(1),
+    .ENABLE_HW_DEBUG(1)
 ) cpu (
     .clk(cpu_clk), .reset_n(cpu_reset_n),
     .device_mmio_enable(1'b0), .device_mmio_base(32'h0),
@@ -596,18 +598,30 @@ z486 #(
     .dbg_CS(cpu_cs), .dbg_EIP(cpu_eip), .dbg_CS_base(cpu_cs_base),
     /* verilator lint_off PINCONNECTEMPTY */
     .dbg_pe(cpu_pe), .dbg_vm(cpu_vm), .dbg_x87_state(),
+    .x87_ferr(), .hw_dbg_data(zc_hw_dbg_data), .hw_dbg_issue_valid(zc_hw_dbg_issue_valid),
+    .hw_dbg_issue_eip(zc_hw_dbg_issue_eip),
+    .hw_dbg_issue_cs(), .hw_dbg_uip(), .hw_dbg_event_valid(zc_hw_dbg_event_valid),
+    .hw_dbg_event_vector(zc_hw_dbg_event_vector),
+    .hw_dbg_exc_valid(zc_hw_dbg_exc_valid), .hw_dbg_exc_vector(zc_hw_dbg_exc_vector),
+    .hw_dbg_halted(), .hw_dbg_fetch_valid(), .hw_dbg_fetch_eip(),
     /* verilator lint_on PINCONNECTEMPTY */
-    .dbg_gate_read(zc_dbg_pulse[1]), .dbg_gate_addr(cpu_dbg_gate_addr),
-    .dbg_pf_code(cpu_dbg_pf_code), .dbg_pf_addr(cpu_dbg_pf_addr),
-    .dbg_eflags(cpu_dbg_eflags), .dbg_page_fault(zc_dbg_pulse[2]),
-    .dbg_walk_pde(cpu_dbg_walk_pde), .dbg_walk_pte(cpu_dbg_walk_pte),
-    .dbg_cr3(cpu_dbg_cr3), .dbg_SP(cpu_dbg_SP),
-    .dbg_issue(zc_dbg_pulse[0]), .dbg_issue_eip(cpu_dbg_issue_eip),
-    .triple_fault_reset(zc_triple_fault),
-    /* verilator lint_off PINCONNECTEMPTY */
-    .lock()
-    /* verilator lint_on PINCONNECTEMPTY */
+    .x87_ignne(1'b0), .hw_dbg_sel(zc_hw_dbg_sel),
+    .triple_fault_reset(zc_triple_fault)
 );
+pc9821_cpu_dbg_adapter u_cpu_dbg (
+    .clk(cpu_clk), .reset_n(cpu_reset_n),
+    .hw_dbg_sel(zc_hw_dbg_sel), .hw_dbg_data(zc_hw_dbg_data),
+    .hw_dbg_issue_valid(zc_hw_dbg_issue_valid), .hw_dbg_issue_eip(zc_hw_dbg_issue_eip),
+    .hw_dbg_event_valid(zc_hw_dbg_event_valid), .hw_dbg_event_vector(zc_hw_dbg_event_vector),
+    .hw_dbg_exc_valid(zc_hw_dbg_exc_valid), .hw_dbg_exc_vector(zc_hw_dbg_exc_vector),
+    .issue(zc_dbg_pulse[0]), .issue_eip(cpu_dbg_issue_eip),
+    .page_fault(zc_dbg_pulse[2]), .ud_gate(zc_dbg_pulse[1]),
+    .eflags(cpu_dbg_eflags), .sp(cpu_dbg_SP),
+    .pf_code(cpu_dbg_pf_code), .pf_addr(cpu_dbg_pf_addr)
+);
+// The z486 hw_dbg port carries no gate address and no walker or CR3 tap.
+assign cpu_dbg_gate_addr = 32'd0;
+assign cpu_dbg_walk_pde = 32'd0; assign cpu_dbg_walk_pte = 32'd0; assign cpu_dbg_cr3 = 32'd0;
 /* verilator lint_on PINMISSING */
 
 wire [13:0] tram_addr;
@@ -809,6 +823,7 @@ wire [7:0] interrupt_io_dout, kbd_io_dout, ata_io_dout, opna_io_dout, pcm86_io_d
 wire signed [19:0] opna_snd_l, opna_snd_r;
 wire signed [15:0] pcm86_snd_l, pcm86_snd_r;
 wire        [3:0]  pcm86_snd_att, pcm86_snd_att_opna;
+wire        [14:0] pcm86_snd_phase;
 wire        rhythm_we;
 wire [11:0] rhythm_waddr;
 wire [15:0] rhythm_wdata;
@@ -846,7 +861,7 @@ end else begin : g_no_sdph
 end
 endgenerate
 
-// The MPU's default IRQ is master IRQ6: NP2kai cbus/mpu98ii.c:98, pccore.c:873.
+// The MPU's default IRQ is master IRQ6: NP2kai cbus/mpu98ii.c:98, pccore.c:893 (`np2cfg.mpuopt = 0x82;`).
 wire mpu_irq;
 wire mpu_uart_tx_int;
 generate
@@ -900,11 +915,11 @@ pc9821_calendar #(.SYS_CLOCK_HZ(SYS_FREQ)) calendar (
     .cdat(cal_cdat),
     .irq(cal_irq));
 
-// Factory-default DIP INT5 is IRQ12 (slave IR4, vector 0x14); PMD reads it back from PSG register 0x0E bits 7:6.
 pc9821_rhythm_loader rhythm_loader (
     .clk(clk_sys), .reset(rst_q[R_RHY]),
     .ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
-    .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
+    .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr),
+    .ioctl_dout(ioctl_dout),
     .we(rhythm_we), .waddr(rhythm_waddr), .wdata(rhythm_wdata)
 );
 
@@ -919,8 +934,9 @@ wire        spb_ram_ready_next, spb_ram_ready_start;
 // The reboot resets the YM2608: on the Xe10, LAT_IRQ12 enters after OPNAX /G's ending and a
 // reboot (docs/probes/XAUTO2-XE10-IRQS.TXT), and timer A's count does not survive it
 // (docs/probes/XAUTO2-XE10-OPNIRQ2.TXT COLD wa=935, core wa=2).
+wire opna_cen;
 pc9821_opna #(.SYS_CLOCK_HZ(SYS_FREQ)) sound (
-    .clk(clk_sys), .reset(rst_q[R_OPNA] || !cpu_run || soft_reboot),
+    .clk(clk_sys), .reset(rst_q[R_OPNA] || !cpu_run || soft_reboot), .cen_out(opna_cen),
     .io_addr(device_io_addr),
     .io_wr(device_io_wr && opna_cs),
     .io_rd(device_io_rd && opna_cs),
@@ -989,8 +1005,10 @@ pc9821_adpcmb_ram spb_ram (
     .sdram_burstcount(spb_sd_burstcount)
 );
 
+// The reboot resets the -86 PCM too: 0xA466 left at A8 plays at attenuation F after RBOOT /Y on
+// the Xe10 (docs/probes/XAUD-XE10-decode.txt FRESH2 `PAF db=-90.258`; docs/probes/PCMVOL-steps-XE10.txt AF -89.941).
 pc9821_pcm86 #(.SYS_CLOCK_HZ(SYS_FREQ)) pcm86 (
-    .clk(clk_sys), .reset(rst_q[R_PCM] || !cpu_run || board_spb),
+    .clk(clk_sys), .reset(rst_q[R_PCM] || !cpu_run || board_spb || soft_reboot),
     .io_addr(device_io_addr),
     .io_wr(device_io_wr && pcm_cs),
     .io_rd(device_io_rd && pcm_cs),
@@ -1001,7 +1019,7 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(SYS_FREQ)) pcm86 (
     /* verilator lint_on PINCONNECTEMPTY */
     .io_wr_wait(pcm86_wr_wait),
     .snd_l(pcm86_snd_l), .snd_r(pcm86_snd_r), .snd_att(pcm86_snd_att),
-    .snd_att_opna(pcm86_snd_att_opna),
+    .snd_att_opna(pcm86_snd_att_opna), .snd_phase(pcm86_snd_phase),
     .irq(pcm86_irq),
     /* verilator lint_off PINCONNECTEMPTY */
     .dbg_count(),
@@ -1013,7 +1031,7 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(SYS_FREQ)) pcm86 (
     .sdram_resp_valid(ext_mem2_resp_valid && !board_spb), .sdram_be(pcm_sd_be),
     .sdram_burstcount(pcm_sd_burstcount)
 );
-
+// Factory-default DIP INT5 is IRQ12 (slave IR4, vector 0x14); PMD reads it back from PSG register 0x0E bits 7:6.
 wire int5_irq;
 pc9821_irq_share int5_share (
     .clk(clk_sys), .reset(rst_q[R_INT5] || !cpu_run),
@@ -1030,7 +1048,7 @@ wire [7:0] irq_dbg_s_imr, irq_dbg_s_isr;
 /* verilator lint_on UNUSEDSIGNAL */
 
 pc9821_interrupts #(.SYS_CLOCK_HZ(SYS_FREQ)) interrupts (
-    .clk(clk_sys), .reset_n(!(rst_q[R_INTR] || !cpu_run)),
+    .clk(clk_sys), .reset_n(!(rst_q[R_INTR] || !cpu_run)), .cpu_reset_n(cpu_reset_n),
     .io_wr(device_io_wr), .io_rd(device_io_rd),
     .io_addr(device_io_addr), .io_din(device_io_din),
     .master_cs(pic_master_cs), .slave_cs(pic_slave_cs), .pit_cs(pit_cs),
@@ -1437,7 +1455,7 @@ pc9821_gdc2 #(
     .vline(crtc_o_vline), .vtotal(crtc_o_vtotal), .m_vbp(crtc_o_vbp),
     .display_page(crtc_o_display_page),
     .stat_blank(crtc_o_stat_blank), .stat_vsync(crtc_o_stat_vsync),
-    // Route latched per draw as NP2kai gdcpset_prepare (io/gdc_pset.c:117-137).
+    // EGC route latched per draw as NP2kai gdcpset_prepare (io/gdc_pset.c:117-137); the GRCG route per unit (docs/probes/XAUTO2-XE10-GDCRUN.TXT:272-275).
     .egc_mem_gate(gdc_egc_mem_gate), .grcg_cg_gate(mem_grcg_expand),
     .access_page(gdc_access_page),
     .mem_valid(gdc_mem_valid), .mem_ready(gdc_mem_ready),
@@ -1735,7 +1753,7 @@ end else begin : g_no_telemetry
         .imr(irq_dbg_imr), .irr(irq_dbg_irr), .isr(irq_dbg_isr),
         .s_imr(irq_dbg_s_imr), .s_isr(irq_dbg_s_isr),
         .ata_block_read(ata_block_read),
-        .gate_read(cpu_dbg_gate_read), .gate_addr(cpu_dbg_gate_addr),
+        .ud_gate(cpu_dbg_gate_read),
         .issue(cpu_dbg_issue), .issue_eip(cpu_dbg_issue_eip),
         .lio_stb(dbg_last_io_stb), .lio_wr(dbg_last_io_wr), .lio_addr(dbg_last_io_addr),
         .lio_data(dbg_last_io_data),
@@ -1770,18 +1788,23 @@ endgenerate
 assign mpu_uart_tx = mpu_uart_tx_int;
 assign software_reset = triple_fault_reset;
 
-pc9821_snd86_join u_snd86_join (
-    .clk(clk_sys),
-    .opna_l(opna_snd_l), .opna_r(opna_snd_r), .opna_att(pcm86_snd_att_opna),
-    .pcm_l(pcm86_snd_l), .pcm_r(pcm86_snd_r), .pcm_att(pcm86_snd_att),
-    .sum_l(sample_86_l), .sum_r(sample_86_r)
+wire signed [17:0] pcm86_dac_a_l, pcm86_dac_a_r, pcm86_dac_b_l, pcm86_dac_b_r;
+pc9821_pcm86_dac u_pcm86_dac (
+    .clk(clk_sys), .x_l(pcm86_snd_l), .x_r(pcm86_snd_r), .phase(pcm86_snd_phase[14:12]),
+    .a_l(pcm86_dac_a_l), .a_r(pcm86_dac_a_r), .b_l(pcm86_dac_b_l), .b_r(pcm86_dac_b_r)
+);
+pc9821_snd86_analog u_snd86_analog (
+    .clk(clk_sys), .cen(opna_cen),
+    .pcm_a_l(pcm86_dac_a_l), .pcm_a_r(pcm86_dac_a_r), .pcm_b_l(pcm86_dac_b_l), .pcm_b_r(pcm86_dac_b_r),
+    .pcm_phase(pcm86_snd_phase[11:0]),
+    .opna_l(opna_snd_l), .opna_r(opna_snd_r), .opna_att(pcm86_snd_att_opna), .pcm_att(pcm86_snd_att),
+    .out_l(sample_86_l), .out_r(sample_86_r)
 );
 // Beep tone: PIT ch1 mode 3; the ITF beep routine BANK4@0x4B2B writes 0x76 and divisor 0x04CD (2000 Hz).
 // Gate is port C bit 3, clear = audible (NP2kai sound/beepc.c:170), cleared at BANK4@0x37F and set at BANK4@0x3CB.
-// Level: 0x871E bits [3:2], NP2kai io/dipsw.c:44-57, sound/beepg.c:113-114,161-163.
+// Level: 0x871E bits [3:2], NP2kai io/dipsw.c:44-57, sound/beepg.c:113-114,164-166.
 assign speaker_out = ~beep_mute & pit_out1;
-assign vol_master_l = 5'd31;
-assign vol_master_r = 5'd31;
+assign beep_on     = ~beep_mute;
 assign vol_voice_l = 5'd31;
 assign vol_voice_r = 5'd31;
 generate
@@ -1793,8 +1816,6 @@ end else begin : g_no_vol_cd
     assign vol_cd_r = 5'd0;
 end
 endgenerate
-assign vol_midi_l = 5'd0;
-assign vol_midi_r = 5'd0;
 assign vol_line_l = 5'd0;
 assign vol_line_r = 5'd0;
 // sound.v resets the speaker level to 2'h3 (0 dB); its steps are -18..0 dB.

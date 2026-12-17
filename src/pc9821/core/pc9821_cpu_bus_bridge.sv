@@ -81,9 +81,21 @@ always @(posedge clk) begin
     end else if (snoop_pend && cpu_ce)
         snoop_pend   <= 1'b0;
 end
+localparam [2:0] SNOOP_RUN_MAX = 3'd5;
+reg       snoop_rest;
+reg [2:0] snoop_run;
+always @(posedge clk) begin
+    if (!reset_n) begin
+        snoop_rest <= 1'b0;
+        snoop_run  <= 3'd0;
+    end else if (cpu_ce) begin
+        snoop_rest <= snoop_pend && (snoop_run == SNOOP_RUN_MAX - 3'd1);
+        snoop_run  <= snoop_pend ? snoop_run + 3'd1 : 3'd0;
+    end
+end
 assign c_snoop_valid = snoop_pend;
 assign c_snoop_addr  = snoop_addr_q;
-assign p_snoop_busy  = snoop_pend;
+assign p_snoop_busy  = snoop_pend | snoop_rest;
 
 assign p_triple_fault = c_triple_fault & cpu_ce;
 assign p_dbg_pulse    = c_dbg_pulse & {3{cpu_ce}};
@@ -96,6 +108,10 @@ always @(posedge clk) begin
         $fatal(1, "pc9821_cpu_bus_bridge: a flush request while the previous one still waits for the CPU");
     if (p_snoop_valid && snoop_pend)
         $fatal(1, "pc9821_cpu_bus_bridge: a DMA snoop while the previous one still waits for the CPU (the platform accepted two writes inside one disabled run - the DMA-write back-pressure failed)");
+    if (p_snoop_valid && snoop_rest)
+        $fatal(1, "pc9821_cpu_bus_bridge: a DMA snoop while the CPU's rest edge after a run of snooped edges is still owed (the DMA-write back-pressure failed)");
+    if (reset_n && cpu_ce && snoop_rest && snoop_pend)
+        $fatal(1, "pc9821_cpu_bus_bridge: a snoop on the CPU's rest edge (more than SNOOP_RUN_MAX consecutive enabled edges carried a snoop)");
 end
 // synthesis translate_on
 

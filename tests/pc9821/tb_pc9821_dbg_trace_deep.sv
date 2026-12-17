@@ -24,7 +24,7 @@ module tb_pc9821_dbg_trace_deep;
   `define DTD_PORTS(n) (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(32'h0), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(1'b0), \
         .cpu_intr(1'b0), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(1'b0), .inta_vec(8'h00), \
         .vsync_irq(1'b0), .io_wr(1'b0), .io_rd(1'b0), .io_addr(16'h0), .imr(8'h0), .irr(8'h0), .isr(8'h0), \
-        .s_imr(8'h0), .s_isr(8'h0), .ata_block_read(1'b0), .gate_read(1'b0), .gate_addr(32'h0), \
+        .s_imr(8'h0), .s_isr(8'h0), .ata_block_read(1'b0), .ud_gate(1'b0), \
         .issue(issue), .issue_eip(issue_eip), \
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0), .lio_data(8'h0), \
         .m_valid(1'b0), .m_ready(1'b0), .m_write(1'b0), .m_addr(32'h0), .m_be(4'h0), .m_burst(8'h0), \

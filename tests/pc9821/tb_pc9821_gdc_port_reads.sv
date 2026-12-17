@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The text GDC's status bit 0 and the 0x9A0 index-0x0A query, through the real pc9821_iobus and pc9821_crtc wired as pc9821_system wires them (device_rd_wait = gdc_cs), against the Xe10's XAUTO run 2 (docs/probes/XAUTO2-XE10-RAST2.TXT, -GDCM.TXT; the same XE10L binary on the core: docs/probes/core/XAUTO2-CORE-RAST2-fbd1d1a7-s10.TXT): status bit 0 of port 0x60 toggles once per CPU read of 0x60 and on nothing else - 4096 reads give 4095 transitions with 0, 1, 2, 3, 4, 7, 8 and 16 idle clk_sys between reads (DRS cfg=N00-N16 tr=4095, runs of 1), with an OUT 0x5F, an IN 0xA0 or an IN 0x02 between (F00, S00, I00 tr=4095), and with an unrecorded second IN 0x60 between it reads a constant (D00 tr=0); the status reads of CSRR's eight status/data pairs alternate with an IN 0x62 between (CSRR_RAW st=04 05 04 05 ...); the status trace of a SYNC block written byte by byte (an IN 0x60, the OUT to 0x62 or 0x60, an IN 0x60) is constant (GDCM TRACE SYNC st=05 x10), so GDC writes do not toggle it; and it holds over 4000 idle clk_sys with the dot clock running. The 0x9A0 query at index 0x0A reads 01 after the 640x480 256-colour mode's 0x6A writes (256-colour on, both GDC clock bits set, 0x09A8 = 01) and 00 after the 31 kHz 640x400 mode's (256-colour off, the clock bits left set), without NP2kai's clock-bit OR (STATE RAST2 mode=48 q0A=01, mode=31 q0A=00). FAIL-FIRST: with bit 0 toggled per dot clock (the pre-change pc9821_crtc) the transition counts follow the read spacing and D00 alternates; with the clock bit ORed in, index 0x0A reads 03 and 02.
+// The text GDC's status bit 0 and the 0x9A0 index-0x0A query, through the real pc9821_iobus and pc9821_crtc wired as pc9821_system wires them (device_rd_wait = gdc_cs), against the Xe10's XAUTO run 2 (docs/probes/XAUTO2-XE10-RAST2.TXT, -GDCM.TXT; the same XE10L binary on the core: docs/probes/core/XAUTO2-CORE-RAST2-fbd1d1a7-s10.TXT): status bit 0 of port 0x60 toggles once per CPU read of 0x60 and on nothing else - 4096 reads give 4095 transitions with 0, 1, 2, 3, 4, 7, 8 and 16 idle clk_sys between reads (DRS cfg=N00-N16 tr=4095, runs of 1), with an OUT 0x5F, an IN 0xA0 or an IN 0x02 between (F00, S00, I00 tr=4095), and with an unrecorded second IN 0x60 between it reads a constant (D00 tr=0); the status reads of CSRR's eight status/data pairs alternate with an IN 0x62 between (CSRR_RAW st=04 05 04 05 ...), and its data reads after the three address bytes read FF (CSRR_RAW d=75 03 00 FF FF FF FF FF; XUNI-XE10-GDCM.TXT CSRR d=24 03 00 FF FF; FAIL-FIRST: the core answered 00 00 for the two bytes after the address); the status trace of a SYNC block written byte by byte (an IN 0x60, the OUT to 0x62 or 0x60, an IN 0x60) is constant (GDCM TRACE SYNC st=05 x10), so GDC writes do not toggle it; and it holds over 4000 idle clk_sys with the dot clock running. The 0x9A0 query at index 0x0A reads 01 after the 640x480 256-colour mode's 0x6A writes (256-colour on, both GDC clock bits set, 0x09A8 = 01) and 00 after the 31 kHz 640x400 mode's (256-colour off, the clock bits left set), without NP2kai's clock-bit OR (STATE RAST2 mode=48 q0A=01, mode=31 q0A=00). Port 0xA8 holds a separate index per analogue mode (XAUTO2-XE10-GDCM.TXT:53-55, XE10L /GDCM PA8, 0xAB written in each): in 16-colour mode it reads back the low four bits (A16 was=0F a8=0B, 0xAA/0xAC/0xAE of entry 0x0B 00/0F/0F), the 256-colour index keeps its own byte across that write and takes the full 0xAB (A256 was=FF a8=AB), and the 16-colour index keeps 0x0B across the 256-colour write (A16_AFTER was=0B); the as-found 0F and FF are written in first. FAIL-FIRST: with one 8-bit 0xA8 register answered whole in both analogue modes (the pre-change pc9821_crtc) A16 reads AB and A256 reads AB; with bit 0 toggled per dot clock (the pre-change pc9821_crtc) the transition counts follow the read spacing and D00 alternates; with the clock bit ORed in, index 0x0A reads 03 and 02.
 
 `default_nettype none
 
@@ -280,6 +280,12 @@ module tb_pc9821_gdc_port_reads;
       if (i > 0 && v[0] !== prev_st[0]) tr = tr + 1;
       prev_st = v;
       rd1(16'h0062, d);
+      // CSRR_RAW d=75 03 00 FF FF FF FF FF: the two bytes after the address and the reads past
+      // the queue are FF (docs/probes/XAUTO2-XE10-RAST2.TXT:126, XUNI-XE10-GDCM.TXT:61).
+      if (i >= 3 && d !== 8'hFF) begin
+        $display("FAIL: CSRR data read %0d = %02h, the Xe10 reads FF", i, d);
+        errors = errors + 1;
+      end
     end
     for (i = 0; i < 16; i = i + 1) begin
       rd1(16'h0060, v);
@@ -311,6 +317,29 @@ module tb_pc9821_gdc_port_reads;
       repeat (4000) @(negedge clk);
     end
     expect_tr("16 reads 4000 clk_sys apart", tr, 15);
+
+    // ==== 0xA8 per mode (docs/probes/XAUTO2-XE10-GDCM.TXT:53-55, X GDCM A8) ====
+    wr(16'h006A, 8'h01); wr(16'h006A, 8'h07); wr(16'h006A, 8'h21); wr(16'h006A, 8'h06);
+    wr(16'h00A8, 8'hFF);
+    wr(16'h006A, 8'h07); wr(16'h006A, 8'h20); wr(16'h006A, 8'h06);
+    wr(16'h00A8, 8'h0F);
+    rd_is(16'h00A8, 8'h0F, "A8 A16 was=0F");
+    wr(16'h00A8, 8'hAB);
+    rd_is(16'h00A8, 8'h0B, "A8 A16 a8=0B");
+    rd_is(16'h00AA, 8'h00, "A8 A16 aa=00");
+    rd_is(16'h00AC, 8'h0F, "A8 A16 ac=0F");
+    rd_is(16'h00AE, 8'h0F, "A8 A16 ae=0F");
+    wr(16'h006A, 8'h01); wr(16'h006A, 8'h07); wr(16'h006A, 8'h21); wr(16'h006A, 8'h06);
+    rd_is(16'h00A8, 8'hFF, "A8 A256 was=FF");
+    wr(16'h00A8, 8'hAB);
+    rd_is(16'h00A8, 8'hAB, "A8 A256 a8=AB");
+    wr(16'h006A, 8'h07); wr(16'h006A, 8'h20); wr(16'h006A, 8'h06);
+    rd_is(16'h00A8, 8'h0B, "A8 A16_AFTER was=0B");
+    wr(16'h00A8, 8'hAB);
+    rd_is(16'h00A8, 8'h0B, "A8 A16_AFTER a8=0B");
+    rd_is(16'h00AA, 8'h00, "A8 A16_AFTER aa=00");
+    rd_is(16'h00AC, 8'h0F, "A8 A16_AFTER ac=0F");
+    rd_is(16'h00AE, 8'h0F, "A8 A16_AFTER ae=0F");
 
     // ==== VERDICT ====
     $display("NOTE gdc_port_reads: %0d cases, %0d mismatched, sim %0t", cases, errors, $time);

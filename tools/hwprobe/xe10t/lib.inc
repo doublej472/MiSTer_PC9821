@@ -293,7 +293,8 @@ artic_lo:                               /* BX = coherent low word; clobbers AX, 
     ret
 
 /* artic_sync: wait for the next ARTIC edge (the low byte changes), return EAX = the
- * counter just after it. The ARTIC is the deadline source itself, so this one loop is
+ * counter just after it: artic_read samples it a few I/O cycles after the edge (a fixed lag
+ * under cli, part of a window's fixed part O, not jitter). The ARTIC is the deadline source itself, so this one loop is
  * bounded by an iteration count (65535 reads, > 50 ms) and sets [artic_dead] on expiry. */
 artic_sync:
     push    cx
@@ -948,7 +949,18 @@ run_case:
     mov     si, offset rs_nobuf
     call    skip_line
     jmp     rc_out
-1:  cmp     byte ptr [rm_on], 0         /* the section asked for a ROW line per case */
+1:
+    .ifdef HV2
+    test    ax, CF_BIG                  /* the 128 KiB fallback buffer is too small */
+    jz      15f
+    cmp     word ptr [buf_paras], 0x4000
+    jae     15f
+    mov     si, offset rs_buf256
+    call    skip_line
+    jmp     rc_out
+15:
+    .endif
+    cmp     byte ptr [rm_on], 0         /* the section asked for a ROW line per case */
     je      11f
     push    si
     mov     ax, word ptr [rm_port]

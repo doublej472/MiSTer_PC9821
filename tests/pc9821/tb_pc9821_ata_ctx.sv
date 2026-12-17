@@ -167,6 +167,8 @@ module tb_pc9821_ata_ctx;
     snap;
     expect_field(ALB_DIG0, 8, 32'h00123456, "block error: the LBA that failed");
     expect_field(ASE_DIG0, 4, 32'h0404, "block error: {sector_count, error_reg=ABRT}");
+    if (dbg_cmd[3:0] !== 4'd1)
+      $fatal(1, "TB_PC9821_ATA_CTX: block error: abort reason %0d in the ATA word, want 1 (block engine error)", dbg_cmd[3:0]);
 
     // ==== VERDICT ====
     $display("TB_PC9821_ATA_CTX: PASS");

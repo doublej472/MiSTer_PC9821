@@ -1,0 +1,205 @@
+XUNI on the Xe10: the unified session, each step against the core's run of the same binaries
+==========================================================================================
+
+Image sha256 574c6955 (mkauto.py --unified), run sheet tools/hwprobe/xe10t/README.md "The unified
+session (XUNI)". All 21 steps ran (RUNLOG: step 21 FDC2M "HUNG? (no end stamp)" is the power-off
+after its DONE line; step 9's long B..E span is the stop-recorder prompt). The core side is
+docs/probes/core/XUNI-CORE-6fe99a325s10-*.TXT (pc9821 6fe99a325, seed 10, steps 1-19; FDC2M not
+run). The -86 board fitted was B1 (the owner's recollection), and the levels agree: VSTEP's
+A0 -> A8 PCM step reads -15.554 dB, B1's -15.558 (PCMVOL-steps-XE10.txt; the second board,
+PCMVOL-steps-XE10-board2.txt, reads -14.912). The core is judged against real-board behaviour:
+it carries the two boards' mean (-15.235), within the boards' spread; the other rows below
+(stop, mute, under-run, onset, ramps, roll-off) have no second-board capture, and nothing in them
+is expected to be board-specific.
+
+Text rows: xe10t_decode.py on each pair (its BOOTRD, KBDR, XPBANK, XPMBPH analysers, and the
+ONSET/PSTOP/VSTEP/HF1/LF schedules and read-backs); PCMOVF1/PCMOVF2/PCMST are pcm86ovf_decode.py.
+
+Line out: recorded at 192 kHz, 32-bit integer, stereo, 2058 s (not committed; sha256 8b6ed5a7).
+xauto_audio.py --scan finds the ten markers (B/E for id 40-44, two copies each; recorder -256 to
+-281 ppm). The Xe10 numbers below are tools/hwprobe/xe10t/xuni_audio.py on that recording and
+the committed XUNI-XE10 captures. The core's rows are its HDMI recording of the same steps (48 kHz
+16-bit, not kept; recorder +3 to +30 ppm), measured by that tool's first version: its ONSET at
+4.13 kHz and its DC step levels carry the biases noted at those rows.
+
+
+1. Text rows, Xe10 against core
+-------------------------------
+
+row                Xe10                                  core 6fe99a325s10                     todo item / verdict
+BOOTC R1 (cold)    a460=40 a466=41 a468=08 a46a=B0       a468=00 a46a=B2 p430=41               todo/audio/pcm86-reset-values.md:
+                   p430=40 p435=00 p432=00 f0=89                                               ANSWERED. Power-up is 0xA468 = 08,
+BOOTC R1 writes    A46A <- 32 reads B2; A468 <- 00 reads 00 (passes 2-4 keep 00/B2), as core     0xA46A = B0 (a stored 30/38), not
+BOOTW R1 (0xF0     a468=08 a46a=B0 again                 00/B2                                 written by the BIOS (PCMST STATE
+ reset, RBOOT)                                                                                  after DOS reads 08/B0 too); the
+                                                                                                0xF0 software reset restores it.
+XPIDE AUX          p430=40,40 p435=00,00                 p430=41,41                            todo/capture-pending/ide-0430-bit0.md:
+XPBANK             0x0430 = 40 after 0x0432 <- 00 and 01; 41 in every row                      ANSWERED: bit 0 reads 0 cold, after
+                   flip-flop rows otherwise as core                                             either bank and after DOS; it does
+                                                                                                not follow the bank. Core reads 41.
+XPMBPH             after a 0x0411 write (63 then 00, and 00 rewritten) the 0x0413 index-00     todo/capture-pending/port-0413-
+                   sequence restarts: post = 13,53,93,D3 in every row; the core continues       phase-restart.md: ANSWERED, core differs.
+                   where it stopped
+MEMRW              0x79=10 0xF9=1E; 00-09 = 10 10 20 20 20 20 7E 7E 10 10;                      todo/capture-pending/memsw-0x79-
+                   80-89 = 0E 1E 1E 1E 1E 1E 00 00 0E 1E; FF=00                                 ram-size.md: an indexed register
+                   core: 0x79=1E, every other index 00                                          file of 20 cells; 0x79 aliases 0x09
+                                                                                                and 0xF9 aliases 0x89 (index bits 6:4
+                                                                                                not decoded). The 1E the core serves
+                                                                                                at 0x79 belongs at 0x89/0xF9; 0x79
+                                                                                                reads 10. A second RAM size is still
+                                                                                                unmeasured.
+R461               rb = value | 1 (00 -> 01, 02 -> 03), as the core                            todo/capture-pending/port-0461-window.md:
+                                                                                                the read-back rows match (MAME's &FE
+                                                                                                contradicted); the page rows above 9
+                                                                                                (RISKY /461) are still owed.
+IDEKI DG0          INTRQ raised (DG_0I ent=1, eat=02.01.50), st=50 err=01, as the core          todo/capture-pending/ata-execute-
+                   BSY (0x064E D0) about 208 polls on the first trial, 3-15 later; core 1-3    diagnostic.md: the DG0 interrupt
+                                                                                                answer matches (the ATA-3 text is
+                                                                                                contradicted); the device-1 (DG1)
+                                                                                                case still decides the ATAPI model.
+IDEKI GEO          unchanged, fix91=00, as the core
+GDCM TCR/TWR/A8    identical to the core and to XAUTO2-XE10's earlier capture                   todo/capture-pending/grcg-tcr-read.md:
+                   (the 0x7C = C0/D0/E0/40 extension rows were not in this run)                the re-measure holds; extension open.
+GDCM CSRR d        24 03 00 FF FF                        24 03 00 00 00                        a divergence: the bytes past the
+                                                                                                cursor address read FF on the Xe10.
+GDCM timing        command write cost 2.2-2.5x the core's (CSRR wr 31 vs 13, PRAM16 55 vs 25,  I/O timing (todo/capture-pending/
+                   SYNC 36 vs 16 ticks); LPEN/IDLE/TRACE status bits differ (a known area)     xe10-io-timing-egc.md's family)
+KBDR               erratic: 0x9C answers FA, FC or FF, one ap read 71; several rows n=0;       todo/capture-pending/keyboard-
+                   P--/P00 1D, then 9D,1D at about 498 ms, then nothing in 4 s; P70 bytes      typematic.md: INCONCLUSIVE (the 500 ms
+                   0.85 ms apart. Core: repeat at 500 ms then every 50 ms; 0x70 one make/break  delay agrees; rate and 0x70 need a
+                                                                                                re-run with paced commands).
+FDC2M              every row st3=FF msr_end=00 cc=-, motor on and off; STATE p00CC=64          todo/capture-pending/port-0cc-rdy.md:
+                   p0090=FF p00C8=80 p00CA=80: SENSE DRIVE STATUS never completed on the        INCONCLUSIVE (probe fault; no core run).
+                   640K controller
+PCMOVF FILL        first_full=32769, first_notempty=1, 2.04 us per byte write cost             todo/audio/pcm86-status.md (b)/(c)
+                   (core 32768, 1, 0.62 us)
+PCMOVF PLAY        MORE: holds past 32768 (32769-32773)                  core 32765-32768
+PCMOVF IRQX        8/14 (v=7F, FE) and 4/10 (v=FF) rows as the core: the known divergences
+PCMST LATG         E0 n=32768 full: 0-180 ns; E0 n=32769 bit 5: 0-180 ns; E0 rate 6 n=32768:   todo/audio/pcm86-status.md (a):
+                   0-180 ns; E0 n=1 not-empty: 180-420 ns; B0 n=32768 full: 420-600 ns;        MEASURED. The lag is a format-
+                   E0 n=32767: immediate. Core build predates STAT_LAG: immediate everywhere;  dependent 0-600 ns; the core's
+                   the current core's STAT_LAG is 1.2 us                                       1.2 us is too long.
+PCMST B5           no action (stop, start, flag clear, format, volume, 0xA460) and no drain    todo/audio/pcm86-status.md (d):
+                   clears bit 5; only a FIFO reset does. As the core                           SETTLED, the core matches.
+
+
+2. Line out (steps 5-9, markers 40-44)
+--------------------------------------
+
+ONSET: the PCM's onset after the FM key-on written next to it (50 % of the plateau of each tone's
+demodulated envelope; a window of whole periods of the two tones' offset nearest 4 ms at 44.1 kHz
+and 12 ms at 4.13 kHz; two rows each)
+                       Xe10            core
+  ON0 (44.1 kHz)       1.26, 1.26 ms   0.94, 0.94 ms
+  ON7 (4.13 kHz)       11.37, 11.58 ms 5.73, 5.75 ms (first version: its plain 4 ms FM window
+                                       passed the PCM tone 182 Hz away and read the FM onset
+                                       about 1 ms late, as it did on the Xe10's 11.09, 11.42 ms)
+  At 4.13 kHz the Xe10's PCM sounds 5.6-5.8 ms (23-24 frames) later than the core's figure
+  against the same FM note, down to about 4.6 ms (19 frames) if the core's FM onset was read as
+  late as the Xe10's was; at 44.1 kHz about 0.3 ms (about 14 frames). Either way a start latency
+  of about 14-24 output frames, which the core does not have.
+
+PSTOP: a DC stream (+0x4000 both channels) and, at 3.0 s (m2), a stop, a mute or an under-run.
+The onset step decays through the output's coupling, so at m2 only a change to the DAC's output
+shows as a step.
+                       Xe10                                core
+  onset step           -18.7 dBFS, tau 5.2 ms              -15.3 dBFS, tau 7.8-8.0 ms
+  PDCST (A468 <- 00)   step back to zero, -0.65 dB re the  the same, -0.2 dB, 0.81 ms
+                       onset, 1.39 ms after the write,
+                       10-90 % in 0.04 ms (a step)
+  PDCMU (A46A <- 31    rb=B0: the write did not take; no   rb=B1, output muted at once
+   while playing)      step at m2 (-52.6 dB re onset)      (a step to zero, 0.88 ms)
+  PDCUN (feed stops,   no step at the empty point (-52.3   a step to zero 186.7 ms after m2
+   under-run)          dB re onset): the DAC holds the      (the FIFO empty): the core zeroes
+                       last sample                          on an under-run
+
+VSTEP: 0xA466 stepped under a sustained tone at 1, 2, 3 s (A0 -> A4 -> A8 -> A0 for the PCM,
+select 101; 04, 08, 00 for FM, select 000)
+                       Xe10                                 core
+  VS101 PCM 689 Hz     -5.416, -10.138, +15.554 dB          -5.280, -9.954, +15.235 dB
+                       10-90 % 3.00, 2.33, 2.59 ms          1.27, 1.29, 1.25 ms
+  VS000 FM 440 Hz      -5.367, -10.239, +15.606 dB          -5.280, -9.954, +15.234 dB
+                       10-90 % 3.57, 2.77, 3.33 ms          1.50, 2.02, 2.00 ms
+  The steps match B1 (PCMVOL: A8 -15.558 dB; board 2 -14.912); the core's two-board mean sits
+  between them, so the level is not a divergence.
+  On the Xe10 each change takes 1-2 ms longer than the one-period demodulation window gives the
+  core's instant step: a short ramp (or zero-cross timing) in the volume path. VS101's read-back
+  0xA466 is 01,00,01 on the Xe10 and 81,81,81 on the core (the core's FIFO full at the read: its
+  faster writes filled it).
+
+HF1: levels re the REF row (FM 440 Hz); h2/h3 = 2nd/3rd harmonic in dBc
+                       Xe10                                core
+  P1 (33.075 kHz)      0.5k +15.29  2.1k +15.25            +15.31  +15.26
+                       8.3k +14.58 10.3k +14.13            +14.21  +13.43
+                       12.4k +13.51 13.4k +13.11           +12.25  +11.47
+                       14.5k +12.65                        +10.52
+  P0 (44.1 kHz)        2.1k +15.26  2.8k +15.22            +15.26  +15.21
+                       4.1k +15.13  6.2k +14.91            +15.07  +14.74
+                       8.3k +14.59                         +14.02
+  The Xe10 rolls off as a zero-order hold alone (rate 1 at 14.5 kHz: -2.64 dB, sinc -2.93 dB;
+  rate 0 at 8.3 kHz: -0.70 dB). The core droops more: -4.79 dB at 14.5 kHz (rate 1), -1.24 dB at
+  8.3 kHz (rate 0). Rate-1 images (33075 -/+ f, 2 x 33075 -/+ f): below -112 dBc on the Xe10 at
+  every stride; the Xe10's output carries no image of the 33 kHz rate. The core's 48 kHz
+  recording sees only 33075 - f below 24 kHz: -96 to -103 dBc. A component at 30 kHz - f grows
+  with f on both: Xe10 -139 dBc at 0.5 kHz to -87 dBc at 14.5 kHz, core -120 to -63 dBc.
+  PCM h2 -43 dBc at 0.5 kHz falling to -50 dBc at 14.5 kHz, at both rates, on the Xe10 (h3 -66 to
+  -87); the core's < -110.
+  FM 2-8 kHz: levels equal on both (-0.01 ... -0.61 dB; core -0.02 ... -0.62), h2 -60 to -62 dBc
+  on the Xe10, -82 to -99 on the core. SSG 2.0-7.8 kHz: -9.64 dB re REF on both, h3 the square
+  wave's -9.6 dBc up to 4 kHz; above that the core's h3 falls faster (ST021 17.8 kHz -15.9 against
+  -11.5; ST016 23.4 kHz -38.8 against -14.2, at the core recording's Nyquist). The PCM's -43 dBc
+  h2 plays 15 dB above the FM rows, so whether it is the -86 DAC or the line stage at that level
+  is not separated by this step.
+
+LF: FM channel 1 at block 0/1 against the REF row
+                       2 Hz    5 Hz    10 Hz   20 Hz   50 Hz   100 Hz
+  Xe10                 -37.05  -16.09  -7.33   -2.74   -0.57   -0.16 dB
+  core                 -20.03  -10.45  -5.20   -1.95   -0.37   -0.09 dB
+  The core fits two first-order high-pass poles at 14.9 and 1.8 Hz (0.01 dB rms): the core models
+  no coupling, so this is the MiSTer audio output path. The Xe10 is steeper than second order
+  between 2 and 5 Hz (21 dB in 1.3 octaves); the best two-pole fit (13.6, 13.7 Hz) misses by
+  1.9 dB rms.
+  DC steps (the 1/e decay of the step at on):
+                       Xe10                                core
+  SDC (SSG vol 15,     -34.3 dBFS, tau 4.7 ms (33.9 Hz)    -30.7 dBFS, tau 5.9 ms (26.9 Hz)
+   tone/noise off)
+  PDCON (PCM +0x4000)  -19.3 dBFS, tau 5.4 ms (29.3 Hz)    -15.7 dBFS, tau 8.1 ms (19.6 Hz)
+  (each step's peak divided by the 1 ms average's loss at an exponential's peak, tau/w (1 -
+  exp(-w/tau)); the core's from its first-version -31.4 and -16.2 dBFS by the same factor)
+  PSTOP onset step     tau 5.2 ms                          tau 7.8-8.0 ms
+  The Xe10's PCM and SSG DC paths decay with time constants about 5 ms (a 30 Hz first-order
+  corner); FM's sweep reads -3 dB near 15-20 Hz. The difference between the step and sweep fits is
+  a path with more than one pole (the steep 2-5 Hz slope), not resolved by one step per source.
+
+
+3. What each row implies for the core (ranked; no RTL in this run)
+------------------------------------------------------------------
+
+1. 0xA468/0xA46A reset to 08/B0 (dactrl 30), on power-up and on the 0xF0 software reset
+   (BOOTC, BOOTW). The 0xA468 bit 3 at reset is set: a later 0->1 edge test must not see a
+   spurious edge.
+2. 0x0413 index-00 phase cleared by any 0x0411 write (XPMBPH).
+3. 0x0430 reads 40 (XPIDE, XPBANK; pc9821_ata.sv).
+4. -86 under-run holds the last sample instead of zeroing (PSTOP PDCUN).
+5. A 0xA46A write while playing (0xA468 bit 7 set) is not taken: reads back unchanged and does not
+   mute (PSTOP PDCMU rb=B0, no step). The core's mute path stays for writes made while stopped
+   (XAUTO2-XE10-AUDFMT F11, rb=91 silent).
+6. STAT_LAG shortened to the measured 0-600 ns (PCMST LATG), at most 600 ns, per flag if wanted
+   (full 0-180 ns at E0, 420-600 ns at B0; not-empty 180-420 ns).
+7. 0x0530/0x0531: a 20-cell table indexed by bits 7 and 3:0 (0x79 = 0x09, 0xF9 = 0x89), the RAM
+   size at 0x89 (1E at 32 MiB), 0x79 reading 10 at that size (MEMRW). Which cells scale with RAM
+   needs the second size.
+8. PCM start latency in output frames (ONSET: about 14-24 frames at 44.1 and 4.13 kHz), a
+   guest-audible timing: raised as a latency question to the maintainer, not decided here.
+9. Line-out shaping, all optional and raised: the volume change ramp (VSTEP, 1-2 ms); the rate-1
+   droop (the core's extra 0.6-2.1 dB at 8-14.5 kHz is its own filter, not the board's); the
+   coupling corners (Xe10 ~30 Hz for the PCM and SSG steps against the core's MiSTer path); the
+   PCM's -43 dBc second harmonic (not modelled; source not separated).
+10. GDC: CSRR's two bytes past the address read FF (GDCM).
+11. ATA EXECUTE DEVICE DIAGNOSTIC: the Xe10's BSY lasts about 208 polls on a first diagnostic and
+    3-15 after; the core is ready in 1-3 (IDEKI).
+
+Not settled by this run: KBDR (the Xe10's answers are erratic; XE10G /KBDR paces the reads and
+resends, for a re-run), FDC2M (SENSE DRIVE STATUS never completed in 640K mode; XE10G /M640
+resets through 0xCC first, for a re-run), the GRCG extension
+rows, the 0x0461 page rows, a second RAM size for MEMRW, and the ATAPI device-1 diagnostic.

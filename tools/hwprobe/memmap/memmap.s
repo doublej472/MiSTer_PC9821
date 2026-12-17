@@ -28,7 +28,9 @@
  *                 0xFFFFF0 vs 0x0FFFF0, 0xFFF00000, 0xFFF7FFFC, 0xFFFFFFF0 vs 0x0FFFF0.
  *              P3 (WRITES; only with NO XMS driver) the hole test: 0xF80000 is read, written
  *                 with its complement, read back, and restored - RAM keeps the write, the hole
- *                 does not.
+ *                 does not. A WBINVD comes before each read-back: with the cache on and the
+ *                 address cacheable, the 486 L1 (allocate on read, write-through update on a
+ *                 hit) would otherwise return the written value from a hole.
  *              P4 (WRITES; only with NO XMS driver) the RAM-top / alias scan: the dword at
  *                 N MiB + 0x100 for N = 1..127 is saved, then each is written with a
  *                 signature 0x5A5A0000+N in ascending order, then all are read back and
@@ -439,10 +441,12 @@ sec_phys:
     not     eax
     mov     [p_wrote], eax
     mov     fs:[esi], eax
+    wbinvd                              /* the read-back comes from the bus, not the L1 */
     mov     eax, fs:[esi]
     mov     [p_back], eax
     mov     eax, [p_before]
     mov     fs:[esi], eax
+    wbinvd
     mov     eax, fs:[esi]
     mov     [p_rest], eax
     sti

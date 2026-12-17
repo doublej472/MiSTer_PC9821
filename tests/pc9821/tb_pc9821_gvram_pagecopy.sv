@@ -2,7 +2,7 @@
 `include "z486_pc98_preset.svh"
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_GVRAM_PAGECOPY: Farland Story's page-to-page map copy END TO END on the REAL z486 running the guest's own instruction bytes (FSMAIN.EXE @0x5C7) through the REAL pc9821_memory_map window decode into the REAL pc9821_gvram client, so the 0xA6 access-page write reaching the window decode is tested on the operand forms the CPU really presents: both pages and all four planes are pre-filled with a pattern that is a pure function of (byte offset, plane, page), the destination page must then hold the SOURCE page's pattern at the offsets the routine's own arithmetic computes (the first 200 words from dst, then 160 more from dst + 5 rows) and the source page must stay byte-identical to its own pattern - so a wrong page on either leg, a wrong plane window (the routine walks 0xA800/0xB000/0xB800/0xE000 and one failing iteration leaves one plane stale), a dropped store or a byte-enable fault each changes the bytes that must match.
+// TB_PC9821_GVRAM_PAGECOPY: Farland Story's page-to-page map copy END TO END on the REAL z486 running the guest's own instruction bytes (FSMAIN.EXE @0x5C7) through the REAL pc9821_memory_map window decode into the REAL pc9821_gvram client, so the 0xA6 access-page write reaching the window decode is tested on the operand forms the CPU really presents: both pages and all four planes are pre-filled with a pattern that is a pure function of (byte offset, plane, page), the destination page must then hold the SOURCE page's pattern at the offsets the routine's own arithmetic computes (the first 200 words from dst, then 160 more from dst + 5 rows) and the source page must stay byte-identical to its own pattern at every offset either leg writes - so a wrong page on either leg, a wrong plane window (the routine walks 0xA800/0xB000/0xB800/0xE000 and one failing iteration leaves one plane stale), a dropped store or a byte-enable fault each changes the bytes that must match.
 // REAL z486 executing the guest's own instruction bytes (FSMAIN.EXE @0x5C7, verified against
 // the binary with the routine's own outer plane loop), through the REAL pc9821_memory_map
 // window decode into the REAL pc9821_gvram client, so the seam under test is the one the
@@ -279,6 +279,8 @@ module tb_pc9821_gvram_pagecopy;
       .intr(1'b0),
       .nmi(1'b0),
       .inta(z_inta),
+      .x87_ferr(),
+      .x87_ignne(1'b0),
       .snoop_addr(32'h0),
       .snoop_valid(1'b0),
       .cache_flush(1'b0),
@@ -293,6 +295,10 @@ module tb_pc9821_gvram_pagecopy;
       .dbg_pe(),
       .dbg_vm(),
       .dbg_x87_state(),
+      .hw_dbg_sel(5'd0), .hw_dbg_data(),
+      .hw_dbg_issue_valid(), .hw_dbg_issue_eip(), .hw_dbg_issue_cs(), .hw_dbg_uip(),
+      .hw_dbg_event_valid(), .hw_dbg_event_vector(), .hw_dbg_exc_valid(), .hw_dbg_exc_vector(),
+      .hw_dbg_halted(), .hw_dbg_fetch_valid(), .hw_dbg_fetch_eip(),
       .triple_fault_reset()
   );
 
@@ -2451,45 +2457,19 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     end
   endtask
 
-  z486_pkg::seg_desc_t cs_desc;
-  z486_pkg::seg_desc_t es_desc;
-
+  // Real-mode reset: CS = F000h with base FFFF0000h, EIP = FFF0h (Intel486
+  // Programmer's Reference Manual 1992, section 10.1, Table 10-1); the bench
+  // RAM aliases the vector to 0xFFFF0, where a stub loads ES and jumps to the
+  // program: mov ax,A800h / mov es,ax / jmp far PROG_SEG:0000.
   task automatic core_reset;
     begin
       reset_n_sys = 1'b0;
-      #30;
-
-      cs_desc = z486_pkg::seg_desc_real_mode_code(PROG_SEG);
-      force cpu.seg_unit.seg_init_cs = cs_desc;
-      es_desc = z486_pkg::seg_desc_real_mode(16'hA800);
-      force cpu.seg_unit.seg_init_es = es_desc;
-      force cpu.seg_unit.seg_init_ds = z486_pkg::seg_desc_real_mode(16'h0000);
-      force cpu.seg_unit.seg_init_ss = z486_pkg::seg_desc_real_mode(16'h0000);
-      force cpu.seg_unit.seg_init_fs = z486_pkg::seg_desc_real_mode(16'h0000);
-      force cpu.seg_unit.seg_init_gs = z486_pkg::seg_desc_real_mode(16'h0000);
-      force cpu.CR0 = 32'h0;
-      force cpu.CS  = PROG_SEG;
-      force cpu.DS  = 16'h0000;
-      force cpu.ES  = 16'hA800;
-      force cpu.SS  = 16'h0000;
-      force cpu.EIP = 32'd0;
-      force cpu.prefetch_inst.pf_fetch_addr = PROG_BASE;
-
-      #50;
+      mem[32'h000F_FFF0] = 8'hB8; mem[32'h000F_FFF1] = 8'h00; mem[32'h000F_FFF2] = 8'hA8;
+      mem[32'h000F_FFF3] = 8'h8E; mem[32'h000F_FFF4] = 8'hC0;
+      mem[32'h000F_FFF5] = 8'hEA; mem[32'h000F_FFF6] = 8'h00; mem[32'h000F_FFF7] = 8'h00;
+      mem[32'h000F_FFF8] = PROG_SEG[7:0]; mem[32'h000F_FFF9] = PROG_SEG[15:8];
+      #80;
       reset_n_sys = 1'b1;
-      release cpu.CR0;
-      release cpu.CS;
-      release cpu.DS;
-      release cpu.ES;
-      release cpu.SS;
-      release cpu.EIP;
-      release cpu.prefetch_inst.pf_fetch_addr;
-      release cpu.seg_unit.seg_init_cs;
-      release cpu.seg_unit.seg_init_ds;
-      release cpu.seg_unit.seg_init_es;
-      release cpu.seg_unit.seg_init_ss;
-      release cpu.seg_unit.seg_init_fs;
-      release cpu.seg_unit.seg_init_gs;
     end
   endtask
 
@@ -2497,30 +2477,27 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
     integer c;
     begin
       c = 0;
-      while (c < 400000 && !cpu.stall_wio) begin
+      while (c < 400000 && !cpu.halted) begin
         @(posedge clk);
         c = c + 1;
       end
       if (c >= 400000) begin
         $display("PC98 GRCG CPU FAIL: %0s timeout (halted=%b) cs=%04x eip=%08x",
-                 name, cpu.stall_wio, cpu.CS, cpu.EIP);
+                 name, cpu.halted, cpu.CS, cpu.EIP);
         $display("   DIAGNOSTIC: %0d window stores, %0d window READS, %0d I/O writes, gstate=%0d",
                  n_stores, n_gvreads, n_iow, dut.u_arb.gstate);
         $display("   DIAGNOSTIC: GRCG mode=0x%02x, access_page=%b, done=%b",
                  dut.u_grcg.mode, access_page, done);
         dump_ring(60);
-        $display("   DIAGNOSTIC z486: stall=%b stall_mem=%b stall_wio=%b mem_servicing=%b halted=%b",
-                 cpu.stall, cpu.stall_mem, cpu.stall_wio, cpu.mem_servicing, cpu.halted);
-        $display("   DIAGNOSTIC z486: uc=%03x uaddr=%03x uc_active=%b uc_exec=%b payload_ready=%b exw=%b",
-                 cpu.uc_addr, cpu.uaddr, cpu.uc_active, cpu.uc_exec,
-                 cpu.d2_payload_ready, cpu.d2_ea_split_wait);
-        $display("   DIAGNOSTIC z486: d1dir=%b valid=%b decq_empty=%b",
-                 cpu.d1_issue_direct, cpu.vipt_load_ex_r.valid, cpu.decq_empty);
+        $display("   DIAGNOSTIC z486: ex_state=%0d halted=%b ibuf=%0d dreq=%b/%b/%b ireq=%b/%b",
+                 cpu.ex_state, cpu.halted, cpu.ibuf_count, cpu.dcache_req_valid,
+                 cpu.dcache_req_accepted, cpu.dcache_req_complete,
+                 cpu.icache_req_valid, cpu.icache_req_complete);
         $fatal(1);
       end
       $display("PHASE_CYCLES %0s: %0d", name, c);
       c = 0;
-      while (c < 4000 && !cpu.memory_inst.dcache_stores_drained) begin
+      while (c < 4000 && !cpu.dcache_stores_drained) begin
         @(posedge clk);
         c = c + 1;
       end
@@ -2543,7 +2520,7 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
   always @(posedge clk) begin
     rb_addr[rb_i] = {z_addr, 2'b00};
     rb_info[rb_i] = {z_valid, z_write, z_ready, z_resp_valid, gv_sel_z,
-                     dut.u_arb.gstate[2:0], cpu.stall_wio, io_sel};
+                     dut.u_arb.gstate[2:0], cpu.halted, io_sel};
     rb_eip[rb_i]  = cpu.EIP;
     rb_cs[rb_i]   = cpu.CS;
     rb_i = (rb_i + 1) % RING;
@@ -2551,17 +2528,17 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
   // still coming, so dump at the FIRST long window of it and not at the timeout.
   integer  hung_cycles = 0;
   always @(posedge clk) begin
-    if (cpu.mem_servicing === 1'b1 && z_valid === 1'b0) begin
+    if (cpu.dcache_req_valid === 1'b1 && cpu.dcache_req_complete === 1'b0 && z_valid === 1'b0) begin
       hung_cycles = hung_cycles + 1;
       if (hung_cycles == 100) begin
-        $display("== TRIP: mem_servicing with NO bus request for 100 cycles ==");
+        $display("== TRIP: a data request pending with NO bus request for 100 cycles ==");
         dump_ring(140);
         $display("   DIAGNOSTIC arb: gstate=%0d m_mode=%b accept_ok=%b cc_valid=%b cc_lane_many=%b w_first_lane=%0d c_many=%b c_write_q=%b cpu_valid_in=%b",
                  dut.u_arb.gstate, dut.u_arb.m_mode, dut.u_arb.accept_ok, dut.u_arb.cc_valid,
                  dut.u_arb.cc_lane_many, dut.u_arb.w_first_lane, dut.u_arb.c_many,
                  dut.u_arb.c_write_q, dut.u_arb.cpu_valid);
-        $display("   DIAGNOSTIC z486: stall=%b stall_mem=%b mem_servicing=%b uc=%03x uaddr=%03x",
-                 cpu.stall, cpu.stall_mem, cpu.mem_servicing, cpu.uc_addr, cpu.uaddr);
+        $display("   DIAGNOSTIC z486: ex_state=%0d dreq=%b/%b/%b",
+                 cpu.ex_state, cpu.dcache_req_valid, cpu.dcache_req_accepted, cpu.dcache_req_complete);
         $fatal(1, "TB_PC9821_GVRAM_PAGECOPY: TRIP (the read handshake never completed)");
       end
     end else begin
@@ -2740,13 +2717,13 @@ mem[PROG_BASE+16'h0000] = 8'hB8;
         3'd2: win = WIN_G;
         default: win = WIN_E;
       endcase
-      for (d = 0; d < 100; d = d + 1) begin
+      for (d = 0; d < 180; d = d + 1) begin
         bench_load(win + DST + 4*d, got);
         want = want4(DST + 4*d, pl);
         if (got !== want) begin
           fail($sformatf("plane %0d: SOURCE page 1 was MODIFIED at 0x%04X (%08x, want %08x) - a write landed on the wrong page",
                          pl, DST + 4*d, got, want));
-          d = 100;
+          d = 180;
         end
       end
     end

@@ -7,7 +7,7 @@
 `default_nettype none
 
 module tb_pc9821_fdd_write_hps;
-  // Expected values: NP2kai FDC_WriteData/success7 (io/fdc.c:427-485, :120-158: R == EOT -> R = 1, C + 1); raw sector offset fdd_write_xdf (diskimage/fd/fdd_xdf.c:405-410).
+  // Expected values: NP2kai FDC_WriteData/success7 (io/fdc.c:427-485, :120-155: R == EOT -> R = 1, C + 1); raw sector offset fdd_write_xdf (diskimage/fd/fdd_xdf.c:405-410).
 
   reg clk = 0;
   always #5 clk = ~clk;
@@ -67,7 +67,7 @@ module tb_pc9821_fdd_write_hps;
 
   pc9821_dmac u_dma (
     .clk(clk), .reset(reset),
-    .sel(dsel), .write(dwrite), .idx(didx), .din(ddin), .dout(), .dout_comb(),
+    .sel(dsel), .write(dwrite), .idx(didx), .din(ddin), .dout_comb(),
     .dev_drq({1'b0, fdc_drq, 2'b00}), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(fdc_dma_out),
     .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),

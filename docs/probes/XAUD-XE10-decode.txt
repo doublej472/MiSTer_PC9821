@@ -1,0 +1,150 @@
+# xauto_audio.py --env docs/probes/XAUTO2-XE10-AUDENV-ssgsteps.txt <recording> XAUD-XE10-{FRESH1,FRESH2,SSGLAW,A460,HF,HEADRM1}.TXT, then --text XAUD-XE10-PRESC.TXT
+# recording: board 1, -86 LINE OUT, 192000 Hz stereo 32-bit PCM, 1401.3 s, 2152431660 bytes, sha256 c4554fef3b97f05b9ea68adce05a20fd8b0e6e0b5e3d7e97a7c46db29ae0c09f (not committed)
+# docs/probes/XAUD-XE10-FRESH1.TXT: args=/FRESH /MARK=30 /LEAVE /O FRESH1.TXT
+LEAVE a466=A8 r07was=00 r07=38
+# alignment: id 30 at 0:00:34.250, recorder -299 ppm
+FRESH STATE f_st188=03 f_a460=40 f_a466=40 f_a468=08 f_a46a=B0 f_ssg=0000000000000000000000000000FFFF
+FRESH REGS r06=00 r07=00
+FRESH R7 fund=-5.96 band=51.14 (re S7T) S7N_fund=-5.96 S7N_band=51.01 class=tone+noise
+FRESH PAF db=-89.855 (re PA0) PA8=-15.566 floor=-112.03 PA0_spread=0.002 class=mute
+# docs/probes/XAUD-XE10-FRESH2.TXT: args=/FRESH /MARK=31 /O FRESH2.TXT
+# alignment: id 31 at 0:01:08.264, recorder -397 ppm
+FRESH STATE f_st188=03 f_a460=40 f_a466=41 f_a468=08 f_a46a=B0 f_ssg=0000000000000000000000000000FFFF
+FRESH REGS r06=00 r07=00
+FRESH R7 fund=-6.22 band=51.30 (re S7T) S7N_fund=-6.03 S7N_band=51.24 class=tone+noise
+FRESH PAF db=-90.258 (re PA0) PA8=-15.562 floor=-112.09 PA0_spread=0.003 class=mute
+# docs/probes/XAUD-XE10-SSGLAW.TXT: args=/SSGLAW /MARK=32 /O SSGLAW.TXT
+# alignment: id 32 at 0:01:30.482, recorder -281 ppm
+SSGLAW REF n=5 spread=0.001
+SSGLAW A15.1 L=-9.49 R=-9.80 re_ref=-9.643 floor=-93.08
+SSGLAW A14.1 L=-12.05 R=-12.36 re_ref=-12.206 floor=-100.48
+SSGLAW A13.1 L=-15.22 R=-15.54 re_ref=-15.380 floor=-91.23
+SSGLAW A12.1 L=-17.79 R=-18.11 re_ref=-17.949 floor=-96.05
+SSGLAW A11.1 L=-20.90 R=-21.21 re_ref=-21.059 floor=-91.83
+SSGLAW A10.1 L=-23.43 R=-23.74 re_ref=-23.587 floor=-102.79
+SSGLAW A09.1 L=-26.59 R=-26.90 re_ref=-26.748 floor=-92.68
+SSGLAW A08.1 L=-29.14 R=-29.45 re_ref=-29.293 floor=-96.16
+SSGLAW A07.1 L=-32.23 R=-32.54 re_ref=-32.389 floor=-99.28
+SSGLAW A06.1 L=-34.78 R=-35.09 re_ref=-34.931 floor=-94.11
+SSGLAW A05.1 L=-38.11 R=-38.41 re_ref=-38.259 floor=-96.07
+SSGLAW A04.1 L=-40.78 R=-41.10 re_ref=-40.939 floor=-91.37
+SSGLAW A03.1 L=-44.16 R=-44.49 re_ref=-44.325 floor=-94.17
+SSGLAW A02.1 L=-47.28 R=-47.60 re_ref=-47.439 floor=-94.69
+SSGLAW A01.1 L=-52.18 R=-52.49 re_ref=-52.334 floor=-94.64
+SSGLAW A00.1 L=-115.89 R=-97.13 re_ref=-106.508 floor=-90.16
+SSGLAW A00.2 L=-95.28 R=-97.88 re_ref=-96.577 floor=-98.53
+SSGLAW A01.2 L=-52.17 R=-52.51 re_ref=-52.343 floor=-100.90
+SSGLAW A02.2 L=-47.27 R=-47.59 re_ref=-47.429 floor=-90.23
+SSGLAW A03.2 L=-44.18 R=-44.48 re_ref=-44.329 floor=-89.48
+SSGLAW A04.2 L=-40.78 R=-41.07 re_ref=-40.929 floor=-99.29
+SSGLAW A05.2 L=-38.11 R=-38.42 re_ref=-38.261 floor=-90.81
+SSGLAW A06.2 L=-34.77 R=-35.09 re_ref=-34.931 floor=-92.57
+SSGLAW A07.2 L=-32.23 R=-32.55 re_ref=-32.392 floor=-92.18
+SSGLAW A08.2 L=-29.14 R=-29.45 re_ref=-29.294 floor=-95.88
+SSGLAW A09.2 L=-26.60 R=-26.91 re_ref=-26.751 floor=-91.78
+SSGLAW A10.2 L=-23.44 R=-23.75 re_ref=-23.593 floor=-92.78
+SSGLAW A11.2 L=-20.91 R=-21.22 re_ref=-21.064 floor=-93.54
+SSGLAW A12.2 L=-17.80 R=-18.11 re_ref=-17.955 floor=-90.99
+SSGLAW A13.2 L=-15.23 R=-15.54 re_ref=-15.385 floor=-106.45
+SSGLAW A14.2 L=-12.06 R=-12.37 re_ref=-12.212 floor=-91.59
+SSGLAW A15.2 L=-9.49 R=-9.81 re_ref=-9.649 floor=-90.71
+SSGLAW A15.3 L=-9.49 R=-9.81 re_ref=-9.649 floor=-100.47
+SSGLAW B15.1 L=-9.46 R=-9.78 re_ref=-9.620 floor=-98.46
+SSGLAW C15.1 L=-9.47 R=-9.79 re_ref=-9.630 floor=-98.14
+SSGLAW A15.4 L=-9.49 R=-9.81 re_ref=-9.650 floor=-90.43
+SSGLAW B15.2 L=-9.46 R=-9.78 re_ref=-9.620 floor=-99.70
+SSGLAW C15.2 L=-9.48 R=-9.79 re_ref=-9.631 floor=-95.63
+SSGLAW A15.5 L=-9.50 R=-9.81 re_ref=-9.651 floor=-100.89
+SSGLAW B15.3 L=-9.46 R=-9.78 re_ref=-9.620 floor=-91.66
+SSGLAW C15.3 L=-9.48 R=-9.79 re_ref=-9.632 floor=-90.94
+SSGLAW A15.6 L=-9.50 R=-9.81 re_ref=-9.651 floor=-91.90
+SSGLAW A08.3 L=-29.14 R=-29.46 re_ref=-29.302 floor=-97.15
+SSGLAW A02.3 L=-47.27 R=-47.59 re_ref=-47.430 floor=-97.05
+SSGLAW A12.3 L=-17.80 R=-18.11 re_ref=-17.957 floor=-89.85
+SSGLAW A01.3 L=-52.16 R=-52.49 re_ref=-52.321 floor=-81.16
+SSGLAW A04.3 L=-40.72 R=-41.02 re_ref=-40.873 floor=-88.76
+SSGLAW A15 re_ref=-9.649 floor=-93.54 (the law below is dB re A15, mean +- sd of the repeats)
+SSGLAW LAW15 n=6 db=0.000 sd=0.003 margin=83.9 env31=0.000 dev=0.000
+SSGLAW LAW14 n=2 db=-2.560 sd=0.004 margin=81.3 env29=-2.563 dev=0.003
+SSGLAW LAW13 n=2 db=-5.733 sd=0.004 margin=78.2 env27=-5.723 dev=-0.010
+SSGLAW LAW12 n=3 db=-8.305 sd=0.004 margin=75.6 env25=-8.277 dev=-0.028
+SSGLAW LAW11 n=2 db=-11.412 sd=0.004 margin=72.5 env23=-11.380 dev=-0.032
+SSGLAW LAW10 n=2 db=-13.941 sd=0.004 margin=70.0 env21=-13.923 dev=-0.018
+SSGLAW LAW09 n=2 db=-17.101 sd=0.003 margin=66.8 env19=-17.107 dev=0.006
+SSGLAW LAW08 n=3 db=-19.647 sd=0.005 margin=64.2 env17=-19.667 dev=0.019
+SSGLAW LAW07 n=2 db=-22.741 sd=0.003 margin=61.2 env15=-22.763 dev=0.022
+SSGLAW LAW06 n=2 db=-25.282 sd=0.000 margin=58.6 env13=-25.257 dev=-0.025
+SSGLAW LAW05 n=2 db=-28.611 sd=0.001 margin=55.3 env11=-28.577 dev=-0.035
+SSGLAW LAW04 n=3 db=-31.264 sd=0.035 margin=52.6 env09=-31.217 dev=-0.048
+SSGLAW LAW03 n=2 db=-34.678 sd=0.003 margin=49.2 env07=-34.607 dev=-0.071
+SSGLAW LAW02 n=3 db=-37.784 sd=0.005 margin=46.1 env05=-37.777 dev=-0.007
+SSGLAW LAW01 n=3 db=-42.684 sd=0.011 margin=41.2 env03=-42.687 dev=0.003
+SSGLAW LAW00 n=2 db=-91.893 sd=7.022 margin=-8.0 env01=-75.193 dev=-16.700
+SSGLAW BALB n=3 db=0.029 sd=0.000
+SSGLAW BALC n=3 db=0.018 sd=0.001
+SSGLAW ENVLAW worst_dev=0.071 verdict=match
+# docs/probes/XAUD-XE10-A460.TXT: args=/A460 /MARK=33 /O A460.TXT
+# alignment: id 33 at 0:03:00.477, recorder -272 ppm
+A460 A460C.1 rb=- fm=0.00/0.00/0.00 ssg=0.00/-0.00/0.00 pcm=0.00/0.00/0.00
+A460 A460W.1 rb=42,43,40 fm=0.00/0.00/0.00 ssg=-0.00/0.00/0.00 pcm=0.00/0.00/0.00
+A460 A460W.2 rb=42,43,40 fm=-0.00/-0.00/-0.00 ssg=-0.00/-0.00/-0.00 pcm=0.00/0.00/0.00
+A460 A460C.2 rb=- fm=0.00/-0.00/-0.00 ssg=0.00/0.00/0.00 pcm=0.00/0.00/0.00
+A460 A460W.3 rb=42,43,40 fm=0.00/0.00/0.00 ssg=0.00/0.00/0.00 pcm=0.00/0.00/0.00
+A460 A460C.3 rb=- fm=0.00/0.00/0.00 ssg=0.00/0.00/0.00 pcm=0.00/0.00/-0.00
+A460 FM W=0.00/0.00/0.00 C=0.00/0.00/0.00 verdict=02:kept,03:kept,AF:kept
+A460 SSG W=-0.00/-0.00/-0.00 C=0.00/0.00/0.00 verdict=02:kept,03:kept,AF:kept
+A460 PCM W=0.00/0.00/0.00 C=0.00/0.00/0.00 verdict=02:kept,03:kept,AF:kept
+# docs/probes/XAUD-XE10-HF.TXT: args=/HF /MARK=34 /O HF.TXT
+# alignment: id 34 at 0:03:51.476, recorder -282 ppm
+HF FM01K f=1000.4 db=0.000 sd=0.000 n=2 re=FM01K
+HF FM05K f=5000.3 db=-0.123 sd=0.000 n=2 re=FM01K
+HF FM08K f=8003.1 db=-0.387 sd=0.000 n=2 re=FM01K
+HF FM10K f=10000.5 db=-0.690 sd=0.000 n=2 re=FM01K
+HF FM12K f=12004.7 db=-1.139 sd=0.000 n=2 re=FM01K
+HF FM14K f=14005.5 db=-1.769 sd=0.000 n=2 re=FM01K
+HF FM16K f=16006.2 db=-2.610 sd=0.000 n=2 re=FM01K
+HF FM18K f=17996.9 db=-3.671 sd=0.000 n=2 re=FM01K
+HF FM20K f=20001.0 db=-4.957 sd=0.000 n=2 re=FM01K
+HF P0S04 f=689.1 db=-0.000 sd=0.000 n=2 re=P0S04
+HF P0S10 f=2756.2 db=-0.071 sd=0.000 n=2 re=P0S04
+HF P0S40 f=11025.0 db=-1.338 sd=0.001 n=2 re=P0S04
+HF P0S50 f=13781.2 db=-2.308 sd=0.002 n=2 re=P0S04
+HF P0S60 f=16537.5 db=-3.772 sd=0.002 n=2 re=P0S04
+HF P0S68 f=17915.6 db=-4.742 sd=0.003 n=2 re=P0S04
+HF P0S70 f=19293.8 db=-5.895 sd=0.004 n=2 re=P0S04
+HF P4S10 f=689.1 db=0.000 sd=0.000 n=2 re=P0S04 fs=11022.27 f0=688.89 img1-=-90.03@10333 img1+=-95.03@11711
+HF P5S10 f=516.8 db=-0.001 sd=0.000 n=2 re=P0S04 fs=8266.70 f0=516.67 img1-=-88.86@7750 img1+=-94.47@8783 img2-=-105.84@16017 img2+=-105.87@17050
+HF P6S10 f=344.5 db=-0.007 sd=0.000 n=2 re=P0S04 fs=5511.13 f0=344.45 img1-=-88.39@5167 img1+=-93.53@5856 img2-=-105.97@10678 img2+=-103.17@11367 img3-=-114.22@16189 img3+=-117.94@16878
+HF P7S10 f=258.4 db=-0.018 sd=0.000 n=2 re=P0S04 fs=4133.35 f0=258.33 img1-=-88.30@3875 img1+=-93.44@4392 img2-=-104.11@8008 img2+=-103.46@8525 img3-=-116.92@12142 img3+=-118.31@12658 img4-=-97.08@16275 img4+=-98.08@16792
+HF ST284 f=439.4 db=-0.015 sd=0.002 n=2 re=ST125
+HF ST125 f=998.4 db=0.000 sd=0.002 n=2 re=ST125
+HF ST025 f=4992.0 db=0.010 sd=0.002 n=2 re=ST125
+HF ST012 f=10400.0 db=-0.205 sd=0.001 n=2 re=ST125
+HF ST010 f=12480.0 db=-0.466 sd=0.002 n=2 re=ST125
+HF ST009 f=13866.7 db=-0.727 sd=0.001 n=2 re=ST125
+HF ST008 f=15600.0 db=-1.169 sd=0.001 n=2 re=ST125
+HF ST007 f=17828.6 db=-1.937 sd=0.001 n=2 re=ST125
+HF ST006 f=20800.0 db=-3.292 sd=0.001 n=2 re=ST125
+# docs/probes/XAUD-XE10-HEADRM1.TXT: args=/HEADRM /MARK=35 /O HEADRM1.TXT
+# alignment: id 35 at 0:05:56.467, recorder -275 ppm
+HEADRM ALONE pcm_peak_dbfs=-13.16 fm1_peak_dbfs=-28.50 ssg_peak_dbfs=-38.19 pcm_re_fm=15.30
+HEADRM S n=3 peak_dbfs=-38.19 pred_dbfs=-38.19 pred_re_p=-25.03 ssg=0.000 rclip=0.00000 verdict=linear
+HEADRM REF n=3 peak_dbfs=-28.50 pred_dbfs=-28.50 pred_re_p=-15.34 fm=0.000 h3=-65.7 rclip=0.00000 verdict=linear
+HEADRM F2 n=3 peak_dbfs=-22.52 pred_dbfs=-22.48 pred_re_p=-9.32 fm=-0.006 h3=-64.6 rclip=0.00000 verdict=linear
+HEADRM F4 n=3 peak_dbfs=-16.54 pred_dbfs=-16.46 pred_re_p=-3.30 fm=-0.047 h3=-66.0 rclip=0.00000 verdict=linear
+HEADRM P n=3 peak_dbfs=-13.16 pred_dbfs=-13.16 pred_re_p=0.00 pcm=0.000 rclip=0.00000 verdict=linear
+HEADRM F6 n=3 peak_dbfs=-13.08 pred_dbfs=-12.94 pred_re_p=0.22 fm=-0.113 h3=-61.6 rclip=0.00000 verdict=linear
+HEADRM PF1 n=3 peak_dbfs=-11.80 pred_dbfs=-11.79 pred_re_p=1.37 pcm=0.000 fm=-0.002 imd3=-106.2 rclip=0.00000 verdict=linear
+HEADRM PF2 n=3 peak_dbfs=-10.63 pred_dbfs=-10.61 pred_re_p=2.55 pcm=-0.000 fm=-0.010 imd3=-98.8 rclip=0.00000 verdict=linear
+HEADRM PF4 n=3 peak_dbfs=-8.67 pred_dbfs=-8.64 pred_re_p=4.53 pcm=-0.000 fm=-0.041 imd3=-91.0 rclip=0.00000 verdict=linear
+HEADRM PF6 n=3 peak_dbfs=-7.11 pred_dbfs=-7.03 pred_re_p=6.13 pcm=-0.001 fm=-0.107 imd3=-85.2 rclip=0.00000 verdict=linear
+HEADRM PF6S n=3 peak_dbfs=-6.90 pred_dbfs=-6.79 pred_re_p=6.37 pcm=-0.001 fm=-0.106 ssg=-0.013 imd3=-85.0 rclip=0.00000 verdict=linear
+HEADRM CEILING last_linear=PF6S@6.37 first_compressed=none ceiling_re_p=- (pred_re_p: the predicted peak, ceiling_re_p: the highest measured peak of a compressed row, in dB re the PCM alone)
+# docs/probes/XAUD-XE10-PRESC.TXT: args=/PRESC /O PRESC.TXT
+PRESC AF period=1424.0 min=1422 max=1427 tmo=0 ratio=1.0000 div=6.00
+PRESC P2D period=1422.2 min=1420 max=1427 tmo=0 ratio=0.9988 div=5.99
+PRESC P2E period=713.6 min=713 max=715 tmo=0 ratio=0.5011 div=3.01
+PRESC P2F period=476.1 min=475 max=477 tmo=0 ratio=0.3344 div=2.01
+PRESC P2EF period=476.1 min=475 max=478 tmo=0 ratio=0.3344 div=2.01
+PRESC P2FE period=0.0 min=4294967295 max=0 tmo=8 ratio=0.0000 div=0.00
+PRESC END period=0.0 min=4294967295 max=0 tmo=8 ratio=0.0000 div=0.00

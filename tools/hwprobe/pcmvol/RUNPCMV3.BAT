@@ -1,7 +1,7 @@
 @ECHO OFF
 REM PCMVOL3: the PC-9801-86 rhythm's enable, then 0xA466 select 000 and
 REM the other line selects against the rhythm, from the line out (todo
-REM item 298). Writes PCMVOL3.TXT here.
+REM todo/audio/adpcmb-cpu-fed.md). Writes PCMVOL3.TXT here.
 REM Recorder already running on the LINE OUT, level already set (README.TXT).
 REM About 1 minute 50 seconds of sound: 76 segments of 1.4 s each.
 REM The first sound is a 2756 Hz tone (SEG 00, the start marker).

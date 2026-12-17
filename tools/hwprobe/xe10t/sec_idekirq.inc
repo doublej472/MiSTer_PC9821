@@ -433,8 +433,18 @@ nki_setup:
     mov     byte ptr [nki_cmdb], 0xEF
     jmp     8f
 3:  cmp     bl, 8
+    .ifdef LGF
+    jne     31f
+    .else
     jne     8f
+    .endif
     mov     byte ptr [nki_tf+5], 0xB0
+    .ifdef LGF
+    jmp     8f
+31: cmp     bl, 10
+    jne     8f
+    mov     byte ptr [nki_cmdb], 0x90   /* EXECUTE DEVICE DIAGNOSTIC, device 0 selected */
+    .endif
 8:  clc
     ret
 9:  stc
@@ -485,7 +495,11 @@ nki_pass:
     cmp     ah, byte ptr [nki_mmax]
     jbe     2b
     inc     al
+    .ifdef LGF
+    cmp     al, 6
+    .else
     cmp     al, 5
+    .endif
     jb      1b
     ret
 
@@ -634,7 +648,17 @@ sec_ideki:
     test    byte ptr [SECBUF + 85*2], 0x40
     jz      7f
 6:  or      byte ptr [nki_ok], 0x08     /* EF: unsupported (an abort) or already on (no change) */
-7:  mov     si, offset nki_t_id
+7:
+    .ifdef LGF
+    or      byte ptr [nki_ok], 0x20     /* DG */
+    mov     ax, word ptr [SECBUF + 54*2]
+    mov     word ptr [nki_geo], ax
+    mov     ax, word ptr [SECBUF + 55*2]
+    mov     word ptr [nki_geo+2], ax
+    mov     ax, word ptr [SECBUF + 56*2]
+    mov     word ptr [nki_geo+4], ax
+    .endif
+    mov     si, offset nki_t_id
     call    nk_row
     PS      " bank="
     mov     al, byte ptr [nk_bank]
@@ -681,7 +705,11 @@ sec_ideki:
     mov     byte ptr [nki_nien], 1
     mov     byte ptr [nki_mmax], 1
     call    nki_pass
-11: mov     byte ptr [nki_nien], 0
+11:
+    .ifdef LGF
+    call    nki_geofix
+    .endif
+    mov     byte ptr [nki_nien], 0
     mov     byte ptr [nki_mode], 0
     mov     byte ptr [nki_ok], 0x01
     mov     byte ptr [nki_any], 0
@@ -905,6 +933,9 @@ nki_pdots:
 
 nki_pat:    .word 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, NKI_WIN
 nki_stems:  .word nki_t_ec, nki_t_rd, nki_t_rnx, nki_t_ef, nki_t_u1
+    .ifdef LGF
+            .word nki_t_dg
+    .endif
 nki_mch:    .ascii "MIS"
 nki_idw:    .byte 0, 47, 49, 59, 60, 61, 82, 83, 85, 0xFF
 /* the sample keys, in nki_s0's order */
@@ -916,6 +947,97 @@ nki_t_rd:   .asciz "RD"
 nki_t_rnx:  .asciz "RNX"
 nki_t_ef:   .asciz "EF"
 nki_t_u1:   .asciz "U1"
+    .ifdef LGF
+nki_t_dg:   .asciz "DG"
+nki_k_geo:  .asciz "GEO"
+nki_geo:    .word 0, 0, 0
+nki_geo2:   .word 0, 0, 0
+nki_geofx:  .byte 0
+
+/* nki_geofix (XE10F, after the DG rows): IDENTIFY words 54-56 (the current cylinders, heads,
+ * sectors) against the ID row's; if EXECUTE DEVICE DIAGNOSTIC changed them, INITIALIZE DEVICE
+ * PARAMETERS (0x91) with the ID row's heads and sectors puts the BIOS's translation back before
+ * any DOS write. An `X IDEKI GEO` line logs both triples and whether 0x91 was sent. */
+nki_geofix:
+    pushad
+    mov     byte ptr [nki_geofx], 0
+    cli
+    mov     al, byte ptr [nk_bank]
+    call    bank_set
+    mov     al, 0xA0
+    call    ata_select
+    call    ide_identify
+    cli
+    mov     si, SECBUF + 54*2
+    mov     di, offset nki_geo2
+    mov     cx, 3
+    push    ds
+    pop     es
+    rep     movsw
+    mov     si, offset nki_geo
+    mov     di, offset nki_geo2
+    mov     cx, 3
+    repe    cmpsw
+    je      1f
+    mov     byte ptr [nki_geofx], 1
+    mov     bx, 0x0080
+    mov     eax, T_1S
+    call    ata_wait
+    mov     al, byte ptr [nki_geo+4]
+    mov     dx, 0x0644
+    out     dx, al
+    mov     al, byte ptr [nki_geo+2]
+    dec     al
+    and     al, 0x0F
+    or      al, 0xA0
+    mov     dx, 0x064C
+    out     dx, al
+    mov     dx, 0x064E
+    mov     al, 0x91
+    out     dx, al
+    mov     bx, 0x0080
+    mov     eax, T_1S
+    call    ata_wait
+    call    ide_identify
+    cli
+    mov     si, SECBUF + 54*2
+    mov     di, offset nki_geo2
+    mov     cx, 3
+    rep     movsw
+1:  mov     al, byte ptr [st_bank]
+    call    bank_set
+    sti
+    mov     si, offset nki_k_geo
+    call    mk_x
+    PS      " id="
+    mov     ax, word ptr [nki_geo]
+    call    out_x4
+    mov     al, ','
+    call    out_c
+    mov     ax, word ptr [nki_geo+2]
+    call    out_x4
+    mov     al, ','
+    call    out_c
+    mov     ax, word ptr [nki_geo+4]
+    call    out_x4
+    PS      " now="
+    mov     ax, word ptr [nki_geo2]
+    call    out_x4
+    mov     al, ','
+    call    out_c
+    mov     ax, word ptr [nki_geo2+2]
+    call    out_x4
+    mov     al, ','
+    call    out_c
+    mov     ax, word ptr [nki_geo2+4]
+    call    out_x4
+    PS      " fix91="
+    mov     al, byte ptr [nki_geofx]
+    call    out_x2
+    call    out_nl
+    popad
+    ret
+    .endif
 nki_k_t:    .asciz "t"
 nki_k_dev:  .asciz "dev"
 nki_k_dr:   .asciz "dr"

@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ROM_LOADER:
-// The ROM loader: it holds the first word, accepts the write sequence, and signals completion; a malformed download fails closed and a good download after it recovers (ready, error clear); the last word of the 1 MiB reserve, 0xFFFFE, is accepted and the first word past it refused; a download that ends below the 1 MiB pack (tools/pack_layout.py PACK_SIZE) - 64 words, or every word up to 0xFFFFC with the last word 0xFFFFE never sent - raises load_error with rom_ready and cpu_run low, and a whole pack after it recovers; its registered cpu_run equals rom_ready && !load_error in every cycle.
+// The ROM loader: it holds the first word, accepts the write sequence, and signals completion; a malformed download fails closed and a good download after it recovers (ready, error clear); the last word of the 1 MiB reserve, 0xFFFFE, is accepted and the first word past it refused; a download that ends below the 1 MiB pack (tools/images/pack_layout.py PACK_SIZE) - 64 words, or every word up to 0xFFFFC with the last word 0xFFFFE never sent - raises load_error with rom_ready and cpu_run low, and a whole pack after it recovers; its registered cpu_run equals rom_ready && !load_error in every cycle.
 
 module tb_pc9821_rom_loader;
   reg clk = 0;
@@ -28,7 +28,7 @@ module tb_pc9821_rom_loader;
   integer errors = 0;
   localparam [26:0] LAST_WORD = 27'h00F_FFFE;
 
-  // The registered gate (docs/timing.md, the download gate): cpu_run is the loader's own register
+  // The registered gate (docs/dev/timing.md, the download gate): cpu_run is the loader's own register
   // and must equal rom_ready && !load_error in EVERY cycle, the downloads and resets included.
   integer run_mismatch = 0;
   always @(posedge clk) begin
@@ -128,7 +128,8 @@ module tb_pc9821_rom_loader;
     if (accepted != 4 ||
         got_addr[0] !== 32'h02000000 || got_data[0] !== 32'h00001234 || got_be[0] !== 4'b0011 ||
         got_addr[1] !== 32'h02000000 || got_data[1] !== 32'hABCD0000 || got_be[1] !== 4'b1100 ||
-        got_addr[2] !== 32'h02000004 || got_data[2] !== 32'h56780000 || got_be[2] !== 4'b1100) begin
+        got_addr[2] !== 32'h02000004 || got_data[2] !== 32'h56780000 || got_be[2] !== 4'b1100 ||
+        got_addr[3] !== 32'h020FFFFC || got_data[3] !== 32'hFFFF0000 || got_be[3] !== 4'b1100) begin
       $display("FAIL write sequence accepted=%0d", accepted);
       errors = errors + 1;
     end

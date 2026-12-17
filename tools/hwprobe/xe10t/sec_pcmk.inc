@@ -10,18 +10,23 @@
  * DACRB: 0xA46A <- 00..FF with 0xA468 bit 5 clear, each read back (four rows of 64).
  * THR: for each threshold t (0xA46A with 0xA468 bit 5 set), (t+1)*128 + 512 bytes (at most
  *   32700) written with bit 5 clear, then 0xA468 <- A0 (idx 0): ARTIC ticks to 0xA468 bit 4
- *   (0 = none in 100 ms), sixteen thresholds a row.
- * IRQDLY: threshold 0, the FIFO reset: 0xA468 <- 20 (enabled, empty) and the slave IRR bit 4
- *   polled 200 times (en_polls: the read that saw it, 0 none), then PIT and polls from one
- *   0xA46C write to the bit, 16 trials. ACK: 0xA468 bit 4 and the slave IRR before the ack, after 0xA468 <- 20 (bit 4
- *   clear, nothing drained), and 100 us later.
- * RESTORE: stopped, the FIFO reset, the threshold at NP2kai's reset 0x80 bytes (sound/pcm86c.c:96
+ *   (4294967295 = none in 100 ms; 0 = seen within the first tick), sixteen thresholds a row.
+ * IRQDLY: the YM2608 kept off IR12 first (qp_quiet: it shares the line). Per trial: the FIFO
+ *   reset, threshold 0 (128 bytes), 0xA46A <- 30 (16-bit stereo), 640 zero bytes, the slave
+ *   IRR's bit 4 read (irr_pre 0/1: it must be 0 for the trial to time anything), then 0xA468 <- A0
+ *   (play, interrupt enabled) and 0xA468 and the IRR read in turn until IRR bit 4 rises: pit
+ *   (the play write to the rise, PIT), polls (the read pair that saw it), flag_polls (the pair
+ *   whose 0xA468 read first saw bit 4); 16 trials. ACK: 0xA468 bit 4 and the slave IRR before
+ *   the ack, after 0xA468 <- 20 (bit 4 clear, nothing drained), and 100 us later.
+ * RESTORE: stopped, the FIFO reset, the threshold at NP2kai's reset 0x80 bytes (sound/pcm86c.c:95
  * `fifosize = 0x80`; cbus/pcm86io.c:126 `(val + 1) << 7`: written 00), 0xA46A and 0xA468 as
- * found (read-back), the slave IMR.
+ * found (read-back), the slave IMR; 0x29 <- 1F and 0x110 <- 1C (ymfm ym2608::reset
+ * `m_irq_enable = 0x1f`, the 0x110 mask 1C), 0xA460 as found.
  */
     .equ QP_FILL, 8192
+    .equ QP_IRQFILL, 640                /* 512 bytes above the 128-byte threshold */
 
-tc_pcmk:    .asciz "W: A468 (rates, play with zero samples, IRQ enable, FIFO reset; as found after) A46A (formats 00-FF, thresholds; as found after) A46C (00 only), IMR_S bit 4"
+tc_pcmk:    .asciz "W: A468 (rates, play with zero samples, IRQ enable, FIFO reset; as found after) A46A (formats 00-FF, thresholds; as found after) A46C (00 only), IMR_S bit 4, OPNA 27=30 29 (00, then 1F) 110 (1F, then 1C), A460 bit 0 (as found after)"
 nm_pcmk:    .asciz "PCMK"
 qp_play:    .asciz "pcm_playing"
 qp_tcold:   .asciz "COLD"
@@ -39,11 +44,15 @@ qp_kart:    .asciz "art"
 qp_kv:      .asciz "v"
 qp_fpit:    .asciz "pit"
 qp_fpoll:   .asciz "polls"
-qp_fen:     .asciz "en_polls"
-qp_tn:      .word qp_fpit, qp_fpoll, qp_fen
+qp_tn:      .word qp_fpit, qp_fpoll, qp_firr, qp_fpre
 qp_n468:    .asciz "PA468"
 qp_n46a:    .asciz "PA46A_DAC"
 qp_nthr:    .asciz "PA46A_THRESHOLD"
+qp_n29:     .asciz "OPNA_29"
+qp_n110:    .asciz "OPNA_110"
+qp_n460:    .asciz "PA460"
+qp_firr:    .asciz "flag_polls"
+qp_fpre:    .asciz "irr_pre"
 
 /* ---------------------------------------------------------------- helpers */
 qp_o68:                                 /* AL -> 0xA468 */
@@ -96,6 +105,36 @@ qp_fill:
     pop     ecx
     pop     ax
     ret
+
+/* qp_quiet: keep the YM2608 off IR12 (it shares the line with the PCM): with 0xA460 bit 0 set,
+ * 0x27 <- 30 (timers stopped, flags reset), 0x29 <- 00, 0x110 <- 1F (every flag masked); then
+ * 0xA460 as found. qp_loud puts 0x29 and 0x110 at ymfm ym2608::reset's 1F and 1C. */
+qp_quiet:
+    mov     bx, offset qp_qlist
+    jmp     qp_olist
+qp_loud:
+    mov     bx, offset qp_llist
+qp_olist:
+    push    dx
+    mov     byte ptr [qp_opw], 1
+    mov     dx, 0xA460
+    mov     al, byte ptr [qp_v460]
+    or      al, 1
+    out     dx, al
+1:  mov     dx, word ptr [bx]
+    test    dx, dx
+    jz      2f
+    mov     ax, word ptr [bx + 2]
+    call    mk_oput
+    add     bx, 4
+    jmp     1b
+2:  mov     dx, 0xA460
+    mov     al, byte ptr [qp_v460]
+    out     dx, al
+    pop     dx
+    ret
+qp_qlist:   .word 0x188, 0x3027, 0x188, 0x0029, 0x18C, 0x1F10, 0
+qp_llist:   .word 0x188, 0x1F29, 0x18C, 0x1C10, 0
 
 /* ---------------------------------------------------------------- K9.1 */
 qp_lr:                                  /* BL = idx */
@@ -258,7 +297,7 @@ qp_thr1:
     jnz     3f
     call    dl_check
     jnc     2b
-    xor     eax, eax
+    or      eax, -1                     /* none in 100 ms: 4294967295 (a hit may read 0) */
     jmp     4f
 3:  mov     eax, ecx
     call    artic_since
@@ -310,48 +349,63 @@ qp_irq:
     mov     ax, 0xA46C
     call    row_mark
     call    tr_reset
-    mov     al, 0x20
-    call    qp_reset
-    xor     al, al
-    call    qp_o6a
+    call    qp_quiet
     mov     cx, 16
 1:  push    cx
     call    wd_check
-    xor     al, al
+    mov     al, 0x20                    /* the FIFO reset, threshold 0 (128 bytes) */
     call    qp_reset
+    xor     al, al
+    call    qp_o6a
+    xor     al, al
+    call    qp_o68
+    mov     al, 0x30                    /* 16-bit stereo: 4 bytes a frame */
+    call    qp_o6a
+    mov     ecx, QP_IRQFILL
+    call    qp_fill
     cli
     call    mk_irrs
-    mov     al, 0x20
-    call    qp_o68
-    xor     cx, cx
-2:  in      al, 0x08
-    inc     cx
-    test    al, 0x10
-    jnz     3f
-    cmp     cx, 200
-    jb      2b
-    xor     cx, cx
-3:  movzx   edi, cx
+    shr     al, 4
+    and     al, 1
+    movzx   edi, al                     /* IRR bit 4 before the play write */
     call    pit_read
     mov     si, ax
-    mov     dx, 0xA46C
-    xor     al, al
-    out     dx, al
+    mov     al, 0xA0                    /* play, interrupt enabled, rate index 0 */
+    call    qp_o68
+    xor     bx, bx
     xor     cx, cx
-4:  in      al, 0x08
-    inc     cx
+2:  inc     cx
+    call    qp_i68
     test    al, 0x10
-    jnz     5f
+    jz      21f
+    test    bx, bx
+    jnz     21f
+    mov     bx, cx                      /* the read that first saw 0xA468 bit 4 */
+21: in      al, 0x08
+    test    al, 0x10
+    jnz     3f
     cmp     cx, 0xFFFF
-    jb      4b
-5:  call    pit_read
+    jb      2b
+    xor     cx, cx
+3:  push    cx
+    call    pit_read
+    push    ax
+    xor     al, al
+    call    qp_reset
     sti
-    movzx   edx, ax
+    pop     dx
+    movzx   edx, dx
     movzx   eax, si
     call    pit_sub
+    pop     cx
+    push    bx
     xor     bx, bx
     call    tr_put
     movzx   eax, cx
+    inc     bx
+    call    tr_put
+    pop     ax
+    movzx   eax, ax
     inc     bx
     call    tr_put
     mov     eax, edi
@@ -363,7 +417,7 @@ qp_irq:
     jnz     1b
     mov     word ptr [tr_names], offset qp_tn
     mov     si, offset qp_tirq
-    mov     cx, 3
+    mov     cx, 4
     call    tr_print
     /* the ack with nothing drained */
     mov     si, offset qp_tack
@@ -456,7 +510,11 @@ sec_pcmk:
     mov     si, offset qp_play
     call    skip_line
     jmp     qp_end
-3:  in      al, 0x0A
+3:  mov     dx, 0xA460
+    in      al, dx
+    mov     byte ptr [qp_v460], al
+    mov     byte ptr [qp_opw], 0
+    in      al, 0x0A
     mov     byte ptr [qp_imrs], al
     mov     byte ptr [qp_ran], 1
     cli
@@ -498,7 +556,10 @@ qp_exit:
     mov     al, byte ptr [qp_v68]
     and     al, 0xEF
     call    qp_o68
-    mov     al, 0x0A
+    cmp     byte ptr [qp_opw], 0
+    je      1f
+    call    qp_loud
+1:  mov     al, 0x0A
     out     0x08, al
     mov     al, byte ptr [qp_imrs]
     out     0x0A, al
@@ -506,6 +567,19 @@ qp_exit:
     mov     si, offset qp_nthr
     xor     eax, eax
     call    rs_default
+    cmp     byte ptr [qp_opw], 0
+    je      1f
+    mov     si, offset qp_n29
+    mov     eax, 0x1F
+    call    rs_default
+    mov     si, offset qp_n110
+    mov     eax, 0x1C
+    call    rs_default
+    mov     dx, 0xA460
+    mov     al, byte ptr [qp_v460]
+    mov     si, offset qp_n460
+    call    rs_port8
+1:
     mov     dx, 0xA46A
     mov     al, byte ptr [qp_v6a]
     mov     si, offset qp_n46a
@@ -533,4 +607,6 @@ qp_v68:     .byte 0
 qp_v6a:     .byte 0
 qp_imrs:    .byte 0
 qp_ran:     .byte 0
+qp_opw:     .byte 0
+qp_v460:    .byte 0
     ENDVARS

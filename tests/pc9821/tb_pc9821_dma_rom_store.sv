@@ -140,7 +140,7 @@ module tb_pc9821_dma_rom_store;
   reg         dsel = 1'b0, dwr = 1'b0;
   reg   [4:0] didx = 5'd0;
   reg   [7:0] ddin = 8'd0;
-  wire  [7:0] ddout, ddout_comb;
+  wire  [7:0] ddout_comb;
   reg   [3:0] drq = 4'd0;
   wire  [3:0] dack;
   wire        dev_we, dev_stb, dev_tc;
@@ -156,7 +156,7 @@ module tb_pc9821_dma_rom_store;
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_dmac u_dmac (
     .clk(clk), .reset(reset),
-    .sel(dsel), .write(dwr), .idx(didx), .din(ddin), .dout(ddout), .dout_comb(ddout_comb),
+    .sel(dsel), .write(dwr), .idx(didx), .din(ddin), .dout_comb(ddout_comb),
     .dev_drq(drq), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(dev_din),
     .mem_addr(dma_addr), .mem_addr_nx(dma_addr_nx), .mem_load(dma_load),

@@ -56,8 +56,8 @@
  *   POLL window: CLI throughout, the slave IMR fully masked, 0x27 <- 05; every pass reads
  *        the status and the slave IRR (OCW3 0A). A set flag bit 0 is counted and reset
  *        (0x27 <- 15). Recorded: the flags seen, the number of passes that saw slave IRR
- *        bit 4 (the IRQ12 request line latched while masked; read before the status, as
- *        the flag reset can drop the line), the pass count, the OR of every IRR read. This shows the timer runs at every 0x29 value, and whether the
+ *        bit 4 (an IRQ12 edge latched while masked, not the line's level, see IRRH; read before the status,
+ *        as the flag reset can drop the line), the pass count, the OR of every IRR read. This shows the timer runs at every 0x29 value, and whether the
  *        chip's IRQ pin moved at all with the interrupt masked at the PIC.
  * Each window also latches PIT channel 0 (0x77 <- 00, read 0x71 twice) at its start and
  * end, raw, as a second time reference beside the ARTIC (crt24k explains why the PIT's
@@ -100,8 +100,8 @@
  *   IRRH <M|S> <MASKED|FOUND> n=<samples> b0=.. b7=.. or=xx and=xx   2 s of master and slave
  *        IRR samples (OCW3 0x0A), per-bit set counts: MASKED with IF = 0 and both IMRs = FF,
  *        FOUND with IF = 1 and the IMRs as found (the BIOS's handlers run). The 8259A latches IRR
- *        whatever the IMR (Intel 8259A datasheet, "Interrupt Mask Register"), so MASKED is the
- *        raw request lines. Follow-up (b): v1's slave IRR at a window's end read 88 on the Xe10
+ *        whatever the IMR (Intel 8259A datasheet, "Interrupt Mask Register"); in edge mode a bit is set by a rising edge and cleared by an acknowledge
+ *        or the line falling (MAME pic8259.cpp set_irq_line, acknowledge), so MASKED is edges seen, not line levels. Follow-up (b): v1's slave IRR at a window's end read 88 on the Xe10
  *        (YM29-XE10.TXT irr_end), v2 80, the core 00/80 - irr_end is the SLAVE's IRR (port 0x08)
  *   The OCW3 read select is left at ISR (0B) on both PICs, as irqwd leaves it.
  *

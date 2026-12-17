@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_MEMRANGE_CORRESPONDENCE:
-// THE SAFETY INVARIANT OF THE WHOLE ADDRESS MAP: any address the CPU's cache classifier calls CACHEABLE is an address the memory map serves as PLAIN GUEST RAM - the identity route, below the guest RAM top, with no device, alias, ROM window or side-effectful storage behind it - swept over every 4 KiB block of the first MiB, every 64 KiB block of the first 16 MiB, every MiB of the // rest of the module, and the boundary byte of each of the platform's windows, in the identity route state (window 0 at 0x08, EMS, PEGC and IDE gates at their reset values); the map instance has no 15-16 MiB system-space input, so that window's ON state is applied only to the bench's own device-space expectation, at its four boundary bytes; and, in the other direction, the addresses that are plain RAM yet classified UNCACHED (a deliberately conservative loss, never a correctness one) are PINNED (the count of swept addresses, 38, and the first and last: 0x00F00000 .. 0x00FFFFFF), so widening or narrowing that loss is a visible change and not a silent one.
+// THE SAFETY INVARIANT OF THE WHOLE ADDRESS MAP: any address the CPU's cache classifier calls CACHEABLE is an address the memory map serves as PLAIN GUEST RAM - the identity route, below the guest RAM top, with no device, alias, ROM window or side-effectful storage behind it - swept over every 4 KiB block of the first MiB, every 64 KiB block of the first 16 MiB, every MiB of the rest of the module, and the boundary byte of each of the platform's windows, in the identity route state (window 0 at 0x08, EMS, PEGC and IDE gates at their reset values); the map instance has no 15-16 MiB system-space input, so that window's ON state is applied only to the bench's own device-space expectation, at its four boundary bytes; and, in the other direction, the addresses that are plain RAM yet classified UNCACHED (a deliberately conservative loss, never a correctness one) are PINNED (the count of swept addresses, 38, and the first and last: 0x00F00000 .. 0x00FFFFFF), so widening or narrowing that loss is a visible change and not a silent one.
 
 `default_nettype none
 
@@ -57,7 +57,7 @@ module tb_pc9821_memrange_correspondence;
       .dcache_vipt_probe_valid(1'b0), .dcache_vipt_probe_offset(12'h0),
       .dcache_vipt_probe_ready(), .dcache_vipt_probe_accepted(),
       .dcache_vipt_probe_direct_accepted(),
-      .dcache_vipt_resolve_valid(1'b0), .dcache_vipt_resolve_phys_addr_raw(32'h0), .dcache_vipt_resolve_tlb_phys_raw(32'h0), .dcache_vipt_resolve_alt_phys_raw(32'h0), .dcache_vipt_resolve_use_tlb(1'b0),
+      .dcache_vipt_resolve_valid(1'b0), .dcache_vipt_resolve_phys_addr_raw(32'h0),
       .dcache_vipt_resolve_hit(), .dcache_vipt_resolve_data(),
       .x87_req_selected(), .x87_req_accepted(1'b0), .x87_req_complete(1'b0),
       .x87_read_complete(1'b0), .x87_rdata(32'h0),

@@ -223,19 +223,21 @@ module tb_pc9821_hps_slot_integrity;
   end
   task automatic disk_read(input integer lba, input string what);
     integer n, bad, first;
+    reg got_err;
     begin
       dwords = 0; done_seen = 0;
       for (int k = 0; k < 256; k++) dbuf[k] = 16'hxxxx;
       @(negedge clk); a_req_lba = lba; a_req_read = 1;
       @(negedge clk); a_req_read = 0;
-      n = 0;
-      while (!a_req_done && n < 300000) begin @(negedge clk); n++; end
+      n = 0; got_err = 1'b0;
+      while (!a_req_done && n < 300000) begin got_err |= a_req_error; @(negedge clk); n++; end
+      got_err |= a_req_error;
       repeat (4) @(negedge clk);
       disk_reqs = disk_reqs + 1;
       if (!a_req_done && n >= 300000) begin
         errors++; disk_bad++;
         $display("FAIL: %s: disk LBA %0d never completed", what, lba);
-      end else if (a_req_error) begin
+      end else if (got_err) begin
         errors++; disk_bad++;
         $display("FAIL: %s: disk LBA %0d completed with an error", what, lba);
       end else begin

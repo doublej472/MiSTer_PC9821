@@ -15,7 +15,7 @@
  * through the core's pc9821_system.
  *
  * USAGE: MPUTEST [/BYTES] [/RAW[:n]] [/NOPLAY] [/NOIRQ] [/P:hhhh] [/O:file]
- *   (default)  DETECT, RESET (+ the IRQ check), UART (FIFO measurement), PLAY, EXIT
+ *   (default)  DETECT, RESET (+ the IRQ check), UART (BUSY-paced stream), PLAY, EXIT
  *   /BYTES     DETECT, then only the /BYTES table (nothing else reaches the MIDI line)
  *   /RAW[:n]   adds RAW: an n-byte (default 200, 4..4000) SysEx written BLIND, no BUSY poll -
  *              shows loss; the wire capture says how many bytes survived
@@ -36,7 +36,8 @@
  *
  * SAFETY. Reads only, until a card is found: the scan reads each window's STATUS port, and its
  * data port only when the status is not open bus. A command is only ever written to the chosen
- * base. The IRQ check masks both 8259s for a few ms with IF=0 (the as-found masks are
+ * base. The IRQ check masks both 8259s with IF=0 until the 0x94's ACK is read (about
+ * 23 ms on the Xe10, docs/probes/MPUTEST-XE10.TXT:36 `t=001B62`) (the as-found masks are
  * restored and printed); no vector is touched. MIDI output: GS reset, notes at moderate
  * velocity, non-commercial (ID 0x7D) SysEx no device acts on, the Sound Canvas display-text
  * message, all-notes-off and reset-controllers at the end. The card is left in intelligent

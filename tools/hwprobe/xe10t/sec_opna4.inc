@@ -1,13 +1,13 @@
 /* sec_opna4.inc - /OPNA4 (opt-in, XE10U.COM only): a timer start written right after a burst
- * of BUSY-polled FM data writes (todo item 155).
+ * of BUSY-polled FM data writes (todo/audio/opna-busy-write-loss.md).
  *
- * WHY. The core latches the timer registers (0x24-0x26, 0x27 bits 3-0) at the guest's write
- * while FM data writes drain through its write queue (pc9821_opna.sv `host_tmr`, the owner's
- * decision (b) of item 155); the YM2608 itself takes a register write only after the BUSY of
- * the write before it (about 25 us after a data write, docs/probes/XE10T-XE10-OPNA2.TXT BUSY
- * rows). /OPNA2's TMRA_3FF/TMRB_FF rows time a 1-count start from an idle chip; no capture
- * times a start written straight after a burst, which is how a PMD-style driver writes it
- * (every write BUSY-polled before the select and before the data, as /OPNA2's o2_put does).
+ * WHY. The core latches the timer registers (0x24-0x26, 0x27 bits 3-0) at the guest's write while
+ * FM data writes drain through its write queue (pc9821_opna.sv `host_tmr`, the owner's decision (b)
+ * of todo/audio/opna-busy-write-loss.md); the YM2608 itself takes a register write only after the
+ * BUSY of the write before it (about 25 us after a data write, docs/probes/XE10T-XE10-OPNA2.TXT
+ * BUSY rows). /OPNA2's TMRA_3FF/TMRB_FF rows time a 1-count start from an idle chip; no capture
+ * times a start written straight after a burst, which is how a PMD-style driver writes it (every
+ * write BUSY-polled before the select and before the data, as /OPNA2's o2_put does).
  *
  * THE ROWS (0x188, the -86 board; IRQ12 masked in the slave IMR for the section, IF=0 in a
  * trial). For timer A (NA 0x3FF, 1 count; tag BA_<n>) and timer B (NB 0xFF, 1 count; BB_<n>),
@@ -21,7 +21,8 @@
  * The decoder holds start_pit against the machine's /OPNA2 TMRA_3FF (70..101 PIT counts) and
  * TMRB_FF (101..751) bounds.
  *
- * Then the rows the opna-xe10 lane asked for (items 187 and 18 (c), .build lane report):
+ * Then the rows the opna-xe10 lane asked for (todo/audio/ym2608-read-map.md and retired item 18
+ * (c), .build lane report):
  *   RMAP_C / RMAP_O: the base-bank data-port read (0x18A after a select of 0x188, nothing
  *     written) of EVERY register 0x00-0xFF, with 0xA460 bit 0 (the extension) clear, then
  *     set: 16 rows `X OPNA4 RMAP_<C|O> r<h>0=<16 bytes>`. KIT1-XE10-YM29.TXT has 0x00-0x2F

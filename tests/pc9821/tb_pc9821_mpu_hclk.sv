@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_MPU_HCLK: The MPU-PC98's clock-to-host (0xFD) rate dither is the card's FOUR-phase one: run as the XE10Z /MPU probe runs it (0xFF, then for each 0xE7 follow byte 04..0B: 0xE7 v, 0x95, 33 consecutive 0xFD messages timed, 0x94), each row's 32 intervals, in stepclocks, are q = v >> 2 plus a 4-periodic extra-clock pattern that is a rotation of the Xe10's own row (docs/probes/XE10Z-XE10.TXT:223-230: 0000, 1000, 0101, 0111, 0000, 0100, 1010, 1011 for v = 04..0B), so each row's mean is the card's q + f/4 - FAIL-FIRST, the core's 3-bit phase gave an eight-phase dither (1000 0000 at v = 05, a mean of q + f/8) that is no rotation of the card's row. Where the rotation starts at each row is not asserted (the capture does not settle it, todo item 174).
+// TB_PC9821_MPU_HCLK: The MPU-PC98's clock-to-host (0xFD) rate dither is the card's FOUR-phase one: run as the XE10Z /MPU probe runs it (0xFF, then for each 0xE7 follow byte 04..0B: 0xE7 v, 0x95, 33 consecutive 0xFD messages timed, 0x94), each row's 32 intervals, in stepclocks, are q = v >> 2 plus a 4-periodic extra-clock pattern that is a rotation of the Xe10's own row (docs/probes/XE10Z-XE10.TXT:223-230: 0000, 1000, 0101, 0111, 0000, 0100, 1010, 1011 for v = 04..0B), so each row's mean is the card's q + f/4 - FAIL-FIRST, the core's 3-bit phase gave an eight-phase dither (1000 0000 at v = 05, a mean of q + f/8) that is no rotation of the card's row. Where the rotation starts at each row is not asserted (the capture does not settle it, todo/audio/mpu-midi-wire.md).
 
 module tb_pc9821_mpu_hclk;
 

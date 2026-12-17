@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""txtmode_decode.py - decode a `TXTMODE /D` log (tools/hwprobe/txtmode/txtmode_d.inc; todo item 128).
+"""txtmode_decode.py - decode a `TXTMODE /D` log (tools/hwprobe/txtmode/txtmode_d.inc; todo/video/txtmode-residuals.md).
 
     txtmode_decode.py CAPTURE.TXT [CAPTURE2.TXT]   one log, or machine vs core state by state
     txtmode_decode.py --selftest
@@ -154,10 +154,20 @@ def compare(a: str, b: str) -> list:
             out.append(f'STEP {n:02d} {have["name"]}: only in the {"first" if x else "second"} log')
             continue
         out.append(f'STEP {x["n"]:02d} {x["name"]}: {frame(x)}  |  {frame(y)}')
-        for k in ('out', 'crtc', 'bda', 'csrr'):
+        for k in ('out', 'crtc', 'bda', 'csrr', 'stat', 'tram', 'tram0'):
+            if x.get(k) != y.get(k):
+                out.append(f'   {k} differs: {x.get(k)}  |  {y.get(k)}')
+        ta, tb = x.get('ticks'), y.get('ticks')
+        if bool(ta) != bool(tb) or (ta and abs(ta - tb) > FRAME_TOL * max(ta, tb)):
+            out.append(f'   frame differs: ticks {ta}  |  {tb}')
+        for k in ('lines', 'vsl'):
             if x.get(k) != y.get(k):
                 out.append(f'   {k} differs: {x.get(k)}  |  {y.get(k)}')
     return out
+
+
+# frame ticks closer than this (0.1 %) are the same frame rate
+FRAME_TOL = 0.001
 
 
 NAMES = ['P1 SYNC 4E NOPITCH ', 'P2 +PITCH 50       ', 'P3 SYNC 4C NOPITCH ', 'P4 SYNC 3E NOPITCH ',
@@ -202,6 +212,13 @@ def selftest() -> int:
             and not any('differs' in c for c in cmp_)):
         print('\n'.join(cmp_))
         print('SELFTEST FAIL: a step missing from one log misaligned the comparison')
+        return 1
+    # a frame-rate and line-count difference is flagged (P4: 0x120F1 vs 0x14107 ticks)
+    fast = full.replace('FRAME 16 VSYNC ticks=000156C0 lines=01B8', 'FRAME 16 VSYNC ticks=000120F1 lines=0190', 1)
+    cmp_ = compare(full, fast)
+    if not (any('frame differs' in c for c in cmp_) and any('lines differs' in c for c in cmp_)):
+        print('\n'.join(cmp_))
+        print('SELFTEST FAIL: a frame/lines difference is not flagged')
         return 1
     print('SELFTEST PASS')
     return 0

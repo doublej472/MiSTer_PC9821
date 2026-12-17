@@ -11,7 +11,8 @@ shadow; ASF, and REF 02), ITF = REF 00, bank x = REF Ex (043D=00 first, SHADOWW.
 A signature several references share is named by all of them (on the Xe10 the ITF is BANK4, so
 ITF = REF E8; bank 7 is TOP's ROM, so REF EE differs from TOP only at F8E90: 00 against 04).
 
-THE PREDICTIONS (state: ITF, TOP or bank 0-7):
+THE PREDICTIONS (state: ITF, TOP or bank 0-7), each from the probe's per-row start 043D=00,
+043F=E8 (KNOWN_START) followed by the row's writes:
   core-fix   the core with the shadow-bank fix (pc9821_iobus.sv next_bank_043f: a 0x043F
              0xEx select is HELD OFF while 0x043D = 0x02 is latched, top_bank == BANK_BIOS_TOP);
              0x043D 00/10/18 -> ITF, 02/12 -> TOP (`8'h00, 8'h10, 8'h18: top_bank <= BANK_ITF;`)
@@ -51,9 +52,12 @@ def writes_of(s: str):
     return [(p, int(v, 16)) for p, v in re.findall(r"(043D|043F)=(\w\w)", s)]
 
 
+KNOWN_START = [("043D", 0x00), ("043F", 0xE8)]
+
+
 def predict(writes, fix: bool) -> str:
     st = "TOP"
-    for port, v in writes:
+    for port, v in KNOWN_START + list(writes):
         if port == "043D":
             if v in (0x00, 0x10, 0x18):
                 st = "ITF"

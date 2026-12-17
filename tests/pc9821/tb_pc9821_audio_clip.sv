@@ -1,26 +1,17 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The sound path under a dense worst case -- six full-level drums overlapping with six FM channels at maximum, the SSG at maximum and the 86-PCM voice playing at full scale, with the 0xA46C write-FIFO and the OPNA register queue (WRQ) flooded at the I/O floor cadence -- with three detections running throughout: (a) no dropped write or sample: every host write presented through the real pc9821_iobus master is accepted by the buffer and lands (WRQ entries drained to the chip, 0xA46C bytes stored in SDRAM byte-exact) now that both buffers back-pressure through io_wr_wait instead of silently dropping on full (the pre-fix WRQ lost 94/160 at this cadence and the 0xA46C FIFO dropped past 4 deep under SDRAM contention), with the stall itself counted so the no-drop result cannot be vacuous; (b) the die's drum bus: the six-drum sum is recomputed from jt08_adpcm_acc's per-drum slot inputs as the die's 16-bit two's-complement WRAP (YM2608-LLE fmopna_impl.c:5370) and compared with the DUT accumulator every slot; (c) no clipped-vs-expected sample: jt08_adpcm_acc's pcm_out must equal that wrapped round sum, never a clamped one (the pre-fix 16-bit clamp there flat-topped dense overlaps before the FM mix -- audible as drums clipping) and the OPNA output of BOTH channels (pc9821_opna mix_l/mix_r and snd_l/snd_r) must equal the single-clamp saturating model of the wide FM+ADPCM junction (the ymfm clamp16 / NP2kai _saturation_s16 point) followed by the AC-coupled (zero-mean) SSG and a WIDE join with NO intermediate saturation (the pre-fix tree flat-topped there even when the FM+SSG sum fit in 16 bits), the over-16 stimulus kept non-vacuous on each channel; the 86-PCM join and the final clamp past the OPNA output are tb_pc9821_snd86_join's and tb_pc9821_audio_mix_equiv's, this bench only requires the 86-PCM leg to be alive. Phase 1 holds the 0 dB single-drum output to the same model and under the reference ADPCM-A ceiling (15360).
-//       jt08_adpcm_acc's per-drum slot inputs, wrapping at 16 bits exactly as the die
-//       does (YM2608-LLE fmopna_impl.c:5370 F1), and
-//       compared with the DUT's accumulator and its sign-extended round capture.
-//       16 bits, which is the audible "drums clipping" -
-//       and the FM+ADPCM junction must clamp to the 16-bit rail (ymfm's
-//       m_last_fm.clamp16, ymfm_opn.cpp:1411 `m_last_fm.clamp16();`) BEFORE the SSG is added, with
-// WHERE THE EXPECTED VALUES COME FROM. Every constant the models below compare
-// against is sourced from the reference hierarchy (NP2kai = PRIMARY software
-// reference; ymfm = the YM2608 die model) and is cited at its use - never from
+// The sound path under a dense worst case -- six full-level drums overlapping with six FM channels at maximum, the SSG at maximum and the 86-PCM voice playing at full scale, with the 0xA46C write-FIFO and the OPNA register queue (WRQ) flooded at the I/O floor cadence -- with three detections running throughout: (a) no dropped write or sample: every host write presented through the real pc9821_iobus master is accepted by the buffer and lands (WRQ entries drained to the chip, 0xA46C bytes stored in SDRAM byte-exact) now that both buffers back-pressure through io_wr_wait instead of silently dropping on full (the pre-fix WRQ lost 94/160 at this cadence and the 0xA46C FIFO dropped past 4 deep under SDRAM contention), with the stall itself counted so the no-drop result cannot be vacuous; (b) the die's drum bus: the six-drum sum is recomputed from jt08_adpcm_acc's per-drum slot inputs as the die's 16-bit two's-complement WRAP (YM2608-LLE fmopna_impl.c:5370) and compared with the DUT accumulator every slot; (c) no clipped-vs-expected sample: jt08_adpcm_acc's pcm_out must equal that wrapped round sum, never a clamped one (the pre-fix 16-bit clamp there flat-topped dense overlaps before the FM mix -- audible as drums clipping) and the OPNA output of BOTH channels (pc9821_opna mix_l/mix_r and snd_l/snd_r) must equal the single-clamp saturating model of the wide FM+ADPCM junction (the ymfm clamp16 / NP2kai _saturation_s16 point) followed by the AC-coupled (zero-mean) SSG and a WIDE join with NO intermediate saturation (the pre-fix tree flat-topped there even when the FM+SSG sum fit in 16 bits), the over-16 stimulus kept non-vacuous on each channel; the 86-PCM join, the wide mix and the one clamp at the output word past the OPNA output are tb_pc9821_snd86_join's, tb_pc9821_audio_mix's and tb_pc9821_audio_out_sat's and tb_pc9821_audio_headroom's, this bench only requires the 86-PCM leg to be alive. Phase 1 holds the 0 dB single-drum output to the same model and under the reference ADPCM-A ceiling (15360).
+// WHERE THE EXPECTED VALUES COME FROM:
+//   * the die's six-drum bus wraps at 16 bits (YM2608-LLE fmopna_impl.c:5370);
 //   * the FM+ADPCM value and its ONE clamp16 - ymfm ym2608::clock_fm_and_adpcm
 //     (ymfm_opn.cpp:1405-1411, `// mix in the ADPCM and clamp`) and NP2kai's single DAC saturation
-//     (_saturation_s16, sdl/soundmng.c:787);
-//     takes it as given and checks only WHERE it joins; its level is pinned
-//     against the captures by tb_pc9821_opna_ssg_level / _opna_sndtest_balance;
+//     (_saturation_s16, sdl/soundmng.c:787); the SSG is added after that clamp;
+//   * the SSG term is the DUT's own sound.ssg_ac, taken as given: this bench checks only where it
+//     joins; its level is pinned against the captures by tb_pc9821_opna_ssg_level and
+//     tb_pc9821_opna_sndtest_balance;
 //   * the single-drum amplitude ceiling - ymfm adpcm_a_channel::output
 //     (ymfm_adpcm.cpp:226-239, `int8_t mul = 15 - (vol & 7);` ... `& ~3;`).
-// clipping", adds ADPCM-A/B to the same int32, and clamps ONCE
-// (ymfm ym2608::clock_fm_and_adpcm: m_last_fm.clamp16()), then adds the SSG
-// AFTER that clamp; NP2kai sums SINT32 and saturates once at the DAC
 
 module tb_pc9821_audio_clip;
   reg [3:0]  bios_set = 4'd0;
@@ -230,9 +221,9 @@ module tb_pc9821_audio_clip;
     end
   endtask
 
-  // The extended bank's register/data pair (0x18C/0x18E), the port pair the
-  // card puts FM channels 4-6 behind: jt12_mmr decodes the chip address's high
-  // bit as the channel's high bit (jt12_mmr.v:558, `up_ch <= {part, selected_register[1:0]};`), and the glue reaches it only
+  // The extended bank's register/data pair (0x18C/0x18E), the port pair the card puts FM
+  // channels 4-6 behind: jt12_mmr decodes the chip address's high bit as the channel's high bit
+  // (jt12_mmr.v:558, `up_ch <= {part, selected_register[1:0]};`).
   task automatic sound_x(input [7:0] reg_index, input [7:0] data);
     begin
       write_byte(16'h018C, reg_index);
@@ -306,9 +297,6 @@ module tb_pc9821_audio_clip;
   );
 
   // ==== THE DETECTION TAPS =============================================
-  // die's 16-bit wrap and compares it against the DUT's accumulator and its
-  // sign-extended round capture every slot. SCOPE: because it
-  // FIRST (both sides at the same state) and updates second, and captures BEFORE
   wire        dr_cen    = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.cen;
   wire        dr_match  = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.match;
   wire        dr_en_sum = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.en_sum;
@@ -327,7 +315,7 @@ module tb_pc9821_audio_clip;
   // 1323 `m_ssg_resampler.resample(output - numsamples, numsamples);`), which is why the join itself can still ride past 16 bits.
   localparam integer CLAMP16_MAX =  32767;
   localparam integer CLAMP16_MIN = -32768;
-  // A full-level drum's ceiling: ymfm adpcm_a_channel::output (ymfm_adpcm.cpp:
+  // A full-level drum's ceiling: ymfm adpcm_a_channel::output (ymfm_adpcm.cpp:226-239).
   localparam integer P1_DRUM_MAX = 15360;
 
   integer model_acc, model_raw, model_expected, model_started;
@@ -339,7 +327,7 @@ module tb_pc9821_audio_clip;
     join_over16 = 0; drum_wrapped = 0; join_over16_r = 0;
   end
 
-  // The die's six-drum bus WRAPS at 16 bits (fmopna_impl.c:5367-5382,
+  // The die's six-drum bus WRAPS at 16 bits (YM2608-LLE fmopna_impl.c:5370).
   function automatic integer wrap16(input integer v);
     integer t;
     begin
@@ -349,8 +337,8 @@ module tb_pc9821_audio_clip;
   endfunction
 
   // The (b) per-drum term: the DUT's decoded sample through its RHYTHM shift.
-  // `rhythm_gain_shift` is hardwired to 0 (jtopna.v:98 `.rhythm_gain_shift ( 3'd0 ),`), so this is a no-op in the
-  // core; (b)'s scope note above stands (it cannot see a wrong decode/gain).
+  // `rhythm_gain_shift` is hardwired to 0 (jtopna.v:98 `.rhythm_gain_shift ( 3'd0 ),`): this
+  // leg cannot see a wrong decode or gain.
   wire signed [15:0] dr_term = dr_en_sum ? (dr_pcm_in >>> dr_gain) : 16'sd0;
 
   integer io_strobes_opna, io_strobes_pcm, wrq_pushes, wrq_lands, pcm_pushes;
@@ -378,8 +366,8 @@ module tb_pc9821_audio_clip;
         end
       end
 
-      // ---- (c) the output chain, re-sourced to the reference arithmetic ----
-      // ymfm ym2608::clock_fm_and_adpcm (ymfm_opn.cpp:1405-1411) sums FM +
+      // ---- (c) the output chain: ymfm ym2608::clock_fm_and_adpcm (ymfm_opn.cpp:1405-1411)
+      // clamps FM + ADPCM once; the SSG is added after ----
       exp_fm  = ($signed(fmsnd) > CLAMP16_MAX) ? CLAMP16_MAX :
                 ($signed(fmsnd) < CLAMP16_MIN) ? CLAMP16_MIN : $signed(fmsnd);
       exp_mix = exp_fm + ssg_term;
@@ -408,7 +396,7 @@ module tb_pc9821_audio_clip;
   end
 
   // ==== STIMULUS (register sequences, through the real bus) ============
-  // Key-on through the BASE bank (jt12_mmr gates up_keyon on !part && !addr[1]);
+  // Key-on through the BASE bank (jt12_mmr gates up_keyon on !part && !addr[1]).
   task automatic key_on(input [2:0] chcode);
     begin
       sound_o(8'h28, {4'hF, 1'b0, chcode});
@@ -524,19 +512,17 @@ module tb_pc9821_audio_clip;
     rhythm_we = 1'b0;
 
     // Open the -86 extension first, as a driver does (PMD sets 0xA460 bit 0): with it closed the
-    // board takes no rhythm write (docs/probes/PCMVOL3-XE10.TXT, the snare silent until
-    // 0xA460 <- 01) and no 0x18C/0x18E write.
+    // board drops a rhythm write (docs/probes/RHYEN-XE10.TXT b_pan: a pan written closed is lost
+    // after reopening) and every 0x18C/0x18E write (NP2kai cbus/board86.c opna_o18c/opna_o18e:
+    // `if (g_opna[0].s.extend)`).
     write_byte(16'h0A460, 8'h01);
     if (sound_extend !== 1'b1) fail("0xA460 bit 0 did not open the extension");
     // And 0x29 bit 7 (SCH), as PMD writes 0x29 = 83 at start-up: with it clear a key naming
     // channels 4-6 keys channels 1-3 (docs/probes/RHYEN-XE10.TXT f_off, f_on).
     sound_o(8'h29, 8'h80);
 
-    // =================================================================
-    // PHASE 1: ONE drum at full level, alone - the 0 dB reference pin. The
-    // single-drum output is bounded by the ymfm ADPCM-A amplitude:
-    // adpcm_a_channel::output (ymfm_adpcm.cpp:226-239) turns the 12-bit
-    // =================================================================
+    // ==== PHASE 1: ONE drum at full level, alone, bounded by the ymfm ADPCM-A amplitude
+    // (adpcm_a_channel::output, ymfm_adpcm.cpp:226-239) ====
     rhythm_full;
     sound_o(8'h10, 8'h01);
     repeat (6000) @(posedge clk);
@@ -553,10 +539,8 @@ module tb_pc9821_audio_clip;
     if (wrap_events != 0)
       fail("P1: the drum accumulator diverged from the die's 16-bit wrapping model");
 
-    // =================================================================
-    // =================================================================
-    // reaches the window, because a starved card now outputs SILENCE - the
-    // reference behaviour (NP2kai sound/pcm86g.c:105-109 etc., qemu
+    // ==== PHASE 2: the dense mix (FM6, SSG3, drums6 and the 86-PCM voice). The PCM FIFO is
+    // filled first: a starved card outputs silence (NP2kai sound/pcm86g.c:105-109) ====
     write_byte(16'h0A466, 8'hA0);
     write_byte(16'h0A468, 8'h80);
     for (n = 0; n < 4096; n = n + 1)
@@ -591,13 +575,12 @@ module tb_pc9821_audio_clip;
     if (join_over16_r == 0)
       fail("P2: the right join never passed 16 bits: its no-clamp check would be vacuous");
 
-    // =================================================================
-    // =================================================================
+    // ==== PHASE 3: the WRQ flood ====
     key_off; ssg_off;
     for (n = 0; n < 2000000 && (sound.wrq_cnt != 0 || sound.dr_state != 0); n = n + 1) @(posedge clk);
     if (sound.wrq_cnt != 0 || sound.dr_state != 0)
       fail("P3: the queue never drained before the flood");
-    io_strobes_opna = 0; wrq_pushes = 0; wrq_lands = 0;
+    io_strobes_opna = 0; wrq_pushes = 0; wrq_lands = 0; bp_stall_events = 0;
     for (n = 0; n < 96; n = n + 1)
       sound_o(8'h30 + 8'(n[2:0]), 8'(8'h40 + n));
     for (n = 0; n < 4000000 && (sound.wrq_cnt != 0 || sound.dr_state != 0); n = n + 1) @(posedge clk);
@@ -613,8 +596,7 @@ module tb_pc9821_audio_clip;
     if (bp_stall_events == 0)
       fail("P3: the flood never hit the back-pressure: the no-drop result is vacuous");
 
-    // =================================================================
-    // =================================================================
+    // ==== PHASE 4: the 0xA46C flood under SDRAM contention ====
     io_strobes_pcm = 0; pcm_pushes = 0; stub_writes = 0;
     wr_base = pcm86.wrptr;
     stub_hold = 400;

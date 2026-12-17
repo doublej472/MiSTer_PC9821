@@ -11,7 +11,7 @@
  * (docs/probes/XE10T-XE10-OPNA2.TXT `FR_ADB i=3 sb=08 st1=00`), and on the Xe10's -86 board
  * kit 11 (tools/hwprobe/adpcmb, each feed's `late` = bytes - 1) found it set at the first read
  * with BUSY clear after every data write: a feed paced on BRDY alone wrote 37160 bytes/s, and
- * the take played noise, no 866.67 Hz tone. This run asks (todo item 298):
+ * the take played noise, no 866.67 Hz tone. This run asks (todo/audio/adpcmb-cpu-fed.md):
  *   1. the BRDY rule, from logged 0x18C reads (b_idle, b_write, each run twice): idle, after a
  *      flag reset, under the 0x110 bit-3 mask, after START, after each data write (reads at
  *      fixed delays over four byte periods), with the write and a flag reset in either order,
@@ -62,7 +62,7 @@
  *             the deadline came between writes); tcal's `  TCAL n=nnnn span=ssssss min=nnnn
  *             max=nnnn per=pppppppp use=uu` (Timer A flags after the first, ticks from the first
  *             to the last, the shortest and longest interval, the TIMED byte period in 1/65536
- *             ticks, 01 when it is the measured one); then `  ENDSEG art=XXXXXX bio=XXXX`.
+ *             ticks, 01 when it is the measured one); then `  ENDSEG art=XXXXXX bio=XXXX` (bio: 0000 on a PC-98, see bios_tick).
  *   RESTORE   what was put back
  * `ADPCMB2 DONE` is the last line. Decode: tools/hwprobe/adpcmb2/adpcmb2_decode.py.
  *
@@ -1760,7 +1760,7 @@ ar_same:
     pop     ebx
     ret
 
-/* bios_tick: AX = the BIOS timer-tick word at 0040:006C (a cross-check only). */
+/* bios_tick: AX = the word at 0040:006C (the IBM-PC tick count; constant on a PC-98). */
 bios_tick:
     push    es
     push    bx

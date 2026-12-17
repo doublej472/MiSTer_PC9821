@@ -33,12 +33,12 @@ module jtopna (
     output  signed  [19:0] fm_snd_left,
     output          [11:0] psg_snd,
     // LOCAL CHANGE -- the RHYTHM_ROM write seam. The LOCAL-tagged ports and
-    // connections in this file are its differences from upstream (LICENSE-SCOPE.md
+    // connections in this file are its differences from upstream (docs/dev/opna-vendoring.md
     // lists them). These three inputs wire the write port the
     // RHYTHM_ROM instance below always exposed (upstream leaves it unconnected,
     // so `we` was tied to 0); pc9821_opna drives them from
     // pc9821_rhythm_loader. See src/opna/rhythm_rom/RHYTHM_ROM.v and
-    // src/opna/LICENSE-SCOPE.md.
+    // docs/dev/opna-vendoring.md.
     input           rhythm_we,
     input   [11:0]  rhythm_waddr,
     input   [15:0]  rhythm_wdata,
@@ -92,9 +92,9 @@ jt08 u_jt08(
     .cen            ( cen          ),
     .cen_nx         ( cen_nx       ),   // LOCAL PATCH (cen_nx seam, PC-98 core)
     .rst_nx         ( rst_nx       ),   // LOCAL PATCH (rst_nx seam, PC-98 core)
-    // LOCAL CHANGE (rhythm_gain_shift seam): the ADPCM-A drum-bus gain input the
-    // local jt08/jt12_top/drvA/acc seam adds (LICENSE-SCOPE.md), hard-wired at 0 (the
-    // 0 dB default, bit-identical to upstream at 0).
+    // LOCAL CHANGE (rhythm_gain_shift seam): the per-drum ADPCM-A gain input the
+    // local jt08/jt12_top/drvA/acc seam adds (docs/dev/opna-vendoring.md), hard-wired at 0
+    // (no shift, 0 dB).
     .rhythm_gain_shift ( 3'd0 ),
     .din            ( din          ),
     .addr           ( addr         ),
@@ -142,8 +142,8 @@ RHYTHM_ROM u_rhythm_rom (
     .clock      ( clk           ),
     .rden       ( rden          ),
     .q          ( adpcma_data   ),
-    // LOCAL CHANGE -- the three lines below are the seam the ROM above always
-    // exposed. Everything else in this file is upstream's.
+    // LOCAL CHANGE -- the three lines below are the rhythm write seam the ROM
+    // above always exposed.
     .we         ( rhythm_we     ),
     .waddr      ( rhythm_waddr  ),
     .wdata      ( rhythm_wdata  )

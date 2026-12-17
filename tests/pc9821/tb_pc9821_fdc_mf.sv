@@ -1,12 +1,13 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_FDC_MF: the FDC carries the command's MF bit (MFM vs FM) to the medium and the medium honours it as NP2kai does - a raw image is MFM only, so an FM READ DATA or FM READ ID on it answers IC0 with ST1 ND while the MFM form reads (diskimage/fddfile.c fdd_seeksector_common, fdd_readid_common), and a D88 READ DATA whose header matches in the other recording mode (mfm_flg 0x40 = FM, 0x00 = MFM) finds no sector (fdd_d88.c searchsector_d88), and a D88 READ ID of a header in the other mode answers ND too (an FM READ ID cannot read MFM address marks; NP2kai fdd_readid_d88 does not test MF, a recorded divergence) - so the BIOS's FM boot probe of an MFM disk fails and its MFM retry loads the whole boot sector, instead of a phantom FM read moving half of it.
+// TB_PC9821_FDC_MF: the FDC carries the command's MF bit (MFM vs FM) to the medium and the medium honours it as NP2kai does - a raw image is MFM only, so an FM READ DATA on it answers IC0 with ST1 ND and an FM READ ID IC0 with ST1 MA while the MFM form reads (diskimage/fddfile.c fdd_seeksector_common, fdd_readid_common), and a D88 READ DATA whose header matches in the other recording mode (mfm_flg 0x40 = FM, 0x00 = MFM) finds no sector (fdd_d88.c searchsector_d88), and a D88 READ ID of a header in the other mode answers MA (an FM READ ID cannot read MFM address marks, and the real Xe10 answers a READ ID that finds no ID field with ST1 MA, docs/probes/XAUTO2-XE10-FDW.TXT:58 `st0=40 st1=01`, where NP2kai's FDC_ReadID answers ND) - so the BIOS's FM boot probe of an MFM disk fails and its MFM retry loads the whole boot sector, instead of a phantom FM read moving half of it.
 // EXPECTED VALUES (NP2kai): get_mtmfsk `fdc.mf = fdc.cmd & 0x40`; fdd_seeksector_common
 // `if ((fdc.mf != 0xff) && (fdc.mf != 0x40))` -> failure (read and write of a raw image);
 // fdd_readid_common `if ((!fdc.mf) || ...)` -> failure; searchsector_d88 with check `if
 // ((fdc.mf != 0xff) && !((fdc.mf ^ mfm_flg) & 0x40)) break;` -> no sector; readsector and
-// FDC_ReadID answer a failure with ST0 = IC0|hd<<2|us and ST1 = ND.
+// FDC_ReadID answer a failure with ST0 = IC0|hd<<2|us and ST1 = ND; the Xe10's READ ID answers
+// ST1 = MA (docs/probes/XAUTO2-XE10-FDW.TXT:58 `SETTLE i=0 ... st0=40 st1=01 st2=00`).
 
 `define IMGMAX 65536
 
@@ -421,7 +422,7 @@ module tb_pc9821_fdc_mf;
         expect8(g_rs[6], 8'h03, {what, ": N = 3"});
       end else begin
         expect8(g_rs[0], 8'h40 | {6'd0, us}, {what, ": ST0 = IC0|us"});
-        expect8(g_rs[1], 8'h04, {what, ": ST1 = ND"});
+        expect8(g_rs[1], 8'h01, {what, ": ST1 = MA"});
       end
     end
   endtask
@@ -448,7 +449,7 @@ module tb_pc9821_fdc_mf;
     wait_irq(ND_WAIT);
     get_result;
     expect8(g_rs[0], 8'h44, "D2 FM READ ID of an MFM track: ST0 = IC0|hd<<2");
-    expect8(g_rs[1], 8'h04, "D2 FM READ ID of an MFM track: ST1 = ND");
+    expect8(g_rs[1], 8'h01, "D2 FM READ ID of an MFM track: ST1 = MA");
     wr8(3'd1, 8'h4A); wr8(3'd1, 8'h04);
     wait_irq(ND_WAIT);
     get_result;

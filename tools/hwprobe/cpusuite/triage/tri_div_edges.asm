@@ -1,3 +1,4 @@
+; SPDX-License-Identifier: GPL-3.0-or-later (adapted from Zet98_486_MiSTer, see NOTICE part 1)
 ; tri_div_edges - triage variant of div_edges: every case runs; data = failing count << 16 | first failing case, trap EAX[31:8] = the last
 ; div_edges.asm - DIV/IDIV r8/r16/r32 edge cases against the 486's rules.
 ;
@@ -8,8 +9,10 @@
 ; 486 DIV/IDIV rules -- NOT this core's RTL -- so a divergence is a finding.
 ;
 ; Each case sets the dividend and divisor, divides, and compares AX/DX (or
-; EAX/EDX) and whether #DE fired with the expected values; the first mismatch
-; reports its case number in EBP via DATA_PORT (0xE4). A #DE handler installed
+; EAX/EDX) and whether #DE fired with the expected values; every mismatch is
+; counted at `rec` (case number in EBP) and the run goes on: the end writes
+; count << 16 | first to DATA_PORT (0xE4) and the last in trap EAX[31:8]
+; (`fail` below is the original's report, unreached here). A #DE handler installed
 ; at IVT[0] records the fault and resumes at the per-case label, the same
 ; pattern the suite's seg_stack_wrap_rm uses for real-mode #SS/#GP.
 

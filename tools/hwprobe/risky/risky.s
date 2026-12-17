@@ -1,37 +1,48 @@
 /* risky.s - the write-then-read rows the earlier kits left out because a write may hang or
- * move memory under DOS (todo items 28, 35, 97, 98). One item per run; the kit power-cycles
- * the machine after each.
+ * move memory under DOS (todo/capture-pending/port-043f-readback.md,
+ * todo/capture-pending/port-989x-latch.md, todo/capture-pending/port-0461-window.md,
+ * todo/reverification/port-043b-bit3.md). One item per run; the kit power-cycles the machine after
+ * each.
  *
- *   RISKY /43F [/O FILE]  item 28: 0x043F written with every value 00-FF (one row each). The
- *       read is a strap-like answer, not a mirror (docs/probes/EMS.TXT `43F read-back after
- *       20/20/80/82/restore: C4 C4 C5 C7 CB`; docs/probes/SHADOWW.TXT `043F=5A -> C8`). Per row,
- *       under cli: write V, read 0x043F twice, read the F8000 window's first word and a 32 KiB
- *       dword sum (which ROM bank 0x043F's 0xE nibble shows), the B0000 word (the EMS window,
- *       0x2 nibble), then put the firmware's state back - 0x043F <- 0x20 (the EMS identity the
+ *   RISKY /43F [/O FILE]  todo/capture-pending/port-043f-readback.md: 0x043F written with every
+ *       value 00-FF (one row each). The read is a strap-like answer, not a mirror
+ *       (docs/probes/EMS.TXT `43F read-back after 20/20/80/82/restore: C4 C4 C5 C7 CB`;
+ *       docs/probes/SHADOWW.TXT `043F=5A -> C8`). Per row, under cli: write V, read 0x043F twice,
+ *       read the F8000 window's first word and a 32 KiB dword sum (which ROM bank 0x043F's 0xE
+ *       nibble shows), the B0000 word and a 64 KiB dword sum of B0000-BFFFF (the EMS window, 0x2
+ *       nibble; a marker dword is written at B000:0000 first, so the GVRAM plane and a RAM page
+ *       differ there), then put the firmware's state back - 0x043F <- 0x20 (the EMS identity the
  *       BIOS mode-set writes, pc9821_iobus.sv ems_state) and 0x043D <- 0x02 (the bank restore
- *       SHADOWW.TXT proved: `BANK restore: 043D left at 02 (reproduces the as-found bank byte)`)
- *       - and read all three again. Values the machine already took without harm come first
- *       (the 0x2, 0x8, 0xE nibbles, 0xA0 the cache flush), unknown nibbles last. 0x8x's shadow
- *       enable is sticky, but the ITF already wrote 0x80 at boot (BANK4@0x1CD). A `ROW 43F vv`
- *       line is written and committed to the file before each write; run again with the same
- *       /O FILE after a hang and the sweep resumes after the value that hung (RESUME line).
- *   RISKY /989 [/O FILE]  item 35: 0x9890/0x9896/0x9892/0x9894 each written 00, 55, AA, 08 and
- *       put back to its as-found read; all five 0x989x/0x98E0 ports read after every write,
- *       and a fixed CPU loop timed on the ARTIC (does a write move the CPU clock? The ITF writes
- *       9894 <- 00, 9892 <- 00, 98E0 <- 05 and then resets the CPU when 0x9894 bit 3 is set,
- *       BANK4@0xFCAED-0xFCB11). Last row: 0x98E0 <- 05, the ITF's own value (no put-back:
- *       0x98E0 reads open bus FF, docs/probes/R10.TXT /MODE).
- *   RISKY /461 [/O FILE]  item 97: the 0x0461 window (128 KiB at 0x80000, page = value << 16,
- *       pc9821_memory_map.sv win0) at pages 00, 01, 02, 03, 04, 06 and the identity 08: four
- *       window words beside the same physical words read directly, and a marker written
+ *       SHADOWW.TXT proved: `BANK restore: 043D left at 02 (reproduces the as-found bank byte)`) -
+ *       and read all three again. Values the machine already took without harm come first (the 0x2,
+ *       0x8, 0xE nibbles, 0xA0 the cache flush), unknown nibbles last. 0x8x's shadow enable is
+ *       sticky, but the ITF already wrote 0x80 at boot (BANK4@0x1CD). A `ROW 43F vv` line is
+ *       written and committed to the file before each write; run again with the same /O FILE after
+ *       a hang and the sweep resumes after the value that hung (RESUME line). Inside the cli
+ *       section the probe writes a step digit to the bottom-right text cell (A000:0F9E): 1 after
+ *       the write, 2 after the two reads, 3 after the window reads, 4 after the put-back writes, 5
+ *       after the re-read; the digit on the screen when the machine froze says where it stopped.
+ *   RISKY /989 [/O FILE]  todo/capture-pending/port-989x-latch.md: 0x9890/0x9896/0x9892/0x9894 each
+ *       written 00, 55, AA, 08 and put back to its as-found read; all five 0x989x/0x98E0 ports read
+ *       after every write, and a fixed CPU loop timed on the ARTIC (does a write move the CPU
+ *       clock? The ITF writes 9894 <- 00, 9892 <- 00, 98E0 <- 05 and then resets the CPU when
+ *       0x9894 bit 3 is set, BANK4@0xFCAED-0xFCB11). Last row: 0x98E0 <- 05, the ITF's own value
+ *       (no put-back: 0x98E0 reads open bus FF, docs/probes/R10.TXT /MODE).
+ *   RISKY /461 [/O FILE]  todo/capture-pending/port-0461-window.md: the 0x0461 window (128 KiB at
+ *       0x80000, page = value << 16, pc9821_memory_map.sv win0) at pages 00, 01, 02, 03, 04, 06 and
+ *       08: four window words beside the same physical words read directly, and a marker written
  *       through the window over this program's own buffer (when the page covers it) read back
- *       directly - alias or hole. docs/probes/WIN.TXT read FFFF at page 0 with no comparison.
- *       Restored to the as-found read (09 maps as 08, WIN.TXT `after restore`).
- *   RISKY /43B [/O FILE]  item 98: 0x043B bit 2 (the 15-16 MiB system space): unreal-mode
- *       (FS 4 GiB) dword reads of 0xF00000 (PEGC window), 0xF80000 (hole), 0xFA0000 (the
- *       0xA0000 mirror) beside 0x0A0000, 0xFE8000 beside 0x0E8000, 0xFFFFF0 beside 0x0FFFF0,
- *       and a write/read/put-back at 0xF80000, as found and with bit 2 cleared, set, and each
- *       with bit 3 flipped (bit 3 reads F3/FB unstable on the machine, XE10CFG-XE10-CFG0.TXT);
+ *       directly - alias or hole; the window cell is put back after. The physical base is (page &
+ *       FE) << 16: bit 0 reads back 1 whatever is written (KIT2-XE10-RISKY-461.TXT
+ *       `R461 00 rb=01`). Page 08's direct words are the window's own addresses, so its row cannot
+ *       tell an identity map. docs/probes/WIN.TXT read FFFF at page 0 with no comparison. Restored
+ *       to the as-found read (09 maps as 08, WIN.TXT `after restore`).
+ *   RISKY /43B [/O FILE]  todo/reverification/port-043b-bit3.md: 0x043B bit 2 (the 15-16 MiB system
+ *       space): unreal-mode (FS 4 GiB) dword reads of 0xF00000 (PEGC window), 0xF80000 (hole),
+ *       0xFA1F00 (the 0xA0000 mirror) beside 0x0A1F00 (a text-VRAM cell past the 80x25 screen, a
+ *       marker written there first and put back after), 0xFE8000 beside 0x0E8000, 0xFFFFF0 beside
+ *       0x0FFFF0, and a write/read/put-back at 0xF80000, as found and with bit 2 cleared, set, and
+ *       each with bit 3 flipped (bit 3 reads F3/FB unstable on the machine, XE10CFG-XE10-CFG0.TXT);
  *       A20 opened for the run and put back; WBINVD after every 0x043B write. Real mode only
  *       (a V86 monitor: SKIP), plain DOS, nothing resident above 1 MiB.
  * Every item ends with RESTORE lines and `END:RISKY <item>`. Output: stdout, or /O FILE
@@ -168,7 +179,7 @@ pa_done:
     int     0x21
 
 /* ======================================================================
- * item 28: 0x043F
+ * todo/capture-pending/port-043f-readback.md: 0x043F
  * ====================================================================== */
 item_43f:
     mov     si, offset s_b43f
@@ -177,7 +188,16 @@ item_43f:
     mov     dx, 0x043F
     in      al, dx
     mov     [f_first], al
-    call    rom_view                    /* f8w, f8s, b0w as found */
+    push    es
+    mov     ax, 0xB000
+    mov     es, ax
+    mov     eax, es:[0]
+    mov     [b0_sv], eax
+    mov     dword ptr es:[0], 0x5AA5C33C
+    pop     es
+    call    rom_view                    /* f8w, f8s, b0w, b0s as found */
+    mov     eax, [v_b0s]
+    mov     [a_b0s], eax
     mov     ax, [v_f8w]
     mov     [a_f8w], ax
     mov     eax, [v_f8s]
@@ -200,6 +220,10 @@ item_43f:
     call    out_s
     mov     ax, [a_b0w]
     call    hex16
+    mov     si, offset s_b0s
+    call    out_s
+    mov     eax, [a_b0s]
+    call    hex32
     call    out_nl
     /* the start index: 0, or one past the value a previous run hung on */
     xor     bx, bx
@@ -233,19 +257,27 @@ item_43f:
     mov     al, [cur]
     out     dx, al
     wbinvd
+    mov     al, '1'
+    call    ckpt
     in      al, dx
     mov     [r1], al
     out     0x5F, al                    /* ~0.6 us wait (the machine's wait port) */
     out     0x5F, al
     in      al, dx
     mov     [r2], al
+    mov     al, '2'
+    call    ckpt
     call    rom_view
+    mov     al, '3'
+    call    ckpt
     mov     ax, [v_f8w]
     mov     [w_f8w], ax
     mov     eax, [v_f8s]
     mov     [w_f8s], eax
     mov     ax, [v_b0w]
     mov     [w_b0w], ax
+    mov     eax, [v_b0s]
+    mov     [w_b0s], eax
     mov     dx, 0x043F                  /* the firmware's state back */
     mov     al, 0x20
     out     dx, al
@@ -253,10 +285,14 @@ item_43f:
     mov     al, 0x02
     out     dx, al
     wbinvd
+    mov     al, '4'
+    call    ckpt
     mov     dx, 0x043F
     in      al, dx
     mov     [r3], al
     call    rom_view
+    mov     al, '5'
+    call    ckpt
     sti
     /* R43F vv r1 r2 f8w f8sum b0w | 20/02 -> r3 f8w f8sum b0w ok|BAD */
     mov     si, offset s_r43f
@@ -297,15 +333,34 @@ item_43f:
     mov     ax, [v_b0w]
     cmp     ax, [a_b0w]
     jne     22f
+    mov     eax, [v_b0s]
+    cmp     eax, [a_b0s]
+    jne     22f
     mov     si, offset s_ok
     jmp     23f
 22: mov     si, offset s_bad
 23: call    out_s
+    mov     si, offset s_b0s2           /* B0S after-write/after-put-back */
+    call    out_s
+    mov     eax, [w_b0s]
+    call    hex32
+    mov     al, '/'
+    call    out_c
+    mov     eax, [v_b0s]
+    call    hex32
     call    out_nl
     pop     bx
     inc     bx
     jmp     21b
-29: mov     si, offset s_rs43f
+29: mov     al, ' '
+    call    ckpt
+    push    es
+    mov     ax, 0xB000
+    mov     es, ax
+    mov     eax, [b0_sv]
+    mov     es:[0], eax
+    pop     es
+    mov     si, offset s_rs43f
     call    out_s
     mov     dx, 0x043F
     in      al, dx
@@ -334,9 +389,19 @@ rom_view:
     loop    1b
     mov     ax, 0xB000
     mov     ds, ax
-    mov     cx, [0]
+    push    word ptr [0]
+    xor     si, si
+    xor     eax, eax
+    mov     cx, 0x4000
+2:  add     eax, [si]
+    add     si, 4
+    loop    2b
+    pop     cx
+    push    eax
     mov     ax, cs
     mov     ds, ax
+    pop     eax
+    mov     [v_b0s], eax
     mov     [v_f8w], bx
     mov     [v_f8s], edx
     mov     [v_b0w], cx
@@ -344,6 +409,18 @@ rom_view:
     pop     cx
     pop     si
     pop     ds
+    ret
+
+/* ckpt: AL -> the bottom-right text cell A000:0F9E (the step reached; DOS-free, cli-safe) */
+ckpt:
+    push    es
+    push    bx
+    mov     bx, 0xA000
+    mov     es, bx
+    xor     ah, ah
+    mov     es:[0x0F9E], ax
+    pop     bx
+    pop     es
     ret
 
 /* the resume point: the last `ROW 43F vv` in the existing file (read into bufseg) */
@@ -402,7 +479,7 @@ hexval:                                 /* AL ascii hex -> AL 0-15, CF on a non-
     ret
 
 /* ======================================================================
- * item 35: 0x989x
+ * todo/capture-pending/port-989x-latch.md: 0x989x
  * ====================================================================== */
 item_989:
     mov     si, offset s_b989
@@ -579,7 +656,7 @@ artic16:                                /* AX = ARTIC bits 15-0: mid, low, mid u
     ret
 
 /* ======================================================================
- * item 97: 0x0461
+ * todo/capture-pending/port-0461-window.md: 0x0461
  * ====================================================================== */
 item_461:
     mov     si, offset s_b461
@@ -633,6 +710,7 @@ item_461:
     call    out_nl
     /* does the window cover the marker? off = mphys - (page << 16), 0 <= off < 0x20000 */
     movzx   eax, byte ptr [cur]
+    and     al, 0xFE
     shl     eax, 16
     mov     edx, [mphys]
     sub     edx, eax
@@ -665,6 +743,7 @@ item_461:
     mov     [ww+6], ax
     /* the same physical words directly: segment page << 12 */
     movzx   ax, byte ptr [cur]
+    and     al, 0xFE
     shl     ax, 12
     mov     es, ax
     mov     ax, es:[0]
@@ -699,9 +778,12 @@ item_461:
     wbinvd
     mov     ax, es:[di]
     mov     [mk_w1], ax                 /* the window after the write */
-    pop     es
     mov     ax, [mark461]
     mov     [mk_r], ax                  /* the cell, read directly */
+    mov     ax, [mk_w0]
+    mov     es:[di], ax                 /* the window cell put back */
+    wbinvd
+    pop     es
     mov     word ptr [mark461], 0x3C5A
 43: mov     dx, 0x0461                  /* put back */
     mov     al, [r0]
@@ -791,7 +873,7 @@ hex4w:                                  /* four words at SI */
     ret
 
 /* ======================================================================
- * item 98: 0x043B
+ * todo/reverification/port-043b-bit3.md: 0x043B
  * ====================================================================== */
 item_43b:
     mov     si, offset s_b43b
@@ -872,6 +954,10 @@ item_43b:
     mov     [r2], al
     in      al, dx
     mov     [r3], al
+    mov     esi, 0x000A1F00             /* the text-VRAM marker the mirror read must show */
+    mov     eax, fs:[esi]
+    mov     [tv_sv], eax
+    mov     dword ptr fs:[esi], 0x6B4A2D17
     xor     di, di                      /* the reads */
 56: mov     esi, [adr43b+di]
     mov     eax, fs:[esi]
@@ -879,6 +965,9 @@ item_43b:
     add     di, 4
     cmp     di, 32
     jb      56b
+    mov     esi, 0x000A1F00
+    mov     eax, [tv_sv]
+    mov     fs:[esi], eax
     mov     esi, 0x00F80000             /* write / read / put back */
     mov     eax, fs:[esi]
     mov     [wt0], eax
@@ -896,7 +985,7 @@ item_43b:
     jz      57f
     call    a20_mask
 57: sti
-    /* R43B vv rb=xx xx  F00000=.. F80000=.. FA0000=.. 0A0000=.. FE8000=.. 0E8000=.. FFFFF0=.. 0FFFF0=.. W=a b c */
+    /* R43B vv rb=xx xx  F00000=.. F80000=.. FA1F00=.. 0A1F00=.. FE8000=.. 0E8000=.. FFFFF0=.. 0FFFF0=.. W=a b c */
     mov     si, offset s_r43b
     call    out_s
     pop     bx
@@ -1101,8 +1190,10 @@ s_asf43f:  .asciz "ASFOUND 43F="
 s_f8w:     .asciz " f8w="
 s_f8s:     .asciz " f8sum="
 s_b0w:     .asciz " b0w="
+s_b0s:     .asciz " b0sum="
+s_b0s2:    .asciz " B0S "
 s_resume:  .asciz "RESUME after "
-s_resume2: .asciz " (its ROW has no R43F line: the write hung)"
+s_resume2: .asciz " (its ROW has no R43F line: the run stopped between the ROW commit and the R43F line; the step digit seen at the bottom-right says where)"
 s_row43f:  .asciz "ROW 43F "
 s_r43f:    .asciz "R43F "
 s_rst:     .asciz " | 20/02 -> "
@@ -1161,7 +1252,7 @@ p989r:     .word 0x9890, 0x9892, 0x9894, 0x9896, 0x98E0
 pat989:    .byte 0x00, 0x55, 0xAA, 0x08
 pg461:     .byte 0x00, 0x01, 0x02, 0x03, 0x04, 0x06, 0x08
     .balign 4
-adr43b:    .long 0x00F00000, 0x00F80000, 0x00FA0000, 0x000A0000, 0x00FE8000, 0x000E8000, 0x00FFFFF0, 0x000FFFF0
+adr43b:    .long 0x00F00000, 0x00F80000, 0x00FA1F00, 0x000A1F00, 0x00FE8000, 0x000E8000, 0x00FFFFF0, 0x000FFFF0
 val43b:    .long 0, 0, 0, 0, 0, 0, 0, 0
 wt0:       .long 0
 wt1:       .long 0
@@ -1169,6 +1260,11 @@ wt2:       .long 0
 v_f8s:     .long 0
 a_f8s:     .long 0
 w_f8s:     .long 0
+v_b0s:     .long 0
+a_b0s:     .long 0
+w_b0s:     .long 0
+b0_sv:     .long 0
+tv_sv:     .long 0
 mphys:     .long 0
 mk_off:    .long 0
     .balign 8

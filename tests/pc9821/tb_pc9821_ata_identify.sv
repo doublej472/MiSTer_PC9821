@@ -145,7 +145,8 @@ module tb_pc9821_ata_identify;
     want[57] = 16'h3F48; want[58] = 16'h0078;
     want[60] = 16'h3F60; want[61] = 16'h0078;
     want[64] = 16'h0003;
-    want[82] = 16'h4200;
+    // The capture's 0x7003 (docs/probes/IDE.TXT:72) with only NOP (bit 14) kept; DEVICE RESET (bit 9) clear as there.
+    want[82] = 16'h4000;
     want[93] = 16'h4000;
     want[217] = 16'h0001;
 

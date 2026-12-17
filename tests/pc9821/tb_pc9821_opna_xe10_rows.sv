@@ -1,8 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_OPNA_XE10_ROWS:
-// TB_PC9821_OPNA_XE10_ROWS: the real Xe10's XE10T /OPNA2 rows hold on the core's 86-board glue and 8259 pair, driven with the probe's own port sequences (tools/hwprobe/xe10t/sec_opna2.inc): FR_TMRA and FR_TMRB, a timer A (NA 0x3E8) or timer B (NB 0xFE) flag raised with IRQ12 masked in the slave IMR (0x75) shows the slave IRR bit 4 set before the 0x27 reset, and after the reset (0x27 = 0x15 or 0x2A, the timer kept running) the flag reads clear within the machine's 3 status reads and the first IRR read finds bit 4 CLEAR no later than the machine's fastest drop (26 PIT counts, 10.58 us; docs/probes/XE10T-XE10-OPNA2.TXT `irr0=10 irr1=00 irrn=1` in 32/32 trials of each), and restoring the IMR then delivers no interrupt, while a flag left set still delivers exactly one; IDC, the identity reads with 0xA460 bit 0 closed and then open read the machine's bytes (`X IDC b=0188 ext=0 ... id=01 id2=01 r0e=FF r0f=FF r10=FF r20=20 w5a=5A wa5=A5 ... s4=FF s6=FF x00=FF xff=FF` and `ext=1 ... r10=10 r20=20 ... s6=00 x00=00 xff=FF`): register 0x10 reads FF while the extension is closed and echoes its select once it is open; TMRA_3FF and TMRB_FF, the probe's start sequence (o2_tmr) at 8 phases each reaches the 1-count flag no later than the machine's slowest trial (70 PIT counts, 28.48 us, for timer A; 751, 305.58 us, for timer B); TMRQ, the same 1-count starts written behind a polling driver's FM stream that has loaded the write queue (64 or more words) still reach the flag no later than those bounds (the machine has no queue; the core trailed by about 0.86 ms before the timer registers acted at the write), a load written while timer A runs takes effect at its overflow and does not restart the count (ymfm update_timer, NP2kai opna_settimer), and 0x27's CH3-mode bit 6 reaches the chip after every FM write queued before it and not at the guest's write.
+// TB_PC9821_OPNA_XE10_ROWS: the real Xe10's XE10T /OPNA2 rows hold on the core's 86-board glue and 8259 pair, driven with the probe's own port sequences (tools/hwprobe/xe10t/sec_opna2.inc): FR_TMRA and FR_TMRB, a timer A (NA 0x3E8) or timer B (NB 0xFE) flag raised with IRQ12 masked in the slave IMR (0x75) shows the slave IRR bit 4 set before the 0x27 reset, and after the reset (0x27 = 0x15 or 0x2A, the timer kept running) the flag reads clear within the machine's 3 status reads and the first IRR read finds bit 4 CLEAR no later than the machine's fastest drop (26 PIT counts, 10.58 us; docs/probes/XE10T-XE10-OPNA2.TXT `irr0=10 irr1=00 irrn=1` in 32/32 trials of each), and restoring the IMR then delivers no interrupt, while a flag left set still delivers exactly one (after its INTA and EOI the line, still high, raises no second request); IDC, the identity reads with 0xA460 bit 0 closed and then open read the machine's bytes (`X IDC b=0188 ext=0 ... id=01 id2=01 r0e=FF r0f=FF r10=FF r20=20 w5a=5A wa5=A5 ... s4=FF s6=FF x00=FF xff=FF` and `ext=1 ... r10=10 r20=20 ... s6=00 x00=00 xff=FF`): register 0x10 reads FF while the extension is closed and echoes its select once it is open; TMRA_3FF and TMRB_FF, the probe's start sequence (o2_tmr) at 8 phases each reaches the 1-count flag no later than the machine's slowest trial (101 PIT counts, 41.10 us, for timer A; 751, 305.58 us, for timer B; docs/probes/XE10T-XE10-OPNA2.TXT `start_pit` min/median/max 70/78/101 and 101/105/751); TMRQ, the same 1-count starts written behind a polling driver's FM stream that has loaded the write queue (64 or more words) still reach the flag no later than those bounds (the machine has no queue; the core trailed by about 0.86 ms before the timer registers acted at the write), a load written while timer A runs takes effect at its overflow and does not restart the count (ymfm update_timer, NP2kai opna_settimer), and 0x27's CH3-mode bit 6 reaches the chip after every FM write queued before it and not at the guest's write.
 //
 // WHERE THE EXPECTED VALUES COME FROM: the real Xe10's /OPNA2 run,
 // docs/probes/XE10T-XE10-OPNA2.TXT, decoded with tools/hwprobe/xe10t/xe10t_decode.py:
@@ -19,15 +18,16 @@
 //     defines them, and the ext=1 `s4=03` is the as-found timer flags.
 //   * TMRA_3FF / TMRB_FF (o2_tmr, 8 trials each): 0x27 <- 30, the load (0x24 <- FF,
 //     0x25 <- 03 / 0x26 <- FF), a BUSY poll, 0x188 <- 27, a BUSY poll, 0x18A <- 15 / 2A,
-//     then status polls to the flag: `start_pit=70/78/101` (A) and `101/105/751` (B), so the
-//     machine's slowest 1-count trials took 28.48 us and 305.58 us from the start write. The
+//     then status polls to the flag: `start_pit=70/78/101` (A) and `101/105/751` (B), each
+//     min/median/max, so the machine's slowest 1-count trials took 41.10 us and 305.58 us from
+//     the start write. The
 //     first count comes at the free-running prescaler's next step (timer B's /16 at 288 us:
 //     the machine's i=2..7 stay at 101-105 PIT because the probe's own loop phase-locks to
 //     it), so the bound is the slowest phase, and this bench sweeps the phase.
-//   * TMRQ (item 155 b, owner 2026-11-01): the machine's chip has no write queue, so a timer
-//     start acts at the write whatever FM writes came before it; the bound behind a loaded
-//     queue is therefore the same slowest TMRA_3FF/TMRB_FF trial. TMRQ_RUN and TMRQ_MODE
-//     are the chip's own rules, from the references: a load while running is taken at the
+//   * TMRQ (todo/audio/opna-busy-write-loss.md b, owner 2026-11-01): the machine's chip has no
+//     write queue, so a timer start acts at the write whatever FM writes came before it; the bound
+//     behind a loaded queue is therefore the same slowest TMRA_3FF/TMRB_FF trial. TMRQ_RUN and
+//     TMRQ_MODE are the chip's own rules, from the references: a load while running is taken at the
 //     next overflow (ymfm ymfm_fm.ipp update_timer `if (enable && !m_timer_running[tnum])`,
 //     engine_timer_expired `update_timer(tnum, 1, 0);`; NP2kai sound/opntimer.c
 //     opna_settimer `if (!nevent_iswork(...))`), and 0x27 bits 7-6 (the CH3 mode) are a
@@ -88,7 +88,7 @@ module tb_pc9821_opna_xe10_rows;
   wire        pic_pit_out0, pic_pit_out1, pic_pit_out2;
 
   pc9821_interrupts #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) pic (
-    .clk(clk), .reset_n(pic_rst_n),
+    .clk(clk), .reset_n(pic_rst_n), .cpu_reset_n(1'b1),
     .io_wr(pic_wr), .io_rd(pic_rd), .io_addr(pic_addr), .io_din(pic_din),
     .master_cs(pic_master_cs), .slave_cs(pic_slave_cs), .pit_cs(1'b0),
     .io_dout(pic_dout),
@@ -296,7 +296,8 @@ module tb_pc9821_opna_xe10_rows;
     end
   endtask
 
-  // ==== R3: timer writes behind a loaded write queue (item 155 b, owner 2026-11-01) ====
+  // ==== R3: timer writes behind a loaded write queue (todo/audio/opna-busy-write-loss.md b, owner
+  // 2026-11-01) ====
   task automatic fm_stream(input integer pairs, input [7:0] last_data);
     integer k;
     begin
@@ -369,8 +370,8 @@ module tb_pc9821_opna_xe10_rows;
       tmr_trial(1'b0, (n * 37 % 128) * 7, t_one);
       if (t_one > t_max) t_max = t_one;
     end
-    $display("  TMRA_3FF max start-to-flag %0.2f us (machine max 28.48)", t_max);
-    if (t_max > 28.48) fail("TMRA_3FF: a 1-count timer A start reached its flag later than the machine's slowest trial");
+    $display("  TMRA_3FF max start-to-flag %0.2f us (machine max 41.10)", t_max);
+    if (t_max > 41.10) fail("TMRA_3FF: a 1-count timer A start reached its flag later than the machine's slowest trial");
     t_max = 0;
     for (n = 0; n < 8; n = n + 1) begin
       tmr_trial(1'b1, (n * 37 % 128) * 113, t_one);
@@ -385,10 +386,10 @@ module tb_pc9821_opna_xe10_rows;
       if (t_one > t_max) t_max = t_one;
       if (q_n < q_min) q_min = q_n;
     end
-    $display("  TMRQ_A max start-to-flag %0.2f us behind >= %0d queued words (machine max 28.48)",
+    $display("  TMRQ_A max start-to-flag %0.2f us behind >= %0d queued words (machine max 41.10)",
              t_max, q_min);
-    if (q_min < 48) fail("TMRQ_A: the FM stream did not load the queue (setup)");
-    if (t_max > 28.48) fail("TMRQ_A: a timer A start behind queued FM writes reached its flag later than the machine's slowest trial");
+    if (q_min < 64) fail("TMRQ_A: the FM stream did not load the queue to 64 words (setup)");
+    if (t_max > 41.10) fail("TMRQ_A: a timer A start behind queued FM writes reached its flag later than the machine's slowest trial");
     t_max = 0; q_min = 9999;
     for (n = 0; n < 4; n = n + 1) begin
       tmrq_trial(1'b1, 40 + n * 3, t_one, q_n);
@@ -397,7 +398,7 @@ module tb_pc9821_opna_xe10_rows;
     end
     $display("  TMRQ_B max start-to-flag %0.2f us behind >= %0d queued words (machine max 305.58)",
              t_max, q_min);
-    if (q_min < 48) fail("TMRQ_B: the FM stream did not load the queue (setup)");
+    if (q_min < 64) fail("TMRQ_B: the FM stream did not load the queue to 64 words (setup)");
     if (t_max > 305.58) fail("TMRQ_B: a timer B start behind queued FM writes reached its flag later than the machine's slowest trial");
 
     // ymfm update_timer starts a timer only `if (enable && !m_timer_running[tnum])` and
@@ -464,6 +465,10 @@ module tb_pc9821_opna_xe10_rows;
     else begin
       inta_cycle(); inta_cycle();
       if (pic_inta_din[7:0] !== 8'h14) fail("control: the interrupt was not vector 0x14 (IRQ12)");
+      pic_write(16'h0008, 8'h20); pic_write(16'h0000, 8'h20);
+      n = 0;
+      while (!pic_cpu_intr && n < 2000) begin @(posedge clk); n = n + 1; end
+      if (pic_cpu_intr) fail("control: a flag left set delivered a second interrupt after its INTA and EOI");
     end
     pic_write(16'h000A, 8'h75);
     o2_put(8'h27, 8'h30);

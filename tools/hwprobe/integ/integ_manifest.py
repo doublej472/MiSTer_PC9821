@@ -11,10 +11,10 @@ buffer filled with the CD's CD-DA words) shows up as a BAD row with the file off
     integ_manifest.py --image MAIN.img --partition 0 --drive C: --under GAMES --largest 12 \
         --max-bytes 4194304 --out C_INTEG.MAN
 
-    # a floppy image (raw .hdm/.img; convert a D88 or Virtual98 .fdd first with tools/fdconv.py)
+    # a floppy image (raw .hdm/.img; convert a D88 or Virtual98 .fdd first with tools/images/fdconv.py)
     integ_manifest.py --image GAME.hdm --drive A: --all --out A_INTEG.MAN
 
-    # a CD: an ISO, a PCD (tools/cue2pcd.py) or a raw 2352-byte MODE1 data track
+    # a CD: an ISO, a PCD (tools/images/cue2pcd.py) or a raw 2352-byte MODE1 data track
     integ_manifest.py --cd GAME.pcd --layout pcd --drive E: --largest 6 --out E_INTEG.MAN
 
     # list what is there without writing anything
@@ -130,35 +130,14 @@ def main(argv=None):
 
 
 def selftest() -> int:
-    """Round-trip: a synthetic FAT16 and FAT12 volume built with mtools, read back by Fat."""
+    """The ISO --cat/--cd round trip and the manifest shape first (no mtools needed), then a
+    synthetic FAT16 and FAT12 volume built with mtools, read back by Fat (SKIP, exit 2, when
+    mtools is absent and everything else passed)."""
     import os
     import shutil
     import subprocess
     import tempfile
-    if not shutil.which('mformat'):
-        print("SKIP: mtools (mformat/mcopy) not installed")
-        return 2
     rc = 0
-    with tempfile.TemporaryDirectory() as d:
-        src = os.path.join(d, 'src')
-        os.makedirs(os.path.join(src, 'SUB'))
-        files = {'A.BIN': os.urandom(70000), 'SUB/B.DAT': os.urandom(1234), 'SUB/EMPTY.TXT': b''}
-        for p, data in files.items():
-            with open(os.path.join(src, p), 'wb') as o:
-                o.write(data)
-        for name, fmt in (('f16', ['-t', '400', '-h', '4', '-s', '32']), ('f12', ['-f', '1440'])):
-            img = os.path.join(d, name + '.img')
-            subprocess.run(['mformat', '-C', '-i', img] + fmt + ['::'], check=True, capture_output=True)
-            subprocess.run(['mcopy', '-i', img, '-s', os.path.join(src, 'A.BIN'),
-                            os.path.join(src, 'SUB'), '::'], check=True, capture_output=True)
-            with open(img, 'rb') as f:
-                fs = Fat(f, 0)
-                found = {e.path.replace('\\', '/'): fs.read_file(e, 1 << 30) for e in fs.walk()}
-            for p, data in files.items():
-                if found.get(p) != data:
-                    print(f"FAIL: {name}: {p} read back differently")
-                    rc = 1
-            print(f"{name}: {'OK' if rc == 0 else 'FAIL'} ({len(found)} files, {'FAT16' if fs.fat16 else 'FAT12'})")
     from fatimg import iso_test_image
     import contextlib
     import io
@@ -198,6 +177,29 @@ def selftest() -> int:
             or len(lines[2].split()) != 1 + 3:
         print("FAIL: manifest shape", lines[:3])
         rc = 1
+    if not shutil.which('mformat'):
+        print("SKIP: the FAT round trip: mtools (mformat/mcopy) not installed")
+        return 2 if rc == 0 else rc
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, 'src')
+        os.makedirs(os.path.join(src, 'SUB'))
+        files = {'A.BIN': os.urandom(70000), 'SUB/B.DAT': os.urandom(1234), 'SUB/EMPTY.TXT': b''}
+        for p, data in files.items():
+            with open(os.path.join(src, p), 'wb') as o:
+                o.write(data)
+        for name, fmt in (('f16', ['-t', '400', '-h', '4', '-s', '32']), ('f12', ['-f', '1440'])):
+            img = os.path.join(d, name + '.img')
+            subprocess.run(['mformat', '-C', '-i', img] + fmt + ['::'], check=True, capture_output=True)
+            subprocess.run(['mcopy', '-i', img, '-s', os.path.join(src, 'A.BIN'),
+                            os.path.join(src, 'SUB'), '::'], check=True, capture_output=True)
+            with open(img, 'rb') as f:
+                fs = Fat(f, 0)
+                found = {e.path.replace('\\', '/'): fs.read_file(e, 1 << 30) for e in fs.walk()}
+            for p, data in files.items():
+                if found.get(p) != data:
+                    print(f"FAIL: {name}: {p} read back differently")
+                    rc = 1
+            print(f"{name}: {'OK' if rc == 0 else 'FAIL'} ({len(found)} files, {'FAT16' if fs.fat16 else 'FAT12'})")
     return rc
 
 

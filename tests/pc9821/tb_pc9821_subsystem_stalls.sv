@@ -254,8 +254,6 @@ module tb_pc9821_subsystem_stalls;
       mux_moved = mux_moved + 1;
       if (launch_owner == 2'd1 && dut.load_ready)
         begin errors = errors + 1; $display("FAIL: moved launch let the launched loader consume the accept"); end
-      if (launch_owner == 2'd3 && 1'b0)
-        begin errors = errors + 1; $display("FAIL: moved launch let the launched GVRAM consume the accept"); end
       if (launch_owner == 2'd2 && dut.map_ready)
         begin errors = errors + 1; $display("FAIL: moved launch let the launched mapper consume the accept"); end
     end
@@ -669,16 +667,26 @@ module tb_pc9821_subsystem_stalls;
       cpu_write = 1'b1; cpu_line_read = 1'b0; cpu_burstcount = 8'd1; cpu_valid = 1'b1;
       g = 0;
       while (!cpu_ready && g < 3000) begin @(negedge clk); g = g + 1; end
+      if (!cpu_ready) jbad = 1;
       @(negedge clk);
       cpu_addr = win_addr(2'd2, 15'h0B08); cpu_din = 32'h3333_4444;
       g = 0;
       while (!cpu_ready && g < 3000) begin @(negedge clk); g = g + 1; end
+      if (!cpu_ready) jbad = 1;
       @(posedge clk); #1 cpu_valid = 1'b0;
       cpu_write = 1'b0; cpu_be = 4'hF;
       repeat (20) @(negedge clk);
       if (rt_depth != 3'd0) jbad = 1;
-      if (jbad) fail("J: the back-to-back GVRAM store pair left the route queue non-empty");
-      else      $display("PASS J: the back-to-back GVRAM store pair completed and drained");
+      if (jbad) fail("J: the back-to-back GVRAM store pair was not accepted or left the route queue non-empty");
+      plane_load(2'd2, 15'h0B00, d0, ok0);
+      if (!ok0 || d0 !== 32'h1111_2222) begin
+        jbad = 1; fail("J: the first store of the back-to-back pair did not land intact");
+      end
+      plane_load(2'd2, 15'h0B08, d0, ok0);
+      if (!ok0 || d0 !== 32'h3333_4444) begin
+        jbad = 1; fail("J: the second store of the back-to-back pair did not land intact");
+      end
+      if (jbad == 0) $display("PASS J: the back-to-back GVRAM store pair completed, drained and reads back intact");
     end
 
     begin : scen_k

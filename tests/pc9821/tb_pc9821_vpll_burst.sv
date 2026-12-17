@@ -19,10 +19,10 @@ module tb_pc9821_vpll_burst;
 
   // ==== DUT ====
   pc9821_vpll_ctl #(.SETTLE(SETTLE)) dut (
-    .clk(clk), .want_31k(want_31k), .pll_locked(pll_locked),
+    .clk(clk), .want_31k(want_31k), .want_15k(1'b0), .pll_locked(pll_locked),
     .mgmt_waitrequest(waitreq),
     .mgmt_write(mgmt_write), .mgmt_address(mgmt_address), .mgmt_writedata(mgmt_writedata),
-    .pll_rst(), .vclk_31(vclk_31), .busy(busy)
+    .pll_rst(), .vclk_31(vclk_31), .vclk_15(), .busy(busy)
   );
 
   integer n_writes = 0, wcnt = 0, gap = 0, n_starts = 0;

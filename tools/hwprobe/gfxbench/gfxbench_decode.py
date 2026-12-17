@@ -4,7 +4,7 @@
 Usage:
     python3 tools/hwprobe/gfxbench/gfxbench_decode.py GFXB.TXT [GFXBB.TXT ...]
 
-GFXBENCH (tools/hwprobe/gfxbench/gfxbench.s) is the frozen raw-window bandwidth
+GFXBENCH (tools/hwprobe/gfxbench/gfxbench.s) is the raw-window bandwidth
 comparator: 8 x 32 KiB `rep stosw` fills and `rep lodsw` reads per window,
 bracketed by the ARTIC counter at the documented 307200 Hz (machine-confirmed,
 a raster check on the machine) and printed as KiB/s.  One line per window:
@@ -18,12 +18,17 @@ in docs/probes/ and its source does not name which machine produced it, so this
 run is the authoritative one and settles whether that number is machine-portable.
 
 TIME BASE (the /TIME ladder's lesson): the device clock only - ARTIC ticks x 3255.208 ns,
-no run-local scale, no PIT (so none of the item-10/41 defect classes apply). The
+no run-local scale, no PIT (no scale-from-the-run or PIT-rate defect applies). The
 timed windows are 256 KiB of `rep` string ops (no per-iteration loop shell to
 net out; the two ARTIC bracket reads bias a ~20-37 ms window by well under
-0.1%).  The source is frozen byte-identical (the archived comparator
-gfxbenc2.com is measured against it), so this decoder - not the probe - is where
-the per-word ns are derived.
+0.1%).  This decoder - not the probe - is where the per-word ns are derived.
+
+SPANS.  Each pass is 0x4000 words from offset 0 of its segment, so TRAM(A0000)
+covers A0000-A7FFF and ATTR(A2000) covers A2000-A9FFF: both are mixed spans
+(text, attributes, the CG window, GVRAM for ATTR), not text-RAM rates, and the
+decoder labels them so. GVRAM0(A8000) stays inside A8000-AFFFF. The probe writes
+0x7C <- 0 before the GVRAM0 row; docs/probes/GFXB.TXT was taken with a binary that
+did not, so that capture's GRCG state is the one DOS left.
 
 Nothing here talks to hardware; it is a pure text parser.
 """
@@ -42,6 +47,11 @@ LINE_RE = re.compile(
     r"^(?P<tag>TRAM\(A0000\)|GVRAM0\(A8000\)|ATTR\(A2000\))\s+"
     r"WRITE=(?P<wr>\d+) KB/s READ=(?P<rd>\d+) KB/s"
 )
+
+
+# the rows whose 32 KiB pass crosses several windows (NP2kai mem/memtram.c's map)
+SPAN = {"TRAM(A0000)": "A0000-A7FFF (text, attributes, CG window, A5000-A7FFF)",
+        "ATTR(A2000)": "A2000-A9FFF (attributes, CG window, A5000-A7FFF, GVRAM B)"}
 
 
 def per_word_ns(kibs: int) -> float:
@@ -69,6 +79,8 @@ def decode(path: str) -> int:
     print(f"  {'window':<14} {'dir':<6} {'KiB/s':>7} {'MB/s':>7} {'ns/word':>8} {'us/word':>8}")
     anchor = None
     for tag, wr, rd in rows:
+        if tag in SPAN:
+            print(f"  {tag}: mixed span {SPAN[tag]}, not one window's rate")
         for direction, kibs in (("WRITE", wr), ("READ", rd)):
             ns = per_word_ns(kibs)
             mb = kibs * 1024 / 1e6

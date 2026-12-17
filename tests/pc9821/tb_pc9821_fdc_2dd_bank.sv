@@ -3,7 +3,7 @@
 // ==== WHAT THIS PROVES ====
 // One uPD765 sits behind TWO port windows: the 0x00BE strap (bit 0) selects whether 0x90/0x92/0x94 or 0xC8/0xCA/0xCC answers, and the same bit routes the controller's completion to IRQ11 (slave_irq[3]) or IRQ10 (slave_irq[2]) and its DMA handshake to channel 2 or channel 3; the unselected window answers the open bus 0xFF and drops writes (NP2kai's gate), the register index is the same in both banks, the 2DD window's control port answers the Xe10's 640K-mode 0x64 (docs/probes/FDMODE-XE10-FDMF0.TXT, -FDMF1.TXT) away from a command and 0x74 (bit 4, the selected drive's RDY) straight after a SENSE DRIVE STATUS of a drive with media, as the BIOS's 640K read path reads it (BANK7@0x7E67-0x7E7E), where the 2HD one answers the machine's 0x44, 0x04BE reads EE with the strap at 0 and FE with it at 1 (bit 4, 1.44 MB access, clear in the 640K I/F mode, the same captures and FDM0), and a floppy READ issued on the 2DD window moves the sector over DMA channel 3 while the same command on the 2HD window still uses channel 2. The Floppy mode field's fixed/auto bit reads back as 0x00BE bit 2 - 1M FF, Auto (1M) FB (FA after writing 0x02), 0x00BF reading FF as the Xe10's does (docs/probes/FDMODE-XE10-FDMF3.TXT) - and the read follows the field only across a reset (POST samples it).
 //
-// Where each case's expectation comes from: docs/fdc.md (2DD bank references).
+// Where each case's expectation comes from: docs/dev/fdc.md (2DD bank references).
 // ==== DUT ====
 
 module tb_pc9821_fdc_2dd_bank;
@@ -297,7 +297,7 @@ module tb_pc9821_fdc_2dd_bank;
     end
   endtask
 
-  // NP2kai FDC_ReadData, io/fdc.c:461-474.
+  // NP2kai FDC_ReadData, io/fdc.c:542-553.
   task automatic read_data_cmd(input [15:0] data_port, input [7:0] unit_head,
                                input [7:0] c, input [7:0] h, input [7:0] r,
                                input [7:0] n, input [7:0] eot);
@@ -314,7 +314,7 @@ module tb_pc9821_fdc_2dd_bank;
     end
   endtask
 
-  // NP2kai fdc_dataread forces R on the terminal count (io/fdc.c:925-932).
+  // NP2kai fdc_dataread forces R on the terminal count (io/fdc.c:1016-1028).
   task automatic check_result_tc(input [15:0] data_port, input [8*40-1:0] case_name);
     begin
       port_rd(data_port);
@@ -327,7 +327,7 @@ module tb_pc9821_fdc_2dd_bank;
       port_rd(data_port);
       port_rd(data_port);
       if (rd_val !== 8'h01)
-        $fatal(1, "%0s: result R = %02x, expected 01 (the DMA terminal count forces R=1, NP2kai fdc_dataread :925-932)",
+        $fatal(1, "%0s: result R = %02x, expected 01 (the DMA terminal count forces R=1, NP2kai fdc_dataread :1016-1028)",
                case_name, rd_val);
       port_rd(data_port);
     end
@@ -347,12 +347,14 @@ module tb_pc9821_fdc_2dd_bank;
     repeat (4) @(negedge clk);
     clear_mem;
 
-    // NP2kai fdc_reset `fdc.chgreg = 3` (io/fdc.c:1159): the ITF's 0xC8 probes (BANK4 0x66A6/0x66CA/0x66F5) take the 0x90 branch.
+    // NP2kai fdc_reset `fdc.chgreg = 3` (io/fdc.c:1250): the ITF's 0xC8 probes (BANK4 0x66A6/0x66CA/0x66F5) take the 0x90 branch.
     port_rd(P_STRAP);
-    // The read: docs/probes/FDMODE-XE10.TXT `PORT 00BE=FF` - bits 7:2 read 1 (bit 2 is the
-    // fixed-mode DIP; NP2kai's fdc_ibe answers 0xF8|chgreg, bit 2 clear - outranked).
+    // The read: bits 7:2 docs/probes/FDMODE-XE10.TXT `PORT 00BE=FF` - they read 1 (bit 2 is the
+    // fixed-mode DIP; NP2kai's fdc_ibe answers 0xF8|chgreg, bit 2 clear - outranked). Bits 1:0 are
+    // chgreg, NP2kai's reset value; no capture reads 0x00BE at reset (the DOS-prompt reads are BIOS
+    // state: FD before an INT 1Bh SENSE, FF after it, docs/probes/FDMODE-XE10-FDM0.TXT:6, :30).
     if (rd_val !== 8'hFF)
-      $fatal(1, "boot_golden_precondition: 0x00BE reads %02x at reset, expected FF = 0xFC|3 (docs/probes/FDMODE-XE10.TXT PORT 00BE=FF; chgreg 3 per NP2kai fdc_reset :1159)",
+      $fatal(1, "boot_golden_precondition: 0x00BE reads %02x at reset, expected FF = 0xFC|3 (bits 7:2 docs/probes/FDMODE-XE10.TXT PORT 00BE=FF; bits 1:0 chgreg 3 per NP2kai fdc_reset :1250)",
              rd_val);
     port_rd(P_MSR_2HD);
     if (rd_val !== 8'h80)
@@ -375,7 +377,7 @@ module tb_pc9821_fdc_2dd_bank;
     // NP2kai fdc_i90 returns fdc.status; the handler table is bound at 0x0090 and 0x00C8 with mask 0x00f9.
     port_rd(P_MSR_2DD);
     if (rd_val !== 8'h80)
-      $fatal(1, "msr_2dd_window: with the strap at 0x02, 0xC8 reads %02x, expected the controller's own idle MSR 0x80 (NP2kai fdc_i90 :1035-1043)",
+      $fatal(1, "msr_2dd_window: with the strap at 0x02, 0xC8 reads %02x, expected the controller's own idle MSR 0x80 (NP2kai fdc_i90 :1123-1132)",
              rd_val);
 
     // RECALIBRATE through the 2DD window. RQM/CB during the delay are the model's (0x11, tb_pc9821_fdc_conform seek_then_sis); NP2kai shows 0x81.
@@ -394,7 +396,7 @@ module tb_pc9821_fdc_2dd_bank;
       $fatal(1, "irq_dest_2dd: fdc_irq (IRQ11) is high with the strap selecting the 2DD window - the mux is not applied");
     if (fdc_irq10 !== 1'b1)
       $fatal(1, "irq_dest_2dd: fdc_irq10 (IRQ10) is low with the strap selecting the 2DD window");
-    // ST0 after RECALIBRATE of a ready drive: NP2kai FDC_Recalibrate int_stat = us | SE = 0x20 (io/fdc.c:527-563); no-medium drives answer SE|NR = 0x28 and SE|IC0|NR = 0x68 (tb_pc9821_fdc_conform).
+    // ST0 after RECALIBRATE of a ready drive: NP2kai FDC_Recalibrate int_stat = us | SE = 0x20 (io/fdc.c:600-644); no-medium drives answer SE|NR = 0x28 and SE|IC0|NR = 0x68 (tb_pc9821_fdc_conform).
     port_wr(P_DATA_2DD, 8'h08);
     port_rd(P_DATA_2DD);
     if (rd_val !== 8'h20)
@@ -487,7 +489,7 @@ module tb_pc9821_fdc_2dd_bank;
     reset = 0;
     repeat (4) @(negedge clk);
 
-    // Reads: docs/probes/FDMODE-XE10-FDMF0.TXT, -FDMF1.TXT (0x90=FF, 0x94=FF beside 0xC8=80 at strap 0) and -FDMF3.TXT (0xC8=FF, 0xCC=FF at strap 1). NP2kai gates `((port >> 4) ^ fdc.chgreg) & 1` (io/fdc.c:1040/1050/1068) and drops writes (:975/:996); no capture writes the dead window. qemu-pc98 and MAME alias (hw/block/pc98-fdc.c:2808-2818, pc9801.cpp:567-569).
+    // Reads: docs/probes/FDMODE-XE10-FDMF0.TXT, -FDMF1.TXT (0x90=FF, 0x94=FF beside 0xC8=80 at strap 0) and -FDMF3.TXT (0xC8=FF, 0xCC=FF at strap 1). NP2kai gates `((port >> 4) ^ fdc.chgreg) & 1` (io/fdc.c:1128/1138/1156) and drops writes (:1063/:1084); no capture writes the dead window. qemu-pc98 and MAME alias (hw/block/pc98-fdc.c:2808-2818, pc9801.cpp:567-569).
     port_wr(P_STRAP, 8'h02);
     port_rd(P_MSR_2HD);
     if (rd_val !== 8'hFF)
@@ -509,7 +511,7 @@ module tb_pc9821_fdc_2dd_bank;
     if (rd_val !== 8'hFF)
       $fatal(1, "hd_window_dead_under_2dd_strap (NP2KAI; qemu/MAME alias): with the strap at 0x03, 0xC8 reads %02x, expected FF", rd_val);
 
-    // docs/probes/FDMODE-XE10.TXT `PORT 0094=44` (1M); FDMODE-XE10-FDMF0/FDMF1.TXT `PORT 00CC=64` (640K). undoc98 io_fdd.txt: bit 5 DMACH fixed 1 in 640K mode, bits 3:2 TYP = 01, bit 4 the drive's RDY. NP2kai fdc_i94 sets bit 4 at 0xCC (0x74, io/fdc.c:1064-1078); MAME ORs a live ready (pc9801.cpp:580).
+    // docs/probes/FDMODE-XE10.TXT `PORT 0094=44` (1M); FDMODE-XE10-FDMF0/FDMF1.TXT `PORT 00CC=64` (640K). undoc98 io_fdd.txt: bit 5 DMACH fixed 1 in 640K mode, bits 3:2 TYP = 01, bit 4 the drive's RDY. NP2kai fdc_i94 sets bit 4 at 0xCC (0x74, io/fdc.c:1152-1179); MAME ORs a live ready (pc9801.cpp:580).
     port_rd(P_DOR_2HD);
     if (rd_val !== 8'h44)
       $fatal(1, "control_port_byte_2dd (FDMODE-XE10: 0x94=44 in 1M mode, 0xCC=64 in 640K mode): 0x94 reads %02x, expected the machine's 44",

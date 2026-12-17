@@ -58,20 +58,31 @@ module tb_pc9821_ata_integrity;
       .irq(irq), .dbg_state(dbg_state), .dbg_cmd(dbg_cmd)
   );
 
-  pc9821_block_io block_io (
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_block_share block_io (
       .clk(clk), .rst_n(rst_n),
-      .img_mounted(img_mounted), .img_readonly(img_readonly), .img_size(img_size),
-      .win_flush(img_mounted),
-      .mounted(mounted), .readonly(readonly), .capacity(capacity),
-      .req_read(ata_block_read), .req_write(ata_block_write), .req_lba(ata_block_lba),
-      .req_window(1'b1), .req_done(ata_block_done), .req_error(ata_block_error),
-      .buf_we(ata_buf_we), .buf_addr(ata_buf_addr), .buf_data(ata_buf_data),
-      .buf_rd_addr(ata_buf_rd_addr), .buf_rd_data(ata_buf_rd_data),
-      .sd_lba(sd_lba), .sd_blk_cnt(sd_blk_cnt), .sd_rd(sd_rd), .sd_wr(sd_wr), .sd_ack(sd_ack),
-      .sd_buff_wr(sd_buff_wr), .sd_buff_addr(sd_buff_addr),
-      .sd_buff_dout(sd_buff_dout), .sd_buff_din(sd_buff_din), .busy(busy),
-      .dbg_hps_cycles(dbg_hps_cycles)
+      .a_img_mounted(img_mounted), .a_img_readonly(img_readonly), .a_img_size(img_size),
+      .a_mounted(mounted), .a_readonly(readonly), .a_capacity(capacity),
+      .a_req_read(ata_block_read), .a_req_write(ata_block_write), .a_req_lba(ata_block_lba),
+      .a_req_window(1'b1), .a_req_done(ata_block_done), .a_req_error(ata_block_error),
+      .a_buf_we(ata_buf_we), .a_buf_addr(ata_buf_addr), .a_buf_data(ata_buf_data),
+      .a_buf_rd_addr(ata_buf_rd_addr), .a_buf_rd_data(ata_buf_rd_data), .a_sd_lba(sd_lba),
+      .a_sd_blk_cnt(sd_blk_cnt), .a_sd_rd(sd_rd), .a_sd_wr(sd_wr),
+      .a_sd_ack(sd_ack), .sd_buff_wr(sd_buff_wr), .sd_buff_addr(sd_buff_addr),
+      .sd_buff_dout(sd_buff_dout), .a_sd_buff_din(sd_buff_din), .a_busy(busy),
+      .dbg_hps_cycles(dbg_hps_cycles),
+      .a_req_unit(1'b0),
+      .d_img_mounted(1'b0), .d_img_readonly(1'b1), .d_img_size(64'd0),
+      .d_sd_lba(), .d_sd_blk_cnt(), .d_sd_rd(), .d_sd_wr(), .d_sd_ack(1'b0), .d_sd_buff_din(),
+      .b_img_mounted(1'b0), .b_img_readonly(1'b1), .b_img_size(64'd0),
+      .b_req_read(1'b0), .b_req_write(1'b0), .b_req_lba(16'd0), .b_req_slot(1'b0),
+      .b_req_done(), .b_req_error(), .b_busy(),
+      .b_buf_we(), .b_buf_addr(), .b_buf_data(), .b_buf_rd_addr(), .b_buf_rd_data(16'd0),
+      .b_sd_lba(), .b_sd_blk_cnt(), .b_sd_rd(), .b_sd_wr(), .b_sd_ack(1'b0), .b_sd_buff_din(),
+      .c_img_mounted(1'b0), .c_img_readonly(1'b1), .c_img_size(64'd0),
+      .c_sd_lba(), .c_sd_blk_cnt(), .c_sd_rd(), .c_sd_wr(), .c_sd_ack(1'b0), .c_sd_buff_din()
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   function [7:0] image_byte(input [31:0] lba, input [31:0] off);
     reg [31:0] t;

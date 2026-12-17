@@ -1,5 +1,5 @@
 // ==== WHAT THIS PROVES ====
-// The uPD71071's transfer engine against a backend with the shape the memory subsystem actually presents - an accept pulse and a SEPARATE completion pulse several cycles later, the returned word valid only at the completion, and the backend's produced-word register starting at a sentinel so a read taken a cycle early returns a value this bench can name. A read that sampled its byte at the accept instead of the completion fails here and passes the module's earlier engine bench, because that bench's memory stub drove a COMBINATIONAL read data path that was already valid in the request cycle. Plus both directions of transfer, the N+1 count at its boundary, the decrement bit, terminal count with the mask and the autoinitialize reload, and a write finishing at the accept with no completion pulse at all. The E7/D2 cases pin the FDC-DMA fixes: terminal count must coincide with the final dack/strobe (8237 EOP-during-final-transfer qualification; FAIL-FIRST against the old late registered pulse), and a CPU register write landing in the engine's S_FIN cycle must LAND - its byte lane of the count/address wins over the engine advance or reload (merged readback), the fresh terminal count survives the count write's own TC clear (set-wins), and R_CLEARMSK beats the TC mask so a held DRQ runs the block again (FAIL-FIRST against the old source-order resolution). E7d pins the fold's bank path: a 0x21-0x27 bank write landing in the S_FIN whose increment carries out of bit 23 must zero adrs.b[31:24] as NP2kai's dmac_o21 does on every bank write (io/dmac.c:242), so the next block runs in the low 16 MiB (FAIL-FIRST against the fold keeping the carried upper bits).
+// The uPD71071's transfer engine against a backend with the shape the memory subsystem actually presents - an accept pulse and a SEPARATE completion pulse several cycles later, the returned word valid only at the completion, and the backend's produced-word register starting at a sentinel so a read taken a cycle early returns a value this bench can name. A read that sampled its byte at the accept instead of the completion fails here and passes the module's earlier engine bench, because that bench's memory stub drove a COMBINATIONAL read data path that was already valid in the request cycle. Plus both directions of transfer, the N+1 count at its boundary, the decrement bit, terminal count with the mask and the autoinitialize reload, and a write finishing at the accept with no completion pulse at all. The E7/D2 cases pin the FDC-DMA fixes: terminal count must coincide with the final dack/strobe (8237 EOP-during-final-transfer qualification; FAIL-FIRST against the old late registered pulse), and a CPU register write landing in the engine's S_FIN cycle must LAND - its byte lane of the count/address wins over the engine advance or reload (merged readback), the fresh terminal count survives the count write's own TC clear (set-wins), and R_CLEARMSK beats the TC mask so a held DRQ runs the block again (FAIL-FIRST against the old source-order resolution). E7d pins the fold's bank path: a 0x21-0x27 bank write landing in the S_FIN whose increment carries out of bit 23 must zero adrs.b[31:24] as NP2kai's dmac_o21 does on every bank write (io/dmac.c:242), so the next block runs in the low 16 MiB (FAIL-FIRST against the fold keeping the carried upper bits). E8 pins the 0x29 bound mode: a 4-byte device-to-memory block from 0xFFFE of bank 03, 04 and 0F wraps inside the 64 KiB bank in modes 0 and 2 and carries into the bank in modes 1 and 3, the bank port reading the bank the block left (docs/probes/XAUTO2-XE10-DMAK.TXT:36-46 WRAP rows; FAIL-FIRST against an engine that carries in every mode), the same on channel 2 (the capture's channel) with channel 0 left in the opposite class, mode 1's carry staying inside the bank's low nibble (0F wraps to 00) and mode 3's going on to 10 (MAME pc9801.cpp dma_read_byte, where the capture has no row).
 // N+1 boundary: NP2kai mem/dmax86.c:19-24 tests leng before decrementing (only dmac_getdatas is N).
 // Bank write: NP2kai io/dmac.c:242 (dmac_o21) zeroes the bank's upper byte; byte step mem/dmax86.c:38.
 
@@ -11,7 +11,7 @@ module tb_pc9821_dmac_engine;
   reg        sel = 0, write = 0;
   reg  [4:0] idx = 0;
   reg  [7:0] din = 0;
-  wire [7:0] dout;
+  wire [7:0] dout_comb;
 
   reg  [3:0] drq = 0;
   wire [3:0] dack;
@@ -31,7 +31,7 @@ module tb_pc9821_dmac_engine;
 
   pc9821_dmac dut (
     .clk(clk), .reset(reset),
-    .sel(sel), .write(write), .idx(idx), .din(din), .dout(dout),
+    .sel(sel), .write(write), .idx(idx), .din(din), .dout_comb(dout_comb),
     .dev_drq(drq), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(dev_din),
     .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),
@@ -146,7 +146,8 @@ module tb_pc9821_dmac_engine;
   task automatic reg_rd(input [4:0] i);
     begin
       @(negedge clk); sel <= 1; write <= 0; idx <= i;
-      @(negedge clk); rd_val = dout; sel <= 0;
+      #1 rd_val = dout_comb;
+      @(negedge clk); sel <= 0;
     end
   endtask
 
@@ -327,6 +328,71 @@ module tb_pc9821_dmac_engine;
     check(req_n >= 1, "E7d: the second block never touched memory");
     check(req_addr[0] === 32'h000A0000,
           "E7d: the bank write in the S_FIN cycle kept the carried upper bits (NP2kai dmac_o21 zeroes adrs.b[31:24], io/dmac.c:242)");
+
+    // E8: 0x29's bound mode for the channel. Modes 0 and 2 wrap the address inside its 64 KiB bank and
+    // leave the bank, modes 1 and 3 carry into it (docs/probes/XAUTO2-XE10-DMAK.TXT:36-46, WRAP
+    // m=0..3 from bank 03 and m=0/1 from bank 04: wrap_ok/carry_ok and the bank read p23=03/04);
+    // mode 1 carries inside the bank's low nibble, mode 3 through all of it (MAME
+    // src/mame/nec/pc9801.cpp:1344-1354 dma_read_byte, `case 1:` and `case 3:`).
+    begin : e8_bound
+      integer m, b, k;
+      reg [7:0] bank, bank_nx;
+      reg [31:0] want;
+      for (b = 0; b < 3; b = b + 1) begin
+        bank = (b == 0) ? 8'h03 : (b == 1) ? 8'h04 : 8'h0F;
+        for (m = 0; m < 4; m = m + 1) begin
+          bank_nx = !m[0] ? bank : !m[1] ? ((bank & 8'hF0) | ((bank + 8'h01) & 8'h0F)) : bank + 8'h01;
+          prog_ch0(16'hFFFE, 16'h0003, 8'h04);
+          reg_wr(5'd19, bank);
+          reg_wr(5'd20, {4'h0, m[1:0], 2'b00});
+          push_n = 0; req_n = 0; out_n = 0; tc_n = 0;
+          out_seq[0] = 8'hD1; out_seq[1] = 8'hD2; out_seq[2] = 8'hD3; out_seq[3] = 8'hD4;
+          drq[0] = 1; settle(160); drq[0] = 0; settle(10);
+          check(req_n == 4 && tc_n == 1, "E8: the four-byte block did not run to terminal count");
+          for (k = 0; k < 4; k = k + 1) begin
+            want = (k < 2) ? {8'h00, bank, 16'hFFFE + 16'(k)} : {8'h00, bank_nx, 16'(k - 2)};
+            if (req_addr[k] !== want) begin
+              $display("FAIL: E8 bank %02x 0x29 mode %0d byte %0d went to %08x, expected %08x",
+                       bank, m, k, req_addr[k], want);
+              fails = fails + 1;
+            end
+          end
+          reg_wr(5'd12, 8'h00);
+          reg_rd(5'd0);
+          check(rd_val == 8'h02, "E8: the address low byte after the block is not 02");
+          reg_rd(5'd0);
+          check(rd_val == 8'h00, "E8: the address high byte after the block is not 00");
+          reg_rd(5'd19);
+          if (rd_val !== {4'h0, bank_nx[3:0]}) begin
+            $display("FAIL: E8 bank %02x 0x29 mode %0d: 0x27 reads %02x after the block, expected %02x",
+                     bank, m, rd_val, {4'h0, bank_nx[3:0]});
+            fails = fails + 1;
+          end
+        end
+      end
+      // Channel 2, as the capture's rows run it, with channel 0 left in the opposite class.
+      for (m = 0; m < 2; m = m + 1) begin
+        reg_wr(5'd13, 8'h00);
+        reg_wr(5'd12, 8'h00);
+        reg_wr(5'd11, 8'h06);
+        reg_wr(5'd4, 8'hFE); reg_wr(5'd4, 8'hFF);
+        reg_wr(5'd5, 8'h03); reg_wr(5'd5, 8'h00);
+        reg_wr(5'd17, 8'h03);
+        reg_wr(5'd20, {4'h0, 1'b0, m[0], 2'b10});
+        reg_wr(5'd20, {4'h0, 1'b1, !m[0], 2'b00});
+        reg_wr(5'd14, 8'h00);
+        req_n = 0; out_n = 0; tc_n = 0;
+        drq[2] = 1; settle(160); drq[2] = 0; settle(10);
+        want = m[0] ? 32'h00040000 : 32'h00030000;
+        if (req_n != 4 || req_addr[2] !== want) begin
+          $display("FAIL: E8 channel 2 0x29 mode %0d (channel 0 in mode %0d): byte 2 went to %08x, expected %08x",
+                   m, m[0] ? 2 : 3, req_addr[2], want);
+          fails = fails + 1;
+        end
+      end
+      reg_wr(5'd20, 8'h00);
+      reg_wr(5'd20, 8'h02);
+    end
 
   // ==== VERDICT ====
     if (fails == 0) begin

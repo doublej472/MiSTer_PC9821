@@ -12,7 +12,7 @@ after it is written past full.
 
 THE STIMULUS (the probe's, mirrored here; check_source() compares the tables with the .s file):
 16-bit stereo, big-endian frames (L high, L low, R high, R low) at 33075 / 8 = 4134.375 Hz.
-  S      the 32768-byte fill, frame i of 8192: L = +/-0x3000 (30 00 / D0 00), R = 0x4040 / 0xC0C0
+  S      the 32768-byte fill, frame i of 8192: L = 0x3008 / 0xD0F8 (30 08 / D0 F8), R = 0x4040 / 0xC0C0
          (40 40 / C0 C0, + on even i); L alternates like R except in its first and last 48 frames,
          where its sign is PRBS (bit 1 = minus), so the first and last frames played say which
          frames they are.
@@ -44,11 +44,17 @@ be heard, so models that give the same frames are listed together):
                                         full overwrite the oldest d and play first and again last
   RING32K-PAIR     M[0:e] + S[e:] + M[0:d], e = 2 floor(d/2)   RING32K with the RAM written in
                                         2-byte pairs, a trailing odd byte counted but not stored
+  RING32K+X, RING32K-PAIR+X (d not a multiple of 4)   the same rings, and the r = d mod 4 bytes
+                                        left after the last whole frame play as one more frame,
+                                        completed by the 4 - r bytes the ring still holds after
+                                        them (stale RAM): ring positions d - r .. d - r + 3
 
 RING-FIT (--ring). The search above only tries S[b0:] + M[0:m] heads, so it cannot name a stream
 that starts with marker bytes. --ring renders each model's whole stream through the rep's response
-and reports, per case, the residual over the played span and over its first 300 frames (head),
-smallest first; the d = 0 floor is the response fit's own residual.
+and reports, per case, the residual over the played span (whole) and its split: the first 300
+frames (head), the frames between (body) and the last 20 frames plus the 20 after the stream
+(tail), smallest first; models whose frames are identical are printed as one group (A=B). The
+d = 0 floor is the response fit's own residual.
 """
 from __future__ import annotations
 
@@ -116,14 +122,34 @@ def frames(b: bytes) -> np.ndarray:
     return a.reshape(n, 2)
 
 
+def ring_extra(d: int, stored: int) -> bytes:
+    """the frame a 32 KiB ring plays from the r = d % 4 bytes left after its last whole frame:
+    ring positions d - r .. d - r + 3, the first `stored` positions holding the marker bytes"""
+    ring = bytearray(S)
+    ring[0:stored] = m_bytes(stored)
+    r = d % 4
+    return bytes(ring[(d - r + j) % FULL] for j in range(4))
+
+
 def model_streams(d: int) -> dict:
     """model name -> the bytes it plays"""
     k = -(-d // 4)
     e = 2 * (d // 2)
-    return {"DROP-NEW": S, "KEEP-ALL": S + m_bytes(d), "CORE-SLIP4": S[4 * k:] + m_bytes(d),
-            "OVERWRITE-OLDEST": S[d:] + m_bytes(d), "WRAP": m_bytes(d) if d else S,
-            "RING32K": m_bytes(d) + S[d:] + m_bytes(d),
-            "RING32K-PAIR": m_bytes(e) + S[e:] + m_bytes(d)}
+    out = {"DROP-NEW": S, "KEEP-ALL": S + m_bytes(d), "CORE-SLIP4": S[4 * k:] + m_bytes(d),
+           "OVERWRITE-OLDEST": S[d:] + m_bytes(d), "WRAP": m_bytes(d) if d else S,
+           "RING32K": m_bytes(d) + S[d:] + m_bytes(d),
+           "RING32K-PAIR": m_bytes(e) + S[e:] + m_bytes(d)}
+    if d % 4:
+        for name, stored in (("RING32K", d), ("RING32K-PAIR", e)):
+            b = out[name]
+            out[name + "+X"] = b[:len(b) - len(b) % 4] + ring_extra(d, stored)
+    return out
+
+
+def tie_groups(d: int) -> dict:
+    """model name -> the '='-joined names of every model whose frames equal its own"""
+    fr = {n: frames(b).tobytes() for n, b in model_streams(d).items()}
+    return {n: "=".join(m for m in fr if fr[m] == f) for n, f in fr.items()}
 
 
 def check_source() -> list:
@@ -210,7 +236,8 @@ def render(model: str, fs: int = 44100, reps: int = 1, clk: float = 1.0002, gain
         for ts in SYNC_T:
             put(base + ts + 0.0004, sync_bytes())
         for k, d in enumerate(DEPTHS):
-            b = model_streams(d)[model]
+            ms = model_streams(d)
+            b = ms[model] if model in ms else ms[model[:-2]]   # "+X" is the ring itself when d % 4 == 0
             if b:
                 put(base + CASE_T0 + k * CASE_DT + CASE_START + 0.0007, b)
     n = 63
@@ -508,18 +535,41 @@ def ring_report(fs, x):
             dc = h[:, 3]
             m_on = onset(v)
             res = []
+            groups = tie_groups(d)
+            seen = set()
             for name, b in model_streams(d).items():
-                if name == "WRAP" and d:
+                if (name == "WRAP" and d) or groups[name] in seen:
                     continue
+                seen.add(groups[name])
                 p = predict(frames(b), h)
                 n = len(p)
-                whole = min(window_res(v, p, o, m_on - 8, m_on + n + 20, dc) for o in range(m_on - 6, m_on + 7))
-                head = min(window_res(v, p, o, m_on - 8, m_on + 300, dc) for o in range(m_on - 6, m_on + 7))
-                res.append((whole, head, name))
+                o = min(range(m_on - 6, m_on + 7), key=lambda o: window_res(v, p, o, m_on - 8, m_on + n + 20, dc))
+                whole = window_res(v, p, o, m_on - 8, m_on + n + 20, dc)
+                head = window_res(v, p, o, m_on - 8, m_on + 300, dc)
+                tail = window_res(v, p, o, m_on + n - 20, m_on + n + 20, dc)
+                res.append((whole, head, whole - head - tail, tail, groups[name]))
             res.sort()
             out.append("REP %d case %d d=%d " % (ri + 1, k, d) + "  ".join(
-                "%s=%.3g(head %.3g)" % (nm, r, hd) for r, hd, nm in res))
+                "%s=%.3g(head %.3g body %.3g tail %.3g)" % (nm, r, hd, bd, tl) for r, hd, bd, tl, nm in res))
     return out
+
+
+def selftest_ring() -> int:
+    """--ring on a rendered RING32K+X machine: for d = 1, 2, 3, 5 the +X group is best; d = 1 prints
+    DROP-NEW, KEEP-ALL and RING32K-PAIR as one group (their frames are identical)"""
+    bad = 0
+    x = render("RING32K+X", noise=1e-3)
+    rows = ring_report(44100, x)
+    for d in (1, 2, 3, 5):
+        row = next((r for r in rows if " d=%d " % d in r), "")
+        first = row.split(" d=%d " % d)[-1].split("(")[0].rsplit("=", 1)[0] if row else ""
+        if "RING32K+X" not in first.split("="):
+            print("selftest ring d=%d: best %r, want the RING32K+X group (%s)" % (d, first, row[:160]))
+            bad += 1
+    if not any(" d=1 " in r and " DROP-NEW=KEEP-ALL=RING32K-PAIR=" in r for r in rows):
+        print("selftest ring d=1: DROP-NEW, KEEP-ALL and RING32K-PAIR not printed as one group")
+        bad += 1
+    return bad
 
 
 def selftest() -> int:
@@ -550,6 +600,7 @@ def selftest() -> int:
                 print("selftest %s case %d d=%d: got %s" % (model, k, d, names))
                 bad += 1
         print("selftest %s: %d cases checked" % (model, len(results)))
+    bad += selftest_ring()
     print("selftest: %s" % ("PASS" if not bad else "FAIL"))
     return 1 if bad else 0
 

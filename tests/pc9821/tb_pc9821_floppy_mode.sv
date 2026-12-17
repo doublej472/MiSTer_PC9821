@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The OSD's Floppy mode field seeds bank-A 0x861E with the byte the Xe10 holds after SETUP stored each floppy disk mode - F7 at auto (1M) (the default, list position 0), 76 at 1M, 75 at auto (640K), F4 at 640K (docs/probes/XE10CFG-XE10-CFG0/CFGF3/CFGF1/CFGF0.TXT SDIPA0 byte 2) - and carries it to the CG record and mirror in setup_cfg[23:16]; port 0x00BE bit 3 reads 0x861E bit 1 and bit 2 reads NOT 0x861E bit 0, so after the ITF's `out 0xBE,(0xBE&1)|4|(0x861E&2)` (BANK4@0x1B55-0x1B65) and the BIOS's `in al,0xbe / test al,8` interface choice (BANK7@0x5982-0x59AB) the port reads the machine's FF / FB / F0 / F4 (docs/probes/FDMODE-XE10-FDM0/FDMF3/FDMF1/FDMF0.TXT, FF the 1M reading after its SENSE) and 0x00BF reads FF in every mode; the two 640K modes leave the strap at 0, so the controller answers at 0xC8 (MSR 0x80) while 0x90 reads FF and its DMA channel is 3, and the 1M modes the other way round with channel 2; the field applies at the next machine reset, and a program's 0x861E write (SETUP storing a mode) is re-seeded to the OSD's byte by the guest's 0x534 reboot. Fail-first by mutation (tests/pc9821/mutations.json): with the seed byte constant, bit 3 constant (the earlier `out 0xBE,03` from the BIOS), bit 2 constant clear (the retired FDD mode field's Auto default), or 0x00BF aliased to 0x00BE, the steps fail.
+// The OSD's Floppy mode field seeds bank-A 0x861E with the byte the Xe10 holds after SETUP stored each floppy disk mode - F7 at auto (1M) (the default, list position 0), 76 at 1M, 75 at auto (640K), F4 at 640K (docs/probes/XE10CFG-XE10-CFGF3/CFG0/CFGF1/CFGF0.TXT SDIPA0 byte 2) - and carries it to the CG record and mirror in setup_cfg[23:16]; port 0x00BE bit 3 reads 0x861E bit 1 and bit 2 reads NOT 0x861E bit 0, so after the ITF's `out 0xBE,(0xBE&1)|4|(0x861E&2)` (BANK4@0x1B55-0x1B65) and the BIOS's `in al,0xbe / test al,8` interface choice (BANK7@0x5982-0x59AB) the port reads the machine's FF / FB / F0 / F4 (docs/probes/FDMODE-XE10-FDM0/FDMF3/FDMF1/FDMF0.TXT, FF the 1M reading after its SENSE) and 0x00BF reads FF in every mode; the two 640K modes leave the strap at 0, so the controller answers at 0xC8 (MSR 0x80) while 0x90 reads FF and its DMA channel is 3, and the 1M modes the other way round with channel 2; the field applies at the next machine reset, and a program's 0x861E write (SETUP storing a mode) is re-seeded to the OSD's byte by the guest's 0x534 reboot. Fail-first by mutation (tools/testing/mutate_bench.py): with the seed byte constant, bit 3 constant (the earlier `out 0xBE,03` from the BIOS), bit 2 constant clear (the retired FDD mode field's Auto default), or 0x00BF aliased to 0x00BE, the steps fail.
 module tb_pc9821_floppy_mode;
   reg clk = 0;
   always #5 clk = ~clk;
@@ -276,7 +276,7 @@ module tb_pc9821_floppy_mode;
   endtask
 
   initial begin
-    // (a) The four captures, the default first (position 0 = auto (1M), docs/policies.md's
+    // (a) The four captures, the default first (position 0 = auto (1M), docs/dev/policies.md's
     //     defaults rule; the factory 1M is position 1).
     check_mode(2'd0, 8'hF7, 8'hFB, 1'b0, "(a) auto (1M), the default");
     check_mode(2'd1, 8'h76, 8'hFF, 1'b0, "(a) 1M");

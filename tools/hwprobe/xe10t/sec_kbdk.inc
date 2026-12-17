@@ -7,7 +7,9 @@
  *
  * CMD<op>: 0x41 <- op; st0 = 0x43 at once, tx = PIT counts to TxRDY (0x43 bit 0), then every byte
  *   in 30 ms: b= the bytes, s= 0x43 before each, t= PIT counts from the write. 0x96 eight times
- *   (then `T KBDK GAP96 first= gap1= gap2=`), 0x9F, 0x99, 0x9D then its parameter 60 (P60), and
+ *   (then `T KBDK GAP96 first= gap1= gap2=` from the trials that answered three bytes or more;
+ *   the Xe10 answers 0x96 with one byte, FC, so there it prints no GAP96 row and the byte gaps
+ *   are the t= of the 0x9F, 0x99 and P60 rows), 0x9F, 0x99, 0x9D then its parameter 60 (P60), and
  *   0x95, 0x9C, 0x9E, 0xA0 each followed by the keyboard reset (KRST: 3A, 32, 17 and what the
  *   keyboard sends in 50 ms), so a parameter they wait for is never sent.
  * SER: 0x30 twice, 0x32 four times, 0x130-0x135 twice each, as found (nothing written).

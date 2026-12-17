@@ -1,16 +1,10 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_BIOS_SELECT: the OSD Machine field applies ONLY at machine reset /
-// reload. A reset latches the Xe10 set (entry 0, the config-less default) and port 0xF0
-// reads the MEASURED strap 0xA9; a mid-run OSD flip to the Xe set (or to any reserved
 // WHY the strap must be frozen mid-run: the two ITFs read this byte's bit 5 differently -
 // the Xe10 masks bits 5 and 6 together (BANK4@0xF8207: and al,0x60; xor al,0x60), the Xe
-// tests bit 5 alone (BANK4@0xF81DF: test al,0x20). A strap that moved under the running
-// STEP (e) IS THE ITF'S OWN GATE, TRANSCRIBED FROM BANK4.BIN. It reads the twelve bank-A
-// odd-parity branches, the write-back each direct byte gets, the XOR pair, and the
-// port-0x31 MERGE that stands in for index 1), at the measured machine's strap and at
-// The Machine field applies ONLY at machine reset / reload: after a reset latches the Xe10 set, port 0xF0 reads the measured 0xA9, and a mid-run OSD flip to the Xe set (or any reserved set) leaves the strap at 0xA9 on every later read and across the warm CPU-reset class (out 0xF0, 0x534, a z486 shutdown); only the next machine reset / reload re-samples the field and moves the strap to the Xe byte 0x89, and the reset after that restores 0xA9 with the OSD back on the config-less default. The strap must be stable for the whole boot because the two ITFs read its bit 5 differently (the Xe10 masks bits 5 and 6 together at BANK4@0xF8207, the Xe tests bit 5 alone at BANK4@0xF81DF). Fail-first: on the old live-apply wiring the mid-run flip reads 0x89 immediately and this bench fails at step (b). And the OSD GDC Clock field (port 0x31 bit 7 - the machine's own GDC 2.5/5 MHz strap, 0xF3 with bit 7 set at 2.5 MHz, 0x73 at 5 MHz, the BIOS sampling it once at POST at BIOS.ROM@0xFD93C and deriving the games' work-area 0x54D bit 2 from it) follows the identical contract on its own byte: entry 0 answers the measured 0xF3, a mid-run flip and the warm CPU-reset class move it not at all, and only the next machine reset applies 0x73 - each step FAIL-FIRST against a live-apply wiring, which answers 0x73 immediately in step (d2). And the ITF's own software-DIP-switch verify is transcribed whole (BANK4@0xFC6BA-0xFC726: the direct odd-parity pass over bank A's 0x84/0x86-0x88/0x89^0x8A/0x8B-0x8F, the port-0x31 MERGE for 0x851E, and bank B's ten direct bytes) and passes at BOTH straps, because index 1's bit 4 is the DIP-2 register's parity bit and the machine-reset walk SEEDS it from the reset-qualified strap latch over the measured 0x02 byte; FAIL-FIRST, because with bit 4 stored the 5 MHz merge (0x73 & 0xEF) | (0x02 & 0x10) = 0x63 is EVEN, the ITF's repair path cannot own the bit, and its SET THE SOFTWARE DIP-SWITCH printer (BANK4@0xFC8DE-0xFC903) writes 0xF0 = 0x00 - a reboot loop on this core. Step (e3) pins the SHAPE of that fix at both straps: after a machine reset - the store's restore walk, now the ONLY restore, the OSD `Reset DIPs` action this step used to name having been removed - the store holds the MEASURED 0x02 data - the machine's own bank A image, docs/probes/PORTS.TXT:258 - with bit 4 seeded, so 0x851E reads 0x12 with 5 MHz selected and 0x02 at the machine's own 2.5 MHz, a recovery route that does not work on hardware. And port 0xF0 bit 5 is IDE unit 0's drive-present line: the ITF builds its IDE drive bitmap and the 0x457 byte from bits 5/6 (BANK4@0x19DF-0x19F2, BANK4@0x1B6C-0x1B8F), so with a drive on bank 0 (the hard disk, bank 0's master in the core's fixed layout) the measured 0xA9 reads 0x89 and returns to 0xA9 without it (step f).
+// tests bit 5 alone (BANK4@0xF81DF: test al,0x20).
+// The Machine field applies ONLY at machine reset / reload: after a reset latches the Xe10 set, port 0xF0 reads the measured 0xA9, and a mid-run OSD flip to the Xe set (or any reserved set) leaves the strap at 0xA9 on every later read and across the warm CPU-reset class (out 0xF0, 0x534, a z486 shutdown); only the next machine reset / reload re-samples the field and moves the strap to the Xe byte 0x89, and the reset after that restores 0xA9 with the OSD back on the config-less default. The strap must be stable for the whole boot because the two ITFs read its bit 5 differently (the Xe10 masks bits 5 and 6 together at BANK4@0xF8207, the Xe tests bit 5 alone at BANK4@0xF81DF). Fail-first: on the old live-apply wiring the mid-run flip reads 0x89 immediately and this bench fails at step (b). And the OSD GDC Clock field (port 0x31 bit 7 - the machine's own GDC 2.5/5 MHz strap, 0xF3 with bit 7 set at 2.5 MHz, 0x73 at 5 MHz, the BIOS sampling it once at POST at BIOS.ROM@0xFD93C and deriving the games' work-area 0x54D bit 2 from it) follows the identical contract on its own byte: entry 0 answers the measured 0xF3, a mid-run flip and the warm CPU-reset class move it not at all, and only the next machine reset applies 0x73 - each step FAIL-FIRST against a live-apply wiring, which answers 0x73 immediately in step (d2). And the ITF's own software-DIP-switch verify is transcribed whole (BANK4@0xFC6BA-0xFC726: the direct odd-parity pass over bank A's 0x84/0x86-0x88/0x89^0x8A/0x8B-0x8F, the port-0x31 MERGE for 0x851E, and bank B's ten direct bytes) and passes at BOTH straps, because index 1's bit 4 is the DIP-2 register's parity bit and the machine-reset walk SEEDS it from the reset-qualified strap latch over the measured 0x02 byte; FAIL-FIRST, because with bit 4 stored the 5 MHz merge (0x73 & 0xEF) | (0x02 & 0x10) = 0x63 is EVEN, the ITF's repair path cannot own the bit, and its SET THE SOFTWARE DIP-SWITCH printer (BANK4@0xFC8DE-0xFC903) writes 0xF0 = 0x00 - a reboot loop on this core. Step (e3) pins the SHAPE of that fix at both straps: after a machine reset - the store's restore walk, the only restore - the store holds the MEASURED 0x02 data - the machine's own bank A image, docs/probes/PORTS.TXT:258 - with bit 4 seeded, so 0x851E reads 0x12 with 5 MHz selected and 0x02 at the machine's own 2.5 MHz, a recovery route that does not work on hardware. And port 0xF0 bit 5 is IDE unit 0's drive-present line: the ITF builds its IDE drive bitmap and the 0x457 byte from bits 5/6 (BANK4@0x19DF-0x19F2, BANK4@0x1B6C-0x1B8F), so with a drive on bank 0 (the hard disk, bank 0's master in the core's fixed layout) the measured 0xA9 reads 0x89 and returns to 0xA9 without it (step f).
 
 module tb_pc9821_bios_select;
   reg clk = 0;
@@ -264,11 +258,11 @@ module tb_pc9821_bios_select;
   endtask
 
   // ==== THE AUTHENTIC ITF'S OWN SOFTWARE-DIP-SWITCH VERIFY ==================================
-  // Not a paraphrase: the whole sequence the NEC Initial Test Firmware runs before it will
-  // draw anything, read out of BANK4.BIN (file offsets; phys = 0xF8000 + off) with
-  //     0x89^0x8A XOR pair and 0x8B-0x8F, and 0x851E sits between the first byte and the
-  //     loop as the port-0x31 MERGE. So bit 4 of that register is its parity bit (NP2kai's
-  // POST -> message -> reset -> POST loop (the ITF's BANK4 disassembly).
+  // The sequence the NEC Initial Test Firmware runs before it will draw anything, read out of
+  // BANK4.BIN (file offsets; phys = 0xF8000 + off): the bank-A odd-parity bytes, the 0x89^0x8A
+  // XOR pair and 0x8B-0x8F, with 0x851E checked through the port-0x31 MERGE, so bit 4 of that
+  // register is its parity bit. A failed byte sends the ITF into its POST -> message -> reset
+  // -> POST loop (the ITF's BANK4 disassembly).
   task automatic itf_sdip_verify(input bit mhz5);
     reg [7:0] p31, v, merge;
     integer bad;
@@ -491,10 +485,9 @@ module tb_pc9821_bios_select;
     machine_reset;
     itf_sdip_verify(1'b1);
 
-    //      the recovery). It
-    //      writes the measured power-up image, and at 5 MHz the image's own parity bit is 0,
-    //      so the READ is what has to supply it. The store byte is asserted separately from
-    //      the port byte: the measured bank must hold the measured byte (docs/probes/
+    // (e3) A machine reset at 5 MHz writes the measured power-up image, whose own parity bit
+    //      is 0 there, so the READ has to supply it. The store byte is asserted separately from
+    //      the port byte.
     machine_reset;
     repeat (40) @(posedge clk);
     probe_port = 16'h851E;

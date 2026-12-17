@@ -872,9 +872,6 @@ wdrv:
     mov     byte ptr [went], 1
     mov     bx, offset w_t0
     call    stamp_bx
-    pushf
-    pop     ax
-    mov     [w_flags], ax
     in      al, 0x02
     mov     [w_imrm], al
     in      al, 0x0A
@@ -886,7 +883,10 @@ wdrv:
     cmp     byte ptr [opt_c], 0
     je      1f
     cli
-1:  mov     word ptr [cur_i], 1
+1:  pushf                               /* FLAGS as the wipe runs (IF=0 under /C) */
+    pop     ax
+    mov     [w_flags], ax
+    mov     word ptr [cur_i], 1
 2:  mov     es, [clab_ds]
     mov     ax, [cur_i]
     mov     es:[0xBB70], ax
@@ -910,11 +910,13 @@ wdrv:
     inc     word ptr [cur_i]
     cmp     word ptr [cur_i], 99
     jbe     2b
-    push    word ptr [w_sflags]
-    popf
+    /* T1 and the unwrap come BEFORE IF is restored: under /C an IRQ held pending through the
+     * wipe is then serviced by the as-found handler, outside T1 and the ISR counts */
     mov     bx, offset w_t1
     call    stamp_bx
     call    isr_remove
+    push    word ptr [w_sflags]
+    popf
     pop     es
     pop     ds
     popad
@@ -1894,7 +1896,7 @@ dec32:                                    /* EAX unsigned decimal */
     pop     ebx
     ret
 
-s_begin:  .asciz "RWIPE BEGIN V=2 TAG="
+s_begin:  .asciz "RWIPE BEGIN V=3 TAG="
 s_child:  .asciz " CHILD="
 s_opt:    .asciz " OPT="
 s_tail:   .asciz " TAIL="

@@ -139,6 +139,9 @@ module tb_pc9821_gdc2_figure;
     begin
       n = 0;
       io_read(8'hA0, st);
+      // A GCHRD raises DRAWING 2.24 us after its command (docs/dev/trade-candidates.md T103): wait for it first.
+      while (!st[3] && n < 1000) begin n = n + 1; io_read(8'hA0, st); end
+      n = 0;
       while ((st[3] || !st[2]) && n < 50000000) begin n = n + 1; io_read(8'hA0, st); end
       st_last = st;
       repeat (64) @(negedge clk_sys);

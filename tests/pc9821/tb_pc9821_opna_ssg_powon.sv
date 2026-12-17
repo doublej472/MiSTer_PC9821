@@ -1,56 +1,26 @@
 // tb_pc9821_opna_ssg_powon - the SSG register file's POWER-ON mixer state.
 //
 // ==== WHAT THIS PROVES ====
-// The jt49 SSG register file powers up at NP2kai's opna_reset state (sound/opna.c:137-139: reg7 = 0xBF, reg15 = 0xFF, the rest 0). This is the CHIP-SIDE seed alone: the board read shadow follows the machine's 0x00 (probes/OPNA.TXT CHIPID), so the two no longer agree and the guest-visible read is the shadow's - what this bench pins is the never-written power-on mixer, silent where the reference is silent: register 7 reads back 0xBF before any write and the never-written power-on mixer produces the exact same output stream as a twin chip explicitly programmed 0xBF at the fastest tone period and maximum amplitude (NP2kai psggeng.c:25 early-outs to exactly 0 at that mixer state, and a 0x00 power-on routes ALL tone and noise sources in).
+// The jt49 SSG powers up with register 7 at 00, every tone and noise source routed, as the Xe10 sounds: from reset, with only channel A's tone period (284) and register 8 = 0F written and no register-7 write, channel A carries tone AND noise (the XE10B /FRESH R7 row, docs/probes/XAUD-XE10-decode.txt `FRESH R7 ... class=tone+noise` on a cold boot and after a reboot, the same level and noise band as register 7 <- 36): the chip's register 7 reads 00 before any write, the chip's output (channels B and C at volume 0) is sample-for-sample that of a twin chip programmed with register 7 = 36 (S7N, tone and noise A), it changes level (not silent), it is 0 through each low half of the TP 284 tone (20..23 such gaps of 2000+ clocks in 100000, the tone in it), and it differs from a twin programmed 3E (S7T, tone A alone), so the noise is in it.
 //
-// The vendored jt49 SSG powers up with the register state NP2kai's opna_reset
-// gives the chip (sound/opna.c:137-139: s.reg[0x07] = 0xbf, s.reg[0x0f] = 0xff,
-// all other SSG registers 0), so the first SSG use that never writes register 7
-// behaves exactly like a chip the guest had set to the reference's power-on
-// mixer: register 7 reads back 0xBF and the output stream is bit-identical to a
-// twin chip the guest explicitly programmed with 0xBF. Register 7 is the
-// active-low tone/noise enable mixer; a power-on 0x00 routes ALL tone and noise
-// sources into all three channels, which is the one state the reference is
-// specifically NOT in (NP2kai's psggen_getpcm early-outs to exactly 0 when
-// ~reg7 & 0x3f == 0, i.e. when reg7 is 0xBF and nothing is routed).
+// ---- where the expectation comes from ----
+// [source 1: the Xe10, docs/probes/XAUD-XE10-FRESH1.TXT / -FRESH2.TXT, decoded]
+//   docs/probes/XAUD-XE10-decode.txt:8
+//     `FRESH R7 fund=-5.96 band=51.14 (re S7T) S7N_fund=-5.96 S7N_band=51.01 class=tone+noise`
+//   docs/probes/XAUD-XE10-decode.txt:14
+//     `FRESH R7 fund=-6.22 band=51.30 (re S7T) S7N_fund=-6.03 S7N_band=51.24 class=tone+noise`
+// The R7 row (tools/hwprobe/xe10t/sec_audl.inc, FRESH) writes registers 0, 1 and
+// 8 <- 0F only, no register 7 or 6 write; its tone fundamental and noise band
+// equal the S7N row's (register 7 <- 36), on the cold boot and after RBOOT.
+// [source 2: the die and ymfm] YM2608-LLE resets the SSG registers from an
+// internal bus that is 0 (fmopna_impl.c:2114-2130); ymfm's ssg_engine::reset
+// clears them (ymfm_ssg.cpp:86-93).
 //
-// ---- the bench's own account of where this expectation comes from ----
-// [source 1: NP2kai sound/opna.c opna_reset - the PRIMARY reference]
-//     memset(&opna->s, 0, sizeof(opna->s));
-//     ...
-//     opna->s.reg[0x07] = 0xbf;
-//     opna->s.reg[0x0e] = 0xff;
-//     opna->s.reg[0x0f] = 0xff;
-// and the read model this core ships (pc9821_opna.sv's ssg_reg shadow) seeded
-// 7 = 0xBF / 15 = 0xFF for exactly this reason until the read-back fix moved
-// the SHADOW's register-7 seed to the MACHINE's 0x00 (docs/probes/OPNA.TXT
-// CHIPID: `0x18A with 0x188=07 ... : 00`). So the board shadow and this chip
-// seed NO LONGER agree, and that is deliberate and named: this bench pins the
-// CHIP's power-on register (the vendored jt49 regarray[7]) against NP2kai,
-// where the capture proves only the READ. Before the earlier fix the CHIP reset
-// all 16 registers to 0 while the SHADOW claimed 0xBF: the first
-// read/modify/write of register 7 (master.lib's js_start does read/and 3Fh/
-// or 80h/write-back) read the shadow and wrote 0x80, and a guest that trusted
-// power-on silence got tone+noise from a core whose reference is silent. With
-// the shadow at the machine's 0x00 that RMW now writes 0x80, exactly as the
-// machine does (tb_pc9821_opna_regs section 2 asserts it) - so a guest that
-// drives reg 7 through js_start hears what hardware routes; the CHIP's own
-// un-written register is what this bench still pins.
-// [source 2: NP2kai sound/psggeng.c:25 - why 0xBF is SILENCE]
-//     if ((psg->mixer & 0x3f) == 0) { count = MIN(count, psg->puchicount); ... }
-// psg->mixer is stored ~reg7 (psggenc.c:125), so reg7 = 0xBF makes the
-// generator emit exactly 0 no matter what the periods and amplitudes say.
-//
-// ---- why this is a differential test and not an "average 0" test ----
-// jt49 models the chip's UNCOUPLED DAC: with every source disconnected the
-// channel holds its volume as a constant level (the real AY's DC output, which
-// the board's output capacitor removes), where NP2kai's centred model emits
-// exactly 0. Both are the same SILENCE - neither oscillates - so what "the
-// power-on mixer is the reference's mixer" means here is exact stream equality
-// against a twin that was explicitly programmed 0xBF, plus the 0xBF read-back.
-// The gate is exercised at the tone's FASTEST period and MAX amplitude, which is
-// the loudest a never-writing guest can be.
-//
+// The twins are reset together and written on the same cycles, so their tone
+// dividers and noise LFSRs (noise period 0, as the R7 row finds it) run in
+// lockstep. The combined output is compared: channels B and C sit at volume
+// 0, which the die's DAC table maps to 0 (jt49_exp.v table 5) whatever their
+// mixer bits say.
 
 `timescale 1ns / 1ps
 
@@ -61,23 +31,32 @@ module tb_pc9821_opna_ssg_powon;
   reg rst_n = 0;
 
   reg  [3:0] addr = 4'd0;
-  reg        cs_a = 1'b1, cs_b = 1'b1, wr_n = 1'b1;
+  reg        cs_p = 1'b1, cs_n = 1'b1, cs_t = 1'b1, wr_n = 1'b1;
   reg  [7:0] din = 8'd0;
-  wire [7:0] dout_a, dout_b;
-  wire [11:0] snd_a, snd_b;
+  wire [7:0] dout_p, dout_n, dout_t;
+  wire [11:0] a_p, a_n, a_t;
 
   // ==== DUT ====
-  jt49 dut_a (
+  // p: the never-written power-on chip; n: twin programmed 36 (S7N); t: twin programmed 3E (S7T).
+  // COMP and CLKDIV as jt08.v instantiates the SSG (`.JT49_COMP(3'd5)`, `.JT49_DIV(3)`).
+  jt49 #(.COMP(3'd5), .CLKDIV(3)) dut_p (
       .rst_n(rst_n), .clk(clk), .clk_en(1'b1), .addr(addr),
-      .cs_n(cs_a), .wr_n(wr_n), .din(din), .sel(1'b1),
-      .dout(dout_a), .sound(snd_a), .A(), .B(), .C(), .sample(),
+      .cs_n(cs_p), .wr_n(wr_n), .din(din), .sel(1'b1),
+      .dout(dout_p), .sound(a_p), .A(), .B(), .C(), .sample(),
       .IOA_in(8'hFF), .IOA_out(), .IOA_oe(),
       .IOB_in(8'hFF), .IOB_out(), .IOB_oe()
   );
-  jt49 dut_b (
+  jt49 #(.COMP(3'd5), .CLKDIV(3)) dut_n (
       .rst_n(rst_n), .clk(clk), .clk_en(1'b1), .addr(addr),
-      .cs_n(cs_b), .wr_n(wr_n), .din(din), .sel(1'b1),
-      .dout(dout_b), .sound(snd_b), .A(), .B(), .C(), .sample(),
+      .cs_n(cs_n), .wr_n(wr_n), .din(din), .sel(1'b1),
+      .dout(dout_n), .sound(a_n), .A(), .B(), .C(), .sample(),
+      .IOA_in(8'hFF), .IOA_out(), .IOA_oe(),
+      .IOB_in(8'hFF), .IOB_out(), .IOB_oe()
+  );
+  jt49 #(.COMP(3'd5), .CLKDIV(3)) dut_t (
+      .rst_n(rst_n), .clk(clk), .clk_en(1'b1), .addr(addr),
+      .cs_n(cs_t), .wr_n(wr_n), .din(din), .sel(1'b1),
+      .dout(dout_t), .sound(a_t), .A(), .B(), .C(), .sample(),
       .IOA_in(8'hFF), .IOA_out(), .IOA_oe(),
       .IOB_in(8'hFF), .IOB_out(), .IOB_oe()
   );
@@ -85,67 +64,87 @@ module tb_pc9821_opna_ssg_powon;
   integer errors = 0;
 
   // ==== CHECKS ====
-  task fail(input [8*110-1:0] message);
+  task fail(input [8*120-1:0] message);
     begin
       $display("FAIL: %0s @ %0t", message, $time);
       errors = errors + 1;
     end
   endtask
 
-  task wr(input [3:0] a, input [7:0] d, input both);
+  // Write register a <- d on the chips whose bit is set in who = {p, n, t}.
+  task wr(input [3:0] a, input [7:0] d, input [2:0] who);
     begin
       @(negedge clk);
       addr = a; din = d; wr_n = 1'b0;
-      cs_a = both ? 1'b0 : 1'b1;
-      cs_b = 1'b0;
+      cs_p = ~who[2]; cs_n = ~who[1]; cs_t = ~who[0];
       @(negedge clk);
-      cs_a = 1'b1; cs_b = 1'b1; wr_n = 1'b1;
-    end
-  endtask
-
-  task check_reg(input [3:0] a, input [7:0] want, input [8*110-1:0] what);
-    begin
-      addr = a;
-      @(posedge clk);
-      @(negedge clk);
-      if (dout_a !== want) begin
-        $display("FAIL: %0s: chip reg %0d reads %02x want %02x", what, a, dout_a, want);
-        errors = errors + 1;
-      end
+      cs_p = 1'b1; cs_n = 1'b1; cs_t = 1'b1; wr_n = 1'b1;
     end
   endtask
 
   integer i;
-  integer mismatches;
+  integer diff_n, diff_t, edges_p, zrun, tone_gaps;
+  reg [11:0] a_prev;
 
   initial begin
     repeat (4) @(negedge clk);
     rst_n = 1'b1;
     repeat (4) @(negedge clk);
 
-    // (1) The chip's register 7 reads the reference's power-on value BEFORE any
-    // write. The board shadow (pc9821_opna ssg_reg) does NOT agree any more: the
-    // machine reads it as 0x00 (probes/OPNA.TXT CHIPID), so the shadow follows
-    // the capture and this chip-side seed stays NP2kai's 0xBF (see the header).
-    check_reg(4'h7, 8'hBF, "SSG reg 7 power-on read-back");
-
-    wr(4'h7, 8'hBF, 1'b0);
-    wr(4'h0, 8'h01, 1'b1);
-    wr(4'h1, 8'h00, 1'b1);
-    wr(4'h8, 8'h0F, 1'b1);
-
-    repeat (200) @(negedge clk);
-    mismatches = 0;
-    for (i = 0; i < 2000; i = i + 1) begin
-      @(negedge clk);
-      if (snd_a !== snd_b) mismatches = mismatches + 1;
-    end
-    if (mismatches != 0) begin
-      $display("FAIL: the never-written power-on mixer is NOT the reference's 0xBF mixer: %0d/2000 samples differ (tone A sounds where NP2kai is silent)", mismatches);
+    // (1) The chip's register 7 before any write: 00.
+    addr = 4'h7;
+    @(posedge clk);
+    @(negedge clk);
+    if (dout_p !== 8'h00) begin
+      $display("FAIL: chip SSG reg 7 reads %02x before any write, want 00", dout_p);
       errors = errors + 1;
     end
 
-    check_reg(4'h7, 8'hBF, "SSG reg 7 after the run");
+    // The R7 row on every chip (TP 284 = 0x11C, register 8 <- 0F); register 7
+    // only on the twins, on the same cycle for both.
+    wr(4'h0, 8'h1C, 3'b111);
+    wr(4'h1, 8'h01, 3'b111);
+    wr(4'h8, 8'h0F, 3'b111);
+    @(negedge clk);
+    addr = 4'h7; din = 8'h36; wr_n = 1'b0; cs_n = 1'b0;
+    @(negedge clk);
+    cs_n = 1'b1; wr_n = 1'b1;
+    @(negedge clk);
+    addr = 4'h7; din = 8'h3E; wr_n = 1'b0; cs_t = 1'b0;
+    @(negedge clk);
+    cs_t = 1'b1; wr_n = 1'b1;
+
+    repeat (200) @(negedge clk);
+    diff_n = 0; diff_t = 0; edges_p = 0; zrun = 0; tone_gaps = 0; a_prev = a_p;
+    // The tone half period is 284 ticks of the SSG's clock enable, one per
+    // 8 clocks here: 2272 clocks low, 2272 high, so 100000 clocks hold 22 tone
+    // periods. Tone AND noise is 0 through every low half of the tone (the
+    // -6 dB fundamental of the R7 row against S7T is that gating), so the tone
+    // is counted as the zero runs of at least 2000 clocks; a noise-only
+    // output has no such runs.
+    for (i = 0; i < 100000; i = i + 1) begin
+      @(negedge clk);
+      if (a_p !== a_n) diff_n = diff_n + 1;
+      if (a_p !== a_t) diff_t = diff_t + 1;
+      if (a_p !== a_prev) edges_p = edges_p + 1;
+      if (a_p == 12'd0) zrun = zrun + 1;
+      else begin
+        if (zrun >= 2000) tone_gaps = tone_gaps + 1;
+        zrun = 0;
+      end
+      a_prev = a_p;
+    end
+    $display("  power-on vs 36: %0d/100000 samples differ; vs 3E: %0d; output level changes: %0d; tone-low gaps: %0d",
+             diff_n, diff_t, edges_p, tone_gaps);
+
+    if (diff_n != 0)
+      fail("the never-written chip is not the tone+noise (reg 7 = 36) twin's");
+    if (edges_p < 22)
+      fail("the never-written chip is silent, the Xe10 sounds");
+    if (tone_gaps < 20 || tone_gaps > 23)
+      fail("the never-written chip carries no TP 284 tone (want 20..23 tone-low gaps in 100000 clocks)");
+    if (diff_t == 0)
+      fail("the never-written chip has no noise in it (identical to the tone-only 3E twin)");
 
     // ==== VERDICT ====
     if (errors == 0) begin
@@ -155,7 +154,7 @@ module tb_pc9821_opna_ssg_powon;
   end
 
   initial begin
-    #10_000_000;
+    #20_000_000;
     $fatal(1, "TB_PC9821_OPNA_SSG_POWON: TIMEOUT");
   end
 

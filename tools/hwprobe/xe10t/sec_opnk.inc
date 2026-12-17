@@ -4,24 +4,31 @@
  *
  * ST_<state>: 0x188, 0x18A and 0x18C read nine times each at once (s0= s2= s4=): COLD (the
  *   section's first touch of the chip), then after FM 0x30 <- 00, SSG 0x08 <- 00, rhythm 0x11
- *   <- 00, ADPCM-B 0x100 <- 00, timer A started (NA 0, 0x27 <- 15), its flag up (25 ms) and
- *   the timers stopped (0x27 <- 30).
+ *   <- 00, ADPCM-B 0x100 <- 00 (written and read with 0xA460 bit 0 set, then put back: with it
+ *   clear 0x18C/0x18E are not decoded, NP2kai cbus/board86.c), timer A started (NA 0, 0x27 <-
+ *   15), its flag up (25 ms) and the timers stopped (0x27 <- 30); 0xA460 as found otherwise.
  * R18E: 0x18C <- 0F and 0x18E read twice, eight times, with 0xA460 bit 0 as found, then open.
  * JOY: OPNAX /J's first leg without a pad: SSG 7 <- (r7 & 3F) | 80, then 0x0F <- 80 C0 00 40
  *   with 0x0E read twice after each; 7 and 0x0F put back.
  * ADB_W / ADB_R (extension open): 32 pattern bytes through 0x108 in memory-write mode (0x100 <-
  *   60, 0x101 <- 02, start = stop = 0), BRDY (0x18C bit 3) polled after each (polls, st);
  *   then memory-read mode (0x100 <- 20) and 34 reads of 0x108, BRDY polled before each.
- *   ADB_BR: 0x110 <- 80 with the unit idle, PIT from the write to BRDY up (bounded), 32 trials.
+ *   ADB_BR: 0x110 <- 80 with the unit idle, PIT from the write to BRDY up (bounded), 32 trials;
+ *   the T row's `first` (the first 0x18C read) sorts status bytes as numbers, so the X row
+ *   `ADB_BR first=` gives the 32 bytes in trial order.
  * TA<n> / TB<n>: timer A at 1 2 4 16 64 1023 1024 counts, B at 1 2 4 16 64 128 256: ARTIC and
- *   PIT from the 0x27 start write to the flag at 0x188, 32 trials.
+ *   PIT from the 0x27 start write to the flag at 0x188, 32 trials. pit= is a 16-bit PIT
+ *   difference: past 65535 counts (TB128, TB256, about 37 and 74 ms) it wraps and only art=
+ *   holds the interval.
  * Q29_<n> / Q110_<n>: n = 0 or 64 FM 0x30 <- 00 pairs written with no BUSY poll, then 0x29 <-
- *   its own read (extension open) or 0x110 <- 80; the reads of 0x188 until BUSY clears and
- *   the PIT time, 8 trials.
+ *   1F (extension open; ymfm ym2608::reset `m_irq_enable = 0x1f`; the data-port read of 0x29
+ *   echoes the select on the Xe10, docs/probes/XAUTO2-XE10-OPNA4.TXT RD29_O, and is printed as
+ *   STATE r29=) or 0x110 <- 80; the reads of 0x188 until BUSY clears and the PIT time, 8
+ *   trials. 0x29 is left at 1F (RESTORE OPNA_29).
  */
     .equ QO_TR, 32
 
-tc_opnk:    .asciz "W: OPNA 30=00 08=00 11=00 24-27 (timers; stopped after) 29=its read 07/0F (as found after) ext 00 01 02-05 08 0C 0D 10 (ADPCM-B reset, 10=80 then 1C after), A460 bit 0 (as found after), IMR_S bit 4"
+tc_opnk:    .asciz "W: OPNA 30=00 08=00 11=00 24-27 (timers; stopped after) 29=1F 07/0F (as found after) ext 00 01 02-05 08 0C 0D 10 (ADPCM-B reset, 10=80 then 1C after), A460 bit 0 (as found after), IMR_S bit 4"
 nm_opnk:    .asciz "OPNK"
 qo_tcold:   .asciz "ST_COLD"
 qo_tfm:     .asciz "ST_FM30"
@@ -54,6 +61,7 @@ qo_tnq:     .word qo_fpit, qo_frd
 qo_tnb:     .word qo_fpit, qo_frd, qo_ffst
 qo_nregs:   .asciz "OPNA_REGS"
 qo_nadb:    .asciz "OPNA_ADPCMB_RESET_110_1C"
+qo_n29:     .asciz "OPNA_29"
 qo_n7:      .asciz "SSG07"
 qo_n0f:     .asciz "SSG0F"
 qo_na460:   .asciz "PA460"
@@ -378,6 +386,7 @@ qo_adb:
     mov     ax, 0x018C
     call    row_mark
     call    tr_reset
+    mov     byte ptr [qo_bri], 0
     mov     cx, QO_TR
 5:  push    cx
     call    wd_check
@@ -395,6 +404,9 @@ qo_adb:
     mov     dx, 0x18C
     in      al, dx
     movzx   edi, al
+    movzx   bx, byte ptr [qo_bri]
+    mov     byte ptr [qo_buf + bx], al  /* the raw first byte of trial bx */
+    inc     byte ptr [qo_bri]
     xor     cx, cx
 6:  in      al, dx
     inc     cx
@@ -422,7 +434,14 @@ qo_adb:
     mov     word ptr [tr_names], offset qo_tnb
     mov     si, offset qo_tadbb
     mov     cx, 3
-    jmp     tr_print
+    call    tr_print
+    mov     si, offset qo_tadbb         /* `first` sorted is no count: the 32 bytes in order */
+    call    mk_x
+    mov     si, offset qo_ffst
+    mov     bx, offset qo_buf
+    mov     cx, QO_TR
+    call    mk_hexs
+    jmp     out_nl
 
 /* ---------------------------------------------------------------- K9.11 */
 /* qo_tmr: [qo_tk] 0 = A / 1 = B, AX = counts */
@@ -656,10 +675,13 @@ sec_opnk:
     mov     ax, 0x0011
     call    qo_put
     call    qo_st
+    call    qo_open
     mov     si, offset qo_tadb
     mov     ax, 0x0000
     call    qo_putx
     call    qo_st
+    mov     al, byte ptr [qo_v460]
+    call    qo_a460
     mov     si, offset qo_tarun
     mov     ax, 0x3027
     call    qo_put
@@ -692,7 +714,16 @@ sec_opnk:
     mov     dx, 0x188
     mov     al, 0x29
     call    mk_oget
-    mov     byte ptr [qo_v29], al
+    mov     byte ptr [qo_r29], al
+    mov     si, offset k_STATE
+    call    info_start
+    PS      "r29="
+    mov     al, byte ptr [qo_r29]
+    call    out_x2
+    PS      " w29="
+    mov     al, byte ptr [qo_v29]
+    call    out_x2
+    call    out_nl
     call    qo_adb
     /* timers */
     call    mk_rearm
@@ -746,6 +777,9 @@ qo_exit:
     call    qo_put
     call    qo_joyback
     call    qo_open
+    mov     ah, byte ptr [qo_v29]
+    mov     al, 0x29
+    call    qo_put
     call    qo_adbreset
     mov     ax, 0x1C10
     call    qo_putx
@@ -761,6 +795,9 @@ qo_exit:
     call    rs_default
     mov     si, offset qo_nadb
     mov     eax, 0x1C
+    call    rs_default
+    mov     si, offset qo_n29
+    movzx   eax, byte ptr [qo_v29]
     call    rs_default
     cmp     byte ptr [qo_joyw], 0
     je      1f
@@ -795,7 +832,9 @@ qo_tg:      .space 16
 qo_cnt:     .word 0
 qo_tn:      .word 0
 qo_v460:    .byte 0
-qo_v29:     .byte 0
+qo_v29:     .byte 0x1F
+qo_r29:     .byte 0
+qo_bri:     .byte 0
 qo_imrs:    .byte 0
 qo_r7:      .byte 0
 qo_r0f:     .byte 0

@@ -9,14 +9,22 @@
  *     the ADPCM-B memory write is xe10t sec_opna2.inc o2_adpcmb's, which on the Xe10 sets EOS
  *     after the 32nd byte, docs/probes/XE10T-XE10-OPNA2.TXT ADB_W i=32 `st=0C`). The extension
  *     is OPENED (0xA460 bit 0 set; ADPCM-B answers only then, and 0x29 reads FF with it closed),
- *     and for 0x29 = 00, 04 (EOS), 08 (BRDY), 10 (ZERO), 1F: flags reset (0x110 <- 80) and
+ *     and for 0x29 = 00, 04 (EOS), 08 (BRDY), 10 (ZERO), 1C (the three ADPCM flags, the timer
+ *     enables clear), 1F (the timers too): 0x188 read, flags reset (0x110 <- 80) and
  *     unmasked (0x110 <- 00), ADPCM-B reset, memory-write mode (0x100 <- 60, 0x101 <- 02, start
- *     = stop = 0, limit FFFF), INT 14h hooked and IR12 unmasked, then 40 bytes of 80 through
- *     0x108 (each under cli, BRDY polled after it, bounded 4096 reads), then 20 ms. The handler
- *     counts, ORs the extended status (0x18C) it sees, resets the flags (0x110 <- 80, so every
- *     new flag is a new request) and EOIs. Then IR12 masked: the status, the slave IRR, a flag
- *     reset, the IRR again. Restore: ADPCM-B reset and stopped, 0x110 <- 00, 0x29 <- its read
- *     (1F when it read FF), 0xA460, the vector and both IMRs as found.
+ *     = stop = 0, limit FFFF), the slave IRR read (a request latched during the setup is
+ *     delivered at the first sti: the 8259A latches IRR whatever the IMR, Intel 8259A
+ *     datasheet, "Interrupt Mask Register"), INT 14h hooked and IR12 unmasked, then 40 bytes of
+ *     80 through 0x108 (each under cli; the first 0x18C read straight after the write is
+ *     counted when its BRDY is clear, then BRDY polled, bounded 4096 reads), then 20 ms. The
+ *     handler counts, ORs the extended status (0x18C) it sees, resets the flags (0x110 <- 80,
+ *     so every new flag is a new request) and EOIs. Then IR12 masked: the status, the slave
+ *     IRR, a flag reset, the IRR again. The FM timers are left as the boot left them (the Xe10
+ *     boots with both flags set, STATE st188=03), so a row whose 0x29 enables a timer IRQ (1F)
+ *     also counts timer entries; 1C is the same ADPCM row without them. 0x29 is write-only (a
+ *     read answers the select echo 29 or FF), so the run ends in the quiet state sec_opnirq.inc
+ *     leaves: ADPCM-B reset and stopped, 0x27 <- 30 (timers stopped, flags reset), 0x110 <- 80
+ *     then 1C, 0x29 <- 1F; then 0xA460, the vector and both IMRs as found.
  * /J  SSG register 7 set to port A in, port B out ((reg 7 & 3F) | 80), then for each prompt (no
  *     button, then one pad button held) 0x0F <- 80, C0, 00, 40 with 0x0E read after each (twice).
  *     Registers 7 and 0x0F are put back. A prompt waits for a key (INT 21h AH=08h); Esc skips.
@@ -164,15 +172,14 @@ sec_gate:
     call    ext_put
     mov     ax, 0x0000
     call    ext_put
-    mov     ax, 0x8010              /* flags reset, then none masked */
+    mov     ax, 0x3027              /* timers stopped, their flags reset */
+    call    opn_put
+    mov     ax, 0x8010              /* flags reset, then the ADPCM flags masked */
     call    ext_put
-    mov     ax, 0x0010
+    mov     ax, 0x1C10
     call    ext_put
-    mov     ah, [r29]
-    cmp     ah, 0xFF
-    jne     81f
     mov     ah, 0x1F
-81: mov     [r29_put], ah
+    mov     [r29_put], ah
     mov     al, 0x29
     call    opn_put
     mov     al, [a460]
@@ -220,6 +227,10 @@ gate_row:
     mov     word ptr [isr_n], 0
     mov     byte ptr [isr_st], 0
     mov     byte ptr [g_brdy_to], 0
+    mov     byte ptr [g_bfirst0], 0
+    mov     dx, BASE
+    in      al, dx
+    mov     [g_s188], al
     mov     ah, [g_v]
     mov     al, 0x29
     call    opn_put
@@ -249,7 +260,12 @@ gate_row:
     call    opn_wait
     in      al, dx
     mov     [g_st0], al
-    mov     dx, SPIC_CMD            /* a request left from the setup is dropped by the mask */
+    mov     al, 0x0A                /* the slave IRR: a request latched during the setup */
+    out     SPIC_CMD, al
+    in      al, SPIC_CMD
+    mov     [g_irr0], al
+    mov     al, 0x0B
+    out     SPIC_CMD, al
     mov     al, [imrs]
     and     al, 0xEF
     out     SPIC_IMR, al
@@ -268,7 +284,11 @@ gate_row:
     mov     al, 0x80
     out     dx, al
     sub     dx, 2
-    mov     cx, 4096
+    in      al, dx              /* the first read straight after the write */
+    test    al, 0x08
+    jnz     5f
+    inc     byte ptr [g_bfirst0]
+5:  mov     cx, 4096
 2:  in      al, dx
     test    al, 0x08
     jnz     3f
@@ -349,6 +369,18 @@ gate_print:
     mov     dx, offset s_bto
     call    puts
     mov     al, [g_brdy_to]
+    call    puthex8
+    mov     dx, offset s_s188
+    call    puts
+    mov     al, [g_s188]
+    call    puthex8
+    mov     dx, offset s_irr0
+    call    puts
+    mov     al, [g_irr0]
+    call    puthex8
+    mov     dx, offset s_bf0
+    call    puts
+    mov     al, [g_bfirst0]
     call    puthex8
     call    putnl
     ret
@@ -667,7 +699,7 @@ puts:
     pop     ax
     ret
 
-s_hdr:      .ascii "OPNAX v1: the built-in OPNA at 0x188 (/G the 0x29 gate of the ADPCM flags, /J 0x0E against 0x0F)\r\n$"
+s_hdr:      .ascii "OPNAX v2: the built-in OPNA at 0x188 (/G the 0x29 gate of the ADPCM flags, /J 0x0E against 0x0F)\r\n$"
 s_state:    .ascii "STATE st188=$"
 s_a460:     .ascii " a460=$"
 s_imrs:     .ascii " imrs=$"
@@ -689,6 +721,9 @@ s_st1:      .ascii " st_end=$"
 s_irr1:     .ascii " irr_end=$"
 s_irr2:     .ascii " irr_rst=$"
 s_bto:      .ascii " brdy_to=$"
+s_s188:     .ascii " s188=$"
+s_irr0:     .ascii " pre_irr=$"
+s_bf0:      .ascii " brdy_first0=$"
 s_rest:     .ascii "RESTORE r29=$"
 s_b_joy:    .ascii "BEGIN:JOY\r\n$"
 s_e_joy:    .ascii "END:JOY\r\n$"
@@ -703,7 +738,7 @@ p_none:     .ascii "\r\nOPNAX: RELEASE every button and the stick of the pad in 
 p_btn:      .ascii "\r\nOPNAX: HOLD pad button A (trigger 1) down and keep holding it,\r\n        then press SPACE on the keyboard with the other hand (Esc = skip).\r\n$"
 p_end:      .ascii "OPNAX: done, you can let go.\r\n$"
 
-g_vals:     .byte 0x00, 0x04, 0x08, 0x10, 0x1F, 0xEE
+g_vals:     .byte 0x00, 0x04, 0x08, 0x10, 0x1C, 0x1F, 0xEE
 j_sel:      .byte 0x80, 0xC0, 0x00, 0x40, 0xEE
 
     .balign 4
@@ -723,6 +758,9 @@ g_st1:      .byte 0
 g_irr1:     .byte 0
 g_irr2:     .byte 0
 g_brdy_to:  .byte 0
+g_bfirst0:  .byte 0
+g_s188:     .byte 0
+g_irr0:     .byte 0
 isr_st:     .byte 0
 r07:        .byte 0
 r0f:        .byte 0

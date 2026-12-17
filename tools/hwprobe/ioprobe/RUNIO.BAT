@@ -20,9 +20,10 @@ REM  The FDC's TWO port windows are in there: 0x90/0x92/0x94 (2HD) and
 REM  0xC8/0xCA/0xCC (2DD), each timed while SELECTED (FDC90/FDC2DC8) and
 REM  while NOT (FDC2HC8/FDC2D90), so one capture answers what the
 REM  unselected window returns (0xFF vs an alias) and what the control
-REM  port reads at 0x94 vs 0xCC. Those rows read-modify-write the
-REM  0x00BE strap's BIT 0 only - saved in BEGIN:FDCSTRAP and put back
-REM  after the last row; the capture prints both values.
+REM  port reads at 0x94 vs 0xCC. Those rows write 0x00BE in the
+REM  firmware's form (0x02 or 0x03); bit 0 is saved in BEGIN:FDCSTRAP
+REM  and put back after the last row, and BEGIN:FDCRESTORE prints the
+REM  port read again.
 REM
 REM  Every row is bracketed BEGIN:IO<port><mode> / END:IO<port><mode>,
 REM  so a port that hangs is the one whose BEGIN: has no END:. The

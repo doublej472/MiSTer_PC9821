@@ -1,9 +1,9 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_EGC_XE10_PACE: the EGC through the REAL pc9821_gvram_arb, pc9821_gvram_share and pc9821_gvram_mem keeps every egcplane shape at or under the Xe10's own NET cost per access (docs/probes/EGCP.TXT, the egcplane probe on the real Xe10 decoded by tools/hwprobe/egcplane/egcplane_decode.py: EGC1400 and EGC0CF0 write rows 0.6-0.8 ns net, so the CPU never waits on an EGC write; EGC3100SP and EGC28F0SP same-page read+write rows 676.9-677.5 ns net) at 80 MHz (base) AND at 50 MHz (the slowest clk_sys the build system offers a base-like build, `--custom --clk-sys-mhz 50`), driven by a CPU model that issues the probe's own loop (body_egc: one word read and/or one word write per row, 80-byte row stride, page 0) with the core's own measured loop-shell time between accesses, and the per-row time is IDENTICAL for 1, 2, 3 and 4 planes enabled through 0x4A0 (FFFE/FFFC/FFF8/FFF0) on every shape, as it is on the machine. It reports each shape's margin against the machine. FAIL-FIRST: an engine that spends 20 extra clk_sys per unit fails the write rows (the CPU starts waiting on posted writes).
+// TB_PC9821_EGC_XE10_PACE: the EGC through the REAL pc9821_gvram_arb, pc9821_gvram_share and pc9821_gvram_mem keeps every egcplane shape at or under the Xe10's own NET cost per access (docs/probes/EGCP.TXT, the egcplane probe on the real Xe10 decoded by tools/hwprobe/egcplane/egcplane_decode.py: EGC1400 and EGC0CF0 write rows 0.6-0.8 ns net, the probe's loop shell hiding the store; EGC3100SP and EGC28F0SP same-page read+write rows 676.9-677.5 ns net) at 90 MHz (base) AND at 50 MHz (the slowest clk_sys the build system offers a base-like build, `--custom --clk-sys-mhz 50`), driven by a CPU model that issues the probe's own loop (body_egc: one word read and/or one word write per row, 80-byte row stride, page 0) with the core's own measured loop-shell time between accesses, and the per-row time is IDENTICAL for 1, 2, 3 and 4 planes enabled through 0x4A0 (FFFE/FFFC/FFF8/FFF0) on every shape, as the machine's back-to-back stores are (docs/probes/XE10T-XE10.TXT:175/:182/:189/:196 EGCWP1-4 nop 0, pit 3372/3375/3369/3374; the read-and-write rows fetch all four planes whatever 0x4A0 says, so they are no plane test); and, issued back to back with no shell, at 90 MHz a word store (ope 1400), a word compare read (ope 3100), the read-and-store pair and a byte compare read each cost at or under XE10T's back-to-back rows net of their control loop (docs/probes/XE10T-XE10.TXT:175 EGCWP1 149.5 ns a store - the machine's CPU does wait on back-to-back EGC stores -, :203 EGCR 679.5 ns, :204 EGCRW 889.9 ns), the ope 1200 word and byte stores (no machine row) and the 50 MHz rig reported, not gated. It reports each shape's margin against the machine. FAIL-FIRST: an engine that spends 20 extra clk_sys per unit fails the write rows (the CPU starts waiting on posted writes).
 //
-// Net costs: docs/probes/EGCP.TXT. The shell is the core's own capture (docs/probes/core/EGCP-core.TXT, 80 MHz: CTRLEW 307.2 ns/row, CTRLER 419.9 ns/row); the model spends G_W = 24 clk_sys after a write, G_RW1 = 8 after a read's data, G_RW2 = 24 after a write, each the floor of the capture's share. The GFX2 gross rows are not modelled.
+// Net costs: docs/probes/EGCP.TXT. The shell is the core's own capture (docs/probes/core/EGCP-core.TXT, taken at 80 MHz, in clk_sys: CTRLEW 307.2 ns/row, CTRLER 419.9 ns/row); the model spends G_W = 24 clk_sys after a write, G_RW1 = 8 after a read's data, G_RW2 = 24 after a write, each the floor of the capture's share. The GFX2 gross rows are not modelled.
 
 `default_nettype none
 
@@ -78,12 +78,13 @@ module egc_pace_rig #(
 
 
   integer last_drop = -1;
-  task automatic cpu_acc(input wr, input [14:0] off, output integer t_pres, output integer t_done);
+  task automatic cpu_acc_be(input wr, input [14:0] off, input [3:0] be, output integer t_pres,
+                            output integer t_done);
     begin
       if (cyc == last_drop) @(negedge clk);
       win_offset = {off[14:2], 2'b00};
       win_plane  = 2'd0;
-      cpu_be     = off[1] ? 4'b1100 : 4'b0011;
+      cpu_be     = be;
       cpu_din    = 32'hFFFF_FFFF;
       cpu_write  = wr;
       cpu_valid  = 1'b1;
@@ -94,6 +95,9 @@ module egc_pace_rig #(
       if (!wr) while (!cpu_resp_valid) @(negedge clk);
       t_done = cyc;
     end
+  endtask
+  task automatic cpu_acc(input wr, input [14:0] off, output integer t_pres, output integer t_done);
+    cpu_acc_be(wr, off, off[1] ? 4'b1100 : 4'b0011, t_pres, t_done);
   endtask
 
   task automatic wait_until(input integer t);
@@ -181,6 +185,48 @@ module egc_pace_rig #(
     end
   endtask
 
+  // Back to back, no loop shell: one access issued as soon as the last one lets go (a read's data
+  // through the G_RD_PATH load path first). Machine: XE10T /EGC, the nop=0 rows net of their
+  // control loop (ctl_pit), PIT 2.4576 MHz, n=8192: EGCWP1-4 (ope 1400, word store) 149.5 ns,
+  // EGCR (ope 3100, word read) 679.5 ns, EGCRW (the read and the store) 889.9 ns a pair
+  // (docs/probes/XE10T-XE10.TXT:175, :203, :204). The machine has no byte row and no row for a store
+  // that reads VRAM (ope 1200): the byte compare read is held to EGCR, the ope 1200 stores are reported
+  // against EGCWP and not gated. The gate applies at 90 MHz (base); the 50 MHz rig reports.
+  task automatic b2b(input [8*12-1:0] name, input [15:0] fgbg, input [15:0] ope, input [3:0] be,
+                     input integer kind, input real bar, input gate);
+    integer r, t0, tp, td;
+    reg [14:0] off;
+    real per;
+    begin
+      @(negedge clk);
+      egc_access = 16'hFFF0; egc_fgbg = fgbg; egc_ope = ope; egc_fg = 16'h0009;
+      egc_mask = 16'hFFFF; egc_sft = 16'h0000; egc_leng = 16'h000F; egc_shift_we = 1'b1;
+      @(negedge clk);
+      egc_shift_we = 1'b0;
+      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      repeat (4) @(negedge clk);
+      t0 = cyc;
+      off = 15'h0100;
+      for (r = 0; r < ROWS; r = r + 1) begin
+        if (kind != 0) begin
+          cpu_acc_be(1'b0, off, be, tp, td);
+          wait_until(td + G_RD_PATH);
+        end
+        if (kind != 1) cpu_acc_be(1'b1, off, be, tp, td);
+        off = off + 15'd80;
+      end
+      while (dut.u_egc.state != pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
+      per = (cyc - t0) * PERIOD_NS / ROWS;
+      $display("NOTE egc_xe10_pace %0d MHz: back-to-back %0s %0.1f ns (%0.2f clk_sys) per row vs Xe10 %0.1f (margin %0.1f ns)",
+               CLK_HZ / 1_000_000, name, per, (cyc - t0) * 1.0 / ROWS, bar, bar - per);
+      if (gate && (CLK_HZ >= 90_000_000) && (per > bar)) begin
+        $display("FAIL egc_xe10_pace %0d MHz: back-to-back %0s costs %0.1f ns a row, over the Xe10's %0.1f",
+                 CLK_HZ / 1_000_000, name, per, bar);
+        errs = errs + 1;
+      end
+    end
+  endtask
+
   initial begin
     done = 1'b0;
     errs = 0;
@@ -192,25 +238,31 @@ module egc_pace_rig #(
     shape("EGC0CF0",   16'h00FF, 16'h0CF0, 16'h0009, 16'h0000, 1'b0);
     shape("EGC3100SP", 16'h00FF, 16'h3100, 16'h0009, 16'h0000, 1'b1);
     shape("EGC28F0SP", 16'h00FF, 16'h28F0, 16'h0009, 16'h0002, 1'b1);
+    b2b("EGCWP",       16'h40FF, 16'h1400, 4'b0011, 0, 149.5, 1'b1);
+    b2b("EGCR",        16'h00FF, 16'h3100, 4'b0011, 1, 679.5, 1'b1);
+    b2b("EGCRW",       16'h00FF, 16'h3100, 4'b0011, 2, 889.9, 1'b1);
+    b2b("PRB byte",    16'h00FF, 16'h3100, 4'b1000, 1, 679.5, 1'b1);
+    b2b("PWW 1200",    16'h00FF, 16'h1200, 4'b0011, 0, 149.5, 1'b0);
+    b2b("PWB byte",    16'h00FF, 16'h1200, 4'b1000, 0, 149.5, 1'b0);
     done = 1'b1;
   end
 endmodule
 
 module tb_pc9821_egc_xe10_pace;
-  wire    done80, done50;
-  integer errs80, errs50;
-  egc_pace_rig #(.CLK_HZ(80_000_000)) rig80 (.done(done80), .errs(errs80));
+  wire    done90, done50;
+  integer errs90, errs50;
+  egc_pace_rig #(.CLK_HZ(90_000_000)) rig90 (.done(done90), .errs(errs90));
   egc_pace_rig #(.CLK_HZ(50_000_000)) rig50 (.done(done50), .errs(errs50));
 
   initial begin
     #1;
-    wait (done80 === 1'b1 && done50 === 1'b1);
+    wait (done90 === 1'b1 && done50 === 1'b1);
     // ==== VERDICT ====
-    if (errs80 == 0 && errs50 == 0) begin
+    if (errs90 == 0 && errs50 == 0) begin
       $display("TB_PC9821_EGC_XE10_PACE: PASS");
       $finish;
     end else begin
-      $display("TB_PC9821_EGC_XE10_PACE: FAIL (%0d errors at 80 MHz, %0d at 50 MHz)", errs80, errs50);
+      $display("TB_PC9821_EGC_XE10_PACE: FAIL (%0d errors at 90 MHz, %0d at 50 MHz)", errs90, errs50);
       $fatal(1, "TB_PC9821_EGC_XE10_PACE: FAIL");
     end
   end

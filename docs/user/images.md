@@ -1,47 +1,84 @@
 # Disk and CD images
 
-Which image formats the core mounts, how to convert the ones it does not, how to make a blank hard
-disk and how to use a second one. Setting up DOS on a new disk is in
-[DOS and Windows 95](dos-windows.md#setting-up-dos-on-a-new-hard-disk).
+Which images the core can mount, how to convert the others, and how to make blank disks. To install DOS
+on a new disk, see [DOS and Windows 95](dos-windows.md#setting-up-dos-on-a-new-hard-disk).
 
 ## Formats
 
-The core recognises each format from the file's contents, not its name. The OSD's file browser
-lists at most four extensions per entry, so rename other names as noted.
-
 | drive | format | extension | notes |
 |---|---|---|---|
-| hard disk | raw | `.img` | 512-byte sectors, laid out as 8 heads x 17 sectors (else [convert it](#converting-hard-disk-images)) |
-| | HDI | `.hdi` | 512-byte sectors; the header must be a whole number of 512-byte sectors (Anex86's default 4096-byte header works, a 32-byte one does not: convert it) |
-| | fixed VHD | `.vhd` | fixed disks only; dynamic and differencing VHDs are not supported |
-| floppy | D88 | `.d88` | 2DD and 2HD; read, written and formatted (a track only within the space it already takes: the image does not grow). Rename `.d98`, `.88d`, `.98d` to `.d88` |
-| | raw | `.hdm`, `.fdd` | the file size picks the layout ([sizes below](#raw-floppy-sizes)). Rename `.xdf`, `.2hd` and other headerless images to `.hdm`. A Virtual98 `.fdd` is not raw: [convert it](#converting-floppy-images), or the drive stays empty |
-| | FDI | `.fdi` | 2DD, 2HD or 1.44 MB; the header must be a whole number of 512-byte sectors and match the file size, else convert it |
-| CD-ROM | ISO | `.iso` | 2048-byte sectors, one data track |
-| | raw 2352 | `.iso`, `.bin` | raw 2352-byte MODE1 or MODE2 form 1 sectors, read as one data track |
-| | PCD | `.pcd` | data and CD audio tracks; made from CUE/BIN or CloneCD ([below](#converting-cd-images)) |
+| hard disk | raw | `.img` | 512-byte sectors, 8 heads x 17 sectors; [convert](#converting-hard-disk-images) any other layout |
+| | HDI | `.hdi` | the same layout; a file with a 32-byte header must be [converted](#converting-hard-disk-images) |
+| | VHD | `.vhd` | fixed size only, not dynamic or differencing |
+| floppy | D88 | `.d88`, `.d98`, `.88d`, `.98d` | 2DD and 2HD; to format one, start from a [blank disk](#making-a-blank-floppy) |
+| | raw | `.hdm`, `.xdf`, `.fdd` | must be one of [these sizes](#raw-floppy-sizes) |
+| | FDI | rename `.fdi` to `.hdm` | 2DD, 2HD or 1.44 MB; [convert it](#converting-floppy-images) if it still does not mount |
+| CD-ROM | ISO | `.iso` | data only |
+| | raw CD | `.bin`, `.iso` | data only, 2352-byte sectors |
+| | PCD | `.pcd` | data and CD audio; [made from CUE/BIN or CloneCD](#converting-cd-images) |
 
-Mounting or ejecting a hard disk restarts the machine (HDD2 only while **IDE bank 1** is `HDD2`);
-a floppy or a CD does not. From the mount until that restart the drive answers every read and
-write with an error, so nothing the software running before the swap does can reach the new image.
+The core looks at a file's contents, so renaming it does no harm. The extension only decides whether the
+file browser lists it:
+
+- Rename `.2hd` and other raw floppy images to `.hdm`.
+- Rename `.fdi` to `.hdm`. MiSTer treats `.fdi` as a ZX Spectrum disk and the drive stays empty.
+- [Convert](#converting-floppy-images) a Virtual98 `.fdd`, which is not a raw image.
+- Ignore `.hdi` files listed under **Mount FDD1** and **Mount FDD2**. They are hard disks and leave the
+  floppy drive empty.
+
+Mounting or ejecting a hard disk restarts the machine. For HDD2 this happens only while **IDE bank 1** is
+`HDD2`. Floppies and CDs can be changed while it runs.
 An image over 4 GiB needs an exFAT SD card.
+
+### Ejecting an image
+
+Open the drive's **Mount** entry and press Backspace in the file list. On a gamepad, hold B and press A.
+MiSTer shows `Unmounting the image`.
+
+A drive with an image in it may show the image's name instead of its **Mount** label. The order stays HDD,
+HDD2, CD-ROM, FDD1, FDD2.
 
 ### Raw floppy sizes
 
-Bytes; cylinders x heads x sectors x bytes per sector. A size not listed leaves the drive empty.
+A raw image of any other size leaves the drive empty.
 
-- 2HD: 1,261,568 (77x2x8x1024, the usual 1.25 MB disk) and the same with 78-80 cylinders
-  (1,277,952 / 1,294,336 / 1,310,720); 1,228,800 (80x2x15x512, 1.2 MB 2HC); 1,474,560
-  (80x2x18x512, 1.44 MB); 1,720,320 (80x2x21x512, DMF); 1,025,024 (77x2x26x256); 1,419,264
-  (77x2x9x1024).
-- 2DD: 655,360 (80x2x8x512, 640 KB) and 737,280 (80x2x9x512, 720 KB). A BASIC 2DD image
-  (80x2x16x256) has the 640 KB size and does not work.
+| type | file size (bytes) | layout (cylinders x heads x sectors x bytes) |
+|---|---|---|
+| 2HD 1.25 MB, the usual one | 1,261,568 | 77x2x8x1024 |
+| 2HD with extra cylinders | 1,277,952 / 1,294,336 / 1,310,720 | 78, 79 or 80 cylinders |
+| 2HD 1.2 MB | 1,228,800 | 80x2x15x512 |
+| 2HD 1.44 MB | 1,474,560 | 80x2x18x512 |
+| 2HD DMF | 1,720,320 | 80x2x21x512 |
+| 2HD, 256-byte sectors | 1,025,024 | 77x2x26x256 |
+| 2HD, 9 sectors | 1,419,264 | 77x2x9x1024 |
+| 2DD 640 KB | 655,360 | 80x2x8x512 |
+| 2DD 720 KB | 737,280 | 80x2x9x512 |
+
+A BASIC 2DD image (80x2x16x256) is also 655,360 bytes but does not work.
+
+## Starting with disks already mounted
+
+MiSTer mounts these files at every start. Put them in `games/PC9821/`, beside `boot0.rom`:
+
+| file | drive |
+|---|---|
+| `boot.vhd` or `boot0.vhd` (not both) | HDD |
+| `boot1.vhd` | FDD1 |
+| `boot2.vhd` | FDD2 |
+| `boot3.vhd` | HDD2, if **IDE bank 1** is `HDD2` |
+
+The name must end in `.vhd` whatever the format: rename an `.img`, `.hdi` or floppy image as it is. Rename
+or remove the file to stop mounting it.
+
+A floppy in FDD1 boots before the hard disk. If it is not a boot disk, the machine stops there, so use
+`boot1.vhd` only for a disk you want in the drive at every start.
+
+A CD cannot be mounted this way; use an MGL file.
 
 ## Loading with an MGL
 
-An MGL file on the SD card starts the core with its settings and images already mounted (any
-folder, a name ending in `.mgl`; MiSTer lists it under the Computer menu or a launcher). Its file
-paths are relative to `games/PC9821/`. This example loads the BIOS pack, a hard disk and a CD:
+An MGL file starts the core with chosen images mounted, like a shortcut for one game. Save it anywhere on
+the SD card with a name ending in `.mgl`. This one mounts a hard disk and a CD:
 
 ```
 <mistergamedescription>
@@ -53,9 +90,8 @@ paths are relative to `games/PC9821/`. This example loads the BIOS pack, a hard 
 </mistergamedescription>
 ```
 
-The `<setname>` is the name of the settings file (`config/PC9821.CFG`). The pack is the `f` entry
-with index 0; each image is an `s` entry whose `index` is the drive's slot. This core's slots are
-not the usual ones, so an MGL written for another core mounts the wrong drive:
+Paths start from `games/PC9821/`. Keep the `boot0.rom` line: it loads the BIOS pack. Keep the `<setname>`
+too, as it selects your saved settings. For each `type="s"` line, `index` chooses the drive:
 
 | index | drive |
 |---|---|
@@ -65,87 +101,100 @@ not the usual ones, so an MGL written for another core mounts the wrong drive:
 | 3 | HDD2 |
 | 4 | CD-ROM |
 
-HDD2 is the second hard disk ([below](#a-second-hard-disk)); it is connected only while **IDE
-bank 1** is `HDD2`, and the CD-ROM only while it is `CD-ROM`.
+Other cores use other numbers, so do not copy them from another core's MGL. HDD2 and the CD-ROM share a
+connector: [**IDE bank 1**](#a-second-hard-disk) decides which one works.
 
 ## Converting images
 
-The converters are Python 3 programs in `tools/`: run them on a computer, then copy the result to
-the SD card. They never modify the original file. Nothing is installed on the MiSTer.
+The converters need a computer with Python 3 and a copy of this repository. Run them from the repository's
+folder, then copy the result to the SD card. They never change the original file.
 
 ### Converting CD images
 
-CUE/BIN and CloneCD sets become one `.pcd` file. This is needed for CD audio: a `.bin` mounted
-alone gives only its data.
+Convert CUE/BIN and CloneCD sets to a single `.pcd` file. You need this for CD audio: a `.bin` on its own
+holds only the data.
 
 ```
-python3 tools/cue2pcd.py GAME.cue              # writes GAME.pcd beside it
-python3 tools/cue2pcd.py GAME.ccd              # a CloneCD set (single session; .sub unused)
-python3 tools/cue2pcd.py --batch FOLDER        # every .cue and .ccd under FOLDER; safe to rerun
+python3 tools/images/cue2pcd.py GAME.cue              # writes GAME.pcd beside it
+python3 tools/images/cue2pcd.py GAME.ccd              # a CloneCD set (one session)
+python3 tools/images/cue2pcd.py --batch FOLDER        # every .cue and .ccd under FOLDER
 ```
 
-Only the `.pcd` goes on the SD card. A sheet whose tracks are not numbered from `TRACK 01` in
-order is refused with a one-line message (the drive numbers a disc's tracks from 1); renumber
-its tracks from 01 and convert it again.
+Only the `.pcd` goes on the SD card.
 
-Mode 2 data tracks (CUE `MODE2/2352`, `MODE2/2336` or `MODE2/2048`; CloneCD `MODE=2`) are stored
-as Mode 1 sectors carrying the same 2048 bytes of user data a drive returns for them. A Mode 2
-form 2 sector keeps the first 2048 of its 2324 bytes, and the converter reports how many there
-were. A `.pcd` made from a Mode 2 track by an earlier version of the converter returns
-that track's data 8 bytes out of place: convert it again (`--batch` rebuilds it by itself).
+- If the tool refuses a CUE sheet because of its track numbers, renumber the tracks in order from
+  `TRACK 01` and try again.
+- The tool reports any Mode 2 form 2 sectors. Only the first 2048 of their 2324 bytes are kept.
+- If a disc with a Mode 2 data track does not read correctly, convert it again: an early version of the
+  converter stored such tracks wrongly. `--batch` rebuilds those files by itself.
 
 ### Converting floppy images
 
-NFD, Virtual98 FDD and unsupported FDI floppies become HDM or D88:
+Convert NFD images, Virtual98 FDD images and FDI images that do not mount:
 
 ```
-python3 tools/fdconv.py DISK.nfd               # writes DISK.hdm, or DISK.d88 if raw cannot hold it
-python3 tools/fdconv.py DISK.nfd OUT.d88       # a chosen output name and format
-python3 tools/fdconv.py --info DISK.nfd        # describe the disk; writes nothing
-python3 tools/fdconv.py --batch FOLDER         # every .nfd, .fdi and .fdd under FOLDER
+python3 tools/images/fdconv.py DISK.nfd               # writes DISK.hdm, or DISK.d88 if needed
+python3 tools/images/fdconv.py DISK.nfd OUT.d88       # choose the name and format
+python3 tools/images/fdconv.py --info DISK.nfd        # describe the disk; writes nothing
+python3 tools/images/fdconv.py --batch FOLDER         # every .nfd, .fdi and .fdd under FOLDER
 ```
 
-Some NFD r1 images carry copy-protection data a D88 cannot hold; the tool refuses them and lists
-what would be lost. `--lossy` converts anyway, but such a disk may not run.
+Some NFD images hold copy-protection data that a D88 cannot store. The tool refuses these and lists what
+would be lost. `--lossy` converts them anyway, but the disk may not run.
 
 ### Converting hard-disk images
 
-The BIOS boots only disks with 512-byte sectors laid out as 8 heads x 17 sectors. Many HDI images
-are SASI disks (256-byte sectors: the BIOS shows "insert system disk") or IDE disks with 4 heads
-(black screen). Convert them:
+The machine boots only from disks with 512-byte sectors, 8 heads and 17 sectors per track. Many HDI images
+differ: with 256-byte sectors you see "insert system disk", and with 4 heads a black screen. Convert them:
 
 ```
-python3 tools/pc98_hdd_convert.py OLD.hdi NEW.img                          # HDI or NHD in
-python3 tools/pc98_hdd_convert.py --src-geometry 512,8,32 OLD.img NEW.img  # raw in: bytes,heads,sectors
-python3 tools/pc98_hdd_convert.py --info IMAGE                             # show the layout
+python3 tools/images/pc98_hdd_convert.py OLD.hdi NEW.img     # from HDI or NHD
+python3 tools/images/pc98_hdd_convert.py --info IMAGE        # show an HDI's or NHD's layout
 ```
 
-A `.img` output name writes a raw image, a `.hdi` name an HDI with a 4096-byte header (which also
-fixes a short HDI header). Files and partitions are kept and checked after conversion. Disks with
-a FAT32 partition are refused; non-FAT partitions are copied unchanged. The whole image is held in
-memory (a 2 GB image needs several GB of RAM).
+For a raw image, add its layout as bytes per sector, heads and sectors per track:
+
+```
+python3 tools/images/pc98_hdd_convert.py --src-geometry 512,8,32 OLD.img NEW.img
+python3 tools/images/pc98_hdd_convert.py --src-geometry 512,8,17 --info IMAGE.img
+```
+
+- An output name ending in `.img` writes a raw image, and `.hdi` writes an HDI.
+- Files and partitions are kept, and checked after the conversion.
+- Disks with a FAT32 partition are refused. Other non-FAT partitions are copied unchanged.
+- The whole image is held in memory: a 2 GB image needs several GB of RAM.
+
+## Making a blank floppy
+
+Use this when a game asks for a user or save disk to format:
+
+```
+python3 tools/images/fdconv.py --new 2hd USER.d88     # 1.25 MB 2HD
+python3 tools/images/fdconv.py --new 2dd USER.d88     # 640 KB 2DD
+python3 tools/images/fdconv.py --new 1.44 USER.d88    # 1.44 MB
+python3 tools/images/fdconv.py --new 2hd USER.hdm     # 1.25 MB as a raw image
+```
+
+DOS `FORMAT` and a game's own format command both work on these disks. A D88 image cannot grow, so it
+cannot be formatted to a larger layout than it was made with. For a full format in Windows 95, use a raw
+`.hdm` image.
 
 ## Making a new hard disk
 
 ```
-python3 tools/pc98_hdd_convert.py --new 500 NEW.img      # 500 MB (up to 4351)
-python3 tools/pc98_hdd_convert.py --new 7500c NEW.img    # in cylinders (up to 65535, ~4.25 GiB)
+python3 tools/images/pc98_hdd_convert.py --new 500 NEW.img      # 500 MB (up to 4351)
+python3 tools/images/pc98_hdd_convert.py --new 7500c NEW.img    # in cylinders (up to 65535, ~4.25 GiB)
 ```
 
-A name ending in `.hdi` writes an HDI, any other name a raw image. An HDI holds at most 4112 MB
-(61680 cylinders, as its header records the data size in 32 bits); a larger disk is made as a raw
-`.img`.
-
-The new disk is blank: partition and format it with NEC MS-DOS `FORMAT`
-([Setting up DOS on a new hard disk](dos-windows.md#setting-up-dos-on-a-new-hard-disk)).
+A name ending in `.hdi` writes an HDI, which holds at most 4112 MB. The new disk is blank:
+[partition and format it with DOS](dos-windows.md#setting-up-dos-on-a-new-hard-disk).
 
 ## A second hard disk
 
-The second IDE connector holds the CD-ROM drive by default, or a second hard disk:
+A second hard disk takes the place of the CD-ROM drive:
 
-1. **Mount HDD2** the second image (same formats and 8 x 17 layout as the first). While
-   **IDE bank 1** is `CD-ROM` this does not restart the machine.
-2. Set **IDE bank 1** to `HDD2` (this restarts the machine, once).
+1. Choose **Mount HDD2** and pick the image. It needs the same format and layout as the first.
+2. Set **IDE bank 1** to `HDD2`. The machine restarts.
 
-DOS gives its partitions the letters after the first disk's. With `HDD2` selected there is no
-CD-ROM drive; set it back to `CD-ROM` to use CDs (the HDD2 image stays mounted, disconnected).
+DOS gives its partitions the letters after the first disk's. To use CDs again, set **IDE bank 1** back to
+`CD-ROM`. The second disk's image stays mounted but disconnected.

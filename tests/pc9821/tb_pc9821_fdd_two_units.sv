@@ -1,14 +1,14 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// pc9821_fdd_media serves TWO drives with per-drive state behind one shared engine, and the real pc9821_fdc reaches both through it: with a different D88 mounted in each of the two hps_io slots, a READ DATA command on unit 1 returns FDD1's own sector bytes and a command on unit 0 still returns FDD0's, each drive's D88 track table and stored sector sizes are its own (a sector at (C,H) answers the requesting drive's image, so seeking one drive leaves the other's position alone and a one-header track answers an ordinal the other drive's image does not have), a drive remounted with a RAW image answers from that image while the other keeps serving its D88, and an unmounted or ejected drive 1 keeps the controller's existing no-media answer (the deferred completion: ST0 IC0|NR|unit 1 through SENSE INTERRUPT STATUS, no result phase, no byte moved).
+// pc9821_fdd_media serves TWO drives with per-drive state behind one shared engine, and the real pc9821_fdc reaches both through it: with a different D88 mounted in each of the two hps_io slots, a READ DATA command on unit 1 returns FDD1's own sector bytes and a command on unit 0 still returns FDD0's, each drive's D88 track table and stored sector sizes are its own (a sector at (C,H) answers the requesting drive's image, so seeking one drive leaves the other's position alone and a one-header track answers an ordinal the other drive's image does not have), a drive remounted with a RAW image answers from that image while the other keeps serving its D88, and an unmounted or ejected drive 1 keeps the controller's no-media answer (a seven-byte result with ST0 IC0|NR|unit 1 = 0x49 and its interrupt, SENSE INTERRUPT STATUS then 0x80, no byte moved: the real Xe10's docs/probes/XE10T-XE10-FDC2A.TXT:59 NRRD row).
 // ==== DUT ====
 `define IMGMAX 1310720
 
 module tb_pc9821_fdd_two_units;
   // Expected values: NP2kai io/fdc.c get_hdus :201-215 (unit select), FDC_DriveCheck :175-193 (no media),
-  // fdcsend_success7 :120-158, FDC_SenseDeviceStatus :274-312 (qemu pc98-fdc.c:2234 agrees), fdd_readid_d88 :494-552,
-  // fdd_read_d88 :427-443. EOT end by DMA terminal count answers C+1, R=1 (docs/probes/XE10T-XE10-FDC.TXT READ1); NP2kai keeps C (fdc_dataread :1016-1026).
+  // fdcsend_success7 :120-155, FDC_SenseDeviceStatus :354-392 (qemu pc98-fdc.c:2234 agrees), diskimage/fd/fdd_d88.c
+  // fdd_readid_d88 :487-548, fdd_read_d88 :427-443. EOT end by DMA terminal count answers C+1, R=1 (docs/probes/XE10T-XE10-FDC.TXT READ1); NP2kai keeps C (fdc_dataread :1016-1026).
 
   reg clk = 0;
   always #5 clk = ~clk;
@@ -541,7 +541,7 @@ module tb_pc9821_fdd_two_units;
     expecti(fdd_present, 2'b11, "U2 both drives are present");
 
     // media_present[1] really follows FDD1's mount, read back through the controller: ST3
-    // for unit 1 with media is RDY|WP|TS|T0|us (NP2kai :274-312).
+    // for unit 1 with media is RDY|WP|TS|T0|us (NP2kai :354-392).
     wr8(3'd1, 8'h04); wr8(3'd1, 8'h01);
     get_result;
     expect8(g_rs[0], 8'h79, "U2 ST3 unit 1 = RDY|WP|TS|T0|us once ITS slot is mounted");

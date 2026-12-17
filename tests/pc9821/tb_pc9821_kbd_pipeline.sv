@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_KBD_PIPELINE:
-// The keyboard's event pipeline depth is a PINNED CONTRACT, not a comment: a ps2_key toggle edge posts its FIFO byte on the THIRD clk_sys after the toggle (clk 1 = the translation ROM's registered read, clk 2 = the dedup table's clocked read, clk 3 = the event decision's enqueue), the deliver follows one clk later, and NOTHING is enqueued or delivered on the first two clk_sys. The event STREAM is unchanged across that pipeline: a burst of makes and breaks - including a duplicate make of a key pressed on the previous clk, a locking key, and a back-to-back make/break pair for one key - reaches the guest as exactly the same ordered byte sequence, so the T6 registers-to-MLAB trade moved the decision's cycle and nothing else.
+// The keyboard's event pipeline depth is a PINNED CONTRACT, not a comment: a ps2_key toggle edge posts its FIFO byte on the THIRD clk_sys after the toggle (clk 1 = the translation ROM's registered read, clk 2 = the dedup table's clocked read, clk 3 = the event decision's enqueue), the deliver follows one clk later, and NOTHING is enqueued or delivered on the first two clk_sys. The event STREAM survives that pipeline: a burst of makes and breaks on consecutive clk_sys - including a duplicate make of a key pressed two clks earlier, a duplicate make on the very next clk, and a back-to-back make/break pair for one key - reaches the guest as one byte per event in order with both duplicates dropped; a locking key gives one alternating byte per physical press; the 8251 bit-3 reset keeps the held-key state.
 // NP2kai io/serial.c keyboard_callback: one byte per key event, make on press and |0x80 on release; keystat.c mechanical-lock path: one alternating byte per physical press.
 
 `default_nettype none
@@ -61,6 +61,16 @@ module tb_pc9821_kbd_pipeline;
   task send_key(input pressed, input extended, input [7:0] code);
     begin
       @(negedge clk);
+      toggle  = ~toggle;
+      ps2_key = {toggle, pressed, extended, code};
+      @(posedge clk);
+      @(negedge clk);
+    end
+  endtask
+
+  // From a negedge: the toggle lands on the next posedge, one clk after the previous send_key's.
+  task send_key_next(input pressed, input extended, input [7:0] code);
+    begin
       toggle  = ~toggle;
       ps2_key = {toggle, pressed, extended, code};
       @(posedge clk);
@@ -143,24 +153,27 @@ module tb_pc9821_kbd_pipeline;
     read_byte(8'h1D);
     send_key(1'b0, 1'b0, 8'h1C);
     read_byte(8'h9D);
-    $display("KBD_PIPE: the event lands on clk 3 and delivers on clk 4 (pre-T6: clk 2 / clk 3)");
+    $display("KBD_PIPE: the event lands on clk 3 and delivers on clk 4");
 
     send_key(1'b1, 1'b0, 8'h1D);
-    send_key(1'b1, 1'b0, 8'h1C);
-    send_key(1'b1, 1'b0, 8'h1D);
-    send_key(1'b1, 1'b0, 8'h24);
-    send_key(1'b1, 1'b0, 8'h76);
-    send_key(1'b1, 1'b0, 8'h16);
-    send_key(1'b1, 1'b0, 8'h1E);
-    send_key(1'b0, 1'b0, 8'h1D);
-    send_key(1'b0, 1'b0, 8'h1C);
-    send_key(1'b0, 1'b0, 8'h24);
-    send_key(1'b0, 1'b0, 8'h76);
-    send_key(1'b0, 1'b0, 8'h16);
-    send_key(1'b0, 1'b0, 8'h1E);
+    send_key_next(1'b1, 1'b0, 8'h1C);
+    send_key_next(1'b1, 1'b0, 8'h1D);
+    send_key_next(1'b1, 1'b0, 8'h24);
+    send_key_next(1'b1, 1'b0, 8'h76);
+    send_key_next(1'b1, 1'b0, 8'h16);
+    send_key_next(1'b1, 1'b0, 8'h1E);
+    send_key_next(1'b1, 1'b0, 8'h15);
+    send_key_next(1'b1, 1'b0, 8'h15);
+    send_key_next(1'b0, 1'b0, 8'h15);
+    send_key_next(1'b0, 1'b0, 8'h1D);
+    send_key_next(1'b0, 1'b0, 8'h1C);
+    send_key_next(1'b0, 1'b0, 8'h24);
+    send_key_next(1'b0, 1'b0, 8'h76);
+    send_key_next(1'b0, 1'b0, 8'h16);
+    send_key_next(1'b0, 1'b0, 8'h1E);
     @(posedge clk); @(posedge clk); #1;
-    if (dut.fifo_cnt !== 5'd11) begin
-      $display("FAIL: stream: %0d bytes queued, want 11 (12 events - the delivered first - the dropped duplicate)",
+    if (dut.fifo_cnt !== 5'd13) begin
+      $display("FAIL: stream: %0d bytes queued, want 13 (16 events - the delivered first - the two dropped duplicates)",
                dut.fifo_cnt);
       errors = errors + 1;
     end
@@ -170,13 +183,15 @@ module tb_pc9821_kbd_pipeline;
     read_byte(8'h00);
     read_byte(8'h01);
     read_byte(8'h02);
+    read_byte(8'h10);
+    read_byte(8'h90);
     read_byte(8'h91);
     read_byte(8'h9D);
     read_byte(8'h92);
     read_byte(8'h80);
     read_byte(8'h81);
     read_byte(8'h82);
-    $display("KBD_PIPE: the make/break stream is byte-for-byte the pre-T6 stream, in order");
+    $display("KBD_PIPE: the make/break stream is one byte per event, in order");
 
     send_key(1'b1, 1'b0, 8'h58);
     read_byte(8'h71);
@@ -204,7 +219,7 @@ module tb_pc9821_kbd_pipeline;
     send_key(1'b1, 1'b0, 8'h12);
     read_byte(8'h70);
     send_key(1'b1, 1'b0, 8'h12);
-    expect_silent("a duplicate LShift make with the sweep running");
+    expect_silent("a duplicate LShift make of a held key");
     send_key(1'b0, 1'b0, 8'h12);
     read_byte(8'hF0);
 

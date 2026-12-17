@@ -12,8 +12,6 @@
   "cfg[10] => emu:emu|video_freak:video_freak|video_scale_int:scale|arxf[7]",
   "cfg[10] => emu:emu|video_freak:video_freak|video_scale_int:scale|arxf[8]",
   "cfg[10] => emu:emu|video_freak:video_freak|video_scale_int:scale|arxf[9]",
-  "emu:emu|cdc_vector_handshake_continuous:sample_86_cdc|new_value_clk_in => emu:emu|cdc_vector_handshake_continuous:sample_86_cdc|synchronizer:new_value_sync|sync_regs[0][0]",
-  "emu:emu|cdc_vector_handshake_continuous:sample_86_cdc|synchronizer:new_value_sync|sync_regs[1][0] => emu:emu|cdc_vector_handshake_continuous:sample_86_cdc|synchronizer:ack_sync|sync_regs[0][0]",
   "emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_hold_clk_in[0] => emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_out[0]",
   "emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_hold_clk_in[10] => emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_out[10]",
   "emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_hold_clk_in[11] => emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_out[11]",
@@ -46,18 +44,24 @@
   "emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_hold_clk_in[7] => emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_out[7]",
   "emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_hold_clk_in[8] => emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_out[8]",
   "emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_hold_clk_in[9] => emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|data_out[9]",
-  "emu:emu|hps_io:hps_io|cfg[4] => emu:emu|pc9821_video_out:video_out|lv_s1[1]",
+  "emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|new_value_clk_in => emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|synchronizer:new_value_sync|sync_regs[0][0]",
+  "emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|synchronizer:new_value_sync|sync_regs[1][0] => emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc|synchronizer:ack_sync|sync_regs[0][0]",
   "emu:emu|hps_io:hps_io|status[80] => emu:emu|pc9821_video_out:video_out|lv_s1[1]",
-  "emu:emu|hps_io:hps_io|status[81] => emu:emu|pc9821_video_out:video_out|lv_s1[1]",
+  "emu:emu|hps_io:hps_io|status[80] => emu:emu|pc9821_vpll_ctl:vpll_ctl|c15_s[0]",
+  "emu:emu|pc9821_mt32pi_link:u_mt32pi|cdc_vector_handshake_continuous:ev_cdc|new_value_clk_in => emu:emu|pc9821_mt32pi_link:u_mt32pi|cdc_vector_handshake_continuous:ev_cdc|synchronizer:new_value_sync|sync_regs[0][0]",
+  "emu:emu|pc9821_mt32pi_link:u_mt32pi|cdc_vector_handshake_continuous:ev_cdc|synchronizer:new_value_sync|sync_regs[1][0] => emu:emu|pc9821_mt32pi_link:u_mt32pi|cdc_vector_handshake_continuous:ev_cdc|synchronizer:ack_sync|sync_regs[0][0]",
   "emu:emu|pc9821_mt32pi_link:u_mt32pi|mt32pi:u_mt32pi|mt32_available => emu:emu|pc9821_mt32pi_link:u_mt32pi|synchronizer:avail_sync|sync_regs[0][0]",
+  "emu:emu|pc9821_mt32pi_link:u_mt32pi|reset_hold => emu:emu|pc9821_mt32pi_link:u_mt32pi|synchronizer:reset_sync|sync_regs[0][0]",
+  "emu:emu|pc9821_mt32pi_link:u_mt32pi|synchronizer:reset_sync|sync_regs[1][0] => emu:emu|pc9821_mt32pi_link:u_mt32pi|synchronizer:reset_ack_sync|sync_regs[0][0]",
+  "emu:emu|pc9821_sample_cdc:sample_86_cdc|req_clk_in => emu:emu|pc9821_sample_cdc:sample_86_cdc|synchronizer:req_sync|sync_regs[0][0]",
+  "emu:emu|pc9821_sample_cdc:sample_86_cdc|req_seen => emu:emu|pc9821_sample_cdc:sample_86_cdc|synchronizer:ack_sync|sync_regs[0][0]",
   "emu:emu|pc9821_system:core|pc9821_interrupts:interrupts|pc9821_pit:pit|output_ff[1] => emu:emu|synchronizer:speaker_out_sync|sync_regs[0][0]",
   "emu:emu|pc9821_system:core|pc9821_iobus:iobus|gdc_9a8_31k => emu:emu|pc9821_vpll_ctl:vpll_ctl|c31_s[0]",
-  "emu:emu|pc9821_system:core|pc9821_iobus:iobus|system_port_c[3] => emu:emu|synchronizer:speaker_out_sync|sync_regs[0][0]",
+  "emu:emu|pc9821_system:core|pc9821_iobus:iobus|system_port_c[3] => emu:emu|synchronizer:beep_on_sync|sync_regs[0][0]",
   "emu:emu|pc9821_vpll_ctl:vpll_ctl|busy_r => emu:emu|pc9821_video_out:video_out|lv_s1[0]",
   "emu:emu|pc9821_vpll_ctl:vpll_ctl|pll_rst_r => emu:emu|pll_cfg_hdmi:vpll_cfg|altera_std_synchronizer:altera_std_synchronizer_inst|din_s1",
-  "emu:emu|pc9821_vpll_ctl:vpll_ctl|vclk_31_r => emu:emu|pc9821_video_out:video_out|lv_s1[2]",
-  "emu:emu|pc9821_mt32pi_link:u_mt32pi|reset_hold => emu:emu|pc9821_mt32pi_link:u_mt32pi|synchronizer:reset_sync|sync_regs[0][0]",
-  "emu:emu|pc9821_mt32pi_link:u_mt32pi|synchronizer:reset_sync|sync_regs[1][0] => emu:emu|pc9821_mt32pi_link:u_mt32pi|synchronizer:reset_ack_sync|sync_regs[0][0]"
+  "emu:emu|pc9821_vpll_ctl:vpll_ctl|vclk_15_r => emu:emu|pc9821_video_out:video_out|lv_s1[3]",
+  "emu:emu|pc9821_vpll_ctl:vpll_ctl|vclk_31_r => emu:emu|pc9821_video_out:video_out|lv_s1[2]"
  ],
  "checks": {
   "generated_clock": 1,
@@ -65,10 +69,11 @@
   "no_clock": 3094
  },
  "hdata": {
-  "emu:emu|cdc_vector_handshake_continuous:sample_86_cdc": 2.598,
-  "emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc": 2.842,
-  "emu:emu|pc9821_audio_mix:u_audio_mix|cdc_vector_handshake_continuous:level_cdc": 2.877,
-  "emu:emu|pc9821_mt32pi_link:u_mt32pi|cdc_vector_handshake_continuous:req_cdc": 3.317
+  "emu:emu|cdda:g_cdda.cdda_inst|cdc_vector_handshake_continuous:audio_cdc": 2.837,
+  "emu:emu|pc9821_audio_mix:u_audio_mix|cdc_vector_handshake_continuous:level_cdc": 3.197,
+  "emu:emu|pc9821_mt32pi_link:u_mt32pi|cdc_vector_handshake_continuous:ev_cdc": 2.834,
+  "emu:emu|pc9821_mt32pi_link:u_mt32pi|cdc_vector_handshake_continuous:req_cdc": 4.395,
+  "emu:emu|pc9821_sample_cdc:sample_86_cdc": 2.838
  },
  "pairs": {
   "FPGA_CLK1_50 -> FPGA_CLK1_50": "timed",
@@ -93,6 +98,7 @@
   "emu|vpll|vpll_inst|altera_pll_i|cyclonev_pll|counter[0].output_counter|divclk -> pll_hdmi|pll_hdmi_inst|altera_pll_i|cyclonev_pll|counter[0].output_counter|divclk": "cut",
   "emu|vpll|vpll_inst|altera_pll_i|cyclonev_pll|counter[0].output_counter|divclk -> sysmem|fpga_interfaces|clocks_resets|h2f_user0_clk": "cut",
   "pll_audio|pll_audio_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk -> emu|pll|pll_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk": "cut",
+  "pll_audio|pll_audio_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk -> emu|vpll|vpll_inst|altera_pll_i|cyclonev_pll|counter[0].output_counter|divclk": "cut",
   "pll_audio|pll_audio_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk -> pll_audio|pll_audio_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk": "timed",
   "pll_audio|pll_audio_inst|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk -> sysmem|fpga_interfaces|clocks_resets|h2f_user0_clk": "cut",
   "pll_hdmi|pll_hdmi_inst|altera_pll_i|cyclonev_pll|counter[0].output_counter|divclk -> FPGA_CLK1_50": "cut",

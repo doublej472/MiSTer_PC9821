@@ -38,7 +38,7 @@ module pc9821_text_mem (
   localparam  [7:0] MSW_BASEM_INIT  = 8'h0C;
   localparam  [2:0] MSW_BASEM_CODE  = 3'd4;
 
-  // 0xA3FF2 high nibble: NP2kai bios.c:254 (FDD class), bios1b.c:883-926 (boot device; 0x60/0xa0/0xb0/0xc0 at :903/906/910/914).
+  // 0xA3FF2 high nibble: NP2kai bios/bios.c:256 (FDD class), bios1b.c:913-948 (boot device; 0x60/0xa0/0xb0/0xc0 at :933/936/940/944).
   // ITF compares at BANK7@0x5999/0x599B/0x59A0; SETUP list BANK3@0x4A21-0x4A43; bootstrap BANK7@0x7F7B-0x7FBA
   // (FDD boot BIOS.ROM@0xF700C-0xF7046, IDE ROM boot entry BANK3@0x07E5-0x0841).
   // Base memory is (code+1)*128 KB (NP2kai generic/np2info.c:113-120); the Xe10 SETUP has no item for it.

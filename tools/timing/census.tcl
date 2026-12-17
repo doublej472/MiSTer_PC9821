@@ -53,9 +53,18 @@ foreach {tag dir pat} {
   puts $fh "CONE $tag [lindex $a 0] [lindex $a 1] [lindex $b 0]"
   report_timing -setup -$dir $k -npaths 200 -nworst 1 -detail summary -file $out/cone_${tag}.rpt
 }
-foreach g {crtc jt12 hpsio rhythm sysio} {
-  if {![info exists ::pc9821_mc_${g}_dst]} { puts $fh "CONE mc_$g 0 0 0"; continue }
+proc pc9821_mc_groups {} {
+  set gs [list]
+  foreach v [lsort [info vars ::pc9821_mc_*_dst]] {
+    if {[regexp {^::pc9821_mc_(.+)_dst$} $v -> g] && [info exists ::pc9821_mc_${g}_src]} { lappend gs $g }
+  }
+  return $gs
+}
+set mc_groups [pc9821_mc_groups]
+if {[llength $mc_groups] == 0} { puts $fh "CONE mc_none 0 0 0" }
+foreach g $mc_groups {
   set k [set ::pc9821_mc_${g}_dst]
+  if {[get_collection_size $k] == 0} { puts $fh "CONE mc_$g 0 0 0"; continue }
   set a [report_timing -setup -to $k -npaths 200000 -nworst 1 -quiet]
   set b [report_timing -setup -to $k -npaths 200000 -nworst 1 -less_than_slack 0 -quiet]
   puts $fh "CONE mc_$g [lindex $a 0] [lindex $a 1] [lindex $b 0]"
@@ -88,8 +97,8 @@ set_operating_conditions $worst_h_c
 update_timing_netlist
 report_timing -hold -from_clock $sys -to_clock $sys -npaths 1000 -nworst 1 -detail path_only -file $out/ends_sys_hold.rpt
 set fh [open $out/cones_hold.txt w]
-foreach g {crtc jt12 hpsio rhythm sysio} {
-  if {![info exists ::pc9821_mc_${g}_src]} continue
+foreach g $mc_groups {
+  if {[get_collection_size [set ::pc9821_mc_${g}_dst]] == 0} { puts $fh "HOLD mc_$g 0 0"; continue }
   set a [report_timing -hold -from [set ::pc9821_mc_${g}_src] -to [set ::pc9821_mc_${g}_dst] -npaths 100 -nworst 1 -quiet]
   puts $fh "HOLD mc_$g [lindex $a 0] [lindex $a 1]"
 }

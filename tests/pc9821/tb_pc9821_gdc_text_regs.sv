@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// Drives the text GDC's I/O registers (0x60/0x62/0x68/0x6A plus the CSRW/CSRFORM/PITCH/SCROLL commands) and reads the SCANOUT's tile, attribute and cursor state back at the dot level, checking each case against NP2kai's io/gdc.c and vram/maketext.c. It is FAIL-FIRST: the register-semantics deviations recorded against NP2kai - the missing 0x68 high-nibble write gate, the PITCH bit-0 mask, the solid-block cursor instead of NP2kai's inverse-video cursor, the cursor not spanning a double-width cell, the cursor's unmasked 16-bit CSRW compare, the ignored attribute bit 4 vertical line, and the underline gated on the visible bit - each make it fail, one named MISMATCH line per case. Further cases pin three more, each of which the earlier cases could NOT see because a single sample is blind to them: the cursor's non-blink bit is cs[1]&0x20 SET (the cursor is sampled at BOTH blink phases, so the inverted polarity shows), the vertical line sits at the references' pattern bit 3 / pixel 4 (the mask, not just lit/not, so dot 7 fails), and the character blink duty is the references' 3:1 (the blink phase is forced, so 1:1 fails). The 255-cursor-fix additions pin the PARAMETER MODEL itself: the authentic BIOS sends only TWO CSRW bytes and ONE CSRFORM byte (BANK6@0x49cf, BANK7@0x6a45) and both references apply each parameter byte as it arrives, so an apply-at-completion model never latches the cursor address or enable and the text cursor never appears. The 303-cursor-blink additions pin the cursor's blink RATE in FRAMES at the dot level: the machine's boot CSRFORM (cs[1] = 0x00, cs[2] = 0x7B) makes the five-bit field {cs[2][2:0], cs[1][7:6]} 12 and so NP2kai's 24-frame toggle, a 48-frame 1.175 Hz blink at the 56.42 Hz raster; a cs[1] = 0x40 / cs[2] = 0x79 split makes it 5, i.e. 10 frames toggle and 20 frames cycle, so the field's high bits cannot be dropped and its two halves cannot be swapped; and a field of zero is NP2kai's 64-frame toggle (measured, not read off the divider's input), not the fastest rate. Case 19 pins the 0x7C read as the machine's OPEN BUS 0xFF (probe2 /RDBACK wrote 0x5A and read FF anyway, docs/probes/RDBACK.TXT:152) - NP2kai's crtc_i7c returns the live grcg.modereg and is the weaker source, and the input is now driven only to prove the read is NOT the register - and the six CRTC render registers store FIVE bits (NP2kai crtc_o70 dat &= 0x1f) so 0xFF written reads back 0x1F (FAIL-FIRST on both: the old row asserted the register). Its wait for the scanout's configuration snapshot is on FRAME_END, not on a frame_cnt change: frame_cnt is now the character blink's COUNT, advanced once per CSRFORM `timing` frames exactly as the cursor's phase is (both consumers share NP2kai's one `tramflag.count`, pccore.c:1476-1484), and the blink's rate in FRAMES is tb_pc9821_gdc_blink's, which waits the real rate out rather than forcing the phase. The 0x68 read is the machine's, not NP2kai's: bits 6:0 read back the flip-flops (a legal set of flip-flop 0 reads 0x19 and its clear 0x18 again, NP2kai gdc_o68) and bit 7 (DISP) reads 0 while it is set (the Xe10's 0x18 at the DOS prompt and 18/58/18 around an FF6 write, docs/probes/XE10CFG-XE10-P6INIT.TXT).
+// Drives the text GDC's I/O registers (0x60/0x62/0x68/0x6A plus the CSRW/CSRFORM/PITCH/SCROLL commands) and reads the SCANOUT's tile, attribute and cursor state back at the dot level, checking each case against NP2kai's io/gdc.c and vram/maketext.c. It is FAIL-FIRST: the register-semantics deviations recorded against NP2kai - the missing 0x68 high-nibble write gate, the PITCH bit-0 mask, the solid-block cursor instead of NP2kai's inverse-video cursor, the cursor not spanning a double-width cell, the cursor's unmasked 16-bit CSRW compare, the ignored attribute bit 4 vertical line, and the underline gated on the visible bit - each make it fail, one named MISMATCH line per case. Further cases pin three more, each of which the earlier cases could NOT see because a single sample is blind to them: the cursor's non-blink bit is cs[1]&0x20 SET (the cursor is sampled at BOTH blink phases, so the inverted polarity shows), the vertical line sits at the references' pattern bit 3 / pixel 4 (the mask, not just lit/not, so dot 7 fails), and the character blink duty is the references' 3:1 (the blink phase is forced, so 1:1 fails). The 255-cursor-fix additions pin the PARAMETER MODEL itself: the authentic BIOS sends only TWO CSRW bytes and ONE CSRFORM byte (BANK6@0x49cf, BANK7@0x6a45) and both references apply each parameter byte as it arrives, so an apply-at-completion model never latches the cursor address or enable and the text cursor never appears. The 303-cursor-blink additions pin the cursor's blink RATE in FRAMES at the dot level: the machine's boot CSRFORM (cs[1] = 0x00, cs[2] = 0x7B) makes the five-bit field {cs[2][2:0], cs[1][7:6]} 12 and so NP2kai's 24-frame toggle, a 48-frame 1.175 Hz blink at the 56.42 Hz raster; a cs[1] = 0x40 / cs[2] = 0x79 split makes it 5, i.e. 10 frames toggle and 20 frames cycle, so the field's high bits cannot be dropped and its two halves cannot be swapped; and a field of zero is NP2kai's 64-frame toggle (measured, not read off the divider's input), not the fastest rate. Case 19 pins the 0x7C read as the machine's OPEN BUS 0xFF (probe2 /RDBACK wrote 0x5A and read FF anyway, docs/probes/RDBACK.TXT:152) - NP2kai's crtc_i7c returns the live grcg.modereg and is the weaker source, and the input is now driven only to prove the read is NOT the register - and the six CRTC render registers store FIVE bits (NP2kai crtc_o70 dat &= 0x1f) so 0xFF written reads back 0x1F (FAIL-FIRST on both: the old row asserted the register). Its wait for the scanout's configuration snapshot is on FRAME_END, not on a frame_cnt change: frame_cnt is now the character blink's COUNT, advanced once per CSRFORM `timing` frames exactly as the cursor's phase is (both consumers share NP2kai's one `tramflag.count`, pccore.c:1498-1507), and the blink's rate in FRAMES is tb_pc9821_gdc_blink's, which waits the real rate out rather than forcing the phase. The 0x68 read is the machine's, not NP2kai's: bits 6:0 read back the flip-flops (a legal set of flip-flop 0 reads 0x19 and its clear 0x18 again, NP2kai gdc_o68) and bit 7 (DISP) reads 0 while it is set (the Xe10's 0x18 at the DOS prompt and 18/58/18 around an FF6 write, docs/probes/XE10CFG-XE10-P6INIT.TXT).
 //  Drives the text GDC's I/O registers (0x60/0x62/0x68/0x6A plus the CSRW/CSRFORM/PITCH/SCROLL
 // commands) and reads the SCANOUT's tile, attribute and cursor state back at the dot level, checking
 // each case against NP2kai's io/gdc.c and vram/maketext.c.
@@ -149,14 +149,6 @@ module tb_pc9821_gdc_text_regs;
     end
   endtask
 
-  task automatic load_jis(input [7:0] ku, input [7:0] ten, input [255:0] g);
-    begin
-      /* verilator lint_off UNUSEDSIGNAL */
-      if (1'b0 && (|ku || |ten || |g)) ;
-      /* verilator lint_on UNUSEDSIGNAL */
-    end
-  endtask
-
   task automatic gcmd(input [7:0] c);   begin write_io(8'h62, c); end endtask
   task automatic gpar(input [7:0] p);   begin write_io(8'h60, p); end endtask
 
@@ -246,7 +238,7 @@ module tb_pc9821_gdc_text_regs;
   endtask
 
   // The cursor toggles on cur_phase, which advances once per CSRFORM[1]-selected `timing` frames
-  // (NP2kai pccore.c:1476); forcing it samples both phases without waiting the real rate.
+  // (NP2kai pccore.c:1499); forcing it samples both phases without waiting the real rate.
   task automatic sample_cell_cp(input [4:0] row, input [5:0] col, input [3:0] frast,
                                 input cphase, output [7:0] m);
     integer k;
@@ -371,7 +363,6 @@ module tb_pc9821_gdc_text_regs;
 
     // ---- 5. cursor spans a double-width (kanji) cell pair: NP2kai vram/maketext.c sets bit 8 on both cells.
     fill_plane_pair(8'h10, 8'h21, 8'h20, 8'h00, 8'h01);
-    load_jis(8'h30, 8'h21, 256'd0);
     set_sad(16'h0000); set_pitch(8'h50);
     set_csrw(16'h0000);
     cursor_on;
@@ -416,7 +407,7 @@ module tb_pc9821_gdc_text_regs;
     check("attr_bit4_vertical_line", {8'h00, mask}, 16'h0008);
 
     // ---- 11/12. the cursor's non-blink bit is cs[1]&0x20 SET, not clear ---- Both references treat
-    // bit 5 SET as steady (NP2kai forces curdisp=1, vram/maketext.c:99-101; QEMU ORs it into the
+    // bit 5 SET as steady (NP2kai forces curdisp=1, vram/maketext.c:96-97; QEMU ORs it into the
     // visible condition, pc98-vga.c:1353) and bit 5 CLEAR as blinking.
     fill_plane(8'h41, 8'h00, 8'h01);
     set_sad(16'h0000); set_pitch(8'h50);
@@ -435,7 +426,7 @@ module tb_pc9821_gdc_text_regs;
     check("cursor_blink_phase1",    {8'h00, mask}, 16'h0000);
 
     // ---- 13. the character blink duty is 3:1, not 1:1 ---- NP2kai's `blinkdisp = (count & 3) ? 1 :
-    // 0` blanks for ONE of every four blink counts (vram/maketext.c:117, used at :296-299), so a
+    // 0` blanks for ONE of every four blink counts (vram/maketext.c:114, used at :309-312), so a
     // blinking cell is visible 3/4 of the cycle.
     fill_plane(8'h42, 8'h00, 8'h03);
     set_sad(16'h0000); set_pitch(8'h50); cursor_off;
@@ -489,7 +480,7 @@ module tb_pc9821_gdc_text_regs;
     sample_cell_cp(5'd0, 6'd0, 4'd15, 1'b1, mask);
     check("csrform_one_param_on_p1",   {8'h00, mask}, 16'h0000);
 
-    // Rate field {cs[2][2:0], cs[1][7:6]} = 12, doubled by NP2kai to a 24-frame toggle (pccore.c:1476).
+    // Rate field {cs[2][2:0], cs[1][7:6]} = 12, doubled by NP2kai to a 24-frame toggle (pccore.c:1499).
     fill_plane(8'h41, 8'h00, 8'h01);
     set_sad(16'h0000); set_pitch(8'h50); set_csrw(16'h0000);
     set_cursor(8'h8F, 8'h00, 8'h7B);
@@ -505,7 +496,7 @@ module tb_pc9821_gdc_text_regs;
     check("cursor_blink_field_split_toggle_frames", tgl[15:0], 16'd10);
     check("cursor_blink_field_split_cycle_frames",  cyc[15:0], 16'd20);
 
-    // ---- 18. blink field zero: NP2kai `if (!timing) timing = 0x40` (pccore.c:1476-1479).
+    // ---- 18. blink field zero: NP2kai `if (!timing) timing = 0x40` (pccore.c:1499-1502).
     set_cursor(8'h8F, 8'h00, 8'h78);
     settle;
     cursor_blink_period(6'd0, 2, 140, tgl, cyc, seen, bm0, bm1);

@@ -1,5 +1,5 @@
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_GVRAM_CONTENTION: a CPU plane-window store completes while the scanout is fetching, because the two clients reach the planes on SEPARATE SDRAM requesters and the store must never wait on the scanout's line fetch -- the ITF's own boot code fills a whole 32 KiB plane with a rep stosd while the display fetches every line.
+// TB_PC9821_GVRAM_CONTENTION: a CPU plane-window store presented while the scanout's line fetch is in flight (checked at each store's presentation) is accepted within 1000 clk_sys: the two clients share the block-RAM planes through the GVRAM arbiter and the store must never wait out the scanout's line fetch -- the ITF's own boot code fills a whole 32 KiB plane with a rep stosd while the display fetches every line.
 //
 // The machine sets the requirement: on a real PC-9821 the CPU has the bus, and
 // the ITF's boot code (BANK4 file offset 0x007D writes port 0x68, 0x0118 sets
@@ -78,6 +78,7 @@ module tb_pc9821_gvram_contention;
   reg [14:0] st_off   = 15'd0;
   reg [31:0] st_data  = 32'd0;
   reg  [3:0] st_be    = 4'hF;
+  reg under_fetch;
   task automatic cpu_store_timed;
     begin
       @(negedge clk);
@@ -88,6 +89,7 @@ module tb_pc9821_gvram_contention;
       cpu_write  = 1;
       cpu_valid  = 1;
       took       = 0;
+      under_fetch = dut.u_scan.fetch_active;
       @(posedge clk);
       #1;
       while (!cpu_ready && took < STORE_LIMIT) begin
@@ -98,7 +100,7 @@ module tb_pc9821_gvram_contention;
       if (!cpu_ready) begin
         $display("  the store at plane %0d offset 0x%04x was NOT accepted after %0d cycles",
                  st_plane, st_off, took);
-        fail("a CPU plane-window store was never accepted -- the SDRAM requester starved it");
+        fail("a CPU plane-window store was never accepted -- the arbiter starved it");
         @(negedge clk);
         cpu_valid = 0; cpu_write = 0;
         disable cpu_store_timed;
@@ -121,7 +123,7 @@ module tb_pc9821_gvram_contention;
     end
   endtask
 
-  integer i;
+  integer i, n_under;
 
   initial begin
     scan_enable = 0;
@@ -142,24 +144,31 @@ module tb_pc9821_gvram_contention;
 
     st_plane = 2'd0; st_off = 15'h0020; st_data = 32'h5A5A_A5A5; st_be = 4'hF;
     cpu_store_timed;
+    if (!under_fetch)
+      fail("CONTENTION: the store was presented with no line fetch in flight, so it measured no contention");
     if (took > 1000)
       fail("CONTENTION: a store took over 1000 cycles while the scanout fetched -- the arbiter starves the CPU");
     else
       $display("  contention: a store with the scanout fetching took %0d cycles", took);
 
+    n_under = 0;
     for (i = 0; i < 16; i = i + 1) begin
       st_plane = 2'd0; st_off = 15'h0040 + i[14:0]; st_data = 32'hFFFF_FFFF; st_be = 4'hF;
-    cpu_store_timed;
+      cpu_store_timed;
+      if (under_fetch) n_under = n_under + 1;
       if (took > 1000) begin
         fail("CONTENTION: a store in a back-to-back burst took over 1000 cycles");
         i = 16;
       end
     end
-    $display("  burst: 16 back-to-back stores issued under contention");
+    $display("  burst: 16 back-to-back stores, %0d presented with the line fetch in flight", n_under);
+    if (n_under == 0) fail("CONTENTION: no burst store was presented while the line fetch was in flight");
 
     scan_line(15'h0080);
     st_plane = 2'd1; st_off = 15'h0030; st_data = 32'h1234_5678; st_be = 4'hF;
     cpu_store_timed;
+    if (!under_fetch)
+      fail("CONTENTION: the store across the line tick was presented with no line fetch in flight");
     if (took > 1000)
       fail("CONTENTION: a store issued across a line tick took over 1000 cycles");
 

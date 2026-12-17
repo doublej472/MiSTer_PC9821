@@ -5,7 +5,7 @@
 // The game port at 0x1480-0x1487 answers through the real I/O bus as the card's register does: a write triggers all four axis one-shots, each clears after the delay its position asks for (measured in clk cycles against the IBM timed formula, and counted in reads for the count-on-read forms), the button lines are active low with stick 2's pair moving to stick 1 in 4-button mode, a disabled stick reads as absent (0xFF), and the same connector's six switch lines, which the sound board's OPNA register 0x0E answers, follow the D-pad.
 
 module tb_pc9821_gameport;
-  // Expected values: NP2kai cbus/board118.c:333-458 (a write restarts the axis one-shots; same handlers at 0x1480-0x1487, :816-822);
+  // Expected values: NP2kai cbus/board118.c:389-512 (a write restarts the axis one-shots; same handlers at 0x1480-0x1487, :860-866);
   // byte layout and delay arithmetic from ao486 rtl/soc/joystick.v; OPNA reg 0x0E from NP2kai sound/fmboard.c:54-90; idle 0xFF: docs/probes/JOY.TXT.
   reg clk = 0;
   always #10 clk = ~clk;
@@ -274,7 +274,7 @@ module tb_pc9821_gameport;
     repeat (4) @(negedge clk);
 
     // ---- 1. the port decode, all eight addresses, through the real bus ----
-    // The card's own claim: any of 0x1480-0x1487 (NP2kai board118.c:816-822). A neighbour is
+    // The card's own claim: any of 0x1480-0x1487 (NP2kai board118.c:860-866). A neighbour is
     // NOT the card, and an untriggered one-shot reads its axes 0 with its buttons released.
     reads_at_start = unmapped_reads;
     for (k = 16'h1470; k <= 16'h1490; k = k + 1) begin

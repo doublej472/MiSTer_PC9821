@@ -46,7 +46,9 @@
  *             full=... empty=... drain=... bound=...` (on/off: the playback
  *             start and the feed's end, or the FM key-on and key-off, in ARTIC
  *             ticks from the segment start; FFFFFF: not seen) and
- *             `  ENDSEG art=XXXXXX bio=XXXX`.
+ *             `  ENDSEG art=XXXXXX bio=XXXX` (bio: the word at 0040:006C, the IBM-PC
+ *             BIOS tick count; the PC-98 BIOS keeps none there, so it reads 0000,
+ *             docs/probes/PCMVOL-XE10.TXT every ENDSEG, and checks nothing).
  *   RESTORE   what was put back
  * `PCMVOL DONE` is the last line. Decode: tools/hwprobe/pcmvol/pcmvol_decode.py.
  *
@@ -125,15 +127,10 @@ sec_setup:
     mov     dx, P_DAC
     in      al, dx
     mov     [pa_a46a], al
-    /* 16-bit stereo with the as-found bit 7 and low nibble; a low nibble F is one
-     * NP2kai refuses (pcm86io.c `(val & 0xf) == 0xf`), so it is cleared */
-    and     al, 0x8F
-    mov     ah, al
-    and     ah, 0x0F
-    cmp     ah, 0x0F
-    jne     1f
-    and     al, 0xF0
-1:  or      al, 0x30
+    /* 16-bit stereo, 44100 Hz: a fixed 30 on every machine. A format copied from
+     * this read is not: the Xe10's 0xA46A read sets bit 7 and clears bit 3 whatever
+     * was written (docs/probes/XAUTO2-XE10-AUDFMT.TXT: 00 and 08 read 80) */
+    mov     al, 0x30
     mov     [pc_dac], al
     mov     dx, offset msg_setup_id
     call    puts
@@ -660,7 +657,8 @@ rh_loop:
     jmp     sg_close
 
 /* ssg_prog: SNDTEST's (tools/hwprobe/sndtest/sndtest.s): channel A at [sg_tp],
- * fixed level [sg_vol], B and C silent, the mixer all off, the port directions kept. */
+ * fixed level [sg_vol], B and C silent, the mixer all off; register 7 bits 7:6 = 10
+ * (port B an output, port A an input: NP2kai's seed, not restored at the end). */
 ssg_prog:
     mov     al, 0x07
     call    sel
@@ -710,7 +708,7 @@ ssg_prog:
     call    dat
     ret
 
-/* ssg_on: mixer - tone A on, B/C and all noise off, port directions kept. */
+/* ssg_on: mixer - tone A on, B/C and all noise off, port B out / port A in (bits 7:6 = 10). */
 ssg_on:
     mov     al, 0x07
     call    sel
@@ -951,8 +949,7 @@ ar_same:
     pop     ebx
     ret
 
-/* bios_tick: AX = the BIOS timer-tick word at 0040:006C. A CROSS-CHECK only -
- * nothing is paced by it. */
+/* bios_tick: AX = the word at 0040:006C (the IBM-PC tick count; constant on a PC-98). */
 bios_tick:
     push    es
     push    bx

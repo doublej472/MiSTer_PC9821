@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The graphics GDC's WRITE command executes against the ITF's own GVRAM pattern test: the exact BANK4@0xFA70F stream (GRCG TDW tiles 0x33/0x55, VECTW then CSRW 00 40 08, WRITE FF FF) reads back the tile words 0x3333 at 0xA8000 and 0x5555 at 0xB0000 exactly as the Xe10 does - the test that SETS BIOS work-area 0000:054D bit 6, the FLAMEZAP boot check - and with the GRCG never armed those tile words are ABSENT, so the bit becomes correct because the test genuinely passes and never because it is forced. The write's data path is the machine's own WDAT_WORD/GDCWG rows: the uPD7220's internal bit order lands per-byte bit-reversed in CPU VRAM (GDCCURS's MASK_0001 reads expected-cpu=0080), CURS.WG - bit 3 of CSRW's third byte - selects the WDAT word directly or the 7220's bit-0 replication of it, and the four ROPs paint the mask bits with the pattern exactly as the STRICT capture rows say (W_0_FFFF_0000_0001 lands FF7F, W_2_FFFF_0001_A55A lands 5AA5, which refutes NP2kai gdcsub_write's clear formula; the capture wins) - fifteen capture vectors replayed byte for byte. Multi-unit draws walk ONE DOT along the VECTW direction per unit and advance the cursor, exactly WDAT_STEP's observed pixels (dir 0 paints word 0x0800 and leaves the cursor at 0x0828 = +40 words, dir 1 paints (0x0800,D7) and (0x0828,D8), dir 2 paints D7 then D8 inside word 0x0800, dir 3 paints (0x0800,D7) and (0x07D8,D8); directions 4-7 and the three-unit draws replay the same capture's STEP_DC01_D4..D7 and STEP_DC02_D1..D7 rows), with the cursor write-back readable over CSRR's first two bytes (the raw_curd EAD the machine reports); a second draw queued while the first walks lands its own capture outcome and nothing is dropped, and three WRITEs chained with no CSRW between them while the first still walks run in order on the cursor each one leaves (one 48-row dir-0 column from word 0x0800, every word 0x0001 as WDAT_STEP's rows paint it) with a CURD written behind them answering the advanced cursor 0x8F80, as the uPD7220's FIFO and NP2kai gdc_work's in-order execution (io/gdc.c:347-349) do. The GRCG-RMW and EGC routes carry each unit as ONE store visit on the GVRAM port share - the route latched per draw exactly as NP2kai's gdcpset_prepare latches its pset functions (io/gdc_pset.c:117-137) - and are checked DIFFERENTIALLY against the CPU path's own store of the same word, so no expected pixel is ever derived from this repo's RTL. Two-unit draws replay the Xe10's GDCADDR ADDR_BOUNDARY and ADDR_PITCH_CARRY rows (docs/probes/gdc-conformance/xe10-2.5MHz/GDCADDR.CSV): a full MASK FFFF stays FFFF along x with the EAD stepping a whole word per unit (BND_04000_D2 paints B:0000 and B:0001), the walk carries and borrows into the plane bits (BND_03FFF_D2 paints E:3FFF then B:0000 and ends at 04001; BND_03FFF_D6, BND_04000_D6, BND_07FFF_D2/D6, BND_0BFFF_D2, BND_0C000_D6, BND_0FFFF_D2 and BND_10000_D6 likewise), and the y step is the PITCH command's value at 2.5 MHz (VP_001, VP_039, VP_040, VP_041, VP_080 and VP_255, dir 0 and 4: VP_039_D0 paints E:3FF0 then B:0017 and ends at 0403E) - each row's two painted words, a word the plane-local or PITCH-40 walk would paint instead left clear, and the CSRR EAD, byte 2 and MASK read back as the row's curd column, byte 2's low bits carrying and borrowing with the EAD past bit 15 (all 22 ADDR_BOUNDARY rows: BND_0FFFF_D2 reads F1, BND_1FFFF_D2 F2, BND_3FFFF_D2 F4, BND_3FFFF_D6 F3). Three parameter pairs under one WDAT are three draws on the advancing cursor (GDCWDAT WDAT_STREAM_3: R:0800..0803 read FFFF/0000/FFFF/0000, CURD 08803, MASK FFFF). It does not cover the FIFO/drawing-busy timing (the conformance capture's FIFO_TURN/STATE rows), the 5 MHz drawing step, a streamed byte-width WDAT, or the FIGD/line/rect/arc command space.
+// The graphics GDC's WRITE command executes against the ITF's own GVRAM pattern test: the exact BANK4@0xFA70F stream (GRCG TDW tiles 0x33/0x55, VECTW then CSRW 00 40 08, WRITE FF FF) reads back the tile words 0x3333 at 0xA8000 and 0x5555 at 0xB0000 exactly as the Xe10 does - the test that SETS BIOS work-area 0000:054D bit 6, the FLAMEZAP boot check - and with the GRCG never armed those tile words are ABSENT, so the bit becomes correct because the test genuinely passes and never because it is forced. The write's data path is the machine's own WDAT_WORD/GDCWG rows: the uPD7220's internal bit order lands per-byte bit-reversed in CPU VRAM (GDCCURS's MASK_0001 reads expected-cpu=0080), CURS.WG - bit 3 of CSRW's third byte - selects the WDAT word directly or the 7220's bit-0 replication of it, and the four ROPs paint the mask bits with the pattern exactly as the STRICT capture rows say (W_0_FFFF_0000_0001 lands FF7F, W_2_FFFF_0001_A55A lands 5AA5, which refutes NP2kai gdcsub_write's clear formula; the capture wins) - fifteen capture vectors replayed byte for byte. Multi-unit draws walk ONE DOT along the VECTW direction per unit and advance the cursor, exactly WDAT_STEP's observed pixels (dir 0 paints word 0x0800 and leaves the cursor at 0x0828 = +40 words, dir 1 paints (0x0800,D7) and (0x0828,D8), dir 2 paints D7 then D8 inside word 0x0800, dir 3 paints (0x0800,D7) and (0x07D8,D8); directions 4-7 and the three-unit draws replay the same capture's STEP_DC01_D4..D7 and STEP_DC02_D1..D7 rows), with the cursor write-back readable over CSRR's first two bytes (the raw_curd EAD the machine reports); a second draw queued while the first walks lands its own capture outcome and nothing is dropped, and three WRITEs chained with no CSRW between them while the first still walks run in order on the cursor each one leaves (one 48-row dir-0 column from word 0x0800, every word 0x0001 as WDAT_STEP's rows paint it) with a CURD written behind them answering the advanced cursor 0x8F80, as the uPD7220's FIFO and NP2kai gdc_work's in-order execution (io/gdc.c:347-349) do. The GRCG-RMW and EGC routes carry each unit as ONE store visit on the GVRAM port share - the route latched per draw exactly as NP2kai's gdcpset_prepare latches its pset functions (io/gdc_pset.c:117-137) - and are checked DIFFERENTIALLY against the CPU path's own store of the same word, so no expected pixel is ever derived from this repo's RTL. Two-unit draws replay the Xe10's GDCADDR ADDR_BOUNDARY and ADDR_PITCH_CARRY rows (docs/probes/gdc-conformance/xe10-2.5MHz/GDCADDR.CSV): a full MASK FFFF stays FFFF along x with the EAD stepping a whole word per unit (BND_04000_D2 paints B:0000 and B:0001), the walk carries and borrows into the plane bits (BND_03FFF_D2 paints E:3FFF then B:0000 and ends at 04001; BND_03FFF_D6, BND_04000_D6, BND_07FFF_D2/D6, BND_0BFFF_D2, BND_0C000_D6, BND_0FFFF_D2 and BND_10000_D6 likewise), and the y step is the PITCH command's value at 2.5 MHz (VP_001, VP_039, VP_040, VP_041, VP_080 and VP_255, dir 0 and 4: VP_039_D0 paints E:3FF0 then B:0017 and ends at 0403E) - each row's two painted words, a word the plane-local or PITCH-40 walk would paint instead left clear, and the CSRR EAD, byte 2 and MASK read back as the row's curd column, byte 2's low bits carrying and borrowing with the EAD past bit 15 (all 22 ADDR_BOUNDARY rows: BND_0FFFF_D2 reads F1, BND_1FFFF_D2 F2, BND_3FFFF_D2 F4, BND_3FFFF_D6 F3). Three parameter pairs under one WDAT are three draws on the advancing cursor (GDCWDAT WDAT_STREAM_3: R:0800..0803 read FFFF/0000/FFFF/0000, CURD 08803, MASK FFFF). The XAUTO GDCRUN EAD rows (docs/probes/XAUTO2-XE10-GDCRUN.TXT, four WDAT units after a raw CSRW) pin a 20-bit walk: EAD bit 19 carries and borrows into CSRR byte 2 bit 3 (EAD00001_D6 reads FD-FF-FF, EAD7FFFE_D2 02-00-F8) and CSRW byte 2 bit 2 loads EAD bit 18 (EAD7FFFE_D6 reads FA-FF-F7). It does not cover the FIFO/drawing-busy timing (the conformance capture's FIFO_TURN/STATE rows), the 5 MHz drawing step, a streamed byte-width WDAT, or the FIGD/line/rect/arc command space.
 
 module tb_pc9821_gdc2_write;
   reg clk_sys = 0;
@@ -320,6 +320,25 @@ module tb_pc9821_gdc2_write;
     end
   endtask
 
+  // GDCRUN EAD rows (tools/hwprobe/gdcfig/gdcfig_gen.py build_xe10l): CSRW EAD with P3 = EAD[18:16], MASK FFFF,
+  // four WDAT units A55A in direction 2 or 6, then CSRR; expected bytes are the capture's csrr column.
+  task automatic ead_case(input [1023:0] name, input [18:0] ead, input [2:0] dir,
+                          input [15:0] exp_ead, input [7:0] exp_b2);
+    reg [15:0] rd_ead, rd_msk;
+    reg [7:0]  rd_b2;
+    begin
+      io_a2(8'h49); io_a0(ead[7:0]); io_a0(ead[15:8]); io_a0({5'd0, ead[18:16]});
+      gdc_mask(16'hFFFF);
+      gdc_vectw(dir, 16'd3);
+      gdc_write2(8'h20, 8'h5A, 8'hA5);
+      gdc_wait_idle;
+      csrr_all(rd_ead, rd_b2, rd_msk);
+      check16(rd_ead, exp_ead, name);
+      check16({8'd0, rd_b2}, {8'd0, exp_b2}, name);
+      check16(rd_msk, 16'hFFFF, name);
+    end
+  endtask
+
   // ==== CHECKS ====
   initial begin
     reg [15:0] w, exp_cpu;
@@ -601,6 +620,7 @@ module tb_pc9821_gdc2_write;
     addr_case("VP_039_D0",    8'd39, 3'd0, 16'hFFFF, 18'h03FF0, 16'h3FF0, 16'h4017, 16'h0017, 16'h403E, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("VP_039_D4",    8'd39, 3'd4, 16'hFFFF, 18'h04010, 16'h3FE9, 16'h4010, 16'h7FE9, 16'h3FC2, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("VP_040_D0",    8'd40, 3'd0, 16'hFFFF, 18'h03FF0, 16'h3FF0, 16'h4018, 16'h0018, 16'h4040, 16'hFFFF, 1'b1, 8'hF0);
+    addr_case("VP_040_D4",    8'd40, 3'd4, 16'hFFFF, 18'h04010, 16'h3FE8, 16'h4010, 16'h7FE8, 16'h3FC0, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("VP_041_D0",    8'd41, 3'd0, 16'hFFFF, 18'h03FF0, 16'h3FF0, 16'h4019, 16'h0019, 16'h4042, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("VP_041_D4",    8'd41, 3'd4, 16'hFFFF, 18'h04010, 16'h3FE7, 16'h4010, 16'h7FE7, 16'h3FBE, 16'hFFFF, 1'b1, 8'hF0);
     addr_case("VP_080_D0",    8'd80, 3'd0, 16'hFFFF, 18'h03FF0, 16'h3FF0, 16'h4040, 16'h0040, 16'h4090, 16'hFFFF, 1'b1, 8'hF0);
@@ -631,6 +651,16 @@ module tb_pc9821_gdc2_write;
       check16({8'd0, b10}, 16'h00F0, "WDAT_STREAM_3 CURD byte 2");
       check16(m10, 16'hFFFF, "WDAT_STREAM_3 CURD MASK");
     end
+
+    // docs/probes/XAUTO2-XE10-GDCRUN.TXT:201-251 (run 1 XAUTO-XE10-GDCRUN.TXT alike): the walk carries
+    // and borrows through EAD bit 19, which CSRR byte 2 bit 3 shows (00001 - 4 = FFFFD, 7FFFE + 4 = 80002).
+    $display("CHECK 11: the GDCRUN EAD rows - a 20-bit walk with bit 19 in CSRR byte 2");
+    ead_case("EAD00001_D6", 19'h00001, 3'd6, 16'hFFFD, 8'hFF);
+    ead_case("EAD00001_D2", 19'h00001, 3'd2, 16'h0005, 8'hF0);
+    ead_case("EAD10001_D6", 19'h10001, 3'd6, 16'hFFFD, 8'hF0);
+    ead_case("EAD3FFFE_D2", 19'h3FFFE, 3'd2, 16'h0002, 8'hF4);
+    ead_case("EAD7FFFE_D2", 19'h7FFFE, 3'd2, 16'h0002, 8'hF8);
+    ead_case("EAD7FFFE_D6", 19'h7FFFE, 3'd6, 16'hFFFA, 8'hF7);
 
     // ==== VERDICT ====
     $display("NOTE gdc2_write: %0d checks, %0d errors", checks, errors);

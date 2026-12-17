@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SND86_ATT_LAW: the PC-9801-86 PCM's 0xA466 attenuation law matches the Xe10's line out: a 0xA466 write through pc9821_pcm86's own port (select 101, bits 3:0 the attenuation) sets the gain the PCM joins with at pc9821_snd86_join, and a full-scale sine's level at the join's output, against the same sine at A0, lands on the captures' step for every attenuation A1..AE within that step's tolerance (two -86 boards in the Xe10, docs/probes/PCMVOL-steps-XE10.txt and PCMVOL-steps-XE10-board2.txt: the mean of the boards' L/R means, the tolerance the larger of half the board-to-board difference and each board's own: A1 -0.913 +- 0.009, A4 -5.280 +- 0.127, A8 -15.235 +- 0.323, AC -28.075 +- 0.524, AD -36.407 +- 0.709, AE -63.942 +- 1.336 dB); AF (-88.653 dB, a 0.88 LSB peak) is below one LSB of the 16-bit DAC word's scale, so its output must be a live sub-LSB signal (only the values -1 and 0, both present), neither silence nor a step that reaches a full LSB; bit 4 does not change the level (B0 = A0, B8 = A8 within 0.01 dB, the capture's +0.001/+0.003) and a write to any other line select (0F, 2F, 4F, 6F, 8F, CF, EF) leaves the PCM's level unchanged (the capture's +0.00 dB; select 000's effect on the FM is not modelled). NP2kai's linear law (A8 -6.62 dB) fails every step.
+// TB_PC9821_SND86_ATT_LAW: the PC-9801-86 PCM's 0xA466 attenuation law matches the Xe10's line out: a 0xA466 write through pc9821_pcm86's own port (select 101, bits 3:0 the attenuation) sets the gain the PCM joins with at the join in pc9821_snd86_analog, and a full-scale sine's level at the join's output, against the same sine at A0, lands on the captures' step for every attenuation A1..AE within that step's tolerance (two -86 boards in the Xe10, docs/probes/PCMVOL-steps-XE10.txt and PCMVOL-steps-XE10-board2.txt: the mean of the boards' L/R means, the tolerance the larger of half the board-to-board difference and each board's own: A1 -0.913 +- 0.009, A4 -5.280 +- 0.127, A8 -15.235 +- 0.323, AC -28.075 +- 0.524, AD -36.407 +- 0.709, AE -63.942 +- 1.336 dB); AF (-88.653 dB, a 0.88 LSB peak) is below one LSB of the 16-bit DAC word's scale, so its output must be a live sub-LSB signal (only the values -1 and 0, both present), neither silence nor a step that reaches a full LSB; bit 4 does not change the level (B0 = A0, B8 = A8 within 0.01 dB, the capture's +0.001/+0.003) and a write to any other line select (0F, 2F, 4F, 6F, 8F, CF, EF) leaves the PCM's level unchanged (the capture's +0.00 dB; select 000's effect on the FM is not modelled). NP2kai's linear law (A8 -6.62 dB) fails every step.
 
 // ==== WHERE THE EXPECTED VALUES COME FROM (never from this RTL) ====
 // docs/probes/PCMVOL-steps-XE10-board2.txt, its two-board table (the mean of the two -86 boards
@@ -9,12 +9,13 @@
 // docs/probes/PCMVOL-XE10.TXT; the bit 4 rows and the line-select rows of both.
 //
 // ==== DUT ====
-// pc9821_pcm86 (its 0xA466 decode and attenuation register) feeding pc9821_snd86_join's attenuation
-// input; the PCM DAC word is driven by the bench, the YM2608 input held at 0.
+// pc9821_pcm86 (its 0xA466 decode and attenuation register) feeding pc9821_snd86_analog's PCM
+// attenuation input; the PCM DAC word is driven by the bench (both hold points), the YM2608 input held
+// at 0; the join's bus is read once per strobe.
 //
 // ==== STIMULUS ====
 // 0xA466 writes on the pcm86 port; a 16384-sample sine, peak 32767, period 64.37 samples (not a
-// divisor of the run, so the 16-bit floor's error averages out), one word per clk.
+// divisor of the run, so the 16-bit floor's error averages out), one word per analog strobe.
 //
 // ==== CHECKS ====
 // CHK-1 each step A1..AE against A0 inside the capture's model +- tol.
@@ -50,9 +51,26 @@ module tb_pc9821_snd86_att_law;
       .sdram_addr(), .sdram_din(), .sdram_dout(32'd0), .sdram_resp_valid(1'b0),
       .sdram_be(), .sdram_burstcount());
 
-  pc9821_snd86_join join_u (
-      .clk(clk), .opna_l(20'sd0), .opna_r(20'sd0), .pcm_l(pcm_l), .pcm_r(-pcm_r),
-      .pcm_att(att), .opna_att(4'h0), .sum_l(sum_l), .sum_r(sum_r));
+  wire signed [17:0] pcm_rn = -18'(pcm_r);
+  wire signed [19:0] out_l, out_r;
+  reg cen = 1'b0;
+  pc9821_snd86_analog ana (
+      .clk(clk), .cen(cen), .pcm_a_l(18'(pcm_l)), .pcm_a_r(pcm_rn), .pcm_b_l(18'(pcm_l)), .pcm_b_r(pcm_rn),
+      .pcm_phase(12'd0), .opna_l(20'sd0), .opna_r(20'sd0), .opna_att(4'h0), .pcm_att(att),
+      .out_l(out_l), .out_r(out_r));
+
+  // One analog strobe (sixteen clock enables, two cycles apart); the bus its join summed, read before
+  // the strobe's edge replaces it (pc9821_snd86_analog s0, the line-out stage's input).
+  reg signed [19:0] bus_l = 0, bus_r = 0;
+  assign sum_l = bus_l;
+  assign sum_r = bus_r;
+  task automatic join_round();
+    begin
+      repeat (15) begin @(negedge clk); cen = 1'b1; @(negedge clk); cen = 1'b0; end
+      bus_l = ana.s0_l; bus_r = ana.s0_r;
+      @(negedge clk); cen = 1'b1; @(negedge clk); cen = 1'b0;
+    end
+  endtask
 
   integer errors = 0;
   task automatic fail(input [8*200-1:0] message);
@@ -80,9 +98,10 @@ module tb_pc9821_snd86_att_law;
 
   localparam integer NSAMP = 16384;
   localparam real    PERIOD = 64.37;
-  localparam integer LAT = 2;
+  localparam integer LAT = 3;   // the word's strobe, its post-filter round, the join's round
 
   // One sine run; returns each channel's amplitude (projection on the sine) and the output's range.
+  localparam integer SETTLE = 8192;   // strobes: an eased 0xA466 gain change settles exactly (tb_pc9821_snd86_vstep)
   real    amp_l, amp_r;
   integer min_l, max_l, n_neg_l, n_zero_l;
   real    s [0:NSAMP+LAT];
@@ -90,10 +109,11 @@ module tb_pc9821_snd86_att_law;
     integer n;
     real    pl, pr, ss, ph, v;
     begin
+      repeat (SETTLE) join_round();
       pl = 0.0; pr = 0.0; ss = 0.0;
       min_l = 1 << 20; max_l = -(1 << 20); n_neg_l = 0; n_zero_l = 0;
       for (n = 0; n < NSAMP + LAT; n = n + 1) begin
-        @(negedge clk);
+        join_round();
         ph = 2.0 * 3.14159265358979 * n / PERIOD;
         s[n] = $sin(ph);
         v = 32767.0 * s[n];
@@ -197,7 +217,7 @@ module tb_pc9821_snd86_att_law;
   end
 
   initial begin
-    #50_000_000;
+    #2_000_000_000;
     $fatal(1, "TB_PC9821_SND86_ATT_LAW: watchdog expired");
   end
 endmodule

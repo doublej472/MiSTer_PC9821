@@ -25,7 +25,7 @@ module pc9821_pcm86_ref #(
     output wire        io_rd_wait,
     output wire        io_wr_wait,
 
-    // Zeroed on under-run and while disabled, as both references do: NP2kai zeroes smp/lastsmp on every *_bufempty path (sound/pcm86g.c:105-109, :188-194, :259-263, :341-347); qemu opna_pcm_consume (hw/audio/pc98-opna.c:289-325).
+    // Zeroed while disabled; held on under-run as the Xe10 does (docs/probes/XUNI-XE10-decode.txt PSTOP PDCUN), where NP2kai (sound/pcm86g.c:105-109) and qemu (hw/audio/pc98-opna.c:289-325) zero it.
     output wire signed [15:0] snd_l,
     output wire signed [15:0] snd_r,
 
@@ -223,9 +223,9 @@ module pc9821_pcm86_ref #(
 
   always @(posedge clk) begin
     if (reset) begin
-      fifo        <= 8'h00;
-      // NP2kai's reset: dactrl 0x32 (16-bit stereo), threshold 0x80.
-      dactrl      <= 8'h32;
+      // The Xe10's reset 0xA468 = 08, 0xA46A = B0 (docs/probes/XUNI-XE10-BOOTC.TXT, -BOOTW.TXT; NP2kai 00, 0x32); threshold 0x80.
+      fifo        <= 8'h08;
+      dactrl      <= 8'h30;
       fifosize    <= 16'h0080;
       vol5        <= 4'h0;
       irq_pending <= 1'b0;
@@ -274,7 +274,8 @@ module pc9821_pcm86_ref #(
         end else if (io_din[3:0] != 4'hF) begin
           // NP2kai's `(val & 0xf) == 0xf` early return (cbus/pcm86io.c:155-160) is its own "WORKAROUND: for WinNT 3.5", not hardware evidence.
           // Its write-to-interrupt delay (sound/pcm86c.c:120-122) and irq-clear wait (cbus/pcm86io.c:113-118) are not modelled.
-          dactrl <= io_din;
+          // While playing, bit 0 (the mute) is not taken (docs/probes/XUNI-XE10-PSTOP.TXT PDCMU rb=B0).
+          dactrl <= {io_din[7:1], fifo[7] ? dactrl[0] : io_din[0]};
         end
       end
 
@@ -295,11 +296,8 @@ module pc9821_pcm86_ref #(
             acc      <= 32'd0;
             rd_addr  <= rdptr;
             dstate   <= D_REQ;
-          end else begin
-            // Under-run outputs silence: NP2kai *_bufempty `smp = 0; lastsmp = 0;` (sound/pcm86g.c:105-109, :188-194, :259-263, :341-347); qemu opna_pcm_consume (hw/audio/pc98-opna.c:289-325).
-            hold_l <= 16'sd0;
-            hold_r <= 16'sd0;
           end
+          // An under-run holds the last frame (docs/probes/XUNI-XE10-decode.txt PSTOP PDCUN; NP2kai and qemu zero it).
         end
         D_REQ: dstate <= D_WAIT;
         D_WAIT: if (rd_valid) begin

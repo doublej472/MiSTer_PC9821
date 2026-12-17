@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// A graphics-GDC draw that starts with the GRCG armed keeps the GRCG route and the RMW/TDW choice it started with for every unit, even when the guest turns the GRCG off (OUT 0x7C,0x00) while the draw is still walking, as NP2kai's gdcpset_prepare picks withrmw/withtdw once per draw from grcg.gdcwithgrcg (io/gdc_pset.c:130-137, written by io/crtc.c:28): a 64-unit dir-0 WRITE under GRCG RMW mode 0xC0 (tiles B=FF R=00 G=FF E=00) over words pre-filled F0F0, with the off write landing while the engine is mid-walk (asserted, so the case is not vacuous), finishes (DRAWING drops) and every one of the 64 words reads NP2kai withrmw's (old & ~data) | (tile & data) on all four planes - B and G F0F1, R and E F0F0 (io/gdc_pset.c:63-77) - never a TDW tile word or a plain single-plane store; and a CPU GVRAM store after the draw is answered. The same holds for a TDW draw (mode 0x80, tiles 33/55/00/00: every word the tile word on every plane, io/gdc_pset.c:51-61). FAIL-FIRST: with the GRCG's store accept gated by its live mode bit 7 (the pre-fix pc9821_grcg), the first unit visited after the off write is never accepted, the GVRAM port share holds the visit forever and the bench times out.
+// A graphics-GDC draw started with the GRCG armed takes, unit by unit, the route the GRCG has when the unit is written, as the Xe10 does (docs/probes/XAUTO2-XE10-GDCRUN.TXT GCH_D104US: the GRCG turned off 104 us into a GCHRD draw leaves planes R and G with 14 of the character's 28 words, the dots drawn before the off write; GCH_D1MS, off after the draw, all 28; NP2kai's once-per-draw choice, io/gdc_pset.c:130-137, is refuted): a 64-unit dir-0 WRITE under GRCG RMW mode 0xC0 (tiles B=FF R=00 G=FF E=00) over words pre-filled F0F0, with the off write landing while the engine is mid-walk (asserted, so the case is not vacuous), finishes (DRAWING drops) and its words split into a non-empty prefix that reads NP2kai withrmw's (old & ~data) | (tile & data) on all four planes - B and G F0F1, R and E F0F0 (io/gdc_pset.c:63-77) - and a non-empty suffix that reads the plain store on the CSRW plane only (R F0F1, B, G and E F0F0); the same for a TDW draw (mode 0x80, tiles 33/55/00/00: the prefix the tile word on every plane, io/gdc_pset.c:51-61); and a 64-dot direction-0 FIGD line under GRCG RMW splits the same way, dot by dot; and a CPU GVRAM store after the draws is answered. A unit already issued when the off write lands is still accepted: with the GRCG's store accept gated by its live mode bit 7 (the pre-fix pc9821_grcg) the GVRAM port share holds that visit forever and the bench times out. And a GCHRD starts 2.24 us after its command, DRAWING held clear until then: XE10L /GDCRUN's GCH_D0 and GCH_IDLE rows replayed at the probe's own I/O times (XE10T's 639 ns a 0xA0 read, 317 ns a 0x7C write; each idle wait polls until (status & 0C) = 04) leave gdcfig's last character on plane B only, word for word as docs/probes/XAUTO2-XE10-GDCRUN.TXT:260-266 and :287-293 read it, with nothing on R or G, every idle wait through 1.60 us after the command returns at its first poll with the engine not yet drawing, and the IDLE row's st read at 2.88 us reads DRAWING; FAIL-FIRST: the core raised DRAWING at the command, so GCH_IDLE's idle wait ran to the end of the draw and the character landed through the GRCG on R and G too.
 
 module tb_pc9821_gdc2_grcg_off;
   reg clk_sys = 0;
@@ -218,7 +218,7 @@ module tb_pc9821_gdc2_grcg_off;
     begin
       n = 0;
       @(negedge clk_sys);
-      while (((dut_gdc2.d_state !== 3'd0) || (dut_gdc2.pend_valid !== 1'b0) ||
+      while (((dut_gdc2.d_state !== 3'd0) || (dut_gdc2.pend_valid !== 1'b0) || (dut_gdc2.fig_pend !== 1'b0) ||
               (dut_gdc2.cf_cnt !== 5'd0) || (dut_gdc2.cf_pop_v !== 1'b0)) && (n < 200000)) begin
         @(negedge clk_sys);
         n = n + 1;
@@ -229,12 +229,15 @@ module tb_pc9821_gdc2_grcg_off;
     end
   endtask
 
-  // One 64-unit dir-0 WRITE through the GRCG with the GRCG turned off mid-walk.
-  task automatic off_case(input [1023:0] name, input [7:0] mode,
+  // One 64-unit dir-0 WRITE started with the GRCG on, the GRCG turned off mid-walk. Each unit takes
+  // the route the GRCG has when it is written: the words before the off write read the GRCG
+  // function on every plane, every word after it the plain store to the CSRW plane (R, EAD 0x8800).
+  task automatic off_case(input [1023:0] name, input fig, input [7:0] mode,
                           input [7:0] tb, input [7:0] tr, input [7:0] tg, input [7:0] te,
                           input [15:0] eb, input [15:0] er, input [15:0] eg, input [15:0] ee);
-    integer k, p;
-    reg [15:0] w, exp_w;
+    integer k, p, split;
+    reg [15:0] w [0:3];
+    reg        is_grcg, is_plain;
     begin
       for (k = 0; k < 64; k = k + 1)
         for (p = 0; p < 4; p = p + 1)
@@ -245,23 +248,169 @@ module tb_pc9821_gdc2_grcg_off;
       grcg_wr(8'h7E, tg);
       grcg_wr(8'h7E, te);
       io_a2(8'h47); io_a0(8'd40);
-      gdc_csrw(16'h8800, 8'h00);
-      gdc_mask(16'h0080);
-      gdc_vectw(3'd0, 16'd63);
-      gdc_write2(8'h20, 8'hFF, 8'hFF);
+      if (!fig) begin
+        gdc_csrw(16'h8800, 8'h00);
+        gdc_mask(16'h0080);
+        gdc_vectw(3'd0, 16'd63);
+        gdc_write2(8'h20, 8'hFF, 8'hFF);
+      end else begin
+        // FIGD line, direction 0, 64 dots (FIGS L=1 dir 0, DC 63, D -63, D2 -126, D1 0, DM 3FFF), pattern
+        // FFFF (PRAM bytes 8-9), REPLACE, CSRW dAD 7 for the MASK 0080 dot.
+        io_a2(8'h20);
+        io_a2(8'h78); io_a0(8'hFF); io_a0(8'hFF);
+        gdc_csrw(16'h8800, 8'h70);
+        io_a2(8'h4C);
+        io_a0(8'h08); io_a0(8'h3F); io_a0(8'h00); io_a0(8'hC1); io_a0(8'h3F); io_a0(8'h82); io_a0(8'h3F);
+        io_a0(8'h00); io_a0(8'h00); io_a0(8'hFF); io_a0(8'h3F);
+        io_a2(8'h6C);
+      end
       grcg_wr(8'h7C, 8'h00);
       checks = checks + 1;
       if ((dut_gdc2.d_state === 3'd0) || (dut_gdc2.d_left == 16'd0))
         fail("the GRCG-off write did not land mid-walk (vacuous case)");
-      if (dut_gdc2.mem_route_grcg !== 1'b1)
-        fail("the draw did not take the GRCG route");
       wait_idle_bounded(name);
-      for (k = 0; k < 64; k = k + 1)
-        for (p = 0; p < 4; p = p + 1) begin
-          cpu_rd_word(p[1:0], 15'h1000 + 15'd80 * k[14:0], w);
-          exp_w = (p == 0) ? eb : (p == 1) ? er : (p == 2) ? eg : ee;
-          check16(w, exp_w, name);
+      split = -1;
+      for (k = 0; k < 64; k = k + 1) begin
+        for (p = 0; p < 4; p = p + 1)
+          cpu_rd_word(p[1:0], 15'h1000 + 15'd80 * k[14:0], w[p]);
+        is_grcg  = (w[0] === eb) && (w[1] === er) && (w[2] === eg) && (w[3] === ee);
+        // Plain WRITE, REPLACE, WG 0: the 7220 replicates data bit 0 (GDCWG.CSV WG0 rows) into the
+        // MASK 0080 pixel, CPU bit 0x0001 (GDCCURS MASK_0001 expected-cpu=0080), on plane R only.
+        is_plain = (w[0] === 16'hF0F0) && (w[1] === 16'hF0F1) && (w[2] === 16'hF0F0) && (w[3] === 16'hF0F0);
+        checks = checks + 1;
+        if (split < 0) begin
+          if (!is_grcg) begin
+            split = k;
+            if (!is_plain) begin
+              $display("MISMATCH %0s word %0d: %04x %04x %04x %04x is neither the GRCG nor the plain store",
+                       name, k, w[0], w[1], w[2], w[3]);
+              errors = errors + 1;
+            end
+          end
+        end else if (!is_plain) begin
+          $display("MISMATCH %0s word %0d after the switch: %04x %04x %04x %04x, want the plain store",
+                   name, k, w[0], w[1], w[2], w[3]);
+          errors = errors + 1;
         end
+      end
+      checks = checks + 1;
+      if (split == 0) fail("no word was drawn through the GRCG before the off write");
+      checks = checks + 1;
+      if (split < 0) fail("every word went through the GRCG after it was turned off (route latched per draw)");
+      $display("NOTE %0s: %0d words through the GRCG, %0d plain", name, (split < 0) ? 64 : split,
+               (split < 0) ? 0 : 64 - split);
+    end
+  endtask
+
+  // XE10L /GDCRUN GCH_D0 and GCH_IDLE (tools/hwprobe/xe10t/sec_gdcrs.inc gr_s44, gr_s47; sec_gdcrun.inc
+  // gr_row): gdcfig's last character, GCHRD zoom 2 direction 0 under GRCG RMW (tiles FF FF FF 00), replayed at
+  // the probe's own I/O times, XE10T's 639 ns a 0xA0 read and 317 ns a 0x7C write
+  // (docs/probes/XE10T-XE10.TXT:312, :396), each idle wait (vc_gidle) polling 0xA0 until (status & 0C) = 04.
+  // D0: the GRCG off, two idle waits, the st read; IDLE: an idle wait, the GRCG off, two idle waits, the st
+  // read. Both rows leave the whole character on plane B and nothing on R or G
+  // (docs/probes/XAUTO2-XE10-GDCRUN.TXT:260-266, :287-293). Asserted: every wait through 1.60 us after the
+  // command reads idle at its first poll, and the IDLE row's st read (2.88 us) reads DRAWING (st=4C). The D0
+  // st read and the IDLE row's third poll both fall 2.24 us after the command and read 4C and idle: a fixed
+  // start delay meets one of them, so neither is asserted.
+  localparam integer GCH_N = 28;
+  reg [14:0] gch_off [0:GCH_N-1];
+  reg [15:0] gch_b   [0:GCH_N-1];
+  initial begin : gch_words
+    integer r;
+    for (r = 0; r < 14; r = r + 1) begin
+      gch_off[2*r] = 15'h746C + 15'd80 * r[14:0];
+      gch_off[2*r+1] = 15'h746E + 15'd80 * r[14:0];
+      gch_b[2*r] = (r < 2 || r > 11) ? 16'h0F00 : 16'h3000;
+      gch_b[2*r+1] = (r < 2) ? 16'h00FC : (r < 6) ? 16'h0003 : (r < 12) ? 16'h00C3 : 16'h00CC;
+    end
+  end
+
+  task automatic status_at(input realtime t, input want, input [1023:0] what);
+    begin
+      #(t - $realtime);
+      io_addr = 8'hA0;
+      #1;
+      checks = checks + 1;
+      if (io_dout[3] !== want) begin
+        $display("MISMATCH %0s: status %02x, DRAWING %0d expected %0d @ %0t", what, io_dout, io_dout[3], want, $time);
+        errors = errors + 1;
+      end
+    end
+  endtask
+
+  task automatic gidle(inout realtime t, input [1023:0] what);
+    integer n;
+    begin
+      n = 0;
+      do begin
+        t = t + 639.0;
+        #(t - $realtime);
+        io_addr = 8'hA0;
+        #1;
+        n = n + 1;
+        checks = checks + 1;
+        // No capture backs this check: the Xe10 read DRAWING clear during a running GCHRD (GCH_D104US
+        // st=0C after two idle waits, 14 of 28 words on R and G, docs/probes/XAUTO2-XE10-GDCRUN.TXT:268,
+        // :272-275); it holds the core's steady DRAWING bit.
+        if (((io_dout & 8'h0C) === 8'h04) && (dut_gdc2.d_state !== 3'd0)) begin
+          $display("MISMATCH %0s: the status reads idle while the engine draws @ %0t", what, $time);
+          errors = errors + 1;
+        end
+      end while (((io_dout & 8'h0C) !== 8'h04) && (n < 100000));
+      if (n >= 100000) $fatal(1, "TB_PC9821_GDC2_GRCG_OFF: FAIL (%0s: the status never read idle)", what);
+      checks = checks + 1;
+      if ((t <= t_cmd + 1600.0) && (n != 1)) begin
+        $display("MISMATCH %0s: the idle wait took %0d polls, the Xe10 returns at the first @ %0t", what, n, $time);
+        errors = errors + 1;
+      end
+    end
+  endtask
+
+  realtime t_cmd;
+  task automatic gch_row(input [1023:0] name, input idle);
+    integer k, p, ln;
+    realtime t0, t;
+    reg [15:0] w;
+    begin
+      for (p = 0; p < 4; p = p + 1)
+        for (ln = 0; ln < 70; ln = ln + 1)
+          for (k = 0; k < 8; k = k + 1)
+            cpu_wr_word(p[1:0], 15'h6748 + 15'd80 * ln[14:0] + 15'd2 * k[14:0], 16'h0000);
+      io_a2(8'h23);
+      grcg_wr(8'h7C, 8'hC0);
+      grcg_wr(8'h7E, 8'hFF); grcg_wr(8'h7E, 8'hFF); grcg_wr(8'h7E, 8'hFF); grcg_wr(8'h7E, 8'h00);
+      io_a2(8'h78);
+      io_a0(8'h3E); io_a0(8'h41); io_a0(8'h01); io_a0(8'h79);
+      io_a0(8'h41); io_a0(8'h41); io_a0(8'h3E); io_a0(8'h00);
+      io_a2(8'h46); io_a0(8'h01);
+      io_a2(8'h49); io_a0(8'h36); io_a0(8'h7A); io_a0(8'h80);
+      io_a2(8'h4C);
+      io_a0(8'h10); io_a0(8'h07); io_a0(8'h00); io_a0(8'h08); io_a0(8'h00); io_a0(8'h08);
+      io_a0(8'h00); io_a0(8'hFF); io_a0(8'h3F); io_a0(8'hFF); io_a0(8'h3F);
+      @(negedge clk_sys);
+      io_addr = 8'hA2; io_din = 8'h68; io_wr = 1'b1;
+      @(posedge clk_sys);
+      t0 = $realtime;
+      t_cmd = t0;
+      t = t0;
+      @(negedge clk_sys);
+      io_wr = 1'b0;
+      if (idle) gidle(t, {name, " wait 1"});
+      t = t + 317.0;
+      #(t - $realtime);
+      grcg_wr(8'h7C, 8'h00);
+      gidle(t, {name, " wait 2"});
+      gidle(t, {name, " wait 3"});
+      if (idle) status_at(t + 639.0, 1'b1, {name, " st"});
+      wait_idle_bounded(name);
+      for (k = 0; k < GCH_N; k = k + 1) begin
+        cpu_rd_word(2'd0, gch_off[k], w);
+        check16(w, gch_b[k], {name, " plane B"});
+        cpu_rd_word(2'd1, gch_off[k], w);
+        check16(w, 16'h0000, {name, " plane R"});
+        cpu_rd_word(2'd2, gch_off[k], w);
+        check16(w, 16'h0000, {name, " plane G"});
+      end
     end
   endtask
 
@@ -275,13 +424,22 @@ module tb_pc9821_gdc2_grcg_off;
 
     // NP2kai withrmw (io/gdc_pset.c:63-77): data = the unit's pixel (CPU word bit 0x0001 for MASK 0x0080), each plane (old & ~data) | (tile & data).
     $display("CHECK 1: GRCG RMW draw, GRCG turned off mid-walk");
-    off_case("RMW draw, GRCG off mid-walk", 8'hC0, 8'hFF, 8'h00, 8'hFF, 8'h00, 16'hF0F1, 16'hF0F0, 16'hF0F1, 16'hF0F0);
+    off_case("RMW draw, GRCG off mid-walk", 1'b0, 8'hC0, 8'hFF, 8'h00, 8'hFF, 8'h00, 16'hF0F1, 16'hF0F0, 16'hF0F1, 16'hF0F0);
 
     // NP2kai withtdw (io/gdc_pset.c:51-61): the tile word to every plane, whatever the pixel.
     $display("CHECK 2: GRCG TDW draw, GRCG turned off mid-walk");
-    off_case("TDW draw, GRCG off mid-walk", 8'h80, 8'h33, 8'h55, 8'h00, 8'h00, 16'h3333, 16'h5555, 16'h0000, 16'h0000);
+    off_case("TDW draw, GRCG off mid-walk", 1'b0, 8'h80, 8'h33, 8'h55, 8'h00, 8'h00, 16'h3333, 16'h5555, 16'h0000, 16'h0000);
 
-    $display("CHECK 3: the CPU's GVRAM port still answers, plain");
+    // A figure draws its dots on the same rule (GCH_D104US is a GCHRD character).
+    $display("CHECK 3: GRCG RMW FIGD line, GRCG turned off mid-figure");
+    off_case("RMW line, GRCG off mid-figure", 1'b1, 8'hC0, 8'hFF, 8'h00, 8'hFF, 8'h00, 16'hF0F1, 16'hF0F0, 16'hF0F1, 16'hF0F0);
+
+    $display("CHECK 5: GCH_D0, the GRCG off straight after the GCHRD command");
+    gch_row("GCH_D0", 1'b0);
+    $display("CHECK 6: GCH_IDLE, the GRCG off after the idle wait");
+    gch_row("GCH_IDLE", 1'b1);
+
+    $display("CHECK 4: the CPU's GVRAM port still answers, plain");
     cpu_wr_word(2'd2, 15'h0200, 16'hA55A);
     cpu_rd_word(2'd2, 15'h0200, w);
     check16(w, 16'hA55A, "plain CPU store after the draws");

@@ -1,14 +1,14 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The video PLL controller (pc9821_vpll_ctl) puts the fractional video PLL into the dot clock the guest's raster runs on, only ever at a legal fractional setting, holds the video side off until the PLL has relocked, and never waits forever: at power-up, with the PLL generated in the 24 kHz configuration, it makes NO write and releases `busy` only after lock has been continuously high for SETTLE clocks; on every configuration change it writes the N counter (address 3, bypass), the M counter (address 4) and the 32-bit fraction K (address 7), then a start (address 2), each held until waitrequest drops, exactly once per change and never while nothing changes, and never a C counter (the framework's pll_cfg_hdmi writes any C counter write to physical counter 5, sys/pll_cfg/pll_cfg_hdmi.v); decoding those words as Altera's Cyclone V PLL reconfiguration map defines them (counter = high + low, bypass = 1; output = 50 MHz x (M + K/2^32) / (N x C0), C0 the generated 24) the video clock is 2 x 400/19 MHz within 0.05 ppm with 0x09A8 bit 0 clear (the 24 kHz dot clock) and 2 x the Xe10's measured 31 kHz dot clock within 3 ppm while 0x09A8 bit 0 is set (docs/probes/CRT31K.TXT: 25 168 031 Hz, calibrated), and every fraction K/2^32 it programs is inside 0.05..0.95, the range Quartus 17.0's PLL generator accepts for a fractional-N PLL ("fractional multiplication factor outside of the legal range (0.05 to 0.95)"); `vclk_31` names the requested configuration from the first write; `busy` rises with the first write and falls only after lock has been continuously high for SETTLE clocks after the start; a lock loss while idle raises `busy` again until the PLL has relocked and settled, with no write; and when the PLL does not relock within TIMEOUT clocks of a start, or the reconfiguration core holds waitrequest on a write for TIMEOUT clocks, the controller drops its write, pulses `pll_rst` (the PLL's areset and the core's mgmt_reset) for RST_CLKS clocks, waits for lock, and writes the whole wanted configuration again, with `busy` high from the fault until the rewritten configuration has settled. FAIL-FIRST: the controller before this change has no `pll_rst` port, so the bench cannot build against it; it also wrote K 0 for 24 kHz (outside the legal range) at every power-up, which the power-up and legal-range checks reject.
+// The video PLL controller (pc9821_vpll_ctl) puts the fractional video PLL into the dot clock the guest's raster runs on, only ever at a legal fractional setting, holds the video side off until the PLL has relocked, and never waits forever: at power-up, with the PLL generated in the 24 kHz configuration, it makes NO write and releases `busy` only after lock has been continuously high for SETTLE clocks; on every configuration change it writes the N counter (address 3, bypass), the M counter (address 4) and the 32-bit fraction K (address 7), then a start (address 2), each held until waitrequest drops, exactly once per change and never while nothing changes, and never a C counter (the framework's pll_cfg_hdmi writes any C counter write to physical counter 5, sys/pll_cfg/pll_cfg_hdmi.v); decoding those words as Altera's Cyclone V PLL reconfiguration map defines them (counter = high + low, bypass = 1; output = 50 MHz x (M + K/2^32) / (N x C0), C0 the generated 24) the video clock is 2 x 400/19 MHz within 0.05 ppm with 0x09A8 bit 0 clear (the 24 kHz dot clock) and 2 x the Xe10's 31 kHz dot clock within 3 ppm while 0x09A8 bit 0 is set (25 168 031 Hz: docs/probes/CRT31K.TXT's 31K/24K frame-period ratio x 400/19 MHz, known to about 5 ppm), and every fraction K/2^32 it programs is inside 0.05..0.95, the range Quartus 17.0's PLL generator accepts for a fractional-N PLL ("fractional multiplication factor outside of the legal range (0.05 to 0.95)"); `vclk_31` names the requested configuration from the first write; `busy` rises with the first write and falls only after lock has been continuously high for SETTLE clocks after the start; a lock loss while idle raises `busy` again until the PLL has relocked and settled, with no write; and when the PLL does not relock within TIMEOUT clocks of a start, or the reconfiguration core holds waitrequest on a write for TIMEOUT clocks, the controller drops its write, pulses `pll_rst` (the PLL's areset and the core's mgmt_reset) for RST_CLKS clocks, waits for lock, and writes the whole wanted configuration again, with `busy` high from the fault until the rewritten configuration has settled. FAIL-FIRST: the controller before this change has no `pll_rst` port, so the bench cannot build against it; it also wrote K 0 for 24 kHz (outside the legal range) at every power-up, which the power-up and legal-range checks reject.
 
 module tb_pc9821_vpll_ctl;
   localparam integer SETTLE   = 64;
   localparam integer LOCK_GAP = 200;
   localparam integer TIMEOUT  = 3000;
   localparam integer RST_CLKS = 16;
-  localparam real    CAP_31K_HZ = 25_168_031.0;   // docs/probes/CRT31K.TXT, calibrated (crt31k_decode.py)
+  localparam real    CAP_31K_HZ = 25_168_031.0;   // docs/probes/CRT31K.TXT 31K/24K frame-period ratio x 400/19 MHz (crt31k_decode.py), +-5 ppm
   localparam real    DOT24_HZ   = 400.0e6 / 19.0;
   reg clk = 0;
   always #10 clk = ~clk;
@@ -25,10 +25,10 @@ module tb_pc9821_vpll_ctl;
 
   // ==== DUT ====
   pc9821_vpll_ctl #(.SETTLE(SETTLE), .STABLE(0), .TIMEOUT(TIMEOUT), .RST_CLKS(RST_CLKS)) dut (
-    .clk(clk), .want_31k(want_31k), .pll_locked(pll_locked),
+    .clk(clk), .want_31k(want_31k), .want_15k(1'b0), .pll_locked(pll_locked),
     .mgmt_waitrequest(waitreq),
     .mgmt_write(mgmt_write), .mgmt_address(mgmt_address), .mgmt_writedata(mgmt_writedata),
-    .pll_rst(pll_rst), .vclk_31(vclk_31), .busy(busy)
+    .pll_rst(pll_rst), .vclk_31(vclk_31), .vclk_15(), .busy(busy)
   );
 
   integer n_writes = 0, wcnt = 0, gap = 0, n_rst = 0, bad_frac = 0, c_writes = 0;
@@ -112,8 +112,8 @@ module tb_pc9821_vpll_ctl;
     real f31, ppm;
     f31 = fout() / 2.0;
     ppm = (f31 - CAP_31K_HZ) / CAP_31K_HZ * 1.0e6;
-    $display("  %s: the PLL makes %.3f Hz = 2 x %.3f Hz, %.3f ppm from the capture's %.0f Hz", what, fout(), f31, ppm, CAP_31K_HZ);
-    expect_true(ppm < 3.0 && ppm > -3.0, $sformatf("%s: dot clock %.3f Hz is %.2f ppm from the capture's 25 168 031 Hz (want within 3)", what, f31, ppm));
+    $display("  %s: the PLL makes %.3f Hz = 2 x %.3f Hz, %.3f ppm from the ratio-derived %.0f Hz", what, fout(), f31, ppm, CAP_31K_HZ);
+    expect_true(ppm < 3.0 && ppm > -3.0, $sformatf("%s: dot clock %.3f Hz is %.2f ppm from the ratio-derived 25 168 031 Hz (want within 3)", what, f31, ppm));
   endtask
 
   integer w0, r0, busy_low_at, t;

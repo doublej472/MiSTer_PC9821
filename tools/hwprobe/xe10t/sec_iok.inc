@@ -8,14 +8,19 @@
  * K11.3: in eax,dx at 0x0000 0x0188 0x00A0; misaligned word and dword reads across 0x5C-0x62,
  *   0x70-0x76 and 0xA0-0xA6 (offsets 1, 2, 3).
  * K11.4: writes of their own read-back to 0x02 and 0x0A (0x02 swept), 0x77 <- F0 (a read-back
- *   command that latches nothing), 0x71 <- 00 pairs (channel 0 count 0, mode 0 put back after),
+ *   command that latches nothing), 0x71 <- 00 pairs (channel 0 count 0, mode 0 put back after;
+ *   channel 0 is the harness's PIT timebase, so W8_0071 is timed by its art= column alone),
  *   0x128 <- its read, 0xA468 <- its read & EF (stopped), 0xA46C <- 00 (the FIFO reset after).
  * K11.5: word reads at 0xC0000 0xD0000 0xA5000, at 0xE0000 in the digital mode (0x6A <- 00 when
  *   the 0x9A0 query says analogue, 01 after) with stores there too, and (W0P02) at 0x80000 with
  *   0x461 <- 02 (a hole: KIT2-XE10-RISKY-461.TXT reads FFFF) inside the window only, under cli,
  *   refused when the program's segment reaches 0x80000.
  * K11.6: word reads (swept) of the CG window 0xA4000 after 0xA1/0xA3 <- an ANK and a kanji code,
- *   and of 0xCC000 0xD8000 0xE8000 0xF8000 as found.
+ *   and of 0xCC000 0xD8000 0xE8000 0xF8000 as found. Each window rereads the same 2 KiB and
+ *   nothing is flushed between windows: on the Xe10 0xE8000 and 0xF8000 are L1-cacheable (the
+ *   first window of ME8000/MF8000 is the slow one, docs/probes/XAUTO2-XE10-IOK.TXT), so their
+ *   median is an L1 hit. HV2 adds ME8000L/MF8000L: 1024 words 16 bytes apart (16 KiB, twice
+ *   the L1), every read a line fill.
  * K11.7: 512 x `inc ax` and a 256-pass `add ax,bx; loop` called far at 0xA8000 (GRCG off, page 0;
  *   the 1 KiB there saved and put back) and the same bytes in main RAM.
  */
@@ -31,6 +36,7 @@ TPL qi_insw,    "rep insw"
 TPL qi_rd,      "mov ax, es:[di]"
 TPL qi_st,      "mov es:[di], ax"
 TPL qi_adv2,    "add di, 2"
+TPL qi_adv16,   "add di, 16"
 TPL qi_mc0,     "mov ax, 0xC000; mov es, ax; xor di, di"
 TPL qi_md0,     "mov ax, 0xD000; mov es, ax; xor di, di"
 TPL qi_ma5,     "mov ax, 0xA500; mov es, ax; xor di, di"
@@ -69,6 +75,10 @@ qi_mem:
     CASE "MD8000", "word", 1024, 128, 8, qi_md8, qi_rd, qi_adv2, qi_nil, CF_SWEEP
     CASE "ME8000", "word", 1024, 128, 8, qi_me8, qi_rd, qi_adv2, qi_nil, CF_SWEEP
     CASE "MF8000", "word", 1024, 128, 8, qi_mf8, qi_rd, qi_adv2, qi_nil, CF_SWEEP
+    .ifdef HV2
+    CASE "ME8000L", "word", 1024, 128, 8, qi_me8, qi_rd, qi_adv16, qi_nil
+    CASE "MF8000L", "word", 1024, 128, 8, qi_mf8, qi_rd, qi_adv16, qi_nil
+    .endif
     ENDTAB
 qi_cg:
     CASE "MA4000", "word", 1024, 128, 8, qi_ma4, qi_rd, qi_adv2, qi_nil, CF_SWEEP

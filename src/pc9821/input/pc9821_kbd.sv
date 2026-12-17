@@ -234,7 +234,7 @@ module pc9821_kbd #(
   reg [7:0] cmd_opcode;
   reg [3:0] lock_flags;
   // 0x9C parameter: NP2kai keystat.c keystat_ctrlsend case 0x9c stores keyrep and keystat_down suppresses repeats at 0x70.
-  // undoc98vol2 io_kb.txt (9Ch) defines bits 6,5 as delay and 4-0 as speed, which makes 0x70 a 1000 ms delay; no capture decides.
+  // undoc98vol2 io_kb.txt (9Ch) and MAME pc98_kbd.cpp define bits 6,5 as delay and 4-0 as speed (0x70 a 1000 ms delay); the TMK PC-9801 converter wiki calls 9C 70 "inhibit key repeating"; no capture decides.
   reg repeat_inhibit;
   // 0x95 parameter: undoc98vol2 io_kb.txt (95h, 03h = Windows keys and APP enabled); NP2kai keystat.c kbdtype starts at 1 and keystat_down skips keycodes >= 0x75 below 3;
   // keystat_ctrlreset leaves it.
@@ -339,7 +339,7 @@ module pc9821_kbd #(
   wire event_enqueue = event_valid && (normal_break ? fifo_can_enqueue :
                                        normal_make  ? room_2 : room_1);
   // Pause: Main_MiSTer user_io.cpp send_keycode sends the make sequence at release, sys/hps_io.sv:340 `if(ps2_key_raw == 'hF014F077) ps2_key[9:0] <= 'h377;` normalizes it to one token.
-  // NP2kai sdl/kbtrans.c {RETROK_PAUSE, 0x60} gives make+break per tap; keystat.tbl kbexflag 0x60 is non-repeating.
+  // NP2kai sdl/kbtrans.c:22 `{RETROK_PAUSE, 0x60}` makes Pause STOP; STOP's kbexflag is 0, repeatable (keystat.tbl:173-174, row 60h `0,   0,0x80`): the one token above carries no release to hold it by.
   wire tap_event = (ev2_code == 8'h60);
   wire tap_brk_set = normal_make && tap_event && event_enqueue;
   wire tap_enqueue = (tap_brk != 2'd0) && fifo_can_enqueue && !event_valid;
@@ -465,7 +465,7 @@ module pc9821_kbd #(
         cmd_bit3 <= din[3];
       end
 
-      // 0x99 answers FA FB (qemu hw/input/pc98-kbd.c); NP2kai keystat.c has no 0x99 case and answers 0xFC. No capture arbitrates (tb_pc9821_8251 WAIVED).
+      // 0x99 answers FA FB on the Xe10 (docs/probes/XAUTO2-XE10-KBDK.TXT:46) and in qemu hw/input/pc98-kbd.c.
       if (cs && wr && !a0 && tx_enabled) begin
         if (cmd_pending) begin
           cmd_pending <= 1'b0;
@@ -481,8 +481,8 @@ module pc9821_kbd #(
               resp_count <= 2'd1;
             end
             8'h9D: begin
-              if (din == 8'h60) begin
-                resp_shift <= {8'd0, (8'h70 | {4'd0, lock_flags}), 8'hFA};
+              if (din == 8'h60) begin  // the Xe10 answers FA 04, high nibble 0 (docs/probes/XAUTO2-XE10-KBDK.TXT:50)
+                resp_shift <= {8'd0, {4'd0, lock_flags}, 8'hFA};
                 resp_count <= 2'd2;
               end else if (din[7:4] == 4'h7) begin
                 lock_flags <= din[3:0] & (LOCK_NUM | LOCK_CAPS | LOCK_KANA);

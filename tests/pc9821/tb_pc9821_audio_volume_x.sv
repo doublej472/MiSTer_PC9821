@@ -3,13 +3,9 @@
 // ==== WHAT THIS PROVES ====
 // The 10-channel master mix's channel sequencer never X-locks: `ch`, `gain`, `sample`, `samples_out` and `valid` are seeded, so in 4-state simulation the self-fed counter resolves instead of poisoning the whole audio path with X forever (the same self-fed shape as crtc's stat_dr, hidden by Verilator's 2-state zero-init; run under iverilog for the fail-first X-lock), valid pulses exactly once per NUM_CH clks, and NUM_CH unity-gain constant channels assemble into samples_out with channel 0 at bits [15:0] in channel order.
 //
-// forever. This is the same self-fed shape as
-// pc9821_crtc's `stat_dr`; Verilator's 2-state zero-init hides it, which is
-//
 // ==== THE 4-STATE RUN ====
-// tools/bench.py --all runs Verilator, which is 2-STATE and zero-initialised: it reads an
-// bench's checks reach and REQUIRES the run to FAIL: `ch`'s `= 4'd0`, and the
-// out_q/valid initial block (the captured fields read X until first captured). Both are caught.
+// tools/bench.py runs Verilator, which is 2-state and zero-initialised and cannot show an
+// X-lock; tools/testing/check_4state_xlock.py runs this bench under iverilog (4-state).
 
 `timescale 1ns / 1ps
 
@@ -28,9 +24,10 @@ module tb_pc9821_audio_volume_x;
 
   // ==== DUT ====
   pc9821_audio_volume #(
-      .NUM_CH(NUM_CH), .SAMPLE_WIDTH(SAMPLE_WIDTH)
+      .NUM_CH(NUM_CH), .SAMPLE_WIDTH(SAMPLE_WIDTH), .PEAK({NUM_CH{16'h7FFF}})
   ) dut (
       .clk(clk),
+      .out_level(2'd0),
       .volumes_in(volumes_in),
       .samples_in(samples_in),
       .samples_out(samples_out),
@@ -89,8 +86,6 @@ module tb_pc9821_audio_volume_x;
       $display("FAIL: valid pulsed %0d times in %0d clks, want >= 3", valids, 4 * NUM_CH);
       errors = errors + 1;
     end
-    // [16k +: 16], every channel its own unity-gain product. The next-epochs check below
-    // proves the capture order, so a valid that pulses one channel late (a frame
     begin : frame_at_valid
       integer k;
       @(negedge clk);

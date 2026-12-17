@@ -1,0 +1,161 @@
+XE10T v1 sha=48b0c19d38287e45 crc=A8D0D0F0 imgcrc=A8D0D0F0 size=21332 build=gas-xe10a args= /BEEP /MARK=23 /O AUDBEEP.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0032 cr0=00000032 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00000184 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=F211
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6142 pit=49139
+P CAL PITWIN i=1 art=6145 pit=49161
+P CAL PITWIN i=2 art=6145 pit=49159
+P CAL PITWIN i=3 art=6145 pit=49160
+P CAL PITWIN i=4 art=6146 pit=49160
+P CAL PITWIN i=5 art=6144 pit=49161
+P CAL PITWIN i=6 art=6145 pit=49159
+P CAL PITWIN i=7 art=6145 pit=49160
+P CAL PITEDGE edges=19 art=155648 vmax=65534 vmin=0
+P CAL VSYNC edges=60 art=326698 pit=2575565 tsc=-
+I CAL pit_mod=65536 ratio_x1000=8000 vsync_x10=54449 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=49A5
+BEGIN:MARKB
+STATE MARKB imr_s=75 st188=03 a460=40 a468=08 a46a=B0 r07=00 id=23
+X MARKB MARK t=92526 id=23 kind=B sym=49152 on=36864 code=A5B23B
+RESTORE MARKB SSG_R00 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R01 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R02 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R03 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R04 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R05 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R06 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R07 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R08 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R09 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0A was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0B was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0C was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0D was=00 now=00 kind=readback OK
+RESTORE MARKB OPNA_REGS was=- now=00 kind=default OK
+RESTORE MARKB PA466_SEL0_SEL5 was=- now=A0 kind=default OK
+RESTORE MARKB PA46A was=B0 now=B0 kind=readback OK
+RESTORE MARKB PA468 was=08 now=08 kind=readback OK
+RESTORE MARKB IMR_S was=75 now=75 kind=readback OK
+END:MARKB rows=1 sum=FFF5
+BEGIN:BEEP
+STATE BEEP imr_s=75 st188=00 a460=40 a468=08 a46a=B0 r07=00 id=23
+STATE BEEP p871e_a=3E p871e_b=80 p871e_a2=3E strap0501=24
+X BEEP BREF t=903472 on=169 off=307211 end=338081 a460=40
+X BEEP A0 t=1318361 on=5 off=215048 wr=30 rb=30 back=3E
+X BEEP A1 t=1625574 on=3 off=215047 wr=31 rb=31 back=3E
+X BEEP A2 t=1932786 on=2 off=215044 wr=32 rb=32 back=3E
+X BEEP A3 t=2239994 on=3 off=215048 wr=33 rb=33 back=3E
+X BEEP A4 t=2547206 on=3 off=215046 wr=34 rb=34 back=3E
+X BEEP A5 t=2854418 on=3 off=215047 wr=35 rb=35 back=3E
+X BEEP A6 t=3161631 on=3 off=215046 wr=36 rb=36 back=3E
+X BEEP A7 t=3468843 on=2 off=215046 wr=37 rb=37 back=3E
+X BEEP A8 t=3776054 on=3 off=215046 wr=38 rb=38 back=3E
+X BEEP A9 t=4083264 on=3 off=215047 wr=39 rb=39 back=3E
+X BEEP AA t=4390475 on=2 off=215046 wr=3A rb=3A back=3E
+X BEEP AB t=4697685 on=2 off=215045 wr=3B rb=3B back=3E
+X BEEP AC t=5004894 on=2 off=215045 wr=3C rb=3C back=3E
+X BEEP AD t=5312104 on=2 off=215044 wr=3D rb=3D back=3E
+X BEEP AE t=5619314 on=2 off=215046 wr=3E rb=3E back=3E
+X BEEP AF t=5926525 on=3 off=215047 wr=3F rb=3F back=3E
+X BEEP B0 t=6233737 on=2 off=215046 wr=80 rb=80 back=80
+X BEEP B1 t=6540948 on=3 off=215048 wr=81 rb=81 back=80
+X BEEP B2 t=6848160 on=2 off=215046 wr=82 rb=82 back=80
+X BEEP B3 t=7155371 on=2 off=215047 wr=83 rb=83 back=80
+X BEEP B4 t=7462582 on=2 off=215046 wr=84 rb=84 back=80
+X BEEP B5 t=7769792 on=2 off=215045 wr=85 rb=85 back=80
+X BEEP B6 t=8077002 on=2 off=215045 wr=86 rb=86 back=80
+X BEEP B7 t=8384212 on=2 off=215044 wr=87 rb=87 back=80
+X BEEP B8 t=8691420 on=2 off=215047 wr=88 rb=88 back=80
+X BEEP B9 t=8998632 on=2 off=215044 wr=89 rb=89 back=80
+X BEEP BA t=9305841 on=2 off=215047 wr=8A rb=8A back=80
+X BEEP BB t=9613052 on=2 off=215045 wr=8B rb=8B back=80
+X BEEP BC t=9920262 on=2 off=215045 wr=8C rb=8C back=80
+X BEEP BD t=10227473 on=2 off=215044 wr=8D rb=8D back=80
+X BEEP BE t=10534683 on=3 off=215046 wr=8E rb=8E back=80
+X BEEP BF t=10841895 on=3 off=215045 wr=8F rb=8F back=80
+X BEEP BREF t=11149264 on=165 off=307211 end=338082 a460=40
+X BEEP P0100 t=11564153 on=3 off=215045 div=256
+X BEEP P0200 t=11871364 on=3 off=215047 div=512
+X BEEP P0400 t=12178577 on=2 off=215046 div=1024
+X BEEP P04CD t=12485789 on=2 off=215047 div=1229
+X BEEP P0800 t=12793001 on=2 off=215046 div=2048
+X BEEP P1000 t=13100213 on=2 off=215045 div=4096
+X BEEP P2000 t=13407422 on=3 off=215047 div=8192
+X BEEP P4000 t=13714634 on=3 off=215046 div=16384
+X BEEP P8000 t=14021845 on=2 off=215045 div=32768
+X BEEP PFFFF t=14329057 on=2 off=215044 div=65535
+X BEEP BREF t=14636420 on=166 off=307211 end=338079 a460=40
+RESTORE BEEP P871E_B was=80 now=80 kind=readback OK
+RESTORE BEEP P871E_A was=3E now=3E kind=readback OK
+RESTORE BEEP P8F1F was=- now=80 kind=default OK
+RESTORE BEEP PIT1 was=- now=CD kind=default OK
+RESTORE BEEP SSG_R00 was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R01 was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R02 was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R03 was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R04 was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R05 was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R06 was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R07 was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R08 was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R09 was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R0A was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R0B was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R0C was=00 now=00 kind=readback OK
+RESTORE BEEP SSG_R0D was=00 now=00 kind=readback OK
+RESTORE BEEP OPNA_REGS was=- now=00 kind=default OK
+RESTORE BEEP PA466_SEL0_SEL5 was=- now=A0 kind=default OK
+RESTORE BEEP PA46A was=B0 now=B0 kind=readback OK
+RESTORE BEEP PA468 was=08 now=08 kind=readback OK
+RESTORE BEEP IMR_S was=75 now=75 kind=readback OK
+END:BEEP rows=45 sum=CDC4
+BEGIN:MARKE
+STATE MARKE imr_s=75 st188=00 a460=40 a468=08 a46a=B0 r07=00 id=23
+X MARKE MARK t=15163053 id=23 kind=E sym=49152 on=36864 code=A5E23E
+RESTORE MARKE SSG_R00 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R01 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R02 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R03 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R04 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R05 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R06 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R07 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R08 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R09 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0A was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0B was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0C was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0D was=00 now=00 kind=readback OK
+RESTORE MARKE OPNA_REGS was=- now=00 kind=default OK
+RESTORE MARKE PA466_SEL0_SEL5 was=- now=A0 kind=default OK
+RESTORE MARKE PA46A was=B0 now=B0 kind=readback OK
+RESTORE MARKE PA468 was=08 now=08 kind=readback OK
+RESTORE MARKE IMR_S was=75 now=75 kind=readback OK
+END:MARKE rows=1 sum=D397
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=20BE
+XE10T DONE sections=6 sum=43E192B2

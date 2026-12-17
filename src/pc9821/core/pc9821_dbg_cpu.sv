@@ -42,8 +42,7 @@ module pc9821_dbg_cpu #(
     input  wire [7:0]  s_imr,
     input  wire [7:0]  s_isr,
     input  wire        ata_block_read,
-    input  wire        gate_read,
-    input  wire [31:0] gate_addr,
+    input  wire        ud_gate,
     input  wire        issue,
     input  wire [31:0] issue_eip,
     input  wire        lio_stb,
@@ -178,7 +177,7 @@ module pc9821_dbg_cpu #(
   wire vec_ok = inta_ready && (inta_vec != 8'h00);
   reg [7:0] c0 = 0, c6 = 0, c12 = 0, c1 = 0, c2 = 0, cm = 0, c9 = 0, c13 = 0, cs = 0, cv = 0, c64 = 0, cata = 0, ca0 = 0;
   reg [20:0] chi = 0;
-  wire vec6 = gate_read && (gate_addr[11:0] == 12'h030 || gate_addr[11:0] == 12'h018);
+  wire vec6 = ud_gate;
   reg [15:0] ud_cs = 16'd0, ud_ip = 16'd0;
   always @(posedge clk) if (SAMPLER_EN != 0 && vec6) begin ud_cs <= cpu_cs; ud_ip <= cpu_eip[15:0]; end
   reg [271:0] s_vec = 272'd0;

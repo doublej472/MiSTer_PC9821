@@ -16,8 +16,10 @@ the same divided by two, the number to compare with the machine's 16-bit rows
 store 142.0 ns). The decoder means the three runs and prints:
 
   * the machine table, with the run spread as a health check;
-  * net costs: loop shapes minus CTRL_D_LOOP (loop shell) and GRCG shapes minus
-    their plain control, so the GRCG expansion is separated from the host loop;
+  * gross periods only: a posted store overlaps the loop shell, so a shape minus
+    CTRL_D_LOOP or minus another shape is not a store's cost (tools/hwprobe/xe10t/
+    README.md's method: a period, never a shell-subtracted net); a shape with
+    other than three runs is flagged;
   * the core's own 80 MHz numbers from trade T68 (measured by a bench held only in the tag `archive/p1-gvram-measure`)
     (112.5 -> 125.0 ns on the 32-bit RMW store, 137.5 -> 150.0 ns on the TDW
     dword burst) and the deltas.
@@ -99,27 +101,12 @@ def main(argv):
     print("  (ns/16b = the same row per 16-bit word equivalent: a 32-bit store "
           "counts as two)")
 
-    print("\n== net of the loop shell / the plain control ==")
-    def get(tag):
-        return means.get(tag)
-    if get("PLAIN_W_LOOP") and get("GRCG_RMW_W_LOOP"):
-        print(f"  GRCG word overhead   {get('GRCG_RMW_W_LOOP') - get('PLAIN_W_LOOP'):+8.3f} ns/store "
-              f"(RMW - plain word)")
-    if get("CTRL_D_LOOP") is not None and get("PLAIN_D_LOOP"):
-        print(f"  plain dword net      {get('PLAIN_D_LOOP') - get('CTRL_D_LOOP'):+8.3f} ns/store "
-              f"(PLAIN_D - CTRL_D)")
-    if get("CTRL_D_LOOP") is not None and get("GRCG_RMW_D_LOOP"):
-        print(f"  GRCG dword net       {get('GRCG_RMW_D_LOOP') - get('CTRL_D_LOOP'):+8.3f} ns/store "
-              f"(GRCG_RMW_D - CTRL_D)")
-    if get("PLAIN_D_LOOP") and get("GRCG_RMW_D_LOOP"):
-        print(f"  GRCG dword overhead  {get('GRCG_RMW_D_LOOP') - get('PLAIN_D_LOOP'):+8.3f} ns/store "
-              f"(GRCG_RMW_D - PLAIN_D)")
-    if get("PLAIN_W_REP") and get("TDW_W_REP"):
-        print(f"  TDW word overhead    {get('TDW_W_REP') - get('PLAIN_W_REP'):+8.3f} ns/store "
-              f"(TDW_W - PLAIN_W rep)")
-    if get("PLAIN_D_REP") and get("TDW_D_REP"):
-        print(f"  TDW dword overhead   {get('TDW_D_REP') - get('PLAIN_D_REP'):+8.3f} ns/store "
-              f"(TDW_D - PLAIN_D rep)")
+    short = [t for t, rs in rows.items() if len(rs) != 3]
+    if short:
+        print("  !! shapes without exactly three runs: " + ", ".join(
+            f"{t} ({len(rows[t])})" for t in short))
+    print("  (gross periods only: no shape is netted against CTRL_D_LOOP or another"
+          "\n   shape - a posted store overlaps its loop shell)")
 
     print("\n== core at 80 MHz (T68, tag archive/p1-gvram-measure) ==")
     print(f"{'shape':18s} {'pre-T68':>10s} {'post-T68':>10s}  machine delta")

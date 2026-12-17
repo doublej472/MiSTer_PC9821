@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The -86 board's rhythm against 0xA460 bit 0, as the Xe10 plays it: with the extension closed the snare programmed and keyed through the base bank is never keyed and the output does not move, and with it open the same writes key the snare (docs/probes/PCMVOL3-XE10.TXT, PCMVOL3 on sound board 1: -85 dBFS, the recorder's floor, until 0xA460 <- 01, then -24 dBFS); a rhythm pan written while closed is dropped (docs/probes/RHYEN-XE10.TXT b_pan: L written open, R written closed, keyed after reopening, plays L only); closing the extension does not key a sounding drum off and does not mute it (d_close: the cymbal closed 60 ms into it measures as the reference in every window); with extend held from reset (the Speak Board, pc9821_system.sv `.extend(sound_extend || board_spb)`) the snare plays with no 0xA460 write.
+// The -86 board's rhythm against 0xA460 bit 0, as the Xe10 plays it: with the extension closed the snare programmed and keyed through the base bank is never keyed and the output does not move, and with it open the same writes key the snare (docs/probes/PCMVOL3-XE10.TXT, PCMVOL3 on sound board 1: -85 dBFS, the recorder's floor, until 0xA460 <- 01, then -24 dBFS); a rhythm pan written while closed is dropped (docs/probes/RHYEN-XE10.TXT b_pan: L written open, R written closed, keyed after reopening, plays L only); closing the extension does not key a sounding drum off and does not mute it: the snare closed 40 us after its key keeps its key bit and, 1-3 ms after the key, spans on each side within 1/64 (0.14 dB) of the same snare left open (d_close: the cymbal closed 60 ms into it measures as top_ref, the cymbal left open, in every window, docs/probes/RHYEN-steps-XE10.txt SEG 0B, 0D); with extend held from reset (the Speak Board, pc9821_system.sv `.extend(sound_extend || board_spb)`) the snare plays with no 0xA460 write.
 //
 // EXPECTED VALUES. The silence while closed and the sound once open are the Xe10's
 // (docs/probes/PCMVOL3-XE10.TXT: -85 dBFS against -24 dBFS). The pan and the drum at the
@@ -68,6 +68,7 @@ module tb_pc9821_opna_rhythm_enable;
 
   integer errors = 0;
   integer n, k;
+  integer ref_sl, ref_sr, cls_sl, cls_sr;
 
   // ==== CHECKS ====
   task automatic fail(input [8*120-1:0] message);
@@ -190,6 +191,20 @@ module tb_pc9821_opna_rhythm_enable;
     expect_plays("open, again");
 
     // ---- 3. d_close: closing does not key the sounding snare off or mute it ----
+    // The reference: the same snare, left open, measured in the same window after its key.
+    keyed = 6'd0;
+    bus_out(16'h0188, 8'h10); bus_out(16'h018A, 8'h02);
+    wait_drain;
+    repeat (2000) @(posedge clk);
+    repeat (2) @(posedge clk);
+    wait_drain;
+    repeat (50_000) @(posedge clk);
+    lo_l = 20'sh7FFFF; hi_l = -20'sh80000; lo_r = 20'sh7FFFF; hi_r = -20'sh80000;
+    watch = 1'b1; repeat (100_000) @(posedge clk); watch = 1'b0;
+    ref_sl = hi_l - lo_l; ref_sr = hi_r - lo_r;
+    $display("top_ref (left open): output L %0d..%0d R %0d..%0d", lo_l, hi_l, lo_r, hi_r);
+    if (ref_sl < 256 || ref_sr < 256) fail("the reference snare did not sound");
+    repeat (4_000_000) @(posedge clk);
     keyed = 6'd0;
     bus_out(16'h0188, 8'h10); bus_out(16'h018A, 8'h02);
     wait_drain;
@@ -207,7 +222,15 @@ module tb_pc9821_opna_rhythm_enable;
     lo_l = 20'sh7FFFF; hi_l = -20'sh80000; lo_r = 20'sh7FFFF; hi_r = -20'sh80000;
     watch = 1'b1; repeat (100_000) @(posedge clk); watch = 1'b0;
     $display("after the close: output L %0d..%0d R %0d..%0d", lo_l, hi_l, lo_r, hi_r);
-    if ((hi_l - lo_l) < 256 || (hi_r - lo_r) < 256) fail("the sounding snare stopped at the close");
+    cls_sl = hi_l - lo_l; cls_sr = hi_r - lo_r;
+    if (cls_sl < 256 || cls_sr < 256) fail("the sounding snare stopped at the close");
+    if (cls_sl > ref_sl + ref_sl / 64 || cls_sl < ref_sl - ref_sl / 64 ||
+        cls_sr > ref_sr + ref_sr / 64 || cls_sr < ref_sr - ref_sr / 64)
+    begin
+      $display("FAIL: d_close: the closed snare spans L %0d R %0d, the snare left open L %0d R %0d @ %0t",
+               cls_sl, cls_sr, ref_sl, ref_sr, $time);
+      errors = errors + 1;
+    end
     repeat (4_000_000) @(posedge clk);
     expect_silent("closed again after the close");
 

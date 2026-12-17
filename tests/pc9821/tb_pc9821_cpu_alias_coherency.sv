@@ -45,7 +45,7 @@ module tb_pc9821_cpu_alias_coherency;
       .DCACHE_SET_BITS(6),
       .ICACHE_SET_BITS(6),
       .ENABLE_X87(1'b0),
-      .ENABLE_DEVICE_MMIO(1'b1), .DEVICE_MMIO_MASK(32'hFE00_0000),
+      .ENABLE_DEVICE_MMIO(1'b0),
       .APERTURE_ENABLE(1'b1),
       .ALIAS_ENABLE(1'b1),
       .WIN0_ENABLE(1'b1),
@@ -54,7 +54,7 @@ module tb_pc9821_cpu_alias_coherency;
   ) dut (
       .clk(clk), .reset_n(~reset), .a20_enable(a20_enable),
       .cache_enable(1'b1), .x87_off(1'b0),
-      .device_mmio_enable(1'b1), .device_mmio_base(32'h0200_0000),
+      .device_mmio_enable(1'b0), .device_mmio_base(32'h0),
       .ram_cache_top(32'hFFFF_FFFF), .win0_unmapped(1'b0),
       .dcache_req_valid(cpu_valid),
       .dcache_req_phys_addr_raw(cpu_addr),
@@ -77,7 +77,7 @@ module tb_pc9821_cpu_alias_coherency;
       .dcache_vipt_probe_valid(1'b0), .dcache_vipt_probe_offset(12'h0),
       .dcache_vipt_probe_ready(), .dcache_vipt_probe_accepted(),
       .dcache_vipt_probe_direct_accepted(),
-      .dcache_vipt_resolve_valid(1'b0), .dcache_vipt_resolve_phys_addr_raw(32'h0), .dcache_vipt_resolve_tlb_phys_raw(32'h0), .dcache_vipt_resolve_alt_phys_raw(32'h0), .dcache_vipt_resolve_use_tlb(1'b0),
+      .dcache_vipt_resolve_valid(1'b0), .dcache_vipt_resolve_phys_addr_raw(32'h0),
       .dcache_vipt_resolve_hit(), .dcache_vipt_resolve_data(),
       .x87_req_selected(), .x87_req_accepted(1'b0), .x87_req_complete(1'b0),
       .x87_read_complete(1'b0), .x87_rdata(32'h0),
@@ -94,13 +94,16 @@ module tb_pc9821_cpu_alias_coherency;
 
   // ==== THE PLATFORM'S ALIAS MAP ====
   reg sys16m_en = 1'b1;
+  localparam [31:0] PEGC_STORE = 32'h0040_0000;
 
   function automatic [31:0] alias_map(input [31:0] a);
     begin
       if (sys16m_en && (a >= 32'h00FA_0000) && (a <= 32'h00FF_FFFF))
         alias_map = a - 32'h00F0_0000;
-      else if (sys16m_en && (a >= 32'hFFF0_0000) && (a <= 32'hFFF7_FFFF))
-        alias_map = a - 32'hFFF0_0000 + 32'h00F0_0000;
+      else if ((a >= 32'hFFF0_0000) && (a <= 32'hFFF7_FFFF))
+        alias_map = PEGC_STORE + (a & 32'h0007_FFFF);
+      else if (sys16m_en && (a >= 32'h00F0_0000) && (a <= 32'h00F7_FFFF))
+        alias_map = PEGC_STORE + (a & 32'h0007_FFFF);
       else if (a >= 32'hFFFF_8000)
         alias_map = a - 32'hFFFF_8000 + 32'h000F_8000;
       else
@@ -319,7 +322,6 @@ module tb_pc9821_cpu_alias_coherency;
     rd_dword(32'hFFFF_8E90, rd);
     chk_dword(rd, 32'h0DB4_0DB4, "(d) 0xFFFF8E90 warm read (bank 4)");
     poke_storage(32'h000F_8E90, 32'h0DB7_0DB7);
-    flush_all();
     rd_dword(32'hFFFF_8E90, rd);
     chk_dword(rd, 32'h0DB7_0DB7, "(d) 0xFFFF8E90 after the flip (bank 7)");
     rd_dword(32'h000F_8E90, rd);

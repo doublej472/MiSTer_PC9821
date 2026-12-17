@@ -1,66 +1,66 @@
 XE10CFG configuration stores (tools/hwprobe/xe10cfg)
 CGS 0156 00 D38A000030210000CC4220008A340000
 CGS 0156 20 C0C0000008140000012A000050244000
-CGS 0256 00 28800000C0000000D70F000040E00000
-CGS 0256 20 6C20000018800000A480000010000000
-CGS 0356 00 29F800000E2A000016960000FCFC0000
-CGS 0356 20 EF270000040C00089E7B1010F8700000
-CGS 0456 00 38300000100400109C320000787D0000
-CGS 0456 20 FED5000444CC00001E1E00007F3F0800
-CGS 0556 00 BF400000E0E10000003E000042410000
-CGS 0556 20 B9900000020E04003C3C000002820000
-CGS 0656 00 F01C0200FFFF0000FEFE0000E0900000
-CGS 0656 20 2E3F0012FF3F00007F1F00002F1F0000
-CGS 0756 00 CEE00000C0C00000EE84000082C00000
-CGS 0756 20 C1030000032B0000C349000015030000
-CGS 0856 00 3AE000003D7C0000BEF00000C0C80000
-CGS 0856 20 880F04008C4C0000E901010021030000
-CGS 0956 00 B10D0000F8F8000054620000F2C10000
-CGS 0956 20 A7100000810300022E0C0000330F0000
-CGS 0A56 00 78780000787C000078B0000030780000
-CGS 0A56 20 ACBE00001E5E0008FE9C00008E1F0000
-CGS 0B56 00 2EFA0004074F0400BE3F000060F00000
-CGS 0B56 20 F47B00007E7F09007A30000074790000
-CGS 0C56 00 EE08000020000000F82200008EFF0000
-CGS 0C56 20 D000000018000000EE400000317B1000
-CGS 0D56 00 E7F00000B8CC0000F3B30000A2010000
-CGS 0D56 20 839F00002CC800044F46000086230000
-CGS 0E56 00 E6E100003A3C0000F9790000F3F70000
-CGS 0E56 20 A7AF0000333B01017E3F00001F1F0000
-CGS 0F56 00 589A0000F42C088014FC000038F90000
-CGS 0F56 20 C00500000F1C0000B71D01009E380000
+# user-CG glyph removed here (CGS 0256 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0256 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0356 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0356 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0456 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0456 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0556 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0556 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0656 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0656 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0756 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0756 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0856 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0856 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0956 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0956 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0A56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0A56 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0B56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0B56 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0C56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0C56 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0D56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0D56 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0E56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0E56 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0F56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0F56 20): drawn by software, origin unknown, not committed
 CGS 1056 00 FF02040054740000DC44000008140000
 CGS 1056 20 92C00000088C00008B42000030200000
-CGS 1156 00 292200001132000087400000482C0000
-CGS 1156 20 B142000008940000B532000018300000
-CGS 1256 00 F2000000EC780000D22A000003000000
-CGS 1256 20 7671010101A90100DF0200007E7E0000
-CGS 1356 00 AC4000000E010000DE0A000002F20000
-CGS 1356 20 F3420000F9A000007452000040470000
-CGS 1456 00 FC9B0000F2F800004E2200007EE80000
-CGS 1456 20 862E010071C10100BC13000012B40000
-CGS 1556 00 FF4800004891000039020000204C0000
-CGS 1556 20 F818000000640000C022000002210000
-CGS 1656 00 FC00000000100000CE43000010420000
-CGS 1656 20 A8AC000000E000003C00000000800000
-CGS 1756 00 BB89000040C80000DE80000000440000
-CGS 1756 20 10900000844300001F40000002000000
-CGS 1856 00 CAD80000000000006202000021100000
-CGS 1856 20 CA89000008040000BC00000056000000
-CGS 1956 00 FC000000040200002440000000230000
-CGS 1956 20 F602000048080000AEA2000000040000
-CGS 1A56 00 E40A000000000000FB41000000800000
-CGS 1A56 20 021E000086A00000DC08000000AE0000
-CGS 1B56 00 D2A20000134800008710000076140000
-CGS 1B56 20 85040000013200002201000034080000
-CGS 1C56 00 6AF80000F2F20010FAFA000086050000
-CGS 1C56 20 F05F000044C80000FE4F0008C6620000
-CGS 1D56 00 A6F80400074A000076720000F2F40000
-CGS 1D56 20 141F000042D80000DE6000004F7F0000
-CGS 1E56 00 F2FC0402826A0000DEE2000073740000
-CGS 1E56 20 8A1F00004ECA0000CC43000040A20000
-CGS 1F56 00 B1FA000076F20000F6020000E2FC0800
-CGS 1F56 20 949F0000665F00004E42000043200000
+# user-CG glyph removed here (CGS 1156 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1156 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1256 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1256 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1356 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1356 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1456 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1456 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1556 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1556 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1656 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1656 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1756 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1756 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1856 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1856 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1956 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1956 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1A56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1A56 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1B56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1B56 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1C56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1C56 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1D56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1D56 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1E56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1E56 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1F56 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1F56 20): drawn by software, origin unknown, not committed
 CGS 2056 00 00000000000000000000000000000000
 CGS 2056 20 00000000000000000000000000000000
 CGS 2156 00 00000000000000000000000000000000
@@ -255,66 +255,66 @@ CGS 7F56 00 00000000000000000000000000000000
 CGS 7F56 20 00000000000000000000000000000000
 CGS 0157 00 E143000010230000C4C0000008140000
 CGS 0157 20 F56800000C8C0000511A000031290000
-CGS 0257 00 C0200000986000006F00000019480000
-CGS 0257 20 D0480000406C0000DD42000000040000
-CGS 0357 00 9781000010A00000926D000080200000
-CGS 0357 20 BB88000078020000A9320000D4300000
-CGS 0457 00 EFA6040010280000F6C0000008010000
-CGS 0457 20 7200001088840001E31A000090200000
-CGS 0557 00 FD060000B02A0000C44200000A440000
-CGS 0557 20 85C0000018040000D352000050E00000
-CGS 0657 00 31D301001E3A2000ECC040003A9C0000
-CGS 0657 20 FAF800000E860101F70E0000F9FC4000
-CGS 0757 00 49130000DFBF0000B8F90000F87E0000
-CGS 0757 20 FE7F00004F1700003FFE0000F0EC0000
-CGS 0857 00 FDE301009FFF0A00FFCF0000F8FC0000
-CGS 0857 20 FF7F0500AFC70100FFFE0000F7E30000
-CGS 0957 00 FBFB2000FFFF0000FFFF0000FBFC0000
-CGS 0957 20 FF7F0000EFFF0000FFFF0000F7EF0004
-CGS 0A57 00 34E40000C0780000FE06000000010000
-CGS 0A57 20 6E000000B0080000CE00000000200000
-CGS 0B57 00 00A10000002100006804000000280000
-CGS 0B57 20 01130000301C0000A6040000100C0000
-CGS 0C57 00 A048000014C800003E18000004280000
-CGS 0C57 20 D680000020280000DE00000008080000
-CGS 0D57 00 2A80000010800000BC00000020080000
-CGS 0D57 20 B0800000206000007004000042000000
-CGS 0E57 00 70E0000040B000005E95000000040000
-CGS 0E57 20 B082000050820000FE0600000E1B0000
-CGS 0F57 00 A2060000A0080000DC00000000000000
-CGS 0F57 20 B70C0000500C00008A0A000010250000
-CGS 1057 00 3112000030A00000994000001A450000
-CGS 1057 20 FA600010283D02016B83000014200000
-CGS 1157 00 AF06000015E0000088430000080F0000
-CGS 1157 20 EEC50000184C00008152000090600000
-CGS 1257 00 A0010000800000005C00000000010000
-CGS 1257 20 7E100000048C0000FE000000200B0000
-CGS 1357 00 86000000809800008A01000040000000
-CGS 1357 20 3F000000188000000A4B000088B00000
-CGS 1457 00 FFFF0105FFFF0102FFFF0100FFFF0000
-CGS 1457 20 FFFF0980FFFF0000FFFF0000FFFF0000
-CGS 1557 00 130200000002000014C6000022040000
-CGS 1557 20 0B200000880000000E71000048040000
-CGS 1657 00 98280000004000008E06000000220000
-CGS 1657 20 F004000000C00000DA0A0000A2010000
-CGS 1757 00 3800000044C000007E11000080240000
-CGS 1757 20 37480000121000002203000000200000
-CGS 1857 00 FFFF0100FFFF0511FFFF0000FEFF0000
-CGS 1857 20 FFFF0701FFFF0100FFFF0000FFFF0000
-CGS 1957 00 FEF70000FFBF0800BFFE0000FEFF0000
-CGS 1957 20 FDEF0008EF7F00007FFF0000FDEF0000
-CGS 1A57 00 FEFB0100FBEF0000FFBE1040BEFB0808
-CGS 1A57 20 EFFE0000BFFB0000FBEF0000EFBF0000
-CGS 1B57 00 FF6D00006FFF0000FFBF0000B66D0000
-CGS 1B57 20 EDDB0000DBF60000F66F00006FDB0000
-CGS 1C57 00 BED50204AAFD0000FE570000AB552040
-CGS 1C57 20 AA750200AA7D0000EEF50000AADF0000
-CGS 1D57 00 EDB400002C9208009A7D00006B360000
-CGS 1D57 20 FE5900004D360000A49A0100924B0002
-CGS 1E57 00 E8AA0000A08E00008E08000088300000
-CGS 1E57 20 AA28000088200000BCD30000820D0000
-CGS 1F57 00 E90100003D4A0000FA61000048A10000
-CGS 1F57 20 D10E0000025000005F800000842E0000
+# user-CG glyph removed here (CGS 0257 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0257 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0357 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0357 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0457 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0457 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0557 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0557 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0657 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0657 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0757 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0757 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0857 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0857 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0957 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0957 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0A57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0A57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0B57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0B57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0C57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0C57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0D57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0D57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0E57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0E57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0F57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 0F57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1057 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1057 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1157 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1157 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1257 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1257 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1357 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1357 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1457 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1457 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1557 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1557 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1657 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1657 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1757 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1757 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1857 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1857 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1957 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1957 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1A57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1A57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1B57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1B57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1C57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1C57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1D57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1D57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1E57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1E57 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1F57 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGS 1F57 20): drawn by software, origin unknown, not committed
 CGS 2057 00 00000000000000000000000000000000
 CGS 2057 20 00000000000000000000000000000000
 CGS 2157 00 00000000000000000000000000000000
@@ -519,10 +519,10 @@ CGW 1056 00 8FFF8F028F048F008F548F748F008F008FDC8F448F008F008F088F148F008F00
 CGP 1056 00 FF02040054740000DC44000008140000
 CGW 1056 20 8F928FC08F008F008F088F8C8F008F008F8B8F428F008F008F308F208F008F00
 CGP 1056 20 92C00000088C00008B42000030200000
-CGW 1256 00 8FF28F008F008F008FEC8F788F008F008FD28F2A8F008F008F038F008F008F00
-CGP 1256 00 F2000000EC780000D22A000003000000
-CGW 1256 20 8F768F718F018F018F018FA98F018F008FDF8F028F008F008F7E8F7E8F008F00
-CGP 1256 20 7671010101A90100DF0200007E7E0000
+# user-CG glyph removed here (CGW 1256 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGP 1256 00): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGW 1256 20): drawn by software, origin unknown, not committed
+# user-CG glyph removed here (CGP 1256 20): drawn by software, origin unknown, not committed
 CGW 0156 00 8FD38F8A8F008F008F308F218F008F008FCC8F428F208F008F8A8F348F008F00
 CGP 0156 00 D38A000030210000CC4220008A340000
 CGW 0156 20 8FC08FC08F008F008F088F148F008F008F018F2A8F008F008F508F248F408F00

@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_PIT_CH12_MODES: the real pc9821_interrupts PIT's channels 1 and 2 (the beeper and the RS-232C clock, ports 0x73/0x75) in modes 1, 4 and 5 - the modes tb_pc9821_pit_ref does not drive - answer the uPD71054 read-back command and the counter latch as NP2kai io/pit.c does, and count at the machine's measured 2.4576 MHz (docs/probes/IDELAT-clean.TXT RATES pit_hz=2457600): for each channel and mode (control words 0x72/0x78/0x7A and 0xB2/0xB8/0xBA, LSB+MSB, binary) a status-only read-back (0xE4 for channel 1, 0xE8 for channel 2) returns the control word's low six bits with NULL COUNT (bit 6) set after the control word (pit_setflag: (value & 0x3f) | PIT_STAT_CMD), still set after the count's first byte and clear after its second (pit_setcount); a combined read-back (0xC4/0xC8) returns the status byte first and then the latched count low byte, high byte (pit_getstat: PIT_FLAG_S before the latch); one read-back naming both channels (0xEC) latches both statuses, each read from its own port; and a counter latch (0x40/0x80) taken a known time after the load freezes a count that is the loaded 0x4000 less the 2.4576 MHz ticks elapsed (within 2 counts), and a counter latch taken later holds the count of its own instant (read 500 clk_sys, 24 ticks, after the latch, it must equal the earlier count less the ticks between the two latches, within 2).
+// TB_PC9821_PIT_CH12_MODES: the real pc9821_interrupts PIT's channels 1 and 2 (the beeper and the RS-232C clock, ports 0x73/0x75) in modes 1, 4 and 5 - the modes tb_pc9821_pit_ref does not drive - answer the uPD71054 read-back command and the counter latch as NP2kai io/pit.c does, and count at 2.4576 MHz (docs/probes/IDELAT-clean.TXT:32 CAL TSTAMP pit=4D96 artic=9B3: 8 channel-0 counts per 307200 Hz ARTIC tick, the ARTIC rate the probe assumes; NP2kai clocks the three channels from one source): for each channel and mode (control words 0x72/0x78/0x7A and 0xB2/0xB8/0xBA, LSB+MSB, binary) a status-only read-back (0xE4 for channel 1, 0xE8 for channel 2) returns the control word's low six bits with NULL COUNT (bit 6) set after the control word (pit_setflag: (value & 0x3f) | PIT_STAT_CMD), still set after the count's first byte and clear after its second (pit_setcount); a combined read-back (0xC4/0xC8) returns the status byte first and then the latched count low byte, high byte (pit_getstat: PIT_FLAG_S before the latch); one read-back naming both channels (0xEC) latches both statuses, each read from its own port; and a counter latch (0x40/0x80) taken a known time after the load freezes a count that is the loaded 0x4000 less the 2.4576 MHz ticks elapsed (within 2 counts), and a counter latch taken later holds the count of its own instant (read 500 clk_sys, 24 ticks, after the latch, it must equal the earlier count less the ticks between the two latches, within 2).
 
 `default_nettype none
 
@@ -28,6 +28,7 @@ module tb_pc9821_pit_ch12_modes;
   wire [7:0] dbg_s_imr, dbg_s_isr;
 
   // ==== DUT ====
+  wire cpu_reset_n = 1'b1;
   pc9821_interrupts #(.SYS_CLOCK_HZ(50_000_000)) dut (.*);
 
   integer errors = 0, cases = 0, waivers = 0;
@@ -104,7 +105,7 @@ module tb_pc9821_pit_ch12_modes;
   endtask
 
   // ==== CHECKS ====
-  localparam integer TICK_NUM = 2_457_600;   // the machine's PIT clock (IDELAT-clean.TXT RATES)
+  localparam integer TICK_NUM = 2_457_600;   // docs/probes/IDELAT-clean.TXT:32: 8 PIT counts per 307200 Hz ARTIC tick
   localparam integer SYS_HZ   = 50_000_000;
   integer ch, mi, t_load, t_latch, t_latch2, ticks, expect_cnt, c1, c2;
   reg [7:0] cw, st, lo, hi, lo2, hi2;

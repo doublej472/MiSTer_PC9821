@@ -1,6 +1,6 @@
 // 9-pin game port as the PC-9801-118 answers it at 0x1480-0x1487, all eight addresses alike:
-// NP2kai cbus/board118.c:333-458 gameport_o1480/gameport_i1480, :816-822.
-// Byte layout is the IBM game port's (ao486 rtl/soc/joystick.v); NP2kai's single stick: board118.c:341.
+// NP2kai cbus/board118.c:389-512 gameport_o1480/gameport_i1480, :860-866.
+// Byte layout is the IBM game port's (ao486 rtl/soc/joystick.v); NP2kai's single stick: board118.c:397.
 
 `default_nettype none
 
@@ -155,7 +155,7 @@ module pc9821_gameport #(
   wire [3:0] button_bits = ~{ m2_buttons ? dig_1[7] : dig_2[5],
                               m2_buttons ? dig_1[6] : dig_2[4],
                               dig_1[5], dig_1[4] };
-  // Disabled stick reads absent, port answers 0xFF with no joystick: NP2kai board118.c:383-386; untriggered axes 0: board118.c:312.
+  // Disabled stick reads absent, port answers 0xFF with no joystick: NP2kai board118.c:441-443; untriggered axes 0: board118.c:368.
   // ao486 joystick.v:67 masks bits 6/7 on dis[1] only.
   wire dis_34 = m2_buttons ? dis[0] : dis[1];
   wire [7:0] dis_mask = {{2{dis_34}}, {2{dis[0]}}, {2{dis[1]}}, {2{dis[0]}}};

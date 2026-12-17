@@ -169,7 +169,7 @@ module tb_pc9821_mount_eject;
     osd_eject(5'b00010, 50);
     osd_eject(5'b00100, 50);
     check(ev[1] == 1 && ev_size[1] == 64'd0, "E3 one size-0 event on FDD1's slot");
-    check(ev[2] == 1 && ev_size[2] == 64'd0, "E3 one size-0 event on FDD1's slot");
+    check(ev[2] == 1 && ev_size[2] == 64'd0, "E3 one size-0 event on FDD2's slot");
     check(resets == 0, "E3 a floppy eject raises no reset");
     check(a_mounted, "E3 the disk is untouched by a floppy eject");
 
@@ -180,7 +180,7 @@ module tb_pc9821_mount_eject;
     join
     repeat (10) @(negedge clk);
     check(collide == 0, "E4 the eject never shares a cycle with a host mount");
-    check(ev[1] == 1 && ev_size[1] == 64'd1261568, "E4 the host mount's size reaches FDD0");
+    check(ev[1] == 1 && ev_size[1] == 64'd1261568, "E4 the host mount's size reaches FDD1");
     check(ev[0] == 1 && ev_size[0] == 64'd0, "E4 the deferred HDD eject is delivered");
     check(!a_mounted, "E4 the disk is unmounted");
     check(resets == 1, "E4 one reset for the disk that changed");

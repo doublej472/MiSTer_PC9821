@@ -49,7 +49,7 @@ module tb_pc9821_gvram_w2b_wrap;
       .cpu_ready(), .cpu_resp_valid(), .cpu_line_word_valid(),
       .grcg_expand_gate(1'b0), .grcg_tcr_gate(1'b0),
       .egc_gate(1'b1),
-      .grcg_cl_cap(1'b0), .grcg_cl_cap_rmw(1'b0), .grcg_cl_cap_burst(1'b0), .grcg_cl_cap_pair_high(1'b0),
+      .grcg_cl_cap(1'b0), .grcg_cl_arm(1'b0), .grcg_cl_cap_rmw(1'b0), .grcg_cl_cap_burst(1'b0), .grcg_cl_cap_pair_high(1'b0),
       .grcg_cl_cap_addr(16'd0), .grcg_cl_cap_wbe(4'd0), .grcg_cl_cap_wdata(32'd0),
       .grcg_cl_cap_wdata2(64'd0), .grcg_cl_cap_be(4'd0),
       .grcg_cl_hold_valid(1'b0), .grcg_cl_hold_write(1'b0), .grcg_cl_hold_burst(1'b0),

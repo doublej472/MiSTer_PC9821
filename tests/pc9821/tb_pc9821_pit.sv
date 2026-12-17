@@ -3,7 +3,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PIT:
-// The PIT's tick rate and zero-divisor behaviour, instantiated at the clock frequency the system ships (50 MHz) with the divider derived from the verified 2.4576 MHz input strap, so the counts here are the ones the hardware produces. The read side is pinned against the real 8253/8254 counting element too: a mode-3 read spans 0..N - the full divisor, down by 2 per source clock, QEMU hw/timer/i8254-pc98.c:100-103 `counter = count - ((2*d) % count)` - never the 0..N/2 half-count model; read-back STATUS bit 6 is the LIVE NULL COUNT (set by a control word, cleared by the count byte that COMPLETES the load, 8254 / NP2kai io/pit.c:244-254,307); and mode 0 keeps counting past terminal count, wrapping to 0xFFFF, instead of freezing at 0.
+// The PIT's tick rate and zero-divisor behaviour, instantiated at the base preset's clk_sys (90 MHz) with the divider derived from the verified 2.4576 MHz input strap, so the counts here are the ones the hardware produces. The read side is pinned against the real 8253/8254 counting element too: a mode-3 read spans 0..N - the full divisor, down by 2 per source clock, QEMU hw/timer/i8254-pc98.c:100-103 `counter = count - ((2*d) % count)` - never the 0..N/2 half-count model; read-back STATUS bit 6 is the LIVE NULL COUNT (set by a control word, cleared by the count byte that COMPLETES the load, 8254 / NP2kai io/pit.c:244-254,307); and mode 0 keeps counting past terminal count, wrapping to 0xFFFF, instead of freezing at 0. A mode-3 count of 1 acts as 65536 on all three channels (MAME src/devices/machine/pit8253.cpp load_count: `if (mode == 3) newcount = 0;`, its count-of-1 behaviour `determined experimentally`; NP2kai io/pit.c setsystimerevent, setbeepevent and setrs232cevent: `cnt = pccore.multiple << 16;`), written LSB only or as two bytes, to a fresh or a running channel, while counts 2 and up keep their own halves.
 
 module tb_pc9821_pit;
 
@@ -17,7 +17,10 @@ module tb_pc9821_pit;
   wire out0, out1, out2;
 
   // ==== DUT ====
-  pc9821_pit #(.SYS_CLOCK_HZ(50_000_000)) dut (
+  // The base preset's clk_sys (build_profile.py `base`, 90 MHz).
+  localparam longint CLK_HZ = 90_000_000;
+  localparam longint SRC_LO = (64'd100000 * 64'd2457600) / CLK_HZ;
+  pc9821_pit #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
       .clk(clk),
       .rst_n(rst_n),
       .cs(cs),
@@ -29,6 +32,23 @@ module tb_pc9821_pit;
       .out0(out0),
       .out1(out1),
       .out2(out2)
+  );
+
+  // The same writes into a second PIT with one source clock per two clk, for the 65536-clock periods.
+  wire [7:0] f_dout;
+  wire [2:0] f_out;
+  pc9821_pit #(.SYS_CLOCK_HZ(2 * 2457600)) fast (
+      .clk(clk),
+      .rst_n(rst_n),
+      .cs(cs),
+      .addr(addr),
+      .wr(wr),
+      .rd(rd),
+      .din(din),
+      .dout(f_dout),
+      .out0(f_out[0]),
+      .out1(f_out[1]),
+      .out2(f_out[2])
   );
 
   reg [7:0] lo = 0, hi = 0, st = 0;
@@ -66,6 +86,83 @@ module tb_pc9821_pit;
       rd = 0;
     end
   endtask
+
+  // Per channel: source clocks from the count load to the first OUT edge, then between edges.
+  integer ftick = 0;
+  integer f_last [0:2];
+  integer f_edges [0:2];
+  integer f_width [0:2][0:3];
+  reg [2:0] f_prev = 0;
+  integer m, c;
+  always @(posedge clk) begin
+    if (fast.pit_tick) ftick <= ftick + 1;
+    f_prev <= f_out;
+    for (m = 0; m < 3; m = m + 1) begin
+      if (f_out[m] !== f_prev[m]) begin
+        if (f_edges[m] < 4) f_width[m][f_edges[m]] <= ftick - f_last[m];
+        f_edges[m] <= f_edges[m] + 1;
+        f_last[m]  <= ftick;
+      end
+    end
+  end
+
+  task f_wait(input integer n);
+    integer t0;
+    begin
+      t0 = ftick;
+      while (ftick - t0 < n) @(posedge clk);
+    end
+  endtask
+
+  // ctl: the control word without its channel bits (RL in bits 5:4).
+  task f_control(input [5:0] ctl);
+    for (c = 0; c < 3; c = c + 1) write_pit(2'd3, {c[1:0], ctl});
+  endtask
+
+  task f_count(input [5:0] ctl, input [15:0] value);
+    for (c = 0; c < 3; c = c + 1) begin
+      if (ctl[4]) write_pit(c[1:0], value[7:0]);
+      if (ctl[5]) write_pit(c[1:0], value[15:8]);
+      @(negedge clk);
+      @(negedge clk);
+      f_edges[c] = 0;
+      f_last[c]  = ftick;
+    end
+  endtask
+
+  // Three halves after a count write: `first` is the half it starts, `second` the other.
+  task f_halves(input string name, input integer first, input integer second);
+    begin
+      f_wait(2 * first + second + 8);
+      for (c = 0; c < 3; c = c + 1) begin
+        if (f_edges[c] < 3 || f_width[c][0] < first - 2 || f_width[c][0] > first + 2 ||
+            f_width[c][1] != second || f_width[c][2] != first) begin
+          $display("FAIL: %s channel %0d: edges=%0d halves %0d,%0d,%0d want %0d,%0d,%0d", name, c,
+                   f_edges[c], f_width[c][0], f_width[c][1], f_width[c][2], first, second, first);
+          errors = errors + 1;
+        end
+      end
+    end
+  endtask
+
+  task f_fresh(input string name, input [5:0] ctl, input [15:0] value, input integer high,
+               input integer low);
+    begin
+      f_control(ctl);
+      f_count(ctl, value);
+      f_halves(name, high, low);
+    end
+  endtask
+
+  task f_rewrite(input string name, input [5:0] ctl, input integer gap);
+    begin
+      f_control(ctl);
+      f_count(ctl, 16'h0006);
+      f_wait(gap);
+      f_count(ctl, 16'h0001);
+      f_halves(name, 32768, 32768);
+    end
+  endtask
   // ==== CHECKS ====
 
   initial begin
@@ -78,8 +175,8 @@ module tb_pc9821_pit;
       @(posedge clk);
       if (dut.pit_tick) ticks = ticks + 1;
     end
-    if (ticks < 4915 || ticks > 4916) begin
-      $display("FAIL: PIT source ticks=%0d want 4915/4916", ticks);
+    if (ticks < SRC_LO || ticks > SRC_LO + 1) begin
+      $display("FAIL: PIT source ticks=%0d in 100000 clocks at %0d Hz, want %0d/%0d", ticks, CLK_HZ, SRC_LO, SRC_LO + 1);
       errors = errors + 1;
     end
 
@@ -295,6 +392,59 @@ module tb_pc9821_pit;
       $display("FAIL mode-0 post-TC count %04x then %04x (want 0xFFFF wrapping down)", v1, v2);
       errors = errors + 1;
     end
+
+    // A mode-3 count of 1: MAME pit8253.cpp load_count and NP2kai io/pit.c, both 65536.
+    f_fresh("count 1, LSB only", 6'h16, 16'h0001, 32768, 32768);
+    f_fresh("count 1, two bytes", 6'h36, 16'h0001, 32768, 32768);
+    f_fresh("count 1, two bytes, mode 7", 6'h3E, 16'h0001, 32768, 32768);
+    f_rewrite("count 1 over a running 6, two bytes", 6'h36, 20);
+    f_rewrite("count 1 over a running 6, LSB only", 6'h16, 23);
+    // BCD: the references agree only that 1 acts as 0 (MAME 10000 clocks, NP2kai 65536).
+    f_fresh("BCD count 0", 6'h37, 16'h0000, 32768, 32768);
+    f_fresh("BCD count 1", 6'h37, 16'h0001, 32768, 32768);
+
+    // Its read-back runs 65536 down by 2: even in both halves (QEMU hw/timer/i8254-pc98.c:100-103).
+    f_control(6'h36);
+    f_count(6'h36, 16'h0001);
+    f_wait(1000);
+    for (c = 0; c < 3; c = c + 1) begin
+      write_pit(2'd3, {c[1:0], 6'h00});
+      @(negedge clk);
+      addr = c[1:0]; cs = 1; rd = 1;
+      #1 lo = f_dout;
+      @(negedge clk);
+      #1 hi = f_dout;
+      @(negedge clk);
+      cs = 0; rd = 0;
+      if (lo[0] !== 1'b0 || {hi, lo} < 16'd63480 || {hi, lo} > 16'd63540) begin
+        $display("FAIL: count 1 read-back channel %0d: %0d after 1000 clocks, want about 63536, even",
+                 c, {hi, lo});
+        errors = errors + 1;
+      end
+    end
+
+    // A count of 1 taken in mode 2, then a mode-3 control word alone: NP2kai runs on at 65536, MAME stops.
+    f_control(6'h34);
+    f_count(6'h34, 16'h0001);
+    f_wait(8);
+    f_control(6'h36);
+    f_wait(8);
+    for (c = 0; c < 3; c = c + 1) f_edges[c] = 0;
+    f_wait(30000);
+    for (c = 0; c < 3; c = c + 1) begin
+      if (f_edges[c] != 0) begin
+        $display("FAIL: mode-2 count 1 then mode 3 channel %0d: %0d OUT edges in 30000 clocks", c, f_edges[c]);
+        errors = errors + 1;
+      end
+    end
+
+    f_fresh("count 2", 6'h36, 16'h0002, 1, 1);
+    f_fresh("count 3", 6'h36, 16'h0003, 2, 1);
+    f_fresh("count 8, LSB only", 6'h16, 16'h0008, 4, 4);
+    f_fresh("count 0100h, MSB only", 6'h26, 16'h0100, 128, 128);
+    f_fresh("count 0101h", 6'h36, 16'h0101, 129, 128);
+    f_fresh("count FFFFh", 6'h36, 16'hFFFF, 32768, 32767);
+    f_fresh("count 0", 6'h36, 16'h0000, 32768, 32768);
   // ==== VERDICT ====
 
     if (errors == 0) begin
@@ -305,7 +455,7 @@ module tb_pc9821_pit;
   end
 
   initial begin
-    #60_000_000;
+    #200_000_000;
     $fatal(1, "TB_PC9821_PIT: TIMEOUT");
   end
 

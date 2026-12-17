@@ -16,6 +16,13 @@
 //      stalls forever.
 //   3. An instruction request seen while a walk is already running is queued,
 //      not dropped - including a one-cycle pulse.
+//   4. An external invalidation (EADS#, `snoop_valid`) invalidates a cached
+//      line, and is ignored under CR0.CD=1/NW=1: the Intel486 cache operating
+//      modes give CD=1 NW=1 as "invalidations disabled" (Intel 64 and IA-32
+//      SDM Vol. 3A, Table 11-5 'Cache Operating Modes', the Intel486 row).
+//   5. After a walk, a fetch reads the line from memory: no CPU store made
+//      before the walk is merged into the refill (Intel486 PRM: INVD/WBINVD
+//      invalidate the internal cache).
 //
 // WHY IT EXISTS.  The platform may legally hold `cache_flush` as a level until
 // after `cache_flush_done`; INVD/WBINVD may become active in the cycle after
@@ -49,6 +56,10 @@ module tb_cache_flush;
 
   // Native whole-L1 flush
   reg         cache_flush = 1'b0;
+  reg         cache_cd = 1'b0;
+  reg         cache_nw = 1'b0;
+  reg  [31:0] snoop_addr = 32'h0;
+  reg         snoop_valid = 1'b0;
   reg         cache_flush_insn = 1'b0;
   wire        cache_flush_busy;
   wire        cache_flush_done;
@@ -77,6 +88,10 @@ module tb_cache_flush;
     .clk(clk),
     .reset_n(reset_n),
     .a20_enable(1'b1),
+    .cache_enable(1'b1),
+    .cache_cd(cache_cd),
+    .cache_nw(cache_nw),
+    .x87_off(1'b0),
     .win0_unmapped(1'b0),
     .ram_cache_top(32'hffff_ffff),
     .device_mmio_enable(1'b0),
@@ -84,8 +99,8 @@ module tb_cache_flush;
 
     .dcache_req_valid(req_valid),
     .dcache_req_phys_addr_raw(req_addr),
-    .dcache_req_preread_offset(12'h000),
-    .dcache_req_preread_priority(1'b0),
+    .dcache_req_preread_offset(req_addr[11:0]),
+    .dcache_req_preread_priority(req_valid),
     .dcache_req_write(req_write),
     .dcache_req_be(req_be),
     .dcache_req_wdata(req_wdata),
@@ -94,7 +109,6 @@ module tb_cache_flush;
     .dcache_req_is_inta(1'b0),
     .dcache_req_is_x87(1'b0),
     .dcache_req_is_vga_mem(1'b0),
-    .dcache_req_is_pcd(1'b0), .dcache_req_is_locked(1'b0), .dcache_stores_drained_out(), .cache_cd(1'b0), .cache_nw(1'b0), .bus_locked(1'b0),
     .dcache_req_accepted(req_accepted),
     .dcache_req_complete(req_complete),
     .dcache_read_complete(read_complete),
@@ -105,6 +119,8 @@ module tb_cache_flush;
     .fast_store_be(4'h0),
     .fast_store_wdata(32'h0),
     .fast_store_accepted(),
+    .dcache_wr_ready(),
+    .dcache_stores_drained(),
 
     .dcache_vipt_probe_valid(1'b0),
     .dcache_vipt_probe_offset(12'h000),
@@ -112,9 +128,13 @@ module tb_cache_flush;
     .dcache_vipt_probe_accepted(),
     .dcache_vipt_probe_direct_accepted(),
     .dcache_vipt_resolve_valid(1'b0),
-    .dcache_vipt_resolve_phys_addr_raw(32'h0), .dcache_vipt_resolve_tlb_phys_raw(32'h0), .dcache_vipt_resolve_alt_phys_raw(32'h0), .dcache_vipt_resolve_use_tlb(1'b0),
+    .dcache_vipt_resolve_phys_addr_raw(32'h0),
     .dcache_vipt_resolve_hit(),
     .dcache_vipt_resolve_data(),
+    .dcache_vipt_resolve_fill(1'b0),
+    .dcache_vipt_fill_start(),
+    .dcache_vipt_fill_resp_valid(),
+    .dcache_vipt_fill_resp_data(),
 
     .x87_req_selected(),
     .x87_req_accepted(1'b0),
@@ -123,13 +143,14 @@ module tb_cache_flush;
     .x87_rdata(32'h0),
 
     .icache_req_valid(icache_valid),
-    .icache_req_phys_addr_raw(icache_addr), .icache_req_is_pcd(1'b0), .icache_req_spec_ok(),
+    .icache_req_phys_addr_raw(icache_addr),
     .icache_req_accepted(icache_accepted),
     .icache_req_complete(icache_complete),
     .icache_rdata(icache_line),
+    .icache_resp_uncached(),
 
-    .snoop_addr(32'h0),
-    .snoop_valid(1'b0),
+    .snoop_addr(snoop_addr),
+    .snoop_valid(snoop_valid),
 
     .cache_flush(cache_flush),
     .cache_flush_insn(cache_flush_insn),
@@ -151,6 +172,32 @@ module tb_cache_flush;
     .line_resp_valid(line_resp_valid),
     .inta(inta)
   );
+
+  // Line responder for case 8 (off until `respond`): a line read is answered
+  // whole two cycles after acceptance with mem_word in every DWORD.
+  reg         respond = 1'b0;
+  reg  [31:0] mem_word = 32'h0;
+  integer     line_reads = 0;
+  reg   [1:0] resp_dly = 2'd0;
+  always @(posedge clk) begin
+    line_resp_valid <= 1'b0;
+    if (resp_dly != 2'd0) begin
+      resp_dly <= resp_dly - 2'd1;
+      if (resp_dly == 2'd1) begin
+        line_resp_valid <= 1'b1;
+        line_din <= {4{mem_word}};
+      end
+    end
+    if (respond && valid && ready && !write && line_read) begin
+      line_reads <= line_reads + 1;
+      resp_dly <= 2'd2;
+    end
+  end
+  // Narrow reads (an uncached access) are answered the next cycle.
+  always @(posedge clk) begin
+    resp_valid <= respond && valid && ready && !write && !line_read;
+    din <= mem_word;
+  end
 
   // Walk/done monitors.  busy rises once per walk; done is a one-cycle pulse.
   integer walks = 0;
@@ -215,6 +262,54 @@ module tb_cache_flush;
   task automatic settle(input integer n);
     begin
       repeat (n) @(negedge clk);
+    end
+  endtask
+
+  reg [31:0]  last_rdata = 32'h0;
+  reg [127:0] last_line = 128'h0;
+  // One D-cache read through the demand port; waits for its data.
+  task automatic do_read(input [31:0] a);
+    integer n;
+    begin
+      @(negedge clk);
+      req_addr = a; req_write = 1'b0; req_be = 4'hF; req_valid = 1'b1;
+      n = 0;
+      while (!req_accepted && n < 100) begin @(negedge clk); n = n + 1; end
+      @(negedge clk); req_valid = 1'b0;
+      n = 0;
+      while (!read_complete && n < 100) begin @(posedge clk); n = n + 1; end
+      last_rdata = rdata;
+      if (n >= 100) begin $display("FAIL read %h timed out", a); errors = errors + 1; end
+      settle(2);
+    end
+  endtask
+  // One D-cache write through the demand port.
+  task automatic do_write(input [31:0] a, input [31:0] d);
+    integer n;
+    begin
+      @(negedge clk);
+      req_addr = a; req_write = 1'b1; req_be = 4'hF; req_wdata = d; req_valid = 1'b1;
+      n = 0;
+      while (!req_accepted && n < 100) begin @(negedge clk); n = n + 1; end
+      @(negedge clk); req_valid = 1'b0; req_write = 1'b0;
+      if (n >= 100) begin $display("FAIL write %h timed out", a); errors = errors + 1; end
+      settle(8);
+    end
+  endtask
+  // One I-cache line fetch.
+  task automatic do_fetch(input [31:0] a);
+    integer n;
+    begin
+      @(negedge clk);
+      icache_addr = a; icache_valid = 1'b1;
+      n = 0;
+      while (!icache_accepted && n < 100) begin @(negedge clk); n = n + 1; end
+      @(negedge clk); icache_valid = 1'b0;
+      n = 0;
+      while (!icache_complete && n < 100) begin @(posedge clk); n = n + 1; end
+      last_line = icache_line;
+      if (n >= 100) begin $display("FAIL fetch %h timed out", a); errors = errors + 1; end
+      settle(2);
     end
   endtask
 
@@ -323,6 +418,81 @@ module tb_cache_flush;
     wait_dones(2, "queued platform pulse");
     settle(8);
     check(walks == 2 && dones == 2, "platform pulse during a walk was queued, not dropped");
+
+    // 8. The walk invalidates both L1s: a cached line is read again from the
+    //    bus after a flush (Intel486 PRM: INVD/WBINVD invalidate the internal
+    //    cache), and not before it.
+    $display("== the walk invalidates both caches ==");
+    reset_dut();
+    respond = 1'b1;
+    mem_word = 32'h1111_1111;
+    do_read(32'h0000_0800);
+    do_read(32'h0000_0800);
+    check(line_reads == 1, "a D-cache hit before the flush reads no line");
+    do_fetch(32'h0000_0900);
+    do_fetch(32'h0000_0900);
+    check(line_reads == 2, "an I-cache hit before the flush reads no line");
+    mem_word = 32'h2222_2222;
+    @(negedge clk); cache_flush = 1'b1;
+    @(negedge clk); cache_flush = 1'b0;
+    wait_dones(1, "invalidating walk");
+    settle(2);
+    do_read(32'h0000_0800);
+    check(line_reads == 3 && last_rdata == 32'h2222_2222,
+          "the flushed D-cache line is read again from the bus");
+    do_fetch(32'h0000_0900);
+    check(line_reads == 4 && last_line == {4{32'h2222_2222}},
+          "the flushed I-cache line is read again from the bus");
+    respond = 1'b0;
+
+    // 9. EADS#: a snoop of a cached line invalidates it (the next read goes to
+    //    the bus); under CD=1/NW=1 the same snoop is ignored and the valid
+    //    line still hits.
+    $display("== external invalidation, and none under CD=1/NW=1 ==");
+    reset_dut();
+    respond = 1'b1;
+    line_reads = 0;
+    mem_word = 32'h3333_3333;
+    do_read(32'h0000_0C00);
+    mem_word = 32'h4444_4444;
+    @(negedge clk); snoop_addr = 32'h0000_0C00; snoop_valid = 1'b1;
+    @(negedge clk); snoop_valid = 1'b0;
+    settle(4);
+    do_read(32'h0000_0C00);
+    check(line_reads == 2 && last_rdata == 32'h4444_4444,
+          "a snooped line is read again from the bus (NW=0)");
+    mem_word = 32'h5555_5555;
+    @(negedge clk); cache_cd = 1'b1; cache_nw = 1'b1;
+    settle(2);
+    @(negedge clk); snoop_addr = 32'h0000_0C00; snoop_valid = 1'b1;
+    @(negedge clk); snoop_valid = 1'b0;
+    settle(4);
+    do_read(32'h0000_0C00);
+    check(line_reads == 2 && last_rdata == 32'h4444_4444,
+          "CD=1/NW=1: the snoop is ignored and the line still hits");
+    @(negedge clk); cache_cd = 1'b0; cache_nw = 1'b0;
+    respond = 1'b0;
+
+    // 10. A CPU store to a line, then the line changes in memory with no
+    //     snoop (a bus master the platform does not snoop), then a walk: the
+    //     next fetch returns memory, not the store made before the walk.
+    $display("== no pre-walk store reaches a post-walk fetch ==");
+    reset_dut();
+    respond = 1'b1;
+    line_reads = 0;
+    mem_word = 32'h6666_6666;
+    do_fetch(32'h0000_0A00);
+    do_write(32'h0000_0A04, 32'h7777_7777);
+    mem_word = 32'h8888_8888;
+    @(negedge clk); cache_flush = 1'b1;
+    @(negedge clk); cache_flush = 1'b0;
+    wait_dones(1, "walk after the store");
+    settle(2);
+    do_fetch(32'h0000_0A00);
+    check(last_line == {4{32'h8888_8888}},
+          "the post-walk fetch returns memory, not the pre-walk store");
+    if (last_line != {4{32'h8888_8888}}) $display("     line=%032x", last_line);
+    respond = 1'b0;
 
     if (errors == 0) begin
       $display("TB_CACHE_FLUSH: PASS");

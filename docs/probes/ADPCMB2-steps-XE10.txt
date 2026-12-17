@@ -1,3 +1,4 @@
+NOTE: all 81 ENDSEG bio fields read 0000 (the IBM-PC tick word at 0040:006C, not a PC-98 counter): the slot length is checked against the ARTIC alone
 81 segments: the transcript matches the scripts
 
 ## BRDY (0x18C bit 3), from the logged reads; ticks are ARTIC (307200 Hz), one byte = 44.31 ticks = 144.2 us
@@ -10,7 +11,7 @@
       cons write, then flag reset: 48 steps (waited), 0 timed out; to BRDY 29-33 ticks, median 32; period 44.31 ticks (6933.0/s) over 47 intervals
       cons flag reset only: 48 steps (BRDY already set), 0 timed out; to BRDY 8-9 ticks, median 8; period 12.07 ticks (25458.8/s) over 47 intervals
       cons write only: 32 steps (BRDY already set), 0 timed out; to BRDY 8-9 ticks, median 8; period 12.08 ticks (25436.4/s) over 31 intervals
-      rule: level. START sets BRDY: yes; a data write clears it: no (first read clear after 0 of 6 single writes); the flag reset clears it: no (after 0 of 5 resets); set again by the take: yes (period 44.31 ticks = 144.2 us (6933.0 bytes/s), against 44.31); mask: hides
+      rule: pending. START sets BRDY: yes; a data write clears it: no (first read clear after 0 of 6 single writes); the flag reset clears it: no (after 0 of 5 resets); a write then the flag reset clears it: yes (after 2 of 4); set again by the take: yes (period 44.31 ticks = 144.2 us (6933.0 bytes/s), against 44.31); mask: hides
    SEG 4F-50:
       idle (START clear) after the set-up 08; flag reset: first read 08, BRDY back after 12 ticks; masked no BRDY, unmasked 08
       START: first read 28; flag reset in playback: first read 28, BRDY back after 12 ticks; masked no BRDY, unmasked 28; stopped (0x100 = 00) 0C, then a flag reset 08
@@ -20,15 +21,15 @@
       cons write, then flag reset: 48 steps (waited), 0 timed out; to BRDY 30-35 ticks, median 32; period 44.31 ticks (6932.4/s) over 47 intervals
       cons flag reset only: 48 steps (BRDY already set), 0 timed out; to BRDY 8-9 ticks, median 8; period 12.05 ticks (25495.6/s) over 47 intervals
       cons write only: 32 steps (BRDY already set), 0 timed out; to BRDY 8-9 ticks, median 8; period 12.04 ticks (25506.5/s) over 31 intervals
-      rule: level. START sets BRDY: yes; a data write clears it: no (first read clear after 0 of 6 single writes); the flag reset clears it: no (after 0 of 5 resets); set again by the take: yes (period 44.31 ticks = 144.3 us (6932.4 bytes/s), against 44.31); mask: hides
-   the BRDY rule: level
+      rule: pending. START sets BRDY: yes; a data write clears it: no (first read clear after 0 of 6 single writes); the flag reset clears it: no (after 0 of 5 resets); a write then the flag reset clears it: yes (after 2 of 4); set again by the take: yes (period 44.31 ticks = 144.3 us (6932.4 bytes/s), against 44.31); mask: hides
+   the BRDY rule: pending
 
 ## Timer A against the ARTIC (tcal)
    64 periods over 363059 ticks (intervals 5671-5674): one byte = 44.3187 ticks, 6931.61 bytes/s; the chip's clock against the ARTIC -249 ppm; TIMED used this period
 
 ## the feeds (each ADPCM line; pace = bytes/s between the first and last write, against 6933.3)
    BRDY          1 feeds, 37015.5-37015.5 bytes/s (fast); BRDY found set 11112 of 11113 writes; timed out/late 0; BUSY at the write 0; 0 stalled; polls/byte 14.5
-   TIMED         21 feeds, 6931.6-6931.6 bytes/s (paced); BRDY found set 233373 of 233373 writes; timed out/late 0; BUSY at the write 0; 0 stalled; polls/byte 1.0; lock 8-9 ticks (21 of 21)
+   TIMED         21 feeds, 6931.6-6931.6 bytes/s (paced); BRDY found set 233373 of 233373 writes; timed out/late 0; BUSY at the write 0; 0 stalled; polls/byte 1.0; lock 8-9 ticks (21 of 21); NO TAKE SEEN: 21 of 21 locks fired on the first poll (polls = bytes + 1), so the lock is the probe's own latency after the reset, not a BRDY a take set
    RESET-AFTER   21 feeds, 6932.4-6932.5 bytes/s (paced); BRDY found set 42 of 233373 writes; timed out/late 0; BUSY at the write 0; 0 stalled; polls/byte 16.8
    RESET-BEFORE  21 feeds, 13863.4-13863.7 bytes/s (fast); BRDY found set 116697 of 233373 writes; timed out/late 0; BUSY at the write 0; 0 stalled; polls/byte 6.8
 
@@ -160,7 +161,7 @@ byte          L        R    model    tol  n  margin    B1 FM       d     core
    the FM at 08 in this run: -15.599, -15.596, -15.597 dB (B1 FM -15.605)
 
 ## verdicts
-   the BRDY rule: level (the BRDY section)
+   the BRDY rule: pending (the BRDY section)
    BRDY feed: pace: fast (the feeds section)
    TIMED feed: pace: paced (the feeds section)
    RESET-AFTER feed: pace: paced (the feeds section)
@@ -175,4 +176,4 @@ byte          L        R    model    tol  n  margin    B1 FM       d     core
 ## the models
    latched: differs at rule, p3, t3
    ymfm: differs at rule, p0, p3, t0, t3
-   core: differs at p2, t0, t1, t2, t3, adlev, sel000
+   unfed: differs at rule, p2, t0, t1, t2, t3, adlev, sel000

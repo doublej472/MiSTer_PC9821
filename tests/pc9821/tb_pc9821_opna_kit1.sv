@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_OPNA_KIT1: the real Xe10's kit-1 OPNA rows hold on the core's 86-board glue, driven with the probes' own port sequences: READMAP, with 0xA460 bit 0 closed every base-bank select 0x00-0x2F and 0xFF read through 0x18A answers the machine's byte (0x00-0x0D 00, 0x0E/0x0F FF, 0x10-0x1F FF, 0x20-0x2F the select except 0x22 and 0x29 FF, 0xFF the chip ID 01; docs/probes/KIT1-XE10-YM29.TXT READMAP), RD29, 0x29 reads FF just before and just after each write of 1F, 03, 02, 01, 00 and 1F (`RD29 v29=.. pre=FF post=FF`), so a read-modify-write of 0x29 starts from FF as on the machine; STATUS3, with Timer B running (0x26 = 00, 0x27 = 2A) and its flag set, 0x110 <- 1F clears the flag in 0x188 and 0x18C at once and holds it clear for 100 ms while the timer keeps overflowing, and 0x110 <- 00 brings it back only at the next overflow (docs/probes/KIT1-XE10-OPNA.TXT `S3 A0 ... 018C=0A`, `B0 ... 018C=00`, `B1 0188=00 018C=00`, `C0 0188=00 018C=08`, `C1 0188=0A 018C=0A`; 0x188's bit 3 is the BRDY bit of the row before's 0x18C read, compared from A1 on). Kit 2's rows (docs/probes/KIT2-XE10-OPNA4.TXT, XE10T /OPNA4): RMAP_C, with the extension closed every select 0x30-0xFE echoes except 0xB4-0xB7, which read FF; RMAP_O, with it open every select 0x10-0xFE echoes (0x00-0x0D 00, 0x0E/0x0F FF, 0xFF 01); RD29_O, with it open 0x29 reads 29 just before and just after each write of 1F, 03, 02, 01, 00 and 1F (`RD29_O v29=.. pre=29 post=29`); S3A, the STATUS3 rows with Timer A running (NA = 0, 0x27 = 15): 0x110 <- 1F clears Timer A's flag in 0x188 and 0x18C at once and holds it clear for 100 ms, and 0x110 <- 00 brings it back only at the next overflow (`S3A_A0 st188=29 st18C=09`, `B0 st188=88 st18C=80`, `B1 00 00`, `C0 st188=80 st18C=88`, `C1 st188=09 st18C=09`; 0x188 compared without bits 7 and 5, and without bit 3 at A0, 0x18C without BUSY).
+// TB_PC9821_OPNA_KIT1: the real Xe10's kit-1 OPNA rows hold on the core's 86-board glue, driven with the probes' own port sequences: READMAP, with 0xA460 bit 0 closed every base-bank select 0x00-0x2F and 0xFF read through 0x18A answers the machine's byte (0x00-0x0D 00, 0x0E/0x0F FF, 0x10-0x1F FF, 0x20-0x2F the select except 0x22 and 0x29 FF, 0xFF the chip ID 01; docs/probes/KIT1-XE10-YM29.TXT READMAP), RD29, 0x29 reads FF just before and just after each write of 1F, 03, 02, 01, 00 and 1F (`RD29 v29=.. pre=FF post=FF`), so a read-modify-write of 0x29 starts from FF as on the machine; STATUS3, with Timer B running (0x26 = 00, 0x27 = 2A) and its flag set, 0x110 <- 1F clears the flag in 0x188 and 0x18C at once and holds it clear for 100 ms while the timer keeps overflowing, and 0x110 <- 00 brings it back only at the next overflow (docs/probes/KIT1-XE10-OPNA.TXT `S3 A0 ... 018C=0A`, `B0 ... 018C=00`, `B1 0188=00 018C=00`, `C0 0188=00 018C=08`, `C1 0188=0A 018C=0A`; 0x188's bit 3 is the BRDY bit of the row before's 0x18C read, compared from A1 on). Kit 2's rows (docs/probes/KIT2-XE10-OPNA4.TXT, XE10T /OPNA4): RMAP_C, with the extension closed every select 0x30-0xFE echoes except 0xB4-0xB7, which read FF; RMAP_O, with it open every select 0x10-0xFE echoes (0x00-0x0D 00, 0x0E/0x0F FF, 0xFF 01); RD29_O, with it open 0x29 reads 29 just before and just after each write of 1F, 03, 02, 01, 00 and 1F (`RD29_O v29=.. pre=29 post=29`); S3A, the STATUS3 rows with Timer A running (NA = 0, 0x27 = 15): 0x110 <- 1F clears Timer A's flag in 0x188 and 0x18C at once and holds it clear for 100 ms, and 0x110 <- 00 brings it back only at the next overflow (`S3A_A0 st188=29 st18C=09`, `B0 st188=88 st18C=80`, `B1 00 00`, `C0 st188=80 st18C=88`, `C1 st188=09 st18C=09`, run straight after RD29_O as the probe runs it; 0x188's bits 6:2 are those of the last byte read through 0x18A or 0x18C, A0's the 29 of RD29_O's last 0x18A read; both compared without BUSY).
 //
 // WHERE THE EXPECTED VALUES COME FROM: the real Xe10's kit-1 runs, never this core.
 //   * READMAP and RD29: docs/probes/KIT1-XE10-YM29.TXT (YM29 v3, tools/hwprobe/ym29/ym29.s
@@ -21,11 +21,12 @@
 //       A0 0188=0A 018C=0A   A1 (+100 ms) 0188=0A 018C=0A
 //       B0 (0x110 <- 1F) 0188=08 018C=00   B1 (+100 ms) 0188=00 018C=00
 //       C0 (0x110 <- 00) 0188=00 018C=08   C1 (+100 ms) 0188=0A 018C=0A
-//     0x188 bits 3:2 are the EOS and BRDY bits of the last 0x18C read made with the extension
-//     open (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT, tb_pc9821_opna_opnirq): A1-C1 carry the row
-//     before's 0x18C (A0 0A -> A1 0A, B0 00 -> B1 00, C0 08 -> C1 0A) and are compared whole;
-//     A0's comes from a read before the section, so its bit 3 is not compared. 0x18C is
-//     compared whole (bit 3 there is ADPCM-B BRDY, masked by 0x110 bit 3 and back at C0).
+//     0x188 bits 6:2 are those of the last byte read through 0x18A or 0x18C (docs/probes/
+//     KIT2-XE10-OPNA4.TXT RD29_O then S3A, docs/probes/XAUTO2-XE10-OPNIRQ1.TXT,
+//     tb_pc9821_opna_opnirq): A1-C1 carry the row before's 0x18C (A0 0A -> A1 0A, B0 00 -> B1
+//     00, C0 08 -> C1 0A) and are compared whole; A0's comes from a read before the section,
+//     so its bit 3 is not compared. 0x18C is compared whole (bit 3 there is ADPCM-B BRDY,
+//     masked by 0x110 bit 3 and back at C0). Here STATUS3 runs after S3A.
 //
 // ==== DUT ====
 
@@ -130,14 +131,12 @@ module tb_pc9821_opna_kit1;
 
   task automatic s3a_row(input [8*2-1:0] tag, input [7:0] m188, input [7:0] m18c);
     reg [7:0] s0, s1;
-    reg [7:0] m;
     begin
-      m = (tag == "A0") ? 8'h57 : 8'h5F;
       p_in(16'h0188, s0);
       p_in(16'h018C, s1);
       $display("  S3A %0s 0188=%02x 018C=%02x (machine %02x %02x)", tag, s0, s1, m188, m18c);
-      if ((s0 & m) !== (m188 & m))
-        fail({"S3A ", tag, ": 0x188 (bits 7 and 5 aside) is not the machine's"});
+      if ((s0 & 8'h7F) !== (m188 & 8'h7F))
+        fail({"S3A ", tag, ": 0x188 (BUSY aside) is not the machine's"});
       if ((s1 & 8'h7F) !== (m18c & 8'h7F))
         fail({"S3A ", tag, ": 0x18C (BUSY aside) is not the machine's"});
     end
@@ -215,26 +214,6 @@ module tb_pc9821_opna_kit1;
     end
 
     ext_put(8'h10, 8'h00);
-    opn_put(8'h26, 8'h00);
-    opn_put(8'h27, 8'h2A);
-    n = 0;
-    p_in(16'h0188, v);
-    while (!v[1] && n < 2_000_000) begin p_in(16'h0188, v); n = n + 1; end
-    if (!v[1]) fail("STATUS3: the Timer B flag never rose (the machine's `flag was observed set: Y`)");
-    s3_row("A0", 8'h0A, 8'h0A);
-    repeat (WAIT_100MS) @(posedge clk);
-    s3_row("A1", 8'h0A, 8'h0A);
-    ext_put(8'h10, 8'h1F);
-    s3_row("B0", 8'h08, 8'h00);
-    repeat (WAIT_100MS) @(posedge clk);
-    s3_row("B1", 8'h00, 8'h00);
-    ext_put(8'h10, 8'h00);
-    s3_row("C0", 8'h00, 8'h08);
-    repeat (WAIT_100MS) @(posedge clk);
-    s3_row("C1", 8'h0A, 8'h0A);
-    opn_put(8'h27, 8'h30);
-
-    ext_put(8'h10, 8'h00);
     opn_put(8'h24, 8'h00);
     opn_put(8'h25, 8'h00);
     opn_put(8'h27, 8'h15);
@@ -253,6 +232,26 @@ module tb_pc9821_opna_kit1;
     s3a_row("C0", 8'h80, 8'h88);
     repeat (WAIT_100MS) @(posedge clk);
     s3a_row("C1", 8'h09, 8'h09);
+    opn_put(8'h27, 8'h30);
+
+    ext_put(8'h10, 8'h00);
+    opn_put(8'h26, 8'h00);
+    opn_put(8'h27, 8'h2A);
+    n = 0;
+    p_in(16'h0188, v);
+    while (!v[1] && n < 2_000_000) begin p_in(16'h0188, v); n = n + 1; end
+    if (!v[1]) fail("STATUS3: the Timer B flag never rose (the machine's `flag was observed set: Y`)");
+    s3_row("A0", 8'h0A, 8'h0A);
+    repeat (WAIT_100MS) @(posedge clk);
+    s3_row("A1", 8'h0A, 8'h0A);
+    ext_put(8'h10, 8'h1F);
+    s3_row("B0", 8'h08, 8'h00);
+    repeat (WAIT_100MS) @(posedge clk);
+    s3_row("B1", 8'h00, 8'h00);
+    ext_put(8'h10, 8'h00);
+    s3_row("C0", 8'h00, 8'h08);
+    repeat (WAIT_100MS) @(posedge clk);
+    s3_row("C1", 8'h0A, 8'h0A);
     opn_put(8'h27, 8'h30);
 
     // ==== VERDICT ====

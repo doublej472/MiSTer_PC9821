@@ -28,9 +28,11 @@ set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/interrupts/pc9821_irq_
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_osd.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_aspect.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_video_cleaner.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_line_doubler.sv
-set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_video_out.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_vclk_pkg.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_hdmi_ce.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_line_doubler.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_interlacer.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_video_out.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_dot_ce.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_vpll_ctl.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/video/pc9821_video_mon.sv
@@ -42,8 +44,10 @@ set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_cpu_reset_
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_reset_tree.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_reset_align.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_raster_reseed.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_cpu_throttle.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_cpu_clk.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_cpu_bus_bridge.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_cpu_dbg_adapter.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_disk_change_reset.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_mount_eject.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_disk_led.sv
@@ -101,16 +105,18 @@ set_global_assignment -name VERILOG_FILE src/common/uart_tx_V2.v
 
 set_global_assignment -name VERILOG_FILE src/soc/cdda.v
 
-# The N-channel audio volume attenuator. It was the framework's `sb_volume`, extracted
-# and renamed: the PC-9821 has no Sound Blaster, and only the name was ever SB.
 # The PC-9801-86 board's join: the YM2608 and 86-PCM outputs, registered, summed wide.
-set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_snd86_join.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_snd86_analog.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_mt32pi_link.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_adpcmb_ram.sv
+# The N-channel audio volume attenuator.
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_sample_cdc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_audio_volume.sv
 # The CLK_AUDIO mix: the OSD Audio page's per-source levels and their crossing, the volume
 # stage, the wide sum and the one clamp.
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_audio_mix.sv
+# CD-DA and MT32-Pi reconstruction ahead of the mix.
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_audio_interp.sv
 # The 48 kHz output stage: the CIC decimator, the FIR MAC engine and the top that presents
 # one sample per 512 CLK_AUDIO cycles.
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_audio_cic4.sv
@@ -118,11 +124,10 @@ set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_audio_fir
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/audio/pc9821_audio_out.sv
 
 # PC-9801-86 sound: the vendored YM2608 (OPNA) and this core's glue. The
-# vendored sources keep their own licences; see src/opna/LICENSE-SCOPE.md.
+# vendored sources keep their own licences; see docs/dev/opna-vendoring.md.
 set_global_assignment -name QIP_FILE src/opna/opna.qip
 
 # PC-9801-86 sound: the 86-PCM block, the card's other device (our own RTL).
 set_global_assignment -name SYSTEMVERILOG_FILE src/pcm86/pc9821_pcm86.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pcm86/pc9821_pcm86_buf.sv
-
-# PC-98 dot-clock PLL (separate from the framework's main PLL).
+set_global_assignment -name SYSTEMVERILOG_FILE src/pcm86/pc9821_pcm86_dac.sv

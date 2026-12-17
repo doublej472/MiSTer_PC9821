@@ -12,20 +12,24 @@ usage: census.py table    ENDS_RPT...        per fit: per cone worst slack, gap 
 A parsed report is cached beside it (ENDS_RPT.pkl), keyed on the report's mtime and on
 pathchain.py's own text, so a parser change re-parses instead of serving old fields.
 
-Cones (docs/timing.md describes them): C1-C7 are the CPU and platform cones of the earlier
-split-clock path study; the families added since then:
-  SP  the speculative-fetch attribute check (pf_spec_attr_ok / pf_spec_* -> icache request)
+Cones (docs/dev/timing.md describes them). The CPU's, by the six-stage core's instances (z486.sv):
+  VT  the VIPT sidecar TLB M10K (paging_tlb vipt_tlb_w*) and the paths through its read
+  F   fetch and branch prediction (z486_btb_pf prefetch_inst: the prefetch queue, BTB, RSB)
+  D1  decode and the dispatch/microcode ROMs (z486_decoder decoder_inst, z486_roms roms_inst)
+  MMU the memory arbiter, TLB and walker (z486_mmu_arb mmu_inst)
+  L1  the L1 caches (cache_unit dcache_inst, icache_inst)
+  EU2, EU3, PM  the multiply/divide sidecar, the x87 unit, the protected-mode unit
+  other CPU  z486.sv's own AG/M/E/W datapath
+The platform's:
   S2  the SDRAM controller on clk_sys (sdram:ctrl - gk_wmap, rc_*_buf, a[], dq_out, the arbiter)
-  TB  the throttle bridge and gate (pc9821_cpu_bus_bridge u_cpu_bridge, cpu_throttle, cpu_clk)
+  TB  the throttle bridge and gate (pc9821_cpu_bus_bridge u_cpu_bridge, pc9821_cpu_throttle, cpu_clk)
   CD  the ATAPI drive (pc9821_atapi)
-  C4x the load-op result forwarded into the EX view (the C4 path at the overclocks: flag forward -> Add10 -> gpr_merge.ex_value -> ALU/shifter), named now
-  D2  the VIPT TLB M10K -> vipt_hit -> vipt_load_ex_hit -> i_issue -> seg_cmd_target tier
-  D2s the issue/stall decision (pb_issue, d2_ea_split_wait, pend_write_mask) into the segment unit
-      (the residual CPU tier, its own rows)
   R1  ext_addr_r -> memory map -> mem_valid -> z_ready -> the CPU's fill/response (a round trip)
   V1  the CRTC raster from the guest's SYNC block (v_sync -> HACTIVE/htotal adders -> HS/VS flops)
   FD  the FDD media seek-offset arithmetic (rq_c -> seek_off -> img_left/foff)
-  C7b the GVRAM arbiter / GRCG endpoints that are not the M10K itself (lane_live, gstate, ...)
+  SB  the ADPCM-B RAM engine (pc9821_adpcmb_ram spb_ram), from the OPNA write queue's M10K
+  C5, C6, C7, C7b  the PEGC store buffer, the GDC line base, the GVRAM M10K, the GVRAM arbiter /
+      GRCG endpoints that are not the M10K itself (lane_live, gstate, ...)
   P0  (a LABEL, not a cone) the path starts at bus_unit ext_addr_r and crosses the memory map
 S2/TB/CD take their own ENDPOINTS first (ENDPOINT_FIRST); otherwise the first match wins, in
 the order below.
@@ -35,14 +39,6 @@ sys.path.insert(0, __file__.rsplit('/', 1)[0])
 import pathchain as pc
 
 CONES = [
-    ('C1 limit/seg_fault->req', r'seg_unit\|(size_fault|seg_fault)'),
-    ('C2 fetch_limit_rem->prefetch', r'prefetch_inst\|(k1q_avail|LessThan0)|fetch_limit_rem|WideOr113'),
-    ('C3 shifter size->GPR read', r'shifter_inst\|(use_captured_source|data_size)'),
-    ('SP spec-fetch attr check', r'pf_spec|fast_pf_candidate|icache_req_spec_ok'),
-    ('C4 flag/EA/ALU forward', r'eflags_fwd|gpr_merge\|(ea_value|pv3)|address_unit_inst\|ea_add'),
-    ('C4x EX-view load-op forward', r'gpr_merge\|ex_value|load_wb_alu_result'),
-    ('D2 VIPT hit/issue -> seg', r'vipt_hit|vipt_load_ex_hit|vipt_tlb'),
-    ('D2s issue/stall decision', r'pb_issue|d2_ea_split_wait|i_issue|pend_write_mask'),
     ('C7 GVRAM M10K (mem0-3)', r'mem[0-3]_rtl'),
     ('C5 PEGC storebuf', r'u_storebuf'),
     ('R1 map -> z_ready -> CPU fill', r'z_ready'),
@@ -53,16 +49,24 @@ CONES = [
     ('C6 GDC line base', r'u_gdc2'),
     ('V1 CRTC SYNC-block raster -> HS/VS', r'u_crtc'),
     ('FD FDD media seek offset', r'fdd_media'),
-    ('ucode ROM / decoder', r'microcode_rom|decoder_inst'),
+    ('SB ADPCM-B RAM', r'spb_ram'),
+    ('VT VIPT sidecar TLB M10K', r'vipt_tlb'),
+    ('F fetch/branch prediction', r'prefetch_inst'),
+    ('D1 decode/dispatch ROMs', r'decoder_inst|roms_inst'),
+    ('MMU arbiter/TLB/walker', r'mmu_inst'),
+    ('L1 caches', r'dcache_inst|icache_inst'),
+    ('EU2 mul/div sidecar', r'eu2_inst'),
+    ('EU3 x87', r'z486_eu3_x87'),
+    ('PM protected mode', r'prot_pm_inst'),
     ('other CPU', r'z486:cpu|cpu\|'),
     ('other platform', r'.'),
 ]
 GROUP_ORDER = ['C5 PEGC storebuf', 'C7 GVRAM M10K (mem0-3)', 'C7b GVRAM arb/GRCG', 'R1 map -> z_ready -> CPU fill', 'V1 CRTC SYNC-block raster -> HS/VS',
-               'FD FDD media seek offset', 'S2 SDRAM ctrl (clk_sys)',
-               'C4 flag/EA/ALU forward', 'C4x EX-view load-op forward', 'D2 VIPT hit/issue -> seg',
-               'D2s issue/stall decision', 'C1 limit/seg_fault->req', 'C3 shifter size->GPR read',
-               'C2 fetch_limit_rem->prefetch', 'SP spec-fetch attr check', 'TB throttle bridge/gate',
-               'C6 GDC line base', 'ucode ROM / decoder', 'CD ATAPI', 'other platform', 'other CPU']
+               'FD FDD media seek offset', 'S2 SDRAM ctrl (clk_sys)', 'TB throttle bridge/gate',
+               'C6 GDC line base', 'CD ATAPI', 'SB ADPCM-B RAM',
+               'VT VIPT sidecar TLB M10K', 'F fetch/branch prediction', 'D1 decode/dispatch ROMs',
+               'MMU arbiter/TLB/walker', 'L1 caches', 'EU2 mul/div sidecar', 'EU3 x87',
+               'PM protected mode', 'other platform', 'other CPU']
 
 
 def text(p):

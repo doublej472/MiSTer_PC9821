@@ -18,7 +18,9 @@
  *            copy); the machine's same-page read + write is 677 ns (docs/probes/EGCP.TXT)
  * Write-side rows (X GVST EGC, K4.6), with the display as found: planes B, R, G, E bytes
  * 0x0F00-0x0F0F set to p*40+i, one store under the EGC, the 16 bytes of each plane read back
- * with the EGC off. ROP F0 with the CPU feeding the shifter (ope 0CF0): word at +4 and +5,
+ * with the EGC off. Only planes B, R, G (0-2) are measured when the as-found mode is 8 colours
+ * (STATE q04=00): plane E (0xE0000) is then unmapped and reads FF (p3=FF..FF), so neither the
+ * fill, the store nor the pattern register's plane 3 is seen there. ROP F0 with the CPU feeding the shifter (ope 0CF0): word at +4 and +5,
  * dword at +4..+7, byte at +5; the same word stores with sft bit 12 (descending); the pattern
  * feed (ope 1000) with fgbg bits 14:13 = 00, 01, 10, 11 (FG 9, BG 6); FG 0C and MASK 00FF
  * written while 14:13 = 11 (G11M) and FG 0C while 00 (G00F), then a store with 10. NP2kai

@@ -263,11 +263,15 @@ module tb_pc9821_rom_windows;
     top_bank = 4'd4;
     check_dword(32'h000F_8000, 32'hE9902EEB, "bank 4 (0x043F=0xE8) = the ITF image",
                 "bios/xe10/BANK4.BIN[0]; FW BANK3@0x209B writes 0xE8 to reach it");
+    check_dword(32'h000F_FFFC, 32'h0000D5B5, "bank 4 (0x043F=0xE8) window end",
+                "bios/xe10/BANK4.BIN[0x7FFC]");
     top_bank = 4'd9;
     check_dword(32'h000F_8000, 32'h8B066CA1, "bank 9 (BIOS top, 0x043D) first",
                 "bios/xe10/BANK7.BIN[0] = A1, also SHADOW.TXT:149");
     check_dword(32'h000F_8004, 32'h04A0BADD, "bank 9 (BIOS top) first+4",
                 "bios/xe10/BANK7.BIN[4]");
+    check_dword(32'h000F_FFFC, 32'h51B40000, "bank 9 (BIOS top) window end",
+                "bios/xe10/BANK7.BIN[0x7FFC]");
     top_bank = 4'd7;
     check_dword(32'h000F_8000, 32'h8B066CA1, "bank 7 (0x043F=0xEE) = the BIOS top",
                 "bios/xe10/BANK7.BIN[0]");
@@ -294,10 +298,12 @@ module tb_pc9821_rom_windows;
     check_dword(32'h000F_8000, 32'hCB9090CB, "bank 3 (0x043F=0xE6) first",
                 "bios/xe10/BANK3.BIN[0]; FW BANK4@0x253E writes 0xE6 and calls FA00:0000");
     check_dword(32'h000F_FFF8, 32'hFFFFFFFF, "bank 3 last",
-                "bios/xe10/BANK3.BIN[0x1FF8] - not BANK0's");
+                "bios/xe10/BANK3.BIN[0x7FF8] - not BANK0's");
     top_bank = 4'd5;
     check_dword(32'h000F_8000, 32'h29EB22EB, "bank 5 (0x043F=0xEA) first",
                 "bios/xe10/BANK5.BIN[0] = the same bytes 0xE8000 shows");
+    check_dword(32'h000F_FFFC, 32'h3BC801F8, "bank 5 window end",
+                "bios/xe10/BANK5.BIN[0x7FFC]");
     top_bank = 4'd6;
     check_dword(32'h000F_8000, 32'h77186606, "bank 6 (0x043F=0xEC) first",
                 "bios/xe10/BANK6.BIN[0] = the same bytes 0xF0000 shows");

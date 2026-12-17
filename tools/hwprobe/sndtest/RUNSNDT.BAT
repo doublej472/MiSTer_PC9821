@@ -18,7 +18,7 @@ REM  The program's first sound is the double-beep start marker
 REM  (SEG 00, 2971 Hz, two 100 ms beeps with a 150 ms gap) -
 REM  that is the recording's t0, and every later segment's
 REM  offset is in SNDTEST.TXT (and checked by
-REM  tools/sndtest_check.py).
+REM  tools/debug/sndtest_check.py).
 REM
 REM  RECORD RAW / UN-NORMALIZED at the machine's own volume, WAV,
 REM  and do not apply gain or normalization afterwards: the whole
@@ -26,7 +26,8 @@ REM  point is absolute level.
 REM  Total run ~2 minutes, 52 segments, each bracketed by 0.5 s
 REM  of silence.
 REM
-REM  SAFETY: no disk access, no DMA. It writes only the base-bank
+REM  SAFETY: no DMA, no disk call of its own (DOS writes
+REM  SNDTEST.TXT to disk as it fills). It writes only the base-bank
 REM  OPNA ports 0x188/0x18A (SSG/rhythm/FM registers), the
 REM  8259 slave IMR, which RESTORE replays, and from SEG 2E the
 REM  -86 PCM ports 0xA466-0xA46C (stopped and reset after each

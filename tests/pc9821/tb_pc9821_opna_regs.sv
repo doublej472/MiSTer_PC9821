@@ -126,12 +126,11 @@ module tb_pc9821_opna_regs;
     repeat (2000) @(posedge clk);
 
     // NP2kai's opna_reset seeds the register file: reg[0x07] = 0xbf,
-    // reg[0x0e] = 0xff, reg[0x0f] = 0xff, everything else 0 (sound/opna.c:135-140).
-    // at register 7: probe OPNAPRO selects it and reads 0x00
-    // (docs/probes/OPNA.TXT section CHIPID: `0x18A with 0x188=07 (SSG register 7;
-    // answer and not open bus. The die-shot LLE is with the machine here: an SSG
-    // read returns the register itself (fmopna_impl.c:2232-2235) and that
-    // Register 0x0F (0xff) and 0x00 (0x00) keep NP2kai's seeds; 0x0E is answered
+    // reg[0x0e] = 0xff, reg[0x0f] = 0xff, everything else 0 (sound/opna.c:133-140).
+    // The machine reads 0x00 at register 7 (docs/probes/OPNA.TXT:16, CHIPID:
+    // `0x18A with 0x188=07 (SSG register 7; the references' reset seed is BF): 00`), and the
+    // die-shot LLE agrees that an SSG read returns the register itself (fmopna_impl.c:2232-2235).
+    // Registers 0x0F (0xff) and 0x00 (0x00) keep NP2kai's seeds.
     read_reg(8'h00, rb);
     if (rb !== 8'h00) fail("the fresh SSG shadow at register 0x00 is not 0x00");
     read_reg(8'h07, rb);
@@ -140,19 +139,20 @@ module tb_pc9821_opna_regs;
     if (rb !== 8'hFF) fail("the fresh SSG shadow at register 0x0F is not the reference's 0xFF");
 
     // ---- 1b. NP2kai's third SSG shadow seed: register 0x0E = 0xff ---------
-    // opna_reset (sound/opna.c:136-139) seeds reg[0x07], reg[0x0E] AND reg[0x0F].
+    // opna_reset (sound/opna.c:137-139) seeds reg[0x07], reg[0x0E] AND reg[0x0F].
     if (dut.ssg_reg[14] !== 8'hFF)
       fail("the SSG shadow's register 0x0E is not the reference's reset 0xFF (opna_reset, sound/opna.c:137)");
 
-    // SSG" means. From NP2kai's 0xbf seed the write-back is 0xbf and all six
-    // outcome as corruption; the machine capture (OPNA.TXT CHIPID) shows it is
+    // master.lib's js_start read-modify-write of register 7 (js_start.asm:67-72): from the
+    // machine's 0x00 (OPNA.TXT CHIPID) it writes back 0x80; from NP2kai's 0xbf seed it would
+    // write back 0xbf.
     read_reg(8'h07, rb);
     sound_o(8'h07, (rb & 8'h3F) | 8'h80);
     read_reg(8'h07, rb);
     if (rb !== 8'h80) fail("js_start's reg-7 read-modify-write result is not the machine's 0x80 (OPNA.TXT CHIPID + js_start.asm)");
 
-    // fmboard_getjoy (sound/fmboard.c:57-95) reads the stick only while
-    // 0xc0 on the measured machine, so the all-released byte is 0xFF either way.
+    // NP2kai fmboard_getjoy (sound/fmboard.c:57-95) reads the stick only while SSG register
+    // 0x0F bit 6 is clear.
     joystick = 6'b111110;                    // up held: NP2kai 0x3e | 0xc0
     // Nothing has written SSG register 0x0F yet, so it still holds its reset byte
     // 0xff (bit 6 set) and the stick is masked out, as NP2kai masks it.
@@ -169,9 +169,10 @@ module tb_pc9821_opna_regs;
     read_reg(8'hFF, rb);
     if (rb !== 8'h01) fail("register 0xFF did not answer the -86 chip ID 0x01");
 
-    // (docs/probes/KIT1-XE10-YM29.TXT READMAP `r10= FF FF FF FF FF FF FF FF FF FF FF FF FF
-    // `ext=0 ... r10=FF`), which outranks NP2kai's s.data. 0x20 and 0x23 (no YM2608
-    // function) keep the NP2kai echo of a data write (the machine's READMAP reads them
+    // The rhythm bank 0x10-0x1F reads FF with the extension closed on the machine
+    // (docs/probes/KIT1-XE10-YM29.TXT:7 `r10= FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF FF`;
+    // docs/probes/XE10T-XE10-OPNA2.TXT:28 `r10=FF`), which outranks NP2kai's s.data. 0x20 and
+    // 0x23 keep the NP2kai echo of a data write.
     write_port(16'h0188, 8'h10);
     write_port(16'h018A, 8'h01);
     read_port(16'h018A, rb);
@@ -258,6 +259,10 @@ module tb_pc9821_opna_regs;
     stop_and_clear;
 
     stop_and_clear;
+    // The Xe10's 0x188 bits 6:2 are those of the last byte read through 0x18A/0x18C/0x18E
+    // (docs/probes/KIT2-XE10-OPNA4.TXT `RD29_O ... post=29` then `S3A_A0 seen=1 st188=29`), so a
+    // 0x18A read of 0x00 comes first: the chip itself adds nothing there.
+    read_reg(8'h00, rb);
     read_port(16'h0188, rb);
     if (rb[6:2] !== 5'b00000) fail("the 0x188 status has a live bit outside BUSY and the two timer flags");
 

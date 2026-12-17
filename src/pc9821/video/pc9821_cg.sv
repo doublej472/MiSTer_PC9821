@@ -78,7 +78,7 @@ module pc9821_cg (
   // ver0.78 test: unmasked low byte on the port (cgrom.c:197), masked low7 in the window's two-byte branch (:27); the window's one-byte branch is ANK for every low byte (:21-25).
   wire        cg_v078_p   = (cg_code[7:0] >= 8'h09) && (cg_code[7:0] < 8'h0C);
   wire        cg_ver078   = (cg_lo7 >= 7'h09) && (cg_lo7 < 7'h0c);
-  // Two-byte ver0.78 with the half bit set returns 0 (cgrom.c:198-207). The one-byte codes 0x09-0x0B read their ANK glyph on the Xe10 (docs/probes/XE10CG3-XE10-CG.TXT:731 `CGX 0009 P20=0461 P00=0461 W20E=6A4B W20O=0461`), where NP2kai reads a zeroed fontrom slot (font/font.c:145-151).
+  // Two-byte ver0.78 with the half bit set returns 0 (cgrom.c:198-207). The one-byte codes 0x09-0x0B read their ANK glyph on the Xe10 (docs/probes/XE10CG3-XE10-CG-USERCG.TXT:729 `CGX 0009 P20=0461 P00=0461 W20E=6A4B W20O=0461`), where NP2kai reads a zeroed fontrom slot (font/font.c:145-151).
   wire        cg_p_blank  = cg_v078_p && cg_lr;
   wire        cg_p_ank    = !cg_two_byte;
   wire        cg_jis      = cg_two_byte && !cg_gaiji;
@@ -141,7 +141,7 @@ module pc9821_cg (
   /* verilator lint_on WIDTHEXPAND */
   /* verilator lint_on WIDTHTRUNC */
 
-  // A block past the FONT.ROM copy (tools/pack_layout.py FONT_SIZE = 0x46800: rows 0x5D-0x7F) reads 0x00, NP2kai's zeroed fontrom (font/font.c `ZeroMemory(fontrom, FONTMEMORYSIZE)`, rows loaded to 0x5C); the Xe10's reads there change between boots (docs/cg.md).
+  // A block past the FONT.ROM copy (tools/images/pack_layout.py FONT_SIZE = 0x46800: rows 0x5D-0x7F) reads 0x00, NP2kai's zeroed fontrom (font/font.c `ZeroMemory(fontrom, FONTMEMORYSIZE)`, rows loaded to 0x5C); the Xe10's reads there change between boots (docs/dev/cg.md).
   localparam [18:0] FONT_ROM_BYTES = 19'h46800;
   wire fnt_past_rom = (fnt_base_r >= FONT_ROM_BYTES);
   wire fnt_start = !fnt_act && (cg_jis_base != fnt_base_r) && cg_jis;
@@ -466,7 +466,7 @@ module pc9821_cg (
 
   // NP2kai cgwindowset reads one shared dummy page for unused low pages (cgrom.c:18, :33-36); the Xe10 differs per class and row:
   // gaiji 0x8F (docs/probes/VRAM.TXT, KIT1-XE10-CG0-USERCG.TXT:518), ANK 0xFF (:533), rows 0x58/0x5D-0x5F 0x8F and other wide rows 0xFF
-  // (KIT2-XE10-CG2-USERCG.TXT:758-822, XE10CG3-XE10-CG.TXT:908-1292). Per-row table: docs/cg.md.
+  // (KIT2-XE10-CG2-USERCG.TXT:758-822, XE10CG3-XE10-CG-USERCG.TXT:906-1290). Per-row table: docs/dev/cg.md.
   localparam [7:0] CG_LOW_DUMMY = 8'h8F;
   localparam [7:0] CG_LOW_FF    = 8'hFF;
   wire       cg_wide_ff = ((cg_lo7 >= 7'h0C) && (cg_lo7 < 7'h10)) ||

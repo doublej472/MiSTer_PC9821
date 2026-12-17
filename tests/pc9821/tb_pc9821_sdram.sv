@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The SDRAM controller honours its own stated timing and its consumers' handshake: a request is accepted with a one-cycle ready pulse, a read's data arrives several cycles later and never in the accept cycle, the response count equals the burst count, a partial-byte write preserves the other bytes through the read-modify-write path the DQM-less MiSTer module requires, and the 32/64/128 MB geometry decode moves the bank bits as documented. THE TWO-WORD WRITE BELONGS TO PORT 0: a burst_cnt == 2 write on requester 1 stores exactly one dword and leaves the word at addr+4 untouched, because only port 0 has an upper payload word (din0_hi).
+// The SDRAM controller honours its own stated timing and its consumers' handshake: a request is accepted with a one-cycle ready pulse, a read's data arrives several cycles later and never in the accept cycle, the response count equals the burst count, a partial-byte write preserves the other bytes through the read-modify-write path the DQM-less MiSTer module requires, and the 32/64/128 MB geometry decode keeps addresses that differ in one bit apart (no aliasing; the bank-pin positions themselves are reported, not asserted). THE TWO-WORD WRITE BELONGS TO PORT 0: a burst_cnt == 2 write on requester 1 stores exactly one dword and leaves the word at addr+4 untouched, because only port 0 has an upper payload word (din0_hi).
 
 module tb_pc9821_sdram;
   localparam integer FREQ = 50_000_000;
@@ -58,7 +58,6 @@ module tb_pc9821_sdram;
       .SDRAM_CKE(CKE)
   );
 
-  // = 1: ns_to_cycles(18) = 1 and ns_to_cycles(12) = 1), sourced from the JEDEC minima.
   sdram_chip_model #(.CAS(CAS), .T_RP(1), .T_WR(1), .REFRESH_INTERVAL(REFRESH_GAP_MAX),
                    .FREQ_HZ(FREQ), .GRADE(6)) chip (
       .clk(clk), .DQ(DQ), .A(SDRAM_A), .BA(SDRAM_BA),
@@ -159,7 +158,6 @@ module tb_pc9821_sdram;
     end
   endtask
 
-  // Like watched_read, but captures EACH response's word in arrival order. The count and
   task automatic watched_read4(input [26:0] a, output integer responses,
                                output [31:0] w0, output [31:0] w1,
                                output [31:0] w2, output [31:0] w3, output bit done);

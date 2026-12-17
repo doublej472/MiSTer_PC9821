@@ -7,28 +7,28 @@
  * 326 698-326 700 ARTIC ticks per 60 frames and the core 326 672-326 675 (its model
  * is 326 674.0: 848 x 440 dots at 400/19 MHz). Every number in that comparison
  * comes from one counter, so the ~77 ppm between the two machines cannot say
- * whether the frame or the ARTIC crystal differs. (A 2026-10-17 card report of
- * 326 872-326 875, a "~600 ppm long" frame, was the screenshot font's 6 read as an
- * 8; the screenshots themselves read 326 672-326 675.) This probe times the SAME
- * frames against a second, independent device counter in the same run:
+ * whether the frame or the ARTIC crystal differs. This probe times the SAME frames
+ * against PIT channel 0 as well. THE PIT IS NOT AN INDEPENDENT REFERENCE ON THE
+ * Xe10: every run of both Xe10 captures reads pit 2613585-2613588 against
+ * pit_expected 2613584 = artic x 8 (docs/probes/XAUTO-XE10-CRT24K.TXT,
+ * XAUTO2-XE10-CRT24K.TXT), 0.4-1.5 ppm, inside one ARTIC tick (3 ppm of 326 698);
+ * 307 200 x 8 = 2 457 600, so both are divided from one oscillator.
+ * The PIT row is therefore a same-oscillator consistency check, and the frame's
+ * absolute rate still wants a reference on another crystal:
  *
  *   ARTIC   0x5C low word / 0x5F high byte, the free-running 307 200 Hz tick.
  *   PIT     channel 0, latched through 0x77 <- 00 and read at 0x71 (two bytes).
- *           The BIOS programs it to 100 Hz; the 8253/71054 input is 2.4576 MHz
- *           with the documented 0x6000 divisor, or 1.9968 MHz with 0x4E00 when
- *           the BIOS work-area 0x0501 bit-7 strap selects the other oscillator.
- *           The READ element has more than one convention in the field:
- *             - the Xe10 counts ONCE per oscillator clock (8 raw counts per
- *               ARTIC tick), range 0..0x6000;
- *             - a standard 8253 mode-3 element counts 2*count, range
- *               0..0xC000 (the core's pc9821_pit models this);
- *             - this core's profile-0 image reads a FREE-RUNNING 16-bit
- *               counter (top 0xFFF7, wraps through 0), range 0..0x10000.
+ *           Its input is 2.4576 MHz, or 1.9968 MHz when the BIOS work-area 0x0501
+ *           bit-7 strap selects the other oscillator. At the Xe10's DOS prompt it
+ *           reads a FREE-RUNNING 16-bit counter, once per input clock
+ *           (measured_top FFE9/FFFD, mod 65536, ratio ~7.90: the two Xe10
+ *           captures above). The probe also detects a reload divisor 0x6000/0x4E00
+ *           and an element that ranges to twice the divisor (0xC000/0x9C00); a
+ *           standard 8253's mode 3 reads n..0 at double speed in each half period
+ *           (MAME pit8253.cpp, the mode-3 phase table), so its range is 0..n.
  *           The probe MEASURES which: the largest coherent latched word over
  *           30 ms names the modulus, and a 1 ms element/ARTIC ratio (~8 vs ~16,
  *           or 6.5 vs 13 on the 1.9968 MHz strap) names the x1/x2 element.
- *           The device rate is used, not the ARTIC, so the cross-check stays
- *           independent.
  *
  * METHOD. Each run waits for a rising VSYNC (master GDC status bit 5) by polling
  * 0x60 tightly, then latches the PIT once and reads the ARTIC once; it repeats
@@ -47,9 +47,9 @@
  * decoder flags it. The printed `pit` is the resolved count in source clocks at
  * `hz`, with `pit_raw` and `pit_expected` beside it for the check.
  *
- * WHAT IT WRITES. The PIT latch command 0x77 <- 00 copies the counter, changes no
- * state, and the 0x71 reads are consumed in pairs (the read pointer returns to
- * where it started). No other port is written; 0x09A8 is only read. A run under
+ * WHAT IT WRITES. The PIT latch command 0x77 <- 00 copies the counter and changes no
+ * state; the 0x71 reads are taken in pairs, and since the latch does not restore
+ * the read pointer the byte order is measured (pit_cal). No other port is written; 0x09A8 is only read. A run under
  * `cli` lasts ~1.06 s, so the BIOS timer interrupt is late by that much on each of
  * the three runs - the usual cost of `crt31k`'s measurement, and the PIT itself
  * keeps counting. REBOOT is not needed (nothing is reprogrammed).
@@ -530,11 +530,8 @@ pc_done:
 
 pit_word:
     /* The byte order is MEASURED by pit_cal and used verbatim. Do NOT reject a
-     * word above pit_div: this core's mode-3 counting element is 2*count and
-     * ranges to 2*divisor (0xC000 at 0x6000), while the Xe10's element counts
-     * once per clock and ranges to the divisor. The >divisor heuristic made
-     * every legitimate core word above 0x6000 byte-swap (the core capture read
-     * 0xFFEB and a bogus 106 ppm PIT-vs-ARTIC). */
+     * word above pit_div: a free-running element (the Xe10 at the DOS prompt) or
+     * one that ranges to twice the divisor legitimately reads above it. */
     call    pit_bytes
     mov     al, [pit_b1]
     mov     ah, [pit_b2]
@@ -593,13 +590,12 @@ pdp_done:
 
 /* pit_ratio_probe: element counts per ARTIC tick over up to eight 1 ms windows.
  * This detects the two read-element conventions without assuming either:
- *   Xe10   mode 3 counts once per oscillator clock -> ~8.0 (or 6.5 on the
- *          1.9968 MHz strap);
- *   this core's pc9821_pit models the standard 8253 half-period element,
- *          2*count -> ~16.0 (or 13.0).
+ *   once per input clock -> ~8.0 (or 6.5 on the 1.9968 MHz strap); the Xe10
+ *          reads ~7.90 (XAUTO-XE10-CRT24K.TXT);
+ *   twice per input clock -> ~16.0 (or 13.0).
  * A window whose word increased wrapped and is rejected. The result only sets
- * the read convention; the frame rate still uses the device rate (pit_hz), not
- * the ARTIC, so the cross-check stays independent. */
+ * the read convention; the frame rate uses the device rate (pit_hz), not the
+ * ARTIC. */
 pit_ratio_probe:
     push    eax
     push    ebx
@@ -664,11 +660,10 @@ prp_done:
  * convention, all measured.
  *
  * The read element's TOP (div_max over 30 ms) names the modulus:
- *   0x10000  a free-running 16-bit counter (this core's profile-0 image reads
- *            0xFFEF at the top and wraps through 0, not at 0x6000);
- *   0xC000 / 0x9C00  the standard 8253 mode-3 element 2*count at the 0x6000 /
- *            0x4E00 divisor;
- *   0x6000 / 0x4E00  the Xe10's once-per-clock element at the same divisors.
+ *   0x10000  a free-running 16-bit counter (the Xe10 at the DOS prompt reads
+ *            0xFFE9/0xFFFD at the top: XAUTO-XE10-CRT24K.TXT, XAUTO2-XE10-CRT24K.TXT);
+ *   0xC000 / 0x9C00  an element that ranges to twice the 0x6000 / 0x4E00 divisor;
+ *   0x6000 / 0x4E00  a once-per-clock element at those divisors.
  * The short-window ratio (element counts per ARTIC tick) separates x1 (~8, or
  * 6.5 on the 1.9968 MHz strap) from x2 (~16 / 13); it does NOT set the frame
  * rate, which stays on the device rate. */

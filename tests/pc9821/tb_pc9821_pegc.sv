@@ -1,10 +1,10 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_PEGC: the PEGC register file at 0xE0000 answers as NP2kai's memvgaio byte store does, except where the machine's read-back differs - bank A at 0xE0004 and bank B at 0xE0006 keep bits 5-0 of the written byte (bits 7-6 read 0) and 0xE0005/0xE0007 read 0x00 whatever is written, as the real Xe10 answers (docs/probes/DMAROUTE-XE10.TXT case P4: B1 53 5A 5A reads back 31 00 1A 00 and EB 09 00 00 reads back 2B 00 00 00; NP2kai round-trips the whole byte), while the exported bank value is the low nibble, 0xE0100 keeps bit 0 only (the packed/plane mode select) while 0xE0102 keeps the whole written byte with bit 0 exported as the flat-aperture VRAM enable, the plane engine's control registers 0xE0104-0xE011F round-trip as plain bytes with no engine consuming them, every other offset in the 32 KiB window reads 0x00 with its stores dropped, a dword read composes the four byte answers in little-endian lane order, and the responder never accepts and answers in one cycle. FAIL-FIRST: the full-byte round-trip read 0xB1/0x53 and 0xEB/0x09 back where the machine reads 0x31/0x00 and 0x2B/0x00.
+// TB_PC9821_PEGC: the PEGC register file at 0xE0000 answers as NP2kai's memvgaio byte store does, except where the machine's read-back differs - bank A at 0xE0004 and bank B at 0xE0006 keep bits 5-0 of the written byte (bits 7-6 read 0) and 0xE0005/0xE0007 read 0x00 whatever is written, as the real Xe10 answers (docs/probes/DMAROUTE-XE10.TXT case P4: B1 53 5A 5A reads back 31 00 1A 00 and EB 09 00 00 reads back 2B 00 00 00; NP2kai round-trips the whole byte), while the exported bank value is the low nibble, 0xE0100's bit 0 selects plane mode but the register reads 00, 0xE0102's bit 0 is the flat-aperture VRAM enable and the only bit that reads back (FF reads 01, 80 reads 00), and 0xE0104-0xE019F read 00 after byte and dword stores, as the Xe10 answers (docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50 WR rows, :58-82 DUMP rows; NP2kai returns the stored bytes), every other offset in the 32 KiB window reads 0x00 with its stores dropped, a dword read composes the four byte answers in little-endian lane order, and the responder never accepts and answers in one cycle. FAIL-FIRST: the full-byte round-trip read 0xB1/0x53 and 0xEB/0x09 back where the machine reads 0x31/0x00 and 0x2B/0x00; the stored-byte 0xE0100-0xE019F read side read 01, FF, 5A and 11223344 back where the machine reads 00 and 01.
 
 // ==== DUT ====
-// Expected values: NP2kai memvgaio (mem/memvga.c), io/pegc.h; docs/probes/PEGC.TXT (PPM bank A8 = 0xE0004, bank B0 = 0xE0006).
+// Expected values: NP2kai memvgaio (mem/memvga.c), io/pegc.h; the bank round-trip and masking from docs/probes/DMAROUTE-XE10.TXT case P4.
 // MAME masks the bank write to 4 bits (pc9821.cpp pegc_mmio_map `data & 0xf`) and maps 0xE0100/0xE0102 write-only: capture-pending, not asserted.
 
 // ==== STIMULUS ====
@@ -136,8 +136,7 @@ module tb_pc9821_pegc;
       $display("FAIL: bank_b exported %x, want 5", bank_b);
       errors = errors + 1;
     end
-    // The capture's own values: DOOM set 0xE0006 = 01 and left 0xE0004 at 00
-    // (docs/probes/PEGC.TXT PLREG rows).
+    // docs/probes/PEGC.TXT reads 0xE0006 = 01 and 0xE0004 = 00 once, at one INT 1Ch call.
     store_byte(15'h0004, 8'h00);
     store_byte(15'h0006, 8'h01);
     if (bank_a !== 4'h0 || bank_b !== 4'h1) begin
@@ -145,25 +144,39 @@ module tb_pc9821_pegc;
       errors = errors + 1;
     end
 
-    // ---- 2. mode 0xE0100: bit 0 ONLY (NP2kai memvgaio_wr8 `value &= 0x1`) ----
+    // ---- 2. mode 0xE0100: the write selects plane mode by bit 0 (NP2kai memvgaio_wr8
+    // `value &= 0x1`), the read answers 00 whatever was written: docs/probes/XAUTO2-XE10-PEGCR.TXT:43-46
+    // (`WR 0100 v=01 b=00 w=0000 d=00000000`, the same for 00, FF and 80).
     store_byte(15'h0100, 8'hFF);
-    expect_byte(15'h0100, 8'h01, "0xE0100 keeps bit 0 only");
+    expect_byte(15'h0100, 8'h00, "0xE0100 = FF reads 00 (PEGCR :45)");
     if (plane_mode !== 1'b1) begin
       $display("FAIL: plane_mode not set by [0xE0100] = FF");
       errors = errors + 1;
     end
+    store_byte(15'h0100, 8'h01);
+    expect_byte(15'h0100, 8'h00, "0xE0100 = 01 reads 00 (PEGCR :44)");
     store_byte(15'h0100, 8'h00);
-    expect_byte(15'h0100, 8'h00, "0xE0100 clears");
+    expect_byte(15'h0100, 8'h00, "0xE0100 = 00 reads 00 (PEGCR :43)");
     if (plane_mode !== 1'b0) begin
       $display("FAIL: plane_mode stuck after [0xE0100] = 0");
       errors = errors + 1;
     end
 
-    // ---- 3. VRAM enable 0xE0102: the whole byte stores (NP2kai), bit 0 gates ----
+    // ---- 3. VRAM enable 0xE0102: bit 0 gates the aperture and is all that reads back:
+    // docs/probes/XAUTO2-XE10-PEGCR.TXT:47-50 (`v=01 b=01 w=0001`, `v=FF b=01`, `v=80 b=00`).
     store_byte(15'h0102, 8'hFF);
-    expect_byte(15'h0102, 8'hFF, "0xE0102 round-trips the full byte (NP2kai)");
+    expect_byte(15'h0102, 8'h01, "0xE0102 = FF reads 01 (PEGCR :49)");
     if (vram_en !== 1'b1) begin
       $display("FAIL: vram_en not set by [0xE0102] = FF");
+      errors = errors + 1;
+    end
+    store_byte(15'h0100, 8'h01);
+    expect_rd(15'h0100, 32'h0001_0000, "dword 0xE0100 with mode 1, enable FF: 00 00 01 00 (inferred: PEGCR :44 and :49 each set one register alone)");
+    store_byte(15'h0100, 8'h00);
+    store_byte(15'h0102, 8'h80);
+    expect_byte(15'h0102, 8'h00, "0xE0102 = 80 reads 00 (PEGCR :50)");
+    if (vram_en !== 1'b0) begin
+      $display("FAIL: vram_en set by [0xE0102] = 80");
       errors = errors + 1;
     end
     store_byte(15'h0102, 8'h00);
@@ -172,23 +185,24 @@ module tb_pc9821_pegc;
       errors = errors + 1;
     end
 
+    // 0xE0104-0xE019F keep nothing a read returns: byte 5A/A5, word and dword passes all dump 00
+    // (docs/probes/XAUTO2-XE10-PEGCR.TXT:58-82, DUMP B5A, BA5, BIX, W, D).
     store_byte(15'h0104, 8'h5A);
     store_byte(15'h0118, 8'hA5);
-    expect_byte(15'h0104, 8'h5A, "0xE0104 (plane inhibit) round-trips");
-    expect_byte(15'h0118, 8'hA5, "0xE0118 (palette2) round-trips");
+    expect_byte(15'h0104, 8'h00, "0xE0104 = 5A reads 00 (PEGCR DUMP B5A)");
+    expect_byte(15'h0118, 8'h00, "0xE0118 = A5 reads 00 (PEGCR DUMP BA5)");
     cpu_store(15'h010C, 32'h1122_3344, 4'hF);
-    expect_rd(15'h010C, 32'h1122_3344, "0xE010C (pixel mask) stores four lanes");
-    cpu_store(15'h010C, 32'h0000_00EE, 4'b0001);
-    expect_rd(15'h010C, 32'h1122_33EE, "byte-lane write touches one byte");
+    expect_rd(15'h010C, 32'h0000_0000, "0xE010C dword store reads 00 (PEGCR DUMP D)");
+    cpu_store(15'h019C, 32'h89AB_CDEF, 4'hF);
+    expect_rd(15'h019C, 32'h0000_0000, "0xE019C dword store reads 00 (PEGCR DUMP D 0180)");
 
     store_byte(15'h0004, 8'hAB);
     store_byte(15'h0005, 8'hCD);
     store_byte(15'h0006, 8'h05);
     expect_rd(15'h0004, 32'h0005_002B, "dword at 0xE0004 = {0, bank B, 0, bank A}");
 
-    // 0xE0120-0xE019F answers 0x00 (NP2kai's uncovered-position answer); NP2kai memvgaio returns a pattern view there, not asserted.
     cpu_store(15'h0120, 32'h0000_0077, 4'h1);
-    expect_rd(15'h0120, 32'h0000_0000, "pattern block is not built (L3, recorded gap)");
+    expect_rd(15'h0120, 32'h0000_0000, "0xE0120 byte store reads 00 (PEGCR DUMP BIX)");
     // Every other offset: 0x00 reads, stores dropped (NP2kai memvgaio_rd8's
     // `return 0x00`, memvgaio_wr8's fall-through).
     store_byte(15'h0000, 8'h99);

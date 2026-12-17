@@ -55,7 +55,7 @@ module tb_pc9821_irq_withdraw;
   wire [7:0] slave_irq    = {cal_irq,    2'b00, opna_irq, fdc_irq, 1'b0, ata_irq,    1'b0};
 
   pc9821_interrupts #(.SYS_CLOCK_HZ(50_000_000)) irqblk (
-      .clk(clk), .reset_n(rst_n),
+      .clk(clk), .reset_n(rst_n), .cpu_reset_n(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(irq_dout),
       .master_cs(master_cs), .slave_cs(slave_cs), .pit_cs(1'b0),

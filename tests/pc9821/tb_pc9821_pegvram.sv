@@ -308,7 +308,7 @@ module tb_pc9821_pegvram;
       errors = errors + 1;
     end
 
-    // Packed windows: NP2kai memvga.c VGARD8/VGAWR8 `(mio1[p*2] & 15) << 15`; qemu pc98-vga.c `(bank & 0x0f) * 0x8000`; MAME pegc_mmio_map `bank * 0x4000` words; DOOM banks via 0xE0006 (docs/probes/PEGC.TXT).
+    // Packed windows: NP2kai memvga.c VGARD8/VGAWR8 `(mio1[p*2] & 15) << 15`; qemu pc98-vga.c `(bank & 0x0f) * 0x8000`; MAME pegc_mmio_map `bank * 0x4000` words; docs/probes/PEGC.TXT reads 0xE0006 = 01 once.
     pegc_256 = 1'b1;
     cpu_store(32'h000E_0004, 32'h0003_0005, 4'hF);
     cpu_store(32'h000A_9234, 32'h55AA_A55A, 4'hF);

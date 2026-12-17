@@ -3,7 +3,8 @@
 `timescale 1ns / 1ps
 
 module pc9821_line_doubler #(
-	parameter integer SLOT_AW = 10
+	parameter integer SLOT_AW = 10,
+	parameter bit     POOL    = 1'b0
 ) (
 	input            clk,
 	input            en,
@@ -22,7 +23,15 @@ module pc9821_line_doubler #(
 	output           vs_out,
 	output           de_out,
 	output           ce_out,
-	output           doubling
+	output           doubling,
+	// POOL: the slots live in the interlacer's ring (pc9821_video_out); pool_own is high while the
+	// doubler holds them.
+	input            pool_own,
+	input     [26:0] pool_q,
+	output           pool_we,
+	output [SLOT_AW:0] pool_waddr,
+	output    [26:0] pool_wdata,
+	output [SLOT_AW:0] pool_raddr
 );
 
 localparam integer SLOT_SAMPLES = 1 << SLOT_AW;
@@ -33,32 +42,32 @@ reg hs_q = 1'b1;
 wire line_ref = ce & hs_q & ~hs_in;
 
 reg              wslot = 1'b0;
-reg [SLOT_AW-1:0] wptr = '0;
+reg [SLOT_AW:0]  wptr = '0;
 reg              wovf  = 1'b0;
-wire             w_at_end = &wptr;
-wire [SLOT_AW:0] line_count = wovf ? (SLOT_AW+1)'(SLOT_SAMPLES) : {1'b0, wptr};
+wire             w_full     = wptr[SLOT_AW];
+wire [SLOT_AW:0] line_count = wptr;
 wire             line_fits  = ~wovf;
 wire             we         = ce;
-wire [SLOT_AW:0] waddr      = line_ref ? {~wslot, {SLOT_AW{1'b0}}} : {wslot, wptr};
+wire [SLOT_AW:0] waddr      = line_ref ? {~wslot, {SLOT_AW{1'b0}}} : {wslot, wptr[SLOT_AW-1:0]};
 
 always @(posedge clk) begin
 	if (ce) begin
 		hs_q  <= hs_in;
 		wslot <= line_ref ? ~wslot : wslot;
-		wptr  <= line_ref ? SLOT_AW'(1) : (w_at_end ? wptr : wptr + 1'd1);
-		wovf  <= line_ref ? 1'b0 : (wovf | w_at_end);
+		wptr  <= line_ref ? (SLOT_AW+1)'(1) : (w_full ? wptr : wptr + 1'd1);
+		wovf  <= line_ref ? 1'b0 : (wovf | w_full);
 	end
 end
 
-reg [DW-1:0] mem [0:2*SLOT_SAMPLES-1];
-reg [DW-1:0] q;
-always @(posedge clk) if (we) mem[waddr] <= {vs_in, hs_in, de_in, r_in, g_in, b_in};
+wire [DW-1:0] wdata = {vs_in, hs_in, de_in, r_in, g_in, b_in};
+wire [DW-1:0] q;
 
 reg              rslot = 1'b0;
 reg [SLOT_AW-1:0] rptr = '0;
 reg              rcopy = 1'b1;
 reg [SLOT_AW:0]  rlen  = '0;
 reg              active = 1'b0;
+reg              clean  = !POOL;
 /* verilator lint_on PROCASSINIT */
 wire [SLOT_AW:0]  rptr_inc = {1'b0, rptr} + 1'd1;
 wire             r_last = (rlen == '0) | (rptr_inc == rlen);
@@ -70,7 +79,22 @@ wire [SLOT_AW-1:0] rptr_n  = line_ref ? '0 :
 wire              rcopy_n  = line_ref ? 1'b0 : (ce2 & r_last) ? 1'b1 : rcopy;
 wire [SLOT_AW:0]  raddr    = {rslot_n, rptr_n};
 
-always @(posedge clk) q <= mem[raddr];
+generate if (POOL) begin : g_pool
+	assign q = pool_q;
+end else begin : g_mem
+	reg [DW-1:0] mem [0:2*SLOT_SAMPLES-1];
+	reg [DW-1:0] mq;
+	always @(posedge clk) if (we) mem[waddr] <= wdata;
+	always @(posedge clk) mq <= mem[raddr];
+	assign q = mq;
+	/* verilator lint_off UNUSEDSIGNAL */
+	wire unused_pool = pool_own ^ (^pool_q);
+	/* verilator lint_on UNUSEDSIGNAL */
+end endgenerate
+assign pool_we    = we;
+assign pool_waddr = waddr;
+assign pool_wdata = wdata;
+assign pool_raddr = raddr;
 
 /* verilator lint_off PROCASSINIT */
 reg  [7:0] d_r = '0, d_g = '0, d_b = '0;
@@ -81,7 +105,9 @@ always @(posedge clk) begin
 	rptr   <= rptr_n;
 	rcopy  <= rcopy_n;
 	rlen   <= line_ref ? line_count : rlen;
-	active <= line_ref ? (en & line_fits) : active;
+	active <= line_ref ? (en & line_fits & clean) : active;
+	// docs/dev/video-clock.md#the-15-khz-interlaced-output
+	clean  <= !POOL | ((line_ref | clean) & pool_own);
 	d_ce   <= ce2;
 	if (ce2) begin
 		{d_hs, d_de, d_r, d_g, d_b} <= q[DW-2:0];

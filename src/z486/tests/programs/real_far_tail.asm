@@ -9,7 +9,9 @@
 ; limit.  Timing: 16 CALL m16:16 + RETF pairs, warm, against the testbench
 ; cycle counter (port 0xFC).  The i486 takes 17 + 13 clocks (MAME cycles.h,
 ; 486 column); the 386 tail z486 inherited restored the unchanged CS limit
-; through three more words (41 clocks a pair, 35 without them).
+; through three more words (41 clocks a pair, 35 without them).  The six-stage
+; pipeline (upstream 32b47c6) refills F-D1-AG-M behind each CS-loading transfer:
+; 721 clocks for the 16 pairs, the bound below.
 ;
 ; Port 0xE0: status (0x01 pass, 0xFF fail); port 0xE4: failure code.
 BITS 16
@@ -18,7 +20,7 @@ org 0
 STATUS_PORT equ 0xE0
 DATA_PORT   equ 0xE4
 CYCLE_PORT  equ 0xFC
-MAX_PAIRS   equ 16*38
+MAX_PAIRS   equ 721
 
 %macro FAILIF 2
     j%1 near fail_%2

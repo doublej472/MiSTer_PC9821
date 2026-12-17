@@ -1,0 +1,26 @@
+PCMAUD v1 stage 2: rate=4134 fmt=16-bit-stereo vol=A0 reps=2 slot=3.0s artic=307200
+STATE a460=40 a466=41 a468=08 a46a=B0 imrs=75 dac8=E0
+AUD dac=B0
+AUD SKIP cap rep=1 k=0 d=0 cap=0 pre=80 empty=- st=
+AUD SKIP cap rep=1 k=1 d=1 cap=0 pre=80 empty=- st=
+AUD SKIP cap rep=1 k=2 d=2 cap=0 pre=80 empty=- st=
+AUD SKIP cap rep=1 k=3 d=3 cap=0 pre=81 empty=- st=
+AUD SKIP cap rep=1 k=4 d=4 cap=0 pre=81 empty=- st=
+AUD SKIP cap rep=1 k=5 d=5 cap=0 pre=81 empty=- st=
+AUD SKIP cap rep=1 k=6 d=8 cap=0 pre=81 empty=- st=
+AUD SKIP cap rep=1 k=7 d=64 cap=0 pre=81 empty=- st=
+AUD SKIP cap rep=1 k=8 d=0 cap=0 pre=81 empty=- st=
+AUD SKIP cap rep=2 k=0 d=0 cap=0 pre=81 empty=- st=
+AUD SKIP cap rep=2 k=1 d=1 cap=0 pre=81 empty=- st=
+AUD SKIP cap rep=2 k=2 d=2 cap=0 pre=80 empty=- st=
+AUD SKIP cap rep=2 k=3 d=3 cap=0 pre=80 empty=- st=
+AUD SKIP cap rep=2 k=4 d=4 cap=0 pre=80 empty=- st=
+AUD SKIP cap rep=2 k=5 d=5 cap=0 pre=80 empty=- st=
+AUD rep=2 k=6 d=8 cap=32768 pre=80 empty=609036 st=80 80 20 20 20 20 20 20
+AUD SKIP cap rep=2 k=7 d=64 cap=0 pre=80 empty=- st=
+AUD SKIP cap rep=2 k=8 d=0 cap=0 pre=81 empty=- st=
+RESTORE A468 was=08 now=08 OK
+RESTORE A46A was=B0 now=B0 OK
+RESTORE IMRS was=75 now=75 OK
+RESTORE A466 now=41
+PCMOVF DONE

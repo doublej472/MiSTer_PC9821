@@ -545,7 +545,7 @@ module tb_pc9821_fdd_media_change;
     end
   endtask
 
-  // SENSE DRIVE STATUS for unit `u` against `want` (NP2kai FDC_SenseDeviceStatus, io/fdc.c:274-312,
+  // SENSE DRIVE STATUS for unit `u` against `want` (NP2kai FDC_SenseDeviceStatus, io/fdc.c:354-392,
   // as tb_pc9821_fdd_two_units pins it: empty = TS|T0|us, with media = RDY|WP|TS|T0|us).
   task automatic st3_is(input [1:0] u, input [7:0] want, input [8*64-1:0] what);
     begin

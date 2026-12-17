@@ -23,22 +23,19 @@
 // Adds all 6 channels
 // sampling frequency to 55.5 kHz
 //
-// LOCAL CHANGE (this repository): two, both about the drum-bus clip.
+// LOCAL CHANGE (this repository): two, both about the drum bus.
 //
 // 1. `gain_shift` attenuates EACH drum before it enters the summing accumulator, not
-// the summed result. An attenuation applied to the OUTPUT (as jt12_top used to, at
-// `adpcmA_l >>> rhythm_gain_shift`) would only scale an already flat-topped sum,
-// which is the owner's "lowering the rhythm volume does not fix the distortion".
-// At gain_shift == 0 the shift is bit-identical to upstream.
+// the summed result, so a lower gain lowers every drum without touching how the
+// sum wraps. At gain_shift == 0 no shift is applied.
 //
 // 2. `acc` is a 16-BIT WRAPPING accumulator, which is the die's own six-drum sum
 // (YM2608-LLE fmopna_impl.c:5363-5383, `ac_rss_accm1[0] = accm1 & 0xffff`), and
 // `pcm_out` is that wrapped bus SIGN-EXTENDED to the 20-bit port. It is neither
-// upstream's 16-bit `sat16` (a flat top - the "drums clipping" the owner heard)
-// nor a wide no-limit sum: the die wraps, so three or more near-peak drums
-// sign-flip the bus (e.g. +46080 -> -19456), and the FM+ADPCM junction above
-// clamps ONCE (jt08_acc.v; the die's output-shifter rails == ymfm's clamp16).
-// This module must not pre-clamp (YM2608-LLE fmopna_impl.c, the die model).
+// upstream's 16-bit `sat16` (a flat top) nor a wide no-limit sum: the die wraps,
+// so three or more near-peak drums sign-flip the bus (e.g. +46080 -> -19456), and
+// the FM+ADPCM junction above clamps ONCE (jt08_acc.v; the die's output-shifter
+// rails == ymfm's clamp16). This module must not pre-clamp.
 //
 // The shift is done on the 16-bit pcm_in and the (whole) result is then sign-extended,
 // rather than shifting an 18-bit sign-extended copy. The two are the same arithmetic,
@@ -58,7 +55,7 @@ module jt08_adpcm_acc(
     input           match,
 
     input           en_sum,
-    input   [2:0]   gain_shift, // per-drum RHYTHM attenuation; 0 = upstream
+    input   [2:0]   gain_shift, // per-drum RHYTHM attenuation; 0 = no shift
     input  signed [15:0] pcm_in,    // 18.5 kHz
     // THE SIX-DRUM BUS. LOCAL CHANGE (this repository): a 16-BIT WRAPPING accumulator, which is
     // the die's own six-drum sum (YM2608-LLE `fmopna_impl.c:5363-5383`:
@@ -67,7 +64,7 @@ module jt08_adpcm_acc(
     // the die's output shifter rails there). It is deliberately NOT
     // a wide sum and NOT a saturating one: three near-peak drums push the raw sum past +/-32767
     // and the die WRAPS (e.g. +46080 -> -19456), a full-scale sign flip, where upstream's `sat16`
-    // flat-topped and the previous 20-bit wide sum passed the overflow on to the junction clamp.
+    // flat-tops and a wide sum would pass the overflow on to the junction clamp.
     // The die (YM2608-LLE) is the primary chip-internal reference.
     output reg signed [19:0] pcm_out    // 55.5 kHz
 );
@@ -80,7 +77,7 @@ reg  signed [15:0] acc;
 always @(posedge clk or negedge rst_n)
     if( !rst_n ) begin
         acc     <= 16'd0;
-        pcm_out <= 20'd0;   // reset state hygiene (was unreset upstream)
+        pcm_out <= 20'd0;   // reset state hygiene (unreset upstream)
     end else if(cen) begin
         // Each round replaces the sum on the first drum slot (the die's `rss_cnt2 == 0` reload)
         // and adds the other five; the 16-bit signed add WRAPS, as the die's does.

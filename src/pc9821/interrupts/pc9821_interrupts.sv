@@ -7,6 +7,7 @@ module pc9821_interrupts #(
 ) (
     input wire clk,
     input wire reset_n,
+    input wire cpu_reset_n,
 
     input  wire        io_wr,
     input  wire        io_rd,
@@ -29,7 +30,7 @@ module pc9821_interrupts #(
     output wire [31:0] cpu_inta_din,
     output wire        cpu_inta_ready,
     output wire        pit_out0,
-    // Channel 1 is the beeper tone (ITF BANK4@0x4B2B; QEMU hw/i386/pc98.c; NP2kai sound/beepc.c): docs/interrupts.md.
+    // Channel 1 is the beeper tone (ITF BANK4@0x4B2B; QEMU hw/i386/pc98.c; NP2kai sound/beepc.c): docs/dev/interrupts.md.
     output wire        pit_out1,
     output wire        pit_out2,
 
@@ -40,7 +41,7 @@ module pc9821_interrupts #(
     output wire [7:0] dbg_s_isr
 );
 
-  // PIT also at 0x3FD9..0x3FDF: QEMU i8254-pc98.c:472, NP2kai pit.c:539-545 (docs/interrupts.md).
+  // PIT also at 0x3FD9..0x3FDF: QEMU i8254-pc98.c:472, NP2kai pit.c:539-545 (docs/dev/interrupts.md).
   wire [1:0] pit_addr = io_addr[2:1];
 
   wire [7:0] master_dout, slave_dout, pit_dout;
@@ -60,7 +61,7 @@ module pc9821_interrupts #(
                    slave_cs  ? slave_dout  :
                    pit_cs    ? pit_dout    : 8'hFF;
 
-  // Withdraw lines and their probes: docs/interrupts.md.
+  // Withdraw lines and their probes: docs/dev/interrupts.md.
   pc9821_pic #(.BASE_VEC(8'h08), .CASCADE_IRQ(7), .WD_MASK(8'hC3),
                .WD_UNMASKED(8'hC3), .WD_FILTER(8'h42)) master (
       .clk(clk), .rst_n(reset_n), .cs(master_cs), .wr(io_wr), .rd(io_rd),
@@ -72,7 +73,7 @@ module pc9821_interrupts #(
       .dbg_imr(dbg_imr), .dbg_irr(dbg_irr), .dbg_isr(dbg_isr)
   );
 
-  // Withdraw lines and their probes: docs/interrupts.md.
+  // Withdraw lines and their probes: docs/dev/interrupts.md.
   pc9821_pic #(.BASE_VEC(8'h10), .WD_MASK(8'h9A), .WD_UNMASKED(8'h10),
                .WD_FILTER(8'h10)) slave (
       .clk(clk), .rst_n(reset_n), .cs(slave_cs), .wr(io_wr), .rd(io_rd),
@@ -90,7 +91,7 @@ module pc9821_interrupts #(
   );
 
   pc9821_inta_bridge inta_bridge (
-      .clk(clk), .reset_n(reset_n), .pic_interrupt_do(master_int),
+      .clk(clk), .reset_n(reset_n && cpu_reset_n), .pic_interrupt_do(master_int),
       .pic_interrupt_vector(selected_vector), .pic_interrupt_done(pic_ack),
       .cpu_intr(cpu_intr), .cpu_inta(cpu_inta),
       .cpu_inta_din(cpu_inta_din), .cpu_inta_ready(cpu_inta_ready)

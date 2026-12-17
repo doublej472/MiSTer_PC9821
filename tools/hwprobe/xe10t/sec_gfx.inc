@@ -547,6 +547,10 @@ text_exit:
     mov     cx, 0x0204
     mov     bl, 3
     call    rs_line
+    xor     al, al                      /* the CG code and row (0xA1, 0xA3, 0xA5): 0 */
+    out     0xA1, al
+    out     0xA3, al
+    out     0xA5, al
     mov     si, offset n_cgsel
     xor     eax, eax
     call    rs_default

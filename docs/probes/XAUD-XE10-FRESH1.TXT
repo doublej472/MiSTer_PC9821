@@ -1,0 +1,124 @@
+XE10T v1 sha=e16c8a44ca449e6b crc=F9D6FA97 imgcrc=F9D6FA97 size=29664 build=gas-xe10b args= /FRESH /MARK=30 /LEAVE /O FRESH1.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0032 cr0=00000032 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D6 bufparas=4000 sel=0000030C rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=736E
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6146 pit=49159
+P CAL PITWIN i=1 art=6145 pit=49157
+P CAL PITWIN i=2 art=6144 pit=49158
+P CAL PITWIN i=3 art=6145 pit=49161
+P CAL PITWIN i=4 art=6145 pit=49154
+P CAL PITWIN i=5 art=6144 pit=49153
+P CAL PITWIN i=6 art=6146 pit=49162
+P CAL PITWIN i=7 art=6144 pit=49159
+P CAL PITEDGE edges=19 art=155648 vmax=65535 vmin=0
+P CAL VSYNC edges=60 art=326701 pit=2583029 tsc=-
+I CAL pit_mod=65536 ratio_x1000=7999 vsync_x10=54450 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=A7B1
+BEGIN:FRESH
+STATE FRESH f_st188=03 f_a460=40 f_a466=40 f_a468=08 f_a46a=B0 f_ssg=0000000000000000000000000000FFFF
+X FRESH R7 t=5 on=33 off=307204 end=322562 a460=40
+X FRESH PAF t=399372 on=6486 off=307212 end=322562 wr=205405 full=255331 empty=0 dac=B0 a460=40
+STATE FRESH imr_s=75 st188=03 a460=40 a468=00 a46a=B0 r07=00 id=30
+X FRESH PA0 t=803644 on=6490 off=307227 end=322812 wr=205410 full=255326 empty=0 dac=B0 a460=40
+X FRESH PA8 t=1203506 on=6473 off=307239 end=322809 wr=205428 full=255308 empty=0 dac=B0 a460=40
+X FRESH REF t=1603366 on=255 off=307213 end=322810 a460=40
+X FRESH S7T t=2003228 on=40 off=307213 end=322809 a460=40
+X FRESH S7N t=2403085 on=40 off=307212 end=322812 a460=40
+X FRESH PA0 t=2802947 on=6476 off=307219 end=322810 wr=205416 full=255320 empty=0 dac=B0 a460=40
+X FRESH REF t=3202809 on=256 off=307211 end=322811 a460=40
+RESTORE FRESH SSG_R00 was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R01 was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R02 was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R03 was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R04 was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R05 was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R06 was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R07 was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R08 was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R09 was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R0A was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R0B was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R0C was=00 now=00 kind=readback OK
+RESTORE FRESH SSG_R0D was=00 now=00 kind=readback OK
+RESTORE FRESH OPNA_REGS was=- now=00 kind=default OK
+RESTORE FRESH PA466_SEL0_SEL5 was=- now=A0 kind=default OK
+RESTORE FRESH PA46A was=B0 now=B0 kind=readback OK
+RESTORE FRESH PA468 was=08 now=08 kind=readback OK
+RESTORE FRESH IMR_S was=75 now=75 kind=readback OK
+END:FRESH rows=9 sum=EF90
+BEGIN:MARKB
+STATE MARKB imr_s=75 st188=00 a460=40 a468=08 a46a=B0 r07=00 id=30
+X MARKB MARK t=3712366 id=30 kind=B sym=49152 on=36864 code=A5B309
+RESTORE MARKB SSG_R00 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R01 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R02 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R03 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R04 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R05 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R06 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R07 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R08 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R09 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0A was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0B was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0C was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0D was=00 now=00 kind=readback OK
+RESTORE MARKB OPNA_REGS was=- now=00 kind=default OK
+RESTORE MARKB PA466_SEL0_SEL5 was=- now=A0 kind=default OK
+RESTORE MARKB PA46A was=B0 now=B0 kind=readback OK
+RESTORE MARKB PA468 was=08 now=08 kind=readback OK
+RESTORE MARKB IMR_S was=75 now=75 kind=readback OK
+END:MARKB rows=1 sum=70E5
+BEGIN:MARKE
+STATE MARKE imr_s=75 st188=00 a460=40 a468=08 a46a=B0 r07=00 id=30
+X MARKE MARK t=4614290 id=30 kind=E sym=49152 on=36864 code=A5E30C
+RESTORE MARKE SSG_R00 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R01 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R02 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R03 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R04 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R05 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R06 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R07 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R08 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R09 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0A was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0B was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0C was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0D was=00 now=00 kind=readback OK
+RESTORE MARKE OPNA_REGS was=- now=00 kind=default OK
+RESTORE MARKE PA466_SEL0_SEL5 was=- now=A0 kind=default OK
+RESTORE MARKE PA46A was=B0 now=B0 kind=readback OK
+RESTORE MARKE PA468 was=08 now=08 kind=readback OK
+RESTORE MARKE IMR_S was=75 now=75 kind=readback OK
+END:MARKE rows=1 sum=88FE
+BEGIN:LEAVE
+X LEAVE LEAVE t=5419054 a466=A8 r07was=00 r07=38
+END:LEAVE rows=1 sum=604A
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=20BE
+XE10T DONE sections=7 sum=C7D54EA1

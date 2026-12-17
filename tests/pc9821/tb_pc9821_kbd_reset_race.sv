@@ -1,5 +1,5 @@
 // ==== WHAT THIS PROVES ====
-// The 8251 bit-3 keyboard reset is a priority fold over the receive side's same-cycle updates (the Single-Cycle Event Discipline): a key enqueued one cycle before the reset write delivers INTO the reset write's cycle, and the reset must still win - fifo indices zeroed, no RXRDY/IRQ resurrection with the pre-reset byte, rx_latch untouched - and the next key must still be the next key, while a key held across the reset keeps its dedup state (NP2kai keeps keystat.ref), so a duplicate make stays silent and its break still delivers.
+// The 8251 bit-3 keyboard reset is a priority fold over the receive side's same-cycle updates (the Single-Cycle Event Discipline): a key event in flight when the reset write lands, and a queued key whose delivery falls on the reset write's own cycle (the write placed on the clk the presentation pace reads zero, a deliver asserted there), and the reset must still win - fifo indices zeroed, no RXRDY/IRQ resurrection with the pre-reset byte, rx_latch untouched - and the next key must still be the next key, while a key held across the reset keeps its dedup state (NP2kai keeps keystat.ref), so a duplicate make stays silent and its break still delivers.
 // NP2kai keyboard_resetsignal() clears keybrd.status, ctrls and buffers; keystat.ref is kept.
 
 `timescale 1ns / 1ps
@@ -132,7 +132,21 @@ module tb_pc9821_kbd_reset_race;
                dut.fifo_cnt);
       errors = errors + 1;
     end
-    write_port(1'b1, 8'h32);
+    // The 0x1D delivery reloaded the presentation pace: the queued 0x11 delivers on the first
+    // clk the pace reads zero, and the 0x32 write is put on exactly that clk.
+    @(negedge clk);
+    while (dut.pace_div != '0) @(negedge clk);
+    a0  = 1'b1;
+    din = 8'h32;
+    cs  = 1;
+    wr  = 1;
+    #1;
+    if (!dut.deliver_key || !dut.kbd_reset_now)
+      fail("the 0x32 write's clk is not a deliver clk: the (B) collision would be vacuous");
+    @(posedge clk);
+    @(negedge clk);
+    cs = 0;
+    wr = 0;
 
     repeat (2) @(negedge clk);
     if (dut.fifo_cnt !== 5'd0)    fail("fifo_cnt not zeroed by the keyboard reset (B)");
@@ -162,7 +176,7 @@ module tb_pc9821_kbd_reset_race;
   end
 
   initial begin
-    #100_000;
+    #2_000_000;
     $fatal(1, "TB_PC9821_KBD_RESET_RACE: TIMEOUT");
   end
 

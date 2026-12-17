@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_Z486_TLB_WINDOW: paging_tlb's REGISTERED lookup port - since upstream's one-port TLB its ONLY four-way lookup port (walker, demand and prefetch share it as on the i486; the live demand port this bench also checked was REMOVED with it) - never hands back a translation the array does not hold. When the data array was read one cycle early, in the cycle after a walker insert the port held the PRE-insert word while the valid bits were post-insert: when the insert replaced the same VPN's entry (a CR3 switch or an INVLPG+PTE edit, where invalidate_all resets PLRU to 000 and way 0 can still carry that VPN's old tag) the pair reported a HIT with the old physical frame, the old permission bits and the old VGA class. The bench drives the port contract directly, with a golden transcribed from the module's documented update rules (in-place match else PLRU victim; CR3 clears every valid bit and resets PLRU; INVLPG clears only the tag-matched way), over seven directed sequences: the CR3 re-walk of the same VPN, an INVLPG re-walk that changes the permission bits, a re-walk that replaces a DIFFERENT VPN's way (the probing lookup must then miss), a four-way fill whose fifth insert evicts by PLRU, and the VGA-class change - all with the window probe in the cycle right after the insert. Every cycle the port must EITHER equal the documented post-edge state field for field (hit/frame/writable/user/dirty/is_vga_mem) OR take the no-hit form, and OUTSIDE the window it must equal the documented state exactly, so the refusal may not be blanket: a probe of another set in the window keeps its hit and an INVLPG cycle needs no refusal at all. FAIL-FIRST: on the pre-window-guard RTL the same bench reports the stale HIT (frame=old, want=new) in each of the three same-set re-walk sequences. Blind spots stated in the header: not a hardware bench, the walker/paging_unit FSM and the VIPT sidecar are outside it.
+// TB_PC9821_Z486_TLB_WINDOW: paging_tlb's REGISTERED lookup port - since upstream's one-port TLB its ONLY lookup port (walker, demand and prefetch share it as on the i486; the live demand port this bench also checked was REMOVED with it) - never hands back a translation the array does not hold. When the data array was read one cycle early, in the cycle after a walker insert the port held the PRE-insert word while the valid bits were post-insert: when the insert replaced the same VPN's entry (a CR3 switch or an INVLPG+PTE edit, where invalidate_all resets the LRU and way 0 can still carry that VPN's old tag) the pair reported a HIT with the old physical frame, the old permission bits and the old VGA class. The bench drives the port contract directly, with a golden transcribed from the module's documented update rules for its 32-set x 2-way array (in-place match else the set's LRU way; CR3 clears every valid bit and the LRU; INVLPG clears both ways of the set), over seven directed sequences: the CR3 re-walk of the same VPN, an INVLPG re-walk that changes the permission bits, a re-walk that replaces a DIFFERENT VPN's way (the probing lookup must then miss), a fill of one set past its two ways that evicts by LRU, and the VGA-class change - all with the window probe in the cycle right after the insert. Every cycle the port must EITHER equal the documented post-edge state field for field (hit/frame/writable/user/dirty/is_vga_mem) OR take the no-hit form, and OUTSIDE the window it must equal the documented state exactly, so the refusal may not be blanket: a probe of another set in the window keeps its hit and an INVLPG cycle needs no refusal at all. FAIL-FIRST: on the pre-window-guard RTL the same bench reports the stale HIT (frame=old, want=new) in each of the three same-set re-walk sequences. Blind spots stated in the header: not a hardware bench, the walker/paging_unit FSM and the VIPT sidecar are outside it.
 
 `default_nettype none
 
@@ -46,19 +46,20 @@ module tb_pc9821_z486_tlb_window;
     .clk(clk), .reset_n(reset_n),
     .linear_addr(lin),
     .hit(dut_hit), .physical_addr(dut_phys), .writable(dut_wr), .user(dut_us),
-    .dirty(dut_di), .is_vga_mem(dut_vga), .is_pcd(),
-    .vipt_preread(1'b0), .vipt_linear_addr(32'h0),
+    .dirty(dut_di), .is_vga_mem(dut_vga), .pcd(),
+    .vipt_preread(1'b0), .vipt_preread_index(8'h0),
+    .vipt_resolve_valid(1'b0), .vipt_resolve_linear(32'h0),
     .vipt_hit(), .vipt_physical_addr(), .vipt_writable(), .vipt_user(),
     .vipt_dirty(), .vipt_is_vga_mem(),
-    .vipt_refill_valid(1'b0), .vipt_refill_linear(32'h0), .vipt_refill_pfn(20'h0),
+    .vipt_refill_valid(1'b0), .vipt_refill_vpn(20'h0), .vipt_refill_pfn(20'h0),
     .vipt_refill_writable(1'b0), .vipt_refill_user(1'b0), .vipt_refill_dirty(1'b0),
-    .vipt_refill_pcd(1'b0),
+    .vipt_refill_dev(1'b0), .vipt_refill_pcd(1'b0),
     .update_valid(uv), .update_vpn(uvpn), .update_pfn(upfn),
     .update_writable(uw), .update_user(uu), .update_dirty(ud),
-    .update_pcd(1'b0), .update_pwt(1'b0),
+    .update_dev(upfn[19:5] == 15'h5), .update_pcd(1'b0), .update_pwt(1'b0),
     .invalidate_all(i_all), .invalidate_page(i_page), .invalidate_vpn(i_vpn),
-    .tlbt_req(1'b0), .tlbt_tr6(32'd0), .tlbt_tr7(32'd0),
-    .tlbt_done(), .tlbt_lookup_done(), .tlbt_tr6_out(), .tlbt_tr7_out()
+    .tlbt_lookup(1'b0), .tlbt_write(1'b0), .tlbt_tr6(32'd0), .tlbt_tr7(32'd0),
+    .tlbt_dev(1'b0), .tlbt_tr6_out(), .tlbt_tr7_out()
   );
 
   always_ff @(posedge clk) begin
@@ -85,99 +86,86 @@ module tb_pc9821_z486_tlb_window;
   end
 
   // ==== CHECKS ====
-  reg        g_v   [0:7][0:3];
-  reg [16:0] g_tag [0:7][0:3];
-  reg [19:0] g_pfn [0:7][0:3];
-  reg        g_w   [0:7][0:3];
-  reg        g_u   [0:7][0:3];
-  reg        g_d   [0:7][0:3];
-  reg [2:0]  g_plru [0:7];
+  // Golden: paging_tlb's documented update rules for its 32-set x 2-way array
+  // (set VPN[4:0], tag VPN[19:5]): an in-place match else the set's LRU way;
+  // CR3 clears every valid bit and the LRU; INVLPG clears both ways of the set.
+  reg        g_v   [0:31][0:1];
+  reg [14:0] g_tag [0:31][0:1];
+  reg [19:0] g_pfn [0:31][0:1];
+  reg        g_w   [0:31][0:1];
+  reg        g_u   [0:31][0:1];
+  reg        g_d   [0:31][0:1];
+  reg        g_lru [0:31];
   integer    gs, gw_i;
 
-  reg [16:0] s_tag [0:3];
-  reg [19:0] s_pfn [0:3];
-  reg        s_w [0:3], s_u [0:3], s_d [0:3];
+  reg [14:0] s_tag [0:1];
+  reg [19:0] s_pfn [0:1];
+  reg        s_w [0:1], s_u [0:1], s_d [0:1];
 
   always_ff @(posedge clk) begin
     if (!reset_n) begin
-      for (gs = 0; gs < 8; gs = gs + 1) begin
-        g_plru[gs] <= 3'b000;
-        for (gw_i = 0; gw_i < 4; gw_i = gw_i + 1) begin
+      for (gs = 0; gs < 32; gs = gs + 1) begin
+        g_lru[gs] <= 1'b0;
+        for (gw_i = 0; gw_i < 2; gw_i = gw_i + 1) begin
           g_v[gs][gw_i] <= 1'b0;
-          g_tag[gs][gw_i] <= 17'h0;
+          g_tag[gs][gw_i] <= 15'h0;
           g_pfn[gs][gw_i] <= 20'h0;
           g_w[gs][gw_i] <= 1'b0; g_u[gs][gw_i] <= 1'b0; g_d[gs][gw_i] <= 1'b0;
         end
       end
-      for (gw_i = 0; gw_i < 4; gw_i = gw_i + 1) begin
-        s_tag[gw_i] <= 17'h0; s_pfn[gw_i] <= 20'h0;
+      for (gw_i = 0; gw_i < 2; gw_i = gw_i + 1) begin
+        s_tag[gw_i] <= 15'h0; s_pfn[gw_i] <= 20'h0;
         s_w[gw_i] <= 1'b0; s_u[gw_i] <= 1'b0; s_d[gw_i] <= 1'b0;
       end
     end else begin
-      for (gw_i = 0; gw_i < 4; gw_i = gw_i + 1) begin
-        s_tag[gw_i] <= g_tag[uvpn[2:0]][gw_i];
-        s_pfn[gw_i] <= g_pfn[uvpn[2:0]][gw_i];
-        s_w[gw_i] <= g_w[uvpn[2:0]][gw_i];
-        s_u[gw_i] <= g_u[uvpn[2:0]][gw_i];
-        s_d[gw_i] <= g_d[uvpn[2:0]][gw_i];
+      for (gw_i = 0; gw_i < 2; gw_i = gw_i + 1) begin
+        s_tag[gw_i] <= g_tag[uvpn[4:0]][gw_i];
+        s_pfn[gw_i] <= g_pfn[uvpn[4:0]][gw_i];
+        s_w[gw_i] <= g_w[uvpn[4:0]][gw_i];
+        s_u[gw_i] <= g_u[uvpn[4:0]][gw_i];
+        s_d[gw_i] <= g_d[uvpn[4:0]][gw_i];
       end
 
       if (i_all) begin
-        for (gs = 0; gs < 8; gs = gs + 1) begin
-          g_plru[gs] <= 3'b000;
+        for (gs = 0; gs < 32; gs = gs + 1) begin
+          g_lru[gs] <= 1'b0;
           g_v[gs][0] <= 1'b0; g_v[gs][1] <= 1'b0;
-          g_v[gs][2] <= 1'b0; g_v[gs][3] <= 1'b0;
         end
       end else if (i_page) begin
-        for (gw_i = 0; gw_i < 4; gw_i = gw_i + 1)
-          if (g_v[i_vpn[2:0]][gw_i] && (g_tag[i_vpn[2:0]][gw_i] == i_vpn[19:3]))
-            g_v[i_vpn[2:0]][gw_i] <= 1'b0;
+        g_v[i_vpn[4:0]][0] <= 1'b0;
+        g_v[i_vpn[4:0]][1] <= 1'b0;
       end else begin
-        if (golden_hit) begin
-          case (golden_way)
-            2'd0: begin g_plru[lin[14:12]][0] <= 1'b1; g_plru[lin[14:12]][1] <= 1'b1; end
-            2'd1: begin g_plru[lin[14:12]][0] <= 1'b1; g_plru[lin[14:12]][1] <= 1'b0; end
-            2'd2: begin g_plru[lin[14:12]][0] <= 1'b0; g_plru[lin[14:12]][2] <= 1'b1; end
-            2'd3: begin g_plru[lin[14:12]][0] <= 1'b0; g_plru[lin[14:12]][2] <= 1'b0; end
-          endcase
-        end
+        if (golden_hit)
+          g_lru[lin[16:12]] <= !golden_way;
         if (uv) begin
-          g_v[uvpn[2:0]][golden_victim[1:0]] <= 1'b1;
-          g_tag[uvpn[2:0]][golden_victim[1:0]] <= uvpn[19:3];
-          g_pfn[uvpn[2:0]][golden_victim[1:0]] <= upfn;
-          g_w[uvpn[2:0]][golden_victim[1:0]] <= uw;
-          g_u[uvpn[2:0]][golden_victim[1:0]] <= uu;
-          g_d[uvpn[2:0]][golden_victim[1:0]] <= ud;
-          case (golden_victim)
-            3'd0: begin g_plru[uvpn[2:0]][0] <= 1'b1; g_plru[uvpn[2:0]][1] <= 1'b1; end
-            3'd1: begin g_plru[uvpn[2:0]][0] <= 1'b1; g_plru[uvpn[2:0]][1] <= 1'b0; end
-            3'd2: begin g_plru[uvpn[2:0]][0] <= 1'b0; g_plru[uvpn[2:0]][2] <= 1'b1; end
-            default: begin g_plru[uvpn[2:0]][0] <= 1'b0; g_plru[uvpn[2:0]][2] <= 1'b0; end
-          endcase
+          g_v[uvpn[4:0]][golden_victim] <= 1'b1;
+          g_tag[uvpn[4:0]][golden_victim] <= uvpn[19:5];
+          g_pfn[uvpn[4:0]][golden_victim] <= upfn;
+          g_w[uvpn[4:0]][golden_victim] <= uw;
+          g_u[uvpn[4:0]][golden_victim] <= uu;
+          g_d[uvpn[4:0]][golden_victim] <= ud;
+          g_lru[uvpn[4:0]] <= !golden_victim;
         end
       end
     end
   end
 
   reg        golden_hit;
-  reg [1:0]  golden_way;
-  reg [2:0]  golden_victim;
+  reg        golden_way;
+  reg        golden_victim;
   always_comb begin : golden_lookup
     integer kk;
     reg     m;
-    golden_hit = 1'b0;
-    golden_way = 2'd0;
+    golden_way = 1'b0;
     m = 1'b0;
-    for (kk = 0; kk < 4; kk = kk + 1) begin
-      if (!m && g_v[lin[14:12]][kk[1:0]] && (g_tag[lin[14:12]][kk[1:0]] == lin[31:15])) begin
+    for (kk = 0; kk < 2; kk = kk + 1) begin
+      if (!m && g_v[lin[16:12]][kk] && (g_tag[lin[16:12]][kk] == lin[31:17])) begin
         m = 1'b1;
-        golden_way = kk[1:0];
+        golden_way = kk[0];
       end
     end
     golden_hit = m;
-    golden_victim = m ? {1'b0, golden_way} :
-                    (g_plru[uvpn[2:0]][0] ? (g_plru[uvpn[2:0]][2] ? 3'd3 : 3'd2)
-                                          : (g_plru[uvpn[2:0]][1] ? 3'd1 : 3'd0));
+    golden_victim = m ? golden_way : g_lru[uvpn[4:0]];
   end
 
   reg        g_hit, g_wr, g_us, g_di, g_vga;
@@ -188,14 +176,14 @@ module tb_pc9821_z486_tlb_window;
     g_hit = 1'b0;
     g_phys = lin; g_wr = 1'b1; g_us = 1'b0; g_di = 1'b0; g_vga = 1'b0;
     m = 1'b0;
-    for (kk = 0; kk < 4; kk = kk + 1) begin
-      if (!m && g_v[lin[14:12]][kk[1:0]] && (g_tag[lin[14:12]][kk[1:0]] == lin[31:15])) begin
+    for (kk = 0; kk < 2; kk = kk + 1) begin
+      if (!m && g_v[lin[16:12]][kk] && (g_tag[lin[16:12]][kk] == lin[31:17])) begin
         m = 1'b1;
-        g_phys = {g_pfn[lin[14:12]][kk[1:0]], lin[11:0]};
-        g_wr = g_w[lin[14:12]][kk[1:0]];
-        g_us = g_u[lin[14:12]][kk[1:0]];
-        g_di = g_d[lin[14:12]][kk[1:0]];
-        g_vga = (g_pfn[lin[14:12]][kk[1:0]][19:5] == 15'h5);
+        g_phys = {g_pfn[lin[16:12]][kk], lin[11:0]};
+        g_wr = g_w[lin[16:12]][kk];
+        g_us = g_u[lin[16:12]][kk];
+        g_di = g_d[lin[16:12]][kk];
+        g_vga = (g_pfn[lin[16:12]][kk][19:5] == 15'h5);
       end
     end
     g_hit = m;
@@ -209,12 +197,12 @@ module tb_pc9821_z486_tlb_window;
     o_hit = 1'b0;
     o_phys = lin; o_wr = 1'b1; o_us = 1'b0; o_di = 1'b0; o_vga = 1'b0;
     m = 1'b0;
-    for (kk = 0; kk < 4; kk = kk + 1) begin
-      if (!m && g_v[lin[14:12]][kk[1:0]] && (s_tag[kk[1:0]] == lin[31:15])) begin
+    for (kk = 0; kk < 2; kk = kk + 1) begin
+      if (!m && g_v[lin[16:12]][kk] && (s_tag[kk] == lin[31:17])) begin
         m = 1'b1;
-        o_phys = {s_pfn[kk[1:0]], lin[11:0]};
-        o_wr = s_w[kk[1:0]]; o_us = s_u[kk[1:0]]; o_di = s_d[kk[1:0]];
-        o_vga = (s_pfn[kk[1:0]][19:5] == 15'h5);
+        o_phys = {s_pfn[kk], lin[11:0]};
+        o_wr = s_w[kk]; o_us = s_u[kk]; o_di = s_d[kk];
+        o_vga = (s_pfn[kk][19:5] == 15'h5);
       end
     end
     o_hit = m;
@@ -243,7 +231,7 @@ module tb_pc9821_z486_tlb_window;
     reg        orc_wrong;
     begin
       window_now = (k >= 1) && sched[k - 1].uv &&
-                   (sched[k - 1].addr[14:12] == sched[k].addr[14:12]);
+                   (sched[k - 1].addr[16:12] == sched[k].addr[16:12]);
 
       exact   = (dut_hit === g_hit) && (dut_phys === g_phys) && (dut_wr === g_wr) &&
                 (dut_us === g_us) && (dut_di === g_di) && (dut_vga === g_vga);
@@ -272,10 +260,10 @@ module tb_pc9821_z486_tlb_window;
 
   // ==== STIMULUS ====
   localparam [19:0] VPN_A  = 20'h3_2443;
-  localparam [19:0] VPN_A2 = 20'h3_244b;
-  localparam [19:0] VPN_A3 = 20'h3_2453;
-  localparam [19:0] VPN_A4 = 20'h3_245b;
-  localparam [19:0] VPN_A5 = 20'h3_2463;
+  localparam [19:0] VPN_A2 = 20'h3_2463;
+  localparam [19:0] VPN_A3 = 20'h3_2483;
+  localparam [19:0] VPN_A4 = 20'h3_24a3;
+  localparam [19:0] VPN_A5 = 20'h3_24c3;
   localparam [19:0] VPN_B  = 20'h3_2441;
   localparam [19:0] VPN_C  = 20'h3_2442;
   localparam [31:0] LIN_A  = {VPN_A,  12'h0c8};
@@ -361,8 +349,11 @@ module tb_pc9821_z486_tlb_window;
       flush_all(LIN_A);
       ins(LIN_A, PFN_OLD, 1'b1, 1'b1, 1'b1);
       idle(LIN_A, 1);
+      ins(LIN_A2, PFN_B, 1'b1, 1'b0, 1'b0);
+      idle(LIN_A2, 1);
       idle(LIN_A, 1);
       flush_page(LIN_A, VPN_A);
+      idle(LIN_A2, 1);
       idle(LIN_A, 1);
       ins(LIN_A, PFN_NEW, 1'b0, 1'b0, 1'b0);
       idle(LIN_A, 1);
@@ -410,7 +401,7 @@ module tb_pc9821_z486_tlb_window;
     end
   endtask
 
-  task automatic seq_four_ways_evict();
+  task automatic seq_set_fill_evict();
     begin
       flush_all(LIN_A);
       ins(LIN_A,  PFN_A, 1'b1, 1'b0, 1'b0);
@@ -452,7 +443,7 @@ module tb_pc9821_z486_tlb_window;
       seq_replaced_vpn();
       seq_other_set_keeps_hit();
       seq_invlpg_other_set();
-      seq_four_ways_evict();
+      seq_set_fill_evict();
       seq_vga_class();
     end
   endtask

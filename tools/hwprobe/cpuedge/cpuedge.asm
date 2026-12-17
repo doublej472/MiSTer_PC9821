@@ -1,14 +1,15 @@
-; cpuedge.asm - CPUEDGE.COM: the CPU behaviours of todo item 291 that the Intel manuals do not
-; settle, measured on the machine's own CPU (the Xe10's Am486DX4) and on the core, the same binary.
+; cpuedge.asm - CPUEDGE.COM: the CPU behaviours of todo/capture-pending/cpuedge-core-recapture.md
+; that the Intel manuals do not settle, measured on the machine's own CPU (the Xe10's Am486DX4) and
+; on the core, the same binary.
 ;
 ; USAGE    CPUEDGE [/C:letters] [/X:letters] [/S:id] [/A]
-;   /C:letters run only these groups (default: all, in the order A E F G B H-O Q R D P)
+;   /C:letters run only these groups (default: all but S, in the order A E F G B H-O Q R D P)
 ;   /X:d       leave these groups out
 ;   /S:id      leave out every row up to and including the row named id (a resume after a hang)
 ;   /A         append to CPUEDGE.TXT instead of replacing it
 ; Writes CPUEDGE.TXT in the current directory (and the same lines to the screen). Plain DOS, real
-; mode: no EMM386 (it refuses to run in virtual 8086 mode); HIMEM is not needed. Needs 384 KiB of
-; free conventional memory (it uses the 256 KiB after its PSP). About one second.
+; mode: no EMM386 (it refuses to run in virtual 8086 mode); HIMEM is not needed. Needs 256 KiB of
+; free conventional memory from its PSP (its own 64 KiB segment included). About one second.
 ;
 ; ONE ROW PER CASE. "<id> " is written and committed to the disk before the case runs, so a case
 ; that hangs the machine leaves its id as the last line with nothing after it. Then:
@@ -23,7 +24,7 @@
 ; under test, EXIT the case's closing UD2 (the instruction completed without a fault), PADn a
 ; landing pad (code ran at an address the case never names as code), OTHER anything else.
 ;
-; THE GROUPS (todo item 291, cases a-r):
+; THE GROUPS (todo/capture-pending/cpuedge-core-recapture.md, cases a-r):
 ;  A  a transfer to an offset beyond the CS limit (FFFFh) in real and virtual 8086 mode: near
 ;     JMP/CALL EAX and o32 far JMP/CALL to 1F800h. A fault at the transfer pushes the
 ;     instruction's IP (at=INSN) and CALL pushes nothing; a fault at the fetch pushes the target
@@ -42,10 +43,10 @@
 ;  B  task switches to a TSS below the minimum limit (386: 20h < 67h, 286: 2Ah < 2Bh): JMP/CALL
 ;     to the TSS, JMP/CALL through a task gate, INT through an IDT task gate, IRET with NT set
 ;     and a busy short back link; and the controls (a valid TSS by JMP and by IRET). This is also
-;     group C (item 291 (c)): h= the outgoing TSS's EIP..GS slots (0x20-0x5C), filled with
-;     A5A5A5A5 before the case, shows whether the outgoing state was stored before the fault;
-;     bl= its back link, ty= the access bytes of GDT 30/38/40/48/58/60, ta= whether the valid
-;     task's entry ran (and its TR).
+;     group C (todo/capture-pending/cpuedge-core-recapture.md (c)): h= the outgoing TSS's EIP..GS
+;     slots (0x20-0x5C), filled with A5A5A5A5 before the case, shows whether the outgoing state was
+;     stored before the fault; bl= its back link, ty= the access bytes of GDT 30/38/40/48/58/60, ta=
+;     whether the valid task's entry ran (and its TR).
 ;  D  an IDT gate beyond the IDT limit (LAST: the Intel manual's 9.4 answer is a shutdown): INT 40h
 ;     with limit FFh, #PF (vector 14) with limit 6Fh, INT 20h with limit 103h (the gate's first
 ;     four bytes inside the limit), and the control INT 40h with limit 07h (#GP and #DF also
@@ -54,7 +55,8 @@
 ;     t=<vv|-->,EAX,EBX,ECX,EDX,<FLAGS|pushed IP>;... per trial. H BSWAP with a 16-bit operand
 ;     size (and H-BSWAP-PM32: 66 0F C8 in 32-bit code); I the undefined flags of MUL/IMUL,
 ;     DIV/IDIV, AAM/AAD, AAA/AAS, DAA/DAS; J the reserved encodings of Table 9-3 and others (an
-;     #UD is vector 06; ICEBP's DR6 in ECX; 0F 07 runs last before D); K F2 and F3 together on
+;     #UD is vector 06; ICEBP's DR6 in ECX; 0F 07 runs last before D; J-SHIFT4-6-AF: D0-D3 /4
+;     beside /6 over several results and counts, two incoming FLAGS); K F2 and F3 together on
 ;     CMPS/SCAS; L real-mode stack accesses across FFFFh (POPA, PUSHA, POP, PUSH, RETF, IRET;
 ;     the ones whose fault frame may itself cross run one per row); M MOV r32,Sreg and MOV CR/DR
 ;     with mod != 11; N CR4, CPUID and the AC/ID toggles; O SGDT/SIDT with a 16-bit operand size.
@@ -64,16 +66,19 @@
 ;     controls #GP then #NP (#DF) and #UD then #NP (#NP(71h)).
 ;  R  a data breakpoint (DR0, write, 2 bytes) on the FLAGS slot of the frame an event pushes in
 ;     real mode: #UD, #GP, INT 30h, and the #DB of a data breakpoint (DR1) on a MOV; the control
-;     #UD with DR0 elsewhere. d6= DR6 after the case, hs= the handler stubs (9 bytes per vector:
+;     #UD with DR0 elsewhere. R-DR6-STALE: DR6 B2|B3 set before one ordinary DR1 match on a MOV
+;     (do stale bits survive a data #DB?); R-DB-TWO: one MOV matches DR0 and DR1 at once.
+;     d6= DR6 after the case, hs= the handler stubs (9 bytes per vector:
 ;     a pushed IP of hs+9v is the handler's first instruction, hs+9v+6 its second).
 ;  P  (LAST, after D) a #PF whose own IDT gate lies on a not-present page (a #PF during the #PF
 ;     delivery: #DF, or a second #PF; CR2 tells the two faults apart, gl= the page N0 the first
 ;     one reads, the gate is at N0+2000h; vector 40h: the gate was read from N1's physical
 ;     memory, untranslated); P-GP-CTL is a #GP through the same IDT. If the CPU retries the #PF
 ;     delivery without end, P-PF-IDTPF does not come back (the id alone).
+;  S  (only when named, /C:S) the segment rules outside plain protected mode: segs.inc.
 ; cpuedge_decode.py decodes a capture and names each row's answer against z486 and the references.
 ;
-; MEMORY (offsets from the PSP; the COM owns its 64 KiB segment and the 256 KiB after it):
+; MEMORY (offsets from the PSP; the COM owns its 64 KiB segment and the 192 KiB after it):
 ;   0100-  code and data        8000-  GDT, IDT, the real-mode vector table, the TSSs, the line
 ;   A000-CFFF  the page directory and table (4 KiB aligned inside)     D000-DFFF  ring-0 stack
 ;   E000-EFFF  the COM's own stack   F000-F6FF  the test stack (SP F700)   F800  PAD1
@@ -181,7 +186,7 @@ start:
         mov     [a_jf_seg], ax
         mov     [a_cf_seg], ax
         call    pads_init
-        call    pg_init
+        call    pg_init_fl
         ; the result file
         call    file_open
         mov     di, LINEBUF
@@ -460,6 +465,8 @@ run_row:
         cmp     byte [r_reset], 0
         je      .ext
         cmp     bx, t_extra             ; a trial row: the records before the reset
+        je      .ext
+        cmp     bx, s_extra
         jne     .noext
 .ext:   call    bx
 .noext: call    line_end
@@ -598,6 +605,8 @@ hexlist:
 ; ---------------------------------------------------------------- environment set-up
 ; The GDT, both TSS images, the IDT and the real-mode vector table, fresh for every case.
 env_init:
+        mov     byte [s_on], 0
+        mov     dword [s_efl], 0
         push    es
         push    cs
         pop     es
@@ -908,6 +917,8 @@ rm_stubs:
 rm_common:
         mov     [cs:h_ss], ss
         mov     [cs:h_sp16], sp
+        cmp     byte [cs:s_on], 0       ; group S: the stack may be the one under test
+        jne     s_trap
         mov     ss, [cs:psp]
         mov     sp, RM_HSTACK
         pushad
@@ -2144,18 +2155,8 @@ l_push: call    l_fill
 ; RETF / IRET from SP: the words at SP, SP+2, SP+4 are l_land, the PSP, 0002h; landing gives
 ; EAX = 1A1A1A1Ah and EBX = SP after
 l_frame:
-        call    l_fill
-        push    es
-        mov     es, [cs:l_ss]
-        mov     di, bx
-        mov     word [es:di], l_land
-        add     di, 2
-        mov     ax, [cs:psp]
-        mov     [es:di], ax
-        add     di, 2
-        mov     word [es:di], 0x0002
-        pop     es
-        ret
+        jmp     near l_frame_b
+        times   36 - ($ - l_frame) db 0x90      ; the later code keeps its offsets
 l_retf: call    l_frame
         call    l_enter
         retf
@@ -2360,7 +2361,7 @@ TROW r_o, tobl, fl_1, 0, 0
 ; ---------------------------------------------------------------- groups P, Q, R (after every
 ; earlier group's code, so that code keeps its offsets)
         bits 32
-; P: paging on, the IDT at P+FF90h - 70h (gates 0-13 at the end of page P, gates 14 and up on
+; P: paging on, the IDT at P+F90h = N1 - 70h (gates 0-13 at the end of page P, gates 14 and up on
 ; the not-present page N1); the event at [row_op]
 p_go:           mov     eax, [pd_lin]
                 mov     cr3, eax
@@ -2511,6 +2512,104 @@ r_extra:
         mov     ax, rm_stubs
         jmp     hex4
 
+; R rows whose DR6 is preloaded: body, insn, exit, DR0 (offset in the PSP segment), DR6 before
+; the case. R-DR6-STALE: B2|B3 set beforehand (DR2/DR3 disabled), one ordinary DR1 write match
+; on a MOV (DR0 off the frame): do the stale bits survive the #DB? R-DB-TWO: one MOV matches
+; DR0 and DR1 at once.
+%macro RROWS 5
+%1:     call    env_init
+        mov     word [row_body], %2
+        mov     dword [row_insn], %2
+        mov     dword [row_exit], %3
+        mov     eax, [lin]
+        add     eax, %4
+        mov     dr0, eax
+        mov     eax, [lin]
+        add     eax, r_data
+        mov     dr1, eax
+        mov     eax, %5
+        mov     dr6, eax
+        mov     word [row_extra], r_extra
+        mov     eax, 0x00550305
+        mov     dr7, eax
+        call    rm_run
+        mov     eax, dr6
+        mov     [r_dr6], eax
+        xor     eax, eax
+        mov     dr7, eax
+        mov     dr6, eax
+        ret
+%endmacro
+RROWS r_r_stale, r_db, r_db_x, TEST_SP - 0x40, 0x0000000C
+RROWS r_r_two, r_db, r_db_x, r_data, 0
+
+; ---- J-SHIFT4-6-AF: D0-D3 /4 (SHL) beside /6 over results with bit 4 and bit 3 set and clear,
+; a zero result, CL = 0 (FLAGS unchanged) and CL > 1, each under FLAGS 0002h and 08D7h
+JOP3 j_d0_4, 0xD0, 0xE0
+JOP3 j_d1_4, 0xD1, 0xE0
+JOP3 j_d2_4, 0xD2, 0xE0
+JOP3 j_d3_4, 0xD3, 0xE0
+tj_shaf:
+        TE j_d0_4, 0x00000081, 0, 0, 0
+        TE j_d0_6, 0x00000081, 0, 0, 0
+        TE j_d0_4, 0x00000008, 0, 0, 0
+        TE j_d0_6, 0x00000008, 0, 0, 0
+        TE j_d0_4, 0x00000004, 0, 0, 0
+        TE j_d0_6, 0x00000004, 0, 0, 0
+        TE j_d0_4, 0x00000080, 0, 0, 0
+        TE j_d0_6, 0x00000080, 0, 0, 0
+        TE j_d0_4, 0x00000088, 0, 0, 0
+        TE j_d0_6, 0x00000088, 0, 0, 0
+        TE j_d1_4, 0x00008001, 0, 0, 0
+        TE j_d1_6, 0x00008001, 0, 0, 0
+        TE j_d1_4, 0x00000008, 0, 0, 0
+        TE j_d1_6, 0x00000008, 0, 0, 0
+        TE j_d2_4, 0x00000081, 0, 0, 0
+        TE j_d2_6, 0x00000081, 0, 0, 0
+        TE j_d2_4, 0x00000081, 0, 3, 0
+        TE j_d2_6, 0x00000081, 0, 3, 0
+        TE j_d2_4, 0x00000011, 0, 4, 0
+        TE j_d2_6, 0x00000011, 0, 4, 0
+        TE j_d2_4, 0x000000FF, 0, 9, 0
+        TE j_d2_6, 0x000000FF, 0, 9, 0
+        TE j_d3_4, 0x00008001, 0, 1, 0
+        TE j_d3_6, 0x00008001, 0, 1, 0
+        TE j_d3_4, 0x00000808, 0, 4, 0
+        TE j_d3_6, 0x00000808, 0, 4, 0
+        TE j_d3_4, 0x00000001, 0, 0, 0
+        TE j_d3_6, 0x00000001, 0, 0, 0
+tj_shaf_end:
+TROW r_j_shaf, tj_shaf, fl_2, 0, 0
+
+; L-RETF-IRET-WRAP's frame (l_frame), a byte at a time so DI wraps from FFFF to 0000 between
+; bytes: a word store at offset FFFF faults in real mode before the RETF runs
+l_frame_b:
+        call    l_fill
+        push    es
+        mov     es, [cs:l_ss]
+        mov     di, bx
+        mov     ax, l_land
+        call    .w
+        mov     ax, [cs:psp]
+        call    .w
+        mov     ax, 0x0002
+        call    .w
+        pop     es
+        ret
+.w:     mov     [es:di], al
+        inc     di
+        mov     [es:di], ah
+        inc     di
+        ret
+
+; every row starts from the same EFLAGS: DOS's own (IOPL, NT) are not carried into the first one
+pg_init_fl:
+        push    dword 0x0202
+        popfd
+        jmp     pg_init
+
+
+%include "cpuedge/segs.inc"
 
 ; ---------------------------------------------------------------- the row table (name, function)
 rows:
@@ -2529,13 +2628,19 @@ rows:
         dw n_i11, r_i_div32, n_i12, r_i_idiv8, n_i13, r_i_idiv16, n_i14, r_i_idiv32
         dw n_i15, r_i_aam, n_i16, r_i_aad, n_i17, r_i_aaa, n_i18, r_i_aas, n_i19, r_i_daa, n_i20, r_i_das
         dw n_j1, r_j_umov, n_j2, r_j_alias, n_j3, r_j_c6c7, n_j4, r_j_fe, n_j5, r_j_8cshift, n_j6, r_j_icebp
+        dw n_j8, r_j_shaf
         dw n_k1, r_k, n_l1, r_l_popa, n_l2, r_l_push, n_l3, r_l_ret
         dw n_l4, r_l_pusha9, n_l5, r_l_pop_ffff, n_l6, r_l_push1, n_l7, r_l_pusha1
         dw n_m1, r_m, n_n1, r_n, n_o1, r_o
         dw n_q1, r_q_de_np, n_q2, r_q_de_gp, n_q3, r_q_gp_np, n_q4, r_q_ud_np
         dw n_r1, r_r_ud, n_r2, r_r_gp, n_r3, r_r_int, n_r4, r_r_db, n_r5, r_r_ctl
+        dw n_r6, r_r_stale, n_r7, r_r_two
         dw n_j7, r_j_0f07                       ; 0F 07 (the 386's LOADALL) last before D
         dw n_d1, r_d_int40, n_d2, r_d_pf, n_d3, r_d_int20, n_d4, r_d_ctl
+        SROWS w32k, w32r, w16k, w16r, wd32k, wd32r, wd16k, wd16r
+        SROWS ld32k, ld32r, ld16k, ld16r, lu16k, lu16r, lu4gk, lu4gr, lrok, lror
+        SROWS vu32, vd32, vd16, vl0, vl1, vl2, vl3, vl4, vwd32, vwd16, vwu32, vwu16, vdf, vdfi
+        SROWS tsst, tssi, tdst, tdsi
         dw n_p1, r_p_gp, n_p2, r_p_pf           ; P-PF-IDTPF may never come back: the very last
         dw 0
 
@@ -2601,6 +2706,7 @@ n_j4    db "J-FE", 0
 n_j5    db "J-8C-SHIFT6", 0
 n_j6    db "J-ICEBP", 0
 n_j7    db "J-0F07", 0
+n_j8    db "J-SHIFT4-6-AF", 0
 n_k1    db "K-REP-BOTH", 0
 n_l1    db "L-POPA-WRAP", 0
 n_l2    db "L-PUSH-POP-WRAP", 0
@@ -2625,6 +2731,8 @@ n_r2    db "R-GP-FRAME", 0
 n_r3    db "R-INT-FRAME", 0
 n_r4    db "R-DB-FRAME", 0
 n_r5    db "R-UD-CTL", 0
+n_r6    db "R-DR6-STALE", 0
+n_r7    db "R-DB-TWO", 0
 n_p1    db "P-GP-CTL", 0
 n_p2    db "P-PF-IDTPF", 0
 
@@ -2708,7 +2816,7 @@ hex2:   push    ax
 
 ; ---------------------------------------------------------------- data
 s_v86   db "CPUEDGE: the CPU is in virtual 8086 mode (EMM386?): boot plain DOS", 13, 10, "$"
-s_mem   db "CPUEDGE: needs 384 KiB of free conventional memory", 13, 10, "$"
+s_mem   db "CPUEDGE: needs 256 KiB of free conventional memory", 13, 10, "$"
 s_nofile db "CPUEDGE: cannot create CPUEDGE.TXT", 13, 10, "$"
 s_file  db "CPUEDGE.TXT", 0
 s_begin db "CPUEDGE V1 BEGIN groups=", 0
@@ -2821,6 +2929,7 @@ t_ecx   dd 0
 t_edx   dd 0
 t_fl    dd 0
 r_dr6   dd 0
+        align 2
 r_data  dw 0
 t_tab   dw 0
 t_cnt   dw 0

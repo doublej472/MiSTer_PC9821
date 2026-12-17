@@ -88,7 +88,7 @@ module pc9821_video_mixer (
   wire [11:0] text_colour_m = pegc_256 ? text_colour_d : text_colour;
 
   // Rule 00 = NP2kai p_2, 01 = cell-opaque, 10 = text-only. On the odd interleave line a transparent text dot is black
-  // (NP2kai p_2i, NP2PAL_TEXT entry 0 is degpal1[0], vram/palettes.c:339-352).
+  // (NP2kai p_2i; NP2PAL_TEXT entry 0 is TEXT2 entry 0, vram/palettes.c:485, which is degpal1[0], :348-353).
   wire       text_wins  = comp_rule[0] ? text_cell_m : text_opaque_m;
   wire       grph_shown = grph_disp && line_ready && !comp_rule[1] &&
                           !(gfx_odd_line && !pegc_256);

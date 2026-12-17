@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_OPNA_BRDY_RETURN: on the core's 86-board glue an idle ADPCM-B's BRDY (0x18C bit 3) comes back after a 0x110 = 80 flag reset as on the real Xe10, with the probes' own port sequences timed at the machine's I/O access period: in XE10M /OPNK ADB_BR (0x100 = 00, 0x110 = 00, the unit idle) the read made one access after the reset finds BRDY clear in at least half of 32 trials at the median access period and the next read finds it set in 32 of 32 trials at the fastest, median and slowest periods (docs/probes/XAUTO2-XE10-OPNK.TXT `ADB_BR trials=32 pit=13/14/16 reads=1/1/1 first=0/128/136`), and in OPNAX /G rows 08 and 1F (0x29 = 08 / 1F, 40 bytes written in memory-write mode, then 0x110 = 80) IRQ12 is high again at the slave IRR read two accesses after the reset (docs/probes/XAUTO2-XE10-OPNAXG2.TXT `GATE r29=08 ... irr_rst=10`, `GATE r29=1F ... irr_rst=10`), while with 0x29 = 04 (EOS alone) it is low there (`GATE r29=04 ... irr_rst=00`).
+// TB_PC9821_OPNA_BRDY_RETURN: on the core's 86-board glue an idle ADPCM-B's BRDY (0x18C bit 3) comes back after a 0x110 = 80 flag reset as on the real Xe10, with the probes' own port sequences timed at the machine's I/O access period: in XE10M /OPNK ADB_BR (0x100 = 00, 0x110 = 00, the unit idle) the read made one access after the reset finds BRDY clear in at least half of 32 trials at the median access period and the next read finds it set in 32 of 32 trials at the fastest, median and slowest periods (docs/probes/XAUTO2-XE10-OPNK.TXT `ADB_BR trials=32 pit=13/14/16 reads=1/1/1 first=0/128/136`), and in OPNAX /G rows 08 and 1F (0x29 = 08 / 1F, 40 bytes written in memory-write mode, then 0x110 = 80) IRQ12 is high again at the slave IRR read the probe makes after the reset, which follows the closing ext_put's BUSY poll of 0x18C and an OCW3 (tools/hwprobe/opnax/opnax.s ext_put, opn_wait; docs/probes/XAUTO2-XE10-OPNAXG2.TXT `GATE r29=08 ... irr_rst=10`, `GATE r29=1F ... irr_rst=10`), while with 0x29 = 04 (EOS alone) it is low there (`GATE r29=04 ... irr_rst=00`, which agrees but does not decide it: on the machine the row's isr12 had reset EOS before the closing write).
 //
 // WHERE THE EXPECTED VALUES COME FROM. The real Xe10's automated kit, run 2:
 //   docs/probes/XAUTO2-XE10-OPNK.TXT (XE10M /OPNK, tools/hwprobe/xe10t/sec_opnk.inc ADB_BR):
@@ -13,8 +13,11 @@
 //     access. reads=1 in every trial: BRDY set at the second read after the reset; first's
 //     median 80 (BUSY, BRDY clear), max 88 (BRDY set at the first read in at least one trial).
 //   docs/probes/XAUTO2-XE10-OPNAXG2.TXT (OPNAX /G, tools/hwprobe/opnax/opnax.s gate_row): after
-//     the 40-byte transfer and 20 ms, 0x110 <- 80 (select, data), then OCW3 and the slave IRR
-//     read: `irr_rst=10` with 0x29 = 08 and 1F (the line up at that read), `irr_rst=00` with 04.
+//     the 40-byte transfer and 20 ms, 0x110 <- 80 (select, data, then ext_put's BUSY poll of
+//     0x18C), then OCW3 and the slave IRR read: `irr_rst=10` with 0x29 = 08 and 1F (the line up
+//     at that read), `irr_rst=00` with 04. In row 04 the isr12 had already reset the flags during
+//     the transfer (`st_end=09`, EOS clear), so its `irr_rst=00` holds whatever the closing write
+//     does.
 // The core's own runs of the same binaries read `pit=56/59/99 reads=20/21/39` and `irr_rst=00`
 // (docs/probes/core/XAUTO2-CORE-OPNK-03cc5b81-s2.TXT, XAUTO2-CORE-OPNAXG2-03cc5b81-s2.TXT).
 // The IRR bit is the line's level here: the slave 8259A is edge-triggered and its IRR bit
@@ -157,8 +160,15 @@ module tb_pc9821_opna_brdy_return;
       owait;
       t0 = $realtime + CLK_NS / 2.0;
       p_out(16'h018E, 8'h80);
-      // OCW3 (one access), then the IRR read: its sample two accesses after the reset.
-      wait_until(t0 + 2.0 * tio);
+      // ext_put's closing opn_wait polls 0x18C until BUSY (bit 7) clears, one access a read;
+      // then OCW3 (one access) and the IRR read (tools/hwprobe/opnax/opnax.s ext_put, opn_wait).
+      polls = 0;
+      do begin
+        polls = polls + 1;
+        wait_until(t0 + polls * tio - CLK_NS);
+        p_in(16'h018C, s);
+      end while (s[7] && polls < 16384);
+      wait_until(t0 + (polls + 2) * tio);
       line_at_read = irq;
       putx(8'h00, 8'h01);
       putx(8'h00, 8'h00);

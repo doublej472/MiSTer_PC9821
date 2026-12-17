@@ -191,6 +191,8 @@ module tb_pc9821_spb_status_pan;
       p_in(16'h0188, s188); p_in(16'h018C, s18c);
       $display("  %s timer A: 0188=%02x 018C=%02x", is_spb ? "SPB" : "-86", s188, s18c);
       if (s188[0] !== 1'b1 || s18c[0] !== 1'b1) fail("the Timer A flag does not show at 0x188 and 0x18C");
+      if (s18c[2] !== 1'b1 || (is_spb && s188[2] !== 1'b1))
+        fail("EOS is not set just before the flag reset: the flag-reset check would be vacuous");
       // The flag reset clears EOS (NP2kai sound/adpcmc.c `if (value & 0x80) { ad->status = 0; }`):
       // with the Speak Board 0x188 reads it cleared; with the -86 bits 3:2 stay the timer A
       // row's 0x18C read's (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT).

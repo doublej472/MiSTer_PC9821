@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The integrated boot tier on the REAL SDRAM controller (tb_pc9821_boot.sv with BOOT_REAL_SDRAM):
-# the same diagnostic-pack boot as run_boot.sh, with every memory access through the core's SDRAM
+# the same diagnostic-pack boot as run_boot.sh, with every memory access through src/memory/sdram.v.
 #   bash tests/pc9821/run_boot_real.sh                 build and run
 #   bash tests/pc9821/run_boot_real.sh --compile-only  elaborate only
 set -euo pipefail
@@ -17,10 +17,10 @@ for arg in "$@"; do
   esac
 done
 
-./firmware/diagnostic/build.py \
+./tests/pc9821/diagnostic/build.py \
   --out "$BUILD/diagnostic_pack.bin" \
   --mem "$BUILD/diagnostic_pack.mem"
-for hex in ucode.hex pla_entry_rom.hex pla_group_entry.hex; do
+for hex in ucode.hex dispatch_op.hex dispatch_grp.hex; do
   ln -sfn "$ROOT/src/z486/$hex" "$BUILD/$hex"
 done
 

@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// Runs the real pc9821_interrupts PIT (channels 0/1/2) and the interrupt it feeds - the same block the machine instantiates, with the master 8259 programmed as the ITF programs it - and checks every channel's mode 0/2/3 output period and the interrupt-on-terminal-count against NP2kai io/pit.c: mode 3 and 2 re-arm every period, mode 0 fires once, channel 1 and 2 are independent of channel 0, and IRQ0 lands on the master PIC's IRQ0. The uPD71054 read-back command is implemented and asserted (0xC2 on ch0 returns the status byte 0x36 in bits 6:0 after a completed count load - NULL COUNT is live: set by a control word, cleared when the load completes, the first byte of an LSB+MSB pair not counting - with bit 7 the channel's live OUT pin, asserted separately). NP2kai's channel-0 write that clears master IRR0 is waived: the machine's own IRQWD run shows the bit set before and after a latch command (docs/probes/IRQWD.TXT; confounded by the as-found mode-0 static OUT, so the falling-edge model in pit_irq_clear supersedes it). Two fail-first cases pin the word-read byte phase against NP2kai's PIT_FLAG_R (io/pit.c:224-239,248-249,348-358) and the Xe10 capture (docs/probes/PIT-fixed.TXT:146-147): a counter latch does NOT reset the phase, so a latched pair is consumed high-then-low after one word read, and a mode-set control word DOES reset it, so the next word read is low-first. An MSB-only (RL=2) count read answers the count's HIGH byte (NP2kai io/pit.c:346-347, PIT_RL_H).
+// Runs the real pc9821_interrupts PIT (channels 0/1/2) and the interrupt it feeds - the same block the machine instantiates, with the master 8259 programmed as the ITF programs it - and checks every channel's mode 0/2/3 output period and the interrupt-on-terminal-count against NP2kai io/pit.c: mode 3 and 2 re-arm every period, mode 0 fires once, channel 1 and 2 are independent of channel 0, and IRQ0 lands on the master PIC's IRQ0. The uPD71054 read-back command is implemented and asserted (0xC2 on ch0 returns the status byte 0x36 in bits 6:0 after a completed count load - NULL COUNT is live: set by a control word, cleared when the load completes, the first byte of an LSB+MSB pair not counting - with bit 7 the channel's live OUT pin, asserted separately). A channel-0 mode-0 control word written while IRR0 is latched clears it, as NP2kai's channel-0 control word does (io/pit.c:471) and as the Xe10's IRR0 follows OUT0 (docs/probes/XE10T-XE10-AUDIT.TXT:146-147). Two fail-first cases pin the word-read byte phase against NP2kai's PIT_FLAG_R (io/pit.c:224-239,248-249,348-358) and the Xe10 capture (docs/probes/PIT-fixed.TXT:146-147): a counter latch does NOT reset the phase, so a latched pair is consumed high-then-low after one word read, and a mode-set control word DOES reset it, so the next word read is low-first. An MSB-only (RL=2) count read answers the count's HIGH byte (NP2kai io/pit.c:346-347, PIT_RL_H).
 
 `default_nettype none
 
@@ -28,9 +28,10 @@ module tb_pc9821_pit_ref;
   wire [7:0] dbg_s_imr, dbg_s_isr;
 
   // ==== DUT ====
+  wire cpu_reset_n = 1'b1;
   pc9821_interrupts #(.SYS_CLOCK_HZ(50_000_000)) dut (.*);
 
-  integer errors = 0, cases = 0, waivers = 0;
+  integer errors = 0, cases = 0;
   integer cyc = 0;
   always @(posedge clk) cyc = cyc + 1;
 
@@ -44,15 +45,6 @@ module tb_pc9821_pit_ref;
         errors = errors + 1;
       end
       else $display("ok       %0s = 0x%02x", name, got[7:0]);
-    end
-  endtask
-
-  task automatic waive(input [8*40-1:0] name, input [15:0] rtl, input [15:0] np2);
-    begin
-      cases = cases + 1;
-      waivers = waivers + 1;
-      $display("WAIVED   %0s: rtl=0x%02x np2kai=0x%02x (RTL follows the datasheet)",
-               name, rtl[7:0], np2[7:0]);
     end
   endtask
 
@@ -243,8 +235,8 @@ module tb_pc9821_pit_ref;
     check("pit_irr0_latched_precondition", {15'b0, dbg_irr[0]}, 16'h0001);
     write_port(16'h0077, 8'h30);
     repeat (4) @(posedge clk);
-    // NP2kai clears master IRR0 on every channel-0 write (pit.c:378,471); the datasheet says only INTA clears an edge request, so the RTL keeps it (waiver).
-    waive("pit_ch0_write_clears_irr0", {15'b0, dbg_irr[0]}, 16'h0000);
+    // NP2kai clears master IRR0 on a channel-0 control word (io/pit.c:471 `pic.pi[0].irr &= (~1);`); the Xe10's IRR0 follows OUT0 (docs/probes/XE10T-XE10-AUDIT.TXT:146-147, IRQ0WD rises=30 falls=30), and a mode-0 control word drives OUT0 low.
+    check("pit_ch0_mode0_write_clears_irr0", {15'b0, dbg_irr[0]}, 16'h0000);
 
     // uPD71054 read-back 0xC2 (pit.c:480-487): status = control word & 0x3f, bit 6 the live NULL COUNT (set pit.c:244-254, cleared by pit_setcount pit.c:307).
     reset_all();
@@ -326,7 +318,7 @@ module tb_pc9821_pit_ref;
     check("pit_n2a_ctrl_resets_phase_hi", rv, 8'h12);
 
     // ==== VERDICT ====
-    $display("NOTE pit_ref: %0d cases, %0d mismatched, %0d waived", cases, errors, waivers);
+    $display("NOTE pit_ref: %0d cases, %0d mismatched", cases, errors);
     if (errors == 0) begin
       $display("TB_PC9821_PIT_REF: PASS");
       $finish;

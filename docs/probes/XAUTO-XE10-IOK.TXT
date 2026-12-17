@@ -1,0 +1,202 @@
+XE10T v1 sha=dd80d3d0cf6e6592 crc=E606AE05 imgcrc=E606AE05 size=23912 build=gas-xe10m args= /IOK /O IOK.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0032 cr0=00000032 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00000020 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=C0E6
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6146 pit=49163
+P CAL PITWIN i=1 art=6146 pit=49160
+P CAL PITWIN i=2 art=6145 pit=49162
+P CAL PITWIN i=3 art=6145 pit=49167
+P CAL PITWIN i=4 art=6145 pit=49159
+P CAL PITWIN i=5 art=6144 pit=49158
+P CAL PITWIN i=6 art=6145 pit=49157
+P CAL PITWIN i=7 art=6144 pit=49157
+P CAL PITEDGE edges=19 art=155648 vmax=65534 vmin=0
+P CAL VSYNC edges=60 art=326697 pit=2577878 tsc=-
+I CAL pit_mod=65536 ratio_x1000=8000 vsync_x10=54449 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=DA3E
+BEGIN:IOK
+STATE IOK imr_m=7D imr_s=75 p128=81 p461=09 a468=08 q04=00 cs=16D6
+ROW IOK R8S_0002 port=0002
+R IOK R8S_0002 unit=io n=1024 nop=0 rep=5 art=254/255/256 pit=2020/2021/2028 ctl_art=5/6/8 ctl_pit=30/31/40 shell=BB07 bshell=BB07 if1=255
+R IOK R8S_0002 unit=io n=1024 nop=2 rep=5 art=264/264/265 pit=2100/2100/2103 ctl_art=12/13/13 ctl_pit=81/83/85 shell=3F83 bshell=3F83 if1=264
+R IOK R8S_0002 unit=io n=1024 nop=4 rep=5 art=274/274/274 pit=2176/2176/2179 ctl_art=18/19/19 ctl_pit=132/133/137 shell=7880 bshell=7880 if1=275
+R IOK R8S_0002 unit=io n=1024 nop=8 rep=5 art=283/284/284 pit=2254/2255/2257 ctl_art=31/32/32 ctl_pit=232/233/239 shell=40CC bshell=40CC if1=285
+R IOK R8S_0002 unit=io n=1024 nop=16 rep=5 art=314/314/314 pit=2492/2492/2494 ctl_art=56/57/58 ctl_pit=433/433/443 shell=E0EE bshell=E0EE if1=314
+R IOK R8S_0002 unit=io n=1024 nop=32 rep=5 art=358/358/359 pit=2846/2847/2852 ctl_art=107/107/107 ctl_pit=835/836/843 shell=63F7 bshell=63F7 if1=361
+ROW IOK R8S_000A port=000A
+R IOK R8S_000A unit=io n=1024 nop=0 rep=5 art=254/255/255 pit=2020/2021/2026 ctl_art=6/6/7 ctl_pit=30/33/39 shell=BB07 bshell=BB07 if1=255
+R IOK R8S_000A unit=io n=1024 nop=2 rep=5 art=264/264/266 pit=2099/2102/2103 ctl_art=12/13/13 ctl_pit=81/81/88 shell=3F83 bshell=3F83 if1=264
+R IOK R8S_000A unit=io n=1024 nop=4 rep=5 art=274/274/274 pit=2177/2177/2179 ctl_art=18/19/20 ctl_pit=132/133/138 shell=7880 bshell=7880 if1=275
+R IOK R8S_000A unit=io n=1024 nop=8 rep=5 art=283/284/285 pit=2255/2255/2259 ctl_art=31/31/32 ctl_pit=232/232/236 shell=40CC bshell=40CC if1=284
+R IOK R8S_000A unit=io n=1024 nop=16 rep=5 art=313/314/314 pit=2490/2492/2493 ctl_art=56/56/58 ctl_pit=433/433/445 shell=E0EE bshell=E0EE if1=314
+R IOK R8S_000A unit=io n=1024 nop=32 rep=5 art=358/359/359 pit=2846/2849/2854 ctl_art=106/107/108 ctl_pit=835/836/845 shell=63F7 bshell=63F7 if1=357
+ROW IOK R8S_0071 port=0071
+R IOK R8S_0071 unit=io n=1024 nop=0 rep=5 art=254/255/255 pit=2020/2022/2027 ctl_art=6/7/7 ctl_pit=30/32/39 shell=BB07 bshell=BB07 if1=255
+R IOK R8S_0071 unit=io n=1024 nop=2 rep=5 art=264/264/265 pit=2099/2102/2103 ctl_art=13/13/13 ctl_pit=81/81/86 shell=3F83 bshell=3F83 if1=265
+R IOK R8S_0071 unit=io n=1024 nop=4 rep=5 art=274/275/275 pit=2177/2178/2180 ctl_art=18/18/19 ctl_pit=131/131/135 shell=7880 bshell=7880 if1=274
+R IOK R8S_0071 unit=io n=1024 nop=8 rep=5 art=284/285/285 pit=2254/2255/2259 ctl_art=31/31/32 ctl_pit=231/233/236 shell=40CC bshell=40CC if1=285
+R IOK R8S_0071 unit=io n=1024 nop=16 rep=5 art=313/313/315 pit=2490/2494/2498 ctl_art=56/57/58 ctl_pit=433/433/439 shell=E0EE bshell=E0EE if1=314
+R IOK R8S_0071 unit=io n=1024 nop=32 rep=5 art=357/358/359 pit=2844/2847/2853 ctl_art=106/107/108 ctl_pit=835/837/846 shell=63F7 bshell=63F7 if1=358
+ROW IOK R16_0002 port=0002
+R IOK R16_0002 unit=io n=1024 nop=0 rep=5 art=254/255/255 pit=2019/2020/2025 ctl_art=5/6/7 ctl_pit=30/30/36 shell=BB07 bshell=BB07 if1=255
+ROW IOK R16_000A port=000A
+R IOK R16_000A unit=io n=1024 nop=0 rep=5 art=254/255/255 pit=2020/2021/2027 ctl_art=6/6/7 ctl_pit=31/31/39 shell=BB07 bshell=BB07 if1=255
+ROW IOK R16_0071 port=0071
+R IOK R16_0071 unit=io n=1024 nop=0 rep=5 art=344/345/345 pit=2740/2741/2747 ctl_art=6/6/7 ctl_pit=31/33/37 shell=BB07 bshell=BB07 if1=344
+ROW IOK INSB_000A port=000A
+R IOK INSB_000A unit=io n=1024 nop=0 rep=5 art=273/274/275 pit=2174/2175/2180 ctl_art=3/4/5 ctl_pit=12/14/23 shell=00CA bshell=00CA if1=273
+ROW IOK INSW_000A port=000A
+R IOK INSW_000A unit=io n=1024 nop=0 rep=5 art=273/274/275 pit=2173/2175/2180 ctl_art=3/3/4 ctl_pit=12/12/19 shell=00CA bshell=00CA if1=274
+ROW IOK R32_0000 port=0000
+R IOK R32_0000 unit=io n=1024 nop=0 rep=5 art=464/464/464 pit=3694/3694/3702 ctl_art=6/6/7 ctl_pit=30/30/38 shell=BB07 bshell=BB07 if1=486
+ROW IOK R32_0188 port=0188
+R IOK R32_0188 unit=io n=1024 nop=0 rep=5 art=573/573/574 pit=4561/4567/4573 ctl_art=6/7/7 ctl_pit=30/31/39 shell=BB07 bshell=BB07 if1=573
+ROW IOK R32_00A0 port=00A0
+R IOK R32_00A0 unit=io n=1024 nop=0 rep=5 art=343/344/345 pit=2733/2734/2739 ctl_art=5/7/8 ctl_pit=30/32/39 shell=BB07 bshell=BB07 if1=344
+ROW IOK R16_005D port=005D
+R IOK R16_005D unit=io n=1024 nop=0 rep=5 art=464/464/465 pit=3694/3694/3700 ctl_art=5/6/8 ctl_pit=30/30/39 shell=BB07 bshell=BB07 if1=465
+ROW IOK R16_005F port=005F
+R IOK R16_005F unit=io n=1024 nop=0 rep=5 art=364/364/365 pit=2898/2898/2903 ctl_art=6/7/7 ctl_pit=31/33/39 shell=BB07 bshell=BB07 if1=364
+ROW IOK R32_005D port=005D
+R IOK R32_005D unit=io n=1024 nop=0 rep=5 art=572/572/574 pit=4563/4563/4569 ctl_art=6/6/8 ctl_pit=30/31/39 shell=BB07 bshell=BB07 if1=572
+ROW IOK R32_005E port=005E
+R IOK R32_005E unit=io n=1024 nop=0 rep=5 art=364/365/365 pit=2897/2898/2904 ctl_art=7/7/7 ctl_pit=31/33/36 shell=BB07 bshell=BB07 if1=365
+ROW IOK R32_005F port=005F
+R IOK R32_005F unit=io n=1024 nop=0 rep=5 art=394/394/395 pit=3139/3141/3144 ctl_art=5/6/7 ctl_pit=30/31/37 shell=BB07 bshell=BB07 if1=394
+ROW IOK R32_0071 port=0071
+R IOK R32_0071 unit=io n=1024 nop=0 rep=5 art=454/454/455 pit=3617/3620/3621 ctl_art=5/7/7 ctl_pit=30/31/41 shell=BB07 bshell=BB07 if1=454
+ROW IOK R32_0072 port=0072
+R IOK R32_0072 unit=io n=1024 nop=0 rep=5 art=245/245/246 pit=1948/1950/1953 ctl_art=5/6/8 ctl_pit=30/33/39 shell=BB07 bshell=BB07 if1=246
+ROW IOK R16_0073 port=0073
+R IOK R16_0073 unit=io n=1024 nop=0 rep=5 art=365/365/365 pit=2898/2898/2901 ctl_art=6/7/7 ctl_pit=30/31/39 shell=BB07 bshell=BB07 if1=365
+ROW IOK R32_0073 port=0073
+R IOK R32_0073 unit=io n=1024 nop=0 rep=5 art=394/394/395 pit=3139/3141/3144 ctl_art=5/6/6 ctl_pit=30/30/37 shell=BB07 bshell=BB07 if1=395
+ROW IOK R16_00A1 port=00A1
+R IOK R16_00A1 unit=io n=1024 nop=0 rep=5 art=242/242/243 pit=1916/1918/1927 ctl_art=6/6/6 ctl_pit=30/31/37 shell=BB07 bshell=BB07 if1=242
+ROW IOK R16_00A3 port=00A3
+R IOK R16_00A3 unit=io n=1024 nop=0 rep=5 art=225/226/227 pit=1790/1790/1794 ctl_art=5/6/7 ctl_pit=30/31/37 shell=BB07 bshell=BB07 if1=227
+ROW IOK R32_00A1 port=00A1
+R IOK R32_00A1 unit=io n=1024 nop=0 rep=5 art=325/326/326 pit=2585/2586/2594 ctl_art=6/7/7 ctl_pit=30/31/38 shell=BB07 bshell=BB07 if1=326
+ROW IOK R32_00A2 port=00A2
+R IOK R32_00A2 unit=io n=1024 nop=0 rep=5 art=295/296/296 pit=2344/2348/2353 ctl_art=6/6/7 ctl_pit=30/31/39 shell=BB07 bshell=BB07 if1=296
+ROW IOK R32_00A3 port=00A3
+R IOK R32_00A3 unit=io n=1024 nop=0 rep=5 art=225/226/227 pit=1790/1790/1795 ctl_art=6/7/8 ctl_pit=30/33/40 shell=BB07 bshell=BB07 if1=225
+ROW IOK W8S_0002 port=0002
+R IOK W8S_0002 unit=io n=1024 nop=0 rep=5 art=264/265/265 pit=2099/2100/2105 ctl_art=5/6/7 ctl_pit=30/30/37 shell=BB07 bshell=BB07 if1=265
+R IOK W8S_0002 unit=io n=1024 nop=2 rep=5 art=274/275/275 pit=2176/2177/2179 ctl_art=12/13/13 ctl_pit=80/83/86 shell=3F83 bshell=3F83 if1=275
+R IOK W8S_0002 unit=io n=1024 nop=4 rep=5 art=283/283/284 pit=2249/2250/2252 ctl_art=18/19/19 ctl_pit=131/131/135 shell=7880 bshell=7880 if1=284
+R IOK W8S_0002 unit=io n=1024 nop=8 rep=5 art=295/295/296 pit=2344/2345/2349 ctl_art=31/31/32 ctl_pit=232/233/236 shell=40CC bshell=40CC if1=295
+R IOK W8S_0002 unit=io n=1024 nop=16 rep=5 art=322/323/323 pit=2559/2562/2564 ctl_art=56/57/58 ctl_pit=433/433/439 shell=E0EE bshell=E0EE if1=322
+R IOK W8S_0002 unit=io n=1024 nop=32 rep=5 art=370/371/372 pit=2944/2946/2951 ctl_art=106/107/108 ctl_pit=836/836/846 shell=63F7 bshell=63F7 if1=371
+ROW IOK W8_000A port=000A
+R IOK W8_000A unit=io n=1024 nop=0 rep=5 art=264/265/266 pit=2099/2101/2105 ctl_art=6/6/7 ctl_pit=30/32/37 shell=BB07 bshell=BB07 if1=265
+ROW IOK W8_0077 port=0077
+R IOK W8_0077 unit=io n=1024 nop=0 rep=5 art=264/264/265 pit=2100/2100/2105 ctl_art=6/7/7 ctl_pit=31/33/41 shell=BB07 bshell=BB07 if1=264
+ROW IOK W8_0071 port=0071
+R IOK W8_0071 unit=io n=1024 nop=0 rep=5 art=264/265/266 pit=42754/65412/65416 ctl_art=6/6/7 ctl_pit=30/31/37 shell=BB07 bshell=BB07 if1=268
+ROW IOK W8_0128 port=0128
+R IOK W8_0128 unit=io n=1024 nop=0 rep=5 art=264/265/265 pit=2100/2100/2105 ctl_art=5/7/8 ctl_pit=30/31/39 shell=BB07 bshell=BB07 if1=286
+ROW IOK W8_A468 port=A468
+R IOK W8_A468 unit=io n=1024 nop=0 rep=5 art=264/265/266 pit=2099/2100/2106 ctl_art=5/6/7 ctl_pit=30/30/39 shell=BB07 bshell=BB07 if1=264
+ROW IOK W8_A46C port=A46C
+R IOK W8_A46C unit=io n=1024 nop=0 rep=5 art=264/265/265 pit=2100/2100/2104 ctl_art=6/6/8 ctl_pit=30/31/39 shell=BB07 bshell=BB07 if1=265
+ROW IOK MC0000
+R IOK MC0000 unit=word n=1024 nop=0 rep=5 art=234/234/236 pit=1859/1860/1865 ctl_art=9/10/11 ctl_pit=55/56/64 shell=E00C bshell=E00C if1=234
+ROW IOK MD0000
+R IOK MD0000 unit=word n=1024 nop=0 rep=5 art=234/235/235 pit=1859/1860/1867 ctl_art=9/9/11 ctl_pit=55/56/64 shell=286A bshell=286A if1=234
+ROW IOK MA5000
+R IOK MA5000 unit=word n=1024 nop=0 rep=5 art=134/135/135 pit=1060/1061/1070 ctl_art=9/10/11 ctl_pit=56/56/64 shell=A199 bshell=A199 if1=134
+ROW IOK MCC000
+R IOK MCC000 unit=word n=1024 nop=0 rep=5 art=234/235/235 pit=1859/1860/1866 ctl_art=9/9/10 ctl_pit=55/56/62 shell=3E36 bshell=3E36 if1=234
+R IOK MCC000 unit=word n=1024 nop=2 rep=5 art=236/236/237 pit=1872/1873/1875 ctl_art=15/16/16 ctl_pit=105/106/113 shell=61C5 bshell=61C5 if1=237
+R IOK MCC000 unit=word n=1024 nop=4 rep=5 art=245/246/246 pit=1947/1948/1953 ctl_art=21/22/23 ctl_pit=156/159/161 shell=1A22 bshell=1A22 if1=245
+R IOK MCC000 unit=word n=1024 nop=8 rep=5 art=254/254/256 pit=2020/2021/2025 ctl_art=35/35/36 ctl_pit=256/257/264 shell=2715 bshell=2715 if1=255
+R IOK MCC000 unit=word n=1024 nop=16 rep=5 art=284/284/285 pit=2255/2258/2262 ctl_art=60/60/60 ctl_pit=458/460/467 shell=D614 bshell=D614 if1=284
+R IOK MCC000 unit=word n=1024 nop=32 rep=5 art=334/335/335 pit=2655/2657/2664 ctl_art=109/110/111 ctl_pit=860/861/874 shell=5591 bshell=5591 if1=334
+ROW IOK MD8000
+R IOK MD8000 unit=word n=1024 nop=0 rep=5 art=65/66/67 pit=509/510/519 ctl_art=9/10/10 ctl_pit=55/56/65 shell=4C59 bshell=4C59 if1=66
+R IOK MD8000 unit=word n=1024 nop=2 rep=5 art=67/67/68 pit=519/521/523 ctl_art=15/16/17 ctl_pit=106/107/113 shell=2055 bshell=2055 if1=68
+R IOK MD8000 unit=word n=1024 nop=4 rep=5 art=77/77/78 pit=597/600/604 ctl_art=22/22/22 ctl_pit=156/157/164 shell=24B6 bshell=24B6 if1=77
+R IOK MD8000 unit=word n=1024 nop=8 rep=5 art=86/86/88 pit=674/676/682 ctl_art=35/35/36 ctl_pit=258/260/262 shell=0061 bshell=0061 if1=86
+R IOK MD8000 unit=word n=1024 nop=16 rep=5 art=116/117/117 pit=914/917/924 ctl_art=60/60/61 ctl_pit=458/460/467 shell=04A5 bshell=04A5 if1=116
+R IOK MD8000 unit=word n=1024 nop=32 rep=5 art=168/168/169 pit=1326/1327/1338 ctl_art=109/110/111 ctl_pit=861/863/875 shell=99D3 bshell=99D3 if1=168
+ROW IOK ME8000
+R IOK ME8000 unit=word n=1024 nop=0 rep=5 art=18/18/34 pit=127/128/253 ctl_art=9/10/11 ctl_pit=55/57/65 shell=04D2 bshell=04D2 if1=18
+R IOK ME8000 unit=word n=1024 nop=2 rep=5 art=21/22/26 pit=156/156/196 ctl_art=15/15/16 ctl_pit=106/106/111 shell=2D8A bshell=2D8A if1=21
+R IOK ME8000 unit=word n=1024 nop=4 rep=5 art=28/28/33 pit=206/208/245 ctl_art=22/22/23 ctl_pit=156/158/164 shell=7286 bshell=7286 if1=27
+R IOK ME8000 unit=word n=1024 nop=8 rep=5 art=41/41/46 pit=308/309/342 ctl_art=34/34/36 ctl_pit=257/257/265 shell=84CE bshell=84CE if1=41
+R IOK ME8000 unit=word n=1024 nop=16 rep=5 art=65/65/70 pit=508/509/546 ctl_art=59/59/61 ctl_pit=458/459/466 shell=2D38 bshell=2D38 if1=66
+R IOK ME8000 unit=word n=1024 nop=32 rep=5 art=116/116/124 pit=911/913/968 ctl_art=109/109/112 ctl_pit=861/861/872 shell=6915 bshell=6915 if1=117
+ROW IOK MF8000
+R IOK MF8000 unit=word n=1024 nop=0 rep=5 art=18/18/33 pit=127/127/249 ctl_art=9/10/10 ctl_pit=55/56/63 shell=CCB4 bshell=CCB4 if1=18
+R IOK MF8000 unit=word n=1024 nop=2 rep=5 art=21/21/27 pit=156/156/196 ctl_art=16/16/16 ctl_pit=106/106/110 shell=D920 bshell=D920 if1=21
+R IOK MF8000 unit=word n=1024 nop=4 rep=5 art=28/28/32 pit=206/208/246 ctl_art=22/22/23 ctl_pit=156/159/164 shell=B089 bshell=B089 if1=28
+R IOK MF8000 unit=word n=1024 nop=8 rep=5 art=40/41/45 pit=307/307/345 ctl_art=34/35/36 ctl_pit=257/258/265 shell=F8AB bshell=F8AB if1=41
+R IOK MF8000 unit=word n=1024 nop=16 rep=5 art=65/65/70 pit=509/509/541 ctl_art=59/60/61 ctl_pit=458/459/469 shell=C5AC bshell=C5AC if1=65
+R IOK MF8000 unit=word n=1024 nop=32 rep=5 art=116/116/122 pit=911/912/958 ctl_art=109/109/112 ctl_pit=860/862/874 shell=C948 bshell=C948 if1=116
+ROW IOK MA4000_ANK
+R IOK MA4000_ANK unit=word n=1024 nop=0 rep=5 art=255/255/256 pit=2025/2027/2031 ctl_art=9/10/10 ctl_pit=55/55/63 shell=CB13 bshell=CB13 if1=255
+R IOK MA4000_ANK unit=word n=1024 nop=2 rep=5 art=255/256/257 pit=2025/2030/2032 ctl_art=15/16/17 ctl_pit=106/107/114 shell=002E bshell=002E if1=256
+R IOK MA4000_ANK unit=word n=1024 nop=4 rep=5 art=255/256/257 pit=2028/2029/2033 ctl_art=22/22/23 ctl_pit=156/159/164 shell=5F55 bshell=5F55 if1=256
+R IOK MA4000_ANK unit=word n=1024 nop=8 rep=5 art=256/257/258 pit=2035/2035/2042 ctl_art=34/35/35 ctl_pit=256/258/265 shell=8848 bshell=8848 if1=256
+R IOK MA4000_ANK unit=word n=1024 nop=16 rep=5 art=269/270/271 pit=2141/2144/2148 ctl_art=59/60/60 ctl_pit=458/459/465 shell=F164 bshell=F164 if1=270
+R IOK MA4000_ANK unit=word n=1024 nop=32 rep=5 art=343/359/359 pit=2725/2853/2857 ctl_art=109/110/110 ctl_pit=860/861/870 shell=7C02 bshell=7C02 if1=359
+ROW IOK MA4000_KANJI
+R IOK MA4000_KANJI unit=word n=1024 nop=0 rep=5 art=255/255/257 pit=2026/2027/2036 ctl_art=9/9/10 ctl_pit=55/55/63 shell=CB13 bshell=CB13 if1=255
+R IOK MA4000_KANJI unit=word n=1024 nop=2 rep=5 art=255/256/257 pit=2024/2027/2032 ctl_art=15/16/16 ctl_pit=106/106/111 shell=002E bshell=002E if1=256
+R IOK MA4000_KANJI unit=word n=1024 nop=4 rep=5 art=255/257/257 pit=2028/2032/2037 ctl_art=21/22/22 ctl_pit=156/159/161 shell=5F55 bshell=5F55 if1=256
+R IOK MA4000_KANJI unit=word n=1024 nop=8 rep=5 art=255/256/258 pit=2028/2033/2042 ctl_art=34/35/35 ctl_pit=256/257/265 shell=8848 bshell=8848 if1=257
+R IOK MA4000_KANJI unit=word n=1024 nop=16 rep=5 art=269/270/271 pit=2135/2143/2145 ctl_art=59/60/60 ctl_pit=458/458/464 shell=F164 bshell=F164 if1=270
+R IOK MA4000_KANJI unit=word n=1024 nop=32 rep=5 art=326/360/361 pit=2589/2861/2864 ctl_art=109/109/112 ctl_pit=861/861/872 shell=7C02 bshell=7C02 if1=359
+ROW IOK ME0000D
+R IOK ME0000D unit=word n=1024 nop=0 rep=5 art=134/135/136 pit=1060/1061/1069 ctl_art=9/10/11 ctl_pit=55/58/64 shell=60E1 bshell=60E1 if1=134
+ROW IOK ME0000DW
+R IOK ME0000DW unit=word n=1024 nop=0 rep=5 art=113/114/115 pit=894/894/902 ctl_art=9/9/10 ctl_pit=55/56/63 shell=9CBE bshell=9CBE if1=114
+ROW IOK W0P02 port=0461
+T IOK W0P02 trials=5 art=157/157/158 pit=1230/1232/1235 ctl_art=31/32/32 ctl_pit=227/230/230
+ROW IOK K7_RAM port=A800
+T IOK K7_RAM trials=5 art=5/6/8 pit=24/25/47 ctl_art=3/4/4 ctl_pit=11/12/13
+ROW IOK K7_A8 port=A800
+T IOK K7_A8 trials=5 art=35/36/37 pit=264/265/271 ctl_art=3/4/4 ctl_pit=11/13/13
+ROW IOK K7L_RAM port=A800
+T IOK K7L_RAM trials=5 art=10/11/11 pit=63/63/73 ctl_art=3/4/4 ctl_pit=11/11/13
+ROW IOK K7L_A8 port=A800
+T IOK K7L_A8 trials=5 art=251/251/252 pit=1987/1992/1996 ctl_art=3/4/4 ctl_pit=11/11/14
+RESTORE IOK A8000_1K was=00000000 now=00000000 kind=readback OK
+RESTORE IOK IOK_DEFAULTS_7C_A6 was=- now=00 kind=default OK
+RESTORE IOK CG_CODE_A1_A3_A5 was=- now=00 kind=default OK
+RESTORE IOK Q9A0_04_MODE was=00 now=00 kind=readback OK
+RESTORE IOK PIT_CH0_MODE0 was=- now=00 kind=default OK
+RESTORE IOK IMR_M was=7D now=7D kind=readback OK
+RESTORE IOK IMR_S was=75 now=75 kind=readback OK
+RESTORE IOK P461 was=09 now=09 kind=readback OK
+RESTORE IOK P128 was=81 now=81 kind=readback OK
+RESTORE IOK PA468 was=08 now=08 kind=readback OK
+END:IOK rows=98 sum=649A
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=20BE
+XE10T DONE sections=4 sum=9260251B

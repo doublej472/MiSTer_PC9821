@@ -15,28 +15,28 @@ REM  mode set happens at start-up, but the in-level state is what the plane
 REM  sampling needs time to see.
 REM
 REM  WHAT IT DOES. PEGCWATCH is an EXEC wrapper: it hooks INT 18h (the BIOS
-REM  graphics entry) and INT 1Ch (the BIOS tick), chains both, runs the game
-REM  byte-identical to a direct load, and prints the PEGC state it found, the
-REM  state it left, and every change in between. It writes NOTHING to disk
+REM  graphics entry) and samples the PEGC state from INT 08h (IRQ0), INT 0Ah
+REM  (VSYNC) and INT 1Ch (the BIOS timer service), chains every hook, runs the
+REM  game with the same image and command line as a direct load, and prints the
+REM  PEGC state it found, the state it left, and every change it sampled. It writes NOTHING to disk
 REM  (stdout only), patches nothing in the child, and restores every vector
 REM  it touched - the PEGCWATCH VEC rows are the as-found -> read-back proof.
 REM
-REM  READ PEGC.TXT FOR THESE THREE LINES FIRST:
-REM    PEGCWATCH END V=1        present = the wrapper and the game both finished
-REM    PEGCWATCH POST ...       A0A=01 means the game DID enter PEGC 256-colour
-REM                             (A0A=00 means it did not, and nothing else in
-REM                             the file will settle the question)
-REM    PEGCWATCH SAMP ...       VIEWON= is how many samples were taken with the
-REM                             PEGC registers visible. VIEWON=0000 with a
-REM                             game that DID set 256-colour means the plane
-REM                             engine question was NOT observed - say so in the
-REM                             report, do not read it as "the engine is unused".
+REM  READ PEGC.TXT FOR THESE LINES FIRST:
+REM    PEGCWATCH END V=2        present = the wrapper and the game both finished
+REM    PEGCWATCH SAMP ...       N08/N0A/N1C = samples per source. A source that
+REM                             stayed 0000 was masked or kept in protected mode.
+REM    PEGCWATCH MODE ...       A0A=01 in any MODE row means a sample saw PEGC
+REM                             256-colour on; POST is the state the game LEFT,
+REM                             so a game that switches back shows A0A=00 there.
+REM  Neither 0x6A nor the plane-engine block reads back on the Xe10, so this
+REM  capture cannot say whether the plane engine was used.
 REM
 REM  Decode on the host:
 REM     python3 tools/hwprobe/pegcwatch/pegcwatch_decode.py PEGC.TXT
 REM  It prints the state table, the transition timeline, the INT 18h calls and
-REM  the verdict (DISPLAY HALF ONLY / DISPLAY + PLANE ENGINE / no PEGC / the
-REM  plane question unobserved). Exit 0/2/3 mirrors the verdict.
+REM  the verdict (256-colour seen / not seen / no observation). Exit 0 for a
+REM  verdict, 2 for no observation or a torn capture.
 REM
 REM  CALIBRATION FIRST (worth 10 seconds): run it with NO argument on the same
 REM  freshly-booted machine -
@@ -74,7 +74,7 @@ ECHO (the game's screen is its own; the PEGCWATCH rows are printed after it retu
 PEGCW %1 %2 %3 %4 %5 %6 %7 %8 %9 > PEGC.TXT
 
 ECHO.
-FIND "PEGCWATCH END V=1" PEGC.TXT > NUL
+FIND "PEGCWATCH END V=" PEGC.TXT > NUL
 IF ERRORLEVEL 1 ECHO (no PEGCWATCH END marker - the capture is valid to its last row; re-run UNREDIRECTED to see which row stopped it)
 ECHO Capture written to PEGC.TXT for: %1 %2 %3 %4 %5 %6 %7 %8 %9
 ECHO Copy PEGC.TXT off the machine NOW, then reboot before the next wrapped run.

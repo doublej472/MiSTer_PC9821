@@ -21,16 +21,22 @@
  * ARTIC spin-up, SENSE DRIVE STATUS before and after, the BIOS's MSR settle (ten 0x5F writes)
  * after every data-port access, RECALIBRATE, then SEEK 0->40->0 x3, READ ID x20 back to back
  * (completion spacing: the sector pitch and rotation), READ DATA x20 of C0/H0/R1 by DMA
- * channel 2 (completion to completion: one rotation) and one READ DATA R1..R8 (the per-byte
- * rate). Afterwards the motor is handed back as the BIOS does after its own read (0x0485 <-
+ * channel 2 (completion to completion: one rotation), one READ DATA R1..R8 issued straight
+ * after a READ ID that returned R = 8 (rids = the READ IDs taken; the window is the rest of
+ * sector 8, the gap and the eight sectors); READ1 and READ8 end with TC at R = EOT (the
+ * terminal count below EOT is /FDC2's TC_R3). Afterwards the motor is handed back as the BIOS does after its own read (0x0485 <-
  * [0x05CB], 0x94 <- 0x09, 0x0C), the held IR11 request is taken by an EOI-only handler and
  * the vector restored. 0x00BE/0x04BE are never written.
  *
  * /CD: the first ATAPI device on bank 1 master/slave, then bank 0 slave (IDENTIFY PACKET
  * DEVICE answers). TEST UNIT READY, READ(10) of LBA 16 cold then x4 warm, READ TOC, PLAY
- * AUDIO MSF for 3 s from the first audio track (00:02:00 when none) -> READ SUB-CHANNEL
- * polled until audio status 0x11 (time to playing),
+ * AUDIO MSF for 3 s from the first audio track (00:02:00 when READ TOC did not complete with
+ * 12 bytes or holds none: toc=0) -> READ SUB-CHANNEL polled until audio status 0x11 (time to
+ * playing, from PLAY's own start mark; skipped when PLAY timed out),
  * then STOP PLAY/SCAN (PAUSE as fallback). A CHECK CONDITION prints REQUEST SENSE's key/ASC.
+ * A timed-out command prints `TIMEOUT CD atapi phase= st= elapsed=` (the wait that expired)
+ * and `to=<phase>` on its row; its end_art is 0 when it never reached the PACKET write, and a
+ * timed-out READ(10) is no sample in the warm summary.
  */
 tc_ide:     .asciz "0x432(bank,saved,restored) 0x0A(IMR bit1,restored) 0x644-0x64E(task file, IDENTIFY DEVICE 0xEC and READ SECTORS 0x20 only)"
 tc_fdc:     .asciz "0x0A(IMR bit3,restored) IVT[13](EOI stub,restored) 0x92(SDS/SIS/RECAL/SEEK/READID/READDATA) 0x94=08,09,0C(only if 0480.4) BDA0485 DMA-ch2(0x09,0x0B,0x15,0x17,0x19,0x23; count 0x0B read) RAM-buffer"
@@ -1386,11 +1392,20 @@ fd_rddone:
     mov     si, offset tg_rd1
     mov     cx, 1
     call    tr_print
-    /* ---- one READ DATA R1..R8: command -> result, the per-byte rate ---- */
+    /* ---- one READ DATA R1..R8: command -> result, issued straight after a READ ID that
+     * returned R = 8 (up to 16 READ IDs), so R1 is the next sector under the head ---- */
     mov     si, offset tg_fdrd8
     mov     ax, 0x0092
     call    row_mark
-    cli
+    mov     word ptr [fd_rid8], 0
+81: inc     word ptr [fd_rid8]
+    call    fd_readid
+    jc      82f
+    cmp     byte ptr [fd_res+5], 8
+    je      82f
+    cmp     word ptr [fd_rid8], 16
+    jb      81b
+82: cli
     mov     ax, word ptr [fd_secb]
     shl     ax, 3                       /* 8 sectors (8 KiB at N=3) */
     mov     cx, ax
@@ -1417,6 +1432,9 @@ fd_rddone:
     PS      "READ8 sectors=8 bytes="
     movzx   eax, word ptr [fd_secb]
     shl     eax, 3
+    call    out_d
+    PS      " rids="
+    movzx   eax, word ptr [fd_rid8]
     call    out_d
     pop     eax
     mov     si, offset kk_art
@@ -1477,14 +1495,19 @@ fdc_exit:
 /* ======================================================================== ATAPI helpers */
 /* atapi_cmd: SI = 12-byte CDB, [cd_bc] = byte-count limit. Data (if any) goes to SECBUF
  * (2 KiB kept). Times: [cd_tdrq] = command -> first data DRQ (0 when none), [cd_tend] =
- * command -> completion (ARTIC ticks). [cd_st] = final status, [cd_err] = error register.
- * [cd_dl] = completion deadline. CF = timeout (the device is drained). */
+ * command -> completion (ARTIC ticks; 0 when the wait before the PACKET write failed, which
+ * leaves no start mark). [cd_st] = final status, [cd_err] = error register.
+ * [cd_dl] = completion deadline. CF = timeout (the device is drained); then [cd_lto] = 1,
+ * [cd_ph] = the wait that expired (P: BSY/DRQ clear before the command, C: the CDB DRQ,
+ * D: a data-phase BSY wait, N: a byte count of 0 or more than 64 phases), [cd_fst] = the
+ * status at that moment, [cd_fel] = that wait's elapsed ticks (cd_tmo prints them). */
 atapi_cmd:
     pushad
     mov     dword ptr [cd_tdrq], 0
     mov     dword ptr [cd_tend], 0
     mov     word ptr [cd_nbytes], 0
     mov     byte ptr [cd_err], 0
+    mov     word ptr [cd_lto], 'P' * 256   /* cd_lto = 0, cd_ph = 'P' */
     mov     word ptr [cd_cdb], si
     call    irq9_mask
     mov     bx, 0x0088
@@ -1510,6 +1533,7 @@ atapi_cmd:
     mov     dx, 0x064E
     mov     al, 0xA0                    /* PACKET */
     out     dx, al
+    mov     byte ptr [cd_ph], 'C'
     mov     word ptr [cd_phases], 0
     mov     eax, T_1S                   /* BSY clear, DRQ: the CDB phase */
     call    ata_wait_drq
@@ -1523,6 +1547,7 @@ atapi_cmd:
     out     dx, ax
     loop    1b
     xor     di, di                      /* SECBUF fill */
+    mov     byte ptr [cd_ph], 'D'
 ac_phase:
     mov     eax, dword ptr [cd_dl]
     mov     bx, 0x0080
@@ -1547,11 +1572,11 @@ ac_phase:
     in      al, dx
     inc     word ptr [cd_phases]
     cmp     word ptr [cd_phases], 64
-    ja      ac_fail
+    ja      ac_badn
     mov     cx, ax
     inc     cx
     shr     cx, 1
-    jz      ac_fail
+    jz      ac_badn
     add     word ptr [cd_nbytes], ax
     mov     dx, 0x0640
 3:  in      ax, dx
@@ -1561,16 +1586,26 @@ ac_phase:
     add     di, 2
 4:  loop    3b
     jmp     ac_phase
+ac_badn:
+    mov     byte ptr [cd_ph], 'N'
 ac_fail:
+    call    dl_elapsed
+    mov     dword ptr [cd_fel], eax
+    mov     dx, 0x064E
+    in      al, dx
+    mov     byte ptr [cd_fst], al
     mov     byte ptr [cd_to], 1
+    mov     byte ptr [cd_lto], 1
     call    ata_drain
 ac_done:
+    cmp     word ptr [cd_lto], 'P' * 256 + 1
+    je      6f                          /* no start mark: cd_tend stays 0 */
     mov     di, offset cd_t1
     call    sm_mark
     mov     si, offset cd_t0
     call    sm_diff
     mov     dword ptr [cd_tend], eax
-    mov     dx, 0x0642
+6:  mov     dx, 0x0642
     in      al, dx
     mov     byte ptr [cd_err], al
     mov     dx, 0x064E
@@ -1609,10 +1644,32 @@ cd_row:
     movzx   eax, word ptr [cd_nbytes]
     mov     si, offset kk_bytes
     call    out_kd
-    test    byte ptr [cd_st], 0x01
+    cmp     byte ptr [cd_lto], 0
+    je      2f
+    PS      " to="
+    mov     al, byte ptr [cd_ph]
+    call    out_c
+2:  test    byte ptr [cd_st], 0x01
     jz      1f
     call    cd_sense
 1:  jmp     out_nl
+
+/* cd_tmo: `TIMEOUT CD atapi phase=<cd_ph> st=<cd_fst> elapsed=<cd_fel>`: the wait that
+ * expired, not the drain after it. */
+cd_tmo:
+    PS      "TIMEOUT "
+    mov     si, word ptr [sec_name]
+    call    out_s
+    PS      " atapi phase="
+    mov     al, byte ptr [cd_ph]
+    call    out_c
+    mov     si, offset kk_st
+    mov     al, byte ptr [cd_fst]
+    call    out_kx2
+    PS      " elapsed="
+    mov     eax, dword ptr [cd_fel]
+    call    out_d
+    jmp     out_nl
 
 cd_sense:
     push    dword ptr [cd_tend]
@@ -1621,6 +1678,7 @@ cd_sense:
     push    word ptr [cd_bc]
     push    word ptr [cd_nbytes]
     push    word ptr [cd_st]            /* cd_st and cd_err */
+    push    word ptr [cd_lto]           /* cd_lto and cd_ph */
     mov     dword ptr [SECBUF], 0
     mov     dword ptr [SECBUF+12], 0
     mov     word ptr [cd_bc], 18
@@ -1637,6 +1695,7 @@ cd_sense:
     PS      "/"
     mov     al, byte ptr [SECBUF+13]
     call    out_x2
+    pop     word ptr [cd_lto]
     pop     word ptr [cd_st]
     pop     word ptr [cd_nbytes]
     pop     word ptr [cd_bc]
@@ -1775,8 +1834,7 @@ cd_go:
     mov     si, offset cdb_tur
     call    atapi_cmd
     jnc     2f
-    mov     si, offset to_cd
-    call    timeout_line
+    call    cd_tmo
 2:  mov     si, offset cn_tur
     call    cd_row
     pop     cx
@@ -1790,8 +1848,7 @@ cd_go:
 3:  mov     si, offset cdb_read
     call    atapi_cmd
     jnc     4f
-    mov     si, offset to_cd
-    call    timeout_line
+    call    cd_tmo
 4:  mov     si, offset cn_readc
     cmp     word ptr [cd_i], 0
     je      5f
@@ -1799,6 +1856,8 @@ cd_go:
 5:  call    cd_row
     cmp     word ptr [cd_i], 0
     je      6f
+    cmp     byte ptr [cd_lto], 0        /* a timed-out trial is no sample */
+    jne     6f
     test    byte ptr [cd_st], 0x01
     jnz     6f
     xor     bx, bx
@@ -1820,13 +1879,22 @@ cd_go:
     mov     dword ptr [cd_dl], 2 * T_1S
     mov     si, offset cdb_toc
     call    atapi_cmd
-    mov     si, offset cn_toc
+    jnc     9f
+    call    cd_tmo
+9:  mov     si, offset cn_toc
     call    cd_row
-    mov     word ptr [cdb_play+3], 0x0002   /* M=0 S=2 */
-    mov     byte ptr [cdb_play+5], 0
+    mov     byte ptr [cdb_play+3], 0    /* M */
+    mov     byte ptr [cdb_play+4], 2    /* S */
+    mov     byte ptr [cdb_play+5], 0    /* F */
     mov     byte ptr [cd_trk], 0
+    mov     byte ptr [cd_tocok], 0
+    cmp     byte ptr [cd_lto], 0        /* a TOC only from a command that completed */
+    jne     12f
     test    byte ptr [cd_st], 0x01
     jnz     12f
+    cmp     word ptr [cd_nbytes], 12
+    jb      12f
+    mov     byte ptr [cd_tocok], 1
     mov     si, SECBUF + 4
     mov     cx, 99
 10: cmp     si, SECBUF + 2040
@@ -1874,13 +1942,18 @@ cd_go:
     call    out_c
     movzx   eax, byte ptr [cdb_play+5]
     call    out_d
+    PS      " toc="
+    movzx   eax, byte ptr [cd_tocok]
+    call    out_d
     call    out_nl
     /* PLAY AUDIO MSF, then READ SUB-CHANNEL until 0x11 (5 s) */
     mov     word ptr [cd_bc], 0
     mov     dword ptr [cd_dl], 5 * T_1S
     mov     si, offset cdb_play
     call    atapi_cmd
-    mov     di, offset cd_tp
+    jnc     9f
+    call    cd_tmo
+9:  mov     di, offset cd_tp
     mov     si, offset cd_t0
     mov     cx, 6
     push    es
@@ -1890,6 +1963,8 @@ cd_go:
     pop     es
     mov     si, offset cn_play
     call    cd_row
+    cmp     byte ptr [cd_lto], 0        /* PLAYING is timed from PLAY's own start mark */
+    jne     cd_stop
     test    byte ptr [cd_st], 0x01
     jnz     cd_stop
     mov     byte ptr [cd_aud], 0xFF
@@ -1901,16 +1976,20 @@ cd_go:
 7:  mov     word ptr [cd_bc], 16
     mov     dword ptr [cd_dl], T_1S
     mov     si, offset cdb_subq
+    mov     byte ptr [SECBUF+1], 0xFF   /* no stale audio status from an earlier command */
     push    dword ptr [cd_pdl]
     call    atapi_cmd
     pop     dword ptr [cd_pdl]
     inc     word ptr [cd_polls]
+    cmp     byte ptr [cd_lto], 0
+    jne     72f
     mov     al, byte ptr [SECBUF+1]
     mov     byte ptr [cd_aud], al
     test    byte ptr [cd_st], 0x01
     jnz     8f
     cmp     al, 0x11
     je      8f
+72:
     mov     eax, T_10MS                 /* poll every ~10 ms */
     call    dl_start
 71: call    dl_check
@@ -2068,7 +2147,6 @@ to_seek:    .asciz "seek"
 to_rid:     .asciz "readid"
 to_rd:      .asciz "readdata"
 to_rd8:     .asciz "readdata8"
-to_cd:      .asciz "atapi"
 to_play:    .asciz "audio_status_11"
 n_bank:     .asciz "P432_BANK"
 n_dma2:     .asciz "DMA2_MASK"
@@ -2113,6 +2191,7 @@ fd_rst0:    .word 0
 fd_secb:    .word 0
 fd_irqn:    .word 0
 cd_i:       .word 0
+fd_rid8:    .word 0
 cd_ci:      .word 0
 cd_bc:      .word 0
 cd_cdb:     .word 0
@@ -2150,6 +2229,11 @@ cd_ok:      .byte 0
 cd_to:      .byte 0
 cd_aud:     .byte 0
 cd_trk:     .byte 0
+cd_tocok:   .byte 0
+cd_fst:     .byte 0
+cd_lto:     .byte 0                     /* cd_lto, cd_ph adjacent: saved as one word */
+cd_ph:      .byte 0
+cd_fel:     .long 0
     ENDVARS
 
     VARS

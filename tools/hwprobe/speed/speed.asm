@@ -7,8 +7,8 @@
 ; can see. This probe puts one number on each of those, on the core and on the machine, with the
 ; SAME binary and the same time base, so `speed_decode.py A B` can give ratios.
 ;
-; WHAT IT MEASURES (every row timed with the ARTIC, the 307.2 kHz 24-bit counter at 0x5C/0x5E,
-; read as xe10t/lib.inc artic_read does; interrupts off while a row runs):
+; WHAT IT MEASURES (every row timed with the ARTIC, the 307.2 kHz 24-bit counter: low word 0x5C,
+; high byte 0x5F, read as xe10t/lib.inc artic_read does; interrupts off while a row runs):
 ;   ID      the image's CRC-32 and size (speed_decode.py refuses to compare two binaries)
 ;   PITCAL  PIT channel 0 counted against the ARTIC in windows between two reloads (the time
 ;           base cross-check: 2457600/307200 = 8.0 or 1996800/307200 = 6.5, by the 0x0501 strap)
@@ -18,7 +18,7 @@
 ;           between its own MARK_START and MARK_END (the `out 0xE4` writes, turned into INT 40h),
 ;           and its own validation result (0 = pass)
 ;   ROW     LOOP (dec/jnz shell), ALU (4 register ops + shell), IN02/INA0 (`in al,dx` + shell:
-;           0x02 the master PIC's mask, 0xA0 the text GDC's status - both side-effect-free reads
+;           0x02 the master PIC's mask, 0xA0 the graphics GDC's status - both side-effect-free reads
 ;           the Xe10 survived in IO.TXT, see xe10t/sec_io.inc), MOVSD/STOSD/LODSB (rep string
 ;           ops over 16 KiB of conventional RAM), GSTOSB/GSTOSW/GSTOSD (rep stos over the 32 KiB
 ;           blue plane at 0xA8000), TSTOSW (rep stosw over 4 KiB of text VRAM at 0xA1000, below

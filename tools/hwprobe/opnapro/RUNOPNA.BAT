@@ -12,8 +12,11 @@ REM
 REM  WHAT IT ANSWERS
 REM    0x18E after 0x18C=0F: the YM2608 A/D register.
 REM        qemu = the constant 80, NP2kai = the register shadow.
-REM    0x18A after 0x188=08 and after 0x188=0F: the register
-REM        shadow vs the ADPCM-B data bus.
+REM    0x18A after 0x188=08 and after 0x188=0F: the SSG
+REM        channel A level and I/O port B read-backs.
+REM    0x18E after 0x18C=08: the ADPCM-B data register.
+REM    0x18E after 0x18C=0F, 256 times over 256 ms: the A/D
+REM        register's values.
 REM    status-2 (0x18C) TIMER bits vs the extended register 0110
 REM        flag mask: qemu masks them, NP2kai does not.
 REM

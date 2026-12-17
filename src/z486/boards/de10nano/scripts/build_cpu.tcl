@@ -47,17 +47,11 @@ while {[gets $manifest_file line] >= 0} {
 close $manifest_file
 
 foreach image [list \
-        [file join $cpu_dir pla_entry_rom.hex] \
-        [file join $cpu_dir pla_group_entry.hex]] {
-    file copy -force $image [file join $build_dir [file tail $image]]
-    set_global_assignment -name HEX_FILE $image
-}
-
-foreach image [list \
+        [file join $cpu_dir dispatch_op.mif] \
+        [file join $cpu_dir dispatch_grp.mif] \
         [file join $cpu_dir ucode.mif] \
         [file join $cpu_dir x87 x87_ucode.mif] \
         [file join $cpu_dir x87 x87_command_decode.mif] \
-        [file join $cpu_dir x87 x87_cordic_atan.mif] \
         [file join $cpu_dir x87 x87_logexp_tables.mif]] {
     file copy -force $image [file join $build_dir [file tail $image]]
     set_global_assignment -name MIF_FILE $image
@@ -83,16 +77,8 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to clk
 foreach port {
     reset_n addr[*] be[*] burstcount[*] din[*] dout[*] valid ready write io
     resp_valid intr nmi inta snoop_addr[*] snoop_valid a20_enable
-    cache_flush cache_flush_busy cache_flush_done
-    win0_unmapped ram_cache_top[*]
-    device_mmio_enable device_mmio_base[*]
-    line_read line_din[*] line_resp_valid
     single_step dbg_CS[*] dbg_EIP[*] dbg_CS_base[*]
     dbg_pe dbg_vm dbg_x87_state[*] triple_fault_reset
-    dbg_gate_read dbg_gate_addr[*] dbg_pf_code[*] dbg_pf_addr[*] dbg_eflags[*]
-    dbg_page_fault dbg_walk_pde[*] dbg_walk_pte[*] dbg_cr3[*] dbg_SP[*]
-    dbg_issue dbg_issue_eip[*] lock
-    dbg*
 } {
     set_instance_assignment -name VIRTUAL_PIN ON -to $port
 }

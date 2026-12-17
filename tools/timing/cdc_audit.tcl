@@ -1,4 +1,4 @@
-# tools/timing/cdc_audit.tcl: the fitted design's clock-domain crossings, for tools/check_cdc_fit.py.
+# tools/timing/cdc_audit.tcl: the fitted design's clock-domain crossings, for tools/fit/check_cdc_fit.py.
 # Sourced by census.tcl (QUARTUS_POST_STA_TCL) after sdc_audit.tcl, with the SDCs loaded; writes into
 # $out (output_files/census):
 #   clock_transfers.txt  report_clock_transfers -setup: every clock pair with paths, and whether the

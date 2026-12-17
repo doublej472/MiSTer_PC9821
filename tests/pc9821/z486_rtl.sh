@@ -3,18 +3,14 @@ Z=src/z486
 X=$Z/x87
 PC9821_Z486_RTL=(
   "$Z/z486_pkg.sv" "$Z/z486_cache_map_pkg.sv" "$X/x87_pkg.sv" "$X/x87_ucode_pkg.sv"
-  "$Z/ucode_rom.sv" "$Z/microsequencer.sv" "$Z/hardwired_control.sv"
-  "$Z/cpu_throttle.sv" "$Z/interrupt_controller.sv"
-  "$Z/data_unit.sv" "$Z/gpr_write_merge.sv" "$Z/address_unit.sv" "$Z/shifter.sv"
-  "$Z/mul_div.sv" "$Z/decoder.sv" "$Z/alu.sv" "$Z/alu_alt.sv" "$Z/prefetch.sv"
-  "$Z/paging_unit.sv" "$Z/paging_tlb.sv" "$Z/paging_walker.sv"
-  "$Z/memory.sv" "$Z/cache_unit.sv" "$Z/bus_unit.sv" "$Z/l1_cache.sv" "$Z/l1_icache.sv"
-  "$X/x87_bridge.sv" "$X/x87_cordic_rom.sv" "$X/x87_cordic_scratch.sv"
+  "$Z/z486_roms.sv" src/pc9821/core/pc9821_cpu_throttle.sv "$Z/dsp_mul.sv"
+  "$Z/z486_eu2_sidecar.sv" "$Z/z486_eu3_x87.sv" "$Z/z486_btb_pf.sv" "$Z/z486_decoder.sv"
+  "$Z/z486_mmu_arb.sv" "$Z/z486_prot_pm.sv"
+  "$Z/memory.sv" "$Z/bus_unit.sv" "$Z/cache_unit.sv" "$Z/l1_cache.sv" "$Z/l1_icache.sv"
+  "$Z/paging_tlb.sv" "$Z/paging_walker.sv"
   "$X/x87_ucode_rom.sv" "$X/x87_sequencer.sv" "$X/x87_executor.sv"
   "$X/x87_transfer_fifo.sv" "$X/x87_stack_mem.sv"
-  "$X/x87_command_rom.sv" "$X/x87_control.sv" "$X/x87_unit.sv"
-  "$Z/dsp_mul.sv" "$Z/protection.sv" "$Z/segmentation_unit.sv"
-  "$Z/data_access.sv" "$Z/event_control.sv" "$Z/z486.sv"
+  "$X/x87_command_rom.sv" "$X/x87_control.sv" "$Z/z486.sv"
   src/pc9821/storage/pc9821_ata.sv src/pc9821/storage/pc9821_atapi.sv
   src/pc9821/storage/pc9821_block_io.sv
   src/pc9821/storage/pc9821_block_share.sv
@@ -37,7 +33,7 @@ PC9821_Z486_RTL=(
   src/pc9821/core/pc9821_iobus.sv
   src/pc9821/core/pc9821_cpu_reset_gate.sv
   src/pc9821/core/pc9821_reset_tree.sv
-  src/pc9821/core/pc9821_cpu_clk.sv src/pc9821/core/pc9821_cpu_bus_bridge.sv
+  src/pc9821/core/pc9821_cpu_clk.sv src/pc9821/core/pc9821_cpu_bus_bridge.sv src/pc9821/core/pc9821_cpu_dbg_adapter.sv
   src/pc9821/input/pc9821_kbd.sv src/pc9821/input/pc9821_mouse.sv src/pc9821/interrupts/pc9821_pic.sv
   src/pc9821/timers/pc9821_pit.sv src/pc9821/rtc/pc9821_calendar.sv
   src/pc9821/core/pc9821_xe10_timing_pkg.sv
@@ -67,12 +63,14 @@ PC9821_Z486_RTL=(
   src/pc9821/core/pc9821_gvram_mem.sv
   src/pc9821/core/pc9821_raster_reseed.sv
   src/pc9821/core/pc9821_system.sv
-  src/pc9821/audio/pc9821_snd86_join.sv
+  src/pc9821/audio/pc9821_snd86_analog.sv
   src/pc9821/audio/pc9821_mt32pi_link.sv
   src/pc9821/audio/pc9821_adpcmb_ram.sv
   src/opna/pc9821_opna.sv
   src/pcm86/pc9821_pcm86.sv
   src/pcm86/pc9821_pcm86_buf.sv
+  src/pcm86/pc9821_pcm86_dac.sv
+  src/pc9821/audio/pc9821_audio_fir_engine.sv
   src/opna/jtopna.v
   src/opna/jt12/hdl/jt08.v
   src/opna/jt12/hdl/jt08_acc.v

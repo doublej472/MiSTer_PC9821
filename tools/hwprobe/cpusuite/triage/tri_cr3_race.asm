@@ -1,4 +1,6 @@
-; tri_cr3_race - triage variant of cr3_walk_race_fault: stack moved into the mapped page, #PF reports CR2 and EIP
+; tri_cr3_race - triage variant of cr3_walk_race_fault: the #PF handler reports CR2 (data) and the pushed EIP
+; (trap EAX[31:8]) and halts, so only the first trial that faults runs. Its stack (ESP 3FF00h, in the
+; mapped page 3F000h) is the original's.
 ; cr3_walk_race_fault.asm - a prefetch walk that starts under A (where the next
 ; page N_j is absent) and finishes after MOV CR3 to B (where N_j is present)
 ; must not deliver the fault computed from A's tables.
@@ -23,7 +25,7 @@ PT_B   equ 0x3000
 
 start:
     cli
-    mov esp, 0x0003FF00               ; TRIAGE: the original's first push lands in the unmapped page 3E000h
+    mov esp, 0x0003FF00
     lgdt [cs:gdt_desc]
     lidt [cs:idt_desc]
 

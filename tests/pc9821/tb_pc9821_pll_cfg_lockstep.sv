@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The framework's write-only pll_cfg_hdmi and the full pll_cfg, each driven by its own copy of the real pc9821_vpll_ctl with identical stimulus (no write at power-up, where the PLL is in its generated 24 kHz configuration; the N counter at address 3, the M counter at address 4, the 32-bit fraction K at address 7 and a start at address 2 on the 24 kHz-to-31 kHz change and on the 31 kHz-to-24 kHz change), accept the same sequence of management writes and produce the same sequence of DPRIO writes (address and data, including the read-modify-write of the bypass-enable and odd-division registers at 0x15/0x17 and the fraction's two words at 0x18/0x19) and byte-identical 64-word PLL reconfiguration register files after every step, so swapping one core for the other cannot change the dot clock the guest's raster runs on; waitrequest pacing is allowed to differ and is not compared, the PLL model answers reads with the value last written two clocks after the address (where the vendor core's readLatency=3 capture point samples it), and the final registers are pinned to the words the stimulus wrote (N 0x10000 bypass at 3, M 0x0A0A 24 kHz / 0x0C0C 31 kHz at 4, K 0x35E50000 / 0x294C0000 at 7, the bypass/odd-division read-modify-write at 0x15/0x17, and every other register zero) rather than to either core's internal state. FAIL-FIRST: a pll_cfg_hdmi mutant that puts the M counter at the N counter's DPRIO address, or that never recognises the start register, makes the sequences or the register files differ, and both are compared; the bench also fails if the model's reads are not returned, because the bypass write-back would then not preserve the preloaded bits.
+// The framework's write-only pll_cfg_hdmi and the full pll_cfg, each driven by its own copy of the real pc9821_vpll_ctl with identical stimulus (no write at power-up, where the PLL is in its generated 24 kHz configuration; the N counter at address 3, the M counter at address 4, the 32-bit fraction K at address 7 and a start at address 2 on the 24 kHz-to-31 kHz change, on the 31 kHz-to-24 kHz change, and on the change to the 15 kHz output's clock, whose M counter 23 is odd, and back), accept the same sequence of management writes and produce the same sequence of DPRIO writes (address and data, including the read-modify-write of the bypass-enable and odd-division registers at 0x15/0x17 and the fraction's two words at 0x18/0x19) and byte-identical 64-word PLL reconfiguration register files after every step, so swapping one core for the other cannot change the dot clock the guest's raster runs on; waitrequest pacing is allowed to differ and is not compared, the PLL model answers reads with the value last written two clocks after the address (where the vendor core's readLatency=3 capture point samples it), and the final registers are pinned to the words the stimulus wrote (N 0x10000 bypass at 3, M 0x0A0A 24 kHz / 0x0C0C 31 kHz / 0x0C0B with the odd bit 15 kHz output at 4, K 0x35E50000 / 0x294C0000 / 0xAF285C00 at 7, the bypass/odd-division read-modify-write at 0x15/0x17, and every other register zero) rather than to either core's internal state. FAIL-FIRST: a pll_cfg_hdmi mutant that puts the M counter at the N counter's DPRIO address, or that never recognises the start register, makes the sequences or the register files differ, and both are compared; the bench also fails if the model's reads are not returned, because the bypass write-back would then not preserve the preloaded bits.
 
 module tb_pc9821_pll_cfg_lockstep;
   localparam integer SETTLE    = 64;
@@ -21,18 +21,19 @@ module tb_pc9821_pll_cfg_lockstep;
 
   // ==== DUT ====
   reg want_31k  = 1'b0;
+  reg want_15k  = 1'b0;
   reg pll_locked = 1'b0;
 
   wire        a_wait, a_wr;
   wire  [5:0] a_addr;
   wire [31:0] a_wdata;
-  wire        a_31, a_busy;
+  wire        a_31, a_15, a_busy;
   wire [63:0] a_to_pll, a_from_pll;
 
   pc9821_vpll_ctl #(.SETTLE(SETTLE), .STABLE(0)) ctl_a (
-    .clk(clk), .want_31k(want_31k), .pll_locked(pll_locked), .mgmt_waitrequest(a_wait),
+    .clk(clk), .want_31k(want_31k), .want_15k(want_15k), .pll_locked(pll_locked), .mgmt_waitrequest(a_wait),
     .mgmt_write(a_wr), .mgmt_address(a_addr), .mgmt_writedata(a_wdata),
-    .pll_rst(), .vclk_31(a_31), .busy(a_busy)
+    .pll_rst(), .vclk_31(a_31), .vclk_15(a_15), .busy(a_busy)
   );
   /* verilator lint_off PINCONNECTEMPTY */
   pll_cfg dut_a (
@@ -46,13 +47,13 @@ module tb_pc9821_pll_cfg_lockstep;
   wire        b_wait, b_wr;
   wire  [5:0] b_addr;
   wire [31:0] b_wdata;
-  wire        b_31, b_busy;
+  wire        b_31, b_15, b_busy;
   wire [63:0] b_to_pll, b_from_pll;
 
   pc9821_vpll_ctl #(.SETTLE(SETTLE), .STABLE(0)) ctl_b (
-    .clk(clk), .want_31k(want_31k), .pll_locked(pll_locked), .mgmt_waitrequest(b_wait),
+    .clk(clk), .want_31k(want_31k), .want_15k(want_15k), .pll_locked(pll_locked), .mgmt_waitrequest(b_wait),
     .mgmt_write(b_wr), .mgmt_address(b_addr), .mgmt_writedata(b_wdata),
-    .pll_rst(), .vclk_31(b_31), .busy(b_busy)
+    .pll_rst(), .vclk_31(b_31), .vclk_15(b_15), .busy(b_busy)
   );
   pll_cfg_hdmi dut_b (
     .mgmt_clk(clk), .mgmt_reset(1'b0),
@@ -258,6 +259,24 @@ module tb_pc9821_pll_cfg_lockstep;
     expect_change(w0, 32'h0000_0A0A, 32'h35E5_0000, "24 kHz");
     expect_picture(16'h0A0A, 32'h35E5_0000, "24 kHz");
     compare_all("24 kHz");
+
+    w0 = a_nm; d0 = a_nd;
+    @(posedge clk); want_15k = 1'b1;
+    repeat (4) @(posedge clk);
+    expect_true(a_busy && b_busy && a_15 && b_15 && !a_31 && !b_31, "busy and the 15 kHz output's clock selected on the request");
+    wait_idle("15 kHz output");
+    expect_change(w0, 32'h0002_0C0B, 32'hAF28_5C00, "15 kHz output");
+    expect_picture(16'h0C0B, 32'hAF28_5C00, "15 kHz output");
+    compare_all("15 kHz output");
+
+    w0 = a_nm; d0 = a_nd;
+    @(posedge clk); want_15k = 1'b0;
+    repeat (4) @(posedge clk);
+    expect_true(a_busy && b_busy && !a_15 && !b_15, "busy and 24 kHz selected again on the request");
+    wait_idle("24 kHz again");
+    expect_change(w0, 32'h0000_0A0A, 32'h35E5_0000, "24 kHz again");
+    expect_picture(16'h0A0A, 32'h35E5_0000, "24 kHz again");
+    compare_all("24 kHz again");
 
     w0 = a_nm; d0 = a_nd;
     @(posedge clk); force_unlock = 1'b1;

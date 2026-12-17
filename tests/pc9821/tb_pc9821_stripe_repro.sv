@@ -362,17 +362,38 @@ module tb_pc9821_stripe_repro;
 
   localparam integer SPR_ROWS = 16;
   localparam integer SPR_STRIDE = LINE_COLS;
-  task automatic put_sprite(input integer base, input [7:0] seed);
+  // The sprite's background: low-nibble bits only, distinct per trial, plane and row, so the OR of
+  // the sprite's high-nibble pattern changes every byte it writes.
+  function [15:0] spr_bg(input integer trial, input integer plane, input integer row);
+    spr_bg = {4'h0, 4'(trial + plane), 4'h0, 4'(row + 3 * plane + 1)};
+  endfunction
+
+  task automatic put_sprite_bg(input integer base, input integer trial);
     integer row2;
-    reg [15:0] w, w2;
+    reg [15:0] bg;
+    begin
+      for (row2 = 0; row2 < SPR_ROWS; row2 = row2 + 1)
+        for (p = 0; p < 4; p = p + 1) begin
+          bg = spr_bg(trial, p, row2);
+          word_wr(p[1:0], 15'(base + row2 * SPR_STRIDE), bg);
+          exp_word[base + row2 * SPR_STRIDE][p*8 +: 8]     = bg[7:0];
+          exp_word[base + row2 * SPR_STRIDE + 1][p*8 +: 8] = bg[15:8];
+        end
+    end
+  endtask
+
+  task automatic put_sprite(input integer base, input [7:0] seed, input integer trial);
+    integer row2;
+    reg [15:0] w, w2, want2;
     begin
       for (row2 = 0; row2 < SPR_ROWS; row2 = row2 + 1)
         for (p = 0; p < 4; p = p + 1) begin
           word_rd(p[1:0], 15'(base + row2 * SPR_STRIDE), w);
           w2 = w | ({8'hF0, 8'hF0} ^ {8'd0, seed});
           word_wr(p[1:0], 15'(base + row2 * SPR_STRIDE), w2);
-          exp_word[base + row2 * SPR_STRIDE][p*8 +: 8]     = w2[7:0];
-          exp_word[base + row2 * SPR_STRIDE + 1][p*8 +: 8] = w2[15:8];
+          want2 = spr_bg(trial, p, row2) | ({8'hF0, 8'hF0} ^ {8'd0, seed});
+          exp_word[base + row2 * SPR_STRIDE][p*8 +: 8]     = want2[7:0];
+          exp_word[base + row2 * SPR_STRIDE + 1][p*8 +: 8] = want2[15:8];
         end
     end
   endtask
@@ -406,10 +427,11 @@ module tb_pc9821_stripe_repro;
       for (row2 = 0; row2 < SPR_ROWS; row2 = row2 + 1)
         for (p = 0; p < 4; p = p + 1) begin
           word_rd(p[1:0], 15'(base + row2 * SPR_STRIDE), got);
-          if (got[7:0] !== model_byte(base + row2*SPR_STRIDE, p)) begin
+          if (got !== {model_byte(base + row2*SPR_STRIDE + 1, p), model_byte(base + row2*SPR_STRIDE, p)}) begin
             if (bad < 6)
-              $display("FAIL stripe_repro: %0s sprite row %0d plane %0d got %02x want %02x",
-                       label, row2, p, got[7:0], model_byte(base + row2*SPR_STRIDE, p));
+              $display("FAIL stripe_repro: %0s sprite row %0d plane %0d got %04x want %02x%02x",
+                       label, row2, p, got, model_byte(base + row2*SPR_STRIDE + 1, p),
+                       model_byte(base + row2*SPR_STRIDE, p));
             bad = bad + 1;
           end
         end
@@ -421,8 +443,6 @@ module tb_pc9821_stripe_repro;
     begin
       @(negedge clk); scan_enable = 1'b1; scan_line_tick = 1'b1;
       @(negedge clk); scan_line_tick = 1'b0;
-      g = 0;
-      while (1'b0 && (g < 8000)) begin @(posedge clk); g = g + 1; end
       repeat (60) @(posedge clk);
       scan_enable = 1'b0;
     end
@@ -584,10 +604,12 @@ module tb_pc9821_stripe_repro;
       tick_period = 24 + trials * 32;
       bad = 0;
       wbase = 16 + (trials % 4) * 96;
+      put_sprite_bg(wbase, trials);
+      settle;
       scan_line = 0; scan_lines = 0;
       scan_enable = 1'b1;
       scan_run = 1'b1;
-      put_sprite(wbase, 8'h30 + trials[7:0]);
+      put_sprite(wbase, 8'h30 + trials[7:0], trials);
       scan_run = 1'b0;
       settle;
       check_sprite(wbase, "sprite");
@@ -609,6 +631,7 @@ module tb_pc9821_stripe_repro;
           v = egc_src_word(p, wbase + 2*c);
           word_wr(p[1:0], 15'(wbase + 2*c), v);
           gvram_access_page = 1'b0;
+          word_wr(p[1:0], 15'(wbase + 2*c), ~v);
         end
       settle;
       scan_line = 0; scan_lines = 0;
@@ -702,8 +725,6 @@ module tb_pc9821_stripe_repro;
       settle;
       scan_enable = 1'b1;
       tick(wbase);
-      g = 0;
-      while (1'b0 && (g < 4000)) begin @(posedge clk); g = g + 1; end
       lc = wbase + 64;
       got = 0;
       d = {24'd0, 8'h5A};

@@ -1,0 +1,116 @@
+XE10T v1 sha=48b0c19d38287e45 crc=A8D0D0F0 imgcrc=A8D0D0F0 size=21332 build=gas-xe10a args= /ADPB /MARK=21 /O AUDADB.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0032 cr0=00000032 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00000114 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=0AEC
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6144 pit=49155
+P CAL PITWIN i=1 art=6145 pit=49158
+P CAL PITWIN i=2 art=6144 pit=49156
+P CAL PITWIN i=3 art=6144 pit=49153
+P CAL PITWIN i=4 art=6144 pit=49157
+P CAL PITWIN i=5 art=6145 pit=49159
+P CAL PITWIN i=6 art=6145 pit=49160
+P CAL PITWIN i=7 art=6145 pit=49157
+P CAL PITEDGE edges=19 art=155646 vmax=65534 vmin=3
+P CAL VSYNC edges=60 art=326697 pit=2575565 tsc=-
+I CAL pit_mod=65536 ratio_x1000=8000 vsync_x10=54449 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=F557
+BEGIN:MARKB
+STATE MARKB imr_s=75 st188=03 a460=40 a468=08 a46a=B0 r07=00 id=21
+X MARKB MARK t=92524 id=21 kind=B sym=49152 on=36864 code=A5B21D
+RESTORE MARKB SSG_R00 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R01 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R02 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R03 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R04 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R05 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R06 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R07 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R08 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R09 was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0A was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0B was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0C was=00 now=00 kind=readback OK
+RESTORE MARKB SSG_R0D was=00 now=00 kind=readback OK
+RESTORE MARKB OPNA_REGS was=- now=00 kind=default OK
+RESTORE MARKB PA466_SEL0_SEL5 was=- now=A0 kind=default OK
+RESTORE MARKB PA46A was=B0 now=B0 kind=readback OK
+RESTORE MARKB PA468 was=08 now=08 kind=readback OK
+RESTORE MARKB IMR_S was=75 now=75 kind=readback OK
+END:MARKB rows=1 sum=65C3
+BEGIN:ADPB
+STATE ADPB imr_s=75 st188=00 a460=40 a468=08 a46a=B0 r07=00 id=21
+X ADPB S0 t=903392 fe=307259 st=614502 rs=4294967295 re=4294967295 n=6934 tmo=0 rd=2828282828282828282828282828282828282828
+X ADPB S1 t=1595013 fe=307271 st=614512 rs=4294967295 re=4294967295 n=6935 tmo=0 rd=2828282828282828282828282828282828282828
+X ADPB S2 t=2286642 fe=307273 st=614516 rs=4294967295 re=4294967295 n=6935 tmo=0 rd=2828282828282828282828282828282828282828
+X ADPB S3 t=2978275 fe=184354 st=860286 rs=368675 re=553043 n=8321 tmo=0 rd=2828282828282828282828282828282828282828
+RESTORE ADPB PA460 was=40 now=40 kind=readback OK
+RESTORE ADPB SSG_R00 was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R01 was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R02 was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R03 was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R04 was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R05 was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R06 was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R07 was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R08 was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R09 was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R0A was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R0B was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R0C was=00 now=00 kind=readback OK
+RESTORE ADPB SSG_R0D was=00 now=00 kind=readback OK
+RESTORE ADPB OPNA_REGS was=- now=00 kind=default OK
+RESTORE ADPB PA466_SEL0_SEL5 was=- now=A0 kind=default OK
+RESTORE ADPB PA46A was=B0 now=B0 kind=readback OK
+RESTORE ADPB PA468 was=08 now=08 kind=readback OK
+RESTORE ADPB IMR_S was=75 now=75 kind=readback OK
+END:ADPB rows=4 sum=2A1F
+BEGIN:MARKE
+STATE MARKE imr_s=75 st188=00 a460=40 a468=08 a46a=B0 r07=00 id=21
+X MARKE MARK t=4026256 id=21 kind=E sym=49152 on=36864 code=A5E210
+RESTORE MARKE SSG_R00 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R01 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R02 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R03 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R04 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R05 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R06 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R07 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R08 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R09 was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0A was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0B was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0C was=00 now=00 kind=readback OK
+RESTORE MARKE SSG_R0D was=00 now=00 kind=readback OK
+RESTORE MARKE OPNA_REGS was=- now=00 kind=default OK
+RESTORE MARKE PA466_SEL0_SEL5 was=- now=A0 kind=default OK
+RESTORE MARKE PA46A was=B0 now=B0 kind=readback OK
+RESTORE MARKE PA468 was=08 now=08 kind=readback OK
+RESTORE MARKE IMR_S was=75 now=75 kind=readback OK
+END:MARKE rows=1 sum=9673
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=20BE
+XE10T DONE sections=6 sum=0E98E07E

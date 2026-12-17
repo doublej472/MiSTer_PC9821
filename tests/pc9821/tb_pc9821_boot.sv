@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_BOOT:
-  // The diagnostic pack boots through the real CPU, memory and I/O path and reaches its own result marker. The cycle count is ASSERTED, not printed: the real backend must reach the marker at exactly 1706091 clk_sys (or 1706074 with the deliberately-selected +FAST_MEM stub), so a timing regression fails the tier instead of moving a line nothing reads. REGRESSION PIN, NOT CONFORMANCE: the two counts are tripwires fitted to this tree's own runs - non-regression evidence, never correctness evidence - and a DELIBERATE timing change is blessed by re-running with +REBASE_CYCLES (which prints the new measured count instead of asserting the old one) and editing the two constants once in the same change, so a timing change cannot be laundered through by re-measuring silently (review benches N9).
+  // The diagnostic pack boots through the real CPU, memory and I/O path and reaches its own result marker. The cycle count is ASSERTED, not printed: the real backend must reach the marker at exactly 1706055 clk_sys (or 1706028 with the deliberately-selected +FAST_MEM stub), so a timing regression fails the tier instead of moving a line nothing reads. REGRESSION PIN, NOT CONFORMANCE: the two counts are tripwires fitted to this tree's own runs - non-regression evidence, never correctness evidence - and a DELIBERATE timing change is blessed by re-running with +REBASE_CYCLES (which prints the new measured count instead of asserting the old one) and editing the two constants once in the same change, so a timing change cannot be laundered through by re-measuring silently (review benches N9).
 
 module tb_pc9821_boot;
   reg clk_sys = 0;
@@ -17,12 +17,12 @@ module tb_pc9821_boot;
       $display("CPU_RUN released at %0d (the frame-end wait %0d clk_sys)", tb_cycles, run_at - run_ld_at);
     end
   end
-    localparam integer BOOT_CYCLES_REAL = 1706091;
-    localparam integer BOOT_CYCLES_FAST = 1706074;
+    localparam integer BOOT_CYCLES_REAL = 1706055;
+    localparam integer BOOT_CYCLES_FAST = 1706028;
     // The REAL-CONTROLLER variant (`BOOT_REAL_SDRAM, tests/pc9821/run_boot_real.sh): the same boot with the
     // core's SDRAM backend (split_sdram_backend over sdram_sync_bridge over sdram.v, ADQM=1, FAST_GRADE=0, at
     // this tier's 50 MHz clk_sys) and sdram_chip_model with every protocol, -7 AC and tREFI check on.
-    localparam integer BOOT_CYCLES_REAL_SDRAM = 1706106;
+    localparam integer BOOT_CYCLES_REAL_SDRAM = 1706068;
     reg rebase_cycles = 1'b0;
   reg reset = 1;
   reg hps_apply_reset = 0;
@@ -139,11 +139,9 @@ module tb_pc9821_boot;
   );
 
   // ==== BACKEND ====
-  // That is not the machine. src/memory/sdram.v accepts ONE request at a time and only in IDLE
-  // (sdram.v:1193, `IDLE: if (~nce) begin`), and answers a single-word read several cycles later: SIX when
-  // this backend was chosen; today tests/pc9821/tb_pc9821_sdram.sv prints "a 1-word read was answered 7
-  // cycles after the accept" at its 50 MHz, and tb_pc9821_sdram_sync MEASUREs valid->data 9 clk (8 after the
-  // accept) at the shipping 90 MHz.
+  // src/memory/sdram.v accepts ONE request at a time and only in IDLE (sdram.v:1189,
+  // `IDLE: if (~nce) begin`), and answers a single-word read several cycles later:
+  // tb_pc9821_sdram_sync measures valid->data at 9 clk (8 after the accept) at the shipping 90 MHz.
   wire         fast_ready, fast_resp_valid;
   wire [31:0]  fast_dout;
   wire         slow_ready, slow_resp_valid;

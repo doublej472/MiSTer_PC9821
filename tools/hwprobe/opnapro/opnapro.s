@@ -18,15 +18,23 @@
  *       (opna.c:379-397). Our core follows the NP2kai form. Again: the machine
  *       decides.
  *
- * It also measures the neighbouring 0x18A read-back the audit flagged (register
- * 0x08 is the ADPCM-B sample stream on the chip; registers below 0x10 are the
- * SSG/ADPCM shadow in both references), so the three read-backs sit in one
- * capture:
+ * It also reads the base bank's 0x08 and 0x0F through 0x18A. On the YM2608 the
+ * base-bank addresses 0x00-0x0F are the SSG (ymfm ym2608::read_data: "00-0F:
+ * Read from SSG"): 0x08 is SSG channel A's level and 0x0F SSG I/O port B. The
+ * ADPCM-B sample stream the audit asked about is EXTENDED register 0x108, read
+ * at 0x18E (ymfm read_data_hi -> adpcm_b.read), which EXT08 reads:
  *
- *   BASE08   0x18A read after 0x188 <- 0x08 and after 0x188 <- 0x0F.
+ *   BASE08   0x18A read after 0x188 <- 0x08 and after 0x188 <- 0x0F (SSG).
  *   EXT0F    0x18E read after 0x18C <- 0x0F, with and without a marker written
  *            through 0x18E first, which separates a fixed byte (qemu's 0x80), a
- *            writable register shadow (NP2kai) and the chip's data bus.
+ *            writable register shadow (NP2kai) and the chip's data bus. 0x10F
+ *            is the A/D conversion result, a live value: two Xe10 runs read it
+ *            differently (docs/probes/OPNA.TXT `00 00`, KIT1-XE10-OPNA.TXT `7F 7F`).
+ *   EXT08    0x18E read after 0x18C <- 0x08 (the ADPCM-B data register), twice
+ *            with 0x100 <- 00 (ADPCM-B idle) and twice with 0x100 <- 20 (the
+ *            memory-data mode, not started).
+ *   EXT0FN   256 reads of 0x18E with 0x18C = 0x0F, one per ARTIC millisecond,
+ *            printed whole: the A/D register's values over 256 ms.
  *   STATUS2  the 0x188/0x18C timer status read with the 0x110 flag mask written
  *            both ways.
  *
@@ -59,8 +67,10 @@
  *   STATUS3   (the 2026-11 kit) STATUS2 again with the Timer B flag HELD: the
  *             Xe10's STATUS2 control row read 48 (OPNA.TXT), so its masked row could not be told
  *             from a flag that had gone. Each row is read at once and again after 100 ms (the
- *             timer keeps running, ~37 ms a period, so a flag the mask only hides comes back
+ *             timer keeps running, ~74 ms a period, so a flag the mask only hides comes back
  *             in the unmasked rows, and a flag the mask clears is set again 100 ms later)
+ *   EXT08     the ADPCM-B data register 0x108 through 0x18E
+ *   EXT0FN    the A/D register 0x10F sampled 256 times over 256 ms
  *   RESTORE   what was written and what was put back
  *
  * The run ends with `OPNAPRO DONE`, which RUNOPNA.BAT greps for. Redirect it:
@@ -78,8 +88,9 @@
  *     reference models. 0x188/0x18A/0x18C/0x18E and 0xA460 bit 0 are the whole set.
  *   - Read-first throughout: the SETUP block reads all five ports before anything
  *     is written. 0x18A and 0x18E are never written except for the one marker byte
- *     the EXT0F section needs to tell a writable shadow from a fixed answer, and
- *     that byte is put back to its reset default (0x00) before the section ends.
+ *     the EXT0F section needs to tell a writable shadow from a fixed answer, the
+ *     0x110 flag mask (STATUS2/3) and the ADPCM-B control 0x100 (EXT08, 00 and 20,
+ *     never a start), each put back to its reset default (0x00) before its section ends.
  *   - 0xA460 bit 0 is saved first-touch and replayed, and the replay is proved by
  *     re-reading the board ID. The extension enable is the only bit written; the
  *     `val & 1` mask is NP2kai's own.
@@ -121,6 +132,8 @@ _start:
     call    sec_base08
     call    sec_status2
     call    sec_status3
+    call    sec_ext08
+    call    sec_ext0fn
     call    sec_restore
 
     mov     dx, offset msg_done
@@ -293,7 +306,7 @@ sec_base08:
     mov     dx, offset msg_base08_p1
     call    puts
     cli
-    mov     al, 0x08                    /* register 08: the ADPCM-B sample stream */
+    mov     al, 0x08                    /* base register 08: SSG channel A level */
     call    opna_sello
     mov     dx, 0x018A
     in      al, dx
@@ -302,7 +315,7 @@ sec_base08:
     in      al, dx
     mov     [a08_08b], al
 
-    mov     al, 0x0F                    /* register 0F: the ADPCM-B level register */
+    mov     al, 0x0F                    /* base register 0F: SSG I/O port B */
     call    opna_sello
     mov     dx, 0x018A
     in      al, dx
@@ -636,7 +649,7 @@ t_b1:       .ascii "B1 +100ms$"
 t_c0:       .ascii "C0 0110<-00$"
 t_c1:       .ascii "C1 +100ms$"
 msg_begin_status3:
-    .ascii "BEGIN:STATUS3\r\nOPNA: the 0110 flag mask with the Timer B flag held set (item 18 c). Each row read at once and 100 ms later; Timer B keeps running (~37 ms a period).\r\n$"
+    .ascii "BEGIN:STATUS3\r\nOPNA: the 0110 flag mask with the Timer B flag held set (item 18 c). Each row read at once and 100 ms later; Timer B keeps running (~74 ms a period).\r\n$"
 msg_s3_seen: .ascii "  the Timer B flag was observed set: $"
 msg_s3:     .ascii "  S3 $"
 msg_s3_188: .ascii " 0188=$"
@@ -645,6 +658,138 @@ msg_s3_note:
     .ascii "  qemu (a read-side mask): B rows bits 1:0 clear, C0 = A0. A mask that resets the flag: B and C0 clear, C1 = A0. NP2kai (no mask): every row = A0.\r\n$"
 msg_end_status3:
     .ascii "END:STATUS3\r\n$"
+
+/* ==================================================================
+ * section: EXT08 - the ADPCM-B data register 0x108 read through 0x18E
+ * ================================================================== */
+sec_ext08:
+    mov     dx, offset msg_begin_ext08
+    call    puts
+    cli
+    mov     al, 1
+    call    opna_ext
+    mov     di, offset e08_val
+    xor     ah, ah                      /* 0x100 <- 00: ADPCM-B idle */
+    call    e08_pair
+    mov     ah, 0x20                    /* 0x100 <- 20: memory data, not started */
+    call    e08_pair
+    xor     al, al                      /* 0x100 <- 00, then the neutral select */
+    call    opna_selhi
+    xor     al, al
+    call    opna_exdata
+    xor     al, al
+    call    opna_selhi
+    mov     al, [a460_found]
+    and     al, 1
+    call    opna_ext
+    sti
+    mov     si, offset e08_val
+    mov     dx, offset msg_e08_idle
+    call    e08_put
+    mov     dx, offset msg_e08_mem
+    call    e08_put
+    mov     dx, offset msg_e08_note
+    call    puts
+    mov     dx, offset msg_end_ext08
+    call    puts
+    ret
+/* e08_pair: 0x100 <- AH, 0x18C <- 08, two 0x18E reads to [DI], [DI+1]; DI += 2 */
+e08_pair:
+    xor     al, al
+    call    opna_selhi
+    mov     al, ah
+    call    opna_exdata
+    mov     al, 0x08
+    call    opna_selhi
+    mov     dx, 0x018E
+    in      al, dx
+    mov     [di], al
+    call    io_delay
+    in      al, dx
+    mov     [di + 1], al
+    add     di, 2
+    ret
+/* e08_put: DX = the label; prints [SI] [SI+1]; SI += 2 */
+e08_put:
+    call    puts
+    lodsb
+    call    puthex8
+    mov     dl, ' '
+    call    putc
+    lodsb
+    call    puthex8
+    call    putnl
+    ret
+
+/* ==================================================================
+ * section: EXT0FN - the A/D register 0x10F sampled 256 times, 1 ms apart
+ * ================================================================== */
+sec_ext0fn:
+    mov     dx, offset msg_begin_ext0fn
+    call    puts
+    cli
+    mov     al, 1
+    call    opna_ext
+    mov     al, 0x0F
+    call    opna_selhi
+    mov     di, offset e0fn_val
+    mov     cx, 256
+    call    s3_artic
+    mov     ebx, eax
+1:  mov     dx, 0x018E
+    in      al, dx
+    mov     [di], al
+    inc     di
+    add     ebx, 307                    /* the next ARTIC millisecond (307200 Hz) */
+    and     ebx, 0x00FFFFFF
+2:  call    s3_artic
+    sub     eax, ebx
+    test    eax, 0x00800000             /* not yet reached (24-bit signed difference) */
+    jnz     2b
+    loop    1b
+    xor     al, al
+    call    opna_selhi
+    mov     al, [a460_found]
+    and     al, 1
+    call    opna_ext
+    sti
+    mov     si, offset e0fn_val
+    mov     bx, 8
+3:  mov     dx, offset msg_e0fn_row
+    call    puts
+    mov     cx, 32
+4:  lodsb
+    call    puthex8
+    loop    4b
+    call    putnl
+    dec     bx
+    jnz     3b
+    mov     dx, offset msg_e0fn_note
+    call    puts
+    mov     dx, offset msg_end_ext0fn
+    call    puts
+    ret
+
+e08_val:    .space 4
+e0fn_val:   .space 256
+msg_begin_ext08:
+    .ascii "BEGIN:EXT08\r\nOPNA: the 0x18E read with the extended select at 08 (the ADPCM-B data register 0x108), two reads each with 0x100 <- 00 (idle) and 0x100 <- 20 (memory data, not started).\r\n$"
+msg_e08_idle:
+    .ascii "  E08 0100=00 (V1 V2): $"
+msg_e08_mem:
+    .ascii "  E08 0100=20 (V1 V2): $"
+msg_e08_note:
+    .ascii "  NP2kai (sound/adpcmg.c adpcm_readsample) reads the ADPCM-B memory at its address with 0x100 at 00 or 20 alike, steps the address, and answers the byte read two reads earlier; FF is the closed or open bus; V1 != V2 means the read advanced the memory address.\r\n$"
+msg_end_ext08:
+    .ascii "END:EXT08\r\n$"
+msg_begin_ext0fn:
+    .ascii "BEGIN:EXT0FN\r\nOPNA: 0x18E with 0x18C=0F (the A/D conversion register 0x10F) read 256 times, one per ARTIC millisecond, 32 to a row.\r\n$"
+msg_e0fn_row:
+    .ascii "  E0FN $"
+msg_e0fn_note:
+    .ascii "  one value throughout is a constant or a held register; values that move are a live conversion result.\r\n$"
+msg_end_ext0fn:
+    .ascii "END:EXT0FN\r\n$"
 
 /* ==================================================================
  * section: RESTORE - what was written and what was put back
@@ -1006,13 +1151,13 @@ msg_end_ext0f:
 msg_begin_base08:
     .ascii "BEGIN:BASE08\r\n$"
 msg_base08_p1:
-    .ascii "OPNA: the 0x18A read after selecting register 08 (the ADPCM-B sample stream on the chip) and register 0F (the ADPCM-B level register). NP2kai answers the register shadow s.reg[08]/s.reg[0F]; a board that forwards the chip answers the ADPCM-B data bus. Nothing is written to 0x18A here. Two reads each, so a consume-on-read (a FIFO/sample stream) shows V1 != V2.\r\n$"
+    .ascii "OPNA: the 0x18A read after selecting base register 08 (SSG channel A level) and base register 0F (SSG I/O port B). NP2kai answers the register shadow s.reg[08]/s.reg[0F]; the chip answers its SSG registers. Nothing is written to 0x18A here. Two reads each, so a consume-on-read shows V1 != V2.\r\n$"
 msg_base08_08:
     .ascii "  0x18A with 0x188=08 (V1 V2): $"
 msg_base08_0f:
     .ascii "  0x18A with 0x188=0F (V1 V2): $"
 msg_base08_note:
-    .ascii "  a stable shadow answer is 00 (NP2kai's reset s.reg[08]/s.reg[0F]); 0F answering FF is the SSG register-15/ADPCM-B-level shadow seed the core carries; V1 != V2 means the read advanced a data bus, not a shadow.\r\n$"
+    .ascii "  a stable shadow answer is 00 (NP2kai's reset s.reg[08]/s.reg[0F]); 0F answering FF is the SSG port-B input with nothing driving it; V1 != V2 means the read advanced a data bus, not a register.\r\n$"
 msg_end_base08:
     .ascii "END:BASE08\r\n$"
 
@@ -1044,7 +1189,7 @@ msg_restore_a460:
 msg_restore_ports:
     .ascii "  0x188/0x18A/0x18C/0x18E left at the neutral select 00 / data 00 state egcport.com and ioprobe.com leave them in. These four are WRITE-ONLY for this purpose: a 0x188/0x18C read answers the chip/extended STATUS, not the latch, so the as-found select cannot be replayed. The SETUP block printed it as found.\r\n$"
 msg_restore_cannot:
-    .ascii "  the two registers written in the extended bank (0F, the ADPCM-B level, and 0110, the flag mask) were put back to their reset defaults 00; neither is readable on this board, so neither restore is provable from the machine. The OPNA timers are stopped and both flags cleared (0x27 <- 30), the same stop egcport.com leaves.\r\n$"
+    .ascii "  the three registers written in the extended bank (010F, the A/D-PCM data register, 0110, the flag mask, and 0100, the ADPCM-B control) were put back to their reset defaults 00; none is readable on this board, so no restore is provable from the machine. The OPNA timers are stopped and both flags cleared (0x27 <- 30), the same stop egcport.com leaves.\r\n$"
 msg_restore_imr:
     .ascii "  8259 slave IMR (bit 4 = IRQ12, masked for the STATUS2 window) was ... now: $"
 msg_restore_note:

@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_MPU: The MPU-PC98II register model answers the read side the driver hangs on (idle status 0x80, the ACK 0xFE per command with bit 7 clearing while it is queued, the data register's last-read latch), raises one IRQ edge per response byte (an enqueue onto a non-empty queue and a read that leaves a byte each re-raise, the drain does not), frames the intelligent-mode transfers it receives (0xD0 + 3 bytes emitted as one complete 0x90 40 7F message, a 0xD0 message sent under running status without its status byte re-emitted with the full status byte as 0x91 3C 00, 0xDF + F0..F7 byte-identically), emits the 0xFF reset's 16-channel all-notes-off burst in order, produces no MIDI bytes for a follow-byte command, enters UART mode on 0x3F and leaves it on 0xFF with no ACK (the MPU-401 manual's one unacknowledged command: status bit 7 stays set, no request, no byte on the line) while the next intelligent-mode command is ACKed, raises the H.CLK 0xFD after 0x95, and loses no byte from a writer that polls BUSY (status bit 6, the MPU-401's DRR) before every write - every byte reaches the line in order across the 0x3F burst, the 32-byte queue filling and a 63-byte 0xDF system exclusive behind the 0xFF burst, and BUSY reads set whenever a byte is parked waiting for room - all at the real 31250-baud line rate, which a two-clock probe measures as the SAME 32 us bit time and 320 us byte time at 50 and 100 MHz.
+// TB_PC9821_MPU: The MPU-PC98II register model answers the read side the driver hangs on (idle status 0x80, the ACK 0xFE per command with bit 7 clearing while it is queued, the data register's last-read latch), raises one IRQ edge per response byte (an enqueue onto a non-empty queue and a read that leaves a byte each re-raise, the drain does not), frames the intelligent-mode transfers it receives (0xD0 + 3 bytes emitted as one complete 0x90 40 7F message, a 0xD0 message sent under running status without its status byte re-emitted with the full status byte as 0x91 3C 00, 0xDF + F0..F7 byte-identically), emits the 0xFF reset's 16-channel all-notes-off burst in order, produces no MIDI bytes for a follow-byte command, enters UART mode on 0x3F and leaves it on 0xFF with no ACK (the MPU-401 manual's one unacknowledged command: status bit 7 stays set, no request, no byte on the line) while the next intelligent-mode command is ACKed, raises the H.CLK 0xFD after 0x95, and loses no byte from a writer that polls BUSY (status bit 6, the MPU-401's DRR) before every write - every byte reaches the line in order across the 0x3F burst, the 32-byte queue filling and a 63-byte 0xDF system exclusive behind the 0xFF burst and a 600-byte one that stays open past 512 bytes and closes only at its F7, and BUSY reads set whenever a byte is parked waiting for room - all at the real 31250-baud line rate, which a two-clock probe measures as the SAME 32 us bit time and 320 us byte time at 50 and 100 MHz.
 
 module tb_pc9821_mpu;
 
@@ -27,7 +27,7 @@ module tb_pc9821_mpu;
       .clk(clk), .reset(reset), .cs(cs), .addr(addr), .wr(wr), .rd(rd),
       .din(din), .dout(dout), .uart_tx(uart_tx), .irq(irq));
 
-  reg  [7:0]  stream [0:255];
+  reg  [7:0]  stream [0:1023];
   integer     stream_len = 0;
   integer     k;
   reg  [7:0]  rx_byte;
@@ -42,7 +42,7 @@ module tb_pc9821_mpu;
         rx_byte[k] = uart_tx;
         repeat (BIT_CYCLES) @(posedge clk);
       end
-      if (stream_len < 256) begin
+      if (stream_len < 1024) begin
         stream[stream_len] = rx_byte;
         stream_len = stream_len + 1;
       end
@@ -166,7 +166,7 @@ module tb_pc9821_mpu;
     if (irq && !irq_q) irq_rises <= irq_rises + 1;
   end
 
-  wire [31:0] rate50_bit_ns, rate100_bit_ns;
+  wire [31:0] rate50_bit_ns, rate100_bit_ns, rate50_byte_ns, rate100_byte_ns;
 
   initial begin
     fork
@@ -446,14 +446,33 @@ module tb_pc9821_mpu;
         chk(parked_polls > 0,
             "no poll ever met a parked byte: the BUSY-while-parked check never ran");
 
+        // A system exclusive longer than 512 bytes: NP2kai sendmpumsg (cbus/mpu98ii.c:834-838) leaves MPUCMDP_LONG only on `data == 0xf7`; MPU98_EXCVBUFS (512) bounds only what it stores (:829-832); the MPU-401 Technical Reference Manual ends a DF exclusive at F7.
+        wait_line_idle();
+        stream_len = 0;
+        polled_cmd(8'hDF);
+        polled_dat(8'hF0);
+        for (t0 = 0; t0 < 600; t0 = t0 + 1) polled_dat(8'(t0 % 128));
+        polled_dat(8'hF7);
+        polled_dat(8'h55);
+        wait_line_idle();
+        chk(stream_len == 602,
+            "a 0xDF system exclusive of 600 data bytes did not reach the line whole up to its F7");
+        chk(stream[0] == 8'hF0 && stream[601] == 8'hF7,
+            "the long system exclusive is not framed F0 .. F7");
+        for (t0 = 0; t0 < 600; t0 = t0 + 1)
+          chk(stream[1 + t0] == 8'(t0 % 128),
+              "a long system exclusive byte is missing or out of order");
+
         t0 = 0;
-        while ((rate50_bit_ns == 32'd0 || rate100_bit_ns == 32'd0) && t0 < 2_000_000) begin
+        while ((rate50_byte_ns == 32'd0 || rate100_byte_ns == 32'd0) && t0 < 2_000_000) begin
           @(posedge clk);
           t0 = t0 + 1;
         end
         chk(t0 < 2_000_000, "the two-clock rate probes did not complete");
         chk(rate50_bit_ns  == 32'd32_000, "the 50 MHz MIDI bit time is not 32 us");
         chk(rate100_bit_ns == 32'd32_000, "the 100 MHz MIDI bit time is not 32 us");
+        chk(rate50_byte_ns  == 32'd320_000, "the 50 MHz MIDI byte time (start edge to the next byte's start edge) is not 320 us");
+        chk(rate100_byte_ns == 32'd320_000, "the 100 MHz MIDI byte time (start edge to the next byte's start edge) is not 320 us");
 
         // ==== VERDICT ====
         $display("TB_PC9821_MPU: PASS");
@@ -463,9 +482,9 @@ module tb_pc9821_mpu;
   end
 
   tb_mpu_rate_probe #(.HZ(50_000_000)) rate50 (
-      .clk(clk), .reset(reset), .bit_ns(rate50_bit_ns));
+      .clk(clk), .reset(reset), .bit_ns(rate50_bit_ns), .byte_ns(rate50_byte_ns));
   tb_mpu_rate_probe #(.HZ(100_000_000)) rate100 (
-      .clk(clk100), .reset(reset), .bit_ns(rate100_bit_ns));
+      .clk(clk100), .reset(reset), .bit_ns(rate100_bit_ns), .byte_ns(rate100_byte_ns));
 
 endmodule
 
@@ -473,7 +492,8 @@ endmodule
 module tb_mpu_rate_probe #(parameter integer HZ = 50_000_000) (
     input  wire        clk,
     input  wire        reset,
-    output reg  [31:0] bit_ns
+    output reg  [31:0] bit_ns,
+    output reg  [31:0] byte_ns
 );
   reg         cs = 1'b0;
   reg  [15:0] addr = 16'hE0D0;
@@ -501,6 +521,7 @@ module tb_mpu_rate_probe #(parameter integer HZ = 50_000_000) (
 
   initial begin
     bit_ns = 32'd0;
+    byte_ns = 32'd0;
     wait (!reset);
     repeat (10) @(posedge clk);
     bus_wr(16'hE0D2, 8'hD0);
@@ -515,5 +536,16 @@ module tb_mpu_rate_probe #(parameter integer HZ = 50_000_000) (
       c = c + 1;
     end
     bit_ns = c * NS_PER_CYCLE;
+    // Into the first frame's stop bit (bit 9 of 10), then the next falling edge is the second byte's start.
+    while (c < 19 * (32_000 / NS_PER_CYCLE) / 2) begin
+      @(posedge clk);
+      c = c + 1;
+    end
+    if (uart_tx !== 1'b1) $fatal(1, "MPU rate probe: the line is not in a stop bit 9.5 bit times after the start edge");
+    while (uart_tx !== 1'b0) begin
+      @(posedge clk);
+      c = c + 1;
+    end
+    byte_ns = c * NS_PER_CYCLE;
   end
 endmodule

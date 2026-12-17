@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// The FDC model is driven through its own three ports against NP2kai io/fdc.c with a PC-9821's two drives equipped and no diskette inserted, and each command's dispatch (which opcodes take parameters and how many), its status (ST0/ST1/ST3), its interrupt, the SENSE INTERRUPT STATUS drain and the DOR read-back are compared byte for byte. The real register bugs the model had are ASSERTED and fixed: the drive/unit is parameter 0 (not the last byte), RECALIBRATE/SEEK completion is the PER-STATE class -- an equipped drive with no diskette answers SE|NR = 0x28 to RECALIBRATE, which the BIOS's drive-present probe counts as PRESENT, and a unit whose READY is never asserted answers SE|IC0|NR = 0x68 and is not counted, with the guest's forced-ready strap adding EC (SE|IC0|EC = 0x70|unit for an unequipped unit, SE = 0x20 for an equipped one), while SEEK has NP2kai FDC_Seek's single not-ready class SE|IC0|NR = 0x68|unit even under forced ready -- a data command on a drive with no diskette answers the seven-byte result with its interrupt and ST0 = IC0|NR (0x48|u, READ ID included, where NP2kai's READ ID answers ND) after an MSR of CB alone with no drive-busy bit - the real Xe10's NRID/NRRD rows (docs/probes/XE10T-XE10-FDC2C.TXT) - and SENSE INTERRUPT STATUS then answers 80, the SENSE DRIVE STATUS ST3 bits are TS/T0/HD for an equipped drive and the fault bit 0x80 for a unit the PC-9821 does not equip (drives 2/3), its WP bit is the MOUNTED MEDIUM's protect state -- the D88 header's bit 4 OR the mount's read-only flag, never "media is present" -- the parameter-phase MSR is RQM|CB, the DOR read is NP2kai's computed 0x44, and the 0x92 idle byte is the MACHINE's 0x80 (R10.TXT/PORTS.TXT), not NP2kai's zeroed lastdata. WRITE DATA with no diskette is asserted as NP2kai FDC_WriteData answers it (its FDC_DriveCheck): MSR 0x90 after the opcode, eight parameters, the seven-byte result with ST0 = IC0|NR|u (0x48|u, units 0 and 1) and its interrupt, and READ TRACK/WRITE DATA/WRITE DELETED/READ DELETED (0x02/0x05/0x09/0x0C) dispatch their eight parameters. The reference deviations this model KEEPS by design are printed as WAIVED, not asserted: the three SCANs no target game issues (0x11/0x19/0x1D), its explicit ST_EXEC MSR for FORMAT, and the absent media/data phase. The MSR read-back is pinned bit for bit against fdc.status (fdc_i90 returns it verbatim): the low nibble carries one drive-busy bit per unit from the command's claim to the result drain (set fdc.c:562-563/300-302/111-113, cleared fdc.c:907-909) and bit 5 NDM tracks the SPECIFY ND latch (fdc.c:265) over a data command's transfer window (fdc.c:450-454) -- FAIL-FIRST: the model answered 0x90/0xD0/0x80 only and 7 of the 12 new cases mismatched.
+// The FDC model is driven through its own three ports against NP2kai io/fdc.c with a PC-9821's two drives equipped and no diskette inserted, and each command's dispatch (which opcodes take parameters and how many), its status (ST0/ST1/ST3), its interrupt, the SENSE INTERRUPT STATUS drain and the DOR read-back are compared byte for byte. The real register bugs the model had are ASSERTED and fixed: the drive/unit is parameter 0 (not the last byte), RECALIBRATE/SEEK completion is the PER-STATE class -- an equipped drive with no diskette answers SE|NR = 0x28 to RECALIBRATE, which the BIOS's drive-present probe counts as PRESENT, and a unit whose READY is never asserted answers SE|IC0|NR = 0x68 and is not counted, with the guest's forced-ready strap adding EC (SE|IC0|EC = 0x70|unit for an unequipped unit, SE = 0x20 for an equipped one), while SEEK has NP2kai FDC_Seek's single not-ready class SE|IC0|NR = 0x68|unit even under forced ready -- a data command on a drive with no diskette answers the seven-byte result with its interrupt and ST0 = IC0|NR (0x48|u, READ ID included, where NP2kai's READ ID answers ND) after an MSR of CB alone with no drive-busy bit - the real Xe10's NRID/NRRD rows (docs/probes/XE10T-XE10-FDC2C.TXT) - and SENSE INTERRUPT STATUS then answers 80, the SENSE DRIVE STATUS ST3 bits are TS/T0/HD for an equipped drive and the fault bit 0x80 for a unit the PC-9821 does not equip (drives 2/3), its WP bit is the MOUNTED MEDIUM's protect state -- the D88 header's bit 4 OR the mount's read-only flag, never "media is present" -- the parameter-phase MSR is RQM|CB, the DOR read is NP2kai's computed 0x44, and the 0x92 idle byte is the MACHINE's 0x80 (R10.TXT/PORTS.TXT), not NP2kai's zeroed lastdata. WRITE DATA with no diskette is asserted as NP2kai FDC_WriteData answers it (its FDC_DriveCheck): MSR 0x90 after the opcode, eight parameters, the seven-byte result with ST0 = IC0|NR|u (0x48|u, units 0 and 1) and its interrupt, and READ TRACK/WRITE DATA/WRITE DELETED/READ DELETED (0x02/0x05/0x09/0x0C) dispatch their eight parameters. The reference deviations this model KEEPS are printed as WAIVED, not asserted: the three SCANs no target game issues (0x11/0x19/0x1D), its explicit ST_EXEC MSR for FORMAT, the absent media/data phase, and the MSR right after a RECALIBRATE's or SEEK's last parameter while the head moves (the model keeps CB with the drive's busy bit, 0x11; NP2kai answers 0x81; no capture reads the machine's). The MSR read-back is pinned bit for bit against fdc.status (fdc_i90 returns it verbatim): the low nibble carries one drive-busy bit per unit from the command's claim to the result drain (set fdc.c:643-644/381-382/111-113, cleared fdc.c:994-996) and bit 5 NDM tracks the SPECIFY ND latch (fdc.c:345) over a data command's transfer window (fdc.c:534-536) -- FAIL-FIRST: the model answered 0x90/0xD0/0x80 only and 7 of the 12 new cases mismatched.
 
 
 module tb_pc9821_fdc_conform;
@@ -248,7 +248,7 @@ module tb_pc9821_fdc_conform;
     cmd(8'h04); param(8'h00); get_result;
     check("st3_wp_clear", g_b0, 8'h18);
 
-    // A unit that is not equipped answers ST3 0x80 (NP2kai fdc.c:281-283, qemu hw/block/pc98-fdc.c:2234).
+    // A unit that is not equipped answers ST3 0x80 (NP2kai fdc.c:374-376, qemu hw/block/pc98-fdc.c:2234).
     reset_dut();
     cmd(8'h04); param(8'h02); get_result;
     check("st3_unequipped_drive2", g_b0, 8'h82);
@@ -258,11 +258,11 @@ module tb_pc9821_fdc_conform;
 
     // RECALIBRATE ST0, NP2kai FDC_Recalibrate (io/fdc.c:592-628): an equipped drive with no diskette SE|NR = 0x28 (SE = 0x20 under forced-ready, :613-621); a unit whose READY is never asserted SE|IC0|NR = 0x68|unit (SE|IC0|EC = 0x70|unit under forced-ready, :604-611).
     // The BIOS drive-present probe tests the IC bits (`test byte [0x564+unit*8],0xC0` -> `or [0x55C],al`, BANK7 0xFF716).
-    // The Xe10 captures' [0x55C] = 0x01 (docs/probes/itf-paired-7287bed6/*/D2{COLD,WARM}.TXT) were taken with drive 1 unpowered; powered re-capture: todo item 59.
+    // The Xe10 captures' [0x55C] = 0x01 (docs/probes/itf-paired-7287bed6/*/D2{COLD,WARM}.TXT) were taken with drive 1 unpowered; powered re-capture: todo/storage/fdc-empty-drive.md.
     reset_dut();
     cmd(8'h07); get_msr; check("recal_msr_param", g_msr, 8'h90);
     param(8'h00);
-    // The 0x81 want carries NP2kai's drive-busy bit (fdc.c:562-563).
+    // The 0x81 want carries NP2kai's drive-busy bit (fdc.c:643-644).
     get_msr; waive("recal_msr_after", g_msr, 8'h81);
     wait_irq(3000); check("recal_irq", g_irq, 8'd1);
     get_sis;
@@ -277,7 +277,7 @@ module tb_pc9821_fdc_conform;
     get_sis;
     check("recal_unit1_st0", g_sis0, 8'h29);     // unit 1: SE|NR, IC clear
 
-    // Unequipped unit: SE|IC0|NR = 0x68|unit (NP2kai fdc.c:520-526, qemu pc98-fdc.c:2259); the probe does not mark it present (BANK7 0xFF716).
+    // Unequipped unit: SE|IC0|NR = 0x68|unit (NP2kai fdc.c:602-607, qemu pc98-fdc.c:2259); the probe does not mark it present (BANK7 0xFF716).
     reset_dut();
     cmd(8'h07); param(8'h02);
     wait_irq(3000); check("recal_unequipped_irq", g_irq, 8'd1);
@@ -319,7 +319,7 @@ module tb_pc9821_fdc_conform;
 
     reset_dut();
     cmd(8'h0F); param(8'h00); param(8'h28);
-    get_msr; waive("seek_msr_after", g_msr, 8'h81);   // 0x81 = 0x80 | (1<<us), fdc.c:773-779
+    get_msr; waive("seek_msr_after", g_msr, 8'h81);   // 0x81 = 0x80 | (1<<us), fdc.c:854-855, :860-861
     wait_irq(3000); check("seek_irq", g_irq, 8'd1);
     get_sis;
     // NP2kai FDC_Seek: `if (!fdd_diskready(fdc.us)) fdc.int_stat[fdc.us] |= FDCRLT_IC0 | FDCRLT_NR;`, no equip or forced-ready arm.
@@ -459,16 +459,16 @@ module tb_pc9821_fdc_conform;
     get_sis;
     check("irq_clears_on_sis", irq, 8'd0);
 
-    // NP2kai fdc.status carries (1 << us) from the claim point until the result drains (fdc.c:562-563, 773-774, 300-302, 111-113, 148-150; cleared :907-909); the MSR read returns it verbatim (:1035-1043).
+    // NP2kai fdc.status carries (1 << us) from the claim point until the result drains (fdc.c:643-644, 854-855, 381-382, 111-113, 148-150; cleared :994-996); the MSR read returns it verbatim (:1123-1132).
     reset_dut();
     cmd(8'h07); param(8'h00);
     wait_irq(3000); check("busy_recal_irq", g_irq, 8'd1);
-    get_msr; check("busy_msr_completed", g_msr, 8'h81);       // 0x80 | (1<<0): fdc.c:562-563, 572-573
-    cmd(8'h08); get_msr; check("busy_msr_sis_result", g_msr, 8'hD1);  // the nibble survives &= 0x0f (fdc.c:583-584)
+    get_msr; check("busy_msr_completed", g_msr, 8'h81);       // 0x80 | (1<<0): fdc.c:643-644, 653-654
+    cmd(8'h08); get_msr; check("busy_msr_sis_result", g_msr, 8'hD1);  // the nibble survives &= 0x0f (fdc.c:664-665)
     rd8(2'd1, g_b0); rd8(2'd1, g_b1);
-    get_msr; check("busy_msr_after_drain", g_msr, 8'h80);      // fdc.c:907-909
+    get_msr; check("busy_msr_after_drain", g_msr, 8'h80);      // fdc.c:994-996
 
-    // RECAL to unit 2 sets bit 2: fdc.c:562-563 takes fdc.us unconditionally.
+    // RECAL to unit 2 sets bit 2: fdc.c:643-644 takes fdc.us unconditionally.
     reset_dut();
     cmd(8'h07); param(8'h02);
     wait_irq(3000); check("busy_recal_u2_irq", g_irq, 8'd1);
@@ -476,7 +476,7 @@ module tb_pc9821_fdc_conform;
     get_sis;
     get_msr; check("busy_msr_u2_drained", g_msr, 8'h80);
 
-    // SENSE DRIVE STATUS claims its drive (fdc.c:300-302); the one-byte result's drain releases it (:907-909).
+    // SENSE DRIVE STATUS claims its drive (fdc.c:381-382); the one-byte result's drain releases it (:994-996).
     reset_dut();
     cmd(8'h04); param(8'h01);
     get_msr; check("busy_msr_sds_result", g_msr, 8'hD2);       // 0xD0 | (1<<1)
@@ -488,7 +488,7 @@ module tb_pc9821_fdc_conform;
     cmd(8'h0A); param(8'h00);
     get_msr; check("busy_readid_accept_nib", {4'b0, g_msr[3:0]}, 8'h00);
 
-    // NP2kai latches ND from SPECIFY's second parameter (fdc.c:265) and ORs FDCSTAT_NDM while a data command transfers in non-DMA mode (fdc.c:362-366, 450-454, 686-690), cleared at command/result boundaries (:270-271, 907-909); RECALIBRATE/SEEK never carry it (:562-573).
+    // NP2kai latches ND from SPECIFY's second parameter (fdc.c:345) and ORs FDCSTAT_NDM while a data command transfers in non-DMA mode (fdc.c:446-448, 534-536, 770-772), cleared at command/result boundaries (:350-351, 994-996); RECALIBRATE/SEEK never carry it (:643-654).
     reset_dut();
     cmd(8'h03); param(8'hAF); param(8'h02);
     cmd(8'h06); for (i = 0; i < 8; i = i + 1) param(8'h00);

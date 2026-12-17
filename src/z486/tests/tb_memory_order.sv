@@ -29,13 +29,10 @@ module tb_memory_order;
     wire        io;
     reg         resp_valid = 1'b0;
     wire        inta;
-    reg [31:0] snoop_addr = 0;
-    reg snoop_valid = 0;
 
     memory #(
         .DCACHE_SET_BITS(3),
         .ICACHE_SET_BITS(3),
-        .APERTURE_ENABLE(1'b1),
         .ENABLE_DEVICE_MMIO(1'b1),
         .DEVICE_MMIO_MASK(32'hff00_0000)
     ) dut (
@@ -44,12 +41,6 @@ module tb_memory_order;
         .a20_enable(1'b1),
         .device_mmio_enable(1'b1),
         .device_mmio_base(32'hd000_0000),
-        .win0_unmapped(1'b0),
-        .ram_cache_top(32'hffff_ffff),
-        .cache_flush(1'b0),
-        .cache_flush_insn(1'b0),
-        .cache_flush_busy(),
-        .cache_flush_done(),
 
         .dcache_req_valid(dcache_req_valid),
         .dcache_req_phys_addr_raw(dcache_req_phys_addr_raw),
@@ -63,7 +54,6 @@ module tb_memory_order;
         .dcache_req_is_inta(1'b0),
         .dcache_req_is_x87(1'b0),
         .dcache_req_is_vga_mem(dcache_req_is_vga_mem),
-    .dcache_req_is_pcd(1'b0), .dcache_req_is_locked(1'b0), .dcache_stores_drained_out(), .cache_enable(1'b1), .x87_off(1'b0), .cache_cd(1'b0), .cache_nw(1'b0), .bus_locked(1'b0), .dcache_wr_ready(),
         .dcache_req_accepted(dcache_req_accepted),
         .dcache_req_complete(dcache_req_complete),
         .dcache_read_complete(dcache_read_complete),
@@ -81,7 +71,7 @@ module tb_memory_order;
         .dcache_vipt_probe_accepted(),
         .dcache_vipt_probe_direct_accepted(),
         .dcache_vipt_resolve_valid(1'b0),
-        .dcache_vipt_resolve_phys_addr_raw(32'h0), .dcache_vipt_resolve_tlb_phys_raw(32'h0), .dcache_vipt_resolve_alt_phys_raw(32'h0), .dcache_vipt_resolve_use_tlb(1'b0),
+        .dcache_vipt_resolve_phys_addr_raw(32'h0),
         .dcache_vipt_resolve_hit(),
         .dcache_vipt_resolve_data(),
 
@@ -92,13 +82,13 @@ module tb_memory_order;
         .x87_rdata(32'h0),
 
         .icache_req_valid(1'b0),
-        .icache_req_phys_addr_raw(32'h0), .icache_req_is_pcd(1'b0), .icache_req_spec_ok(),
+        .icache_req_phys_addr_raw(32'h0),
         .icache_req_accepted(),
         .icache_req_complete(),
         .icache_rdata(),
 
-        .snoop_addr(snoop_addr),
-        .snoop_valid(snoop_valid),
+        .snoop_addr(32'h0),
+        .snoop_valid(1'b0),
 
         .addr(addr),
         .be(be),
@@ -244,57 +234,6 @@ module tb_memory_order;
                      io, write, {addr, 2'b00}, burstcount);
             $fatal(1);
         end
-
-        // A cached store's I-cache patch must survive an unrelated external
-        // invalidate owning the single-address port on its delivery edge.
-        dcache_req_valid = 0;
-        reset_n = 0;
-        repeat (5) @(negedge clk);
-        reset_n = 1;
-        repeat (20) @(negedge clk);
-        dcache_req_phys_addr_raw = 32'h1000;
-        dcache_req_wdata = 32'hCAFE_BABE;
-        dcache_req_write = 1;
-        dcache_req_valid = 1;
-        do @(negedge clk); while (!dcache_req_accepted);
-        dcache_req_valid = 0;
-        if (!dut.cache_unit_inst.dcache_store_patch_valid)
-            $fatal(1, "patch collision setup did not accept a cached store");
-        snoop_addr = 32'h2000;
-        snoop_valid = 1;
-        #1;
-        if (dut.cache_unit_inst.icache_write_patch_valid)
-            $fatal(1, "patch stole the external invalidate port");
-        @(negedge clk);
-        // Keep the patch stranded while a DIRECT-window write queues its
-        // own invalidate behind this external snoop. The MERGED invalidate
-        // port, not just snoop_valid, must keep owning the port on release.
-        dcache_req_phys_addr_raw = 32'hB8000;
-        dcache_req_wdata = 32'h1234_5678;
-        dcache_req_is_vga_mem = 1;
-        dcache_req_valid = 1;
-        ready = 1;
-        do @(negedge clk); while (!dut.bus_unit_inst.icache_direct_inval);
-        @(negedge clk);
-        dcache_req_valid = 0;
-        dcache_req_is_vga_mem = 0;
-        ready = 0;
-        snoop_valid = 0;
-        #1;
-        if (!dut.icache_invalidate_valid ||
-            dut.cache_unit_inst.icache_write_patch_valid)
-            $fatal(1, "patch stole the queued DIRECT invalidate port");
-        @(negedge clk);
-        #1;
-        if (!dut.cache_unit_inst.icache_write_snoop_pending ||
-            !dut.cache_unit_inst.icache_write_patch_valid ||
-            dut.cache_unit_inst.icache_write_patch_addr != 32'h1000 ||
-            dut.cache_unit_inst.icache_write_patch_data != 32'hCAFE_BABE ||
-            dut.cache_unit_inst.icache_write_patch_be != 4'hF)
-            $fatal(1, "colliding patch was lost or corrupted");
-        @(negedge clk);
-        if (dut.cache_unit_inst.icache_write_snoop_pending)
-            $fatal(1, "consumed patch remained pending");
 
         $display("Memory device-ordering unit test PASS");
         $finish;

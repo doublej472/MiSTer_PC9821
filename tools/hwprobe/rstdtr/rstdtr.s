@@ -1,4 +1,5 @@
-/* rstdtr.s - IDTR/GDTR (and EDX, CR0) straight after a CPU-only reset (todo item 53)
+/* rstdtr.s - IDTR/GDTR (and EDX, CR0) straight after a CPU-only reset
+ * (todo/owner-decisions/z486-reset-state.md)
  *
  *   RSTDTR > RSTDTR.TXT
  *
@@ -11,11 +12,18 @@
  * SIDT and SGDT are the first instructions at the landing (after one store of EDX, the reset's
  * component ID).
  *
+ * SENTINELS. Right before the reset (IF=0) IDTR and GDTR are loaded with values neither the
+ * DOS prompt nor a reset gives: IDTR limit 1234h with DOS's base (real-mode interrupts still
+ * find the vector table), GDTR 2345h:00ABCDE0h (real mode does not read it). A reset that
+ * leaves the registers alone then reads back as the sentinels, one that loads them as its own
+ * value; the DOS-prompt values alone cannot tell the two apart when they equal the reset value.
+ *
  * RESTORE. Before the reset: IDTR, GDTR, CR0, both 8259 masks, port C (0x35, for SHUT0) and the A20
  * state (a wrap test of 0000:0500 against FFFF:0510) are saved; after it they are put back (LIDT,
  * LGDT, CR0, the masks, out 0x35, A20 enabled through 0xF2 only if it was enabled), then STI.
  *
- * LINE: RSTDTR pre idt=llll:bbbbbbbb gdt=... cr0=xxxxxxxx | reset idt=... gdt=... cr0=... edx=...
+ * LINE: RSTDTR pre idt=llll:bbbbbbbb gdt=... cr0=xxxxxxxx set idt=... gdt=... | reset idt=...
+ *       gdt=... cr0=... edx=... a20=n        (set = the sentinels, read back before the reset)
  *       END:RSTDTR
  *
  * BUILD: make -C tools/hwprobe rstdtr/rstdtr.com
@@ -72,6 +80,13 @@ _start:
     mov     ax, cs
     mov     [0x406], ax
     pop     ds
+    /* the sentinels, read back as loaded */
+    mov     eax, [pre_idt + 2]
+    mov     [sen_idt + 2], eax
+    lidt    [sen_idt]
+    lgdt    [sen_gdt]
+    sidt    [set_idt]
+    sgdt    [set_gdt]
     mov     al, 0x0E
     out     0x37, al            /* SHUT0 = 0 */
     out     0xF0, al            /* the CPU-only reset */
@@ -115,6 +130,14 @@ landing:
     call    puts
     mov     eax, [pre_cr0]
     call    puthex32
+    mov     dx, offset s_set
+    call    puts
+    mov     si, offset set_idt
+    call    put_dtr
+    mov     dx, offset s_gdt
+    call    puts
+    mov     si, offset set_gdt
+    call    put_dtr
     mov     dx, offset s_rst
     call    puts
     mov     si, offset r_idt
@@ -187,6 +210,7 @@ s_begin:    .ascii "BEGIN:RSTDTR\r\n$"
 s_pre:      .ascii "RSTDTR pre idt=$"
 s_gdt:      .ascii " gdt=$"
 s_cr0:      .ascii " cr0=$"
+s_set:      .ascii " set idt=$"
 s_rst:      .ascii " | reset idt=$"
 s_edx:      .ascii " edx=$"
 s_a20:      .ascii " a20=$"
@@ -196,6 +220,14 @@ pre_idt:    .space 8
 pre_gdt:    .space 8
 r_idt:      .space 8
 r_gdt:      .space 8
+set_idt:    .space 8
+set_gdt:    .space 8
+sen_idt:    .word 0x1234
+            .long 0
+            .word 0
+sen_gdt:    .word 0x2345
+            .long 0x00ABCDE0
+            .word 0
 pre_cr0:    .long 0
 r_cr0:      .long 0
 r_edx:      .long 0

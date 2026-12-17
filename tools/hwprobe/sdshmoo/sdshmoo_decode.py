@@ -19,7 +19,12 @@ re-check (its BEGIN +0 with no FINAL line) FAILS the run: it is the nominal phas
 no FINAL at all (it stops before the re-check) is INCONCLUSIVE. The step is the PLL's VCO/8:
 154.3 ps at the 90 MHz build's 810 MHz VCO (rtl/pll's readback `phase_step_ps`).
 
-The verdict applies docs/sdram-margin.md's criterion: both sides of the window at least --need-ns
+An aborted step (abort=1: the errors reached the cap and the remaining patterns were skipped)
+is not a pass point for either half: the clean half ran only part of the pattern set. Without the
+instrument (present=0) the run is a nominal-phase RAM test: its head `st` is the open-bus read
+(FF), no fault bit is read from it, and the verdict is RAM TEST PASS/FAIL.
+
+The verdict applies docs/dev/sdram-margin.md's criterion: both sides of the window at least --need-ns
 (default 1.0 ns) from the shipped phase, for every chip half that was tested. Exit status: 0 PASS,
 1 FAIL, 2 NO DATA, 3 INCONCLUSIVE (fault seen, a step not applied, or a window side short of
 the criterion whose edge was not measured, e.g. a nominal-only run).
@@ -82,9 +87,13 @@ def applied(rec: dict, present: bool = True) -> bool:
 
 
 def step_ok(rec: dict, chip: int | None = None) -> bool:
-    """chip None = the whole module; 0/1 = that chip half's data only (plus the shared checks)."""
+    """chip None = the whole module; 0/1 = that chip half's data only (plus the shared checks).
+    An aborted step (abort=1: the other half's errors stopped the patterns at the error cap) is
+    incomplete for a clean half, so it is not a pass point for it either."""
     errs = [int(rec.get("err0", "0"), 16), int(rec.get("err1", "0"), 16)]
     data_bad = (errs[0] or errs[1]) if chip is None else errs[chip]
+    if rec.get("abort", "0") not in ("0", "00"):
+        return False
     return not (data_bad or int(rec.get("can", "0"), 16)
                 or _status_bad(rec.get("st0", "00")) or _status_bad(rec.get("st1", "00")))
 
@@ -139,9 +148,17 @@ def report(text: str, step_ps: float, need_ns: float) -> int:
             print(f"FINAL (step 0 again): n/a - NOT APPLIED (the phase read back {final.get('rb')})")
         else:
             print(f"FINAL (step 0 again): {'pass' if step_ok(final) else 'FAIL'}")
+    if not present:
+        ok = 0 in steps and step_ok(steps[0]) and final is not None and step_ok(final)
+        print("no instrument (present=0): a nominal-phase RAM test, no margin window")
+        print(f"VERDICT: RAM TEST {'PASS' if ok else 'FAIL'}")
+        return 0 if ok else 1
     recs = list(steps.values()) + ([final] if final is not None else [])
     not_applied = sorted(r["off"] for r in steps.values() if not applied(r, present))
-    faulted = any(has_fault(r) for r in recs) or _status_fault(d["head"].get("st", "00"))
+    # Without the instrument (present=0) the head's st is the open-bus read of its port (FF),
+    # and no step status is the port's: the fault bit means nothing there.
+    faulted = present and (any(has_fault(r) for r in recs)
+                           or _status_fault(d["head"].get("st", "00")))
     verdict = 0
     unknown = False
     for name, chip in (("module", None), ("chip0 (< 64 MiB)", 0), ("chip1 (>= 64 MiB)", 1)):
@@ -245,6 +262,18 @@ def selftest() -> int:
     dc = parse("\n".join(cut))
     assert dc["final"] is None and not dc["final_hung"]
     assert report("\n".join(cut), 154.32, 1.0) == 3
+    # an aborted step is not a pass point for the half that had no errors
+    ab = list(lines)
+    i = ab.index(next(x for x in ab if x.startswith("STEP -9 ")))
+    ab[i] = step(-9, 4096, 0).replace("abort=0", "abort=1")
+    da = parse("\n".join(ab))
+    assert window(da["steps"], da["hung"], 1) == (-8, 7), window(da["steps"], da["hung"], 1)
+    # a non-instrument nominal run: st=FF is open bus, not a fault
+    plain = ["SDSHMOO v1 present=0 st=FF ext=00110000-01000000 passes=1 range=+0..+0 stop=+0",
+             "BEGIN +0", step(0, st0="00", st1="00", rb=0), "BEGIN +0",
+             step(0, st0="00", st1="00", rb=0, kind="FINAL")]
+    assert report("\n".join(plain), 154.32, 1.0) == 0
+    assert report("\n".join(plain).replace("err0=00000000", "err0=00000001", 1), 154.32, 1.0) == 1
     print("sdshmoo_decode selftest: PASS")
     return 0
 
@@ -256,7 +285,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--step-ps", type=float, default=154.32,
                     help="the PLL phase step in ps (VCO/8; 154.32 at the 90 MHz build)")
     ap.add_argument("--need-ns", type=float, default=1.0,
-                    help="the margin each side of the window must reach (docs/sdram-margin.md)")
+                    help="the margin each side of the window must reach (docs/dev/sdram-margin.md)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:

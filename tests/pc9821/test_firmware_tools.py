@@ -39,18 +39,11 @@ def checksum_zero(data: bytes) -> bytes:
 def main() -> None:
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
-        source = work / "itfrom.res"
-        source.write_text("static const unsigned char itf[] = {\n" +
-                          ",".join("0x00" for _ in range(6000)) +
-                          "\n};\n", encoding="ascii")
         itf = work / "itf.bin"
-        run(ROOT / "tools/build_np2_itf.py", "--source", source,
-            "--out", itf)
-        itf_data = checksum_zero(itf.read_bytes())
+        blank = bytearray(0x8000)
+        blank[0x7FF0:0x7FF5] = bytes.fromhex("ea000000f8")
+        itf_data = checksum_zero(bytes(blank))
         itf.write_bytes(itf_data)
-        assert len(itf_data) == 0x8000
-        assert itf_data[5886:5888] == b"\x00\x04"
-        assert itf_data[5924] == 0x90
         assert itf_data[0x7FF0:0x7FF5] == bytes.fromhex("ea000000f8")
 
         bios = bytearray([0xFF]) * 0x18000
@@ -60,7 +53,7 @@ def main() -> None:
         font = bytes((index & 0xFF) for index in range(0x46800))
         (work / "font.bin").write_bytes(font)
         pack = work / "pack.bin"
-        run(ROOT / "tools/build_pack.py", "--itf", itf,
+        run(ROOT / "tools/images/build_pack.py", "--itf", itf,
             "--bios", work / "bios.bin", "--ide", work / "ide.bin",
             "--font", work / "font.bin", "--out", pack)
         packed = pack.read_bytes()
@@ -75,7 +68,7 @@ def main() -> None:
         bad_itf = bytearray(itf_data)
         bad_itf[0x7FF0:0x7FF5] = b"\xEA\x00\x80\x00\xF8"
         (work / "bad-itf.bin").write_bytes(bad_itf)
-        run(ROOT / "tools/build_pack.py",
+        run(ROOT / "tools/images/build_pack.py",
             "--itf", work / "bad-itf.bin", "--bios", work / "bios.bin",
             "--ide", work / "ide.bin", "--font", work / "font.bin",
             "--out", work / "bad-pack.bin", success=False)
@@ -97,7 +90,7 @@ def main() -> None:
         (work / "real-ide.bin").write_bytes(bank_data[3])
         real_pack = work / "real-pack.bin"
         real_mem = work / "real-pack.mem"
-        run(ROOT / "tools/build_pack.py", "--itf", itf,
+        run(ROOT / "tools/images/build_pack.py", "--itf", itf,
             "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
             "--font", work / "font.bin", "--banks", banks_dir,
             "--out", real_pack, "--mem", real_mem)
@@ -105,12 +98,12 @@ def main() -> None:
         check = ("--pack", real_pack, "--mem", real_mem, "--itf", itf,
                  "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
                  "--font", work / "font.bin", "--banks", banks_dir)
-        run(ROOT / "tools/check_pack.py", *check)
+        run(ROOT / "tools/images/check_pack.py", *check)
 
         hand = bytearray(real_pack.read_bytes())
         hand[0x20E90] ^= 0xFF
         (work / "hand-pack.bin").write_bytes(hand)
-        result = run(ROOT / "tools/check_pack.py", *
+        result = run(ROOT / "tools/images/check_pack.py", *
                      (("--pack", work / "hand-pack.bin") + tuple(check[2:])), success=False)
         assert "0xF8000 window" in result.stdout, result.stdout
         win_even = format(sum(hand[0x20000:0x28000:2]) & 0xFF, "02X")
@@ -118,13 +111,13 @@ def main() -> None:
         assert f"even-byte 8-bit sum 0x{win_even}" in result.stdout, result.stdout
         assert f"odd-byte 8-bit sum 0x{win_odd}" in result.stdout, result.stdout
 
-        result = run(ROOT / "tools/check_pack.py", "--pack", real_pack,
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", real_pack,
                      "--itf", itf, "--bios", work / "real-bios.bin",
                      "--ide", work / "real-ide.bin", "--font", work / "font.bin",
                      "--banks", banks_dir)
         assert "PACK CHECK PASSED" in result.stdout, result.stdout
         assert "mirror was NOT checked" in result.stdout, result.stdout
-        result = run(ROOT / "tools/check_pack.py", "--pack", work / "hand-pack.bin",
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", work / "hand-pack.bin",
                      "--itf", itf, "--bios", work / "real-bios.bin",
                      "--ide", work / "real-ide.bin", "--font", work / "font.bin",
                      "--banks", banks_dir, success=False)
@@ -140,11 +133,11 @@ def main() -> None:
             (bad_banks / f"BANK{bank}.BIN").write_bytes(bytes(data))
         bad_pack = work / "badsum-pack.bin"
         bad_mem = work / "badsum-pack.mem"
-        run(ROOT / "tools/build_pack.py", "--itf", itf,
+        run(ROOT / "tools/images/build_pack.py", "--itf", itf,
             "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
             "--font", work / "font.bin", "--banks", bad_banks,
             "--out", bad_pack, "--mem", bad_mem)
-        result = run(ROOT / "tools/check_pack.py", "--pack", bad_pack,
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", bad_pack,
                      "--mem", bad_mem,
                      "--itf", itf, "--bios", work / "real-bios.bin",
                      "--ide", work / "real-ide.bin", "--font", work / "font.bin",
@@ -157,18 +150,18 @@ def main() -> None:
 
         no_banks = work / "no-banks-pack.bin"
         no_banks_mem = work / "no-banks-pack.mem"
-        run(ROOT / "tools/build_pack.py", "--itf", itf,
+        run(ROOT / "tools/images/build_pack.py", "--itf", itf,
             "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
             "--font", work / "font.bin", "--out", no_banks,
             "--mem", no_banks_mem)
-        result = run(ROOT / "tools/check_pack.py", "--pack", no_banks,
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", no_banks,
                      "--mem", no_banks_mem,
                      "--itf", itf, "--bios", work / "real-bios.bin",
                      "--ide", work / "real-ide.bin", "--font", work / "font.bin",
                      "--banks", banks_dir, success=False)
         assert "0xFF filler" in result.stdout, result.stdout
 
-        result = run(ROOT / "tools/check_pack.py", "--pack", real_pack,
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", real_pack,
                      "--mem", no_banks_mem,
                      "--itf", itf, "--bios", work / "real-bios.bin",
                      "--ide", work / "real-ide.bin", "--font", work / "font.bin",
@@ -182,7 +175,7 @@ def main() -> None:
                 lines[index] = format(int(line, 16) ^ 0xFFFF, "04X")
                 break
         stale_mem.write_text("\n".join(lines) + "\n")
-        result = run(ROOT / "tools/check_pack.py", "--pack", real_pack,
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", real_pack,
                      "--mem", stale_mem,
                      "--itf", itf, "--bios", work / "real-bios.bin",
                      "--ide", work / "real-ide.bin", "--font", work / "font.bin",
@@ -201,19 +194,19 @@ def main() -> None:
 
         rhythm_pack = work / "rhythm-pack.bin"
         rhythm_mem = work / "rhythm-pack.mem"
-        run(ROOT / "tools/build_pack.py", "--itf", itf,
+        run(ROOT / "tools/images/build_pack.py", "--itf", itf,
             "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
             "--font", work / "font.bin", "--banks", banks_dir,
             "--rhythm", work / "rhythm.bin",
             "--out", rhythm_pack, "--mem", rhythm_mem)
         assert rhythm_pack.read_bytes()[0x49000:0x4B000] == rhythm
-        run(ROOT / "tools/check_pack.py", "--pack", rhythm_pack, "--mem", rhythm_mem,
+        run(ROOT / "tools/images/check_pack.py", "--pack", rhythm_pack, "--mem", rhythm_mem,
             "--itf", itf, "--bios", work / "real-bios.bin",
             "--ide", work / "real-ide.bin", "--font", work / "font.bin",
             "--banks", banks_dir, "--rhythm", work / "rhythm.bin")
 
         mif_pack = work / "rhythm-mif-pack.bin"
-        run(ROOT / "tools/build_pack.py", "--itf", itf,
+        run(ROOT / "tools/images/build_pack.py", "--itf", itf,
             "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
             "--font", work / "font.bin", "--banks", banks_dir,
             "--rhythm", work / "rhythm.mif", "--out", mif_pack)
@@ -222,7 +215,7 @@ def main() -> None:
         wrong_rhythm = bytearray(rhythm_pack.read_bytes())
         wrong_rhythm[0x49010] ^= 0x01
         (work / "wrong-rhythm-pack.bin").write_bytes(wrong_rhythm)
-        result = run(ROOT / "tools/check_pack.py", "--pack", work / "wrong-rhythm-pack.bin",
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", work / "wrong-rhythm-pack.bin",
                      "--itf", itf, "--bios", work / "real-bios.bin",
                      "--ide", work / "real-ide.bin", "--font", work / "font.bin",
                      "--banks", banks_dir, "--rhythm", work / "rhythm.bin",
@@ -232,7 +225,7 @@ def main() -> None:
         (work / "one-instrument.mif").write_text(
             "WIDTH=4;\nDEPTH=894;\nADDRESS_RADIX=HEX;\nDATA_RADIX=HEX;\n"
             "CONTENT BEGIN\n  000 : 0;\nEND;\n")
-        result = run(ROOT / "tools/build_pack.py", "--itf", itf,
+        result = run(ROOT / "tools/images/build_pack.py", "--itf", itf,
                      "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
                      "--font", work / "font.bin", "--banks", banks_dir,
                      "--rhythm", work / "one-instrument.mif",
@@ -241,7 +234,7 @@ def main() -> None:
 
         # The Speak Board option ROM: two 8 KiB EPROMs interleaved by byte, ic22 even and ic21
         # odd (MAME bus/pc98_cbus/speakboard.cpp ROM_LOAD16_BYTE at 0x0000 and 0x0001), or one
-        # 16 KiB image; the 0xCC000 region of the pack (tools/pack_layout.py SPEAK_OFFSET).
+        # 16 KiB image; the 0xCC000 region of the pack (tools/images/pack_layout.py SPEAK_OFFSET).
         assert real_pack.read_bytes()[0xCC000:0xD0000] == b"\xff" * 0x4000
         even = bytes(((index * 5 + 0x21) & 0xFF) for index in range(0x2000))
         odd = bytes(((index * 3 + 0x90) & 0xFF) for index in range(0x2000))
@@ -251,7 +244,7 @@ def main() -> None:
         (work / "spb.rom").write_bytes(speak)
         speak_pack = work / "speak-pack.bin"
         speak_mem = work / "speak-pack.mem"
-        run(ROOT / "tools/build_pack.py", "--itf", itf,
+        run(ROOT / "tools/images/build_pack.py", "--itf", itf,
             "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
             "--font", work / "font.bin", "--banks", banks_dir,
             "--speak-rom", work / "spb_even.bin", work / "spb_odd.bin",
@@ -262,23 +255,23 @@ def main() -> None:
         assert speak_bytes[:0xCC000] == real_pack.read_bytes()[:0xCC000]
         assert speak_bytes[0xD0000:] == real_pack.read_bytes()[0xD0000:]
         image_pack = work / "speak-image-pack.bin"
-        run(ROOT / "tools/build_pack.py", "--itf", itf,
+        run(ROOT / "tools/images/build_pack.py", "--itf", itf,
             "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
             "--font", work / "font.bin", "--banks", banks_dir,
             "--speak-rom", work / "spb.rom", "--out", image_pack)
         assert image_pack.read_bytes() == speak_bytes
-        run(ROOT / "tools/check_pack.py", "--pack", speak_pack, "--mem", speak_mem,
+        run(ROOT / "tools/images/check_pack.py", "--pack", speak_pack, "--mem", speak_mem,
             "--itf", itf, "--bios", work / "real-bios.bin",
             "--ide", work / "real-ide.bin", "--font", work / "font.bin",
             "--banks", banks_dir, "--speak-rom", work / "spb.rom")
         wrong_speak = bytearray(speak_bytes)
         wrong_speak[0xCC001] ^= 0x01
         (work / "wrong-speak-pack.bin").write_bytes(wrong_speak)
-        result = run(ROOT / "tools/check_pack.py", "--pack", work / "wrong-speak-pack.bin",
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", work / "wrong-speak-pack.bin",
                      "--speak-rom", work / "spb_even.bin", work / "spb_odd.bin",
                      success=False)
         assert "Speak Board ROM" in result.stdout, result.stdout
-        result = run(ROOT / "tools/build_pack.py", "--itf", itf,
+        result = run(ROOT / "tools/images/build_pack.py", "--itf", itf,
                      "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
                      "--font", work / "font.bin", "--banks", banks_dir,
                      "--speak-rom", work / "spb_even.bin",
@@ -289,7 +282,7 @@ def main() -> None:
         sound = bytes(((index * 7 + 0x13) & 0xFF) for index in range(0x4000))
         (work / "SOUND.ROM").write_bytes(sound)
         fallback_pack = work / "spb-fallback-pack.bin"
-        result = run(ROOT / "tools/build_pack.py", "--itf", itf,
+        result = run(ROOT / "tools/images/build_pack.py", "--itf", itf,
                      "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
                      "--font", work / "font.bin", "--banks", banks_dir,
                      "--sound", work / "SOUND.ROM", "--out", fallback_pack)
@@ -297,11 +290,11 @@ def main() -> None:
         assert fallback_bytes[0xC6800:0xCA800] == sound
         assert fallback_bytes[0xCC000:0xD0000] == sound
         assert "serves SOUND.ROM" in result.stdout, result.stdout
-        result = run(ROOT / "tools/check_pack.py", "--pack", fallback_pack,
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", fallback_pack,
                      "--sound", work / "SOUND.ROM")
         assert "holds the pack's SOUND.ROM" in result.stdout, result.stdout
         both_pack = work / "spb-both-pack.bin"
-        run(ROOT / "tools/build_pack.py", "--itf", itf,
+        run(ROOT / "tools/images/build_pack.py", "--itf", itf,
             "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
             "--font", work / "font.bin", "--banks", banks_dir,
             "--sound", work / "SOUND.ROM", "--speak-rom", work / "spb.rom",
@@ -309,11 +302,11 @@ def main() -> None:
         assert both_pack.read_bytes()[0xCC000:0xD0000] == speak
 
         speak_out = work / "extracted-speak"
-        run(ROOT / "tools/build_pack.py", "--pack", speak_pack, "--extract", speak_out)
+        run(ROOT / "tools/images/build_pack.py", "--pack", speak_pack, "--extract", speak_out)
         assert (speak_out / "SPEAKBOARD.ROM").read_bytes() == speak
 
         (work / "short.bin").write_bytes(bytes(100))
-        run(ROOT / "tools/build_pack.py", "--itf", itf,
+        run(ROOT / "tools/images/build_pack.py", "--itf", itf,
             "--bios", work / "real-bios.bin", "--ide", work / "real-ide.bin",
             "--font", work / "font.bin", "--banks", banks_dir,
             "--rhythm", work / "short.bin", "--out", work / "short-pack.bin",
@@ -328,7 +321,7 @@ def main() -> None:
 
         one_command = work / "one-command-pack.bin"
         one_command_mem = work / "one-command-pack.mem"
-        result = run(ROOT / "tools/build_pack.py", "--dumps", dumps_dir,
+        result = run(ROOT / "tools/images/build_pack.py", "--dumps", dumps_dir,
                      "--out", one_command, "--mem", one_command_mem)
         assert one_command.read_bytes() == real_pack.read_bytes(), \
             "the one-directory form built a different pack"
@@ -340,20 +333,20 @@ def main() -> None:
         for entry in dumps_dir.iterdir():
             (lower_dir / entry.name.lower()).write_bytes(entry.read_bytes())
         lower_pack = work / "lower-pack.bin"
-        run(ROOT / "tools/build_pack.py", "--dumps", lower_dir, "--out", lower_pack)
+        run(ROOT / "tools/images/build_pack.py", "--dumps", lower_dir, "--out", lower_pack)
         assert lower_pack.read_bytes() == real_pack.read_bytes(), \
             "the lower-case dump directory built a different pack"
-        result = run(ROOT / "tools/check_pack.py", "--pack", lower_pack, "--dumps", lower_dir)
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", lower_pack, "--dumps", lower_dir)
         assert "identity checked against the dumps" in result.stdout, result.stdout
 
         partial = work / "partial-dumps"
         partial.mkdir()
         (partial / "BIOS.ROM").write_bytes(real_bios)
-        result = run(ROOT / "tools/build_pack.py", "--dumps", partial,
+        result = run(ROOT / "tools/images/build_pack.py", "--dumps", partial,
                      "--out", work / "partial.bin", success=False)
         assert "no BANK0.BIN" in result.stdout, result.stdout
 
-        result = run(ROOT / "tools/build_pack.py", "--list")
+        result = run(ROOT / "tools/images/build_pack.py", "--list")
         for what in ("ITF slot", "IDE option-ROM slot", "character generator",
                      "0xF8000 window"):
             assert what in result.stdout, result.stdout
@@ -361,14 +354,14 @@ def main() -> None:
         assert "0xD8000 option-ROM window" in result.stdout, result.stdout
         assert "F800:2000" in result.stdout, result.stdout
 
-        out, err = run_split(ROOT / "tools/build_pack.py", "--dumps", dumps_dir,
+        out, err = run_split(ROOT / "tools/images/build_pack.py", "--dumps", dumps_dir,
                              "--out", work / "streams-pack.bin")
         assert "note:" in err, err
         assert "note:" not in out, out
         assert "sha256" in out, out
 
         out = work / "extracted"
-        result = run(ROOT / "tools/build_pack.py", "--pack", real_pack, "--extract", out)
+        result = run(ROOT / "tools/images/build_pack.py", "--pack", real_pack, "--extract", out)
         for bank in range(8):
             assert (out / f"BANK{bank}.BIN").read_bytes() == bank_data[bank], bank
         assert (out / "FONT.ROM").read_bytes() == font
@@ -382,22 +375,22 @@ def main() -> None:
         assert not (out / "OPNA_ADPCM.ROM").exists()
         assert not (out / "SPEAKBOARD.ROM").exists()
         rhythm_out = work / "extracted-rhythm"
-        run(ROOT / "tools/build_pack.py", "--pack", rhythm_pack, "--extract", rhythm_out)
+        run(ROOT / "tools/images/build_pack.py", "--pack", rhythm_pack, "--extract", rhythm_out)
         assert (rhythm_out / "OPNA_ADPCM.ROM").read_bytes() == rhythm
 
-        result = run(ROOT / "tools/check_pack.py", "--pack", real_pack)
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", real_pack)
         assert "checked WITHOUT the dumps" in result.stdout, result.stdout
-        result = run(ROOT / "tools/check_pack.py", "--pack", real_pack, "--mem", real_mem)
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", real_pack, "--mem", real_mem)
         assert "PACK CHECK PASSED" in result.stdout, result.stdout
         assert "checked WITHOUT the dumps" in result.stdout, result.stdout
-        result = run(ROOT / "tools/check_pack.py", "--pack", real_pack, "--dumps", dumps_dir)
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", real_pack, "--dumps", dumps_dir)
         assert "checked WITHOUT the dumps" not in result.stdout, result.stdout
         assert "identity checked against the dumps" in result.stdout, result.stdout
 
         window_pack = bytearray(real_pack.read_bytes())
         window_pack[0x30010] ^= 0xFF
         (work / "window-pack.bin").write_bytes(window_pack)
-        result = run(ROOT / "tools/check_pack.py", "--pack", work / "window-pack.bin",
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", work / "window-pack.bin",
                      success=False)
         assert "ANK window (0x30000) vs its own font" in result.stdout, result.stdout
 
@@ -405,7 +398,7 @@ def main() -> None:
         entry_pack[0x27FF0], entry_pack[0x27FF2] = (entry_pack[0x27FF2],
                                                     entry_pack[0x27FF0])
         (work / "entry-pack.bin").write_bytes(entry_pack)
-        result = run(ROOT / "tools/check_pack.py", "--pack", work / "entry-pack.bin",
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", work / "entry-pack.bin",
                      success=False)
         assert "main-BIOS entry vector" in result.stdout, result.stdout
         assert "ROM-sum test requires" not in result.stdout, \
@@ -414,14 +407,14 @@ def main() -> None:
         sum_pack = bytearray(real_pack.read_bytes())
         sum_pack[0x31010] ^= 0x01
         (work / "sum-pack.bin").write_bytes(sum_pack)
-        result = run(ROOT / "tools/check_pack.py", "--pack", work / "sum-pack.bin",
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", work / "sum-pack.bin",
                      success=False)
         assert "pack bank 0" in result.stdout, result.stdout
         # ITF checks `add dl,al` / `add dh,ah`: BANK4@0x194.
         assert "even-byte 8-bit sum 0x01" in result.stdout, result.stdout
 
         (work / "short-pack.bin").write_bytes(real_pack.read_bytes()[:-1])
-        result = run(ROOT / "tools/check_pack.py", "--pack", work / "short-pack.bin",
+        result = run(ROOT / "tools/images/check_pack.py", "--pack", work / "short-pack.bin",
                      success=False)
         assert "expected 1048576" in result.stdout, result.stdout
 

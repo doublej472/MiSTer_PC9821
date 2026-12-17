@@ -68,10 +68,14 @@ module tb_pc9821_hdd_share_remount_write;
   integer    hwait = 0;
   // A slot's image generation counts its mount pulses; a write taken is filed under the generation it lands in.
   integer    gen_a = 0, gen_d = 0, wr_b = 0;
-  integer    wr_a_gen [0:15];
-  integer    wr_d_gen [0:15];
+  localparam integer N_GEN = 64;
+  integer    wr_a_gen [0:N_GEN-1];
+  integer    wr_d_gen [0:N_GEN-1];
   integer    gi;
-  initial for (gi = 0; gi < 16; gi = gi + 1) begin wr_a_gen[gi] = 0; wr_d_gen[gi] = 0; end
+  initial for (gi = 0; gi < N_GEN; gi = gi + 1) begin wr_a_gen[gi] = 0; wr_d_gen[gi] = 0; end
+  always @(posedge clk)
+    if (gen_a >= N_GEN || gen_d >= N_GEN)
+      $fatal(1, "TB_PC9821_HDD_SHARE_REMOUNT_WRITE: FAIL (a mount generation reached the N_GEN counters' end)");
 
   wire req_a = a_sd_rd || a_sd_wr;
   wire req_d = d_sd_rd || d_sd_wr;

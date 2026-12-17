@@ -1,8 +1,8 @@
 /* rhyen.s - what the PC-9801-86's extension enable (0xA460 bit 0) does to the YM2608 rhythm,
  * and to FM registers 0xB4 and 0x29, measured from the line out.
  *
- * The Xe10's -86 rhythm is silent while 0xA460 bit 0 is clear and plays once it is set (the
- * kit-9 PCMVOL3 run, todo item 298), and with it clear base-bank reads of 0x10-0x1F, 0x22, 0x29
+ * On the Xe10 a drum keyed while 0xA460 bit 0 is clear does not sound, and plays once the bit is
+ * set (the kit-9 PCMVOL3 run, todo/audio/adpcmb-cpu-fed.md), and with it clear base-bank reads of 0x10-0x1F, 0x22, 0x29
  * and 0xB4-0xB7 return FF (docs/probes/KIT1-XE10-YM29.TXT, docs/probes/KIT2-XE10-OPNA4.TXT).
  * NP2kai cbus/board86.c extendchannel(0) writes rhythm register 0x10 <- FF (every drum dumped)
  * and switches the FM to three channels, mono, when bit 0 drops. This run asks, with the pan
@@ -25,7 +25,9 @@
  * PCM marker starts the run (the decoder's alignment), a silence follows, then two passes of
  * the tests with their references, an FM reference and a silence at the end: 47 segments,
  * about 1 min 20 s. CLOSE first writes SSG register 0x0B (the envelope period, silent with
- * every SSG volume 0), so a data byte whose select the closed board ignored lands there.
+ * every SSG volume 0), so a data byte whose select the closed board ignored lands there. 0x0B
+ * is never read back, so a 'drop' verdict says the target register kept its value: whether the
+ * data byte was dropped or landed on 0x0B is not observed.
  *
  * SAFETY. No disk access but stdout (INT 21h AH=02/09/40/4C), no DMA. IRQ12 is masked for the
  * whole run; the other interrupts stay enabled as DOS left them.
@@ -41,7 +43,8 @@
  *             `  W ss dd @tttttt` (base bank), `  X ss dd @tttttt` (extended bank) or
  *             `  P pppp dd @tttttt` (a port), @ = ARTIC ticks from the segment start, after
  *             the write; the marker's `  PCM frames=... empty=... drain=...`; then
- *             `  ENDSEG art=XXXXXX bio=XXXX`.
+ *             `  ENDSEG art=XXXXXX bio=XXXX` (bio: the word at 0040:006C, the IBM-PC BIOS tick
+ *             count; the PC-98 keeps none there, so it reads 0000 and checks nothing).
  *   RESTORE   what was put back
  * `RHYEN DONE` is the last line. Decode: tools/hwprobe/rhyen/rhyen_decode.py.
  *
@@ -1018,7 +1021,7 @@ ar_same:
     pop     ebx
     ret
 
-/* bios_tick: AX = the BIOS timer-tick word at 0040:006C (a cross-check only). */
+/* bios_tick: AX = the word at 0040:006C (the IBM-PC tick count; constant on a PC-98). */
 bios_tick:
     push    es
     push    bx

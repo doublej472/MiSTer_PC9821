@@ -1,5 +1,5 @@
 /* txtmode_d.inc - TXTMODE /D: the pitch questions, then the text geometry states with the pitch
- * held at 80, then an SSL sweep; no keys; a log of every step (todo item 128).
+ * held at 80, then an SSL sweep; no keys; a log of every step (todo/video/txtmode-residuals.md).
  *
  * WHY. Kit 1's film of `TXTMODE /T` (docs/probes/KIT1-XE10-TXTMODE.TXT is its log) showed every
  * display row starting 2 cells right of the one above from state 3 on: the row advance was 78
@@ -7,9 +7,9 @@
  * and it persisted through INT 18h AH=0Ah. The Xe10 BIOS follows each of its SYNC tables with
  * PITCH 0x47,0x50 (BANK7.BIN 0x615E `09 0E 10 4E 07 25 07 07 90 65` then `02 47 50`), MAME
  * upd7220.cpp:1251 loads the pitch from AW on SYNC (`m_pitch = m_aw;`), NP2kai never does.
- * The video lane's KIT 2 REQUEST (.build reports, video-xe10, "KIT 2 REQUEST (item 128)") asks
- * for P1-P7 below first, then kit 1's states 3-7 with PITCH 80 after every SYNC block, then the
- * state-7 SSL sweep.
+ * The video lane's KIT 2 REQUEST (.build reports, video-xe10, "KIT 2 REQUEST
+ * (todo/video/txtmode-residuals.md)") asks for P1-P7 below first, then kit 1's states 3-7 with
+ * PITCH 80 after every SYNC block, then the state-7 SSL sweep.
  *
  * THE STEPS (all from the same TRAM pattern as /T; the step's name is written into rows 0 and 3,
  * columns 40-58, row 3 so that it shows in S6, which starts at row 3):

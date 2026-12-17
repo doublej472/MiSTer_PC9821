@@ -87,7 +87,7 @@ module tb_pc9821_irq_share;
   wire [7:0]  pic_dout, pic_dbg_imr, pic_dbg_irr, pic_dbg_isr;
   wire        pic_pit_out0, pic_pit_out1, pic_pit_out2;
   pc9821_interrupts #(.SYS_CLOCK_HZ(CLK_HZ)) pic (
-    .clk(clk), .reset_n(pic_rst_n),
+    .clk(clk), .reset_n(pic_rst_n), .cpu_reset_n(1'b1),
     .io_wr(pic_wr), .io_rd(pic_rd), .io_addr(pic_addr), .io_din(pic_din),
     .master_cs(pic_master_cs), .slave_cs(pic_slave_cs), .pit_cs(1'b0),
     .io_dout(pic_dout),

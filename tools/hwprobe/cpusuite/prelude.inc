@@ -20,9 +20,10 @@
 ; THE DETAIL REGISTERS. A CPU reset clears every general register but EDX (Intel486 reset state:
 ; EAX = 0 after a passed or skipped self-test, EDX = the component ID, the rest 0), so nothing
 ; the program leaves in a register reaches the harness. A latch it can read back must hold it:
-; the uPD71071's channel 0/1 address and count registers (8237 compatible: port 0x19 clears the
-; byte flip-flop, then 0x01/0x05 = ch0/ch1 address and 0x03/0x07 = their counts take the low byte
-; then the high one, and read back the same way; NP2kai io/dmac.c). Channels 0 and 1 have no
+; the main DMA controller's channel 0/1 address and count registers (an 8237-type part: MAME
+; pc9801.cpp:208 maps ports 0x00-0x1F to an am9517a_device; port 0x19 clears the byte flip-flop,
+; then 0x01/0x05 = ch0/ch1 address and 0x03/0x07 = their counts take the low byte then the high
+; one, and read back the same way; NP2kai io/dmac.c). Channels 0 and 1 have no
 ; consumer on the machines this runs on and no transfer is started, so a value in them moves no
 ; data; the harness restores both channels' registers after every program.
 ;

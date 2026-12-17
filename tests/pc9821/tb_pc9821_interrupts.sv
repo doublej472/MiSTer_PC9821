@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The interrupt path from the device pins to the CPU-facing ports: master ICW4 programming, slave IRQ9 reaching the vector, the cascade acknowledge, the special fully nested mode the authentic disk ISR relies on, and the atomic acknowledge (a higher-priority request arriving between the vector being published and the acknowledge edge must not leave the master's ISR bit naming a different IRQ than the vector). No CPU is instantiated, so 'end to end' means to this module's ports. A further section pins the SPURIOUS-vector selection: after a prior cascade ack, a master-level spurious INTA (the request withdrawn by an IMR write before the handshake) must answer the MASTER's icw2_vec|7 = 0x0F, never the slave's parked 0x17 - the ack event decides the source, not the stale int_acked_irq (FAIL-FIRST: the old mux answers 0x17).
+// The interrupt path from the device pins to the CPU-facing ports: master ICW4 programming, slave IRQ9 reaching the vector, the cascade acknowledge, the special fully nested mode the authentic disk ISR relies on, and the atomic acknowledge (a higher-priority request arriving between the vector being published and the acknowledge edge must not leave the master's ISR bit naming a different IRQ than the vector). No CPU is instantiated, so 'end to end' means to this module's ports. A further section pins the SPURIOUS-vector selection: after a prior cascade ack, a master-level spurious INTA (the request withdrawn by an IMR write before the handshake) must answer the MASTER's icw2_vec|7 = 0x0F, never the slave's parked 0x17 - the ack event decides the source, not the stale int_acked_irq (FAIL-FIRST: the old mux answers 0x17). And the acknowledge is the 8259A's 8086-mode one (8259A data sheet: ISR set and IRR reset on the first INTA, the vector on the second; MAME pic8259.cpp:98-115): IR0 from the PIT's terminal count, withdrawn by the PIT's mode-0 control word between the two INTAs, still answers 0x08 with master ISR bit 0 set (FAIL-FIRST: the bridge acknowledged on the second INTA and answered the spurious 0x0F with no ISR bit), while IR0 withdrawn before the first INTA answers the spurious 0x0F and sets no ISR bit. A sweep holds the same rule at every offset between the two INTAs with 1, 8, 32 and 128 clk of INTA low between them: IR1 withdrawn there still answers 0x09 with ISR bit 1, IR1 replaced by IR3 answers 0x09 with ISR bit 1, and IR1 arriving over an acknowledged IR3 (overtaking it in priority) answers 0x0B with ISR bit 3, one ready per INTA each time (FAIL-FIRST: the second-INTA acknowledge answers 0x0F, 0x0B and 0x09).
 
 module tb_pc9821_interrupts;
   reg clk = 0;
@@ -28,6 +28,7 @@ module tb_pc9821_interrupts;
   reg [7:0] race_vec;
 
   // ==== DUT ====
+  wire cpu_reset_n = 1'b1;
   pc9821_interrupts #(.SYS_CLOCK_HZ(50_000_000)) dut (.*);
 
   integer errors = 0;
@@ -110,6 +111,62 @@ module tb_pc9821_interrupts;
       repeat (4) @(posedge clk);
     end
   endtask
+  // One INTA pair with `gap` clk of INTA low between them; `ev` acts on the lines `at` clk
+  // into the gap: 0 withdraws IR1, 1 replaces IR1 by IR3, 2 has IR1 overtake a pending IR3.
+  integer sweep_runs = 0;
+  task automatic sweep_pair(input integer ev, input integer gap, input integer at);
+    integer k, n, readies;
+    reg [7:0] want, want_isr, got;
+    begin
+      init_pic(16'h0000, 16'h0002, 8'h08, 8'h80, 8'h1D, 8'hF5);
+      init_pic(16'h0008, 16'h000A, 8'h10, 8'h07, 8'h01, 8'hFF);
+      @(negedge clk);
+      if (ev == 2) master_aux_irq[0] = 1; else keyboard_irq = 1;
+      repeat (8) @(negedge clk);
+      want     = (ev == 2) ? 8'h0B : 8'h09;
+      want_isr = (ev == 2) ? 8'h08 : 8'h02;
+      readies = 0;
+      cpu_inta = 1;
+      n = 0;
+      while (!cpu_inta_ready && n < 64) begin @(negedge clk); n = n + 1; end
+      readies = readies + (cpu_inta_ready ? 1 : 0);
+      @(negedge clk);
+      cpu_inta = 0;
+      for (k = 0; k < gap; k = k + 1) begin
+        if (k == at) begin
+          if (ev == 0) keyboard_irq = 0;
+          if (ev == 1) begin keyboard_irq = 0; master_aux_irq[0] = 1; end
+          if (ev == 2) keyboard_irq = 1;
+        end
+        if (cpu_inta_ready) readies = readies + 1;
+        @(negedge clk);
+      end
+      cpu_inta = 1;
+      n = 0;
+      while (!cpu_inta_ready && n < 64) begin @(negedge clk); n = n + 1; end
+      readies = readies + (cpu_inta_ready ? 1 : 0);
+      got = cpu_inta_din[7:0];
+      @(negedge clk);
+      cpu_inta = 0;
+      repeat (3) @(negedge clk);
+      sweep_runs = sweep_runs + 1;
+      if (readies != 2 || got !== want || dbg_isr !== want_isr) begin
+        if (errors < 20)
+          $display("FAIL INTA sweep ev %0d gap %0d at %0d: %0d readies, vector %02x ISR %02x, want 2, %02x, %02x (acknowledged on the first INTA)",
+                   ev, gap, at, readies, got, dbg_isr, want, want_isr);
+        errors = errors + 1;
+      end
+      keyboard_irq = 0; master_aux_irq = 0;
+      repeat (4) @(negedge clk);
+      write_port(16'h0000, 8'h20);
+      write_port(16'h0000, 8'h20);
+      reset_n = 0;
+      repeat (2) @(negedge clk);
+      reset_n = 1;
+      repeat (2) @(negedge clk);
+    end
+  endtask
+
   // ==== CHECKS ====
 
   initial begin
@@ -290,6 +347,67 @@ module tb_pc9821_interrupts;
     @(negedge clk);
     reset_n = 1;
     repeat (4) @(posedge clk);
+
+    // IR0 withdrawn between the two INTAs: the 8259A acknowledged it on the first, so the
+    // second hands its vector and its ISR bit stays set. The PIT's mode-0 control word drops
+    // OUT0 (8254 data sheet), which withdraws an IR0 still in the IRR.
+    init_pic(16'h0000, 16'h0002, 8'h08, 8'h80, 8'h1D, 8'hFE);
+    init_pic(16'h0008, 16'h000A, 8'h10, 8'h07, 8'h01, 8'hFF);
+    write_port(16'h0077, 8'h30);
+    write_port(16'h0071, 8'h04);
+    write_port(16'h0071, 8'h00);
+    repeat (200) @(posedge clk);
+    if (!cpu_intr || !pit_out0) begin
+      $display("FAIL IR0 withdraw: the PIT's terminal count did not raise IR0 and INT");
+      errors = errors + 1;
+    end
+    inta_cycle();
+    write_port(16'h0077, 8'h30);
+    @(negedge clk);
+    if (pit_out0) begin
+      $display("FAIL IR0 withdraw: OUT0 still high after the mode-0 control word - the case proves nothing");
+      errors = errors + 1;
+    end
+    inta_cycle();
+    if (cpu_inta_din[7:0] !== 8'h08) begin
+      $display("FAIL IR0 withdrawn between the INTAs: vector %02x, want 08 (acknowledged on the first INTA)",
+               cpu_inta_din[7:0]);
+      errors = errors + 1;
+    end
+    if (dbg_isr !== 8'h01) begin
+      $display("FAIL IR0 withdrawn between the INTAs: master ISR %02x, want 01", dbg_isr);
+      errors = errors + 1;
+    end
+    write_port(16'h0000, 8'h20);
+
+    // IR0 withdrawn before the first INTA: no request at the acknowledge, the spurious IR7.
+    write_port(16'h0077, 8'h30);
+    write_port(16'h0071, 8'h04);
+    write_port(16'h0071, 8'h00);
+    repeat (200) @(posedge clk);
+    if (!cpu_intr) begin
+      $display("FAIL IR0 early withdraw: IR0 did not raise INT");
+      errors = errors + 1;
+    end
+    write_port(16'h0077, 8'h30);
+    repeat (4) @(posedge clk);
+    inta_cycle();
+    inta_cycle();
+    if (cpu_inta_din[7:0] !== 8'h0F || dbg_isr !== 8'h00) begin
+      $display("FAIL IR0 withdrawn before the first INTA: vector %02x ISR %02x, want 0F and 00",
+               cpu_inta_din[7:0], dbg_isr);
+      errors = errors + 1;
+    end
+    // The request withdrawn, replaced or overtaken at every offset between the two INTAs,
+    // with 1, 8, 32 and 128 clk between them.
+    for (integer ev = 0; ev < 3; ev = ev + 1)
+      for (integer gi = 0; gi < 4; gi = gi + 1)
+        for (integer at = 0; at < ((gi == 0) ? 1 : (gi == 1) ? 8 : (gi == 2) ? 32 : 128); at = at + 1)
+          sweep_pair(ev, (gi == 0) ? 1 : (gi == 1) ? 8 : (gi == 2) ? 32 : 128, at);
+    if (sweep_runs != 3 * (1 + 8 + 32 + 128)) begin
+      $display("FAIL INTA sweep ran %0d pairs, want %0d", sweep_runs, 3 * (1 + 8 + 32 + 128));
+      errors = errors + 1;
+    end
   // ==== VERDICT ====
 
     if (errors == 0) begin

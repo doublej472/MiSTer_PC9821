@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The DMA-snoop throttle tier: DMA writes the backend accepts in a gated (cpu_ce=0) CPU run
-# still invalidate every line they land in - one FDC byte held for the CPU's next enabled
+# still invalidate every line they land in.
 #   bash tests/pc9821/run_dma_snoop_throttle.sh                 build and run (TB_PC9821_DMA_SNOOP_THROTTLE: PASS)
 #   bash tests/pc9821/run_dma_snoop_throttle.sh --compile-only  elaborate the tier only, no run
 set -euo pipefail
@@ -17,9 +17,9 @@ for arg in "$@"; do
   esac
 done
 
-./firmware/diagnostic/build.py --itf-src tests/pc9821/dma_snoop_guest.s \
+./tests/pc9821/diagnostic/build.py --itf-src tests/pc9821/dma_snoop_guest.s \
   --out "$BUILD/dma_snoop_pack.bin" --mem "$BUILD/dma_snoop_pack.mem"
-for hex in ucode.hex pla_entry_rom.hex pla_group_entry.hex; do
+for hex in ucode.hex dispatch_op.hex dispatch_grp.hex; do
   ln -sfn "$ROOT/src/z486/$hex" "$BUILD/$hex"
 done
 

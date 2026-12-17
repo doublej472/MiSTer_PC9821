@@ -4,7 +4,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_8251:
-// The keyboard's uPD8251A is pinned against NP2kai io/serial.c + keystat.c, qemu-pc98 hw/input/pc98-kbd.c and the NEC uPD8251A datasheet, every check carrying its reference: status bits DSR/TXEMPTY/TXRDY forced (0x85) and SYNDET 0, RXRDY set by a delivery and cleared by the 0x41 read (including a read while RXRDY=0, which returns the last latch as both software references do), RxEN/RTS not gating reception, delivery winning a same-clk read without losing the new byte, TxEN gating the 0x41 command path, unknown commands answered 0xFC, 0x95/0x9C/0x9D/0x96/0x9F/0x99 answered as the references do, an unrecognized 0x9D LED parameter answered with NO second byte (NP2kai and QEMU both ignore it), 0x9C 0x70 inhibiting typematic repeat, the bit-3 keyboard reset flushing the receive side while KEEPING the held-key state so the held key's break still reaches the guest, and the FIFO's 16-entry overrun semantics. The known, recorded divergences (the 8251's mode-after-IR phase, the die's overwrite-old overrun, 0x99's QEMU-vs-NP2kai answer, the 0x96 ID byte QEMU reports as 0x85, and TxRDY/TXEMPTY forced) are printed as WAIVED lines with both values instead of being asserted.
+// The keyboard's uPD8251A is pinned against NP2kai io/serial.c + keystat.c, qemu-pc98 hw/input/pc98-kbd.c and the NEC uPD8251A datasheet, every check carrying its reference: status bits DSR/TXEMPTY/TXRDY forced (0x85) and SYNDET 0, RXRDY set by a delivery and cleared by the 0x41 read (including a read while RXRDY=0, which returns the last latch as both software references do), RxEN/RTS not gating reception, delivery winning a same-clk read without losing the new byte, TxEN gating the 0x41 command path, unknown commands answered 0xFC, 0x95/0x9C/0x96/0x9F answered as the references do, 0x99 answered FA FB and the 0x9D 0x60 LED query FA then the lock state with high nibble 0 as the Xe10 answers them (docs/probes/XAUTO2-XE10-KBDK.TXT), an unrecognized 0x9D LED parameter answered with NO second byte (NP2kai and QEMU both ignore it), 0x9C 0x70 inhibiting typematic repeat, the bit-3 keyboard reset flushing the receive side while KEEPING the held-key state so the held key's break still reaches the guest, and the FIFO's 16-entry overrun semantics. The known, recorded divergences (the 8251's mode-after-IR phase, the die's overwrite-old overrun, the 0x96 and 0x95 answers (one FC each on the Xe10; QEMU's 0x96 ID byte 0x85), and TxRDY/TXEMPTY forced) are printed as WAIVED lines with both values instead of being asserted.
 
 module tb_pc9821_8251;
 
@@ -189,6 +189,7 @@ module tb_pc9821_8251;
 
     // NP2kai keyboard_i41 returns keybrd.data after `status &= ~2`; QEMU
     // pc98_kbd_data_read returns rx_latch; the datasheet's only rule is that a
+    // fetch resets RxRDY.
     @(negedge clk);
     if (dut.status_reg[1]) fail("RXRDY set with no delivery");
     data_read(value);
@@ -198,7 +199,8 @@ module tb_pc9821_8251;
     config_tx_rx();
 
     //    NP2kai keyboard_callback gates only on `!(status & 2)`; the PC-98
-    //    @0x16670) and the machine still types, while QEMU's RTS/RxEN gate is
+    //    BIOS asserts RTS in every command byte (0x16 on each IRQ, BIOS.ROM
+    //    @0x16670) and the machine still types.
     write_port(1'b1, 8'h21);
     send_key(1'b1, 1'b0, 8'h15);
     read_byte(8'h10);
@@ -208,6 +210,7 @@ module tb_pc9821_8251;
     $display("WAIVED: QEMU pc98-kbd.c gates the receive pump on rx_enabled and !rts; NP2kai io/serial.c does not, and RTS is a modem output rather than a receiver enable on the die, so the model follows NP2kai there. RxEN is different: the die's command bit 2 does disable the receiver, and no capture tests a key with RxEN=0 (the BIOS and the ITF leave it set in normal operation), so the model's NP2kai-style no-gate is a recorded divergence for a guest that deliberately receives with the receiver off.");
 
     //    status_reg[1] gates delivery in both references (NP2kai
+    //    keyboard_callback `if (!(keybrd.status & 2))`).
     send_key(1'b1, 1'b0, 8'h1C);
     wait_irq();
     send_key(1'b1, 1'b0, 8'h1D);
@@ -249,12 +252,12 @@ module tb_pc9821_8251;
     read_byte(8'hFC);
     expect_status85("after an unknown command");
 
-    // 0x96 keyboard ID: NP2kai FA A0 83 (keystat_ctrlsend case 0x96).
+    // 0x96 keyboard ID: NP2kai FA A0 83 (keystat_ctrlsend case 0x96, SUPPORT_PC9801_119).
     write_port(1'b0, 8'h96);
     read_byte(8'hFA);
     read_byte(8'hA0);
     read_byte(8'h83);
-    $display("WAIVED: QEMU pc98-kbd.c answers 0x96 with FA A0 85; NP2kai keystat.c answers FA A0 83 and the model follows NP2kai (the primary software reference).");
+    $display("WAIVED: the Xe10 answers 0x96 and 0x95 with one FC each (docs/probes/XAUTO2-XE10-KBDK.TXT:28, :52), its keyboard not being a PC-9801-119; the model answers both as NP2kai built with SUPPORT_PC9801_119 does (0x96 FA A0 83, QEMU FA A0 85; 0x95 FA, FA), the extended-key path the Windows keys use (docs/dev/policies.md, fixed design decisions).");
 
     // 0x9F identity: NP2kai/QEMU/the ITF's BANK4@0x1992 probe: FA A0 80.
     write_port(1'b0, 8'h9F);
@@ -262,13 +265,11 @@ module tb_pc9821_8251;
     read_byte(8'hA0);
     read_byte(8'h80);
 
-    // 0x99: the model answers QEMU's FA FB (a PC-9801-119 "not ready" report);
-    // NP2kai has no 0x99 case and would answer FC. WAIVED, then asserted as the
-    // model's recorded value so a change is visible.
+    // 0x99: FA FB on the Xe10 (docs/probes/XAUTO2-XE10-KBDK.TXT:46, run 1
+    // XAUTO-XE10-KBDK.TXT:46) and in QEMU; NP2kai has no 0x99 case.
     write_port(1'b0, 8'h99);
     read_byte(8'hFA);
     read_byte(8'hFB);
-    $display("WAIVED: 0x99 is FA FB here (QEMU pc98-kbd.c); NP2kai keystat.c has no 0x99 case and answers FC. No capture arbitrates.");
 
     // 0x9C two-byte command: ACK at the opcode and at the parameter (NP2kai
     // keystat_ctrlsend case 0x9c queues FA on both; the Xe10's PC-9801-119
@@ -278,13 +279,15 @@ module tb_pc9821_8251;
     write_port(1'b0, 8'h21);
     read_byte(8'hFA);
 
-    // 0x9D 0x60 LED query: NP2kai FA then 0x70|getledstat (KANA bit 3, CAPS
-    // bit 2; LOCK_NUM bit 0 as the PC-98 LED command defines it).
+    // 0x9D 0x60 LED query: the Xe10 answers FA then FA 04, the state byte's
+    // high nibble 0 (docs/probes/XAUTO2-XE10-KBDK.TXT:48-50, run 1
+    // XAUTO-XE10-KBDK.TXT:48-50); the low nibble is the lock state (NP2kai
+    // getledstat: KANA bit 3, CAPS bit 2), 0 here, as no lock is set.
     write_port(1'b0, 8'h9D);
     read_byte(8'hFA);
     write_port(1'b0, 8'h60);
     read_byte(8'hFA);
-    read_byte(8'h70);
+    read_byte(8'h00);
 
     // 0x9D 0x7x LED set: FA at the opcode and FA at the parameter, then the
     // query reports the new state (NP2kai stores bits 3/2/0).
@@ -296,7 +299,7 @@ module tb_pc9821_8251;
     read_byte(8'hFA);
     write_port(1'b0, 8'h60);
     read_byte(8'hFA);
-    read_byte(8'h74);
+    read_byte(8'h04);
     write_port(1'b0, 8'h9D);
     read_byte(8'hFA);
     write_port(1'b0, 8'h70);
@@ -328,9 +331,10 @@ module tb_pc9821_8251;
     $display("WAIVED: the die clears TXEMPTY when 0x41 is written and drives TXRDY from the transmitter (datasheet note 2, TxRDY status = DB Buffer Empty - CTS*TxE); NP2kai i43 and the machine's 0043=85 capture force both high, and the model follows them (a guest that polls TXEMPTY, e.g. the ITF's 0x4F98 helper, always proceeds).");
 
     //    The die returns to AWAIT_MODE (datasheet: "a reset operation ... will
+    //    cause the 8251A to interpret the next control write ... as a mode
     //    instruction") and QEMU pc98-kbd.c does the same (cfg_phase =
     //    CFG_AWAIT_MODE). NP2kai keyboard_o43 stores the byte as the command and
-    //    every 0x43 write a command, i.e. it is lenient in NP2kai's direction.
+    //    ignores bit 6.
     config_tx_rx();
     if (!dut.rx_enabled || !dut.tx_enabled) fail("setup did not enable RX/TX before IR");
     write_port(1'b1, 8'h40);
@@ -340,8 +344,10 @@ module tb_pc9821_8251;
     $display("WAIVED: after IR the die and QEMU pc98-kbd.c require the next 0x43 write to be a MODE word; NP2kai and this model keep treating every 0x43 write as a command. Every async mode word has bit 6 set, so the model's IR branch swallows the mode and the following command works - the standard `IR, 0x5E, 0x05` sequence is equivalent, and changing the phase would risk every guest (owner review).");
     config_tx_rx();
 
-    //    BANK4@0x04BEA/0x04BF6; NP2kai keyboard_o43 -> keyboard_resetsignal).
-    //    physical key state: NP2kai keeps keystat.ref and keystat_resendstat
+    //    The bit-3 keyboard reset (the ITF's 0x3A -> 0x32 pair,
+    //    BANK4@0x04BEA/0x04BF6; NP2kai keyboard_o43 -> keyboard_resetsignal)
+    //    keeps the physical key state: NP2kai keeps keystat.ref and keystat_resendstat
+    //    re-announces held keys.
     config_tx_rx();
     send_key(1'b1, 1'b0, 8'h1C);
     read_byte(8'h1D);
@@ -376,7 +382,10 @@ module tb_pc9821_8251;
     read_byte(8'hA0);
     read_byte(8'h80);
 
+    //    Protocol: tmk_keyboard wiki PC-9801-Keyboard, "Inhibiting key
     //    repeating 0x9C 0x70"; the Xe10's PC-9801-119 ACKs both bytes. NP2kai
+    //    stores it as keyctrl.keyrep and keystat_down refuses a repeat when it
+    //    is 0x70.
     config_tx_rx();
     write_port(1'b0, 8'h9C);
     read_byte(8'hFA);
@@ -407,6 +416,7 @@ module tb_pc9821_8251;
     //    NP2kai keyboard_send: a full buffer drops the NEW byte and sets
     //    status 0x10; QEMU kbd_enqueue does the same at 256 entries; the die's
     //    1-byte RBR instead overwrites the OLD character and sets OE (datasheet:
+    //    "the previously received character is overwritten and lost").
     do_reset;
     config_tx_rx();
     send_key(1'b1, 1'b0, 8'h76);

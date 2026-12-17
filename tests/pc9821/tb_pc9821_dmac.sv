@@ -11,7 +11,7 @@ module tb_pc9821_dmac;
   reg         sel = 0, write = 0;
   reg  [4:0]  idx = 0;
   reg  [7:0]  din = 0;
-  wire [7:0]  dout;
+  wire [7:0]  dout_comb;
 
   reg  [3:0]  drq = 0;
   wire [3:0]  dack;
@@ -31,7 +31,7 @@ module tb_pc9821_dmac;
 
   pc9821_dmac dut (
     .clk(clk), .reset(reset),
-    .sel(sel), .write(write), .idx(idx), .din(din), .dout(dout),
+    .sel(sel), .write(write), .idx(idx), .din(din), .dout_comb(dout_comb),
     .dev_drq(drq), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(dev_din),
     .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),
@@ -98,7 +98,8 @@ module tb_pc9821_dmac;
   task automatic reg_rd(input [4:0] i);
     begin
       @(negedge clk); sel = 1'b1; write = 1'b0; idx = i;
-      @(negedge clk); rd_val = dout; sel = 1'b0;
+      #1 rd_val = dout_comb;
+      @(negedge clk); sel = 1'b0;
     end
   endtask
 

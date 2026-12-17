@@ -452,6 +452,7 @@ module xe10_tx_probe #(
     tx_wr(4'b0011, 2'd1, 1'b1,  1637);  // XE10X-XE10-RDLAT1.TXT:383 pit
     tx_wr(4'b0011, 2'd2, 1'b0,  1351);  // XE10X-XE10-RDLAT1.TXT:598 pit
     tx_wr(4'b0011, 2'd2, 1'b1,  1399);  // XE10X-XE10-RDLAT1.TXT:542 pit
+    // The upper of two states: :413 XAW_1_V reads 282.9, :386 XCW_1_V 198.7 (and :174 XCW_1_O 283.7, :201 XAW_1_O 200.2).
     tx_wr(4'b0110, 2'd0, 1'b0,  2829);  // XE10W-XE10-MIS2RUN1.TXT:413 pit
     tx_wr(4'b0110, 2'd0, 1'b1,  3219);  // XE10W-XE10-MIS2RUN1.TXT:281 pit
     tx_wr(4'b0110, 2'd1, 1'b0,  2829);  // XE10W-XE10-MIS2RUN1.TXT:413 pit (fallback-24)

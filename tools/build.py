@@ -2,7 +2,7 @@
 """Build the PC-9821 RBF, in the Quartus container, with one reliable success signal.
 
 Prints one verdict line (`BUILD: PASS` or `BUILD: FAIL <why>`), exits 0/1 and records it in
-.build/quartus.status.json, which tools/wait_build.py reads. Every long-running child runs in
+.build/quartus.status.json, which tools/fit/wait_build.py reads. Every long-running child runs in
 its own session; `--detach` re-execs the program in one.
 
 Usage:
@@ -10,8 +10,9 @@ Usage:
   tools/build.py --seed 7             # pin the fitter seed
   tools/build.py --fit-settings s.qsf # append a qsf snippet of fitter settings
   tools/build.py --detach             # start it in its own session, return at once
-  tools/wait_build.py                 # then block for the verdict (exit 0/1)
+  tools/fit/wait_build.py                 # then block for the verdict (exit 0/1)
   tools/build.py --dry-run            # print every command, run none
+  tools/build.py --selftest           # the refusal, detach and copy-back plants
   tools/build.py --profile mediumoc --trace          # apply a configuration, then build
   tools/build.py --profile-file sweep.toml           # (any build_profile.py override)
 
@@ -249,7 +250,7 @@ class Build:
             self.fail(f"refusing to wipe the scratch: {refusal} (QUARTUS_SCRATCH)")
 
         tree_before = self.capture(
-            [sys.executable, str(TOOLS_DIR / "check_fit.py"), "--rtl-hash-of", str(REPO_ROOT)],
+            [sys.executable, str(TOOLS_DIR / "fit" / "check_fit.py"), "--rtl-hash-of", str(REPO_ROOT)],
             "the pre-fit rtl tree hash",
         ).strip()
         print(f"==> rtl tree hash: {tree_before}")
@@ -307,7 +308,7 @@ class Build:
 
         self.step(
             [
-                sys.executable, str(TOOLS_DIR / "check_fit.py"), "--write-attribution",
+                sys.executable, str(TOOLS_DIR / "fit" / "check_fit.py"), "--write-attribution",
                 str(self.scratch / "output_files"), "--tree", str(REPO_ROOT),
                 "--rtl-hash", tree_before,
             ],
@@ -361,6 +362,10 @@ class Build:
                                 "/opt/intelFPGA/quartus/bin/quartus_sta -t sdram_io.tcl "
                                 "> output_files/sdram_io.log 2>&1")
             print(f"==> SDRAM I/O corner STA: exit {code} (output_files/sdram_io.txt)")
+            if code != 0:
+                (self.scratch / "output_files" / "sdram_io.txt").unlink(missing_ok=True)
+                eprint("WARNING: the SDRAM I/O corner STA failed; this fit carries no "
+                       "sdram_io.txt (see output_files/sdram_io.log)")
 
         post_tcl = self.env.get("QUARTUS_POST_STA_TCL", "").strip()
         if fit_code == 0 and post_tcl and not DRY:
@@ -374,10 +379,7 @@ class Build:
         out = REPO_ROOT / "output_files"
         if not DRY:
             out.mkdir(parents=True, exist_ok=True)
-        self.step(
-            ["rsync", "-a", f"{self.scratch}/output_files/", f"{out}/"],
-            "copy the artifacts back",
-        )
+        self.step(copy_back_argv(self.scratch / "output_files", out), "copy the artifacts back")
 
         if fit_code != 0:
             self.fail(f"the Quartus fit failed (exit {fit_code})")
@@ -388,18 +390,18 @@ class Build:
                 self.fail(f"{self.rbf} was not produced")
             self.digest = _sha256(self.rbf)
             self.step(
-                [sys.executable, str(TOOLS_DIR / "check_sdram_pins.py"), "--reports", str(out),
+                [sys.executable, str(TOOLS_DIR / "check" / "check_sdram_pins.py"), "--reports", str(out),
                  "--project", self.project],
                 "check the SDRAM pins' output and output-enable registers",
             )
             self.step(
-                [sys.executable, str(TOOLS_DIR / "fit_metrics.py"), "--write-artifact", str(out),
+                [sys.executable, str(TOOLS_DIR / "fit" / "fit_metrics.py"), "--write-artifact", str(out),
                  *(["--seed", str(self.seed)] if self.seed is not None else [])],
                 "write the artifact timing record",
             )
 
         tree_after = self.capture(
-            [sys.executable, str(TOOLS_DIR / "check_fit.py"), "--rtl-hash-of", str(REPO_ROOT)],
+            [sys.executable, str(TOOLS_DIR / "fit" / "check_fit.py"), "--rtl-hash-of", str(REPO_ROOT)],
             "the post-fit rtl tree hash",
         ).strip()
         if not DRY and tree_after != tree_before:
@@ -429,6 +431,12 @@ def parse_fit_settings(path: Path) -> list[str]:
             )
         lines.append(stripped)
     return lines
+
+
+def copy_back_argv(src: Path, dst: Path) -> list[str]:
+    """The copy of a fit's output_files over the tree's: --delete, so no file of an earlier fit
+    (its RBF, artifact record, sdram_io.txt or census) survives beside this one's attribution."""
+    return ["rsync", "-a", "--delete", f"{src}/", f"{dst}/"]
 
 
 def summarize(log: Path, limit: int = 12) -> list[str]:
@@ -507,10 +515,16 @@ def launch_detached(opts) -> int:
         child += ["--status-file", str(Path(opts.status_file).resolve())]
 
     proc = run_detached(child, log=log, cwd=REPO_ROOT)
+    now = _now()
+    _atomic_json(STATUS_JSON, {
+        "state": "running", "pid": proc.pid, "project": opts.project, "seed": opts.seed,
+        "tree": str(REPO_ROOT), "log": str(log), "started": now, "started_at": _stamp(now),
+        "ended": None, "exit": None, "rbf": None, "sha256": None,
+    })
     print(f"BUILD: launched pid {proc.pid} (own session; a SIGHUP to this shell cannot kill it)")
     print(f"  log    : {log}")
     print(f"  status : {STATUS_JSON}")
-    print(f"  wait   : tools/wait_build.py   (exit 0 = pass, 1 = fail)")
+    print(f"  wait   : tools/fit/wait_build.py   (exit 0 = pass, 1 = fail)")
     return 0
 
 
@@ -525,7 +539,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--project", default="z486_mister", help="Quartus revision to compile")
     parser.add_argument("--detach", action="store_true",
                         help="start the build in its own session and return immediately; "
-                             "the verdict is then read with tools/wait_build.py")
+                             "the verdict is then read with tools/fit/wait_build.py")
     parser.add_argument("--child", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--log", type=Path, help="where the build's output is logged")
     parser.add_argument("--status-file", type=Path,
@@ -542,15 +556,15 @@ def main(argv: list[str]) -> int:
     global DRY, TEE_LOG
     opts = parse_args(argv)
     DRY = opts.dry_run
-    if not opts.child:
-        apply_profile_args(opts)
     if not DRY and not opts.child:
         other = running_build()
         if other:
             eprint(f"BUILD: FAIL - a build of this tree is already running (pid {other}, "
                    f"{STATUS_JSON}); it owns {REPO_ROOT / '.build' / 'quartus'}. Wait for it "
-                   f"(tools/wait_build.py) or fit from another tree (tools/seed_sweep.py).")
+                   f"(tools/fit/wait_build.py) or fit from another tree (tools/fit/seed_sweep.py).")
             return 1
+    if not opts.child:
+        apply_profile_args(opts)
     if opts.detach and not opts.child and not DRY:
         return launch_detached(opts)
     TEE_LOG = opts.log if (opts.log and not opts.child) else None
@@ -568,5 +582,65 @@ def main(argv: list[str]) -> int:
 
 LIVE_CONTAINER: list[str] = []
 
+
+def selftest() -> int:
+    """Plants: a refused build leaves the tree's configuration alone; a detached launch replaces
+    an earlier build's verdict before it returns; the copy back leaves no earlier fit's file."""
+    import contextlib
+    import io
+    import subprocess
+    import tempfile
+    import types
+    global STATUS_JSON, run_detached, apply_profile_args, running_build
+    saved = (STATUS_JSON, run_detached, apply_profile_args, running_build)
+    fails: list[str] = []
+    with tempfile.TemporaryDirectory() as d:
+        tmp = Path(d)
+        try:
+            STATUS_JSON = tmp / "quartus.status.json"
+            applied: list[int] = []
+            apply_profile_args = lambda opts: applied.append(1)  # noqa: E731
+            running_build = lambda *a: 4242  # noqa: E731
+            with contextlib.redirect_stderr(io.StringIO()):
+                rc = main(["--profile", sorted(build_profile.PROFILES)[0]])
+            if rc != 1 or applied:
+                fails.append(f"refused build: rc {rc}, profile applied {len(applied)} time(s)")
+
+            _atomic_json(STATUS_JSON, {"state": "passed", "pid": 1, "exit": 0,
+                                       "rbf": "old.rbf", "sha256": "old"})
+            child = subprocess.Popen(["sleep", "30"])
+            run_detached = lambda argv, **kw: child  # noqa: E731
+            opts = types.SimpleNamespace(log=str(tmp / "q.log"), seed=None, fit_settings=None,
+                                         project="z486_mister", status_file=None)
+            with contextlib.redirect_stdout(io.StringIO()):
+                launch_detached(opts)
+            rec = json.loads(STATUS_JSON.read_text())
+            child.kill()
+            child.wait()
+            if rec.get("state") != "running" or rec.get("pid") != child.pid:
+                fails.append(f"detached launch left the status record {rec}")
+        finally:
+            STATUS_JSON, run_detached, apply_profile_args, running_build = saved
+
+        src, dst = tmp / "scratch_of", tmp / "output_files"
+        src.mkdir()
+        dst.mkdir()
+        (src / "z486_mister.sta.summary").write_text("new\n")
+        for name in ("z486_mister.rbf", "sdram_io.txt"):
+            (dst / name).write_text("old\n")
+        (dst / "census").mkdir()
+        (dst / "census" / "cdc.txt").write_text("old\n")
+        subprocess.run(copy_back_argv(src, dst), check=True)
+        left = sorted(str(q.relative_to(dst)) for q in dst.rglob("*"))
+        if left != ["z486_mister.sta.summary"]:
+            fails.append(f"copy back kept an earlier fit's files: {left}")
+    for f in fails:
+        print("SELFTEST FAIL:", f)
+    print("build selftest:", "PASS" if not fails else f"FAIL ({len(fails)})")
+    return 1 if fails else 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--selftest"]:
+        raise SystemExit(selftest())
     raise SystemExit(main(sys.argv[1:]))

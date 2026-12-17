@@ -1,12 +1,12 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_FDD_WRITE: WRITE DATA reaches the floppy image end to end through the real pc9821_fdc, pc9821_fdd_media, pc9821_block_share and pc9821_block_io: a raw-image sector written over DMA lands at its raw offset and reads back through READ DATA, a multi-sector write walks R to EOT and answers NP2kai's FDC_WriteData result (R=1, C+1), a D88 sector that straddles three host blocks or starts on an odd byte rewrites only its own bytes (the read-modify-write keeps every neighbouring header and sector), a D88 sector whose stored size is short stores only its stored bytes, a missing sector takes its bytes and then answers IC0|ND, a protected medium (D88 header bit 4 or a read-only mount) answers IC0|NW with no byte moved and reports ST3 WP, a terminal count inside a sector still completes and answers, a write whose image is swapped before the host takes it is withdrawn (from the engine or from the shared queue) so no byte of it reaches the new image, an ejected drive refuses a write with no host write at all, a PIO write that polls RQM loses no byte while a block is in flight, a raw write whose EOT is past the track takes its bytes and answers IC0|ND, a READ ended by a terminal count inside a sector and a DOR reset in the middle of a read or a write leave the drive serving the next command (a reset write leaves its sector unchanged), a raw FORMAT fills the head's track with D and answers at once with no ID byte taken, and a D88 FORMAT of a track the image does not hold answers IC0|NW with the image untouched.
+// TB_PC9821_FDD_WRITE: WRITE DATA reaches the floppy image end to end through the real pc9821_fdc, pc9821_fdd_media, pc9821_block_share and pc9821_block_io: a raw-image sector written over DMA lands at its raw offset and reads back through READ DATA, a multi-sector write walks R to EOT and answers NP2kai's FDC_WriteData result (R=1, C+1), a D88 sector that straddles three host blocks or starts on an odd byte rewrites only its own bytes (the read-modify-write keeps every neighbouring header and sector), a D88 sector whose stored size is short stores only its stored bytes, a missing sector takes its bytes and then answers IC0|ND, a protected medium (D88 header bit 4 or a read-only mount) answers IC0|NW with no byte moved and reports ST3 WP, a terminal count inside a sector still completes and answers, padding the sector with 0x00 (the Xe10's RB74H0 row, docs/probes/XAUTO2-XE10-FDW.TXT `1024.726.1`), a DMA WRITE R5 EOT6 given a three-sector count (no terminal count) ends as the Xe10's WREOT row does - ST0 IC0, ST1 EN, C/H/R the last sector's (st0=40 st1=80 c h r=06), two sectors written and 1024 bytes left in the DMA count - with the data phase reading CB alone (MSR 10, no busy bit and no RQM: the WR1 row's msr=10), FAIL-FIRST against the NP2kai-style C+1 R=1 end and the 0x91 data-phase MSR, a polled write runs after SPECIFY ND and ends at EOT with EN, a write whose image is swapped before the host takes it is withdrawn (from the engine or from the shared queue) so no byte of it reaches the new image, an ejected drive refuses a write with no host write at all, a PIO write that polls RQM loses no byte while a block is in flight, a raw write whose EOT is past the track takes its bytes and answers IC0|ND, a READ ended by a terminal count inside a sector and a DOR reset in the middle of a read or a write leave the drive serving the next command (a reset write leaves its sector unchanged), a raw FORMAT fills the head's track with D and answers at once with no ID byte taken, and a D88 FORMAT of a track the image does not hold answers IC0|NW with the image untouched.
 // ==== DUT ====
 `define IMGMAX 1261568
 
 module tb_pc9821_fdd_write;
-  // Expected values: NP2kai io/fdc.c FDC_WriteData :427-485, writesector :394-425, FDC_DriveCheck :175-193, success7 :120-158.
+  // Expected values: NP2kai io/fdc.c FDC_WriteData :427-485, writesector :394-425, FDC_DriveCheck :175-193, success7 :120-155.
   // A terminal count before EOT steps R+1 with C unchanged (uPD765 datasheet; MAME upd765.cpp `command[4]++`), as the Xe10
   // does at EOT (docs/probes/XE10T-XE10-FDC.TXT READ1/READ8); NP2kai's terminal-count arms differ.
   // D88 header protect byte 0x1A bit 4: NP2kai fdd_head_d88.h.
@@ -545,6 +545,27 @@ module tb_pc9821_fdd_write;
     for (j = 0; j < 3072; j = j + 1) expA[t0 + j] = pw(2, j);
     cmp_raw("W2 the raw image after three sectors (R5 and R1 of the next track untouched)");
 
+    // W2e: R5 EOT6 with a three-sector DMA count, so no terminal count reaches the controller:
+    // docs/probes/XAUTO2-XE10-FDW.TXT:88 `X FDW WREOT ... st0=40 st1=80 st2=00 c=4A h=00 r=06 n=03 dmacnt=03FF`
+    // (R5 and R6 written, RB74H0 `1024.4.4` each). The data phase reads CB alone, no busy bit:
+    // `:82` `X FDW WR1 ... msr=10:11583:5`.
+    arm_dma_out(3072, 30);
+    data_cmd(8'h45, 8'h00, 8'h04, 8'h00, 8'h05, 8'h03, 8'h06);
+    n = 0;
+    while (dm_n < 100 && n < 400000) begin @(negedge clk); n = n + 1; end
+    rd8(3'd0);
+    expect8(rd_val, 8'h10, "W2e DMA WRITE data phase MSR = CB alone (WR1 msr=10)");
+    while (dm_n < 1500 && n < 800000) begin @(negedge clk); n = n + 1; end
+    rd8(3'd0);
+    expect8(rd_val, 8'h10, "W2e DMA WRITE data phase MSR in the second sector (WR1 msr=10)");
+    wait_irq(1200000, "W2e");
+    expect_result(8'h40, 8'h80, 8'h04, 8'h00, 8'h06, 8'h03, "W2e WRITE R5 EOT6, no TC (WREOT)");
+    expecti(dm_n, 2048, "W2e two sectors taken, 1024 left in the DMA count (WREOT dmacnt=03FF)");
+    dm_run = 0;
+    t0 = raw_off(4, 0, 5);
+    for (j = 0; j < 2048; j = j + 1) expA[t0 + j] = pw(30, j);
+    cmp_raw("W2e R5 and R6 written (RB74H0 1024.4.4)");
+
     arm_dma_out(1024, 3);
     data_cmd(8'h45, 8'h01, 8'h00, 8'h00, 8'h01, 8'h03, 8'h01);
     wait_irq(800000, "W3a");
@@ -589,8 +610,10 @@ module tb_pc9821_fdd_write;
     expecti(dm_n, 512, "W5 the guest's 512 bytes");
     t0 = raw_off(3, 0, 1);
     for (j = 0; j < 512; j = j + 1) expA[t0 + j] = pw(7, j);
-    for (j = 512; j < 1024; j = j + 1) expA[t0 + j] = imgA[t0 + j];
-    cmp_raw("W5 the first 512 bytes landed");
+    // The rest of the sector is padded with 0x00: docs/probes/XAUTO2-XE10-FDW.TXT:92
+    // `RB74H0 ... sec=1024.4.4,1024.726.1` (R2 cut at 300 bytes, source zero past them).
+    for (j = 512; j < 1024; j = j + 1) expA[t0 + j] = 8'h00;
+    cmp_raw("W5 the first 512 bytes landed, then 0x00 to the sector end");
 
     build_d88(8'h10);
     mount1(D_END, 1'b0);
@@ -706,7 +729,7 @@ module tb_pc9821_fdd_write;
     mount1(HD4_BYTES, 1'b0);
     expecti(fdd_present, 2'b11, "W9 the 1.44 MB image mounts on drive 1");
     hwa0 = hw_d;
-    // The 1.44 MB medium is served at 360 rpm only: select unit 1 and set its rpm bit through
+    // The 1.44 MB medium is served at 300 rpm only: select unit 1 and set its rpm bit through
     // 0x04BE (bit 4 = write the rpm, bits 6:5 = the unit, bit 0 = 1; NP2kai fdc_o4be), as the
     // BIOS does before a 1.44 MB access (fdd_seeksector_common's rpm test).
     wr8(3'd3, 8'h31);
@@ -738,6 +761,9 @@ module tb_pc9821_fdd_write;
     expecti(dm_n, 512, "W10 one sector moved");
     dm_run = 0;
 
+    // A polled (PIO) write runs in non-DMA mode: in DMA mode the machine shows no RQM through a
+    // write's data phase (docs/probes/XAUTO2-XE10-FDW.TXT:82 `WR1 ... msr=10:11583:5`).
+    wr8(3'd1, 8'h03); wr8(3'd1, 8'hDF); wr8(3'd1, 8'h01);
     data_cmd(8'h45, 8'h01, 8'h14, 8'h00, 8'h01, 8'h03, 8'h01);
     for (j = 0; j < 1024; j = j + 1) begin
       n = 0;
@@ -755,7 +781,10 @@ module tb_pc9821_fdd_write;
       wr8(3'd1, pw(18, j));
     end
     wait_irq(400000, "W11b");
-    expect_result(8'h01, 8'h00, 8'h15, 8'h00, 8'h01, 8'h02, "W11b PIO write R1..R2 (N=2)");
+    // No terminal count reaches a polled write: it ends at EOT with EN, C/H/R unstepped
+    // (docs/probes/XAUTO2-XE10-FDW.TXT:88 `WREOT ... st0=40 st1=80 st2=00 c=4A h=00 r=06`).
+    expect_result(8'h41, 8'h80, 8'h14, 8'h00, 8'h02, 8'h02, "W11b PIO write R1..R2 (N=2), EN at EOT");
+    wr8(3'd1, 8'h03); wr8(3'd1, 8'hDF); wr8(3'd1, 8'h00);
     t0 = ((20 * 2 + 0) * 18 + 0) * 512;
     for (j = 0; j < 1024; j = j + 1) expH[t0 + j] = pw(18, j);
     n = 0;
@@ -788,7 +817,7 @@ module tb_pc9821_fdd_write;
     for (j = 0; j < 1024; j = j + 1) if (dm_bytes[j] !== expA[raw_off(11, 0, 3) + j]) n = n + 1;
     expecti(n, 0, "W13b and returns its own sector");
     // A DOR RESET in the middle of a READ (fdc_o94's 0->1 bit 7 edge -> fdcstatusreset,
-    // io/fdc.c:996-1032): the DMA is held off so the controller sits in the data phase.
+    // io/fdc.c:1078-1121): the DMA is held off so the controller sits in the data phase.
     data_cmd(8'h46, 8'h00, 8'h0B, 8'h00, 8'h04, 8'h03, 8'h04);
     repeat (20000) @(negedge clk);
     wr8(3'd2, 8'h80);

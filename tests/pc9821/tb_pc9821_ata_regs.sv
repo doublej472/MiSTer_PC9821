@@ -3,7 +3,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_REGS:
-// Every ATA task-file register read back through its own port (0x0640..0x064E and the alternate status 0x074C), so a swapped pair or a lane permutation inside the ATA module is caught. The historical 16-bit data-read shift lived in pc9821_iobus.sv, which this bench does not build: that seam is guarded only by the integrated user-disk bench.
+// Every ATA task-file register read back through its own port (0x0640..0x064E and the alternate status 0x074C), so a swapped pair or a lane permutation inside the ATA module is caught. The historical 16-bit data-read shift lived in pc9821_iobus.sv, which this bench does not build: that seam is guarded only by the integrated user-disk bench. With the absent device 1 selected 0x0641 reads FF (docs/probes/XAUTO2-XE10-IDE640.TXT:4), also inside device 0's IDENTIFY data phase, and device 0's page goes on at the next word once it is selected again (NP2kai getidedrv() NULL: ideio_r16 does not advance bufpos); an IDENTIFY re-issued inside its own data phase presents a page whose 512 bytes sum to 0 mod 256 (word 255's integrity byte).
 
 module tb_pc9821_ata_regs;
 
@@ -42,7 +42,10 @@ module tb_pc9821_ata_regs;
       .irq(irq), .dbg_state(dbg_state), .dbg_cmd(dbg_cmd));
 
   integer errors = 0;
+  integer n;
   reg [7:0] dstat, dlo, dlo2, dhi;
+  reg [7:0] sum8;
+  reg [15:0] w;
   // ==== STIMULUS ====
 
   task write_byte(input [15:0] addr, input [7:0] data);
@@ -76,6 +79,15 @@ module tb_pc9821_ata_regs;
                  what, addr, expected, got, $time);
         errors = errors + 1;
       end
+    end
+  endtask
+
+  task read_word(output [15:0] data);
+    reg [7:0] lo, hi;
+    begin
+      read_byte(16'h0640, lo);
+      read_byte(16'h0641, hi);
+      data = {hi, lo};
     end
   endtask
 
@@ -119,6 +131,8 @@ module tb_pc9821_ata_regs;
     // With the absent device 1 selected 0x064C reads 0x0E: docs/probes/XAUTO-XE10-IDEK.TXT UNIT1 `regs=0E0E0E0E0E0E00`.
     write_byte(16'h064C, 8'hB0);
     expect_port(16'h064C, 8'h0E, "0x64C drive/head with absent device 1 selected");
+    // docs/probes/XAUTO2-XE10-IDE640.TXT:4 `IDE bank=00 dh=B0 r640=06 r641=FF FF r64E=00 r64C=0E`.
+    expect_port(16'h0641, 8'hFF, "0x641 with absent device 1 selected (IDE640)");
 
     // Absent device 1 reads status 0x00: ATA-3 r6 s.9.5.1; Linux/98 pc98_ide.c relies on it.
     expect_port(16'h074C, 8'h00, "0x74C alternate status with absent device 1 selected");
@@ -150,6 +164,45 @@ module tb_pc9821_ata_regs;
       $display("FAIL: reading 0x640/0x641 twice returned the same word (pointer did not advance)");
       errors = errors + 1;
     end
+
+    // The absent device 1 selected inside device 0's data phase: NP2kai getidedrv() is NULL (cbus/ideio.c:50-62), ideio_r16
+    // returns without advancing bufpos (:1584-1595); 0x0641 reads FF as docs/probes/XAUTO2-XE10-IDE640.TXT:4. Device 0's page
+    // then goes on at word 10, NP2kai's serial "82" "49" (ideio.c:65 `serial[] = "824919341192`, :96-97).
+    for (n = 2; n < 10; n = n + 1) read_word(w);
+    write_byte(16'h064C, 8'hB0);
+    for (n = 0; n < 4; n = n + 1) begin
+      expect_port(16'h0641, 8'hFF, "0x641 with device 1 selected in device 0's DRQ");
+    end
+    write_byte(16'h064C, 8'hA0);
+    read_word(w);
+    if (w !== 16'h3832) begin
+      $display("FAIL: device 0's IDENTIFY word 10 after the device-1 reads = %04x, want 3832", w);
+      errors = errors + 1;
+    end
+    read_word(w);
+    if (w !== 16'h3439) begin
+      $display("FAIL: device 0's IDENTIFY word 11 after the device-1 reads = %04x, want 3439", w);
+      errors = errors + 1;
+    end
+
+    // IDENTIFY re-issued inside its own data phase restarts the page (NP2kai ideio_o64e `drv->bufpos = 0`, setidentify builds it
+    // whole); word 255's integrity byte makes the page's 512 bytes sum to 0 mod 256 (ATA/ATAPI-5 word 255).
+    write_byte(16'h064E, 8'hEC);
+    repeat (60) @(posedge clk);
+    sum8 = 8'd0;
+    for (n = 0; n < 256; n = n + 1) begin
+      read_word(w);
+      if (n == 0 && w !== 16'h044A) begin
+        $display("FAIL: the re-issued IDENTIFY's word 0 = %04x, want 044A", w);
+        errors = errors + 1;
+      end
+      sum8 = sum8 + w[7:0] + w[15:8];
+    end
+    if (sum8 !== 8'd0) begin
+      $display("FAIL: the re-issued IDENTIFY page's bytes sum to %02x mod 256, want 00", sum8);
+      errors = errors + 1;
+    end
+    expect_port(16'h064E, 8'h50, "status after the re-issued IDENTIFY page");
   // ==== VERDICT ====
 
     if (errors == 0) begin

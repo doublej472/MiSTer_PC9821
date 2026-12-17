@@ -6,7 +6,7 @@
 // PLANT: P_FIFO[3:1]:   io_dout = => P_SPARE1[3:1]:   io_dout =
 // PLANT: assume_cs = pcm_cs; => assume_cs = 1'b1;
 // Equivalence: pc9821_pcm86 port decode on io_addr[3:1] against the full 16-bit decode, within pcm_cs.
-module m(input [15:0] io_addr, input io_wr, input buf_full, buf_empty, ovf_seen, phase_bit,
+module m(input [15:0] io_addr, input io_wr, input [2:0] stat_q, input phase_bit,
          input irq_query, input [7:0] fifo, input [6:0] dactrl, output mismatch);
   // SPAN-HERE
   // SPAN-HERE
@@ -21,7 +21,7 @@ module m(input [15:0] io_addr, input io_wr, input buf_full, buf_empty, ovf_seen,
   reg [7:0] o_dout;
   always @* begin
     case (io_addr)
-      P_VOLUME: o_dout = {buf_full, buf_empty, ovf_seen, 4'b0000, phase_bit};
+      P_VOLUME: o_dout = {stat_q, 4'b0000, phase_bit};
       P_FIFO:   o_dout = {fifo[7:5], irq_query, fifo[3:0]};
       P_DAC:    o_dout = {1'b1, dactrl};
       P_SPARE0, P_SPARE1, P_SPARE2: o_dout = 8'hFF;

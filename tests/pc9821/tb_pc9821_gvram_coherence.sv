@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_GVRAM_COHERENCE: every reader of the GVRAM's block-RAM array (pc9821_gvram_mem, the only copy: the write-combining buffer this bench was written for is gone) sees every writer's bytes, against a golden byte image: a read of a just-written byte returns it through the plane window, a store through each write path (the plain lane store, the GRCG TDW store with a partial plane mask and its RMW, the EGC byte, word and dword stores) updates exactly the planes and columns it names and no neighbour or other-page byte, a one-lane store preserves the other three planes, the EGC reader and the plain reader agree, and the scanout's line fetch returns the golden bytes. It drives interleaved reads and writes to the same and adjacent words, both pages, the plane end and a fixed pseudo-random mix of every client and width, then compares the WHOLE array to the golden image after each phase.
+// TB_PC9821_GVRAM_COHERENCE: every reader of the GVRAM's block-RAM array (pc9821_gvram_mem, the only copy) sees every writer's bytes, against a golden byte image: a read of a just-written byte returns it through the plane window, a store through each write path (the plain lane store, the GRCG TDW store with a partial plane mask and its RMW, the EGC byte and word stores, priced from NP2kai memegc.c egc_opeb/egc_opew, not read back from the DUT) updates exactly the planes and columns it names and no neighbour or other-page byte, a one-lane store preserves the other three planes, the EGC reader and the plain reader agree, and the scanout's line fetch returns the golden bytes. It drives interleaved reads and writes to the same and adjacent words, both pages, the plane end and a fixed pseudo-random mix of every client and width, then compares the WHOLE array to the golden image after each phase.
 
 `default_nettype none
 
@@ -91,8 +91,6 @@ module tb_pc9821_gvram_coherence;
   endtask
 
   // ==== STIMULUS ====
-  integer cb_burst2 = 0;
-  integer cb_fullwr = 0;
 
   // EGC plane read returns the plane datum: NP2kai mem/memegc.c:1091-1098.
   task automatic op(input pg, input [1:0] plane, input [14:0] off, input [31:0] din,
@@ -110,7 +108,7 @@ module tb_pc9821_gvram_coherence;
       cpu_write   = wr;
       cpu_valid   = 1'b1;
       while (!cpu_ready) @(negedge clk);
-      // z486 releases at the ready edge: src/z486/bus_unit.sv:348-350 `ext_valid_r <= 1'b0;`.
+      // z486 releases at the ready edge: src/z486/bus_unit.sv:240-241 `ext_valid_r <= 1'b0;`.
       cpu_valid = 1'b0; cpu_write = 1'b0; cpu_be = 4'hF;
       dout = 32'd0;
       if (!wr) begin
@@ -204,10 +202,10 @@ module tb_pc9821_gvram_coherence;
       v_egc = d[{off[1:0], 3'b000} +: 8];
       op(pg, pl, off, 32'd0, 4'b0001 << off[1:0], 1'b0, 1'b0, d);
       v_plain = d[{off[1:0], 3'b000} +: 8];
-      gold[gi(pg, pl, off)] = v_plain;
+      chk_byte(pg, pl, off, v_plain, tag);
       checks = checks + 1;
       if (v_egc !== v_plain) begin
-        $display("FAIL %0s: pg%0d pl%0d off %04x: the EGC reader sees %02x, the buffer reader %02x",
+        $display("FAIL %0s: pg%0d pl%0d off %04x: the EGC reader sees %02x, the plain reader %02x",
                  tag, pg, pl, off, v_egc, v_plain);
         errors = errors + 1;
       end
@@ -225,8 +223,11 @@ module tb_pc9821_gvram_coherence;
     integer pp;
     begin
       egc_put_raw(pg, off, val);
+      // ope 0x0000 stores the CPU byte to every plane the access register enables (all four here):
+      // NP2kai mem/memegc.c egc_opeb `default:` replicates `value` into all four planes.
+      for (pp = 0; pp < 4; pp = pp + 1) gold[gi(pg, pp[1:0], off)] = val;
       for (pp = 0; pp < 4; pp = pp + 1)
-        readers_agree(pg, pp[1:0], off, "EGC byte store: readers agree");
+        readers_agree(pg, pp[1:0], off, "EGC byte store: the golden byte, and readers agree");
     end
   endtask
 
@@ -284,9 +285,14 @@ module tb_pc9821_gvram_coherence;
     begin
       egc_arm;
       op(pg, 2'd0, off, {16'd0, data}, 4'b0011, 1'b1, 1'b1, d);
+      // NP2kai mem/memegc.c egc_opew `default:` replicates the CPU word into all four planes.
       for (pp = 0; pp < 4; pp = pp + 1) begin
-        readers_agree(pg, pp[1:0], off + 1, "EGC word store: readers agree (word 1)");
-        readers_agree(pg, pp[1:0], off + 0, "EGC word store: readers agree (word 0)");
+        gold[gi(pg, pp[1:0], off + 0)] = data[7:0];
+        gold[gi(pg, pp[1:0], off + 1)] = data[15:8];
+      end
+      for (pp = 0; pp < 4; pp = pp + 1) begin
+        readers_agree(pg, pp[1:0], off + 1, "EGC word store: the golden byte, and readers agree (word 1)");
+        readers_agree(pg, pp[1:0], off + 0, "EGC word store: the golden byte, and readers agree (word 0)");
       end
     end
   endtask
@@ -375,7 +381,7 @@ module tb_pc9821_gvram_coherence;
     end
   endtask
 
-  task automatic flush_wcb;
+  task automatic line_tick;
     begin
       @(negedge clk); scan_line_tick = 1'b1; @(negedge clk); scan_line_tick = 1'b0;
       repeat (5) @(posedge clk);
@@ -431,14 +437,14 @@ module tb_pc9821_gvram_coherence;
     endcase
   endfunction
 
-  task automatic sdram_chk(input [8*90-1:0] tag);
+  task automatic array_chk(input [8*90-1:0] tag);
     integer w, pl;
     begin
       for (w = 0; w < 65536; w = w + 1)
         for (pl = 0; pl < 4; pl = pl + 1) begin
           checks = checks + 1;
           if (gvmem_byte(w[15:0], pl[1:0]) !== gold[((w) * 4) + pl]) begin
-            $display("FAIL %0s: SDRAM word %04x plane %0d = %02x want %02x",
+            $display("FAIL %0s: array word %04x plane %0d = %02x want %02x",
                      tag, w, pl, gvmem_byte(w[15:0], pl[1:0]), gold[(w * 4) + pl]);
             errors = errors + 1;
           end
@@ -524,8 +530,8 @@ module tb_pc9821_gvram_coherence;
         get_byte(0, k[1:0], off, "1 interleaved four-plane RAW");
     end
     section_end("1 read-after-write");
-    flush_wcb;
-    sdram_chk("1 SDRAM after RAW");
+    line_tick;
+    array_chk("1 array after RAW");
 
     section("2 adjacent words and the read-prefetch");
     off = 15'h2044;
@@ -540,8 +546,8 @@ module tb_pc9821_gvram_coherence;
     end
     get_byte(0, 2'd1, off + 15'h0000 - 15'h0001, "2 word below the run");
     section_end("2 adjacent words");
-    flush_wcb;
-    sdram_chk("2 SDRAM after adjacent");
+    line_tick;
+    array_chk("2 array after adjacent");
 
     section("3 page 0 vs page 1");
     off = 15'h2060;
@@ -564,44 +570,44 @@ module tb_pc9821_gvram_coherence;
       get_byte(0, pl[1:0], off, "4 virgin-word lanes");
     for (pl = 0; pl < 4; pl = pl + 1)
       put_byte(0, pl[1:0], off, 8'hD0 + pl[7:0]);
-    flush_wcb;
+    line_tick;
     for (k = 0; k < 9; k = k + 1)
       put_byte(0, k[1:0], 15'h2090 + k[14:0], 8'hE0 + k[7:0]);
-    flush_wcb;
+    line_tick;
     put_byte(0, 2'd1, off, 8'h55);
     for (pl = 0; pl < 4; pl = pl + 1)
       get_byte(0, pl[1:0], off, "4 seeded-word lanes preserved");
     section_end("4 partial-byte RMW");
-    flush_wcb;
-    sdram_chk("4 SDRAM after partial RMW");
+    line_tick;
+    array_chk("4 array after partial RMW");
 
-    section("5 eviction: dirty victim written back, clean victim dropped");
+    section("5 stores on both pages around a line read");
     for (k = 0; k < 12; k = k + 1) begin
       off = 15'h20A0 + k[14:0];
       put_byte(0, k[1:0], off, 8'h71 + k[7:0]);
     end
-    line_read(0, 2'd3, 15'h20C0, "5 clean fill before eviction");
+    line_read(0, 2'd3, 15'h20C0, "5 line read before the stores");
     for (k = 0; k < 12; k = k + 1)
       put_byte(1, 2'd0, 15'h20E0 + k[14:0], 8'h33 + k[7:0]);
     for (k = 0; k < 12; k = k + 1) begin
-      get_byte(0, k[1:0], 15'h20A0 + k[14:0], "5 evicted dirty word");
-      get_byte(1, 2'd0, 15'h20E0 + k[14:0], "5 evicting store");
+      get_byte(0, k[1:0], 15'h20A0 + k[14:0], "5 page-0 store after the page-1 stores");
+      get_byte(1, 2'd0, 15'h20E0 + k[14:0], "5 page-1 store");
     end
-    line_read(0, 2'd3, 15'h20C0, "5 clean victim dropped");
-    section_end("5 eviction");
-    flush_wcb;
-    sdram_chk("5 SDRAM after eviction");
+    line_read(0, 2'd3, 15'h20C0, "5 line read after the stores");
+    section_end("5 stores on both pages");
+    line_tick;
+    array_chk("5 array after the two-page stores");
 
-    section("6 flush/drain before the scanout fetch");
+    section("6 stores then the scanout fetch");
     for (k = 0; k < 80; k = k + 1) begin
       put_byte(0, 2'd0, 15'h2200 + k[14:0], 8'h01 + k[7:0]);
       put_byte(0, 2'd3, 15'h2200 + k[14:0], 8'h81 + k[7:0]);
     end
-    scanout_chk(0, 15'h2200, "6 page0 line through SDRAM");
+    scanout_chk(0, 15'h2200, "6 page0 line through the array");
     for (k = 0; k < 80; k = k + 1)
       put_byte(1, 2'd1, 15'h2300 + k[14:0], 8'h41 + k[7:0]);
     scanout_chk(1, 15'h2300, "6 page1 line after a display-page change");
-    section_end("6 flush/drain");
+    section_end("6 stores then the scanout fetch");
 
     section("7 line-load fill, store, line-load again");
     line_read(0, 2'd0, 15'h2400, "7 line warm-up");
@@ -612,11 +618,11 @@ module tb_pc9821_gvram_coherence;
     end
     for (k = 0; k < 12; k = k + 1)
       put_byte(0, 2'd1, 15'h2500 + k[14:0], 8'h10 + k[7:0]);
-    flush_wcb;
-    line_read(0, 2'd0, 15'h2400, "7 line after the buffer was evicted");
+    line_tick;
+    line_read(0, 2'd0, 15'h2400, "7 line after other-plane stores");
     section_end("7 line load / store");
-    flush_wcb;
-    sdram_chk("7 SDRAM after the store");
+    line_tick;
+    array_chk("7 array after the store");
 
     section("8 full-word store then every reader");
     off = 15'h2600;
@@ -632,8 +638,8 @@ module tb_pc9821_gvram_coherence;
     egc_get(0, 2'd2, off, "8 EGC read of the GRCG word");
     egc_get(0, 2'd3, off, "8 EGC read of the GRCG word");
     section_end("8 full-word store");
-    flush_wcb;
-    sdram_chk("8 SDRAM after GRCG store");
+    line_tick;
+    array_chk("8 array after GRCG store");
 
     section("9 EGC read fill");
     off = 15'h2700;
@@ -644,8 +650,8 @@ module tb_pc9821_gvram_coherence;
     egc_get(0, 2'd1, off + 15'h0003, "9 EGC read after the store");
     for (k = 0; k < 12; k = k + 1)
       put_byte(0, 2'd2, 15'h2740 + k[14:0], 8'h44 + k[7:0]);
-    flush_wcb;
-    egc_get(0, 2'd1, off + 15'h0003, "9 EGC read after buffer eviction");
+    line_tick;
+    egc_get(0, 2'd1, off + 15'h0003, "9 EGC read after other-plane stores");
     for (k = 0; k < 8; k = k + 1) begin
       egc_get(0, 2'd2, 15'h2780 + (k * 40), "9 strided walk");
       egc_get(0, 2'd2, 15'h2700, "9 stride returning to the run");
@@ -666,8 +672,8 @@ module tb_pc9821_gvram_coherence;
       egc_get(0, 2'd0, off + k[14:0], "10 EGC clean-slot store then read");
     end
     section_end("10 posted write then read own word");
-    flush_wcb;
-    sdram_chk("10 SDRAM after posted writes");
+    line_tick;
+    array_chk("10 array after posted writes");
 
     section("11 EGC multi-column read runs and the two-word write burst");
     off = 15'h2900;
@@ -682,39 +688,39 @@ module tb_pc9821_gvram_coherence;
       egc_get_dword(0, pl[1:0], off, "11 EGC four-column run");
     end
     put_byte(0, 2'd1, off + 2, 8'hE5);
-    egc_get_dword(0, 2'd1, off, "11 four-column run over a dirty inner word");
+    egc_get_dword(0, 2'd1, off, "11 four-column run over a just-stored inner word");
     egc_put_word(0, off, 16'h7733);
     egc_get_word(0, 2'd0, off, "11 EGC two-word burst write then read");
     egc_get_dword(0, 2'd3, off, "11 EGC two-word burst write then dword read");
     section_end("11 EGC multi-column runs");
-    flush_wcb;
-    sdram_chk("11 SDRAM after the EGC runs");
+    line_tick;
+    array_chk("11 array after the EGC runs");
 
-    section("12 the over-fetched dirty beat and the dirty eviction");
+    section("12 reads beside just-stored words, strided stores");
     off = 15'h20FF;
     put_byte(0, 2'd1, off, 8'h6D);
-    get_byte(0, 2'd1, off - 1, "12 prefetch over the dirty word");
-    get_byte(0, 2'd1, off, "12 the dirty word still reads back after the prefetch");
+    get_byte(0, 2'd1, off - 1, "12 read below the stored word");
+    get_byte(0, 2'd1, off, "12 the stored word after the read below it");
     for (k = 0; k < 9; k = k + 1)
       put_byte(0, 2'd2, 15'h21FF + (k[14:0] * 15'h0100), 8'h40 + k[7:0]);
-    egc_get(0, 2'd1, off, "12 EGC read after the dirty eviction");
-    get_byte(0, 2'd1, off, "12 plain read after the dirty eviction");
-    flush_wcb;
-    sdram_chk("12 SDRAM after the dirty eviction");
+    egc_get(0, 2'd1, off, "12 EGC read after the strided stores");
+    get_byte(0, 2'd1, off, "12 plain read after the strided stores");
+    line_tick;
+    array_chk("12 array after the strided stores");
     off = 15'h2A00;
     put_byte(0, 2'd1, off + 5, 8'h3E);
-    egc_get(0, 2'd1, off + 5, "12 EGC read of the still-held dirty word");
-    get_byte(0, 2'd1, off + 5, "12 plain read of the still-held dirty word");
+    egc_get(0, 2'd1, off + 5, "12 EGC read of a just-stored word");
+    get_byte(0, 2'd1, off + 5, "12 plain read of a just-stored word");
     for (k = 0; k < 12; k = k + 1)
       put_byte(0, 2'd1, 15'h30FF + (k[14:0] * 15'h0100), 8'h71 + k[7:0]);
     for (k = 4; k < 12; k = k + 1) begin
       off = 15'h30FF + (k[14:0] * 15'h0100);
-      get_byte(0, 2'd1, off - 1, "12 prefetch over a held dirty word");
-      get_byte(0, 2'd1, off, "12 the held word after the prefetch");
+      get_byte(0, 2'd1, off - 1, "12 read below a stored word");
+      get_byte(0, 2'd1, off, "12 the stored word after the read below it");
     end
-    section_end("12 the over-fetched dirty beat and the dirty eviction");
-    flush_wcb;
-    sdram_chk("12 SDRAM after the hold was drained");
+    section_end("12 reads beside just-stored words, strided stores");
+    line_tick;
+    array_chk("12 array after the second strided stores");
 
     section("13 store scope: neighbour word and page");
     egc_get(0, 2'd0, 15'h2400, "13 word A");
@@ -728,15 +734,15 @@ module tb_pc9821_gvram_coherence;
     egc_get(1, 2'd1, 15'h2404, "13 the page-1 word after its store");
     section_end("13 store scope");
 
-    section("14 scanout after eviction write-backs");
+    section("14 scanout after stores to other lines");
     for (k = 0; k < 80; k = k + 1) begin
       put_byte(0, 2'd0, 15'h2B00 + k[14:0], 8'h11 + k[7:0]);
       put_byte(0, 2'd2, 15'h2B00 + k[14:0], 8'h91 + k[7:0]);
     end
     for (k = 0; k < 80; k = k + 1)
       put_byte(0, 2'd1, 15'h2C80 + k[14:0], 8'h55 + k[7:0]);
-    scanout_chk(0, 15'h2B00, "14 evicted line through SDRAM");
-    section_end("14 scanout after eviction");
+    scanout_chk(0, 15'h2B00, "14 line through the array");
+    section_end("14 scanout after stores to other lines");
 
     section("15 the plane end");
     off = 15'h7FF0;
@@ -753,9 +759,9 @@ module tb_pc9821_gvram_coherence;
     put_byte(0, 2'd3, 15'h7FFF, 8'h5B);
     get_byte(0, 2'd3, 15'h7FFF, "15 last-word partial store");
     get_byte(0, 2'd2, 15'h7FFF, "15 last-word neighbours preserved");
-    flush_wcb;
-    scanout_chk(0, 15'h7F80, "15 plane-end line through SDRAM");
-    sdram_chk("15 SDRAM at the plane end");
+    line_tick;
+    scanout_chk(0, 15'h7F80, "15 plane-end line through the array");
+    array_chk("15 array at the plane end");
     section_end("15 the plane end");
 
     section("16 the GRCG read-modify-write over a re-read word");
@@ -772,20 +778,18 @@ module tb_pc9821_gvram_coherence;
     for (pl = 0; pl < 4; pl = pl + 1)
       line_read(0, pl[1:0], off, "16 RMW result through the read path");
     section_end("16 the GRCG read-modify-write");
-    flush_wcb;
-    sdram_chk("16 SDRAM after the GRCG RMW");
+    line_tick;
+    array_chk("16 array after the GRCG RMW");
 
     section("17 interleaved fuzz");
     lfsr = 32'h1234_5678;
     for (i = 0; i < 900; i = i + 1)
       fuzz_step;
     section_end("17 interleaved fuzz");
-    flush_wcb;
-    sdram_chk("17 SDRAM after the fuzz");
+    line_tick;
+    array_chk("17 array after the fuzz");
 
     // ==== VERDICT ====
-    $display("NOTE gvram_coherence: backend stores: %0d full-word (burst 1, be F), %0d two-word burst(s) (burst 2)",
-             cb_fullwr, cb_burst2);
     $display("TB_PC9821_GVRAM_COHERENCE: %0d coherence check(s), %0d mismatch(es)", checks, errors);
     if (errors == 0) begin
       $display("TB_PC9821_GVRAM_COHERENCE: PASS");

@@ -1,0 +1,7 @@
+BEGIN:CRT24K artic_hz=307200
+MODE 24K 09A8=00
+PIT measured_top=FFFD mod=65536 hz=2457600 ratio_milli=7903 x2=0 strap0501=24
+RUN=1 frames=60 artic=326698 pit=2613587 pit_ok=1 pit_mod=65536 pit_raw=7853 pit_expected=2613584 artic_fps=56.4190 pit_fps=56.4190 artic_frame_ns=17724500.8 pit_frame_ns=17724521.2
+RUN=2 frames=60 artic=326698 pit=2613585 pit_ok=1 pit_mod=65536 pit_raw=7855 pit_expected=2613584 artic_fps=56.4190 pit_fps=56.4190 artic_frame_ns=17724500.8 pit_frame_ns=17724507.6
+RUN=3 frames=60 artic=326698 pit=2613585 pit_ok=1 pit_mod=65536 pit_raw=7855 pit_expected=2613584 artic_fps=56.4190 pit_fps=56.4190 artic_frame_ns=17724500.8 pit_frame_ns=17724507.6
+END:CRT24K

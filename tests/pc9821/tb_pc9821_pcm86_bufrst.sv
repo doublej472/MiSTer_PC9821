@@ -1,9 +1,9 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The 86-PCM's 0xA468 bit-3 buffer reset is AUTHORITATIVE while the buffer is RUNNING: for every one of the sample period's phases, a reset issued while the drain engine is mid-frame still leaves the byte count at zero rather than at 0xFFFE, because the engine's own rdptr/count update sits later in the same always block and otherwise subtracts a frame from a count the reset has just zeroed. And the full+write+D_DONE collision: a guest byte written on the EXACT cycle a draining frame completes while the ring is FULL survives as the newest byte and keeps count == wrptr - rdptr (mod 0x8000) - in NP2kai's serialized order (the drain runs at sound_sync before the port write, cbus/pcm86io.c pcm86_oa46c), so the frame leaves first and the byte joins the ring: count = 0x8000 - nbyte + 1 - swept over nbyte 1, 2 and 4 and compared byte-for-byte against that golden stream.
+// The 86-PCM's 0xA468 bit-3 buffer reset is AUTHORITATIVE while the buffer is RUNNING: for every one of the sample period's phases, a reset issued while the drain engine is mid-frame still leaves the byte count at zero rather than at 0xFFFE, because the engine's own rdptr/count update sits later in the same always block and otherwise subtracts a frame from a count the reset has just zeroed. And the full+write+D_DONE collision: a guest byte written on the EXACT cycle a draining frame completes while the ring is FULL survives as the newest byte and keeps count == wrptr - rdptr (mod 0x8000) - a byte written past full is counted on the Xe10 (docs/probes/XAUTO2-XE10-PCMOVF.TXT DEEP: 256 bytes past 32768 lengthen the drain by 256 sample periods), so the outcome does not depend on which of the two comes first: count = 0x8000 - nbyte + 1 - swept over nbyte 1, 2 and 4 and compared byte-for-byte against that golden stream.
 // ==== DUT ====
-// NP2kai cbus/pcm86io.c:93-110 (pcm86_oa468) resets wrtpos, readpos, realbuf and virbuf unconditionally on the bit-3 0->1 edge (`xchgbit & 8`, then `val & 8`); its generator cannot undo it.
+// NP2kai cbus/pcm86io.c:64-78 (pcm86_oa468) resets wrtpos, readpos, realbuf and virbuf unconditionally on the bit-3 0->1 edge (`xchgbit & 8`, then `val & 8`); its generator cannot undo it.
 // ==== CHECKS ====
 // ==== VERDICT ====
 
@@ -165,7 +165,10 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
       end
     end
 
-    // Serialized order: NP2kai's drain runs at sound_sync before the port write (cbus/pcm86io.c pcm86_oa46c), so the frame leaves first and the byte joins it: count = 0x8000 - nbyte + 1.
+    // A byte written past full is counted: the drain with 256 bytes past 32768 empties 1784 ticks
+    // (256 periods at 6.97 ticks) later than the full one (docs/probes/XAUTO2-XE10-PCMOVF.TXT:216
+    // `DRAIN DEEP dac=E0 n=32768 d=0 tr=1`, `empty=228319`; :225 `empty=230103`), so either order
+    // of the write and the frame gives count = 0x8000 - nbyte + 1.
     begin : collision
       integer nb, ci, fmt, nbf, x_slot, moff;
       integer cbase;

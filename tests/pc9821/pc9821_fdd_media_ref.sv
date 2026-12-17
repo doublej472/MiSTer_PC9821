@@ -1,6 +1,6 @@
 // TEST REFERENCE: pc9821_fdd_media as of ad9ed84c (before the FD-a accept-time raw offset), renamed; tb_pc9821_fdd_media_equiv proves the shipped module against it.
 // SYNC (marked below): `writeprotect` outside the reset domain (NP2kai fdd_d88.c:306); the sector-size N >= 8 clamp starts at bit 3 (NP2kai fdd_d88.c, 128 << 8).
-// D88: fd_type major 0/1/2 = DISKTYPE_2D/2DD/2HD (NP2kai fddfile.h:42); track index (C << 1) | H (fdd_d88.c:369-373); a read returns min(128 << N, size) file bytes, zero-filled (fdd_read_d88, :400-447).
+// D88: fd_type major 0/1/2 = DISKTYPE_2D/2DD/2HD (NP2kai fddfile.h:42); track index (C << 1) | H (fdd_d88.c:381 `(fdc.ncn << 1) + fdc.hd`); a read returns min(128 << N, size) file bytes, zero-filled (fdd_read_d88, :400-447).
 // RAW: geometry rows of NP2kai fdd_xdf.c supportxdf (:20-74); sector offset ((((C*2+H) * sects) + R-1) << (7 + N)) (fdd_read_xdf :352-355); N mismatch fails 0xC0 (:341-343).
 // READ ID: fdd_readid_d88 (fdd_d88.c:494-552), fdd_readid_common (fddfile.c:319-345).
 
@@ -601,7 +601,7 @@ module pc9821_fdd_media_ref (
 
           ST_SCAN: begin
             if (hi[4]) begin
-              // D88 match: searchsector_d88 (fdd_d88.c:232-236); READ ID takes the req_idx-th header (fdd_readid_d88 :513-518).
+              // D88 match: searchsector_d88 (fdd_d88.c:240-244 `((D88SEC)p)->c == fdc.C`); READ ID takes the req_idx-th header (fdd_readid_d88 :513-518).
               if ((!rq_hdr && (hb[0] == rq_c) && (hb[1] == rq_h) &&
                    (hb[2] == rq_r) && (hb[3] == rq_n)) ||
                   (rq_hdr && (seen == rq_idx))) begin

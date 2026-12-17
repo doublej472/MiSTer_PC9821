@@ -38,15 +38,12 @@
 // then sign-extended back to 20 bits so the downstream SSG + 86-PCM mix stays
 // wide. This is ymfm's own clamp point: ym2608::clock_fm_and_adpcm sums FM +
 // ADPCM-A(0x3f) + ADPCM-B(1) into one accumulator and calls m_last_fm.clamp16()
-// ONCE on the complete sum (ymfm_opn.cpp:1410-1414), and the SSG is added AFTER
-// that clamp (ymfm_opn.cpp:~1317) - exactly as pc9821_opna adds it after this
-// one (mix_l = fm_l + (psg_snd << 3)). This is the arrangement the known-good
-// 8f8194e2 tip shipped (jt12_single_acc #(.win(16),.wout(16))). The A-1 tip
-// (a194031e) moved the only clamp to the final DAC and delivered the raw sum
-// here instead; that left the +-206,848 FM+drum peak to shove the SSG+PCM86 mix
-// into the DAC rail and hard-clip the whole mix (the owner's real-listening
-// regression). z486_mister's mix_dry remains the LAST clamp, for the SSG/PCM86
-// tail added after this one (NP2kai's single _saturation_s16). win=wout=20 keeps
+// ONCE on the complete sum (ymfm_opn.cpp:1410-1414), and the SSG stays outside
+// that clamp, resampled onto its own output afterwards (ym2608::generate,
+// ymfm_opn.cpp:1326 `m_ssg_resampler.resample(output - numsamples, numsamples);`).
+// pc9821_opna likewise joins the SSG after this clamp (`mix_l = fm_l + ssg_ac`, the
+// AC-coupled psg_snd * 33/16). pc9821_audio_out's DAC word is the LAST clamp, for the
+// SSG/PCM86 tail added after this one (NP2kai's single _saturation_s16). win=wout=20 keeps
 // THIS accumulator from wrapping before the clamp: 24 FM operator slots at +-2^12
 // after the >>>1 (= +-98,304), the six-drum bus (the die's 16-BIT WRAPPING sum,
 // sign-extended: +-32,768, jt08_adpcm_acc.v), and ADPCM-B at +-2^14 (+-16,384):
@@ -60,7 +57,7 @@
 // can reach (its ADPCM-B memory lines read zero: +-98,304 +-32,768 = -131,072..+131,047,
 // exactly the signed-18 range) our clamp16 IS the die's rails; with the Speak Board's
 // sample RAM an ADPCM-B contribution (ad_output << 2, +-16,384, :5394) can push the die's
-// sum past +-131,072, where the die wraps and we clamp (todo item 243).
+// sum past +-131,072, where the die wraps and we clamp (todo/audio/speak-board.md).
 // tb_pc9821_opna_junction_range pins the extremes.
 
 module jt08_acc(
@@ -106,13 +103,18 @@ reg  signed [19:0] acc_input_l, acc_input_r;
 reg acc_en_l, acc_en_r;
 
 wire int_clk_en;    // accumlate clk enable
-reg cen_pcm_a, cen_pcm_b, pre_pcm_a, pre_pcm_b;
+reg pre_pcm_a, pre_pcm_b;   // LOCAL CHANGE (prescaler, below)
 
 
 // YM2608 mode:
 // ADPCM-A/B channels accumlate 2 cycle later than FM channels 0/4.
-
-assign int_clk_en = clk_en | (cen & cen_pcm_a) | (cen & cen_pcm_b) ;
+// LOCAL CHANGE (prescaler, PC-98 core; docs/dev/opna-vendoring.md): the ADPCM-A/B terms are summed
+// at the first cen after their slot's clk_en, not the second, so they still land between two FM
+// slots when the 0x2F prescaler (YM2608-LLE fmopna_impl.c:395-409) runs clk_en on every second
+// cen; the sum and its order are those of upstream's at /6 and /3. Upstream:
+//   assign int_clk_en = clk_en | (cen & cen_pcm_a) | (cen & cen_pcm_b) ;
+//   (and cen_pcm_a/b <= pre_pcm_a/b on cen, the case below on {cen_pcm_a,cen_pcm_b})
+assign int_clk_en = clk_en | (cen & pre_pcm_a) | (cen & pre_pcm_b) ;
 
 always @(posedge clk) begin
     if (cen) begin
@@ -133,13 +135,11 @@ always @(posedge clk) begin
             pre_pcm_a <= 1'b0;
             pre_pcm_b <= 1'b0;
         end
-        cen_pcm_a <= pre_pcm_a;
-        cen_pcm_b <= pre_pcm_b;
     end
 end
 
 always @(*)
-    case( {cen_pcm_a,cen_pcm_b} )
+    case( {pre_pcm_a,pre_pcm_b} )   // LOCAL CHANGE (prescaler, above)
         2'b10: begin // ADPCM-A:
             acc_input_l = adpcmA_l;
             acc_input_r = adpcmA_r;
@@ -181,8 +181,8 @@ always @(*)
 // Continuous output: the 20-bit accumulator, clamped to the 16-bit ymfm
 // clamp16 rail AT THIS JUNCTION (the complete FM+ADPCM-A+ADPCM-B sum), then
 // sign-extended back to 20 bits so pc9821_opna can add the SSG - and
-// pc9821_system the 86-PCM - without losing their own headroom. z486_mister's
-// mix_dry stays the final clamp for that tail.
+// pc9821_system the 86-PCM - without losing their own headroom. pc9821_audio_out's
+// DAC word is the final clamp for that tail.
 wire [19:0] snd_l_wide, snd_r_wide;
 wire signed [19:0] snd_l_s = snd_l_wide;
 wire signed [19:0] snd_r_s = snd_r_wide;

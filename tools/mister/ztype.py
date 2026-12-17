@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# ztype.py - type a string on the MiSTer through /dev/uinput (runs ON the MiSTer; tools/mister_regress.py
+# ztype.py - type a string on the MiSTer through /dev/uinput (runs ON the MiSTer; tools/mister/mister_regress.py
 # copies it to /tmp/zreg/ and deletes it afterwards).
 #
 # Usage: ztype.py [--layout us|jis] [--hold MS] [--gap MS] [--dry] 'text\n'

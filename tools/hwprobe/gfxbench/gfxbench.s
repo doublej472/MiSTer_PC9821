@@ -1,8 +1,17 @@
 /* gfxbench.s - GVRAM / TRAM bandwidth benchmark for the PC-9821.
  *
- * Measures, for each of three windows, the CPU's raw byte throughput through
- * the window: WRITE (fill with `rep stosw`) and READ (`rep lodsw`), timed with
- * the ARTIC counter (307200 Hz). Prints KB/sec for each.
+ * Measures the CPU's raw byte throughput through three 32 KiB spans: WRITE (fill
+ * with `rep stosw`) and READ (`rep lodsw`), timed with the ARTIC counter (307200
+ * Hz). Prints KB/sec for each. Every pass covers 0x4000 words from offset 0 of
+ * its segment, so only GVRAM0(A8000) stays inside one window (A8000-AFFFF):
+ * TRAM(A0000) spans A0000-A7FFF (text codes, attributes, the CG window at A4000,
+ * A5000-A7FFF) and ATTR(A2000) spans A2000-A9FFF (attributes, the CG window,
+ * A5000-A7FFF, 8 KiB of GVRAM plane B), per NP2kai mem/memtram.c's map. Those two
+ * rows are mixed-span rates, not text-RAM rates.
+ *
+ * The GRCG is switched off first (0x7C <- 0): with 0x7C bits 7-6 clear NP2kai's
+ * vacctbl (i386c/cpumem.c, the rows before `// 80`) routes GVRAM to the plain
+ * memvram handlers whatever the EGC bit says, so the GVRAM0 row is a plain fill.
  *
  *   GFXBENCH > OUT.TXT
  *
@@ -13,8 +22,9 @@
  * that a CPU benchmark cannot see, and SDRAM adds 100-160 ns per read.
  *
  * WARNING: writes pattern bytes into the windows (the A0000 text plane is the
- * visible console, so the screen is scribbled; A8000+ are the graphics planes
- * and are not shown in text mode). READ-ONLY with respect to the disk.
+ * visible console, so the screen is scribbled; the CG window store can overwrite
+ * the user glyph 0xA1/0xA3 select; A8000+ are the graphics planes and are not
+ * shown in text mode). READ-ONLY with respect to the disk.
  */
     .code16
     .intel_syntax noprefix
@@ -27,6 +37,9 @@
 _start:
     mov     si, offset msg_banner
     call    puts
+
+    mov     al, 0
+    out     0x7C, al                    /* GRCG (and the EGC route) off */
 
     mov     ax, 0xA000                  /* text VRAM plane */
     mov     si, offset msg_tram
@@ -107,6 +120,7 @@ rd_outer:
 kb_sec:
     mov     eax, dword ptr [t1]
     sub     eax, dword ptr [t0]
+    and     eax, 0x00FFFFFF             /* the ARTIC is 24 bits: a wrap inside the window */
     mov     dword ptr [delta], eax
     test    eax, eax
     jz      kb_zero

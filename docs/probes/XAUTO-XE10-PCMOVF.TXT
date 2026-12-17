@@ -1,0 +1,121 @@
+PCMOVF v1 rate=44100 thr_drain=3F play_w=2048 artic=307200
+STATE a460=40 a466=40 a468=08 a46a=B0 imrs=75 dac8=E0
+BEGIN:FILL
+FILL n=0 a466=40 a468=00
+FILL n=1 a466=01 a468=00
+FILL n=32767 a466=00 a468=00
+FILL n=32768 a466=00 a468=00
+FILL first_full=32769 first_notempty=1 writes=32769 art=20522 tmo=00
+END:FILL
+BEGIN:WCOST
+WCOST n=1024 art=622 full=0
+END:WCOST
+BEGIN:CAL
+DRAIN CAL dac=E0 n=4096 d=0 tr=1 st0=01 nf=3 irq=- irr=3 empty=28538 polls=15598 tmo=00
+DRAIN CAL dac=E0 n=4096 d=0 tr=2 st0=01 nf=3 irq=- irr=3 empty=28538 polls=15598 tmo=00
+DRAIN CAL dac=E0 n=16384 d=0 tr=1 st0=01 nf=3 irq=57087 irr=3 empty=114160 polls=62134 tmo=00
+DRAIN CAL dac=E0 n=16384 d=0 tr=2 st0=01 nf=4 irq=57084 irr=4 empty=114157 polls=62132 tmo=00
+DRAIN CAL dac=E0 n=24576 d=0 tr=1 st0=00 nf=3 irq=114163 irr=3 empty=171237 polls=93333 tmo=00
+DRAIN CAL dac=E0 n=24576 d=0 tr=2 st0=01 nf=3 irq=114162 irr=3 empty=171235 polls=93332 tmo=00
+DRAIN CAL dac=B0 n=16384 d=0 tr=1 st0=01 nf=3 irq=14279 irr=3 empty=28547 polls=15536 tmo=00
+DRAIN CAL dac=B0 n=16384 d=0 tr=2 st0=01 nf=3 irq=14278 irr=3 empty=28546 polls=15536 tmo=00
+END:CAL
+BEGIN:THR
+THR v=7F t=16384 n=16380 a466=01 raw=20 clr=20 irr=10
+THR v=7F t=16384 n=16381 a466=01 raw=20 clr=20 irr=10
+THR v=7F t=16384 n=16382 a466=00 raw=20 clr=20 irr=10
+THR v=7F t=16384 n=16383 a466=00 raw=20 clr=20 irr=10
+THR v=7F t=16384 n=16384 a466=01 raw=20 clr=20 irr=10
+THR v=7F t=16384 n=16385 a466=01 raw=20 clr=20 irr=10
+THR v=7F t=16384 n=16386 a466=00 raw=20 clr=20 irr=10
+THR v=7F t=16384 n=16387 a466=00 raw=20 clr=20 irr=10
+THR v=7F t=16384 n=16388 a466=00 raw=20 clr=20 irr=10
+THR v=7F t=16384 n=32765 a466=01 raw=20 clr=20 irr=90
+THR v=7F t=16384 n=32766 a466=00 raw=20 clr=20 irr=90
+THR v=7F t=16384 n=32767 a466=00 raw=20 clr=20 irr=90
+THR v=7F t=16384 n=32768 a466=81 raw=20 clr=20 irr=90
+THR v=7F t=16384 n=32769 a466=21 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32636 a466=01 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32637 a466=00 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32638 a466=00 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32639 a466=01 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32640 a466=01 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32641 a466=00 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32642 a466=00 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32643 a466=01 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32644 a466=01 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32765 a466=00 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32766 a466=00 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32767 a466=01 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32768 a466=81 raw=20 clr=20 irr=90
+THR v=FE t=32640 n=32769 a466=20 raw=20 clr=20 irr=90
+THR v=FF t=32764 n=32760 a466=01 raw=20 clr=20 irr=90
+THR v=FF t=32764 n=32761 a466=01 raw=20 clr=20 irr=90
+THR v=FF t=32764 n=32762 a466=00 raw=20 clr=20 irr=90
+THR v=FF t=32764 n=32763 a466=00 raw=20 clr=20 irr=90
+THR v=FF t=32764 n=32764 a466=01 raw=20 clr=20 irr=90
+THR v=FF t=32764 n=32765 a466=01 raw=20 clr=20 irr=90
+THR v=FF t=32764 n=32766 a466=00 raw=20 clr=20 irr=90
+THR v=FF t=32764 n=32767 a466=00 raw=20 clr=20 irr=90
+THR v=FF t=32764 n=32768 a466=81 raw=20 clr=20 irr=90
+THR v=FF t=32764 n=32769 a466=21 raw=20 clr=20 irr=90
+END:THR
+BEGIN:PLAY
+PLAY d=2048 tr=1 pre=21 a468=A0 art=1242 full=0 fnf=1 st=21 21 21 20 20 20 20 20 20 21 21 21 21 21 20 20 20 20 20 20 21 21 21 21 21 21 20 20 20 20 20 21 21 21 21 21 21 20 20 20 20 20 20 21 21 21 21 21 21 20 20 20 20 20 21 21 21 21 21 21 20 20 20 20
+DRAIN PLAY dac=E0 n=32769 d=2048 tr=1 st0=20 nf=3 irq=184278 irr=3 empty=241351 polls=125439 tmo=00
+END:PLAY
+BEGIN:OVF
+OVF ROW d=0
+OVF d=0 tr=1 pre=20 a468=00 art=2 full=0 fnf=0 st=
+DRAIN OVF dac=E0 n=32769 d=0 tr=1 st0=21 nf=3 irq=171250 irr=3 empty=228323 polls=124538 tmo=00
+OVF ROW d=0
+OVF d=0 tr=2 pre=20 a468=00 art=1 full=0 fnf=0 st=
+DRAIN OVF dac=E0 n=32769 d=0 tr=2 st0=20 nf=3 irq=171253 irr=3 empty=228324 polls=124539 tmo=00
+OVF ROW d=1
+OVF d=1 tr=1 pre=21 a468=00 art=3 full=0 fnf=1 st=20
+DRAIN OVF dac=E0 n=32769 d=1 tr=1 st0=20 nf=3 irq=171261 irr=3 empty=228332 polls=124543 tmo=00
+OVF ROW d=1
+OVF d=1 tr=2 pre=20 a468=00 art=3 full=0 fnf=1 st=21
+DRAIN OVF dac=E0 n=32769 d=1 tr=2 st0=20 nf=3 irq=171259 irr=3 empty=228330 polls=124542 tmo=00
+OVF ROW d=2
+OVF d=2 tr=1 pre=21 a468=00 art=4 full=0 fnf=1 st=20 20
+DRAIN OVF dac=E0 n=32769 d=2 tr=1 st0=20 nf=3 irq=171266 irr=3 empty=228337 polls=124546 tmo=00
+OVF ROW d=2
+OVF d=2 tr=2 pre=21 a468=00 art=3 full=0 fnf=1 st=20 21
+DRAIN OVF dac=E0 n=32769 d=2 tr=2 st0=20 nf=4 irq=171266 irr=4 empty=228338 polls=124546 tmo=00
+OVF ROW d=3
+OVF d=3 tr=1 pre=21 a468=00 art=4 full=0 fnf=1 st=21 20 20
+DRAIN OVF dac=E0 n=32769 d=3 tr=1 st0=20 nf=3 irq=171274 irr=3 empty=228347 polls=124551 tmo=00
+OVF ROW d=3
+OVF d=3 tr=2 pre=20 a468=00 art=4 full=0 fnf=1 st=21 21 20
+DRAIN OVF dac=E0 n=32769 d=3 tr=2 st0=21 nf=3 irq=171275 irr=3 empty=228348 polls=124552 tmo=00
+OVF ROW d=4
+OVF d=4 tr=1 pre=21 a468=00 art=5 full=0 fnf=1 st=20 20 21 21
+DRAIN OVF dac=E0 n=32769 d=4 tr=1 st0=20 nf=3 irq=171279 irr=3 empty=228351 polls=124553 tmo=00
+OVF ROW d=4
+OVF d=4 tr=2 pre=20 a468=00 art=5 full=0 fnf=1 st=21 21 21 21
+DRAIN OVF dac=E0 n=32769 d=4 tr=2 st0=21 nf=3 irq=171276 irr=3 empty=228350 polls=124553 tmo=00
+OVF ROW d=5
+OVF d=5 tr=1 pre=21 a468=00 art=6 full=0 fnf=1 st=20 20 20 20 21
+DRAIN OVF dac=E0 n=32769 d=5 tr=1 st0=20 nf=3 irq=171287 irr=3 empty=228358 polls=124557 tmo=00
+OVF ROW d=5
+OVF d=5 tr=2 pre=21 a468=00 art=5 full=0 fnf=1 st=20 20 20 20 21
+DRAIN OVF dac=E0 n=32769 d=5 tr=2 st0=20 nf=3 irq=171286 irr=3 empty=228359 polls=124558 tmo=00
+OVF ROW d=8
+OVF d=8 tr=1 pre=20 a468=00 art=7 full=0 fnf=1 st=21 20 20 20 20 20 21 21
+DRAIN OVF dac=E0 n=32769 d=8 tr=1 st0=20 nf=3 irq=171306 irr=3 empty=228380 polls=124569 tmo=00
+OVF ROW d=8
+OVF d=8 tr=2 pre=21 a468=00 art=7 full=0 fnf=1 st=20 20 20 21 21 21 21 21
+DRAIN OVF dac=E0 n=32769 d=8 tr=2 st0=21 nf=3 irq=171304 irr=3 empty=228377 polls=124568 tmo=00
+OVF ROW d=64
+OVF d=64 tr=1 pre=21 a468=00 art=41 full=0 fnf=1 st=21 20 20 20 20 21 21 21 21 21 21 20 20 20 20 20 20 21 21 21 21 21 20 20 20 20 20 20 21 21 21 21 21 21 20 20 20 20 20 20 21 21 21 21 21 20 20 20 20 20 20 21 21 21 21 21 20 20 20 20 20 20 21 21
+DRAIN OVF dac=E0 n=32769 d=64 tr=1 st0=20 nf=3 irq=171698 irr=3 empty=228769 polls=124782 tmo=00
+OVF ROW d=64
+OVF d=64 tr=2 pre=20 a468=00 art=42 full=0 fnf=1 st=21 20 20 20 20 20 20 21 21 21 21 21 20 20 20 20 20 20 21 21 21 21 21 21 20 20 20 20 20 21 21 21 21 21 21 20 20 20 20 20 20 21 21 21 21 21 21 20 20 20 20 20 21 21 21 21 21 21 20 20 20 20 20 20
+DRAIN OVF dac=E0 n=32769 d=64 tr=2 st0=20 nf=3 irq=171698 irr=3 empty=228771 polls=124783 tmo=00
+END:OVF
+RESTORE A468 was=08 now=08 OK
+RESTORE A46A was=B0 now=B0 OK
+RESTORE IMRS was=75 now=75 OK
+RESTORE A466 now=40
+PCMOVF DONE

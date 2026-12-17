@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SYSTEM_INTEGRATION: The I/O port map the fabric actually answers is compared, port by port, against a real PC-9821Xe10's capture, so a decoded byte the machine does not drive and a machine byte the fabric answers open bus are both named; the device-select decode is cross-checked against the ports the fabric routes to the device bus, so the two decoders cannot drift apart silently; and the CPU reset release is checked to still wait for the SDRAM to leave its initialization.
+// TB_PC9821_SYSTEM_INTEGRATION: The I/O port map the fabric actually answers is compared, port by port, against a real PC-9821Xe10's capture, so a decoded byte the machine does not drive and a machine byte the fabric answers open bus are both named; the device-select decode is cross-checked against the ports the fabric routes to the device bus, so the two decoders cannot drift apart silently (a select the fabric does not route fails the bench, except the ATA odd bytes 0x643-0x64D and 0x741-0x74D that pc9821_device_select's own ata_bus_cs keeps off the device bus); and the CPU reset release is checked to still wait for the SDRAM to leave its initialization.
 
 // Expected values: docs/probes/R10.TXT, PORTS.TXT, EMS.TXT (real Xe10 captures).
 
@@ -314,15 +314,17 @@ module tb_pc9821_system_integration;
         @(negedge clk);
         if (!saw_device_rd) begin
           latent_ports = latent_ports + 1;
-          if (latent_ports <= 4)
+          // The ATA odd bytes pc9821_device_select's ata_bus_cs leaves off the device bus by design.
+          if (!(ds_ata && i[0] && (((i[15:4] == 12'h064) && (i[3:1] != 3'b000)) || (i[15:4] == 12'h074)))) begin
+            latents = latents + 1;
             $display("  LATENT select at %04x asserts a named device but the fabric does not route it",
                      i[15:0]);
+          end
         end
       end
     end
-    latents = latents + latent_ports;
-    $display("  named-select addresses = %0d, routed = %0d, latent = %0d",
-             named_ports, named_ports - latent_ports, latent_ports);
+    $display("  named-select addresses = %0d, routed = %0d, latent = %0d (%0d outside the ATA odd-byte exclusion)",
+             named_ports, named_ports - latent_ports, latent_ports, latents);
 
     $display("check 4: the CPU reset release waits for the SDRAM initialization");
     rg_reset = 1'b1; rg_cpu_run = 1'b0; rg_hps = 1'b0; rg_req = 1'b0; rg_busy = 1'b1;
@@ -371,12 +373,12 @@ module tb_pc9821_system_integration;
     // ==== VERDICT ====
     $display("SYSTEM-INTEGRATION checked=%0d machine ports, mismatches=%0d, divergences=%0d, latent=%0d, errors=%0d",
              checked, mismatches, divergences, latents, errors);
-    if (errors == 0 && mismatches == 0) begin
+    if (errors == 0 && mismatches == 0 && latents == 0) begin
       $display("TB_PC9821_SYSTEM_INTEGRATION: PASS");
       $finish;
     end
-    else $fatal(1, "TB_PC9821_SYSTEM_INTEGRATION: FAIL (%0d machine mismatches, %0d errors)",
-                mismatches, errors);
+    else $fatal(1, "TB_PC9821_SYSTEM_INTEGRATION: FAIL (%0d machine mismatches, %0d latent device selects, %0d errors)",
+                mismatches, latents, errors);
   end
 
   initial begin

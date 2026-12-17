@@ -1,0 +1,63 @@
+# docs/probes/XAUTO2-XE10-SWEEPN.TXT on xe10-2.wav (sha256 62dfbf4101fe9112..., not committed): tools/hwprobe/xe10t/xauto_audio.py --sweepn xe10-2.wav XAUTO2-XE10-SWEEPN.TXT 12; args=/OPNA3 /SWEEP /NOBUSY /O SWEEPN.TXT
+# fit: 117/120 expected hits found, offset 2.070 s after the B marker's end, recorder -251 ppm
+SWEEPN REF bdL=-14.59 bdR=-14.88 sdR=-20.77 lostL=-38.12 floor=-80.64 (dBFS)
+SWEEPN step=0 trial=1 ref=1 bdL=-0.02 bdR=-0.02 sdL=-59.19 sdR=0.00 bd=LR sd=kept
+SWEEPN step=0 trial=2 ref=1 bdL=-0.01 bdR=-0.01 sdL=-60.27 sdR=0.00 bd=LR sd=kept
+SWEEPN step=0 trial=3 ref=1 bdL=0.03 bdR=0.03 sdL=-59.91 sdR=-0.01 bd=LR sd=kept
+SWEEPN step=0 trial=1 ref=2 bdL=-23.56 bdR=-65.49 sdL=-60.80 sdR=-59.58 bd=Lq sd=silent
+SWEEPN step=0 trial=2 ref=2 bdL=-23.51 bdR=-65.38 sdL=-61.55 sdR=-61.02 bd=Lq sd=silent
+SWEEPN step=0 trial=3 ref=2 bdL=-23.52 bdR=-65.34 sdL=-61.63 sdR=-59.89 bd=Lq sd=silent
+SWEEPN step=1 trial=1 gap_us=0 pit=25 b19=80 bdL=-0.02 bdR=-0.02 sdL=-60.62 sdR=0.00 bd=LR sd=kept
+SWEEPN step=1 trial=2 gap_us=0 pit=19 b19=80 bdL=0.00 bdR=0.00 sdL=-59.34 sdR=0.01 bd=LR sd=kept
+SWEEPN step=1 trial=3 gap_us=0 pit=17 b19=80 bdL=0.05 bdR=0.05 sdL=-60.15 sdR=-0.01 bd=LR sd=kept
+SWEEPN step=2 trial=1 gap_us=7 pit=24 b19=80 bdL=0.06 bdR=0.07 sdL=-59.63 sdR=-0.01 bd=LR sd=kept
+SWEEPN step=2 trial=2 gap_us=7 pit=22 b19=80 bdL=0.05 bdR=0.05 sdL=-59.85 sdR=-0.01 bd=LR sd=kept
+SWEEPN step=2 trial=3 gap_us=7 pit=21 b19=80 bdL=0.05 bdR=0.05 sdL=-59.86 sdR=-0.01 bd=LR sd=kept
+SWEEPN step=3 trial=1 gap_us=8 pit=21 b19=80 bdL=-0.02 bdR=-0.02 sdL=-60.20 sdR=0.01 bd=LR sd=kept
+SWEEPN step=3 trial=2 gap_us=8 pit=21 b19=80 bdL=0.02 bdR=0.02 sdL=-59.66 sdR=0.02 bd=LR sd=kept
+SWEEPN step=3 trial=3 gap_us=8 pit=22 b19=80 bdL=0.05 bdR=0.05 sdL=-59.37 sdR=0.00 bd=LR sd=kept
+SWEEPN step=4 trial=1 gap_us=9 pit=26 b19=80 bdL=0.08 bdR=0.08 sdL=-59.29 sdR=0.00 bd=LR sd=kept
+SWEEPN step=4 trial=2 gap_us=9 pit=25 b19=80 bdL=0.05 bdR=0.06 sdL=-60.22 sdR=0.02 bd=LR sd=kept
+SWEEPN step=4 trial=3 gap_us=9 pit=28 b19=80 bdL=0.00 bdR=0.00 sdL=-60.09 sdR=0.01 bd=LR sd=kept
+SWEEPN step=5 trial=1 gap_us=10 pit=26 b19=80 bdL=0.04 bdR=0.05 sdL=-59.84 sdR=0.00 bd=LR sd=kept
+SWEEPN step=5 trial=2 gap_us=10 pit=26 b19=80 bdL=0.04 bdR=0.05 sdL=-59.88 sdR=0.00 bd=LR sd=kept
+SWEEPN step=5 trial=3 gap_us=10 pit=26 b19=80 bdL=-23.48 bdR=-65.73 sdL=-59.27 sdR=0.00 bd=Lq sd=kept
+SWEEPN step=6 trial=1 gap_us=11 pit=28 b19=80 bdL=0.04 bdR=0.04 sdL=-60.63 sdR=0.03 bd=LR sd=kept
+SWEEPN step=6 trial=2 gap_us=11 pit=28 b19=80 bdL=0.06 bdR=0.07 sdL=-58.95 sdR=0.01 bd=LR sd=kept
+SWEEPN step=6 trial=3 gap_us=11 pit=32 b19=80 bdL=0.06 bdR=0.07 sdL=-60.14 sdR=0.01 bd=LR sd=kept
+SWEEPN step=7 trial=1 gap_us=12 pit=30 b19=80 bdL=0.03 bdR=0.03 sdL=-59.25 sdR=0.01 bd=LR sd=kept
+SWEEPN step=7 trial=2 gap_us=12 pit=31 b19=80 bdL=0.06 bdR=0.06 sdL=-60.25 sdR=0.02 bd=LR sd=kept
+SWEEPN step=7 trial=3 gap_us=12 pit=30 b19=80 bdL=0.05 bdR=0.05 sdL=-60.37 sdR=0.01 bd=LR sd=kept
+SWEEPN step=8 trial=1 gap_us=14 pit=38 b19=80 bdL=0.04 bdR=0.04 sdL=-59.88 sdR=0.00 bd=LR sd=kept
+SWEEPN step=8 trial=2 gap_us=14 pit=41 b19=80 bdL=0.06 bdR=0.06 sdL=-59.83 sdR=0.00 bd=LR sd=kept
+SWEEPN step=8 trial=3 gap_us=14 pit=36 b19=80 bdL=0.04 bdR=0.04 sdL=-59.92 sdR=0.01 bd=LR sd=kept
+SWEEPN step=9 trial=1 gap_us=16 pit=41 b19=80 bdL=0.03 bdR=0.03 sdL=-59.01 sdR=0.03 bd=LR sd=kept
+SWEEPN step=9 trial=2 gap_us=16 pit=43 b19=80 bdL=0.08 bdR=0.09 sdL=-60.73 sdR=0.02 bd=LR sd=kept
+SWEEPN step=9 trial=3 gap_us=16 pit=43 b19=80 bdL=0.09 bdR=0.10 sdL=-60.55 sdR=0.01 bd=LR sd=kept
+SWEEPN step=10 trial=1 gap_us=18 pit=47 b19=80 bdL=0.09 bdR=0.09 sdL=-59.32 sdR=0.02 bd=LR sd=kept
+SWEEPN step=10 trial=2 gap_us=18 pit=47 b19=80 bdL=0.08 bdR=0.08 sdL=-59.97 sdR=0.04 bd=LR sd=kept
+SWEEPN step=10 trial=3 gap_us=18 pit=47 b19=80 bdL=0.06 bdR=0.07 sdL=-60.46 sdR=0.03 bd=LR sd=kept
+SWEEPN step=11 trial=1 gap_us=20 pit=52 b19=80 bdL=0.07 bdR=0.07 sdL=-59.69 sdR=0.06 bd=LR sd=kept
+SWEEPN step=11 trial=2 gap_us=20 pit=54 b19=80 bdL=0.10 bdR=0.11 sdL=-59.38 sdR=0.01 bd=LR sd=kept
+SWEEPN step=11 trial=3 gap_us=20 pit=52 b19=80 bdL=0.05 bdR=0.06 sdL=-59.94 sdR=0.05 bd=LR sd=kept
+SWEEPN step=12 trial=1 gap_us=22 pit=57 b19=80 bdL=0.08 bdR=0.09 sdL=-59.31 sdR=0.02 bd=LR sd=kept
+SWEEPN step=12 trial=2 gap_us=22 pit=56 b19=80 bdL=0.07 bdR=0.07 sdL=-60.61 sdR=0.03 bd=LR sd=kept
+SWEEPN step=12 trial=3 gap_us=22 pit=56 b19=80 bdL=0.06 bdR=0.06 sdL=-59.62 sdR=0.05 bd=LR sd=kept
+SWEEPN step=13 trial=1 gap_us=24 pit=60 b19=80 bdL=0.07 bdR=0.07 sdL=-60.03 sdR=0.01 bd=LR sd=kept
+SWEEPN step=13 trial=2 gap_us=24 pit=60 b19=80 bdL=0.10 bdR=0.10 sdL=-60.08 sdR=0.01 bd=LR sd=kept
+SWEEPN step=13 trial=3 gap_us=24 pit=62 b19=80 bdL=0.09 bdR=0.09 sdL=-59.96 sdR=0.01 bd=LR sd=kept
+SWEEPN step=14 trial=1 gap_us=26 pit=66 b19=80 bdL=0.11 bdR=0.11 sdL=-60.04 sdR=0.01 bd=LR sd=kept
+SWEEPN step=14 trial=2 gap_us=26 pit=65 b19=80 bdL=0.08 bdR=0.08 sdL=-59.56 sdR=0.04 bd=LR sd=kept
+SWEEPN step=14 trial=3 gap_us=26 pit=65 b19=80 bdL=0.08 bdR=0.08 sdL=-58.91 sdR=0.04 bd=LR sd=kept
+SWEEPN step=15 trial=1 gap_us=28 pit=71 b19=80 bdL=0.11 bdR=0.11 sdL=-59.82 sdR=0.02 bd=LR sd=kept
+SWEEPN step=15 trial=2 gap_us=28 pit=69 b19=80 bdL=0.08 bdR=0.09 sdL=-60.38 sdR=0.05 bd=LR sd=kept
+SWEEPN step=15 trial=3 gap_us=28 pit=73 b19=00 bdL=0.08 bdR=0.08 sdL=-59.81 sdR=0.04 bd=LR sd=kept
+SWEEPN step=16 trial=1 gap_us=30 pit=78 b19=00 bdL=0.05 bdR=0.05 sdL=-59.69 sdR=0.04 bd=LR sd=kept
+SWEEPN step=16 trial=2 gap_us=30 pit=79 b19=00 bdL=0.10 bdR=0.10 sdL=-60.79 sdR=0.02 bd=LR sd=kept
+SWEEPN step=16 trial=3 gap_us=30 pit=75 b19=00 bdL=0.06 bdR=0.06 sdL=-59.89 sdR=0.05 bd=LR sd=kept
+SWEEPN step=17 trial=1 gap_us=35 pit=88 b19=00 bdL=0.07 bdR=0.07 sdL=-58.43 sdR=0.06 bd=LR sd=kept
+SWEEPN step=17 trial=2 gap_us=35 pit=91 b19=00 bdL=0.10 bdR=0.10 sdL=-59.76 sdR=0.03 bd=LR sd=kept
+SWEEPN step=17 trial=3 gap_us=35 pit=88 b19=00 bdL=0.11 bdR=0.12 sdL=-60.17 sdR=0.02 bd=LR sd=kept
+SWEEPN step=18 trial=1 gap_us=40 pit=102 b19=00 bdL=0.10 bdR=0.10 sdL=-59.62 sdR=0.02 bd=LR sd=kept
+SWEEPN step=18 trial=2 gap_us=40 pit=102 b19=00 bdL=0.07 bdR=0.07 sdL=-59.90 sdR=0.03 bd=LR sd=kept
+SWEEPN step=18 trial=3 gap_us=40 pit=104 b19=00 bdL=0.07 bdR=0.07 sdL=-60.08 sdR=0.07 bd=LR sd=kept

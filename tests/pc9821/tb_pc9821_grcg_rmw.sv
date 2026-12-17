@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_GRCG_RMW: the GRCG's stores and tile-compare reads against the REAL src/memory/sdram.v controller and the REAL pc9821_gvram, timed per store/read for the four shapes an earlier measurement priced - the RMW footprint erase, the TDW tile clear, the 32-bit forms of both, and the TCR read - and checked BYTE-EXACT so the collapse to one client visit per CPU word cannot pass by writing the wrong bytes: the TDW datum is ignored, the RMW merge is per PLANE BIT ((old & ~d) | (tile & d)) with data 0xF0, 0xFF (the read-skip) and 0x00 (a no-op), a two-column 16-bit and a four-column 32-bit store, the active-low plane mask, a partial-lane byte store, and the TCR read's per-byte ~(OR of (plane ^ tile)).
+// TB_PC9821_GRCG_RMW: the GRCG's stores and tile-compare reads against the block-RAM GVRAM (pc9821_gvram_dut), with the clk_sys per store/read reported (not asserted) for the four shapes an earlier measurement priced - the RMW footprint erase, the TDW tile clear, the 32-bit forms of both, and the TCR read - and checked BYTE-EXACT so the collapse to one client visit per CPU word cannot pass by writing the wrong bytes: the TDW datum is ignored, the RMW merge is per PLANE BIT ((old & ~d) | (tile & d)) with data 0xF0, 0xFF (the read-skip) and 0x00 (a no-op), a two-column 16-bit and a four-column 32-bit store, the active-low plane mask, a partial-lane byte store, and the TCR read's per-byte ~(OR of (plane ^ tile)).
 
 `default_nettype none
 
@@ -65,7 +65,6 @@ module tb_pc9821_grcg_rmw;
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready));
 
   // ==== BACKEND TRANSACTION COUNTER ====
-  integer cb_all = 0, cb_wr = 0, cb_rd = 0;
 
   integer errors = 0;
   task automatic fail(input [8*80-1:0] what);
@@ -127,8 +126,8 @@ module tb_pc9821_grcg_rmw;
     end
   endtask
 
-  integer i, n, c0, c1, t0, t1;
-  integer phase_cyc, phase_txn;
+  integer i, n, c0, c1;
+  integer phase_cyc;
   real    per_store;
   reg  [7:0] b;
   reg [15:0] w;
@@ -204,17 +203,17 @@ module tb_pc9821_grcg_rmw;
     end
   endtask
 
-  task automatic mark(output integer c, output integer t);
+  task automatic mark(output integer c);
     begin
-      c = cyc; t = cb_all;
+      c = cyc;
     end
   endtask
 
   task automatic report(input [8*80-1:0] what, input integer units);
     begin
       per_store = (phase_cyc + 0.0) / units;
-      $display("NOTE grcg_rmw: %0s: %0d clk_sys in %0d units = %0.1f clk_sys/unit, %0d backend txn",
-               what, phase_cyc, units, per_store, phase_txn);
+      $display("NOTE grcg_rmw: %0s: %0d clk_sys in %0d units = %0.1f clk_sys/unit",
+               what, phase_cyc, units, per_store);
     end
   endtask
 
@@ -293,34 +292,34 @@ module tb_pc9821_grcg_rmw;
     reset = 1'b0;
     repeat (20) @(posedge clk);
 
-    mark(c0, t0);
+    mark(c0);
     for (n = 0; n < N_SPR; n = n + 1) scene_rmw16(n, 16'hF0F0);
-    mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
+    mark(c1); phase_cyc = c1 - c0;
     report("A2 GRCG RMW erase, 16-bit, data F0F0", N_SPR * SPR_ROWS);
 
-    mark(c0, t0);
+    mark(c0);
     for (n = 0; n < N_SPR; n = n + 1) scene_tdw16(n);
-    mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
+    mark(c1); phase_cyc = c1 - c0;
     report("A3 GRCG TDW tile clear, 16-bit", N_SPR * SPR_ROWS);
 
-    mark(c0, t0);
+    mark(c0);
     for (n = 0; n < N_SPR; n = n + 1) scene_tcr16(n);
-    mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
+    mark(c1); phase_cyc = c1 - c0;
     report("A5 GRCG TCR read, 16-bit", N_SPR * SPR_ROWS);
 
-    mark(c0, t0);
+    mark(c0);
     for (n = 0; n < N_SPR; n = n + 1) scene_tdw32(n);
-    mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
+    mark(c1); phase_cyc = c1 - c0;
     report("A6 GRCG TDW store, 32-bit", N_SPR * SPR_ROWS);
 
-    mark(c0, t0);
+    mark(c0);
     for (n = 0; n < N_SPR; n = n + 1) scene_rmw32(n, 32'h0000_0000);
-    mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
+    mark(c1); phase_cyc = c1 - c0;
     report("A7 GRCG RMW store, 32-bit, data 00000000", N_SPR * SPR_ROWS);
 
-    mark(c0, t0);
+    mark(c0);
     for (n = 0; n < N_SPR; n = n + 1) scene_rmw32(n, 32'hFFFF_FFFF);
-    mark(c1, t1); phase_cyc = c1 - c0; phase_txn = t1 - t0;
+    mark(c1); phase_cyc = c1 - c0;
     report("A8 GRCG RMW store, 32-bit, data FFFFFFFF", N_SPR * SPR_ROWS);
 
     // ======================= CHECKS =======================

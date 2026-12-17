@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fatimg.py - read (and, for a COPY of an image, write) FAT12/16 volumes and ISO 9660 images.
 
-Shared by integ_manifest.py (the INTEG manifest generator) and tools/mister_regress.py (which
+Shared by integ_manifest.py (the INTEG manifest generator) and tools/mister/mister_regress.py (which
 puts INTEG.COM and its manifests into a COPY of the user's disk image before it goes to the
 MiSTer). Stdlib only, so it also runs on the MiSTer's python3.
 
@@ -228,8 +228,62 @@ class Fat:
                 yield Entry(prefix + name, size, start, False)
 
 
+def _is_bpb(b: bytes) -> bool:
+    """A FAT12/16 boot sector's shape (the checks Fat.__init__ makes, plus the jump)."""
+    if len(b) < 36 or not (b[0] == 0xE9 or (b[0] == 0xEB and b[2] == 0x90)):
+        return False
+    bps, spc, nf = struct.unpack('<H', b[11:13])[0], b[13], b[16]
+    return (bps in (256, 512, 1024, 2048) and spc and not spc & (spc - 1) and nf in (1, 2)
+            and struct.unpack('<H', b[17:19])[0] and struct.unpack('<H', b[22:24])[0])
+
+
+NEC_SCAN = 64 << 20     # how far the first partition's boot sector is searched for
+
+
+def _nec_volume(f, partition, skip):
+    """The sector-1 NEC partition table (32-byte entries: start sector/head/cylinder at
+    +8/+9/+10, tools/images/pc98_hdd_convert.py build_disk). The first FAT boot sector after the
+    table is the first partition's; its BPB's sectors per track (+0x18) and heads (+0x1A)
+    convert another entry's start to bytes (512-byte sectors)."""
+    f.seek(skip + 512)
+    tab = f.read(512)
+    ents = [tab[i:i + 32] for i in range(0, 512, 32) if tab[i] or tab[i + 1]]
+    if partition >= len(ents):
+        raise SystemExit(f"NEC partition {partition} is empty; give --offset BYTES for this image")
+    first = None
+    pos = skip + 1024
+    while pos < skip + NEC_SCAN and first is None:
+        f.seek(pos)
+        chunk = f.read(1 << 20)
+        if len(chunk) < 512:
+            break
+        for o in range(0, len(chunk) - 511, 512):
+            if _is_bpb(chunk[o:o + 512]):
+                first = pos + o
+                break
+        pos += len(chunk)
+    if first is None:
+        raise SystemExit("NEC partition table, but no FAT boot sector in the first 64 MiB;"
+                         " give --offset BYTES for this image")
+    if partition == 0:
+        return first
+    f.seek(first)
+    b = f.read(512)
+    spt, heads = struct.unpack('<HH', b[0x18:0x1C])
+    e = ents[partition]
+    s, h, c = e[8], e[9], struct.unpack('<H', e[10:12])[0]
+    at = skip + ((c * heads + h) * spt + s) * 512
+    f.seek(at)
+    if not spt or not heads or not _is_bpb(f.read(512)):
+        raise SystemExit(f"NEC partition {partition}: no FAT boot sector at C{c} H{h} S{s};"
+                         " give --offset BYTES for this image")
+    return at
+
+
 def locate_volume(f, partition, offset, skip):
-    """Return the byte offset of the FAT volume's boot sector."""
+    """Return the byte offset of the FAT volume's boot sector: a bare volume, an IBM MBR
+    entry, or the PC-98 sector-1 table (sector 0 holds 'IPL1' at +4, or the MBR entry is
+    empty)."""
     if offset is not None:
         return offset
     f.seek(skip)
@@ -240,9 +294,11 @@ def locate_volume(f, partition, offset, skip):
         if bps in (256, 512, 1024, 2048) and s0[13] and s0[16]:
             return skip
         partition = 0
+    e = s0[446 + 16 * partition: 446 + 16 * partition + 16]
+    if s0[4:8] == b'IPL1' or (s0[510:512] == b'\x55\xAA' and not e[4]):
+        return _nec_volume(f, partition, skip)
     if s0[510:512] != b'\x55\xAA':
         raise SystemExit("no MBR (55AA) in sector 0; give --offset BYTES for this image")
-    e = s0[446 + 16 * partition: 446 + 16 * partition + 16]
     if not e[4]:
         raise SystemExit(f"MBR partition {partition} is empty")
     return skip + struct.unpack('<I', e[8:12])[0] * 512
@@ -433,21 +489,63 @@ def selftest() -> int:
                     print(f"FAIL: {name}: fsck.fat: {r.stdout.strip()[-300:]}")
                     rc = 1
             print(f"{name}: {'OK' if rc == 0 else 'FAIL'}" + (' (fsck.fat clean)' if fsck else ' (no fsck.fat)'))
+        rc |= _nec_selftest(d)
+    return rc
+
+
+def _nec_selftest(d) -> int:
+    """A PC-98 disk (IPL1, the sector-1 table, two FAT partitions) from pc98_hdd_convert's
+    build_disk: locate_volume finds both partitions, Fat reads a file from each."""
+    import io
+    import os
+    import subprocess
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'images'))
+    import pc98_hdd_convert as cv
+    heads, spt = 8, 17
+    cylb = heads * spt * 512
+    vols = []
+    for i, n in enumerate((1200, 600)):
+        img = os.path.join(d, f'nec{i}.img')
+        subprocess.run(['mformat', '-C', '-i', img, '-T', str(n), '-h', str(heads), '-s', str(spt), '::'],
+                       check=True, capture_output=True)
+        src = os.path.join(d, f'n{i}.bin')
+        with open(src, 'wb') as o:
+            o.write(bytes([0x40 + i]) * (3000 + i))
+        subprocess.run(['mcopy', '-i', img, src, '::N.BIN'], check=True, capture_output=True)
+        vols.append(open(img, 'rb').read())
+    c0 = 1
+    c1 = c0 + (len(vols[0]) + cylb - 1) // cylb
+    c2 = c1 + 1
+    c3 = c2 + (len(vols[1]) + cylb - 1) // cylb
+    disk = cv.build_disk(512, heads, spt, c3 + 1, [(c0, c1, vols[0], 'MS-DOS 6.20', False),
+                                                  (c2, c3, vols[1], 'MS-DOS 6.20', False)]).data
+    rc = 0
+    for p, want in ((None, b'\x40' * 3000), (0, b'\x40' * 3000), (1, b'\x41' * 3001)):
+        f = io.BytesIO(disk)
+        try:
+            got = Fat(f, locate_volume(f, p, None, 0)).cat('N.BIN')
+        except SystemExit as e:
+            got = str(e).encode()
+        if got != want:
+            print(f"FAIL: NEC partition {p}: {got[:60]!r}")
+            rc = 1
+    print(f"nec: {'OK' if rc == 0 else 'FAIL'}")
     return rc
 
 
 def _cli(argv):
-    """fatimg.py IMAGE [--partition N] --put DOSNAME LOCALFILE   (a TEST COPY only; runs on the MiSTer too)"""
+    """fatimg.py IMAGE [--partition N | --offset BYTES] --put DOSNAME LOCALFILE   (a TEST COPY only; runs on the MiSTer too)"""
     import argparse
     ap = argparse.ArgumentParser()
     ap.add_argument('image')
     ap.add_argument('--partition', type=int)
+    ap.add_argument('--offset', type=lambda s: int(s, 0), help='the FAT boot sector\'s byte offset')
     ap.add_argument('--skip', type=lambda s: int(s, 0), default=0,
                     help='container header bytes (.hdi/.nhd) before the MBR/volume')
     ap.add_argument('--put', nargs=2, metavar=('DOSNAME', 'LOCALFILE'), required=True)
     a = ap.parse_args(argv)
     with open(a.image, 'r+b') as f:
-        fs = Fat(f, locate_volume(f, a.partition, None, a.skip))
+        fs = Fat(f, locate_volume(f, a.partition, a.offset, a.skip))
         data = open(a.put[1], 'rb').read()
         fs.put(a.put[0], data)
     print(f"put {a.put[0]} ({len(data)} bytes) into {a.image}")

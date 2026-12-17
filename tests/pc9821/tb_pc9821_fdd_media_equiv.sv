@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The floppy medium's accept-time raw offset (FD-a: the raw image's ((C*2+H)*sects + R-1) << (7+N) formed from the request's live fields and the accepting drive's geometry and latched on the accept edge, instead of formed from the request latches inside ST_SEEK) is cycle-for-cycle identical to the pre-change module (pc9821_fdd_media_ref.sv, the module as of ad9ed84c): over random raw images of every NP2kai size row and a D88 image on both drives, random READ DATA / READ ID / WRITE / FORMAT requests (a FORMAT on the raw images only: the D88 track rebuild is tb_pc9821_fdd_format_d88's) with in-range and out-of-range C/H/R/N, requests for an empty drive, remounts and ejects landing mid-request, aborts, read-only mounts, failed and slow block fetches and core resets, every output (the block request, LBA, slot and write flag, the write-back read data, present/writeprotect/chg, ready/rdy/hdrv/err, dout and the READ ID answer) matches on every clk cycle.
+// The floppy medium's accept-time raw offset (FD-a: the raw image's ((C*2+H)*sects + R-1) << (7+N) formed from the request's live fields and the accepting drive's geometry and latched on the accept edge, instead of formed from the request latches inside ST_SEEK) is cycle-for-cycle identical to the pre-change module (pc9821_fdd_media_ref.sv, the module as of ad9ed84c): over raw images of every NP2kai size row, mounted in turn and each serving sectors, requested in its own mode (the 2DD rows at 2DD, the 18- and 21-sector rows with the rpm bit; one request in eight in a random mode), and a D88 image on both drives, random READ DATA / READ ID / WRITE / FORMAT requests (a FORMAT on the raw images only: the D88 track rebuild is tb_pc9821_fdd_format_d88's) with in-range and out-of-range C/H/R/N, requests for an empty drive, remounts and ejects landing mid-request, aborts, read-only mounts, failed and slow block fetches and core resets, every output (the block request, LBA, slot and write flag, the write-back read data, present/writeprotect/chg, ready/rdy/hdrv/err, dout and the READ ID answer) matches on every clk cycle.
 
 
 `define PAT(s, a) (((a) * 13 + ((a) >> 9) * 5 + (s) * 101 + 7) & 8'hFF)
@@ -21,6 +21,7 @@ module tb_pc9821_fdd_media_equiv;
   reg        req = 0, req_hdr = 0, req_wr = 0, abort = 0, adv = 0;
   reg  [1:0] unit = 0;
   reg  [7:0] req_c = 0, req_h = 0, req_r = 0, req_n = 0, req_idx = 0, din = 0;
+  reg        req_2hd = 1, req_rpm = 0;
 
   `define FDD_OUTS(p) \
     wire p``_blk_req_rd, p``_blk_slot, p``_blk_req_wr, p``_ready, p``_rdy, p``_hdrv, p``_err; \
@@ -36,7 +37,7 @@ module tb_pc9821_fdd_media_equiv;
       .blk_fill_addr(blk_fill_addr), .blk_fill_data(blk_fill_data), .blk_req_wr(p``_blk_req_wr), \
       .blk_rd_addr(blk_rd_addr), .blk_rd_data(p``_blk_rd_data), .present(p``_present), \
       .writeprotect(p``_writeprotect), .chg(p``_chg), .req(req), .req_hdr(req_hdr), \
-      .req_wr(req_wr), .abort(abort), .unit(unit), .req_c(req_c), .req_h(req_h), .req_tc(req_c), .req_hd(req_h[0]), .req_mf(1'b1), .req_2hd(1'b1), .req_rpm(1'b0), .req_r(req_r), \
+      .req_wr(req_wr), .abort(abort), .unit(unit), .req_c(req_c), .req_h(req_h), .req_tc(req_c), .req_hd(req_h[0]), .req_mf(1'b1), .req_2hd(req_2hd), .req_rpm(req_rpm), .req_r(req_r), \
       .req_n(req_n), .req_idx(req_idx), .ready(p``_ready), .rdy(p``_rdy), .hdrv(p``_hdrv), \
       .err(p``_err), .dout(p``_dout), .adv(adv), .din(din), .hdr_r(p``_hdr_r), \
       .hdr_n(p``_hdr_n), .hdr_sects(p``_hdr_sects)
@@ -54,6 +55,11 @@ module tb_pc9821_fdd_media_equiv;
   reg        is_d88 [0:1];
   reg [31:0] isz    [0:1];
   reg        prot   [0:1];
+  reg        c2dd   [0:1];
+  reg        crpm   [0:1];
+  integer    row    [0:1];
+  integer    row_ok [0:14];
+  integer    rr = 0;
   function automatic [7:0] byte_at(input integer s, input [31:0] a);
     reg [31:0] off, t, k, sn;
     begin
@@ -112,7 +118,7 @@ module tb_pc9821_fdd_media_equiv;
   // ==== CHECKS ====
   integer errors = 0, cycles = 0;
   integer reqs = 0, rawreqs_ok = 0, d88reqs_ok = 0, mounts = 0, aborts = 0, resets = 0;
-  integer bytes = 0, hdrvs = 0, errs = 0;
+  integer bytes = 0, hdrvs = 0, errs = 0, ok_2dd = 0, ok_rpm = 0;
   always @(posedge clk) begin
     cycles = cycles + 1;
     if (d_all !== r_all) begin
@@ -130,6 +136,11 @@ module tb_pc9821_fdd_media_equiv;
   task automatic pick(input integer s, input integer k);
     begin
       is_d88[s] = 0;
+      row[s] = k;
+      // The request's mode follows the row (NP2kai fdd_xdf.c supportxdf: the 2DD rows and the
+      // 1.44 MB rows' rpm), so every row's offset is served, not refused.
+      c2dd[s] = (k == 6) || (k == 7);
+      crpm[s] = (k == 2) || (k == 3);
       case (k)
         0:  begin g_t[s] = 160; g_s[s] = 15; g_n[s] = 2; end
         1:  begin g_t[s] = 154; g_s[s] = 8;  g_n[s] = 3; end
@@ -153,7 +164,9 @@ module tb_pc9821_fdd_media_equiv;
 
   task automatic mount(input integer s);
     begin
-      pick(s, {$random(seed)} % 15);
+      // Every row in turn, so each geometry is mounted on both drives.
+      pick(s, rr % 15);
+      rr = rr + 1;
       prot[s] = $random(seed);
       @(negedge clk);
       img_readonly = (({$random(seed)} % 6) == 0);
@@ -182,6 +195,11 @@ module tb_pc9821_fdd_media_equiv;
         req_r = 1 + {$random(seed)} % (g_s[s] + 1); req_n = g_n[s];
       end
       req_idx = {$random(seed)} % (g_s[s] + 2);
+      if (({$random(seed)} % 8) == 0) begin
+        req_2hd = $random(seed); req_rpm = $random(seed);
+      end else begin
+        req_2hd = !c2dd[s]; req_rpm = crpm[s];
+      end
       req = 1;
       @(negedge clk); req = 0;
       reqs = reqs + 1;
@@ -199,6 +217,9 @@ module tb_pc9821_fdd_media_equiv;
       if (d_err) errs = errs + 1;
       else if (!d_hdrv && bytes > 0) begin
         if (is_d88[s]) d88reqs_ok = d88reqs_ok + 1; else rawreqs_ok = rawreqs_ok + 1;
+        row_ok[row[s]] = row_ok[row[s]] + 1;
+        if (!is_d88[s] && c2dd[s]) ok_2dd = ok_2dd + 1;
+        if (!is_d88[s] && crpm[s]) ok_rpm = ok_rpm + 1;
       end
     end
   endtask
@@ -206,6 +227,7 @@ module tb_pc9821_fdd_media_equiv;
   // ==== VERDICT ====
   integer i;
   initial begin
+    for (i = 0; i < 15; i = i + 1) row_ok[i] = 0;
     pick(0, 14); pick(1, 14); prot[0] = 0; prot[1] = 0;
     repeat (6) @(negedge clk);
     reset = 0;
@@ -218,13 +240,15 @@ module tb_pc9821_fdd_media_equiv;
       one_request;
     end
     if (reqs < 1500 || rawreqs_ok < 150 || d88reqs_ok < 30 || hdrvs < 50 || errs < 100 ||
-        fills < 1000 || wbs < 50 || mounts < 40 || resets < 10)
-      $fatal(1, "TB_PC9821_FDD_MEDIA_EQUIV: coverage short: reqs %0d raw-ok %0d d88-ok %0d hdrv %0d err %0d fills %0d wbs %0d mounts %0d resets %0d aborts %0d",
-             reqs, rawreqs_ok, d88reqs_ok, hdrvs, errs, fills, wbs, mounts, resets, aborts);
+        fills < 1000 || wbs < 50 || mounts < 40 || resets < 10 || ok_2dd < 10 || ok_rpm < 10)
+      $fatal(1, "TB_PC9821_FDD_MEDIA_EQUIV: coverage short: reqs %0d raw-ok %0d (2DD %0d, rpm %0d) d88-ok %0d hdrv %0d err %0d fills %0d wbs %0d mounts %0d resets %0d aborts %0d",
+             reqs, rawreqs_ok, ok_2dd, ok_rpm, d88reqs_ok, hdrvs, errs, fills, wbs, mounts, resets, aborts);
+    for (i = 0; i <= 10; i = i + 1)
+      if (row_ok[i] < 1) $fatal(1, "TB_PC9821_FDD_MEDIA_EQUIV: coverage short: raw row %0d never served a sector", i);
     if (errors != 0) $fatal(1, "TB_PC9821_FDD_MEDIA_EQUIV: %0d mismatching cycles of %0d", errors, cycles);
     $display("TB_PC9821_FDD_MEDIA_EQUIV: PASS");
-    $display("NOTE fdd_media_equiv: %0d cycles, %0d requests (%0d raw / %0d D88 served, %0d READ ID, %0d err), %0d bytes, %0d fills, %0d write-backs, %0d failed fetches, %0d mounts, %0d aborts, %0d resets, identical",
-             cycles, reqs, rawreqs_ok, d88reqs_ok, hdrvs, errs, bytes, fills, wbs, fails, mounts, aborts, resets);
+    $display("NOTE fdd_media_equiv: %0d cycles, %0d requests (%0d raw (%0d 2DD, %0d 1.44 MB) / %0d D88 served, %0d READ ID, %0d err), %0d bytes, %0d fills, %0d write-backs, %0d failed fetches, %0d mounts, %0d aborts, %0d resets, identical",
+             cycles, reqs, rawreqs_ok, ok_2dd, ok_rpm, d88reqs_ok, hdrvs, errs, bytes, fills, wbs, fails, mounts, aborts, resets);
     $finish;
   end
 

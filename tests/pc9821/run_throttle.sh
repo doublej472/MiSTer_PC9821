@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The CPU-throttle tier: the throttle guest (tests/pc9821/throttle_guest.s) through the real
-# CPU, the gated-clock bridge, memory and I/O at Full, 8 MHz and 1 MHz.
+# CPU, the gated-clock bridge, memory and I/O at Full and at 33, 25, 16, 12, 8, 6, 4, 1 and 0.5 MHz.
 #   bash tests/pc9821/run_throttle.sh                 build and run (TB_PC9821_THROTTLE: PASS)
 #   bash tests/pc9821/run_throttle.sh --compile-only  elaborate the tier only, no run
 set -euo pipefail
@@ -17,9 +17,9 @@ for arg in "$@"; do
   esac
 done
 
-./firmware/diagnostic/build.py --itf-src tests/pc9821/throttle_guest.s \
+./tests/pc9821/diagnostic/build.py --itf-src tests/pc9821/throttle_guest.s \
   --out "$BUILD/throttle_pack.bin" --mem "$BUILD/throttle_pack.mem"
-for hex in ucode.hex pla_entry_rom.hex pla_group_entry.hex; do
+for hex in ucode.hex dispatch_op.hex dispatch_grp.hex; do
   ln -sfn "$ROOT/src/z486/$hex" "$BUILD/$hex"
 done
 

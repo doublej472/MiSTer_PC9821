@@ -162,7 +162,7 @@ module tb_pc9821_kbd;
     read_byte(8'hFA);
     write_port(1'b0, 8'h60);
     read_byte(8'hFA);
-    read_byte(8'h74);
+    read_byte(8'h04);
 
     send_key(1'b1, 1'b0, 8'h58);
     read_byte(8'hF1);

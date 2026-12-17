@@ -26,6 +26,12 @@
 // 1 -> 29.1
 // 2 -> 21.8
 // 3 -> 13.4
+// LOCAL CHANGE (PC-98 core, YM2608 SSG law): 5 -> the YM2608's own DAC table, YM2608-LLE
+//   fmopna_impl.c:2430-2435 `volume_lut[32]` scaled to 1023; the Xe10's SNDTEST sweep
+//   (docs/probes/SNDTEST-balance-2026-09-25.txt) steps -8.31/-11.35/-11.64 dB at volume
+//   15->12->8->4, this table -8.07/-11.46/-11.73, table 0 -9.05/-12.07/-12.24.
+//   Its envelope staircase (docs/probes/XAUTO2-XE10-AUDENV-ssgsteps.txt) is within 0.4 dB of
+//   this table from L5 to L30 (0.6-0.8 dB at L2-L4); table 0 is up to 2.3 dB off.
 
 module jt49_exp(
     input            clk,
@@ -34,7 +40,7 @@ module jt49_exp(
     output reg [9:0] dout 
 );
 
-reg [9:0] lut[0:159];
+reg [9:0] lut[0:191];  // LOCAL CHANGE (PC-98 core, YM2608 SSG law): table 5
 
 always @(posedge clk)
     dout <= lut[ {comp,din} ];
@@ -200,6 +206,39 @@ initial begin
     lut[157] = 10'd229;
     lut[158] = 10'd241;
     lut[159] = 10'd255;
+    // LOCAL CHANGE (PC-98 core, YM2608 SSG law): table 5, fmopna_impl.c:2430-2435 x 1023
+    lut[160] = 10'd0;
+    lut[161] = 10'd0;
+    lut[162] = 10'd5;
+    lut[163] = 10'd8;
+    lut[164] = 10'd11;
+    lut[165] = 10'd13;
+    lut[166] = 10'd16;
+    lut[167] = 10'd19;
+    lut[168] = 10'd23;
+    lut[169] = 10'd28;
+    lut[170] = 10'd33;
+    lut[171] = 10'd38;
+    lut[172] = 10'd46;
+    lut[173] = 10'd55;
+    lut[174] = 10'd64;
+    lut[175] = 10'd73;
+    lut[176] = 10'd90;
+    lut[177] = 10'd108;
+    lut[178] = 10'd125;
+    lut[179] = 10'd142;
+    lut[180] = 10'd173;
+    lut[181] = 10'd206;
+    lut[182] = 10'd240;
+    lut[183] = 10'd273;
+    lut[184] = 10'd338;
+    lut[185] = 10'd404;
+    lut[186] = 10'd468;
+    lut[187] = 10'd532;
+    lut[188] = 10'd646;
+    lut[189] = 10'd770;
+    lut[190] = 10'd899;
+    lut[191] = 10'd1023;
 
 end
 endmodule

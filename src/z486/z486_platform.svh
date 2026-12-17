@@ -36,43 +36,34 @@
 `define Z486_USE_ALTERA_MEMORY
 `endif
 
+// Physical address bits the L1 tags hold (27 = 128 MiB). A memory-map template's
+// NO_ALLOC_BOUND must not exceed this reach (cache_unit checks it).
+`ifndef Z486_L1_PHYS_ADDR_BITS
+`define Z486_L1_PHYS_ADDR_BITS 27
+`endif
+
 // Synthesis intent. These macros must never change a visible cycle contract.
 `ifdef Z486_XILINX
 `define Z486_BLOCK_RAM             (* ram_style = "block" *)
 `define Z486_BLOCK_RAM_NO_RW_CHECK (* ram_style = "block" *)
 `define Z486_DISTRIBUTED_RAM       (* ram_style = "distributed" *)
 `define Z486_KEEP                  (* keep = "true" *)
-`define Z486_KEEP_COMB             (* keep = "true" *)
 `define Z486_NO_PRUNE              (* dont_touch = "true" *)
 `define Z486_REPLICATE             (* max_fanout = 32 *)
-`define Z486_NO_RETIME
 `elsif Z486_ALTERA
 `define Z486_BLOCK_RAM             (* ramstyle = "M10K" *)
 `define Z486_BLOCK_RAM_NO_RW_CHECK (* ramstyle = "M10K, no_rw_check" *)
 `define Z486_DISTRIBUTED_RAM       (* ramstyle = "MLAB, no_rw_check" *)
 `define Z486_KEEP                  (* preserve *)
-// A combinational net synthesis keeps as a LUT boundary (a cofactored arm).
-`define Z486_KEEP_COMB             (* keep *)
 `define Z486_NO_PRUNE              (* noprune *)
 `define Z486_REPLICATE             (* syn_replicate = 1 *)
-// Module attribute: the fitter's physical-synthesis register retiming leaves
-// this entity's registers where the RTL put them.
-`define Z486_NO_RETIME             (* altera_attribute = "-name PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF" *)
 `else
 `define Z486_BLOCK_RAM
 `define Z486_BLOCK_RAM_NO_RW_CHECK
 `define Z486_DISTRIBUTED_RAM
 `define Z486_KEEP
-`define Z486_KEEP_COMB
 `define Z486_NO_PRUNE
 `define Z486_REPLICATE
-`define Z486_NO_RETIME
 `endif
 
-`endif
-
-// L1 cache tag width in physical address bits (27 = 128 MiB); addresses that
-// differ only above it share a line and must never be cached.
-`ifndef Z486_L1_PHYS_ADDR_BITS
-`define Z486_L1_PHYS_ADDR_BITS 27
 `endif

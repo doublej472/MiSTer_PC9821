@@ -17,12 +17,12 @@
     xe10cfg_decode.py --diff-cg A.TXT B.TXT  the user-CG cells (CGS lines) that differ
     xe10cfg_decode.py --selftest
 
-Facts used (docs/bios-setup.md): the configuration record is CG code 0x2056 rows 0..0xD
+Facts used (docs/dev/bios-setup.md): the configuration record is CG code 0x2056 rows 0..0xD
 (A1=0x20, A3=0x56, A5=row; BANK3@0x2322); rows 1-4 are stored inverted; rows 1..0xA sum to
 zero (BANK3@0x21CB-0x21EC: row 0xA = -(rows 1..9)); rows 8/9 are AA 55 (BANK4@0x4677-0x46B5);
 record rows 0x13/0x14 are code 0x2156 rows 3/4; the software-DIP mirror is code 0x0156 rows
 0x00-0x0B (bank A) and 0x20-0x2B (bank B). The ITF writes the inverted record row 2 to port
-0x31 (BANK4@0x46A9); what the port does with it is item 94
+0x31 (BANK4@0x46A9); what the port does with it is todo/capture-pending/software-dip-store.md
 (docs/probes/XE10CFG-XE10-CFGWR.TXT).
 """
 from __future__ import annotations
@@ -30,9 +30,9 @@ from __future__ import annotations
 import re
 import sys
 
-OTHER_LABELS = ['MODE68OFF before/after-0E/after-0E-20ms/after-0F', 'MODE68 before/after-0D/after-0C', 'MODE68 before/after-0C', 'DC000 1E8E was/gate/back',
-                'DC000 asfound', 'DC000 gate81', 'DC000 marked', 'DC000 restored', 'MSW5 A3FF2',
-                'MSWCELLS', 'CGREGS']
+OTHER_LABELS = ['MODE68OFF before/after-0E/after-0E-20ms/after-0F', 'MODE68RT before/after-0D/after-0C',
+                'MODE68 before/after-0D/after-0C', 'MODE68 before/after-0C', 'P63F nodelay', 'DC000 1E8E was/gate/back',
+                'DC000 asfound', 'DC000 gate81', 'DC000 marked', 'DC000 restored', 'MSW5 A3FF2', 'MSWCELLS', 'CGREGS']
 SDIP_PORTS = [0x841E + 0x100 * i for i in range(12)]
 
 
@@ -102,10 +102,11 @@ def parse(text: str) -> dict:
             continue
         m = re.match(r'RT ([0-9A-F]{4}) was=(..) wrote=(..) got=(..) p31=(..) back=(..) p31=(..)', ln)
         if m:
-            d['rt'][int(m[1], 16)] = dict(was=int(m[2], 16), wrote=int(m[3], 16),
-                                          got=int(m[4], 16), p31a=int(m[5], 16),
-                                          back=int(m[6], 16), p31b=int(m[7], 16),
-                                          restored='NOT-RESTORED' not in ln)
+            d['rt'].setdefault(int(m[1], 16), []).append(
+                dict(was=int(m[2], 16), wrote=int(m[3], 16),
+                     got=int(m[4], 16), p31a=int(m[5], 16),
+                     back=int(m[6], 16), p31b=int(m[7], 16),
+                     restored='NOT-RESTORED' not in ln))
             continue
         for label in OTHER_LABELS:
             if ln.startswith(label):
@@ -127,9 +128,10 @@ def flat(d: dict) -> dict:
             out[f'CG {code:04X} row {row0 + i:02X}'] = f'{x:02X}'
     for a, v in d['mem'].items():
         out[f'MEM {a:04X}'] = f'{v:02X}'
-    for p, r in d['rt'].items():
-        out[f'RT {p:04X}'] = ' '.join(f'{k}={v:02X}' if isinstance(v, int) else f'{k}={v}'
-                                       for k, v in r.items())
+    for p, rows in d['rt'].items():
+        for i, r in enumerate(rows):
+            out[f'RT {p:04X} #{i + 1}'] = ' '.join(f'{k}={v:02X}' if isinstance(v, int) else f'{k}={v}'
+                                                for k, v in r.items())
     for k, v in d['other'].items():
         out[k] = v
     for (code, h), v in d['cgs'].items():
@@ -216,14 +218,24 @@ def report(d: dict) -> list[str]:
         if p in d['ports']:
             v = d['ports'][p]
             o.append(f'PORT {p:04X} = {v[0]:02X} {v[1]:02X}' + (' (bit 6, the 640 KB strap SW3-6, = %d)' % (v[0] >> 6 & 1) if p == 0x7FDB else ''))
-    for p, r in d['rt'].items():
-        verdict = 'latches' if r['got'] == r['wrote'] else ('ignored' if r['got'] == r['was'] else 'partial')
-        extra = ''
-        if p == 0x871E:
-            extra = f'; port 0x31 {r["p31a"]:02X} after, {r["p31b"]:02X} restored' + \
-                    (' -> 0x31 bit 4 FOLLOWS 0x871E bit 5 (NP2kai io/dipsw.c)' if (r['p31a'] ^ r['p31b']) & 0x10 else ' -> 0x31 does not follow')
-        o.append(f'RT {p:04X}: was {r["was"]:02X} wrote {r["wrote"]:02X} got {r["got"]:02X} ({verdict}), back {r["back"]:02X}'
-                 f'{"" if r["restored"] else " NOT RESTORED"}{extra}')
+    for p, (a, b) in sorted(d['ports'].items()):
+        if a != b:
+            o.append(f'PORT {p:04X} reads DIFFER: {a:02X} then {b:02X} (bits {a ^ b:02X} moved between two'
+                     ' back-to-back reads: a live bit, or one the read itself disturbs)')
+    for p, rows in d['rt'].items():
+        for r in rows:
+            verdict = 'latches' if r['got'] == r['wrote'] else ('ignored' if r['got'] == r['was'] else 'partial')
+            extra = ''
+            if p == 0x871E:
+                extra = f'; port 0x31 {r["p31a"]:02X} after, {r["p31b"]:02X} restored' + \
+                        (' -> 0x31 bit 4 FOLLOWS 0x871E bit 5 (NP2kai io/dipsw.c)' if (r['p31a'] ^ r['p31b']) & 0x10 else ' -> 0x31 does not follow')
+            elif p == 0x851E:
+                tested = r['wrote'] ^ r['was']
+                extra = (f'; bits the write tested (wrote ^ was) {tested:02X}, of them stored'
+                         f' {tested & ~(r["got"] ^ r["wrote"]) & 0xFF:02X};'
+                         f' port 0x31 {r["p31a"]:02X} after, {r["p31b"]:02X} restored')
+            o.append(f'RT {p:04X}: was {r["was"]:02X} wrote {r["wrote"]:02X} got {r["got"]:02X} ({verdict}), back {r["back"]:02X}'
+                     f'{"" if r["restored"] else " NOT RESTORED"}{extra}')
     for k, v in d['other'].items():
         if not k.startswith('MODE68OFF'):
             o.append(f'{k} {v}')
@@ -463,16 +475,24 @@ XE10CFG DONE\r
 
 
 def kit2_report(d: dict) -> list[str]:
-    """The kit-2 rows: /FD (items 59, 190) and /6C (the 0x6C latch); /IDE2 rows are listed with /IDE."""
+    """The kit-2 rows: /FD (todo/storage/fdc-empty-drive.md, todo/storage/fdc-vfo-timer.md) and /6C (the 0x6C latch); /IDE2 rows are listed with /IDE."""
     o = []
     for ln in d['kit2']:
         if ln.startswith('ROW'):
             continue
         o.append(ln)
         m = re.search(r'rise=([0-9A-F]{8})', ln)
-        if ln.startswith('FDVFO') and m:
+        c = re.match(r'FDVFOC (\d) irr=([0-9A-F]{2}) rise=([0-9A-F]{8})', ln)
+        if c:
+            t = int(c[3], 16)
+            what = {'1': '08 only, 200 ms, 0C', '2': '09, 08, 10 ms, 0C', '3': '0C, 09, 0C'}.get(c[1], '?')
+            o.append(f'  control {c[1]} ({what}): IRR before the 0C = {c[2]}; '
+                     + ('IR11 never rose within 400 ms' if t == 0xFFFFFF
+                        else f'IR11 rose {t} ARTIC ticks ({t / 307.2:.2f} ms) after the 0C write'))
+            continue
+        if ln.startswith('FDVFO ') and m:
             t = int(m[1], 16)
-            o.append('  item 190 corner: ' + ('IR11 never rose within 400 ms of the 0x0C write' if t == 0xFFFFFF
+            o.append('  todo/storage/fdc-vfo-timer.md corner: ' + ('IR11 never rose within 400 ms of the 0x0C write' if t == 0xFFFFFF
                                               else f'IR11 rose {t} ARTIC ticks ({t / 307.2:.2f} ms) after the 0x0C write'))
         m = re.match(r'P6C w=([0-9A-F]{2}) r=([0-9A-F]{2})', ln)
         if m:
@@ -495,6 +515,17 @@ def selftest() -> int:
     r2 = '\n'.join(kit2_report(k2))
     check('kit2: FDVFO rise in ms', '12.50 ms' in r2)
     check('kit2: P6C latch vs FF', 'bits 7-4 latch' in r2 and 'unattached' in r2)
+    k3 = parse('FDVFOC 1 irr=10 rise=00FFFFFF sis=EE EE\r\nFDVFOC 2 irr=10 rise=00006C00 sis=C0 00\r\n')
+    r3 = '\n'.join(kit2_report(k3))
+    check('kit2: FDVFO controls', 'control 1 (08 only' in r3 and 'never rose' in r3 and '90.00 ms' in r3
+          and 'todo/storage/fdc-vfo-timer.md corner' not in r3)
+    two = parse('RT 006C was=00 wrote=70 got=70 p31=F3 back=00 p31=F3\r\n'
+                'RT 006C was=00 wrote=5A got=50 p31=F3 back=00 p31=F3\r\n'
+                'PORT 063F=6C 64\r\n')
+    tr = '\n'.join(report(two))
+    check('two RT rows for one port both kept', 'wrote 70 got 70 (latches)' in tr and 'wrote 5A got 50 (partial)' in tr
+          and len(flat(two)) == 3)
+    check('a PORT line whose two reads differ is flagged', 'PORT 063F reads DIFFER: 6C then 64' in tr)
     d = parse(SAMPLE)
     check('ports parsed', d['ports'][0x31] == (0xF3, 0xF3) and d['ports'][0x7FDB] == (0x40, 0x40))
     check('sdip parsed', d['sdip']['SDIPA0'][3] == 0x3E and d['sdip']['SDIPB'][0] == 0x8F)
@@ -508,6 +539,8 @@ def selftest() -> int:
     check('report: mirror equals ports', '= the ports' in rep)
     check('other labels kept whole', d['other'].get('DC000 1E8E was/gate/back') == 'FE FF FE'
           and d['other'].get('MODE68 before/after-0C') == '18 18')
+    check('MODE68RT kept', parse('MODE68RT before/after-0D/after-0C 18 19 18\r\n')['other'].get(
+        'MODE68RT before/after-0D/after-0C') == '18 19 18')
     b = parse(SAMPLE.replace('PORT 0031=F3 F3', 'PORT 0031=73 73').replace('CG 2056 00: 00 3E 73', 'CG 2056 00: 00 3E F3'))
     dl = diff(d, b)
     check('diff finds the two changes', 'PORT 0031: F3 F3 -> 73 73' in dl and 'CG 2056 row 02: 73 -> F3' in dl and len(dl) == 2)

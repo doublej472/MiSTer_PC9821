@@ -8,7 +8,7 @@
 // targets are word aligned (`{astart_b, 5'h00}`, `{3'h0, astart_b, 2'h0}`). The words it can name
 // next (cw, the word of its last access; cw+1; s_cur, the start word; s_nxt, the start word a queued
 // write is about to make; word 0) are held in five entries and a sixth for word 0, never evicted,
-// and are filled before the glue lets the chip reach them (docs/pc9821-port-status.md "Sound").
+// and are filled before the glue lets the chip reach them (docs/dev/pc9821-port-status.md "Sound").
 // Chip writes land in the entry holding their word and are written back to SDRAM from it.
 
 `default_nettype none

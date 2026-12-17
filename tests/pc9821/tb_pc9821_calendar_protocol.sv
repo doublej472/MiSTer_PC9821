@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The uPD4990A/4993A serial protocol against NP2kai io/upd4990.c and the machine's own captured stream (docs/probes/TRS.TXT, /TIMEREF and /TIMESET): the 48 payload bits come out first and are followed by the 0x01 the reference loads into reg[1] (the machine's 52-bit captures end 1,0,0,0), a register-hold (opcode 0) DISARMS the output walk, and the serial opcode is decoded as the full four bits (NP2kai io/upd4990.c:26), so 0xA the 30-second interrupt command does not alias TIMESET. All three pass on the fixed RTL.
+// The uPD4990A/4993A serial protocol against NP2kai io/upd4990.c and the machine's own captured stream (docs/probes/TRS.TXT, /TIMEREF and /TIMESET): the 48 payload bits come out first and are followed by the 0x01 the reference loads into reg[1] (the machine's 52-bit captures end 1,0,0,0), a register-hold (opcode 0) DISARMS the output walk, and the serial opcode is decoded as the full four bits (NP2kai io/upd4990.c:26), so 0xA the 30-second interrupt command does not alias TIMESET.
 module tb_pc9821_calendar_protocol;
 
   reg clk = 0;

@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_CALENDAR:
-// Both uPD4990A/4993A command forms. The serial form is the one the authentic BIOS uses: `send_serial` replays the exact 0x20 byte stream of its send routine (BANK7@0x5DA2, field held at 7, four opcode bits LSB-first on DATA with a CLK each, then an STB pulse) and the clock is read back through the firmware's own 0x33/shr/rcr loop. Also the parallel form's LSB-first bit order (BANK7@0x5D34), the reset and measured register values, and the tick-clear behaviour. The 4993A four-bit prefix vs suffix is an open question and is not settled here; the read uses the module's documented zero prefix.
+// Both uPD4990A/4993A command forms. The serial form is the one the authentic BIOS uses: `send_serial` replays the exact 0x20 byte stream of its send routine (BANK7@0x5DA2, field held at 7, four opcode bits LSB-first on DATA with a CLK each, then an STB pulse) and the clock is read back through the firmware's own 0x33/shr/rcr loop. Also the parallel form's LSB-first bit order (BANK7@0x5D34), the reset and measured register values, and the tick-clear behaviour. The 4993A extended read clocks the 48 payload bits first and then the four bits 1,0,0,0 (docs/probes/TRS.TXT, whose 52-bit captures end 1000; NP2kai io/upd4990.c:49 `uPD4990.reg[UPD4990_REGLEN - 7] = 0x01;`).
 
 module tb_pc9821_calendar;
 
@@ -86,7 +86,7 @@ module tb_pc9821_calendar;
     end
   endtask
 
-  // The firmware's read loop (BANK7@0x5D3A-0xDD51): each bit is sampled from 0x33 bit 0, a CLK rising edge
+  // The firmware's read loop (BANK7@0x5D3A-0x5D51): each bit is sampled from 0x33 bit 0, a CLK rising edge
   // walks the shift register on, and the byte is assembled with the shr/rcr pair so the first bit out lands
   // in bit 0.
   task read_fields(input integer skip, input [7:0] clk_hi, input [7:0] clk_lo,

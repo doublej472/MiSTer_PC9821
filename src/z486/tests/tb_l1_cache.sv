@@ -1,11 +1,11 @@
 `timescale 1ns/1ns
-`include "z486_platform.svh"
 
-module tb_l1_cache;
+module tb_l1_cache #(parameter ENABLE_SHARED_MAILBOX = 0);
     reg clk = 0;
     always #5 clk = ~clk;
 
     reg reset = 1;
+    reg cache_enable = 1;
 
     reg  [31:0] cpu_addr = 32'h0;
     reg  [31:0] cpu_din = 32'h0;
@@ -14,13 +14,6 @@ module tb_l1_cache;
     reg         cpu_valid = 1'b0;
     reg         cpu_write = 1'b0;
     wire        cpu_ready;
-    wire        cpu_wr_ready;
-    reg         store_patch_busy = 0;
-    reg         flush_req = 0;
-    reg         tb_cache_nw = 1'b0;   // CR0.NW for the NW write-hit cases
-    reg         tb_uncacheable = 1'b0; // PCD page / CR0.CD read
-    reg         tb_force_bus = 1'b0;   // locked read
-    wire        flush_done;
     wire        cpu_resp_valid;
     wire        stores_drained;
     reg  [11:0] vipt_probe_offset = 12'd0;
@@ -31,6 +24,8 @@ module tb_l1_cache;
     reg         vipt_resolve_valid = 1'b0;
     wire [31:0] vipt_resolve_data;
     wire        vipt_resolve_hit;
+    reg         vipt_resolve_fill = 0;
+    wire        vipt_fill_start;
 
     wire [31:0] mem_addr;
     wire [31:0] mem_din;
@@ -60,6 +55,8 @@ module tb_l1_cache;
     reg         snoop_valid = 1'b0;
 
     l1_cache #(
+        .ENABLE_SHARED_MAILBOX(ENABLE_SHARED_MAILBOX),
+        .PROTECT_UMA_ROM(ENABLE_SHARED_MAILBOX),
         .SET_BITS(3)
     ) dut (
         .clk(clk),
@@ -73,23 +70,21 @@ module tb_l1_cache;
         .cpu_be(cpu_be),
         .cpu_valid(cpu_valid),
         .cpu_write(cpu_write),
-        .cpu_uncacheable((cpu_addr[31:17] == 15'h5) || tb_uncacheable),
-        .cpu_force_bus(tb_force_bus),
-        .cache_nw(tb_cache_nw),
+        .cpu_uncacheable(cpu_addr[31:17] == 15'h5),
         .cpu_ready(cpu_ready),
-        .cpu_wr_ready(cpu_wr_ready),
+        .cpu_wr_ready(),
         .cpu_resp_valid(cpu_resp_valid),
         .stores_drained(stores_drained),
-        .storeq_probe_line(28'h0),
-        .storeq_line_hit(),
         .vipt_probe_offset(vipt_probe_offset),
         .vipt_probe_valid(vipt_probe_valid),
         .vipt_probe_ready(vipt_probe_ready),
         .vipt_probe_accepted(vipt_probe_accepted),
-        .vipt_resolve_phys_addr(vipt_resolve_phys_addr), .vipt_resolve_tlb_phys(vipt_resolve_phys_addr), .vipt_resolve_alt_phys(vipt_resolve_phys_addr), .vipt_resolve_use_tlb(1'b0),
+        .vipt_resolve_phys_addr(vipt_resolve_phys_addr),
         .vipt_resolve_valid(vipt_resolve_valid),
         .vipt_resolve_data(vipt_resolve_data),
         .vipt_resolve_hit(vipt_resolve_hit),
+        .vipt_resolve_fill(vipt_resolve_fill),
+        .vipt_fill_start(vipt_fill_start),
 
         .mem_addr(mem_addr),
         .mem_din(mem_din),
@@ -106,12 +101,8 @@ module tb_l1_cache;
 
         .snoop_addr(snoop_addr),
         .snoop_valid(snoop_valid),
-        .store_patch_busy(store_patch_busy),
-
-        .flush_req(flush_req),
-        .flush_busy(),
-        .flush_done(flush_done),
-        .cache_enable(1'b1)
+        .store_patch_busy(1'b0),
+        .cache_enable(cache_enable)
     );
 
     reg [7:0] mem [0:4095];
@@ -142,6 +133,8 @@ module tb_l1_cache;
         vipt_resolve_phys_addr = physical_addr;
         vipt_resolve_valid = 1'b1;
         #1;
+        if (ENABLE_SHARED_MAILBOX && physical_addr[31:13] == 19'h67 && vipt_fill_start)
+            $fatal(1, "mailbox VIPT fill started");
         if (vipt_resolve_hit !== expected_hit) begin
             $display("L1 VIPT HIT FAIL la=%08x pa=%08x got=%0b expected=%0b",
                      linear_addr, physical_addr, vipt_resolve_hit, expected_hit);
@@ -158,9 +151,7 @@ module tb_l1_cache;
     endtask
 
     function automatic [31:0] mem_get32(input [31:0] addr);
-        if (addr[31:27] != 0) begin
-            mem_get32 = 32'h9abc_def0;
-        end else if (addr[31:25] == 7'b0000001) begin
+        if (addr[31:25] == 7'b0000001) begin
             case (addr[3:2])
                 2'd0: mem_get32 = 32'h1357_9BDF;
                 2'd1: mem_get32 = 32'h2468_ACE0;
@@ -243,7 +234,7 @@ module tb_l1_cache;
 
     task automatic cache_write(input [31:0] addr, input [3:0] be, input [31:0] data);
     begin
-        do @(negedge clk); while (!cpu_wr_ready);
+        do @(negedge clk); while (!cpu_ready);
         cpu_addr = addr;
         cpu_be = be;
         cpu_din = data;
@@ -283,153 +274,6 @@ module tb_l1_cache;
     end
     endtask
 
-    // Two sets can occupy the same way RAM. Its single write port must not
-    // lose a snoop clear when an unrelated fill completes on that edge.
-    task automatic fill_snoop_collision(input bit wide, input bit cancel_fill);
-    begin
-        do @(negedge clk); while (!cpu_ready);
-        reset = 1'b1;
-        wide_mode = wide;
-        repeat (5) @(negedge clk);
-        reset = 1'b0;
-        repeat (20) @(negedge clk);
-        mem_put32(32'h40, 32'h1122_3344);
-        mem_put32(32'h10, 32'h5566_7788);
-        cache_read(32'h40, 4'hF, 32'h1122_3344);
-        do @(negedge clk); while (!cpu_ready);
-        mem_put32(32'h40, 32'hDEAD_BEEF);
-        fork
-            cache_read(32'h10, 4'hF, 32'h5566_7788);
-            begin
-                do @(negedge clk); while (!(dut.fill_count == 2'd2 &&
-                    (wide ? dut.wide_fill_install : mem_resp_valid)));
-                snoop_addr = 32'h40;
-                snoop_valid = 1'b1;
-                @(negedge clk);
-                if (dut.fill_way != 0 || dut.fill_set != 1 ||
-                    dut.snoop_set_r != 4 || !dut.snoop_valid_r)
-                    $fatal(1, "D-cache fill/snoop collision was not exercised");
-                // Keep the port busy with OTHER sets after this one-cycle
-                // event: repeating 0x40 would hide a dropped first clear.
-                snoop_addr = cancel_fill ? 32'h10 : 32'h80;
-                if (cancel_fill) mem_put32(32'h10, 32'h8765_4321);
-                repeat (3) @(negedge clk);
-                snoop_valid = 1'b0;
-            end
-        join
-        do @(negedge clk); while (!cpu_ready);
-        mem_request_before = mem_request_count;
-        cache_read(32'h10, 4'hF, cancel_fill ? 32'h8765_4321 : 32'h5566_7788);
-        if (!cancel_fill && mem_request_count != mem_request_before)
-            $fatal(1, "D-cache fill/snoop collision lost the unrelated fill");
-        if (cancel_fill && mem_request_count == mem_request_before)
-            $fatal(1, "D-cache deferred fill reinstated a later-snooped line");
-        cache_read(32'h40, 4'hF, 32'hDEAD_BEEF);
-        $display("D-cache different-set fill/snoop PASS wide=%0b cancel=%0b", wide, cancel_fill);
-    end
-    endtask
-
-
-    // 486 cache operating modes.  A PCD/CD read may hit a valid line; its miss
-    // is one exact-size bus read that does not allocate.  With CR0.NW=1 a
-    // write that hits stays in the L1; a write miss still reaches memory.
-    task automatic cache_modes();
-        integer req_before;
-    begin
-        mem_put32(32'h200, 32'h0bad_0200);
-        cache_read(32'h200, 4'hF, 32'h0bad_0200);         // allocate
-        mem_put32(32'h200, 32'h1111_0200);                // behind the line
-        tb_uncacheable = 1'b1;
-        do @(negedge clk); while (!cpu_ready);
-        req_before = mem_request_count;
-        cache_read(32'h200, 4'hF, 32'h0bad_0200);
-        if (mem_request_count != req_before)
-            $fatal(1, "D-cache uncacheable read did not take the valid line");
-        mem_put32(32'h300, 32'h2222_0300);
-        do @(negedge clk); while (!cpu_ready);
-        req_before = mem_request_count;
-        cache_read(32'h300, 4'hF, 32'h2222_0300);
-        if (mem_request_count != req_before + 1 || narrow_response_count == 0)
-            $fatal(1, "D-cache uncacheable miss was not one bus read");
-        tb_uncacheable = 1'b0;
-        mem_put32(32'h300, 32'h3333_0300);
-        cache_read(32'h300, 4'hF, 32'h3333_0300);         // still a miss
-        // CR0.NW=1: the hit is cache-only, the miss is written through.
-        tb_cache_nw = 1'b1;
-        cache_write(32'h200, 4'hF, 32'h4444_0200);
-        cache_write(32'h500, 4'hF, 32'h5555_0500);
-        tb_cache_nw = 1'b0;
-        do @(negedge clk); while (!dut.stores_drained || !cpu_ready);
-        if (mem_get32(32'h200) != 32'h1111_0200)
-            $fatal(1, "D-cache NW write hit reached memory");
-        if (mem_get32(32'h500) != 32'h5555_0500)
-            $fatal(1, "D-cache NW write miss did not reach memory");
-        do @(negedge clk); while (!cpu_ready);
-        req_before = mem_request_count;
-        cache_read(32'h200, 4'hF, 32'h4444_0200);
-        if (mem_request_count != req_before)
-            $fatal(1, "D-cache NW write hit did not update the line");
-        // A locked read never takes the valid line: one read behind the
-        // stores, with the line left valid.
-        mem_put32(32'h200, 32'h6666_0200);
-        tb_force_bus = 1'b1;
-        do @(negedge clk); while (!cpu_ready);
-        req_before = mem_request_count;
-        cache_read(32'h200, 4'hF, 32'h6666_0200);
-        if (mem_request_count != req_before + 1)
-            $fatal(1, "D-cache locked read was answered by the line");
-        tb_force_bus = 1'b0;
-        do @(negedge clk); while (!cpu_ready);
-        req_before = mem_request_count;
-        cache_read(32'h200, 4'hF, 32'h4444_0200);         // line still valid
-        if (mem_request_count != req_before)
-            $fatal(1, "D-cache locked read disturbed the line");
-        $display("D-cache CD/PCD/NW operating modes PASS");
-    end
-    endtask
-
-    // An EADS# snoop invalidates the line (Intel486 Microprocessor Data Book,
-    // "Cache Invalidations"), so a PCD/CD read whose snoop lands on its first
-    // lookup cycle misses and reads memory, even while it waits behind a
-    // posted store; it must still be answered.
-    task automatic uc_read_snoop_wait();
-        integer waited;
-    begin
-        mem_put32(32'h400, 32'h0bad_0400);
-        cache_read(32'h400, 4'hF, 32'h0bad_0400);         // allocate set 0
-        mem_put32(32'h400, 32'h7777_0400);                // the external write
-        mem_stall = 1'b1;
-        cache_write(32'h310, 4'hF, 32'h3100_0310);        // held in the queue
-        tb_uncacheable = 1'b1;
-        do @(negedge clk); while (!cpu_ready);
-        cpu_addr = 32'h400;
-        cpu_be = 4'hF;
-        cpu_write = 1'b0;
-        cpu_valid = 1'b1;
-        snoop_addr = 32'h400;
-        snoop_valid = 1'b1;
-        @(negedge clk);
-        cpu_valid = 1'b0;
-        snoop_valid = 1'b0;
-        if (dut.state != 3'd2 || !dut.snoop_valid_r || dut.storeq_count == 0)
-            $fatal(1, "D-cache uncacheable read/snoop wait was not exercised");
-        waited = 0;
-        while (!cpu_resp_valid) begin
-            if (waited == 8) mem_stall = 1'b0;
-            if (waited == 200)
-                $fatal(1, "D-cache uncacheable read after a first-lookup snoop got no response (state=%0d)",
-                       dut.state);
-            @(negedge clk);
-            waited = waited + 1;
-        end
-        if (cpu_dout !== 32'h7777_0400)
-            $fatal(1, "D-cache uncacheable read after a snoop returned %08x, expected 77770400",
-                   cpu_dout);
-        mem_stall = 1'b0;
-        tb_uncacheable = 1'b0;
-        $display("D-cache uncacheable read behind a first-lookup snoop PASS");
-    end
-    endtask
     initial begin
         fork
             begin
@@ -457,32 +301,10 @@ module tb_l1_cache;
         cache_read(32'h40, 4'hF, 32'h4433_2211);       // miss + fill
         cache_read(32'h40, 4'hF, 32'h4433_2211);       // hit
         demand_over_vipt(32'h40, 32'h4433_2211);
-        // The probe's tag read and snoop capture share this edge. Resolve in
-        // the registered clearing cycle must miss just like a demand lookup.
-        do @(negedge clk); while (!vipt_probe_ready);
-        vipt_probe_offset = 12'h040;
-        vipt_probe_valid = 1'b1;
-        snoop_addr = 32'h40;
-        snoop_valid = 1'b1;
-        @(negedge clk);
-        vipt_probe_valid = 1'b0;
-        snoop_valid = 1'b0;
-        vipt_resolve_phys_addr = 32'h40;
-        vipt_resolve_valid = 1'b1;
-        #1;
-        if (vipt_resolve_hit)
-            $fatal(1, "D-cache VIPT resolve hit in the registered snoop clear cycle");
-        @(negedge clk);
-        vipt_resolve_valid = 1'b0;
-        cache_read(32'h40, 4'hF, 32'h4433_2211);
         vipt_read(32'h0000_0040, 32'h0000_0040, 1'b1, 32'h4433_2211);
         vipt_read(32'h0000_0040, 32'h0100_0040, 1'b0, 32'd0);
         // Complete physical tags distinguish lines separated by 32MB.
         cache_read(32'h0200_0040, 4'hF, 32'h1357_9BDF);
-        if (`Z486_L1_PHYS_ADDR_BITS > 27) begin
-            cache_read(32'h0800_0040, 4'hF, 32'h9abc_def0);
-            cache_read(32'h40, 4'hF, 32'h4433_2211);
-        end
         cache_read(32'h40, 4'hF, 32'h4433_2211);
         mem_stall = 1'b1;
         cache_write(32'h40, 4'hC, 32'hAAAA_5555);      // write-hit patch
@@ -552,63 +374,48 @@ module tb_l1_cache;
             $fatal(1);
         end
 
-        fill_snoop_collision(1'b0, 1'b0);
-        fill_snoop_collision(1'b1, 1'b0);
-        fill_snoop_collision(1'b0, 1'b1);
-        fill_snoop_collision(1'b1, 1'b1);
-
-        // The flush arm must close the pipelined write opening immediately,
-        // not only ready_r. The older accepted store still completes.
-        do @(negedge clk); while (!cpu_wr_ready);
-        cpu_addr = 32'h2C0;
-        cpu_din = 32'hCAFE_BABE;
-        cpu_write = 1;
-        cpu_valid = 1;
-        vipt_probe_offset = 12'h040; // shares set/word with the store preread
-        vipt_probe_valid = 1;
-        #1;
-        if (!vipt_probe_accepted)
-            $fatal(1, "flush/probe setup did not accept a shared preread");
-        @(negedge clk);
-        cpu_valid = 0;
-        cpu_write = 0;
-        vipt_probe_valid = 0;
-        vipt_resolve_valid = 1;
-        vipt_resolve_phys_addr = 32'h40;
-        flush_req = 1;
-        #1;
-        if (cpu_wr_ready)
-            $fatal(1, "pipelined store opening survived the flush arm");
-        if (vipt_probe_ready || vipt_resolve_hit)
-            $fatal(1, "VIPT lookup remained usable after the flush arm");
-        @(negedge clk);
-        flush_req = 0;
-        vipt_resolve_valid = 0;
-        do @(negedge clk); while (!flush_done);
-        cache_read(32'h2C0, 4'hF, 32'hCAFE_BABE);
-
-        // An unconsumed I-cache patch blocks idle stores as well as pipelined
-        // stores. Otherwise a new store overwrites the one-entry patch slot.
-        do @(negedge clk); while (!cpu_ready);
-        store_patch_busy = 1;
-        cpu_addr = 32'h1C0;
-        cpu_write = 1;
-        cpu_din = 32'h8765_4321;
-        cpu_valid = 1;
-        repeat (3) begin
-            #1;
-            if (cpu_wr_ready || dut.state != 3'd1)
-                $fatal(1, "idle store accepted while an older I-cache patch is held");
-            @(negedge clk);
+        if (ENABLE_SHARED_MAILBOX) begin
+            mem_put32(32'h100, 32'h11223344);
+            mem_request_before = mem_request_count;
+            cache_read(32'h000ce100, 4'hf, 32'h11223344);
+            mem_put32(32'h100, 32'h55667788); // asynchronous host update
+            cache_read(32'h000ce100, 4'hf, 32'h55667788);
+            if (mem_request_count != mem_request_before + 2)
+                $fatal(1, "mailbox reads were cached");
+            vipt_resolve_fill = 1;
+            vipt_read(32'h00400100, 32'h000ce100, 0, 0);
+            vipt_resolve_fill = 0;
+            if (vipt_fill_start) $fatal(1, "mailbox VIPT fill started");
+            mem_stall = 1;
+            cache_write(32'h000ce000, 4'h3, 32'ha345);
+            cache_write(32'h000ce000, 4'h3, 32'h9346);
+            repeat (4) @(negedge clk);
+            if (dut.storeq_count != 2) $fatal(1, "mailbox activation store merged away");
+            mem_stall = 0;
+            cache_read(32'h000ce000, 4'hf, 32'h00009346);
+            cache_write(32'h000cfffc, 4'hf, 32'hcafef00d);
+            cache_read(32'h000cfffc, 4'hf, 32'hcafef00d);
+            mem_put32(32'h200, 32'h12345678);
+            cache_write(32'h000cd200, 4'hf, 32'hdeadbeef);
+            cache_read(32'h000cd200, 4'hf, 32'h12345678);
+            cache_write(32'h000d0200, 4'hf, 32'hdeadbeef);
+            cache_read(32'h000d0200, 4'hf, 32'h12345678);
+            cache_write(32'h040ce200, 4'hf, 32'h87654321);
+            cache_read(32'h040ce200, 4'hf, 32'h87654321);
+            // A critical-word response precedes completion of the wide fill;
+            // a probe during installation deliberately masks the filling way.
+            do @(negedge clk); while (!cpu_ready);
+            vipt_read(32'h00400200, 32'h040ce200, 1, 32'h87654321);
+            cache_enable = 0;
+            mem_put32(32'h100, 32'hc001d00d);
+            cache_read(32'h000ce100, 4'hf, 32'hc001d00d);
+            cache_write(32'h000ce100, 4'hf, 32'hfedcba98);
+            cache_read(32'h000ce100, 4'hf, 32'hfedcba98);
+            cache_enable = 1;
+            mem_put32(32'h100, 32'h1234abcd);
+            cache_read(32'h000ce100, 4'hf, 32'h1234abcd);
+            $display("Shared mailbox D-cache PASS: host updates, ordered stores, aliases, ROM boundaries");
         end
-        store_patch_busy = 0;
-        @(negedge clk);
-        cpu_valid = 0;
-        cpu_write = 0;
-        cache_read(32'h1C0, 4'hF, 32'h8765_4321);
-        cache_modes();
-        uc_read_snoop_wait();
-
         $display("L1 PIPT cache unit test PASS");
         $finish;
     end

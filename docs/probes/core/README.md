@@ -1,64 +1,212 @@
 # Core-side probe captures
 
-These are the CORE's half of a same-binary comparison: the same DOS probe programs whose real-Xe10
-captures sit one directory up, run on this core on a MiSTer. They are evidence of what
-the core did, never of what the hardware does.
+The core's half of each same-binary comparison: the DOS probes whose real-Xe10 captures sit
+[one folder up](../README.md), run on this core on a MiSTer. They show what one build did, never what the
+hardware does.
 
-| file | probe | build | its machine counterpart |
-|---|---|---|---|
-| `EGCP-core.TXT` | `tools/hwprobe/egcplane` | an 80 MHz core build with the plane-PARALLEL EGC | `docs/probes/EGCP.TXT` |
-| `RWIPE-CORE-rc-27591f01-s4-FAST.TXT` | the `rwipe` kit image itself (`tools/hwprobe/rwipe/mkrwipe.py`, image sha256 2cc22029), one boot end to end on a DE10-Nano card, OSD CPU Speed Full, I/O timing Fast; decode with `rwipe_decode.py` | rc 27591f01 seed 4 (`base`, RBF sha256 73d7e5f2), before the GVRAM Xe10 store table | `docs/probes/RWIPE-XE10.TXT` |
-| `RWIPE-CORE-grcgxe10-958b12b4-s4-XE10.TXT`, `-FAST.TXT` | the same kit image and card, OSD CPU Speed Full, I/O timing Xe10 (status[79] = 1) and Fast | lane grcgxe10 958b12b4 seed 4 (`base`, RBF sha256 75f54304), the first build with the GVRAM Xe10 store table | `docs/probes/RWIPE-XE10.TXT` |
-| `RWOP-CORE-grcgxe10-958b12b4-s4-XE10.TXT`, `-FAST.TXT` | the `rwipe` kit with `/P` (the OP.COM rows: S00 `OP0` right after the boot, S05 `BOOTP` the game's shell through OP.COM's music stop, S12/S13 `OP1`/`OP2`), one boot end to end, OSD CPU Speed Full, I/O timing Xe10 (status[79] = 1, image sha256 2012de64, with S00) and Fast (the same kit before S00 was added: S01-S13 only); decode with `rwipe_decode.py --events`. On the core the empty floppy drives (DA/UA 90h/91h) OP.COM's CHDIR loop touches answer INT 1Bh AH=07h in 11 ms in OP0, OP2 and the BOOTP rows of two shorter kits that reach it sooner after the boot (the threshold is not measured), and in 1385 + 698 ms in BOOTP and OP1, so the voice row reads complete here but cut (1.83 s) in a kit that runs BOOTP soon after the boot | lane grcgxe10 958b12b4 seed 4 (`base`, RBF sha256 75f54304) | `docs/probes/RWIPE-XE10.TXT` (no OP.COM rows yet) |
-| `GFX2-core.TXT` | `tools/hwprobe/gfxbenc2` | the same build | `docs/probes/GFX2.TXT` |
-| `XAUTO2-CORE-RAST2-fbd1d1a7-s10.TXT` | `tools/hwprobe/xe10t` (`XE10L /RAST2`, sha 85cdd487), the automated kit's core run | fbd1d1a7 seed 10 | `docs/probes/XAUTO2-XE10-RAST2.TXT` |
-| `XAUTO2-CORE-RAST2-rc-ccfd6d047-s1.TXT`, `XAUTO2-CORE-GDCM-rc-ccfd6d047-s1.TXT` | `tools/hwprobe/xe10t` (`XE10L /RAST2` and `/GDCM`, sha 85cdd487), the automated kit (`mkauto.py --only RAST2,GDCM,FDWPREP,FDW`) on a MiSTer Pi card, OSD I/O timing Xe10 | pc9821 ccfd6d047 seed 1 (`base`, RBF sha256 f99e2b25) | `docs/probes/XAUTO2-XE10-RAST2.TXT`, `docs/probes/XAUTO2-XE10-GDCM.TXT` |
-| `XAUTO2-CORE-FDWPREP-rc-ccfd6d047-s1.TXT`, `XAUTO2-CORE-FDW-rc-ccfd6d047-s1.TXT` | the same kit run: FDWRITE of `SCRATCH.FDW` onto the `mkscratch.py --d88` scratch disk in drive 1, then `XE10N /FDW` (sha af8ac48f, the Xe10 kit's binary) | the same build | `docs/probes/XAUTO2-XE10-FDWPREP.TXT`, `docs/probes/XAUTO2-XE10-FDW.TXT` |
-| `XE10T-CORE-rc6-s3-OPNA2.TXT` | `tools/hwprobe/xe10t` (`XE10T /OPNA2`, sha 7006c6b05fe52c18) | rc6 seed 3 (`base`, sha256 8a031cc1) | `docs/probes/XE10T-XE10-OPNA2.TXT` |
-| `XE10T-CORE-opnasafe-OPNA2.TXT`, `-run2.TXT` | the same binary, run twice | lane/opna-5f 39186eaf (the OPNA BUSY safeguards), fit run opnasafe-20261101-175407 seed 4 (`base`, sha256 6d89a1b7) | `docs/probes/XE10T-XE10-OPNA2.TXT` |
-| `XE10T-CORE-rc6-s3-OPNA3.TXT`, `-run2.TXT`, `-LISTEN.TXT`, `-LISTEN-run2.TXT` | `tools/hwprobe/xe10t` (`XE10T /OPNA3`, `/OPNA3 /LISTEN`, sha 7d3ce94765637084) | rc6 seed 3 (`base`, sha256 8a031cc1) | `docs/probes/XE10T-XE10-OPNA3.TXT`, `XE10T-XE10-OPNA3-LISTEN.TXT` |
-| `XE10T-CORE-rc6-s3-OPNA3-run3.TXT`, `-SWEEP.TXT`, `-SWEEP2.TXT` | the same section from the `/SWEEP` binary (sha 1c721ef1de268c80): `/OPNA3`, `/OPNA3 /SWEEP`, `/OPNA3 /SWEEP /STEP 7 /TO 10` (the machine's rerun was `/STEP 1 /TO 10`); predates the select-spacing fix, like its machine counterparts | the same build | `docs/probes/XE10T-XE10-OPNA3-SWEEP.TXT`, `-SWEEP2.TXT` |
-| `XE10T-CORE-rc6-s3-AUDIT2.TXT`, `-AUDIT2-run2.TXT` | `tools/hwprobe/xe10t` (`XE10T /AUDIT`, sha cfc2bece6a16bef0, the machine's binary) | rc6 seed 3 (`base`, sha256 8a031cc1) | `docs/probes/XE10T-XE10-AUDIT.TXT` |
-| `YM29-CORE-rc-1a0b94ba-s4.TXT` | `tools/hwprobe/ym29` (`YM29`, sha256 b642f585, the machine's binary) | rc-1a0b94ba seed 4 (`base`, RBF sha256 6ca239bc), a build that took the closed 0x29 writes and gated timer A on bit 0: Timer A interrupts at 0x29 = 1F/03 and not at 02/00 (flag still set), verdict GATES | `docs/probes/YM29-XE10.TXT` |
-| `KIT2-CORE-KIT-FD0.TXT`, `-IDE2.TXT`, `-P6C.TXT`, `-RSTDTR.TXT`, `-SM2.TXT`, `-BOOTLOG.TXT`, `-CG2-USERCG.TXT` | the kit-2 image itself (`tools/hwprobe/xe10kit2/mkkit2.py`, image sha256 939d3a10) run end to end on a DE10-Nano card (rc-e6db0f05 seed 3, OSD CPU Speed Full): `XE10CFG /FD`, `/IDE2`, `/6C`, `/CG`, `RSTDTR`, `SELFMOD /2`, STAMP's boot log; `-CG2-USERCG` is `/CG`'s output with the CGXRAW rows and every non-user-CG CGS/CGW/CGP/CGREP/CGWORD row removed (font data); decode with `xe10cfg_decode.py`, `rstdtr_decode.py`, `selfmod_decode.py`, `stamp_decode.py` |
-| `KIT2-CORE-SM-CPU33.TXT`, `KIT2-CORE-SM2-CPU33.TXT` | `SELFMOD` and `SELFMOD /2` (SELFMOD.COM sha256 6cddeb0b) on a MiSTer Pi card with OSD CPU Speed 33 MHz (a temporary PC9821.CFG, restored): the v1 rows are identical to `KIT1-CORE-rc-e6db0f05-s3-SM.TXT` (Full) |
-| `KIT2-CORE-SPEED.TXT` | `tools/hwprobe/speed` (`SPEED > SPEED.TXT`, SPEED.COM sha256 812555b0, 27424 bytes: the gate's Dhrystone objects at 10000/100000 iterations + timing loops against the ARTIC), a MiSTer Pi card, rc-e6db0f05 seed 3, OSD CPU Speed Full; decode with `speed_decode.py` (two captures: core vs machine) |
-| `IOT-CORE-FAST-SPEED.TXT`, `IOT-CORE-XE10-SPEED.TXT` | the same SPEED.COM (812555b0), a MiSTer Pi card, the io-timing-osd lane's build (pc9821 lane commit 1d91dddf, seed 3), OSD I/O timing `Fast` (status[79] = 0) and `Xe10` (status[79] = 1), CPU Speed Full; `speed_decode.py docs/probes/KIT2-XE10-SPEED.TXT <capture>` |
-| `IOT-CORE-FAST-XE10T-IO.TXT`, `IOT-CORE-XE10-XE10T-IO.TXT` | `tools/hwprobe/xe10t` `XE10T /IO` (built at the lane's tree, 45520 bytes; a later build than the machine's `XE10T-XE10.TXT`, same /IO rows), the same card, build and two I/O timing settings; `xe10t_decode.py docs/probes/XE10T-XE10.TXT <capture> --force` |
-| `KIT2-CORE-OPNA4.TXT`, `KIT2-CORE-AUDIT2.TXT` | `tools/hwprobe/xe10t` built as XE10U (`XE10U /OPNA4 /O OPNA4.TXT`, `XE10U /AUDIT2 /O AUDIT2.TXT`, XE10U.COM sha256 eae9fa39, 35020 bytes), a MiSTer Pi card, rc-e6db0f05 seed 3; decode with `xe10t_decode.py` |
-| `KIT2-CORE-RISKY-43F.TXT`, `-989.TXT`, `-461.TXT`, `-43B.TXT` | `tools/hwprobe/risky` (`RISKY /43F|/989|/461|/43B /O <file>`, RISKY.COM sha256 f888e000, 4304 bytes), one item per boot; decode with `risky_decode.py` | rc-e6db0f05 seed 3 (`base`, RBF sha256 e2f22c41), on the MiSTer Pi card | the kit-2 Xe10 run (`docs/probes/KIT2-XE10-RISKY-*`, when captured) |
-| `KIT2-CORE-TXTMODE.TXT` | `tools/hwprobe/txtmode` (`TXTMODE /D > TXTD.TXT` after CLS, TXTMODE.COM sha256 90a92828, 4026 bytes: the pitch steps P1-P7, S3-S7 with PITCH 80, the SSL sweep W1-W9, a large-label card before each); decode with `txtmode_decode.py` | the same core and card | the kit-2 Xe10 film and log (todo item 128) |
-| `XE10V-CORE-rc-c03da744-s3-FAST-MISAL1.TXT`, `-MISAL2.TXT`, `-SELF.TXT`; `XE10V-CORE-rc-c03da744-s3-XE10-MISAL1.TXT`, `-MISAL2.TXT`, `-SELF.TXT` | the MISAL kit image itself (`tools/hwprobe/xe10t/mkmisal.py --runs 2 --selftest`, image sha256 6822c3b4; XE10V.COM sha de9c34e8517846e5, 38200 bytes): one boot end to end on a DE10-Nano card, `XE10V /SELFTEST`, then `XE10V /MISAL` twice, OSD CPU Speed Full, I/O timing Fast (status[79] = 0) and Xe10 (status[79] = 1); decode with `xe10t_decode.py` (its MISAL lines). In Xe10 the rows read the core's own store table back (RMW 259.5 ns off and in the blank, 303.6 on the active lines; W1 = W0 and W3 = 2 x W0 in every mode), so the raster sync and the tags are proven; run 1 and run 2 agree within 0.4 % | rc c03da744 seed 3 (`base`, RBF sha256 12171e25) | the MISAL kit's Xe10 run (`docs/probes/XE10V-XE10-MISAL*.TXT`, when captured) |
-| `XE10W-CORE-rc-c03da744-s3-FAST-MIS2RUN1.TXT`, `-MIS2RUN2.TXT`, `-SELF.TXT`; `XE10W-CORE-rc-c03da744-s3-XE10-MIS2RUN1.TXT`, `-MIS2RUN2.TXT`, `-SELF.TXT` | the MISAL2 kit image itself (`tools/hwprobe/xe10t/mkmisal.py --kit misal2 --runs 2 --selftest`, image sha256 e3ff36f2; XE10W.COM sha c35abe4437625641, 43632 bytes): one boot end to end on a MiSTer Pi card, `XE10W /SELFTEST`, then `XE10W /MISAL2` twice, OSD CPU Speed Full, I/O timing Fast (status[79] = 0) and Xe10 (status[79] = 1); decode with `xe10t_decode.py` (its MISAL2 lines). Every RESTORE OK, sync_to=0 | rc c03da744 seed 3 (`base`, RBF sha256 12171e25) | the MISAL2 kit's Xe10 run (`docs/probes/XE10W-XE10-*.TXT`, when captured) |
-| `RWIPE-CORE-grcgmis-2a8b78b5-s2-XE10.TXT` | the `rwipe` kit image (sha256 2cc22029) one boot end to end on a DE10-Nano card, OSD CPU Speed Full, I/O timing Xe10 (status[79] = 1); decode with `rwipe_decode.py --compare docs/probes/RWIPE-XE10.TXT`: wipe 363.8 ms (machine 332.7), fill 1.208 ms/step (1.198), rows 2.477 (2.171) | lane grcg-misalign 2a8b78b5 seed 2 (`base`, RBF sha256 09a3cba7), the Xe10 store table priced by width and raster (XE10V /MISAL) | `docs/probes/RWIPE-XE10.TXT` |
-| `XE10V-CORE-grcgmis-2a8b78b5-s2-XE10-MISAL1.TXT`, `-MISAL2.TXT` | the MISAL kit image (sha256 6822c3b4, XE10V sha de9c34e8517846e5) one boot end to end on the same card and build, I/O timing Xe10: every fixed-offset row and every RMW and plain string row within 3.4 % of `docs/probes/XE10V-XE10-MISAL1.TXT`/`-MISAL2.TXT` (plain two-word rows against the machine's upper mode); the TDW odd-DI string rows 7-9 % under the machine's | the same build | `docs/probes/XE10V-XE10-MISAL1.TXT`, `-MISAL2.TXT` |
-| `RWIPE-CORE-grcgrd-d6722e67-s3-XE10.TXT` | the `rwipe` kit image (sha256 2cc22029) one boot end to end on a DE10-Nano card, OSD CPU Speed Full, I/O timing Xe10: wipe 363.8 ms (machine 332.7), fill 1.208 ms/step (1.198), rows 2.480 (2.171), as with the store-only table: the wipe reads no GVRAM and no text RAM | lane grcg-misalign d6722e67 seed 3 (`base`, RBF sha256 a97dd589), the Xe10 table with the GVRAM reads and the text RAM | `docs/probes/RWIPE-XE10.TXT` |
-| `XE10W-CORE-grcgrd-d6722e67-s3-XE10-MIS2RUN1.TXT`, `-MIS2RUN2.TXT` | the MISAL2 kit image (sha256 e3ff36f2, XE10W sha c35abe4437625641) one boot end to end on the same card and build, I/O timing Xe10: the GVRAM, TCR and text RAM read and store rows within 6 % of `docs/probes/XE10W-XE10-MIS2RUN1.TXT` (the two-word text store against the machine's upper mode); `rep movsw` GVRAM to RAM 9-17 % under the machine's (the CPU side) | the same build | `docs/probes/XE10W-XE10-MIS2RUN1.TXT` |
-| `XE10X-CORE-h6-85942c3c-s3-XE10-RDLAT1.TXT`, `-RDLAT2.TXT`, `-SELF.TXT`; `XE10X-CORE-h6-85942c3c-s3-FAST-RDLAT1.TXT`, `-RDLAT2.TXT`, `-SELF.TXT` | the RDLAT kit image (`tools/hwprobe/xe10t/mkmisal.py --kit rdlat --runs 2 --selftest`, image sha256 4f432d06; XE10X.COM sha 397e0d470e5dcc91, 45868 bytes) one boot end to end on a DE10-Nano card, `XE10X /SELFTEST`, then `XE10X /RDLAT` twice, OSD CPU Speed Full, I/O timing Xe10 (status[79] = 1) and Fast (0); decode with `xe10t_decode.py` (its RDLAT lines). All three modes set (RASTER_24 5444.5, RASTER_31 4384.4, RASTER_48 5126.5 ticks/frame), every RESTORE OK, sync_to=0, the two runs within 1 % at nop 0 (PEGC stores excepted). Xe10: GVRAM, TCR and text-RAM reads RATE-shaped (hidden_frac 0.63-0.80: the work between reads hides in the period); PEGC packed reads LATENCY; the active-line penalty the same in the 24, 31 and 48 modes. Fast: GVRAM and TCR reads RATE (478 ns period), text-RAM and PEGC reads LATENCY, no raster penalty | h6 85942c3c seed 3 (`base`, RBF sha256 86fd4162) | `docs/probes/XE10X-XE10-RDLAT*.TXT`, when captured |
-| `XE10X-CORE-xt-3ffc7854-s2-XE10-RDLAT1.TXT`, `-RDLAT2.TXT`, `-SELF.TXT`; `XE10X-CORE-xt-3ffc7854-s2-FAST-RDLAT1.TXT`, `-RDLAT2.TXT`, `-SELF.TXT` | the RDLAT kit image (sha256 4f432d06; XE10X.COM sha 397e0d470e5dcc91) one boot end to end on a DE10-Nano card, OSD CPU Speed Full, I/O timing Xe10 and Fast, on the generated Xe10 class table (`tools/xe10_classes.csv`). Xe10: every one of the 86 RDLAT rows the machine's shape (GVRAM, TCR, text and PEGC reads LATENCY, hidden_frac <= 0.09; every store RATE); read k0 within 2.3 % of `docs/probes/XE10X-XE10-RDLAT1.TXT` in every mode, stores within 6 % (PEGC stores within 12 %, 31A 25 %: the core prices the 31 kHz 256-colour state from the 640x480 row); k64 4-11 % over (the core CPU's nop, item 160). Fast: within 6 % of the h6 Fast capture row for row | xt 3ffc7854 seed 2 (`base`, RBF sha256 af88a894) | `docs/probes/XE10X-XE10-RDLAT*.TXT` |
-| `XE10Y-CORE-xt-3409ab24-s3-XE10-SELF.TXT`, `-K3M.TXT`, `-PKAB.TXT`, `-CELLS.TXT`, `-REP.TXT`; `XE10CG3-CORE-xt-3409ab24-s3-XE10-CG.TXT`; `XE10W-CORE-xt-3409ab24-s3-XE10-KIT3-MIS2.TXT`, `XE10X-CORE-xt-3409ab24-s3-XE10-KIT3-RDLAT.TXT` | the kit-3 image (`tools/hwprobe/xe10kit3/mkkit3.py`, image sha256 51bc2b8e; XE10Y.COM sha 20f35dcd2f7fb72b, XE10CG3.COM sha256 635b9e83) one boot end to end on a DE10-Nano card, 699 s, OSD CPU Speed Full, I/O timing Xe10, no RESTORE FAIL, no TIMEOUT. /PKAB: every PKW row at the A place 186-191 ns in both sequences, every factor row and the drain pass (the table's 182.8, from the machine's RDLAT row); 153 ns in the blank; the L1 off 309 ns (net 193 against 160: the uncached loop shares the bus), main memory 53.8 -> 400.5 ns with it off; GVRAM and PEGC reads not cached. /K3M: PIT one-byte writes KEEP the other byte (NP2kai zeroes it), IDIV B0F8h/1Eh AX = F880, 0xE0000 a plane in 16 colours, IDENTIFY DEVICE leaves SC/SN/CL/CH as loaded (5A A5 3C C3), IDENTIFY PACKET on the disk aborts (st 41 er 04), the GDC blank 0.24 of a line. /CELLS: the `X APER` row reads neither side's word through the other, because these rows set 0x043B bit 2, which puts plain RAM at 0xF00000 on the core as on the Xe10 (`docs/probes/KIT2-XE10-RISKY-43B.TXT`); with 0x043B as found the core's aperture is the packed bank 0 (`-RUN3-APER2.TXT`). /REP 2: 1038 rows, none spread past 3 % | xt 3409ab24 seed 3 (`base`, RBF sha256 36cead97) | none yet (kit 3 goes to the Xe10); the XE10W/XE10X rows: `docs/probes/XE10W-XE10-MIS2RUN*.TXT`, `docs/probes/XE10X-XE10-RDLAT*.TXT` |
-| `XE10Y-CORE-xt-3409ab24-s3-XE10-RUN2-PKAB_AB.TXT`, `-PKAB_D.TXT`, `-PKAB_N.TXT`, `-CELLS.TXT`, `-APER.TXT`, `-REP.TXT`, `-K3M2.TXT`, `-SELF2.TXT` | kit 3's second image (`tools/hwprobe/xe10kit3/mkkit3.py --run 2`, image sha256 42d59eb6; XE10Y.COM sha 1ae8793520ce4dc9, which writes, commits and flushes DOS's buffers after every row and before every case) one boot end to end on a DE10-Nano card, 754 s, OSD CPU Speed Full, I/O timing Xe10; every step ran, no RESTORE FAIL, no TIMEOUT. The XE10W, XE10X and XE10CG3 steps are the same binaries as the first image's (not recommitted). The figures repeat the first image's run (PKW 189 ns at the A place in both sequences; the aperture read-back as before); `/K3M` reads channel 0's as-found read-back status 30 and puts it back | xt 3409ab24 seed 3 (`base`, RBF sha256 36cead97) | `docs/probes/XE10Y-XE10-SELF.TXT`, `-K3M.TXT` (the first image; the second goes to the Xe10) |
-| `XE10Y-CORE-xt-3409ab24-s3-XE10-RUN3-APER2.TXT`, `-KATA.TXT`, `-SELF3.TXT` | kit 3's third image (`mkkit3.py --run 3`, XE10Y.COM sha 191148e5551f8546) on the same card and core: the aperture with 0x043B left as found (`X APER`: 0xF00000 and 0xA8000 are one store, PAR 228 ns, PAW 77 ns), and `/K3M /ATA` (IDENTIFY, IDENTIFY PACKET, INITIALIZE DEVICE PARAMETERS 8 heads 17 sectors from words 55/56, IDENTIFY again: words 54-56 600/8/17 both times), then the next program loaded from the disk | xt 3409ab24 seed 3 | the third image goes to the Xe10 |
-| `XE10W-CORE-xt-3ffc7854-s2-XE10-MIS2RUN1.TXT`, `-MIS2RUN2.TXT`, `-SELF.TXT`; `XE10W-CORE-xt-3ffc7854-s2-FAST-MIS2RUN1.TXT`, `-MIS2RUN2.TXT`, `-SELF.TXT` | the MISAL2 kit image (`mkmisal.py --kit misal2 --runs 2 --selftest` on the RDLAT image, sha256 dcc3daf4; XE10W.COM sha c35abe4437625641) one boot end to end on the same card and build, I/O timing Xe10 and Fast. Xe10: the GVRAM, TCR, text and PEGC packed read rows within 2.5 % of `docs/probes/XE10W-XE10-MIS2RUN1.TXT` (PEGC reads 0.29-0.35 x before, 0.98-1.02 x now); 108 graphics/text/PEGC rows mean 4.8 % off (17.3 % on grcgrd-d6722e67); `rep movsw` GVRAM to RAM 13-20 % under; the PEGC stores 9-33 % over (the table's rows are XE10X /RDLAT's, which read 182.8 on a graphics line where /MISAL2 reads 145.4); the lower mode of the bimodal two-word text store (XCW_1_V / XAW_1_O) 43 % over | xt 3ffc7854 seed 2 (`base`, RBF sha256 af88a894) | `docs/probes/XE10W-XE10-MIS2RUN*.TXT` |
-| `XE10T-FDC2-CORE-A.TXT`, `-B.TXT`, `-C.TXT`, `-M640.TXT` | `tools/hwprobe/xe10t` (`XE10T /FDC2 /O FDC2A.TXT` with a 1.2 MB 2HD image in drive 1, `/O FDC2B.TXT` with both drives empty, `/O FDC2C.TXT` with the image in drive 2, `/FDC2 /M640 /O FDC2M.TXT` at Floppy mode 640K with the image in drive 1; sha 5c94f34129e02155, size 45520; images mounted at the DOS prompt) | rc-e6db0f05 seed 3 (`base`, RBF sha256 e2f22c41) | `docs/probes/XE10T-XE10-FDC2A.TXT`, `-FDC2B.TXT`, `-FDC2C.TXT` (no 640K run on the machine) |
-| `XE10T-CORE-rc6-s3-AUDIT.TXT`, `-AUDIT-run2.TXT` | the same section from an earlier binary (sha ce12fad782f5007a, at cee7f91e): its PIT and DMA rows did not load a known count or address, so those four rows reach no verdict; every other row reaches the later binary's verdict | the same build | (none: the machine ran only cfc2bece) |
-| `KIT1-CORE-rc-e6db0f05-s3-*.TXT` (CG0, CGR1, CGCHK, CFG0, CFGWR, IDE1, CGWR, W4A0, SM, YM29, OPNA, PEGCRD; from the automated kit run: BOOTLOG (STAMP, `stamp_decode.py`), CGSW, FDW (FDWRITE of BLANK12.FDW), GDCFIG.BIN (GVDUMP after GDCFIG, `gvdump_decode.py`)) | the 2026-11 kit-1 binaries (`tools/hwprobe/xe10kit1/mkkit1.py`): XE10CFG sha256 0cfc8bf1 (default, `/CG`, `/WR`, `/IDE`, `/CGWR`, `/W4A0`), SELFMOD e67c71df, YM29 v3 980aef0a, OPNAPRO 3098bde8 (STATUS3), PEGCRD 8f7cabaa (ALIAS16); decode with each probe's `_decode.py` | rc-e6db0f05 seed 3 (`base`, RBF sha256 e2f22c41), on the MiSTer Pi card from the kit's own CF image (one step per boot, `RBOOT /Y` between: CGR1 and CGCHK are warm boots, not the RESET button) | `docs/probes/KIT1-XE10-*` (the CG files there as `-USERCG.TXT`). The CG0, CGR1, CGSW and CGCHK files here have the raw glyph lines of codes outside the user-definable area (CGW/CGP/CGS/CGXRAW/CGREP/CGWORD lines whose code's low byte is not 0x56/0x57) removed: those are font data from the user's ROM; the CGX CRC table stays |
-| `XE10Z-CORE-rs-8b71a248-s6.TXT` | `tools/hwprobe/xe10z` (XE10Z.COM v2, sha256 bf45714c, 4544 bytes), the XE10Z kit image itself (`tools/hwprobe/xe10z/mkxe10z.py`, image sha256 17fc93d4) booted to plain DOS on a DE10-Nano card, `RUNZ` typed at the prompt, OSD UART mode MIDI (the MPU-PC98II present), the other OSD settings a copy of the card's own; 48 s, reaches `XE10Z DONE`. Decode with `xe10z_decode.py`: SAL DIFF on OF only at count 1 (72 of 200 rows; the vendored z486 predates the fork's /6 OF fix), every other row SAME-AS-SHL; D29 CH0; SDIP bit 1 of 841E WITHHELD in both banks, the rest STORED; NMX COUNT twice (HPA not supported); MPU the 8-phase sequence for 05-07 and 09-0B; CAL LOADED P0 P2 P7 P8 P9 P12 P13, REFUSED the rest | rs 8b71a248 seed 6 (`base`, RBF sha256 e655a1d2) | `docs/probes/XE10Z-XE10.TXT`, when captured |
-| `CPUEDGE-CORE-r6-c3ef0e7b-s5.TXT` | `tools/hwprobe/cpuedge` (`CPUEDGE`, CPUEDGE.COM sha256 65e8d634, 16818 bytes: todo item 291's cases a-r, the r5 binary plus groups P, Q, R), the same image and OSD settings as the r5 capture below, one boot on a DE10-Nano card; 88 rows, `CPUEDGE END rows=0058`, two runs byte-identical. Every row of the r5 capture is byte-identical here (round 6 changed nothing those cases see). New: Q (#DE then #NP or #GP: #DF; #GP then #NP: #DF; #UD then #NP: #NP(0071)), R (#DB before the handler's first instruction for #UD, #GP, INT 30h and the #DB delivery's own push; the control takes none), P (#PF during the #PF gate read: #DF(0), CR2 = the first fault's address). z486's answer per case: `CPUEDGE-Z486-EXPECT.txt` | round 6 c3ef0e7b seed 5 (`base`, RBF sha256 cb26c9c4; the vendored z486 fork commit e6a6ae3) | `docs/probes/CPUEDGE-XE10.TXT` |
-| `CPUEDGE-CORE-r5-17675b5a-s2.TXT` | `tools/hwprobe/cpuedge` (`CPUEDGE`, CPUEDGE.COM sha256 1f609b5e, 15580 bytes: todo item 291's cases a-o), a copy of the PCMKIT CF image (plain NEC DOS 6.20, no drivers) with `\CPUEDGE` added and `RUNCE` run from AUTOEXEC.BAT, one boot on a DE10-Nano card, OSD settings a copy of the card's own (CPU Speed Full); 77 rows, `CPUEDGE END rows=004D`, two runs byte-identical. Every shutdown came back through the CPU-reset return (`o=RESET`: L-PUSH-SP1, L-PUSHA-SP1 and the D-INT40-L007 control). Decode with `cpuedge_decode.py`; z486's answer per case, decoded, is `CPUEDGE-Z486-EXPECT.txt` (`cpuedge_decode.py --expect`) | round 5 17675b5a seed 2 (`base`, RBF sha256 5e4be860; the vendored z486 fork commit 5d890f9) | `docs/probes/CPUEDGE-XE10.TXT` |
-| `SNDTEST-CORE-r6-c3ef0e7b-s5.TXT` | `tools/hwprobe/sndtest` (`SNDTEST > SNDTEST.TXT`, SNDTEST.COM sha256 426fa0cd, 13923 bytes: the 45 OPNA segments and SEG 2D-33, the -86 PCM against the FM), run from AUTOEXEC.BAT on a copy of the PCMKIT CF image (plain NEC DOS 6.20, no drivers), one boot on a DE10-Nano card, OSD settings a copy of the card's own, the HDMI audio recorded (48 kHz stereo; the recording is not committed). `sndtest_check.py`: all 52 segments agree, every PCM segment 65664 frames (65088 in SEG 32), no full or empty poll, the FIFO empty at 1.499 s. `sndtest_balance.py` on the recording: PCM86/FM +18.08 dB (the 689 Hz PCM sine at 0xA466 = A0 against SEG 2D's 440 Hz FM sine at TL 0; the same against SEG 33), the 0xA466 steps A1/A4/A8 -0.60/-2.69/-6.62 dB (NP2kai's linear law, which the core copies), SSG07/FM01 -8.81 dB; in SEG 32 the FM reads 0.89 dB under its solo row (the full-scale PCM plus the FM passes the output's full scale) | round 6 c3ef0e7b seed 5 (`base`, RBF sha256 cb26c9c4), the 86-PCM summed at unit gain (`pc9821_snd86_join.sv`) | `docs/probes/SNDTEST-XE10-PCM.TXT`, measured in `docs/probes/SNDTEST-balance-XE10-PCM.txt` (todo item 298) |
-| `PCMVOL-CORE-9bebcb59-s8.TXT`, `PCMVOL-CORE-9bebcb59-s8-steps.txt` | `tools/hwprobe/pcmvol` (`RUNPCMV`, PCMVOL.COM sha256 23eb8186, the binary the Xe10 ran), run from AUTOEXEC.BAT on a copy of the kit-7 CF image (sha256 ea83ef4e), one boot on a DE10-Nano card, OSD settings a copy of the card's own, the HDMI audio recorded through a capture card (48 kHz stereo, 260.081 s, sha256 c7fbbc8e; not committed). `pcmvol_decode.py --check`: 94 segments match. The `-steps.txt` is `pcmvol_decode.py` on the recording: every step NP2kai's linear law to 0.01 dB (A1 -0.599 ... AE -23.522, AF under the floor), PCM86(A0)/FM +18.08 dB, bit 4 and the other line selects without effect, crosstalk under -121 dB | pc9821 9bebcb59 seed 8 (`base`, RBF sha256 716dbbc9), before the measured 0xA466 table, the 86-PCM joined at unit gain (`pc9821_snd86_join.sv`) | `docs/probes/PCMVOL-XE10.TXT`, measured in `docs/probes/PCMVOL-steps-XE10.txt` (todo item 298) |
-| `PCMVOL2-CORE-9bebcb59-s8.TXT`, `PCMVOL2-CORE-9bebcb59-s8-steps.txt` | `tools/hwprobe/pcmvol` built as PCMVOL2 (`RUNPCMV2`, PCMVOL2.COM sha256 1f904486, the binary the Xe10 ran) from AUTOEXEC.BAT on a copy of the kit-8 CF image, one boot on a DE10-Nano card, the HDMI audio recorded (48 kHz stereo, 330.067 s, sha256 33c0349f; not committed). `pcmvol2_decode.py --check`: 153 segments match; the analysis reads every row 0.000 dB (the build models no select but 101, and 101 only on the PCM); the rhythm references -24.89 dBFS | pc9821 9bebcb59 seed 8 (`base`, RBF sha256 716dbbc9) | `docs/probes/PCMVOL2-XE10-B1.TXT`, `-B2.TXT` (todo item 298) |
-| `PCMVOL3-CORE-9bebcb59-s8.TXT`, `PCMVOL3-CORE-9bebcb59-s8-steps.txt` | `tools/hwprobe/pcmvol` built as PCMVOL3 (`RUNPCMV3`, PCMVOL3.COM sha256 4309587c, the binary the Xe10 ran) from AUTOEXEC.BAT on a copy of the kit-9 CF image, one boot on a DE10-Nano card, the HDMI audio recorded (48 kHz stereo, 239.994 s, sha256 eef9ed79; not committed). `pcmvol2_decode.py --check`: 76 segments match; the rhythm plays from the start (every reference -24.90 dBFS, the enables change nothing) and every select row reads 0.000 dB (the build models no select but 101, and 101 only on the PCM) | pc9821 9bebcb59 seed 8 (`base`, RBF sha256 716dbbc9) | `docs/probes/PCMVOL3-XE10.TXT`, measured in `docs/probes/PCMVOL3-steps-XE10.txt` (todo item 298) |
-| `RHYEN-CORE-9bebcb59-s8.TXT`, `RHYEN-CORE-9bebcb59-s8-steps.txt` | `tools/hwprobe/rhyen` (`RUNRHYEN`, RHYEN.COM sha256 ac9a3b1e, the binary the Xe10 ran) from AUTOEXEC.BAT on a copy of the kit-10 CF image, one boot on a DE10-Nano card, the HDMI audio recorded (48 kHz stereo, 170.0 s, sha256 aaf71cd4; not committed). `rhyen_decode.py --check`: 47 segments match; this build stores the closed rhythm, 0xB4 and 0x29 writes, keys the rhythm off at the close (d_close cut, its tail silent), plays the closed FM mono and ignores 0x29 bit 7 (the key F4 plays channel 4 with 0x29 = 00: `no-gate`) | pc9821 9bebcb59 seed 8 (`base`, RBF sha256 716dbbc9) | `docs/probes/RHYEN-XE10.TXT`, measured in `docs/probes/RHYEN-steps-XE10.txt` |
-| `ADPCMB2-CORE-d4f06ba2-s1.TXT`, `ADPCMB2-CORE-d4f06ba2-s1-steps.txt` | `tools/hwprobe/adpcmb2` (`RUNADPB2`, ADPCMB2.COM sha256 f2f4d120, the binary the Xe10 ran) from AUTOEXEC.BAT on a copy of the kit-12 CF image, one boot on a DE10-Nano card, the HDMI audio recorded (48 kHz stereo, 235.1 s, sha256 e936fdd9; not committed). `adpcmb2_decode.py --check`: 81 segments match; this build takes no CPU byte into the ADPCM-B (no feed plays the 866.67 Hz tone) and holds BRDY set through every write and flag reset in playback (`core` model) |
+- **Check the build.** Many captures come from a build older than the current behaviour; the limits below say where.
+- **Counterpart.** Unless a row says otherwise, the Xe10's file has the same name with `XE10` in place of `CORE` and
+  no build label, and was made with the same binary.
+- **Settings.** CPU Speed is Full wherever it was recorded. `FAST` and `XE10` after the build label mean OSD I/O timing Fast
+  (status[79] = 0) and Xe10 (1). Other settings are stated where they were recorded.
+- `{A,B}` and `*` stand for several files. Decoders are the Xe10 files' own.
 
-The EGCP and GFX2 captures were made on the MiSTer with that build and copied here unmodified.
-Decode them with the probe's own decoder (`tools/hwprobe/egcplane/egcplane_decode.py`,
-`tools/hwprobe/gfxbenc2/gfxbenc2_decode.py`). `tb_pc9821_egc_xe10_pace` takes its CPU loop-shell
-time and its load-path calibration from `EGCP-core.TXT`.
+## Builds
 
-The XE10T `/OPNA2`, `/OPNA3` and `/AUDIT` captures were made on a DE10-Nano card from a DOS 6.20 hard-disk boot (SelSYS
-entry 0, no EMM386, no sound driver), CPU Speed Full, with the probe typed at the prompt; each file
-is the probe's own `XE10T.TXT`, read back from the disk image unmodified. Decode or compare them
-with `tools/hwprobe/xe10t/xe10t_decode.py` (`MACHINE.TXT CORE.TXT` for the side-by-side table).
+| Label | Build |
+|---|---|
+| `rc6-s3` | seed 3, RBF sha256 8a031cc1 |
+| `opnasafe` | 39186eaf seed 4, RBF 6d89a1b7: the YM2608 BUSY safeguards |
+| `rc-1a0b94ba-s4` | RBF 6ca239bc |
+| `rc-e6db0f05-s3` | RBF e2f22c41; also every `KIT2-CORE-*` and `XE10T-FDC2-CORE-*` file |
+| `IOT-CORE-*` | 1d91dddf seed 3 |
+| `rc-27591f01-s4` | RBF 73d7e5f2, before the GVRAM Xe10 store table |
+| `grcgxe10-958b12b4-s4` | RBF 75f54304, the first build with that table |
+| `rc-c03da744-s3` | RBF 12171e25 |
+| `grcgmis-2a8b78b5-s2` | RBF 09a3cba7, store table priced by width and raster |
+| `grcgrd-d6722e67-s3` | RBF a97dd589, the table with GVRAM reads and text RAM |
+| `h6-85942c3c-s3` | RBF 86fd4162 |
+| `xt-3ffc7854-s2` | RBF af88a894, the generated class table (`tools/gen/xe10_classes.csv`) |
+| `xt-3409ab24-s3` | RBF 36cead97 |
+| `r5-17675b5a-s2` | RBF 5e4be860, z486 fork 5d890f9 |
+| `r6-c3ef0e7b-s5` | RBF cb26c9c4, z486 fork e6a6ae3 |
+| `6cfb872f-s3` | RBF e18f89b5, z486 fork 514cf42 |
+| `9bebcb59-s8` | RBF 716dbbc9, before the measured 0xA466 table |
+| `d4f06ba2-s1` | seed 1 |
+| `rs-8b71a248-s6` | RBF e655a1d2 |
+| `fbd1d1a7-s10`, `03cc5b81-s2` | seeds 10 and 2; OSD settings not recorded |
+| `rc-ccfd6d047-s1`, `ccfd6d047s1` | RBF f99e2b25 |
+| `batch1`, `batch2` | seed 4; 2aace8b0c seed 3 |
+| `6fe99a325s10` | seed 10 |
+| `full1` | build not recorded |
+
+## CPU
+
+| Capture | What ran |
+|---|---|
+| `CPUEDGE-CORE-r6-c3ef0e7b-s5.TXT` | the binary of `CPUEDGE-XE10.TXT`, 88 rows |
+| `CPUEDGE-CORE-r5-17675b5a-s2.TXT` | an earlier binary (1f609b5e), 77 rows; every row is identical in the r6 capture |
+| `CPUEDGE-CORE-segs-6cfb872f-s3.TXT` | group S; counterpart `CPUEDGE-XE10-SEGS.TXT` |
+| `CPUEDGE-CORE-6cfb872f-s3.TXT` | the default groups, 91 rows; counterpart `CPUEDGE-XE10-2.TXT` |
+| `CPUEDGE-Z486-EXPECT.txt` | z486's answer for each case, from `cpuedge_decode.py --expect` on the r6 capture |
+| `KIT2-CORE-SPEED.TXT` | Dhrystone and timing loops |
+| `IOT-CORE-{FAST,XE10}-SPEED.TXT` | the same at each I/O timing; counterpart `KIT2-XE10-SPEED.TXT` |
+| `KIT2-CORE-SM-CPU33.TXT`, `KIT2-CORE-SM2-CPU33.TXT` | `SELFMOD` at CPU Speed 33 MHz; the v1 rows equal the kit-1 run at Full |
+| `XE10Z-CORE-rs-8b71a248-s6.TXT` | kit Z, OSD UART mode MIDI so that the MPU is present |
+
+- **CPUEDGE:** two runs of r5 and of r6 were byte-identical. Differences from the machine are in
+  `todo/capture-pending/cpuedge-core-recapture.md`.
+- **XE10Z** predates the fork's /6 OF fix, so SAL reads DIFF on OF at count 1 (72 of 200 rows). See
+  `todo/reverification/xe10z-current-core.md`.
+
+## Ports, memory windows and interrupts
+
+| Capture | What ran |
+|---|---|
+| `IOT-CORE-{FAST,XE10}-XE10T-IO.TXT` | `XE10T /IO`, a later binary with the same rows; counterpart `XE10T-XE10.TXT` (decode with `--force`) |
+| `XE10T-CORE-rc6-s3-{AUDIT2,AUDIT2-run2}.TXT` | `/AUDIT`, the machine's binary; counterpart `XE10T-XE10-AUDIT.TXT` |
+| `XE10T-CORE-rc6-s3-{AUDIT,AUDIT-run2}.TXT` | `/AUDIT`, an earlier binary (ce12fad7) with no counterpart |
+| `KIT2-CORE-AUDIT2.TXT` | `/AUDIT2` |
+| `KIT2-CORE-RISKY-{43F,989,461,43B}.TXT` | write-then-read rows, one per boot |
+| `XPORT-CORE-batch2-{XP45F,XP63E,XPIDE,XPMB,XPCB,XPMBS,XPCBS}.TXT`, `XPORT-CORE-batch2-decode.txt` | the undecoded-port session and its comparison |
+| `KIT2-CORE-KIT-RSTDTR.TXT` | descriptor tables after a CPU-only reset |
+| `XAUTO2-CORE-IRQS-fbd1d1a7-s10.TXT` | interrupt latency; see `todo/interrupts/irq-entry-latency.md` |
+| `XAUTO-CORE-PICROT-fbd1d1a7-s10.TXT` | the 8259's priority pointer |
+
+- **`AUDIT`, the earlier binary:** its PIT and DMA rows loaded no known count or address, so those four reach no
+  verdict. Every other row agrees with the later binary.
+- **RISKY /461** predates the window-0 hole below page 8. Its pages 00-06 alias conventional memory, where the Xe10
+  and the current core read a hole.
+- **XPORT:** every `X` row equals the Xe10's except XPIDE's `p430=41,41` (the Xe10 reads 40).
+
+## Configuration, text and session logs
+
+| Capture | What ran |
+|---|---|
+| `KIT1-CORE-rc-e6db0f05-s3-{CFG0,CFGWR,IDE1,CGWR,W4A0}.TXT` | `XE10CFG` sections |
+| `KIT1-CORE-rc-e6db0f05-s3-{CG0,CGR1,CGSW,CGCHK}.TXT` | CG RAM, filtered; `CGR1` and `CGCHK` follow a software reboot, not the RESET button |
+| `KIT1-CORE-rc-e6db0f05-s3-{SM,YM29,OPNA,PEGCRD,FDW}.TXT`, `KIT1-CORE-rc-e6db0f05-s3-GDCFIG.BIN` | the other kit-1 programs |
+| `KIT2-CORE-KIT-{FD0,IDE2,P6C,SM2,CG2-USERCG}.TXT` | kit-2 programs from the kit image |
+| `KIT1-CORE-rc-e6db0f05-s3-BOOTLOG.TXT`, `KIT2-CORE-KIT-BOOTLOG.TXT` | boot logs; kit 2's `PC*` and `W` stamps are no boot times |
+| `KIT2-CORE-TXTMODE.TXT` | `TXTMODE /D`: text pitch and scroll steps |
+| `XE10CG3-CORE-xt-3409ab24-s3-XE10-CG-USERCG.TXT` | the kit-3 CG rows, filtered |
+
+- **Filtered CG files:** the font lines are removed as in the [Xe10's files](../README.md#what-was-removed-from-the-cg-files),
+  because they came from the user's ROM. The half-20 rows of codes 0x1056-0x2756 are removed too, with a `#` line
+  each: those cells held leftover NEC ITF bytes. The `CGX` checksum table is complete.
+- **TXTMODE** predates the 90-character x floor and the rule that C/R loads the pitch. Its P4 frame reads
+  `ticks=00014107` (800 dots) where the Xe10 reads `000120F1` (720).
+
+## Video memory timing
+
+| Capture | What ran |
+|---|---|
+| `EGCP-core.TXT`, `GFX2-core.TXT` | `egcplane` and `gfxbenc2`, an 80 MHz build with the plane-parallel EGC; counterparts `EGCP.TXT`, `GFX2.TXT` |
+| `XE10V-CORE-rc-c03da744-s3-{FAST,XE10}-{MISAL1,MISAL2,SELF}.TXT` | `/MISAL` |
+| `XE10V-CORE-grcgmis-2a8b78b5-s2-XE10-{MISAL1,MISAL2}.TXT` | `/MISAL`, the table by width and raster |
+| `XE10W-CORE-rc-c03da744-s3-{FAST,XE10}-{MIS2RUN1,MIS2RUN2,SELF}.TXT` | `/MISAL2` |
+| `XE10W-CORE-grcgrd-d6722e67-s3-XE10-{MIS2RUN1,MIS2RUN2}.TXT` | `/MISAL2`, the table with reads |
+| `XE10W-CORE-xt-3ffc7854-s2-{FAST,XE10}-{MIS2RUN1,MIS2RUN2,SELF}.TXT` | `/MISAL2`, the generated class table |
+| `XE10X-CORE-h6-85942c3c-s3-{FAST,XE10}-{RDLAT1,RDLAT2,SELF}.TXT` | `/RDLAT` |
+| `XE10X-CORE-xt-3ffc7854-s2-{FAST,XE10}-{RDLAT1,RDLAT2,SELF}.TXT` | `/RDLAT`, the generated class table |
+| `XE10W-CORE-xt-3409ab24-s3-XE10-KIT3-MIS2.TXT`, `XE10X-CORE-xt-3409ab24-s3-XE10-KIT3-RDLAT.TXT` | the same sections from kit 3 |
+| `XE10Y-CORE-xt-3409ab24-s3-XE10-{SELF,K3M,PKAB,CELLS,REP}.TXT` | kit 3's first image |
+| `XE10Y-CORE-xt-3409ab24-s3-XE10-RUN2-{PKAB_AB,PKAB_D,PKAB_N,CELLS,APER,REP,K3M2,SELF2}.TXT` | kit 3's second image; it repeats the first image's figures |
+| `XE10Y-CORE-xt-3409ab24-s3-XE10-RUN3-{APER2,KATA,SELF3}.TXT` | kit 3's third image |
+| `RWIPE-CORE-rc-27591f01-s4-FAST.TXT` | the wipe kit; counterpart of every `RWIPE` file: `RWIPE-XE10.TXT` |
+| `RWIPE-CORE-grcgxe10-958b12b4-s4-{FAST,XE10}.TXT` | the wipe kit |
+| `RWIPE-CORE-grcgmis-2a8b78b5-s2-XE10.TXT`, `RWIPE-CORE-grcgrd-d6722e67-s3-XE10.TXT` | the wipe kit |
+| `RWOP-CORE-grcgxe10-958b12b4-s4-{FAST,XE10}.TXT` | the wipe kit with the OP.COM rows, which the Xe10 has not run |
+
+**How close the core is at I/O timing Xe10**
+
+- **Wipe:** 363.8 ms against the machine's 332.7. Fill 1.208 ms a step against 1.198; rows 2.48 against 2.171.
+- **MISAL** (`grcgmis`): fixed-offset, RMW and plain string rows within 3.4 %. TDW odd-DI string rows are 7-9 %
+  under. Plain two-word rows follow the machine's slower state.
+- **MISAL2** (`xt-3ffc7854`): GVRAM, TCR, text and PEGC reads within 2.5 %. `rep movsw` GVRAM to RAM is 13-20 %
+  under, PEGC stores 9-33 % over. The two-word text store is 43 % over the machine's faster state.
+- **RDLAT** (`xt-3ffc7854`): all 86 rows have the machine's shape. Reads are within 2.3 % at no nops; stores
+  within 6 %, PEGC stores within 12 %, and 25 % at 31 kHz (active). At 64 nops they run 4-11 % over, which is the
+  CPU's nop: `todo/cpu/cpu-outliers.md`.
+- **RDLAT** (`h6`): reads of GVRAM, TCR and text RAM have the wrong shape here; the work between reads hides in
+  the period. The class table corrects this.
+
+**Limits**
+
+- **Kit 3 `K3M`:** the core's one-byte PIT write keeps the other byte, where the Xe10 zeroes it. IDENTIFY DEVICE
+  leaves the count and address registers as loaded.
+- **Kit 3 `CELLS`:** the `X APER` row sets 0x043B bit 2, which puts plain RAM at 0xF00000 here as on the Xe10. Use
+  `RUN3-APER2` for the aperture.
+- **RWOP:** OP.COM's drive check on the empty floppy drives takes 11 ms in some arms and about 2 s in others, by
+  how soon after the boot it runs. The `FAST` file has no S00 row.
+- `tb_pc9821_egc_xe10_pace` takes its loop-shell time and load-path calibration from `EGCP-core.TXT`.
+
+## GDC, floppy, IDE and keyboard
+
+| Capture | What ran |
+|---|---|
+| `XAUTO2-CORE-RAST2-fbd1d1a7-s10.TXT`, `XAUTO2-CORE-{RAST2,GDCM}-rc-ccfd6d047-s1.TXT` | `/RAST2` and `/GDCM`; the `ccfd6d047` run at I/O timing Xe10 |
+| `XUNI-CORE-6fe99a325s10-GDCM.TXT` | `/GDCM` in the XUNI session |
+| `XE10T-FDC2-CORE-{A,B,C,M640}.TXT` | `/FDC2`: disk in drive 1, none, disk in drive 2, 640K mode; counterparts `XE10T-XE10-FDC2A` to `FDC2C` |
+| `XAUTO-CORE-{FDPORT,FDW,FDWPREP}-full1.TXT` | floppy ports and write side; `FDW` and `FDWPREP` predate FORMAT on D88 images |
+| `XAUTO-CORE-FDPORT-v2.TXT` | `/FDPORT` with the corrected probe, two runs, no counterpart |
+| `FDCT-CORE-e21f550a-FDPORT-dbgfdc.txt` | a `--dbg-fdc` trace of one `/FDPORT` run |
+| `XAUTO2-CORE-{FDWPREP,FDW}-rc-ccfd6d047-s1.TXT` | the write side on a D88 scratch disk |
+| `XAUTO2-CORE-IDEKI-fbd1d1a7-s10.TXT`, `XUNI-CORE-6fe99a325s10-IDEKI.TXT` | IDE status and INTRQ |
+| `XUNI-CORE-6fe99a325s10-{XPIDE,XPBANK,XPMBPH,MEMRW,R461}.TXT` | XUNI port rows |
+| `XUNI-CORE-6fe99a325s10-{KBDR,RUNLOG}.TXT` | keyboard repeat, and the session log |
+| `XUNI2-CORE-ccfd6d047s1-{KBDR,M640}.TXT` | keyboard repeat and 640K floppy mode, corrected probes; the Xe10 has not run them |
+
+- **FDC2** predates the controller's DMA-mode status, not-ready result, reset interrupt, EOT end and VFO timer, so
+  its `EOT_NT`, `VFO` and related rows show the earlier behaviour. The Xe10 has no 640K `/FDC2` run in this set.
+- **FDPORT `full1`:** the late IR11 (0.71 s) is the probe's own sampling. The trace shows the controller's line rising
+  within 10 us of 0x94 <- 08, and the corrected probe reads it 4-5 ticks after. See
+  `todo/storage/fdc-ready-insert.md`.
+- **XUNI KBDR, XUNI2 KBDR:** the held key came on a fixed cadence, not in step with the prompts. Rows with n=1 caught
+  only the release.
+- **XUNI set-up:** a D88 in drive 1 stood for the boot floppy and a core reload for the power cycle. The BIOS ran the
+  boot-sector probe eight times per boot.
+- **XUNI2 M640:** SENSE DRIVE STATUS completes for both units at every 0xCC value.
+
+## YM2608 and -86 audio
+
+Audio was recorded from HDMI at 48 kHz; the recordings are not committed.
+
+| Capture | What ran |
+|---|---|
+| `XE10T-CORE-rc6-s3-OPNA2.TXT`, `XE10T-CORE-{opnasafe-OPNA2,opnasafe-OPNA2-run2}.TXT` | `/OPNA2`, before and with the BUSY safeguards |
+| `XE10T-CORE-rc6-s3-{OPNA3,OPNA3-run2,OPNA3-LISTEN,OPNA3-LISTEN-run2}.TXT` | `/OPNA3` and `/LISTEN`, two runs each |
+| `XE10T-CORE-rc6-s3-{OPNA3-run3,OPNA3-SWEEP,OPNA3-SWEEP2}.TXT` | `/OPNA3` and its sweeps from the sweep binary |
+| `KIT2-CORE-OPNA4.TXT` | `/OPNA4` |
+| `YM29-CORE-rc-1a0b94ba-s4.TXT` | does 0x29 gate the timers: GATES, on a build that took closed 0x29 writes |
+| `XAUTO2-CORE-{OPNIRQ1,OPNIRQ2,OPNAXG2}-{fbd1d1a7-s10,03cc5b81-s2}.TXT` | what drives IRQ12, on two builds |
+| `XAUTO2-CORE-OPNK-03cc5b81-s2.TXT` | `/OPNK` |
+| `XAUTO2-CORE-{PCMK,PCMOVF}-fbd1d1a7-s10.TXT` | -86 PCM rates and FIFO |
+| `XUNI-CORE-6fe99a325s10-{PCMOVF1,PCMOVF2,PCMST}.TXT` | the FIFO and its status lag |
+| `XUNI-CORE-6fe99a325s10-{BOOTC,BOOTW,ONSET,PSTOP,VSTEP,HF1,LF}.TXT` | register resets and the line-out rows |
+| `XAUD-CORE-batch1-{FRESH1,FRESH2,SSGLAW,A460,HF,PRESC,HEADRM1,HEADRM2}.TXT`, `XAUD-CORE-batch1-{decode,FRESH-direct}.txt` | the line-out session |
+| `SNDTEST-CORE-r6-c3ef0e7b-s5.TXT` | the calibration transcript; counterpart `SNDTEST-XE10-PCM.TXT` |
+| `PCMVOL-CORE-9bebcb59-s8.TXT`, `PCMVOL-CORE-9bebcb59-s8-steps.txt` | the 16 steps of 0xA466 |
+| `PCMVOL2-CORE-9bebcb59-s8.TXT`, `PCMVOL2-CORE-9bebcb59-s8-steps.txt` | the other line selects |
+| `PCMVOL3-CORE-9bebcb59-s8.TXT`, `PCMVOL3-CORE-9bebcb59-s8-steps.txt` | the rhythm's enable |
+| `RHYEN-CORE-9bebcb59-s8.TXT`, `RHYEN-CORE-9bebcb59-s8-steps.txt` | the extension enable |
+| `ADPCMB2-CORE-d4f06ba2-s1.TXT`, `ADPCMB2-CORE-d4f06ba2-s1-steps.txt` | the CPU-fed ADPCM-B |
+
+- **SNDTEST, `SNDTEST-CORE-r6-c3ef0e7b-s5`:** PCM at A0 reads +18.08 dB over the FM with the PCM summed at unit gain;
+  `pc9821_snd86_analog.sv` scales from this figure. A1, A4 and A8 read -0.60, -2.69 and -6.62 dB, NP2kai's linear
+  law. SSG07/FM01 is -8.81 dB. In SEG 32 the FM reads 0.89 dB low because the sum passes full scale.
+- **PCMVOL** also follows the linear law; the build predates the measured table. **PCMVOL2, PCMVOL3:** every row reads
+  0.000 dB, because that build models select 101 on the PCM only. Its rhythm plays without an enable.
+- **RHYEN** predates the gate model: it stores closed writes, cuts the rhythm at the close and ignores 0x29 bit 7.
+- **ADPCMB2:** this build takes no CPU byte into the ADPCM-B and holds BRDY set. The decoder's BRDY verdict reads
+  `level` for this build and the Xe10 alike, so it does not tell them apart.
+- **OPNA3 SWEEP files** predate the select-spacing fix, like the Xe10's. `SWEEP2` ran `/STEP 7 /TO 10`, the machine's
+  `/STEP 1 /TO 10`.
+- **OPNIRQ, OPNAXG2:** the `fbd1d1a7` build has no 0x29 gate. **OPNK:** BRDY comes back after 20-39 reads.
+- **PCMOVF (`fbd1d1a7`)** predates the FIFO fix and is not like for like. The probe builds its format from the 0xA46A
+  it finds, B0 on the Xe10 and 32 here.
+- **PCMST** predates the 0xA466 status lag, so LATG reads IMMEDIATE on every row.
+- **XAUD:** the binary differs from the Xe10's in one marker label. The decode's FRESH1 PAF line is misaligned; use
+  `FRESH-direct` for the FRESH PCM rows.
+
+The `rc6` and `opnasafe` XE10T captures were made from a DOS 6.20 hard-disk boot with no EMM386 and no sound driver.

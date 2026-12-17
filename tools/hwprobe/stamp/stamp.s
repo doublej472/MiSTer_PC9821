@@ -1,4 +1,5 @@
-/* stamp.s - a time stamp for the kit's boot log: boot time without a stopwatch (todo item 94).
+/* stamp.s - a time stamp for the kit's boot log: boot time without a stopwatch
+ * (todo/capture-pending/software-dip-store.md).
  *
  *   STAMP tag          append `STAMP tag ...` to BOOTLOG.TXT (in the current directory)
  *   STAMP tag /R       the same, then print PRESS THE RESET BUTTON NOW and wait for it; Esc
@@ -18,7 +19,9 @@
  * The line is written by this program (open/append/close, INT 21h 3Dh/3Ch, 42h, 40h, 3Eh), so
  * it is on the disk before the RESET. No other port is written; nothing else is touched.
  *
- * LINE: STAMP <tag> rtc=YYMMDDhhmmss edge=xxxxxx arrive=xxxxxx
+ * LINE: STAMP <tag> rtc=YYMMDDhhmmss edge=xxxxxx arrive=xxxxxx [NOEDGE]
+ * NOEDGE: the calendar second did not change within 2 s of the ARTIC (a stopped uPD4990A, or
+ * INT 1Ch returning an unchanged buffer): `edge` is then the timeout, not a second edge.
  *
  * BUILD: make -C tools/hwprobe stamp/stamp.com
  */
@@ -83,6 +86,7 @@ _start:
     and     eax, 0x00FFFFFF
     cmp     eax, 614400
     jb      6b
+    mov     byte ptr [noedge], 1    /* no second edge within 2 s: the line says so */
 7:  call    artic_read
     mov     [edge], eax
     call    log_line
@@ -110,6 +114,7 @@ _start:
     call    artic_read
     mov     [edge], eax
     mov     [arrive], eax
+    mov     byte ptr [noedge], 0    /* the -ESC line has no edge by design */
     call    log_line
     mov     ax, 0x4C01
     int     0x21
@@ -159,7 +164,11 @@ log_line:
     call    cpy
     mov     eax, [arrive]
     call    hex24
-    mov     al, 13
+    cmp     byte ptr [noedge], 0
+    je      4f
+    mov     si, offset s_noedge
+    call    cpy
+4:  mov     al, 13
     stosb
     mov     al, 10
     stosb
@@ -267,6 +276,8 @@ s_reset:    .ascii "\r\n\r\n   **********************************************\r\
             .ascii "   **********************************************\r\n"
             .ascii "   (only if RESET is impossible: press Esc for a software reboot)\r\n$"
 rmode:      .byte 0
+noedge:     .byte 0
+s_noedge:   .asciz " NOEDGE"
     .balign 4
 arrive:     .long 0
 edge:       .long 0

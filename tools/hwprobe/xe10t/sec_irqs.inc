@@ -9,7 +9,10 @@
  * LAT_IRQ2 (VSYNC, 0x64 armed), LAT_IRQ12 (OPNA timer A, 1 count), LAT_IRQ15 (calendar, 0x128
  *   <- 80): IF=0 with the source unmasked, the IRR polled until its bit is up, PIT p0, STI; the
  *   handler latches the PIT first (lat_pit = p0 - entry), EOIs (slave then master) and latches
- *   again (eoi_pit). 16 trials each. IRQ0 is settled (XE10T-XE10.TXT /IRQ).
+ *   again (eoi_pit). 16 trials each. IRQ0 is settled (XE10T-XE10.TXT /IRQ). The window opens
+ *   after the request is up and holds p0's two 0x71 reads, the STI and the handler's push and
+ *   latch OUT as well as the INT: LAT_IRQn_CTL runs the same window 16 times with no
+ *   interrupt, the handler entered by pushf/push cs/call, and lat - CTL is the entry path.
  * CALPH: IR7 masked, the slave IRR sampled: 0x128 <- 80, a fall of the line, d = 0..15 ms, then
  *   0x128 <- cfg (k=W) or cfg & 7F then cfg (k=D); w2f = ticks from the write to the next fall,
  *   f2f = that fall to the one after, per d, for cfg 80, 81, 83.
@@ -405,11 +408,62 @@ qs_lat:
     pop     cx
     dec     cx
     jnz     4b
+    call    qs_unhook
+    pop     si
+    mov     word ptr [tr_names], offset qs_tn
+    mov     cx, 2
+    call    tr_print
+    jmp     qs_latctl
 14: call    qs_unhook
     pop     si
     mov     word ptr [tr_names], offset qs_tn
     mov     cx, 2
     jmp     tr_print
+
+/* qs_latctl: SI = tag: the same window with no interrupt (T IRQS <tag>_CTL): PIT p0, STI,
+ * then qs_isr entered by pushf/push cs/call (the frame an INT pushes), so lat_pit holds the
+ * two 0x71 reads after p0's latch, the instructions and the handler's latch OUT, and lat - CTL
+ * is what the request-to-entry path adds. The EOIs it writes find no request in service. */
+qs_latctl:
+    push    si
+    call    tr_reset
+    mov     cx, QS_TRIALS
+1:  push    cx
+    cli
+    call    pit_read
+    mov     word ptr [qs_p0], ax
+    mov     byte ptr [qs_flag], 0
+    sti
+    pushf
+    push    cs
+    call    qs_isr
+    mov     bx, offset qs_b
+    call    qs_w
+    mov     dx, ax
+    movzx   eax, word ptr [qs_p0]
+    call    pit_sub
+    xor     bx, bx
+    call    tr_put
+    push    dx
+    mov     bx, offset qs_e
+    call    qs_w
+    pop     dx
+    xchg    ax, dx
+    movzx   eax, ax
+    call    pit_sub
+    mov     bx, 1
+    call    tr_put
+    call    tr_next
+    pop     cx
+    loop    1b
+    pop     si
+    mov     word ptr [tag_sfx], offset qs_sctl
+    mov     word ptr [tr_names], offset qs_tn
+    mov     cx, 2
+    call    tr_print
+    mov     word ptr [tag_sfx], 0
+    ret
+qs_sctl:    .asciz "_CTL"
 
 /* qs_unhook: the source masked again, the IMRs as found, the vector put back */
 qs_unhook:

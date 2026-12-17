@@ -3,7 +3,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_ATA_IDEKI: the hard disk answers the way the Xe10's drive does in the XE10N /IDEKI rows (docs/probes/XAUTO2-XE10-IDEKI.TXT) and /IDEK rows (docs/probes/XAUTO-XE10-IDEK.TXT): a READ SECTORS waiting for its sector reads 0xD0 at 0x074C and 0x064E, then 0x58 with INTRQ (RD_0M, RD_0S); an IDENTIFY held busy reads 0xD0 (EC_0M); a READ SECTORS at the LBA one past the capacity ends with STATUS 0x51, ERROR 0x10, INTRQ and 0x0433 bit 0 set and no sector request (RNX_0M); SET FEATURES AA aborts with STATUS 0x51, ERROR 0x04 and INTRQ (EF_0M) while SET FEATURES 03 still completes 0x50; SET MULTIPLE 3 aborts with STATUS 0x51, ERROR 0x04 (IDEK SETMULT n=3); with device 1 selected and absent, 0x0642-0x064C read 0x0E and 0x064E/0x074C read 0x00, an IDENTIFY to it raises no INTRQ, and device 0 reads 0x50 again (IDEK UNIT1, IDEKI U1_0M); a command written while a READ SECTORS is busy replaces it once the outstanding sector is in: IDENTIFY presents its page (0x044A) with 0x58 and one INTRQ, INITIALIZE DEVICE PARAMETERS ends 0x50 with no data phase, the busy reading 0xD0 throughout and no further sector requested (IDEK C2B_EC, C2B_91); and a command written in a data phase whose read-ahead is outstanding reads 0xD0 (IDEK C2D_EC).
+// TB_PC9821_ATA_IDEKI: the hard disk answers the way the Xe10's drive does in the XE10N /IDEKI rows (docs/probes/XAUTO2-XE10-IDEKI.TXT) and /IDEK rows (docs/probes/XAUTO-XE10-IDEK.TXT): a READ SECTORS waiting for its sector reads 0xD0 at 0x074C and 0x064E, then 0x58 with INTRQ (RD_0M, RD_0S); an IDENTIFY held busy reads 0xD0 (EC_0M); a READ SECTORS at the LBA one past the capacity ends with STATUS 0x51, ERROR 0x10, INTRQ and 0x0433 bit 0 set and no sector request (RNX_0M); SET FEATURES AA aborts with STATUS 0x51, ERROR 0x04 and INTRQ (EF_0M) while SET FEATURES 03 still completes 0x50; SET MULTIPLE 3 aborts with STATUS 0x51, ERROR 0x04 (IDEK SETMULT n=3); with device 1 selected and absent, 0x0642-0x064C read 0x0E and 0x064E/0x074C read 0x00, an IDENTIFY to it raises no INTRQ, and device 0 reads 0x50 again (IDEK UNIT1, IDEKI U1_0M); a command written while a READ SECTORS is busy replaces it once the outstanding sector is in: IDENTIFY presents one 256-word block with 0x58 and one INTRQ, its word 0 the IDENTIFY page's 0x044A as NP2kai ideio_o64e makes it (the capture counts the block and logs no content), INITIALIZE DEVICE PARAMETERS ends 0x50 with no data phase, the busy reading 0xD0 throughout and no further sector requested (IDEK C2B_EC, C2B_91); a command written in a data phase whose read-ahead is outstanding reads 0xD0 (IDEK C2D_EC); EXECUTE DEVICE DIAGNOSTIC raises INTRQ and leaves 0x0642-0x064E reading 01 01 01 00 00 00 50, drive/head 0x00 (IDEK DIAG); and READ BUFFER (0xE4) completes rather than aborting: 0x58 with INTRQ, one 256-word block holding the sector buffer (the sector just read, ATA-3 READ BUFFER), then STATUS 0x50 and ERROR 0x00 with no sector request (IDEK ABT_E4).
 
 module tb_pc9821_ata_ideki;
 
@@ -282,6 +282,7 @@ module tb_pc9821_ata_ideki;
     expect8("C2B_EC: alternate status once the busy ends", value, 8'h58);
     if (irq !== 1'b1) fail("C2B_EC: no INTRQ for the IDENTIFY page");
     read_word(word);
+    // The capture counts one 256-word block but logs no content; IDENTIFY's page is NP2kai ideio_o64e's (no BSY test).
     if (word !== 16'h044A) fail("C2B_EC: the page offered is not IDENTIFY's (word 0 != 044A)");
     for (w = 1; w < 256; w = w + 1) read_word(word);
     read_byte(16'h064E, value);
@@ -318,6 +319,7 @@ module tb_pc9821_ata_ideki;
     expect8("C2D_EC: alternate status after the IDENTIFY write at DRQ", value, 8'hD0);
     fire_done;
     read_word(word);
+    // Content as C2B_EC: NP2kai's, the capture logs none.
     if (word !== 16'h044A) fail("C2D_EC: the IDENTIFY page is not offered after the busy");
 
     // ==== EC_0M: IDENTIFY while the drive is busy reads 0xD0 (the bank change's geometry pass) ====
@@ -336,6 +338,65 @@ module tb_pc9821_ata_ideki;
     end
     expect8("EC_0M: alternate status at the page", value, 8'h58);
     mounted1 = 0;
+
+    // ==== IDEK DIAG: EXECUTE DEVICE DIAGNOSTIC, no status read until the register dump ====
+    // XE10N nk_cmd writes 0x064C = A0, 0x0642-0x064A = 00, then 0x90; the 0x064E read comes last
+    // (tools/hwprobe/xe10t/sec_idek.inc `mov dx, 0x0642` ... `cmp dx, 0x064E`).
+    reset_drive;
+    write_byte(16'h064C, 8'hA0);
+    write_byte(16'h0642, 8'h00);
+    write_byte(16'h0644, 8'h00);
+    write_byte(16'h0646, 8'h00);
+    write_byte(16'h0648, 8'h00);
+    write_byte(16'h064A, 8'h00);
+    write_byte(16'h064E, 8'h90);
+    repeat (8) @(negedge clk);
+    read_byte(16'h074C, value);
+    expect8("DIAG: alternate status", value, 8'h50);
+    read_byte(16'h0642, value);
+    if (irq !== 1'b1) fail("DIAG: no INTRQ after EXECUTE DEVICE DIAGNOSTIC (IDEK DIAG seq 150@215)");
+    expect8("DIAG: 0x0642 (diagnostic code)", value, 8'h01);
+    read_byte(16'h0644, value); expect8("DIAG: 0x0644", value, 8'h01);
+    read_byte(16'h0646, value); expect8("DIAG: 0x0646", value, 8'h01);
+    read_byte(16'h0648, value); expect8("DIAG: 0x0648", value, 8'h00);
+    read_byte(16'h064A, value); expect8("DIAG: 0x064A", value, 8'h00);
+    read_byte(16'h064C, value); expect8("DIAG: 0x064C (drive/head)", value, 8'h00);
+    read_byte(16'h064E, value); expect8("DIAG: 0x064E", value, 8'h50);
+
+    // ==== IDEK ABT_E4: READ BUFFER completes with one DRQ block and INTRQ ====
+    // The capture does not record the data; ATA-3 READ BUFFER (E4h): "This command enables the host
+    // to read the current contents of the device's sector buffer", here the sector just read.
+    reset_drive;
+    taskfile_lba(8'd1, 16'd1000);
+    write_byte(16'h064E, 8'h20);
+    wait_issued(1);
+    fire_done;
+    for (w = 0; w < 256; w = w + 1) read_word(word);
+    read_byte(16'h064E, value);
+    expect8("ABT_E4 setup: status after READ SECTORS", value, 8'h50);
+    write_byte(16'h064C, 8'hA0);
+    write_byte(16'h0642, 8'h00);
+    write_byte(16'h0644, 8'h00);
+    write_byte(16'h0646, 8'h00);
+    write_byte(16'h0648, 8'h00);
+    write_byte(16'h064A, 8'h00);
+    write_byte(16'h064E, 8'hE4);
+    repeat (8) @(negedge clk);
+    if (irq !== 1'b1) fail("ABT_E4: no INTRQ at the READ BUFFER data phase");
+    read_byte(16'h064E, value);
+    expect8("ABT_E4: status at the data phase", value, 8'h58);
+    for (w = 0; w < 256; w = w + 1) begin
+      read_word(word);
+      if (word !== {8'hE8, w[7:0]}) begin
+        $display("FAIL: ABT_E4: word %0d reads %04h, the sector buffer holds %04h", w, word, {8'hE8, w[7:0]});
+        errors = errors + 1;
+      end
+    end
+    read_byte(16'h064E, value);
+    expect8("ABT_E4: status after the 256 words", value, 8'h50);
+    read_byte(16'h0642, value);
+    expect8("ABT_E4: error register", value, 8'h00);
+    if (ad_reqs != 1) fail("ABT_E4: READ BUFFER sent a sector request");
 
     // ==== VERDICT ====
     if (errors == 0) begin

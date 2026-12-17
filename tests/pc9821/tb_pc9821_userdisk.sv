@@ -202,7 +202,7 @@ module tb_pc9821_userdisk;
   end
   reg       ext_mem0_ready_r = 1'b1;
   reg [7:0] lat_cnt = 8'd0;
-  // A read is answered one beat per word, burstcount beats, as src/memory/sdram.v:7 (`Read latency is T_RCD + CAS + 2*burst_cnt - 1`) and src/memory/sdram.v:1193 `IDLE: if (~nce) begin` do.
+  // A read is answered one beat per word, burstcount beats, as src/memory/sdram.v:7 (`Read latency is T_RCD + CAS + 2*burst_cnt - 1`) and src/memory/sdram.v:1189 `IDLE: if (~nce) begin` do.
   reg [7:0]  rd_left = 8'd0;
   reg [31:0] rd_addr = 32'd0;
   assign ext_mem0_ready = ext_mem0_ready_r && (rd_left == 8'd0);
@@ -1093,11 +1093,11 @@ module tb_pc9821_userdisk;
   always @(posedge clk_sys) begin
     if (pc_now != pc_last) begin
       pc_same_cycles <= 32'd1;
-      pc_same_uc     <= dut.cpu.uc_active ? 32'd1 : 32'd0;
+      pc_same_uc     <= (dut.cpu.ex_state != 4'd0) ? 32'd1 : 32'd0;
     end else begin
       if (pc_same_cycles != 32'hFFFF_FFFF)
         pc_same_cycles <= pc_same_cycles + 32'd1;
-      if (dut.cpu.uc_active)
+      if ((dut.cpu.ex_state != 4'd0))
         pc_same_uc <= pc_same_uc + 32'd1;
     end
     if (pc_same_cycles > pc_same_max) begin
@@ -1225,9 +1225,9 @@ module tb_pc9821_userdisk;
       for (k = 0; k < 8; k = k + 1)
         $display("TRAP   desc[%0d %s] base=%08x limit=%05x G=%0d D/B=%0d type=%x S=%0d DPL=%0d P=%0d",
                  k, (k==0)?"ES":(k==1)?"CS":(k==2)?"SS":(k==3)?"DS":(k==4)?"FS":(k==5)?"GS":(k==6)?"TR":"LDTR",
-                 dut.cpu.desc_cache[k].base, dut.cpu.desc_cache[k].limit, dut.cpu.desc_cache[k].G,
-                 dut.cpu.desc_cache[k].D_B, dut.cpu.desc_cache[k].seg_type, dut.cpu.desc_cache[k].S,
-                 dut.cpu.desc_cache[k].DPL, dut.cpu.desc_cache[k].P);
+                 dut.cpu.segs[k].base, dut.cpu.segs[k].limit_raw, dut.cpu.segs[k].flags[6],
+                 dut.cpu.segs[k].flags[7], dut.cpu.segs[k].flags[15:12], dut.cpu.segs[k].flags[11],
+                 dut.cpu.segs[k].flags[10:9], dut.cpu.segs[k].flags[8]);
       ph = tb_lin2phys(lin);
       if (ph != 32'hFFFF_FFFF) begin
         w0 = ram[(ph >> 2)     & 32'h00FF_FFFF]; w1 = ram[((ph >> 2) + 1) & 32'h00FF_FFFF];
@@ -1240,7 +1240,7 @@ module tb_pc9821_userdisk;
                  w4[7:0], w4[15:8], w4[23:16], w4[31:24]);
       end
       if (trap_wide && ph != 32'hFFFF_FFFF) trap_hex("TRAP code", (ph & 32'hFFFF_FFF0) - 32'h100, 20);
-      if (trap_wide) trap_hex("TRAP stack", tb_lin2phys(dut.cpu.desc_cache[2].base + (dut.cpu.ESP & 32'hFFFF)), 4);
+      if (trap_wide) trap_hex("TRAP stack", tb_lin2phys(dut.cpu.segs[2].base + (dut.cpu.ESP & 32'hFFFF)), 4);
       if (trap_ramfile != "") trap_dump_ram();
       dump_pc_tail();
     end
@@ -1292,9 +1292,9 @@ module tb_pc9821_userdisk;
         end
       end else if (trap_win > 0) begin
         trap_win = trap_win - 1;
-        if (dut.cpu.any_fault_r || dut.cpu.gp_fault_trigger) begin
-          $display("TRAP fault within %0d cycles of the visit: any_fault_r=%0d gp_fault_trigger=%0d pc=%08x",
-                   TRAP_WIN - trap_win, dut.cpu.any_fault_r, dut.cpu.gp_fault_trigger, pc_now);
+        if (dut.cpu.exc_notify_valid) begin
+          $display("TRAP fault within %0d cycles of the visit: vector=%0d pc=%08x",
+                   TRAP_WIN - trap_win, dut.cpu.exc_notify_vec, pc_now);
           trap_dump(pc_now);
           $display("MEASURE stop=trap-fault cyc=%0d", tb_cycle);
           stop_now <= 1'b1;
@@ -1314,9 +1314,9 @@ module tb_pc9821_userdisk;
       pg_seen <= 1'b1;
       $display("PAGING ON cyc=%0d pc=%08x cr3=%08x", tb_cycle, pc_now, dut.cpu.CR3);
     end
-    if (dut.cpu.page_fault && pf_log < 200) begin
+    if ((dut.cpu.exc_notify_valid && dut.cpu.exc_notify_vec == 8'd14) && pf_log < 200) begin
       $display("PFAULT #%0d cyc=%0d pc=%08x cr2=%08x cr3=%08x code=%0d", pf_log,
-               tb_cycle, pc_now, dut.cpu.pg_cr2_out, dut.cpu.CR3, dut.cpu.pg_fault_code);
+               tb_cycle, pc_now, dut.cpu.CR2, dut.cpu.CR3, dut.cpu.exc_notify_err);
       pf_log = pf_log + 1;
     end
   end
@@ -1377,7 +1377,7 @@ module tb_pc9821_userdisk;
       if (itrace_left != 0) begin
         $display("ITRACE %04x:%08x sp=%04x fl=%04x ssb=%08x cyc=%0d", cpu_cs,
                  dut.cpu_dbg_issue_eip, dut.cpu_dbg_SP, dut.cpu_dbg_eflags[15:0],
-                 dut.cpu.desc_cache[2].base, tb_cycle);
+                 dut.cpu.segs[2].base, tb_cycle);
         itrace_left = itrace_left - 1;
       end
     end
@@ -1473,7 +1473,7 @@ module tb_pc9821_userdisk;
       end
       if (dut.cpu.memory_inst.cache_unit_inst.icache_inst.cpu_resp_valid) begin
         cs0_if_cyc[cs0_if_idx % CS0_IFR]  = tb_cycle;
-        cs0_if_addr[cs0_if_idx % CS0_IFR] = dut.cpu.memory_inst.cache_unit_inst.icache_inst.req_addr_r;
+        cs0_if_addr[cs0_if_idx % CS0_IFR] = {dut.cpu.memory_inst.cache_unit_inst.icache_inst.req_line_r, 4'h0};
         cs0_if_line[cs0_if_idx % CS0_IFR] = dut.cpu.memory_inst.cache_unit_inst.icache_inst.cpu_line;
         cs0_if_idx = cs0_if_idx + 1;
       end
@@ -1491,8 +1491,8 @@ module tb_pc9821_userdisk;
         cs0_bus_we[cs0_bus_idx % CS0_BUS]   = dut.memory.cpu_write;
         cs0_bus_idx = cs0_bus_idx + 1;
       end
-      if (dut.cpu.gp_fault_trigger) cs0_gp_hits = cs0_gp_hits + 1;
-      if (dut.cpu.page_fault)       cs0_pf_hits = cs0_pf_hits + 1;
+      if ((dut.cpu.exc_notify_valid && dut.cpu.exc_notify_vec == 8'd13)) cs0_gp_hits = cs0_gp_hits + 1;
+      if ((dut.cpu.exc_notify_valid && dut.cpu.exc_notify_vec == 8'd14))       cs0_pf_hits = cs0_pf_hits + 1;
     end
     if ((tb_cycle > 60_000_000) && dut.memory.cpu_valid && dut.memory.cpu_ready &&
         dut.memory.cpu_write && (dut.memory.cpu_addr < 32'h1000))
@@ -1592,7 +1592,7 @@ module tb_pc9821_userdisk;
         if (idedelay_n < IDEDELAY_MAX) begin
           idedelay_n = idedelay_n + 1;
           $display("IDEDELAY ENTER #%0d cyc=%0d pc=%08x caller=%08x cx=%04x artic=%06x ram642=%08x ramDA060=%08x ramDA00A=%08x ata=err%02x st%02x cnt%02x num%02x cyl%02x/%02x dh%02x",
-                   idedelay_n, tb_cycle, pc_now, pc_last, dut.cpu.data_unit_inst.ecx[15:0],
+                   idedelay_n, tb_cycle, pc_now, pc_last, dut.cpu.ECX[15:0],
                    dut.iobus.artic_cnt[23:0],
                    ram[32'h0000_0642 >> 2], ram[32'h000D_A060 >> 2],
                    ram[32'h000D_A00A >> 2],
@@ -1691,12 +1691,12 @@ module tb_pc9821_userdisk;
         wait_n            = wait_n + 1;
         wait_cnt[wid]     = wait_cnt[wid] + 1;
         wait_t0           = tb_cycle;
-        if (wid == 3'd3) wait_ticks[wid] = wait_ticks[wid] + longint'(dut.cpu.data_unit_inst.ebx[15:0]);
-        else             wait_ticks[wid] = wait_ticks[wid] + (longint'(dut.cpu.data_unit_inst.ecx[15:0]) * 64'd256);
-        if ((wid == 3'd1) && (dut.cpu.data_unit_inst.ecx[15:0] == 16'h12E8))
+        if (wid == 3'd3) wait_ticks[wid] = wait_ticks[wid] + longint'(dut.cpu.EBX[15:0]);
+        else             wait_ticks[wid] = wait_ticks[wid] + (longint'(dut.cpu.ECX[15:0]) * 64'd256);
+        if ((wid == 3'd1) && (dut.cpu.ECX[15:0] == 16'h12E8))
           wait_big = wait_big + 1;
         if (wid == 3'd3)
-          case (dut.cpu.data_unit_inst.ebx[15:0])
+          case (dut.cpu.EBX[15:0])
             16'h3386: wait_bx_3386 = wait_bx_3386 + 1;
             16'h00CD: wait_bx_cd = wait_bx_cd + 1;
             16'h0CC3: wait_bx_cc3 = wait_bx_cc3 + 1;
@@ -1707,7 +1707,7 @@ module tb_pc9821_userdisk;
           wait_log = wait_log + 1;
           $display("IDEWAIT #%0d id=%0d cyc=%0d pc=%08x caller=%08x pre4=%08x cx=%04x bx=%04x artic=%06x",
                    wait_n, wid, tb_cycle, pc_now, pc_last, pc_d4,
-                   dut.cpu.data_unit_inst.ecx[15:0], dut.cpu.data_unit_inst.ebx[15:0],
+                   dut.cpu.ECX[15:0], dut.cpu.EBX[15:0],
                    dut.iobus.artic_cnt[23:0]);
         end
       end
@@ -1988,7 +1988,7 @@ module tb_pc9821_userdisk;
     end
     if ((pc_now >= 32'h000F_F243) && (pc_now <= 32'h000F_F251)) begin
       reg [31:0] pa;
-      pa = dut.cpu.seg_unit.desc_cache[3].base + {16'd0, dut.cpu.data_unit_inst.ebx[15:0]};
+      pa = dut.cpu.segs[3].base + {16'd0, dut.cpu.EBX[15:0]};
       idepoll_n = idepoll_n + 1;
       if (!ivt13_dumped) begin
         ivt13_dumped = 1'b1;
@@ -1998,15 +1998,15 @@ module tb_pc9821_userdisk;
                  {16'd0, ram[32'h0000_004C >> 2][15:0]}, tb_cycle);
       end
       if (((pa != idepoll_addr) || (ram_byte(pa) != idepoll_val) ||
-           (dut.cpu.data_unit_inst.edx[15:8] != idepoll_dh)) && (idepoll_lines < 32)) begin
+           (dut.cpu.EDX[15:8] != idepoll_dh)) && (idepoll_lines < 32)) begin
         idepoll_lines = idepoll_lines + 1;
         idepoll_addr = pa;
         idepoll_val  = ram_byte(pa);
-        idepoll_dh   = dut.cpu.data_unit_inst.edx[15:8];
+        idepoll_dh   = dut.cpu.EDX[15:8];
         $display("IDEPOLL cyc=%0d pc=%08x ds=%08x bx=%04x want=%02x have=%02x retries_left=%02x n=%0d",
-                 tb_cycle, pc_now, dut.cpu.seg_unit.desc_cache[3].base,
-                 dut.cpu.data_unit_inst.ebx[15:0], dut.cpu.data_unit_inst.eax[15:8],
-                 ram_byte(pa), dut.cpu.data_unit_inst.edx[15:8], idepoll_n);
+                 tb_cycle, pc_now, dut.cpu.segs[3].base,
+                 dut.cpu.EBX[15:0], dut.cpu.EAX[15:8],
+                 ram_byte(pa), dut.cpu.EDX[15:8], idepoll_n);
       end
     end
   end
@@ -2054,8 +2054,8 @@ module tb_pc9821_userdisk;
         reg [31:0] ssb, ret_pc;
         reg [15:0] sp;
         reg [31:0] gap;
-        ssb = dut.cpu.seg_unit.desc_cache[2].base;
-        sp  = dut.cpu.data_unit_inst.esp[15:0];
+        ssb = dut.cpu.segs[2].base;
+        sp  = dut.cpu.ESP[15:0];
         ret_pc = ({16'd0, ram[((ssb + sp + 32'd2) >> 2)][15:0]} << 4) +
                  {16'd0, ram[((ssb + sp) >> 2)][15:0]};
         seen = -1;
@@ -2076,8 +2076,8 @@ module tb_pc9821_userdisk;
           cal_gap_n   = cal_gap_n + 1;
         end
         cal_prev_cyc = tb_cycle;
-        cal_es = dut.cpu.seg_unit.desc_cache[0].base;
-        cal_bx = dut.cpu.data_unit_inst.ebx[15:0];
+        cal_es = dut.cpu.segs[0].base;
+        cal_bx = dut.cpu.EBX[15:0];
       end
       // the firmware's `in al,0x33` (BANK7@0x5D3D) is recorded by the IO ring as `r0000`, so the trigger is the pc range
       if (dut.device_io_rd && (pc_now >= 32'h000F_D800) && (pc_now <= 32'h000F_DEFF)) begin
@@ -2221,13 +2221,6 @@ module tb_pc9821_userdisk;
         if (pc_idx >= i)
           $display("  %08x", pc_hist[(pc_idx - i) % PC_HIST]);
       $display("TIMEOUT CPUSTATE halted=%0d", dut.cpu.halted);
-      $display("Z486 STALL stall=%0d mem=%0d wio=%0d fast=%0d x87=%0d invlpg=%0d servicing=%0d busy=%0d req=%0d accepted=%0d uc_active=%0d uc_busreq=%0d",
-               dut.cpu.stall, dut.cpu.stall_mem,
-               dut.cpu.stall_wio, dut.cpu.stall_fast_store,
-               dut.cpu.stall_x87_direct, dut.cpu.stall_invlpg,
-               dut.cpu.mem_servicing, dut.cpu.mem_block_busy,
-               dut.cpu.mem_req_current, dut.cpu.mem_accepted,
-               dut.cpu.uc_active, dut.cpu.uc_busreq);
       $display("TIMEOUT MEMHS cpu_mem_valid=%0d mem_ready=%0d resp_valid=%0d z_valid=%0d z_io=%0d z_addr=%08x line_read=%0d",
                dut.cpu_mem_valid, dut.mem_cpu_ready, dut.mem_cpu_resp_valid,
                dut.z_valid, dut.z_io, {dut.z_addr, 2'b00}, dut.z_line_read);
@@ -2235,11 +2228,6 @@ module tb_pc9821_userdisk;
                dut.memory.mem_valid, dut.memory.mem_ready, dut.memory.mem_resp_valid,
                dut.memory.loader_owns, dut.memory.gvram_select, dut.memory.map_accepted,
                dut.memory.rt_wr, dut.memory.rt_rd, dut.memory.rt_left);
-      $display("TIMEOUT ZCPU mblock_busy=%0d mreq=%0d macc=%0d mserv=%0d icache_state=%0d icache_line=%0d icache_resp=%0d",
-               dut.cpu.mem_block_busy, dut.cpu.mem_req_current, dut.cpu.mem_accepted,
-               dut.cpu.mem_servicing, dut.cpu.memory_inst.cache_unit_inst.icache_inst.state,
-               dut.cpu.memory_inst.cache_unit_inst.icache_inst.fill_line,
-               dut.cpu.memory_inst.cache_unit_inst.icache_inst.cpu_resp_valid);
       $display("TIMEOUT MEMREQ mwrite=%0d mburst=%0d owed=%0d rda=%0d bacc=%0d beat=%0d hdone=%0d",
                dut.memory.mem_write, dut.memory.mem_burstcount,
                dut.memory.rt_owed, dut.memory.read_accept, dut.memory.backend_accept,
@@ -2249,33 +2237,17 @@ module tb_pc9821_userdisk;
                dut.memory.map_ready, dut.memory.mapper.cpu_valid,
                dut.memory.mapper.local_accept, dut.memory.mapper.out_of_range,
                dut.memory.mapper.fw_write_blocked);
-      $display("TIMEOUT PGU state=%0d wr=%0d lin=%08x willpost=%0d dlygrace=%0d wrwait=%0d cantr=%0d tlbhit=%0d tlbdirty=%0d dirtyok=%0d livev=%0d liveposts=%0d fastpend=%0d crossing=%0d off=%0d",
-               dut.cpu.paging_inst.state, dut.cpu.paging_inst.req_is_write,
-               dut.cpu.paging_inst.req_linear, dut.cpu.paging_inst.write_will_post,
-               dut.cpu.paging_inst.mem_write_dly_grace, dut.cpu.paging_inst.mem_write_wait,
-               dut.cpu.paging_inst.req_can_translate, dut.cpu.paging_inst.tlb_hit,
-               dut.cpu.paging_inst.tlb_dirty, dut.cpu.paging_inst.req_tlb_dirty_ok,
-               dut.cpu.paging_inst.live_valid, dut.cpu.paging_inst.live_store_posts,
-               dut.cpu.paging_inst.fast_path_pending, dut.cpu.paging_inst.req_crossing,
-               dut.cpu.paging_inst.req_offset);
-      $display("TIMEOUT PGREQ dca=%0d dccand=%0d canacc=%0d dcready=%0d mreqcur=%0d macc=%0d mserv=%0d walkreq=%0d walkdone=%0d expost=%0d",
-               dut.cpu.paging_inst.dcache_req_accepted, dut.cpu.paging_inst.req_mem_dcache_candidate,
-               dut.cpu.paging_inst.req_can_translate,
-               dut.cpu.memory_inst.cache_unit_inst.dcache_inst.cpu_ready,
-               dut.cpu.mem_req_current, dut.cpu.mem_accepted, dut.cpu.mem_servicing,
-               dut.cpu.paging_inst.walk_request, dut.cpu.paging_inst.walk_done,
-               dut.cpu.paging_inst.req_mem_posted_done);
       $display("TIMEOUT DCACHE state=%0d stqcnt=%0d stqdrain=%0d drainblock=%0d mvld=%0d mw=%0d mem_busy=%0d ready_r=%0d",
                dut.cpu.memory_inst.cache_unit_inst.dcache_inst.state, dut.cpu.memory_inst.cache_unit_inst.dcache_inst.storeq_count,
                dut.cpu.memory_inst.cache_unit_inst.dcache_inst.storeq_draining,
                dut.cpu.memory_inst.cache_unit_inst.dcache_inst.drain_block_state,
                dut.cpu.memory_inst.cache_unit_inst.dcache_inst.mem_valid_r,
-               dut.cpu.memory_inst.cache_unit_inst.dcache_inst.mem_write_r,
+               dut.cpu.memory_inst.cache_unit_inst.dcache_inst.mem_write,
                dut.cpu.memory_inst.cache_unit_inst.dcache_inst.mem_busy,
                dut.cpu.memory_inst.cache_unit_inst.dcache_inst.ready_r);
-      $display("TIMEOUT EXT extv=%0d extsrc=%0d extwr=%0d extdca=%0d mem_ready=%0d",
+      $display("TIMEOUT EXT extv=%0d extsrc=%0d extwr=%0d dcmrdy=%0d mem_ready=%0d",
                dut.cpu.memory_inst.ext_valid_r, dut.cpu.memory_inst.bus_unit_inst.ext_src_r,
-               dut.cpu.memory_inst.bus_unit_inst.ext_write_r, dut.cpu.memory_inst.bus_unit_inst.ext_dcache_accept,
+               dut.cpu.memory_inst.bus_unit_inst.ext_write_r, dut.cpu.memory_inst.bus_unit_inst.dcache_mem_ready,
                dut.cpu.memory_inst.ready);
       $display("TIMEOUT CG code=%04x jis=%0d rd_hold=%0d fnt_act=%0d fnt_step=%0d base=%05x jis_base=%05x wk_act=%0d wk_state=%0d wk_req=%0d font_req=%0d font_left=%0d mem1_valid=%0d mem1_ready=%0d mem1_resp=%0d",
                dut.u_cg.cg_code, dut.u_cg.cg_jis, dut.u_cg.cg_rd_hold, dut.u_cg.fnt_act, dut.u_cg.fnt_step,
@@ -2368,7 +2340,7 @@ module tb_pc9821_userdisk;
       $display("FASTSTART cyc=%0d", tb_cycle);
     end
     if (fast_trace_on) begin
-      $display("FAST c=%0d pc=%08x | z(v=%b rdy=%b resp=%b wr=%b io=%b addr=%08x) | req(v=%b acc=%b comp=%b vga=%b wr=%b isio=%b isinta=%b) | ext(v=%b src=%0d write=%b dirpend=%b dpupend=%b) | pg(st=%0d fastpend=%b serv=%b uc=%b busreq=%b) | dc(st=%0d ready=%b resp=%b mvld=%b) | gv(tcr=%b own=%b ownplain=%b st=%0d rdy=%b rsp=%b)",
+      $display("FAST c=%0d pc=%08x | z(v=%b rdy=%b resp=%b wr=%b io=%b addr=%08x) | req(v=%b acc=%b comp=%b vga=%b wr=%b isio=%b isinta=%b) | ext(v=%b src=%0d write=%b dirpend=%b dpupend=%b) | ex(st=%0d) | dc(st=%0d ready=%b resp=%b mvld=%b) | gv(tcr=%b own=%b ownplain=%b st=%0d rdy=%b rsp=%b)",
         tb_cycle, pc_now,
         dut.cpu.memory_inst.valid, dut.cpu.memory_inst.ready, dut.cpu.memory_inst.resp_valid,
         dut.cpu.memory_inst.write, dut.cpu.memory_inst.io,
@@ -2380,8 +2352,7 @@ module tb_pc9821_userdisk;
         dut.cpu.memory_inst.ext_valid_r, dut.cpu.memory_inst.bus_unit_inst.ext_src_r,
         dut.cpu.memory_inst.bus_unit_inst.ext_write_r, dut.cpu.memory_inst.direct_rd_pending,
         dut.cpu.memory_inst.cache_unit_inst.dcache_cpu_rd_pending,
-        dut.cpu.paging_inst.state, dut.cpu.paging_inst.fast_path_pending,
-        dut.cpu.mem_servicing, dut.cpu.uc_active, dut.cpu.uc_busreq,
+        dut.cpu.ex_state,
         dut.cpu.memory_inst.cache_unit_inst.dcache_inst.state, dut.cpu.memory_inst.cache_unit_inst.dcache_inst.ready_r,
         dut.cpu.memory_inst.cache_unit_inst.dcache_inst.cpu_resp_valid,
         dut.cpu.memory_inst.cache_unit_inst.dcache_inst.mem_valid_r,
@@ -2396,9 +2367,9 @@ module tb_pc9821_userdisk;
         !dut.cpu.memory_inst.dcache_req_write &&
         dut.cpu.memory_inst.dcache_req_is_vga_mem && fast_risk_n < 24) begin
       fast_risk_n = fast_risk_n + 1;
-      $display("FASTRISK cyc=%0d pc=%08x extv=%b ready=%b resp=%b fastpend=%b",
+      $display("FASTRISK cyc=%0d pc=%08x extv=%b ready=%b resp=%b",
         tb_cycle, pc_now, dut.cpu.memory_inst.ext_valid_r, dut.cpu.memory_inst.ready,
-        dut.cpu.memory_inst.resp_valid, dut.cpu.paging_inst.fast_path_pending);
+        dut.cpu.memory_inst.resp_valid);
     end
   end
 
@@ -2513,7 +2484,7 @@ module tb_pc9821_userdisk;
                dut.g_cdrom.atapi.irq, dut.g_cdrom.atapi.st, dut.g_cdrom.atapi.daflag);
     if (state_at != 0 && tb_cycle == state_at) begin
       $display("STATE halted=%0d", dut.cpu.halted);
-      trap_dump(dut.cpu.desc_cache[1].base + dut.cpu.EIP);
+      trap_dump(dut.cpu.segs[1].base + dut.cpu.EIP);
     end
     if (tram_every != 0 && tb_cycle != 0 && (tb_cycle % tram_every) == 0) begin
       $display("CDMON TRAM at cyc=%0d", tb_cycle);
@@ -3006,10 +2977,6 @@ module tb_pc9821_userdisk;
       $display("MODERESET cyc=%0d pc=%08x a20=%0d top_bank=%0d port_c=%02x armed=%0d",
                tb_cycle, pc_now, dut.iobus.a20_enable, dut.iobus.top_bank,
                dut.iobus.system_port_c, (dut.iobus.system_port_c & 8'hA0) == 8'hA0);
-      $display("MODERESET Z486 stall=%0d busy=%0d req=%0d accepted=%0d servicing=%0d uc_active=%0d uc_busreq=%0d",
-               dut.cpu.stall, dut.cpu.mem_block_busy, dut.cpu.mem_req_current,
-               dut.cpu.mem_accepted, dut.cpu.mem_servicing,
-               dut.cpu.uc_active, dut.cpu.uc_busreq);
       $display("MODERESET IOBUS state=%0d addr=%04x wr=%0d be=%b valid=%0d ready=%0d flush_req=%0d devwait=%0d",
                dut.iobus.state, dut.iobus.port_addr, dut.iobus.request_write,
                dut.iobus.pending_be, dut.iobus.cpu_valid, dut.iobus.cpu_ready,

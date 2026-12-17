@@ -15,12 +15,13 @@ module tb_pc9821_audio_out_timeline;
   localparam real    TONE_L = 10000.0;
   localparam real    TONE_R = 1000.0;
   localparam real    DRIVE  = 12000.0;
+  localparam real    OUT_GAIN = 1.0;
 
   reg clk = 0;
   always #5 clk = ~clk;
 
   reg                valid = 0;
-  reg  signed [15:0] in_l = 0, in_r = 0;
+  reg  signed [19:0] in_l = 0, in_r = 0;
   wire signed [15:0] out_l, out_r;
 
   pc9821_audio_out dut (
@@ -139,8 +140,8 @@ module tb_pc9821_audio_out_timeline;
       real mag_l, mag_r, rel_l, rel_r;
       mag_l = 2.0 * $sqrt(re_l*re_l + im_l*im_l) / wsum;
       mag_r = 2.0 * $sqrt(re_r*re_r + im_r*im_r) / wsum;
-      rel_l = 20.0 * $log10(mag_l / DRIVE);
-      rel_r = 20.0 * $log10(mag_r / DRIVE);
+      rel_l = 20.0 * $log10(mag_l / (DRIVE * OUT_GAIN));
+      rel_r = 20.0 * $log10(mag_r / (DRIVE * OUT_GAIN));
       $display("left  : 55 467 Hz staircase, %.0f Hz tone -> %.1f dB rel. drive (abs %.0f); dc %.1f, idx_l %0d",
                TONE_L, rel_l, mag_l, dc_l / wsum, idx_l);
       $display("right : 44 100 Hz staircase, %.0f Hz tone -> %.1f dB rel. drive (abs %.0f); dc %.1f, idx_r %0d",

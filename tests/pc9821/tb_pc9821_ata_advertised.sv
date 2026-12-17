@@ -4,7 +4,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_ADVERTISED:
-// The mechanical advertised=>executable cross-check the multiple-mode defect needed: every capability bit the ATA model's IDENTIFY page sets is executed, judged through the ports (STATUS.ERR after BSY drops), or is not set - LBA support (word 49 bit 9) runs an LBA-mode READ SECTORS, the PIO-mode words (word 53 bit 1 / word 64) run SET FEATURES, word 82's NOP / DEVICE RESET bits run 0x00 / 0x08 (DEVICE RESET must answer the machine's STATUS 0x51 / ERROR 0x04), a word 82 write-cache bit would run SET FEATURES 0x02/0x82 and a word 83 FLUSH CACHE bit 0xE7. It pins word 47 = 0 (multiple mode NOT advertised, because the model buffers one sector and the Xe10 ROM's READ MULTIPLE does not check DRQ) and that no DMA capability is advertised anywhere (word 49 bit 8, words 62/63/88 and word 53 bit 2 clear) because no 0xC8-0xCF command exists.
+// The mechanical advertised=>executable cross-check the multiple-mode defect needed: every capability bit the ATA model's IDENTIFY page sets is executed, judged through the ports (STATUS.ERR after BSY drops), or is not set - LBA support (word 49 bit 9) runs an LBA-mode READ SECTORS, the PIO-mode words (word 53 bit 1 / word 64) run SET FEATURES 03 with PIO mode 4, word 82's NOP bit runs 0x00, DEVICE RESET answers the machine's STATUS 0x51 / ERROR 0x04 abort (docs/probes/IDE.TXT:343) so word 82's DEVICE RESET bit 9 must be clear as in the machine's 0x7003 (docs/probes/IDE.TXT:72), a word 82 write-cache bit would run SET FEATURES 0x02/0x82 and a word 83 FLUSH CACHE bit 0xE7. It pins word 47 = 0 (multiple mode NOT advertised, because the model buffers one sector and the Xe10 ROM's READ MULTIPLE does not check DRQ) and that no DMA capability is advertised anywhere (word 49 bit 8, words 62/63/88 and word 53 bit 2 clear) because no 0xC8-0xCF command exists.
 
 module tb_pc9821_ata_advertised;
 
@@ -142,8 +142,7 @@ module tb_pc9821_ata_advertised;
     end
   endtask
 
-  // ends with ERR set (ATA: ABRT is reported through STATUS.ERR; NP2kai cmdabort sets
-  // (docs/probes/IDE.TXT:343), so its leg compares that measured pair instead.
+  // An abort ends with STATUS.ERR set and ERROR.ABRT (NP2kai cmdabort `IDESTAT_DRDY | IDESTAT_ERR`, cbus/ideio.c).
   reg [7:0] cmd_st, cmd_er;
   integer   poll_n;
 
@@ -311,8 +310,11 @@ module tb_pc9821_ata_advertised;
     if (idw[53][1]) begin
       if (idw[64] == 16'h0000) fail("word 53 bit 1 advertises words 64-70 valid but word 64 is zero");
       clear_error;
+      // SET FEATURES 03 (set transfer mode) with Sector Count 0x08 | mode: PIO 4 (NP2kai cbus/ideio.c `case 0x03:`).
+      write_byte(16'h0642, 8'h03);
+      write_byte(16'h0644, 8'h0C);
       issue(8'hEF);
-      if (cmd_st[0]) fail("word 53 bit 1 advertises PIO modes but SET FEATURES aborted");
+      if (cmd_st[0]) fail("word 53 bit 1 advertises PIO modes but SET FEATURES 03 (PIO 4) aborted");
       $display("  ok word 53/64 PIO modes: word 64=0x%04x, SET FEATURES completed", idw[64]);
     end else begin
       $display("  - word 53 does not advertise words 64-70; no PIO-mode command owed");
@@ -337,15 +339,20 @@ module tb_pc9821_ata_advertised;
       if (cmd_st[0]) fail("word 82 advertises NOP but NOP aborted");
       $display("  ok word 82 NOP: 0x00 completed");
     end
+    // DEVICE RESET answers the machine's abort, STATUS 0x51 / ERROR 0x04 (docs/probes/IDE.TXT:343), and the machine's
+    // word 82 (0x7003, docs/probes/IDE.TXT:72) leaves bit 9 clear.
+    clear_error;
+    issue(8'h08);
+    if (cmd_st !== 8'h51 || cmd_er !== 8'h04) begin
+      $display("FAIL: DEVICE RESET answered STATUS 0x%02x ERROR 0x%02x, the machine's is 51/04 (docs/probes/IDE.TXT:343)",
+               cmd_st, cmd_er);
+      errors = errors + 1;
+    end
     if (idw[82][9]) begin
-      clear_error;
-      issue(8'h08);
-      if (cmd_st !== 8'h51 || cmd_er !== 8'h04) begin
-        $display("FAIL: DEVICE RESET answered STATUS 0x%02x ERROR 0x%02x, the machine's is 51/04 (docs/probes/IDE.TXT:343)",
-                 cmd_st, cmd_er);
-        errors = errors + 1;
-      end
-      $display("  ok word 82 DEVICE RESET: 0x08 completed");
+      if (cmd_st[0]) fail("word 82 advertises DEVICE RESET but 0x08 aborted");
+      else $display("  ok word 82 DEVICE RESET: 0x08 completed");
+    end else begin
+      $display("  - word 82 does not advertise DEVICE RESET; 0x08 aborts as the machine's");
     end
     if (idw[82][5]) begin
       clear_error;

@@ -75,7 +75,7 @@ module jt12_lfo(
 reg [6:0] cnt, limit;
 
 // LOCAL FIX (PC-98 core, LFO rate): an LFO step lasts N samples, N = 108, 77, 71, 67, 62,
-// 44, 8, 5 (Xe10 4.01-86.6 Hz at 128 steps, docs/probes/XAUTO2-XE10-AUDENV.TXT ENVF OAM0-OAM7,
+// 44, 8, 5 (Xe10 4.04-86.6 Hz at 128 steps, docs/probes/XAUTO2-XE10-AUDENV.TXT ENVF OAM0-OAM7,
 // OPM7; YM2608-LLE fmopna_impl.c:1274-1282 lfo_cycles; ymfm_opn.cpp:216-226). cnt runs 0..limit,
 // so limit is N-1.
 always @(*)

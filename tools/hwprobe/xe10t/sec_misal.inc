@@ -9,8 +9,8 @@
  * C-Lab logo wipe blits `rep movsw` rows of 20 words to odd addresses with the GRCG in RMW mode
  * and the graphics display on (docs/probes/RWIPE-XE10.TXT); its rows run 8.6 % slower on the
  * core than on the machine. The table also marks the TDW word, every dword class and the plain
- * stores with the graphics display on as unmeasured (todo item 151): every /GVRAM and /GRCG row
- * so far ran at the DOS prompt, with the graphics display stopped.
+ * stores with the graphics display on as unmeasured (todo/video/gvram-store-period.md): every
+ * /GVRAM and /GRCG row so far ran at the DOS prompt, with the graphics display stopped.
  *
  * THE ROWS. Three store modes, each with the same shapes (tags <MODE>_<SHAPE>):
  *   mode RMW: 0x7C <- C0 (read-modify-write), tile FF,00,FF,00 (as /GRCG);

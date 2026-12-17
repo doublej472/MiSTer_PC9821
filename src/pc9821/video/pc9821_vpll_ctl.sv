@@ -1,5 +1,6 @@
-// The video PLL's two configurations, 24 kHz and 31 kHz dot clocks (numbers: pc9821_vclk_pkg), switched
-// by 0x09A8 bit 0 through the framework's reconfiguration core (sys/pll_cfg/pll_cfg_hdmi.v).
+// The video PLL's three configurations (numbers: pc9821_vclk_pkg): the 24 kHz and 31 kHz dot clocks, switched
+// by 0x09A8 bit 0, and the 15 kHz output's clock for the 24 kHz raster, through the framework's
+// reconfiguration core (sys/pll_cfg/pll_cfg_hdmi.v).
 // Reconfiguration registers (Cyclone V altera_pll_reconfig; Main_MiSTer video.cpp setPLL): 2 = start,
 // 3 = N, 4 = M, 7 = K; counter word {odd[17], bypass[16], high[15:8], low[7:0]}.
 // TIMEOUT is 5x the Cyclone V PLL's 1 ms maximum lock time (tLOCK, device datasheet).
@@ -9,13 +10,14 @@ module pc9821_vpll_ctl #(
 	parameter integer SETTLE = 4096,
 	// The ITF sends a serial transfer through 0x09A8 bits 1:0 at every POST (Xe10 BANK4 F800:52C0..5326,
 	// Xe F800:553E..55A4, then F800:5395 / 55EF writes bit 0): 256 edges ending where they began.
-	// 75 000 clocks (1.5 ms) is the longest measured burst plus 20.8 %: docs/video-clock.md.
+	// 75 000 clocks (1.5 ms) is the longest measured burst plus 20.8 %: docs/dev/video-clock.md.
 	parameter integer STABLE = 75_000,
 	parameter integer TIMEOUT = 250_000,
 	parameter integer RST_CLKS = 64
 ) (
 	input             clk,
 	input             want_31k,
+	input             want_15k,
 	input             pll_locked,
 	input             mgmt_waitrequest,
 	output wire        mgmt_write,
@@ -23,6 +25,7 @@ module pc9821_vpll_ctl #(
 	output wire [31:0] mgmt_writedata,
 	output wire        pll_rst,
 	output wire        vclk_31,
+	output wire        vclk_15,
 	output wire        busy
 );
 
@@ -36,6 +39,7 @@ endfunction
 localparam [31:0] N_WORD   = 32'h0001_0000;
 localparam [31:0] M24_WORD = counter_word(VPLL_M24);
 localparam [31:0] M31_WORD = counter_word(VPLL_M31);
+localparam [31:0] M15_WORD = counter_word(VPLL_M15);
 
 localparam [2:0] S_IDLE = 3'd0, S_WRITE_N = 3'd1, S_WRITE_M = 3'd2, S_WRITE_K = 3'd3,
                  S_START = 3'd4, S_SETTLE = 3'd5, S_RESET = 3'd6;
@@ -45,6 +49,7 @@ localparam [WDW-1:0] WD_MAX = WDW'(TIMEOUT);
 /* verilator lint_off PROCASSINIT */
 (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] lock_s = 2'b00;
 (* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] c31_s  = 2'b00;
+(* altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] c15_s  = 2'b00;
 reg [2:0]  state  = S_SETTLE;
 reg [$clog2(SETTLE+1)-1:0] settle = '0;
 reg        known  = 1'b1;
@@ -56,6 +61,7 @@ reg  [5:0] mgmt_address_r   = 6'd0;
 reg [31:0] mgmt_writedata_r = 32'd0;
 reg        pll_rst_r        = 1'b0;
 reg        vclk_31_r        = VPLL_GEN_31[0];
+reg        vclk_15_r        = 1'b0;
 reg        busy_r           = 1'b1;
 /* verilator lint_on PROCASSINIT */
 assign mgmt_write     = mgmt_write_r;
@@ -63,14 +69,18 @@ assign mgmt_address   = mgmt_address_r;
 assign mgmt_writedata = mgmt_writedata_r;
 assign pll_rst        = pll_rst_r;
 assign vclk_31        = vclk_31_r;
+assign vclk_15        = vclk_15_r;
 assign busy           = busy_r;
 
 wire want_c31 = c31_s[1];
+wire want_c15 = c15_s[1] & ~c31_s[1];
+wire differs  = (want_c31 != vclk_31) || (want_c15 != vclk_15);
 wire waiting  = (state != S_IDLE) && (state != S_RESET);
 
 always @(posedge clk) begin
 	lock_s <= {lock_s[0], pll_locked};
 	c31_s  <= {c31_s[0], want_31k};
+	c15_s  <= {c15_s[0], want_15k};
 	wd <= (waiting && wd != WD_MAX) ? wd + 1'd1 : '0;
 	if (waiting && wd == WD_MAX) begin
 		mgmt_write_r <= 1'b0;
@@ -81,10 +91,11 @@ always @(posedge clk) begin
 		state        <= S_RESET;
 	end else case (state)
 		S_IDLE: begin
-			stable_n <= (known && want_c31 != vclk_31 && stable_n != STABLE[$clog2(STABLE+2)-1:0])
+			stable_n <= (known && differs && stable_n != STABLE[$clog2(STABLE+2)-1:0])
 			            ? stable_n + 1'd1 : '0;
-			if (!known || (want_c31 != vclk_31 && stable_n == STABLE[$clog2(STABLE+2)-1:0])) begin
+			if (!known || (differs && stable_n == STABLE[$clog2(STABLE+2)-1:0])) begin
 				vclk_31_r        <= want_c31;
+				vclk_15_r        <= want_c15;
 				busy_r           <= 1'b1;
 				known            <= 1'b1;
 				mgmt_write_r     <= 1'b1;
@@ -100,13 +111,13 @@ always @(posedge clk) begin
 		end
 		S_WRITE_N: if (!mgmt_waitrequest) begin
 			mgmt_address_r   <= 6'd4;
-			mgmt_writedata_r <= vclk_31 ? M31_WORD : M24_WORD;
+			mgmt_writedata_r <= vclk_31 ? M31_WORD : vclk_15 ? M15_WORD : M24_WORD;
 			wd               <= '0;
 			state            <= S_WRITE_M;
 		end
 		S_WRITE_M: if (!mgmt_waitrequest) begin
 			mgmt_address_r   <= 6'd7;
-			mgmt_writedata_r <= vclk_31 ? VPLL_K31 : VPLL_K24;
+			mgmt_writedata_r <= vclk_31 ? VPLL_K31 : vclk_15 ? VPLL_K15 : VPLL_K24;
 			wd               <= '0;
 			state            <= S_WRITE_K;
 		end

@@ -143,15 +143,19 @@
  * TIMING. Nothing is paced by a CPU loop: the segment clock is the ARTIC
  * free-running counter at 005C/005F, 307200 Hz (QEMU pc98-sys.c TIMESTAMP_HZ
  * and NP2kai io/artic.c agree; machine-confirmed by the VSYNC/raster counts of
- * the probe2 captures; our pc9821_iobus.sv:896 `localparam [31:0] ARTIC_HZ = 32'd307200;`
+ * the probe2 captures; our pc9821_iobus.sv:937 `localparam [31:0] ARTIC_HZ = 32'd307200;`
  * models it). Every wait is a bounded poll of that counter, so the run is
- * identical on the core and needs no clk_sys assumption. The BIOS tick at
- * 0040:006C is read at both ends of every segment and printed as a cross-check;
- * it paces nothing, so a machine where that word means something else still
- * runs the identical sequence.
+ * identical on the core and needs no clk_sys assumption. The ENDSEG `bio=`
+ * field is the difference of the word at 0040:006C, the IBM-PC BIOS tick count;
+ * the PC-98 BIOS keeps no tick there, so it reads 0000 on the Xe10 and the core
+ * (docs/probes/SNDTEST-XE10-PCM.TXT, every ENDSEG) and checks nothing: the field
+ * stays so the line keeps its format. The only in-capture check of the time base
+ * is the PCM rows' drain against the frames written.
  *
  * SAFETY.
- *   - Sound only. No disk access at all (INT 21h AH=02/09/4C only), no DMA, no
+ *   - Sound only. The probe makes no disk call itself (INT 21h AH=02/09/4C only),
+ *     but run redirected (RUNSNDT.BAT: SNDTEST > SNDTEST.TXT) DOS writes the log
+ *     file to disk as its buffers fill, inside the segments. No DMA, no
  *     write outside 0x188/0x18A, the 8259 slave IMR and, from SEG 2E on, the
  *     -86 PCM ports 0xA466/0xA468/0xA46A/0xA46C (never 0xA460). The PCM FIFO
  *     interrupt is never enabled (0xA468 bit 5 stays 0), playback is stopped
@@ -189,8 +193,9 @@
  *             the class, the exact register values, the computed frequency and
  *             the register-level gain in dB, then every write as it happens
  *             (`W ss dd` = 0x188 <- ss then 0x18A <- dd), the drum hit offsets
- *             (`T art=...`), and `ENDSEG art=... bio=...` with the measured
- *             ARTIC and BIOS-tick deltas. The write log IS the replay program.
+ *             (`T art=...`, stamped just after the key-on write), and
+ *             `ENDSEG art=... bio=...` with the measured ARTIC delta (bio: see
+ *             TIMING). The write log IS the replay program.
  *             An `ENDSEG` delta covers the WHOLE segment - its hold PLUS the
  *             0.5 s written silence that closes it (except the marker, whose
  *             tail is its own 1 s wait) - so a 1.500 s hold reads about
@@ -702,15 +707,11 @@ sec_pcm:
     mov     dx, P_DAC
     in      al, dx
     mov     [pa_a46a], al
-    /* 16-bit stereo with the as-found bit 7 and low nibble (a low nibble F is one
-     * NP2kai refuses, pcm86io.c `(val & 0xf) == 0xf`, so it is cleared) */
-    and     al, 0x8F
-    mov     ah, al
-    and     ah, 0x0F
-    cmp     ah, 0x0F
-    jne     1f
-    and     al, 0xF0
-1:  or      al, 0x30
+    /* 16-bit stereo, 44100 Hz: a fixed 30, the same on every machine. A format
+     * copied from this read is not: the Xe10's 0xA46A read sets bit 7 and clears
+     * bit 3 whatever was written (docs/probes/XAUTO2-XE10-AUDFMT.TXT: 00 and 08
+     * read 80), so the copy wrote B0 on the Xe10 and 32 on the core. */
+    mov     al, 0x30
     mov     [pc_dac], al
     mov     dx, offset msg_pcm_found
     call    puts
@@ -1198,7 +1199,7 @@ idl:
     ret
 
 /* ==================================================================
- * time: ARTIC (307200 Hz) and the BIOS tick cross-check
+ * time: ARTIC (307200 Hz), and the 0040:006C word ENDSEG prints
  * ================================================================== */
 /* artic_read: EAX = the free-running counter at 005C (bits 15:0) / 005F
  * (bits 23:16). 005D and 005E both mirror cnt[15:8]. The low word wraps every
@@ -1235,8 +1236,7 @@ ar_same:
     pop     ebx
     ret
 
-/* bios_tick: AX = the BIOS timer-tick word at 0040:006C. A CROSS-CHECK only -
- * nothing is paced by it. */
+/* bios_tick: AX = the word at 0040:006C (the IBM-PC tick count; constant on a PC-98, see TIMING). */
 bios_tick:
     push    es
     push    bx
@@ -1320,8 +1320,8 @@ seg_end:
     call    putnl
     ret
 
-/* put_t_art: the event offset of a drum hit, in ARTIC ticks from the segment
- * start. */
+/* put_t_art: the event offset of a drum hit (read just after its key-on write),
+ * in ARTIC ticks from the segment start. */
 put_t_art:
     call    artic_read
     sub     eax, [art_ref]
@@ -1584,11 +1584,11 @@ drum_hit:
     call    drum_off
     mov     edi, T_1MS
     call    wait_ticks
-    call    put_t_art
     mov     al, 0x10
     call    sel
     mov     al, [dr_mask]
     call    dat
+    call    put_t_art               /* stamped after the key-on, so no print delays it */
     ret
 
 /* drum_off: key [dr_mask]'s drums off (bit 7 = the off polarity). */
@@ -1903,10 +1903,10 @@ msg_banner:
     .ascii "frequency and register-level gain in dB. '  W ss dd' = one register write\r\n"
     .ascii "(0x188 <- ss, then 0x18A <- dd), in order. '  T art=XXXXXX' = a drum hit's\r\n"
     .ascii "offset in ARTIC ticks from the segment start. '  ENDSEG art=XXXXXX bio=XXXX'\r\n"
-    .ascii "= the segment's measured ARTIC and BIOS-tick deltas (the delta covers\r\n"
+    .ascii "= the segment's measured ARTIC delta (bio = the 0040:006C word's, 0 on a PC-98) (the delta covers\r\n"
     .ascii "the hold PLUS the 0.5 s of written silence that closes it: a 1.500 s hold\r\n"
     .ascii "reads ~614400 ticks, not 460800).\r\n"
-    .ascii "SAFETY: no disk, no DMA, 0x188/0x18A only (plus the 8259 slave IMR, replayed),\r\n"
+    .ascii "SAFETY: no disk call (DOS writes the redirected log), no DMA, 0x188/0x18A only (plus the 8259 slave IMR, replayed),\r\n"
     .ascii "and from SEG 2E the -86 PCM 0xA466-0xA46C (playback stopped after each use).\r\n$"
 msg_done:
     .ascii "SNDTEST DONE\r\n$"
@@ -1920,7 +1920,7 @@ msg_setup_id:
 msg_setup_ssg7:
     .ascii "  0x18A with 0x188=07 (SSG register 7; the reset seed is BF): $"
 msg_setup_note:
-    .ascii "  a 01/00 here says the card did not answer and every segment below is silent. This is NOT the as-found audio state: the reset seed BF means nothing had enabled the SSG yet.\r\n$"
+    .ascii "  an ID other than 01 (FF/FF: nothing answered) says the card did not answer and every segment below is silent. This is NOT the as-found audio state: the reset seed BF means nothing had enabled the SSG yet.\r\n$"
 msg_end_setup:
     .ascii "END:SETUP\r\n$"
 
@@ -1967,10 +1967,10 @@ msg_pcm_bound:
 msg_begin_restore:
     .ascii "BEGIN:RESTORE\r\n$"
 msg_restore_p1:
-    .ascii "SNDTEST: the COMPLETE write ledger. Written: 0x188 (the base-bank register select) and 0x18A (its data), to SSG 0x00-0x0A, rhythm 0x10/0x11/0x18-0x1D, and FM 0x22/0x27/0x28/0x30-0x9C/0xA0/0xA4/0xB0/0xB4. Left silent: FM keyed off, the SSG mixer off with all three volumes 0, all six drums keyed off, both OPNA timers stopped with both flags cleared (0x27 <- 00). The -86 PCM (SEG 2E-32): 0xA466 (volume, left at A0, the maximum: it cannot be read back), 0xA468 (stopped, FIFO reset, then put back as found), 0xA46A (the format, put back as found) and 0xA46C (the FIFO data); its interrupt was never enabled. The PCM86 put back line above reads them back.\r\n$"
+    .ascii "SNDTEST: the COMPLETE write ledger. Written: 0x188 (the base-bank register select) and 0x18A (its data), to SSG 0x00-0x0A, rhythm 0x10/0x11/0x18-0x1D, and FM 0x22/0x27/0x28/0x30-0x9C/0xA0/0xA4/0xB0/0xB4. Left silent: FM keyed off, the SSG mixer off with all three volumes 0, all six drums keyed off, both OPNA timers stopped with both flags cleared (0x27 <- 00). The -86 PCM (SEG 2E-32): 0xA466 (volume, left at A0, the maximum: it cannot be read back), 0xA468 (stopped, FIFO reset, then put back as found), 0xA46A (the format, put back from its as-found read; on the Xe10 that read shows bit 7 set and bit 3 clear whatever the board held, so the put-back can leave bit 7 set) and 0xA46C (the FIFO data); its interrupt was never enabled. The PCM86 put back line above reads them back.\r\n$"
 msg_restore_imr:
     .ascii "  8259 slave IMR (bit 4 = IRQ12, masked for the run) was -> now: $"
 msg_restore_cannot:
-    .ascii "  NOT touched: 0xA460 (so the -86 extension gate is exactly as found; it is only read), 0x18C/0x18E (the extended bank is never selected), the 8259 master, the PIT, any DMA page/address register, and the disk (INT 21h AH=02/09/4C only). The OPNA clock prescalers 0x2D/0x2E/0x2F are NOT written, so the chip stays on its power-on default (FM master/6, SSG master/4) - the printed frequencies assume exactly that. The base-bank register-select latch has no readable form (a 0x188 read is the chip status), so the select the run ends on (0x27, timers off) cannot be replayed to the as-found byte; nothing reads it, so nothing observes it. End state of the two SSG bytes that are NOT the boot default on every machine: SSG register 7 is left at 0xBF (all tones and noise disconnected = silent; port B an output, port A an INPUT). That equals NP2kai's and our jt49's reset seed, but if this machine's own reset byte is 0xFF (both ports outputs, as fmgen seeds) the run leaves port A re-configured as an input - its I/O direction is the one piece of state this probe cannot read back, so it is named here rather than claimed restored (the -86 joystick path reads port B's DATA register, fmboard.c:56, whose direction this probe leaves alone). SSG register 6 (noise period) is also left at 0x1F rather than its reset 0x00. Neither is audible with the mixer disconnected.\r\n$"
+    .ascii "  NOT touched: 0xA460 (so the -86 extension gate is exactly as found; it is only read), 0x18C/0x18E (the extended bank is never selected), the 8259 master, the PIT, any DMA page/address register; no disk call (INT 21h AH=02/09/4C only, though DOS writes a redirected log to disk). The OPNA clock prescalers 0x2D/0x2E/0x2F are NOT written, so the chip stays on its power-on default (FM master/6, SSG master/4) - the printed frequencies assume exactly that. The base-bank register-select latch has no readable form (a 0x188 read is the chip status), so the select the run ends on (0x27, timers off) cannot be replayed to the as-found byte; nothing reads it, so nothing observes it. End state of the two SSG bytes that are NOT the boot default on every machine: SSG register 7 is left at 0xBF (all tones and noise disconnected = silent; port B an output, port A an INPUT). That equals NP2kai's and our jt49's reset seed, but if this machine's own reset byte is 0xFF (both ports outputs, as fmgen seeds) the run leaves port A re-configured as an input - its I/O direction is the one piece of state this probe cannot read back, so it is named here rather than claimed restored (the -86 joystick path reads port B's DATA register, fmboard.c:56, whose direction this probe leaves alone). SSG register 6 (noise period) is also left at 0x1F rather than its reset 0x00. Neither is audible with the mixer disconnected.\r\n$"
 msg_end_restore:
     .ascii "END:RESTORE\r\n$"

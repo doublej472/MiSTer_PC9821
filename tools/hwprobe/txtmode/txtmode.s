@@ -35,7 +35,7 @@
  *                                   screenshots - the core's regression runner uses this)
  *        TXTMODE /D > TXTD.TXT      (no keys: the pitch steps P1-P7, states 3-7 with PITCH 80 and an
  *                                   SSL sweep, each held and logged; txtmode_d.inc,
- *                                   txtmode_decode.py; todo item 128)
+ *                                   txtmode_decode.py; todo/video/txtmode-residuals.md)
  */
     .code16
     .intel_syntax noprefix

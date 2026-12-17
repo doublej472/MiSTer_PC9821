@@ -389,6 +389,7 @@ module tb_pc9821_video_mixer;
                 expand(defanapal(4'hF)));
 
     // The third arm (text-only, NP2kai's p_1): graphics are not composited at
+    // all, so a transparent dot is background rather than a graphics pixel.
     comp_rule = 2'b10;
     text_opaque = 1'b0; text_cell = 1'b0;
     check_pixel("the text-only arm must not show the graphics plane",
@@ -396,7 +397,8 @@ module tb_pc9821_video_mixer;
     text_opaque = 1'b1;
     check_pixel("the text-only arm still shows the text plane", expand(12'hABC));
 
-    // text rather than NP2kai's palette entry 0.
+    // Graphics display off: this core paints black under the text rather than
+    // NP2kai's palette entry 0.
     comp_rule = 2'b00;
     text_opaque = 1'b0;
     grph_disp = 1'b0;
@@ -450,8 +452,9 @@ module tb_pc9821_video_mixer;
       fail("the read address must be parked at column 0 outside the active dots");
     end
 
+    // The 256-colour table stores full bytes per channel and the dot path renders them
     // verbatim (NP2kai pal_make9821 `p[i].p.g = pal[i*4+0]`, vram/palettes.c;
-    // MAME sets_pen_color with the full bytes). The index is the FULL 8-bit
+    // MAME sets_pen_color with the full bytes). The index is the FULL 8-bit packed byte.
     set256(8'h06, 8'h34, 8'h12, 8'h56);
     set256(8'h16, 8'hAA, 8'hBB, 8'hCC);
     mix_pegc_256 = 1'b1;
@@ -484,6 +487,7 @@ module tb_pc9821_video_mixer;
 
     // The 200-line interleave is OFF in packed mode (qemu pc98-vga.c:4422-4438
     // copies rows directly; MAME walks them), so gfx_odd_line must not hide the
+    // graphics arm here.
     gfx_odd_line = 1'b1;
     check_pixel("packed mode ignores the 200-line odd-line gate",
                 24'hAABBCC);
@@ -512,6 +516,7 @@ module tb_pc9821_video_mixer;
         mix_pegc_256 = 1'b0; fold_bypass = 1'b0; gfx_odd_line = 1'b0;
         want = want_old_path(eld, 3'(k % 8), k[0], k[1], etc, {1'b0, k[2]},
                              k[3]);
+        sample_pixel("16-colour equivalence sweep: the new vector's dot before any clock edge", want);
         check_pixel("16-colour equivalence sweep", want);
       end
     end

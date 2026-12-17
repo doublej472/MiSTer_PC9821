@@ -1,33 +1,17 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The 86-PCM's 0xA466 phase bit free-runs at the selected sample rate (its period one sample period at every one of the eight rate indices: NP2kai's pcm86rate8 table, except index 6 at 44100/8 Hz as the Xe10 plays it, docs/probes/XAUTO2-XE10-PCMK.TXT DRAIN idx=6 art=114153 against idx=0 art=14271, 7.999x, where NP2kai's 44010 gives 8.016x) and keeps toggling while playback is DISABLED, because a driver calibrates the card by watching that bit before it ever starts playback and would hang on a frozen one.
+// The 86-PCM's 0xA466 phase bit free-runs at the selected sample rate (its period one sample period at every one of the eight rate indices: NP2kai's pcm86rate8 table, except index 6 at 44100/8 Hz as the Xe10 plays it, docs/probes/XAUTO2-XE10-PCMK.TXT DRAIN idx=6 art=114153 against idx=0 art=14271, 7.999x, where NP2kai's 44010 gives 8.016x) and keeps toggling while playback is DISABLED, as the Xe10's /PCMK LR rows measure (docs/probes/XAUTO2-XE10-PCMK.TXT: 0xA468 set to each index with playback stopped, n = 4414/3322/2214/1661/1107/829/554/415 toggles in a 50 ms window; each index's period, as a ratio to index 0's, lies within what those counts allow with two edges and two ticks of slack at each window end), because a driver calibrates the card by watching that bit before it ever starts playback and would hang on a frozen one.
 //
-//   [source, from-NP2kai] cbus/pcm86io.c:286, pcm86_ia466:
-//
-//   [source, the RTL's own header, src/pcm86/pc9821_pcm86.sv] The block states the
-//   same thing and names the alternative: "The accumulator free-runs whether or
-//   not playback is enabled, because that calibration happens BEFORE playback
-//   starts; qemu's does not, and a driver waiting for transitions on a frozen bit
-//   is the hang qemu's own comment warns about."
-//
-// (The RTL header's "qemu's does not" is not what qemu does: qemu-pc98
-// hw/audio/pc98-opna.c:474-491 opna_pcm_read computes bit 0 from the virtual clock,
-// `muldiv64(now, rate*2, 1e9) & 1`, with no playback test either - it free-runs too, but
-// at the table's 8x clock, not the sample rate. The references disagree on the RATE;
-// this bench follows NP2kai's sample-rate period.)
-//
-// That is what makes this worth a test rather than a comment. A future change that
-// "simplifies" the block toward qemu's shape is a plausible mistake, it would look
-// like a tidy-up, and nothing in this tree would catch it -- the existing pcm86
-// bench explicitly masks bit 0 ("the free-running sample phase, so it is masked")
-// because its expectations are about the full/empty bits beside it.
-//
-// WHAT THIS DOES NOT COVER, stated so it is not assumed: this is from-a-reference
-// only. No register of this card has ever been measured on the real machine,
-// so if the machine turns out to
-// freeze the bit, this bench is asserting the reference's behaviour and not the
-// machine's, and the difference would be found by that probe and not here.
+// WHERE THE EXPECTED VALUES COME FROM. The machine: the Xe10's /PCMK LR rows set 0xA468 to each
+// rate index with playback stopped and count 0xA466 bit-0 toggles over a 50 ms ARTIC window
+// (docs/probes/XAUTO2-XE10-PCMK.TXT:28 `X PCMK LR idx=0 n=4414 span=15386` through :42
+// `X PCMK LR idx=7 n=415 span=15403`): the bit free-runs at every index, n toggles in span
+// ticks of 307.2 kHz, so its period lies within 2*span/(n+1) .. 2*span/(n-1) ticks. NP2kai's
+// pcm86rate8 table (sound/pcm86c.c:34-35) gives the exact rates, which fall inside those bounds
+// (index 6 as the Xe10 plays it, 44100/8 Hz). qemu-pc98 (hw/audio/pc98-opna.c:474-491
+// opna_pcm_read, `muldiv64(now, rate*2, 1e9) & 1`) also free-runs the bit, at the table's 8x
+// clock; the machine settles the rate.
 //
 
 module tb_pc9821_pcm_phase;
@@ -156,8 +140,8 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
     end
     check_period(4535, 4, "free-running phase period at rate index 4 (11025 Hz, playback disabled)");
 
-    // NP2kai sound/pcm86c.c:34-35 pcm86rate8[] = {352800, 264600, 176400, 132300,
-    // index 6 the Xe10's 44100 (docs/probes/XAUTO2-XE10-PCMK.TXT DRAIN idx=6 art=114153, idx=0 art=14271)
+    // NP2kai sound/pcm86c.c:34-35 pcm86rate8[], with index 6 the Xe10's 44100
+    // (docs/probes/XAUTO2-XE10-PCMK.TXT DRAIN idx=6 art=114153, idx=0 art=14271).
     begin : all_rates
       integer r;
       integer rate8 [0:7];
@@ -169,6 +153,39 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
         repeat (4) @(posedge clk);
         check_period((400_000_000 + rate8[r] / 2) / rate8[r], 4,
                      "free-running phase period at a rate index from the pcm86rate8 table");
+      end
+      write_port(P_FIFO, 8'h04);
+      repeat (4) @(posedge clk);
+    end
+
+    // The machine's /PCMK LR rows, playback stopped: n toggles of bit 0 in span ARTIC ticks. Each
+    // index's mean period over 32 periods, as a ratio to index 0's (the ratio holds whatever the
+    // two crystals are), lies within what n and span allow with two edges and two ticks of slack
+    // at each window end.
+    begin : lr_rows
+      integer r, k, lr_n [0:7], lr_span [0:7];
+      real mean [0:7], lo, hi;
+      lr_n[0] = 4414; lr_n[1] = 3322; lr_n[2] = 2214; lr_n[3] = 1661;
+      lr_n[4] = 1107; lr_n[5] = 829;  lr_n[6] = 554;  lr_n[7] = 415;
+      lr_span[0] = 15386; lr_span[1] = 15433; lr_span[2] = 15426; lr_span[3] = 15424;
+      lr_span[4] = 15416; lr_span[5] = 15404; lr_span[6] = 15413; lr_span[7] = 15403;
+      for (r = 0; r < 8; r = r + 1) begin
+        write_port(P_FIFO, 8'(r));
+        repeat (4) @(posedge clk);
+        mean[r] = 0.0;
+        for (k = 0; k < 32; k = k + 1) begin
+          period_between_rises(period, ok, 40000, "the /PCMK LR row's rate index");
+          mean[r] = mean[r] + period / 32.0;
+        end
+        lo = ((lr_span[r] - 2.0) / (lr_n[r] + 2)) / ((lr_span[0] + 2.0) / (lr_n[0] - 2));
+        hi = ((lr_span[r] + 2.0) / (lr_n[r] - 2)) / ((lr_span[0] - 2.0) / (lr_n[0] + 2));
+        $display("  index %0d stopped: mean period %0.2f clk, %0.4fx index 0 (Xe10 /PCMK LR %0.4f..%0.4f)",
+                 r, mean[r], mean[r] / mean[0], lo, hi);
+        if (mean[r] / mean[0] < lo || mean[r] / mean[0] > hi) begin
+          $display("FAIL: rate index %0d stopped: 0xA466 bit 0 period is %0.4fx index 0's, the Xe10's /PCMK LR rows allow %0.4f..%0.4f",
+                   r, mean[r] / mean[0], lo, hi);
+          errors = errors + 1;
+        end
       end
       write_port(P_FIFO, 8'h04);
       repeat (4) @(posedge clk);
@@ -191,7 +208,7 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(50_000_000)) dut (
   end
 
   initial begin
-    #40_000_000;
+    #200_000_000;
     $fatal(1, "TB_PC9821_PCM_PHASE: TIMEOUT");
   end
 

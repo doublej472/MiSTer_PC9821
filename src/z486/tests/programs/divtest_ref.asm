@@ -1,3 +1,9 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Derived from tests/hardware/divtest98.asm of Zet98_486_MiSTer
+; (https://github.com/Elrinth/Zet98_486_MiSTer, commit d4a3789), which carries
+; that licence. Not covered by this repository's Apache-2.0 grant: see
+; LICENSE-SCOPE.md.
+;
 ; divtest_ref.asm - random DIV r16/r32 and IDIV r32 against an in-assembly
 ; shift-and-subtract reference that uses NO divide instruction.
 ;

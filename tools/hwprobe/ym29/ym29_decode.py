@@ -18,15 +18,16 @@ Timer B (NB = 0xE0, the same ~9.5 ms period as Timer A's NA = 0x200). Lines:
 
 (the probe prints `IRQ  v29`, `POLL v29`, `IRQB v29`, `POLLB v29`.)
 
-The question (not answered by the Xe10's runs: docs/probes/YM29-XE10.TXT and YM29B-XE10.TXT read
-NO-GATE with 0xA460 bit 0 closed, where the Xe10 drops a 0x29 write, XAUTO2-XE10-OPNIRQ1.TXT rows
-CA and CB; XE10Q /OPNIRQ there reads GATE for timer A): NEC's SOUND.ROM writes 0x29 = 00 and then waits for a Timer
+The question (not answered by the Xe10's runs: docs/probes/YM29-XE10.TXT and YM29B-XE10.TXT ran
+with 0xA460 bit 0 closed, where the Xe10 drops a 0x29 write, XAUTO2-XE10-OPNIRQ1.TXT rows CA and
+CB, so they decode VOID; XE10Q /OPNIRQ there reads GATE for timer A): NEC's SOUND.ROM writes 0x29 = 00 and then waits for a Timer
 A interrupt. The YM2608-LLE die model, qemu-pc98 (fmopn.c) and MAME ymfm say 0x29 bit 0
 enables the Timer A IRQ and bit 1 the Timer B IRQ (reset 1F); NP2kai (sound/opntimer.c)
 ignores 0x29.
 Per value and timer the decoder says:
 
-    irq        interrupts arrived (n > 0)
+    irq        interrupts arrived (n > 0) and the handler saw the timer's flag (st_isr has its bit)
+    not-timer  interrupts arrived but the handler never saw the timer's flag: another IRQ12 source
     gated      no interrupt, but the flag rose (st_end has the timer's flag bit, or POLL flags > 0)
     no-timer   no interrupt and no flag: the timer did not run (the row is void)
 
@@ -36,7 +37,9 @@ Per timer (A: bit 0, B: bit 1), from the rows whose 0x29 has that bit set and cl
                every value with it clear is gated: the die/qemu/ymfm reading
     NO-GATE    every value interrupts, the bit clear or not: NP2kai's reading
     MIXED      anything else (printed per row)
-    VOID       the 1F control did not interrupt, or no YM2608 was tested
+    VOID       the 1F control did not interrupt, or no YM2608 was tested, or the tested base's
+               0xA460 bit 0 was clear (the extension closed: the Xe10 drops a 0x29 write then,
+               XAUTO2-XE10-OPNIRQ1.TXT rows CA and CB, so no row measures the gate)
     n/a        the capture has no rows for the timer (a v1 capture has no Timer B)
 
 and the overall result names both.
@@ -61,13 +64,14 @@ FIELDS_POLL = (r"v29=([0-9A-F]{2}) flags=(\d+) ir4=(\d+) polls=(\d+) irr_or=([0-
 IRQ = {"A": re.compile(r"^IRQ\s+" + FIELDS_IRQ), "B": re.compile(r"^IRQB\s+" + FIELDS_IRQ)}
 POLL = {"A": re.compile(r"^POLL\s+" + FIELDS_POLL), "B": re.compile(r"^POLLB\s+" + FIELDS_POLL)}
 USE = re.compile(r"^USE b=([0-9A-F]{4}) id=([0-9A-F]{2}) irq=(\d+)\s*$")
+BASE = re.compile(r"^BASE b=([0-9A-F]{4}) .*\ba460=([0-9A-F]{2})\b")
 ARTIC_HZ = 307200
 TIMER_BIT = {"A": 0x01, "B": 0x02}
 
 
 def parse(text: str) -> dict:
     out = {"use": None, "rows": {"A": [], "B": []}, "begin": False, "end": False,
-           "version": 1}
+           "version": 1, "a460": {}}
     for line in text.splitlines():
         line = line.rstrip("\r")
         if line.startswith("BEGIN:YM29"):
@@ -89,6 +93,8 @@ def parse(text: str) -> dict:
                                                         "or": int(m[5], 16), "and": int(m[6], 16)}
         elif m := USE.match(line):
             out["use"] = (int(m[1], 16), int(m[2], 16))
+        elif m := BASE.match(line):
+            out["a460"].setdefault(int(m[1], 16), int(m[2], 16))
         else:
             for t in ("A", "B"):
                 if m := IRQ[t].match(line):
@@ -109,17 +115,24 @@ def classify(r: dict, t: str) -> str:
     if r.get("sat"):
         return "saturated"
     if r["n"] > 0:
-        return "irq"
+        return "irq" if r["st_isr"] & TIMER_BIT[t] else "not-timer"
     if (r["st_end"] & TIMER_BIT[t]) or r.get("flags", 0) > 0:
         return "gated"
     return "no-timer"
+
+
+def closed(cap: dict) -> bool:
+    """The tested base's BASE line read 0xA460 with bit 0 clear (or printed no a460)."""
+    if not cap["use"]:
+        return False
+    return not cap["a460"].get(cap["use"][0], 0) & 0x01
 
 
 def timer_verdict(cap: dict, t: str) -> str:
     rows = cap["rows"][t]
     if not rows:
         return "n/a"
-    if not cap["use"] or cap["use"][1] != 0x01:
+    if not cap["use"] or cap["use"][1] != 0x01 or closed(cap):
         return "VOID"
     ctl = [classify(r, t) for r in rows if r["v"] == 0x1F]
     if not ctl or any(c != "irq" for c in ctl):
@@ -156,6 +169,9 @@ def report(cap: dict) -> str:
                      + ("" if cap["use"][1] == 1 else " (NOT a YM2608)"))
     else:
         lines.append("no OPNA base answered")
+    if closed(cap):
+        lines.append("VOID: 0xA460 bit 0 was clear at the tested base (the extension closed), where the "
+                     "Xe10 drops a 0x29 write (XAUTO2-XE10-OPNIRQ1.TXT rows CA, CB): no row measures the gate")
     for t in ("A", "B"):
         for r in cap["rows"][t]:
             per = (r["ticks"] / ARTIC_HZ / r["n"] * 1000) if r["n"] else 0.0
@@ -222,8 +238,8 @@ def _sample(gate_a: bool, gate_b: bool, v2: bool = True) -> str:
     if v2:
         head += ["YM29 v2: does YM2608 reg 0x29 (IRQ enable) gate the Timer A and B IRQs?",
                  "TIMERS A NA=200 B NB=E0 win=61440"]
-    return "\r\n".join(head + ["BASE b=0188 st=03 st2=03 a460=40 id=01 r0e=FF r0f=FF r29=FF",
-                               "BASE b=0288 st=FF st2=FF a460=40", "USE b=0188 id=01 irq=12", *rows,
+    return "\r\n".join(head + ["BASE b=0188 st=03 st2=03 a460=41 id=01 r0e=FF r0f=FF r29=FF",
+                               "BASE b=0288 st=FF st2=FF a460=41", "USE b=0188 id=01 irq=12", *rows,
                                "RESTORE m_imr=7D->7D s_imr=51->51 vec14=FD80:0161->FD80:0161",
                                "END:YM29", ""])
 
@@ -244,6 +260,14 @@ def selftest() -> int:
                                        "pit0=F897 pit1=7886 sat=0",
                                        "IRQ  v29=02 n=4000 st_end=00 st_isr=01 irr_end=A0 ticks=61440 "
                                        "pit0=F897 pit1=7886 sat=1"), ("MIXED", "NO-GATE")),
+        # the extension closed (0xA460 bit 0 clear): every verdict void, NO-GATE rows or not
+        (_sample(False, False).replace("a460=41", "a460=40"), ("VOID", "VOID")),
+        (_sample(True, True).replace("a460=41", "a460=40"), ("VOID", "VOID")),
+        # a 1F control entry whose handler saw no timer flag is not a timer interrupt
+        (_sample(True, True).replace("IRQ  v29=1F n=21 st_end=00 st_isr=01",
+                                     "IRQ  v29=1F n=1 st_end=00 st_isr=7C"), ("VOID", "GATES")),
+        (_sample(False, False).replace("IRQ  v29=00 n=21 st_end=00 st_isr=01",
+                                       "IRQ  v29=00 n=1 st_end=00 st_isr=7C"), ("MIXED", "NO-GATE")),
         (_sample(False, False).replace("IRQB v29=1F n=21", "IRQB v29=1F n=4000").replace(
             "sat=0\r\nPOLLB v29=1F", "sat=1\r\nPOLLB v29=1F", 1), ("NO-GATE", "VOID")),
     ]

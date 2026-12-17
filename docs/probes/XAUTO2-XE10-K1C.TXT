@@ -1,0 +1,117 @@
+XE10T v1 sha=416150cdb6bbf370 crc=45F75A70 imgcrc=45F75A70 size=46176 build=gas-xe10k args= /K1C /O K1C.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0032 cr0=00000032 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00020000 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=F370
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6146 pit=49162
+P CAL PITWIN i=1 art=6146 pit=49161
+P CAL PITWIN i=2 art=6145 pit=49167
+P CAL PITWIN i=3 art=6145 pit=49160
+P CAL PITWIN i=4 art=6145 pit=49158
+P CAL PITWIN i=5 art=6144 pit=49161
+P CAL PITWIN i=6 art=6145 pit=49159
+P CAL PITWIN i=7 art=6145 pit=49159
+P CAL PITEDGE edges=19 art=155645 vmax=65534 vmin=1
+P CAL VSYNC edges=60 art=326701 pit=2595455 tsc=-
+I CAL pit_mod=65536 ratio_x1000=7999 vsync_x10=54450 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=1D45
+BEGIN:K1C
+ROW K1C K1C_SZ1
+R K1C K1C_SZ1 unit=hop n=16384 nop=0 rep=5 art=456/457/464 pit=3633/3635/3696 ctl_art=78/78/79 ctl_pit=613/613/621 shell=4AA2 bshell=4AA2 if1=457
+ROW K1C K1C_SZ2
+R K1C K1C_SZ2 unit=hop n=16384 nop=0 rep=5 art=456/457/471 pit=3633/3634/3748 ctl_art=78/80/81 ctl_pit=613/615/624 shell=4AA2 bshell=4AA2 if1=456
+ROW K1C K1C_SZ4
+R K1C K1C_SZ4 unit=hop n=16384 nop=0 rep=5 art=456/458/485 pit=3638/3640/3858 ctl_art=79/79/80 ctl_pit=615/617/621 shell=4AA2 bshell=4AA2 if1=457
+ROW K1C K1C_SZ8
+R K1C K1C_SZ8 unit=hop n=16384 nop=0 rep=5 art=504/505/541 pit=4009/4011/4305 ctl_art=79/80/80 ctl_pit=619/621/621 shell=4AA2 bshell=4AA2 if1=502
+ROW K1C K1C_SZ12
+R K1C K1C_SZ12 unit=hop n=16384 nop=0 rep=5 art=2157/2159/2184 pit=17233/17240/17456 ctl_art=79/80/80 ctl_pit=619/619/622 shell=4AA2 bshell=4AA2 if1=2156
+ROW K1C K1C_SZ16
+R K1C K1C_SZ16 unit=hop n=16384 nop=0 rep=5 art=2182/2183/2185 pit=17438/17442/17453 ctl_art=79/80/81 ctl_pit=619/619/625 shell=4AA2 bshell=4AA2 if1=2187
+ROW K1C K1C_SZ24
+R K1C K1C_SZ24 unit=hop n=16384 nop=0 rep=5 art=2183/2184/2184 pit=17441/17446/17452 ctl_art=79/80/80 ctl_pit=619/621/624 shell=4AA2 bshell=4AA2 if1=2185
+ROW K1C K1C_SZ32
+R K1C K1C_SZ32 unit=hop n=16384 nop=0 rep=5 art=2183/2184/2184 pit=17439/17442/17447 ctl_art=79/80/80 ctl_pit=619/621/623 shell=4AA2 bshell=4AA2 if1=2182
+ROW K1C K1C_SZ64
+R K1C K1C_SZ64 unit=hop n=16384 nop=0 rep=5 art=2182/2183/2184 pit=17428/17440/17444 ctl_art=79/80/80 ctl_pit=618/620/621 shell=4AA2 bshell=4AA2 if1=2206
+ROW K1C K1C_SZ128
+R K1C K1C_SZ128 unit=hop n=16384 nop=0 rep=5 art=2183/2184/2184 pit=17431/17442/17448 ctl_art=79/80/80 ctl_pit=618/621/621 shell=4AA2 bshell=4AA2 if1=2209
+ROW K1C K1C_SZ256
+R K1C K1C_SZ256 unit=hop n=16384 nop=0 rep=5 art=2182/2182/2184 pit=17429/17436/17448 ctl_art=79/80/81 ctl_pit=618/621/623 shell=4AA2 bshell=4AA2 if1=2188
+ROW K1C K1C_ST4
+R K1C K1C_ST4 unit=hop n=16384 nop=0 rep=5 art=928/929/929 pit=7402/7402/7407 ctl_art=79/80/80 ctl_pit=619/619/624 shell=4AA2 bshell=4AA2 if1=929
+ROW K1C K1C_ST8
+R K1C K1C_ST8 unit=hop n=16384 nop=0 rep=5 art=1328/1329/1329 pit=10602/10603/10607 ctl_art=79/80/80 ctl_pit=619/621/621 shell=4AA2 bshell=4AA2 if1=1328
+ROW K1C K1C_ST16
+R K1C K1C_ST16 unit=hop n=16384 nop=0 rep=5 art=2183/2183/2184 pit=17438/17443/17447 ctl_art=79/79/81 ctl_pit=619/619/621 shell=4AA2 bshell=4AA2 if1=2188
+ROW K1C K1C_ST32
+R K1C K1C_ST32 unit=hop n=16384 nop=0 rep=5 art=2186/2186/2187 pit=17469/17471/17474 ctl_art=79/79/80 ctl_pit=617/619/621 shell=4AA2 bshell=4AA2 if1=2186
+ROW K1C K1C_ST64
+R K1C K1C_ST64 unit=hop n=16384 nop=0 rep=5 art=2201/2202/2202 pit=17592/17593/17599 ctl_art=78/80/80 ctl_pit=614/616/622 shell=4AA2 bshell=4AA2 if1=2201
+ROW K1C K1C_W4K_1
+R K1C K1C_W4K_1 unit=hop n=16384 nop=0 rep=5 art=456/457/458 pit=3633/3635/3640 ctl_art=79/80/80 ctl_pit=613/615/621 shell=4AA2 bshell=4AA2 if1=457
+ROW K1C K1C_W4K_2
+R K1C K1C_W4K_2 unit=hop n=16384 nop=0 rep=5 art=456/457/457 pit=3634/3634/3641 ctl_art=78/80/80 ctl_pit=613/615/622 shell=4AA2 bshell=4AA2 if1=457
+ROW K1C K1C_W4K_3
+R K1C K1C_W4K_3 unit=hop n=16384 nop=0 rep=5 art=456/456/458 pit=3635/3637/3642 ctl_art=78/79/80 ctl_pit=614/614/621 shell=4AA2 bshell=4AA2 if1=456
+ROW K1C K1C_W4K_4
+R K1C K1C_W4K_4 unit=hop n=16384 nop=0 rep=5 art=3546/3546/3546 pit=28351/28352/28356 ctl_art=78/79/80 ctl_pit=614/615/623 shell=4AA2 bshell=4AA2 if1=3570
+ROW K1C K1C_W4K_5
+R K1C K1C_W4K_5 unit=hop n=16384 nop=0 rep=5 art=3546/3547/3547 pit=28353/28353/28358 ctl_art=78/79/80 ctl_pit=614/616/622 shell=4AA2 bshell=4AA2 if1=3546
+ROW K1C K1C_W4K_6
+R K1C K1C_W4K_6 unit=hop n=16384 nop=0 rep=5 art=3546/3547/3547 pit=28353/28354/28358 ctl_art=78/79/80 ctl_pit=614/614/621 shell=4AA2 bshell=4AA2 if1=3548
+ROW K1C K1C_W4K_8
+R K1C K1C_W4K_8 unit=hop n=16384 nop=0 rep=5 art=3546/3546/3547 pit=28351/28353/28356 ctl_art=79/80/81 ctl_pit=614/616/623 shell=4AA2 bshell=4AA2 if1=3546
+ROW K1C K1C_W8K_1
+R K1C K1C_W8K_1 unit=hop n=16384 nop=0 rep=5 art=456/457/457 pit=3633/3634/3640 ctl_art=78/80/80 ctl_pit=613/614/621 shell=4AA2 bshell=4AA2 if1=457
+ROW K1C K1C_W8K_2
+R K1C K1C_W8K_2 unit=hop n=16384 nop=0 rep=5 art=456/456/458 pit=3634/3634/3643 ctl_art=78/79/80 ctl_pit=613/613/621 shell=4AA2 bshell=4AA2 if1=457
+ROW K1C K1C_W8K_3
+R K1C K1C_W8K_3 unit=hop n=16384 nop=0 rep=5 art=456/457/457 pit=3635/3636/3642 ctl_art=79/80/80 ctl_pit=614/616/621 shell=4AA2 bshell=4AA2 if1=457
+ROW K1C K1C_W8K_4
+R K1C K1C_W8K_4 unit=hop n=16384 nop=0 rep=5 art=3546/3547/3547 pit=28351/28353/28357 ctl_art=78/79/80 ctl_pit=614/615/622 shell=4AA2 bshell=4AA2 if1=3548
+ROW K1C K1C_W8K_5
+R K1C K1C_W8K_5 unit=hop n=16384 nop=0 rep=5 art=3546/3546/3547 pit=28352/28353/28357 ctl_art=78/80/80 ctl_pit=614/616/622 shell=4AA2 bshell=4AA2 if1=3547
+ROW K1C K1C_W8K_6
+R K1C K1C_W8K_6 unit=hop n=16384 nop=0 rep=5 art=3546/3546/3547 pit=28351/28353/28357 ctl_art=78/79/80 ctl_pit=614/614/622 shell=4AA2 bshell=4AA2 if1=3547
+ROW K1C K1C_W8K_8
+R K1C K1C_W8K_8 unit=hop n=16384 nop=0 rep=5 art=3546/3546/3547 pit=28352/28353/28357 ctl_art=78/80/80 ctl_pit=614/616/623 shell=4AA2 bshell=4AA2 if1=3569
+ROW K1C K1C_STORE
+R K1C K1C_STORE unit=ins n=16384 nop=0 rep=5 art=492/493/493 pit=3925/3925/3931 ctl_art=129/129/131 ctl_pit=1018/1018/1028 shell=9FE6 bshell=9FE6 if1=492
+R K1C K1C_STORE unit=ins n=16384 nop=2 rep=5 art=493/493/494 pit=3924/3925/3934 ctl_art=230/230/231 ctl_pit=1823/1824/1832 shell=8909 bshell=8909 if1=492
+R K1C K1C_STORE unit=ins n=16384 nop=4 rep=5 art=501/501/502 pit=3992/3993/4000 ctl_art=330/331/333 ctl_pit=2630/2632/2637 shell=7875 bshell=7875 if1=505
+R K1C K1C_STORE unit=ins n=16384 nop=8 rep=5 art=700/701/702 pit=5581/5585/5595 ctl_art=532/532/534 ctl_pit=4240/4240/4250 shell=507F bshell=507F if1=700
+R K1C K1C_STORE unit=ins n=16384 nop=16 rep=5 art=1086/1087/1087 pit=8671/8672/8681 ctl_art=935/935/936 ctl_pit=7462/7463/7471 shell=F9E9 bshell=F9E9 if1=1086
+R K1C K1C_STORE unit=ins n=16384 nop=32 rep=5 art=1891/1892/1892 pit=15114/15115/15125 ctl_art=1740/1740/1743 ctl_pit=13906/13907/13921 shell=5A20 bshell=5A20 if1=1892
+ROW K1C K1C_STLD
+R K1C K1C_STLD unit=pair n=16384 nop=0 rep=5 art=491/492/492 pit=3914/3915/3921 ctl_art=79/79/80 ctl_pit=615/618/626 shell=B83F bshell=B83F if1=491
+ROW K1C K1C_UNC1K
+R K1C K1C_UNC1K unit=hop n=4096 nop=0 rep=5 art=753/754/754 pit=5987/5988/5991 ctl_art=120/121/121 ctl_pit=925/926/926 shell=7301 bshell=7301 if1=753
+RESTORE K1C K1CR0 was=00000032 now=00000032 kind=self OK
+END:K1C rows=38 sum=DF10
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=20BE
+XE10T DONE sections=4 sum=CE88F2C3

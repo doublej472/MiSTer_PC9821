@@ -70,7 +70,6 @@ module tb_pc9821_gvram_bandwidth;
   // ==== STIMULUS ====
   reg        cpu_stream_en = 1'b0;
   integer    cpu_stores = 0;
-  integer    cb_txns = 0;
 
   always @(posedge clk) begin
     if (reset) begin
@@ -101,7 +100,7 @@ module tb_pc9821_gvram_bandwidth;
     end
   endtask
 
-  integer a_cyc0, a_cyc1, a_st0, a_st1, a_tx0, a_tx1, a_win;
+  integer a_cyc0, a_cyc1, a_st0, a_st1, a_win;
   real    wr_mbps, scan_mbps;
 
   integer scan_lines_run = 0, scan_misses = 0, scan_min_cols = 999, scan_worst = 0;
@@ -183,10 +182,10 @@ module tb_pc9821_gvram_bandwidth;
 
     cpu_stream_en = 1'b1;
     repeat (4000) @(posedge clk);
-    a_cyc0 = cyc; a_st0 = cpu_stores; a_tx0 = cb_txns;
+    a_cyc0 = cyc; a_st0 = cpu_stores;
     a_win  = 40000;
     repeat (a_win) @(posedge clk);
-    a_cyc1 = cyc; a_st1 = cpu_stores; a_tx1 = cb_txns;
+    a_cyc1 = cyc; a_st1 = cpu_stores;
     cpu_stream_en = 1'b0;
     repeat (50) @(posedge clk);
 
@@ -194,9 +193,9 @@ module tb_pc9821_gvram_bandwidth;
     wr_mbps = ((a_st1 - a_st0) * 4.0) * (FREQ / 1_000_000.0) / (a_cyc1 - a_cyc0);
     $display("NOTE gvram_bandwidth: CPU plane-window WRITE (dword stores, scanout idle): %0d stores in %0d clk_sys = %0.1f MB/s of plane bytes",
              a_st1 - a_st0, a_cyc1 - a_cyc0, wr_mbps);
-    $display("NOTE gvram_bandwidth: write path cost: %0d backend transaction(s) for %0d store(s), %0d clk_sys per store",
-             a_tx1 - a_tx0, a_st1 - a_st0, (a_cyc1 - a_cyc0) / (a_st1 - a_st0));
-    $display("NOTE gvram_bandwidth: the real machine measured 13.8 MB/s plane-window WRITE (tools/hwprobe/gfxbench/gfxbench.s)");
+    $display("NOTE gvram_bandwidth: write path cost: %0d clk_sys per store",
+             (a_cyc1 - a_cyc0) / (a_st1 - a_st0));
+    $display("NOTE gvram_bandwidth: the Xe10 measured 13753 KiB/s = 14.08 MB/s plane-window WRITE, 142 ns/word (docs/probes/GFXB.TXT:3)");
 
     scan_enable = 1'b1;
     scan_worst = 0; scan_misses = 0; scan_min_cols = 999; scan_lines_run = 0;

@@ -2,20 +2,18 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_OSD_CD_VOLUME:
-// The OSD's CD audio volume field, decoded: each of the eight list positions (0 dB, -2 dB, -4 dB, -6 dB, -8 dB, -10 dB, -12 dB, Off) selects the pc9821_audio_volume gain code its label names (31,30,29,28,27,26,25,0: code 31 is 0 dB, each step down is -2 dB, code 0 is exact mute), so position 0 - what a card with no config file passes - is 0 dB, the unity level the CD-DA channel had before the field existed (the owner's choice), with NP2kai's default CD-DA level (DAVOLUME 128 of 255 = -6 dB, sdl/ini.c:704, applied as davolume/255 in cbus/ideio.c:1738-1743) one of the steps; and a build without the CD drive's audio player (CD_AUDIO_EN 0) gives code 0 at every position.
+// The OSD's CD audio volume field, decoded: each of the eight list positions (0 dB, -2 dB, -4 dB, -6 dB, -8 dB, -10 dB, -12 dB, Off) selects the pc9821_audio_volume gain code its label names (31,30,29,28,27,26,25,0: code 31 is 0 dB, each step down is -2 dB, code 0 is exact mute), so position 0 - what a card with no config file passes - is 0 dB (unity), with NP2kai's default CD-DA level (DAVOLUME 128 of 255 = -6 dB, sdl/ini.c:704, applied as davolume/255 in cbus/ideio.c:1738-1743) one of the steps; and a build without the CD drive's audio player (CD_AUDIO_EN 0) gives code 0 at every position.
 //
-// WHERE THE EXPECTED VALUES COME FROM. The option list and its order are the owner's
+// WHERE THE EXPECTED VALUES COME FROM. The option list and its order are the
 // specification of the field (index 0 is the config-less default; the list descends from it in
 // 2 dB steps and ends at Off). Each label's code is derived here from its dB value,
 // not copied from the RTL: pc9821_audio_volume's gain_lut is 0 dB at code 31 and 2 dB per code
 // (src/pc9821/audio/pc9821_audio_volume.sv, `16'h804E, //  -6 dB`), so -N dB is 31 - N/2, and
-// Off is code 0, the table's exact zero. The 0 dB default is the owner's choice (2026-10-31):
-// unity, the level the CD-DA channel shipped at before the field existed. The clipping that had
-// prompted a -6 dB default was a wrong-rail clamp in the output FIR (tb_pc9821_audio_out_sat),
-// not a level problem. NP2kai's default stays a reference step of the list: its CD-DA mix
+// Off is code 0, the table's exact zero. Position 0 is 0 dB (unity). NP2kai's default is a
+// reference step of the list: its CD-DA mix
 // multiplies each sample by davolume and divides by 255 (cbus/ideio.c:1738-1740), with
 // davolume's default 128 (sdl/ini.c:704, wx/ini.cpp:237, x/ini.c:690), 20*log10(128/255) =
-// -5.99 dB. The real drive's level is still uncaptured (todo item 106).
+// -5.99 dB. The real drive's level is still uncaptured (todo/storage/cdrom-unverified.md).
 //
 
 module tb_pc9821_osd_cd_volume;

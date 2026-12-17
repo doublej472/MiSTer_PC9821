@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The uPD71071's eight address/count ports are four 16-bit PAIRS behind ONE shared byte flip-flop, not eight independent byte latches - a single write then two reads returns the written byte then the untouched high half, two different writes then two reads return both bytes in order, a write to a neighbouring channel does not leak into 0x01, every channel's address and count hold their own two distinct bytes once all eight are written and master clear zeroes all eight (NP2kai io/dmac.c:128-157, 202-215), and the flip-flop is genuinely shared so a write to 0x01 moves which half a later write to 0x03 lands in - while the ITF's own doubled self-test (BANK4@0x3E9) still passes, which eight latches satisfied by accident. Plus 0x19, the 8237's clear-byte-pointer: writing it resets the shared flip-flop to LOW (NP2kai dmac_o19, io/dmac.c:196-200) so the next byte write lands the low half (FAIL-FIRST against an undecoded 0x19, which lands it in the wrong half silently); 0x19 is not one of the eight register ports, so it does not itself toggle the flip-flop and its read is the write-only port's 0xFF.
+// The uPD71071's eight address/count ports are four 16-bit PAIRS behind ONE shared byte flip-flop, not eight independent byte latches - a single write then two reads returns the written byte then the untouched high half, two different writes then two reads return both bytes in order, a write to a neighbouring channel does not leak into 0x01, every channel's address and count hold their own two distinct bytes once all eight are written and master clear zeroes all eight (NP2kai io/dmac.c:128-157, 202-215), and the flip-flop is genuinely shared so a write to 0x01 moves which half a later write to 0x03 lands in - while the ITF's own doubled self-test (BANK4@0x3E9) still passes, which eight latches satisfied by accident. Plus 0x19, the 8237's clear-byte-pointer: writing it resets the shared flip-flop to LOW (NP2kai dmac_o19, io/dmac.c:196-200) so the next byte write lands the low half (FAIL-FIRST against an undecoded 0x19, which lands it in the wrong half silently); 0x19 is not one of the eight register ports, so it does not itself toggle the flip-flop and its read is the write-only port's 0xFF (docs/probes/RDBACK.TXT:158 `0019 clear-byte-pointer before/after = FF after=FF`). Plus the extended bank window: 0x0E05, 0x0E07, 0x0E09 and 0x0E0B each read 70 as the Xe10 reads them as found (docs/probes/XAUTO2-XE10-DMAK.TXT:31 PORTS; FAIL-FIRST against the unmapped FF).
 
 module tb_pc9821_dma_regs;
   reg [3:0]  bios_set = 4'd0;
@@ -223,7 +223,7 @@ module tb_pc9821_dma_regs;
     rd_is(16'h0001, 8'h00, "13 master clear zeroed channel 0's address, one half");
     rd_is(16'h0001, 8'h00, "14 ...and the other half");
 
-    // 0x19 clear-byte-pointer: NP2kai dmac_o19 `dmac.lh = DMA16_LOW` (io/dmac.c:196-200); its read is 0xFF (machine B1-B7).
+    // 0x19 clear-byte-pointer: NP2kai dmac_o19 `dmac.lh = DMA16_LOW` (io/dmac.c:196-200); its read is 0xFF (docs/probes/RDBACK.TXT:158 `0019 clear-byte-pointer before/after = FF after=FF`).
     repeat (2) @(negedge clk);
     dut.u_dma.lh = 1'b1;
     wr(16'h0001, 8'h11);
@@ -233,6 +233,12 @@ module tb_pc9821_dma_regs;
     wr(16'h0001, 8'h44);
     rd_is(16'h0001, 8'h11, "16 the write after 0x19 landed LOW");
     rd_is(16'h0001, 8'h44, "17 ...and the low half holds 44");
+    repeat (2) @(negedge clk);
+    dut.u_dma.lh = 1'b0;
+    wr(16'h0019, 8'h00);
+    wr(16'h0001, 8'h66);
+    rd_is(16'h0001, 8'h11, "17a 0x19 with the flip-flop already LOW leaves it LOW: the next write lands LOW");
+    rd_is(16'h0001, 8'h66, "17b ...and the low half holds 66");
 
     // NP2kai dmac_o01/dmac_o03: channel `(port >> 2) & 3`, half from the shared `dmac.lh` (io/dmac.c:128-157); dmac_o1b io/dmac.c:202-215.
     begin : every_register
@@ -292,6 +298,11 @@ module tb_pc9821_dma_regs;
     wr(16'h0029, 8'h0C);
     rd_is(16'h0029, 8'h0F, "23 0x29 channel-0 write 0C adds bound 3 in bits 1:0 (probes/RDBACK.TXT:157)");
     rd_is(16'h0029, 8'h0F, "24 ...and the read does not consume it");
+    // The extended bank window reads 70 on each port as found (docs/probes/XAUTO2-XE10-DMAK.TXT:31 PORTS).
+    rd_is(16'h0E05, 8'h70, "25 0x0E05 reads 70 (XAUTO2-XE10-DMAK.TXT:31)");
+    rd_is(16'h0E07, 8'h70, "25 0x0E07 reads 70 (XAUTO2-XE10-DMAK.TXT:31)");
+    rd_is(16'h0E09, 8'h70, "25 0x0E09 reads 70 (XAUTO2-XE10-DMAK.TXT:31)");
+    rd_is(16'h0E0B, 8'h70, "25 0x0E0B reads 70 (XAUTO2-XE10-DMAK.TXT:31)");
 
   // ==== VERDICT ====
     if (errors == 0) begin

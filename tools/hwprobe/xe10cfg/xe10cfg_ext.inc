@@ -1,19 +1,22 @@
 /* xe10cfg_ext.inc - the 2026-11 kit additions to XE10CFG (included at the end of xe10cfg.s).
  *
- *   CPU line (default dump, item 53): MSW, CR0 (skipped under V86), SIDT/SGDT with the 32-bit
- *     operand (limit + 32-bit base) and the FPU answer to FNINIT/FNSTSW/FNSTCW (status 0000 and
- *     control 037F = an FPU answered; the sentinels 5A5A stay when none did).
+ *   CPU line (default dump, todo/owner-decisions/z486-reset-state.md): MSW, CR0 (skipped under
+ *     V86), SIDT/SGDT with the 32-bit operand (limit + 32-bit base) and the FPU answer to
+ *     FNINIT/FNSTSW/FNSTCW (status 0000 and control 037F = an FPU answered; the sentinels 5A5A stay
+ *     when none did).
  *   MODE68OFF (/WR, answered in docs/probes/KIT1-XE10-CFGWR.TXT): 0x68 read, `out 0x68,0x0E` (DISP off), read at once and after
  *     ~20 ms (a frame), `out 0x68,0x0F` (DISP on, the ITF's value), read.
- *   /CG (items 94b, 172, 181, the CG read half, the two-byte ten < 0x20 question): read-only; only
+ *   /CG (todo/capture-pending/software-dip-store.md (b), todo/capture-pending/bios-setup-items.md,
+ *     retired item 181, the CG read half, the two-byte ten < 0x20 question): read-only; only
  *     0xA1/0xA3/0xA5 are written (saved first, put back before sti). See cg_mode.
  *   /CGWR (the CG window write half): writes code 0x7E57 (JIS 0x777E, both halves) through the window
  *     at every offset 0..0x1F, reads every offset and both halves through 0xA9, puts the saved
  *     bytes back, and proves the whole user-CG store is unchanged against a snapshot.
- *   /IDE (item 27): 0x0432 sweep, 0x074E with the slave selected, 0x0433 with an IDE
- *     interrupt pending (CHECK POWER MODE). Each row's ROW line is committed first.
- *   /W4A0 (item 82): the EGC word read `in ax,0x4A0`, the read that is suspected of freezing
- *     the machine once. FLAGGED: run it last, in its own batch, and power-cycle after it.
+ *   /IDE (todo/storage/ide-bank-select.md): 0x0432 sweep, 0x074E with the slave selected, 0x0433
+ *     with an IDE interrupt pending (CHECK POWER MODE). Each row's ROW line is committed first.
+ *   /W4A0 (todo/capture-pending/xe10-io-timing-egc.md): the EGC word read `in ax,0x4A0`, the read
+ *     that is suspected of freezing the machine once. FLAGGED: run it last, in its own batch, and
+ *     power-cycle after it.
  *
  * Buffers live above the image in the program's own 64 KiB segment (a .COM owns it).
  */
@@ -322,7 +325,8 @@ cg_store_dump:
  *                          (BANK4@0x4677: A5 bit 5 clear, [es:2*row+1]). Code 0x2056 A5=00 is
  *                          the record (rows 0..0xD), 0x2156 A5=00 rows 3/4 the record's 0x13/0x14,
  *                          0x1056 A5=20 rows 0/1 the ITF's saved-table length, 0x1256 A5=00 row 7
- *                          the mode byte, 0x1056.. A5=20 up the saved port table (item 94)
+ *                          the mode byte, 0x1056.. A5=20 up the saved port table
+ *                          (todo/capture-pending/software-dip-store.md)
  *   CGW aaaa hh <64 hex>   window offsets 0..0x1F, even and odd (the CG window read half)
  *   CGP aaaa hh <32 hex>   the same code through 0xA9 (A5 = hh | line, lines 0..15)
  *   CGREP aaaa hh diff=n first=xxxx   the 4 KiB window against its first 32 bytes
@@ -863,7 +867,7 @@ cgwr_mode:
     ret
 
 /* ---------------------------------------------------------------------------------------- */
-/* /W4A0 (item 82):  FLAGGED - the EGC word read                                             */
+/* /W4A0 (todo/capture-pending/xe10-io-timing-egc.md):  FLAGGED - the EGC word read                */
 /* ---------------------------------------------------------------------------------------- */
 w4a0_mode:
     mov     dx, offset s_row_b
@@ -906,7 +910,7 @@ w4a0_mode:
     ret
 
 /* ---------------------------------------------------------------------------------------- */
-/* /IDE (item 27)                                                                       */
+/* /IDE (todo/storage/ide-bank-select.md)                                                          */
 /* ---------------------------------------------------------------------------------------- */
 /* Rows (a ROW line committed before each; IF = 0 and the slave IMR's IRQ9 bit (bit 1) masked
  * inside each, the as-found 0x0432 and 0x064C put back before sti):
@@ -918,7 +922,8 @@ w4a0_mode:
  *        0x074C, then 0x064C put back and read
  *   IDEI pre= irr0= ... the as-found bank and device: CHECK POWER MODE (0xE5, no data) when
  *        the status is ready; 0x0433 and the slave IRR before the command, after BSY drops (the
- *        interrupt pending: alternate status only), 0x064E read (the acknowledge), and after it;
+ *        interrupt pending: alternate status only), after the 0x074C read (433ast/irrast, the
+ *        last two fields), 0x064E read (the acknowledge), and after it;
  *        the sector count (the power mode: FF active) and the wait in ARTIC ticks */
 ide_mode:
     mov     dx, 0x0432
@@ -1123,6 +1128,11 @@ ide_mode:
     mov     dx, 0x074C
     in      al, dx
     mov     [ii + 5], al        /* alt status */
+    mov     dx, 0x0433
+    in      al, dx
+    mov     [ii + 11], al       /* 433 after the alternate-status read */
+    call    s_irr
+    mov     [ii + 12], al       /* IRR after the alternate-status read */
     mov     dx, 0x064E
     in      al, dx
     mov     [ii + 6], al        /* status: the acknowledge */
@@ -1154,7 +1164,7 @@ ide_mode:
     mov     dx, offset s_idei2
     call    puts
     mov     si, offset ii
-    mov     cx, 11
+    mov     cx, 13
     call    print_bytes
     mov     dx, offset s_dt
     call    puts
@@ -1183,7 +1193,7 @@ ide_restore_report:
 
 
 /* ---------------------------------------------------------------------------------------- */
-/* /IDE2 (kit 2: item 27, the ports-xe10 lane's rows)                                   */
+/* /IDE2 (kit 2: todo/storage/ide-bank-select.md, the ports-xe10 lane's rows)                      */
 /* ---------------------------------------------------------------------------------------- */
 /* The CF the kit boots from sits behind the bank select, so: nothing but the command register
  * is written to a task file (CHECK POWER MODE 0xE5: no data, no medium access), the as-found
@@ -1192,7 +1202,7 @@ ide_restore_report:
  *   IDE2B w=vv 432= err= cnt= sec= cyl= cyh= dh= st= ast= da= 433=   0x0432 <- vv for vv in 04 06
  *        07 10 20 22 23 40: the task file 0x0642-0x064E (0x0640, the data port, is not read),
  *        0x074C, 0x074E, 0x0433
- *   IDE2C w=vv n=f ran= pre433/preirr/433/433@00/irr/ast/st/433ack/irrack/count/err dt=   CHECK
+ *   IDE2C w=vv n=f ran= pre433/preirr/433/433@00/irr/ast/st/433ack/irrack/count/err/433ast/irrast dt=   CHECK
  *        POWER MODE with 0x0432 = vv (02, 07: the bank-0 device in those states; 01: the bank-1
  *        device, 0x0433 read with 0x0432 = 01 and again with 00 while it pends; 00 with n=1:
  *        nIEN set in the device control 0x074C (0x0A) during the command, 0x08 written after) */
@@ -1369,6 +1379,11 @@ ide2_cpm_row:
     mov     dx, 0x074C
     in      al, dx
     mov     [ii + 5], al
+    mov     dx, 0x0433
+    in      al, dx
+    mov     [ii + 11], al       /* 433 after the alternate-status read */
+    call    s_irr
+    mov     [ii + 12], al       /* IRR after the alternate-status read */
     mov     dx, 0x064E
     in      al, dx
     mov     [ii + 6], al        /* the acknowledge */
@@ -1420,7 +1435,7 @@ ide2_cpm_row:
     mov     dx, offset s_ide2c2
     call    puts
     mov     si, offset ii
-    mov     cx, 11
+    mov     cx, 13
     call    print_bytes
     mov     dx, offset s_dt
     call    puts
@@ -1486,14 +1501,17 @@ p6c_mode:
 
 
 /* ---------------------------------------------------------------------------------------- */
-/* /FD (kit 2, the fdc-xe10 lane's rows: items 59, 190)                                      */
+/* /FD (kit 2, the fdc-xe10 lane's rows: todo/storage/fdc-empty-drive.md, todo/storage/fdc-vfo-timer.md) */
 /* ---------------------------------------------------------------------------------------- */
 /*   FDBDA 055C=xx 0564=<32 bytes to 0x0583>          read-only, first (the boot's own state)
  *   FDVFO pre irr= isr= msr= | after-09/08 irr= msr= | 200ms irr= | after-0C first= irr= msr=
  *        0x94 <- 09, 08 (TMSK clear), 200 ms, 0x94 <- 0C: does the slave IRR bit 3 (IR11) rise,
  *        and when (ARTIC ticks from the 0C write, sampled for 400 ms, FFFFFF = never)? IR11
  *        masked in the slave IMR throughout (IF = 0); a pending result is drained with SENSE
- *        INTERRUPT STATUS (bytes printed) and the IMR put back. Reboot after it. */
+ *        INTERRUPT STATUS (bytes printed) and the IMR put back. Reboot after it.
+ *   FDVFOC n irr= rise= sis=   the controls, in the same window after the row above:
+ *        1: 0x94 <- 08 only (no trigger), 200 ms, 0C; 2: 09, 08, 10 ms, 0C (does the rise wait
+ *        for the timer or come at once?); 3: 0C, 09, 0C (the trigger with TMSK set). */
 fd_mode:
     mov     dx, offset s_fdbda
     call    puts
@@ -1584,6 +1602,30 @@ fd_mode:
     loop    5b
 6:  call    s_irr
     mov     [fdv + 8], al
+    /* the control rows: C1 0x94 <- 08 only (no trigger), 200 ms, 0C; C2 09, 08, 10 ms, 0C;
+     * C3 0C, 09, then 0C (the trigger with TMSK set). Each: IRR before the 0C, the rise time,
+     * the drain. */
+    mov     di, offset fdc_rows
+    mov     al, 0x08
+    out     0x94, al
+    mov     ecx, 61440          /* 200 ms */
+    call    artic_wait
+    call    fdv_ctl
+    mov     al, 0x09
+    out     0x94, al
+    call    io_delay
+    mov     al, 0x08
+    out     0x94, al
+    mov     ecx, 3072           /* 10 ms */
+    call    artic_wait
+    call    fdv_ctl
+    mov     al, 0x0C
+    out     0x94, al
+    call    io_delay
+    mov     al, 0x09
+    out     0x94, al
+    call    io_delay
+    call    fdv_ctl
     mov     al, 0x0B
     out     0x08, al
     mov     al, [ide_simr]
@@ -1606,6 +1648,73 @@ fd_mode:
     mov     al, [fdv_sis + 1]
     call    puthex8
     call    putnl
+    mov     si, offset fdc_rows
+    mov     bl, '1'
+7:  mov     dx, offset s_fdvc
+    call    puts
+    mov     dl, bl
+    call    putc
+    mov     dx, offset s_fdvc2
+    call    puts
+    mov     al, [si]
+    call    puthex8
+    mov     dx, offset s_fdvt
+    call    puts
+    mov     eax, [si + 1]
+    call    puthex32
+    mov     dx, offset s_fdvs
+    call    puts
+    mov     al, [si + 5]
+    call    puthex8
+    call    putsp
+    mov     al, [si + 6]
+    call    puthex8
+    call    putnl
+    add     si, 8
+    inc     bl
+    cmp     bl, '4'
+    jb      7b
+    ret
+
+/* fdv_ctl: one control row into DS:DI (8 bytes: IRR before, rise ticks, SIS bytes, pad):
+ * 0x94 <- 0C, poll the slave IRR bit 3 for 400 ms, then drain with SENSE INTERRUPT STATUS. */
+fdv_ctl:
+    call    s_irr
+    mov     [di], al
+    mov     al, 0x0C
+    out     0x94, al
+    call    artic_read
+    mov     ebx, eax
+    mov     dword ptr [di + 1], 0x00FFFFFF
+1:  call    s_irr
+    test    al, 0x08
+    jz      2f
+    call    artic_read
+    sub     eax, ebx
+    and     eax, 0x00FFFFFF
+    mov     [di + 1], eax
+    jmp     3f
+2:  call    artic_read
+    sub     eax, ebx
+    and     eax, 0x00FFFFFF
+    cmp     eax, 122880         /* 400 ms */
+    jb      1b
+3:  mov     word ptr [di + 5], 0xEEEE
+    mov     cx, 4
+4:  call    s_irr
+    test    al, 0x08
+    jz      5f
+    mov     ah, 0x08
+    call    fdc_put
+    jc      5f
+    call    fdc_get
+    jc      5f
+    mov     [di + 5], al
+    call    fdc_get
+    jc      5f
+    mov     [di + 6], al
+    loop    4b
+5:  add     di, 8
     ret
 /* fdc_put: AH -> the data port 0x92 when MSR (0x90) shows RQM and DIO = 0 (50 ms); CF on timeout */
 fdc_put:
@@ -1754,7 +1863,7 @@ s_nodata:   .ascii "----$"
 s_ides:     .ascii "IDES dh=$"
 s_back:     .ascii " back=$"
 s_idei:     .ascii "IDEI ran=$"
-s_idei2:    .ascii " pre433/preirr/433/irr/433b/ast/st/433ack/irrack/count/err $"
+s_idei2:    .ascii " pre433/preirr/433/irr/433b/ast/st/433ack/irrack/count/err/433ast/irrast $"
 s_dt:       .ascii " dt=$"
 xnames:     .word s_xp20, s_xp00, s_xw20e, s_xw20o, s_xw00e, s_xw00o
 
@@ -1779,10 +1888,13 @@ s_fdbda2:   .ascii " 0564..0583=$"
 s_row_fdvfo: .ascii "ROW FD VFO\r\n$"
 s_fdvfo:    .ascii "FDVFO preirr/preisr/premsr/irr09-08/msr09-08/irr200ms/irr0C/msr0C/irrdrain $"
 s_fdvt:     .ascii " rise=$"
+s_fdvc:     .ascii "FDVFOC $"
+s_fdvc2:    .ascii " irr=$"
 s_fdvs:     .ascii " sis=$"
 fdv:        .space 10
     .balign 4
 fdv_t:      .long 0
+fdc_rows:   .space 24
 fdv_sis:    .word 0
 s_row_ide2b: .ascii "ROW IDE2 BANK $"
 s_row_ide2c: .ascii "ROW IDE2 CPM $"
@@ -1791,7 +1903,7 @@ s_ide2b2:   .ascii " 432/err/cnt/sec/cyl/cyh/dh/st/ast/da/433 $"
 s_ide2c:    .ascii "IDE2C w=$"
 s_ide2n:    .ascii " n=$"
 s_ide2r:    .ascii " ran=$"
-s_ide2c2:   .ascii " pre433/preirr/433/433@00/irr/ast/st/433ack/irrack/count/err $"
+s_ide2c2:   .ascii " pre433/preirr/433/433@00/irr/ast/st/433ack/irrack/count/err/433ast/irrast $"
 s_row_p6c:  .ascii "ROW 6C $"
 s_p6c_af:   .ascii "P6C asfound=$"
 s_p6c:      .ascii "P6C w=$"
@@ -1804,7 +1916,7 @@ ide_n:      .byte 0
 p6c_af:     .byte 0
 p6c_r:      .byte 0
 i2b:        .space 12
-ide_banks:  .byte 0x00, 0x01, 0x02, 0x03, 0x2A, 0x80, 0xFF   /* item 27's set */
+ide_banks:  .byte 0x00, 0x01, 0x02, 0x03, 0x2A, 0x80, 0xFF   /* todo/storage/ide-bank-select.md's set */
     .ifndef CG3
 xku:        .byte 0x01, 0x10, 0x22, 0x5C, 0x09, 0x0C, 0x58, 0xFF  /* ku 0x21, 0x30, 0x42, 0x7C; kit 2 adds 0x29, 0x2C, 0x78 (the video-xe10 lane's CG rows) */
     .else
@@ -1827,7 +1939,7 @@ ide_w:      .byte 0
 ib:         .space 5
 ib_dok:     .byte 0
 is:         .space 4
-ii:         .space 11
+ii:         .space 13
 ii_ran:     .byte 0
     .balign 4
 ii_t0:      .long 0

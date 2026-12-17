@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_CPU_VRAM_COHERENCY:
-// The z486 L1 data cache holds no line for the PC-98 device aperture, so a CPU store to a VRAM-window address reads back byte-exact and a second read still reaches the backend; every aperture address from 0xC0000 to 0xFFFFF, the 0xE0000 intensity window included, is served directly while the RAM addresses below 0xC0000 and the A0000-BFFFF internal VGA aperture are classified the way the machine classifies them; an external writer (the EGC/GRCG, played by a direct write to the backend storage) changing VRAM behind the CPU's back is visible on the CPU's next read, and the platform's whole-L1 cache_flush clears the cached line so the flushed value is what the CPU sees on an address where the L1 really does hold one, with the self-modifying store/scanout-read/re-read round trip byte-exact at every step. The RAM above 32 MiB stays CACHEABLE and NOT device-classified (the platform's device-MMIO window is OFF, its old 32-64 MiB base having been the pack base for a 64 MB module while a 128 MB module lets the OSD's guest size reach 96 MiB, so 32 MiB of real guest RAM sat inside it L1-bypassed, and the runtime no-allocate bound above the guest RAM top already gives the memory-size probe the behaviour the window existed for), pinned by cacheability at 32, 48, just-below-64 and just-past-64 MiB with the dcache_req_is_device_mmio classifier asserted at both ends of the retired range.
+// The z486 L1 data cache holds no line for the PC-98 device aperture, so a CPU store to a VRAM-window address reads back byte-exact and a second read still reaches the backend; every aperture address from 0xC0000 to 0xFFFFF, the 0xE0000 intensity window included, is served directly while the RAM addresses below 0xC0000 and the A0000-BFFFF internal VGA aperture are classified the way the machine classifies them; an external writer (the EGC/GRCG, played by a direct write to the backend storage) changing VRAM behind the CPU's back is visible on the CPU's next read, and the platform's whole-L1 cache_flush clears the cached line so the flushed value is what the CPU sees on an address where the L1 really does hold one, with the self-modifying store/scanout-read/re-read round trip byte-exact at every step. With the device-MMIO window built OFF the way pc9821_system.sv builds it (ENABLE_DEVICE_MMIO(0), device_mmio_enable 1'b0: this bench copies those two values, it does not read them from pc9821_system), the RAM above 32 MiB stays CACHEABLE and NOT device-classified, pinned by cacheability at 32, 48, just-below-64 and just-past-64 MiB and by dcache_req_is_device_mmio at 32 MiB, just below 64 MiB and at 64 MiB.
 
 `default_nettype none
 
@@ -75,7 +75,7 @@ module tb_pc9821_cpu_vram_coherency;
       .dcache_vipt_probe_valid(1'b0), .dcache_vipt_probe_offset(12'h0),
       .dcache_vipt_probe_ready(), .dcache_vipt_probe_accepted(),
       .dcache_vipt_probe_direct_accepted(),
-      .dcache_vipt_resolve_valid(1'b0), .dcache_vipt_resolve_phys_addr_raw(32'h0), .dcache_vipt_resolve_tlb_phys_raw(32'h0), .dcache_vipt_resolve_alt_phys_raw(32'h0), .dcache_vipt_resolve_use_tlb(1'b0),
+      .dcache_vipt_resolve_valid(1'b0), .dcache_vipt_resolve_phys_addr_raw(32'h0),
       .dcache_vipt_resolve_hit(), .dcache_vipt_resolve_data(),
       .x87_req_selected(), .x87_req_accepted(1'b0), .x87_req_complete(1'b0),
       .x87_read_complete(1'b0), .x87_rdata(32'h0),

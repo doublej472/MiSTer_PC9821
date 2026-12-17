@@ -1,6 +1,6 @@
 # tools/timing/sdram_io.tcl: the SDRAM pin interface's worst slacks at EVERY timing corner, run by
 # tools/build.py after every successful fit into output_files/sdram_io.txt (parsed by
-# tools/fit_metrics.py, gated by tools/seed_sweep.py --min-sdram-io). Output, one line per corner:
+# tools/fit/fit_metrics.py, gated by tools/fit/seed_sweep.py --min-sdram-io). Output, one line per corner:
 #   corner=<name> out_setup=<ns> out_hold=<ns> in_setup=<ns> in_hold=<ns>   (`na` where a group has no path)
 project_open z486_mister -revision z486_mister
 create_timing_netlist

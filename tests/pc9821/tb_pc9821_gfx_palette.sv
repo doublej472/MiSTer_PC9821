@@ -121,9 +121,9 @@ module tb_pc9821_gfx_palette;
       end
       exp_tab[k] = new_entry;
       for (j = 0; j < 16; j = j + 1) begin
-        if (dut.disp[j] !== exp_tab[j]) begin
+        if ({dut.lane_r[j], dut.lane_g[j], dut.lane_b[j]} !== exp_tab[j]) begin
           $display("FAIL %0s: entry %0d = %03x after the write to entry %0d, expected %03x",
-                   what, j, dut.disp[j], k, exp_tab[j]);
+                   what, j, {dut.lane_r[j], dut.lane_g[j], dut.lane_b[j]}, k, exp_tab[j]);
           errors = errors + 1;
         end
       end

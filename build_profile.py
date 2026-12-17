@@ -5,18 +5,16 @@ A BUILD CONFIGURATION is one value with these fields, and this script is the ONE
 decides it:
 
   clk_sys_hz          the core clock (PLL output 0) and z486_mister.sv's CLOCK_RATE_HZ. The SDRAM
-                      controller and its PHY run on it too: there is no separate SDRAM clock (the
-                      split-clock configuration - sdram_hz, sdram_sync, --sdram-mhz,
-                      --no-sdram-sync - was removed)
+                      controller and its PHY run on it too: there is no separate SDRAM clock
   sdram_phase_ps      output 1's phase (the SDRAM_CLK pin clock, clk_sys's frequency). DERIVED by
                       default from the SDC's SDRAM I/O model for clk_sys
-                      (tools/profile_gen.py, derive_sdram_phase); an explicit value overrides
+                      (tools/fit/profile_gen.py, derive_sdram_phase); an explicit value overrides
   trace_en            TRACE_EN (the instruction trace ring)
   perf_log_en         PERF_LOG_EN (the serial console's performance-log telemetry)
   mpu_en              MPU_EN, and with it CONF_STR_HEADER (the UART/MIDI OSD declaration)
   cdrom_en            CDROM_EN, and with it CONF_STR_CD + HPS_VDNUM (the CD-ROM's OSD
-                      slot 4 and its Eject on status[11]); ON in every preset
-                      since 2026-10-10, --no-cdrom the opt-out
+                      slot 4); ON in every preset,
+                      --no-cdrom the opt-out
   cdrom_audio_en      CDROM_AUDIO_EN, and with it CONF_STR_CD_VOL (the OSD Audio page's "CD audio"):
                       the CD drive's CD-DA player (needs cdrom_en; --no-cdrom drops it unless
                       --cdrom-audio asks for it, which is then refused)
@@ -41,12 +39,17 @@ decides it:
                       100 MHz CL2 test point that separates a tRCD/tRP cause from an I/O window one
   gdc_write_pace_ns   GDC_WRITE_PACE_NS: the graphics GDC's WRITE walk paced to N ns per unit
                       (--gdc-write-pace N; 0 = unpaced, every preset). The Xe10 takes ~1.40 us a
-                      word (GDCTIME WDAT_N rows); an A/B build for the owner's pacing decision
+                      word (GDCTIME WDAT_N rows); an A/B build for the pacing trade
   gdc_fig_pace_ns     GDC_FIG_PACE_NS: the figure engine's step paced to N ns per dot
                       (--gdc-fig-pace N; 0 = today's 14 dot clocks a step, every preset; the
                       Xe10's GDCTIME LINE_N rows give ~1.40 us a dot)
   alsa_en             the framework's HPS (Linux) audio input; off = VERILOG_MACRO MISTER_DISABLE_ALSA
+  yc_en               the framework's composite/S-Video encoder (sys/yc_out.sv, the MiSTer YC
+                      board); it needs vga_tv_en, the only output a TV takes (--no-vga-tv drops
+                      it too); off = VERILOG_MACRO MISTER_DISABLE_YC
   vga_dbl_en          VIDEO_DBL_EN: the analog line doubler (24.8 -> 49.7 kHz, OSD "Analog video")
+  vga_tv_en           VIDEO_TV_EN: the analog 15 kHz interlaced output (480i, OSD "Analog video";
+                      pc9821_interlacer)
   sdram_dq_ddio       SDRAM_DQ_DDIO: the SDRAM read capture as an instantiated IOE input DDIO cell
                       (on in every preset); off = a fabric register the fitter packs there, which
                       crashes Quartus 17.0.2's physical synthesis on some netlists (DTM, io_ibuf)
@@ -72,13 +75,13 @@ from base's values under the name 'custom'. Applying a configuration:
   * rewrites the top level's localparams, every one top_localparams() lists: CLOCK_RATE_HZ,
     TRACE_EN, PERF_LOG_EN, MPU_EN, CONF_STR_HEADER, SDRAM_CLK_DDIO,
     SDRAM_DQ_DDIO, SDRAM_OUT_DDIO, SDRAM_PHASE_DYN, SDRAM_DBG_CL, SDRAM_DBG_TRCD_TRP, CDROM_EN,
-    CONF_STR_CD, CONF_STR_BANK1, CONF_STR_CD_VOL, HPS_VDNUM, CDROM_AUDIO_EN, CDROM_LOG_EN, VIDEO_DBL_EN, CONF_STR_VIDEO,
+    CONF_STR_CD, CONF_STR_BANK1, CONF_STR_CD_VOL, HPS_VDNUM, CDROM_AUDIO_EN, CDROM_LOG_EN, VIDEO_DBL_EN, VIDEO_TV_EN, CONF_STR_VIDEO,
     GDC_WRITE_PACE_NS, GDC_FIG_PACE_NS and every DBG_* instrument parameter;
   * rewrites the qsf's managed block: the production SPEED fit stack with the configured
-    technique, the framework feature macros (MISTER_DISABLE_ALSA for a feature that is off;
-    MISTER_DISABLE_YC is always set - the composite/S-Video encoder is TV-only and the TV converter
-    was removed), and the configuration itself as a machine-readable '# Active config:' JSON
-    record (the qsf is hashed into every fit's attribution, so the record travels with it);
+    technique, the framework feature macros (MISTER_DISABLE_ALSA and MISTER_DISABLE_YC for a
+    feature that is off), and the
+    configuration itself as a machine-readable '# Active config:' JSON record (the qsf is
+    hashed into every fit's attribution, so the record travels with it);
   * GENERATES the main PLL into rtl/ (qmegawiz in the Quartus container, cached under
     .build/pll-cache/, read back and verified) and the constraints into z486_mister.sdc
     (tools/profile/z486_mister.sdc.in with its computed block for the configured clock). Both
@@ -116,7 +119,7 @@ from pathlib import Path
 
 PROJECT = "z486_mister"
 PROJECT_DIR = Path(__file__).resolve().parent
-sys.path.insert(0, str(PROJECT_DIR / "tools"))
+sys.path.insert(0, str(PROJECT_DIR / "tools" / "fit"))
 import profile_gen as pg  # noqa: E402
 
 QSF_NAME = "z486_mister.qsf"
@@ -144,7 +147,7 @@ CLK_SYS_MAX_HZ = 133_000_000
 SDRAM_PART_LIMIT_HZ = 120_000_000
 CD_VOLUME_FIELD = "P2O[66:64],CD audio,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;"
 IDE_BANK1_FIELD = "O[67],IDE bank 1,CD-ROM,HDD2;"
-HDD2_ENTRIES = "S3,IMGHDIVHD,Mount HDD2;T[7],Eject HDD2;"
+HDD2_ENTRIES = "S3,IMGHDIVHD,Mount HDD2;"
 RETIRED_FIELDS = ("sdram_hz", "sdram_mhz", "sdram_sync")
 RETIRED_LOCALPARAMS = ("SDRAM_RATE_HZ", "SDRAM_SYNC")
 DQ_DDIO_WIRING = (
@@ -332,7 +335,9 @@ class Config:
     cdrom_log_en: bool = False
     # sys/sys_top.v compiles the feature out under a VERILOG_MACRO.
     alsa_en: bool = True
+    yc_en: bool = True
     vga_dbl_en: bool = True
+    vga_tv_en: bool = True
     # The packed form crashes Quartus 17.0.2 on some netlists (DTM dtm_node.cpp:772, visit_atom_stratixv_style_io_ibuf).
     sdram_dq_ddio: bool = True
     # The packed form crashes Quartus 17.0.2 on some netlists (DTM dtm_node.cpp:772, visit_atom_stratixv_style_io_obuf).
@@ -376,33 +381,28 @@ class Config:
 
     @property
     def conf_str_cd(self) -> str:
-        """z486_mister.sv's CONF_STR_CD: the HDD's Eject, the second hard disk's Mount and Eject,
-        plus the CD-ROM's Mount and Eject.
+        """z486_mister.sv's CONF_STR_CD: the second hard disk's Mount, plus the CD-ROM's.
 
-        The OSD lists each drive's Mount directly followed by its Eject, HDD, HDD2, CD-ROM, FDD1,
-        FDD2, so the HDD2 and CD pairs sit between "S0,IMGHDIVHD,Mount HDD;" and
-        "S1,...,Mount FDD1;". HDD2 is hps_io slot 3 in every build; its Eject is status[7], a bit
-        no CONF_STR revision ever declared, so no saved config can hold it set. A
-        profile-rewritten LINE for the same reason as conf_str_header: a string ternary on
+        The OSD lists the drives' Mounts as HDD, HDD2, CD-ROM, FDD1, FDD2, so these two sit between
+        "S0,IMGHDIVHD,Mount HDD;" and "S1,...,Mount FDD1;". HDD2 is hps_io slot 3 in every build.
+        A profile-rewritten LINE for the same reason as conf_str_header: a string ternary on
         CDROM_EN would be NUL-padded on the high side. Never empty (an empty Verilog string is a
-        NUL byte), so the HDD's always-present Eject leads it. status[11] was only ever a T
-        trigger (the removed second disk's Eject), so reusing it cannot meet a saved option value.
+        NUL byte): the always-present HDD2 leads it.
         The IDE bank 1 field is not here: it is a setting, not a drive action, so it leads the
         group below the drives (conf_str_bank1).
         """
-        line = "T[8],Eject HDD;" + HDD2_ENTRIES
+        line = HDD2_ENTRIES
         if self.cdrom_en:
-            line += "S4,ISOPCDBIN,Mount CD-ROM;T[11],Eject CD-ROM;"
+            line += "S4,ISOPCDBIN,Mount CD-ROM;"
         return line
 
     @property
     def conf_str_bank1(self) -> str:
         """z486_mister.sv's CONF_STR_BANK1: the separator that closes the drives block, then,
         with the CD drive, the "IDE bank 1" field (status[67]: CD-ROM or HDD2 as bank 1's master,
-        a drive-layout setting, so the first one below the drives, the owner's order of
-        2026-11-01). A rewritten line for the same reason as CONF_STR_CD; it STARTS WITH the
-        drives block's closing separator, so it is never empty (an empty Verilog string is a
-        NUL byte).
+        a drive-layout setting, so the first one below the drives). A rewritten line for the
+        same reason as CONF_STR_CD; it STARTS WITH the drives block's closing separator, so it
+        is never empty (an empty Verilog string is a NUL byte).
         """
         line = "-;"
         if self.cdrom_en:
@@ -413,7 +413,7 @@ class Config:
     def conf_str_cd_vol(self) -> str:
         """z486_mister.sv's CONF_STR_CD_VOL: with the CD drive's audio player, the OSD Audio
         page's last field, "CD audio" (status[66:64], decoded by pc9821_osd; P2, after the
-        PC-9801-86 and Beeper levels, the owner's order), then the separator that closes the
+        PC-9801-86 and Beeper levels), then the separator that closes the
         root menu's page group. A build without CD-DA does not offer a control with nothing to
         act on, and its Audio page keeps the other two levels. A rewritten line for the same
         reason as CONF_STR_CD; it ENDS WITH the page group's separator, so it is never empty.
@@ -427,14 +427,15 @@ class Config:
     def conf_str_video(self) -> str:
         """z486_mister.sv's CONF_STR_VIDEO: the analog converters' fields.
 
-        "Analog video" (status[81:80]) lists Native first and then the BUILT converter in the order
-        z486_mister.sv's VIDEO_SEL_* constants number it (the doubler); the doubler adds "Scanlines"
+        "Analog video" (status[81:80]) lists Native first and then the BUILT converters in the order
+        z486_mister.sv's VIDEO_SEL_* constants number them (the doubler, then the 15 kHz interlaced
+        output); the doubler adds "Scanlines"
         (status[83:82]). A rewritten line for the same reason as CONF_STR_CD. It ENDS WITH the
         separator that closes the video section, so it is never empty (an empty Verilog string is
         a NUL byte), and a build with no converter on the analog port gets that one separator
         rather than a filler separator beside it.
         """
-        modes = ["Doubled 49kHz"] if self.vga_dbl_en else []
+        modes = (["Doubled 49kHz"] if self.vga_dbl_en else []) + (["Interlaced 15kHz"] if self.vga_tv_en else [])
         line = ""
         if modes:
             line += "O[81:80],Analog video,Native 24kHz," + ",".join(modes) + ";"
@@ -465,9 +466,9 @@ class Config:
         """The video PLL: FRACTIONAL and RECONFIGURABLE in every build, GENERATED at its 24 kHz
         setting (42.105 MHz), the one the guest starts in, so a core load reconfigures nothing; the
         SDC re-declares its clock at the fastest run-time setting, the 31 kHz clock (50.336 MHz), so
-        the fitter times the video domain at 19.87 ns (tools/profile_gen.py, the video PLL section).
-        pc9821_vpll_ctl moves it to the 31 kHz clock and back on 0x09A8 bit 0. The TV converter is
-        gone, so the TV-rate proxy generation is never asked for."""
+        the fitter times the video domain at 19.87 ns (tools/fit/profile_gen.py, the video PLL section).
+        pc9821_vpll_ctl moves it to the 31 kHz clock and back on 0x09A8 bit 0. No TV-rate proxy
+        generation is asked for."""
         return pg.VpllRequest(False)
 
     def record(self) -> dict:
@@ -486,7 +487,9 @@ class Config:
             "cdrom_audio_en": self.cdrom_audio_en,
             "cdrom_log_en": self.cdrom_log_en,
             "alsa_en": self.alsa_en,
+            "yc_en": self.yc_en,
             "vga_dbl_en": self.vga_dbl_en,
+            "vga_tv_en": self.vga_tv_en,
             "sdram_dq_ddio": self.sdram_dq_ddio,
             "sdram_out_ddio": self.sdram_out_ddio,
             "fit_technique": self.fit_technique,
@@ -518,8 +521,8 @@ class Config:
         """Everything that reaches the build, for comparing configurations."""
         return (self.clk_sys_hz, self.phase(), self.trace_en,
                 self.perf_log_en, self.mpu_en, self.cdrom_en,
-                self.cdrom_audio_en, self.cdrom_log_en, self.alsa_en, self.fit_technique,
-                self.qsf_set, self.dbg, self.vga_dbl_en, self.hdmi_rclk, self.hdmi_rclk_q2,
+                self.cdrom_audio_en, self.cdrom_log_en, self.alsa_en, self.yc_en, self.fit_technique,
+                self.qsf_set, self.dbg, self.vga_dbl_en, self.vga_tv_en, self.hdmi_rclk, self.hdmi_rclk_q2,
                 self.sdram_dq_ddio, self.sdram_out_ddio, self.sdram_phase_dyn,
                 self.dbg_sdram_cl2, self.dbg_sdram_trcd, self.gdc_write_pace_ns,
                 self.gdc_fig_pace_ns)
@@ -561,6 +564,9 @@ class Config:
                                 f"{GDC_PACE_MAX_NS} ns per unit")
         if self.fit_technique not in FIT_TECHNIQUES:
             problems.append(f"fit_technique {self.fit_technique!r} is not one of {FIT_TECHNIQUES}")
+        if self.yc_en and not self.vga_tv_en:
+            problems.append("yc_en encodes the analog output for a TV, and the only output a TV "
+                            "takes is the 15 kHz one; it needs vga_tv_en")
         if self.cdrom_audio_en and not self.cdrom_en:
             problems.append("cdrom_audio_en is the CD drive's CD-DA player; it needs cdrom_en")
         if self.cdrom_log_en and not self.cdrom_en:
@@ -594,7 +600,7 @@ SPEED_FIT_ASSIGNMENTS: tuple[tuple[str, str], ...] = (
     ("PHYSICAL_SYNTHESIS_COMBO_LOGIC", "ON"),
     ("PHYSICAL_SYNTHESIS_EFFORT", "EXTRA"),
     ("PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION", "ON"),
-    # OFF: see docs/fitting.md, "Register retiming is off".
+    # OFF: see docs/dev/fitting.md, "Register retiming is off".
     ("PHYSICAL_SYNTHESIS_REGISTER_RETIMING", "OFF"),
     ("OPTIMIZATION_TECHNIQUE", "SPEED"),
     ("MUX_RESTRUCTURE", "ON"),
@@ -798,7 +804,7 @@ QSF_SET_VALUE_RE = re.compile(r"[A-Za-z0-9_.+\-]+(?: [A-Za-z0-9_.+\-]+)*")
 QSF_SET_FORBIDDEN = {
     "OPTIMIZATION_TECHNIQUE": "set it with fit_technique (--fit-technique)",
     "SEED": "the seed belongs to tools/build.py --seed and the sweeps",
-    "VERILOG_MACRO": "the framework macros belong to alsa_en (MISTER_DISABLE_YC is always set)",
+    "VERILOG_MACRO": "the framework macros belong to alsa_en and yc_en",
     "NUM_PARALLEL_PROCESSORS": "execution, not configuration (it does not change the result)",
     "FAMILY": "project structure", "DEVICE": "project structure",
     "TOP_LEVEL_ENTITY": "project structure", "ORIGINAL_QUARTUS_VERSION": "project structure",
@@ -920,16 +926,14 @@ def quartus_check_qsf_set(pairs, *, project_dir: Path = PROJECT_DIR) -> list[str
 # sys/sys_top.v tests each macro with `ifndef`: OFF is one VERILOG_MACRO line in the block, ON is none.
 FRAMEWORK_MACROS: tuple[tuple[str, str], ...] = (
     ("alsa_en", "MISTER_DISABLE_ALSA"),
+    ("yc_en", "MISTER_DISABLE_YC"),
 )
-YC_MACRO = "MISTER_DISABLE_YC"
 MACRO_LINE_RE = re.compile(r'^\s*set_global_assignment\s+-name\s+VERILOG_MACRO\s+"?([A-Za-z0-9_]+)')
 
 
 def framework_macro_lines(config: "Config") -> list[str]:
-    lines = [f'set_global_assignment -name VERILOG_MACRO "{macro}=1"'
-             for field, macro in FRAMEWORK_MACROS if not getattr(config, field)]
-    lines.append(f'set_global_assignment -name VERILOG_MACRO "{YC_MACRO}=1"')
-    return lines
+    return [f'set_global_assignment -name VERILOG_MACRO "{macro}=1"'
+            for field, macro in FRAMEWORK_MACROS if not getattr(config, field)]
 
 
 _BASE_HZ = 90_000_000
@@ -969,8 +973,8 @@ PROFILES: dict[str, Config] = {
 PROFILE_FILE_KEYS = {
     "name", "description", "preset", "clk_sys_hz", "clk_sys_mhz",
     "sdram_phase_ps", "trace_en", "perf_log_en", "mpu_en",
-    "cdrom_en", "cdrom_audio_en", "cdrom_log_en", "alsa_en", "fit_technique", "qsf_set",
-    "dbg", "vga_dbl_en", "hdmi_rclk", "hdmi_rclk_q2", "sdram_dq_ddio", "sdram_out_ddio",
+    "cdrom_en", "cdrom_audio_en", "cdrom_log_en", "alsa_en", "yc_en", "fit_technique", "qsf_set",
+    "dbg", "vga_dbl_en", "vga_tv_en", "hdmi_rclk", "hdmi_rclk_q2", "sdram_dq_ddio", "sdram_out_ddio",
     "sdram_phase_dyn", "dbg_sdram_cl2", "dbg_sdram_trcd", "gdc_write_pace_ns", "gdc_fig_pace_ns",
 }
 
@@ -1027,10 +1031,14 @@ def add_override_args(parser: argparse.ArgumentParser) -> None:
     g.add_argument("--dbg-trace-aw", dest="dbg_trace_aw", type=int, metavar="N",
                    help="debug: the instruction trace ring holds 2^N issues (4..12, default 9)")
     g.add_argument("--alsa", dest="alsa_en", action=argparse.BooleanOptionalAction, default=None,
-                   help="the framework's HPS audio input (off = MISTER_DISABLE_ALSA; the "
-                        "composite/S-Video encoder is always off - it is TV-only)")
+                   help="the framework's HPS audio input (off = MISTER_DISABLE_ALSA)")
+    g.add_argument("--yc", dest="yc_en", action=argparse.BooleanOptionalAction, default=None,
+                   help="the framework's composite/S-Video encoder for the MiSTer YC board "
+                        "(off = MISTER_DISABLE_YC; needs the 15 kHz output, --vga-tv)")
     g.add_argument("--vga-dbl", dest="vga_dbl_en", action=argparse.BooleanOptionalAction,
                    default=None, help="VIDEO_DBL_EN (the analog line doubler, 49.7 kHz)")
+    g.add_argument("--vga-tv", dest="vga_tv_en", action=argparse.BooleanOptionalAction,
+                   default=None, help="VIDEO_TV_EN (the analog 15 kHz interlaced output, 480i)")
     g.add_argument("--sdram-dq-ddio", dest="sdram_dq_ddio", action=argparse.BooleanOptionalAction,
                    default=None, help="SDRAM_DQ_DDIO: the SDRAM read capture as an instantiated "
                         "IOE input DDIO cell (off = a packed fabric register, the A/B side)")
@@ -1085,7 +1093,7 @@ def override_argv(ns: argparse.Namespace) -> list[str]:
     for flag, attr in (("trace", "trace_en"),
                        ("perf-log", "perf_log_en"), ("mpu", "mpu_en"), ("cdrom", "cdrom_en"),
                        ("cdrom-audio", "cdrom_audio_en"), ("cdrom-log", "cdrom_log_en"), ("alsa", "alsa_en"),
-                       ("vga-dbl", "vga_dbl_en"), ("hdmi-rclk", "hdmi_rclk"),
+                       ("yc", "yc_en"), ("vga-dbl", "vga_dbl_en"), ("vga-tv", "vga_tv_en"), ("hdmi-rclk", "hdmi_rclk"),
                        ("hdmi-rclk-q2", "hdmi_rclk_q2"), ("sdram-dq-ddio", "sdram_dq_ddio"),
                        ("sdram-out-ddio", "sdram_out_ddio"), ("dbg-sdram-phase", "sdram_phase_dyn"),
                        ("dbg-sdram-cl2", "dbg_sdram_cl2")):
@@ -1116,8 +1124,8 @@ def load_profile_file(path: Path) -> dict:
         raise SystemExit(f"{path}: a profile file is a table/object of configuration fields")
     retired = sorted(set(data) & set(RETIRED_FIELDS))
     if retired:
-        raise SystemExit(f"{path}: {retired} belonged to the split-clock configuration, which was "
-                         "removed (2026-10-09): the SDRAM runs on clk_sys, so set clk_sys_hz / "
+        raise SystemExit(f"{path}: {retired} belong to a split-clock configuration, which "
+                         "this tree does not build: the SDRAM runs on clk_sys, so set clk_sys_hz / "
                          "clk_sys_mhz alone")
     unknown = set(data) - PROFILE_FILE_KEYS
     if unknown:
@@ -1158,8 +1166,8 @@ def resolve_config(preset_name: str | None, ns: argparse.Namespace) -> Config:
     if "sdram_phase_ps" in data:
         fields["sdram_phase_ps"] = _phase_value(data["sdram_phase_ps"])
     for key in ("trace_en", "perf_log_en", "mpu_en",
-                "cdrom_en", "cdrom_audio_en", "cdrom_log_en", "alsa_en", "fit_technique",
-                "vga_dbl_en", "hdmi_rclk", "hdmi_rclk_q2", "sdram_dq_ddio", "sdram_out_ddio",
+                "cdrom_en", "cdrom_audio_en", "cdrom_log_en", "alsa_en", "yc_en", "fit_technique",
+                "vga_dbl_en", "vga_tv_en", "hdmi_rclk", "hdmi_rclk_q2", "sdram_dq_ddio", "sdram_out_ddio",
                 "sdram_phase_dyn", "dbg_sdram_cl2", "dbg_sdram_trcd", "gdc_write_pace_ns",
                 "gdc_fig_pace_ns"):
         take(key, data.get(key))
@@ -1175,8 +1183,8 @@ def resolve_config(preset_name: str | None, ns: argparse.Namespace) -> Config:
     if getattr(ns, "sdram_phase_ps", None) is not None:
         fields["sdram_phase_ps"] = _phase_value(ns.sdram_phase_ps)
     for key in ("trace_en", "perf_log_en", "mpu_en",
-                "cdrom_en", "cdrom_audio_en", "cdrom_log_en", "alsa_en", "fit_technique",
-                "vga_dbl_en", "hdmi_rclk", "hdmi_rclk_q2", "sdram_dq_ddio", "sdram_out_ddio",
+                "cdrom_en", "cdrom_audio_en", "cdrom_log_en", "alsa_en", "yc_en", "fit_technique",
+                "vga_dbl_en", "vga_tv_en", "hdmi_rclk", "hdmi_rclk_q2", "sdram_dq_ddio", "sdram_out_ddio",
                 "sdram_phase_dyn", "dbg_sdram_cl2", "dbg_sdram_trcd", "gdc_write_pace_ns",
                 "gdc_fig_pace_ns"):
         take(key, getattr(ns, key, None))
@@ -1196,6 +1204,8 @@ def resolve_config(preset_name: str | None, ns: argparse.Namespace) -> Config:
     if not fields["cdrom_en"] and data.get("cdrom_audio_en") is None \
             and getattr(ns, "cdrom_audio_en", None) is None:
         fields["cdrom_audio_en"] = False
+    if not fields["vga_tv_en"] and data.get("yc_en") is None and getattr(ns, "yc_en", None) is None:
+        fields["yc_en"] = False
 
     candidate = Config(**fields)
     changed = custom or candidate.knobs() != preset.knobs()
@@ -1222,7 +1232,9 @@ def config_from_record(record: dict, description: str = "") -> Config:
         cdrom_audio_en=record.get("cdrom_audio_en", True) and record.get("cdrom_en", False),
         cdrom_log_en=record.get("cdrom_log_en", False),
         alsa_en=record.get("alsa_en", True),
+        yc_en=record.get("yc_en", False),
         vga_dbl_en=record.get("vga_dbl_en", False),
+        vga_tv_en=record.get("vga_tv_en", False),
         hdmi_rclk=record.get("hdmi_rclk", False),
         hdmi_rclk_q2=record.get("hdmi_rclk_q2", False),
         sdram_phase_dyn=record.get("sdram_phase_dyn", False),
@@ -1296,7 +1308,7 @@ def remove_managed_qsf_content(text: str) -> str:
     text = "\n".join(line for line in text.splitlines()
                      if line.strip() not in (OE_FABRIC_COMMENT, OE_FABRIC_LINE))
     assignment_re = re.compile(r"^\s*set_global_assignment\s+-name\s+([A-Z0-9_]+)\b")
-    owned_macros = {macro for _, macro in FRAMEWORK_MACROS} | {YC_MACRO}
+    owned_macros = {macro for _, macro in FRAMEWORK_MACROS}
     kept = [line for line in text.splitlines()
             if not ((m := assignment_re.match(line)) and m.group(1) in CONTROLLED_ASSIGNMENTS)
             and not ((m := MACRO_LINE_RE.match(line)) and m.group(1) in owned_macros)
@@ -1406,6 +1418,8 @@ def top_localparams(config: Config) -> list[tuple[str, str, str]]:
          f"localparam HPS_VDNUM = {config.hps_vdnum};"),
         ("VIDEO_DBL_EN", r"^localparam[ \t]+VIDEO_DBL_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
          f"localparam VIDEO_DBL_EN = 1'b{int(config.vga_dbl_en)};"),
+        ("VIDEO_TV_EN", r"^localparam[ \t]+VIDEO_TV_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"localparam VIDEO_TV_EN = 1'b{int(config.vga_tv_en)};"),
         ("CONF_STR_VIDEO", r'^localparam[ \t]+CONF_STR_VIDEO[ \t]*=[ \t]*"[^"]*";[ \t]*$',
          f'localparam CONF_STR_VIDEO = "{config.conf_str_video}";'),
         *dbg_localparams(config),
@@ -1455,8 +1469,8 @@ def describe(config: Config, rb: dict | None = None) -> str:
             f"CDROM_EN {int(config.cdrom_en)} "
             f"CDROM_AUDIO_EN {int(config.cdrom_en and config.cdrom_audio_en)} "
             + ("CDROM_LOG_EN 1 " if (config.cdrom_en and config.cdrom_log_en and not config.perf_log_en) else "") +
-            f"ALSA {int(config.alsa_en)} YC 0 "
-            f"VIDEO_DBL_EN {int(config.vga_dbl_en)} fit {config.fit_technique}"
+            f"ALSA {int(config.alsa_en)} YC {int(config.yc_en)} "
+            f"VIDEO_DBL_EN {int(config.vga_dbl_en)} VIDEO_TV_EN {int(config.vga_tv_en)} fit {config.fit_technique}"
             + (" pll_hdmi regional" if config.hdmi_rclk else "")
             + (" (CLKCTRL_R29)" if config.hdmi_rclk_q2 else "")
             + (" SDRAM_PHASE_DYN 1 (measurement build)" if config.sdram_phase_dyn else "")
@@ -1512,8 +1526,8 @@ def agreement(root: Path, *, require_generated: bool = False) -> list[str]:
     if (record.get("sdram_hz", config.clk_sys_hz) != config.clk_sys_hz
             or record.get("sdram_sync", True) is False):
         problems.append(f"the '# Active config' record in {qsf} is a SPLIT-CLOCK build (sdram_hz "
-                        f"{record.get('sdram_hz')}, sdram_sync {record.get('sdram_sync')}), which was "
-                        "removed on 2026-10-09: re-apply a preset (the SDRAM runs on clk_sys)")
+                        f"{record.get('sdram_hz')}, sdram_sync {record.get('sdram_sync')}), which "
+                        "this tree does not build: re-apply a preset (the SDRAM runs on clk_sys)")
 
     block = qsf_block_text(qsf.read_text())
     expected_block = render_qsf_block(config)
@@ -1747,7 +1761,7 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / TOP_NAME, "MPU_EN = 1'b1;", "MPU_EN = 1'b0;")
 
-    @plant("top level: SDRAM_CLK_DDIO on at 80 MHz (the DDIO clock cannot hold below 100 MHz)")
+    @plant("top level: SDRAM_CLK_DDIO on at base's 90 MHz (the DDIO clock cannot hold below 100 MHz)")
     def _(root, cfg):
         sub(root / TOP_NAME, "SDRAM_CLK_DDIO = 1'b0;", "SDRAM_CLK_DDIO = 1'b1;")
 
@@ -1847,7 +1861,7 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / SDC_NAME, "-max 5.4 [get_ports SDRAM_DQ", "-max 6.0 [get_ports SDRAM_DQ")
 
-    @plant("SDC: the CL2 build takes the CL3 tAC (hold at 80 MHz is not modelled with it)")
+    @plant("SDC: the CL2 build takes the CL3 tAC (hold at base's 90 MHz is not modelled with it)")
     def _(root, cfg):
         sub(root / SDC_NAME, "-max 6.0 [get_ports SDRAM_DQ", "-max 5.4 [get_ports SDRAM_DQ")
 
@@ -1895,9 +1909,18 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / TOP_NAME, "VIDEO_DBL_EN = 1'b1;", "VIDEO_DBL_EN = 1'b0;")
 
-    @plant("top level: CONF_STR_VIDEO offers a TV mode the build does not have")
+    @plant("top level: a 15 kHz build whose VIDEO_TV_EN dropped the interlaced output")
     def _(root, cfg):
-        sub(root / TOP_NAME, "Native 24kHz,Doubled 49kHz;", "Native 24kHz,Doubled 49kHz,TV 15kHz;")
+        sub(root / TOP_NAME, "VIDEO_TV_EN = 1'b1;", "VIDEO_TV_EN = 1'b0;")
+
+    @plant("top level: CONF_STR_VIDEO offers an analog mode the build does not have")
+    def _(root, cfg):
+        sub(root / TOP_NAME, "Native 24kHz,Doubled 49kHz,Interlaced 15kHz;",
+            "Native 24kHz,Doubled 49kHz,Interlaced 15kHz,Composite;")
+
+    @plant("video PLL: the RTL's 15 kHz output setting is not the generator's (pc9821_vclk_pkg)")
+    def _(root, cfg):
+        sub(root / pg.VCLK_PKG, "VPLL_K15   = 32'hAF28_5C00", "VPLL_K15   = 32'hAF28_6C00")
 
     @plant("top level: HPS_VDNUM disagrees with CDROM_EN", tree="nocd")
     def _(root, cfg):
@@ -1911,31 +1934,31 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / TOP_NAME, "HPS_VDNUM = 5;", "HPS_VDNUM = 3;")
 
-    nocd_line = '"T[8],Eject HDD;' + HDD2_ENTRIES + '";'
+    nocd_line = '"' + HDD2_ENTRIES + '";'
 
     @plant("top level: CONF_STR_CD lost the second disk's entries", tree="nocd")
     def _(root, cfg):
-        sub(root / TOP_NAME, nocd_line, '"T[8],Eject HDD;";')
+        sub(root / TOP_NAME, nocd_line, '"";')
 
-    @plant("top level: the CD-ROM's Eject offered in a build without the CD", tree="nocd")
+    @plant("top level: the CD-ROM's Mount offered in a build without the CD", tree="nocd")
     def _(root, cfg):
-        sub(root / TOP_NAME, nocd_line, '"T[8],Eject HDD;' + HDD2_ENTRIES + 'T[11],Eject CD-ROM;";')
+        sub(root / TOP_NAME, nocd_line, '"' + HDD2_ENTRIES + 'S4,ISOPCDBIN,Mount CD-ROM;";')
 
     @plant("top level: the IDE bank 1 field offered in a build without the CD", tree="nocd")
     def _(root, cfg):
         sub(root / TOP_NAME, 'CONF_STR_BANK1 = "-;";', 'CONF_STR_BANK1 = "-;' + IDE_BANK1_FIELD + '";')
 
-    cd_line = '"T[8],Eject HDD;' + HDD2_ENTRIES + 'S4,ISOPCDBIN,Mount CD-ROM;T[11],Eject CD-ROM;";'
+    cd_line = '"' + HDD2_ENTRIES + 'S4,ISOPCDBIN,Mount CD-ROM;";'
     cd_vol_line = 'CONF_STR_CD_VOL = "' + CD_VOLUME_FIELD + '-;";'
     bank1_line = 'CONF_STR_BANK1 = "-;' + IDE_BANK1_FIELD + '";'
 
-    @plant("top level: a CD build whose CD line lost the CD-ROM's Eject")
+    @plant("top level: a CD build whose CD line offers an Eject again")
     def _(root, cfg):
-        sub(root / TOP_NAME, cd_line, '"T[8],Eject HDD;' + HDD2_ENTRIES + 'S4,ISOPCDBIN,Mount CD-ROM;";')
+        sub(root / TOP_NAME, cd_line, '"' + HDD2_ENTRIES + 'S4,ISOPCDBIN,Mount CD-ROM;T[11],Eject CD-ROM;";')
 
     @plant("top level: a CD build whose CD line lost the CD-ROM's slot")
     def _(root, cfg):
-        sub(root / TOP_NAME, cd_line, '"T[8],Eject HDD;' + HDD2_ENTRIES + 'T[11],Eject CD-ROM;";')
+        sub(root / TOP_NAME, cd_line, '"' + HDD2_ENTRIES + '";')
 
     @plant("top level: a CD-audio build whose CD_VOL line lost the CD audio field")
     def _(root, cfg):
@@ -1976,9 +1999,23 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / QSF_NAME, '"sdram_phase_ps":', f'"sdram_hz":100000000,"sdram_sync":false,"sdram_phase_ps":')
 
-    @plant("qsf: the YC macro dropped from the block (record still says off)")
+    @plant("qsf: the YC macro dropped from a no-YC build's block (record still says off)", tree="noyc")
     def _(root, cfg):
         sub(root / QSF_NAME, 'set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"\n', "")
+
+    @plant("qsf: the YC macro put back into the block (record says the encoder is built)")
+    def _(root, cfg):
+        sub(root / QSF_NAME, PROFILE_BLOCK_END,
+            'set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"\n' + PROFILE_BLOCK_END)
+
+    @plant("qsf: the YC macro set outside the managed block (record says the encoder is built)")
+    def _(root, cfg):
+        sub(root / QSF_NAME, "source sys/sys.tcl",
+            'set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"\nsource sys/sys.tcl')
+
+    @plant("qsf: the record says YC off while the block builds it")
+    def _(root, cfg):
+        sub(root / QSF_NAME, '"yc_en":true', '"yc_en":false')
 
     @plant("qsf: the record says ALSA off while the block builds it")
     def _(root, cfg):
@@ -2226,6 +2263,7 @@ def selftest() -> int:
                                     sdram_phase_dyn=True),
         "packed": dataclasses.replace(PROFILES["base"], name="custom", preset="base",
                                       sdram_dq_ddio=False),
+        "noyc": dataclasses.replace(PROFILES["base"], name="custom", preset="base", yc_en=False),
         "packedout": dataclasses.replace(PROFILES["base"], name="custom", preset="base",
                                          sdram_out_ddio=False),
     }
@@ -2431,7 +2469,8 @@ def selftest() -> int:
                  ["base", "--dbg-last-ms", "100"], ["base", "--dbg-trig", "reload:1000", "--dbg-last-ms", "100"],
                  ["base", "--dbg-trace-aw", "10"], ["base", "--dbg-trig", "pc:28:1000", "--dbg-trace-aw", "13"],
                  ["base", "--dbg-trig", "pc:28:1000", "--dbg-trace-aw", "3"],
-                 ["base", "--dbg-trig", "wr:1000", "--dbg-trig2", "2000:3000", "--dbg-last-ms", "100"]):
+                 ["base", "--dbg-trig", "wr:1000", "--dbg-trig2", "2000:3000", "--dbg-last-ms", "100"],
+                 ["base", "--no-vga-tv", "--yc"]):
         try:
             with contextlib.redirect_stderr(io.StringIO()):
                 resolve_config(argv[0], contract_parser.parse_args(argv[1:]))
@@ -2441,15 +2480,16 @@ def selftest() -> int:
             print(f"SELFTEST FAIL: {' '.join(argv)} is accepted")
             failures += 1
     for argv, field in ((["base", "--no-cdrom"], "cdrom_en"),
-                        (["base", "--no-cdrom-audio"], "cdrom_audio_en")):
+                        (["base", "--no-cdrom-audio"], "cdrom_audio_en"),
+                        (["base", "--no-yc"], "yc_en"), (["base", "--no-vga-tv"], "yc_en")):
         got_cfg = resolve_config(argv[0], contract_parser.parse_args(argv[1:]))
         if getattr(got_cfg, field):
             print(f"SELFTEST FAIL: {' '.join(argv)} still sets {field}")
             failures += 1
         else:
             print(f"selftest: {' '.join(argv)} opts out ({field} off)")
-    if not (PROFILES["base"].mpu_en and PROFILES["base"].alsa_en):
-        print("SELFTEST FAIL: base must carry the MIDI card and the HPS audio")
+    if not (PROFILES["base"].mpu_en and PROFILES["base"].alsa_en and PROFILES["base"].yc_en):
+        print("SELFTEST FAIL: base must carry the MIDI card, the HPS audio and the YC encoder")
         failures += 1
     for retired in ("--sdram-mhz", "--sdram-sync", "--no-sdram-sync"):
         try:

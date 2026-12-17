@@ -77,6 +77,8 @@ module tb_pc9821_pcm86_ovf_ring;
 
   task automatic rd(input [15:0] portnum, output [7:0] data);
     begin
+      // a settled read: 0xA466 bits 7:5 lag a 0xA46C write on the Xe10 (docs/probes/XAUTO2-XE10-PCMOVF.TXT LAT `st=00 80`)
+      if (portnum == 16'h0A466) repeat (4) @(negedge clk);   // 2 us
       @(negedge clk);
       io_addr = portnum; io_rd = 1'b1;
       #1 data = io_dout;

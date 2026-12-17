@@ -10,8 +10,9 @@
  *  APER      0xE0102 written 01, 00, FF, FE, 80, 81: a word written at 0xA8000 (packed bank 0)
  *            and read at 0xF00000; with bit 0 set also a word written at 0xF00002 and read at
  *            0xA8002. 0xF00000 is written only with bit 0 set: the aperture there is proven
- *            with 0x043B as found (docs/probes/XE10Y-XE10-RUN3-APER2.TXT:30), and with 0xE0102
- *            00 it read FFFFFFFF (docs/probes/KIT2-XE10-RISKY-43B.TXT:4).
+ *            with 0x043B as found (docs/probes/XE10Y-XE10-RUN3-APER2.TXT:30), and with 0x043B
+ *            as found and 0xE0102 not recorded it read FFFFFFFF
+ *            (docs/probes/KIT2-XE10-RISKY-43B.TXT:5 `R43B AS rb=FB FB F00000=FFFFFFFF`).
  *  PAT       0xE0104-0xE019F written byte-wise 5A, A5 and the offset's low byte, word-wise
  *            1234^offset and dword-wise 89ABCDEF^offset, the block read back byte-wise after each
  *            pass (DUMP B5A, BA5, BIX, W, D).

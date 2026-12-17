@@ -56,10 +56,8 @@ module tb_pc9821_opna_flagsync;
   wire ide_rom_enable, bios_ram_gate, sound_extend;
   wire ide_ram_gate;
   reg  [5:0] joystick = 6'b111111;
-  // The rhythm ROM's pack-loader write port. This bench fills the ROM with a
-  // non-silent ADPCM-A pattern so CHK-12 can require the channel to SOUND; with
-  // the port left tied off (as it was) the ROM reads the all-zero code, which
-  // the decoder turns into silence by design (src/opna/rhythm_rom/RHYTHM_ROM.v).
+  // The rhythm ROM's pack-loader write port, left idle: the ROM stays unloaded and the rhythm
+  // is kept quiet through its total level.
   reg         rhythm_we = 1'b0;
   reg  [11:0] rhythm_waddr = 12'd0;
   reg  [15:0] rhythm_wdata = 16'd0;

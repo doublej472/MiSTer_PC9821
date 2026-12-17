@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_MT32PI_LINK: an MT32-Pi on the user port, through the real pc9821_mt32pi_link (the framework's sys/mt32pi.sv inside) and the real pc9821_audio_mix, on clk_sys 90 MHz and CLK_AUDIO 24.576 MHz. With no Pi the MPU-PC98II follows UART mode alone (present only in MIDI mode, its MIDI line on the UART), the user port's MIDI pin stays idle while the MPU line toggles, and the mix carries nothing from the port. A Pi that addresses the core at I2C 0x45 (as the framework's slave answers it) makes the link present within a few clk_sys clocks: the MPU card is then present in any UART mode, its MIDI line drives USER_OUT[1] bit for bit while the UART line is held idle, and an I2C read returns the framework's request bytes, 0xA0 (reset) with the OSD's Munt ROM and SoundFont the first time after a machine reset, then 0xA1 (Munt) or 0xA2 (FluidSynth) as the OSD selects, with the ROM and SoundFont codes as set. I2S words clocked in on the straight cable (WS on pin 5, data on pin 2, BCLK on pin 6) arrive as the link's left and right samples (WS low = left) and in the mix at the OSD level's gain - 0 dB exactly the sample, -6 dB the Q16 stage's floor(sample * 0x804E / 65536), Off silence - on both channels, signed. With the OSD's MT32-pi field at Off, the Pi stays present but the MPU line goes back to the UART (and the card to UART mode alone), USER_OUT[1] holds idle and the mix drops the Pi's audio. A machine reset of three clk_sys clocks placed just after a CLK_AUDIO edge (33 ns, under one CLK_AUDIO period: the shortest reset the core makes) still reaches the Pi: its next poll returns 0xA0, the one after it the OSD's mode again.
+// TB_PC9821_MT32PI_LINK: an MT32-Pi on the user port, through the real pc9821_mt32pi_link (the framework's sys/mt32pi.sv inside) and the real pc9821_audio_mix, on clk_sys 90 MHz and CLK_AUDIO 24.576 MHz. With no Pi the MPU-PC98II follows UART mode alone (present only in MIDI mode, its MIDI line on the UART), the user port's MIDI pin stays idle while the MPU line toggles, and the mix carries nothing from the port. A Pi that addresses the core at I2C 0x45 (as the framework's slave answers it) makes the link present within a few clk_sys clocks: the MPU card is then present in any UART mode, its MIDI line drives USER_OUT[1] bit for bit while the UART line is held idle, and an I2C read returns the framework's request bytes, 0xA0 (reset) with the OSD's Munt ROM and SoundFont the first time after a machine reset, then 0xA1 (Munt) or 0xA2 (FluidSynth) as the OSD selects, with the ROM and SoundFont codes as set. I2S words clocked in on the straight cable (WS on pin 5, data on pin 2, BCLK on pin 6) arrive as the link's left and right samples (WS low = left) and in the mix at the OSD level's gain - 0 dB exactly the sample, -6 dB the sample times 10^(-6/20) within 1.5 LSB, Off silence - on both channels, signed. With the OSD's MT32-pi field at Off, the Pi stays present but the MPU line goes back to the UART (and the card to UART mode alone), USER_OUT[1] holds idle and the mix drops the Pi's audio. A machine reset of three clk_sys clocks placed just after a CLK_AUDIO edge (33 ns, under one CLK_AUDIO period: the shortest reset the core makes) still reaches the Pi: its next poll returns 0xA0, the one after it the OSD's mode again.
 `default_nettype none
 
 module tb_pc9821_mt32pi_link;
@@ -34,25 +34,26 @@ module tb_pc9821_mt32pi_link;
   wire [15:0] pi_l, pi_r;
   pc9821_mt32pi_link dut (
     .clk_sys(clk_sys), .clk_audio(clk_audio), .reset(reset),
+    .clk_vid(1'b0), .vid_ce(1'b0), .vid_vs(1'b0), .vid_de(1'b0), .rgb_in(24'd0), .rgb_out(),
+    .osd_info(2'd0), .info_req(), .info(),
     .osd_off(osd_off), .osd_fluidsynth(osd_fluid), .osd_rom(osd_rom), .osd_soundfont(osd_sf),
     .mpu_tx(mpu_tx), .uart_midi(uart_midi), .level_code(level),
     .user_in(user_in), .user_out(user_out),
     .use_pi(use_pi), .mpu_present(mpu_present), .uart_tx(uart_tx),
     .present(present), .vol_code(vol_code), .pi_l(pi_l), .pi_r(pi_r));
 
-  wire [15:0] mix_l, mix_r;
+  wire [19:0] mix_l, mix_r;
   wire        mix_v;
   pc9821_audio_mix u_mix (
     .clk_sys(clk_sys), .clk_audio(clk_audio),
+    .out_level(2'd0),
     .snd86_level(5'd31), .beep_level(5'd31),
     .vol_cd_l(5'd0), .vol_cd_r(5'd0), .vol_mt32(vol_code),
-    .vol_master_l(5'd31), .vol_master_r(5'd31),
     .vol_voice_l(5'd31), .vol_voice_r(5'd31),
-    .vol_midi_l(5'd0), .vol_midi_r(5'd0),
     .vol_spk(2'd0), .vol_en_cd(2'd0),
     .sample_86_l(20'd0), .sample_86_r(20'd0),
-    .cdda_l(16'd0), .cdda_r(16'd0), .mt32_in_l(pi_l), .mt32_in_r(pi_r),
-    .speaker(1'b0), .beep_vol(2'd0),
+    .cdda_l(20'd0), .cdda_r(20'd0), .mt32_in_l({{4{pi_l[15]}}, pi_l}), .mt32_in_r({{4{pi_r[15]}}, pi_r}),
+    .beep_on(1'b0), .speaker(1'b0), .beep_vol(2'd0),
     .mix_dry_l(mix_l), .mix_dry_r(mix_r), .valid(mix_v));
 
   // ==== CHECKS ====
@@ -117,10 +118,10 @@ module tb_pc9821_mt32pi_link;
     @(posedge clk_audio);
   endtask
 
-  function automatic [15:0] q16(input [15:0] s, input [16:0] g);
-    reg signed [33:0] p;
-    p = $signed({{2{s[15]}}, s}) * $signed({1'b0, g});
-    q16 = 16'(p >>> 16);
+  function automatic bit near_db(input [19:0] got, input [15:0] s, input real db);
+    real w;
+    w = $itor($signed(s)) * (10.0 ** (db / 20.0));
+    near_db = ($itor($signed(got)) - w <= 1.5) && (w - $itor($signed(got)) <= 1.5);
   endfunction
 
   bit        acked;
@@ -200,13 +201,12 @@ module tb_pc9821_mt32pi_link;
     check(pi_l === 16'h1234 && pi_r === 16'hBEEF,
           $sformatf("I2S words %04x/%04x arrive as %04x/%04x", 16'h1234, 16'hBEEF, pi_l, pi_r));
     mix_settle;
-    check(mix_l === 16'h1234 && mix_r === 16'hBEEF,
-          $sformatf("0 dB mix %04x/%04x, want 1234/BEEF", mix_l, mix_r));
+    check(mix_l === 20'h01234 && mix_r === 20'hFBEEF,
+          $sformatf("0 dB mix %05x/%05x, want 01234/FBEEF", mix_l, mix_r));
     level = 5'd28;
     mix_settle;
-    check(mix_l === q16(16'h1234, 17'h0804E) && mix_r === q16(16'hBEEF, 17'h0804E),
-          $sformatf("-6 dB mix %04x/%04x, want %04x/%04x", mix_l, mix_r,
-                    q16(16'h1234, 17'h0804E), q16(16'hBEEF, 17'h0804E)));
+    check(near_db(mix_l, 16'h1234, -6.0) && near_db(mix_r, 16'hBEEF, -6.0),
+          $sformatf("-6 dB mix %05x/%05x, want 1234/BEEF at -6 dB +-1.5", mix_l, mix_r));
     level = 5'd0;
     mix_settle;
     check(mix_l === 16'd0 && mix_r === 16'd0, "the mix carries the Pi at level Off");

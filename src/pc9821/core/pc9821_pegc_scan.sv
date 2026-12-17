@@ -1,7 +1,7 @@
 // PEGC packed 256-colour scanout: line fetch, ping-pong line buffer, byte select.
 // Packed byte base {page, GDC line base[14:0], 3'b000}: MAME pc9821.cpp:104-113; qemu pc98-vga.c:4426-4437.
-// Page bit: GDC2 SCROLL bit 14 (NP2kai vram/makegrex.c:199) XOR the 0xA4 display page (MAME pc9821.cpp:98,112),
-// forced 0 while the FF2 dat-0x68 f/f is set (MAME pc9821.cpp:98). NP2kai drops the 0xA4 term (makegrex.c:292) and
+// Page bit: GDC2 SCROLL bit 14 (NP2kai `LOW16(vad << 1)`, vram/makegrex.c:204, :247) XOR the 0xA4 display page (MAME pc9821.cpp:98,112),
+// forced 0 while the FF2 dat-0x68 f/f is set (MAME pc9821.cpp:98). NP2kai drops the 0xA4 term (makegrex.c:294-295) and
 // bit 15 in its non-packed arm (LOW15); a real Xe10 shows full frames under DOOM's flip.
 // No 200-line interleave: qemu pc98-vga.c:4422-4438, MAME pc9821.cpp:100-123 copy packed rows directly.
 // Byte 0 is the group's leftmost dot: NP2kai vram/makegrex.c (vramex + vc*8 + 0..7).

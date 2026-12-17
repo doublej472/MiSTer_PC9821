@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The EGC's M10K ring is scrubbed on reset, so its contents after a reset are the ones a fresh engine has (zero, exactly the register form and the NP2kai reference's rst() give) and not whatever the run before the reset left. A descending byte-unit produce serves the byte its OWN feed just wrote (NP2kai egcsftb_dnn_sub reads outptr[0] before the decrement, mem/memegc.c:174-178), and the bench pins that against a POISONED ring: it fills all 64 ring entries with 0xA5 through ascending word feeds, patches the next read's source byte to 0x5A, arms a descending byte unit and asserts the read serves 0x5A (the fresh feed) and never the 0xA5 survivor - the fail-first regression's within-unit produce-slot fix, where the old slot read one entry BELOW the write pointer and served the survivor. The same shape after a MID-RUN reset serves a third fresh byte 0x5C: no pre-reset ring content may leak from any slot; the scrub keeps the never-fed entries at the register form zero for parity with the reference's rst().
+// The EGC's M10K ring is scrubbed on reset, so its contents after a reset are the ones a fresh engine has (zero, exactly the register form and the NP2kai reference's rst() give) and not whatever the run before the reset left. A descending byte-unit produce serves the byte its OWN feed just wrote (NP2kai egcsftb_dnn_sub reads outptr[0] before the decrement, mem/memegc.c:174-178), and the bench pins that against a POISONED ring: it fills all 64 ring entries with 0xA5 through ascending word feeds, patches the next read's source byte to 0x5A, arms a descending byte unit and asserts the read serves 0x5A (the fresh feed) and never the 0xA5 survivor - the fail-first regression's within-unit produce-slot fix, where the old slot read one entry BELOW the write pointer and served the survivor. A reset asserted while a word read is in flight (the engine out of EGC_IDLE) leaves every one of the 64 ring entries at the register form zero once the scrub ends, read from the ring RAM itself after the bench has seen the 0xA5 poison in it, so no pre-reset ring content survives in any slot (parity with the reference's rst()); the descending byte shape then serves a third fresh byte 0x5C.
 //
 // NP2kai egcsftb_dnn_sub reads outptr[0] before the decrement (mem/memegc.c:145-179, :174-178): a descending byte produce serves the byte its own feed just wrote.
 
@@ -120,6 +120,7 @@ module tb_pc9821_egc_ring_reset;
 
   integer errors = 0;
   integer i;
+  integer poisoned;
 
   // ==== STIMULUS ====
   task automatic arm(input [15:0] sft, input [15:0] leng);
@@ -181,9 +182,33 @@ module tb_pc9821_egc_ring_reset;
     end
 
 
+    poisoned = 0;
+    for (i = 0; i < 32; i = i + 1)
+      if (dut.u_ebuf_e.ram[i] == 32'hA5A5_A5A5 || dut.u_ebuf_o.ram[i] == 32'hA5A5_A5A5) poisoned = poisoned + 1;
+    if (poisoned == 0) begin
+      $display("FAIL: the ring holds no 0xA5 survivor before the reset, so the scrub check below proves nothing");
+      errors = errors + 1;
+    end
+
+    // The reset lands while an ascending word read is in flight (the engine out of EGC_IDLE).
+    arm(16'h0000, 16'h0FFF);
+    @(negedge clk);
+    cpu_offset = 15'd0; cpu_plane = 2'd0; cpu_din = 32'd0; cpu_be = 4'hF;
+    cpu_write = 1'b0; cpu_valid = 1'b1;
+    while (dut.state == pc9821_egc_pkg::EGC_IDLE) @(negedge clk);
     reset = 1'b1;
+    cpu_valid = 1'b0; cpu_be = 4'h0;
     repeat (3) @(posedge clk);
     reset = 1'b0;
+    @(negedge clk);
+    while (dut.scrubbing) @(negedge clk);
+    repeat (2) @(posedge clk);
+    for (i = 0; i < 32; i = i + 1)
+      if (dut.u_ebuf_e.ram[i] !== 32'd0 || dut.u_ebuf_o.ram[i] !== 32'd0) begin
+        $display("FAIL: ring slot %0d holds e=0x%08x o=0x%08x after the reset, not the register form zero",
+                 i, dut.u_ebuf_e.ram[i], dut.u_ebuf_o.ram[i]);
+        errors = errors + 1;
+      end
     repeat (4) @(posedge clk);
 
 

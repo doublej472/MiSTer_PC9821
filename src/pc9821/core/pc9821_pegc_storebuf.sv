@@ -1,4 +1,4 @@
-// Posted PEGC store buffer, drained as gather-RMW sessions (src/memory/sdram.v); docs/trade-candidates.md T21.
+// Posted PEGC store buffer, drained as gather-RMW sessions (src/memory/sdram.v); docs/dev/trade-candidates.md T21.
 
 `default_nettype none
 

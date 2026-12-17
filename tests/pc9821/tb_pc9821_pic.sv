@@ -6,7 +6,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// The 8259: no INT out of reset (the reset IMR value itself is not asserted: no reference agrees on it and the ITF programs it), ICW1/ICW2, edge-triggered latching including no re-latch after INTA and a falling edge not withdrawing a request, INT with vector = base + IRQ, the IRR to ISR transfer on INTA, non-specific EOI, masking, no spurious INTA, and the same-cycle edge-set vs ack-clear collision (a new IR edge landing on the acknowledge edge of the same level must SURVIVE set-wins, docs/single-cycle-event-discipline.md R3; FAIL-FIRST against the old clear-wins fold).
+// The 8259: no INT out of reset (the reset IMR value itself is not asserted: no reference agrees on it and the ITF programs it), ICW1/ICW2, edge-triggered latching including no re-latch after INTA and a falling edge not withdrawing a request, INT with vector = base + IRQ, the IRR to ISR transfer on INTA, non-specific EOI, masking, no spurious INTA, and the same-cycle edge-set vs ack-clear collision (a new IR edge landing on the acknowledge edge of the same level must SURVIVE set-wins, docs/dev/single-cycle-event-discipline.md R3; FAIL-FIRST against the old clear-wins fold).
 
 module tb_pc9821_pic;
 
@@ -114,7 +114,7 @@ module tb_pc9821_pic;
 
     if (int_out) fail("INT asserted at reset");
 
-    write_cmd(8'h1A);
+    write_cmd(8'h12);
     write_data(8'h08);
 
     write_data(8'hF9);
@@ -226,7 +226,7 @@ module tb_pc9821_pic;
     repeat (3) @(posedge clk);
     rst_n = 1;
     repeat (2) @(posedge clk);
-    write_cmd(8'h1A);
+    write_cmd(8'h12);
     write_data(8'h08);
     write_data(8'hFB);
     ir_rise(8'h04);

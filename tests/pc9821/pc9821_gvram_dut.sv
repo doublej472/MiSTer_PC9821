@@ -89,6 +89,7 @@ module pc9821_gvram_dut #(
   wire [15:0] grcg_cl_addr;
   wire [31:0] grcg_cl_wdata;
   wire        grcg_cl_cap;
+  wire        grcg_cl_arm;
   wire        grcg_cl_cap_rmw;
   wire  [3:0] grcg_cl_hold_be;
   wire        grcg_cl_hold_rmw;
@@ -201,7 +202,7 @@ module pc9821_gvram_dut #(
       .cpu_line_word_valid(gvr_line_word_valid),
       .grcg_expand_gate(gvr_gate_grcg), .grcg_tcr_gate(gvr_gate_tcr),
       .egc_gate(gvr_gate_egc),
-      .grcg_cl_cap(grcg_cl_cap), .grcg_cl_cap_rmw(grcg_cl_cap_rmw),
+      .grcg_cl_cap(grcg_cl_cap), .grcg_cl_arm(grcg_cl_arm), .grcg_cl_cap_rmw(grcg_cl_cap_rmw),
       .grcg_cl_cap_burst(grcg_cl_cap_burst), .grcg_cl_cap_pair_high(grcg_cl_cap_pair_high), .grcg_cl_cap_addr(grcg_cl_cap_addr),
       .grcg_cl_cap_wbe(grcg_cl_cap_wbe), .grcg_cl_cap_wdata(grcg_cl_cap_wdata),
       .grcg_cl_cap_wdata2(grcg_cl_cap_wdata2), .grcg_cl_cap_be(grcg_cl_cap_be),
@@ -247,7 +248,7 @@ module pc9821_gvram_dut #(
       .gmb_addr(gmb_addr), .gmb_en(gmb_en), .gmb_dout(gmb_dout)
   );
 
-  pc9821_grcg u_grcg (
+  pc9821_grcg #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) u_grcg (
       .clk(clk), .reset(reset),
       .port_we(grcg_we), .port_addr(grcg_addr), .port_din(grcg_din),
       .expand_gate(grcg_expand_gate), .tcr_gate(grcg_tcr_gate),
@@ -260,7 +261,7 @@ module pc9821_gvram_dut #(
       .cl_valid(grcg_cl_valid), .cl_ready(grcg_cl_ready),
       .cl_write(grcg_cl_write), .cl_addr(grcg_cl_addr),
       .cl_wdata(grcg_cl_wdata), .cl_wbe(grcg_cl_wbe), .cl_be(grcg_cl_be),
-      .cl_tile(grcg_cl_tile), .cl_rmw(grcg_cl_rmw), .cl_cap(grcg_cl_cap),
+      .cl_tile(grcg_cl_tile), .cl_rmw(grcg_cl_rmw), .cl_cap(grcg_cl_cap), .cl_arm(grcg_cl_arm),
       .cl_cap_rmw(grcg_cl_cap_rmw), .cl_hold_be(grcg_cl_hold_be),
       .cl_hold_rmw(grcg_cl_hold_rmw), .cl_hold_datum0(grcg_cl_hold_datum0),
       .cl_hold_mergeable(grcg_cl_hold_mergeable),

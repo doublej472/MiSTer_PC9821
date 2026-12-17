@@ -1,0 +1,98 @@
+# Dhrystone 2.1 numbers - the z486 CPU
+
+The two exact Dhrystone gates, what each measures, and how the core compares with a real Xe10. A change
+may move a gate, but must report the new value with per-change attribution.
+
+| gate | command | exact value |
+|---|---|---|
+| CPU, idealised memory | `make -C src/z486/tests dhrystone JOBS=4` | **201346 cycles / 121837 instructions / CPI 1.653** |
+| CPU on the core's SDRAM controller | `python3 tools/testing/dhrystone_real.py` | **235211 cycles** |
+
+The first isolates the CPU: a memory or controller change does not move it. The second moves with both,
+so a controller change is judged by it.
+
+## The contract
+
+The gate runs 200 iterations and counts everything: reset, init, the loop and validation. The run is
+deterministic. The direct form, in `src/z486/tests/dhrystone/`:
+
+```sh
+python3 run_dhrystone.py --iters 200  --cycles 2000000
+python3 run_dhrystone.py --iters 500  --cycles 2000000    # a second point, for the loop slope
+```
+
+`make -C src/z486/tests dhrystone-pc98` runs the same binary with the PC-98 memory-map template, which
+is what the core instantiates. It also reads **201346 cycles**.
+
+The loop is 568 instructions per iteration. For reference, a real 486 does about 680 Dhrystone/s/MHz,
+or 0.387 DMIPS/MHz, with 1757 Dhrystone/s = 1 DMIPS.
+
+## What the harness measures
+
+The harness runs the bare `z486` on a fixed testbench clock with a behavioural memory model. It reads no
+PLL, qsf or build-profile setting, so the result is the same in every profile. It is not a board
+throughput number. Scaling it by the clock ignores the board's memory latency and I/O.
+
+**The harness memory is faster than the board's** (`src/z486/tests/dhrystone/tb_dhrystone.sv`):
+
+| access | harness | board, 90 MHz |
+|---|---|---|
+| first beat of a read | 5 cycles | about 8-9 cycles |
+| one dword store | busy 3 cycles | busy 7 cycles |
+
+## The second line: Dhrystone on the real controller
+
+```sh
+python3 tools/testing/dhrystone_real.py [--expect N]
+```
+
+This builds the fork's `tb_dhrystone.sv` with every memory access timed by the core's SDRAM backend
+(90 MHz, CL2, ADQM=1, FAST_GRADE=0) against `tests/pc9821/sdram_chip_model.sv`, with its protocol, -7
+AC and tREFI checks on. The binary is `dhrystone-pc98`'s.
+
+- The count starts at the first accepted access, so the controller's 200 us power-up wait is not in it.
+- The run makes 136 line reads and 25856 stores.
+- The value is pinned in the tool (`PINNED`). `--expect N` checks another figure; `--expect 0` only
+  reports.
+
+## Where the number comes from
+
+The vendored CPU is upstream z486's six-stage core plus the fork's PC-98 series
+([`z486-local-patch.md`](z486-local-patch.md)). Each row is one CPU at `--iters 200`, 121837
+instructions, with the core's two boot lines when it is vendored:
+
+| CPU | cycles | CPI | real controller | boot golden | boot, real controller |
+|---|---|---|---|---|---|
+| upstream `283d04e` (wide-uop) + the fork's series | 215865 | 1.772 | 251306 | 1706045 | 1706058 |
+| upstream `f150aef` (six-stage) alone | 201345 | 1.653 | - | - | - |
+| `f150aef` + series, fork `00bc9d6` | 201362 | 1.653 | 235229 | 1706047 | 1706067 |
+| the same series, fork `998bcb0` | 201345 | 1.653 | 235210 | 1706047 | 1706067 |
+| fork `f8331ef` and `514cf42` (the gate values) | **201346** | 1.653 | **235211** | **1706055** | **1706068** |
+
+- The six-stage pipeline accounts for -14520 cycles.
+- The series up to `00bc9d6` costs 17. `998bcb0` takes them back: the prefetch-alias check no longer
+  flushes fetched code on a false match.
+- The last row adds the I/O-ordering, map-refetch, REP single-step, snoop-read, expand-down and
+  double-#SS fixes. A load now waits behind an IN or OUT.
+
+## On the card, against a real Xe10
+
+`tools/hwprobe/speed` (`SPEED`) runs the gate's Dhrystone objects and a set of timing loops, the same
+binary on both machines; `speed_decode.py A B` gives the ratios. The machine is
+`docs/probes/KIT2-XE10-SPEED.TXT`. The core is `docs/probes/core/KIT2-CORE-SPEED.TXT`, at CPU Speed
+Full on the 90 MHz `base` profile. That core run has an earlier z486 and is due for a repeat
+(`todo/capture-pending/core-probe-runs.md`).
+
+| row | Xe10 | core | core speed / Xe10 |
+|---|---|---|---|
+| Dhrystone 2.1, 100000 iterations | 51,149 /s (29.1 DMIPS) | 69,227 /s (39.4 DMIPS) | 1.35x |
+| `dec ecx / jnz` loop | 50.0 ns | 55.6 ns | 0.90x |
+| 4 register ALU ops, net | 80.0 ns | 100.0 ns | 0.80x |
+| `in al,dx` at 0x02 / 0xA0, net | 802 / 651 ns | 133 / 144 ns | 6.0x / 4.5x |
+| `rep movsd` / `rep stosd`, RAM | 15.2 / 41.1 MB/s | 30.6 / 50.2 MB/s | 2.0x / 1.2x |
+| `rep lodsb`, RAM | 16.2 MB/s | 11.5 MB/s | 0.71x |
+| `rep stos` to the blue plane, byte / word / dword | 7.05 / 14.1 / 14.4 MB/s | 6.9 / 13.9 / 27.7 MB/s | equal / equal / 1.9x |
+| `rep stosw` to text VRAM | 14.1 MB/s | 16.4 MB/s | 1.16x |
+
+Register-only loops run 10-20 % slower on the core, because the machine's clock is higher. Code bound by
+memory or I/O mostly runs faster. Byte string loads from RAM are slower.

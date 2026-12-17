@@ -33,12 +33,12 @@ bench:
 # Writes build/pc98pack.bin (copy it to the SD card as games/PC9821/pc98pack-xe10.bin) and
 # build/pc98pack.mem, the benches' view of the same pack (tests/pc9821/run_userdisk.sh reads both).
 pack:
-	@$(PY) tools/build_pack.py $(if $(PC98_DUMPS),--dumps $(PC98_DUMPS)) \
+	@$(PY) tools/images/build_pack.py $(if $(PC98_DUMPS),--dumps $(PC98_DUMPS)) \
 		--out build/pc98pack.bin --mem build/pc98pack.mem
 
 # --- MiSTer deploy/load -------------------------------------------------------
 deploy:
-	@tools/deploy_mister.sh
+	@tools/mister/deploy_mister.sh
 
 # --- build profile ------------------------------------------------------------
 base trace mediumoc heavyoc:

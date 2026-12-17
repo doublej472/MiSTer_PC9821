@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_FDD_FORMAT_D88: FORMAT TRACK on a D88 floppy image rebuilds the track in place end to end through the real pc9821_fdc, pc9821_fdd_media, pc9821_block_share and pc9821_block_io: the controller takes each sector's four ID bytes (C, H, R, N) over DMA, the image's track becomes SC records of NP2kai's 16-byte _D88SEC (the ID's C/H/R/N, sectors = the count written, MFM, not deleted, status 0, rpm 0 on a 2HD image with no minor type, size = 128 << the command's N) each followed by 128 << N bytes of the fill byte D, the old track's bytes past the new track and every byte of the D88 header and of every other track are unchanged, the track then reads back through READ DATA and READ ID, the result is the Xe10's (ST0 hd<<2|us, ST1 and ST2 0, C = the cylinder, H = R = SC, N = the command's N), and a FORMAT the image cannot hold in place (a track whose extent, up to the lowest track pointer above it, is too short, a track with no pointer, or a track whose data another track pointer shares) or with SC = 0 (which NP2kai would leave a one-sector track) answers IC0|NW with nothing written to the host.
+// TB_PC9821_FDD_FORMAT_D88: FORMAT TRACK on a D88 floppy image rebuilds the track in place end to end through the real pc9821_fdc, pc9821_fdd_media, pc9821_block_share and pc9821_block_io: the controller takes each sector's four ID bytes (C, H, R, N) over DMA with the MSR reading CB alone through the data phase (no busy bit: the Xe10's FMT74H0 msr=10, docs/probes/XAUTO2-XE10-FDW.TXT; FAIL-FIRST against 0x12), the image's track becomes SC records of NP2kai's 16-byte _D88SEC (the ID's C/H/R/N, sectors = the count written, MFM, not deleted, status 0, rpm 0 on a 2HD image with no minor type, size = 128 << the command's N) each followed by 128 << N bytes of the fill byte D, the old track's bytes past the new track and every byte of the D88 header and of every other track are unchanged, the track then reads back through READ DATA and READ ID, the result is the Xe10's (ST0 hd<<2|us, ST1 and ST2 0, C = the cylinder, H = R = SC, N = the command's N), and a FORMAT the image cannot hold in place (a track whose extent, up to the lowest track pointer above it, is too short, a track with no pointer, or a track whose data another track pointer shares) or with SC = 0 (which NP2kai would leave a one-sector track) answers IC0|NW with nothing written to the host.
 // THE EXPECTED VALUES:
 //   the rebuilt track:  NP2kai fdd_formating_d88 (diskimage/fd/fdd_d88.c:693-736: ZeroMemory of the _D88SEC,
 //                       c/h/r/n = ID[0..3], size = 128 << fdc.N, FillMemory(fdc.d)) and endoftrack (:603-675:
@@ -486,6 +486,11 @@ module tb_pc9821_fdd_format_d88;
     hwd0 = hw_d;
     arm_ids(32);
     format_cmd(8'h01, 8'h03, 8'h08, 8'hE5);
+    // DMA FORMAT reads CB alone, no busy bit: docs/probes/XAUTO2-XE10-FDW.TXT:78 `X FDW FMT74H0 ... msr=10:25209:5`.
+    i = 0;
+    while (dm_n < 4 && i < 2_000_000) begin @(negedge clk); i = i + 1; end
+    rd8(3'd0);
+    expect8(rd_val, 8'h10, "F1 DMA FORMAT data phase MSR = CB alone (FMT74H0 msr=10)");
     wait_irq(4_000_000, "F1 FORMAT");
     expect_result(8'h01, 8'h00, 8'h01, 8'h08, 8'h08, 8'h03, "F1 FORMAT N3 SC8 C1 H0");
     expecti(dm_n, 32, "F1 the 32-byte ID list was taken");

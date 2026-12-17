@@ -1,5 +1,7 @@
 # tools/timing/sdc_audit.tcl: the timing-exception audit, sourced by tools/timing/census.tcl inside its
-# quartus_sta session; writes $out/exceptions.txt, judged by tools/check_sdc_exceptions.py --fit.
+# quartus_sta session; writes $out/exceptions.txt, judged by tools/fit/check_sdc_exceptions.py --fit. A run
+# that finished ends in DONE; one stopped by an error ends in an ERROR row, the SDCs reloaded, and
+# rethrows the error.
 # Needs: $out, $worst_s_c / $worst_h_c and the proc pc9821_sys_clock (census.tcl defines all three).
 
 proc sdca_objs {kind pat} {
@@ -20,6 +22,11 @@ proc sdca_objs {kind pat} {
         }
     }
     error "sdc_audit: unknown kind $kind"
+}
+
+proc sdca_size {kind objs} {
+    if {$kind eq "sdcvar_nodup"} { return [llength $objs] }
+    return [get_collection_size $objs]
 }
 
 proc sdca_read_rows {path} {
@@ -66,8 +73,7 @@ set sdca_fh [open $out/exceptions.txt w]
 puts $sdca_fh "# tools/timing/sdc_audit.tcl on [clock format [clock seconds] -gmt 1]"
 foreach row $sdca_rows {
     lassign $row id src when kind pat mn mx measure match proof
-    set objs [sdca_objs $kind $pat]
-    if {$kind eq "sdcvar_nodup"} { set n [llength $objs] } else { set n [get_collection_size $objs] }
+    set n [sdca_size $kind [sdca_objs $kind $pat]]
     puts $sdca_fh "COUNT $id $n $mn $mx"
     set file [sdca_src_file $src]
     if {$file ne ""} {
@@ -109,46 +115,56 @@ if {[get_collection_size $sdca_vid] == 1} {
 }
 flush $sdca_fh
 
-set sdca_rm(z486_mister.sdc) {}
-set sdca_rm(sys/sys_top.sdc) {}
-foreach row $sdca_rows {
-    lassign $row id src when kind pat mn mx measure match proof
-    set file [sdca_src_file $src]
-    if {$measure ne "-" && $file ne ""} { lappend sdca_rm($file) $match }
-}
-sdca_strip sys/sys_top.sdc $out/noexc_sys_top.sdc $sdca_rm(sys/sys_top.sdc)
-sdca_strip z486_mister.sdc $out/noexc_z486_mister.sdc $sdca_rm(z486_mister.sdc)
-reset_design
-read_sdc $out/noexc_sys_top.sdc
-read_sdc $out/noexc_z486_mister.sdc
-foreach {corner kind} [list $worst_s_c setup $worst_h_c hold] {
-    set_operating_conditions $corner
+# The re-timed half runs against the stripped SDCs; whatever stops it, the loaded constraints are
+# restored, and only a complete run writes DONE.
+set sdca_err [catch {
+    set sdca_rm(z486_mister.sdc) {}
+    set sdca_rm(sys/sys_top.sdc) {}
+    foreach row $sdca_rows {
+        lassign $row id src when kind pat mn mx measure match proof
+        set file [sdca_src_file $src]
+        if {$measure ne "-" && $file ne ""} { lappend sdca_rm($file) $match }
+    }
+    sdca_strip sys/sys_top.sdc $out/noexc_sys_top.sdc $sdca_rm(sys/sys_top.sdc)
+    sdca_strip z486_mister.sdc $out/noexc_z486_mister.sdc $sdca_rm(z486_mister.sdc)
+    reset_design
+    read_sdc $out/noexc_sys_top.sdc
+    read_sdc $out/noexc_z486_mister.sdc
+    foreach {corner kind} [list $worst_s_c setup $worst_h_c hold] {
+        set_operating_conditions $corner
+        update_timing_netlist
+        foreach row $sdca_rows {
+            lassign $row id src when kind_ pat mn mx measure match proof
+            if {$measure eq "-" || $measure eq "fall"} continue
+            set k [sdca_objs $kind_ $pat]
+            if {[sdca_size $kind_ $k] == 0} { puts $sdca_fh "WOULD $id $kind $corner 0 0 0"; continue }
+            set a [report_timing -$kind -$measure $k -npaths 200000 -nworst 1 -quiet]
+            set b [report_timing -$kind -$measure $k -npaths 200000 -nworst 1 -less_than_slack 0 -quiet]
+            puts $sdca_fh "WOULD $id $kind $corner [lindex $a 0] [lindex $a 1] [lindex $b 0]"
+        }
+        flush $sdca_fh
+    }
+    set_operating_conditions $worst_s_c
     update_timing_netlist
+    set sdca_sys [pc9821_sys_clock]
     foreach row $sdca_rows {
         lassign $row id src when kind_ pat mn mx measure match proof
-        if {$measure eq "-" || $measure eq "fall"} continue
-        set k [sdca_objs $kind_ $pat]
-        if {[get_collection_size $k] == 0} { puts $sdca_fh "WOULD $id $kind $corner 0 0 0"; continue }
-        set a [report_timing -$kind -$measure $k -npaths 200000 -nworst 1 -quiet]
-        set b [report_timing -$kind -$measure $k -npaths 200000 -nworst 1 -less_than_slack 0 -quiet]
-        puts $sdca_fh "WOULD $id $kind $corner [lindex $a 0] [lindex $a 1] [lindex $b 0]"
+        if {$measure ne "fall"} continue
+        set seen [dict create]
+        foreach_in_collection p [get_timing_paths -setup -fall_from_clock $sdca_sys -to [get_ports {SDRAM_*}] -npaths 2000 -nworst 1] {
+            set n [get_node_info -name [get_path_info -from $p]]
+            if {![dict exists $seen $n]} { dict set seen $n 1; puts $sdca_fh "XFALL $id $n" }
+        }
+        puts $sdca_fh "XFALLN $id [dict size $seen]"
     }
-    flush $sdca_fh
-}
-set_operating_conditions $worst_s_c
-update_timing_netlist
-set sdca_sys [pc9821_sys_clock]
-foreach row $sdca_rows {
-    lassign $row id src when kind_ pat mn mx measure match proof
-    if {$measure ne "fall"} continue
-    set seen [dict create]
-    foreach_in_collection p [get_timing_paths -setup -fall_from_clock $sdca_sys -to [get_ports {SDRAM_*}] -npaths 2000 -nworst 1] {
-        set n [get_node_info -name [get_path_info -from $p]]
-        if {![dict exists $seen $n]} { dict set seen $n 1; puts $sdca_fh "XFALL $id $n" }
-    }
-    puts $sdca_fh "XFALLN $id [dict size $seen]"
+} sdca_msg]
+if {$sdca_err} {
+    puts $sdca_fh "ERROR [string map {\n { }} $sdca_msg]"
+} else {
+    puts $sdca_fh "DONE"
 }
 close $sdca_fh
 reset_design
 read_sdc
 update_timing_netlist
+if {$sdca_err} { error "sdc_audit: $sdca_msg" }

@@ -736,6 +736,20 @@ module tb_pc9821_memory_map;
     top_shadow_en = 0;
     win0_sel      = 8'h08;
     top_bank      = 4'd8;
+    bios_ram_gate = 0;
+    ems_state     = 2'd0;
+    cpu_write     = 1;
+    cpu_valid     = 1;
+    cpu_addr = 32'h000C_C000;
+    #1;
+    if (absent_area || !cpu_ready || mem_valid) begin
+      $display("FAIL SOUND.ROM store reached the backend with bios_ram_gate=0: absent_area=%b mem_valid=%b mem_addr=%08x",
+               absent_area, mem_valid, mem_addr);
+      errors = errors + 1;
+    end
+    cpu_valid     = 0;
+    cpu_write     = 0;
+
   // ==== VERDICT ====
 
     if (errors == 0) begin

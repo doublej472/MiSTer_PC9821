@@ -34,7 +34,7 @@
  * Raster geometry from the BIOS SYNC tables (NP2kai bios/bios18.c gdcmastersync / gdcslavesync,
  * the decoder's RD_GEOM): 24 kHz 400 + 7 + 8 + 25 = 440 lines, a 33-line blank from the VSYNC
  * rise; 31 kHz 400-line 400 + 13 + 2 + 34 = 449, 36 lines; 640x480 (slave 31-H) 480 + 6 + 2 + 37
- * = 525, 39 lines (about 1.15 ms at 31.5 kHz). 2 ms after the fall is past every back porch.
+ * = 525, 39 lines (about 1.24 ms at 31.5 kHz). 2 ms after the fall is past every back porch.
  * Each mode is entered, read back with AH=31h (the 31 kHz bit and the BH line field must be the
  * ones asked, else `SKIP RDLAT reason=mode<M>` and the mode's rows are left out) and timed with
  * `P RDLAT RASTER_<M>` (8 frames, as /MISAL), so the capture proves where each window ran.
@@ -42,6 +42,10 @@
  * STATE: the as-found BDA 0x054C/0x054D, AH=31h's AL/BH (preloaded FF: a BIOS without the call
  * leaves FF and the 31/48 modes are skipped), port 0x09A8 (bit 0: the 31 kHz dot clock) and
  * 0x9A0 query 0x0A (256 colours); one STATE line per mode with AH=30h's AH and the read-back.
+ * The PEGC rows of the 24 and 31 modes run after m2_pegc_on (0x6A <- 01 07 21 06: the 256-colour
+ * mode on, NP2kai io/gdc.c gdc_o6a), so they measure the 256-colour display at 24 kHz and at
+ * 31 kHz 400 lines, as the 48 mode's do at 640x480; HV2 prints `STATE RDLAT pk` with queries 0A
+ * and 04 after the switch.
  *
  * RESTORE: AH=30h with the as-found AL/BH and AH=0Ch (AH=30h stops the text display) if a mode
  * was set; the PEGC as /MISAL2 (bank registers 0, the 256-colour mode off, RESTORE lines for
@@ -269,9 +273,33 @@ rd_ph16:
     out     0x7C, al
     call    rd_phtx
     call    m2_pegc_on
+    .ifdef HV2
+    call    rd_pkstate
+    .endif
     mov     si, offset tab_rd_pk
     call    rd_run
     jmp     m2_pegc_off
+
+    .ifdef HV2
+/* rd_pkstate: `STATE <SEC> pk sfx=<phase> q0A= q04=`, the mode the PEGC rows run in */
+rd_pkstate:
+    mov     si, offset k_STATE
+    call    info_start
+    PS      "pk sfx="
+    mov     si, word ptr [tag_sfx]
+    test    si, si
+    jz      1f
+    call    out_s
+1:  PS      " q0A="
+    mov     al, 0x0A
+    call    query9a0
+    call    out_x2
+    PS      " q04="
+    mov     al, 0x04
+    call    query9a0
+    call    out_x2
+    jmp     out_nl
+    .endif
 
 /* rd_phtx: the TRAM rows, when the TRAM is saved. */
 rd_phtx:

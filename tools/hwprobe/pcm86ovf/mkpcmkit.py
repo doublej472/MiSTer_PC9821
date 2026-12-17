@@ -56,7 +56,7 @@ PART 1 - RUN (about 2.5 minutes; the last step needs the joystick pad)
 
 PART 2 - RUNA, the line-out recording (about 1 minute of sound)
 The probe plays short, loud 2 kHz buzzing tones (about 2 seconds each,
-two sets of nine, each set after three short "beeps"). Do not listen on
+two sets of ten, each set after three short "beeps"). Do not listen on
 headphones at full volume.
 1. Connect the Xe10's sound LINE OUT to the computer's LINE IN with a
    STEREO cable (left and right carry different signals: a mono cable or
@@ -74,8 +74,8 @@ headphones at full volume.
    PCMAUD-XE10-2.WAV, ...).
 
 AFTERWARDS
-- Reboot before using sound software (OPNAX leaves an OPNA register at
-  its reset value). Check TIME and DATE (nothing here changes them).
+- Reboot before using sound software (OPNAX leaves the OPNA quiet: timers
+  stopped, the ADPCM flags masked, 0x29 = 1F). Check TIME and DATE (nothing here changes them).
 - Bring back every .TXT file in A:\PCMKIT (PICROT, IDE640, PCMOVF,
   OPNAXG, SHBANK, OPNAXJ, PCMAUD) and the WAV file(s), or the whole card.
 '''

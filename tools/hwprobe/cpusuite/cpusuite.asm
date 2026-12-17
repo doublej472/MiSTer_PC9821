@@ -68,6 +68,9 @@
 ; /FROM is given), so the first run's rows are kept; without them the file is replaced. Resuming
 ; after a lock-up in program X: CPUSUITE /FROM:X /SKIP:X. Needs an XMS driver (HIMEM.SYS) and NO
 ; EMM386 (virtual 8086 mode cannot run a program that enters protected mode itself).
+; The BEGIN row ends " PACK=xxxxxxxx", the CRC-32 (zlib's) of the CPUSUITE.BIN it loaded: the
+; first line of the CPUSUITE.LST gen_cpusuite.py wrote beside that pack names the same CRC and the
+; source commit of its programs, so a FAIL row's data= decodes against the right program text.
 ;
 ; PACK FORMAT (little-endian; gen_cpusuite.py record()):
 ;   0   "CPUSUIT1"   8   u32 count   12  u32 offset of the first record (16)
@@ -206,6 +209,7 @@ start:
         jc      .rd_err
         test    ax, ax
         jz      .rd_done
+        call    crc_piece
         movzx   ecx, ax
         inc     ecx
         and     cl, 0xFE                ; XMS moves an even length
@@ -302,6 +306,11 @@ start:
         mov     si, from_name
         call    out_str
 .hdr_end:
+        mov     si, s_hdr_pack
+        call    out_str
+        mov     eax, [pack_crc]
+        not     eax
+        call    out_hex8
         mov     si, s_crlf
         call    out_str
         ; ---- the CPU row: what the COM can see, committed, then one reset round trip for EDX
@@ -851,6 +860,26 @@ out_hex8:
         loop    .l
         ret
 
+; CRC-32 (reflected, polynomial EDB88320h) of AX bytes at iobuf into [pack_crc]
+crc_piece:
+        pushad
+        mov     cx, ax
+        mov     si, iobuf
+        mov     edx, [pack_crc]
+.b:     movzx   eax, byte [si]
+        inc     si
+        xor     dl, al
+        mov     bl, 8
+.bit:   shr     edx, 1
+        jnc     .nx
+        xor     edx, 0xEDB88320
+.nx:    dec     bl
+        jnz     .bit
+        loop    .b
+        mov     [pack_crc], edx
+        popad
+        ret
+
 ; DX = '$'-terminated message, screen only
 puts:
         mov     ah, 0x09
@@ -1080,6 +1109,7 @@ s_outname       db "CPUSUITE.TXT", 0
 s_hdr           db "CPUSUITE BEGIN V1 PROGRAMS=", 0
 s_hdr2          db " PASSES=", 0
 s_hdr_from      db " FROM=", 0
+s_hdr_pack      db " PACK=", 0
 s_skip          db " SKIP", 13, 10, 0
 s_sp            db " ", 0
 s_crlf          db 13, 10, 0
@@ -1111,6 +1141,7 @@ dma_sentinel    dd DETAIL_NONE, DETAIL_NONE
         align 4
 xms_entry       dd 0
 pack_size       dd 0
+pack_crc        dd 0xFFFFFFFF           ; CRC-32 (zlib's) of CPUSUITE.BIN, as gen_cpusuite.py prints it
 lin_pack        dd 0
 lin_save        dd 0
 count           dd 0
@@ -1434,8 +1465,8 @@ probe_reset:
 ; ---------------------------------------------------------------- real-mode start
 ; Every register gets its cache attributes from a protected-mode load (descriptor = the bench's
 ; cache; CS's with base ENG so this code keeps running in it), then drops to real mode, where a
-; selector load sets only the base (z486 segmentation_unit.sv SEG_CMD_SBRM: "Limit and
-; granularity are NOT reset") and the far jump into the program sets CS's base and clears D.
+; selector load sets the base and keeps a protected-mode limit (z486.sv's real-mode segment
+; write keeps the limit and flags of a present descriptor) and the far jump into the program sets CS's base and clears D.
 real_start:
         mov     esi, ENG + p_rec + R_DESC
         mov     edi, ENG + stg + 6 * 64 + 8

@@ -6,6 +6,9 @@
  *   PCMOVF > PCMOVF.TXT        stage 1 (no arguments; about 100 s; plain DOS, no sound driver)
  *   PCMOVF /A > PCMAUD.TXT     stage 2: the audio run for a line-out recording (about 66 s; see
  *                              "STAGE 2" below and pcm86ovf_audio.py). Stage 1 does not run.
+ *   PCMOVF /S > PCMST.TXT      the status rows LATG and B5 only (about 40 s, silent; see "/S"
+ *                              below; todo/audio/pcm86-status.md test steps 1 and 5). Stage 1
+ *                              does not run, and its output is unchanged by this mode.
  *
  * THE PORTS (NP2kai cbus/pcm86io.c; the core src/pcm86/pc9821_pcm86.sv):
  *   0xA466 read   bit 7 FIFO full, bit 6 FIFO empty (fewer bytes than one sample frame), bit 0
@@ -18,8 +21,11 @@
  *                 back verbatim; with bit 5 set: the IRQ threshold, (v + 1) * 128 bytes, FF =
  *                 0x7FFC. The firmware leaves B0 (16-bit stereo; KIT1-XE10-CFG0.TXT).
  *   0xA46C        the FIFO data port (write only).
- * Every run uses 8-bit LEFT-only mono (0xA46A = 0x60 | (as-found & 0x8F)): one byte per sample
- * frame, so a drain time resolves single bytes, and the data bytes are 00 (signed-8-bit silence).
+ * Every run uses 8-bit LEFT-only mono, 0xA46A = E0 (dac8, a fixed value: the Xe10's 0xA46A read
+ * forces bit 7, docs/probes/XAUTO2-XE10-AUDFMT.TXT, so a format copied from the read differs
+ * between the machine and the core; E0 is what the Xe10 ran, docs/probes/XAUTO2-XE10-PCMOVF.TXT:2
+ * `dac8=E0`): one byte per sample frame, so a drain time resolves single bytes, and the data
+ * bytes are 00 (signed-8-bit silence).
  * The FIFO reset is written 00, 08, 00 (an edge in either an edge or a level reading of bit 3).
  *
  * SECTIONS (BEGIN:x ... END:x; a hang is a BEGIN with no END; the capture is committed to disk
@@ -47,8 +53,8 @@
  *          each, a fresh reset and fill to CAP every time): d extra bytes, 0xA466 after each,
  *          then playback started and the time to empty measured.
  * The sections below fill exactly N0 = 32768 bytes (not CAP: the Xe10's full flag reads 1 one
- * read late, PCMOVF.TXT FILL first_full=32769 against THR n=32768 a466=81) in dac8, the format
- * CAL, PLAY and OVF drained in (E0 on the Xe10, PCMOVF.TXT STATE dac8=E0); they are skipped
+ * read late, docs/probes/XAUTO2-XE10-PCMOVF.TXT:8 `first_full=32769` against :36 `n=32768 a466=81`)
+ * in dac8, the format CAL, PLAY and OVF drained in; they are skipped
  * (V2 SKIP cap) when CAP < 32768, and LAT's n > 32768 rows (LAT SKIP stall) when PLAY saw a write
  * wait for room:
  *   CALN   the drain rate in dac8 with fills up to 32768: n = 8192, 32768, three trials each.
@@ -74,7 +80,8 @@
  *   DEEP   the same with playback STOPPED, d = 0, 256, 2048, 8192, 16384, 32767, 32768, 32769,
  *          40960 (totals around 64 KiB and past it). With playback stopped a write that waits for
  *          room could wait for ever: when PLAY saw such a wait only d = 0 runs, and when a RUNL
- *          row saw one only d <= 1024 (below the 34641 bytes the Xe10 held in PLAY).
+ *          row saw one only d <= 1024 (below the about 34638 bytes the Xe10 held in PLAY,
+ *          pcm86ovf_decode.py on XAUTO-XE10-PCMOVF.TXT and XAUTO2-XE10-PCMOVF.TXT).
  * Every drain (CAL, PLAY, OVF) runs with the FIFO interrupt enabled at threshold 3F (8192
  * bytes) and records the first poll at which 0xA466 bit 7 reads 0 (nf), 0xA468 bit 4 reads 1
  * (irq), slave IRR bit 4 reads 1 (irr), and 0xA466 bit 6 reads 1 (empty), in ARTIC ticks from
@@ -87,9 +94,9 @@
  * reads; RESTORE lines compare the read-backs. The DAC volume (0xA466 write) is not touched.
  *
  * EXPECTED (tools/hwprobe/pcm86ovf/pcm86ovf_decode.py states each row's prediction):
- *   the core   full at 32768; each byte past full drops the oldest 4-byte group, so the count
- *              goes 32765, 32766, 32767, 32768, 32765, ... (full reads 1 only on every 4th
- *              extra byte) and OVF d >= 1 drains 32765 + (d - 1) % 4 bytes
+ *   the core   a 32 KiB ring whose byte count wraps modulo 65536 and refuses no write
+ *              (tests/pc9821/tb_pc9821_pcm86_ovf_ring.sv); the decoder's `core` model is the
+ *              fbd1d1a7 build (each byte past full dropped the oldest 4-byte group)
  *   NP2kai     full at 32768 and STAYS full (virbuf saturates at 0x8000); every drain empties
  *              after 32768 bytes; the extra bytes sit in its rescue margin, invisible to the flags
  *
@@ -126,6 +133,8 @@
     .equ TLMAX,     24
     .equ OPN_ST0,   0x0188          /* the built-in OPNA's status (opnax.s BASE) */
     .equ OPN_ST1,   0x018C          /* its extended status */
+    .equ LATG_NG,   21              /* /S LATG: g = 0, 0.2, ... 4.0 us */
+    .equ B5_NA,     8               /* /S B5: the actions */
 
 _start:
     push    cs
@@ -144,13 +153,20 @@ _start:
     mov     al, [si]
     and     al, 0xDF
     cmp     al, 'A'
-    jne     13f
+    jne     15f
     mov     byte ptr [mode_a], 1
+    jmp     13f
+15: cmp     al, 'S'
+    jne     13f
+    mov     byte ptr [mode_s], 1
 13: loop    11b
 12: mov     dx, offset s_hdr
     cmp     byte ptr [mode_a], 0
-    je      14f
+    je      16f
     mov     dx, offset s_hdr_a
+16: cmp     byte ptr [mode_s], 0
+    je      14f
+    mov     dx, offset s_hdr_s
 14: call    puts
     mov     dx, P_ID
     in      al, dx
@@ -166,16 +182,7 @@ _start:
     mov     [f_a46a], al
     in      al, SPIC_IMR
     mov     [f_imrs], al
-    /* the 8-bit mono format: 0x60 with the as-found bit 7 and low nibble (a low nibble F is one
-     * NP2kai refuses, pcm86io.c `(val & 0xf) == 0xf`, so it is cleared) */
-    mov     al, [f_a46a]
-    and     al, 0x8F
-    mov     ah, al
-    and     ah, 0x0F
-    cmp     ah, 0x0F
-    jne     1f
-    and     al, 0xF0
-1:  or      al, 0x60
+    mov     al, 0xE0                /* the 8-bit left-only mono format (dac8, above) */
     mov     [dac8], al
     mov     [dac_cur], al
     mov     dx, offset s_state
@@ -214,8 +221,19 @@ _start:
     call    puts
     jmp     9f
 3:  cmp     byte ptr [mode_a], 0
-    je      31f
+    je      32f
     call    audio_main              /* stage 2 (/A) */
+    jmp     81f
+32: cmp     byte ptr [mode_s], 0
+    je      31f
+    mov     al, [f_imrs]            /* /S: LATG and B5 only, IR12 masked as in stage 1 */
+    or      al, 0x10
+    out     SPIC_IMR, al
+    call    commit
+    call    sec_latg
+    call    commit
+    call    sec_b5
+    call    commit
     jmp     81f
 31: mov     al, [f_imrs]           /* IR12 (INT5: the OPNA and this FIFO) masked throughout */
     or      al, 0x10
@@ -1646,7 +1664,7 @@ sec_deep:
     jne     20f
     cmp     byte ptr [stall2], 0
     je      21f
-    cmp     ecx, 1024               /* PCMOVF.TXT PLAY: the Xe10 held 34641 bytes, none waiting */
+    cmp     ecx, 1024               /* PLAY: the Xe10 held about 34638 bytes, none waiting */
     jbe     21f
 20:
     mov     dx, offset s_deep_stall
@@ -1860,6 +1878,390 @@ p_tr:
     jmp     pkd
 
 /* ======================================================================================== */
+/* /S: LATG and B5 (todo/audio/pcm86-status.md, test steps 1 and 5)                          */
+/* ======================================================================================== */
+/* LATG: the 0xA466 read lag as a time. A fresh reset, n-1 bytes, the n-th written, then k turns
+ * of a dec/jnz loop and ONE 0xA466 read, 8 trials per (row, g); a second read 1 ms later (set)
+ * is the settled value. The loop is calibrated against ARTIC first (LATG CAL: 200000 turns,
+ * three times, the fastest kept), and k is chosen for g = 0, 0.2, ... 4.0 us (LATG K; g = 0 is
+ * no loop: the read follows the write's OUT with one MOV and one TEST between). Rows: E0
+ * (8-bit left mono) at rate index 0 for n = 1 (bit 6), 32767, 32768, 32769 (bits 7 and 5); B0
+ * (16-bit stereo) and rate index 6 at n = 32768. Line: LATG f=xx r=R n=N g=G k=K st=8 set=8.
+ * B5: what clears 0xA466 bit 5. 32770 bytes (bit 5 set, playback stopped), the flags read 1 ms
+ * later (pre), then one action, then 0xA466 at 1 ms (p1) and 100 ms (p100) after it; a fresh
+ * fill per action, two trials: NONE (1 s), STOP (0xA468 <- 10: stopped, flag kept), START
+ * (0xA468 <- 90: playing, the reads during the drain, then stopped), FLAGCLR (0xA468 <- 00),
+ * FMT (0xA46A <- E0, the same), FMTB0 (0xA46A <- B0), VOL (0xA466 <- A0: select 101, 0 dB),
+ * A460 (0xA460 <- as found). Then DRAIN: 34000 bytes played to empty at 44100 Hz in E0 with
+ * 0xA466 polled, every change of bits 7:5 logged with its ARTIC time from the start write.
+ * Not done: the item's "OPNA reset through 0x188/0x18C" (no single write resets the OPNA
+ * there; 0xA468 bit 3, the FIFO reset, is known to clear bit 5). */
+sec_latg:
+    mov     dx, offset s_b_latg
+    call    puts
+    mov     dword ptr [g_ps], 0xFFFFFFFF
+    mov     byte ptr [trial], 1
+1:  cli
+    call    artic_read
+    mov     [t_ref], eax
+    mov     ecx, 200000
+    call    dly
+    call    artic_read
+    sti
+    sub     eax, [t_ref]
+    and     eax, 0xFFFFFF
+    mov     [g_tk], eax
+    mov     dx, offset s_latg_cal
+    call    puts
+    movzx   eax, byte ptr [trial]
+    call    putdec
+    mov     dx, offset s_ticks
+    mov     eax, [g_tk]
+    call    pkd
+    call    putnl
+    mov     eax, [g_tk]
+    mov     ebx, 16276              /* ps per turn = ticks * 3255208 ps / 200000 */
+    mul     ebx
+    mov     ebx, 1000
+    div     ebx
+    test    eax, eax
+    jnz     2f
+    inc     eax
+2:  cmp     eax, [g_ps]
+    jae     3f
+    mov     [g_ps], eax
+3:  inc     byte ptr [trial]
+    cmp     byte ptr [trial], 3
+    jbe     1b
+    mov     dx, offset s_latg_k
+    mov     eax, [g_ps]
+    call    pkd
+    mov     dx, offset s_k
+    call    puts
+    xor     si, si
+4:  mov     eax, esi                /* k = (g * 200000 ps + ps/2) / ps */
+    and     eax, 0xFFFF
+    mov     ebx, 200000
+    mul     ebx
+    mov     ebx, [g_ps]
+    shr     ebx, 1
+    add     eax, ebx
+    xor     edx, edx
+    div     dword ptr [g_ps]
+    mov     bx, si
+    shl     bx, 2
+    mov     [g_k + bx], eax
+    call    putdec
+    cmp     si, LATG_NG - 1
+    je      5f
+    call    putsp
+5:  inc     si
+    cmp     si, LATG_NG
+    jb      4b
+    call    putnl
+    call    commit
+    mov     si, offset latg_tab
+6:  mov     al, [si]
+    test    al, al
+    jz      9f
+    mov     [dac_cur], al
+    mov     al, [si + 1]
+    mov     [g_rate], al
+    mov     eax, [si + 2]
+    mov     [run_n], eax
+    push    si
+    mov     word ptr [g_i], 0
+7:  mov     byte ptr [trial], 0
+8:  cli
+    call    pcm_reset
+    mov     al, [g_rate]
+    test    al, al
+    jz      81f
+    mov     dx, P_CTL
+    out     dx, al
+    call    iodly
+81: mov     ecx, [run_n]
+    dec     ecx
+    jz      82f
+    call    fastfill
+82: mov     bx, [g_i]
+    shl     bx, 2
+    mov     ecx, [g_k + bx]
+    mov     dx, P_DATA
+    xor     al, al
+    out     dx, al                  /* the n-th byte */
+    mov     dx, P_STAT
+    test    ecx, ecx
+    jz      84f
+83: dec     ecx
+    jnz     83b
+84: in      al, dx
+    movzx   bx, byte ptr [trial]
+    mov     [g_buf + bx], al
+    call    artic_read
+    mov     [t_ref], eax
+    mov     ebx, 307
+    call    wait_ref
+    mov     dx, P_STAT
+    in      al, dx
+    movzx   bx, byte ptr [trial]
+    mov     [g_buf + 8 + bx], al
+    call    pcm_reset
+    sti
+    inc     byte ptr [trial]
+    cmp     byte ptr [trial], 8
+    jb      8b
+    mov     dx, offset s_latg
+    call    puts
+    mov     al, [dac_cur]
+    call    puthex8
+    mov     dx, offset s_r
+    movzx   eax, byte ptr [g_rate]
+    call    pkd
+    mov     dx, offset s_n
+    mov     eax, [run_n]
+    call    pkd
+    mov     dx, offset s_g
+    movzx   eax, word ptr [g_i]
+    call    pkd
+    mov     dx, offset s_k
+    mov     bx, [g_i]
+    shl     bx, 2
+    mov     eax, [g_k + bx]
+    call    pkd
+    mov     dx, offset s_st
+    call    puts
+    mov     si, offset g_buf
+    call    put8
+    mov     dx, offset s_set
+    call    puts
+    call    put8
+    call    putnl
+    inc     word ptr [g_i]
+    cmp     word ptr [g_i], LATG_NG
+    jb      7b
+    call    commit
+    pop     si
+    add     si, 6
+    jmp     6b
+9:  mov     al, [dac8]
+    mov     [dac_cur], al
+    mov     dx, offset s_e_latg
+    call    puts
+    ret
+
+/* put8: the 8 bytes at SI in hex, space separated (SI advanced) */
+put8:
+    mov     cx, 8
+1:  lodsb
+    call    puthex8
+    cmp     cx, 1
+    je      2f
+    call    putsp
+2:  loop    1b
+    ret
+
+/* dly: ECX turns of dec/jnz (the LATG loop) */
+dly:
+    test    ecx, ecx
+    jz      2f
+1:  dec     ecx
+    jnz     1b
+2:  ret
+
+sec_b5:
+    mov     dx, offset s_b_b5
+    call    puts
+    mov     al, [dac8]
+    mov     [dac_cur], al
+    xor     si, si                  /* the action index */
+1:  mov     byte ptr [trial], 1
+2:  cli
+    call    pcm_reset
+    mov     ecx, 32770
+    call    fastfill
+    call    artic_read
+    mov     [t_ref], eax
+    mov     ebx, 307
+    call    wait_ref
+    mov     dx, P_STAT
+    in      al, dx
+    mov     [g_buf], al             /* pre */
+    mov     bx, si
+    shl     bx, 1
+    call    [b5_acts + bx]
+    call    artic_read
+    mov     [t_ref], eax
+    mov     ebx, 307
+    call    wait_ref
+    mov     dx, P_STAT
+    in      al, dx
+    mov     [g_buf + 1], al         /* p1 */
+    mov     ebx, 30720
+    call    wait_ref
+    mov     dx, P_STAT
+    in      al, dx
+    mov     [g_buf + 2], al         /* p100 */
+    call    pcm_reset
+    sti
+    mov     dx, offset s_b5a
+    call    puts
+    mov     bx, si
+    shl     bx, 1
+    mov     dx, [b5_names + bx]
+    call    puts
+    call    p_tr
+    mov     dx, offset s_pre
+    mov     al, [g_buf]
+    call    pkh
+    mov     dx, offset s_p1
+    mov     al, [g_buf + 1]
+    call    pkh
+    mov     dx, offset s_p100
+    mov     al, [g_buf + 2]
+    call    pkh
+    call    putnl
+    inc     byte ptr [trial]
+    cmp     byte ptr [trial], 2
+    jbe     2b
+    call    commit
+    inc     si
+    cmp     si, B5_NA
+    jb      1b
+    /* DRAIN: 34000 bytes played to empty, the changes of bits 7:5 timed */
+    mov     byte ptr [trial], 1
+3:  cli
+    call    pcm_reset
+    mov     ecx, 34000
+    call    fastfill
+    mov     dx, P_STAT
+    in      al, dx
+    mov     [d_st0], al
+    and     al, 0xE0
+    mov     [x_prev], al
+    mov     word ptr [x_tln], 0
+    mov     byte ptr [d_tmo], 0
+    mov     dword ptr [d_emp], 0xFFFFFFFF
+    call    artic_read
+    mov     [d_t0], eax
+    mov     dx, P_CTL
+    mov     al, 0x80                /* playing, IRQ off, flag cleared, 44100 Hz */
+    out     dx, al
+4:  mov     dx, P_STAT
+    in      al, dx
+    mov     bl, al
+    call    artic_read
+    sub     eax, [d_t0]
+    and     eax, 0xFFFFFF
+    mov     edi, eax
+    mov     al, bl
+    and     al, 0xE0
+    cmp     al, [x_prev]
+    je      5f
+    mov     [x_prev], al
+    mov     bx, [x_tln]
+    cmp     bx, TLMAX
+    jae     5f
+    imul    bx, bx, 5
+    mov     [tlog + bx], edi
+    mov     [tlog + bx + 4], al
+    inc     word ptr [x_tln]
+5:  mov     dx, P_STAT
+    in      al, dx
+    test    al, 0x40
+    jz      6f
+    mov     [d_emp], edi
+    jmp     7f
+6:  cmp     edi, DL_DRAIN
+    jb      4b
+    mov     byte ptr [d_tmo], 1
+7:  call    pcm_reset
+    sti
+    mov     dx, offset s_b5d
+    call    puts
+    call    p_tr
+    mov     dx, offset s_st0
+    mov     al, [d_st0]
+    call    pkh
+    mov     dx, offset s_empty
+    mov     eax, [d_emp]
+    call    pkdo
+    mov     dx, offset s_tmo
+    mov     al, [d_tmo]
+    call    pkh
+    mov     dx, offset s_tl
+    call    puts
+    xor     cx, cx
+8:  cmp     cx, [x_tln]
+    jae     82f
+    test    cx, cx
+    jz      81f
+    call    putsp
+81: mov     bx, cx
+    imul    bx, bx, 5
+    mov     eax, [tlog + bx]
+    call    putdec
+    mov     dl, ':'
+    call    putc
+    mov     al, [tlog + bx + 4]
+    call    puthex8
+    inc     cx
+    jmp     8b
+82: call    putnl
+    call    commit
+    inc     byte ptr [trial]
+    cmp     byte ptr [trial], 2
+    jbe     3b
+    mov     dx, offset s_e_b5
+    call    puts
+    ret
+
+/* the B5 actions (AL, DX free) */
+b5_none:
+    mov     ebx, 307200
+    jmp     wait_ref_now
+b5_stop:
+    mov     dx, P_CTL
+    mov     al, 0x10
+    out     dx, al
+    ret
+b5_start:
+    mov     dx, P_CTL
+    mov     al, 0x90
+    out     dx, al
+    ret
+b5_fclr:
+    mov     dx, P_CTL
+    xor     al, al
+    out     dx, al
+    ret
+b5_fmt:
+    mov     dx, P_DAC
+    mov     al, 0xE0
+    out     dx, al
+    ret
+b5_fmtb0:
+    mov     dx, P_DAC
+    mov     al, 0xB0
+    out     dx, al
+    ret
+b5_vol:
+    mov     dx, P_STAT
+    mov     al, 0xA0
+    out     dx, al
+    ret
+b5_a460:
+    mov     dx, P_ID
+    mov     al, [f_a460]
+    out     dx, al
+    ret
+/* wait_ref_now: EBX ARTIC ticks from now */
+wait_ref_now:
+    call    artic_read
+    mov     [t_ref], eax
+    jmp     wait_ref
+
+/* ======================================================================================== */
 /* STAGE 2 (/A): the audio run                                                               */
 /* ======================================================================================== */
 /* What the FIFO PLAYS after an overflow, for a line-out recording (pcm86ovf_audio.py decodes
@@ -1882,7 +2284,7 @@ p_tr:
  * flag first reads 1 is CAP, 0 when it never does: a case is skipped only when CAP < 32768,
  * a FIFO smaller than S), d marker bytes, playback started at slot + 0.5 s and stopped 0.1 s
  * after the empty flag (or at slot + 2.8 s). Two reps, about 64 s. 1024 marker bytes stay below
- * the 34638 bytes the Xe10 held in PCMOVF PLAY.
+ * the about 34638 bytes the Xe10 held in PCMOVF PLAY.
  * AUD rows: rep, case, d, the full count, the statuses after each marker byte, the time from
  * the start to the empty flag (ARTIC ticks). */
     .equ A_CTL,     0x07            /* stopped, 4134 Hz */
@@ -1898,14 +2300,8 @@ p_tr:
     .equ A_NCASE,   10
 
 audio_main:
-    mov     al, [f_a46a]
-    and     al, 0x8F
-    mov     ah, al
-    and     ah, 0x0F
-    cmp     ah, 0x0F
-    jne     1f
-    and     al, 0xF0
-1:  or      al, 0x30
+    mov     al, 0xB0                /* 16-bit stereo, fixed as dac8 is: the Xe10's run,
+                                     * docs/probes/XAUTO2-XE10-PCMAUD.TXT:3 `AUD dac=B0` */
     mov     [dac_cur], al
     mov     dx, offset s_a_dac
     call    puts
@@ -2431,6 +2827,31 @@ s_v2_skip:  .ascii "V2 SKIP cap (FILL read full before 32768 bytes)\r\n$"
 s_lat_stall: .ascii "LAT SKIP stall n=$"
 s_nofull:   .ascii "PCMOVF SKIP nofull (FILL never read full)\r\n$"
 s_done:     .ascii "PCMOVF DONE\r\n$"
+s_hdr_s:    .ascii "PCMST v1 /S: LATG and B5 dac=dac8 artic=307200\r\n$"
+s_b_latg:   .ascii "BEGIN:LATG\r\n$"
+s_e_latg:   .ascii "END:LATG\r\n$"
+s_latg_cal: .ascii "LATG CAL turns=200000 tr=$"
+s_ticks:    .ascii " ticks=$"
+s_latg_k:   .ascii "LATG K ps=$"
+s_k:        .ascii " k=$"
+s_latg:     .ascii "LATG f=$"
+s_r:        .ascii " r=$"
+s_g:        .ascii " g=$"
+s_set:      .ascii " set=$"
+s_b_b5:     .ascii "BEGIN:B5\r\n$"
+s_e_b5:     .ascii "END:B5\r\n$"
+s_b5a:      .ascii "B5 a=$"
+s_b5d:      .ascii "B5 DRAIN n=34000$"
+s_p1:       .ascii " p1=$"
+s_p100:     .ascii " p100=$"
+s_a_none:   .ascii "NONE$"
+s_a_stop:   .ascii "STOP$"
+s_a_start:  .ascii "START$"
+s_a_fclr:   .ascii "FLAGCLR$"
+s_a_fmt:    .ascii "FMT$"
+s_a_fmtb0:  .ascii "FMTB0$"
+s_a_vol:    .ascii "VOL$"
+s_a_a460:   .ascii "A460$"
 s_nl:       .ascii "\r\n$"
 s_dash:     .ascii "-$"
 s_b_fill:   .ascii "BEGIN:FILL\r\n$"
@@ -2579,6 +3000,22 @@ thr_tab:    .byte 1, 0x7F
             .long 32764
             .byte 0
 ovf_tab:    .byte 0, 1, 2, 3, 4, 5, 8, 64, 0xFF
+/* /S: LATG rows (.byte format, rate index; .long n; format 0 ends); B5 actions and names */
+latg_tab:   .byte 0xE0, 0
+            .long 1
+            .byte 0xE0, 0
+            .long 32767
+            .byte 0xE0, 0
+            .long 32768
+            .byte 0xE0, 0
+            .long 32769
+            .byte 0xB0, 0
+            .long 32768
+            .byte 0xE0, 6
+            .long 32768
+            .byte 0
+b5_acts:    .word b5_none, b5_stop, b5_start, b5_fclr, b5_fmt, b5_fmtb0, b5_vol, b5_a460
+b5_names:   .word s_a_none, s_a_stop, s_a_start, s_a_fclr, s_a_fmt, s_a_fmtb0, s_a_vol, s_a_a460
 /* the new sections' tables (.long; CALN/LAT/RUNL end at 0, IRQX/DEEP at FFFFFFFF) */
 caln_tab:   .long 8192, 32768, 0
 lat_tab:    .long 32767, 32768, 32769, 32770, 0
@@ -2630,6 +3067,10 @@ x_end:      .long 0
 x_nirq:     .long 0
 x_t2:       .long 0
 ref_mx:     .long 0
+g_ps:       .long 0
+g_tk:       .long 0
+g_k:        .fill 21, 4, 0
+g_i:        .word 0
 x_tln:      .word 0
 w_logn:     .word 0
 thr_cnt:    .word 0
@@ -2651,6 +3092,8 @@ pre:        .byte 0
 ovf_c:      .byte 0
 thr_v:      .byte 0
 mode_a:     .byte 0
+mode_s:     .byte 0
+g_rate:     .byte 0
 a_rep:      .byte 0
 a_k:        .byte 0
 x_wtmo:     .byte 0
@@ -2679,6 +3122,7 @@ x_w10ms:    .byte 0
 x_r0:       .byte 0
 x_r1:       .byte 0
 lat_buf:    .fill 12, 1, 0
+g_buf:      .fill 16, 1, 0
 tlog:       .fill TLMAX * 5, 1, 0
 wpat:       .fill 8, 1, 0
 wlog:       .fill LOGMAX, 1, 0

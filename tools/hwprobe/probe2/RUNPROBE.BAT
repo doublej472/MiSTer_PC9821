@@ -5,12 +5,18 @@ REM Copy PROBE2.COM and this file to the machine, then:
 REM     RUNPROBE
 REM and send back ALL.TXT (or the individual files if a section hung).
 REM
-REM The order is deliberate. PROBE2 with no arguments performs no writes at
-REM all, so its values are the genuine POST/DOS residue and must be captured
-REM before anything else touches a latch - including this batch file's own
-REM output is fine (the console writes text VRAM, which is why PROBE2 takes
-REM its VRAM snapshot before printing its first character). /SRST runs last
-REM because it is the only section that can leave a drive busy.
+REM The order is deliberate. PROBE2 with no arguments performs no port
+REM writes, so R.TXT is the one first-touch capture of the POST/DOS residue
+REM (PROBE2 takes its VRAM snapshot before printing its first character);
+REM every later file follows the runs before it, not a fresh boot.
+REM
+REM The transcripts go to the current drive, which is normally the IDE disk
+REM /ATA and /SRST talk to; run from a floppy or another drive to keep the
+REM disk under test idle between sections. Each section's BEGIN:/END: line
+REM is committed to disk as it is printed, so after a hang the last BEGIN:
+REM without its END: names the section that died. /ATA can leave a drive
+REM busy when a command times out (its rows say so); /SRST resets the
+REM drive and runs last.
 
 IF NOT EXIST PROBE2.COM GOTO NOPROG
 

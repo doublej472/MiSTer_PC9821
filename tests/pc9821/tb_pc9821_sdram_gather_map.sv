@@ -2,7 +2,7 @@
 `include "sdram_sync_bench.svh"
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SDRAM_GATHER_MAP: the G3 gather-RMW session's slot maps are a pure function of the accepted byte-enable masks, so REGISTERING them at the accept (the Class-2 stage that takes the entry-count -> gk_wmap -> dq_out cone off the clk_sdram critical path) is value-identical: across 1..4-entry sessions with byte, half and full-dword enables, the merged half-WRITE data stream on the pins matches an independent software model of the pre-change behaviour in the same slot order, the auto-precharge rides the last write alone, and a read issued behind the session sees every stored byte (only the internal cycle count may change, never a value).
+// TB_PC9821_SDRAM_GATHER_MAP: at ADQM=0 (the DQM-less wiring; the shipped core builds ADQM=1), the G3 gather-RMW session's slot maps are a pure function of the accepted byte-enable masks, so REGISTERING them at the accept (the Class-2 stage that takes the entry-count -> gk_wmap -> dq_out cone off the clk_sdram critical path) is value-identical: across 1..4-entry sessions with byte, half and full-dword enables, the merged half-WRITE data stream on the pins matches an independent software model of the unregistered (combinational) maps in the same slot order, the auto-precharge rides the last write alone, and a read issued behind the session sees every stored byte (only the internal cycle count may change, never a value).
 
 // ==== DUT ====
 
@@ -68,7 +68,6 @@ module tb_pc9821_sdram_gather_map;
   // ==== CHECKS ====
   integer errors = 0;
 
-  // The write data stream, captured off the DQ pins on every WRITE command (nCS=0,
   reg        cap_on = 0;
   integer    got_wcnt = 0;
   reg [15:0] got_wdat [0:15];

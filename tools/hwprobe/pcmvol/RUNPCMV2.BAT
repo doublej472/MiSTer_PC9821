@@ -1,6 +1,6 @@
 @ECHO OFF
 REM PCMVOL2: the PC-9801-86 0xA466 line selects against the FM, the SSG,
-REM the rhythm and the PCM, from the line out (todo item 298).
+REM the rhythm and the PCM, from the line out (todo/audio/adpcmb-cpu-fed.md).
 REM Writes PCMVOL2.TXT here.
 REM Recorder already running on the LINE OUT, level already set (README.TXT).
 REM About 3 minutes 35 seconds of sound: 153 segments of 1.4 s each.

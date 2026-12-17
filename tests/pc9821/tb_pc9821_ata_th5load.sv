@@ -55,22 +55,31 @@ module tb_pc9821_ata_th5load;
       .irq(irq), .dbg_state(dbg_state), .dbg_cmd(dbg_cmd)
   );
 
-  pc9821_block_io block_io (
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_block_share block_io (
       .clk(clk), .rst_n(rst_n),
-      .img_mounted(img_mounted), .img_readonly(img_readonly), .img_size(img_size),
-      .mounted(mounted), .readonly(readonly), .capacity(capacity),
-      .req_read(block_read), .req_write(block_write), .req_lba(block_lba),
-      .req_window(1'b1), .win_flush(img_mounted),
-      .req_done(block_done), .req_error(block_error),
-      .buf_we(block_buf_we), .buf_addr(block_buf_addr), .buf_data(block_buf_data),
-      .buf_rd_addr(block_rd_addr), .buf_rd_data(block_rd_data),
-      .sd_lba(sd_lba), .sd_blk_cnt(sd_blk_cnt),
-      .sd_rd(sd_rd), .sd_wr(sd_wr), .sd_ack(sd_ack),
-      .sd_buff_wr(sd_buff_wr), .sd_buff_addr(sd_buff_addr),
-      .sd_buff_dout(sd_buff_dout), .sd_buff_din(sd_buff_din),
-      .busy(adapter_busy),
-      .dbg_hps_cycles(dbg_hps_cycles)
+      .a_img_mounted(img_mounted), .a_img_readonly(img_readonly), .a_img_size(img_size),
+      .a_mounted(mounted), .a_readonly(readonly), .a_capacity(capacity),
+      .a_req_read(block_read), .a_req_write(block_write), .a_req_lba(block_lba),
+      .a_req_window(1'b1), .a_req_done(block_done), .a_req_error(block_error),
+      .a_buf_we(block_buf_we), .a_buf_addr(block_buf_addr), .a_buf_data(block_buf_data),
+      .a_buf_rd_addr(block_rd_addr), .a_buf_rd_data(block_rd_data), .a_sd_lba(sd_lba),
+      .a_sd_blk_cnt(sd_blk_cnt), .a_sd_rd(sd_rd), .a_sd_wr(sd_wr),
+      .a_sd_ack(sd_ack), .sd_buff_wr(sd_buff_wr), .sd_buff_addr(sd_buff_addr),
+      .sd_buff_dout(sd_buff_dout), .a_sd_buff_din(sd_buff_din), .a_busy(adapter_busy),
+      .dbg_hps_cycles(dbg_hps_cycles),
+      .a_req_unit(1'b0),
+      .d_img_mounted(1'b0), .d_img_readonly(1'b1), .d_img_size(64'd0),
+      .d_sd_lba(), .d_sd_blk_cnt(), .d_sd_rd(), .d_sd_wr(), .d_sd_ack(1'b0), .d_sd_buff_din(),
+      .b_img_mounted(1'b0), .b_img_readonly(1'b1), .b_img_size(64'd0),
+      .b_req_read(1'b0), .b_req_write(1'b0), .b_req_lba(16'd0), .b_req_slot(1'b0),
+      .b_req_done(), .b_req_error(), .b_busy(),
+      .b_buf_we(), .b_buf_addr(), .b_buf_data(), .b_buf_rd_addr(), .b_buf_rd_data(16'd0),
+      .b_sd_lba(), .b_sd_blk_cnt(), .b_sd_rd(), .b_sd_wr(), .b_sd_ack(1'b0), .b_sd_buff_din(),
+      .c_img_mounted(1'b0), .c_img_readonly(1'b1), .c_img_size(64'd0),
+      .c_sd_lba(), .c_sd_blk_cnt(), .c_sd_rd(), .c_sd_wr(), .c_sd_ack(1'b0), .c_sd_buff_din()
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   // ==== the HPS host model (the tb_pc9821_ata_throughput shape) ====
   integer hps_lat = 4600;
@@ -424,6 +433,8 @@ module tb_pc9821_ata_th5load;
     report("cmd_per_sector", 8'h20, 1);
     if (data_errors != data_errors_before) fail("TH5 scene (per-sector) served wrong sector data");
     if (dbg_cmd[31:24] != aborts_before) fail("TH5 scene (per-sector) aborted a command");
+    if ((irqs_seen - irqs_before) != sectors_in_scene)
+      fail("TH5 scene (per-sector) IRQ count is not NP2kai's one-per-sector cadence");
 
     // ==== the write twin: 0x31 is 0x30 (NP2kai ideio.c:914-923) ====
     write_one(LBA_TX2 + 8, 8'h30);

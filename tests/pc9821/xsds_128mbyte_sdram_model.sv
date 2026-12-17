@@ -59,10 +59,10 @@
 //   3. A burst that runs out no longer forces dq_oe low in the time step of the capture edge of
 //      its previous beat (a race that lost words of any BL>=2 read); the idle branch releases
 //      the bus tHZ later, as for a single read.
-// LOCAL FIXES 4-7 (PC-9821 core). They add CHECKS the upstream model lacks, against the
+// LOCAL FIXES 4-8 (PC-9821 core). They add CHECKS the upstream model lacks, against the
 // AS4C32M16SB datasheet (Alliance, Rev 1.4, Table 16; the PDF is not vendored):
 //   4. GRADE: the wrapper selects the Table 16 column, -6 (the upstream default, the parts the
-//      XSDS board carries) or -7 (the slowest part of the supported set, docs/sdram.md), for
+//      XSDS board carries) or -7 (the slowest part of the supported set, docs/dev/sdram.md), for
 //      both chips: tRC/tRFC 60/63, tRCD/tRP 18/21, tRRD/tMRD 12/14, tWR 12/14, tRAS 42, tCK at
 //      CL3 6/7, tCH/tCL 2/2.5 ns.
 //   5. tMRD from a MODE REGISTER SET to ANY following command (upstream checked MRS-to-MRS).
@@ -71,7 +71,7 @@
 //      length) after a READ with auto-precharge, tWR after a WRITE with auto-precharge's data -
 //      and that point must be tRAS after the ACT (upstream deferred the precharge instead).
 //   7. tRP before AUTO REFRESH and MODE REGISTER SET: every bank's precharge must have completed
-//      (upstream checked only that no bank was open).
+//      (upstream checked only that no bank was open).  8. tCK against the programmed CL (upstream read neither tCK_CL2/3_MIN).
 // -----------------------------------------------------------------------------
 
 // Simulation-only. Not synthesizable.
@@ -2019,5 +2019,17 @@ module as4c32m16sb_6tin_chip_model #(
             end
         end
     endtask
+
+    // LOCAL FIX 8: tCK at the programmed CAS latency (Table 16), reported once per run.
+    bit fix8_reported = 1'b0;
+    always @(posedge Clk) begin
+        if (!fix8_reported && (fix6_tck > 0.0) &&
+            (fix6_tck < ((cas_latency == 2) ? tCK_CL2_MIN : tCK_CL3_MIN))) begin
+            fix8_reported = 1'b1;
+            issue_error($sformatf("tCK violation at CL%0d: period=%0.3f ns required=%0.3f ns",
+                                  cas_latency, fix6_tck,
+                                  (cas_latency == 2) ? tCK_CL2_MIN : tCK_CL3_MIN));
+        end
+    end
 
 endmodule

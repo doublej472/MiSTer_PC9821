@@ -97,7 +97,7 @@ module pc9821_egc (
   wire        pat_rd     = (acc_ope[9:8] == 2'b01);
   wire        pat_wr     = (acc_ope[9:8] == 2'b10);
 
-  // Colour registers expand to per-plane quads: NP2kai maskword[value & 15] (io/egc.c:12-27).
+  // Colour registers expand to per-plane quads: NP2kai maskword[value & 15] (io/egc.c:11-19).
   function [15:0] colour_plane(input [15:0] colour, input [1:0] p);
     begin
       colour_plane = colour[{2'b0, p}] ? 16'hFFFF : 16'h0000;
@@ -264,14 +264,22 @@ module pc9821_egc (
   /* verilator lint_on UNUSEDSIGNAL */
   wire [14:0] unit_dword = {unit_off[14:2], 2'b00};
 
-  wire [2:0] cpu_col0 = next_be_col(cpu_be, 3'd0);
-  wire [2:0] acc_col0 = next_be_col(acc_be, 3'd0);
+  // A byte access that loads the pattern register loads the whole aligned word: docs/probes/XAUTO2-XE10-GVST.TXT:31, :33.
+  function [3:0] word_cols(input [3:0] be);
+    begin
+      word_cols = be | {be[2], be[3], be[0], be[1]};
+    end
+  endfunction
+  wire [3:0] cpu_fetch_be = (reg_ope[9:8] == 2'b01) ? word_cols(cpu_be) : cpu_be;
+  wire [3:0] acc_fetch_be = (unit_write ? pat_wr : pat_rd) ? word_cols(acc_be) : acc_be;
+  wire [2:0] cpu_col0 = next_be_col(cpu_fetch_be, 3'd0);
+  wire [2:0] acc_col0 = next_be_col(acc_fetch_be, 3'd0);
   /* verilator lint_off UNUSEDSIGNAL */
-  wire [2:0] acc_col1_full = last_be_col(acc_be);
+  wire [2:0] acc_col1_full = last_be_col(acc_fetch_be);
   wire [1:0] acc_col1 = acc_col1_full[1:0];
   /* verilator lint_on UNUSEDSIGNAL */
 
-  // EGC time is flat across 1-4 enabled planes (EGC3100SP/EGC28F0SP 677 ns net): docs/probes/EGCP.TXT.
+  // EGC store time is flat across 1-4 enabled planes: docs/probes/XE10T-XE10.TXT:175, :182, :189, :196 (EGCWP1-4, pit medians 3372/3375/3369/3374); EGCP.TXT's read+write rows time the read, which loads all four planes (NP2kai mem/memegc.c:1094-1097).
   reg  [2:0]  pl;
   wire        in_loop   = (state == S_EVAL) || (state == S_COMMIT);
   wire        loop_last = in_loop && pl[2];
@@ -456,9 +464,7 @@ module pc9821_egc (
   wire        lat_b = (unit_write && pat_wr) ||
                       (unit_read && pat_rd && (ope_cmprd || (pb == read_plane)));
   wire [15:0] pr_b  = pat_r0;
-  wire [15:0] patreg_new = !lat_b    ? pr_b :
-                           unit_word ? dq_w :
-                           unit_ext  ? {dq_b, pr_b[7:0]} : {pr_b[15:8], dq_b};
+  wire [15:0] patreg_new = lat_b ? dq_w : pr_b;
   wire [15:0] fgc_b = colour_plane(acc_fg, pb);
   wire [15:0] bgc_b = colour_plane(acc_bg, pb);
   wire [15:0] pat_b = (fgbg_sel == 2'b01) ? bgc_b :
@@ -466,7 +472,7 @@ module pc9821_egc (
                       (fgbg_sel == 2'b11) ? (pb[1] ? bgc_b : fgc_b) :
                       (pat_rd ? src_b : patreg_new);
   wire [15:0] patreg_data_b = (fgbg_sel == 2'b01) ? bgc_b :
-                              (fgbg_sel == 2'b10) ? fgc_b : patreg_new;
+                              fgbg_sel[1]         ? fgc_b : patreg_new;   // 11 is FG: docs/probes/XAUTO2-XE10-GVST.TXT:65 (G11 FFFF/0000/0000, FG 9)
 
   // ROP: NP2kai opefn[] (mem/memegc.c:935-997, bodies :709-960).
   wire [15:0] rop_b;
@@ -628,7 +634,7 @@ module pc9821_egc (
         lastvram[sp] <= 32'h0000;
       end
       srcmask <= 16'hFFFF;
-      // egc_reset ends in egcshift() at leng 0x000F: NP2kai io/egc.c:69-80.
+      // egc_reset ends in egcshift() at leng 0x000F: NP2kai io/egc.c:118-125.
       remain  <= 13'd16;
       stack   <= 6'd0;
       dstbit  <= 4'd0;
@@ -702,7 +708,7 @@ module pc9821_egc (
       cl_valid <= cl_valid_set | (cl_valid & ~cl_ready);
       if (cl_valid && cl_ready) req_acc <= 1'b1;
 
-      // 0x4AC/0x4AE re-arm: egcshift() then `srcmask = 0xffff` (NP2kai io/egc.c:91-113); egc_opew ANDs srcmask in all three mode cases (mem/memegc.c:1046-1078).
+      // 0x4AC/0x4AE re-arm: egcshift() then `srcmask = 0xffff` (NP2kai io/egc.c:90-113); egc_opew ANDs srcmask in all three mode cases (mem/memegc.c:1046-1078).
       if (shifter_arm) begin
         remain  <= {1'd0, reg_leng[11:0]} + 13'd1;
         stack   <= 6'd0;
@@ -749,7 +755,7 @@ module pc9821_egc (
                      cl_write <= 1'b0;
                      cl_burst <= 1'b1;
                      cl_addr  <= {acc_page, unit_dword + {13'd0, acc_col0[1:0]}};
-                     cl_wbe   <= acc_be;
+                     cl_wbe   <= acc_fetch_be;
                      req_acc  <= 1'b0;
                      state    <= S_RD_RESP;
                    end else begin
@@ -800,7 +806,7 @@ module pc9821_egc (
             cl_write <= 1'b0;
             cl_burst <= 1'b1;
             cl_addr  <= {cpu_page, cpu_offset[14:2], cpu_col0[1:0]};
-            cl_wbe   <= cpu_be;
+            cl_wbe   <= cpu_fetch_be;
             req_acc  <= 1'b0;
             state    <= S_RD_RESP;
           end else if (!cpu_write) begin

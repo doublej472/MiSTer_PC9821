@@ -8,10 +8,12 @@ REM  IDEPROBE measures the machine's own IDE/ATA behaviour so the
 REM  core's pc9821_ata.sv can be diffed against it:
 REM    PORTMAP  the 0432 bank behaviour (a write with bit 7 set and
 REM             clear; the machine answers with bit 7 CLEAR)
+REM    BANKS    which device each 0432 bank holds (IDENTIFY on
+REM             bank 0 and 1); the first ATA disk's bank is used below
 REM    REG      the task-file register read-back
-REM    TIME     the I/O wait-state per IDE port (base vs the 005F
-REM             600 ns reference, so the core's class table can be
-REM             checked)
+REM    DRVSEL   whether a 064C write clears an ERR a NOP left
+REM    TIME     the I/O access time per IDE port, beside a control
+REM             row, with the 005F port as the reference row
 REM    IDENTIFY the ATA IDENTIFY response, all 256 words
 REM    RECAL    the RECALIBRATE 0x10 status sequence
 REM    IRQ      the PIC mask/IRR/ISR and whether IRQ9 is asserted

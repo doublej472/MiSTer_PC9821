@@ -236,7 +236,7 @@ module pc9821_memory_subsystem #(
   // PEGC 512 KiB extended VRAM at 0xF00000: qemu pegc_post (PEGC_POST_SIZE = 0x80000), NP2kai memvgaf. High alias at 0xFFF00000: qemu pegc_high,
   // NP2kai memp_read8 (i386c/cpumem.c:805, no 0x043B term), MAME pc9821.cpp:684-691.
   wire peg_high = (&cpu_addr[31:24]) && (cpu_addr[23:20] == 4'hF) && !cpu_addr[19];
-  // BIOS alias at 0xFFFE8000 and 0xFFEE8000: MAME pc9821.cpp:688-689; the Xe10's A20 gate clears physical bit 20 only (docs/probes/A20MAP-XE10.TXT: BIT20-ONLY).
+  // BIOS alias at 0xFFFE8000 and 0xFFEE8000: MAME pc9821.cpp:686-687; the Xe10's A20 gate clears physical bit 20 only (docs/probes/A20MAP-XE10.TXT: BIT20-ONLY).
   wire bios_top  = (&cpu_addr[31:21]) && (cpu_addr[19:15] >= 5'b11101);
   wire [31:0] eff_addr = sys16m_mirror ? {12'd0, cpu_addr[19:0]} :
                          peg_high       ? {8'd0,  cpu_addr[23:0]} :
@@ -584,6 +584,7 @@ module pc9821_memory_subsystem #(
   wire        grcg_expand_gate, grcg_tcr_gate;
   wire        grcg_expand_nx_gate;
   wire        grcg_cl_cap;
+  wire        grcg_cl_arm;
   wire        grcg_cl_cap_rmw;
   wire  [3:0] grcg_cl_hold_be;
   wire        grcg_cl_hold_rmw;
@@ -729,7 +730,7 @@ module pc9821_memory_subsystem #(
       .cpu_line_word_valid(gvr_line_word_valid),
       .grcg_expand_gate(gvr_gate_grcg), .grcg_tcr_gate(gvr_gate_tcr),
       .egc_gate(gvr_gate_egc),
-      .grcg_cl_cap(grcg_cl_cap), .grcg_cl_cap_rmw(grcg_cl_cap_rmw),
+      .grcg_cl_cap(grcg_cl_cap), .grcg_cl_arm(grcg_cl_arm), .grcg_cl_cap_rmw(grcg_cl_cap_rmw),
       .grcg_cl_cap_burst(grcg_cl_cap_burst), .grcg_cl_cap_pair_high(grcg_cl_cap_pair_high), .grcg_cl_cap_addr(grcg_cl_cap_addr),
       .grcg_cl_cap_wbe(grcg_cl_cap_wbe), .grcg_cl_cap_wdata(grcg_cl_cap_wdata),
       .grcg_cl_cap_wdata2(grcg_cl_cap_wdata2), .grcg_cl_cap_be(grcg_cl_cap_be),
@@ -794,7 +795,7 @@ module pc9821_memory_subsystem #(
       .gmb_addr(gmb_addr), .gmb_en(gmb_en), .gmb_dout(gmb_dout)
   );
 
-  pc9821_grcg u_grcg (
+  pc9821_grcg #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) u_grcg (
       .clk(clk), .reset(rst_q[M_GRCG] || !cpu_run),
       .port_we(grcg_we), .port_addr(grcg_addr), .port_din(grcg_din),
       .expand_gate(grcg_expand_gate),
@@ -811,7 +812,7 @@ module pc9821_memory_subsystem #(
       .cl_burst(), .cl_wdata2(),
       /* verilator lint_on PINCONNECTEMPTY */
       .cl_ready(grcg_cl_ready),
-      .cl_tile(grcg_cl_tile), .cl_cap(grcg_cl_cap),
+      .cl_tile(grcg_cl_tile), .cl_cap(grcg_cl_cap), .cl_arm(grcg_cl_arm),
       .cl_cap_rmw(grcg_cl_cap_rmw), .cl_hold_be(grcg_cl_hold_be),
       .cl_hold_rmw(grcg_cl_hold_rmw), .cl_hold_datum0(grcg_cl_hold_datum0),
       .cl_hold_mergeable(grcg_cl_hold_mergeable),

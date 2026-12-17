@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_HDD_ATA_RESET_INFLIGHT: a guest read pc9821_hdd_image has handed to the block engine when pc9821_ata alone is reset (a soft reboot through 0x0534, or the CPU stopping), which leaves the image layer and the engine running, is absorbed when the engine answers it, and one queued behind it is dropped: the reset ATA's first request after the reset gets exactly one req_done, without an error, and only its own sector's words reach the ATA's buffer, never the abandoned read's - the transaction-owner rule (docs/single-cycle-event-discipline.md R5) that pc9821_ata's own SRST drain keeps for its in-flight read-ahead - FAIL-FIRST, the abandoned read's completion and words were credited to the next request, which then read the wrong sector with no error.
+// TB_PC9821_HDD_ATA_RESET_INFLIGHT: a guest read pc9821_hdd_image has handed to the block engine when pc9821_ata alone is reset (a soft reboot through 0x0534, or the CPU stopping), which leaves the image layer and the engine running, is absorbed when the engine answers it, and one queued behind it is dropped: the reset ATA's first request after the reset gets exactly one req_done, without an error, and only its own sector's words reach the ATA's buffer, never the abandoned read's - the transaction-owner rule (docs/dev/single-cycle-event-discipline.md R5) that pc9821_ata's own SRST drain keeps for its in-flight read-ahead - FAIL-FIRST, the abandoned read's completion and words were credited to the next request, which then read the wrong sector with no error.
 
 module tb_pc9821_hdd_ata_reset_inflight;
 

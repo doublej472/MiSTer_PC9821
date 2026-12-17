@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_FDC_LOG: The floppy-controller log (pc9821_fdc_log, the --dbg-fdc debug instrument) puts out the seven-byte record format tools/decode_dbglog.py reads: an ALIVE record (0x5F, a = 0x5A) at power-up; a 0x50 record for an FDC data-port write (0x92 and 0xCA driven) and a 0x51 for a data-port read (0x92 driven), each with the byte and the controller state; an MSR read (0x90 driven) only when its value differs from the previous MSR read, carrying the number of unlogged reads of the previous value (a 40-read poll of one value is one record); an interrupt-line edge as a 0x53 record with the new level, also when it coincides with a port access (queued, logged after the access); control-register writes and reads (0x94, 0xBE, 0x4BE and 0xBF driven) as 0x54 with the register code and a read flag; DMA writes (0x09, 0x0B, 0x15, 0x17, 0x19, 0x23, 0x29 and 0x0439 driven) as 0x55 and a read of 0x11 as 0x56, while other ports (0x60, 0x05, 0x21) are not logged; a 10 us time that advances; and, with the UART stalled until the ring fills, a LOST record (0x5E) carrying the exact count of dropped records once it drains.
+// TB_PC9821_FDC_LOG: The floppy-controller log (pc9821_fdc_log, the --dbg-fdc debug instrument) puts out the seven-byte record format tools/debug/decode_dbglog.py reads: an ALIVE record (0x5F, a = 0x5A) at power-up; a 0x50 record for an FDC data-port write (0x92 and 0xCA driven) and a 0x51 for a data-port read (0x92 driven), each with the byte and the controller state; an MSR read (0x90 driven) only when its value differs from the previous MSR read, carrying the number of unlogged reads of the previous value (a 40-read poll of one value is one record); an interrupt-line edge as a 0x53 record with the new level, also when it coincides with a port access (queued, logged after the access); control-register writes and reads (0x94, 0xBE, 0x4BE and 0xBF driven) as 0x54 with the register code and a read flag; DMA writes (0x09, 0x0B, 0x15, 0x17, 0x19, 0x23, 0x29 and 0x0439 driven, and channel 3's 0x0D, 0x0F and 0x25, the 640K interface's FDC channel) as 0x55 and reads of 0x11 and 0x0F as 0x56, while other ports (0x60, 0x05, 0x21) are not logged; a 10 us time that advances; and, with the UART stalled until the ring fills, a LOST record (0x5E) carrying the exact count of dropped records once it drains.
 // ==== DUT ====
 module tb_pc9821_fdc_log;
   reg clk = 0;
@@ -106,6 +106,10 @@ module tb_pc9821_fdc_log;
     acc(1'b1, 16'h0439, 8'h04);
     acc(1'b1, 16'h0029, 8'h06);
     acc(1'b0, 16'h0011, 8'h04);
+    acc(1'b1, 16'h000D, 8'h34);
+    acc(1'b1, 16'h0025, 8'h02);
+    acc(1'b1, 16'h000F, 8'h7F);
+    acc(1'b0, 16'h000F, 8'h7E);
     acc(1'b1, 16'h0060, 8'h55);
     acc(1'b1, 16'h0005, 8'h55);
     acc(1'b1, 16'h0021, 8'h55);
@@ -136,9 +140,15 @@ module tb_pc9821_fdc_log;
     expect_rec(20, 8'h55, 8'h39, 8'h04, "port 0x0439");
     expect_rec(21, 8'h55, 8'h29, 8'h06, "bank mode");
     expect_rec(22, 8'h56, 8'h11, 8'h04, "DMA status read");
-    expect_rec(23, 8'h54, 8'h07, 8'h04, "0xBF write (0x60/0x05/0x21 writes and the 0x05 read not logged)");
-    if (nrec != 24) begin $display("FAIL: %0d records, expected 24", nrec); errors = errors + 1; end
-    if (!(rtm[23] > rtm[1])) begin $display("FAIL: the 10 us time did not advance (%0d .. %0d)", rtm[1], rtm[23]); errors = errors + 1; end
+    // Channel 3, the 640K interface's FDC channel: NP2kai io/dmac.c dmac_o01 (0x0D) and dmac_o03 (0x0F)
+    // `(port >> 2) & 3`, dmac_o21 `dmach = dmac.dmach + (((port >> 1) + 1) & 3);` (0x25).
+    expect_rec(23, 8'h55, 8'h0D, 8'h34, "ch3 address");
+    expect_rec(24, 8'h55, 8'h25, 8'h02, "ch3 bank");
+    expect_rec(25, 8'h55, 8'h0F, 8'h7F, "ch3 count");
+    expect_rec(26, 8'h56, 8'h0F, 8'h7E, "ch3 count read");
+    expect_rec(27, 8'h54, 8'h07, 8'h04, "0xBF write (0x60/0x05/0x21 writes and the 0x05 read not logged)");
+    if (nrec != 28) begin $display("FAIL: %0d records, expected 28", nrec); errors = errors + 1; end
+    if (!(rtm[27] > rtm[1])) begin $display("FAIL: the 10 us time did not advance (%0d .. %0d)", rtm[1], rtm[27]); errors = errors + 1; end
     n0 = nrec;
     acc_en = 1'b0;
     for (i = 0; i < 400; i = i + 1) acc(1'b1, 16'h0092, i[7:0]);

@@ -401,17 +401,19 @@ module tb_pc9821_hps_slot_stress;
   integer hdd_reads = 0, hdd_writes = 0, last_hdd = 0;
   task automatic hdd_op(input bit wr, input integer lba);
     integer n, nw0;
+    reg err_seen;
     begin
       @(negedge clk); cap_clr_a = 1; @(negedge clk); cap_clr_a = 0;
       nw0 = n_wr_words[0];
       if (wr) nonce_a = 32'(rnd(1 << 20)) + 1;
       @(negedge clk); a_req_lba = lba; a_req_read = !wr; a_req_write = wr;
       @(negedge clk); a_req_read = 0; a_req_write = 0;
-      n = 0;
-      while (!(a_done[0] && a_done[1]) && n < 300000) begin @(negedge clk); n++; end
+      n = 0; err_seen = 1'b0;
+      while (!(a_done[0] && a_done[1]) && n < 300000) begin err_seen |= (a_err[0] || a_err[1]); @(negedge clk); n++; end
+      err_seen |= (a_err[0] || a_err[1]);
       repeat (4) @(negedge clk);
       if (n >= 300000) begin errors++; $display("FAIL: hdd %s lba %0d never completed", wr ? "write" : "read", lba); end
-      else if (a_err[0] || a_err[1]) begin errors++; $display("FAIL: hdd %s lba %0d error", wr ? "write" : "read", lba); end
+      else if (err_seen) begin errors++; $display("FAIL: hdd %s lba %0d error", wr ? "write" : "read", lba); end
       else if (wr) begin
         if (n_wr_words[0] - nw0 != 256) begin
           errors++; $display("FAIL: hdd write lba %0d: host took %0d words, want 256", lba, n_wr_words[0] - nw0);
@@ -441,6 +443,7 @@ module tb_pc9821_hps_slot_stress;
   integer flp_done = 0, flp_reads = 0, flp_writes = 0;
   initial begin : flp_thread
     integer sl, lba, wr, n, nw0;
+    reg err_seen;
     wait (rst_n);
     repeat (30000) @(negedge clk);
     for (int i = 0; i < N_FLP; i++) begin
@@ -451,11 +454,12 @@ module tb_pc9821_hps_slot_stress;
       if (wr != 0) nonce_b = 32'(rnd(1 << 20)) + 7;
       @(negedge clk); b_req_slot = sl[0]; b_req_lba = 16'(lba); b_req_read = 1; b_req_write = (wr != 0);
       @(negedge clk); b_req_read = 0; b_req_write = 0;
-      n = 0;
-      while (!(b_done[0] && b_done[1]) && n < 300000) begin @(negedge clk); n++; end
+      n = 0; err_seen = 1'b0;
+      while (!(b_done[0] && b_done[1]) && n < 300000) begin err_seen |= (b_err[0] || b_err[1]); @(negedge clk); n++; end
+      err_seen |= (b_err[0] || b_err[1]);
       repeat (4) @(negedge clk);
       if (n >= 300000) begin errors++; $display("FAIL: floppy %0d lba %0d never completed", sl, lba); end
-      else if (b_err[0] || b_err[1]) begin errors++; $display("FAIL: floppy %0d lba %0d error", sl, lba); end
+      else if (err_seen) begin errors++; $display("FAIL: floppy %0d lba %0d error", sl, lba); end
       else if (wr != 0) begin
         flp_writes++;
         if (n_wr_words[1 + sl] - nw0 != 256) begin

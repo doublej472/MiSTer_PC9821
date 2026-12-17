@@ -62,8 +62,8 @@ wire zero       = num_ch == 6 ? zero : (zero2&zero);
 // LOCAL CHANGE (A-2, this repository): the timer enable bit (0x27 bit 2/3) must
 // gate the STATUS-FLAG SET, not just the IRQ line. The vendored core only
 // gated `irq_n`; every reference gates the flag write too: ymfm
-// engine_timer_expired (ymfm_fm.ipp:1520-1525), NP2kai fmport_a/fmport_b
-// (sound/opntimer.c:84-87,113-116), qemu TimerAOver/TimerBOver
+// engine_timer_expired (ymfm_fm.ipp:1514-1517), NP2kai fmport_a/fmport_b
+// (sound/opntimer.c:92-96,131-135), qemu TimerAOver/TimerBOver
 // (fmopn.c:843/853). The `enable` input is threaded into jt12_timer below.
 jt12_timer #(.CW(10)) timer_A(
     .clk        ( clk         ),

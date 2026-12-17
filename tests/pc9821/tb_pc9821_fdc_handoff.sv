@@ -1,9 +1,9 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_FDC_HANDOFF: the byte and abort handoff from the real pc9821_fdc to the real pc9821_fdd_media (behind the real pc9821_block_share/pc9821_block_io, fed by the real uPD71071 pc9821_dmac at its tightest cadence) loses, duplicates and reorders no byte and misses no abort: an 8-sector DMA READ delivers the image's 8192 bytes in order with one medium `adv` per strobe, an 8-sector DMA WRITE lands its 8192 bytes exactly and nothing else, a PIO READ and a PIO WRITE polling MSR every other cycle move every byte once, a WRITE ended by a terminal count inside a sector completes it with the medium's own bytes (the pad bytes, issued back to back), a DOR reset placed 0 to 4 cycles after a DMA strobe of a READ or a WRITE returns the medium to `ready` within 3 cycles, keeps every byte taken before it in order, writes nothing of the cut-off sector and leaves the next command served, a READ ended by a mid-sector terminal count leaves the next READ served, and a mount of the drive placed 0 to 3 cycles after a strobe of a READ or a WRITE ends the request (the controller answers, its earlier bytes in order), writes no byte to either image, and the next READ returns the new image; a DOR reset in the cycle of a READ's, a WRITE's or a READ ID's media request (issued the cycle after the last command byte) or in any of the four cycles after it returns the medium to `ready` within 3 cycles, moves no byte, writes nothing to the image and leaves the same command served (the unregistered handoff misses the abort in the request's own cycle and the controller hangs); and the handoff's cost is asserted: the DMA READ and WRITE, the PIO READ, the pad-ended WRITE and the raw FORMAT each cost at most one clk_sys per byte handed to the medium over the unregistered handoff and exactly the cycles docs/trade-candidates.md T84 records (55,248, 75,891, 9,526, 5,638 and 34,931 with pc9821_block_io's HPS stream stage and the DMA engine's S_SEL state, against 47,018, 67,644, 9,520, 4,609 and 26,700).
+// TB_PC9821_FDC_HANDOFF: the byte and abort handoff from the real pc9821_fdc to the real pc9821_fdd_media (behind the real pc9821_block_share/pc9821_block_io, fed by the real uPD71071 pc9821_dmac at its tightest cadence) loses, duplicates and reorders no byte and misses no abort: an 8-sector DMA READ delivers the image's 8192 bytes in order with one medium `adv` per strobe, an 8-sector DMA WRITE lands its 8192 bytes exactly and nothing else, a PIO READ and a PIO WRITE polling MSR every other cycle move every byte once, a WRITE ended by a terminal count inside a sector completes it with 0x00 pad bytes, issued back to back (the Xe10 pads with zeros: docs/probes/XAUTO2-XE10-FDW.TXT RB74H0 `1024.726.1`; FAIL-FIRST: the medium's own bytes), a PIO WRITE reaching EOT with no terminal count ends with ST0 IC0 and ST1 EN (WREOT `st0=40 st1=80`), a DOR reset placed 0 to 4 cycles after a DMA strobe of a READ or a WRITE returns the medium to `ready` within 3 cycles, keeps every byte taken before it in order, writes nothing of the cut-off sector and leaves the next command served, a READ ended by a mid-sector terminal count leaves the next READ served, and a mount of the drive placed 0 to 3 cycles after a strobe of a READ or a WRITE ends the request (the controller answers, its earlier bytes in order), writes no byte to either image, and the next READ returns the new image; a DOR reset in the cycle of a READ's, a WRITE's or a READ ID's media request (issued the cycle after the last command byte) or in any of the four cycles after it returns the medium to `ready` within 3 cycles, moves no byte, writes nothing to the image and leaves the same command served (the unregistered handoff misses the abort in the request's own cycle and the controller hangs); and the handoff's cost is asserted: the DMA READ and WRITE, the PIO READ, the pad-ended WRITE and the raw FORMAT each cost at most one clk_sys per byte handed to the medium over the unregistered handoff and exactly the cycles docs/dev/trade-candidates.md T84 records (55,248, 75,891, 9,526, 5,638 and 34,931 with pc9821_block_io's HPS stream stage and the DMA engine's S_SEL state, against 47,018, 67,644, 9,520, 4,609 and 26,700).
 //
-// Expected values: NP2kai diskimage/fd/fdd_xdf.c fdd_read_xdf (a raw 2HD sector at ((((C*2+H) * 8) + R-1) << 10)); io/fdc.c fdc_o94 -> fdcstatusreset on a DOR reset (writesector never runs). A terminal count inside a write sector leaves the tail as the medium held it, unlike NP2kai's stale fdc.buf tail (tb_pc9821_fdd_write W5). COST lines: docs/trade-candidates.md T84, T89.
+// Expected values: NP2kai diskimage/fd/fdd_xdf.c fdd_read_xdf (a raw 2HD sector at ((((C*2+H) * 8) + R-1) << 10)); io/fdc.c fdc_o94 -> fdcstatusreset on a DOR reset (writesector never runs). A terminal count inside a write sector completes it with 0x00 (docs/probes/XAUTO2-XE10-FDW.TXT:92 `RB74H0 ... sec=1024.4.4,1024.726.1`), where NP2kai writes its stale fdc.buf tail (tb_pc9821_fdd_write W5). COST lines: docs/dev/trade-candidates.md T84, T89.
 // ==== DUT ====
 `define IMGMAX 1261568
 
@@ -66,7 +66,7 @@ module tb_pc9821_fdc_handoff;
 
   pc9821_dmac u_dma (
     .clk(clk), .reset(reset),
-    .sel(dsel), .write(dwrite), .idx(didx), .din(ddin), .dout(), .dout_comb(),
+    .sel(dsel), .write(dwrite), .idx(didx), .din(ddin), .dout_comb(),
     .dev_drq({1'b0, fdc_drq, 2'b00}), .dev_dack(dack), .dev_we(dev_we), .dev_stb(dev_stb),
     .dev_tc(dev_tc), .dev_ch(dev_ch), .dev_dout(dev_dout), .dev_din(fdc_dma_out),
     .mem_addr(mem_addr), .mem_we(mem_we), .mem_be(mem_be), .mem_din(mem_din),
@@ -230,7 +230,7 @@ module tb_pc9821_fdc_handoff;
 
   reg  [7:0] rec [0:16383];
   integer    nrec = 0, nadv = 0, nstb = 0;
-  // T84/T89 cost counts: docs/trade-candidates.md.
+  // T84/T89 cost counts: docs/dev/trade-candidates.md.
   // below is T84's as stated: at most one clk_sys per byte over base + _HPS.
   localparam integer COST_H1_HPS  = 23 * 1, COST_H2_HPS = (23 + 16) * 1, COST_H3_HPS = 0 + 2 + 2 + 1 + 1;
   localparam integer COST_H5_HPS  = (2 + 2) * 1, COST_H11_HPS = (23 + 16) * 1;
@@ -485,7 +485,7 @@ module tb_pc9821_fdc_handoff;
         $fatal(1, "TB_PC9821_FDC_HANDOFF: FAIL %0s costs %0d cycles, %0d over the unregistered %0d: more than one clk_sys per handshake event (%0d)",
                name, got, got - base, base, events);
       if (got != want)
-        $fatal(1, "TB_PC9821_FDC_HANDOFF: FAIL %0s costs %0d cycles, docs/trade-candidates.md T84 records %0d",
+        $fatal(1, "TB_PC9821_FDC_HANDOFF: FAIL %0s costs %0d cycles, docs/dev/trade-candidates.md T84 records %0d",
                name, got, want);
 `endif
     end
@@ -577,7 +577,9 @@ module tb_pc9821_fdc_handoff;
       end
     end
     get_result;
-    expect8(rs[0], 8'h00, "H4 ST0");
+    // A write reaching EOT with no terminal count ends with EN: docs/probes/XAUTO2-XE10-FDW.TXT:88 `WREOT ... st0=40 st1=80`.
+    expect8(rs[0], 8'h40, "H4 ST0 IC0 (EOT reached with no terminal count, WREOT)");
+    expect8(rs[1], 8'h80, "H4 ST1 EN (WREOT)");
     expecti(nb, 2048, "H4 bytes the PIO writer gave");
     expecti(nadv, 2048, "H4 medium advances: one per byte");
     for (j = 0; j < 2048; j = j + 1) expA[raw_off(4, 0, 1) + j] = pw(4, j);
@@ -597,8 +599,10 @@ module tb_pc9821_fdc_handoff;
     expecti(nstb, 300, "H5 bytes the DMA gave");
     expecti(nadv, 1024, "H5 medium advances: the 300 bytes and the 724 pad bytes");
     cost_check("H5", tcost, COST_H5_BASE, COST_H5, nadv);
+    // The pad is 0x00: docs/probes/XAUTO2-XE10-FDW.TXT:92 `RB74H0 ... sec=1024.4.4,1024.726.1` (R2 cut at 300 bytes).
     for (j = 0; j < 300; j = j + 1) expA[raw_off(5, 0, 3) + j] = pw(5, j);
-    cmp_raw("H5 the sector holds the 300 bytes, then its own bytes (no pad byte duplicated)");
+    for (j = 300; j < 1024; j = j + 1) expA[raw_off(5, 0, 3) + j] = 8'h00;
+    cmp_raw("H5 the sector holds the 300 bytes, then 0x00 (no pad byte duplicated)");
 
 
     ledger_clear;
@@ -713,7 +717,7 @@ module tb_pc9821_fdc_handoff;
       cmp_new("H10 image N unchanged");
     end
 
-    // FDC_WriteID -> fdd_formatinit_xdf (io/fdc.c:723-765, diskimage/fd/fdd_xdf.c:433-517).
+    // FDC_WriteID -> fdd_formatinit_xdf (io/fdc.c:738-760, diskimage/fd/fdd_xdf.c:433-517).
     seek_to(8'h0B);
     ledger_clear;
     wr8(3'd1, 8'h4D); wr8(3'd1, 8'h00); wr8(3'd1, 8'h03); wr8(3'd1, 8'h08);

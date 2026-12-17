@@ -31,7 +31,7 @@ MPUTEST [/BYTES] [/RAW[:n]] [/NOPLAY] [/NOIRQ] [/P:hhhh] [/O:file]
 
 | option | sections run |
 |---|---|
-| (none) | DETECT, RESET (with the IRQ check), UART (the FIFO measurement), PLAY, EXIT |
+| (none) | DETECT, RESET (with the IRQ check), UART (the BUSY-paced stream), PLAY, EXIT |
 | `/BYTES` | DETECT, then only the `/BYTES` table; nothing else reaches the MIDI line |
 | `/RAW[:n]` | adds RAW: an n-byte SysEx (default 200, range 4..4000) written blind, with no BUSY poll, after UART mode has settled for 100 ms. This is labelled loss behaviour, so compare the wire capture |
 | `/NOPLAY`, `/NOIRQ` | skip the music, or skip the IRQ check |
@@ -59,13 +59,19 @@ END. `MPUTEST DONE` is always the last line.
 - **IRQ** - `IRQ imr= before= pend= after= ack=`. Each field is a 16-bit {slave,master} 8259
   word. The check runs with IF=0 and both IMRs at 0xFF: it reads the IRR, writes 0x94
   (clock-to-host off, which is ACK only), reads the IRR with the ACK pending, reads the ACK,
-  then reads the IRR again. A bit that is set in `pend` but not in `before` is the card's
-  line, and `after` shows whether the request is held or withdrawn. The as-found masks are
-  restored.
+  then reads the IRR again. A line that rose (set in `pend`, clear in `before`) and was
+  withdrawn by the ACK read (clear in `after`) is the card's; a line that rose and stayed is
+  another device's request in the same window (on the Xe10, `MPUTEST-XE10.TXT:37`, IRQ11 and
+  IRQ15 rose and stayed during a 0x94 ACK that took about 23 ms). When no line was withdrawn,
+  every line that rose is listed. The as-found masks are restored.
 - **FIFO** - 200 bytes of a non-commercial (ID 7D) SysEx, written in UART mode with BUSY polled.
-  The row records `first_busy` (the index of the first write that met BUSY: how many bytes the
-  card takes back to back), the total BUSY polls, the time (320 us per byte is the 31250-baud
+  The row records `first_busy` (the index of the first write that met BUSY), the total BUSY
+  polls, the time (320 us per byte is the 31250-baud
   line), and timeouts. The `FIFOST` rows give the status after each of the first 48 writes.
+  `first_busy` is not a queue depth: on the Xe10's card (`MPUTEST-XE10.TXT:41`) BUSY met the
+  second write and every one after it, yet the 200 bytes took about 249 us each, under the
+  line's 320 us, so the card buffered while BUSY was raised per byte. The total time against
+  the line rate is the buffering measure.
 - **RAWW** - the blind burst: the bytes written, the time taken, and the status afterwards.
   Which bytes survived only shows in a wire capture.
 - **LABEL** - printed before each audible sequence.
@@ -122,7 +128,7 @@ differs from NP2kai on that point and is silent on another:
 
 - **0xFF leaving UART mode.** The manual says "The MPU-401 will not return an ACK ($FE) in this
   one case." NP2kai ACKs it (`mpu98.mode = 0; setrecvdata(MPUMSG_ACK);`). The core follows the
-  manual and does not (todo item 174, an owner decision): DOSBox-X does not ACK it either, and
+  manual and does not (`todo/audio/mpu-midi-wire.md`, an owner decision): DOSBox-X does not ACK it either, and
   the owner's MPU-PC98 did not in 4 of 4 runs (`docs/probes/MPUTEST-XE10.TXT`,
   `MPUTEST-XE10-BYTES.TXT`). MPUTEST waits at most 100 ms and records `ack=--` if nothing comes.
   The decoder checks the CMD rows against the `manual` model and notes NP2kai's answer beside

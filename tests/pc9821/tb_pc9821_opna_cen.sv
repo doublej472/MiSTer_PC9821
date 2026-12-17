@@ -148,7 +148,7 @@ module tb_pc9821_opna_cen;
   end
 endmodule
 
-// The pinned upstream jt12_div (PC88_MiSTer rtl/sound, src/opna/LICENSE-SCOPE.md), verbatim but
+// The pinned upstream jt12_div (PC88_MiSTer rtl/sound, docs/dev/opna-vendoring.md), verbatim but
 // for the module name: the reference for jt12_div's LOCAL PATCH.
 module tb_ref_jt12_div_upstream(
     input           rst,
@@ -271,7 +271,7 @@ always @(posedge clk)
 
 endmodule // jt12_div
 
-// The pinned upstream jt12_rst (PC88_MiSTer rtl/sound, src/opna/LICENSE-SCOPE.md), verbatim but
+// The pinned upstream jt12_rst (PC88_MiSTer rtl/sound, docs/dev/opna-vendoring.md), verbatim but
 // for the module name: the reference for jt12_rst's LOCAL PATCH.
 module tb_ref_jt12_rst_upstream(
     input   rst,

@@ -4,7 +4,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA:
-// The ATA task file as the machine has it: the measured 0x0430 connection report (0x41), the DRDY|DSC reset status, IDENTIFY raising DRQ and IRQ, a status read acknowledging that IRQ, the IDENTIFY words, PIO reads and writes through the block adapter, both data phases as the ROM's own 0x0432 save/restore bracket leaves them, and rejected commands honouring nIEN. Its single-sector write is preceded by one STRAY read of the high data port mid-transfer, which the read serializer must ignore because DRQ is set on the write path too: gating that read on DRQ alone advances the byte index by a word and hands the sector over two words early, which the drain of the modelled block adapter sees.
+// The ATA task file as the machine has it: the measured 0x0430 connection report (0x40), the DRDY|DSC reset status, IDENTIFY raising DRQ and IRQ, a status read acknowledging that IRQ, the IDENTIFY words, PIO reads and writes through the block adapter, both data phases as the ROM's own 0x0432 save/restore bracket leaves them, and rejected commands honouring nIEN. Its single-sector write is preceded by one STRAY read of the high data port mid-transfer, which the read serializer must ignore because DRQ is set on the write path too: gating that read on DRQ alone advances the byte index by a word and hands the sector over two words early, which the drain of the modelled block adapter sees. With the absent device 1 selected inside device 0's READ or WRITE data phase, 0x0641 reads FF (docs/probes/XAUTO2-XE10-IDE640.TXT:4), the data port neither serves nor takes device 0's words, and device 0's sector goes on where it stopped once it is selected again (NP2kai getidedrv() NULL: ideio_r16/ideio_w16 leave bufpos alone).
 
 module tb_pc9821_ata;
 
@@ -58,6 +58,7 @@ module tb_pc9821_ata;
   integer n;
   reg [7:0] value;
   reg [15:0] word_value;
+  integer    n_writes;
 
   task fail(input [8*96-1:0] message);
     begin
@@ -152,12 +153,12 @@ module tb_pc9821_ata;
 
   reg block_active = 0;
   reg [7:0] block_index = 0;
-  reg [31:0] seen_lba[0:3];
+  reg [31:0] seen_lba[0:15];
   integer seen_count = 0;
 
   reg        drain_active = 0;
   integer    write_errors = 0;
-  reg [31:0] seen_write_lba[0:3];
+  reg [31:0] seen_write_lba[0:15];
   integer    seen_write_count = 0;
 
   always @(negedge clk) begin
@@ -203,7 +204,7 @@ module tb_pc9821_ata;
     while (dut.current_cylinders !== 16'd7) @(negedge clk);
 
     read_byte(16'h0430, value);
-    if (value !== 8'h41) fail("0x0430 connection report (measured 0x41)");
+    if (value !== 8'h40) fail("0x0430 connection report (measured 0x40, docs/probes/XUNI-XE10-XPIDE.TXT)");
     write_byte(16'h0432, 8'h00);
     read_byte(16'h064E, value);
     if (value !== 8'h50) fail("reset status is not DRDY|DSC");
@@ -219,8 +220,8 @@ module tb_pc9821_ata;
         1: if (word_value !== 16'd0) fail("IDENTIFY default cylinders");
         3: if (word_value !== 16'd16) fail("IDENTIFY default heads");
         6: if (word_value !== 16'd63) fail("IDENTIFY default sectors/track");
-        // NP2kai's setidentify advertises multiple-block mode (word 47 = 0x8080);
-        // this model withdraws it. It buffers one sector at a time and the Xe10
+        // NP2kai's setidentify advertises multiple-block mode (word 47 = 0x8080); the Xe10 ROM's READ MULTIPLE does
+        // not check DRQ (BANK3@0x9603), so word 47 is 0 here.
         47: if (word_value !== 16'h0000) fail("IDENTIFY multiple count");
         49: if (word_value !== 16'h0200) fail("IDENTIFY LBA capability");
         60: if (word_value !== 16'd1000) fail("IDENTIFY LBA capacity low");
@@ -333,7 +334,7 @@ module tb_pc9821_ata;
       fail("write to a read-only image was not rejected");
     readonly = 0;
 
-    // power-up multiple count is NP2kai's IDEIO_MULTIPLE_MAX (128), so a write-only
+    // WRITE MULTIPLE without SET MULTIPLE MODE: the power-up multiple count is NP2kai's IDEIO_MULTIPLE_MAX (128).
     write_byte(16'h0644, 8'd1);
     write_byte(16'h0646, 8'h60);
     write_byte(16'h0648, 8'h00);
@@ -359,8 +360,8 @@ module tb_pc9821_ata;
     if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h01)
       fail("EXECUTE DEVICE DIAGNOSTIC did not leave the pass signature");
     write_byte(16'h064E, 8'h08);
-    // The machine, not NP2kai: its own DIAG section polls 0x064E for !BSY and then
-    // (docs/probes/IDE.TXT:343, tools/hwprobe/ideprobe/ideprobe.s:826 (`/* DEVICE RESET */`)). The ATA
+    // The machine, not NP2kai: "after 0x08 status = 51 ; after 0x08 ERROR(0642) = 04"
+    // (docs/probes/IDE.TXT:343, tools/hwprobe/ideprobe/ideprobe.s:1111 (`/* DEVICE RESET */`)).
     if (dut.status_reg !== 8'h51 || dut.error_reg !== 8'h04)
       fail("DEVICE RESET did not leave the machine's 0x51/0x04 abort signature");
 
@@ -373,8 +374,7 @@ module tb_pc9821_ata;
       fail("INITIALIZE DEVICE PARAMETERS with the PC-98 geometry");
     write_byte(16'h0644, 8'd16);
     write_byte(16'h064E, 8'h91);
-    // that to narrow the power-on 16-head/63-sector geometry; QEMU's
-    // cmd_init_drive_params and NP2kai's ideio.c both adopt. The previous
+    // QEMU's cmd_init_drive_params and NP2kai's ideio.c both adopt the host's geometry.
     if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00)
       fail("INITIALIZE DEVICE PARAMETERS did not adopt a foreign geometry");
     write_byte(16'h0644, 8'd17);
@@ -390,7 +390,6 @@ module tb_pc9821_ata;
     if (dut.status_reg !== 8'h51 || dut.error_reg !== 8'h04)
       fail("invalid CHS request was not rejected");
 
-    // unit now reads the ATA-3 0x00 instead (below).
     write_byte(16'h0432, 8'h00);
     read_byte(16'h064E, value);
     if (value !== 8'h51) fail("0x0432 write clobbered the drive status");
@@ -401,8 +400,8 @@ module tb_pc9821_ata;
     write_byte(16'h0432, 8'h00);
     read_byte(16'h064E, value);
     if (value !== 8'h51) fail("a floating-bank write changed the drive state");
-    // device 1 reads STATUS 0x00 (ATA-3 r6 s.9.5.1) - the answer
-    // the Linux/98 IDE driver, which boots on the real Xe10, needs to give the unit up
+    // An absent device 1 reads STATUS 0x00 (ATA-3 r6 s.9.5.1), the answer the Linux/98 IDE driver
+    // (pc98_ide.c pc98ide_identify), which boots on the real Xe10, needs to give the unit up.
     write_byte(16'h064C, 8'hB0);
     read_byte(16'h064E, value);
     if (value !== 8'h00) fail("an absent unit 1 did not read STATUS 0x00 (ATA-3 s.9.5.1)");
@@ -429,8 +428,9 @@ module tb_pc9821_ata;
       if (n == 54 && word_value !== 16'd2) fail("IDENTIFY current cylinders after capacity change");
     end
 
-    // through. This reproduces the ISR sequence exactly (BANK3 file offset
-    // flag (BANK3@0x9917 for READ, @0x952C for IDENTIFY).
+    // The ROM's ISR bracket (BANK3 file offset 0x1A0C): park with 0x80, keep the read-back (es:0x2075), install the
+    // drive's bank byte (es:0x2077), acknowledge 0x0433, restore; the data phase follows on the ISR's flag
+    // (BANK3@0x9917 for READ, @0x952C for IDENTIFY).
     write_byte(16'h0432, 8'h00);
     write_byte(16'h0432, 8'h80);
     read_byte(16'h0432, value);
@@ -454,8 +454,8 @@ module tb_pc9821_ata;
     end
     if (dut.status_reg !== 8'h50) fail("the bracketed READ did not finish");
 
-    // (BANK3@0x8A4B classifies from the [es:0x200C] pair), so a floating data phase
-    // derives from words 1/3/6 (BANK3@0x8A6B) nonsense and leaves the failure to
+    // The ROM's IDENTIFY probe accepts on the completion status (BANK3@0x8A4B classifies from the [es:0x200C] pair)
+    // and derives the geometry from words 1/3/6 (BANK3@0x8A6B).
     write_byte(16'h0432, 8'h80);
     read_byte(16'h0432, value);
     write_byte(16'h0432, 8'h00);
@@ -471,6 +471,52 @@ module tb_pc9821_ata;
         fail("IDENTIFY word 0 read through the ROM's bracket");
     end
     if (dut.status_reg !== 8'h50) fail("the bracketed IDENTIFY did not finish");
+
+    // The absent device 1 selected inside device 0's data phases: NP2kai getidedrv() is NULL (cbus/ideio.c:50-62), so ideio_r16
+    // returns without advancing bufpos (:1584-1595) and ideio_w16 leaves the buffer alone (:1503-1515); 0x0641 reads FF
+    // (docs/probes/XAUTO2-XE10-IDE640.TXT:4). Device 0's sector goes on where it stopped once it is selected again.
+    write_byte(16'h0644, 8'h01);
+    write_byte(16'h0646, 8'h07);
+    write_byte(16'h0648, 8'h00);
+    write_byte(16'h064A, 8'h00);
+    write_byte(16'h064C, 8'hE0);
+    write_byte(16'h064E, 8'h20);
+    wait_drq();
+    for (n = 0; n < 10; n = n + 1) begin
+      read_word(word_value);
+      if (word_value !== sector_word_for(32'd7, n[7:0])) fail("LBA 7 word before the device-1 select");
+    end
+    write_byte(16'h064C, 8'hF0);
+    for (n = 0; n < 4; n = n + 1) begin
+      read_byte(16'h0641, value);
+      if (value !== 8'hFF) fail("0x0641 with device 1 selected in device 0's READ data phase is not FF");
+    end
+    write_byte(16'h064C, 8'hE0);
+    for (n = 10; n < 256; n = n + 1) begin
+      read_word(word_value);
+      if (word_value !== sector_word_for(32'd7, n[7:0]))
+        fail("LBA 7 word after the device-1 select (device 0's pointer moved)");
+    end
+    if (dut.status_reg !== 8'h50) fail("the READ around the device-1 select did not finish");
+
+    n_writes = seen_write_count;
+    write_byte(16'h0644, 8'h01);
+    write_byte(16'h0646, 8'h48);
+    write_byte(16'h0648, 8'h00);
+    write_byte(16'h064A, 8'h00);
+    write_byte(16'h064C, 8'hE0);
+    write_byte(16'h064E, 8'h30);
+    wait_drq();
+    for (n = 0; n < 100; n = n + 1) write_word(sector_word_for(32'h48, n[7:0]));
+    write_byte(16'h064C, 8'hF0);
+    for (n = 0; n < 4; n = n + 1) write_word(16'hDEAD);
+    write_byte(16'h064C, 8'hE0);
+    for (n = 100; n < 256; n = n + 1) write_word(sector_word_for(32'h48, n[7:0]));
+    wait_idle();
+    if (seen_write_count != n_writes + 1 || seen_write_lba[n_writes] !== 32'h48)
+      fail("the WRITE around the device-1 select did not write LBA 0x48 once");
+    if (write_errors != 0) fail("words written with device 1 selected reached device 0's sector");
+    if (dut.status_reg !== 8'h50) fail("the WRITE around the device-1 select did not finish");
   // ==== VERDICT ====
 
     if (errors == 0) begin

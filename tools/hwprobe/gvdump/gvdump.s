@@ -7,7 +7,7 @@
  * Used after GDCFIG: the GDC draws into GVRAM, so the same binary's dump on
  * the core and on the machine compares byte for byte (gvdump_decode.py --compare, or --png to
  * look at it). A plane the current mode does not map (0xE0000 in the digital 8-colour mode,
- * todo item 31) reads FF and is dumped as read.
+ * todo/capture-pending/e0000-dma-write.md) reads FF and is dumped as read.
  *
  * BUILD: make -C tools/hwprobe gvdump/gvdump.com
  */

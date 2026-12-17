@@ -7,9 +7,7 @@
  * the CPU's handler table (i386c/cpumem.c memfn0.wr8[address >> 15]), so a DMA byte goes
  * where a CPU byte at the same address goes. lane/dma-route models that for the EMS page,
  * the PEGC banks and register file and the 0x0461 window (the DMA-routing entries of
- * todo/6-memory.md); the CG window (0xA4000-0xA4FFF) is still sent to the SDRAM under it
- * there, an entry of its own in the same file. No machine has
- * been measured. This probe asks the machine, case by case.
+ * todo/memory/). This probe asks the machine, case by case (docs/probes/DMAROUTE-XE10.TXT).
  *
  * METHOD. The DMA source is the floppy controller: READ DATA of C0 H0 R1 of the disk in
  * drive DA/UA (default 0x90, the first 1 MB-interface drive) on the 1 MB interface (ports
@@ -45,12 +43,16 @@
  *   P3  the same, 0xB8100 (not connected in 256-colour mode); views: B8100, B8100 as-found.
  *   P4  the same, 0xE0004 LEN=4: the bank registers E0004-E0007; views: the register file,
  *       E0004 as-found (the E plane).
- *   W1  0x0461=0x0A, 0x88100 (-> 0xA8100); views: 88100 moved, A8100, 88100 unmoved (RAM).
- *   W2  0x0461=0x0A, 0x81000 (-> 0xA1000, text RAM); views likewise.
+ *   W1  0x0461=0x0A, 0x88100 (window page 0x0A); views: 88100 moved, A8100 (the VRAM at
+ *       that address), 88100 unmoved (RAM). DMAROUTE-XE10.TXT: the window is RAM of its own
+ *       (V0 takes the bytes, V1 keeps its prefill).
+ *   W2  0x0461=0x0A, 0x81000 (window page 0x0A); views: 81000 moved, A1000 (text RAM),
+ *       81000 unmoved.
  *   W3  0x0461=0x10, 0x9F000 (-> 0x11F000); views: 9F000 moved, 9F000 unmoved (RAM).
  *   G1  the CG window 0xA4000 LEN=32 with user character 0x7621 (A1=21 A3=56 A5 bit5=0)
  *       selected: its odd bytes are glyph lines 0-15 (NP2kai mem/memtram.c memtram_wr8);
- *       views: the window's odd bytes A4001+2i, port 0xA9 lines 0-15.
+ *       views: the window's odd bytes A4001+2i, port 0xA9 lines 0-15, and the window's even
+ *       bytes A4000+2i (the 16 even stores: dropped, or landed somewhere the window shows).
  *
  * WHAT IT CHANGES, AND HOW IT IS RESTORED. Everything inside a run happens with interrupts
  * off (CLI) - the window-0 cases move DOS's own 0x80000-0x9FFFF, so no handler may run -
@@ -165,6 +167,7 @@
     .equ K_MEM,     0           /* LEN bytes at seg:off */
     .equ K_ODD,     1           /* LEN/2 bytes at seg:off + 2i (the CG window's odd bytes) */
     .equ K_CGP,     2           /* LEN/2 glyph lines through port 0xA9 */
+    .equ K_EVEN,    3           /* LEN/2 bytes at seg:off + 2i, the sector's even bytes */
 
     .equ OP_ORIG,   0
     .equ OP_PREFILL,1
@@ -1312,6 +1315,8 @@ be_byte:
     cmp     byte ptr [vkind], K_MEM
     je      be_lin
     shl     bp, 1
+    cmp     byte ptr [vkind], K_EVEN
+    je      be_lin                  /* the even byte 2j */
     inc     bp                      /* the odd byte 2j+1 */
 be_lin:
     mov     al, ds:[si+bp]
@@ -2207,6 +2212,9 @@ print_view:
     mov     si, offset kname_odd
     cmp     al, K_ODD
     je      pv_k
+    mov     si, offset kname_even
+    cmp     al, K_EVEN
+    je      pv_k
     mov     si, offset kname_cgp
 pv_k:
     call    puts
@@ -2439,10 +2447,10 @@ case_c0:
     VIEW    ST_NORMAL, 0xFF, 0xFF, K_MEM, 0x9000, 0xF000
     NOVIEW
     NOVIEW
-    CASE    nm_g1, ST_CG, 0xFF, 0xFF, 32, 2, 0xA400, 0x0000
+    CASE    nm_g1, ST_CG, 0xFF, 0xFF, 32, 3, 0xA400, 0x0000
     VIEW    ST_CG,     0xFF, 0xFF, K_ODD, 0xA400, 0x0001
     VIEW    ST_CG,     0xFF, 0xFF, K_CGP, 0, 0
-    NOVIEW
+    VIEW    ST_CG,     0xFF, 0xFF, K_EVEN, 0xA400, 0x0000
     NOVIEW
     .word   0                       /* end of the table */
 
@@ -2470,6 +2478,7 @@ sn6:    .asciz "CG"
 kname_mem: .asciz "MEM"
 kname_odd: .asciz "ODD"
 kname_cgp: .asciz "CGPORT"
+kname_even: .asciz "EVEN"
 
 /* the prefill keys, one per view */
 keys:   .byte 0x5A, 0xA5, 0x3C, 0xC3

@@ -34,13 +34,14 @@ lane/dma-route models. That verdict needs no reference: the machine supplies bot
 
 The tables below give the per-view DMA POST tags of two references:
 
-EXPECT_DMA_ROUTE - the core after lane/dma-route (tests/pc9821/tb_pc9821_dma_route.sv), as
-    corrected against the Xe10 capture (docs/probes/DMAROUTE-XE10.TXT): a DMA byte goes where a
-    CPU byte goes in every window, and the CPU-side map now answers the capture in E1/E2 (0x24
-    written from the identity keeps the planes), P4's register file (bits 5-0 of the bank
-    registers, the odd bytes read 0), W1/W2 (window 0 at 0x0A is RAM of its own) and G1 (the CG
-    window takes the DMA byte) and P4's second view (the E plane at 0xE0000 exists only in the
-    16-colour mode; in the digital mode the probe found the slot reads 0xFF, todo item 31).
+EXPECT_DMA_ROUTE - the Xe10 capture's answer (docs/probes/DMAROUTE-XE10.TXT), which the core's
+    bench tests/pc9821/tb_pc9821_dma_route.sv asserts: a DMA byte goes where a CPU byte goes in
+    every window; E1/E2 (0x24 written from the identity keeps the planes), P4's register file
+    (bits 5-0 of the bank registers, the odd bytes read 0: tag REG, the bytes computed from the
+    capture's own SECTOR line), W1/W2 (window 0 at 0x0A is RAM of its own) and G1 (the CG
+    window takes the DMA byte; its third view, the even bytes, has no reference yet) and P4's
+    second view (the E plane at 0xE0000 exists only in the 16-colour mode; in the digital mode
+    the slot reads 0xFF, todo/capture-pending/e0000-dma-write.md).
 
 NP2KAI - the capture of this probe in NP2kai (IA-32 SDL2 build, Xe10 BIOS, the probe's own
     floppy image; run recorded in the lane's report). NP2kai implements neither 0x043F's
@@ -48,7 +49,8 @@ NP2KAI - the capture of this probe in NP2kai (IA-32 SDL2 build, Xe10 BIOS, the p
     cases every view is the identity mapping - planes at B0000, plain RAM at 0x88100/0x81000/
     0x9F000 - which is why those rows differ from EXPECT_DMA_ROUTE.
 
-A real-machine capture (docs/probes/DMAROUTE-XE10.TXT once it exists) outranks both.
+A case's table is compared over the views it lists; a capture with more views (G1's even
+bytes) is compared on the listed ones only.
 
 Nothing here talks to hardware; it is a pure text parser.
 """
@@ -65,7 +67,7 @@ EXPECT_DMA_ROUTE = {
     "P1": ["D", "D", "P2"],
     "P2": ["D", "D", "P2"],
     "P3": ["FF", "P1"],
-    "P4": ["MIX(d=2/4)", "FF"],
+    "P4": ["REG", "FF"],
     "W1": ["D", "P1", "P2"],
     "W2": ["D", "P1", "P2"],
     "W3": ["D", "P1"],
@@ -95,8 +97,8 @@ CASE_TEXT = {
     "P2": "PEGC 256 packed bank B (B0100, B=6)",
     "P3": "PEGC 256 B8100 (not connected)",
     "P4": "PEGC 256 register file E0004-E0007",
-    "W1": "0x0461=0x0A: 0x88100 (-> 0xA8100)",
-    "W2": "0x0461=0x0A: 0x81000 (-> 0xA1000)",
+    "W1": "0x0461=0x0A: 0x88100 (window RAM)",
+    "W2": "0x0461=0x0A: 0x81000 (window RAM)",
     "W3": "0x0461=0x10: 0x9F000 -> 0x11F000",
     "G1": "CG window A4000, user glyph 0x7621",
 }
@@ -194,7 +196,27 @@ def explain_scan(misc):
 def expected(sector, kind, n):
     if kind == "MEM":
         return sector[:n]
+    if kind == "EVEN":
+        return [sector[2 * j] for j in range(n)]
     return [sector[2 * j + 1] for j in range(n)]
+
+
+def reg_bytes(sector):
+    """P4's register file after the sector's first four bytes are stored at E0004-E0007: bits
+    5-0 of the two bank registers, the odd bytes 0 (DMAROUTE-XE10.TXT P4)."""
+    return [sector[0] & 0x3F, 0, sector[2] & 0x3F, 0]
+
+
+def resolve(exp_tags, run, sector):
+    """the expected tags with REG replaced by the observed tag when V0's bytes are reg_bytes"""
+    out = []
+    for i, t in enumerate(exp_tags):
+        if t == "REG":
+            post = run["views"].get(i, {}).get("post")
+            t = run["tags"][i] if post == reg_bytes(sector) else "REG(" + "".join(
+                "%02X" % b for b in reg_bytes(sector)) + ")"
+        out.append(t)
+    return out
 
 
 def classify(data, exp, orig, keys, nviews):
@@ -222,6 +244,10 @@ def selftest():
     assert classify([0xFF] * 4, sector, None, keys, 2) == "FF"
     assert classify(sector, sector, None, keys, 2) == "D"
     assert classify([b ^ 0xA5 for b in sector], sector, None, keys, 2) == "P1"
+    assert expected([1, 2, 3, 4], "EVEN", 2) == [1, 3] and expected([1, 2, 3, 4], "ODD", 2) == [2, 4]
+    run = {"views": {0: {"post": [0x2B, 0, 0x10, 0]}}, "tags": ["MIX(d=0/4)", "FF"]}
+    assert resolve(["REG", "FF"], run, [0xEB, 0x3C, 0x90, 0x4E]) == ["MIX(d=0/4)", "FF"]
+    assert resolve(["REG", "FF"], run, [0xEB, 0x3C, 0x91, 0x4E])[0] == "REG(2B001100)"
     cap = ["SECTOR 11223344\r\n", "KEYS 5AA5\r\n",
            "RUN P3 XFER=CPU STATE=X DST=000B8100 LEN=04\r\n",
            "V0 STATE=X AT=B800:0100 KIND=MEM N=04\r\n", "V0 PRE=4B78691E\r\n",
@@ -302,10 +328,12 @@ def main(argv):
             same = "yes" if not diffs else "NO:" + ",".join("V%d" % i for i in diffs)
         exp_lane = EXPECT_DMA_ROUTE.get(name)
         exp_np2 = NP2KAI.get(name)
-        lane = "-" if not dma or exp_lane is None else ("match" if dma["tags"] == exp_lane else
-                                                       "DIFF:" + " ".join(exp_lane))
-        np2 = "-" if not dma or exp_np2 is None else ("match" if dma["tags"] == exp_np2 else
-                                                     "DIFF:" + " ".join(exp_np2))
+        if dma and exp_lane is not None:
+            exp_lane = resolve(exp_lane, dma, sector)
+        lane = "-" if not dma or exp_lane is None else (
+            "match" if dma["tags"][:len(exp_lane)] == exp_lane else "DIFF:" + " ".join(exp_lane))
+        np2 = "-" if not dma or exp_np2 is None else (
+            "match" if dma["tags"][:len(exp_np2)] == exp_np2 else "DIFF:" + " ".join(exp_np2))
         print("%-3s %-38s %-22s %-22s %-8s %-10s %s" % (name, CASE_TEXT.get(name, "?"), ctag, dtag,
                                                         same, lane, np2))
         if any("MISSING" in x["tags"] for x in (cpu, dma) if x):

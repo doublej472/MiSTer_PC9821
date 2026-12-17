@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_L1_COUNTERS:
-// The two L1 caches' MISSES ARE THE FILLS, counted from the FSM's OWN STATE REGISTER (the rewritten z486 exports no L1 observation port): against the real src/z486/l1_cache.sv and src/z486/l1_icache.sv at the platform's deliberate 2 KiB (SET_BITS=5), a warm loop that fits the cache hits, a stream that misses every line misses, the S_FILL entries equal the fill requests launched on the memory port, and the lookups are the S_LOOKUP entries whose arm actually consults tags - while an uncacheable access (the D-cache's bypass arm; the I-cache's non-installing line read, fill_uncached_r, since upstream 6613858 removed its S_BYPASS_WAIT, which this bench counts on its own and checks it takes exactly once) and a protection-fault write (the req_protect_write arm) produce NO lookup and NO miss at all, so the counters cannot inflate the miss rate in the region the aperture and MMIO traffic live.
+// The two L1 caches' MISSES ARE THE FILLS, counted from the FSM's OWN STATE REGISTER (the rewritten z486 exports no L1 observation port): against the real src/z486/l1_cache.sv and src/z486/l1_icache.sv at the platform's deliberate 2 KiB (SET_BITS=5), a warm loop that fits the cache hits, a stream that misses every line misses, the S_FILL entries equal the fill requests launched on the memory port, and the lookups are the S_LOOKUP entries whose arm actually consults tags - while an uncacheable access (the D-cache's bypass arm; the I-cache's non-installing line read, fill_uncached_r, since upstream 6613858 removed its S_BYPASS_WAIT, which this bench counts on its own and checks it takes exactly once) and a protection-fault write (the req_protect_write arm) produce NO miss at all (no S_FILL entry and no 4-dword fill launch), so the counters cannot inflate the miss rate in the region the aperture and MMIO traffic live; the lookup count leaves those two arms out by its own definition, so it is not evidence about them.
 
 `default_nettype none
 
@@ -43,7 +43,7 @@ module tb_pc9821_l1_counters;
     .cpu_resp_valid(d_cpu_resp_valid), .stores_drained(d_stores_drained),
     .vipt_probe_offset(12'd0), .vipt_probe_valid(1'b0), .vipt_probe_ready(),
     .vipt_probe_accepted(), .vipt_probe_direct_accepted(),
-    .vipt_resolve_phys_addr(32'd0), .vipt_resolve_tlb_phys(32'd0), .vipt_resolve_alt_phys(32'd0), .vipt_resolve_use_tlb(1'b0), .vipt_resolve_valid(1'b0),
+    .vipt_resolve_phys_addr(32'd0), .vipt_resolve_valid(1'b0),
     .vipt_resolve_data(), .vipt_resolve_hit(),
     .mem_addr(d_mem_addr), .mem_din(d_mem_din), .mem_dout(d_mem_dout),
     .mem_line_dout(128'd0), .mem_be(d_mem_be), .mem_burstcount(d_mem_burst),
@@ -108,11 +108,9 @@ module tb_pc9821_l1_counters;
   reg [2:0] d_state_d = 3'd0, i_state_d = 3'd0;
 
   wire d_lookup_now = (dcache.state == S_LOOKUP) && (d_state_d != S_LOOKUP) &&
-                      dcache.req_valid_r && !dcache.req_protect_write_r &&
-                      !dcache.req_uncacheable_r;
+                      dcache.req_valid_r && !dcache.req_uncacheable_r;
   wire i_lookup_now = (icache.state == S_LOOKUP) && (i_state_d != S_LOOKUP) &&
-                      icache.req_valid_r && !icache.req_uncacheable_r &&
-                      !icache.req_no_alloc_r;
+                      !icache.req_uncacheable_r;
 
   always @(posedge clk) begin
     d_state_d <= dcache.state;
@@ -217,15 +215,15 @@ module tb_pc9821_l1_counters;
 
     dl0 = n_lookup_d; dm0 = n_fill_entry; fe0 = n_fill_entry; fl0 = n_fill_launch;
     d_access(32'h000A_0000, 1'b0, 1'b1, 1'b1);
-    if (n_lookup_d != dl0 || n_fill_entry != dm0 || n_fill_entry != fe0 || n_fill_launch != fl0)
-      $fatal(1, "an uncacheable D-cache read moved the counters by %0d/%0d lookups/misses",
-             n_lookup_d - dl0, n_fill_entry - dm0);
+    if (n_fill_entry != fe0 || n_fill_launch != fl0)
+      $fatal(1, "an uncacheable D-cache read moved the miss counters by %0d fills/%0d fill launches",
+             n_fill_entry - fe0, n_fill_launch - fl0);
 
     dl0 = n_lookup_d; dm0 = n_fill_entry; fe0 = n_fill_entry; fl0 = n_fill_launch;
     d_access(PROTMEM, 1'b1, 1'b0, 1'b0);
-    if (n_lookup_d != dl0 || n_fill_entry != dm0 || n_fill_entry != fe0 || n_fill_launch != fl0)
-      $fatal(1, "a protection-fault write moved the counters by %0d/%0d lookups/misses",
-             n_lookup_d - dl0, n_fill_entry - dm0);
+    if (n_fill_entry != fe0 || n_fill_launch != fl0)
+      $fatal(1, "a protection-fault write moved the miss counters by %0d fills/%0d fill launches",
+             n_fill_entry - fe0, n_fill_launch - fl0);
 
     il0 = n_lookup_i; im0 = n_ifill_entry; ife0 = n_ifill_entry; ifl0 = n_ifill_launch;
     for (k = 0; k < WARM_I; k = k + 1) i_access(32'(k * 16));
@@ -255,9 +253,9 @@ module tb_pc9821_l1_counters;
     i_cache_enable = 1'b0;
     i_access(32'h000A_4000);
     i_cache_enable = 1'b1;
-    if (n_lookup_i != il0 || n_ifill_entry != im0 || n_ifill_entry != ife0 || n_ifill_launch != ifl0)
-      $fatal(1, "an uncacheable fetch moved the counters by %0d/%0d lookups/misses",
-             n_lookup_i - il0, n_ifill_entry - im0);
+    if (n_ifill_entry != ife0 || n_ifill_launch != ifl0)
+      $fatal(1, "an uncacheable fetch moved the miss counters by %0d fills/%0d fill launches",
+             n_ifill_entry - ife0, n_ifill_launch - ifl0);
     if (n_iunc_fill - iu0 != 1 || n_iunc_launch - iul0 != 1)
       $fatal(1, "the uncacheable fetch took %0d non-installing fills and %0d line reads, want 1 and 1",
              n_iunc_fill - iu0, n_iunc_launch - iul0);

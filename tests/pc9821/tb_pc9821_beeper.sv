@@ -1,16 +1,15 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_BEEPER: The machine's own power-on beep is audible, and each half of it is the machine's: the TONE is the PIT's CHANNEL-1 mode-3 square wave, programmed exactly as the firmware's own beep routine programs it (BANK4@0x4B2B: control 0x76 = channel 1, LSB then MSB, mode 3, then divisor 0x04CD = 1229 low and high) and measuring 2.4576 MHz divided by the divisor = 2000 Hz, and the GATE is system port C bit 3 used as a MUTE, so the 8255 bit-set/reset form on 0x37 with 0x06 makes it audible and 0x07 silences it, a whole-register write on 0x35 does the same, and the sound stops the moment the bit is set even though the counter is still running; and programming the PIT's channel 2 (the RS-232C clock) leaves channel 1's tone unmoved; the PIT is driven directly (the 0x3FDF/0x3FDB port decode is not exercised) and the speaker is this bench's one-gate copy of pc9821_system's `~beep_mute & pit_out1`, so the system-level routing is not what this bench proves. And the 0x871E software-DIP BEEPER VOLUME (bits [3:2]) actually scales the speaker amplitude: writing each code through the real I/O path yields the 0/1024/2048/3072 ladder through pc9821_audio_mix's own amplitude stage at the OSD Beeper level's 0 dB - linear in the code with 0 = EXACT mute (NP2kai io/dipsw.c:44-57 sets BEEP_VOL from (value>>2)&3, sound/beepg.c:113-114 scales `samp *= vol`, sound/beepg.c:161-163 goes silent at 0), the unit pinned so code 2 - NP2kai's default 'Mid' (pccore.c:847) - is the historical 2,048, and the exported beep_vol port carries exactly the written bits, reads code 3 at power-up (the measured 0x871E image 0x3E, (0x3E >> 2) & 3 = 3) and follows the SELECTED bank's 0x871E bits - 0x871E is bank A's sdip[3] with 0x8F1F bit 6 clear and bank B's sdip[15] with it set, so a bank-select write alone moves the volume and the two banks hold independent images, where a single mirror loaded only on the 0x871E write would answer bank A's code for both.
-//     mode 3 square wave, LSB then MSB, binary) and then the divisor low and high
-//     to 0x75 at 0x16F61/0x16F65 [from-a-dump]. Those two are the ONLY writes to
-//     tb_pc9821_iobus's PIT_TICK_CYCLES [from-the-machine, via the tree's
-//     measured figures].
-//   * The GATE POLARITY is NP2kai's board model: sound/beepc.c:170 is
-//     SET means MUTED [from-NP2kai]. The firmware uses it the same way round: the
-//     ITF clears bit 3 before stage 0x1F and sets it again afterwards
+// TB_PC9821_BEEPER: The machine's own power-on beep is audible, and each half of it is the machine's: the TONE is the PIT's CHANNEL-1 mode-3 square wave, programmed exactly as the firmware's own beep routine programs it (BANK4@0x4B2B: control 0x76 = channel 1, LSB then MSB, mode 3, then divisor 0x04CD = 1229 low and high) and measuring 2.4576 MHz divided by the divisor = 2000 Hz, and the GATE is system port C bit 3 used as a MUTE, so the 8255 bit-set/reset form on 0x37 with 0x06 makes it audible and 0x07 silences it, a whole-register write on 0x35 does the same, and the sound stops the moment the bit is set even though the counter is still running; and programming the PIT's channel 2 (the RS-232C clock) leaves channel 1's tone unmoved; the PIT is driven directly (the 0x3FDF/0x3FDB port decode is not exercised) and the speaker is this bench's one-gate copy of pc9821_system's `~beep_mute & pit_out1`, so the system-level routing is not what this bench proves. And the 0x871E software-DIP BEEPER VOLUME (bits [3:2]) actually scales the speaker amplitude: writing each code through the real I/O path yields a 0/1024/2048/3072 peak-to-peak ladder through pc9821_audio_mix's own amplitude stage at the OSD Beeper level's 0 dB, the tone's two halves symmetric about zero and the gated-off beeper at exactly zero, so the tone starts and stops with no DC step (NP2kai sound/beepg.c:105 `samp = (bp->cnt & 0x8000)?1:-1;`, and nothing added while the gate is off, :123) - linear in the code with 0 = EXACT mute (NP2kai io/dipsw.c:44-57 sets BEEP_VOL from (value>>2)&3, sound/beepg.c:113-114 scales `samp *= vol`, sound/beepg.c:166 goes silent at 0), the unit pinned so code 2 - NP2kai's default 'Mid' (pccore.c:867) - is the historical 2,048 peak-to-peak, and the exported beep_vol port carries exactly the written bits, reads code 3 at power-up (the measured 0x871E image 0x3E, (0x3E >> 2) & 3 = 3) and follows the SELECTED bank's 0x871E bits - 0x871E is bank A's sdip[3] with 0x8F1F bit 6 clear and bank B's sdip[15] with it set, so a bank-select write alone moves the volume and the two banks hold independent images, where a single mirror loaded only on the 0x871E write would answer bank A's code for both. FAIL-FIRST: the beeper that swung between 0 and vol * 1024 (its gated-off level the tone's low half) read a high half of 1024 and a low half of 0 at code 1.
+//
+// WHERE THE EXPECTATIONS COME FROM:
+//   * The GATE POLARITY is NP2kai's board model: sound/beepc.c:170
+//     `buz = (sysport.c & 8)?0:1;`, so bit 3 SET means MUTED. The firmware uses it the same way
+//     round: the ITF clears bit 3 before stage 0x1F and sets it again afterwards
 //     (BANK4@0x37F `out 0x37,0x06`, BANK4@0x3CB `out 0x37,0x07`) [from-a-dump].
-//   * The RESET VALUE is the machine's measured 0xB8 (probes/VRAM.TXT), whose bit
+//   * The RESET VALUE is the machine's measured 0xB8 (probes/VRAM.TXT), whose bit 3 is set: the
+//     beeper powers up muted.
 
 module tb_pc9821_beeper;
   reg clk = 0;
@@ -142,15 +141,19 @@ module tb_pc9821_beeper;
   /* verilator lint_off PINCONNECTEMPTY */
   pc9821_audio_mix u_mix (
       .clk_sys(clk), .clk_audio(clk),
+      .out_level(2'd0),
       .snd86_level(5'd31), .beep_level(5'd31), .vol_cd_l(5'd0), .vol_cd_r(5'd0),
-      .vol_master_l(5'd31), .vol_master_r(5'd31), .vol_voice_l(5'd31), .vol_voice_r(5'd31),
-      .vol_midi_l(5'd0), .vol_midi_r(5'd0), .vol_spk(2'd3), .vol_en_cd(2'b11),
-      .sample_86_l(20'd0), .sample_86_r(20'd0), .vol_mt32(5'd0), .mt32_in_l(16'd0), .mt32_in_r(16'd0), .cdda_l(16'd0), .cdda_r(16'd0),
-      .speaker(speaker), .beep_vol(beep_vol),
+      .vol_voice_l(5'd31), .vol_voice_r(5'd31),
+      .vol_spk(2'd3), .vol_en_cd(2'b11),
+      .sample_86_l(20'd0), .sample_86_r(20'd0), .vol_mt32(5'd0), .mt32_in_l(20'd0), .mt32_in_r(20'd0), .cdda_l(20'd0), .cdda_r(20'd0),
+      .beep_on(~beep_mute), .speaker(speaker), .beep_vol(beep_vol),
       .mix_dry_l(), .mix_dry_r(), .valid()
   );
   /* verilator lint_on PINCONNECTEMPTY */
-  wire [16:0] spk_out = u_mix.spk_out;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire [19:0] beep_s = u_mix.beep_s;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire signed [19:0] spk_out = beep_s;
 
   integer errors = 0;
   integer i;
@@ -398,19 +401,19 @@ module tb_pc9821_beeper;
     // NP2kai models a 2-bit beeper volume in software-DIP port 0x871E bits [3:2]:
     // a write sets it from (value >> 2) & 3 (io/dipsw.c:44-57) and the port reads
     // it back (io/dipsw.c:97-103). The LAW is amplitude linear in the code with
-    // 0 = EXACT mute: sound/beepg.c:161-163 gates the generator on beepcfg.vol,
-    // and the PC-98 default generator (mode 1, sound/beepc.c:68 `g_beep.mode =
+    // 0 = EXACT mute: sound/beepg.c:166 gates the generator on beepcfg.vol,
+    // and the PC-98 default generator (mode 1, sound/beepc.c:75 `g_beep.mode =
     // 1`) scales `samp *= vol; samp <<= (10-2)` (sound/beepg.c:113-114), i.e. a
     // 1024*vol peak ladder; the oneshot path is the same linear law
-    // (sound/beepg.c:57 `0x5000 * beepcfg.vol`). The UNIT is pinned so code 2 -
-    // NP2kai's default "Mid" (pccore.c:847, sound/beepc.c:34 `beepcfg.vol = 2`)
-    // The ABSOLUTE beeper level stays AUDIO_AUDIT AU-4 (capture-pending on the
-    // real Xe10); only the register's scaling and its mute are asserted here.
-    // Writes first open the machine's DIP write gate (0x8F1F bit 7) and select
-    // bank A (bit 6 clear), then carry the measured 0x871E power-up image 0x3E
+    // (sound/beepg.c:57 `0x5000 * beepcfg.vol`); NP2kai's default "Mid" is code 2
+    // (pccore.c:867, sound/beepc.c:38 `beepcfg.vol = 2`). The ABSOLUTE beeper level stays
+    // AUDIO_AUDIT AU-4 (capture-pending on the real Xe10); only the register's scaling and its
+    // mute are asserted here. Writes first open the machine's DIP write gate (0x8F1F bit 7) and
+    // select bank A (bit 6 clear), then write the measured 0x871E power-up image's other bits
+    // with each code in bits [3:2].
     write_byte(16'h8F1F, 8'h80);
     for (c = 0; c < 4; c = c + 1) begin
-      reg [16:0] amp;
+      reg signed [19:0] hi, lo;
       write_byte(16'h871E, 8'h32 | (c << 2));
       // the exported register must carry EXACTLY the bits the port reads back
       // (NP2kai io/dipsw.c:44-57 takes (value >> 2) & 3 on the write).
@@ -421,22 +424,37 @@ module tb_pc9821_beeper;
       repeat (64) @(posedge clk);       // the volume crosses to CLK_AUDIO (pc9821_audio_mix level_cdc)
       wait (speaker === 1'b1);
       repeat (4) @(posedge clk);
-      amp = spk_out;
-      $display("  beeper volume code %0d -> amplitude %0d (want %0d)",
-               c, amp, c * 1024);
-      if (amp !== 17'(c * 1024)) begin
-        $display("FAIL: 0x871E bits [3:2] = %0d must scale the beeper amplitude to %0d, got %0d",
-                 c, c * 1024, amp);
+      hi = spk_out;
+      wait (speaker === 1'b0);
+      repeat (4) @(posedge clk);
+      lo = spk_out;
+      $display("  beeper volume code %0d -> high %0d, low %0d (want a %0d peak-to-peak about zero)",
+               c, hi, lo, c * 1024);
+      if (hi - lo !== 20'(c * 1024) || hi + lo !== 20'sd0) begin
+        $display("FAIL: 0x871E bits [3:2] = %0d must swing the beeper %0d peak-to-peak symmetrically about zero, got %0d..%0d",
+                 c, c * 1024, lo, hi);
         errors = errors + 1;
       end
     end
+    // The gate closed is zero, not the low half of the tone: NP2kai adds nothing while the
+    // beeper is off (sound/beepg.c:103-123, `pcm += 2 * r;` when !lastenable).
+    write_byte(16'h871E, 8'h3E);
+    write_byte(16'h0037, 8'h07);
+    repeat (64) @(posedge clk);
+    if (spk_out !== 20'sd0)
+      fail("the gated-off beeper must sit at exactly zero (no DC step when it starts to sound)");
+    write_byte(16'h0037, 8'h06);
     // And code 0 is a TRUE mute even with the gate open and the tone running:
-    // NP2kai generates exactly nothing at vol 0 (sound/beepg.c:161-163).
+    // NP2kai generates exactly nothing at vol 0 (sound/beepg.c:166).
     write_byte(16'h871E, 8'h32);
     wait (speaker === 1'b1);
     repeat (4) @(posedge clk);
-    if (spk_out !== 17'd0)
+    if (spk_out !== 20'sd0)
       fail("beeper volume 0 must be an exact mute, not an attenuated leak");
+    wait (speaker === 1'b0);
+    repeat (4) @(posedge clk);
+    if (spk_out !== 20'sd0)
+      fail("beeper volume 0 must be an exact mute on the tone's low half too");
 
     write_byte(16'h8F1F, 8'hC0);
     if (beep_vol !== 2'd0)

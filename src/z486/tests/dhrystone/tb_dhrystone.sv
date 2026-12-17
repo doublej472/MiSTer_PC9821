@@ -8,8 +8,9 @@
 `ifdef Z386_INTERNAL_CACHE
 `define DHRY_INTERNAL_CPU_CACHE
 `endif
-`ifdef Z486_INTERNAL_CACHE
+`ifdef Z486_CURRENT_CORE
 `define DHRY_INTERNAL_CPU_CACHE
+`include "z486_types.svh"
 `endif
 `ifdef DHRY_PC98_MAP
 `include "z486_pc98_preset.svh"
@@ -55,6 +56,13 @@ module tb_dhrystone;
     reg         intr = 0;
     reg         nmi = 0;
     wire        inta;
+    reg  [2:0]  cpu_speed_sel = 3'd0;
+    integer     cpu_speed_arg;
+
+    initial begin
+        if ($value$plusargs("cpu_speed=%d", cpu_speed_arg))
+            cpu_speed_sel = cpu_speed_arg[2:0];
+    end
 
 `ifdef Z486_CURRENT_CORE
 `ifdef DHRY_PC98_MAP
@@ -69,6 +77,16 @@ module tb_dhrystone;
 `endif
         .clk(clk),
         .reset_n(reset_n),
+`ifdef Z486_CURRENT_CORE
+        .device_mmio_enable(1'b0),
+        .device_mmio_base(32'd0),
+`ifdef DHRY_PC98_MAP
+        .win0_unmapped(1'b0), .ram_cache_top(32'h0200_0000),
+`else
+        .win0_unmapped(1'b0), .ram_cache_top(32'h0),
+`endif
+        .cache_flush(1'b0), .cache_flush_busy(), .cache_flush_done(),
+`endif
         .addr(read_addr),
         .be(read_be),
 `ifdef DHRY_INTERNAL_CPU_CACHE
@@ -91,15 +109,9 @@ module tb_dhrystone;
 `endif
         .snoop_addr(32'h0),
         .snoop_valid(1'b0),
-        .cache_flush(1'b0),
-        .cache_flush_busy(),
-        .cache_flush_done(),
         .a20_enable(1'b1),
-        .win0_unmapped(1'b0),
-`ifdef DHRY_PC98_MAP
-        .ram_cache_top(32'h0200_0000),
-`else
-        .ram_cache_top(32'hffff_ffff),
+`ifndef Z486_CURRENT_CORE
+        .cpu_speed_sel(cpu_speed_sel),
 `endif
         .fast_off_req(1'b0),
         .cache_off_req(1'b0),
@@ -108,6 +120,8 @@ module tb_dhrystone;
         .intr(intr),
         .nmi(nmi),
         .inta(inta),
+        .x87_ferr(),
+        .x87_ignne(1'b0),
 `ifndef DHRY_INTERNAL_CPU_CACHE
         .cache_lookup(cache_lookup),
         .cache_lookup_addr(cache_lookup_addr),
@@ -125,13 +139,25 @@ module tb_dhrystone;
         .dbg_CS_base(),
         .dbg_pe(),
         .dbg_vm()
-    );
-
 `ifdef Z486_CURRENT_CORE
-// The core runs with z486's default (no x87); the profiler guards on this.
-localparam ENABLE_X87 = 0;
-`include "m0_profile.svh"
+        ,
+        .dbg_x87_state(),
+        .hw_dbg_sel(5'd0),
+        .hw_dbg_data(),
+        .hw_dbg_issue_valid(),
+        .hw_dbg_issue_eip(),
+        .hw_dbg_issue_cs(),
+        .hw_dbg_uip(),
+        .hw_dbg_event_valid(),
+        .hw_dbg_event_vector(),
+        .hw_dbg_exc_valid(),
+        .hw_dbg_exc_vector(),
+        .hw_dbg_halted(),
+        .hw_dbg_fetch_valid(),
+        .hw_dbg_fetch_eip(),
+        .triple_fault_reset()
 `endif
+    );
 
     localparam MEM_SIZE = 1 << 19;
     reg [7:0] mem [0:MEM_SIZE-1];
@@ -382,6 +408,7 @@ localparam ENABLE_X87 = 0;
 
     string memfile;
 
+`ifndef Z486_CURRENT_CORE
     function automatic z486_pkg::seg_desc_t build_seg_desc(
         input [31:0] base, input [19:0] limit, input [15:0] flags
     );
@@ -406,6 +433,7 @@ localparam ENABLE_X87 = 0;
 `endif
         return desc;
     endfunction
+`endif
 
     initial begin
         for (int i = 0; i < MEM_SIZE; i++)
@@ -441,25 +469,42 @@ localparam ENABLE_X87 = 0;
         reset_n = 0;
         #10;
 
+`ifdef Z486_CURRENT_CORE
+        @(posedge clk);
+        #1;
+        reset_n = 1;
+        #1;
+
+        dut.CR0 = 32'h8000_0011;
+        dut.CR3 = 32'h0000_0000;
+        dut.gpr[0] = 32'h0;
+        dut.gpr[1] = 32'h0;
+        dut.gpr[2] = 32'h0;
+        dut.gpr[3] = 32'h0;
+        dut.gpr[4] = 32'h0000_FF00;
+        dut.gpr[5] = 32'h0;
+        dut.gpr[6] = 32'h0;
+        dut.gpr[7] = 32'h0;
+        dut.EFLAGS = 32'h0000_0002;
+        dut.EIP = 32'h0;
+        dut.cpl = 2'd0;
+        dut.segs[ZSEG_CS] = '{sel: 16'h0008, base: LINEAR_BASE, limit_raw: SEG_LIMIT, flags: DEFAULT_CODE_FLAGS};
+        dut.segs[ZSEG_DS] = '{sel: 16'h0010, base: LINEAR_BASE, limit_raw: SEG_LIMIT, flags: DEFAULT_DATA_FLAGS};
+        dut.segs[ZSEG_SS] = '{sel: 16'h0018, base: LINEAR_BASE, limit_raw: SEG_LIMIT, flags: DEFAULT_DATA_FLAGS};
+        dut.segs[ZSEG_ES] = '{sel: 16'h0020, base: LINEAR_BASE, limit_raw: SEG_LIMIT, flags: DEFAULT_DATA_FLAGS};
+        dut.segs[ZSEG_FS] = '{sel: 16'h0028, base: LINEAR_BASE, limit_raw: SEG_LIMIT, flags: DEFAULT_DATA_FLAGS};
+        dut.segs[ZSEG_GS] = '{sel: 16'h0030, base: LINEAR_BASE, limit_raw: SEG_LIMIT, flags: DEFAULT_DATA_FLAGS};
+        dut.idtr_base  = 32'h0;
+        dut.idtr_limit = 16'h0FFF;
+        dut.gdtr_base  = 32'h0;
+        dut.gdtr_limit = 16'h0FFF;
+        dut.prefetch_inst.pf_eip = 32'h0;
+        dut.prefetch_inst.d1_eip = 32'h0;
+        dut.prefetch_inst.rd_ptr = {1'b0, LINEAR_BASE[3:0]};
+        dut.prefetch_inst.wr_ptr = {1'b0, LINEAR_BASE[3:0]};
+`else
         force dut.CR0 = 32'h8000_0001;
         force dut.CR3 = 32'h0000_0000;
-`ifdef Z486_CURRENT_CORE
-        // dut.EAX..EDI and dut.EFLAGS are nets driven through data_unit's
-        // output ports; force the registers that drive them.  A force on the
-        // upper side of a port reaches the lower side only when the simulator
-        // merges the two (Verilator: only when it inlines data_unit), and the
-        // register keeps its forced value on release only if the force is on
-        // the register itself (IEEE 1800-2017 10.6.2).
-        force dut.data_unit_inst.eax = 32'h0;
-        force dut.data_unit_inst.ecx = 32'h0;
-        force dut.data_unit_inst.edx = 32'h0;
-        force dut.data_unit_inst.ebx = 32'h0;
-        force dut.data_unit_inst.esp = 32'h0000_FF00;
-        force dut.data_unit_inst.ebp = 32'h0;
-        force dut.data_unit_inst.esi = 32'h0;
-        force dut.data_unit_inst.edi = 32'h0;
-        force dut.data_unit_inst.eflags = 32'h0000_0002;
-`else
         force dut.EAX = 32'h0;
         force dut.ECX = 32'h0;
         force dut.EDX = 32'h0;
@@ -469,7 +514,6 @@ localparam ENABLE_X87 = 0;
         force dut.ESI = 32'h0;
         force dut.EDI = 32'h0;
         force dut.EFLAGS = 32'h0000_0002;
-`endif
         force dut.CS = 16'h0008;
         force dut.DS = 16'h0010;
         force dut.SS = 16'h0018;
@@ -511,17 +555,6 @@ localparam ENABLE_X87 = 0;
         reset_n = 1;
         release dut.CR0;
         release dut.CR3;
-`ifdef Z486_CURRENT_CORE
-        release dut.data_unit_inst.eax;
-        release dut.data_unit_inst.ecx;
-        release dut.data_unit_inst.edx;
-        release dut.data_unit_inst.ebx;
-        release dut.data_unit_inst.esp;
-        release dut.data_unit_inst.ebp;
-        release dut.data_unit_inst.esi;
-        release dut.data_unit_inst.edi;
-        release dut.data_unit_inst.eflags;
-`else
         release dut.EAX;
         release dut.ECX;
         release dut.EDX;
@@ -531,7 +564,6 @@ localparam ENABLE_X87 = 0;
         release dut.ESI;
         release dut.EDI;
         release dut.EFLAGS;
-`endif
         release dut.CS;
         release dut.DS;
         release dut.SS;
@@ -554,6 +586,7 @@ localparam ENABLE_X87 = 0;
         release dut.prefetch_inst.fill_ptr;
 `else
         release dut.prefetch_inst.pf_fetch_addr;
+`endif
 `endif
 
         $display("[TB] CPU reset complete, starting execution");

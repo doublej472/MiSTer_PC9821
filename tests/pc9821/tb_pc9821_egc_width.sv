@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_EGC_WIDTH: the EGC's access-width handling (pc9821_egc.sv's word_unit/unit_lane/acc_be) against NP2kai's memegc_rd8/wr8, memegc_rd16/wr16 and memegc_rd32/wr32 (mem/memegc.c:1367-1423): an 8-bit access at each of the four byte lanes, a 16-bit unit at an even and at an odd lane start, the 32-bit access split into its low and high 16-bit units, and every non-zero byte-enable combination -- each driven as z486 presents it (a dword-aligned address with the operand's lanes ONLY in cpu_be: z486_pkg.sv:1205 `calc_be(`, :1262 `calc_be_first(`, :1278 `calc_be_second(`) and compared byte for byte against a port of NP2kai's own decomposition of the same guest access, including its odd-address fallbacks (memegc_wr16/rd16 doing two byte operations; i386c/cpumem.c:1475 memp_write32 turning an odd dword into byte, word, byte). It covers the shifter only as an UNMOVED copy (sft = 0), where NP2kai's output is the source bytes, and it does not cover a moved shift, the ROP or the mask registers.
+// TB_PC9821_EGC_WIDTH: the EGC's access-width handling (pc9821_egc.sv's word_unit/unit_lane/acc_be) against NP2kai's memegc_rd8/wr8, memegc_rd16/wr16 and memegc_rd32/wr32 (mem/memegc.c:1367-1423): an 8-bit access at each of the four byte lanes, a 16-bit unit at an even and at an odd lane start, the 32-bit access split into its low and high 16-bit units, and every non-zero byte-enable combination -- each driven as z486 presents it (a dword-aligned address with the operand's lanes ONLY in cpu_be: z486_mmu_arb.sv:774-777 `cur_chunk_be = 4'h1 << cur_chunk_lin[1:0];`, one beat per in-dword chunk: z486_mmu_arb.sv:774 `cur_chunk_len = (rem_b < max_in_dw) ? rem_b : max_in_dw;`) and compared byte for byte against a port of NP2kai's own decomposition of the same guest access, including its odd-address fallbacks (memegc_wr16/rd16 doing two byte operations; i386c/cpumem.c:1475 memp_write32 turning an odd dword into byte, word, byte). It covers the shifter only as an UNMOVED copy (sft = 0), where NP2kai's output is the source bytes, and it does not cover a moved shift, the ROP or the mask registers.
 //
 // Mode ope 0x0400: a read returns mem[ad + planead[pl]] (mem/memegc.c:1091-1098). COMPAREREAD is a colour-key mask on the machine even in PAT mode (EGCREAD.CSV RD22_PATSEL), so it cannot observe a plane.
 
@@ -156,7 +156,7 @@ module tb_pc9821_egc_width;
     end
   endtask
 
-  // z486.sv:78 `output [31:2] addr`: the operand's lanes travel only in cpu_be.
+  // z486.sv:33 `output     [31:2]  addr,`: the operand's lanes travel only in cpu_be.
   task automatic cyc(input integer addr, input [1:0] plane, input [3:0] be,
                      input [31:0] din, input wr, output [31:0] dout);
     begin
@@ -182,7 +182,7 @@ module tb_pc9821_egc_width;
     end
   endtask
 
-  // Shapes crossing a dword leave z486 as two cycles (z486_pkg.sv:1262 `calc_be_first(`, :1278 `calc_be_second(`).
+  // Shapes crossing a dword leave z486 as two cycles (z486_mmu_arb.sv:774 `cur_chunk_len = (rem_b < max_in_dw) ? rem_b : max_in_dw;`).
   task automatic g_byte(input integer o, input [7:0] v, input wr, output [31:0] dout);
     begin
       cyc(o, 2'd0, 4'b0001 << o[1:0], {24'd0, v} << {o[1:0], 3'b000}, wr, dout);

@@ -1,0 +1,47 @@
+# docs/probes/XAUTO-XE10-AUDBEEP.TXT on xe10-auto.wav (sha256 e8c3572a3435aabb..., not committed): tools/hwprobe/xe10t/xauto_audio.py xe10-auto.wav XAUTO-XE10-AUDBEEP.TXT; args=/BEEP /MARK=23 /O AUDBEEP.TXT
+# alignment: id 23 at 0:27:01.406, recorder -248 ppm
+BEEP BREF fm=0.00
+BEEP A0 wr=30 rb=30 back=3E vol=0 L=-117.81 R=-99.67 floor=-98.74 heard=no
+BEEP A1 wr=31 rb=31 back=3E vol=0 L=-95.00 R=-97.13 floor=-100.22 heard=no
+BEEP A2 wr=32 rb=32 back=3E vol=0 L=-104.10 R=-97.38 floor=-100.87 heard=no
+BEEP A3 wr=33 rb=33 back=3E vol=0 L=-99.97 R=-102.00 floor=-100.69 heard=no
+BEEP A4 wr=34 rb=34 back=3E vol=1 L=-103.47 R=-107.00 floor=-100.39 heard=no
+BEEP A5 wr=35 rb=35 back=3E vol=1 L=-103.38 R=-98.91 floor=-98.46 heard=no
+BEEP A6 wr=36 rb=36 back=3E vol=1 L=-103.37 R=-121.64 floor=-100.79 heard=no
+BEEP A7 wr=37 rb=37 back=3E vol=1 L=-98.45 R=-97.90 floor=-100.46 heard=no
+BEEP A8 wr=38 rb=38 back=3E vol=2 L=-100.96 R=-101.44 floor=-102.28 heard=no
+BEEP A9 wr=39 rb=39 back=3E vol=2 L=-112.51 R=-108.61 floor=-99.08 heard=no
+BEEP AA wr=3A rb=3A back=3E vol=2 L=-102.05 R=-102.16 floor=-100.85 heard=no
+BEEP AB wr=3B rb=3B back=3E vol=2 L=-98.94 R=-103.71 floor=-99.63 heard=no
+BEEP AC wr=3C rb=3C back=3E vol=3 L=-103.04 R=-102.30 floor=-98.20 heard=no
+BEEP AD wr=3D rb=3D back=3E vol=3 L=-97.97 R=-95.39 floor=-99.24 heard=no
+BEEP AE wr=3E rb=3E back=3E vol=3 L=-94.55 R=-100.24 floor=-99.79 heard=no
+BEEP AF wr=3F rb=3F back=3E vol=3 L=-98.94 R=-106.93 floor=-100.30 heard=no
+BEEP B0 wr=80 rb=80 back=80 vol=0 L=-108.18 R=-102.92 floor=-100.92 heard=no
+BEEP B1 wr=81 rb=81 back=80 vol=0 L=-109.95 R=-110.40 floor=-100.26 heard=no
+BEEP B2 wr=82 rb=82 back=80 vol=0 L=-102.53 R=-98.37 floor=-99.16 heard=no
+BEEP B3 wr=83 rb=83 back=80 vol=0 L=-101.83 R=-101.02 floor=-99.72 heard=no
+BEEP B4 wr=84 rb=84 back=80 vol=1 L=-97.47 R=-104.11 floor=-101.99 heard=no
+BEEP B5 wr=85 rb=85 back=80 vol=1 L=-106.35 R=-98.38 floor=-101.47 heard=no
+BEEP B6 wr=86 rb=86 back=80 vol=1 L=-96.98 R=-96.78 floor=-98.83 heard=no
+BEEP B7 wr=87 rb=87 back=80 vol=1 L=-99.23 R=-97.61 floor=-100.75 heard=no
+BEEP B8 wr=88 rb=88 back=80 vol=2 L=-103.10 R=-111.85 floor=-99.09 heard=no
+BEEP B9 wr=89 rb=89 back=80 vol=2 L=-95.21 R=-110.91 floor=-99.72 heard=no
+BEEP BA wr=8A rb=8A back=80 vol=2 L=-94.19 R=-98.72 floor=-98.24 heard=no
+BEEP BB wr=8B rb=8B back=80 vol=2 L=-101.32 R=-93.83 floor=-100.38 heard=no
+BEEP BC wr=8C rb=8C back=80 vol=3 L=-104.06 R=-105.33 floor=-100.48 heard=no
+BEEP BD wr=8D rb=8D back=80 vol=3 L=-104.71 R=-95.56 floor=-99.17 heard=no
+BEEP BE wr=8E rb=8E back=80 vol=3 L=-100.17 R=-106.51 floor=-99.68 heard=no
+BEEP BF wr=8F rb=8F back=80 vol=3 L=-104.58 R=-107.35 floor=-100.04 heard=no
+BEEP BREF fm=0.00
+BEEP P0100 div=0100 f_exp=9600.00 L=-101.15 R=-111.55 floor=-99.06 hum=1 heard=no peak_f=120.46 peak=-81.46
+BEEP P0200 div=0200 f_exp=4800.00 L=-95.89 R=-101.50 floor=-99.67 hum=1 heard=no peak_f=120.20 peak=-82.61
+BEEP P0400 div=0400 f_exp=2400.00 L=-103.53 R=-106.45 floor=-99.19 hum=1 heard=no peak_f=120.21 peak=-81.49
+BEEP P04CD div=04CD f_exp=1999.67 L=-98.60 R=-100.41 floor=-99.99 heard=no peak_f=120.07 peak=-82.82
+BEEP P0800 div=0800 f_exp=1200.00 L=-107.73 R=-97.09 floor=-97.77 hum=1 heard=no peak_f=120.12 peak=-83.24
+BEEP P1000 div=1000 f_exp=600.00 L=-102.31 R=-95.57 floor=-97.39 hum=1 heard=no peak_f=119.78 peak=-82.95
+BEEP P2000 div=2000 f_exp=300.00 L=-94.87 R=-95.58 floor=-92.43 hum=1 heard=no peak_f=4991.54 peak=-82.19
+BEEP P4000 div=4000 f_exp=150.00 L=-102.14 R=-83.98 floor=-93.91 heard=no peak_f=4997.23 peak=-81.27
+BEEP P8000 div=8000 f_exp=75.00 L=-87.88 R=-89.48 floor=-91.84 heard=no peak_f=120.01 peak=-82.07
+BEEP PFFFF div=FFFF f_exp=37.50 L=-90.52 R=-84.35 floor=-91.86 heard=no peak_f=120.26 peak=-81.96
+BEEP BREF fm=0.00

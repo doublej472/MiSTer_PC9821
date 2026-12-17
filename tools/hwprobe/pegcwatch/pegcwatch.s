@@ -44,14 +44,11 @@
  *    256-colour and NEEDS THE DISPLAY HALF; a run that leaves `A0A=00` did not.
  *
  * 2. THE MODE FLIP-FLOP ITSELF. Port 0x6A is the extended-video mode f/f, and
- *    NP2kai's read handler (`gdc_i6a`) returns `gdc.mode2`; the machine's own
- *    capture reads 0x00 there in 16-colour text mode (the 0x006A column of the
- *    measured PORTS table). The 16-colour mode set writes `0x6A = 1`; the
- *    firmware's own PEGC mode set writes `0x6A = 0x07, 0x21, 0x06, 0x41` (the
- *    sequence decoded below), so a captured 0x6A of 0x21 is a second,
- *    independent witness of the same event - which matters because it is the
- *    value the DRIVER would have written if it drives the hardware itself
- *    rather than going through the BIOS.
+ *    NP2kai's read handler (`gdc_i6a`) returns `gdc.mode2`. The Xe10 reads 0x00
+ *    there in every mode, 256-colour included (docs/probes/KIT1-XE10-PEGCRD.TXT
+ *    MODE rows), so on the machine P6A carries no witness of the PEGC select
+ *    (`0x6A = 0x07, 0x21, 0x06, 0x41`, decoded below); it is logged for a
+ *    machine or emulator that does read it back.
  *
  * 3. THE BIOS'S OWN PEGC SERVICE, AND WHERE IT IS. The Xe10 dumps carry a
  *    complete 256-colour mode set as a far-callable routine:
@@ -110,23 +107,25 @@
  *    reads only 0xE0004/0xE0006 and 0xE0104-0xE0118 as BYTES - never the
  *    0xE0120+ pattern block, whose MAME read handler is not a plain register read
  *    (it is the `rop & 0x8000` pattern-shift path) and could disturb the run.
- *    The engine's registers are STICKY, which is what makes an 18.2 Hz sample
- *    useful: a fill leaves its ROP/length/mask in place until the next one, so a
- *    single sample taken after an operation still sees it.
+ *    READ-BACK IS BLIND ON THE Xe10: 0xE0100-0xE019F read 00 after byte, word
+ *    and dword stores of 5A/A5/FF (docs/probes/XAUTO2-XE10-PEGCR.TXT, the DUMP
+ *    rows), so a zero PLREG row there says nothing about engine use. Only the
+ *    PPM bank selects 0xE0004/0xE0006 hold what is written (DMAROUTE-XE10.TXT
+ *    case P4). The decoder refuses an engine verdict from NZ=0 for that reason.
  *    The one thing this probe CANNOT see is the flat aperture's own enable: it
  *    is written at 0xE0102, which MAME maps write-only, so a driver that uses
  *    0xF00000 without touching 0xE0004/0xE0006 or the engine block shows up here
  *    only as "256-colour mode, no plane registers, no PPM bank" - which is the
  *    cheap half by definition, so the classification is unaffected.
  *
- * THE ANSWER THE CAPTURE GIVES (pegcwatch_decode.py prints this table):
- *   POST A0A=00                       -> the driver never entered PEGC 256-colour
- *   POST A0A=01, PLANE all NZ=0       -> DISPLAY HALF ONLY (41-51 LABs)
- *   POST A0A=01, any PLANE NZ=1       -> DISPLAY + PLANE ENGINE (69-76 LABs)
- * A `MODE` row with `A0A=01` dates the transition and a `MODE` row with `P6A=21`
- * names the write that caused it - so the capture also says whether the mode came
- * from the BIOS (an INT 18h row whose PRE/POST straddles the transition) or from
- * the driver's own `out 0x6A,0x21`.
+ * THE ANSWER THE CAPTURE GIVES (pegcwatch_decode.py prints it):
+ *   no MODE row and no POST with A0A=01 -> 256-colour never SEEN (only as good as
+ *                                          the SAMP row's coverage)
+ *   A0A=01 seen                        -> the display half is used; the plane
+ *                                          engine is not decidable by read-back
+ *                                          on the Xe10 (above)
+ * A `MODE` row with `A0A=01` dates the transition to the sample that saw it; an
+ * INT 18h row whose PRE/POST straddles it says the BIOS call made it.
  *
  * HOW IT STAYS RESIDENT, AND WHY NOTHING IS PATCHED. Exactly the logtime
  * discipline, whose header carries the byte-level proof: this is an EXEC wrapper,
@@ -137,7 +136,7 @@
  * both means DOS reads an empty name and answers "file not found"); child_name is
  * what DOS loads, the tail is the child's PSP:80/81 arguments only, and the FCBs
  * are blank because this wrapper cannot re-parse a tail for the child. The child
- * runs byte-identical to a direct load.
+ * gets the same image and command line as a direct load.
  *
  * NO DOS CALL IS MADE INSIDE ANY HOOK. The hook bodies do port and window reads
  * and append to fixed tables; every row is printed AFTER the child has returned
@@ -145,29 +144,40 @@
  * console output can reach the BIOS graphics path, so an INT 18h hook that
  * printed would re-enter itself - the same reason logtime writes a ring and dumps
  * it at exit. The ISR bodies are `cli`-atomic (the gate cleared IF and nothing in
- * the body sets it), all registers are saved and restored, and both hooks CHAIN
- * to the as-found handler - the INT 18h one with the caller's own FLAGS (not
+ * the body sets it), every register a body writes is saved and restored whole
+ * (EAX/EBX/ECX as 32-bit: a 32-bit extender's real-mode side may hold live upper
+ * halves), and every hook CHAINS to the as-found handler - the INT 18h one with the caller's own FLAGS (not
  * `pushf`: passing IF=0 to a BIOS routine that waits on VSYNC hangs it) so its
  * result flags land in the caller's frame - and every as-found vector is printed
  * and read back as proof at exit.
  *
- * RADIO SILENCE IS A RESULT. Once an extender child is in protected mode, INT 1Ch
- * may stop arriving at a real-mode handler; the plane sampler then keeps its last
- * value and the SAMP row's tick count simply stops growing. Read SAMP and I18
- * before concluding anything from an unchanged POST row: a run where NOTHING was
- * sampled is a capture that did not observe, not a driver that did nothing. The
- * MODE rows carry the tick of every state change observed, which is what makes
- * that distinction checkable from the file alone.
+ * WHERE THE SAMPLES COME FROM. On the PC-98, INT 1Ch is the BIOS timer/calendar
+ * SERVICE (NP2kai bios/bios1c.c bios0x1c: AH=00/01 system timer, 02/03 interval
+ * timer), called by software, not a periodic tick; the master 8259's base is
+ * INT 08h (NP2kai io/pic.c ICW2 0x08), so IRQ0 (the PIT) is INT 08h and IRQ2 (the
+ * VSYNC interrupt, NP2kai pccore.c `pic_setirq(2)`) is INT 0Ah. The sampler hangs
+ * on all three as leaf hooks and counts each source (SAMP N08/N0A/N1C). It
+ * changes neither the PIT nor the PIC: a source the child or BIOS leaves masked
+ * or unprogrammed simply delivers nothing, and an extender that keeps an IRQ in
+ * protected mode stops its delivery here. Read SAMP and I18 before concluding
+ * anything from the MODE rows: a run where NOTHING was sampled is a capture that
+ * did not observe, not a driver that did nothing. A MODE row's T is the sample
+ * that saw the change, not the change itself.
  *
  * OUTPUT: one machine-readable line per fact on stdout (INT 21h AH=02, so a
- * redirect captures it), `PEGCWATCH BEGIN V=1` first and `PEGCWATCH END V=1` last
- * so a torn capture is visible. Decode on the host with
+ * redirect captures it), `PEGCWATCH BEGIN V=2` first and `PEGCWATCH END V=2` last
+ * so a torn capture is visible. V=1 captures (docs/probes/PEGC.TXT) carry an
+ * unfilled BASE row, a POST row that is the last INT 18h's scratch, and I18
+ * counters the hook kept in the caller's DS; the decoder reads them as such. Decode on the host with
  * tools/hwprobe/pegcwatch/pegcwatch_decode.py; run it with RUNPEGC.BAT.
  *
- * SAFETY: no disk write, no port WRITE other than the 0x9A0 index latch that
- * every consumer of that port already writes before reading it, no window write,
- * and nothing written to the child. The only non-read this program performs on
- * the child's behalf is the DOS loader call itself.
+ * SAFETY: no disk write, no window write, nothing written to the child's memory,
+ * and no port WRITE other than the 0x9A0 index latch. That write is NOT invisible
+ * to the child: the index cannot be read back, so the sampler leaves it at 0x04,
+ * and a sample that lands between the child's own `out 0x9A0,idx` and its
+ * `in 0x9A0` hands the child the bit of index 0x04 instead of its own. /NOP skips
+ * the plane reads but not the index write; the decoder prints the sample count
+ * so a child that misbehaves can be weighed against it.
  */
 
     .code16
@@ -183,7 +193,7 @@
  * would silently become DS:0x0001 instead of an immediate)              */
 /* ------------------------------------------------------------------ */
     .equ SW_NOP,      1      /* /NOP: skip the plane-register sampling      */
-    .equ VEC_N,       4      /* 18h, 1Ch, 23h, 24h                          */
+    .equ VEC_N,       6      /* 18h, 1Ch, 08h, 0Ah, 23h, 24h                */
     .equ I18_MAX,     32     /* full INT 18h rows kept (the rest counted)   */
     .equ MODE_MAX,    24     /* state-change rows kept                      */
     .equ PLANE_N,     10     /* plane/PPM registers sampled                 */
@@ -235,6 +245,8 @@ _start:
      * machine's own capture says 0x9A0 index 0x0A is CLEAR and 0x6A reads 0x00;
      * a capture that disagrees is telling you the machine was not in the state
      * this row assumes. */
+    mov     di, offset cap_a
+    call    peg_cap
     call    print_cap
     call    blk_read
     call    print_mem
@@ -278,6 +290,8 @@ pw_shrunk:
     call    vecs_install
     call    exec_child
     call    vecs_restore
+    mov     di, offset cap_end
+    call    peg_cap
     call    print_post
     call    print_modes
     call    print_i18
@@ -627,36 +641,36 @@ pd_out:
 /* ------------------------------------------------------------------ */
 /* the ARTIC free-running counter: the time base for the MODE rows      */
 /* ------------------------------------------------------------------ */
-/* artic_read: EAX = the counter at 005C (bits 15:0) / 005F (bits 23:16).
- * The port block is NOT four adjacent bytes: 005D and 005E both carry
- * cnt[15:8] and 005F carries cnt[23:16] (the core's HX_005C..005F decode;
- * NP2kai io/artic.c attaches 005D and 005E to the same handler), so reading
- * 005E as if it were cnt[23:16] mixes cnt[23:8] into the high half. 005F is a
- * byte, not a word: 0060 is the GDC status. The low word wraps every 213 ms at
- * the documented 307200 Hz, so it is read again after the high byte and a wrap
- * (lo2 < lo1) bumps the high byte. Read-only; the same routine probe2 uses. */
+/* artic_read: EAX = the 24-bit counter: 005C (bits 15:0), 005F (bits 23:16).
+ * 005D and 005E both carry cnt[15:8] (NP2kai io/artic.c attaches them to the
+ * same handler), so 005F is the high byte. High byte, low word, high byte again:
+ * if the high byte moved, the low word was read at the wrap and its own value
+ * says which side (a small low word belongs to the new high byte). EBX, ECX and
+ * DX are preserved whole. */
 artic_read:
+    push    ebx
+    push    ecx
     push    dx
-    push    bx
-    push    cx
-    mov     dx, 0x005C
-    in      ax, dx
-    movzx   ebx, ax
     mov     dx, 0x005F
     in      al, dx
-    movzx   ecx, al
+    movzx   ebx, al                     /* H1 */
     mov     dx, 0x005C
     in      ax, dx
-    cmp     ax, bx
-    jae     ar_nowrap
-    inc     ecx
-ar_nowrap:
-    movzx   eax, ax
-    shl     ecx, 16
+    movzx   ecx, ax                     /* L */
+    mov     dx, 0x005F
+    in      al, dx
+    movzx   eax, al                     /* H2 */
+    cmp     eax, ebx
+    je      ar_same
+    cmp     ecx, 0x8000
+    jb      ar_same                     /* L read after the wrap: H2 */
+    mov     eax, ebx                    /* L read before the wrap: H1 */
+ar_same:
+    shl     eax, 16
     or      eax, ecx
-    pop     cx
-    pop     bx
     pop     dx
+    pop     ecx
+    pop     ebx
     ret
 
 /* ------------------------------------------------------------------ */
@@ -718,7 +732,7 @@ peg_cap:
     ret
 
 /* ------------------------------------------------------------------ */
-/* the plane/PPM sampler, called from the INT 1Ch hook                  */
+/* the plane/PPM sampler, called from the sampler hooks               */
 /* ------------------------------------------------------------------ */
 /* Reads (never writes) the ten bytes that decide the question:
  *   0xE0004, 0xE0006  the PPM bank selects for the packed-pixel windows - a
@@ -785,19 +799,33 @@ ps_done:
     ret
 
 /* ------------------------------------------------------------------ */
-/* hook: INT 1Ch - the sampler                                          */
+/* hooks: INT 08h, INT 0Ah, INT 1Ch - the sampler                        */
 /* ------------------------------------------------------------------ */
-/* A LEAF hook: it does its body with every register saved and then jumps to the
- * previous handler with the stack frame exactly as the CPU built it, so that
- * handler's iret returns to the interrupted program with the caller's flags. A
- * state CHANGE appends one MODE record (tick, 6A, A0A, A04, 54D) so the capture
- * carries a timeline, and the first sample that sees A0A set stamps mode256_t -
- * which is what dates the transition if the child's own writes are invisible to
- * the INT 18h hook. No DOS call is made here. */
+/* LEAF hooks: each counts its own source, runs the shared body with every
+ * register it writes saved, and jumps to the previous handler with the stack
+ * frame exactly as the CPU built it, so that handler's EOI and iret are the
+ * as-found ones. A state CHANGE appends one MODE record (tick, 6A, A0A, A04, 54D)
+ * so the capture carries a timeline, and the first sample that sees A0A set
+ * stamps mode256_t. No DOS call is made here. */
+h_i08:
+    inc     word ptr cs:[samp_08]
+    call    samp_body
+    jmp     dword ptr cs:[VT_I08]
+
+h_i0a:
+    inc     word ptr cs:[samp_0a]
+    call    samp_body
+    jmp     dword ptr cs:[VT_I0A]
+
 h_i1c:
+    inc     word ptr cs:[samp_1c]
+    call    samp_body
+    jmp     dword ptr cs:[VT_I1C]
+
+samp_body:
     push    es
     push    ds
-    push    ax
+    push    eax
     push    bx
     push    cx
     push    dx
@@ -807,7 +835,7 @@ h_i1c:
     pop     ds
     call    peg_sample
     /* the change test: a 4-byte tuple, so the row appears once per transition
-     * rather than 18 times a second */
+     * rather than once per sample */
     mov     al, [s_6a]
     cmp     al, [last_6a]
     jne     mi_rec
@@ -864,10 +892,10 @@ mi_done:
     pop     dx
     pop     cx
     pop     bx
-    pop     ax
+    pop     eax
     pop     ds
     pop     es
-    jmp     dword ptr cs:[VT_I1C]
+    ret
 
 /* ------------------------------------------------------------------ */
 /* hook: INT 18h - the BIOS graphics services                            */
@@ -888,20 +916,24 @@ mi_done:
  * appended to i18_rec and printed after the child has returned. i18_depth passes
  * a nested delivery straight through, counted but not recorded. */
 h_i18:
-    inc     word ptr [i18_seen]
-    cmp     word ptr [i18_depth], 0
+    /* DS is still the CALLER's here: every access to this program's variables
+     * goes through CS until DS is switched. */
+    inc     word ptr cs:[i18_seen]
+    cmp     word ptr cs:[i18_depth], 0
     jne     h_i18_nested
     push    bp
     push    es
     push    ds
-    push    ax
+    push    eax                     /* AX's low word stays at [bp+10] */
     push    bx
     push    cx
     push    dx
     push    si
     push    di
     mov     bp, sp
-    mov     ax, [bp+10]             /* the caller's AX, from the saved copies */
+    push    cs
+    pop     ds
+    mov     ax, [bp+10]             /* the caller's AX, from the saved copies (SS) */
     mov     [s_ax], ax
     mov     ax, [bp+8]
     mov     [s_bx], ax
@@ -909,8 +941,6 @@ h_i18:
     mov     [s_cx], ax
     mov     ax, [bp+4]
     mov     [s_dx], ax
-    push    cs
-    pop     ds
     mov     di, offset cap_pre
     call    peg_cap
     call    artic_read
@@ -921,7 +951,7 @@ h_i18:
     pop     dx
     pop     cx
     pop     bx
-    pop     ax
+    pop     eax
     pop     ds
     pop     es
     pop     bp
@@ -932,9 +962,11 @@ h_i18:
     pop     bp
     /* ---- resume: the chained handler returned through its iret ---- */
     pushf
+    cli                             /* the iret restored the caller's IF: a sampler IRQ here would
+                                     * move the 0x9A0 index between peg_cap's out and in */
     push    es
     push    ds
-    push    ax
+    push    eax
     push    bx
     push    cx
     push    dx
@@ -951,7 +983,7 @@ h_i18:
     pop     dx
     pop     cx
     pop     bx
-    pop     ax
+    pop     eax
     pop     ds
     pop     es
     popf
@@ -963,7 +995,7 @@ h_i18:
     iret
 
 h_i18_nested:
-    inc     word ptr [i18_rec_drop]
+    inc     word ptr cs:[i18_rec_drop]
     jmp     dword ptr cs:[VT_I18]
 
 /* i18_record: append the call's row (16 bytes), bounded. Silent when full -
@@ -1038,10 +1070,17 @@ vi_loop:
     mov     [si + vec_tab+4], ax
     mov     ax, es:[bx+2]
     mov     [si + vec_tab+6], ax
+    /* INT 08h and 0Ah are hardware vectors: an IRQ between the two word writes
+     * would jump through a half-written pointer */
+    pushf
+    cli
     mov     ax, [si + vec_tab+2]
     mov     es:[bx], ax
     mov     ax, cs
     mov     es:[bx+2], ax
+    popf
+    mov     si, offset msg_pw
+    call    puts
     mov     si, offset msg_hook
     call    puts
     call    put_vecnum
@@ -1112,15 +1151,20 @@ vr_loop:
     mov     bx, [si + vec_tab]
     shl     bx, 1
     shl     bx, 1
+    pushf
+    cli
     mov     ax, [si + vec_tab+6]
     mov     es:[bx+2], ax
     mov     ax, [si + vec_tab+4]
     mov     es:[bx], ax
+    popf
     /* the read-back proof */
     mov     ax, es:[bx]
     mov     [back_o], ax
     mov     ax, es:[bx+2]
     mov     [back_s], ax
+    mov     si, offset msg_pw
+    call    puts
     mov     si, offset msg_vec
     call    puts
     call    put_vecnum
@@ -1153,6 +1197,7 @@ vr_bad:
     call    puts
     inc     byte ptr [run_fail]
 vr_next:
+    call    putnl
     inc     di
     jmp     vr_loop
 vr_done:
@@ -1228,7 +1273,7 @@ print_post:
     call    puts
     pop     eax
     call    puthex32
-    mov     di, offset cap_post
+    mov     di, offset cap_end
     call    print_cap_fields
     ret
 
@@ -1491,6 +1536,18 @@ print_samp:
     call    puts
     mov     ax, [samp_n]
     call    puthex16
+    mov     si, offset msg_n08
+    call    puts
+    mov     ax, [samp_08]
+    call    puthex16
+    mov     si, offset msg_n0a
+    call    puts
+    mov     ax, [samp_0a]
+    call    puthex16
+    mov     si, offset msg_n1c
+    call    puts
+    mov     ax, [samp_1c]
+    call    puthex16
     mov     si, offset msg_viewon
     call    puts
     mov     ax, [pl_view_n]
@@ -1634,19 +1691,23 @@ sw_nop:         .asciz "/NOP"
 vec_tab:
     .word 0x0018, h_i18,   0, 0
     .word 0x001C, h_i1c,   0, 0
+    .word 0x0008, h_i08,   0, 0
+    .word 0x000A, h_i0a,   0, 0
     .word 0x0023, h_iret,  0, 0
     .word 0x0024, h_int24, 0, 0
 
     .equ VT_I18, vec_tab + 4
     .equ VT_I1C, vec_tab + 12
+    .equ VT_I08, vec_tab + 20
+    .equ VT_I0A, vec_tab + 28
 
 /* the ten sampled window offsets, in slot order (slot i is pl_last + i) */
 plane_tab:
     .word PL_0004, PL_0006, PL_0104, PL_0108, PL_0109
     .word PL_010C, PL_0110, PL_0112, PL_0114, PL_0118
 
-msg_begin:      .asciz "PEGCWATCH BEGIN V=1\r\n"
-msg_end:        .asciz "PEGCWATCH END V=1\r\n"
+msg_begin:      .asciz "PEGCWATCH BEGIN V=2\r\n"
+msg_end:        .asciz "PEGCWATCH END V=2\r\n"
 msg_pw:         .asciz "PEGCWATCH "
 lbl_base:       .asciz "BASE"
 lbl_post:       .asciz "POST"
@@ -1687,6 +1748,9 @@ msg_last:       .asciz " LAST="
 msg_nz1:        .asciz " NZ="
 msg_samp:       .asciz "SAMP N="
 msg_viewon:     .asciz " VIEWON="
+msg_n08:        .asciz " N08="
+msg_n0a:        .asciz " N0A="
+msg_n1c:        .asciz " N1C="
 msg_m256t:      .asciz " MODE256T="
 msg_i18n:       .asciz " I18="
 msg_i18kept:    .asciz " I18KEPT="
@@ -1735,9 +1799,10 @@ fcb_blank:     .byte 0
                .fill 11, 1, 0x20
                .fill 4, 1, 0
 
-cap_a:         .space 8
-cap_pre:       .space 8
-cap_post:      .space 8
+cap_a:         .space 8      /* BASE: before any hook */
+cap_end:       .space 8      /* POST: after the child returned and the vectors were restored */
+cap_pre:       .space 8      /* one INT 18h call, before the chain */
+cap_post:      .space 8      /* the same call, after it */
 
 /* the ISR scratch: a hook body is atomic (the gate cleared IF and the body never
  * sets it), so one set cannot be interleaved by a second delivery of the SAME
@@ -1755,6 +1820,9 @@ i18_drop:      .word 0
 i18_rec_drop:  .word 0
 i18_depth:     .word 0
 samp_n:        .word 0
+samp_08:       .word 0
+samp_0a:       .word 0
+samp_1c:       .word 0
 s_6a:          .byte 0
 s_9a0a:        .byte 0
 s_9a0_04:      .byte 0

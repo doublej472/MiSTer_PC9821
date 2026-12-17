@@ -10,9 +10,16 @@ markers. This script turns that raw text into the tables read when
 diffing the Xe10 against src/pc9821/storage/pc9821_ata.sv and its benches.
 
 Sections handled: PORTMAP (registers, legacy bytes, the 0432 bank behaviour),
-REG, TIME (the I/O wait-state class table, converted to x5F ratios and clk_sys),
-IDENTIFY (the 256-word response, key words, geometry), RECAL (the status
-transitions), IRQ (the PIC mask/IRR/ISR and the interrupt count), RESTORE.
+BANKS (which device each bank holds), REG, DRVSEL, TIME (per-port access time:
+absolute ns from the ARTIC column, and the ratio to the WAIT5F row), IDENTIFY
+(the 256-word response, key words, geometry), RECAL (the status transitions),
+DIAG, IRQ (the PIC mask/IRR/ISR, the BSY waits and the interrupt count), RESTORE.
+
+TIME: the ARTIC counter runs at 307200 Hz, so a row's per-access time over its
+control is (artic - base row's artic) / 1024 / 307200 s. The pit column of a
+capture with a `pit_halved = 00` line is raw counts; a capture without that line
+(the binary before it) halved every count on a mode-3 assumption, and its
+channel 0 was not in mode 3, so those pit values are half the counts.
 
 Nothing here talks to hardware; it is a pure text parser.
 """
@@ -27,8 +34,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import markers  # noqa: E402
 
-WAIT_NS = 600
-WAIT_CLK = 30
+ARTIC_HZ = 307200
+TM_N = 1024
 
 STATUS_BITS = [
     ("BSY", 0x80),
@@ -95,6 +102,7 @@ TIME_RE = re.compile(
 def parse_time(lines: list[str]) -> tuple[list[dict], int | None]:
     rows = []
     divisor = None
+    last_base_artic = None
     for line in lines:
         m = re.search(r"PIT channel-0 measured divisor =\s*([0-9A-Fa-f]+)", line)
         if m:
@@ -111,56 +119,78 @@ def parse_time(lines: list[str]) -> tuple[list[dict], int | None]:
                     "pit": int(d["pit"], 16),
                     "base": int(d["base"], 16),
                     "artic": int(d["artic"], 16),
+                    "base_artic": last_base_artic,
                 }
             )
+            if d["mode"] == "B":
+                last_base_artic = int(d["artic"], 16)
     return rows, divisor
 
 
+def time_meta(lines: list[str]) -> dict:
+    """The PIT read-back status line of the current binary (absent from older ones)."""
+    for line in lines:
+        m = re.search(r"PIT ch0 read-back status =\s*([0-9A-Fa-f]{2})\s+pit_halved =\s*([0-9A-Fa-f]{2})",
+                      line)
+        if m:
+            st = int(m.group(1), 16)
+            return {"status": st, "mode": (st >> 1) & 7, "halved": int(m.group(2), 16)}
+    return {}
+
+
 def excess(row: dict) -> int:
-    return max(row["pit"] - row["base"], 0)
+    return row["pit"] - row["base"]
 
 
-def print_time(rows: list[dict], divisor: int | None) -> None:
+def print_time(rows: list[dict], divisor: int | None, meta: dict | None = None) -> None:
     if not rows:
         print("  (no TIME rows)")
         return
+    meta = meta or {}
+    if meta:
+        print(f"  PIT ch0 read-back status = {meta['status']:02X} (mode {meta['mode']});"
+              f" pit {'halved (mode 3)' if meta['halved'] else 'is raw counts'}")
+    else:
+        print("  (no PIT read-back line: this binary halved every pit count on a mode-3"
+              " assumption; read the artic column)")
     if divisor is not None:
-        print(
-            f"  PIT channel-0 divisor = 0x{divisor:04X} "
-            f"(documented 0x6000 = 2.4576 MHz, 0x4E00 = 1.9968 MHz)"
-        )
+        note = ""
+        if not 0x4000 <= divisor <= 0x7000:
+            note = ("  ** OUT OF RANGE for a mode-2/3 reload (documented 0x6000 = 2.4576 MHz,"
+                    " 0x4E00 = 1.9968 MHz): channel 0 is not reloading at the BIOS divisor **")
+        print(f"  PIT channel-0 max count seen = 0x{divisor:04X}{note}")
     wait = next((r for r in rows if r["label"].startswith("WAIT")), None)
     w_ex = excess(wait) if wait else 0
     print(
         f"  {'class':8} {'port':6} {'mode':4} {'pit':>6} {'base':>6} "
-        f"{'excess':>6} {'base_ratio':>10} {'x5F':>6} {'clk_sys':>7} {'ns':>7}"
+        f"{'excess':>6} {'x5F':>6} {'artic':>6} {'ns/acc':>7}"
     )
+    bad = []
     for r in rows:
         ex = excess(r)
-        if r["label"].startswith("BASE"):
-            br = "-"
-        elif r["base"]:
-            br = f"{100.0 * r['pit'] / r['base']:.0f}%"
+        if r["mode"] != "B" and w_ex > 0 and ex > 0:
+            x5f_s = f"{100.0 * ex / w_ex:.0f}"
         else:
-            br = "-"
-        if r["mode"] != "B" and w_ex > 0 and ex:
-            x5f = 100.0 * ex / w_ex
-            clk = WAIT_CLK * ex / w_ex
-            ns = WAIT_NS * ex / w_ex
-            x5f_s, clk_s, ns_s = f"{x5f:.0f}", f"{clk:.1f}", f"{ns:.0f}"
+            x5f_s = "-"
+        if r["mode"] != "B" and r["base_artic"] is not None:
+            ns = (r["artic"] - r["base_artic"]) * 1e9 / TM_N / ARTIC_HZ
+            ns_s = f"{ns:.0f}"
         else:
-            x5f_s = clk_s = ns_s = "-"
+            ns_s = "-"
+        flag = ""
+        if r["mode"] != "B" and ex < 0:
+            flag = "  MALFORMED (pit < base: a torn or wrapped PIT window)"
+            bad.append(r["label"])
         print(
             f"  {r['label']:8} {r['port']:04X}   {r['mode']:4} {r['pit']:6d} "
-            f"{r['base']:6d} {ex:6d} {br:>10} {x5f_s:>6} {clk_s:>7} {ns_s:>7}"
+            f"{r['base']:6d} {ex:6d} {x5f_s:>6} {r['artic']:6d} {ns_s:>7}{flag}"
         )
-    if wait:
-        print(
-            "  Read the row for the port the core's class table names: the "
-            "x5F/clk_sys columns are its ratio to the machine's own\n"
-            "  0x5F wait (documented 600 ns = 30 clk_sys), so clk_sys is the "
-            "number pc9821_iobus.sv's io_access_cycles should return."
-        )
+    print(
+        "  ns/acc is the per-access time over the preceding control row from the ARTIC\n"
+        "  column ((artic - base artic) / 1024 / 307200 Hz, +-3 ns per tick of quantisation);\n"
+        "  x5F is the PIT excess as a percentage of the WAIT5F row's.")
+    if bad:
+        print(f"  MALFORMED rows: {', '.join(bad)}")
 
 
 IDKEY_RE = re.compile(r"IDKEY\s+(.*)$")
@@ -185,10 +215,13 @@ def parse_identify(lines: list[str]) -> dict:
         m = re.search(r"IDENTIFY status before/after =\s*([0-9A-Fa-f]+)\s+([0-9A-Fa-f]+)", line)
         if m:
             status = m.group(1), m.group(2)
-            continue
         m = re.search(r"wait_ok=\s*([0-9A-Fa-f]+)", line)
         if m:
-            wait = int(m.group(1), 16)
+            wait = ("legacy", int(m.group(1), 16))
+            continue
+        m = re.search(r"\bfail=\s*([0-9A-Fa-f]+)", line)
+        if m:
+            wait = ("fail", int(m.group(1), 16))
     return {"keys": keys, "words": words, "status": status, "wait": wait}
 
 
@@ -216,7 +249,17 @@ def print_identify(ident: dict) -> None:
     if ident["status"]:
         print(f"  status before/after = {ident['status'][0]} {ident['status'][1]}")
     if ident["wait"] is not None:
-        print(f"  wait_ok = {ident['wait']} (0 = DRQ/ERR seen, 1 = timeout)")
+        kind, v = ident["wait"]
+        if kind == "fail":
+            why = {0: "DRQ seen", 1: "ERR", 2: "BSY never cleared, or neither DRQ nor ERR"}
+            print(f"  fail = {v} ({why.get(v, '?')})")
+        else:
+            after = int(ident["status"][1], 16) if ident["status"] else None
+            why = "DRQ seen" if v == 0 else (
+                "ERR (the after-status has ERR set)" if after is not None and after & 1
+                else "timeout (the after-status has no ERR)")
+            print(f"  wait_ok = {v}: the label is the failure flag, 0 = DRQ seen, 1 = ERR or"
+                  f" timeout -> {why}")
     if not keys and not words:
         print("  (no IDENTIFY data: the read did not complete - see the status line)")
         return
@@ -301,6 +344,11 @@ def print_recal(rec: dict) -> None:
 def parse_irq(lines: list[str]) -> dict:
     out: dict[str, object] = {}
     for line in lines:
+        m = re.search(r"BSY wait before 064C polls =\s*(\d+) busy =\s*([0-9A-Fa-f]{2}) ; before 0xEC"
+                      r" polls =\s*(\d+) busy =\s*([0-9A-Fa-f]{2})", line)
+        if m:
+            out["waits"] = m.groups()
+            continue
         m = re.search(r"vector 0x11 \(IRQ9\) as found =\s*([0-9A-Fa-f]{4}):([0-9A-Fa-f]{4})", line)
         if m:
             out["vector"] = f"{m.group(1)}:{m.group(2)}"
@@ -326,6 +374,9 @@ def print_irq(irq: dict) -> None:
         print("  (no IRQ section)")
         return
     print(f"  vector 0x11 as found = {irq.get('vector', '?')} (the owner: a DOS driver or the ROM ISR)")
+    if irq.get("vector") == "0000:0000":
+        print("  ** 0000:0000 is no IVT owner: the binary before the ES=0 IVT read took the vector"
+              " from the PSP and never installed its stub, so this section's count is void **")
     found = irq.get("found")
     if found and len(found) == 6:
         m_imr, s_imr, m_irr, m_isr, s_irr, s_isr = found
@@ -351,6 +402,18 @@ def print_irq(irq: dict) -> None:
             print("    slave IRR bit 1 set -> the request is latched but not yet in service.")
         else:
             print("    no slave bit 1 seen: the command raised no IRQ9, or a stub missed it.")
+    waits = irq.get("waits")
+    if waits:
+        p0, b0, p1, b1 = waits
+        print(f"  BSY waits: before the 064C write {p0} polls (busy {b0}),"
+              f" before the command {p1} polls (busy {b1})")
+        if int(b0, 16) or int(b1, 16):
+            print("  ** the device was still BUSY: the IDENTIFY may not have been accepted, so a"
+                  " count of 0 is no answer **")
+    elif "pre_final" in irq and int(irq["pre_final"][0], 16) & 0x80:
+        print(f"  ** pre status {irq['pre_final'][0]} has BSY set and this binary did not wait:"
+              " the select and IDENTIFY went to a busy device, so the row says nothing"
+              " about IRQ9 **")
     if "count" in irq:
         print(
             f"  ISR entries (count) = {irq['count']}, last status = {irq.get('status', '?')}, "
@@ -362,6 +425,79 @@ def print_irq(irq: dict) -> None:
         "  interrupt; a bare prompt with the slave IMR bit 1 set means the resident DOS\n"
         "  driver owns the line, not that the drive is polled."
     )
+
+
+def parse_banks(lines: list[str]) -> tuple[list[tuple], str | None]:
+    rows = []
+    disk = None
+    for line in lines:
+        m = re.search(r"BANK ([0-9A-Fa-f]{2}) DEV=(\w+) st=([0-9A-Fa-f]{2}) ([0-9A-Fa-f]{2})"
+                      r" sig=((?:[0-9A-Fa-f]{2} ?){4})", line)
+        if m:
+            rows.append(m.groups())
+            continue
+        m = re.search(r"DISKBANK = ([0-9A-Fa-f]{2})(.*)$", line)
+        if m:
+            disk = f"{m.group(1)}{m.group(2)}"
+    return rows, disk
+
+
+def section_bank(lines: list[str]) -> str | None:
+    for line in lines:
+        m = re.search(r"^\s*BANK ([0-9A-Fa-f]{2}) DEV=(\w+)\s*$", line)
+        if m:
+            return f"bank {m.group(1)}, {m.group(2)}"
+    return None
+
+
+def print_drvsel(lines: list[str]) -> None:
+    vals = {}
+    for line in lines:
+        for key, pat in (("nop", r"NOP abort status \(074C\) =\s*([0-9A-Fa-f]{2})"),
+                         ("as_found", r"064C as-found =\s*([0-9A-Fa-f]{2})"),
+                         ("err", r"0642 ERROR (?:as-found|before) -> after =\s*([0-9A-Fa-f]{2}) -> ([0-9A-Fa-f]{2})"),
+                         ("st", r"(064E|074C) STATUS (?:as-found|before) -> after =\s*([0-9A-Fa-f]{2}) -> ([0-9A-Fa-f]{2})")):
+            m = re.search(pat, line)
+            if m:
+                vals[key] = m.groups()
+    if "nop" not in vals:
+        print("  (no NOP set-up line: this binary never set a pending ERR, so the rows do not"
+              " test whether the 064C write clears one)")
+    else:
+        print(f"  NOP abort status = {vals['nop'][0]}")
+    if "as_found" in vals:
+        print(f"  064C as found = {vals['as_found'][0]}")
+    if "err" in vals:
+        print(f"  ERROR before -> after the 064C write = {vals['err'][0]} -> {vals['err'][1]}")
+    if "st" in vals:
+        port, a, b = vals["st"]
+        print(f"  {port} STATUS before -> after = {a} -> {b}   "
+              f"({cmd_status(0, a)} -> {cmd_status(0, b)})")
+        if int(a, 16) & 1 and not int(b, 16) & 1:
+            print("  -> the 064C write cleared the pending ERR")
+        elif int(a, 16) & 1:
+            print("  -> the pending ERR survived the 064C write")
+        else:
+            print("  -> no ERR was pending: the row does not answer the question")
+
+
+def print_diag(lines: list[str]) -> None:
+    for line in lines:
+        m = re.search(r"DIAG status before =\s*([0-9A-Fa-f]{2}) ; after 0x90 status =\s*([0-9A-Fa-f]{2})"
+                      r" ; after 0x90 ERROR\(0642\) =\s*([0-9A-Fa-f]{2}) ; odd partners 0641/0643 ="
+                      r"\s*([0-9A-Fa-f]{2}) ([0-9A-Fa-f]{2})", line)
+        if m:
+            st0, st90, err90, o1, o3 = m.groups()
+            print(f"  before = {st0} ({cmd_status(0, st0)})")
+            print(f"  after EXECUTE DEVICE DIAGNOSTIC 0x90: status = {st90} ({cmd_status(0, st90)}),"
+                  f" ERROR = {err90}" + ("  (read while BSY: undefined)" if int(st90, 16) & 0x80 else ""))
+            print(f"  odd partners 0641/0643 = {o1} {o3}")
+        m = re.search(r"after 0x08 status =\s*([0-9A-Fa-f]{2}) ; after 0x08 ERROR\(0642\) =\s*([0-9A-Fa-f]{2})",
+                      line)
+        if m:
+            st08, err08 = m.groups()
+            print(f"  after DEVICE RESET 0x08: status = {st08} ({cmd_status(0, st08)}), ERROR = {err08}"
+                  + ("  (read while BSY: undefined)" if int(st08, 16) & 0x80 else ""))
 
 
 def decode(text: str) -> None:
@@ -398,8 +534,22 @@ def decode(text: str) -> None:
                 "    IDE, and a write with bit 7 set is a NO-OP."
             )
 
+    if "BANKS" in sec:
+        print("\n== BANKS: the device on each 0432 bank ==")
+        rows, disk = parse_banks(sec["BANKS"])
+        for bank, dev, st0, st1, sig in rows:
+            print(f"  bank {bank}: {dev:8} status select/IDENTIFY = {st0}/{st1}  sig = {sig.strip()}")
+        print(f"  DISKBANK = {disk}")
+    else:
+        print("\n(no BANKS section: this binary ran every disk section on bank 01, whichever"
+              " device that bank held)")
+
+    for name in ("REG", "DRVSEL", "TIME", "IDENTIFY", "RECAL", "DIAG", "IRQ"):
+        if name in sec and section_bank(sec[name]):
+            print(f"  {name}: {section_bank(sec[name])}")
+
     if "REG" in sec:
-        print("\n== REG: task file with 0432=01 ==")
+        print("\n== REG: task file with the disk bank selected ==")
         ports = parse_ports(sec["REG"])
         for a in [0x0430, 0x0432, 0x0433, 0x0435, 0x0640, 0x0641, 0x0642, 0x0644,
                   0x0646, 0x0648, 0x064A, 0x064C, 0x064E, 0x0740, 0x0741, 0x0742,
@@ -408,10 +558,14 @@ def decode(text: str) -> None:
                 extra = cmd_status(a, ports[a]) if a in (0x064E, 0x074C) else ""
                 print(f"  {a:04X}={ports[a]}   {extra}".rstrip())
 
+    if "DRVSEL" in sec:
+        print("\n== DRVSEL: does a 064C write clear a pending ERR? ==")
+        print_drvsel(sec["DRVSEL"])
+
     if "TIME" in sec:
-        print("\n== TIME: the I/O wait-state class table ==")
+        print("\n== TIME: the I/O access time per port ==")
         rows, divisor = parse_time(sec["TIME"])
-        print_time(rows, divisor)
+        print_time(rows, divisor, time_meta(sec["TIME"]))
 
     if "IDENTIFY" in sec:
         print("\n== IDENTIFY (0xEC) ==")
@@ -420,6 +574,10 @@ def decode(text: str) -> None:
     if "RECAL" in sec:
         print("\n== RECALIBRATE (0x10) ==")
         print_recal(parse_recal(sec["RECAL"]))
+
+    if "DIAG" in sec:
+        print("\n== DIAG (0x90, 0x08) ==")
+        print_diag(sec["DIAG"])
 
     if "IRQ" in sec:
         print("\n== IRQ ==")

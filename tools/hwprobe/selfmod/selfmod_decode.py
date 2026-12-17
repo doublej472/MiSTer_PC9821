@@ -11,6 +11,9 @@ Each ROW line is `ROW <IMM|REG> A=<aa> R1=<40 chars> R2=<40 chars>`, char k (k =
 result at D = k + 1: O = the old immediate executed (the store into the prefetch window was
 not seen), N = the new one, ? = neither. Expected (selfmod.s header): NP2kai has no prefetch
 queue model, N everywhere; a real i486 does not snoop its queue, O below the prefetched span.
+R1 is the run straight after the routine was written: cache-warm except in the first case of a
+run (every case rewrites the same lines), unless the capture was made with SELFMOD /C, which
+flushes the L1 before it (its header line says "flushed L1"); R2 always runs warm.
 """
 from __future__ import annotations
 
@@ -40,6 +43,11 @@ def shape(s: str) -> str:
     if k is None:
         return 'all O' if set(s) == {'O'} else 'irregular'
     return 'threshold' if s == 'O' * (k - 1) + 'N' * (41 - k) else 'irregular'
+
+
+def r1_mode(text: str) -> str:
+    return 'cold (L1 flushed before run 1)' if 'flushed L1' in text else \
+        'warm (after the rewrite; only the first case cold)'
 
 
 def report(rows: dict) -> list[str]:
@@ -95,6 +103,8 @@ def selftest() -> int:
     allnew = {k: ('N' * 40, 'N' * 40) for k in r}
     check('verdict NP2kai', 'NP2kai' in '\n'.join(report(allnew)))
     check('compare finds rows', len(compare(r, allnew)) == 2)
+    check('R1 warm by default', r1_mode(t).startswith('warm'))
+    check('R1 cold under /C', r1_mode('R1 after the rewrite from a flushed L1 (WBINVD)').startswith('cold'))
     print(f'{"PASS" if not fails else "FAIL"}: selfmod_decode selftest ({fails} failing)')
     return 1 if fails else 0
 
@@ -103,12 +113,16 @@ def main(argv) -> int:
     if argv[1:] == ['--selftest']:
         return selftest()
     if len(argv) == 4 and argv[1] == '--compare':
-        for ln in compare(parse(open(argv[2], encoding='latin-1').read()),
-                          parse(open(argv[3], encoding='latin-1').read())):
+        ta, tb = (open(p, encoding='latin-1').read() for p in argv[2:4])
+        if r1_mode(ta) != r1_mode(tb):
+            print(f'R1 differs in kind: A {r1_mode(ta)}, B {r1_mode(tb)}')
+        for ln in compare(parse(ta), parse(tb)):
             print(ln)
         return 0
     if len(argv) == 2:
-        for ln in report(parse(open(argv[1], encoding='latin-1').read())):
+        text = open(argv[1], encoding='latin-1').read()
+        print('R1: ' + r1_mode(text))
+        for ln in report(parse(text)):
             print(ln)
         return 0
     print(__doc__)

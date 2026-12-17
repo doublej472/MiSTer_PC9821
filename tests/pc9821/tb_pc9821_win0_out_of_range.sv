@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// A window-0 access whose TARGET page is not guest RAM behaves exactly like the direct encoding of that page: past guest_ram_bytes both are open bus with stores discarded, and under sys16m with win0 over 0xF00000-0xF7FFFF both reach the PEGC EVRAM at peg_base. out_of_range used to test cpu_addr (0x80000, inside RAM) instead of the biased d_addr, so the fallthrough emitted raw d_addr and the overlay reached ordinary SDRAM behind the map. FAIL-FIRST: the overlay's store lands in SDRAM and reads back where the direct encoding reads F's, and the two encodings disagree byte for byte over the PEGC window. A window page below 8 is a hole on the real Xe10 (docs/probes/KIT2-XE10-RISKY-461.TXT:5-17, RISKY /461): with 0x0461 = 00, 01, 02, 04 or 06 every window word at 0x80000-0x9FFFC reads FFFFFFFF while the conventional memory the page names keeps its contents, and a store through the window at pages 00 and 01 (the two rows whose marker the capture stored) never reaches that memory, while page 08 is the identity - FAIL-FIRST, the core aliased the conventional memory there.
+// A window-0 access whose TARGET page is not guest RAM behaves exactly like the direct encoding of that page: past guest_ram_bytes both are open bus with stores discarded, and under sys16m with win0 over 0xF00000-0xF7FFFF both reach the PEGC EVRAM at peg_base. out_of_range used to test cpu_addr (0x80000, inside RAM) instead of the biased d_addr, so the fallthrough emitted raw d_addr and the overlay reached ordinary SDRAM behind the map. FAIL-FIRST: the overlay's store lands in SDRAM and reads back where the direct encoding reads F's, and the two encodings disagree byte for byte over the PEGC window. A window page below 8 is a hole on the real Xe10 (docs/probes/KIT2-XE10-RISKY-461.TXT:5-17, RISKY /461): with 0x0461 = 00, 01, 02, 04 or 06 the window words the capture reads (0x80000, 0x80400, 0x90000 and 0x9FFFE; this bench checks one or two of them per page) read FFFF while the conventional memory the page names keeps its contents, and a store through the window at pages 00 and 01 (the two rows whose marker the capture stored) never reaches that memory, while page 08 is the identity - FAIL-FIRST, the core aliased the conventional memory there.
 
 `default_nettype none
 
@@ -270,7 +270,7 @@ module tb_pc9821_win0_out_of_range;
     req(32'h0000_0000, 1'b1, 32'h7002_B625, rd);
     req(32'h0001_0000, 1'b1, 32'h82E8_0001, rd);
     req(32'h0002_0400, 1'b1, 32'hA282_4558, rd);
-    req(32'h0006_FFFC, 1'b1, 32'h0606_0606, rd);
+    req(32'h0007_FFFC, 1'b1, 32'h0606_0606, rd);
     req(32'h0008_0000, 1'b1, 32'h3A41_0808, rd);
     win0_sel = 8'h00;
     req(32'h0008_0000, 1'b0, 32'h0, rd);
@@ -291,10 +291,10 @@ module tb_pc9821_win0_out_of_range;
     chk(rd, 32'hFFFF_FFFF, "R461 02: the window at 0x80400 reads FFFF FFFF");
     win0_sel = 8'h04;
     req(32'h0009_FFFC, 1'b0, 32'h0, rd);
-    chk(rd, 32'hFFFF_FFFF, "R461 04: the window at 0x9FFFC reads FFFF FFFF");
+    chk({rd[31:16], 16'hFFFF}, 32'hFFFF_FFFF, "R461 04: the window word at 0x9FFFE reads FFFF");
     win0_sel = 8'h06;
-    req(32'h0008_FFFC, 1'b0, 32'h0, rd);
-    chk(rd, 32'hFFFF_FFFF, "R461 06: the window at 0x8FFFC reads FFFF FFFF");
+    req(32'h0009_FFFC, 1'b0, 32'h0, rd);
+    chk({rd[31:16], 16'hFFFF}, 32'hFFFF_FFFF, "R461 06: the window word at 0x9FFFE reads FFFF");
     win0_sel = 8'h08;
     req(32'h0000_0000, 1'b0, 32'h0, rd);
     chk(rd, 32'h7002_B625, "R461 00: the page's own memory kept its word (dir)");

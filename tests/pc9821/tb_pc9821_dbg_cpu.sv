@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_DBG_CPU: The CPU debug instrument (pc9821_dbg_cpu) puts out the record format tools/decode_dbglog.py reads, every record whole: the sampler's per-window counters sum to exactly the events driven (the event in the snapshot cycle included) with its flags, PIC and CS:EIP fields and a sequence number that gaps on a skipped sample, and its INTR-high byte counts a window past 2^19 cycles unsaturated; the memory snoop reports every CPU write and every read-response beat inside its window and none outside it (bursts, overlapping reads, a write and a beat in one cycle), and with the queue overrun, the UART stalled and then draining under the flood, the delivered events plus the 0x32 LOST counts equal the events driven (the losses of a LOST record's own start cycle included); the frozen trace fires on the PC, WRITE and RELOAD (zero-then-nonzero) triggers and on the second-stage window only after the first, honours the ARM_S delay and a POST count above 63, and dumps the last 2^TRACE_AW issues oldest first through several ring wraps followed by the trigger record; and a ring too small for the offered load drops whole records, never a part of one.
+// TB_PC9821_DBG_CPU: The CPU debug instrument (pc9821_dbg_cpu) puts out the record format tools/debug/decode_dbglog.py reads, every record whole: the sampler's per-window counters sum to exactly the events driven (the event in the snapshot cycle included) with its flags, PIC and CS:EIP fields and a sequence number that gaps on a skipped sample, and its INTR-high byte counts a window past 2^19 cycles unsaturated; the memory snoop reports every CPU write and every read-response beat inside its window and none outside it (bursts, overlapping reads, a write and a beat in one cycle), and with the queue overrun, the UART stalled and then draining under the flood, the delivered events plus the 0x32 LOST counts equal the events driven (the losses of a LOST record's own start cycle included); the frozen trace fires on the PC, WRITE and RELOAD (zero-then-nonzero) triggers and on the second-stage window only after the first, honours the ARM_S delay and a POST count above 63, and dumps the last 2^TRACE_AW issues oldest first through several ring wraps followed by the trigger record; and a ring too small for the offered load drops whole records, never a part of one.
 
 `default_nettype none
 
@@ -19,8 +19,7 @@ module tb_pc9821_dbg_cpu;
   reg vsync_irq = 1'b0, io_wr = 1'b0, io_rd = 1'b0;
   reg [15:0] io_addr = 16'h0;
   reg [7:0] imr = 8'h5A, irr = 8'h3C, isr = 8'h81, s_imr = 8'hE7, s_isr = 8'h18;
-  reg ata_block_read = 1'b0, gate_read = 1'b0;
-  reg [31:0] gate_addr = 32'h0;
+  reg ata_block_read = 1'b0, ud_gate = 1'b0;
   reg issue = 1'b0;
   reg [31:0] issue_eip = 32'h0;
   reg m_valid = 1'b0, m_ready = 1'b0, m_write = 1'b0, m_line = 1'b0, m_resp_valid = 1'b0;
@@ -40,7 +39,7 @@ module tb_pc9821_dbg_cpu;
     ua (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
-        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .gate_read(gate_read), .gate_addr(gate_addr),
+        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
         .issue(issue), .issue_eip(issue_eip),
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
@@ -50,7 +49,7 @@ module tb_pc9821_dbg_cpu;
     ub (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
-        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .gate_read(gate_read), .gate_addr(gate_addr),
+        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
         .issue(issue), .issue_eip(issue_eip),
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
@@ -60,7 +59,7 @@ module tb_pc9821_dbg_cpu;
     uc (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
-        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .gate_read(gate_read), .gate_addr(gate_addr),
+        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
         .issue(issue), .issue_eip(issue_eip),
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
@@ -70,7 +69,7 @@ module tb_pc9821_dbg_cpu;
     ud (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
-        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .gate_read(gate_read), .gate_addr(gate_addr),
+        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
         .issue(issue), .issue_eip(issue_eip),
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
@@ -79,7 +78,7 @@ module tb_pc9821_dbg_cpu;
     ue (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
-        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .gate_read(gate_read), .gate_addr(gate_addr),
+        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
         .issue(issue), .issue_eip(issue_eip),
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
@@ -88,7 +87,7 @@ module tb_pc9821_dbg_cpu;
     uf (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
-        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .gate_read(gate_read), .gate_addr(gate_addr),
+        .s_imr(s_imr), .s_isr(s_isr), .ata_block_read(ata_block_read), .ud_gate(ud_gate),
         .issue(issue), .issue_eip(issue_eip),
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
@@ -158,7 +157,7 @@ module tb_pc9821_dbg_cpu;
   task automatic idle_bus();
     begin
       m_valid = 1'b0; m_ready = 1'b0; m_write = 1'b0; m_resp_valid = 1'b0; issue = 1'b0;
-      inta_ready = 1'b0; vsync_irq = 1'b0; io_wr = 1'b0; io_rd = 1'b0; ata_block_read = 1'b0; gate_read = 1'b0;
+      inta_ready = 1'b0; vsync_irq = 1'b0; io_wr = 1'b0; io_rd = 1'b0; ata_block_read = 1'b0; ud_gate = 1'b0;
     end
   endtask
   task automatic tick(input integer n);
@@ -277,9 +276,8 @@ module tb_pc9821_dbg_cpu;
         13: begin ata_block_read = 1'b1; sum[9] = sum[9] + 1; end
         14: begin io_rd = 1'b1; io_addr = 16'h00A0; sum[10] = sum[10] + 1; end
         15: begin io_rd = 1'b1; io_addr = 16'h00A2; end
-        16: begin gate_read = 1'b1; gate_addr = 32'h0000_0030 + 32'h1000 * (rnd() % 4); sum[11] = sum[11] + 1; end
-        17: begin gate_read = 1'b1; gate_addr = 32'h0000_0018; sum[11] = sum[11] + 1; end
-        18: begin gate_read = 1'b1; gate_addr = 32'h0000_0040; end
+        16: begin ud_gate = 1'b1; sum[11] = sum[11] + 1; end
+        17: begin ud_gate = 1'b1; sum[11] = sum[11] + 1; end
         default: ;
       endcase
     end

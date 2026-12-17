@@ -1,6 +1,6 @@
 @ECHO OFF
 REM PCMVOL: the PC-9801-86 PCM volume register 0xA466, measured from the
-REM line out (todo item 298). Writes PCMVOL.TXT here.
+REM line out (todo/audio/adpcmb-cpu-fed.md). Writes PCMVOL.TXT here.
 REM Recorder already running on the LINE OUT, level already set (README.TXT).
 REM About 2 minutes 15 seconds of sound: 94 segments of 1.4 s each.
 REM The first sound is a 2756 Hz tone (SEG 00, the start marker).

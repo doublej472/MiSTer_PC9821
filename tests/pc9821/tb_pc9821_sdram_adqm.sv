@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SDRAM_ADQM: with ADQM=1 (the MiSTer 128MB XSDS wiring: the chips' DQML/DQMH are tied to A11/A12) a partial store is ONE masked WRITE that changes exactly the enabled bytes and leaves the disabled bytes at their stored value for EVERY byte-enable pattern - no read-modify-write - and the mask on A[12:11] does not alias a row whose own A11/A12 differ, so masked stores and the DQM-less RMW path produce byte-identical memory. EVERY CYCLE the ADQM DUT's SDRAM_DQM pins equal its SDRAM_A[12:11], the wiring they had before the DQM twin register (sdram.v dqm_a, dtm-cure), so the twin is pin-identical to it.
+// TB_PC9821_SDRAM_ADQM: with ADQM=1 (the MiSTer 128MB XSDS wiring: the chips' DQML/DQMH are tied to A11/A12) a partial store is ONE masked write session - one ACT and the x16 chip's two half WRITEs, the mask riding A[12:11], counted on the pins - that changes exactly the enabled bytes and leaves the disabled bytes at their stored value for EVERY byte-enable pattern - no read-modify-write - and the mask on A[12:11] does not alias a row whose own A11/A12 differ, so masked stores and the DQM-less RMW path produce byte-identical memory. EVERY CYCLE the ADQM DUT's SDRAM_DQM pins equal its SDRAM_A[12:11], the wiring they had before the DQM twin register (sdram.v dqm_a, dtm-cure), so the twin is pin-identical to it.
 
 module tb_pc9821_sdram_adqm;
   localparam integer FREQ = 50_000_000;
@@ -114,6 +114,14 @@ module tb_pc9821_sdram_adqm;
     end
   end
 
+  // Commands on the ADQM DUT's pins (nCS, nRAS, nCAS, nWE): ACT 0011, READ 0101, WRITE 0100.
+  integer n_rd = 0, n_wr = 0, n_act = 0;
+  always @(posedge clk) begin
+    if (!nCS && !nRAS &&  nCAS &&  nWE) n_act = n_act + 1;
+    if (!nCS &&  nRAS && !nCAS &&  nWE) n_rd = n_rd + 1;
+    if (!nCS &&  nRAS && !nCAS && !nWE) n_wr = n_wr + 1;
+  end
+
   task automatic do_write(input [26:0] a, input [31:0] d, input [3:0] be);
     integer g;
     begin
@@ -185,7 +193,7 @@ module tb_pc9821_sdram_adqm;
     end
   endfunction
 
-  integer k, b;
+  integer k, b, rd0, wr0c, act0;
   reg [3:0]  bes [1:15];
   reg [26:0] base;
   reg [31:0] orig, nw, got, got_r, exp;
@@ -208,7 +216,13 @@ module tb_pc9821_sdram_adqm;
       orig = 32'hAABB_CCDD;
       nw   = 32'h1122_3344;
       do_write(base + k, orig, 4'hF);
+      rd0 = n_rd; wr0c = n_wr; act0 = n_act;
       do_write(base + k, nw, bes[k]);
+      if (n_rd != rd0 || n_wr - wr0c != 2 || n_act - act0 != 1) begin
+        $display("     be=%b: the store issued %0d ACT, %0d READ and %0d WRITE commands, want 1, 0 and 2 (the x16 chip's two halves)",
+                 bes[k], n_act - act0, n_rd - rd0, n_wr - wr0c);
+        fail("a masked store was not one row's two half WRITEs with no READ");
+      end
       read_word(base + k, got);
       do_write_r(base + k, orig, 4'hF);
       do_write_r(base + k, nw, bes[k]);

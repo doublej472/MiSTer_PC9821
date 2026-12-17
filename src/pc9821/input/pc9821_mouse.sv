@@ -4,7 +4,7 @@
 // Buttons L bit 7, R bit 5, active low (mousemng.h:2-5); middle on bit 6 from MAME pc9801.cpp:1545-1552, NP2kai forces bit 6 high (mouseif.c:235).
 // A four-read clamp guard follows each latch (mouseif.c:253-266); slowmous and the calc_mousexy pacing (mouseif.c:64-129) are not modelled.
 // Period (realclock / 120) << timing (mouseif.c:344-348), MAME pc9801.cpp:1663-1668; INT# is Port C bit 4, active low (pc9801.cpp:1558-1560).
-// Strap nibble: mouseif_i7fdd (mouseif.c:296-303) derives it from pccore.dipsw[] (io/dipsw.c:105-111); power-up image docs/probes/PORTS.TXT:258 gives 0xF8; qemu pc98-mouse.c:274-291 agrees on 0x08. No 0x7FDD capture exists.
+// Strap nibble: mouseif_i7fdd (mouseif.c:296-303) derives it from pccore.dipsw[] (io/dipsw.c:105-111); power-up image docs/probes/PORTS.TXT:258 gives 0xF8; qemu pc98-mouse.c:274-291 agrees on 0x08; the Xe10 reads 0x7FDD = 18 as found (docs/probes/KIT1-XE10-CFG0.TXT:23 `PORT 7FDD=18 18`).
 // Port B read with B as input answers 0x40: mouseif_i7fdb (mouseif.c:279-287), the ITF's BANK4@0xF824E test.
 // A mode write resets the Port C latch to 0: mouseif_o7fdf (mouseif.c:197-216), qemu pc98_mouse_ctrl_write.
 

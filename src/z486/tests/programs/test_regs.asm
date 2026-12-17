@@ -55,7 +55,7 @@ start:
     mov dword [0x26100], 0xabcd1234
     mov dword [0x24100], 0x11111111
     invlpg [0x24000]                   ; no duplicate tag in the TLB
-    mov eax, 0x00026c18                ; PA 0x26000, PCD, PWT, PL, REP=2
+    mov eax, 0x00026c18                ; PA 0x26000, PCD, PWT, PL, REP=2 (way 0 of 2)
     mov tr7, eax
     mov eax, 0x00024d40                ; linear 0x24000, V, D, U, W, C=0
     mov tr6, eax
@@ -65,8 +65,13 @@ start:
     mov tr6, eax
     mov ecx, tr7
     mov edx, ecx
+    ; REP reads back the way the entry went to. The i486 TLB is 8 sets x 4
+    ; ways (Intel486 PRM 10.3); z486's is 32 sets x 2 ways (upstream 32b47c6),
+    ; so TR7.REP=2 places the entry in way REP[0]=0 and reads back 0. The
+    ; Pentium removed MOV TRn (#UD), so no software that also runs there
+    ; depends on the 486's REP values.
     and edx, 0xfffffc1c
-    EXPECT edx, 0x00026c18, 8          ; PFN, PCD, PWT, PL, REP=2
+    EXPECT edx, 0x00026c10, 8          ; PFN, PCD, PWT, PL, REP=0
     mov ecx, tr6
     and ecx, 0x00000fe0
     EXPECT ecx, 0x00000d40, 9          ; V, D, U, W reported as pairs

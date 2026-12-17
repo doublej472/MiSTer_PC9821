@@ -5,7 +5,9 @@
 
 `default_nettype none
 
-module pc9821_grcg (
+module pc9821_grcg #(
+    parameter integer SYS_CLOCK_HZ = 50_000_000
+) (
     input wire clk,
     input wire reset,
 
@@ -19,7 +21,7 @@ module pc9821_grcg (
     output wire expand_gate,
     output wire expand_gate_nx,
 
-    // NP2kai sends a read in mode 0x80 to memtcr0/1_rd* and one in 0xC0 (RMW) to the plain path.
+    // NP2kai sends a read in mode 0x80 to memtcr0/1_rd* and one in 0xC0 (RMW) to the plain path; the rule is at the assign.
     output wire tcr_gate,
 
     // The GRCG route the share presents with the access: mode[7] for a CPU access, the route a GDC
@@ -49,6 +51,7 @@ module pc9821_grcg (
     output wire [31:0] cl_tile,
     output wire        cl_rmw,
     output wire        cl_cap,
+    output wire        cl_arm,
     output wire        cl_cap_rmw,
     output wire  [3:0] cl_hold_be,
     output wire        cl_hold_rmw,
@@ -93,7 +96,9 @@ module pc9821_grcg (
   assign expand_gate = mode[7];
   assign expand_gate_nx = reset ? 1'b0
                         : ((port_we && (port_addr == 8'h7C)) ? port_din[7] : mode[7]);
-  assign tcr_gate    = mode[7] & ~mode[6];
+  // A read under 0x7C = F0 compares on the Xe10: docs/probes/XAUTO2-XE10-GDCM.TXT:45 `X GDCM TCR m=F0 b=60`
+  // (m=80 reads 60, :40); NP2kai sends a 0xC0 read to the plain path (i386c/cpumem.c:495), and no capture has C0.
+  assign tcr_gate    = mode[7] & (~mode[6] | mode[5] | mode[4]);
 
   localparam [3:0] G_IDLE  = 4'd0,
                    G_STW   = 4'd2,
@@ -161,7 +166,10 @@ module pc9821_grcg (
   wire   resp_held      = rd_hold && !wr_q;
   assign cpu_ready      = store_ready_q || ((gstate == G_RESP) && !resp_held);
 
-  wire cap_store = store_accept;
+  // docs/dev/trade-candidates.md T28: at a clk_sys of 80 MHz or more a store is presented from its latched form.
+  localparam integer PRESENT_REG = (SYS_CLOCK_HZ >= 80_000_000) ? 1 : 0;
+  wire cap_store = (PRESENT_REG == 0) && store_accept;
+  assign cl_arm  = store_accept;
   assign cl_tile = cap_store ? tile_w : cl_wdata2_r[31:0];
   assign cl_cap_burst  = tdw_burst;
   assign cl_cap_pair_high = pair_high;
@@ -178,7 +186,7 @@ module pc9821_grcg (
   assign cl_hold_wdata  = cl_wdata_r;
   assign cl_hold_wdata2 = cl_wdata2_r;
   assign cl_valid  = cap_store | cl_hold_valid;
-  wire cl_valid_set = cap_store |
+  wire cl_valid_set = store_accept |
                       ((gstate == G_TDW) && cl_done && !tdw_p1 && p_both_q) |
                       (gstate == G_TB);
   wire cl_valid_clear = cl_valid && cl_ready;

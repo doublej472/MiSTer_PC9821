@@ -24,4 +24,5 @@ package pc9821_ports_pkg;
   localparam int HX_0E0F = 91, HX_0EE0 = 92, HX_0FAA = 93, HX_0FAB = 94, HX_0FAC = 95, HX_18F0 = 96, HX_18F1 = 97, HX_18F2 = 98;
   localparam int HX_18F3 = 99, HX_1E8E = 100, HX_7FD9 = 101, HX_7FDB = 102, HX_7FDD = 103, HX_7FDF = 104, HX_9892 = 105, HX_9894 = 106;
   localparam int HX_98D7 = 107, HX_A460 = 108, HX_BFDB = 109;
+  localparam int HX_0411 = 110, HX_0413 = 111, HX_045F = 112, HX_0B00 = 113, HX_0B01 = 114, HX_0B02 = 115;
 endpackage

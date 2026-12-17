@@ -1,13 +1,19 @@
 /* sec_k1.inc - /K1I /K1S /K1C: CPU, string and cache timing (XE10K.COM only).
  *
  * /K1I: the clock (NOP, a dependent ADD, a register MOV: one clock each on the i486, Intel486
- * Processor Family Programmer's Reference Manual, Appendix E) and the instruction groups the
+ * Processor Family Programmer's Reference Manual, Appendix E; in this .code16 binary `add eax,
+ * ebx` and `mov eax, ebx` carry the 0x66 operand-size prefix, one clock more, and read two
+ * clocks on the Xe10, docs/probes/XAUTO2-XE10-K1I.TXT K1ADDD K1MOVRR against K1NOP, as does
+ * every 32-bit-operand row: only NOP gives the clock) and the instruction groups the
  * /CPU rows do not time. Operand-dependent forms run at a small and a large operand: the
  * operands are reloaded by the shell step, so the control carries the reload.
  * /K1S: REP string instructions at counts 1-256, byte and dword, odd destination and DF=1.
  * /K1C: dependent far-pointer chases over the RAM buffer by working-set size (stride 16),
  * by stride over 64 KiB, and by ways (entries 4 KiB and 8 KiB apart); a store sweep; and the
- * 1 KiB chase with CR0.CD set (uncached reads), CR0 put back after.
+ * 1 KiB chase with CR0.CD set (uncached reads), CR0 put back after. A chase figure is the time
+ * of one `les` hop (the instruction and its ES prefix with the load), not a bare latency, and
+ * CR0.CD also makes the unrolled body's code fetches uncached, which the control (the shell
+ * without the `les` bytes) does not remove: the uncached figure carries that fetch.
  * Every row touches only the program's own memory and the RAM buffer; no port is written.
  */
 

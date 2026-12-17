@@ -10,13 +10,15 @@ benchmark. It prints one line per timed case:
     GFX2 <TAG> UNITS=<n> ARTIC=<ticks> CLK50=<total> PER=<per-unit>
 
 where UNITS is the case's own count, ARTIC is the raw 24-bit counter delta at the
-documented 307200 Hz, CLK50 = ARTIC * 50000000 / 307200 (clk_sys at the core's
-50 MHz), and PER = CLK50 * 1000 / UNITS (MILLI-clk_sys per unit).
+documented 307200 Hz, CLK50 = ARTIC * 50000000 / 307200 (cycles of a 50 MHz
+clock), and PER = CLK50 * 1000 / UNITS (milli-cycles per unit).
 
 TIME BASE. ARTIC ticks are converted BOTH ways with the device clocks and no
 run-local scale (the /TIME ladder's lesson): absolute ns = ticks * 3255.208 (307200 Hz,
-machine-confirmed by a raster check on the machine), and clk_sys at 50 MHz
-for diffing against the core's own benchmarks. The printed CLK50/PER fields are
+machine-confirmed by a raster check on the machine), and 50 MHz cycles, the clock
+tb_pc9821_gfx_scene runs at (`CYCLE_NS = 20`), for diffing against that bench. The
+core's own clk_sys is not 50 MHz (tools/hwprobe/hwtime.py CLK_SYS_HZ_BASE); compare
+with a core build in ns. The printed CLK50/PER fields are
 recomputed from ARTIC here and flagged if they disagree (integer rounding).
 
 CONTROLS. CTRLPW / CTRLGC / CTRLCP are loop-shell control rows (the ioprobe
@@ -28,8 +30,13 @@ benches' fail-first constants need (tb_pc9821_gvram_latency, tb_pc9821_egc_xe10_
     PW4RW    net = (PW4RW - CTRLPW) / 128     ns per access (32 per RMW word)
     PLANE_COPY net = (PLANE_COPY - CTRLCP) / 32   ns per access (16 pairs)
 
-PW1-PW4 net approximately with CTRLPW (the same shell per plane); the EGC and
-text rows are gross-only (their shells have no matched control).
+PW1-PW4 are gross-only: CTRLPW is PW4RW's pw_rw=1 shell, and PW1-PW4 run the
+pw_rw=0 arm, so the Xe10's PW4 reads below CTRLPW (docs/probes/GFX2.TXT). The EGC
+and text rows are gross-only too (their shells have no matched control).
+
+EGC3100 - EGC3100SP is the page-switch PATH: two `out 0xA6` plus two calls of
+egc_page_set and the stores that set its page byte, not the port's I/O class
+(XE10T's W8_00A6 row is the port cost).
 
 The table beside the CORE's own benchmark numbers (tools/bench.py gfx_scene at
 the tip named in CORE_GFX_SCENE_SRC; the decoder prints that provenance and its
@@ -73,10 +80,10 @@ def core_per_unit(name: str) -> float:
 
 
 META = {
-    "PW1": ("1-plane window write", "sprite", 16, None, "CTRLPW"),
-    "PW2": ("2-plane window write", "sprite", 32, None, "CTRLPW"),
-    "PW3": ("3-plane window write", "sprite", 48, None, "CTRLPW"),
-    "PW4": ("4-plane window write", "sprite", 64, None, "CTRLPW"),
+    "PW1": ("1-plane window write", "sprite", 16, None, None),
+    "PW2": ("2-plane window write", "sprite", 32, None, None),
+    "PW3": ("3-plane window write", "sprite", 48, None, None),
+    "PW4": ("4-plane window write", "sprite", 64, None, None),
     "PW4RW": ("4-plane read-modify-write", "sprite", 128, "gfx_scene A", "CTRLPW"),
     "CTRLPW": ("PW4RW loop shell, accesses replaced (control)", "sprite", 128,
                None, None),
@@ -195,15 +202,16 @@ def main() -> int:
         pc, pc_how = net_ns(by, "PLANE_COPY", 32)
         print(f"    PLANE_COPY per access = {pc:.1f} ns; per word moved = "
               f"{pc * 2:.1f} ns   [{pc_how} / 32 accs]")
-        print("    PW1-PW4 net approximately with CTRLPW (same shell per plane);"
+        print("    PW1-PW4 are gross-only (CTRLPW is PW4RW's pw_rw=1 shell, not theirs);"
               "\n    the EGC and text rows are gross-only (no matched control).")
 
         if "EGC3100" in by and "EGC3100SP" in by:
             a = by["EGC3100"][4] / 1000.0
             b = by["EGC3100SP"][4] / 1000.0
             print()
-            print(f"  0xA6 page-switch cost = EGC3100 - EGC3100SP = "
-                  f"{a - b:+.3f} clk_sys/sprite")
+            print(f"  page-switch path (2 x out 0xA6 + 2 egc_page_set call shells) = "
+                  f"EGC3100 - EGC3100SP = {a - b:+.3f} clk50/sprite"
+                  f"\n    (not the port's I/O class: XE10T W8_00A6 is the port cost)")
         if "PW4RW" in by and "PW4" in by:
             rw = by["PW4RW"][4] / 1000.0
             w = by["PW4"][4] / 1000.0

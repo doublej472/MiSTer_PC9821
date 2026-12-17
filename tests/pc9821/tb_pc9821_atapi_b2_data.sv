@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_ATAPI_B2_DATA: with the CD on the selected bank in a data phase, setting 0x0432 bit 2 (05) leaves the data port 0x0640/0x0641 with the CD, as the hard-disk bank's data port is left with its drive (pc9821_ata's bit-2 echo covers the task file 0x0642-0x064E only; todo item 27, docs/probes/KIT2-XE10-IDE2.TXT:8): an IDENTIFY PACKET DEVICE read with 05 written after its first word returns the same 256 words as one read wholly at 01, every data-port read is answered by the CD (io_own), and the drive leaves DRQ only after its last word, while the task file in that state is still handed to the bit-2 echo - FAIL-FIRST, the CD gave up the data port in the bit-2 state while still advancing its buffer pointer on the read, so the guest read FF FF and the CD consumed the word.
+// TB_PC9821_ATAPI_B2_DATA: with the CD on the selected bank in a data phase, setting 0x0432 bit 2 (05) leaves the data port 0x0640/0x0641 with the CD, as the hard-disk bank's data port is left with its drive (pc9821_ata's bit-2 echo covers the task file 0x0642-0x064E only; todo/storage/ide-bank-select.md, docs/probes/KIT2-XE10-IDE2.TXT:8): an IDENTIFY PACKET DEVICE read with 05 written after its first word returns the same 256 words as one read wholly at 01, every data-port read is answered by the CD (io_own), and the drive leaves DRQ only after its last word, while the task file in that state is still handed to the bit-2 echo - FAIL-FIRST, the CD gave up the data port in the bit-2 state while still advancing its buffer pointer on the read, so the guest read FF FF and the CD consumed the word.
 
 module tb_pc9821_atapi_b2_data;
   reg clk = 0;

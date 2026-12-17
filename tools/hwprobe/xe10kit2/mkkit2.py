@@ -4,6 +4,9 @@
     mkkit2.py --base BASE.img --out KIT.img --xe10u XE10U.COM --games GAMEDIR [--kitdir DIR]
               [--xe10t XE10T.COM]
 
+--kitdir (default: kit/ beside KIT.img) is deleted and rebuilt; a non-empty directory without the
+kit's MENU.TXT is refused.
+
 BASE.img is kit 1's raw CF image (tools/hwprobe/xe10kit1/mkkit1.py: the Xe10 IDE BIOS layout,
 8 heads x 17 sectors, the DOS partition at byte 69632, the user's own NEC MS-DOS 6.20). The
 image holds NEC's DOS and the games, so it is NEVER committed; this script and the batch texts
@@ -97,7 +100,7 @@ STEPS = [
      'the BDA as the cold boot left it (drives empty); the speed reference wants a fresh boot'),
     ('XE10U /OPNA4 (silent), RSTDTR (IDTR/GDTR after a CPU reset)', 'PLN',
      'XE10U /OPNA4 /O OPNA4.TXT\n' + check(CFG, 'OPNA4.TXT') + run('RSTDTR', 'RSTDTR.TXT', 'END:RSTDTR'), SOFT,
-     'first-touch OPNA state; leaves timers set; RSTDTR makes a CPU-only reset (item 53)'),
+     'first-touch OPNA state; leaves timers set; RSTDTR makes a CPU-only reset (todo/owner-decisions/z486-reset-state.md)'),
     ('XE10U /AUDIT2, XE10CFG /CG (CG rows for the video lane), SELFMOD /2 (trade T83)', 'PLN',
      'XE10U /AUDIT2 /O AUDIT2.TXT\n' + check(CFG, 'AUDIT2.TXT') + run('XE10CFG /CG', 'CG2.TXT', 'XE10CFG DONE')
      + run('SELFMOD /2', 'SM2.TXT', 'END:SELFMOD'),
@@ -117,16 +120,16 @@ STEPS = [
     ('GAME 3: Metajo SP', 'XMS',
      game('Metajo SP (intro, R-FORCE logo, then?)', 'Look for: what follows the R-FORCE logo.',
           'CD \\METAJO\nMTJ\n', ' /N'), GAME, 'its own CONFIG (HIMEM)'),
-    ('XE10CFG /IDE2: the IDE bank select states and CHECK POWER MODE (item 27)', 'PLN',
+    ('XE10CFG /IDE2: the IDE bank select states and CHECK POWER MODE (todo/storage/ide-bank-select.md)', 'PLN',
      banner('STOP FILMING.') + run('XE10CFG /IDE2', 'IDE2.TXT', 'XE10CFG DONE'), SOFT,
      'moves the IDE bank select the CF sits behind (restored in every row)'),
-    ('RISKY 1: 0x989x write/read (item 35)', 'PLN',
+    ('RISKY 1: 0x989x write/read (todo/capture-pending/port-989x-latch.md)', 'PLN',
      'RISKY /989 /O R989.TXT\n' + check('END:RISKY', 'R989.TXT'), POWER, 'unknown ports written'),
-    ('RISKY 2: the 0x0461 window page 0 (item 97)', 'PLN',
+    ('RISKY 2: the 0x0461 window page 0 (todo/capture-pending/port-0461-window.md)', 'PLN',
      'RISKY /461 /O R461.TXT\n' + check('END:RISKY', 'R461.TXT'), POWER, 'moves a memory window under DOS'),
-    ('RISKY 3: 0x043B bit 2, the 15-16 MiB space (item 98)', 'PLN',
+    ('RISKY 3: 0x043B bit 2, the 15-16 MiB space (todo/reverification/port-043b-bit3.md)', 'PLN',
      'RISKY /43B /O R43B.TXT\n' + check('END:RISKY', 'R43B.TXT'), POWER, 'moves memory above 1 MiB'),
-    ('RISKY 4: 0x043F write/read sweep (item 28)', 'PLN',
+    ('RISKY 4: 0x043F write/read sweep (todo/capture-pending/port-043f-readback.md)', 'PLN',
      'RISKY /43F /O R43F.TXT\n' + check('END:RISKY 43F', 'R43F.TXT'), POWER, 'moves the EMS page register, 256 values'),
     ('RISKY 4b: the 0x043F sweep resumed past a hang (only if step 4 did not finish)', 'PLN',
      'FIND "END:RISKY 43F" R43F.TXT > NUL\nIF NOT ERRORLEVEL 1 GOTO SKIP\n'
@@ -182,7 +185,7 @@ def batches() -> dict:
     b['WAIT5.BAT'] = WAIT5
     for tag, text in CONFIGS.items():
         b[f'CFG_{tag}.SYS'] = text
-    b['OPTFD.BAT'] = ('@ECHO OFF\nREM optional: booted with the kit-1 floppy in drive 1 (item 59)\nCD \\KIT2\n'
+    b['OPTFD.BAT'] = ('@ECHO OFF\nREM optional: booted with the kit-1 floppy in drive 1 (todo/storage/fdc-empty-drive.md)\nCD \\KIT2\n'
                       + run('XE10CFG /FD', 'FD1.TXT', 'XE10CFG DONE') + 'ECHO Done. Leave the floppy in; go on with the 640K pass.\n')
     b['OPT640.BAT'] = ('@ECHO OFF\nREM optional: AFTER SETUP floppy mode = 640K, kit-1 floppy at hand\nCD \\KIT2\n'
                        'ECHO   *** PUT THE KIT-1 FLOPPY INTO DRIVE 1, then press a key ***\nPAUSE\n'
@@ -366,6 +369,10 @@ def main() -> int:
     a = ap.parse_args()
     out = os.path.abspath(a.out)
     kitdir = os.path.abspath(a.kitdir or os.path.join(os.path.dirname(out), 'kit'))
+    # the kit directory is rebuilt from nothing: refuse to wipe one this script did not make
+    if os.path.isdir(kitdir) and os.listdir(kitdir) and not os.path.isfile(os.path.join(kitdir, 'MENU.TXT')):
+        print(f'mkkit2: {kitdir} is not empty and holds no MENU.TXT (not a kit directory): not wiped')
+        return 2
     shutil.rmtree(kitdir, ignore_errors=True)
     k2 = os.path.join(kitdir, 'KIT2')
     os.makedirs(k2)

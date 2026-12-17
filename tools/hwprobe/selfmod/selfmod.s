@@ -1,6 +1,9 @@
 /* selfmod.s - a store into the prefetch window: which immediate executes? (trade T83)
  *
  *   SELFMOD > SELFMOD.TXT        (or RUNSM.BAT)
+ *   SELFMOD /C > SMC.TXT         run 1 of every case from a flushed L1 (WBINVD after the
+ *                                routine is written; plain DOS only: it refuses under V86 mode);
+ *                                combines with /2 (SELFMOD /2C)
  *   SELFMOD /2 > SM2.TXT         kit 2: the other store forms (the cpu-xe10 lane's rows):
  *        A2D  A2 disp16          mov [disp16],al          (disp only, 3 bytes)
  *        BI8  C6 07 imm8         mov byte [bx],imm8       (imm only, 3 bytes)
@@ -30,7 +33,10 @@
  * interrupts off through `call` (a jump: the queue starts empty at the routine), and AL says
  * which immediate executed: 11 = OLD (the store was not seen), 22 = NEW. Each case runs twice:
  * run 1 straight after the routine was written, run 2 after the immediate was put back to 11
- * by a store from outside the routine (the routine is then warm in the cache).
+ * by a store from outside the routine (the routine is then warm in the cache). Run 1 is warm
+ * too except in the first case of a run: every case rewrites the same BUF lines, which the
+ * previous case's run left in the L1 (a write-through L1 that does not allocate on a store
+ * updates them in place). /C flushes the L1 before run 1, so R1 is cold and R2 warm.
  *
  * OUTPUT
  *   BEGIN:SELFMOD
@@ -66,25 +72,47 @@ _start:
     /* any argument containing '2' selects the kit-2 forms (2..8) */
     mov     byte ptr [form], 0
     mov     byte ptr [flast], 2
+    mov     byte ptr [cold], 0
     mov     si, 0x81
     mov     cl, [0x80]
     xor     ch, ch
     jcxz    9f
 8:  lodsb
     cmp     al, '2'
-    jne     7f
+    jne     6f
     mov     byte ptr [form], 2
     mov     byte ptr [flast], 9
+6:  and     al, 0xDF
+    cmp     al, 'C'
+    jne     7f
+    mov     byte ptr [cold], 1
 7:  loop    8b
-9:  mov     dx, offset s_begin
+9:  cmp     byte ptr [cold], 0
+    je      3f
+    smsw    ax                  /* WBINVD faults in virtual 8086 mode (EMM386) */
+    test    al, 1
+    jz      3f
+    mov     dx, offset s_v86
     call    puts
+    mov     ax, 0x4C01
+    int     0x21
+3:  mov     dx, offset s_begin
+    call    puts
+    mov     dx, offset s_warm
+    cmp     byte ptr [cold], 0
+    je      4f
+    mov     dx, offset s_cold
+4:  call    puts
 f_loop:
     mov     byte ptr [algn], 0
 a_loop:
     mov     byte ptr [dist], 1
 d_loop:
     call    gen
-    call    run
+    cmp     byte ptr [cold], 0
+    je      1f
+    wbinvd
+1:  call    run
     mov     bl, [dist]
     xor     bh, bh
     mov     [r1 - 1 + bx], al
@@ -290,7 +318,10 @@ puthex8:
     ret
 
 s_begin:    .ascii "BEGIN:SELFMOD\r\n"
-            .ascii "SELFMOD v1: a store D bytes ahead (D=1..40) into a mov al,imm8; O = old immediate ran, N = new; R1 fresh, R2 warm\r\n$"
+            .ascii "SELFMOD v1: a store D bytes ahead (D=1..40) into a mov al,imm8; O = old immediate ran, N = new; $"
+s_warm:     .ascii "R1 after the rewrite, R2 after a restore store (both cache-warm but the first case)\r\n$"
+s_cold:     .ascii "R1 after the rewrite from a flushed L1 (WBINVD), R2 after a restore store (warm)\r\n$"
+s_v86:      .ascii "SELFMOD /C: virtual 8086 mode (EMM386?): WBINVD would fault\r\n$"
 s_end:      .ascii "END:SELFMOD\r\n$"
 s_row:      .ascii "ROW $"
 s_imm:      .ascii "IMM$"
@@ -312,6 +343,7 @@ form:       .byte 0
 flast:      .byte 0
 algn:       .byte 0
 dist:       .byte 0
+cold:       .byte 0
     .balign 2
 entry:      .word 0
 immp:       .word 0

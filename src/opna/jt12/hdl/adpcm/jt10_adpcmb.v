@@ -93,7 +93,7 @@ always @( posedge clk or negedge rst_n )
             adv2[3] <= 1'b1;
         end
         // II multiply and obtain the offset
-        d3        <= d2l[18] ? limpos : { {xw-15{1'b0}}, d2l[17:3] }; // xw bits
+        d3        <= { 1'b0, d2l[18:3] }; // LOCAL FIX (PC-98 core, ADPCM-B delta): the whole delta, up to 46080 (ymfm_adpcm.cpp:470-476, NP2kai adpcmg.c:216-226); only the sum is clamped
         next_step3<= step2l[22:6];
 		  sign_data3<=sign_data2;
         // III 2's complement of d3 if necessary

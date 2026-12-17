@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# End to end: the debug instruments' RTL bytes through tools/decode_dbglog.py.
-#
-# (tools/bench.py), runs each with +DBGLOG_OUT so it writes what its UART captured, and requires
+# End to end: the debug instruments' RTL bytes through tools/debug/decode_dbglog.py.
 #   bash tests/pc9821/run_dbglog_e2e.sh        prints DBGLOG E2E: PASS
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -13,7 +11,7 @@ tests/pc9821/build/bench-dbg_cpu/obj/Vtb_pc9821_dbg_cpu "+DBGLOG_OUT=$OUT/cpu" >
 tests/pc9821/build/bench-dbg_system/obj/Vtb_pc9821_dbg_system "+DBGLOG_OUT=$OUT/system.bin" >/dev/null
 python3 - "$OUT" <<'PY'
 import collections, sys
-sys.path.insert(0, "tools")
+sys.path.insert(0, "tools/debug")
 import decode_dbglog as d
 out = sys.argv[1]
 bad = 0

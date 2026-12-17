@@ -160,6 +160,8 @@ module tb_pc9821_fdd_media_width;
     begin
       n = 0;
       while (!ready && n < 100000) begin @(negedge clk); n = n + 1; end
+      if (!ready) begin $display("  FAIL: the medium never came ready for a request"); fails = fails + 1; end
+      for (i = 0; i < 1024; i = i + 1) got[i] = 8'hA5;
       @(negedge clk);
       req = 1; req_hdr = 0;
       req_c = c; req_h = hh; req_r = r; req_n = nn; req_idx = 0;
@@ -168,6 +170,7 @@ module tb_pc9821_fdd_media_width;
       nget = 0;
       n = 0;
       while (!rdy && !err && n < 400000) begin @(negedge clk); n = n + 1; end
+      if (!rdy && !err) begin $display("  FAIL: a request was never answered"); fails = fails + 1; end
     end
   endtask
 
@@ -184,6 +187,10 @@ module tb_pc9821_fdd_media_width;
           @(negedge clk); adv = 1'b0;
         end
         @(negedge clk);
+      end
+      if (nget != maxb) begin
+        $display("  FAIL: %0d of the sector's %0d bytes delivered", nget, maxb);
+        fails = fails + 1;
       end
     end
   endtask

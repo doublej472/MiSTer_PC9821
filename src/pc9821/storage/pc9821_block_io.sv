@@ -4,10 +4,15 @@
 
 module pc9821_block_io #(
     parameter BURST_SECTORS = 8,
-    parameter SERIAL_REQ = 0
+    parameter SERIAL_REQ = 0,
+    parameter EXT_MEDIA = 0
 ) (
     input wire clk,
     input wire rst_n,
+
+    input  wire        ext_mounted,
+    input  wire        ext_readonly,
+    input  wire [31:0] ext_capacity,
 
     input  wire        img_mounted,
     input  wire        img_readonly,
@@ -89,7 +94,10 @@ module pc9821_block_io #(
 
   wire [7:0]  run_len_next  = (req_window && (req_lba == run_next)) ? (run_len + 8'd1) : 8'd1;
   wire [4:0]  burst_want    = (req_window && (run_len_next >= 8'd3)) ? BURST_SECTORS[4:0] : 5'd1;
-  wire [32:0] room33        = {1'b0, capacity} - {1'b0, req_lba};
+  wire        mounted_w  = EXT_MEDIA ? ext_mounted  : mounted;
+  wire        readonly_w = EXT_MEDIA ? ext_readonly : readonly;
+  wire [31:0] capacity_w = EXT_MEDIA ? ext_capacity : capacity;
+  wire [32:0] room33        = {1'b0, capacity_w} - {1'b0, req_lba};
   wire [31:0] room          = room33[31:0];
   wire        req_past_end  = room33[32] || (room33[31:0] == 32'd0);
   wire [4:0]  burst_blocks  = (room < {27'd0, burst_want}) ? room[4:0] : burst_want;
@@ -103,7 +111,7 @@ module pc9821_block_io #(
                           win_mask[win_off_q[2:0]] && !req_is_write;
   /* verilator lint_on WIDTHTRUNC */
 
-  wire req_reject = !mounted || req_past_end || (req_write && readonly);
+  wire req_reject = !mounted_w || req_past_end || (req_write && readonly_w);
 
   /* verilator lint_off PROCASSINIT */
   reg        hs_ack = 1'b0, hs_wr = 1'b0;
@@ -171,7 +179,7 @@ module pc9821_block_io #(
   end
 
   always @(posedge clk) begin
-    if (img_mounted) begin
+    if (!EXT_MEDIA && img_mounted) begin
       mounted  <= (img_size >= 64'd512);
       readonly_r <= img_readonly;
       capacity <= (|img_size[63:41]) ? 32'hFFFFFFFF : img_size[40:9];
@@ -240,7 +248,8 @@ module pc9821_block_io #(
       ack_armed    <= 1'b0;
       fetch_write  <= 1'b0;
       fetch_total  <= 5'd1;
-      sd_lba       <= 32'd0;
+      // sd_lba keeps its value: the host reads it after the op, in later words of one SPI command
+      // (sys/hps_io.sv:441 `2: io_dout <= sd_lba[sdn_r][15:0];`); cleared, it sends a taken write to sector 0.
       sd_rd        <= 1'b0;
       sd_wr        <= 1'b0;
       sd_blk_cnt_r <= 6'd0;

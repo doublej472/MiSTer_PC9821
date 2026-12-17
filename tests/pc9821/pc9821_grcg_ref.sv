@@ -83,6 +83,9 @@ module pc9821_grcg_ref #(
     peek = mem[pg][plane][off];
   endfunction
 
+  // Measured override, asserted against the capture in tb_pc9821_grcg_ops (not through this model): a read
+  // under 0x7C = F0 compares on the Xe10 (docs/probes/XAUTO2-XE10-GDCM.TXT:45 `X GDCM TCR m=F0 b=60`), where
+  // NP2kai's vacctbl sends bits 7:6 = 11 to the plain read.
   // NP2kai memtcr0_rd8/16/32; rd32 is two rd16 halves (mem/memvram.c:240-243).
   task automatic tcr_read(input pg, input [1:0] plane, input [14:0] off,
                           input [3:0] be, output [31:0] dout);

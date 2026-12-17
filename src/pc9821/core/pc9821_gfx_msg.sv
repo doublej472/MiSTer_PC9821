@@ -64,7 +64,6 @@ module pc9821_gfx_msg (
         end
     endfunction
 
-    // lint must then be told to ignore.
     reg [2:0] fld;
     reg [6:0] pos;
     always @* begin

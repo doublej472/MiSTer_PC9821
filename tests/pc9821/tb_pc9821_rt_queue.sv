@@ -40,14 +40,6 @@ module tb_pc9821_rt_queue;
   wire [15:0] font_data;
   wire font_we;
 
-  // bytes at that offset (low byte = the even dump byte, bios/xe10/FONT.ROM). ku/ten are the
-  localparam integer NJIS = 9;
-  localparam [7:0]  jis_ku   [0:NJIS-1] = '{8'h21, 8'h24, 8'h30, 8'h40, 8'h4f, 8'h50, 8'h60, 8'h70, 8'h7c};
-  localparam [7:0]  jis_ten  [0:NJIS-1] = '{8'h29, 8'h22, 8'h21, 8'h21, 8'h21, 8'h22, 8'h21, 8'h21, 8'h21};
-  localparam [19:0] jis_rel  [0:NJIS-1] = '{20'h00120, 20'h02440, 20'h0b420, 20'h17420, 20'h22820,
-                                            20'h23440, 20'h2f420, 20'h3b420, 20'h44420};
-  localparam [15:0] jis_data [0:NJIS-1] = '{16'h0300, 16'h0200, 16'h3f00, 16'h1021, 16'h7f02,
-                                            16'h7f00, 16'h107f, 16'h7c00, 16'h1408};
 
   reg [31:0] cpu_addr = 0, cpu_din = 0;
   wire [31:0] cpu_dout;
@@ -181,72 +173,15 @@ module tb_pc9821_rt_queue;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
   pc9821_memory_subsystem #(.SYS_CLOCK_HZ(100_000_000)) dut (.*);
 
-  // The response is gated to the GVRAM's 256 KiB (gvram_base = pack_base + 1 MiB = 0x02100000, so
-  reg [3:0] gv_rd_left = 4'd0;
-  reg [1:0] gv_rd_st   = 2'd0;
-  always @(posedge clk) begin
-    case (gv_rd_st)
-      2'd0: if (mem_valid && mem_ready && !mem_write && (mem_addr[31:18] == 14'h084)) begin
-              mem_resp_valid <= 1'b1;
-              mem_dout       <= 32'h0000_0000;
-              gv_rd_st       <= (mem_burstcount <= 8'd1) ? 2'd2 : 2'd1;
-              gv_rd_left     <= mem_burstcount - 4'd1;
-            end
-      2'd1: begin
-              mem_resp_valid <= 1'b1;
-              mem_dout       <= 32'h0000_0000;
-              gv_rd_left     <= gv_rd_left - 4'd1;
-              if (gv_rd_left == 4'd1) gv_rd_st <= 2'd2;
-            end
-      default: begin
-              mem_resp_valid <= 1'b0;
-              gv_rd_st       <= 2'd0;
-            end
-    endcase
-  end
 
   integer errors = 0;
-  integer saw_tram = 0, saw_cg = 0, saw_open = 0, saw_gvram = 0;
-  integer writes = 0;
-  integer w0 = 0;
-  integer g0 = 0;
-  integer font_writes = 0;
-  reg [17:0] last_font_addr;
-  reg [15:0] last_font_data;
-  reg [31:0] last_write_addr, last_write_data;
-  reg [3:0] last_write_be;
   always @(posedge clk) begin
-    if (mem_valid && mem_ready && mem_write) begin
-      writes = writes + 1;
-      last_write_addr = mem_addr;
-      last_write_data = mem_din;
-      last_write_be = mem_be;
-    end
     if (tram_we) begin
       tram[tram_addr] <= tram_din;
       tram_dout <= tram_din;
     end else tram_dout <= tram[tram_addr];
-    if (font_we) begin
-      font_writes = font_writes + 1;
-      last_font_addr = font_addr;
-      last_font_data = font_data;
-    end
   end
 
-  integer    gvram_writes = 0;
-  reg [15:0] last_gvram_addr;
-  reg [31:0] last_gvram_data;
-  reg [3:0]  last_gvram_lanes;
-  reg [1:0]  last_gvram_plane;
-  always @(posedge clk) begin
-    if (dut.u_gvram_arb.cc_ready && dut.u_gvram_arb.cc_write) begin
-      gvram_writes     = gvram_writes + 1;
-      last_gvram_addr  = dut.u_gvram_arb.cc_addr;
-      last_gvram_data  = dut.u_gvram_arb.cc_wdata;
-      last_gvram_lanes = dut.u_gvram_arb.cc_lane_be;
-      last_gvram_plane = dut.u_gvram_arb.cc_byte_lane;
-    end
-  end
   // ==== ROUTE-OWNERSHIP MONITORS ====
   always @(posedge clk) begin
     if (!reset) begin
@@ -259,22 +194,7 @@ module tb_pc9821_rt_queue;
 
   // ==== STIMULUS ====
 
-  // Wait for one more backend WRITE than the count the caller captured, bounded so
-  // a route that stops answering fails the check below instead of hanging the run.
-  integer wn;
   // ==== CHECKS ====
-  task automatic wait_write(input integer base);
-    begin
-      for (wn = 0; wn < 200 && writes == base; wn = wn + 1) @(negedge clk);
-    end
-  endtask
-
-  integer gwn;
-  task automatic wait_gvram_write(input integer base);
-    begin
-      for (gwn = 0; gwn < 200 && gvram_writes == base; gwn = gwn + 1) @(negedge clk);
-    end
-  endtask
 
   task automatic send_word(input [26:0] addr, input [15:0] data);
     begin
@@ -363,7 +283,7 @@ module tb_pc9821_rt_queue;
 
   integer release_latency;
   task automatic deliver_and_watch_release(input [31:0] tag, input [31:0] addr,
-                                           input [7:0] burst, input is_retire);
+                                           input [7:0] burst);
     integer i, accepted, seen;
     begin
       @(negedge clk);
@@ -435,13 +355,13 @@ module tb_pc9821_rt_queue;
     expect_refused(32'h0002_0040, 8'd1, 5);
 
     deliver_beat(32'hD000_0000);
-    deliver_and_watch_release(32'hD000_0001, 32'h0002_0030, 8'd2, 1);
+    deliver_and_watch_release(32'hD000_0001, 32'h0002_0030, 8'd2);
     if (release_latency > 2)
       failq("the held 4th read was not re-accepted within 2 cycles of the freeing beat");
     expect_refused(32'h0002_0040, 8'd1, 5);
     deliver_beat(32'hD100_0000);
     deliver_beat(32'hD100_0001);
-    deliver_and_watch_release(32'hD100_0002, 32'h0002_0040, 8'd1, 1);
+    deliver_and_watch_release(32'hD100_0002, 32'h0002_0040, 8'd1);
     if (release_latency > 2)
       failq("the held 5th read was not re-accepted within 2 cycles of the freeing beat");
 

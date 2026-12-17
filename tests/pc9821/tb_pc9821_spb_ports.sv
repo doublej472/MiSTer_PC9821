@@ -256,6 +256,9 @@ module tb_pc9821_spb_ports;
     n0 = dev_wr_n;
     write_byte(16'hA468, 8'h00);
     chk(dev_wr_n == n0 + 1, "-86: the 0xA468 write did not reach the device bus");
+    n0 = dev_rd_n;
+    for (k = 16'h0188; k <= 16'h018E; k = k + 2) read_byte(k[15:0], 8'hC3);
+    chk(dev_rd_n == n0 + 4, "-86: an OPNA port read did not reach the device bus");
 
     // ==== the Speak Board ====
     board_reset(1'b1);

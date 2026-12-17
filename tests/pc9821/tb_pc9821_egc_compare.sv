@@ -1,10 +1,10 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_EGC_COMPARE: the EGC's COMPARE / colour-key path replayed against REAL PC-9821 (V166) hardware - the PC98_EGC_CONFORMANCE suite v1.3 capture in docs/probes/egc-conformance/ - through the REAL pc9821_egc inside the REAL pc9821_gvram client: 230 word/byte compare vectors, 4 selected-PLOAD_R rows and 21 colour-key WRITE rows (CK00_*_DST / CK01_*_DST, each one the software's own read-mask -> 0x04A8 -> masked-write sequence), each stimulus RECONSTRUCTED from the hardware's own answers by tools/gen_egc_compare_vectors.py and every expectation taken from the Xe10's own aB column, with the reconstructed ramps cross-checked against the suite's own read-back of the plane it compares (CK00_*_SRC) and the shared pattern solved against the FG colour.
+// TB_PC9821_EGC_COMPARE: the EGC's COMPARE / colour-key path replayed against REAL PC-9821 (V166) hardware - the PC98_EGC_CONFORMANCE suite v1.3 capture in docs/probes/egc-conformance/ - through the REAL pc9821_egc inside the REAL pc9821_gvram client: 230 word/byte compare vectors, 4 selected-PLOAD_R rows and 21 colour-key WRITE rows (CK00_*_DST / CK01_*_DST, each one the software's own read-mask -> 0x04A8 -> masked-write sequence), each stimulus RECONSTRUCTED from the hardware's own answers by tools/gen/gen_egc_compare_vectors.py and every expectation taken from the Xe10's own aB column, with the reconstructed ramps cross-checked against the suite's own read-back of the plane it compares (CK00_*_SRC) and the shared pattern solved against the FG colour.
 //
 // Expected values: the Xe10's aB column of the PC98_EGC_CONFORMANCE v1.3 capture, docs/probes/egc-conformance/.
-// Stimulus is reconstructed by tools/gen_egc_compare_vectors.py. Compare rows run with 0x04A2 bits 14-13 = 00 (PAT source); the reference colour is the retained FG (RD21/RD22).
+// Stimulus is reconstructed by tools/gen/gen_egc_compare_vectors.py. Compare rows run with 0x04A2 bits 14-13 = 00 (PAT source); the reference colour is the retained FG (RD21/RD22).
 
 `default_nettype none
 

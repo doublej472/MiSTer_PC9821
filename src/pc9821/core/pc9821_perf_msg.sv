@@ -1,4 +1,4 @@
-// Per-interval performance record, 256 bytes; layout is a contract with tools/decode_telemetry.py and tools/check_telemetry_contract.py.
+// Per-interval performance record, 256 bytes; layout is a contract with tools/debug/decode_telemetry.py and tools/check/check_telemetry_contract.py.
 
 `default_nettype none
 

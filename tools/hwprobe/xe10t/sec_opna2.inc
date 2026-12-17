@@ -2,10 +2,10 @@
  *
  * WHY. The core's OPNA model (lane opna-5f) posts writes through a queue: BUSY (0x188 bit
  * 7) is queue back-pressure, the timer flag resets act at the guest's write, and a status
- * read is held while a queued 0x29 / ADPCM-B write is still pending (todo item 155). /OPNA
- * only says that the first status poll after a write reads BUSY clear in most of 32
- * trials. This section records, raw, what settles the rest. Nothing is interpreted on the
- * machine; xe10t_decode.py states what each record means.
+ * read is held while a queued 0x29 / ADPCM-B write is still pending
+ * (todo/audio/opna-busy-write-loss.md). /OPNA only says that the first status poll after a write
+ * reads BUSY clear in most of 32 trials. This section records, raw, what settles the rest. Nothing
+ * is interpreted on the machine; xe10t_decode.py states what each record means.
  *
  * THE MACHINE (owner, 2026-11-01): a PC-9801-86 board (YM2608) and the Xe10's built-in
  * YM2203 (26K-style), the built-in one DISABLED in the BIOS setup for these runs. Where each
@@ -32,10 +32,15 @@
  *    0xB0, key 0x28 (key-off), SSG 0x08, rhythm 0x10 (no drum keyed) and 0x11, ADPCM-B 0x100
  *    and extended FM 0x130 (silent values). Trial i waits (i * 37) mod 128 `out 5Fh` before
  *    its write, so writes land at many phases of the chip's sample cycle; then the status is
- *    polled until bit 7 clears. A `T` row, a histogram (`i=H`) and the first 32 raw trials.
+ *    polled until bit 7 clears, and read 64 more times: a BUSY that rises after that first
+ *    clear read (the chip takes the write in at a later internal turn) shows there. A `T` row
+ *    (`late=`: the trials with such a rise), a histogram (`i=H`) and the first 32 raw trials
+ *    (`rise=`/`fall=`: the tail read that first saw bit 7 set and the first clear one after it,
+ *    0 = none).
  *    Then back-to-back writes with no BUSY poll between: an SSG pair read back, and timer A's
  *    two load bytes (0x24 <- FE, 0x25 <- 02: 6 counts; a lost 0x25 leaves 8 counts, a lost
- *    0x24 leaves 1022) timed to the flag.
+ *    0x24 leaves 1022) timed to the flag (`pit=-` where the span passes the PIT's 16-bit wrap:
+ *    `art=` holds it).
  * 3. FLAG RESET (32 trials each): timer A (NA 0x3E8) and timer B (NB 0xFE) run with their
  *    flags enabled; once the flag is up, 0x27 is written with the reset bit and the status
  *    is read in a tight loop until it clears; the slave PIC IRR (IR4 = INT5, the 86 board's
@@ -47,9 +52,14 @@
  *    (slope = the period per count, intercept = the start latency plus the poll).
  * 5. ADPCM-B (0x188, extension open): 0x110 <- 00 (unmask), 0x100 <- 01 (reset), a 0x110 <- 80
  *    flag reset timed, then a memory-write setup (0x100 <- 60, 0x101 <- 02, start = stop = 0,
- *    limit FFFF) and 40 data bytes through 0x108, each followed by a BRDY (0x18C bit 3) poll;
- *    then 8 timed 0x110 <- 80 resets of EOS/BRDY. It writes 40 bytes at the start of the
- *    board's ADPCM RAM. A chip without ADPCM-B shows the polls running to their bound.
+ *    limit FFFF) and 40 data bytes through 0x108. Before each byte 0x110 <- 80 resets the flags
+ *    and 0x18C is read (`pre=`); after it 0x18C is read until BUSY (bit 7) clears (`st1=` the
+ *    first read, `breads=`, `stb=` the clear one) and then until BRDY (bit 3) sets (`reads=`,
+ *    `pit=`, `st=`), so each row shows whether that byte set BRDY and EOS (bit 2). Then 8 timed
+ *    0x110 <- 80 resets of EOS/BRDY. With stop = 0 in 8-bit mode the end unit is 32 bytes (ymfm
+ *    ymfm_adpcm.cpp adpcm_b_channel::address_shift 5, write_ram sets EOS at the unit's last byte
+ *    and re-latches the start), so bytes 33-40 land on bytes 1-8 of the board's ADPCM RAM. A
+ *    chip without ADPCM-B shows the polls running to their bound.
  *
  * RESTORE: on every base it wrote, 0x27 <- 30 (timers stopped, both flags reset), timer
  * loads and SSG 0x0B/0x0C <- 0, FM 0x30 <- 0; on 0x188 key-off of all six FM channels, the
@@ -64,6 +74,7 @@
     .equ O2_AUX,   SECBUF + 0x400
     .equ O2_AUX2,  SECBUF + 0x600
     .equ O2_N,     128
+    .equ O2_TAIL,  64                   /* reads after a BUSY trial's first clear read */
 
 tc_opna2:   .asciz "OPNA 0x188/0x288/0x088 (+2/+4/+6) FM 24-28 30 40 A0 B0, SSG 08 0B 0C, RHY 10 11, ext 00-05 08 0C 0D 10 30, ADPCM RAM 0-39, 0xA460 bit 0, IMR_S bit 4, OCW3 slave"
 n_opna2r:   .asciz "OPNA2_REGS"
@@ -506,6 +517,30 @@ o2_btrial:
     jb      4b
     inc     word ptr [o2_to]
 5:  call    pit_read
+    push    cx
+    push    ax
+    /* the tail: O2_TAIL more reads after the clear one; BL = the first that reads bit 7 set
+     * (a BUSY that rose after the clear read), BH = the first clear one after it; 0 = none */
+    xor     bx, bx
+    mov     cx, 1
+6:  in      al, dx
+    test    al, 0x80
+    jz      61f
+    test    bl, bl
+    jnz     62f
+    mov     bl, cl
+    jmp     62f
+61: test    bl, bl
+    jz      62f
+    test    bh, bh
+    jnz     62f
+    mov     bh, cl
+62: inc     cx
+    cmp     cx, O2_TAIL
+    jbe     6b
+    mov     word ptr [o2_late], bx
+    pop     ax
+    pop     cx
     movzx   edx, ax
     movzx   eax, si
     call    pit_sub
@@ -514,11 +549,17 @@ o2_btrial:
     movzx   eax, cx
     mov     bx, O2_POLL
     call    o2_store
+    movzx   eax, word ptr [o2_late]
+    mov     bx, O2_AUX
+    call    o2_store
     jmp     8f
 9:  mov     eax, 0xFFFF
     mov     bx, O2_PIT
     call    o2_store
     mov     bx, O2_POLL
+    call    o2_store
+    xor     eax, eax
+    mov     bx, O2_AUX
     call    o2_store
 8:  sti
     popad
@@ -552,6 +593,12 @@ o2_bprint:
     call    out_kd
     mov     eax, dword ptr [O2_PIT + bx]
     mov     si, offset k_pit
+    call    out_kd
+    movzx   eax, byte ptr [O2_AUX + bx]
+    mov     si, offset k_rise
+    call    out_kd
+    movzx   eax, byte ptr [O2_AUX + bx + 1]
+    mov     si, offset k_fall
     call    out_kd
     call    out_nl
     inc     di
@@ -625,9 +672,24 @@ o2_bprint:
     mov     bx, O2_POLL
     mov     si, offset f_polls
     call    o2_mmm
+    xor     eax, eax                    /* late=: trials whose BUSY rose after a clear read */
+    xor     di, di
+7:  mov     bx, di
+    shl     bx, 2
+    cmp     byte ptr [O2_AUX + bx], 0
+    je      71f
+    inc     ax
+71: inc     di
+    cmp     di, word ptr [o2_n]
+    jb      7b
+    mov     si, offset k_late
+    call    out_kd
     call    out_nl
     popad
     ret
+k_rise:     .asciz "rise"
+k_fall:     .asciz "fall"
+k_late:     .asciz "late"
 
 /* o2_hlist: SI = word array, CX = count -> "a,b,c" */
 o2_hlist:
@@ -800,10 +862,15 @@ o2_b2bt:
     mov     eax, ecx
     mov     si, offset k_reads
     call    out_kd
-    mov     eax, dword ptr [o2_v + 4]
-    mov     si, offset k_pit
-    call    out_kd
     mov     eax, dword ptr [o2_v + 8]
+    call    o2_pitwrap
+    mov     eax, dword ptr [o2_v + 4]
+    jnc     41f
+    PS      " pit=-"
+    jmp     42f
+41: mov     si, offset k_pit
+    call    out_kd
+42: mov     eax, dword ptr [o2_v + 8]
     mov     si, offset k_art
     call    out_kd
     mov     al, byte ptr [o2_v]
@@ -816,6 +883,37 @@ o2_b2bt:
     jb      1b
     ret
 k_reads:    .asciz "reads"
+k_adpre:    .asciz "pre"
+k_breads:   .asciz "breads"
+k_stb:      .asciz "stb"
+
+/* o2_pitwrap: EAX = an ARTIC span -> CF = 1 when the PIT counts it spans reach pit_mod (a
+ * 16-bit pit_sub difference has wrapped): art * ratio_x1000 >= pit_mod * 1000 (8000 when the
+ * CAL gave no ratio). EAX kept. */
+o2_pitwrap:
+    push    eax
+    push    ebx
+    push    ecx
+    push    edx
+    mov     ecx, dword ptr [c_ratio]
+    test    ecx, ecx
+    jnz     1f
+    mov     ecx, 8000
+1:  mul     ecx
+    mov     ebx, eax
+    mov     ecx, edx                    /* ECX:EBX = art * ratio_x1000 */
+    mov     eax, dword ptr [pit_mod]
+    mov     edx, 1000
+    mul     edx                         /* EDX:EAX = pit_mod * 1000 */
+    cmp     ecx, edx
+    jne     2f
+    cmp     ebx, eax
+2:  cmc
+    pop     edx
+    pop     ecx
+    pop     ebx
+    pop     eax
+    ret
 
 /* ---------------------------------------------------------------- 3. flag reset */
 /* o2_frl: SI = tag, DL = 0 timer A / 1 timer B. 32 trials, each printed raw, then a T row. */
@@ -1202,13 +1300,19 @@ o2_adpcmb:
     mov     si, offset k_sset
     call    o2_kx
     call    out_nl
-    /* 40 data bytes, each followed by a BRDY poll */
+    /* 40 data bytes: 0x110 <- 80 (the flags reset) and the status read (pre), the byte, then
+     * the status read until BUSY (bit 7) clears (st1 the first read, breads, stb the read that
+     * found it clear), then until BRDY (bit 3) sets (reads, pit, st) */
     xor     di, di
 1:  call    wd_check
     cli
+    mov     ax, 0x8010
+    call    o2_putx
     mov     dx, word ptr [o2_base]
     add     dx, 4
     call    o2_wait
+    in      al, dx
+    mov     byte ptr [o2_v + 0], al
     mov     al, 0x08
     out     dx, al
     call    o2_wait
@@ -1218,9 +1322,25 @@ o2_adpcmb:
     mov     al, 0x80
     out     dx, al
     sub     dx, 2
-    xor     cx, cx
-2:  in      al, dx
+    in      al, dx
+    mov     byte ptr [o2_v + 1], al
+    mov     bl, al
+    mov     cx, 1
+21: test    bl, 0x80
+    jz      22f
+    cmp     cx, 4096
+    jae     22f
+    in      al, dx
+    mov     bl, al
     inc     cx
+    jmp     21b
+22: mov     byte ptr [o2_v + 2], bl
+    mov     word ptr [o2_v + 4], cx
+    xor     cx, cx
+    mov     al, bl
+    jmp     23f
+2:  in      al, dx
+23: inc     cx
     test    al, 0x08
     jnz     3f
     cmp     cx, 4096
@@ -1237,6 +1357,18 @@ o2_adpcmb:
     movzx   eax, di
     mov     si, offset k_i
     call    out_kd
+    mov     al, byte ptr [o2_v + 0]
+    mov     si, offset k_adpre
+    call    o2_kx
+    mov     al, byte ptr [o2_v + 1]
+    mov     si, offset k_st1
+    call    o2_kx
+    movzx   eax, word ptr [o2_v + 4]
+    mov     si, offset k_breads
+    call    out_kd
+    mov     al, byte ptr [o2_v + 2]
+    mov     si, offset k_stb
+    call    o2_kx
     movzx   eax, cx
     mov     si, offset k_reads
     call    out_kd
@@ -1482,6 +1614,7 @@ o2_n:       .word 0
 o2_reg:     .word 0
 o2_tg:      .word 0
 o2_to:      .word 0
+o2_late:    .word 0
 o2_a460:    .byte 0
 o2_imrs:    .byte 0
 o2_mode:    .byte 0

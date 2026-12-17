@@ -1,9 +1,9 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_GVRAM_LATENCY: the GVRAM's per-OPERATION cost is BOUNDED BY the real Xe10's, as a TIME floor, at MORE THAN ONE clk_sys. The real pc9821_gvram is instantiated TWICE in one simulation - 50 MHz and 100 MHz - and each of the machine's own benchmark shapes (docs/probes/GFX2.TXT gfxbenc2 and docs/probes/GFXB.TXT gfxbench, decoded by tools/hwprobe/gfxbenc2/gfxbenc2_decode.py) is driven as the capture drove it: the next CPU access presented the cycle the previous one's ready is seen, z486's own shape, so what is measured is the device's per-operation cost in NANOSECONDS, and the contract is a FLOOR: no operation may be SLOWER than the capture by more than the allowance, while being FASTER is legal, so the two clocks need NOT read the same and a divergence is REPORTED rather than failed. The expectations are the captures': the plain plane-window word write 0.1420 us (GFXB GVRAM0 WRITE=13753 KB/s, the plain GRCG-off fill), the plain word read 0.4784 us (GFX2's NET OF CONTROL: PW4RW's 300.0 ns/access and PLANE_COPY's 320.4 are two measurements of one plane word's read PLUS write, mean 310.2, minus GFXB's 142 write half), PW4RW 300.0 ns/access, PLANE_COPY 320.4 per access and 640.9 per word, the GRCG's own read-merge-write store 103.9 ns (it is FAST - a CPU-driven four-plane RMW is eight plane accesses, and the two shapes are never given one cost), and the busy-scene sprite at 3743 clk_sys (the decoder's GRCG_RMW 230.7 + PW4RW 2732.5 + EGC3100SP 780.3, the three rows net of the 0xA6 page switch, which is an I/O cost this seam does not own and which the bench REPORTS as the decoder's 5118 figure instead of asserting). Every access COUNT is a floor guard asserted exactly at both clocks - the one-visit walk's array accesses may not move; the bench does NOT read stored data back (the walk benches own data integrity). FAIL-FIRST: with the three periods in pc9821_gvram_arb's GVRAM_PERIODS set to zero (bit-identical to the pre-change tree, where a GVRAM access was priced as its walk plus nothing) the bench fails through the 50 MHz busy-scene lower bound (80 % of the NET-OF-CONTROL reconstruction); the per-operation ns checks are floors only, so the faster pre-fix values pass them and are PRINTED, and the 100 MHz scene is printed, not asserted, while every access count stays exactly what it is here.
+// TB_PC9821_GVRAM_LATENCY: the GVRAM's per-OPERATION cost is BOUNDED BY the real Xe10's, as a TIME floor, at MORE THAN ONE clk_sys. The real pc9821_gvram is instantiated TWICE in one simulation - 50 MHz and 100 MHz - and each of the machine's own benchmark shapes (docs/probes/GFX2.TXT gfxbenc2 and docs/probes/GFXB.TXT gfxbench, decoded by tools/hwprobe/gfxbenc2/gfxbenc2_decode.py) is driven as the capture drove it: the next CPU access presented the cycle the previous one's ready is seen, z486's own shape, so what is measured is the device's per-operation cost in NANOSECONDS, and the contract is a FLOOR: no operation may be SLOWER than the capture by more than the allowance, while being FASTER is legal, so the two clocks need NOT read the same and a divergence is REPORTED rather than failed. The expectations are the captures': the plain plane-window word write 0.1420 us (GFXB GVRAM0 WRITE=13753 KB/s, the plain GRCG-off fill), the plain word read 0.4784 us, a floor DERIVED from two programs, not a measured read (GFX2's NET OF CONTROL: PW4RW's 300.0 ns/access and PLANE_COPY's 320.4 are two measurements of one plane word's read PLUS write, mean 310.2, minus GFXB's 142 rep-stosw store rate, whose visible share inside those loops is unmeasured; the measured net plain one-word read is 572.2-697.0 ns, docs/probes/XE10X-XE10-RDLAT1.TXT:130, :230, :332, :432), PW4RW 300.0 ns/access, PLANE_COPY 320.4 per access and 640.9 per word, the GRCG's own read-merge-write store 103.9 ns (it is FAST - a CPU-driven four-plane RMW is eight plane accesses, and the two shapes are never given one cost), and the busy-scene sprite at 3743 clk_sys (the decoder's GRCG_RMW 230.7 + PW4RW 2732.5 + EGC3100SP 780.3, the three rows net of the 0xA6 page switch, which is an I/O cost this seam does not own and which the bench REPORTS as the decoder's 5118 figure instead of asserting). Every access COUNT is a floor guard asserted exactly at both clocks - the one-visit walk's array accesses may not move; the bench does NOT read stored data back (the walk benches own data integrity). FAIL-FIRST: with the three periods in pc9821_gvram_arb's GVRAM_PERIODS set to zero (bit-identical to the pre-change tree, where a GVRAM access was priced as its walk plus nothing) the bench fails through the 50 MHz busy-scene lower bound (80 % of the NET-OF-CONTROL reconstruction); the per-operation ns checks are floors only, so the faster pre-fix values pass them and are PRINTED, and the 100 MHz scene is printed, not asserted, while every access count stays exactly what it is here.
 //
-// Expected values are the Xe10's own runs, rows and derivations: docs/gvram-timing.md (docs/probes/GFX2.TXT, GFXB.TXT; decoder tools/hwprobe/gfxbenc2/gfxbenc2_decode.py).
+// Expected values are the Xe10's own runs, rows and derivations: docs/dev/gvram-timing.md (docs/probes/GFX2.TXT, GFXB.TXT; decoder tools/hwprobe/gfxbenc2/gfxbenc2_decode.py).
 
 `default_nettype none
 
@@ -22,12 +22,14 @@ module tb_pc9821_gvram_latency;
   reg reset = 1'b1;
 
   localparam integer CAP_WR_PS  = 142_000;   // 0.1420 us/word   (GFXB GVRAM0 WRITE)
-  localparam integer CAP_RD_PS  = 478_400;   // 0.4784 us/word   (GFX2 NET OF CONTROL)
+  localparam integer CAP_RD_PS  = 478_400;   // 0.4784 us/word   (derived: 2 x GFX2 310.2 - GFXB 142)
   localparam integer CAP_RMW_A  = 300_000;   // 300.0 ns/access  (GFX2 PW4RW)
   localparam integer CAP_CPY_A  = 320_400;   // 320.4 ns/access  (GFX2 PLANE_COPY)
   localparam integer CAP_CPY_W  = 640_900;   // 640.9 ns/word    (GFX2 PLANE_COPY)
   localparam integer CAP_GRCGP  = 103_900;   // 103.9 ns/store   (GFX2 GRCG_RMW)
   localparam integer CAP_SCENE  = 3743;
+  // GFX2 net of control at 50 MHz: 16 GRCG stores x 103.9 ns + 128 PW4RW x 300.0 ns + 32 EGC accesses at
+  // PLANE_COPY's 320.4 ns (the EGC rows have no matched control): 83.1 + 1920 + 512.6 clk_sys.
   localparam integer CAP_SCENE_NET = 2516;
   localparam integer CAP_SCENE_FULL = 5118;
 
@@ -94,7 +96,7 @@ module tb_pc9821_gvram_latency;
       $display("NOTE gvram_latency: invariance %0s: %0d ps at 50 MHz, %0d ps at 100 MHz (%0d ps apart)",
                what, ns_a, ns_b, d);
       if (d > 25_000)
-        $display("NOTE gvram_latency: %0s is NOT clk_sys-invariant (%0d ps apart) - allowed by the floor contract, see docs/trade-candidates.md T28",
+        $display("NOTE gvram_latency: %0s is NOT clk_sys-invariant (%0d ps apart) - allowed by the floor contract, see docs/dev/trade-candidates.md T28",
                  what, d);
     end
   endtask
@@ -112,8 +114,8 @@ module tb_pc9821_gvram_latency;
     floor("plain word WRITE       (GFXB 0.1420 us/word)", ns_wr_50 * 1000,   CAP_WR_PS, TOL_PCT);
     floor("plain word WRITE  @100M(GFXB 0.1420 us/word)", ns_wr_100 * 1000,  CAP_WR_PS, TOL_PCT);
 
-    floor("plain word READ        (GFX2 NET 0.4784 us)",  ns_rd_50 * 1000,   CAP_RD_PS, TOL_PCT);
-    floor("plain word READ   @100M(GFX2 NET 0.4784 us)",  ns_rd_100 * 1000,  CAP_RD_PS, TOL_PCT);
+    floor("plain word READ        (derived 0.4784 us)",  ns_rd_50 * 1000,   CAP_RD_PS, TOL_PCT);
+    floor("plain word READ   @100M(derived 0.4784 us)",  ns_rd_100 * 1000,  CAP_RD_PS, TOL_PCT);
 
     floor("PW4RW per plane access (GFX2 300.0 ns)",       ns_rmw_50 * 1000,  CAP_RMW_A, TOL_PCT);
     floor("PW4RW per plane access @100M (300.0 ns)",      ns_rmw_100 * 1000, CAP_RMW_A, TOL_PCT);

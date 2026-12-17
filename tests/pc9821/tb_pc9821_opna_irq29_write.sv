@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_OPNA_IRQ29_WRITE: on the core's 86-board glue register 0x29's IRQ enables act at the guest's write, not when the write queue drains, behind a queue of 126 FM words (63 select/data pairs written without a BUSY poll, about 1.7 ms of drain): with timer A's flag up and the timer stopped, 0x29 <- 01 raises IRQ12 within one I/O access (1 us) of the write and 0x29 <- 00 lowers it within one access (ymfm ymfm_opn.cpp ym2608::write_data applies 0x29 and checks the interrupt at the write; the Xe10's SG and T00 rows, docs/probes/XAUTO2-XE10-OPNIRQ1.TXT, read the line up after 0x29 <- 01 and down with 0x29 = 00 within their 1 ms step); a 0x29 write with 0xA460 bit 0 closed does not reach the line (CB: `closed29 DROPPED`); and an EOS enable written after a queued 0x110 = 80 never raises the line on the EOS the reset clears (the chip resets the flag at its own, earlier write: docs/probes/XAUTO2-XE10-OPNAXG2.TXT `GATE r29=04 ... irr_rst=00`, docs/probes/XE10T-XE10-OPNA2.TXT `FR_ADB i=0 sb=0C ... stl=08`), through the drain and after it.
+// TB_PC9821_OPNA_IRQ29_WRITE: on the core's 86-board glue register 0x29's IRQ enables act at the guest's write, not when the write queue drains, behind a queue of 126 FM words (63 select/data pairs written without a BUSY poll, about 1.7 ms of drain): with timer A's flag up and the timer stopped, 0x29 <- 01 raises IRQ12 within one I/O access (1 us) of the write and 0x29 <- 00 lowers it within one access (ymfm ymfm_opn.cpp ym2608::write_data applies 0x29 and checks the interrupt at the write; the Xe10's SG and T00 rows, docs/probes/XAUTO2-XE10-OPNIRQ1.TXT, read the line up after 0x29 <- 01 and down with 0x29 = 00 within their 1 ms step); a 0x29 write with 0xA460 bit 0 closed does not reach the line (CB: `closed29 DROPPED`); and an EOS enable written after a queued 0x110 = 80 never raises the line on the EOS the reset clears (the chip resets the flag at its own, earlier write: docs/probes/XE10T-XE10-OPNA2.TXT `FR_ADB i=0 sb=0C ... stl=08`, EOS set before the 0x110 <- 80 and clear after; the OPNAX /G row 04 `irr_rst=00` agrees but does not decide it, its handler having reset EOS before the row's closing write), through the drain and after it.
 //
 // WHERE THE EXPECTED VALUES COME FROM. The chip gates its IRQ line at the 0x29 write: ymfm
 // (ymfm_opn.cpp ym2608::write_data `m_irq_enable = data;` `m_fm.set_irq_mask(...)`, and
@@ -11,9 +11,11 @@
 //   SG `1.00.04.1C:81.81.00.00,1.01.04.1C:01.01.10.00` (flag up, 0x29 = 00: line low; 0x29 <- 01:
 //      line up), T00 `1.00.15.1C:01.01.00.00` (flag up, 0x29 = 00: line low), CB
 //      `0.1F.15.1C:01.FF.00.00` (0x29 <- 1F written closed: line low).
-// The ADPCM-B rows: OPNAX /G row 04 (tools/hwprobe/opnax/opnax.s gate_row, 0x29 = 04, EOS set by
-// the transfer) reads IRR 00 right after 0x110 <- 80; XE10T /OPNA2 FR_ADB i=0 reads EOS set
-// before its 0x110 <- 80 and clear after.
+// The ADPCM-B row: XE10T /OPNA2 FR_ADB i=0 (docs/probes/XE10T-XE10-OPNA2.TXT:617) reads EOS set
+// before its 0x110 <- 80 and clear after. OPNAX /G row 04 (tools/hwprobe/opnax/opnax.s gate_row,
+// 0x29 = 04) reads IRR 00 after its closing 0x110 <- 80, but its isr12 had already written
+// 0x110 <- 80 during the transfer (`st_end=09`, EOS clear), so the row does not separate a reset
+// at the write from one at the drain.
 //
 // ==== DUT ====
 

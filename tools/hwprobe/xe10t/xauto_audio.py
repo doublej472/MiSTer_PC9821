@@ -18,6 +18,14 @@ USAGE
   xauto_audio.py --compare A.txt B.txt            two reports of this tool (core vs machine), key by key
   xauto_audio.py --sweepn REC.wav SWEEPN.TXT ID   XE10U /OPNA3 /SWEEP /NOBUSY between markers ID:
                                                   which rhythm write each trial's hits kept
+  xauto_audio.py --ssgsteps REC.wav CAPTURE.TXT   XE10A /ENVS: the level of each of the 32 SSG
+                                                  envelope steps (shapes 9, 0, B)
+  xauto_audio.py [--env STEPS.txt] REC.wav XE10B.TXT [...]
+                                                  XE10B (the line-out session): FRESH, SSGLAW (with
+                                                  --env, the --ssgsteps output of an AUDENV capture:
+                                                  each fixed volume v against envelope level 2v+1),
+                                                  A460, HF, HEADRM; LEAVE and PRESC as text
+  xauto_audio.py --text CAPTURE.TXT [...]         XE10B's text-only sections (PRESC, LEAVE)
   xauto_audio.py --gen-inc [OUT]                  write sec_audkt.inc (marker tones, sine, ADPCM-B stream)
   xauto_audio.py --selftest                       synthetic recordings and captures
 
@@ -333,9 +341,10 @@ def scan(wav, block=30.0):
     t = 0.0
     total = wav.n / sr
     while t < total:
-        x = wav.secs(t, t + block + 0.1).mean(0)
-        fr = scan_frames(x, sr, t, tones)
-        frames.extend(f for f in fr if f[0] < t + block and f[1] >= 0)
+        t0 = max(0.0, t - 0.03)         # half a 60 ms frame early: the frame grid runs on across blocks
+        x = wav.secs(t0, t + block + 0.1).mean(0)
+        fr = scan_frames(x, sr, t0, tones)
+        frames.extend(f for f in fr if t <= f[0] < t + block and f[1] >= 0)
         t += block
     ev = events(frames)
     out = []
@@ -684,7 +693,92 @@ def an_pcmfmt(sec, rec, out):
 
 # ---- K9.10: ADPB
 
+# sec_audk.inc ADPB: the byte S1 and S2 write after the stream (S0 and S3 end on a stream byte)
+AB_LASTBYTE = {"S1": 0x08, "S2": 0x3B}
+
+
+def ab_byte(data, loop, i):
+    """The i-th byte ab_one writes: ab_data, then from its loop start again (sec_audk.inc ab_one)."""
+    return data[i] if i < len(data) else data[loop + (i - len(data)) % (len(data) - loop)]
+
+
+def adpb_model(nbytes, last=None, after=0.001, resume=0):
+    """The decoder (adpcm_step) fed the stream's first nbytes bytes (then `last`, when given) and
+    then starved, under three starve behaviours: `replay` decodes the last byte again at the
+    sample rate, `hold` keeps its state, `zero` restarts from the reset state (0, STEP_MIN).
+    -> {stop: the output at the stop / AD_AMP, replay: the replayed output `after` s later / AD_AMP,
+    and with resume=n bytes after a 0.6 s starve (S3): resume_<mode>, the resumed 866.67 Hz tone
+    against the fed one, dB}."""
+    data, loop = adpcm_stream()
+    seq = [ab_byte(data, loop, i) for i in range(nbytes)] + ([last] if last is not None else [])
+    acc, step = 0, STEP_MIN
+    out = []
+    for b in seq:
+        for n in (b >> 4, b & 15):
+            acc, step = adpcm_step(acc, step, n)
+            out.append(acc)
+    res = {"stop": acc / AD_AMP}
+    gap = int(round(0.6 * AD_FS / 2)) if resume else max(1, int(round(after * AD_FS / 2)))
+    states = {"hold": (acc, step), "zero": (0, STEP_MIN)}
+    a, s_ = acc, step
+    for k in range(gap):
+        for n in (seq[-1] >> 4, seq[-1] & 15):
+            a, s_ = adpcm_step(a, s_, n)
+        if k == max(0, int(round(after * AD_FS / 2)) - 1):
+            res["replay"] = a / AD_AMP
+    states["replay"] = (a, s_)
+    if resume:
+        fed = tone(np.array(out[-4000:], float), AD_FS, AD_HZ)
+        nxt = bytes(ab_byte(data, loop, i) for i in range(nbytes, nbytes + resume))
+        for mode, st in states.items():
+            dec = adpcm_decode(nxt, st)
+            res["resume_" + mode] = db(tone(dec[len(dec) // 4:], AD_FS, AD_HZ)) - db(fed)
+    return res
+
+
+def adpb_edge(x, sr, t_fe):
+    """The stop edge near sample t_fe of x (the feed's tone, then the starved output): the edge e
+    (0.05 ms grid, -2..+3 ms around t_fe) that least-squares fits a sine at AD_HZ plus a constant
+    before it and a straight line after it. -> (e, the constant before, the line's value at e,
+    the amplitude of the sine)."""
+    w0, w1 = int(t_fe - 0.020 * sr), int(t_fe + 0.010 * sr)
+    if w0 < 0 or w1 > len(x):
+        return None
+    y = x[w0:w1]
+    k = np.arange(len(y))
+    best = None
+    for e in range(int(t_fe - 0.002 * sr) - w0, int(t_fe + 0.003 * sr) - w0, max(1, int(sr * 5e-5))):
+        pre, post = k < e, k >= e
+        ph = 2 * np.pi * AD_HZ * k[pre] / sr
+        a = np.stack([np.sin(ph), np.cos(ph), np.ones(pre.sum())], 1)
+        ca, ra = np.linalg.lstsq(a, y[pre], rcond=None)[:2]
+        b = np.stack([np.ones(post.sum()), (k[post] - e) / sr], 1)
+        cb, rb = np.linalg.lstsq(b, y[post], rcond=None)[:2]
+        err = float((ra[0] if len(ra) else 0.0) + (rb[0] if len(rb) else 0.0))
+        if best is None or err < best[0]:
+            best = (err, w0 + e, ca[2], cb[0], math.hypot(ca[0], ca[1]))
+    return best[1:] if best else None
+
+
+def adpb_settle(x, sr, e, base, step, span=0.4):
+    """The starved output after the edge e on the AC-coupled line out: the first zero crossing of
+    (output - base) in 1 ms means (ms after e) and the extremum after it as a signed ratio of the
+    step (the coupling's overshoot)."""
+    n = max(1, int(sr / 1000))
+    y = x[e:e + int(span * sr)] - base
+    m = y[:len(y) // n * n].reshape(-1, n).mean(1)
+    if not len(m) or step == 0:
+        return None, None
+    z = np.nonzero(np.sign(m) != np.sign(step))[0]
+    if not len(z):
+        return None, None
+    tail = m[z[0]:]
+    ext = tail[int(np.argmax(np.abs(tail)))]
+    return float(z[0]), float(ext / step)
+
+
 def an_adpb(sec, rec, out):
+    data, loop = adpcm_stream()
     for tag, kv in sec["rows"]:
         t = int(kv["t"])
         fe, st, rs, re_ = num(kv, "fe"), num(kv, "st"), num(kv, "rs"), num(kv, "re")
@@ -713,12 +807,39 @@ def an_adpb(sec, rec, out):
                 "starve%.0f=%.1f starve_peak=%.1f class=%s brdy=%s eos=%s" %
                 (tag, kv.get("n"), kv.get("tmo"), db(lev), db(lev) - db(band), s_rms, s_866,
                  AD_FS / 2, s_hi, pf, cls, bits, eos))
+        # the stop edge: the signed step against the tone's amplitude, then how it settles
+        w0 = t + fe - ms(60)
+        xs = rec.win(w0, t + fe + ms(500)).mean(0)
+        ed = adpb_edge(xs, rec.sr, (rec.al(t + fe) - rec.al(w0)) * rec.sr) if lev > 0 else None
+        step = None
+        if ed:
+            e, base, post, _ = ed
+            step = (post - base) / lev
+            tz, over = adpb_settle(xs, rec.sr, e, base, post - base)
+            sm = np.convolve(xs[e:], np.ones(max(1, int(rec.sr / 1000))) / max(1, int(rec.sr / 1000)), "same")
+            resid = db(rms((xs[e:] - sm)[int(0.02 * rec.sr):]) * math.sqrt(2)) - db(lev)
+            line += " step=%+.2f zero_ms=%s over=%s resid=%.1f" % (
+                step, "-" if tz is None else "%.0f" % tz, "-" if over is None else "%+.2f" % over, resid)
+        # the decoder models at the same point: replay of the last byte, hold, zero
+        n = num(kv, "n")
+        if n is not None and tag in ("S0", "S1", "S2"):
+            last = AB_LASTBYTE.get(tag)
+            m = adpb_model(n - (1 if last is not None else 0), last)
+            line += " model_replay=%+.2f model_hold=%+.2f model_zero=+0.00" % (m["replay"], m["stop"])
+        out.append(line)
         if rs is not None and re_ is not None:
             mid = rec.win(t + fe + ms(20), t + rs - ms(20)).mean(0)
             res = rec.win(t + rs + ms(150), t + re_ - ms(50)).mean(0)
-            line += " gap_rms=%.1f resume866=%.1f" % (db(rms(mid) * math.sqrt(2)) - db(lev),
-                                                     db(tone(res, rec.sr, AD_HZ)) - db(lev))
-        out.append(line)
+            r866 = db(tone(res, rec.sr, AD_HZ)) - db(lev)
+            out[-1] += " gap_rms=%.1f resume866=%.1f" % (db(rms(mid) * math.sqrt(2)) - db(lev), r866)
+            if step is not None:
+                # the stop's byte is not logged: every phase of the stream's loop, the one whose
+                # replayed output 1 ms after the stop is nearest the measured step
+                ph = min(range(len(data), len(data) + (len(data) - loop)),
+                         key=lambda i: abs(adpb_model(i)["replay"] - step))
+                m = adpb_model(ph, resume=2000)
+                out[-1] += (" model_replay=%+.2f resume_replay=%.1f resume_hold=%.1f resume_zero=%.1f" %
+                            (m["replay"], m["resume_replay"], m["resume_hold"], m["resume_zero"]))
 
 
 # ---- K9.13: ENVF, ENVS
@@ -745,7 +866,11 @@ def mod_rate(sig, dt, fmin, fmax):
     if hi <= lo:
         return 0.0, 0.0
     i = lo + int(np.argmax(sp[lo:hi]))
-    return float(f[i]), float(np.percentile(sig, 95) - np.percentile(sig, 5))
+    d = 0.0
+    if 0 < i < len(sp) - 1:             # parabolic interpolation of the log magnitude, as peaks()
+        a, b, c = (math.log(max(float(sp[j]), 1e-15)) for j in (i - 1, i, i + 1))
+        d = 0.5 * (a - c) / (a - 2 * b + c) if (a - 2 * b + c) != 0 else 0.0
+    return float(f[i] + d * (f[1] - f[0])), float(np.percentile(sig, 95) - np.percentile(sig, 5))
 
 
 def fmt_opt(v, f="%.3f"):
@@ -827,6 +952,9 @@ def an_env(name, sec, rec, out, ref_peak):
         on, off, end = num(kv, "on"), num(kv, "off"), num(kv, "end")
         if on is None:
             continue
+        # 0xA460 bit 0 clear at the segment's end: the Xe10 dropped its 0x10-0x1F, 0x22 and
+        # 0xB4-0xB7 writes (sec_audk.inc ENVF/ENVS), so no LFO rate or drum is measured there
+        closed = "a460" in kv and not int(kv["a460"], 16) & 1
         x = rec.win(t + on - ms(20), t + end).mean(0)
         env, dt = envelope(x, rec.sr)
         i_on = int(round(0.020 / dt))
@@ -854,7 +982,8 @@ def an_env(name, sec, rec, out, ref_peak):
             y = rec.win(t + on + ms(200), t + (off or end) - ms(50)).mean(0)
             ev_, edt = tone_env(y, rec.sr, fm_hz(4, 1040))
             rate, depth = lfo_depth(20 * np.log10(np.maximum(ev_, 1e-9)), edt)
-            f.append("rate=%.2f depth=%.2f lfo_hz=%.2f" % (rate, depth, LFO_HZ[lfo_index(tag)]))
+            f.append("rate=%s depth=%.2f res=%.2f lfo_hz=%.2f" % (
+                "-" if closed else "%.3f" % rate, depth, rec.sr / max(len(y), 1), LFO_HZ[lfo_index(tag)]))
         if tag == "OAMK":
             m2 = num(kv, "m2")
             sw = (m2 - on) if m2 is not None else ms(500)
@@ -875,7 +1004,9 @@ def an_env(name, sec, rec, out, ref_peak):
                 fi = np.interp(grid, tm, inst)
                 cents = 1200 * np.log2(fi / np.median(fi))
                 rate, depth = mod_rate(cents, 0.002, 1.0, 100.0)
-                f.append("rate=%.2f depth_cents=%.1f lfo_hz=%.2f" % (rate, depth, LFO_HZ[lfo_index(tag)]))
+                f.append("rate=%s depth_cents=%.1f res=%.2f lfo_hz=%.2f" % (
+                    "-" if closed else "%.3f" % rate, depth, rec.sr / max(len(y), 1),
+                    LFO_HZ[lfo_index(tag)]))
         if tag.startswith("E") and len(tag) == 3:
             seg = env[i_on:i_off] if i_off else env[i_on:]
             if len(seg) > 50:
@@ -893,7 +1024,7 @@ def an_env(name, sec, rec, out, ref_peak):
             fr = np.fft.rfftfreq(len(y), 1 / rec.sr) if len(y) > 64 else np.zeros(2)
             cen = float((sp * fr).sum() / max(sp.sum(), 1e-30))
             f.append("centroid=%.0f rms=%.2f" % (cen, db(rms(y) * math.sqrt(2)) - ref_peak))
-        if tag.startswith("D") and tag != "DENSE":
+        if re.match(r"^D(BD|SD|TOP|HH|TOM|RIM)$", tag):
             d20 = last_above(edb, dt, pk - 20, ip)
             d40 = last_above(edb, dt, pk - 40, ip)
             o30 = first_cross(edb, dt, pk - 30, 0)
@@ -921,6 +1052,8 @@ def an_env(name, sec, rec, out, ref_peak):
             p = float(a.max()) if a.size else 0.0
             f.append("peak_dbfs=%.2f clip_frac=%.5f crest=%.2f" %
                      (db(p), float((a >= 0.98 * p).mean()) if p else 0.0, db(p) - db(rms(y.reshape(-1)))))
+        if closed:
+            f.append("closed=1")
         out.append("%s %s %s" % (name, tag, " ".join(f)))
     if drums:
         drum_summary(name, drums, out)
@@ -928,10 +1061,33 @@ def an_env(name, sec, rec, out, ref_peak):
 
 # ---- K9.14: BEEP
 
+# the mains hum in the Xe10 recordings: the strongest peak of 15 of their 20 P rows at 119.78-120.46
+# Hz, the second harmonic of 60 Hz (docs/probes/XAUTO{,2}-XE10-AUDBEEP-decode.txt P rows' peak_f)
+HUM_HZ = 60.0
+
+
+def tone_floor(x, sr, f):
+    """The noise a tone() projection at f reads in this window: the median of the projections at
+    f +- 6..15 of its 4-bin flat-top main lobes (same window, same noise bandwidth), so a tone at
+    f does not raise it."""
+    df = 4.0 * sr / max(len(x), 1)
+    vals = [tone(x, sr, f + s * k * df) for k in range(6, 16) for s in (-1, 1) if f + s * k * df > 10]
+    return float(np.median(vals)) if vals else 0.0
+
+
 def an_beep(sec, rec, out):
+    """Each beeper row's level at the expected frequency against that window's own floor (the
+    same projection beside it); P rows at clk/div, the strongest peak reported apart; heard when
+    the level clears the floor by 10 dB. A P row at a multiple of HUM_HZ takes the 2 kHz rows'
+    level at its frequency as the floor when that is higher (hum=1). c35on/c35off: system port C after the on and the off
+    (bit 3 clear = the buzzer on)."""
     strap = int(sec["state"].get("strap0501", "00"), 16)
     clk = 1996800.0 if strap & 0x80 else 2457600.0
     ref = None
+    ab_x = [rec.win(int(kv["t"]) + num(kv, "on") + ms(100), int(kv["t"]) + num(kv, "off") - ms(50))
+            for tag, kv in sec["rows"] if re.match(r"^[AB][0-9A-F]$", tag)]
+    n_p = min((len(y[0]) for y in ab_x), default=0)
+    ab_x = [y[:, :n_p] for y in ab_x]
     for tag, kv in sec["rows"]:
         t = int(kv["t"])
         on, off = num(kv, "on"), num(kv, "off")
@@ -944,28 +1100,455 @@ def an_beep(sec, rec, out):
         if ref is None:
             continue
         x = rec.win(t + on + ms(100), t + off - ms(50))
-        gap = rec.win(t + off + ms(30), t + off + ms(80)).mean(0)
+        fexp = clk / int(kv["div"]) if tag.startswith("P") else clk / (998 if strap & 0x80 else 1229)
+        lv = [db(tone(x[c], rec.sr, fexp)) - ref for c in (0, 1)]
+        fl = max(db(tone_floor(x[c], rec.sr, fexp)) for c in (0, 1)) - ref
+        port = ""
+        if "c35on" in kv:
+            c_on, c_off = int(kv["c35on"], 16), int(kv["c35off"], 16)
+            port = " c35on=%02X c35off=%02X buzzer=%s/%s" % (
+                c_on, c_off, "on" if not c_on & 8 else "OFF", "off" if c_off & 8 else "ON")
+        hum = ""
+        if tag.startswith("P") and abs(fexp - HUM_HZ * round(fexp / HUM_HZ)) < 4.0 * rec.sr / x.shape[1]:
+            # f_exp on a mains harmonic: the floor is that frequency in the 2 kHz rows' windows
+            # (the same length, the beeper elsewhere), the median over them
+            hv = [max(tone(y[c], rec.sr, fexp) for c in (0, 1)) for y in ab_x]
+            if hv:
+                fl = max(fl, db(float(np.median(hv))) - ref)
+                hum = " hum=1"
+        heard = "yes" if max(lv) > fl + 10 else "no"
         if tag.startswith("P"):
-            div = int(kv["div"])
-            fexp = clk / div
             pk = peaks(x.mean(0), rec.sr, 1, 20.0, min(rec.sr / 2 - 100, 20000.0))
             mf, ma = pk[0] if pk else (0.0, 0.0)
-            out.append("BEEP %s div=%04X f_exp=%.2f f=%.2f level=%.2f" % (tag, div, fexp, mf, db(ma) - ref))
+            out.append("BEEP %s div=%04X f_exp=%.2f L=%.2f R=%.2f floor=%.2f%s heard=%s peak_f=%.2f "
+                       "peak=%.2f%s" % (tag, int(kv["div"]), fexp, lv[0], lv[1], fl, hum, heard, mf,
+                                        db(ma) - ref, port))
             continue
-        div = 998 if strap & 0x80 else 1229
-        fexp = clk / div
-        lv = [db(tone(x[c], rec.sr, fexp)) - ref for c in (0, 1)]
-        fl = db(tone(gap, rec.sr, fexp)) - ref
+        if "wr" not in kv:
+            out.append("BEEP %s L=%.2f R=%.2f floor=%.2f heard=%s%s" % (tag, lv[0], lv[1], fl, heard, port))
+            continue
         wr, rb = int(kv["wr"], 16), int(kv["rb"], 16)
-        out.append("BEEP %s wr=%02X rb=%02X back=%s vol=%d L=%.2f R=%.2f floor=%.2f heard=%s" %
-                   (tag, wr, rb, kv.get("back"), (rb >> 2) & 3, lv[0], lv[1], fl,
-                    "yes" if max(lv) > fl + 10 else "no"))
+        out.append("BEEP %s wr=%02X rb=%02X back=%s vol=%d L=%.2f R=%.2f floor=%.2f heard=%s%s" %
+                   (tag, wr, rb, kv.get("back"), (rb >> 2) & 3, lv[0], lv[1], fl, heard, port))
 
 
-def analyse(wav, markers, path):
+# ---------------------------------------------------------------- XE10B: the line-out session
+
+F_REF = fm_hz(4, 1040)                  # sec_audk.inc ev_bref / sec_audl.inc lv_ref: 440.1 Hz
+
+
+def ssg_hz(tp):
+    """The YM2608 SSG tone: the master clock / 4 / 16 / TP (sndtest.s TP 284 = 439.4 Hz)."""
+    return OPNA_CLK / 4 / 16 / tp
+
+
+F_PCM = PCM_RATE * 4 / 256              # the 256-entry sine at stride 4: 689.06 Hz
+F_SSG_A = ssg_hz(284)
+F_SSG_H = ssg_hz(350)                   # A460 and HEADRM's SSG: 356.6 Hz
+# the 0xA468 bits 2:0 rates, 44100 Hz / 1, 4/3, 2, 8/3, 4, 16/3, 8, 32/3 (index 6 measured as 44100/8:
+# docs/probes/XAUTO2-XE10-PCMK.TXT DRAIN): nominal only, the HF rows measure f0 and derive fs from it
+PCM_FS = (44100.0, 33075.0, 22050.0, 16537.5, 11025.0, 8268.75, 5512.5, 4134.375)
+# sec_audl.inc FMHF: tag -> (MULTI, block, F-NUM)
+HF_FM = {"FM01K": (1, 5, 1182), "FM05K": (1, 7, 1477), "FM08K": (2, 7, 1182), "FM10K": (2, 7, 1477),
+         "FM12K": (3, 7, 1182), "FM14K": (3, 7, 1379), "FM16K": (4, 7, 1182), "FM18K": (4, 7, 1329),
+         "FM20K": (4, 7, 1477)}
+HR_COMP = {"REF": (0, 1, 0), "F2": (0, 2, 0), "F4": (0, 4, 0), "F6": (0, 6, 0), "P": (1, 0, 0),
+           "S": (0, 0, 1), "PF1": (1, 1, 0), "PF2": (1, 2, 0), "PF4": (1, 4, 0), "PF6": (1, 6, 0),
+           "PF6S": (1, 6, 1)}           # (PCM, FM channels, SSG)
+
+
+def lv_amp(rec, t0, t1, f, search=0.0):
+    """Per-channel amplitude of the tone at f (Hz of the machine's clock) in [t0, t1) ARTIC."""
+    x = rec.win(t0, t1)
+    if x.shape[1] < 64:
+        return [0.0] * x.shape[0]
+    fr = f / rec.al.scale
+    if search:
+        pk = peaks(x.mean(0), rec.sr, 1, fr * (1 - search), fr * (1 + search))
+        if pk:
+            fr = pk[0][0]
+    return [tone(x[c], rec.sr, fr) for c in range(x.shape[0])]
+
+
+def refine_freq(x, sr, f, it=3):
+    """f refined by the phase advance of the tone between the two halves of x (Hann each)."""
+    n = len(x) // 2
+    if n < 64:
+        return f
+    w = np.hanning(n)
+    k = np.arange(2 * n)
+    for _ in range(it):
+        e = np.exp(-2j * np.pi * f * k / sr)
+        z1 = np.dot(x[:n] * w, e[:n])
+        z2 = np.dot(x[n:2 * n] * w, e[n:])
+        f += float(np.angle(z2 / z1)) / (2 * np.pi * n / sr)
+    return f
+
+
+def dbm(a):
+    """The mean of the channels' levels in dB."""
+    return float(np.mean([db(v) for v in a]))
+
+
+def lv_win(kv, a="on", b="off", lead=150, tail=50):
+    t = int(kv["t"])
+    return t + num(kv, a) + ms(lead), t + num(kv, b) - ms(tail)
+
+
+def ref_curve(rows, rec):
+    """The REF rows' FM level against time: a function t -> dB (linear between the REFs)."""
+    pts = []
+    for tag, kv in rows:
+        if tag == "REF" and num(kv, "on") is not None:
+            a, b = lv_win(kv)
+            pts.append((int(kv["t"]), dbm(lv_amp(rec, a, b, F_REF, 0.002))))
+    if not pts:
+        return None, []
+    ts, vs = zip(*pts)
+    return (lambda t: float(np.interp(t, ts, vs))), list(vs)
+
+
+def mean_sd(v):
+    v = list(v)
+    if not v:
+        return float("nan"), float("nan")
+    return float(np.mean(v)), float(np.std(v, ddof=1)) if len(v) > 1 else 0.0
+
+
+def load_envsteps(path):
+    """`--env` file (xauto_audio.py --ssgsteps output): level k (0-31) -> dB re level 31, the
+    mean over its ENVS rows."""
+    acc = {}
+    for line in Path(path).read_text().splitlines():
+        if not line.startswith("ENVS "):
+            continue
+        for m in re.finditer(r"\bL(\d+)=(-?\d+(?:\.\d+)?)", line):
+            acc.setdefault(int(m.group(1)), []).append(float(m.group(2)))
+    return {k: float(np.mean(v)) for k, v in acc.items()}
+
+
+def an_ssglaw(sec, rec, out, env=None):
+    rows = sec["rows"]
+    ref, refs = ref_curve(rows, rec)
+    if ref is None:
+        out.append("SSGLAW no REF row")
+        return
+    out.append("SSGLAW REF n=%d spread=%.3f" % (len(refs), max(refs) - min(refs)))
+    per, floors, seen = {}, [], {}
+    for tag, kv in rows:
+        if not re.match(r"^[ABC]\d\d$", tag):
+            continue
+        a, b = lv_win(kv, lead=100)
+        lv = lv_amp(rec, a, b, F_SSG_A, 0.002)
+        t = int(kv["t"])
+        rel = dbm(lv) - ref(t)
+        end = t + num(kv, "end")
+        fl = dbm(lv_amp(rec, end + ms(20), end + ms(230), F_SSG_A)) - ref(t)
+        seen[tag] = seen.get(tag, 0) + 1
+        per.setdefault(tag, []).append(rel)
+        floors.append(fl)
+        out.append("SSGLAW %s.%d L=%.2f R=%.2f re_ref=%.3f floor=%.2f" %
+                   (tag, seen[tag], db(lv[0]) - ref(t), db(lv[1]) - ref(t), rel, fl))
+    if "A15" not in per:
+        out.append("SSGLAW no A15 row")
+        return
+    top, _ = mean_sd(per["A15"])
+    floor = float(np.median(floors))
+    out.append("SSGLAW A15 re_ref=%.3f floor=%.2f (the law below is dB re A15, mean +- sd of the repeats)" % (top, floor))
+    worst = 0.0
+    for v in range(15, -1, -1):
+        tag = "A%02d" % v
+        if tag not in per:
+            continue
+        m, sd = mean_sd(per[tag])
+        d = m - top
+        line = "SSGLAW LAW%02d n=%d db=%.3f sd=%.3f margin=%.1f" % (v, len(per[tag]), d, sd, m - floor)
+        if env and env.get(2 * v + 1, -200.0) > -150:
+            e = env[2 * v + 1]
+            line += " env%02d=%.3f dev=%.3f" % (2 * v + 1, e, d - e)
+            if m - floor > 10 and e > -50:
+                worst = max(worst, abs(d - e))
+        out.append(line)
+    for ch in "BC":
+        tag = ch + "15"
+        if tag in per:
+            m, sd = mean_sd(per[tag])
+            out.append("SSGLAW BAL%s n=%d db=%.3f sd=%.3f" % (ch, len(per[tag]), m - top, sd))
+    if env:
+        out.append("SSGLAW ENVLAW worst_dev=%.3f verdict=%s" %
+                   (worst, "match" if worst <= 0.3 else "DIFF"))
+
+
+def a460_marks(kv):
+    """An XE10B built before sec_audl.inc's lv_mkn table was spaced to the dword marker slots
+    printed the third marker as `m4=` and the fourth under a key read from past the table (bytes,
+    then `=`); recover m3 and m4 from such a row. Returns (kv, legacy)."""
+    if "m3" in kv or "m4" not in kv:
+        return kv, False
+    junk = [v for k, v in kv.items() if not re.match(r"^[A-Za-z0-9_]+$", k)
+            and re.match(r"^=?\d+$", v)]
+    if len(junk) != 1:
+        return kv, False
+    fixed = dict(kv)
+    fixed["m3"], fixed["m4"] = kv["m4"], junk[0].lstrip("=")
+    return fixed, True
+
+
+def an_a460(sec, rec, out):
+    rows = sec["rows"]
+    srcs = (("fm", F_REF), ("ssg", F_SSG_H), ("pcm", F_PCM))
+    acc, seen = {}, {}
+    for tag, kv in rows:
+        if tag not in ("A460W", "A460C"):
+            continue
+        t = int(kv["t"])
+        kv, legacy = a460_marks(kv)
+        rel = [num(kv, k) for k in ("on", "m2", "m3", "m4", "off")]
+        if None in rel:
+            out.append("A460 %s SKIP t=%d: no on/m2/m3/m4/off times" % (tag, t))
+            continue
+        if legacy:
+            out.append("A460 %s t=%d: m3/m4 read from the mislabelled row (XE10B before the "
+                       "lv_mkn fix: m3 printed as m4, m4 under a garbage key)" % (tag, t))
+        mk = [t + v for v in rel]
+        wins = [(mk[i] + ms(150), mk[i + 1] - ms(50)) for i in range(4)]
+        seen[tag] = seen.get(tag, 0) + 1
+        f = []
+        for name, hz in srcs:
+            lv = [dbm(lv_amp(rec, a, b, hz, 0.002)) for a, b in wins]
+            d = [v - lv[0] for v in lv[1:]]
+            acc.setdefault((tag, name), []).append(d)
+            f.append("%s=%s" % (name, "/".join("%.2f" % x for x in d)))
+        out.append("A460 %s.%d rb=%s %s" % (tag, seen[tag], kv.get("rb", "-"), " ".join(f)))
+    for name, _ in srcs:
+        if (("A460W", name) not in acc) or (("A460C", name) not in acc):
+            continue
+        w = np.mean(acc[("A460W", name)], 0)
+        c = np.mean(acc[("A460C", name)], 0)
+        cls = []
+        for k, wr in enumerate(("02", "03", "AF")):
+            d = w[k] - c[k]
+            cls.append("%s:%s" % (wr, "cut" if d < -20 else "kept" if abs(d) < 0.5 else "%+.2f" % d))
+        out.append("A460 %s W=%s C=%s verdict=%s" % (name.upper(), "/".join("%.2f" % x for x in w),
+                                                     "/".join("%.2f" % x for x in c), ",".join(cls)))
+
+
+def hf_freq(tag):
+    if tag in HF_FM:
+        mul, blk, fn = HF_FM[tag]
+        return "fm", mul * fm_hz(blk, fn)
+    m = re.match(r"^ST(\d{3})$", tag)
+    if m:
+        return "ssg", ssg_hz(int(m.group(1)))
+    m = re.match(r"^P(\d)S([0-9A-F]{2})$", tag)
+    if m:
+        return "pcm%s" % m.group(1), PCM_FS[int(m.group(1))] * int(m.group(2), 16) / 256
+    return None, None
+
+
+def an_hf(sec, rec, out):
+    rows = sec["rows"]
+    ref, _ = ref_curve(rows, rec)
+    if ref is None:
+        out.append("HF no REF row")
+        return
+    lv, extra = {}, {}
+    for tag, kv in rows:
+        kind, f = hf_freq(tag)
+        if kind is None:
+            continue
+        a, b = lv_win(kv)
+        t = int(kv["t"])
+        x = rec.win(a, b).mean(0)
+        fr = f / rec.al.scale
+        pk = peaks(x, rec.sr, 1, fr * 0.97, fr * 1.03) if kind.startswith("pcm") else \
+            peaks(x, rec.sr, 1, fr * 0.995, fr * 1.005)
+        if pk:
+            fr = refine_freq(x, rec.sr, pk[0][0])
+        fund = dbm(lv_amp(rec, a, b, fr * rec.al.scale, 0.0))
+        lv.setdefault(tag, []).append(fund - ref(t))
+        if kind in ("pcm4", "pcm5", "pcm6", "pcm7"):
+            stride = int(tag[3:], 16)
+            f0 = fr * rec.al.scale
+            fs = f0 * 256 / stride
+            imgs = []
+            k = 1
+            while k * fs - f0 < min(20000.0, rec.sr / 2 * 0.95):
+                for sgn, nm in ((-1, "-"), (1, "+")):
+                    fi = k * fs + sgn * f0
+                    if 50 < fi < min(20000.0, rec.sr / 2 * 0.95):
+                        imgs.append(("img%d%s" % (k, nm), fi, dbm(lv_amp(rec, a, b, fi, 0.001)) - fund))
+                k += 1
+            extra.setdefault(tag, []).append((fs, f0, imgs))
+    base = {"fm": "FM01K", "ssg": "ST125", "pcm0": "P0S04"}
+    for tag in sorted(lv, key=lambda g: (hf_freq(g)[0], hf_freq(g)[1])):
+        kind, f = hf_freq(tag)
+        b = base.get(kind, "P0S04")
+        if b not in lv:
+            continue
+        m, sd = mean_sd(np.array(lv[tag]) - np.mean(lv[b]))
+        line = "HF %s f=%.1f db=%.3f sd=%.3f n=%d re=%s" % (tag, f, m, sd, len(lv[tag]), b)
+        if tag in extra:
+            fs = np.mean([e[0] for e in extra[tag]])
+            f0 = np.mean([e[1] for e in extra[tag]])
+            line += " fs=%.2f f0=%.2f" % (fs, f0)
+            names = [n for n, _, _ in extra[tag][0][2]]
+            for i, n in enumerate(names):
+                vals = [e[2][i][2] for e in extra[tag] if len(e[2]) > i]
+                line += " %s=%.2f@%.0f" % (n, float(np.mean(vals)), extra[tag][0][2][i][1])
+        out.append(line)
+
+
+def an_headrm(sec, rec, out):
+    rows = sec["rows"]
+    meas = {}
+    for tag, kv in rows:
+        if tag not in HR_COMP:
+            continue
+        a, b = lv_win(kv)
+        x = rec.win(a, b)
+        p, n, s = HR_COMP[tag]
+        fr = 1 / rec.al.scale
+        sr = rec.sr
+        r = {"peak": float(np.abs(x).max()) if x.size else 0.0,
+             "rclip": float((np.abs(x) >= 0.999).mean()) if x.size else 0.0,
+             "pcm": [tone(x[c], sr, F_PCM * fr) for c in range(2)],
+             "fm": [tone(x[c], sr, F_REF * fr) for c in range(2)],
+             "ssg": [tone(x[c], sr, F_SSG_H * fr) for c in range(2)],
+             "im": max(dbm([tone(x[c], sr, fi * fr) for c in range(2)])
+                       for fi in (2 * F_REF - F_PCM, 2 * F_PCM - F_REF)),
+             "h3": dbm([tone(x[c], sr, 3 * F_REF * fr) for c in range(2)])}
+        meas.setdefault(tag, []).append(r)
+    if not all(k in meas for k in ("REF", "P", "S")):
+        out.append("HEADRM needs the REF, P and S rows")
+        return
+
+    def avg(tag, key):
+        return float(np.mean([np.mean(r[key]) for r in meas[tag]]))
+    a_p, a_f, a_s = avg("P", "pcm"), avg("REF", "fm"), avg("S", "ssg")
+    pk = {k: avg(k, "peak") for k in ("P", "REF", "S")}
+    out.append("HEADRM ALONE pcm_peak_dbfs=%.2f fm1_peak_dbfs=%.2f ssg_peak_dbfs=%.2f pcm_re_fm=%.2f" %
+               (db(pk["P"]), db(pk["REF"]), db(pk["S"]), db(a_p) - db(a_f)))
+    order = sorted(meas, key=lambda g: HR_COMP[g][0] * pk["P"] + HR_COMP[g][1] * pk["REF"] + HR_COMP[g][2] * pk["S"])
+    first_bad, last_good = None, None
+    for tag in order:
+        p, n, s = HR_COMP[tag]
+        pred = p * pk["P"] + n * pk["REF"] + s * pk["S"]
+        f = ["n=%d" % len(meas[tag]), "peak_dbfs=%.2f" % db(avg(tag, "peak")),
+             "pred_dbfs=%.2f" % db(pred), "pred_re_p=%.2f" % (db(pred) - db(pk["P"]))]
+        comp = []
+        if p:
+            c = db(avg(tag, "pcm")) - db(a_p)
+            f.append("pcm=%.3f" % c)
+            comp.append(c < -0.3)
+        if n:
+            c = db(avg(tag, "fm")) - db(n * a_f)
+            f.append("fm=%.3f" % c)
+            comp.append(c < -0.5)
+        if s:
+            c = db(avg(tag, "ssg")) - db(a_s)
+            f.append("ssg=%.3f" % c)
+        main = max(a_p if p else 0.0, n * a_f)
+        im = float(np.mean([r["im"] for r in meas[tag]])) - db(main)
+        h3 = float(np.mean([r["h3"] for r in meas[tag]])) - db(n * a_f) if n else None
+        if p and n:
+            f.append("imd3=%.1f" % im)
+            comp.append(im > -45)
+        if n and not p:
+            f.append("h3=%.1f" % h3)
+        rc = max(r["rclip"] for r in meas[tag])
+        verdict = "RECCLIP" if rc > 1e-4 else ("COMPRESSED" if any(comp) else "linear")
+        f.append("rclip=%.5f verdict=%s" % (rc, verdict))
+        out.append("HEADRM %s %s" % (tag, " ".join(f)))
+        if verdict == "linear" and first_bad is None:
+            last_good = (tag, db(pred) - db(pk["P"]))
+        elif verdict == "COMPRESSED" and first_bad is None:
+            first_bad = (tag, db(pred) - db(pk["P"]))
+    bads = [avg(t, "peak") for t in meas if any(r["rclip"] <= 1e-4 for r in meas[t])
+            and t in [o.split()[1] for o in out if o.startswith("HEADRM ") and o.endswith("COMPRESSED")]]
+    if any(r["rclip"] > 1e-4 for v in meas.values() for r in v):
+        out.append("HEADRM RECORDER CLIPPED: the RECCLIP rows say nothing about the board (lower the gain)")
+    out.append("HEADRM CEILING last_linear=%s first_compressed=%s ceiling_re_p=%s (pred_re_p: the predicted "
+               "peak, ceiling_re_p: the highest measured peak of a compressed row, in dB re the PCM alone)" %
+               ("%s@%.2f" % last_good if last_good else "-", "%s@%.2f" % first_bad if first_bad else "none",
+                "%.2f" % (db(max(bads)) - db(pk["P"])) if bads else "-"))
+
+
+def band_db(x, sr, f0, lo=1000.0, hi=15000.0):
+    """Spectral power in lo..hi Hz outside +-30 Hz of every harmonic of f0, in dB."""
+    if len(x) < 256:
+        return -200.0
+    sp = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    fr = np.fft.rfftfreq(len(x), 1 / sr)
+    m = (fr >= lo) & (fr <= hi)
+    h = np.abs(fr / f0 - np.round(fr / f0)) * f0
+    m &= h > 30
+    return 10 * math.log10(max(float(sp[m].sum()), 1e-30))
+
+
+def an_fresh(sec, rec, out):
+    st = sec["state"]
+    out.append("FRESH STATE " + " ".join("%s=%s" % (k, st[k]) for k in
+                                         ("f_st188", "f_a460", "f_a466", "f_a468", "f_a46a", "f_ssg") if k in st))
+    if "f_ssg" in st and len(st["f_ssg"]) >= 16:
+        out.append("FRESH REGS r06=%s r07=%s" % (st["f_ssg"][12:14], st["f_ssg"][14:16]))
+    rows = sec["rows"]
+    ssg, pcm, floors = {}, {}, []
+    for tag, kv in rows:
+        if num(kv, "on") is None:
+            continue
+        a, b = lv_win(kv, lead=100)
+        t = int(kv["t"])
+        if tag in ("R7", "S7T", "S7N"):
+            x = rec.win(a, b).mean(0)
+            ssg[tag] = (dbm(lv_amp(rec, a, b, F_SSG_A, 0.002)),
+                        band_db(x, rec.sr, F_SSG_A / rec.al.scale))
+        elif tag.startswith("PA"):
+            pcm.setdefault(tag, []).append(dbm(lv_amp(rec, a, b, F_PCM, 0.002)))
+            end = t + num(kv, "end")
+            floors.append(dbm(lv_amp(rec, end + ms(20), end + ms(230), F_PCM)))
+    if all(k in ssg for k in ("R7", "S7T", "S7N")):
+        (fr7, br7), (ft, bt), (fn, bn) = ssg["R7"], ssg["S7T"], ssg["S7N"]
+        if fr7 < ft - 40 and br7 < bt + 6:
+            cls = "silent"
+        elif abs(br7 - bn) < abs(br7 - bt):
+            cls = "tone+noise"
+        else:
+            cls = "tone"
+        out.append("FRESH R7 fund=%.2f band=%.2f (re S7T) S7N_fund=%.2f S7N_band=%.2f class=%s" %
+                   (fr7 - ft, br7 - bt, fn - ft, bn - bt, cls))
+    if "PAF" in pcm and "PA0" in pcm and "PA8" in pcm:
+        p0 = float(np.mean(pcm["PA0"]))
+        af, a8 = pcm["PAF"][0] - p0, float(np.mean(pcm["PA8"])) - p0
+        fl = float(np.median(floors)) - p0 if floors else -200.0
+        cand = {"A0": 0.0, "A8": a8, "mute": fl}
+        cls = min(cand, key=lambda k: abs(cand[k] - af))
+        out.append("FRESH PAF db=%.3f (re PA0) PA8=%.3f floor=%.2f PA0_spread=%.3f class=%s" %
+                   (af, a8, fl, max(pcm["PA0"]) - min(pcm["PA0"]), cls))
+
+
+def an_text(cap, out):
+    """The sections that need no recording: LEAVE, PRESC."""
+    if "LEAVE" in cap["sections"]:
+        for tag, kv in cap["sections"]["LEAVE"]["rows"]:
+            out.append("LEAVE a466=%s r07was=%s r07=%s" % (kv.get("a466"), kv.get("r07was"), kv.get("r07")))
+    if "PRESC" in cap["sections"]:
+        rows = cap["sections"]["PRESC"]["rows"]
+        per = {tag: (int(kv["sum"]) / max(1, int(kv["n"]) - int(kv.get("tmo", 0))), kv) for tag, kv in rows}
+        af = per.get("AF", (None,))[0]
+        for tag, (p, kv) in per.items():
+            ratio = p / af if af else float("nan")
+            out.append("PRESC %s period=%.1f min=%s max=%s tmo=%s ratio=%.4f div=%.2f" %
+                       (tag, p, kv.get("min"), kv.get("max"), kv.get("tmo"), ratio, 6 * ratio))
+
+
+def analyse(wav, markers, path, env=None):
     text = Path(path).read_text(encoding="ascii", errors="replace")
     cap = parse_capture(text)
     out = [f"# {path}: args={cap['args'].strip()}"]
+    an_text(cap, out)
+    if not any(s in cap["sections"] for s in ("MARKB", "MARKE")):
+        return out
     al, why = align_capture(cap, markers)
     out.append(f"# alignment: {why}")
     if al is None:
@@ -990,21 +1573,39 @@ def analyse(wav, markers, path):
                 fr = next((kv for tag, kv in sec["rows"] if tag == "FREF"), None)
                 if fr is not None:
                     t, on = int(fr["t"]), int(fr["on"])
-                    env, _ = envelope(rec.win(t + on, t + on + ms(400)).mean(0), rec.sr)
-                    ref_peak = db(env.max())
+                    fenv, _ = envelope(rec.win(t + on, t + on + ms(400)).mean(0), rec.sr)
+                    ref_peak = db(fenv.max())
                 else:
                     ref_peak = 0.0
             an_env(name, sec, rec, out, ref_peak)
         elif name == "BEEP":
             an_beep(sec, rec, out)
+        elif name == "FRESH":
+            an_fresh(sec, rec, out)
+        elif name == "SSGLAW":
+            an_ssglaw(sec, rec, out, env)
+        elif name == "A460":
+            an_a460(sec, rec, out)
+        elif name == "HF":
+            an_hf(sec, rec, out)
+        elif name == "HEADRM":
+            an_headrm(sec, rec, out)
     return out
 
 
-def do_analyse(wavpath, caps):
+def do_analyse(wavpath, caps, env=None):
+    if wavpath is None:                 # text only (PRESC, LEAVE)
+        for c in caps:
+            cap = parse_capture(Path(c).read_text(encoding="ascii", errors="replace"))
+            out = [f"# {c}: args={cap['args'].strip()}"]
+            an_text(cap, out)
+            print("\n".join(out))
+        return 0
     wav = Wav(wavpath)
     markers = scan(wav)
+    envd = load_envsteps(env) if env else None
     for c in caps:
-        for line in analyse(wav, markers, c):
+        for line in analyse(wav, markers, c, envd):
             print(line)
     return 0
 
@@ -1163,6 +1764,95 @@ def do_sweepn(wavpath, cap, ident):
     return 0
 
 
+# ---------------------------------------------------------------- the SSG envelope staircase
+
+SSG_EP = 0x0800                         # sec_audk.inc: the decaying shapes run at EP 0800
+SSG_STEP_S = 256 * SSG_EP * 4 / OPNA_CLK / 32   # one of the 32 envelope steps (YM2608 SSG at clk/4)
+SSG_TAGS = ("E9S", "E0S", "EBS")       # shapes 9, 0 and B: one decay from level 31 to 0, then silence
+
+
+def ssg_levels(x, sr, step_s=SSG_STEP_S, nsteps=32):
+    """The level of each envelope step of a decaying SSG tone, dB re the first step: the tone is
+    demodulated at its own frequency (two-period boxcar, 0.5 ms hop) and each step is the median
+    over its middle half, the steps counted from the first frame within 3 dB of the peak."""
+    pk = peaks(x[:int(0.05 * sr)], sr, 1, 100, 8000)
+    if not pk:
+        return None, []
+    f0 = pk[0][0]
+    tt = np.arange(len(x)) / sr
+    z = x * np.exp(-2j * np.pi * f0 * tt)
+    w = max(1, int(sr / f0 * 2))
+    a = 2 * np.abs(np.convolve(z, np.ones(w) / w, mode="same"))
+    hop = max(1, int(sr * 0.0005))
+    edb = 20 * np.log10(np.maximum(a[::hop], 1e-9))
+    top = edb[:int(0.03 / 0.0005)].max()
+    i0 = int(np.argmax(edb > top - 3))
+    lv = []
+    for k in range(nsteps):
+        c0 = i0 + int((k + 0.25) * step_s / 0.0005)
+        c1 = i0 + int((k + 0.75) * step_s / 0.0005)
+        if c1 >= len(edb):
+            break
+        lv.append(float(np.median(edb[c0:c1])))
+    return f0, [v - lv[0] for v in lv] if lv else []
+
+
+def an_ssgsteps(wav, markers, path):
+    cap = parse_capture(Path(path).read_text(encoding="ascii", errors="replace"))
+    out = [f"# {path}: args={cap['args'].strip()}"]
+    al, why = align_capture(cap, markers)
+    out.append(f"# alignment: {why}; step {SSG_STEP_S * 1e3:.3f} ms (EP {SSG_EP:04X}), "
+               "levels in dB re level 31, the median over each step's middle half")
+    if al is None:
+        return out
+    rows = dict(cap["sections"].get("ENVS", {}).get("rows", []))
+    ts = [int(kv["t"]) for _, kv in rows.items()]
+    if not ts:
+        out.append("# no ENVS rows")
+        return out
+    rec = Rec(wav, al, min(ts), max(ts) + 3 * S)
+    for tag in SSG_TAGS:
+        if tag not in rows:
+            continue
+        kv = rows[tag]
+        t = int(kv["t"])
+        f0, lv = ssg_levels(rec.win(t + int(kv["on"]) - ms(5), t + int(kv["off"])).mean(0), rec.sr)
+        out.append("ENVS %s f0=%s " % (tag, "%.1f" % f0 if f0 else "-") +
+                   " ".join("L%d=%.2f" % (31 - k, v) for k, v in enumerate(lv)))
+    return out
+
+
+def do_ssgsteps(wavpath, caps):
+    wav = Wav(wavpath)
+    markers = scan(wav)
+    for c in caps:
+        for line in an_ssgsteps(wav, markers, c):
+            print(line)
+    return 0
+
+
+def ssgsteps_selftest(bad):
+    """A synthetic 998 Hz staircase at known levels per step must come back within 0.15 dB."""
+    sr = 48000
+    rng = np.random.default_rng(11)
+    want = [-1.5 * k - (0.3 if k % 4 == 1 else 0.0) for k in range(30)]
+    n_step = int(round(SSG_STEP_S * sr))
+    sig = []
+    for k in range(32):
+        amp = 0.5 * 10 ** (want[k] / 20) if k < 30 else 0.0
+        sig.append(np.full(n_step, amp))
+    env = np.concatenate([np.zeros(int(0.005 * sr))] + sig + [np.zeros(int(0.05 * sr))])
+    tt = np.arange(len(env)) / sr
+    x = env * np.sin(2 * np.pi * 998.0 * tt) + rng.normal(0, 1e-5, len(env))
+    f0, lv = ssg_levels(x, sr)
+    if f0 is None or abs(f0 - 998.0) > 2:
+        bad.append(f"ssg_levels: f0={f0}")
+    elif len(lv) < 30 or max(abs(a - b) for a, b in zip(lv[:30], want)) > 0.15:
+        bad.append("ssg_levels: %s" % " ".join("%.2f" % v for v in lv[:30]))
+    elif lv[31] > -40:
+        bad.append(f"ssg_levels: the silent step reads {lv[31]:.1f} dB")
+
+
 def sweepn_selftest(bad):
     """A synthetic XE10U /SWEEP /NOBUSY between markers 12: references, a step that loses the
     0x18 write, one that keeps both, one that loses the 0x19 write."""
@@ -1212,6 +1902,274 @@ def sweepn_selftest(bad):
             ("1", "Lq", "kept"), ("2", "LR", "kept"), ("3", "LR", "silent"), ("4", "Lq", "LR")]
     if got != want:
         bad.append("SWEEPN classes %s, expected %s (%s)" % (got, want, "; ".join(out[:3])))
+
+
+SRC_L = HERE / "sec_audl.inc"
+
+
+def lv_source_check(bad):
+    """The decoder's tables are the ones sec_audl.inc plays."""
+    src = SRC_L.read_text()
+    fm = {m.group(1).upper(): tuple(int(v) for v in m.group(2, 3, 4))
+          for m in re.finditer(r"^\s*FMHF (\w+), (\d+), (\d+), (\d+)", src, re.M)}
+    if fm != HF_FM:
+        bad.append(f"HF_FM {HF_FM} is not sec_audl.inc's FMHF {fm}")
+    for m in re.finditer(r"^\s*PCMH p(\d)s([0-9a-f]{2}), 0x([0-9A-F]{2}), (\d)", src, re.M):
+        if m.group(1) != m.group(4) or m.group(2).upper() != m.group(3):
+            bad.append(f"PCMH {m.group(0).strip()}: the tag does not name its stride and rate")
+    for m in re.finditer(r"^\s*SSGV st(\d{3}), 0, 15, (\d+)", src, re.M):
+        if int(m.group(1)) != int(m.group(2)):
+            bad.append(f"SSGV st{m.group(1)}: the tag does not name its TP")
+    known = set(HR_COMP) | set(HF_FM) | {"R7", "PAF", "PA0", "PA8", "S7T", "S7N", "A460W", "A460C"}
+    for tg in re.findall(r"^\s*EVSEG (\w+),", src, re.M):
+        if tg not in known and not re.match(r"^([ABC]\d\d|ST\d{3}|P\dS[0-9A-F]{2})$", tg) and hf_freq(tg)[0] is None:
+            bad.append(f"sec_audl.inc segment tag {tg} has no analysis")
+    if not re.search(r"^\s*SSGV a(\d\d), 0, \1\b", src, re.M):
+        bad.append("sec_audl.inc: no SSGV aNN row whose volume is its tag")
+    for m in re.finditer(r"^\s*SSGV a(\d\d), 0, (\d+)\s*$", src, re.M):
+        if int(m.group(1)) != int(m.group(2)):
+            bad.append(f"SSGV a{m.group(1)} plays volume {m.group(2)}")
+
+
+def lv_synth(mut=None):
+    """A synthetic XE10B capture (FRESH, SSGLAW, A460, HF, HEADRM between markers 32) and its
+    recording, with known levels. mut: None, or a mutant of the machine ('law08': fixed volume 8
+    0.5 dB off envelope level 17; 'a460': bit 1 does not cut the FM; 'ceiling': no clip)."""
+    sr = 48000
+    ppm = -180e-6
+    rng = np.random.default_rng(5)
+    g = 0.04                                    # the REF (one FM channel at TL 0)
+    a_p = g * 10  
+    a_p = g * 10 ** (15.31 / 20)                # the PCM full scale
+    s15 = g * 0.30                              # the SSG square at volume 15
+    env = {k: (-1.6 * (31 - k) - 0.02 * (31 - k) ** 1.5 if k > 1 else -200.0) for k in range(32)}
+    law = {v: env[2 * v + 1] for v in range(16)}
+    if mut == "law08":
+        law[8] += 0.5
+    ceil = 1e9 if mut == "ceiling" else (a_p + 3 * g)
+    resp = lambda f: -3.0 * (f / 20000.0) ** 2
+    img = {4: (-18.0, -21.0), 5: (-15.0, -17.5), 6: (-12.0, -13.0), 7: (-9.0, -10.0)}
+    t0 = 4.0
+    rows, cap_rows = [], []
+
+    def at(art):
+        return t0 + art / ARTIC_HZ * (1 + ppm)
+    dur = 120.0
+    x = rng.normal(0, 2e-5, (2, int(dur * sr)))
+
+    def put(art0, art1, fn):
+        a, b = int(round(at(art0) * sr)), int(round(at(art1) * sr))
+        k = np.arange(b - a) / sr / (1 + ppm)          # the machine's seconds
+        x[:, a:b] += fn(k)
+
+    def sine(amp, f):
+        return lambda k: amp * np.sin(2 * np.pi * f * k)
+
+    def square(amp, f):
+        return lambda k: amp * np.sign(np.sin(2 * np.pi * f * k + 0.1))
+
+    art = 2 * S
+    t_b = art
+    synth_marker(x, sr, at(t_b), 0xB, 32)
+    art += 3 * S
+    secs = []
+
+    def row(sec, tag, fn, on=0, off=1000, end=1050, marks=None, extra=""):
+        nonlocal art
+        t = art
+        put(t + ms(on), t + ms(off), fn)
+        mk = ""
+        for k, v in (marks or {}).items():
+            mk += " %s=%d" % (k, ms(v))
+        secs.append((sec, "X %s %s t=%d on=%d off=%d end=%d%s%s a460=40" %
+                     (sec, tag, t, ms(on), ms(off), ms(end), mk, extra)))
+        art += ms(end) + ms(250) + 100
+
+    # FRESH: R7 like S7N (tone and noise), PAF at A8's level
+    def gated(amp, f):
+        def fn(k):
+            n = np.repeat(rng.integers(0, 2, len(k) // 40 + 1), 40)[:len(k)]
+            return amp * np.sign(np.sin(2 * np.pi * f * k + 0.1)) * n
+        return fn
+    a8 = -9.0
+    row("FRESH", "R7", gated(s15, F_SSG_A))
+    row("FRESH", "PAF", sine(a_p * 10 ** (a8 / 20), F_PCM))
+    row("FRESH", "PA0", sine(a_p, F_PCM))
+    row("FRESH", "PA8", sine(a_p * 10 ** (a8 / 20), F_PCM))
+    row("FRESH", "REF", sine(g, F_REF))
+    row("FRESH", "S7T", square(s15, F_SSG_A))
+    row("FRESH", "S7N", gated(s15, F_SSG_A))
+    row("FRESH", "PA0", sine(a_p, F_PCM))
+    row("FRESH", "REF", sine(g, F_REF))
+    # SSGLAW: REF, A15..A00, the balance block, a repeat of 08 and 15, REF
+    row("SSGLAW", "REF", sine(g, F_REF))
+    for v in list(range(15, -1, -1)) + [15, 8]:
+        amp = s15 * 10 ** (law[v] / 20) if v else 0.0
+        row("SSGLAW", "A%02d" % v, square(amp, F_SSG_A))
+    row("SSGLAW", "B15", square(s15 * 10 ** (-0.2 / 20), F_SSG_A))
+    row("SSGLAW", "C15", square(s15 * 10 ** (0.1 / 20), F_SSG_A))
+    row("SSGLAW", "REF", sine(g, F_REF))
+    # A460: bit 1 cuts the FM (mutant: it does not)
+    for tag in ("A460C", "A460W"):
+        def fn(k, tag=tag):
+            fmg = np.ones_like(k)
+            if tag == "A460W" and mut != "a460":
+                fmg[(k >= 1.0) & (k < 3.0)] = 1e-3
+            drift = 10 ** (-0.8 * k / 4 / 20)          # a slow common drift the C rows remove
+            return drift * (g * fmg * np.sin(2 * np.pi * F_REF * k) + square(s15, F_SSG_H)(k)
+                            + sine(a_p / 2, F_PCM)(k))
+        row("A460", tag, fn, 0, 4000, 4050, {"m2": 1000, "m3": 2000, "m4": 3000},
+            " rb=42,43,40" if tag == "A460W" else "")
+    # HF: a few FM, SSG and PCM rows, and the low-rate PCM with its images
+    row("HF", "REF", sine(g, F_REF))
+    for tag in ("FM01K", "FM10K", "FM20K", "ST125", "ST010", "P0S04", "P0S70", "P4S10", "P7S10"):
+        kind, f = hf_freq(tag)
+        if kind == "fm":
+            fn = sine(g * 10 ** (resp(f) / 20), f)
+        elif kind == "ssg":
+            fn = sine(s15 * 4 / math.pi * 10 ** (resp(f) / 20), f)
+        elif kind == "pcm0":
+            fn = sine(a_p * 10 ** (resp(f) / 20), f)
+        else:
+            r = int(tag[1])
+            fs = PCM_FS[r] * (1 + 40e-6)
+            f0 = fs / 16
+
+            def fn(k, fs=fs, f0=f0, r=r):
+                y = a_p * np.sin(2 * np.pi * f0 * k)
+                kk = 1
+                while kk * fs - f0 < 20000:
+                    for sgn, lvd in ((-1, img[r][0]), (1, img[r][1])):
+                        fi = kk * fs + sgn * f0
+                        if fi < 20000:
+                            y = y + a_p * 10 ** ((lvd - 6 * (kk - 1)) / 20) * np.sin(2 * np.pi * fi * k)
+                    kk += 1
+                return y
+        row("HF", tag, fn)
+    row("HF", "REF", sine(g, F_REF))
+    # HEADRM: the sum, clipped at the board's ceiling
+    for tag in ("REF", "F2", "F4", "F6", "P", "S", "PF1", "PF2", "PF4", "PF6", "PF6S"):
+        p, n, s_ = HR_COMP[tag]
+
+        def fn(k, p=p, n=n, s_=s_):
+            y = p * a_p * np.sin(2 * np.pi * F_PCM * k) + n * g * np.sin(2 * np.pi * F_REF * k) \
+                + s_ * s15 * np.sign(np.sin(2 * np.pi * F_SSG_H * k + 0.1))
+            return np.clip(y, -ceil, ceil)
+        row("HEADRM", tag, fn)
+    t_e = art + S
+    synth_marker(x, sr, at(t_e), 0xE, 32)
+    cap = ["XE10T v1 sha=0 crc=0 imgcrc=0 size=0 build=gas-xe10b args= /FRESH /SSGLAW /A460 /HF /HEADRM "
+           "/MARK=32 tag=-",
+           "BEGIN:FRESH", "STATE FRESH f_st188=00 f_a460=40 f_a466=41 f_a468=08 f_a46a=B0 "
+           "f_ssg=00000000000000000000000000000000"]
+    cur = "FRESH"
+    for sec, line in secs:
+        if sec != cur:
+            cap += ["END:%s rows=0 sum=0000" % cur, "BEGIN:%s" % sec]
+            cur = sec
+        cap.append(line)
+    cap += ["END:%s rows=0 sum=0000" % cur,
+            "BEGIN:MARKB", f"X MARKB MARK t={t_b} id=32 kind=B sym=49152 on=36864 code=0", "END:MARKB rows=1 sum=0",
+            "BEGIN:MARKE", f"X MARKE MARK t={t_e} id=32 kind=E sym=49152 on=36864 code=0", "END:MARKE rows=1 sum=0",
+            "BEGIN:LEAVE", f"X LEAVE LEAVE t={t_e + S} a466=A8 r07was=00 r07=38", "END:LEAVE rows=1 sum=0",
+            "XE10T DONE sections=7 sum=0"]
+    envtxt = "ENVS E9S f0=998.0 " + " ".join("L%d=%.2f" % (k, env[k]) for k in range(31, -1, -1))
+    return x[:, :int((at(t_e) + 4) * sr)], sr, cap, envtxt, law, resp, img, a8
+
+
+def lv_selftest(bad):
+    lv_source_check(bad)
+
+    def run(mut):
+        x, sr, cap, envtxt, law, resp, img, a8 = lv_synth(mut)
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "r.wav")
+            write_wav(p, x, sr, 24)
+            cp = os.path.join(d, "XE10B.TXT")
+            Path(cp).write_text("\r\n".join(cap) + "\r\n")
+            ep = os.path.join(d, "ENV.txt")
+            Path(ep).write_text(envtxt + "\n")
+            w = Wav(p)
+            out = analyse(w, scan(w), cp, load_envsteps(ep))
+        return out, law, resp, img, a8
+
+    def field(out, prefix, key):
+        for line in out:
+            if line.startswith(prefix):
+                m = re.search(r"\b%s=([^ ]+)" % re.escape(key), line)
+                if m:
+                    return m.group(1)
+        return None
+    out, law, resp, img, a8 = run(None)
+    txt = "\n".join(out)
+    if "alignment: id 32" not in txt:
+        bad.append("XE10B: no alignment: " + "; ".join(out[:3]))
+        return
+    for v in (14, 12, 8, 4, 2):
+        got = field(out, "SSGLAW LAW%02d " % v, "db")
+        if got is None or abs(float(got) - law[v]) > 0.05:
+            bad.append(f"SSGLAW LAW{v:02d} db={got}, synthesised {law[v]:.3f}")
+    if field(out, "SSGLAW ENVLAW", "verdict") != "match":
+        bad.append("SSGLAW ENVLAW: " + str(field(out, "SSGLAW ENVLAW", "worst_dev")))
+    bb, bc = field(out, "SSGLAW BALB", "db"), field(out, "SSGLAW BALC", "db")
+    if bb is None or abs(float(bb) + 0.2) > 0.05 or bc is None or abs(float(bc) - 0.1) > 0.05:
+        bad.append(f"SSGLAW balance B={bb} C={bc}")
+    if field(out, "A460 FM ", "verdict") != "02:cut,03:cut,AF:kept":
+        bad.append("A460 FM: " + str(field(out, "A460 FM ", "verdict")))
+    for src in ("SSG", "PCM"):
+        if field(out, f"A460 {src} ", "verdict") != "02:kept,03:kept,AF:kept":
+            bad.append(f"A460 {src}: " + str(field(out, f"A460 {src} ", "verdict")))
+    for tag, want in (("FM10K", resp(hf_freq("FM10K")[1]) - resp(hf_freq("FM01K")[1])),
+                      ("FM20K", resp(hf_freq("FM20K")[1]) - resp(hf_freq("FM01K")[1])),
+                      ("ST010", resp(hf_freq("ST010")[1]) - resp(hf_freq("ST125")[1])),
+                      ("P0S70", resp(hf_freq("P0S70")[1]) - resp(hf_freq("P0S04")[1])),
+                      ("P4S10", 0.0)):
+        got = field(out, f"HF {tag} ", "db")
+        if got is None or abs(float(got) - want) > 0.1:
+            bad.append(f"HF {tag} db={got}, synthesised {want:.3f}")
+    for r in (4, 7):
+        for nm, lvd in (("img1-", img[r][0]), ("img1+", img[r][1])):
+            got = field(out, f"HF P{r}S10 ", nm)
+            if got is None or abs(float(got.split("@")[0]) - lvd) > 0.2:
+                bad.append(f"HF P{r}S10 {nm}={got}, synthesised {lvd}")
+    fs = field(out, "HF P7S10 ", "fs")
+    if fs is None or abs(float(fs) - PCM_FS[7] * (1 + 40e-6)) > 0.5:
+        bad.append(f"HF P7S10 fs={fs}")
+    ceil = field(out, "HEADRM CEILING", "first_compressed")
+    if ceil is None or not ceil.startswith("PF4@"):
+        bad.append(f"HEADRM first_compressed={ceil} (the synthetic ceiling lies between PF2 and PF4)")
+    if not (field(out, "HEADRM CEILING", "last_linear") or "").startswith("PF2@"):
+        bad.append("HEADRM last_linear=%s" % field(out, "HEADRM CEILING", "last_linear"))
+    if field(out, "HEADRM F6 ", "verdict") != "linear":
+        bad.append("HEADRM F6: " + str(field(out, "HEADRM F6 ", "verdict")))
+    if field(out, "FRESH R7", "class") != "tone+noise":
+        bad.append("FRESH R7: " + next((l for l in out if l.startswith("FRESH R7")), "missing"))
+    if field(out, "FRESH PAF", "class") != "A8" or abs(float(field(out, "FRESH PAF", "db")) - a8) > 0.05:
+        bad.append("FRESH PAF: " + next((l for l in out if l.startswith("FRESH PAF")), "missing"))
+    if field(out, "LEAVE", "r07") != "38":
+        bad.append("LEAVE: " + next((l for l in out if l.startswith("LEAVE")), "missing"))
+    # the mutants of the machine must change the verdicts
+    out, *_ = run("law08")
+    if field(out, "SSGLAW ENVLAW", "verdict") != "DIFF" or abs(float(field(out, "SSGLAW LAW08 ", "dev")) - 0.5) > 0.05:
+        bad.append("SSGLAW: a fixed volume 8 0.5 dB off envelope level 17 was not caught: "
+                   + next((l for l in out if l.startswith("SSGLAW LAW08")), "missing"))
+    out, *_ = run("a460")
+    if field(out, "A460 FM ", "verdict") != "02:kept,03:kept,AF:kept":
+        bad.append("A460: an uncut FM read as " + str(field(out, "A460 FM ", "verdict")))
+    out, *_ = run("ceiling")
+    if field(out, "HEADRM CEILING", "first_compressed") != "none":
+        bad.append("HEADRM: no ceiling read as " + str(field(out, "HEADRM CEILING", "first_compressed")))
+    # PRESC, text only
+    cap = parse_capture("\r\n".join([
+        "XE10T v1 sha=0 crc=0 imgcrc=0 size=0 build=gas-xe10b args= /PRESC tag=-", "BEGIN:PRESC",
+        "X PRESC AF t=1 n=8 min=1418 max=1420 sum=11352 tmo=0",
+        "X PRESC P2E t=2 n=8 min=709 max=711 sum=5676 tmo=0",
+        "X PRESC P2F t=3 n=8 min=472 max=474 sum=3784 tmo=0", "END:PRESC rows=3 sum=0"]))
+    o = []
+    an_text(cap, o)
+    d = {l.split()[1]: float(re.search(r"div=(\S+)", l).group(1)) for l in o}
+    if abs(d.get("AF", 0) - 6) > 0.01 or abs(d.get("P2E", 0) - 3) > 0.01 or abs(d.get("P2F", 0) - 2) > 0.01:
+        bad.append(f"PRESC divisors {d}")
 
 
 # ---------------------------------------------------------------- selftest
@@ -1342,9 +2300,9 @@ def selftest():
     x[:, a:a + n] += 0.15 * np.sin(2 * np.pi * AD_HZ * np.arange(n) / sr)
     ad = ("S1", art, 500 + S, 500 + 2 * S)
     art += int(2.4 * ARTIC_HZ)
-    # BEEP: BREF, A0 (silent), AC (heard), P0400
+    # BEEP: BREF, Q (silent: port C bit 3 stayed set), A0 (silent), AC (heard), P0400
     bp = []
-    for tag in ("BREF", "A0", "AC", "P0400"):
+    for tag in ("BREF", "Q", "A0", "AC", "P0400"):
         a = int(at(art + 1000) * sr)
         n = int(0.7 * sr)
         k = np.arange(n) / sr
@@ -1377,6 +2335,7 @@ def selftest():
     cap += ["END:ENVF rows=0 sum=0000", "BEGIN:BEEP", "STATE BEEP p871e_a=3E p871e_b=80 strap0501=00"]
     for tag, t, on, off in bp:
         extra = " wr=3C rb=3C back=3E" if tag[0] == "A" else " div=1024" if tag[0] == "P" else ""
+        extra += " c35on=FF c35off=FF" if tag == "Q" else " c35on=F1 c35off=F9" if tag != "BREF" else ""
         cap.append(f"X BEEP {tag} t={t} on={on} off={off}{extra}")
     cap += ["END:BEEP rows=0 sum=0000", "BEGIN:MARKE",
             f"X MARKE MARK t={t_e} id=21 kind=E sym=49152 on=36864 code=0", "END:MARKE rows=1 sum=0000",
@@ -1456,10 +2415,14 @@ def selftest():
             bad.append(f"ENVF RR03 rel40={r40}")
         if field("BEEP A0", "heard") != "no" or field("BEEP AC", "heard") != "yes":
             bad.append("BEEP heard: A0 %s AC %s" % (field("BEEP A0", "heard"), field("BEEP AC", "heard")))
-        f4 = field("BEEP P0400", "f")
-        if f4 is None or abs(float(f4) - 2400.0) > 2:
-            bad.append(f"BEEP P0400 f={f4}")
+        f4 = field("BEEP P0400", "peak_f")
+        if f4 is None or abs(float(f4) - 2400.0) > 2 or field("BEEP P0400", "heard") != "yes":
+            bad.append(f"BEEP P0400 peak_f={f4} heard={field('BEEP P0400', 'heard')}")
+        if field("BEEP Q", "heard") != "no" or field("BEEP Q", "buzzer") != "OFF/off":
+            bad.append("BEEP Q: " + next((l for l in out if l.startswith("BEEP Q")), "missing"))
     sweepn_selftest(bad)
+    ssgsteps_selftest(bad)
+    lv_selftest(bad)
     for b in bad:
         print("SELFTEST FAIL:", b)
     print("xauto_audio selftest: %s" % ("FAIL" if bad else "OK"))
@@ -1480,10 +2443,17 @@ def main(argv):
         return do_split(argv[1], argv[2])
     if argv[:1] == ["--sweepn"] and len(argv) == 4:
         return do_sweepn(argv[1], argv[2], argv[3])
+    if argv[:1] == ["--ssgsteps"] and len(argv) >= 3:
+        return do_ssgsteps(argv[1], argv[2:])
     if argv[:1] == ["--compare"] and len(argv) == 3:
         return do_compare(argv[1], argv[2])
+    if argv[:1] == ["--text"] and len(argv) >= 2:
+        return do_analyse(None, argv[1:])
+    env = None
+    if argv[:1] == ["--env"] and len(argv) >= 2:
+        env, argv = argv[1], argv[2:]
     if len(argv) >= 2 and not argv[0].startswith("--"):
-        return do_analyse(argv[0], argv[1:])
+        return do_analyse(argv[0], argv[1:], env)
     print(__doc__)
     return 2
 

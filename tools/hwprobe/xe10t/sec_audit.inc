@@ -50,7 +50,7 @@
  * 5. CASC: the master's IR7 (the slave's INT) when a slave request goes away. OPNA timer B
  *    (0x26 <- FF, 0x27 <- 2A) raises IRQ12 and is stopped with its flag kept (0x27 <- 08),
  *    IF=0 throughout. CASC_CTL: slave IMR <- EF, STI: the real INT 14h (n14 = 1; the
- *    handler resets the flags). CASC: slave IMR <- EF (m_on = master IRR), then FF (m_off
+ *    handler resets the flags); it reads no m_off, m_off2 or s_irr1 (printed -). CASC: slave IMR <- EF (m_on = master IRR), then FF (m_off
  *    at once, m_off2 after 100 us, s_irr1 = slave IRR), STI 10 ms: n17/n0f count INT 17h
  *    (the slave's spurious IR7, its ISR bits in isr_s/isr_m) and INT 0Fh. CASC_DEV: the
  *    same with IRQ12 left unmasked and the flags reset at the chip (0x27 <- 30) instead.
@@ -490,7 +490,6 @@ au_pitw:
     mov     ch, al
     call    au_pitpair
     mov     word ptr [au_v1], ax
-    mov     byte ptr [au_sync], 0
     sti
     mov     si, offset au_tag
     call    au_x
@@ -516,11 +515,7 @@ au_pitw:
 au_pitsync_out:
     PS      " v1="
     mov     ax, word ptr [au_v1]
-    call    out_x4
-    PS      " sync="
-    movzx   eax, byte ptr [au_sync]
-    call    out_d
-    ret
+    jmp     out_x4
 
 /* au_pitload: PIT ch0 <- mode 0, LSB then MSB, count AU_PITKNOWN (0x80F0: for the ~50
  * counts the row takes the count reads 80xx with xx >= 0xA0, so its two bytes differ and the
@@ -540,8 +535,8 @@ au_pitload:
 
 /* au_dmaff: DX = 0x01 or 0x00 (the DMA flip-flop row). Channel 2 (the FDC's, idle at a DOS
  * prompt; DMAROUTE-XE10.TXT leaves it the same way) is masked (0x15 <- 06), its current
- * address read (r0 r1) and loaded with AU_DMAKNOWN, so its two bytes differ; then the flip-
- * flop is cleared (0x19), `in ax,P`, and 0x09 read twice (x1 x2): x1 = 3C (the LSB) = the
+ * address read (was) and loaded with AU_DMAKNOWN, so its two bytes differ, and read back (r0
+ * r1: the load took); then the flip-flop is cleared (0x19), `in ax,P`, and 0x09 read twice (x1 x2): x1 = 3C (the LSB) = the
  * word read left the flip-flop alone, x1 = C3 = it toggled it once. The address is written
  * back (base and current both take it) and the channel is left masked, as the BIOS leaves it
  * between transfers. q = 09 names the register. */
@@ -568,6 +563,11 @@ au_dmaff:
     xchg    al, ah
     out     0x09, al
     out     0x19, al
+    in      al, 0x09                    /* the load read back: r0 r1 */
+    mov     byte ptr [au_r0], al
+    in      al, 0x09
+    mov     byte ptr [au_r1], al
+    out     0x19, al
     mov     eax, AU_MAGIC
     in      ax, dx
     mov     word ptr [au_w1], ax
@@ -584,7 +584,13 @@ au_dmaff:
     sti
     mov     si, offset au_tag
     call    au_x
-    PS      " q=09 r0=3C r1=C3 w="
+    PS      " q=09 r0="
+    mov     al, byte ptr [au_r0]
+    call    out_x2
+    PS      " r1="
+    mov     al, byte ptr [au_r1]
+    call    out_x2
+    PS      " w="
     mov     ax, word ptr [au_w1]
     call    out_x4
     PS      " x1="
@@ -1029,13 +1035,13 @@ au_cascrow:
     call    out_x2
     PS      " m_off="
     mov     al, byte ptr [au_b0]
-    call    out_x2
+    call    au_x2n
     PS      " m_off2="
     mov     al, byte ptr [au_b1]
-    call    out_x2
+    call    au_x2n
     PS      " s_irr1="
     mov     al, byte ptr [au_b2]
-    call    out_x2
+    call    au_x2n
     PS      " n14="
     movzx   eax, word ptr [au_n14]
     call    out_d
@@ -1052,6 +1058,13 @@ au_cascrow:
     mov     al, byte ptr [au_isrm]
     call    out_x2
     jmp     out_nl
+
+/* au_x2n: AL in hex, or "-" when the row did not read it ([au_nob]) */
+au_x2n:
+    cmp     byte ptr [au_nob], 0
+    je      out_x2
+    mov     al, '-'
+    jmp     out_c
 
 au_casc:
     mov     dx, 0x0188
@@ -1083,9 +1096,7 @@ au_casc:
     out     0x0A, al
     call    au_irr_m
     mov     byte ptr [au_a1], al
-    mov     byte ptr [au_b0], 0
-    mov     byte ptr [au_b1], 0
-    mov     byte ptr [au_b2], 0
+    mov     byte ptr [au_nob], 1
     call    au_cnt0
     sti
     mov     eax, T_10MS
@@ -1096,6 +1107,7 @@ au_casc:
     sti
     mov     si, offset tg_au_cctl
     call    au_cascrow
+    mov     byte ptr [au_nob], 0
     /* CASC: the slave request masked away with IF=0, then STI */
     call    au_flagb
     jc      8f
@@ -1356,7 +1368,9 @@ au_b2:      .byte 0
 au_a0:      .byte 0
 au_a1:      .byte 0
 au_q:       .byte 0
-au_sync:    .byte 0
+au_nob:     .byte 0
+au_r0:      .byte 0
+au_r1:      .byte 0
 au_mode:    .byte 0
 au_isrs:    .byte 0
 au_isrm:    .byte 0

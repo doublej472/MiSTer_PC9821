@@ -1,5 +1,5 @@
 // Frozen golden copy of pc9821_pic.sv at 6b457f7f for tb_pc9821_pic_equiv.
-// Per-line request withdraw (WD_*): docs/interrupts.md.
+// Per-line request withdraw (WD_*): docs/dev/interrupts.md.
 `default_nettype none
 
 module pc9821_pic_ref #(

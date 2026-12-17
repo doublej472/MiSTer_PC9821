@@ -1,4 +1,4 @@
-// Display-programming log on the debug UART (--dbg-gdc, DBG_GDC_EN); record table: docs/debug-instruments.md.
+// Display-programming log on the debug UART (--dbg-gdc, DBG_GDC_EN); record table: docs/dev/debug-instruments.md.
 // A GDC command is logged only when its parameters reach the display (NP2kai gdc_cmd.tbl).
 `default_nettype none
 /* verilator lint_off PROCASSINIT */

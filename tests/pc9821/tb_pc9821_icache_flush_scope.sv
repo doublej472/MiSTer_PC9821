@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ICACHE_FLUSH_SCOPE:
-// The I$ half of the cache-flush migration is what the rewritten leaf still owns: its NATIVE whole-L1 flush clears EVERY line whatever the tag - a line whose tag matches nothing in the swept range, the 0xFFFF8000 fw_high alias of the banked ROM window, and one line in each of the 32 sets plus all four ways of the last set, every one confirmed resident before the flush and refilling after it - because the rewritten l1_icache's EXTERNAL invalidate is TAG-MATCHED ONLY (its own comment: there is no set-wide external invalidate) and the PC-98 platform stopped sweeping when it moved to this native port; the D$->I$ STORE PATCH path stays TAG-MATCHED - a same-set neighbour keeps its line - and the patched line's refill carries the patched bytes out of the leaf's own patch queue; and the lookup-vs-patch one-cycle race (src/z486/docs/coherency-audit.md C9) cannot answer a stale hit: swept over a lead of 0-4 cycles between the patch and the fetch, every response - hit or refill - must carry the patched word 0 (the backend never sees the patch, so a refill that missed the patch-queue merge is as stale as a stale hit). The fetch-on-the-commit-edge alignment the retired leg pinned is not one of the swept leads. Refills are measured at the backend's accept count, not read out of the FSM. Proven by mutants of the leaf (in the mutation plan): a walk that ends one set early fails (e), and a refill that skips the patch-queue merge fails (b) and (c).
+// The I$ leaf's whole-L1 flush and its store snoop on the write-invalidate l1_icache: the NATIVE whole-L1 flush clears EVERY line whatever the tag - a line whose tag matches nothing in the swept range, the 0xFFFF8000 fw_high alias of the banked ROM window, and one line in each of the 32 sets plus all four ways of the last set, every one confirmed resident before the flush and refilling after it - because the leaf's EXTERNAL invalidate is TAG-MATCHED ONLY; a CPU store's patch, which carries only its address, invalidates only its tag-matched line - a same-set neighbour keeps its line - and the patched line's refetch misses and refills the stored word from the backend; and the lookup-vs-patch race cannot answer a stale hit: swept over a lead of 0-4 cycles between the patch and the fetch, every response - hit or refill - must carry the stored word 0. Refills are measured at the backend's accept count, not read out of the FSM. Proven by mutants of the leaf (in the mutation plan): a walk that ends one set early fails (e), a patch that invalidates nothing fails (b), and a lookup that ignores lookup_snoop_conflict fails (c).
 
 `default_nettype none
 
@@ -25,8 +25,6 @@ module tb_pc9821_icache_flush_scope;
   wire        i_mem_busy;
 
   reg  [31:0] patch_addr = 32'd0;
-  reg  [31:0] patch_data = 32'd0;
-  reg   [3:0] patch_be   = 4'h0;
   reg         patch_valid = 1'b0;
   reg  [31:0] inv_addr = 32'd0;
   reg         inv_valid = 1'b0;
@@ -42,8 +40,8 @@ module tb_pc9821_icache_flush_scope;
     .mem_be(i_mem_be), .mem_burstcount(i_mem_burst), .mem_busy(i_mem_busy),
     .mem_valid(i_mem_valid), .mem_ready(i_mem_ready),
     .mem_resp_valid(i_mem_resp_valid), .mem_line_resp_valid(i_mem_line_resp_valid),
-    .patch_addr(patch_addr), .patch_data(patch_data), .patch_be(patch_be),
-    .patch_valid(patch_valid),
+    .cpu_no_fill(1'b0),
+    .patch_addr(patch_addr), .patch_valid(patch_valid), .patch_queue_busy(1'b0),
     .invalidate_addr(inv_addr), .invalidate_valid(inv_valid),
     .flush_req(flush_start), .flush_busy(flush_busy), .flush_done(flush_done),
     .cache_enable(1'b1)
@@ -140,9 +138,10 @@ module tb_pc9821_icache_flush_scope;
 
   task automatic store_patch(input [31:0] a, input [31:0] data);
     begin
-      patch_addr = a; patch_data = data; patch_be = 4'hF; patch_valid = 1'b1;
+      i_mem.mem[a[17:2]] = data;
+      patch_addr = a; patch_valid = 1'b1;
       @(negedge clk);
-      patch_valid = 1'b0; patch_be = 4'h0;
+      patch_valid = 1'b0;
       settle(3);
     end
   endtask
@@ -191,10 +190,10 @@ module tb_pc9821_icache_flush_scope;
       while (!i_cpu_ready) @(negedge clk);
       settle(2);
       @(negedge clk);
-      patch_addr = 32'h0006_0010; patch_data = 32'h5A5A_A5A5;
-      patch_be = 4'hF; patch_valid = 1'b1;
+      i_mem.mem[16'h8004] = 32'h5A5A_A5A5;
+      patch_addr = 32'h0006_0010; patch_valid = 1'b1;
       @(negedge clk);
-      patch_valid = 1'b0; patch_be = 4'h0;
+      patch_valid = 1'b0;
       repeat (coff) @(negedge clk);
       acc_mark = mem_accepts;
       i_cpu_addr = 32'h0006_0010; i_cpu_valid = 1'b1;

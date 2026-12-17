@@ -1,11 +1,10 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The 86-PCM DAC on a STARVED buffer outputs SILENCE, not the last frame: with playback enabled (0xA468 bit 7) and the count below the 0xA46A format's frame_bytes - the references' own 'effectively empty' level, pcm86_ia466's virbuf <= stepmask / qemu's count < frame_bytes - every sample period is exactly 0 on both channels. NP2kai zeroes smp/lastsmp on all four *_bufempty paths (sound/pcm86g.c:105-109,188-194,259-263,341-347) and qemu stores l = r = 0 as the DAC state (opna_pcm_consume, hw/audio/pc98-opna.c:289-325), so neither repeats the previous frame. FAIL-FIRST: it FIRST requires a frame to be observed at the output, so the starved window is measured against a live non-zero hold - the pre-fix RTL held that frame forever and fails by name. The frame-size boundary is covered too (one byte of a 2-byte 16-bit frame is silent even though count != 0), and the drain recovers when the frame completes.
+// The 86-PCM DAC on a STARVED buffer HOLDS the last frame, as the real PC-9821Xe10 does: with playback enabled (0xA468 bit 7) and the count below the 0xA46A format's frame_bytes, every sample period outputs the last played frame on both channels, unchanged, where NP2kai and qemu output 0 (the Xe10's line out shows no step when its FIFO empties under a DC stream, docs/probes/XUNI-XE10-decode.txt PSTOP PDCUN). FAIL-FIRST: it FIRST requires a frame to be observed at the output, then the starved window must still carry that exact frame - the pre-fix RTL zeroed it and fails by name. The frame-size boundary is covered too (one byte of a 2-byte 16-bit frame plays nothing new: the held frame stays), and the drain recovers when the frame completes and holds the new frame.
 // ==== WHERE THE EXPECTED VALUES COME FROM (never from this RTL) ====
-// NP2kai zeroes its sample state when the buffer runs short: pm16_bufempty sound/pcm86g.c:105-109, ps16_bufempty :188-194, pm8_bufempty :259-263, pm8_stereo8_bufempty :341-347;
-// the generator takes a frame only when realbuf >= frame size, as pcm86_ia466's empty bit (cbus/pcm86io.c:288-295).
-// qemu opna_pcm_consume: `pcm_last_l = l;` with l = 0 when pcm_count < frame_bytes (hw/audio/pc98-opna.c:289-325); opna_pcm_render adds 0 (:347-348).
+// docs/probes/XUNI-XE10-decode.txt PSTOP: "PDCUN (feed stops, under-run) no step at the empty point (-52.3 dB re onset): the DAC holds the last sample".
+// The generator takes a frame only when the count reaches the frame size, as pcm86_ia466's empty bit (NP2kai cbus/pcm86io.c:288-295); NP2kai (sound/pcm86g.c:105-109) and qemu (hw/audio/pc98-opna.c:289-325) zero the output there instead, which the Xe10 does not.
 // ==== DUT ====
 // ==== CHECKS ====
 // ==== VERDICT ====
@@ -119,14 +118,21 @@ module tb_pc9821_pcm86_underrun;
     end
   endtask
 
-  task automatic expect_silence(input integer n, output integer peak);
+  // every sample period of the window carries exactly the held frame on the left, 0 on the right
+  task automatic expect_hold(input integer n, input signed [15:0] frame, output integer bad);
+    integer target;
     begin
+      bad = 0;
       wait_ticks(1);
-      window_max_abs(n, peak);
+      target = ticks + n;
+      while (ticks < target) begin
+        @(negedge clk);
+        if (snd_l !== frame || snd_r !== 16'sd0) bad = bad + 1;
+      end
     end
   endtask
 
-  integer seen, peak;
+  integer seen, peak, bad;
 
   initial begin
     repeat (5) @(posedge clk);
@@ -154,12 +160,10 @@ module tb_pc9821_pcm86_underrun;
     if (!seen) $display("       (nothing to starve: the first failure is above)");
     if (count !== 16'd0)
       fail("CHK-2 the frame did not drain: the buffer is not starved yet");
-    expect_silence(3, peak);
-    $display("  CHK-2 frame 0x7F00 played, then 3 starved periods: peak=%0d", peak);
-    if (peak != 0) begin
-      $display("       the held frame is still on the output -- NP2kai/qemu emit 0 here");
-      fail("CHK-2 a STARVED period is not silence: the DAC repeats the last frame");
-    end
+    expect_hold(3, 16'sh7F00, bad);
+    $display("  CHK-2 frame 0x7F00 played, then 3 starved periods: %0d cycles off the held frame", bad);
+    if (bad != 0)
+      fail("CHK-2 a STARVED period does not hold the last frame (PSTOP PDCUN)");
 
     port_write(16'h0A468, 8'h08);
     port_write(16'h0A46A, 8'h20);
@@ -172,20 +176,17 @@ module tb_pc9821_pcm86_underrun;
     port_write(16'h0A46C, 8'h56);
     if (count !== 16'd1)
       fail("CHK-3 the half-frame byte did not land");
-    expect_silence(3, peak);
-    $display("  CHK-3 one byte of a 16-bit frame, 3 periods: peak=%0d", peak);
-    if (peak != 0) begin
-      $display("       count=1 of a 2-byte frame must read as EMPTY (pcm86_ia466's");
-      $display("       virbuf <= stepmask / qemu's count < frame_bytes), not as a hold");
-      fail("CHK-3 a partial frame was played from the previous frame's held value");
-    end
+    expect_hold(3, 16'sh1234, bad);
+    $display("  CHK-3 one byte of a 16-bit frame, 3 periods: %0d cycles off the held frame", bad);
+    if (bad != 0)
+      fail("CHK-3 a partial frame changed the output: count=1 of a 2-byte frame is empty, the last frame holds");
 
     port_write(16'h0A46C, 8'h78);
     expect_frame(16'sh5678, 1, "CHK-4 the drain never recovered after the under-run", seen);
-    expect_silence(2, peak);
-    $display("  CHK-4 recovery frame 0x5678 played, then starved again: peak=%0d", peak);
-    if (peak != 0)
-      fail("CHK-4 the output did not return to silence after the recovery frame");
+    expect_hold(2, 16'sh5678, bad);
+    $display("  CHK-4 recovery frame 0x5678 played, then starved again: %0d cycles off the held frame", bad);
+    if (bad != 0)
+      fail("CHK-4 the output did not hold the recovery frame when starved again");
 
     if (errors == 0) begin
       $display("TB_PC9821_PCM86_UNDERRUN: PASS");

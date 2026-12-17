@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The 640x400 16-colour scanout against the machine's own power-on palette: the REAL pc9821_gdc_text's line origin and frame-coherent palette snapshot, the REAL pc9821_gvram ping-pong line buffer and the REAL pc9821_video_mixer, sampled at the framework's own pixel enable through five cases - the four-plane fold to the 4-bit index and its RGB out, the ITF ROM's power-on analogue table (itf.rom 0x042F, where entry 2 is red and entry 4 is green), the 0xA4 display page, the CSRFORM 640x200 line repeat, and the HBLANK/VBLANK border - so every active dot's 8-bit R/G/B must be the reference table entry for that dot's index and a red/green swap in the table the core powers up with shows as a wrong colour rather than a plausible one.
+// The 640x400 16-colour scanout against the machine's own power-on palette: the REAL pc9821_gdc_text's line origin and frame-coherent palette snapshot, the REAL pc9821_gvram ping-pong line buffer and the REAL pc9821_video_mixer, sampled at the framework's own pixel enable through five cases - the four-plane fold to the 4-bit index and its RGB out, the ITF ROM's power-on analogue table (itf.rom 0x042F, where entry 2 is red and entry 4 is green), the 0xA4 display page, the CSRFORM 640x200 line repeat, and the HBLANK/VBLANK border - so each sampled dot's 8-bit R/G/B (one dot per 8-dot column over raster 0's 16 index columns, plus single-dot and blanking checks) must be the reference table entry for that dot's index and a red/green swap in the table the core powers up with shows as a wrong colour rather than a plausible one.
 
 `default_nettype none
 
@@ -352,7 +352,7 @@ module tb_pc9821_scanout_pipeline;
     next_frame();
     bad = 0;
     for (i = 0; i < 16; i = i + 1) begin
-      got12 = u_mixer.u_palette.disp[i[3:0]];
+      got12 = {u_mixer.u_palette.lane_r[i[3:0]], u_mixer.u_palette.lane_g[i[3:0]], u_mixer.u_palette.lane_b[i[3:0]]};
       want12 = itf_entry(i[3:0]);
       if (got12 !== want12) begin
         $display("FAIL power-on analogue entry %0d: core {R,G,B}=%03x, ITF ROM (itf.rom 0x042F, entry 2 red / entry 4 green) = %03x",

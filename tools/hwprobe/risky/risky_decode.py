@@ -1,23 +1,27 @@
 #!/usr/bin/env python3
-"""risky_decode.py - tabulate a RISKY capture (tools/hwprobe/risky/risky.s; todo items 28, 35, 97, 98).
+"""risky_decode.py - tabulate a RISKY capture (tools/hwprobe/risky/risky.s; todo/capture-pending/port-043f-readback.md, todo/capture-pending/port-989x-latch.md, todo/capture-pending/port-0461-window.md, todo/reverification/port-043b-bit3.md).
 
-    risky_decode.py CAPTURE.TXT [CAPTURE2.TXT]     one capture, or machine vs core side by side
+    risky_decode.py CAPTURE.TXT [CAPTURE2.TXT ...]   each capture decoded in turn
     risky_decode.py --selftest
 
 Per item:
-  43F (item 28)  the read-back after each write (r1, r2), what the F8000 window showed (its
-                 first word and 32 KiB sum: which ROM bank) and the B0000 word (the EMS
-                 window), and whether the put-back (0x043F <- 20, 0x043D <- 02) brought the
-                 as-found window back. A ROW with no R43F line is a write that hung (HUNG).
-                 The read-back is summarised as a function of the written value where one
-                 fits (r1 == f(v) for the low nibble, per high nibble).
-  989 (item 35)  each write's five port reads and the CPU loop's ARTIC ticks against the
-                 as-found loop (a moved CPU clock shows as a changed tick count).
-  461 (item 97)  per page: the window words beside the same physical words (ALIAS when they
-                 are equal and not all FFFF, HOLE when the window reads FFFF where memory does
-                 not), and the marker written through the window (landed in the cell or not).
-  43B (item 98)  per write: the read-back and every address's dword, with the change against
-                 the as-found row marked.
+  43F (todo/capture-pending/port-043f-readback.md)  the read-back after each write (r1, r2) as a
+                 table by nibble, what the F8000 window showed (its first word and 32 KiB sum: which
+                 ROM bank), the B0000 word and, in captures that carry it, the B0000 64 KiB sum (the
+                 EMS window: one word alone cannot show a bank switch), and whether the put-back
+                 (0x043F <- 20, 0x043D <- 02) brought the as-found window back. A ROW with no R43F
+                 line is a run that stopped somewhere between the ROW commit and the R43F line
+                 (STOPPED); the probe's on-screen step digit, noted by the operator, says where.
+  989 (todo/capture-pending/port-989x-latch.md)  each write's five port reads and the CPU loop's
+                 ARTIC ticks against the as-found loop (a moved CPU clock shows as a changed tick
+                 count).
+  461 (todo/capture-pending/port-0461-window.md)  per page: the window words beside the same
+                 physical words (ALIAS when they are equal and not all FFFF, HOLE when the window
+                 reads FFFF where memory does not), and the marker written through the window
+                 (landed in the cell or not). Page 08/09's direct words are the window's own
+                 addresses: SELF-REFERENTIAL.
+  43B (todo/reverification/port-043b-bit3.md)  per write: the read-back and every address's dword,
+                 with the change against the as-found row marked.
 Exit 0 when every item block present ends with its END line, 1 otherwise.
 """
 from __future__ import annotations
@@ -68,11 +72,13 @@ def dec_43f(lines: list) -> tuple:
                      r' \| 20/02 -> ([0-9A-F]{2}) ([0-9A-F]{4}) ([0-9A-F]{8}) ([0-9A-F]{4}) (ok|BAD)', l)
         if m:
             g = m.groups()
+            s = re.search(r' B0S ([0-9A-F]{8})/([0-9A-F]{8})', l)
             rows[int(g[0], 16)] = dict(r1=int(g[1], 16), r2=int(g[2], 16), f8w=g[3], f8s=g[4], b0w=g[5],
-                                      r3=int(g[6], 16), ok=g[10] == 'ok')
+                                      r3=int(g[6], 16), ok=g[10] == 'ok',
+                                      b0s=s.group(1) if s else None, b0s_back=s.group(2) if s else None)
     hung = [v for v in started if v not in rows]
     bad = sorted(v for v, r in rows.items() if not r['ok'])
-    out.append(f'rows {len(rows)}/256, hung {" ".join(f"{v:02X}" for v in hung) or "none"}, '
+    out.append(f'rows {len(rows)}/256, stopped (no R43F line) {" ".join(f"{v:02X}" for v in hung) or "none"}, '
                f'put-back BAD {" ".join(f"{v:02X}" for v in bad) or "none"}')
     if resumed:
         out.append('resumed after ' + ' '.join(f'{v:02X}' for v in resumed))
@@ -99,6 +105,17 @@ def dec_43f(lines: list) -> tuple:
         b0.setdefault(r['b0w'], []).append(v)
     out.append('B0000 word after the write: ' + '; '.join(f'{w}: {len(vs)} values ({vs[0]:02X}..{vs[-1]:02X})'
                                                        for w, vs in b0.items()))
+    if any(r['b0s'] for r in rows.values()):
+        sums = {}
+        for v, r in sorted(rows.items()):
+            sums.setdefault(r['b0s'], []).append(v)
+        out.append('B0000 64 KiB sum after the write: ' + '; '.join(f'{s}: ' + ' '.join(f'{v:02X}' for v in vs)
+                                                                for s, vs in sums.items()))
+        back = sorted({r['b0s_back'] for r in rows.values() if r['b0s_back']})
+        out.append('B0000 64 KiB sum after the put-back: ' + ' '.join(back))
+    elif rows:
+        out.append('no B0000 sum in this capture: the one B0000 word cannot show an EMS bank switch'
+                   ' (GVRAM and a RAM page both read 0000 there)')
     return out, rows, hung
 
 
@@ -145,7 +162,9 @@ def dec_461(lines: list) -> list:
             pg, rb, win, dr, mk, rs, w80, ok = m.groups()
             win, dr = win.split(), dr.split()
             same = sum(a == b for a, b in zip(win, dr))
-            if all(w == 'FFFF' for w in win) and not all(d == 'FFFF' for d in dr):
+            if int(pg, 16) & 0xFE == 0x08:
+                cls = 'SELF-REFERENTIAL (the direct words are the window itself)'
+            elif all(w == 'FFFF' for w in win) and not all(d == 'FFFF' for d in dr):
                 cls = 'HOLE (window reads FFFF)'
             elif same == 4:
                 cls = 'ALIAS (window = memory)'
@@ -224,7 +243,7 @@ BEGIN:RISKY 43F
 ASFOUND 43F=C4 f8w=00A1 f8sum=12345678 b0w=0000
 RESUME after 22 (its ROW has no R43F line: the write hung)
 ROW 43F 23
-R43F 23 C7 C7 00A1 12345678 FFFF | 20/02 -> C4 00A1 12345678 0000 ok
+R43F 23 C7 C7 00A1 12345678 FFFF | 20/02 -> C4 00A1 12345678 0000 ok B0S 0000ABCD/5AA5C33C
 RESTORE 043F<-20 043D<-02 (the BIOS's state), 043F reads C4
 END:RISKY 43F
 BEGIN:RISKY 461
@@ -261,12 +280,13 @@ def selftest() -> int:
     out, ok = decode(SELF)
     text = '\n'.join(out)
     checks = [
-        ('rows 3/256, hung 22' in text, '43F hung value found'),
+        ('rows 3/256, stopped (no R43F line) 22' in text, '43F hung value found'),
+        ('B0000 64 KiB sum after the write: None: 20 21; 0000ABCD: 23' in text, '43F B0000 sum grouped'),
         ('resumed after 22' in text, '43F resume seen'),
         ('  2x C4 C5 ** C7' in text, '43F nibble table'),
         ('page 00 rb=01: HOLE' in text, '461 hole'),
         ('marker did not reach memory' in text, '461 marker'),
-        ('page 08 rb=09: ALIAS' in text, '461 alias'),
+        ('page 08 rb=09: SELF-REFERENTIAL' in text, '461 page 08 self-referential'),
         ('HUNG at ROW 989 9894 08' in text, '989 hang'),
         ('single reads: 9890=FF 9892=F0' in text, '989 single reads'),
         ('(NO END line' not in text.split('== RISKY 989')[1].split('\n')[0], '989 ended'),

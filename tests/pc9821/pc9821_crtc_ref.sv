@@ -237,6 +237,7 @@ module pc9821_crtc_ref (
   reg       mode2_textshift;
   /* verilator lint_on UNUSEDSIGNAL */
   reg [7:0] pal_sel;
+  reg [3:0] pal16_sel;
   (* ramstyle = "M10K" *) reg [7:0] pal_g[0:15];
   (* ramstyle = "M10K" *) reg [7:0] pal_r[0:15];
   (* ramstyle = "M10K" *) reg [7:0] pal_b[0:15];
@@ -311,6 +312,7 @@ module pc9821_crtc_ref (
       mode2_256e <= 1'b0;
       gdc_clock <= 2'b00;   // NP2kai gdc_biosreset: gdc.clock = 0 (io/gdc.c:1121)
       pal_sel <= 8'd0;
+      pal16_sel <= 4'd0;
       display_page <= 1'b0;
       access_page  <= 1'b0;
       csr_ead[0] <= 8'h00;
@@ -450,8 +452,9 @@ module pc9821_crtc_ref (
         5'd19:   access_page  <= io_din[0];
         // 0xA8 is the palette INDEX register: the full byte in analogue modes
         // (NP2kai gdc_oa8 `gdc.palnum = dat`, io/gdc.c:841), degpal[3] in digital.
-        5'd20:   if (mode2_16color || mode2_256col) pal_sel <= io_din;
- else dig_a8 <= io_din;
+        5'd20:   if (mode2_256col) pal_sel <= io_din;
+                 else if (mode2_16color) pal16_sel <= io_din[3:0];
+                 else dig_a8 <= io_din;
         5'd22:   if (!mode2_16color && !mode2_256col) dig_aa <= io_din;
         5'd23:   if (!mode2_16color && !mode2_256col) dig_ac <= io_din;
         5'd24:   if (!mode2_16color && !mode2_256col) dig_ae <= io_din;
@@ -751,7 +754,7 @@ module pc9821_crtc_ref (
   reg        r_jis_2nd;
   reg        r_gaiji_2nd;
   // The previous fetched cell's class and code: the pair-coherence test for
-  // r_gaiji_2nd below (NP2kai maketext.c:274-277 propagates the cursor across a
+  // r_gaiji_2nd below (NP2kai maketext.c:284-286 `curx[x-1] |= 0x80;` propagates the cursor across a
   // gaiji pair only when the two cells carry the same code).
   reg        p_gaiji;
   reg [7:0]  p_code_lo;
@@ -835,7 +838,7 @@ module pc9821_crtc_ref (
         frame_cnt <= frame_cnt + 6'd16;
       end else cur_div <= cur_div + 7'd1;
     end
-  // The blink blanks the glyph on ONE count in four (NP2kai vram/maketext.c:117), so a
+  // The blink blanks the glyph on ONE count in four (NP2kai vram/maketext.c:114 `tramflag.blinkdisp = ((tramflag.count & 3)?1:0);`), so a
   // blinkable cell is visible 3/4 of the blink cycle.
   wire blink_off = blink && (frame_cnt[5:4] == 2'b00);
 
@@ -886,7 +889,7 @@ module pc9821_crtc_ref (
                        (pc == 5'd22 || pc == 5'd23 || pc == 5'd24);
   // The DISPLAYED entry takes palnum & 15 (NP2kai gdc_setanalogpal(gdc.palnum & 15),
   // io/gdc.c:862) while the mirror write below keeps the full index.
-  assign pal_wr_idx  = pal_sel[3:0];
+  assign pal_wr_idx  = pal16_sel;
   assign pal_wr_chan = (pc == 5'd22) ? 2'd0 : (pc == 5'd23) ? 2'd1 : 2'd2;
   assign pal_wr_data = io_din[3:0];
   assign gfx_pegc_256  = mode2_256col;
@@ -957,14 +960,14 @@ module pc9821_crtc_ref (
     pal_b_q = 8'h00;
   end
   always @(posedge clk_sys) begin
-    if (pal_wr_en && pal_wr_chan == 2'd0) pal_g[pal_sel[3:0]] <= io_din;
-    if (pal_wr_en && pal_wr_chan == 2'd1) pal_r[pal_sel[3:0]] <= io_din;
-    if (pal_wr_en && pal_wr_chan == 2'd2) pal_b[pal_sel[3:0]] <= io_din;
+    if (pal_wr_en && pal_wr_chan == 2'd0) pal_g[pal16_sel] <= io_din;
+    if (pal_wr_en && pal_wr_chan == 2'd1) pal_r[pal16_sel] <= io_din;
+    if (pal_wr_en && pal_wr_chan == 2'd2) pal_b[pal16_sel] <= io_din;
   end
   always @(posedge clk_sys) begin
-    pal_g_q <= pal_g[pal_sel[3:0]];
-    pal_r_q <= pal_r[pal_sel[3:0]];
-    pal_b_q <= pal_b[pal_sel[3:0]];
+    pal_g_q <= pal_g[pal16_sel];
+    pal_r_q <= pal_r[pal16_sel];
+    pal_b_q <= pal_b[pal16_sel];
   end
 
   assign dbg_sad   = {v_sad_hi, v_sad_lo};
@@ -1001,7 +1004,7 @@ module pc9821_crtc_ref (
       // NP2kai gdc_i6a returns gdc.mode2 itself, so a set bit reads back (io/gdc.c:703),
       // bit 1 included (P6: the FF2 num-1 latch round-trips).
       5'd4:  io_dout_r = 8'h00;
-      5'd20: io_dout_r = (mode2_16color || mode2_256col) ? pal_sel : (dig_a8 & 8'h77);
+      5'd20: io_dout_r = mode2_256col ? pal_sel : mode2_16color ? {4'h0, pal16_sel} : (dig_a8 & 8'h77);
       5'd22: io_dout_r = mode2_256col ? pal256_rd_q[7:0]  :
                          mode2_16color ? pal_rd_q[7:0]   : (dig_aa & 8'h77);
       5'd23: io_dout_r = mode2_256col ? pal256_rd_q[15:8] :

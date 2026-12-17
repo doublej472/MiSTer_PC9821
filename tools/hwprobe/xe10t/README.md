@@ -12,7 +12,8 @@ is the `/GRCG` section here), `ioprobe`, `idelat` and the timing sections of `pr
 citations have moved to its `.expect` file; their captures stay in `docs/probes/` as history.
 One old-probe defect is recorded here rather than fixed: probe2 `/WIPE` W5's 57.115 Hz is a
 fencepost (63.2 frames counted as 64; the machine runs 5445 ARTIC ticks per frame, as
-`CRT31K.TXT`; `probe2/wipe_decode.py` prints the caveat beside W5).
+`CRT31K.TXT`; `probe2/wipe_decode.py` prints the caveat beside W5), and W5's 434 lines per frame
+carries the same fencepost (the line edges over the window give about 440).
 
 ## Building
 
@@ -46,8 +47,8 @@ compares only two captures of one binary).
 
 | Command | What |
 |---|---|
-| `XE10U /OPNA4 /O OPNA4.TXT` | todo item 155: a timer A / timer B 1-count start written straight after 0, 8, 32, 64 and 128 BUSY-polled FM data writes (silent registers, no key-on), 8 trials each; then the opna-xe10 lane's rows: the 0x18A read map of 0x00-0xFF with the extension closed and open, 0x29 read around its writes (open), and STATUS3 with timer A; silent, about 6 s; plain DOS, no sound driver; reboot after (0x29 left at 1F) |
-| `XE10U /AUDIT2 /O AUDIT2.TXT` | todo items 114 and 42: the calendar's IRQ15 line sampled masked for 100 ms per 0x128 setting with and without a 0x128 read at each rise; word `OUT` to 0x09 (word_term), 0x0A (no term) and 0x6C (minus_term) read back on P and P+1; word `IN` shapes of the ports `/AUDIT` did not take; `in ax,P` against `in al,P` timing (does a word read fetch P + 1); about 3 s; press no key |
+| `XE10U /OPNA4 /O OPNA4.TXT` | `todo/audio/opna-busy-write-loss.md`: a timer A / timer B 1-count start written straight after 0, 8, 32, 64 and 128 BUSY-polled FM data writes (silent registers, no key-on), 8 trials each; then the opna-xe10 lane's rows: the 0x18A read map of 0x00-0xFF with the extension closed and open, 0x29 read around its writes (open), and STATUS3 with timer A; silent, about 6 s; plain DOS, no sound driver; reboot after (0x29 left at 1F) |
+| `XE10U /AUDIT2 /O AUDIT2.TXT` | `todo/capture-pending/irq15-line-masked.md` and `todo/reverification/word-io-byte-ports.md`: the calendar's IRQ15 line sampled masked for 100 ms per 0x128 setting with and without a 0x128 read at each rise; word `OUT` to 0x09 (word_term), 0x0A (no term) and 0x6C (minus_term) read back on P and P+1; word `IN` shapes of the ports `/AUDIT` did not take; `in ax,P` against `in al,P` timing (does a word read fetch P + 1); about 3 s; press no key |
 
 Reboot after each (both restore what they write; the kit reboots between steps anyway).
 
@@ -65,7 +66,7 @@ byte as the binary of the kit-2 `/OPNA4` and `/AUDIT2` machine captures. The hea
 
 | Command | What |
 |---|---|
-| `XE10V /MISAL /O MISAL1.TXT` | the GVRAM store cost by alignment (the core's Xe10 table charges a misaligned word one period inside a dword and two across one, unmeasured) and with the graphics display on (todo item 151); about 2 minutes, no keys; plain DOS |
+| `XE10V /MISAL /O MISAL1.TXT` | the GVRAM store cost by alignment (the core's Xe10 table charges a misaligned word one period inside a dword and two across one, unmeasured) and with the graphics display on (`todo/video/gvram-store-period.md`); about 2 minutes, no keys; plain DOS |
 
 `/MISAL` runs the same rows in three store modes (`RMW`: 0x7C <- C0; `TDW`: 0x7C <- 80; `PLN`:
 the GRCG off) and three phases (the tag's last part): `_O` the graphics display stopped (INT 18h
@@ -79,7 +80,7 @@ vertical blank. Every window is at most about 0.7 ms. The rows (n = 1024 stores,
 |---|---|---|
 | `W0` `W1` `W2` `W3` | `mov word es:[di],ax`, DI = 0/1/2/3, DI += 4 (swept) | every store at one dword offset: W1 a misaligned word inside a dword, W3 one across a dword boundary, W2 the aligned upper-half control |
 | `WA` | the same, DI = 1, DI += 2 (swept) | offsets 1, 3, 1, 3: the `/GVRAM` W16ODD shape (the existing capture's link) |
-| `B0`, `D0` | byte, DI += 1; dword, DI += 4 (swept) | the byte control; the aligned dword (TDW, RMW and plain dword with graphics on: item 151) |
+| `B0`, `D0` | byte, DI += 1; dword, DI += 4 (swept) | the byte control; the aligned dword (TDW, RMW and plain dword with graphics on: `todo/video/gvram-store-period.md`) |
 | `SW0` `SW1` `SW3` | `rep stosw` of 1024 words from DI = 0/1/3 | a word string from an odd DI (offsets alternate 1, 3) |
 | `MW0` `MW1` `MW3` | `rep movsw` of 1024 words from RAM | the same as a copy from main memory |
 | `BL0` `BL1` (RMW, PLN) | 50 x `mov cx,20; rep movsw`, DI += 80 a row, from DI = 0 / 1 | Rusty's C-Lab logo wipe row (`docs/probes/RWIPE-XE10.TXT`) |
@@ -119,7 +120,7 @@ and dword controls; tags are `<FAMILY>_<K>[_<PHASE>]`:
 | `PKW PKD PKR` | PEGC 256-colour packed bank 0 word/dword stores (swept), word loads | `_O _A _V` |
 | `IOIW IOIB IOOW IOOB` | `in ax` at 0x30-0x33 (0x33 reads 0x33/0x34, a word across a dword) and the two-byte control; `out ax` (AX = 0) at 0xA4, 0xA5 and 0xA3 (across a dword) and the two-byte control | none |
 
-The EGC is not included (its pace is trade T101 in `docs/trade-candidates.md`, and its odd-address rows
+The EGC is not included (its pace is trade T101 in `docs/dev/trade-candidates.md`, and its odd-address rows
 would need the copy shape's own setup). The decoder prints each family's ns per unit at every
 offset and its ratio to the base offset (K = 0; `IOOW`: K = 4); comparing a machine capture with a
 core capture of this binary prints both, so the core's current charge stands beside the machine's.
@@ -191,9 +192,9 @@ while `/PKAB`'s drain pass runs (lib.inc, `[k3_rowst]`, `[k3_drain]`).
 
 | Command | What |
 |---|---|
-| `XE10Y /PKAB /O PKAB.TXT` | the PEGC store A/B (the same store reads 182.8 ns in XE10X `/RDLAT` and 145.4 ns in XE10W `/MISAL2`): three rounds, each `/MISAL2`'s phase sequence (tags `_M<r>`), `/RDLAT`'s 24 kHz sequence (`_R<r>`), factor rows (`_FA<r>`, `_FV<r>`: PKW straight after the 256-colour mode is turned on, after a PKR row, 60 frames later, at DI = 1, at DI = 0x4000, the dword), the cache as found (`_C<r>`), the L1 cache off (`_N<r>`: CR0.CD/NW and WBINVD, put back) and a drain read before every window (`_D<r>`); a STATE line before every row (the 0x9A0 queries, BDA, 0x09A8, CR0, the PEGC registers, ticks since the 256-colour mode went on, the row's destination as its own setup leaves it); about 3 minutes |
-| `XE10Y /CELLS /O CELLS.TXT` | todo item 151's cells by the `/RDLAT` method: the 31 kHz two-word rows (TCRWM TCRD GWM GD TDWM TDD RMWM RMD XCRM XCWM), 24 kHz with the 256-colour mode on (`2P`: text, PEGC and the 0xB8000 rows), 31 kHz 640x400 with it on (`3P`), 640x480 (`48`), and the 0xF00000 aperture (PAW PAR PAD in `2P` and `48`, with `X APER` proving the window); about 4 minutes |
-| `XE10Y /K3M /O K3M.TXT` | PIT one-byte count writes, IDIV B0F8h/1Eh (item 168), 0xE0000 in the 16-colour mode (item 31), the GDC blank's place in the line (item 85), IDENTIFY DEVICE / PACKET task-file read-back (the review's IDE finding); a few seconds |
+| `XE10Y /PKAB /O PKAB.TXT` | the PEGC store A/B (the same store reads 182.8 ns in XE10X `/RDLAT` and 145.4 ns in XE10W `/MISAL2`): three rounds, each `/MISAL2`'s phase sequence (tags `_M<r>`), `/RDLAT`'s 24 kHz sequence (`_R<r>`), factor rows (`_FA<r>`, `_FV<r>`: PKW straight after the 256-colour mode is turned on, after a PKR row, 60 frames later, at DI = 1, at DI = 0x4000, the dword), the cache as found (`_C<r>`), the L1 cache off (`_N<r>`: CR0.CD/NW and WBINVD, put back) and a drain read before every window (`_D<r>`: it cannot test the write buffer, which time_call's ARTIC and PIT reads already empty); a STATE line before every row (none with `/NOSTATE`, XE10K v2) (the 0x9A0 queries, BDA, 0x09A8, CR0, the PEGC registers, ticks since the 256-colour mode went on, the row's destination as its own setup leaves it); about 3 minutes |
+| `XE10Y /CELLS /O CELLS.TXT` | `todo/video/gvram-store-period.md`'s cells by the `/RDLAT` method: the 31 kHz two-word rows (TCRWM TCRD GWM GD TDWM TDD RMWM RMD XCRM XCWM), 24 kHz with the 256-colour mode on (`2P`: text, PEGC and the 0xB8000 rows), 31 kHz 640x400 with it on (`3P`), 640x480 (`48`), and the 0xF00000 aperture (PAW PAR PAD in `2P` and `48`, with `X APER` proving the window); about 4 minutes |
+| `XE10Y /K3M /O K3M.TXT` | PIT one-byte count writes, IDIV B0F8h/1Eh (`todo/owner-decisions/cpusuite-silicon.md`), 0xE0000 in the 16-colour mode (`todo/capture-pending/e0000-dma-write.md`), the GDC blank's place in the line (`todo/video/gdc-sync-raster.md`), IDENTIFY DEVICE / PACKET task-file read-back (the review's IDE finding); a few seconds |
 | `XE10Y /MISAL2 /RDLAT /REP 2 /O REP.TXT` | `/REP n` (1-9): every selected section n times in one boot, in table order each pass. The decoder analyses the first pass as before and prints every R row's spread across the passes (`REP-SPREAD` past 3 %) |
 
 ### The XE10L family: the unattended kit's sections
@@ -207,9 +208,217 @@ for byte as before.
 |---|---|
 | `XE10L.COM` (`LGV`, video) | `/GDCM` (LPEN, GRCG TCR plane subsets, 0xA8 read-back, GDC command timing), `/PEGCR` (0xE0100-0xE019F and the 0xF00000 gate), `/RAST2` (24 kHz and 640x480 frame rates, GDC status run lengths, and `DRS`: the master status bit 0 read under 0-16 nops, an 0x5F wait, a second read, a 0xA0 read and a 0x02 read between reads, three windows each, raw run histograms), `/GVST` (GVRAM/EGC store variants, and `PAT`: the EGC pattern register as found and after each load source and register write, dumped through a pattern-feed store; `/PSEED` leaves it at a known seed so the next boot's as-found row shows whether a reboot clears it), `/GDCRUN` (generated GDC figures: arcs, partial MASK, EAD carry, GCHRD), `/RSTV` (CPU-only reset to the first VSYNC, RSTDTR's method; not in `/ALL`) |
 | `XE10M.COM` (`LGM`, system and silent sound) | `/OPNK`, `/PCMK`, `/IRQS`, `/IOK`, `/KBDK`, `/MPU2`, `/CALSET` (sets the calendar and puts it back; not in `/ALL`) |
-| `XE10N.COM` (`LGN`, storage) | `/IDEK` (the boot CF; writes only to its last 64 sectors past every partition and 64 MiB, re-writing what it read; attended only: on the Xe10 the DOS writes after its SHAPE rows went to the wrong sectors, todo item 300), `/IDEKI` (the ATA interrupt path of the boot CF, read-only on the media, unattended; not in `/ALL`; below), `/FDPORT`, `/DMAK`, `/FDW` (only the scratch disk in drive 1 that `xe10auto/mkscratch.py` lays out, checked by its marker sector; writes only cylinders 72 and 74) |
-| `XE10A.COM` (`LGA`, recorded audio) | `/MARKB=nn` `/MARKE=nn` `/MARK=nn` (the step markers: two-tone YM2608 chords coding begin/end and the id), `/PCMFMT`, `/ADPB`, `/ENVF`, `/ENVS`, `/BEEP`; `xauto_audio.py` finds the markers in a long recording, splits it per step and analyses each (`--scan`, `--split`, `--compare`, `--sweepn`, `--selftest`). `/ENVF` and `/ENVS` run their first rows with 0xA460 bit 0 as found (on the Xe10 clear, which drops the writes to 0x10-0x1F, 0x22 and 0xB4-0xB7: docs/probes/RHYEN-XE10.TXT, docs/probes/ADPCMB-XE10.TXT), then the same LFO and drum questions with it set: `OAM0-7` `OPM3` `OPM7` `OAS1` `OAS2` `OPS3` `OAMN` `OAMK` (LFO), `G<drum>1-3` (each drum, its writes 20 and 60 ms apart), `H<drum>` (back to back), `LBD17` `LBD0F` `LBDT37` (the level steps), `CBD` (the G bass drum closed) and `ODENSE` (`sec_audk.inc`'s header has the scripts) |
+| `XE10N.COM` (`LGN`, storage) | `/IDEK` (the boot CF; writes only to its last 64 sectors past every partition and 64 MiB, re-writing what it read; attended only: on the Xe10 the DOS writes after its SHAPE rows went to the wrong sectors, `todo/storage/xe10n-idek.md`), `/IDEKI` (the ATA interrupt path of the boot CF, read-only on the media, unattended; not in `/ALL`; below), `/FDPORT`, `/DMAK`, `/FDW` (only the scratch disk in drive 1 that `xe10auto/mkscratch.py` lays out, checked by its marker sector; writes only cylinders 72 and 74) |
+| `XE10A.COM` (`LGA`, recorded audio) | `/MARKB=nn` `/MARKE=nn` `/MARK=nn` (the step markers: two-tone YM2608 chords coding begin/end and the id), `/PCMFMT`, `/ADPB`, `/ENVF`, `/ENVS`, `/BEEP`; `xauto_audio.py` finds the markers in a long recording, splits it per step and analyses each (`--scan`, `--split`, `--compare`, `--sweepn`, `--ssgsteps` (the level of each SSG envelope step of `/ENVS` E9S, E0S and EBS), `--selftest`). `/ENVF` and `/ENVS` run their first rows with 0xA460 bit 0 as found (on the Xe10 clear, which drops the writes to 0x10-0x1F, 0x22 and 0xB4-0xB7: docs/probes/RHYEN-XE10.TXT, docs/probes/ADPCMB-XE10.TXT), then the same LFO and drum questions with it set: `OAM0-7` `OPM3` `OPM7` `OAS1` `OAS2` `OPS3` `OAMN` `OAMK` (LFO), `G<drum>1-3` (each drum, its writes 20 and 60 ms apart), `H<drum>` (back to back), `LBD17` `LBD0F` `LBDT37` (the level steps), `CBD` (the G bass drum closed) and `ODENSE` (`sec_audk.inc`'s header has the scripts) |
 | `XE10Q.COM` (`LGQ`, the -86 board's interrupt line) | `/OPNIRQ`: what holds or gates IRQ12 (0x29 by bit and by the extension's state, 0x110, the 0x27 enable bit, an idle ADPCM-B's BRDY across the extension's close, OPNAX /G's ending followed by XE10M /IRQS `LAT_IRQ12`); silent, about 3 s; see below |
+| `XE10B.COM` (`LGB`, the line-out session) | XE10A's sections (unchanged; XE10A.COM is built without `sec_audl.inc` and stays the binary of the XAUTO audio captures) plus `/FRESH`, `/LEAVE`, `/SSGLAW`, `/A460`, `/HF`, `/HEADRM` and `/PRESC` (`sec_audl.inc`); the run sheet is below |
+| `XE10P.COM` (`LGP`, port families the core does not decode) | `/XP45F`, `/XP63E`, `/XPIDE`, `/XPMB`, `/XPCB` (in `/ALL`), `/XPMBS`, `/XPCBS` (the index sweeps, not in `/ALL`): read as found, no data register written (`sec_xport.inc`); the run sheet is below |
+| `XE10E.COM` (`LGE`, the second line-out session) | XE10B's sections (XE10B.COM builds byte for byte as before) plus `/ONSET`, `/PSTOP`, `/VSTEP`, `/HF1`, `/LF` (`sec_aude.inc`); the run sheet is "The unified session (XUNI)" below |
+| `XE10F.COM` (`LGF`, the unified session's silent and attended rows) | `/XPBANK` (0x0430/0x0435 against the IDE bank select 0x0432, written 00 01 00 01 and put back), `/BOOTRD` (the boot-sector probe's stash, `tools/hwprobe/bootprb/`), `/IDEKI` (XE10N's rows plus `DG`, EXECUTE DEVICE DIAGNOSTIC on device 0, and a geometry guard), `/KBDR` (0x9C typematic parameters with a person holding a key; not in `/ALL`), `/XPMBPH` (0x0413's index-00 sequence across 0x0411 writes; not in `/ALL`) (`sec_xuni.inc`, `sec_kbdr.inc`, `sec_mbph.inc`) |
+| `XE10G.COM` (`LGF` and `LGG`, the XUNI follow-up) | XE10F's sections (XE10F.COM builds byte for byte as before) with `/KBDR` paced: every 0x41 read waits 16 ARTIC ticks (52 us) after RxRDY (the keyboard's 37 us minimum from RxRDY to the read) and a 0x9C or parameter answered FC or not at all is sent again, 3 sends at most (`try=` on the row); plus `/M640` (`sec_m640.inc`, not in `/ALL`): in SETUP's 640K floppy mode, the reset through 0xCC (98, 18) and SPECIFY, then for 0xCC <- 18, 10, 08, 00 and units 0 and 1, SENSE INTERRUPT STATUS drained and SENSE DRIVE STATUS through 0xC8/0xCA with 0xCC read straight after and over 20 ms, IR10 and IR11 masked throughout; a failed command names the byte it stopped at (`stage=`) and the MSR there. The run sheet is "XUNI2" below |
+
+### XE10B.COM: the line-out session (run sheet)
+
+One recording of the -86 board's LINE OUT, made by the unattended kit XAUD
+(`tools/hwprobe/xe10auto/mkauto.py --audio`), answers the audio rows of `todo/audio/pcm86-reset-values.md`, retired item 347,
+`todo/audio/pcm86-headroom.md`, the SSG register-7 power-up seed, the YM2608 prescaler (`docs/dev/opna-vendoring.md`), the 0xA460 latch (`docs/probes/XAUD-XE10-A460.TXT`) and `docs/dev/pc9821-port-status.md` "The -86's output". Each recorded step is bracketed by the XAUTO step markers (ids 30-36) and
+every recorded section plays the FM reference (`REF`: channel 1, ALG 7, slot 1 at TL 0, 440.1 Hz,
+1.0 s) between its rows, so every level is read against FM in the same take. `sec_audl.inc`'s
+header has every script. What AUDENV, AUDFMT and AUDBEEP settled is not measured again: the
+-86 formats (AUDFMT matched NP2kai with 0xA46A bit 0 clear), the beeper (AUDBEEP heard nothing on the -86 LINE OUT; whether the BIOS call sounded it was not checked)
+and the 32 SSG envelope steps (AUDENV), which SSGLAW reads its fixed volumes against.
+
+| Step (marker) | Section | Rows | Settles |
+|---|---|---|---|
+| 1 FRESH1 (30) | `/FRESH /LEAVE` | the as-found reads; `R7` (SSG A, registers 0, 1, 8 <- 0F only), `PAF` (the PCM with no 0xA466 write), both before the begin marker and before any other write; then `PA0` `PA8` `REF` `S7T` `S7N` `PA0` `REF`; `/LEAVE` leaves 0xA466 at A8 and register 7 at 38 | the SSG register-7 power-up seed (does the chip's register 7 start at 00: tone and noise on; it does, `tb_pc9821_opna_ssg_powon`), `todo/audio/pcm86-reset-values.md` (the select-101 attenuation after a power-on) |
+| 2 FRESH2 (31) | `/FRESH` | the same after the kit's software reboot (`RBOOT /Y`, the 0xF0 reset) | `todo/audio/pcm86-reset-values.md` after a reboot: `PAF` at A8 means the attenuation survives, at A0 that it is reset (or the BIOS writes it), at the floor that it resets to F; register 7 read 38 or 00 the same for the SSG |
+| 3 SSGLAW (32) | `/SSGLAW` | channel A at volumes 15..0, 0..15, then 08 02 12 01 04 (n = 3 for 12, 8, 4, 2, 1), `A15 B15 C15` three times | a confirmation of the fixed-volume law the core uses (`tb_pc9821_opna_ssg_law`), against AUDENV's envelope level 2v+1 (`--env`), and the channel balance |
+| 4 A460 (33) | `/A460` | FM + SSG + PCM for 4 s; `A460W`: 0xA460 <- 02 at 1 s, 03 at 2 s, as found at 3 s, read back; `A460C` the same without the writes; three each | the 0xA460 latch's bits 1:0 and MAME's bit 1 cutting the OPNA (`docs/probes/XAUD-XE10-A460.TXT`) |
+| 5 HF (34) | `/HF` | FM 1-20 kHz, SSG TP 284..6 (0.44-20.8 kHz), the PCM at 0.69-19.3 kHz, the PCM at rate indexes 4-7 at fs/16 with its images; up, then down | `docs/dev/pc9821-port-status.md` "The -86's output" |
+| 6 PRESC | `/PRESC` | silent: Timer A at 256 counts as found and after 0x2D; 2D 2E; 2D 2F; 2D 2E 2F; 2D 2F 2E; then 0x2D | `docs/dev/opna-vendoring.md` (ratio 1, 1/2, 1/3: the divider follows the writes; `tb_pc9821_opna_presc`) |
+| 7 HEADRM1 (35) | `/HEADRM` | the extension open, 0x29 <- 80: `REF`(=F1) `F2` `F4` `F6` (FM channels keyed in phase), `P` (PCM full scale), `S` (SSG 15), `PF1` `PF2` `PF4` `PF6` `PF6S`; up, down, up | `todo/audio/pcm86-headroom.md` at the session's gain (the loudest rows may clip the recorder; the decoder marks them `RECCLIP`) |
+| 8 HEADRM2 (36) | `/HEADRM` | the same after the one prompt (the recorder's gain lowered by about 12 dB) | `todo/audio/pcm86-headroom.md`: the board's ceiling, or its absence up to PCM + 6 FM + SSG (about 6.4 dB over the PCM alone) |
+
+Not in the session: 8-bit and mono PCM (AUDFMT left no gap), the beeper (AUDBEEP heard nothing on this output),
+CD-DA (below).
+
+**Build.** `make -C tools/hwprobe xe10t/xe10b.com` (the build stamps it: `sha=ad69ebe3fe148250
+crc=F6BA8B25 size=29516` for the tree it was written in; XE10A stays `sha=48b0c19d38287e45`).
+The CF image: `python3 tools/hwprobe/xe10auto/mkauto.py --audio --base <an earlier kit image>
+--out <xaud.img>` (the image holds NEC's DOS, never committed; it boots straight into
+`A:\XAUD`'s state machine). `--folder DIR` writes only the `XAUD` folder.
+
+**The core first (the same binary).** Build the same image (`--audio --base <the core's copy of
+the kit image> --out .build/xaud/xaud-core.img`), load the core cold with it
+(`MISTER_IMG=.build/xaud/xaud-core.img tools/mister/mister_load.sh`; a fresh core load is the power-on
+the FRESH1 step needs), record the core's analog or HDMI audio from before the load to the end,
+answer the HEADRM2 prompt with a key (`tools/mister/ztype.py '\n'` on the card, or the keyboard)
+without changing the capture gain, and bring back the `XAUD` folder and the recording. The core's
+captures go to `docs/probes/core/XAUD-CORE-<build>-*.TXT`.
+
+**The Xe10.** By hand:
+
+1. Install the -86 board to be measured (note which: B1 or B2; the board spread is about 0.25 dB,
+   `docs/probes/PCMVOL2-steps-XE10-B2.txt` against `-B1.txt`). The CF card with `xaud.img` as the
+   boot drive; no other change.
+2. The recorder on that board's LINE OUT (not headphones): stereo WAV, 48 kHz (96 kHz if
+   offered; at 44.1 kHz the top HF rows fall into the recorder's own filter), 24-bit (16-bit
+   is fine), no AGC, limiter, noise reduction or normalisation, the PCMVOL input gain (a
+   full-scale PCM tone peaks between -6 and -2 dBFS).
+3. Start the recorder, THEN switch the machine on (step 1 must be the first thing after a
+   power-on). The kit runs by itself; every step reboots the machine.
+4. About 7 minutes in, the screen asks to turn the input gain DOWN by about 12 dB (keep
+   recording; the PCM-alone tone of the next step then peaks near -16 dBFS) and press a key.
+5. About 1 minute later the screen says `XAUD FINISHED`: stop the recorder, power off, bring back
+   the whole `A:\XAUD` folder and the WAV (named with the board, never committed; record its
+   sha256 and length). A step that froze the machine: power-cycle it; the kit skips that step
+   (`RUNLOG.TXT`).
+
+The session takes about 8-9 minutes: about 5.5 minutes of sound (FRESH 2 x 20 s, SSGLAW 75 s,
+A460 35 s, HF 90 s, HEADRM 2 x 50 s) and nine boots.
+
+**Decode.**
+
+```
+python3 tools/hwprobe/xe10t/xauto_audio.py --scan XAUD.wav          # the markers 30-36, in order
+python3 tools/hwprobe/xe10t/xauto_audio.py --env docs/probes/XAUTO2-XE10-AUDENV-ssgsteps.txt \
+    XAUD.wav FRESH1.TXT FRESH2.TXT SSGLAW.TXT A460.TXT HF.TXT HEADRM1.TXT HEADRM2.TXT
+python3 tools/hwprobe/xe10t/xauto_audio.py --text PRESC.TXT FRESH1.TXT
+python3 tools/hwprobe/xe10t/xe10t_decode.py <each .TXT>             # integrity, RESTORE, TIMEOUT
+python3 tools/hwprobe/xe10t/xauto_audio.py --compare <core report> <Xe10 report>
+```
+
+What each prints: `FRESH STATE` (the reads before any write), `FRESH R7 ... class=tone|tone+noise|silent`
+(against `S7T` and `S7N` of the same boot), `FRESH PAF db= class=A0|A8|mute` (against `PA0`
+and `PA8`), `LEAVE`; `SSGLAW LAWvv n= db= sd= margin= env= dev=` (dB re A15; `env`: AUDENV's
+level 2v+1) and `SSGLAW ENVLAW verdict=match|DIFF` (0.3 dB), `SSGLAW BALB/BALC`; `A460 FM|SSG|PCM
+verdict=02:..,03:..,AF:..` (cut, kept or the change, each write against the `A460C` rows);
+`HF <tag> f= db= sd=` (re FM01K, ST125, P0S04; the low-rate rows add `fs=` and each image
+`imgk-|+=dB@Hz` re their fundamental); `HEADRM <row> peak_dbfs= pred_re_p= pcm= fm= ssg= imd3=
+verdict=linear|COMPRESSED|RECCLIP` and `HEADRM CEILING last_linear= first_compressed=
+ceiling_re_p=`; `PRESC <row> period= ratio= div=`. Commit the transcripts unmodified as
+`docs/probes/XAUD-XE10-<STEP>.TXT` and each decode beside them.
+
+**The CD-DA session (not in XAUD).** It needs a known-good ATAPI drive on bank 1 master with an
+audio (or mixed) CD of a known track, the machine just powered up; the same disc as an image for
+the core. Rows: `XE10T /CD` (TUR x4, READ10 cold/warm, READTOC, PLAYMSF, STOP), then a new
+recorded section that plays a track by PLAY AUDIO MSF with `REF` rows between and writes 0xA466
+selects 001-111 at attenuations 0, 8 and F while it plays, then READSWAP, READ CAPACITY, MODE
+SELECT data-out, MCN/ISRC and READ(10) under byte-count limits; it serves `todo/storage/cdrom-unverified.md` (a), (b),
+READSWAP and readcap, `todo/storage/atapi-mode-select.md` and `todo/storage/atapi-subchannel.md`, and the review's A13 and S11.
+
+### XE10P.COM: the undecoded-port session (run sheet)
+
+XPORT (`tools/hwprobe/xe10auto/mkauto.py --xport`) reads the port families undoc98 lists for the
+Xe10 and the core does not decode, one family per boot, so a family that hangs the machine is the
+one its step names (the captures are `docs/probes/XPORT-XE10-*.TXT` and
+`docs/probes/core/XPORT-CORE-batch2-*.TXT`; `docs/dev/pc9821-port-status.md` says what the core answers). `sec_xport.inc`'s header has every row. Nothing writes a data register: the only
+writes are the index selects of 0x0411 and 0x0B00 (each put back as found, with a readback
+`RESTORE` line) and the documented 0x00F1 flip-flop reset. 0x00F0 is never written (a write is the
+CPU shutdown, undoc98 `io_cpu.txt`), and 0x045F only read (`io_tstmp.txt`: a bad value can make
+the machine unstable).
+
+| Step | Section | Rows | Settles |
+|---|---|---|---|
+| 1 XP45F | `/XP45F` | `RD`: 0x045F four times | the OUT 5Fh wait setting (bits 7-1 the clocks, bit 0 on) |
+| 2 XP63E | `/XP63E` | `RD`: 0x063E four times | 0x063E, the one 0x063C-0x063F port with no Xe10 read |
+| 3 XPIDE | `/XPIDE` | `AUX` 0x0430/0x0435 twice; `COLD` 0x00F0 twice; `FF` t=1,2 (0x00F1 <- 00, 0x00F0 twice); `FF4` (four reads); `FFEND` (the pair again); `AUX2` | the IDE port flip-flop: primary then secondary presence in bit 5; 0x0435 bit 1 |
+| 4 XPMB | `/XPMB` | `AF` 0x0411 twice; `I00` eight reads (two whole sequences of register 00h); `I<xx>` for 01 03-07 21 31 32 61 63 71 81-83 91-93 A1 A2 B1 B2: two reads and the index read back | the motherboard configurator: FDD and IDE enables, serial/parallel/timer addresses |
+| 5 XPCB | `/XPCB` | `AF` 0x0B00 word twice; `I<xxxx>` for 0000 0050 0055 0059 005C 0068 0069 00A0 00F0: 0x0B02 twice and the index word read back | 69h: the sound interrupt and the XE-E02 bit |
+| 6 XPMBS | `/XPMBS` | `S01` (01-0F), `S10`..`SF0`: one read per index; `POST` the XPMB list again | every configurator index (00h is XPMB's: its reads step a sequence) |
+| 7 XPCBS | `/XPCBS` | `S00`..`SF0`: one 0x0B02 read per index 0000-00FF; `POST` the XPCB list again | every C-bus control index |
+
+The sweeps come last: the documented indexes are captured before an unknown index is read, and
+`POST` shows whether the sweep changed any of them. `xe10t_decode.py` decodes each section
+(the flip-flop verdict `FLIPFLOP`/`SAME`/`UNSTABLE`, register 00h's phase in the documented
+sequence, the index read-back, 69h's fields, the sweep's non-FF indexes).
+
+The run, for the owner: write the image to a CF card, put it in the Xe10 with drive 1 empty, and
+switch the machine on from cold. Touch nothing: each step boots, runs and reboots by itself; the
+whole run takes about five minutes. When the screen says `XPORT FINISHED`, switch off and bring
+back the whole `A:\XPORT` folder. If the machine freezes, switch it off, wait five seconds and
+switch it on: the kit skips the step that froze (`RUNLOG.TXT` records it).
+
+### The unified session (XUNI): run sheet
+
+XUNI (`tools/hwprobe/xe10auto/mkauto.py --unified`) gathers into one boot-per-step session the
+captures still owed by `todo/capture-pending/`, `todo/audio/pcm86-reset-values.md` and the rows where a
+source disagrees with an earlier capture (re-measured several times so a single bad read cannot
+decide it). It reuses XE10P, XE10L, PROBE2, RISKY and PCMOVF unchanged except PROBE2's `/MEMRW`
+read list (23 indexes: 0x79, 0xF9, 0x00-0x09, 0x80-0x89, 0xFF) and PCMOVF's `/S` mode (LATG and
+B5; stage 1 and stage 2 run as before); the new rows are in XE10E, XE10F, PCMOVF `/S` and the
+boot-sector probe.
+
+| Step | Program | Rows | Settles |
+|---|---|---|---|
+| 1 BPPREP | `FDWRITE BOOTPRB.FDW 1 /Y` | writes the boot-sector probe (`bootprb/mkbootprb.py`) to a 2HD floppy, then asks for a power cycle with it in | - |
+| (boot) | `bootprb.bin` | before DOS and before any BIOS sound call: 0xA460, 0xA466 x2, 0xA468 x2, 0xA46A x2, 0x0430 x2, 0x0435, 0x0432, 0x00F0; then 0xA468 <- 00, 0xA46A read, 0xA46A <- 32 and read back, 0xA468 read; shown on text row 0 (`XBP nn:`) for about 3 s on the first pass and stashed in GVRAM plane B; the BIOS runs it eight times (nn counts up, each later pass 0.3 s) before it boots the CF | `todo/audio/pcm86-reset-values.md` (the FIFO control and DAC registers as reset, not as the BIOS leaves them) |
+| 2 BPCOLD | `XE10F /BOOTRD` | the stash after the power-on: `X BOOTRD R1` | as above, cold |
+| 3 BPWARM | `XE10F /BOOTRD` | the stash after `RBOOT /Y` (the probe runs again); then the floppy comes out | as above, after a software reset |
+| 4 KBDR | `XE10F /KBDR` | P = none, 00 20 40 60 70 21 3F 7F: keyboard reset, 9C, P, then the A key held 3 s; every byte with its ARTIC time | `todo/capture-pending/keyboard-typematic.md` (0x70: inhibit or 1000 ms delay; the delay and interval codes) |
+| 5 ONSET (40) | `XE10E /ONSET` | FM key-on and PCM start in the same script at 44.1 and 4.13 kHz, three each | the PCM onset against an FM note |
+| 6 PSTOP (41) | `XE10E /PSTOP` | a 0x4000 DC PCM stream; at 3 s: 0xA468 <- 00 (bit 7 off), 0xA46A <- 31 (mute), or the feed stopped (under-run); three each | hold or zero, step or decay, for stop, mute and under-run |
+| 7 VSTEP (42) | `XE10E /VSTEP` | PCM, then FM, under 0xA466 select 101 and 000 stepped A4/A8/A0 (04/08/00) at 1 s intervals | step or ramp at each attenuation change |
+| 8 HF1 (43) | `XE10E /HF1` | the PCM at rate index 1 (33.075 kHz), 1-14 kHz; FM, SSG and PCM at 2-8 kHz | the 33 kHz images; the 2nd harmonic of each source |
+| 9 LF (44) | `XE10E /LF` | FM at about 2, 5, 10, 20, 50 and 100 Hz; SSG and PCM DC steps (volume 15 for 3 s, DC 0x4000 for 4 s) | the low-frequency corner (the coupling capacitors) for each source, below 100 Hz |
+| 10 XPIDE | `XE10P /XPIDE` | XPORT's step 3 again | 0x00F1 two-read flip-flop, 0x0435 bit 1 (`docs/probes/XUNI-XE10-decode.txt`) |
+| 11 XPBANK | `XE10F /XPBANK` | 0x0432 <- 00 01 00 01 (cli), 0x0430 and 0x0435 read twice after each; put back | 0x0430 bit 0 against the bank select |
+| 12 XPMBPH | `XE10F /XPMBPH` | 0x0413 under index 00 read 1-3 times, 0x0411 <- 63 then 00 (or 00 twice, the control), 0x0413 four times; three trials each | `docs/probes/XUNI-XE10-decode.txt` (any 0x0411 write restarts the 13,53,93,D3 sequence) |
+| 13 IDEKI | `XE10F /IDEKI` | XE10N's rows plus `DG`: EXECUTE DEVICE DIAGNOSTIC on device 0, INTRQ, status and error; `GEO`: IDENTIFY words 54-56 before and after (INITIALIZE DEVICE PARAMETERS sent back only if they moved) | `todo/capture-pending/ata-execute-diagnostic.md` (INTRQ after EXECUTE DEVICE DIAGNOSTIC: the ATA text against the earlier capture) |
+| 14 MEMRW | `PROBE2 /MEMRW` | 0x0531 at the 23 indexes, read-only, 0x0530 put back | `todo/capture-pending/memsw-0x79-ram-size.md` (the per-socket base/limit table); 0x0530 bits 6-4 read-back |
+| 15 R461 | `RISKY /461` | the 0x0461 window write and read-back | `todo/capture-pending/port-0461-window.md` (reads value or 1 against value and FE) |
+| 16 GDCM | `XE10L /GDCM` | GRCG TCR plane subsets, LPEN, 0xA8 read-back, command timing | `todo/capture-pending/grcg-tcr-read.md` (the GRCG read-modify-write compare, F0) |
+| 17-18 PCMOVF1/2 | `PCMOVF` | the FIFO past full; IRQX, the IRQ re-edge without ack and the first tick after a FIFO reset; twice | more empty-start trials |
+| 19 PCMST | `PCMOVF /S` | `LATG`: the n-th byte (n = 1, 32767, 32768, 32769 in E0; 32768 in B0 and at rate index 6), then a delay g = 0-4.0 us in 0.2 us steps (a loop calibrated against ARTIC) and ONE 0xA466 read, 8 trials each, with the settled read 1 ms later; `B5`: 32770 bytes, then one of NONE, STOP, START, FLAGCLR, FMT, FMTB0, VOL, A460 and 0xA466 at 1 and 100 ms; a 34000-byte drain with every change of bits 7:5 timed | `todo/audio/pcm86-status.md` (a), the status read lag's length (the core's 1.2 us `STAT_LAG` is chosen), and (d), what clears bit 5 |
+| 20-21 OPT640, FDC2M | `XE10T /FDC2 /M640` | optional: port 0xCC bit 4 with the motor on and off in SETUP's 640K floppy mode | `todo/capture-pending/port-0cc-rdy.md` |
+
+Not in XUNI: GDC SCROLL with an all-zero length (`todo/capture-pending/gdc-scroll-partitions.md`:
+the GDC reads back no partition and no line count, so only the screen shows the result and it
+needs a photographed program), and `todo/audio/pcm86-status.md`'s `FILLF`, `ODD` and `ES`. A second
+`/MEMRW` run at another RAM size is the owner's choice (it needs a SIMM changed).
+
+**Build.** `make -C tools/hwprobe xe10t/xe10e.com xe10t/xe10f.com bootprb/bootprb.bin`; the
+image: `python3 tools/hwprobe/xe10auto/mkauto.py --unified --base <an earlier kit image> --out
+<xuni.img>` (NEC's DOS: never committed). `--core` changes only step 1 to `FDWRITE ... /NF`, for
+the core, whose FDD1 holds `BOOTPRB.D88` (`bootprb/mkbootprb.py OUT.FDW --d88 BOOTPRB.D88`); a
+core reload stands for the power cycle and `ztype.py --hold 3000 a` for the held key.
+
+**The Xe10.** Write the image to a CF card; drive 1 empty; switch on. Steps 1-9 need a person
+(about 10 minutes, including the floppy, one power cycle, nine held keys and the recorder); steps
+10-19 run by themselves (about 9 minutes); 20-21 are optional (power off to skip them). The
+recorder: the -86 board's LINE OUT, stereo WAV, 48 kHz (96 kHz if offered), 24-bit (16-bit is
+fine), no AGC, limiter, noise reduction or normalisation, XAUD's input gain; started at step 5's
+prompt and stopped at step 9's. Bring back the whole `A:\XUNI` folder, the WAV (sha256 and
+length recorded, never committed) and, if taken, a photo of the `XBP` line.
+
+**Decode.** `xe10t_decode.py` on each XE10E/XE10F/XE10P/XE10L transcript; `pcm86ovf_decode.py` on
+PCMOVF1/2 and PCMST;
+`xauto_audio.py --scan` finds the markers 40-44 in the WAV and `--split` cuts the rows; the
+re-measured rows are compared against the earlier captures they repeat. Commit the transcripts
+unmodified as `docs/probes/XUNI-XE10-<STEP>.TXT` and the core's as
+`docs/probes/core/XUNI-CORE-<build>-<STEP>.TXT`.
+
+### XUNI2: the XUNI follow-up (run sheet)
+
+XUNI left two rows inconclusive (`docs/probes/XUNI-XE10-decode.txt`): `/KBDR` (the Xe10 answered
+0x9C and its parameter FA, FC and FF erratically and repeated a held key once, as the probe read
+each byte as soon as RxRDY rose) and `/FDC2 /M640` (SENSE DRIVE STATUS never completed through
+0xC8/0xCA, `st3=FF` on every row, while the same run's reset through 0xCC did get SENSE INTERRUPT
+STATUS answers). XUNI2 (`tools/hwprobe/xe10auto/mkauto.py --xuni2`) re-runs both with XE10G:
+
+| Step | Program | Rows | Settles |
+|---|---|---|---|
+| 1 KBDR | `XE10G /KBDR` | as XUNI's step 4, the reads paced and the commands resent | `todo/capture-pending/keyboard-typematic.md` |
+| 2 OPT640 | - | optional: SETUP's floppy mode to 640K, a floppy in drive 1 | - |
+| 3 M640 | `XE10G /M640` | 0xCC reset, SPECIFY, then SENSE DRIVE STATUS of units 0 and 1 at 0xCC = 18, 10, 08, 00 with 0xCC over 20 ms | `todo/capture-pending/port-0cc-rdy.md` |
+
+**Build.** `make -C tools/hwprobe xe10t/xe10g.com`; the image: `python3
+tools/hwprobe/xe10auto/mkauto.py --xuni2 --base <an earlier kit image> --out <xuni2.img>` (NEC's
+DOS: never committed). On the core: `--only KBDR,M640`, the core's Floppy mode at 640K and a D88
+in FDD1, `ztype.py --hold 3000 a` for the held key. **Decode.** `xe10t_decode.py` on `KBDR.TXT`
+(the answers, `try=`, the repeat delay and interval) and `M640.TXT` (ST3 with RDY, T0 and TS, the
+stage a failed command stopped at, 0xCC's samples); commit them as `docs/probes/XUNI2-XE10-<STEP>.TXT`
+and the core's as `docs/probes/core/XUNI2-CORE-<build>-<STEP>.TXT`.
 
 ### XE10K.COM: the K1 CPU timing sections
 
@@ -221,14 +430,27 @@ make -C tools/hwprobe xe10t/xe10k.com
 as the binary of the kit-3 captures. The header reads `build=gas-xe10k`, default output `XE10K.TXT`.
 Every row touches only the program's own memory and the RAM buffer; no port is written.
 
+XE10K (header `v2`) and XE10M (`v2`) carry the v2 harness (`HV2`, xe10t.s): CAL adds `R CAL WINDOW`,
+an empty case whose window is the harness's fixed part O (the decoder's window O), and prints its
+VSYNC PIT sum (every binary without HV2, XE10N's `v2` header included, prints the sum's high word with the address of the string `P ` in its
+low word: the decoder flags `VSYNC-PIT-INVALID`); `/CPU` runs CHASE64 before the rows that write
+the buffer (v1 zeroes the chain first, so its CHASE64 reads one L1-resident word: the decoder
+flags `CHAIN-OVERWRITTEN`) and skips STOSD256K on the 128 KiB fallback buffer; `/FROM <SEC>` clears
+the sections before it in the section table's order (v1 clears the lower bits, which misses
+K1C, bit 17, after K1I/K1S); `/RDLAT` prints `STATE RDLAT pk` (queries 0A and 04) once the
+256-colour mode is on for its 24 and 31 kHz PEGC rows; `/PKAB /NOSTATE` runs `/PKAB` without
+the per-row STATE register reads; `/IOK` adds ME8000L/MF8000L, the 0xE8000/0xF8000 words 16
+bytes apart over 16 KiB (a line fill each), beside ME8000/MF8000 (the same 2 KiB every window:
+L1 hits after the first window, which is the slow one).
+
 | Command | What |
 |---|---|
-| `XE10K /K1I /O K1I.TXT` | the clock (NOP, a dependent ADD, a register MOV: one clock each on the i486) and the instruction groups `/CPU` does not time: MUL/IMUL/DIV by width with a small and a large operand, shifts and rotates by immediate and CL, SHLD/SHRD, BSF/BSR at bit 0 and bit 31, BT/BTS, SETcc, MOVZX/MOVSX, XCHG/XADD/CMPXCHG, BSWAP, LEA with and without SIB, PUSHA(D)/POPA(D), ENTER/LEAVE, BOUND, Jcc taken and not, JMP short, CDQ, NEG, INC/ADD to memory, STD/CLD, LAHF, XLAT, LDS, CR0 read and rewrite, DR7 read, LIDT/LGDT of the current table, WBINVD |
+| `XE10K /K1I /O K1I.TXT` | the clock (NOP; the dependent ADD and the register MOV carry a 0x66 prefix in this 16-bit code and take two clocks) and the instruction groups `/CPU` does not time: MUL/IMUL/DIV by width with a small and a large operand, shifts and rotates by immediate and CL, SHLD/SHRD, BSF/BSR at bit 0 and bit 31, BT/BTS, SETcc, MOVZX/MOVSX, XCHG/XADD/CMPXCHG, BSWAP, LEA with and without SIB, PUSHA(D)/POPA(D), ENTER/LEAVE, BOUND, Jcc taken and not, JMP short, CDQ, NEG, INC/ADD to memory, STD/CLD, LAHF, XLAT, LDS, CR0 read and rewrite, DR7 read, LIDT/LGDT of the current table, WBINVD |
 | `XE10K /K1S /O K1S.TXT` | REP MOVS/STOS/LODS byte and dword at counts 1, 2, 4, 8, 16, 64 and 256, the word forms, REPE CMPSB and REPNE SCASB at 16 and 256, MOVSD/MOVSB to an odd destination and MOVSD with DF=1 |
-| `XE10K /K1C /O K1C.TXT` | a dependent far-pointer chase (`les di, es:[di]`) over rings of 1-256 KiB at stride 16 (cache size), strides 4-64 over 64 KiB (line size), 1-8 entries 4 KiB and 8 KiB apart (ways); a dword store sweep (`/CPU`'s nop knee: the write-buffer drain period) and store-then-load; the 1 KiB ring with CR0.CD set and the cache flushed (an uncached read), CR0 put back (`K1CR0` line) |
+| `XE10K /K1C /O K1C.TXT` | a dependent far-pointer chase (`les di, es:[di]`) over rings of 1-256 KiB at stride 16 (cache size), strides 4-64 over 64 KiB (line size), 1-8 entries 4 KiB and 8 KiB apart (ways); a dword store sweep (`/CPU`'s nop knee: the write-buffer drain period) and store-then-load; the 1 KiB ring with CR0.CD set and the cache flushed (an uncached read; CR0.CD also leaves the body's code fetches uncached, which the control does not remove), CR0 put back (`K1CR0` line). A chase figure is one `les` hop, the instruction with its load |
 
 `xe10t_decode.py` decodes all three (`pkab`, `cells`, `k3m`, `rep_spread`); `/PKAB`'s VERDICT lines
-name the factor that moves the PKW figure. `tools/check_xe10_table.py` accepts `CELLS` and `PKAB`
+name the factor that moves the PKW figure. `tools/check/check_xe10_table.py` accepts `CELLS` and `PKAB`
 rows as citations (`2P` has no table column yet).
 
 ## Running
@@ -248,8 +470,8 @@ Boot plain DOS (no EMM386, no sound driver: the probe refuses V86 mode unless `/
 | `XE10T /OPNA3 /SWEEP /NOBUSY` | the gap sweep with no BUSY wait before the 0x19 select (about 45 s): 6 reference trials, then 18 gaps x 3 trials, each a bass-drum and a snare hit whose pan and level tell which of the two writes the chip kept (see below; `xauto_audio.py --sweepn` reads it from the recording) |
 | `CLS`, then `XE10T /RASTER` | the opt-in VISUAL palette-timing picture (15 s; photograph or capture the screen, see below) |
 | `XE10T /AUDIT /O AUDIT.TXT` | the opt-in read-side and interrupt-line audit: word/dword IN on 8-bit ports, open-port bytes, IRQ0 withdraw while unmasked, the calendar IRQ15 per tick, the master IR7 after a slave mask (about 20 s, silent; see below) |
-| `XE10T /FDC2 /O FDC2A.TXT` | the opt-in floppy-controller rows (todo item 59, and the answers the core now follows): the controller's result after a terminal count, what holds IRQ11, the reset's interrupt, a command on an empty drive, MSR and 0x92 during a DMA data phase (about 30 s; see below) |
-| `XE10T /FDC2 /M640 /O FDC2M.TXT` | the same section's 640K-mode rows (item 180), with SETUP's floppy disk mode at 640K: port 0xCC bit 4 after SENSE DRIVE STATUS, and the reset through 0xCC |
+| `XE10T /FDC2 /O FDC2A.TXT` | the opt-in floppy-controller rows (`todo/storage/fdc-empty-drive.md`, and the answers the core now follows): the controller's result after a terminal count, what holds IRQ11, the reset's interrupt, a command on an empty drive, MSR and 0x92 during a DMA data phase (about 30 s; see below) |
+| `XE10T /FDC2 /M640 /O FDC2M.TXT` | the same section's 640K-mode rows (`todo/capture-pending/port-0cc-rdy.md`), with SETUP's floppy disk mode at 640K: port 0xCC bit 4 after SENSE DRIVE STATUS, and the reset through 0xCC |
 | `XE10T /SELFTEST` | the internal checks and the harness against a synthetic device |
 | `XE10T /DRY` | the plan: every section, the ports it writes, every case; nothing runs |
 
@@ -258,7 +480,8 @@ Flags: any section name (`/CPU /GVRAM /GRCG /EGC /PEGC /TEXT /IO /PAL /IRQ /OPNA
 (the build ID of a core run, e.g. its OSD build string), `/O=file` (default `XE10T.TXT`),
 `DA=xx`, `/FORCE`, `/SKIP <SEC>` (leave a section out; repeatable) and `/FROM <SEC>` (leave
 out every section before it in table order, to resume past one that hung: `XE10T /ALL /FROM
-IRQ`). COMMAND.COM splits batch arguments at `=`, so `/TAG xe10`, `DA 91`, `DA91` and `/SKIP
+IRQ`; v1 binaries clear the sections with a lower bit, which is the table order except in XE10K,
+where K1C, bit 17, follows K1I and K1S). COMMAND.COM splits batch arguments at `=`, so `/TAG xe10`, `DA 91`, `DA91` and `/SKIP
 IO` work too. ID and CAL always run, RESTORE always runs last.
 
 The capture is written by the program to `XE10T.TXT` (no redirection) and committed to disk
@@ -302,15 +525,23 @@ binary changed. Captures go to `docs/probes/` unmodified (`XE10T-XE10.TXT`), wit
   nops is longer, it follows the control plus the access's own issue cost (the control leaves
   the access instruction out). The decoder takes the issue cost from the two largest k, the
   period from the points above that line, and the knee where they end: a period, never a
-  shell-subtracted net. `NO-PLATEAU` (no point above the line: a blocking or free access),
+  shell-subtracted net. Every window also holds a fixed part O outside its n units (the latch
+  reads, pushad/call/popad, setup and post: about 12 PIT counts, 5 us, on the Xe10), which a
+  gross per unit keeps as O / n: the same word store reads 142.6 ns at n = 8192
+  (docs/probes/XE10T-XE10.TXT:56) and 151.0 ns at n = 512 (XE10X-XE10-RDLAT1.TXT:244). The
+  decoder's `pit_o_ns` takes O out ((pit - O) / n: 142.1 and 141.5 ns), O from `R CAL WINDOW`
+  (v2) or the median control of the single-instruction cases (`rep` rows, whose control is O
+  plus setup, one loop pass and post). The ARTIC column carries its own share of O (the start
+  value is sampled a few I/O cycles after the edge, the end one after the closing PIT read):
+  on a window of a few dozen ticks, the PIT column with O taken out is the per-unit figure. `NO-PLATEAU` (no point above the line: a blocking or free access),
   `KNEE-NOT-FOUND` (still on the plateau at the largest k) and `PLATEAU-NOT-FLAT` (the points
   above the line climb with k) are reported, not trust failures. Blocking accesses (reads,
   `in`, string moves) get net = body - control. No figure is derived by subtracting one
   shape from another (pairs are cross-checks only).
 - **Calibration** (CAL): the PIT byte order, its rate in eight windows started just after a
   reload edge, the reload period over 0.5 s (so the modulus is measured, never assumed), the
-  0x0501 strap, VSYNC over 60 edge-to-edge frames against the ARTIC, the PIT and the TSC, and
-  the TSC rate. `verdict=OK` needs 8.000 PIT counts per ARTIC tick within 0.1 % and 5445 +- 2
+  0x0501 strap, VSYNC over 60 edge-to-edge frames against the ARTIC, the PIT (the HV2 binaries
+  XE10K and XE10M; the others' printed PIT sum is not the count) and the TSC, and the TSC rate. `verdict=OK` needs 8.000 PIT counts per ARTIC tick within 0.1 % and 5445 +- 2
   ticks per frame; a FAIL marks every timed row untrusted, the run continues.
 - **Deadlines and the watchdog.** Every poll has an ARTIC deadline and prints `TIMEOUT`; a
   timed body that must poll a device (the GDC FIFO rows) bounds the poll by 65535 reads and
@@ -328,7 +559,7 @@ binary changed. Captures go to `docs/probes/` unmodified (`XE10T-XE10.TXT`), wit
 |---|---|---|
 | `/ID` | CPUID (if EFLAGS.ID toggles), MSW/CR0 and V86, F000:FFF0-FFFF and the BIOS date, port 0xF0 (read only), BDA bytes, DOS version, as-found IMRs and mode bits | - |
 | `/CAL` | the trust gate above | - |
-| `/CPU` | dependent/independent ALU (WIPE W1's body), imul/idiv 16/32, rcl/rcr, load/store, segment load, push/pop, near/far call, loop vs dec/jnz, int/iret, pushf/popf, cli, sti+cli, a mixed group, main-RAM `rep stosd`/`movsd` 4 KiB, 32 KiB, 256 KiB, a stride-64 pointer chase | IVT 0xF5 (hooked to an IRET) |
+| `/CPU` | dependent/independent ALU (WIPE W1's body), imul/idiv 16/32, rcl/rcr, load/store, segment load, push/pop, near/far call, loop vs dec/jnz, int/iret, pushf/popf, cli, sti+cli, a mixed group, main-RAM `rep stosd`/`movsd` 4 KiB, 32 KiB, 256 KiB, a stride-64 pointer chase over 64 KiB (v2; in v1 the earlier rows zero the chain and CHASE64 reads one word, an L1 hit) | IVT 0xF5 (hooked to an IRET) |
 | `/GVRAM` | plane-B word/byte/dword/odd/stride-80/three-plane writes (swept), word/byte/dword reads, write-read and read-write pairs (swept), `rep lodsw/lodsd/stosw/stosd/stosb`, `rep movsw` RAM->VRAM, VRAM->RAM, within a plane and across planes | GVRAM (scribbled) |
 | `/GRCG` | RMW and TDW 8/16/32-bit stores (swept), `rep stosw/stosd`, TCR reads, the four-`out 7Eh`-plus-store tile reload | 0x7C, 0x7E |
 | `/EGC` | the write shape at 1-4 planes (swept), the copy shape's read and read+write (swept), `out A6h` alone and before a read or a write, register-file write and even read | 0x6A, 0x7C, 0x4A0-0x4AE, 0xA6 |
@@ -341,11 +572,11 @@ binary changed. Captures go to `docs/probes/` unmodified (`XE10T-XE10.TXT`), wit
 | `/IDE` | READ SECTORS C0/H0/S1 on the first ATA disk (one that answers IDENTIFY DEVICE; an ATAPI unit aborts it) of bank 1, then bank 0 (the Xe10's CF card is on the second connector): 16 single-sector trials (command -> DRQ, the 256-word transfer; trial 0 is the cold read) and one 8-sector read | 0x432, IMR bit 1 (read-only on disk) |
 | `/BIOS` | INT 18h AH=01/02/0Ch, INT 1Bh SENSE (DA 0x80), INT 21h AH=30h | - |
 | `/PAL` (opt-in) | digital palette writes | 0xA8-0xAE (defaults) |
-| `/FDC` (opt-in) | `DA=` (0x90-0x93) or 0x90 then 0x91: the motor on only as the BIOS does it (0x0480 bit 4), an ARTIC-timed spin-up, RECALIBRATE, then SEEK 0-40-0, 20 READ IDs (spacing), 20 single-sector and one 8-sector READ DATA by DMA channel 2; ST0-ST3 on every failure. Rows are in ARTIC ticks (longer than a PIT period) | IMR bit 3, IVT 13h (EOI stub), DMA ch2 (masked after), the motor handed back to the BIOS timeout; 0x00BE/0x04BE never written |
+| `/FDC` (opt-in) | `DA=` (0x90-0x93) or 0x90 then 0x91: the motor on only as the BIOS does it (0x0480 bit 4), an ARTIC-timed spin-up, RECALIBRATE, then SEEK 0-40-0, 20 READ IDs (spacing), 20 single-sector and one 8-sector READ DATA by DMA channel 2 (issued straight after a READ ID that returned R = 8, so R1 comes next); ST0-ST3 on every failure. Rows are in ARTIC ticks (longer than a PIT period) | IMR bit 3, IVT 13h (EOI stub), DMA ch2 (masked after), the motor handed back to the BIOS timeout; 0x00BE/0x04BE never written |
 | `/FDC2` (opt-in) | the rows in "`/FDC2`: the floppy controller's answers" below | IMR bits 3 (and 2 under `/M640`), IVT 13h (EOI-counting stub), the slave PIC's read register (left at ISR), DMA ch2 (masked after), 0x94 (08 motor on, 09/0C the BIOS hand-back, 98/18 and 90/10 resets) or 0xCC under `/M640` (08, 00, 98/18, then the BIOS's 09/0C and 0x05D7), SPECIFY 03 C1 46 and RECALIBRATE of units 0/1 after a reset; 0x00BE/0x04BE never written |
-| `/CD` (opt-in) | an ATAPI drive on bank 1 master/slave or bank 0 slave: TEST UNIT READY, READ(10) of LBA 16 cold and warm, READ TOC, PLAY AUDIO MSF of the first audio track (00:02:00 without one) -> playing, STOP; REQUEST SENSE on any error. The play is audible for up to 3 s | 0x432, IMR bit 1 |
+| `/CD` (opt-in) | an ATAPI drive on bank 1 master/slave or bank 0 slave: TEST UNIT READY, READ(10) of LBA 16 cold and warm, READ TOC, PLAY AUDIO MSF of the first audio track (00:02:00 when READ TOC did not complete or holds none: `toc=0`) -> playing, STOP; REQUEST SENSE on any error. A timed-out command prints `TIMEOUT CD atapi phase= st= elapsed=` (the wait that expired) and `to=` on its row, and is no sample in the warm summary. The play is audible for up to 3 s | 0x432, IMR bit 1 |
 | `/OPNA2` (opt-in) | 1. identity on every candidate base (the 86 board at 0x188 or 0x288, a 26K-style OPN at 0x188 or 0x088): the as-found status/data reads, then for a base that answers (status not FF) register 0xFF (the ID), 0x0E/0x0F, 0x10/0x20, an SSG write/read-back, the status at +0/+4/+6 and the extended data port, with 0xA460 bit 0 cleared and set; a reduced BUSY and timer trial on a second answering base. 2. on 0x188, extension open: BUSY after an address write and after FM 0x30/0x40/0xA0/0xB0/0x28, SSG 0x08, rhythm 0x10/0x11, ADPCM-B 0x100 and extended FM 0x130 data writes, 128 trials each, trial i delayed by (i x 37) mod 128 `out 5Fh` so the writes land at many chip phases: a T row, a histogram and the first 32 raw trials; back-to-back writes with no BUSY poll (an SSG pair read back, timer A's two load bytes timed to the flag). 3. flag reset: timer A and B flags reset through 0x27 with the timer kept running, the status polled until the flag clears and the slave PIC IRR (bit 4 = IRQ12) read before, right after and until it drops, 32 trials each. 4. timer A at 1/4/16/64 counts and timer B at 1/4, PIT time from the 0x27 start write to the flag (8 trials each). 5. ADPCM-B: reset, a timed 0x110 flag reset, a memory-write setup and 40 data bytes with a BRDY poll each, 8 timed EOS/BRDY resets | FM 24-28 30 40 A0 B0, SSG 08 0B 0C, rhythm 10 11, extended 00-05 08 0C 0D 10 30 (silent values; timers stopped, all keys off, rhythm dumped, ADPCM-B reset, flag mask 0x110 <- 1C), 40 bytes of ADPCM RAM, 0xA460 (read-back), IMR bit 4 (read-back), the slave PIC's OCW3 (left at ISR); 0x29 never written |
-| `/OPNA3` (opt-in) | the rhythm writes MDRV2 3.4F makes at song start (`0x18..0x1D <- DF DE DF DA DF DD`, each behind one BUSY poll: poll, select, data, next), on 0x188 with the extension open, the rhythm dumped and its total level 0. 1. `BUSY_RHY18`: one level write (0x18 <- 00, pan off), 128 trials at the (i x 37) mod 128 phases, the `/OPNA2` format. 2. `B2B_RHYLVL`: the six level writes back to back, 32 trials (each after (i x 37) mod 128 `out 5Fh`): per write the polls and PIT time of the BUSY wait after its data write and `dd`, the PIT time since the previous data write; a histogram per write position (`i=H w=0..5 reg=`), one over all writes (`w=all`), a T row. 3. `B2B_RHYKEY`: the same for six key writes 0x10 <- BF 01 BF 08 BF 3F with every drum's pan off (silent). 4. `/LISTEN` only: 0x11 <- 36, then PHASE 1 SLOW (0x18 <- DF, 0x19-0x1D <- C0, each write then 200 us), PHASE 2 B2B (all six <- C0 slowly, then the same list back to back), PHASE 3 B2B-REV (all six <- C0 slowly, then 0x1D..0x19 <- C0 and 0x18 <- DF last back to back); each phase keys the bass drum alone 8 times (250 ms apart, the first 50 ms after its level writes) and logs a `LISTEN_*` row with its writes' polls. 5. `/SWEEP` only, instead of 1-4: 0x11 <- 36, then per step the gap sweep below, a `SWEEP` row per step | rhythm 10 11 18-1D (dumped, 0x11 <- 00, the levels <- DF: ymfm's reset value), 0xA460 (read-back) |
+| `/OPNA3` (opt-in) | the rhythm writes MDRV2 3.4F makes at song start (`0x18..0x1D <- DF DE DF DA DF DD`), each behind one BUSY poll (poll, select, data, next): not MDRV2's own spacing (28 `out 5Fh` select to data and one after the data), and the poll often reads before BUSY rises, so the next select can land in the previous write's BUSY, on 0x188 with the extension open, the rhythm dumped and its total level 0. 1. `BUSY_RHY18`: one level write (0x18 <- 00, pan off), 128 trials at the (i x 37) mod 128 phases, the `/OPNA2` format. 2. `B2B_RHYLVL`: the six level writes back to back, 32 trials (each after (i x 37) mod 128 `out 5Fh`): per write the polls and PIT time of the BUSY wait after its data write and `dd`, the PIT time since the previous data write; a histogram per write position (`i=H w=0..5 reg=`), one over all writes (`w=all`), a T row. 3. `B2B_RHYKEY`: the same for six key writes 0x10 <- BF 01 BF 08 BF 3F with every drum's pan off (silent). 4. `/LISTEN` only: 0x11 <- 36, then PHASE 1 SLOW (0x18 <- DF, 0x19-0x1D <- C0, each write then 200 us), PHASE 2 B2B (all six <- C0 slowly, then the same list back to back), PHASE 3 B2B-REV (all six <- C0 slowly, then 0x1D..0x19 <- C0 and 0x18 <- DF last back to back); each phase keys the bass drum alone 8 times (250 ms apart, the first 50 ms after its level writes) and logs a `LISTEN_*` row with its writes' polls. 5. `/SWEEP` only, instead of 1-4: 0x11 <- 36, then per step the gap sweep below, a `SWEEP` row per step | rhythm 10 11 18-1D (dumped, 0x11 <- 00, the levels <- DF: ymfm's reset value), 0xA460 (read-back) |
 | `/AUDIT` (opt-in) | the rows in "`/AUDIT`: what each row settles" below: word/dword IN at about 40 ports and the PIT-latch and DMA flip-flop side effects, 16 open-port bytes, the IRQ0 request with OUT0 falling (IF=0, masked and unmasked; a slow handler), the calendar IRQ15 per tick with and without the 0x128 read, the master IR7 after a slave mask | IVT 08/0F/14/17 (self), both IMRs (readback), PIT ch0 (mode 0 with CAL's modulus: default), 0x128 (readback), the uPD4993A TP = 64 Hz command (the power-on default), OPNA 0x26 <- FF and 0x27 <- 30 (default), OCW3 IRR on both PICs, the 8237 flip-flop cleared and DMA channel 2 masked (default), its address written back (readback) |
 | `/RASTER` (opt-in, visual) | when a palette write reaches the screen (the Xe10's run: docs/probes/XE10T-XE10-RASTER.TXT, both palettes take a write at once): three 5 s phases, each frame cli + the master GDC's VSYNC edge + timed writes to palette entry 0 over a cleared GVRAM (all graphics dots are entry 0). SPLIT: red, then green half a frame later (G, R, B written in turn); TOGGLE: grey, then a 1024-write burst toggling the blue channel; DTOGGLE: the same burst on the 8-colour digital palette (0xAE 0x14/0x04). Logs, per phase, the write offset after the edge and the burst time; the decoder turns them into the display line and the length of one `out` in dots | GVRAM pages 0/1 (cleared), 0xA2 START, 0x6A, entry 0 (ITF 000 after), the digital bytes (37/15/26/04 after), the colour mode (readback) |
 
@@ -378,14 +609,16 @@ phase as it starts) and write what each phase sounded like into the run notes:
 
 PHASE 2 and 3 first set all six levels to C0 one at a time, so a lost 0x18 write leaves the
 drum quiet rather than at an earlier loud value. The `LISTEN_*` rows record whether any of the
-writes met BUSY (`polls` above 1): a phase whose writes all read BUSY clear at the first poll
-was written at bus rate.
+writes met BUSY (`polls` above 1). The first status read after a data write often comes before
+BUSY rises, so `polls` = 1 does not show that a write was not busy, and a phase whose writes all
+read clear at the first poll may still have written inside BUSY.
 
 ## `/OPNA3 /SWEEP`: finding the gap
 
-The `/LISTEN` run on the Xe10 had PHASE 1 loud, PHASE 2 quiet and PHASE 3 loud: the chip keeps
-one pending level word, and the 0x18 write is lost when the next level write follows about 10 us
-later (24 PIT counts, BUSY polled). `XE10T /OPNA3 /SWEEP` finds the gap at which it stops
+The `/LISTEN` run on the Xe10 had PHASE 1 loud, PHASE 2 quiet and PHASE 3 loud. PHASE 2's burst
+put the 0x19 select and data inside 0x18's BUSY (`LISTEN_B2B polls=1,19,29,1,17,1`,
+`docs/probes/XE10T-XE10-OPNA3-LISTEN.TXT:146`), so it shows that a write made during BUSY can lose
+the pending 0x18 level, not what a sequence that waits out BUSY does. `XE10T /OPNA3 /SWEEP` finds the gap at which it stops
 being lost. It clears the screen, prints "Listen for the step where the drum turns LOUD", and
 runs 20 steps (about 45 s), each:
 
@@ -487,23 +720,24 @@ beside it and NP2kai's prediction where NP2kai has one (`sec_audit.inc` has the 
 | `B<port>` | the byte the port reads: 0x1480-0x1487 (the -118 game port), 0x0534, 0xA462/A464/A46C/A46E, 0x043B (after the BIOS's writes), 0x0EE0, 0xE0D2 (MPU-PC98II status: FF = no card) | `v`, `v2` = two reads |
 | `IRQ0WD_M`, `IRQ0WD_U` | is a timer request withdrawn when OUT0 falls, masked (IRQWD's case) and UNMASKED with IF=0 | ch0 in mode 3 (8192 counts, about 30 periods in the 100 ms): `withdrawn` = IRR bit 0 rises and falls once a period, `held` = it rises once and stays |
 | `IRQ0OUT` | the control: OUT0 itself toggles | rises/falls of the read-back status bit 7 |
-| `IRQ0SLOW` | the same seen as lost ticks: deliveries in 0.5 s with a handler that keeps IF=0 for 0, 0.6, 1.2, 1.6, 1.8 periods after its EOI | `held` delivers periods/1.6 (/1.8) at the long delays, `withdrawn` periods/2; the short delays are controls |
+| `IRQ0SLOW` | the same seen as lost ticks: deliveries in 0.5 s with a handler that keeps IF=0 for 0, 0.6, 1.2, 1.6, 1.8 periods after its EOI | `held` delivers one per handler period, periods/1.2 at 1.2 and /1.6 (/1.8) at the long delays; `withdrawn` misses the rises that fall inside the handler: 3 in 4 periods at 1.2 (the Xe10's `IRQ0SLOW dly=1229 n=113` of 150), periods/2 at the long delays; 0 and 0.6 are the controls |
 | `CALBDA`, `CAL128` | whether the BIOS's 1/32 s counter (0:04F1, INT 17h) runs as found; the as-found 0x128 byte | `d` counts in 0.25 s (8 = 32 Hz) |
 | `CAL` | the calendar interval interrupt (IRQ15): deliveries in 0.5 s per 0x128 setting (`AF` as found, 81 80 83 82 00 01, `TP` = the BIOS's power-on TP = 64 Hz command then 81), with a handler that reads 0x128 (`R`) and one that does not (`N`) | the decoder's per-setting line: `one-request-per-tick` (N as many as R: NP2kai), `held-until-0x128-read` (N = 1: the line stays up until the read) or `stopped` (none in either mode, e.g. 82). All zero = the tick never reached the PIC on this machine (IRQWD's IRQ15 row never triggered either) |
-| `CASC_CTL`, `CASC`, `CASC_DEV` | does the master withdraw IR7 when the slave's INT drops | `m_on` = master IRR with IRQ12 open (bit 7 set), `m_off`/`m_off2` = after the slave IMR closes it (CASC) or the OPNA flag is reset at the chip (CASC_DEV); after STI, `n17` with `isr_s` bit 7 clear = the slave's spurious IR7 (INT 17h), `n0f` = the master's (INT 0Fh). CASC_CTL is the control: the request delivered as INT 14h |
+| `CASC_CTL`, `CASC`, `CASC_DEV` | does the master withdraw IR7 when the slave's INT drops | `m_on` = master IRR with IRQ12 open (bit 7 set), `m_off`/`m_off2` = after the slave IMR closes it (CASC) or the OPNA flag is reset at the chip (CASC_DEV); after STI, `n17` with `isr_s` bit 7 clear = the slave's spurious IR7 (INT 17h), `n0f` = the master's (INT 0Fh). CASC_CTL is the control: the request delivered as INT 14h; it reads no `m_off`, `m_off2` or `s_irr1` (printed `-`) |
 
 ## `/OPNA4` and `/AUDIT2` (XE10U.COM): what each row settles
 
 | Row | Settles | How to read it |
 |---|---|---|
-| `OPNA4 BA_nnn`, `BB_nnn` | 155: a timer start written right after nnn BUSY-polled data writes (PMD's opnset44 shape) acts within the machine's idle bound | `pit` = PIT counts from the 0x27 start write to the flag, `bpit` = the burst's duration; the decoder converts to us and holds the start against `/OPNA2`'s TMRA_3FF (70..101 PIT) and TMRB_FF (101..751) on the Xe10: `within`, `partly-above`, `above`; `bpit/nnn` is the machine's per-write BUSY cost |
+| `OPNA4 BA_nnn`, `BB_nnn` | 155: a timer start written right after nnn BUSY-polled data writes (PMD's opnset44 shape) acts within the machine's idle bound | `pit` = PIT counts from the 0x27 start write to the flag, `bpit` = the burst's duration; the decoder converts to us and holds the start against `/OPNA2`'s TMRA_3FF (70..101 PIT) and TMRB_FF (101..751) on the Xe10: `within`, `partly-above`, `above`. Those 8-trial bounds are not the idle range: the n = 0 control rows exceed them on the Xe10 (`BB_000` 764), so a burst row is read against its own run's n = 0 control; `bpit/nnn` is the machine's per-write BUSY cost |
 | `OPNA4 RMAP_C`, `RMAP_O` | 187: what the base data port 0x18A answers for every register 0x00-0xFF, extension closed (0xA460 bit 0 clear) and open | `r<h>0=` 16 bytes per row; the decoder groups the registers into `00`, `FF`, `sel` (the select echoed) and `val` |
 | `OPNA4 RD29_O` | 187: 0x29 read before and after each write (1F 03 02 01 00 1F) with the extension open | `pre`/`post`; 0x29 is left at 1F (reboot after) |
 | `OPNA4 S3A_A0`..`S3A_C1` | 18 (c) for timer A: `opnapro` STATUS3's rows with timer A running (NA 0, 0x27 <- 15) and 0x110 <- 00 / 1F / 00 | `st188`/`st18C` at once and 100 ms later; bit 0 = the timer A flag; `seen` = the flag rose before A0 |
-| `AUDIT2 CALIRR cfg mode` | 114: how long an unread calendar request stays high, and whether the 0x128 read lowers it | `ones/samples` = duty, `e` = the first 12 edges (ARTIC ticks, + rise, - fall), `r128` the 0x128 byte read at the rise (mode R). The decoder's verdict per setting: `held-until-read` (N stays up, R short), `read-lowers` (R highs shorter), `falls-by-itself` (the same in both), `no-request` |
+| `AUDIT2 CALIRR cfg mode` | 114: how long an unread calendar request stays high, and whether the 0x128 read lowers it | `ones/samples` = duty, `e` = the first 12 edges (ARTIC ticks, + rise, - fall), `r128` the 0x128 byte read at the rise (mode R). The decoder's verdict per setting: `held-until-read` (N stays up, R short), `read-lowers` (R highs shorter), `falls-by-itself` (the same in both), `no-request`. The edges are timed after the sampler saw them and the sampler has blind gaps, so these rows give no pulse width and can miss a pulse |
+| `AUDIT2 CALW cfg` | 114: the width of the calendar's low pulse | 131072 samples of the masked IRR bit 7 by a loop with no call between samples; `art` = the window, `first` = bit 7 at the first sample (0: that low run is open and not counted), `pulses` = low runs that started and ended inside it, `min`/`max`/`runs` = run lengths in samples; width = run x `art` / `samples` |
 | `AUDIT2 WO0009`, `WO000A`, `WO006C` | 42 (a): where a word OUT's two bytes land | `i0/i1` = the slave IMR before/after, `x1 x2` = the DMA ch2 register read back; shapes `dropped` (NP2kai's word_term), `low-only`, `split` (P then P+1, the core), `both-at-P`. `WO006C`: `a0` = 70 when the low byte reached 0x6C |
 | `AUDIT2 W<port>` | 42 (b), (d): as `/AUDIT`'s W rows, for 0x24 0x26 0x34 0x36 0x44 0x46 0x72 0x74 0x75 0x76 0x79 0xA2 0xAF 0x0C24 0x0422 | as `/AUDIT` |
-| `AUDIT2 T<port>` | 42 (c): does `in ax,P` fetch P + 1 | `b`/`w` = PIT counts for 1024 byte / word reads (best of 3): `w/b` near 2 = two bus cycles, near 1 = one. 0x0A (two) and 0x60 (one) are the controls |
+| `AUDIT2 T<port>` | 42 (c): does `in ax,P` fetch P + 1 | `b`/`w` = PIT counts for 1024 byte / word reads (best of 3). On the PC-98's byte lanes a word IN at an even port can return P and P+1 in one 16-bit cycle, and 0x0A is a split port only in NP2kai's table, so the time cannot show whether P + 1 is fetched: the Xe10 reads `w` = `b` at every port, the 0x0A control included (`T000A b=2027 w=2027`, `docs/probes/KIT2-XE10-AUDIT2.TXT:90`) |
 
 ## `/OPNIRQ` (XE10Q.COM): what each row settles
 
@@ -590,7 +824,7 @@ to the end through the status reads in every trial (SEES: a latched IRR).
 ## `/FDC2`: the floppy controller's answers
 
 `/FDC2` measures what `pc9821_fdc.sv` infers about the uPD765A behind the 1 MB and 640 KB windows
-(todo items 59 and 180; its 1 MB rows also settled what the core now answers for a terminal
+(`todo/storage/fdc-empty-drive.md` and `todo/capture-pending/port-0cc-rdy.md`; its 1 MB rows also settled what the core now answers for a terminal
 count, an EOT with none, the reset's interrupt, a command on an empty drive, the DMA-mode MSR and the VFO timer).
 Nothing writes a disk: the only commands are SENSE
 DRIVE STATUS, SENSE INTERRUPT STATUS, SPECIFY (after a reset only), RECALIBRATE, READ ID and READ
@@ -609,7 +843,7 @@ ARTIC ticks from the named write; reboot after a run (the reset rows leave HSFLO
 | `TC_R3`, `TC_MT0`, `TC_MT1` | the result when the DMA's terminal count ends a READ DATA before EOT (R3, a 1-sector count), at side 0's EOT under MT, at side 1's EOT under MT | `c h r`: NP2kai 00 00 01 / the datasheet and the core 00 00 04 for `TC_R3` |
 | `EOT_NT`, `EOT_MT` | a count larger than the track: EOT reached with no terminal count | `st0 st1`: 00 00 (NP2kai, the core) or 40 80 (IC=01 EN, the datasheet); `dmacnt=03FF` = one sector left |
 | `IRQHOLD` | after a READ DATA's result is read with no SENSE INTERRUPT STATUS, is IRQ11 still requested | `irr_res`/`irr_10ms` bit 3, `irq_unmask` = deliveries in 10 ms unmasked: 1 = held (NP2kai's latched IRR), 0 = withdrawn (the core) |
-| `VFO` | the BIOS's hand-back 0x94 <- 09, 0C alone (TTRG then TMSK) | `rises`/`t_irq_art` in 400 ms: undoc98's VFO timer interrupt 100 ms later would read ~30720; `sis` says whether the FDC had a status |
+| `VFO` | the BIOS's hand-back 0x94 <- 09, 0C alone (TTRG then TMSK) | `rises`/`t_irq_art` in 400 ms: undoc98's VFO timer interrupt 100 ms later would read ~30720; `sis` says whether the FDC had a status; then 0x94 <- 08 (TMSK clear) and `irr_clr` = the slave IRR 1 ms later (bit 3 clear: the rows after it see their own interrupt edge) |
 | `DMA_REF`, `DMA_MSR`, `DMA_92` | MSR and the data port during a DMA-mode data phase | `msr=vv:count:first_t,...` every distinct MSR value; `diff`/`first` = bytes differing from `DMA_REF`; `rd92=value@count` the four 0x92 reads; `dmacnt` FFFF = every byte reached the DMA |
 | `NRID`, `NRRD`, `NRID_U2` | READ ID / READ DATA on the empty drive, READ ID on unit 2 | `end` I (IRQ11) / D (a result phase) / T (2 s, neither: then an `NRREC` reset row); `nres` result bytes, `sis` the SENSE INTERRUPT STATUS answers |
 | `RST_M`, `RST_NM` | 0x94 <- 98, ten 0x5F, 18 (HSFLOP.PDR's reset) and 90/10 (motor bit clear) | `t_irq_art` from the 18/10 write (315 = the datasheet's 1.024 ms poll, ~33000 = NP2kai's 6 frames), `sis` until 80 (C0..C3 = every unit polled ready), `rises` within 500 ms |
@@ -690,4 +924,14 @@ python3 tools/hwprobe/xe10t/xe10t_decode.py --selftest
 
 It never parses RTL; benches cite the `.expect` file (`name value unit source=<capture>:<line>
 method=<...>`). Exit 0 = clean, 1 = an integrity or trust flag (truncation, a bad checksum, a
-control mismatch, a failed restore, a watchdog, CAL FAIL), 2 = usage or a refused comparison.
+control mismatch, a failed restore, a watchdog, CAL FAIL, a failed `/SELFTEST` check), 2 = usage
+or a refused comparison.
+
+The XE10L/M/N sections with an analyser print their answers under the section: `/GDCRUN` (each
+arc against NP2kai's `arc_s`, the masked WDAT and line words, CSRR byte 2 after the EAD walks with
+the EAD-width verdict, the GCH rows' word counts per plane), `/PEGCR` (the block's read-back per
+write and mode, the 0xF00000 gate per 0xE0102 value), `/KBDK` (each command's answer bytes and
+status, TxRDY's return, the first-byte latency and the gap between answer bytes), `/DMAK` (the
+port reads, the 0x29 mode's wrap or carry, the CPU loop's slowdown while the count moves against
+the same loop while it stands, and that hook loop's own cost against the idle loop) and `/MPU2` (the clock-to-host interval
+per row, the bytes' DRR waits, each `DITH` row's phase against the first).

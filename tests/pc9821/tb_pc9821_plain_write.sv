@@ -95,6 +95,10 @@ module tb_pc9821_plain_write;
     begin pair_hi = 8'h10 + p[7:0]; end
   endfunction
 
+  function automatic [7:0] old_c(input [1:0] pl);
+    old_c = (pl == 2'd0) ? 8'h5A : (pl == 2'd1) ? 8'h0F : (pl == 2'd2) ? 8'h3C : 8'hC3;
+  endfunction
+
   always @* begin
     case (mode)
       0: begin
@@ -109,6 +113,12 @@ module tb_pc9821_plain_write;
         drv_be    = drv_off[1] ? 4'b1100 : 4'b0011;
         drv_din   = drv_off[1] ? {8'((drv_off + 15'd1) & 15'hFF), 8'(drv_off & 15'hFF), 16'd0}
                                : {16'd0, 8'((drv_off + 15'd1) & 15'hFF), 8'(drv_off & 15'hFF)};
+      end
+      3: begin
+        drv_plane = n[1:0];
+        drv_off   = 15'h3000 + 15'(4 * ((n >> 2) & 255));
+        drv_be    = 4'b0011;
+        drv_din   = {16'd0, {2{old_c(n[1:0])}}};
       end
       default: begin
         drv_plane = 2'd0;
@@ -249,6 +259,9 @@ module tb_pc9821_plain_write;
     end
     $display("NOTE plain_write: B read back 256 plane bytes of the consecutive fill");
 
+    // The RMW block's old bytes, one per plane: the merge (tile & d) | (old & ~d) needs them.
+    mode = 3; n = 0;
+    run_window("seed the RMW block's old bytes", 40000);
     grcg_w(8'h7C, 8'hC0);
     grcg_w(8'h7E, 8'hAA);
     grcg_w(8'h7E, 8'hAA);
@@ -259,13 +272,13 @@ module tb_pc9821_plain_write;
     for (k = 0; k < 128; k = k + 1) begin
       for (p = 0; p < 4; p = p + 1) begin
         get_byte(p[1:0], 15'(16'h3000 + 4*k), got);
-        if (got !== 8'hA0) begin
-          $display("FAIL C plane %0d offset %04x = %02x want a0", p, 16'h3000 + 4*k, got);
+        if (got !== (8'hA0 | (old_c(p[1:0]) & 8'h0F))) begin
+          $display("FAIL C plane %0d offset %04x = %02x want %02x", p, 16'h3000 + 4*k, got, 8'hA0 | (old_c(p[1:0]) & 8'h0F));
           errors = errors + 1;
         end
         get_byte(p[1:0], 15'(16'h3000 + 4*k + 1), got);
-        if (got !== 8'hA0) begin
-          $display("FAIL C plane %0d offset %04x = %02x want a0", p, 16'h3000 + 4*k + 1, got);
+        if (got !== (8'hA0 | (old_c(p[1:0]) & 8'h0F))) begin
+          $display("FAIL C plane %0d offset %04x = %02x want %02x", p, 16'h3000 + 4*k + 1, got, 8'hA0 | (old_c(p[1:0]) & 8'h0F));
           errors = errors + 1;
         end
       end

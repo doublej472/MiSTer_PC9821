@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_FILL_BEAT_UNIFORM: every cache-line fill is FOUR WORD BEATS PRODUCED BY THE ROUTE, IN ORDER, AND A WALKING ROUTE STREAMS THEM THROUGH ITS WALK - for TRAM, the CG window, a GVRAM plane window, the PEGC register file and the absent C0000-D7FFF open bus the four beats at the subsystem's cpu_dout/cpu_resp_valid are diffed word-for-word against the bytes each route is known to hold, a walking route's line read must be accepted within three cycles of the request and its last beat must land inside the walk's own 48 cycles (the pre-P3 assemble-then-split form accepts after the walk and lands at 53, so it fails this while its bytes were identical), the map route is the control (four word beats out of the backend and no line form at all), and the captured fill replayed through the real l1_icache's line arm and beat arm installs byte-identical lines, so the L1 sees the same fill data either way, and the beat arm of the L1 replay is fed the four beats with 1-3-cycle GAPS (a window walk's cadence), so the L1's fill is proved not to need back-to-back beats.
+// TB_PC9821_FILL_BEAT_UNIFORM: every cache-line fill is FOUR WORD BEATS PRODUCED BY THE ROUTE, IN ORDER, AND A WALKING ROUTE STREAMS THEM THROUGH ITS WALK - for TRAM, the CG window, a GVRAM plane window, the PEGC register file and the absent C0000-D7FFF open bus the four beats at the subsystem's cpu_dout/cpu_resp_valid are diffed word-for-word against the bytes each route is known to hold, a walking route's line read must be accepted within three cycles of the request, and on the TRAM and CG-window routes its last beat must land inside the walk's own 48 cycles (the pre-P3 assemble-then-split form accepts after the walk and lands at 53, so it fails this while its bytes were identical), the map route is the control (four word beats out of the backend and no line form at all), and the captured fill replayed through the real l1_icache's line arm and beat arm installs byte-identical lines, so the L1 sees the same fill data either way, and the beat arm of the L1 replay is fed the four beats with 1-3-cycle GAPS (a window walk's cadence), so the L1's fill is proved not to need back-to-back beats.
 
 // ==== DUT ====
 module tb_pc9821_fill_beat_uniform;
@@ -326,7 +326,7 @@ module tb_pc9821_fill_beat_uniform;
           $display("FAIL %0s: a line read was accepted %0d cycles after it was presented - a walking route accepts at the walk's start", name, acc_cycles);
           errors = errors + 1;
         end
-        if (name == "tram" && (last_cycles < 45 || last_cycles > 49)) begin
+        if (name != "gvram" && (last_cycles < 45 || last_cycles > 49)) begin
           $display("FAIL %0s: the last beat landed %0d cycles after the request, outside the streaming window 45..49 (the walk is 48 cycles; the post-walk split form lands at 53)", name, last_cycles);
           errors = errors + 1;
         end
@@ -371,7 +371,8 @@ module tb_pc9821_fill_beat_uniform;
       .mem_be(ic_l_mbe), .mem_burstcount(ic_l_mburst), .mem_busy(1'b0),
       .mem_valid(ic_l_mvalid), .mem_ready(ic_l_mvalid),
       .mem_resp_valid(1'b0), .mem_line_resp_valid(ic_l_lresp),
-      .patch_addr(32'd0), .patch_data(32'd0), .patch_be(4'd0), .patch_valid(1'b0),
+      .cpu_no_fill(1'b0),
+      .patch_addr(32'd0), .patch_valid(1'b0), .patch_queue_busy(1'b0),
       .invalidate_addr(32'd0), .invalidate_valid(1'b0),
       .flush_req(1'b0), .flush_busy(), .flush_done(),
       .cache_enable(1'b1)
@@ -385,7 +386,8 @@ module tb_pc9821_fill_beat_uniform;
       .mem_be(ic_b_mbe), .mem_burstcount(ic_b_mburst), .mem_busy(1'b0),
       .mem_valid(ic_b_mvalid), .mem_ready(ic_b_mvalid),
       .mem_resp_valid(ic_b_resp_v), .mem_line_resp_valid(1'b0),
-      .patch_addr(32'd0), .patch_data(32'd0), .patch_be(4'd0), .patch_valid(1'b0),
+      .cpu_no_fill(1'b0),
+      .patch_addr(32'd0), .patch_valid(1'b0), .patch_queue_busy(1'b0),
       .invalidate_addr(32'd0), .invalidate_valid(1'b0),
       .flush_req(1'b0), .flush_busy(), .flush_done(),
       .cache_enable(1'b1)
@@ -515,14 +517,13 @@ module tb_pc9821_fill_beat_uniform;
     check_fill("map-route", 32'h0002_0000,
                32'h1122_3344, 32'h5566_7788, 32'h99AA_BBCC, 32'hDDEE_FF00, 1'b0);
 
-    // ---- PEGC register file (0xE0100), the view up: "the same dword four times"
-    // ---- (pc9821_pegc's header), now four beats of that dword. 0xE0100 lane 0
-    // ---- stores bit 0 only (NP2kai memvgaio_wr8), so 0x5A55FF01 round-trips.
+    // ---- PEGC register file (0xE0100), the view up: four beats of the same dword.
+    // ---- Only 0xE0102 bit 0 reads back (docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50), so 0x5A55FF01 reads 0x00010000.
     pegc_256 = 1'b1;
     repeat (2) @(negedge clk);
     cpu_store(32'h000E_0100, 32'h5A55_FF01, 4'hF);
     check_fill("pegc-regs", 32'h000E_0100,
-               32'h5A55_FF01, 32'h5A55_FF01, 32'h5A55_FF01, 32'h5A55_FF01, 1'b0);
+               32'h0001_0000, 32'h0001_0000, 32'h0001_0000, 32'h0001_0000, 1'b0);
     pegc_256 = 1'b0;
     repeat (2) @(negedge clk);
 

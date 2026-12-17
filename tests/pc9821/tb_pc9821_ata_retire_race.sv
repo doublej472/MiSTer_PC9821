@@ -193,8 +193,6 @@ module tb_pc9821_ata_retire_race;
     @(negedge clk);
     if (dut.prefetch_error !== 1'b1)
       fail("S1: prefetch_error did not record the retired completion's error (== block_error)");
-    if (dut.prefetch_error !== 1'b1)
-      fail("S1: prefetch_error != block_error after the collision");
     if (dut.prefetch_valid !== 1'b0)
       fail("S1: sector swap AND prefetch_valid set - the completion was consumed twice");
     if (dut.prefetch_busy !== 1'b0)

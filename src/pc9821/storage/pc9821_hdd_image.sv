@@ -174,7 +174,7 @@ module pc9821_hdd_image (
   wire [31:0] file_secs_s  = file_dif[32] ? 32'd0 : file_dif[31:0];
   wire [31:0] geom_sectors_q, file_secs_q, hdr_cap_q;
   // Divergence for a truncated image only: NP2kai reports the whole geometry and fails reads past the file end
-  // (fdd/sxsihdd.c:193 `totals = (FILEPOS)cylinders * sectors * surfaces;`); here the capacity is clamped to the file.
+  // (the HDI branch, fdd/sxsihdd.c:218 `totals = (FILEPOS)cylinders * sectors * surfaces;`); here the capacity is clamped to the file.
   wire [31:0] hdr_cap_n    = (geom_sectors_q < file_secs_q) ? geom_sectors_q : file_secs_q;
 
   wire [31:0] tail_lba = raw_cap - 32'd1;

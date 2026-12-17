@@ -1,7 +1,7 @@
 // PLANT: wire inv = (!r2 || p) && (!gr || g) && (!er || (!r2 && !gr)); => wire inv = (!r2 || p) && (!er || (!r2 && !gr));
 // PLANT: wire answered = !er || e; => wire answered = 1'b1;
 // PLANT: egc_cpu_resp_valid  ? egc_cpu_dout : cc_rdata; => cc_rdata;
-// Equivalence: pc9821_gvram_arb response routing against the owner mux it replaced (invariants: tools/check_arb_resp_inv.py).
+// Equivalence: pc9821_gvram_arb response routing against the owner mux it replaced (invariants: tools/formal/check_arb_resp_inv.py).
 module m(input egc_raw, input grcg_raw, input r2, input lm,
          input grcg_cpu_resp_valid, input egc_cpu_resp_valid,
          input [31:0] cc_rdata, input [31:0] grcg_cpu_dout, input [31:0] egc_cpu_dout,

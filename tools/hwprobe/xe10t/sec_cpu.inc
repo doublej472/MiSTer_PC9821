@@ -5,7 +5,11 @@
  * one instruction group with its own generated control, so a row's net is that group in
  * this loop shape (R2: no row is derived from another). The ALU4I row is W1's body (four
  * independent 8-bit adds); its GROSS per unit includes the loop shell, as W1's did.
- * Main RAM rows are reported only (the policy prices no main-RAM latency).
+ * Main RAM rows are reported only (the policy prices no main-RAM latency). CHASE64 walks the
+ * stride-64 chain built before run_list over the buffer's first 64 KiB, 1024 lines against the
+ * L1's 512; in v1 binaries it runs after STOSD4K and STOSD256K have zeroed that chain, so each
+ * load reads fs:[0] (an L1 hit: docs/probes/XE10T-XE10.TXT:51, about 27 ns net), and HV2 runs
+ * it before them. STOSD256K writes 4 x 64 KiB: HV2 skips it on the 128 KiB fallback buffer.
  * INT n uses vector 0xF5, hooked to an IRET for this section and restored (RESTORE line).
  */
 TPL c_nil,      ""
@@ -74,11 +78,18 @@ tab_cpu:
     CASE "CLI",     "ins",   32768, 4096,  8, c_nil,     c_cli,    c_nil,     c_nil
     CASE "STICLI",  "pair",  32768, 4096,  8, c_nil,     c_sticli, c_nil,     c_nil
     CASE "MIX",     "grp",   16384, 4096,  4, c_set_mix, c_mix,    c_nil,     c_nil
+    .ifdef HV2
+    CASE "CHASE64", "load",  16384, 2048,  8, c_set_chase, c_chase, c_nil,    c_nil, CF_BUF
+    .endif
     CASE "STOSD4K", "4KiB",  16,    16,    1, c_set_st4k, c_repstosd, c_pre_st4k, c_nil, CF_BUF
     CASE "MOVSD4K", "4KiB",  16,    16,    1, c_set_mv4k,  c_repmovsd, c_pre_mv4k, c_post_ds, CF_BUF
     CASE "MOVSD32K", "32KiB", 4,    4,     1, c_set_mv32k,  c_repmovsd, c_pre_mv32k, c_post_ds, CF_BUF
+    .ifdef HV2
+    CASE "STOSD256K", "64KiB", 4,   1,     4, c_set_256k, c_repstosd, c_adv_256k, c_nil, CF_BUF | CF_BIG
+    .else
     CASE "STOSD256K", "64KiB", 4,   1,     4, c_set_256k, c_repstosd, c_adv_256k, c_nil, CF_BUF
     CASE "CHASE64", "load",  16384, 2048,  8, c_set_chase, c_chase, c_nil,    c_nil, CF_BUF
+    .endif
     ENDTAB
 tl_cpu:     .word tab_cpu, 0
 tc_cpu:     .asciz "IVT[F5](hooked,restored) RAM-buffer"

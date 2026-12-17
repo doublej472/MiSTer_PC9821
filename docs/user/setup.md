@@ -1,72 +1,98 @@
 # Installing and starting the core
 
-What the core needs, building the BIOS pack from your own dumps, where each file goes on the SD
-card and the first start.
+How to get from an empty SD card to a running machine: what you need, building the BIOS pack, where
+the files go and the first start.
 
 ## What you need
 
-- **Current MiSTer firmware** (run the update script). Older Main_MiSTer releases are not
-  supported.
-- **An SDRAM board**: a standard two-chip 128 MB board or the MiSTer Pi's 128 MB board; a
-  one-chip 32 MB or 64 MB board also works, with a lower **RAM Size** limit (16 MB on 32 MB,
-  32 MB on 64 MB, 96 MB on 128 MB). Not supported: boards built from pairs of 8-bit chips, slower
-  speed grades, low-power, remarked or counterfeit chips, and boards that load the memory bus
-  more than a two-chip 128 MB board.
-- **The Xe10 BIOS pack** (not included): download it from
-  <https://archive.org/download/PC9821-xe-xe10-bios>, or
-  [build it from your own Xe10 ROM dumps](#building-the-bios-pack-from-your-own-dumps).
-- **A PC-98 hard-disk image** with NEC MS-DOS installed, or a
-  [blank one](images.md#making-a-new-hard-disk) and an NEC MS-DOS boot floppy.
+- **Current MiSTer firmware.** Run the update script; older releases are not supported.
+- **An SDRAM board.** Its size limits the memory the machine can have:
 
-You supply the BIOS, font and YM2608 rhythm ROMs and the disk images yourself.
+  | board | largest **RAM Size** |
+  |---|---|
+  | 128 MB: the standard two-chip board, or the MiSTer Pi's | 96 MB |
+  | 64 MB, one chip | 32 MB |
+  | 32 MB, one chip | 16 MB |
+
+- **A BIOS pack** made from a PC-9821Xe10's ROMs. It is not included:
+  [build it from your own dumps](#building-the-bios-pack-from-your-own-dumps).
+- **A disk to start from**: a PC-98 hard-disk image with NEC MS-DOS installed, or an NEC MS-DOS boot
+  floppy and a [blank hard disk](images.md#making-a-new-hard-disk).
+
+These SDRAM boards are not supported: boards built from pairs of 8-bit chips, boards that load the
+memory bus more than a two-chip 128 MB board, and any with slower, low-power, remarked or
+counterfeit chips.
+
+## Installing with the updater
+
+Follow the setup steps of the
+[PC-9821 update database](https://github.com/doublej472/PC9821_DB_MiSTer), then run `update` or
+`update_all`. This installs the core and keeps it current. To install by hand, copy the core to the
+place [shown below](#files-on-the-sd-card).
 
 ## Building the BIOS pack from your own dumps
 
-Skip this if you downloaded the pack. You need a computer with Python 3 and a copy of
-this repository.
+You need a computer with Python 3 and a copy of this repository.
 
-1. Put your Xe10's dumps in one folder under these names (upper or lower case):
+1. Put your dumps in one folder under these names, in upper or lower case:
 
-   | file | size (bytes) | what |
+   | file | size (bytes) | contents |
    |---|---|---|
-   | `BANK0.BIN` ... `BANK7.BIN` | 32,768 each | the eight ROM banks |
-   | `BIOS.ROM` | 98,304 | the main BIOS |
-   | `FONT.ROM` | 288,768 | the text and kanji font |
-   | `OPNA_ADPCM.ROM` | 8,192 | the YM2608's rhythm (drum) ROM: **required**, see below |
-   | `SOUND.ROM` | 16,384 | optional: the PC-9801-86 board's ROM |
-   | `SPEAKBOARD.ROM` | 16,384 | optional: the Speak Board's ROM (without it, `SOUND.ROM` stands in) |
+   | `BANK0.BIN` to `BANK7.BIN` | 32,768 each | the eight ROM banks |
+   | `BIOS.ROM` | 98,304 | main BIOS |
+   | `FONT.ROM` | 288,768 | text and kanji font |
+   | `OPNA_ADPCM.ROM` | 8,192 | the sound chip's drum samples ([needed](#the-rhythm-rom)) |
+   | `SOUND.ROM` | 16,384 | optional: PC-9801-86 sound board |
+   | `SPEAKBOARD.ROM` | 16,384 | optional: Speak Board; `SOUND.ROM` is used if it is missing |
 
-2. From the repository's folder, with `DUMPS` the folder:
+2. In the repository's folder, run these two commands, with your folder in place of `DUMPS`:
 
    ```
-   python3 tools/build_pack.py --dumps DUMPS --out boot0.rom
-   python3 tools/check_pack.py --pack boot0.rom --dumps DUMPS
+   python3 tools/images/build_pack.py --dumps DUMPS --out boot0.rom
+   python3 tools/images/check_pack.py --pack boot0.rom --dumps DUMPS
    ```
 
-   The first writes the pack and names each file it used; the second checks it against the dumps
-   and reports any missing region. Copy `boot0.rom` to `games/PC9821/` on the SD card.
-   `build_pack.py --list` shows the pack layout.
+   The first builds the pack and the second checks it against your dumps. A `note:` line about a
+   missing optional ROM is harmless.
 
-**The rhythm ROM** sits inside the YM2608 chip, so it is not in the BIOS dumps. Supply the chip's
-8 KiB rhythm ROM as `OPNA_ADPCM.ROM` (or with `--rhythm FILE`; a Quartus `.mif` of 8,192 8-bit
-words also works), with the first of each byte's two 4-bit samples in the high half. Without it
-the build prints `WARNING: no rhythm image`, and every drum hit plays as a loud buzz instead of
-silence. Without `SOUND.ROM` or `SPEAKBOARD.ROM` the pack works; the build prints a `note:` line.
+3. Copy `boot0.rom` to `games/PC9821/` on the SD card.
+
+### Checking a pack
+
+One pack known to work has this SHA-256. It was built with `SOUND.ROM` and the rhythm ROM, without
+`SPEAKBOARD.ROM`:
+
+```
+6dc6b7b633bd37042045cacd6f928fb2c9c98a089884d6f65e3ec3089225bb6b
+```
+
+To get yours, run `sha256sum boot0.rom`, or `certutil -hashfile boot0.rom SHA256` on Windows. A
+different value does not mean a bad pack, because other optional ROMs or another dump change it. In
+that case rely on `check_pack.py`.
+
+### The rhythm ROM
+
+The drum samples sit inside the YM2608 sound chip, so a BIOS dump does not contain them. Without
+them the build prints `WARNING: no rhythm image`, and every drum plays as a loud buzz.
+
+Supply them as `OPNA_ADPCM.ROM`, or name another file with `--rhythm FILE`. Each byte holds two
+4-bit samples, the first in the high half. A Quartus `.mif` file of 8,192 8-bit words also works.
 
 ## Files on the SD card
 
 | file | where |
 |---|---|
-| the core, `PC9821Z486.rbf` | `_Computer/PC9821Z486.rbf` |
-| the BIOS pack, loaded automatically at every core start | `games/PC9821/boot0.rom` |
-| hard-disk, CD and floppy images | anywhere; the file browser opens in `games/PC9821/` |
-
-Nothing else is installed on the MiSTer. The [image converters](images.md#converting-images) run
-on a computer.
+| the core, `PC9821Z486.rbf` (the updater adds a date to the name) | `_Computer/` |
+| the BIOS pack, `boot0.rom` | `games/PC9821/` |
+| disk images | anywhere; the file browser opens in `games/PC9821/` |
 
 ## First start
 
-1. Choose **PC9821Z486** under **Computer**. The core loads `games/PC9821/boot0.rom` by itself.
-2. Choose **Mount HDD** and pick your hard-disk image. The machine restarts and boots from it.
+1. Choose **PC9821Z486** in MiSTer's **Computer** menu. The BIOS pack loads by itself.
+2. Press F12 for the core's menu, choose **Mount HDD** and pick your hard-disk image. The machine
+   restarts and boots from it.
+3. Change any [options](options.md) you like, then [save them](options.md#saving-the-settings).
 
-To keep OSD changes, use **Save settings** ([Saving the settings](options.md#saving-the-settings)).
+To skip step 2 next time,
+[have the disk mounted at every start](images.md#starting-with-disks-already-mounted). If you see no
+picture or no boot, go to [Troubleshooting](troubleshooting.md#black-screen-or-no-boot).

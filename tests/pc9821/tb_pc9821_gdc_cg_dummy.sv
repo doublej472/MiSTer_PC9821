@@ -70,7 +70,7 @@ module tb_pc9821_gdc_cg_dummy;
 
   // The machine's measured class and dummy, from docs/probes/VRAM.TXT and VRAM2.TXT (A4000..A400F reads 8F 00 ...; the even page is read-only).
   // NP2kai answers 0x00 there (cgrom.c:18, low = 0x7fff0 past its 0x46800 font image); the machine is the higher evidence class.
-  // GDC status histogram (2M samples, docs/probes/GDC status): bit 0 toggles at 0x60 and never at 0xA0; bits 5/6 are blanking at both.
+  // GDC status histogram (2M samples, docs/probes/GDC.TXT:135-152): bit 0 toggles at 0x60 and never at 0xA0; bits 5/6 are blanking at both.
   localparam [7:0] MACHINE_A1        = 8'h2F;
   localparam [7:0] MACHINE_A3        = 8'h57;
   localparam [7:0] MACHINE_LOW_DUMMY = 8'h8F;

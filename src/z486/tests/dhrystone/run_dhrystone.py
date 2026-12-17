@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import shutil
 import struct
@@ -56,7 +55,6 @@ CORE_FILES = {
 
 X87_RTL = [
     "x87_bridge.sv",
-    "x87_cordic_rom.sv",
     "x87_ucode_rom.sv",
     "x87_sequencer.sv",
     "x87_executor.sv",
@@ -73,7 +71,6 @@ LEGACY_X87_RTL = [
     "x87_mul.sv",
     "x87_divsqrt.sv",
     "x87_roundint.sv",
-    "x87_cordic_rom.sv",
     "x87_trans.sv",
     "x87_control.sv",
 ]
@@ -200,12 +197,20 @@ def build_memory_image(binary_file: Path) -> None:
 
 
 def rtl_sources(core: str, core_dir: Path) -> list[Path]:
+    if core == "z486_current" and (core_dir / "z486_roms.sv").exists():
+        rtl_list = core_dir / "boards/common/rtl_sources.f"
+        sources = [
+            core_dir / line.strip()
+            for line in rtl_list.read_text().splitlines()
+            if line.strip() and not line.strip().startswith("#") and not line.strip().startswith("boards/")
+        ]
+        missing = [str(path) for path in sources if not path.exists()]
+        if missing:
+            raise FileNotFoundError("missing RTL source(s): " + ", ".join(missing))
+        return sources
+
     package_name, top_name = CORE_FILES[core]
     names = [package_name, *BASE_RTL, "decoder.sv", "prefetch.sv", top_name]
-    # The shared memory-map package; a core revision that has it must list it
-    # before the modules that import it.
-    if (core_dir / "z486_cache_map_pkg.sv").exists():
-        names.insert(1, "z486_cache_map_pkg.sv")
     for optional_name in (
         "cpu_throttle.sv",
         "interrupt_controller.sv",
@@ -253,10 +258,9 @@ def rtl_sources(core: str, core_dir: Path) -> list[Path]:
 
 
 def copy_ucode_files(core_dir: Path, build_dir: Path) -> None:
-    # Copy whichever ROM images the core revision provides (older cores use
-    # the expanded ucode45.hex; current cores predecode in hardware).
-    for name in ("ucode.hex", "ucode45.hex", "pla_entry_rom.hex",
-                 "pla_group_entry.hex"):
+    # Copy whichever ROM images the core revision provides.
+    for name in ("ucode.hex", "dispatch_op.hex", "dispatch_grp.hex",
+                 "ucode45.hex", "pla_entry_rom.hex", "pla_group_entry.hex"):
         src = core_dir / name
         if src.exists():
             shutil.copy2(src, build_dir / name)
@@ -288,14 +292,23 @@ def build_core(
         "--timing",
         "-Wall",
         "-Wno-fatal",
+        "-Wno-TIMESCALEMOD",
+        "-Wno-VARHIDDEN",
         "-Wno-UNOPTFLAT",
         "-Wno-SYNCASYNCNET",
+        "-Wno-LATCH",
+        "-Wno-MULTIDRIVEN",
+        "-Wno-CASEINCOMPLETE",
+        "-Wno-WIDTH",
+        "-Wno-UNUSED",
+        "-Wno-UNDRIVEN",
+        f'-DZ486_ROM_DIR="{core_dir}"',
         "-cc",
         "--exe",
         "-O3",
         "--build",
         "-j",
-        os.environ.get("JOBS", "0"),
+        "0",
         f"-I{core_dir}",
         f"-I{THIS_DIR.parent}",
         "-CFLAGS",
@@ -347,12 +360,14 @@ def run_core(
     trace: bool = False,
     trace_io: bool = False,
     progress: bool = False,
+    cpu_speed: int = 0,
     profile_m0: bool = False,
 ) -> RunResult:
     cmd = [
         str(exe),
         f"+mem={HEX_FILE}",
         f"+cycles={cycles}",
+        f"+cpu_speed={cpu_speed}",
     ]
     if mem_model == "simple":
         cmd.append("+simple_mem")
@@ -492,6 +507,14 @@ def main() -> int:
         "--profile-m0", action="store_true",
         help="report sustained issue and frontend-starvation counters",
     )
+    parser.add_argument(
+        "--cpu-speed",
+        type=int,
+        choices=range(4),
+        default=0,
+        metavar="SEL",
+        help="z386 CPU speed selector: 0=full, 1=15, 2=30, 3=56 MHz (z486 has no speed input)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true", help="show build commands/output")
     parser.add_argument(
         "--pc98-map", action="store_true",
@@ -500,6 +523,8 @@ def main() -> int:
     args = parser.parse_args()
     global PC98_MAP
     PC98_MAP = args.pc98_map
+    if args.cpu_speed and args.core == "z486_current":
+        parser.error("z486 has no speed input: throttle it by gating its clock")
 
     if args.no_build:
         binary_file = (
@@ -551,6 +576,7 @@ def main() -> int:
             trace=args.trace,
             trace_io=args.trace_io,
             progress=args.progress,
+            cpu_speed=args.cpu_speed,
             profile_m0=args.profile_m0,
         )
         for core in cores

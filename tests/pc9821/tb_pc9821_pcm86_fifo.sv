@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The PC-9801-86's 86-PCM block against NP2kai, FIFO level rather than waveform: the reset values 0xA468 = 0x00 and 0xA46A = 0x32 (read B2: (v | 80) & F7, docs/probes/XAUTO2-XE10-PCMK.TXT DACRB), 0xA466's empty bit at NP2kai's threshold (virbuf <= stepmask, so the empty boundary moves with the 0xA46A format field) and its full bit at exactly 0x8000 as on the Xe10, the logical count counting on past 0x8000 with 0xA466 bit 5 set in place of full (docs/probes/XAUTO2-XE10-PCMOVF.TXT DEEP holds 32768 + d, LAT n=32769/32770 reads 20), the 0xA468 read substituting the interrupt flag for bit 4, the buffer-low interrupt rising when the draining count passes threshold-1, a bit-4-clear write clearing it with the buffer still below the threshold (IRQX L c0=A0), and writes with playback stopped never raising it (THR raw=20; docs/probes/XAUTO2-XE10-PCMK.TXT ACK 20 10). The four spare ports NP2kai leaves as a dummy read (0xA462, 0xA464, 0xA46C, 0xA46E) are ASSERTED to answer the Xe10's bytes FF, FF, EE, FF (docs/probes/XE10T-XE10-AUDIT.TXT), not pcm86_inpdummy's 0x00. And the 0xA46C write FIFO back-pressures its writer when full -- twelve pushes at the strobe cadence with the SDRAM port withheld are all held and land byte-exact, never dropped -- which is what io_wr_wait and the bus's S_BYTE hold now guarantee. The remaining measured divergences are named and printed rather than asserted: a 0xA468 bit-7 rising edge does not restart the sample clock where pcm86_oa468 resets lastclock.
+// The PC-9801-86's 86-PCM block against NP2kai, FIFO level rather than waveform: the Xe10's reset values 0xA468 = 0x08 and 0xA46A read B0 (docs/probes/XUNI-XE10-BOOTC.TXT; the read is (v | 80) & F7, docs/probes/XAUTO2-XE10-PCMK.TXT DACRB), 0xA466's empty bit at NP2kai's threshold (virbuf <= stepmask, so the empty boundary moves with the 0xA46A format field) and its full bit at exactly 0x8000 as on the Xe10, the logical count counting on past 0x8000 with 0xA466 bit 5 set in place of full (docs/probes/XAUTO2-XE10-PCMOVF.TXT DEEP holds 32768 + d, LAT n=32769/32770 reads 20), the 0xA468 read substituting the interrupt flag for bit 4, the buffer-low interrupt rising when the draining count passes threshold-1, a bit-4-clear write clearing it with the buffer still below the threshold (IRQX L c0=A0), and writes with playback stopped never raising it (THR raw=20; docs/probes/XAUTO2-XE10-PCMK.TXT ACK 20 10). The four spare ports NP2kai leaves as a dummy read (0xA462, 0xA464, 0xA46C, 0xA46E) are ASSERTED to answer the Xe10's bytes FF, FF, EE, FF (docs/probes/XE10T-XE10-AUDIT.TXT), not pcm86_inpdummy's 0x00. And the 0xA46C write FIFO back-pressures its writer when full -- twelve pushes at the strobe cadence with the SDRAM port withheld are all held and land byte-exact, never dropped -- which is what io_wr_wait and the bus's S_BYTE hold now guarantee. The remaining measured divergences are named and printed rather than asserted: a 0xA468 bit-7 rising edge does not restart the sample clock where pcm86_oa468 resets lastclock.
 
 // Reference: NP2kai cbus/pcm86io.c (pcm86_oa468, pcm86_oa46a, pcm86_oa46c, pcm86_ia466, pcm86_ia468, pcm86_inpdummy) and sound/pcm86c.c (pcm86_reset, pcm86_setpcmrate, pcm86rate8, pcm86_cb).
 
@@ -86,6 +86,8 @@ module tb_pc9821_pcm86_fifo;
 
   task automatic read_port(input [15:0] addr, output [7:0] data);
     begin
+      // a settled read: 0xA466 bits 7:5 lag a 0xA46C write on the Xe10 (docs/probes/XAUTO2-XE10-PCMOVF.TXT LAT `st=00 80`)
+      if (addr == 16'h0A466) repeat (100) @(negedge clk);   // 2 us
       @(negedge clk); io_addr = addr; io_rd = 1'b1;
       #1 data = io_dout;
       @(negedge clk); io_rd = 1'b0;
@@ -108,13 +110,12 @@ module tb_pc9821_pcm86_fifo;
     reset = 0;
     repeat (8) @(posedge clk);
 
-    // ---- 1. the reset register values (NP2kai pcm86_reset) ----------------
-    // memset zeroes the struct, then fifosize = 0x80 and dactrl = 0x32 are stored;
-    // stepbit = 2 and stepmask = 3 follow from dactrl's format field.
+    // ---- 1. the reset register values: the Xe10's 08 and B0 cold, before the BIOS
+    // (docs/probes/XUNI-XE10-BOOTC.TXT a468=08 a46a=B0), where NP2kai's pcm86_reset stores 00 and 0x32.
     read_port(P_FIFO, rb);
-    if (rb !== 8'h00) fail("0xA468 is not 0x00 out of reset");
+    if (rb !== 8'h08) fail("0xA468 is not 0x08 out of reset (XUNI BOOTC)");
     read_port(P_DAC, rb);
-    if (rb !== 8'hB2) fail("0xA46A is not the reset dactrl 0x32 read as B2");
+    if (rb !== 8'hB0) fail("0xA46A is not B0 out of reset (XUNI BOOTC)");
     read_466(v);
     if (v[7] !== 1'b0) fail("0xA466 reports full out of reset");
     if (v[6] !== 1'b1) fail("0xA466 does not report empty out of reset");

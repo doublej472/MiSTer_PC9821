@@ -61,25 +61,23 @@
  *                             DMA, 0x9A8/0x9A0/0x610/0x871E, 0x43D window, and
  *                             the GDC LPEN queue arms) - read-first, every
  *                             latch restored, several KNOWN-HAZARD writes
- *   PROBE2 /PIT > O.TXT        the PIT read byte-phase: latch vs control-word
- *                             reset, and LSB/MSB-only count-write round-trips
- *                             (reprograms ch0 to its measured divisor and
- *                             restores it)
- *   PROBE2 /VSYNC > VSYNC.TXT  VSYNC/IRQ2 delivery: unmaskes IRQ2 (master IMR
+ *   PROBE2 /PIT > O.TXT        the PIT read byte-phase (a latch after a consumed
+ *                             byte) and the channel-0 divisor scan (no count
+ *                             writes)
+ *   PROBE2 /VSYNC > VSYNC.TXT  VSYNC/IRQ2 delivery: unmasks IRQ2 (master IMR
  *                             bit 2) for the window, counts delivered VSYNCs
  *                             against polled frames, forces edge-during-in-
- *                             service cases (drop-vs-hold, labelled directly),
- *                             and restores the IMR + INT 0Ah vector exactly.
+ *                             service cases (VC hold; VD with 0064 written
+ *                             before the EOI, IRR read around it), and restores the IMR + INT 0Ah vector exactly.
  *                             ITS OWN BOOT (it reprograms interrupt state).
  *   PROBE2 /WIPE > WIPE.TXT    the C-Lab logo's wipe step (CS:0x2C0), replicated
  *                             in the game's own 640x400 mode: the CPU term
  *                             measured, 10 bracketed step replays (W2), the same
- *                             arm with the display blanked (W3) and with IRQ2
- *                             unmasked (W4), the raster period and line count
- *                             (W5) and the BIOS mode-set timeline (W6). Writes
- *                             GVRAM (scribbled, by design), the mode/GRCG/page
- *                             latches, and masters the IMR for W4C - all
- *                             restored from their saves. See
+ *                             arm with the graphics GDC stopped (W3) and with
+ *                             IRQ2 unmasked (W4), the raster period and line
+ *                             count (W5) and the BIOS mode-set timeline (W6).
+ *                             Writes GVRAM (scribbled, by design), the mode/GRCG/
+ *                             page latches, and masters the IMR for W4C. See
  *                             tools/hwprobe/probe2/wipe_decode.py.
  *   PROBE2 /ALL > OUT.TXT     snapshot + ports (read-only)
  *
@@ -94,13 +92,16 @@
  * opt-in and each restores and reports what it touched, so a crash can be
  * blamed on one line.
  *
- * The fingerprint tables never read a consume-on-read port: 0x41 (8251
- * keyboard data), 0x62 (GDC1 data) and 0x640/0x740 (ATA data) are sampled only
- * when their status register says nothing is pending, and otherwise print `--`.
+ * The fingerprint tables skip the PIT counters 0x71/0x73/0x75 (an unlatched read
+ * moves the LSB/MSB phase) and 0x128 (NP2kai upd4990_i128 lowers IRQ15 on a
+ * read), and sample 0x41 (8251 keyboard data), 0x62/0xA2 (GDC FIFO data) and
+ * 0x640/0x740 (ATA data) only when their status register says nothing is
+ * pending; a skipped port prints `--`.
  *
- * Every section prints BEGIN:<name> / END:<name>, so if a section hangs or
- * crashes the capture before it is still known to be valid. Output is plain
- * text on stdout; nothing is written to disk.
+ * Every section prints BEGIN:<name> / END:<name>, and stdout is committed
+ * (INT 21h AH=68h) after each, so a hang leaves the file ending in the BEGIN:
+ * of the section that hung. The banner carries a checksum of this image and the
+ * command tail, so two captures can be checked for the same binary.
  *
  * Two assembler traps bit the round-1 probe: an 8-bit `out` with an immediate
  * above 0xFF silently truncates (0x043D became 0x3D, 0x09A0 became 0xA0), and
@@ -117,6 +118,20 @@
 /* start                                                              */
 /* ------------------------------------------------------------------ */
 _start:
+    /* The image checksum the banner prints, taken before anything writes the
+     * image: two captures with one id ran the same binary. */
+    xor     edx, edx
+    mov     si, 0x0100
+    mov     cx, offset image_end
+    sub     cx, si
+    shr     cx, 1
+    cld
+1:  lodsw
+    rol     edx, 5
+    xor     dx, ax
+    loop    1b
+    mov     [img_sum], edx
+
     /* The DOS console writes text VRAM, so the VRAM snapshot must be taken
      * before the first character of output exists. It is buffered and printed
      * later, after the work-area and latch reads. */
@@ -133,6 +148,19 @@ _start:
 
     mov     si, offset msg_banner
     call    puts
+    mov     eax, [img_sum]
+    call    puthex32
+    mov     si, offset msg_args
+    call    puts
+    mov     cl, [0x80]
+    xor     ch, ch
+    mov     bx, 0x81
+    jcxz    2f
+1:  mov     dl, [bx]
+    call    putc
+    inc     bx
+    loop    1b
+2:  call    putnl
 
     /* Read-only sections first, always, and in this order: they must run before
      * anything writes a latch, which is what makes them first-touch values. */
@@ -210,18 +238,9 @@ _start:
 xport_done:
     /* The isolated families. Each runs alone so a hang names the family (the
      * block with no END:<tag>); /XPORT above runs them all in this order.
-     *
-     * BUG FIXED 2026-09: the flag bit is written as a bare hex literal, NOT the
-     * `.equ` name. These `.equ`s are defined further down the file, and GNU as
-     * assembles a *forward-referenced* `.equ` name in an operand as a MEMORY
-     * reference: `test al, FLAG3_XP411` assembled to `test [0x10],al`. That is
-     * (DS:0x0010) & AL, not AL & 0x10, so whether a family ran depended on a
-     * DS-relative byte (the PSP, or whatever segment the previous section left
-     * in DS) instead of its own flag - one keyword could run several families or
-     * none, which is exactly the isolation this block exists to give. The
-     * `or al, 0xNN` setters in the pa_* handlers below are *backward* references
-     * and were always correct (`or al,0x10`). build2.sh now fails the build if a
-     * `test al,<name>` reappears in this dispatch block. */
+     * The flag bits are bare hex literals: GNU as assembles a forward-referenced
+     * `.equ` name in an operand as a memory reference (`test al, FLAG3_XP411`
+     * becomes `test [0x10],al`). */
     mov     al, [flags3]
     test    al, 0x10            /* FLAG3_XP411 */
     jz      xp411_done
@@ -356,7 +375,8 @@ exit_code_ok:
  * dispatch block): `mov cx, MRW_N` would assemble to `mov cx, ds:0x6`. These
  * two are defined here, above every use, so their operands are immediates. */
     .equ RESTORE_MAX, 32   /* restore-table entries (record_restore's overflow guard) */
-    .equ MRW_N,      6     /* the six 0x530 indices /MEMRW walks */
+    .equ MRW_N,      7     /* the seven 0x530 indices /MEMRW's marker test walks */
+    .equ MRW_RN,     23    /* the 23 indices its read-only pass walks (mrw_ridx) */
 
 /* ------------------------------------------------------------------ */
 /* argument parsing: PSP:0x80 holds a length byte then the text       */
@@ -434,8 +454,7 @@ exit_code_ok:
     /* r13/hwprobe-followups: the read-back round-trip sections. flags4 is full,
      * so these take a fifth word. /RDBACK writes and restores latches (and, for
      * 0x43D and the two GDC command ports, issues the commands under test);
-     * /PIT writes the PIT's control and count ports and reprograms channel 0 to
-     * its measured divisor; /VSYNC unmaskes IRQ2 for its window and restores
+     * /PIT reads the PIT (a latch command, no count write); /VSYNC unmasks IRQ2 for its window and restores
      * the master IMR and the INT 0Ah vector exactly. */
     .equ FLAG5_RDBACK,    0x01
     .equ FLAG5_PIT,       0x02
@@ -482,7 +501,7 @@ exit_code_ok:
     .equ WP_MODE_IRQ2,     5
 
     /* /VSYNC's window sizes. VS_FRAMES is the idle and load phase length (30
-     * frames = 0.53 s each, the length the 2026-09-23 run used);
+     * frames = 0.53 s each);
      * VS_HOLD_EDGES is how many edges land inside the forced in-service window;
      * VS_LOAD_WORDS is the load burst (512 words ~20 us, against a ~320 us
      * VSYNC pulse); VS_SETTLE is the PIT-independent post-EOI pause. */
@@ -990,6 +1009,18 @@ ps_done:
     pop     ax
     ret
 
+/* putsc: puts, then commit stdout (INT 21h AH=68h, DOS 3.3+; a CF-set no-op on a
+ * character device), so a redirected capture holds every BEGIN:/END: line
+ * written before a hang. */
+putsc:
+    call    puts
+    pusha
+    mov     ah, 0x68
+    mov     bx, 1
+    int     0x21
+    popa
+    ret
+
 puthex8:                        /* AL */
     push    ax
     push    cx
@@ -1043,8 +1074,7 @@ putport:                        /* DX = port, AL = value -> "PPPP=VV" */
     call    puthex8
     mov     al, ah
     call    puthex8
-    mov     dl, '='             /* putc writes DL, so the old AL form printed
-                                   the port's low byte as the separator */
+    mov     dl, '='             /* putc writes DL */
     call    putc
     mov     al, bl
     call    puthex8
@@ -1055,16 +1085,26 @@ putport:                        /* DX = port, AL = value -> "PPPP=VV" */
 
 /* read_byte: DX = port -> AL. CF set means the read was deliberately skipped.
  *
- * Three families of port consume state when read, so the fingerprint tables
+ * Four families of port consume state when read, so the fingerprint tables
  * must never touch them: 0x41 is the 8251 keyboard data register (a read eats
- * a scancode, so the DOS session loses a keystroke), 0x62 is the GDC1 text
- * data register (a read drains its read FIFO), and 0x640/0x740 are the ATA
+ * a scancode, so the DOS session loses a keystroke), 0x62/0xA2 are the GDC
+ * FIFO data registers (a read drains the FIFO), and 0x640/0x740 are the ATA
  * data registers (a read drains a word if a transfer is in flight). Each is
- * read only when its owning status register says no data is pending. */
+ * read only when its owning status register says no data is pending. The PIT
+ * counters 0x71/0x73/0x75 are never read here: an unlatched read moves the
+ * counter's LSB/MSB read phase. */
 read_byte:
-    cmp     dx, 0x0041
+    cmp     dx, 0x0075
+    ja      1f
+    cmp     dx, 0x0071
+    jb      1f
+    test    dl, 1
+    jnz     rb_skip
+1:  cmp     dx, 0x0041
     je      rb_kbd
     cmp     dx, 0x0062
+    je      rb_gdc
+    cmp     dx, 0x00A2
     je      rb_gdc
     cmp     dx, 0x0640
     je      rb_ata0
@@ -1089,7 +1129,7 @@ rb_kbd:
     ret
 rb_gdc:
     push    dx
-    mov     dx, 0x0060          /* GDC1 status: bit 0 = data ready */
+    sub     dx, 2               /* 0x60/0xA0, the GDC status: bit 0 = data ready */
     in      al, dx
     test    al, 0x01
     pop     dx
@@ -1225,6 +1265,7 @@ rrs_loop:
                                    first-touch read in BH, note_restore the
                                    value the section already restored) */
     out     dx, al
+    call    io_delay            /* the recovery the sweeps give their read-backs */
     in      al, dx
     mov     bl, al              /* now */
     mov     al, bh
@@ -1309,20 +1350,9 @@ rrs_no_wp:
 /* ------------------------------------------------------------------ */
 /* snapshots that must happen before any output                       */
 /* ------------------------------------------------------------------ */
-/* snap_tram: copy the machine's text VRAM into tram_buf.
- *
- * DIRECTION BUG (fixed). This
- * routine used to set ES = 0xA000 with DI = offset tram_buf and then run
- * `rep movsb`, which moves DS:SI -> ES:DI: with the VRAM segment as the
- * DESTINATION it never read TRAM at all. It wrote 320 bytes of the PROBE's own
- * data segment into 0xA0000 and 0xA2000 -- so every TRAM "capture" in the
- * round-1/round-2 files is the probe's own memory, and the probe was silently
- * corrupting the machine's first text rows while the capture header claimed
- * "no writes were made". Do not trust any TRAM or work-area reading taken
- * before this fix; re-measure before relying on the memory-switch seeds.
- *
- * Correct form: DS = VRAM (source), ES = the probe's own segment (destination).
- */
+/* snap_tram: copy the machine's text VRAM into tram_buf. `rep movsb` moves
+ * DS:SI -> ES:DI, so DS = VRAM (the source) and ES = the probe's own segment
+ * (the destination). */
 snap_tram:
     push    ax
     push    cx
@@ -1342,12 +1372,8 @@ snap_tram:
     mov     si, 0x2000          /* 0xA2000: attribute plane */
     mov     cx, 160
     rep     movsb
-    /* The TRAM tail. This is the whole point of the 2026-09-12 revision: the
-     * RTL seeds the ITF's row counter at 0xA3FE0 and the eight memory-switch
-     * cells at 0xA3FE2+i*4 from values quoted as measured, but snap_tram used
-     * to stop after 160 cells of each plane and NO routine in this probe ever
-     * touched 0xA3Fxx at all -- so those seeds never had a measurement behind
-     * them. Read-only: nothing here writes. */
+    /* The TRAM tail: the ITF's row counter at 0xA3FE0 and the eight
+     * memory-switch cells at 0xA3FE2+i*4. Read-only. */
     mov     si, 0x3FE0
     mov     di, offset tram_tail_buf
     mov     cx, 32
@@ -1374,12 +1400,8 @@ snap_workarea:
     push    di
     push    ds
     push    es
-    /* SAME DIRECTION BUG as snap_tram (fixed 2026-09-12): this used to set BOTH
-     * DS and ES to 0 and then run `rep movsb`, which copies 0000:0400 ->
-     * 0000:wa_buf -- it never filled wa_buf at all, and it scribbled 512 bytes
-     * of the BIOS work area over low memory (offset wa_buf, i.e. near the IVT
-     * and BDA, or over the probe's own image). DS = 0 is the source; ES must
-     * stay the probe's own segment for the destination. */
+    /* DS = 0 is the source; ES stays the probe's own segment (the
+     * destination), as in snap_tram. */
     xor     ax, ax
     mov     ds, ax              /* the BIOS work area is at 0000:0400 */
     mov     si, 0x0400
@@ -1400,6 +1422,8 @@ snap_workarea:
 /* ------------------------------------------------------------------ */
 sec_snapshot:
     mov     si, offset msg_begin_snap
+    call    putsc
+    mov     si, offset msg_snap_note
     call    puts
 
     mov     si, offset msg_wa
@@ -1497,7 +1521,7 @@ sec_snapshot:
     call    putnl
 
     mov     si, offset msg_end_snap
-    call    puts
+    call    putsc
     ret
 
 /* dump_port_table: DS:SI = table of words, 0xFFFF terminated. Prints each port
@@ -1546,12 +1570,13 @@ dpt_skip:
     pop     dx
     ret
 
-/* dump_mem: DS:SI = bytes, CX = count, 16 per line. */
+/* dump_mem: DS:SI = bytes, CX = count, 16 per line counted from the first. */
 dump_mem:
     push    ax
     push    bx
     push    cx
     push    si
+    xor     bx, bx
 dm_loop:
     test    cx, cx
     jz      dm_done
@@ -1560,8 +1585,8 @@ dm_loop:
     call    putsp
     inc     si
     dec     cx
-    mov     bx, si
-    and     bx, 0x0F
+    inc     bx
+    test    bl, 0x0F
     jnz     dm_loop
     call    putnl
     jmp     dm_loop
@@ -1588,16 +1613,23 @@ dump_hexblock:
 /* ------------------------------------------------------------------ */
 sec_ports:
     mov     si, offset msg_begin_ports
-    call    puts
+    call    putsc
     mov     si, offset tab_ports
     call    dump_port_table
     mov     si, offset msg_sdip
     call    puts
-    /* The SDIP switch latches are at 0x841E + n*0x100; read the first 16 and
-     * the 0x8F1F terminator, which is where the firmware finds them. */
+    /* The SDIP switch latches are the twelve bytes 0x841E-0x8F1E (MAME
+     * pc9821.cpp maps 0x841c-0x8f1f); four more ports, 0x901E-0x931E, follow
+     * after a `|`, then the 0x8F1F bank select. */
     mov     bx, 0
 sp_sdip:
     push    bx
+    cmp     bl, 12
+    jne     1f
+    mov     dl, '|'
+    call    putc
+    call    putsp
+1:
     mov     dx, 0x841E
     mov     ax, bx
     mov     cl, 8
@@ -1616,7 +1648,7 @@ sp_sdip:
     call    putport
     call    putnl
     mov     si, offset msg_end_ports
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -1624,7 +1656,7 @@ sp_sdip:
 /* ------------------------------------------------------------------ */
 sec_pci:
     mov     si, offset msg_begin_pci
-    call    puts
+    call    putsc
     /* Read the address and data ports first, then ask for bus 0 device 0
      * function 0 register 0. A vendor id of 0xFFFF means nothing answered, but
      * any non-0xFFFFFFFF data read means a config space exists. */
@@ -1666,7 +1698,7 @@ sec_pci:
     call    puthex32
     call    putnl
     mov     si, offset msg_end_pci
-    call    puts
+    call    putsc
     ret
 
 read_dword:                     /* DX = port -> EAX */
@@ -1683,7 +1715,7 @@ write_dword:                    /* DX = port, EAX = value */
     .equ HIST_ITERS, 0x200000
 sec_gdc:
     mov     si, offset msg_begin_gdc
-    call    puts
+    call    putsc
     mov     byte ptr [hist_sel], 0      /* 0x60 */
     call    hist_run
     mov     byte ptr [hist_sel], 1      /* 0xA0 */
@@ -1693,7 +1725,7 @@ sec_gdc:
     mov     byte ptr [hist_sel], 3      /* 0x128 calendar tick */
     call    hist_run
     mov     si, offset msg_end_gdc
-    call    puts
+    call    putsc
     ret
 
 /* hist_run: samples the selected port and prints the set-count of every bit.
@@ -1713,7 +1745,7 @@ hist_run:
     xor     bx, bx
     mov     cx, 8
     mov     di, offset hist_bits
-    xor     ax, ax
+    xor     eax, eax
     cld
 hr_clear:
     mov     [di], eax
@@ -1744,7 +1776,8 @@ hr_loop:
     call    puts
     mov     al, [hist_sel]
     call    sel_port
-    call    putport
+    mov     ax, dx
+    call    puthex16
     call    putnl
     mov     di, offset hist_bits
     mov     cx, 0
@@ -1793,7 +1826,7 @@ sp_done:
 /* ------------------------------------------------------------------ */
 sec_cal:
     mov     si, offset msg_begin_cal
-    call    puts
+    call    putsc
     /* First touch: the mode latch before anything writes it. probe.s wrote
      * 0x22 = 0xEF before ever reading it, so PROBE.TXT's 0xEF is its own byte;
      * bit 5 of the real value says whether the part is in the uPD4993A
@@ -1807,52 +1840,18 @@ sec_cal:
     call    puthex8
     call    putnl
 
-    /* Raw 52-bit stream: TIMEREAD, then read 52 bits from bit 0 of 0x33.
-     * This is the measurement that settles the bit order, because the seconds
-     * byte of a known time is recognisable in one direction only. */
+    /* The 52-bit stream, read with the ITF's own sequence (cal_full: TIMEREAD
+     * and SHIFT through cal_send, then one CLK edge per bit on 0020 bit 4;
+     * NP2kai io/upd4990.c shifts only on a CLK edge and runs a command only on
+     * STB). It leaves the command latch at 07, where the ITF's reader leaves it. */
     mov     si, offset msg_cal_stream
     call    puts
-    mov     dx, 0x0020
-    mov     al, 8               /* command 1000 = TIMEREAD (shift out) */
-    call    write_byte
-    mov     cx, 52
-    xor     bx, bx              /* bit accumulator */
-    xor     bp, bp              /* bits collected */
-    mov     si, offset cal_bits
-    xor     di, di
-sc_bit:
-    push    cx
-    mov     dx, 0x0033
-    in      al, dx
-    and     al, 1
-    pop     cx
-    mov     dl, al
-    /* Print each bit as a character so the stream is directly readable. */
-    push    ax
-    mov     al, dl
-    add     al, '0'
-    mov     dl, al
-    call    putc
-    pop     ax
-    /* Also assemble nibbles, four bits per hex digit, in stream order. */
-    shl     bl, 1
-    or      bl, al
-    inc     bp
-    cmp     bp, 4
-    jb      sc_next
-    push    ax
-    mov     al, bl
-    call    puthexdig
-    pop     ax
-    xor     bp, bp
-sc_next:
-    loop    sc_bit
-    call    putnl
-    mov     dx, 0x0020
-    mov     al, 0               /* register hold: stop shifting */
-    call    write_byte
-    mov     si, offset msg_end_cal
+    call    cal_full
+    mov     si, offset cal_str
     call    puts
+    call    putnl
+    mov     si, offset msg_end_cal
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -1860,7 +1859,7 @@ sc_next:
 /* ------------------------------------------------------------------ */
 sec_ata:
     mov     si, offset msg_begin_ata
-    call    puts
+    call    putsc
 
     /* The block as found, before selecting anything. */
     mov     si, offset msg_ata_before
@@ -1879,11 +1878,10 @@ sec_ata:
     pop     ax
     call    puthex8
     call    putnl
-    /* 0x0430 and 0x0432 are reported as found and NEVER written. 0x0430 is the
-     * IDE connection register, which the round-1 probe only ever read, and a
-     * write to 0x0432 re-points the bank a loaded driver is using; a write test
-     * here is what crashed this machine once, and the decode question is
-     * answered by the read values on their own. */
+    /* 0x0430, the IDE connection register, is reported as found and never
+     * written. 0x0432 re-points the bank a loaded driver is using, so it is
+     * written only inside cli windows and put back to its as-found byte before
+     * each sti (ata_bank_put). */
     mov     dx, 0x0430
     call    read_byte
     push    ax
@@ -1913,10 +1911,11 @@ sec_ata:
 
     /* Select the master in CHS mode and dump the block: a live task file
      * shows distinct registers, a floating one repeats a single byte. */
-    /* The bank sweep proved the task file only answers with 0x0432 = 1 (the
-     * machine's built-in IDE), and that DOS leaves the register at 0. Select the
-     * live bank before anything that issues a command, or IDENTIFY drains
-     * floating 0x0EFF from an interface that is not there. */
+    /* The task file answers only with 0x0432 = 1 (the machine's built-in IDE;
+     * bank 0 floats at 0E, docs/probes/ATA.TXT). Every command re-selects bank 1
+     * and the device inside its own cli window (ata_bank1), because the DOS
+     * transcript write between two windows runs the IDE driver, which moves
+     * 0x0432 and the task file. */
     cli
     mov     dx, 0x0432
     mov     al, 1
@@ -1955,6 +1954,7 @@ sa_id_done:
     mov     si, offset msg_read_chs
     call    puts
     cli
+    call    ata_bank1
     mov     dx, 0x0644
     mov     al, 1
     call    write_byte
@@ -1986,6 +1986,7 @@ sa_r_chs_done:
     mov     si, offset msg_read_lba
     call    puts
     cli
+    call    ata_bank1
     mov     dx, 0x0644
     mov     al, 1
     call    write_byte
@@ -2013,7 +2014,7 @@ sa_r_lba_fail:
     call    puts
 sa_r_lba_done:
     mov     si, offset msg_end_ata
-    call    puts
+    call    putsc
     ret
 
 /* ata_block_probe: [ata_bank_arg] selects the bank. Writes 0x0432 under cli,
@@ -2084,8 +2085,37 @@ ata_delay:
     pop     ax
     ret
 
-/* ata_wait_drq: waits for DRQ or ERR with a bounded poll. CF set on error or
- * timeout. */
+/* ata_bank_put: 0x0432 back to the as-found byte (ata_bank_save), flags kept. */
+ata_bank_put:
+    pushf
+    push    ax
+    push    dx
+    mov     dx, 0x0432
+    mov     al, [ata_bank_save]
+    out     dx, al
+    pop     dx
+    pop     ax
+    popf
+    ret
+
+/* ata_bank1: bank 1 and the master, for the cli window the caller is in. */
+ata_bank1:
+    push    ax
+    push    dx
+    mov     dx, 0x0432
+    mov     al, 1
+    out     dx, al
+    mov     dx, 0x064C
+    mov     al, 0xA0
+    out     dx, al
+    call    ata_delay
+    pop     dx
+    pop     ax
+    ret
+
+/* ata_wait_drq: waits for DRQ with BSY clear, or ERR, with a bounded poll. CF set
+ * on error, timeout or a floating interface (0x0E/0x0F, the bank-0 float of
+ * docs/probes/ATA.TXT, or 0xFF), so a float is never printed as data. */
 ata_wait_drq:
     push    ax
     push    cx
@@ -2093,11 +2123,19 @@ ata_wait_drq:
     mov     cx, 0xFFFF
 1:  mov     dx, 0x064E
     in      al, dx
-    test    al, 0x08            /* DRQ */
-    jnz     aw_ok
+    cmp     al, 0xFF
+    je      aw_err
+    mov     ah, al
+    and     ah, 0xFE
+    cmp     ah, 0x0E
+    je      aw_err
+    test    al, 0x80            /* BSY: the other bits are not valid */
+    jnz     2f
     test    al, 0x01            /* ERR */
     jnz     aw_err
-    loop    1b
+    test    al, 0x08            /* DRQ */
+    jnz     aw_ok
+2:  loop    1b
 aw_err:
     pop     dx
     pop     cx
@@ -2126,6 +2164,7 @@ ata_identify:
      * interrupt can drive the task file with its own driver mid-command, which
      * hangs the drive and the machine with it. */
     cli
+    call    ata_bank1
     mov     dx, 0x064E
     mov     al, 0xEC
     call    write_byte
@@ -2141,6 +2180,7 @@ ai_loop:
     loop    ai_loop
     clc
 ai_out:
+    call    ata_bank_put
     sti                       /* both exits pass through here */
     pop     es
     pop     di
@@ -2175,6 +2215,7 @@ ar_loop:
     loop    ar_loop
     clc
 ar_out:
+    call    ata_bank_put
     sti
     pop     es
     pop     di
@@ -2195,8 +2236,7 @@ dw_loop:
     test    cx, cx
     jz      dw_done
     mov     ax, [si]
-    xchg    al, ah              /* little endian word: print high byte first */
-    call    puthex16
+    call    puthex16            /* the word as read: puthex16 prints AH first */
     call    putsp
     add     si, 2
     sub     cx, 2
@@ -2219,7 +2259,7 @@ dw_done:
 /* ------------------------------------------------------------------ */
 sec_vram:
     mov     si, offset msg_begin_vram
-    call    puts
+    call    putsc
     mov     si, offset tab_vram
 sv_next:
     mov     ax, [si]
@@ -2231,7 +2271,7 @@ sv_next:
     jmp     sv_next
 sv_done:
     mov     si, offset msg_end_vram
-    call    puts
+    call    putsc
     ret
 
 /* vram_probe: writes 0x00,0xFF,0x55,0xAA into the first four bytes of the
@@ -2345,15 +2385,8 @@ io_delay:
 note_restore:
     push    ax
     push    bx
-    /* BH is the byte the section put back; report_restores re-reads the port
-     * after writing BH and prints it as `now`. The value is in AL, and
-     * `mov bx,ax` looked right and is wrong: it puts AH in BH, and AH is
-     * whatever the last 16-bit load left there - on /SHADOW that was 0x5A from
-     * the 0x5AA5 work marker two calls earlier, so every latch /SHADOW touched
-     * was recorded AND REPLAYED as 0x5A instead of its first-touch byte
-     * (SHADOWW.TXT `1E8E=5A -> 7E` where the first-touch line says 1E8E=FE).
-     * The replayed 0x5A also wrote bit 4 = 0 to 0x053D, the exact option-ROM
-     * gate write that hangs a machine with the IDE driver loaded. */
+    /* BH is the byte the section put back (AL; AH holds an unrelated byte);
+     * report_restores re-reads the port after writing BH and prints it as `now`. */
     mov     bh, al
     call    record_restore
     pop     bx
@@ -2614,7 +2647,7 @@ pwr_done:
 /* ------------------------------------------------------------------ */
 sec_win:
     mov     si, offset msg_begin_win
-    call    puts
+    call    putsc
     /* First touch, before anything in this probe writes these ports. */
     mov     dx, 0x0461
     call    read_byte
@@ -2806,7 +2839,7 @@ win_sweep:
     call    note_restore
 win_done:
     mov     si, offset msg_end_win
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -2814,7 +2847,7 @@ win_done:
 /* ------------------------------------------------------------------ */
 sec_ems:
     mov     si, offset msg_begin_ems
-    call    puts
+    call    putsc
     mov     dx, 0x043F
     call    read_byte
     mov     [ems_was], al
@@ -2842,6 +2875,8 @@ em_save_ext:
     add     di, 2
     add     bx, 0x2000
     loop    em_save_ext
+    xor     bp, bp
+    call    em_pg_io            /* the extent words of every page written below */
 
     /* The ITF's own test: write 0xAA55 under 0x22, ask for 0x20, re-read. */
     mov     dx, 0x043F
@@ -2978,7 +3013,11 @@ em_ext22:
     mov     ax, es:[0]
     mov     [ems_f8_82], ax
 
-    /* Restore 0x43F, then the storage it was pointing at. */
+    /* Restore every page written, then 0x43F and the storage it was pointing at. */
+    mov     ax, 0xB000
+    mov     es, ax
+    mov     bp, 1
+    call    em_pg_io
     mov     dx, 0x043F
     mov     al, [ems_was]
     call    latch_set
@@ -3072,7 +3111,7 @@ em_ext_restore:
     mov     cx, 16
     call    dump_words
     mov     si, offset msg_end_ems
-    call    puts
+    call    putsc
     mov     dx, 0x043F
     mov     al, [ems_was]
     call    note_restore
@@ -3100,7 +3139,7 @@ d8_capture:
 
 sec_d8:
     mov     si, offset msg_begin_d8
-    call    puts
+    call    putsc
     mov     dx, 0x053D
     call    read_byte
     mov     [d8_was], al
@@ -3115,9 +3154,8 @@ sec_d8:
      * 0x53D bit 4 gates the D8000 window that the option ROM's own INT 1Bh
      * handler (D800:0018) runs from; the IDE driver is resident while DOS is
      * loaded, so writing 0x00/0x02 un-maps the driver out from under the next
-     * interrupt into it. Confirmed on hardware 2026-09-13: PROBE2 /D8 (which
-     * wrote these three states) locked the machine up reproducibly, while the
-     * read-only form is safe. bit 1 is the writable-BIOS-copy gate. */
+     * interrupt into it. On the machine PROBE2 /D8 WRITE (these three states)
+     * locks it up reproducibly; the read-only form is safe. bit 1 is the writable-BIOS-copy gate. */
     mov     al, [flags2]
     test    al, FLAG2_WRITE
     jnz     sd_sweep
@@ -3206,7 +3244,38 @@ sd_print_state:
     jnz     sd_print_state
 sd_done:
     mov     si, offset msg_end_d8
-    call    puts
+    call    putsc
+    ret
+
+/* em_pg_io: BP = 0 saves, 1 restores the eight extent words (B000:0000,
+ * 0x2000 .. 0xE000) under each page value /EMS writes through (em_pages), at
+ * ems_pg_save. ES = 0xB000, called under cli; leaves 0x43F at the last page. */
+em_pg_io:
+    pusha
+    mov     si, offset em_pages
+    mov     di, offset ems_pg_save
+em_pg_next:
+    mov     al, [si]
+    mov     dx, 0x043F
+    call    latch_set
+    call    io_delay
+    xor     bx, bx
+    mov     cx, 8
+em_pg_w:
+    test    bp, bp
+    jnz     1f
+    mov     ax, es:[bx]
+    mov     [di], ax
+    jmp     2f
+1:  mov     ax, [di]
+    mov     es:[bx], ax
+2:  add     di, 2
+    add     bx, 0x2000
+    loop    em_pg_w
+    inc     si
+    cmp     si, offset em_pages + 4
+    jb      em_pg_next
+    popa
     ret
 
 /* ------------------------------------------------------------------ */
@@ -3214,7 +3283,7 @@ sd_done:
 /* ------------------------------------------------------------------ */
 sec_joy:
     mov     si, offset msg_begin_joy
-    call    puts
+    call    putsc
     /* Bare reads first: what the DOS prompt leaves on the two ports. */
     mov     dx, 0x018A
     call    read_byte
@@ -3222,10 +3291,19 @@ sec_joy:
     mov     dx, 0x0188
     call    read_byte
     mov     [joy_188a], al
-    /* The games' own sequence: SOUND_O(0x0F) then register 0x0E. */
+    /* The games' own sequence: register 0x0F <- 0x80 (bit 6 clear selects the
+     * pad: NP2kai fmboard_getjoy `if (!(opna->s.reg[15] & 0x40))`), then register 0x0E. 0x0F is read first and
+     * written back after; 0x0188 reads the chip status, not the address, so the
+     * address latch is left at 0x0F. */
     cli
     mov     dx, 0x0188
     mov     al, 0x0F
+    call    latch_set
+    call    io_delay
+    mov     dx, 0x018A
+    call    read_byte
+    mov     [joy_0f], al
+    mov     al, 0x80
     call    latch_set
     call    io_delay
     mov     dx, 0x0188
@@ -3242,7 +3320,11 @@ sec_joy:
     call    read_byte
     mov     [joy_188b], al
     mov     dx, 0x0188
-    mov     al, [joy_188a]
+    mov     al, 0x0F
+    call    latch_set
+    call    io_delay
+    mov     dx, 0x018A
+    mov     al, [joy_0f]
     call    latch_set
     call    io_delay
     sti
@@ -3264,12 +3346,13 @@ sec_joy:
     call    putsp
     mov     al, [joy_188b]
     call    puthex8
+    mov     si, offset msg_joy_0f
+    call    puts
+    mov     al, [joy_0f]
+    call    puthex8
     call    putnl
     mov     si, offset msg_end_joy
-    call    puts
-    mov     dx, 0x0188
-    mov     al, [joy_188a]
-    call    note_restore
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -3442,7 +3525,7 @@ i1_copy:
 
 sec_int1b:
     mov     si, offset msg_begin_int1b
-    call    puts
+    call    putsc
     /* Read-only first, and only this unless CALL is given: the vector, the
      * boot device, the far pointer the dispatcher published, and the disk
      * work area. Nothing here enters firmware, so /INT1B alone cannot crash. */
@@ -3647,7 +3730,7 @@ i1_refuse:
     call    puts
 i1_done:
     mov     si, offset msg_end_int1b
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -3665,7 +3748,7 @@ i1_done:
  * is the explicit "none (no writes were made)". */
 sec_mode:
     mov     si, offset msg_begin_mode
-    call    puts
+    call    putsc
     mov     si, offset msg_mode_hdr
     call    puts
     mov     si, offset tab_mode
@@ -3675,7 +3758,7 @@ sec_mode:
     mov     si, offset msg_mode_ro
     call    puts
     mov     si, offset msg_end_mode
-    call    puts
+    call    putsc
     ret
 
 /* dump_port_twice: DS:SI = table of words, 0xFFFF terminated. Prints each port
@@ -3753,7 +3836,7 @@ dptw_one:                       /* DX = port */
  * bus, not as a sum. */
 sec_romck:
     mov     si, offset msg_begin_romck
-    call    puts
+    call    putsc
     mov     si, offset msg_romck_hdr
     call    puts
     mov     si, offset msg_romck_pass
@@ -3795,7 +3878,7 @@ sec_romck:
     mov     si, offset msg_romck_ro
     call    puts
     mov     si, offset msg_end_romck
-    call    puts
+    call    putsc
     ret
 
 /* romck_one: AX = window segment, CX = word count, BP = offset of the last 8
@@ -4024,7 +4107,7 @@ ddh_loop:
  * except the three CG registers, whose restore is reported globally. */
 sec_memsw:
     mov     si, offset msg_begin_memsw
-    call    puts
+    call    putsc
     mov     si, offset msg_memsw_hdr
     call    puts
 
@@ -4219,7 +4302,7 @@ msw_print_cg:
     mov     si, offset msg_memsw_latch
     call    puts
     mov     si, offset msg_end_memsw
-    call    puts
+    call    putsc
 
     /* The three CG registers were put back above; record that for the global
      * restore report (note_restore does not write them again). 0x530/0x531 are
@@ -4263,7 +4346,7 @@ msw_print_cg:
  * before the sweep, restored after it under cli, and reported in RESTORE. */
 sec_memcnt:
     mov     si, offset msg_begin_memcnt
-    call    puts
+    call    putsc
     mov     si, offset msg_memcnt_hdr
     call    puts
 
@@ -4507,7 +4590,7 @@ mcnt_done:
     mov     al, [mcnt_a5]
     call    note_restore
     mov     si, offset msg_end_memcnt
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -4536,24 +4619,22 @@ mcnt_done:
  * and a sweep that dies later still has it.
  *
  * READ-ONLY BY DEFAULT. The default form moves no 0531 data byte and leaves no
- * 0530 index changed: it selects six indices and reads 0531 at each, which
+ * 0530 index changed: it selects seven indices and reads 0531 at each, which
  * moves only the address latch and puts it back. The WRITE word adds the marker
  * test, which DOES write 0531 data bytes - the most invasive thing in this
  * probe set - so it is a separate word rather than part of /MEMCNT WRITE, whose
  * README entry promises "never a 0531 data byte".
  *
  * Every byte the marker test writes is read back first, both markers are tried,
- * and the as-found byte is written back per index - which is what makes the
- * global restore correct rather than merely recorded. `record_restore` keeps ONE
- * entry per port and replays it at whatever index the latch then holds, so a
- * section that touched six registers and recorded only one byte would leave the
- * other five holding probe residue. Here each register is put back as the loop
- * goes, the as-found index is restored at the end, and only THEN are 0530 and
- * 0531 recorded - 0531 with the byte the as-found index held on entry - so the
- * replay lands in the right register with the right value. */
+ * and the as-found byte is written back per index. The 0530 index reads back
+ * with bit 7 set (docs/probes/MEMSW-XE10-MEMSW0.TXT:145 `F9 F9`), so the as-found
+ * index may be 0x79 or 0xF9: both are in the index list, each read and put back
+ * on its own. Only 0530 is recorded for the global replay; a single replayed 0531
+ * byte would land at whatever index 0530 then selects, which this probe cannot
+ * read back. */
 sec_memrw:
     mov     si, offset msg_begin_memrw
-    call    puts
+    call    putsc
     mov     si, offset msg_memrw_hdr
     call    puts
 
@@ -4568,11 +4649,11 @@ sec_memrw:
     mov     [mrw_531_was], al
     sti
 
-    /* (B) 0531 at the six indices, 0x79 first. Reads only. */
+    /* (B) 0531 at the 23 read indices, 0x79 first. Reads only. */
     cli
-    mov     si, offset mrw_idx
+    mov     si, offset mrw_ridx
     mov     bp, offset mrw_rd
-    mov     cx, MRW_N
+    mov     cx, MRW_RN
 mrw_rd_loop:
     mov     al, [si]
     mov     dx, 0x0530
@@ -4596,7 +4677,7 @@ mrw_rd_loop:
     mov     si, offset msg_memrw_rd_hdr
     call    puts
     mov     bp, offset mrw_rd
-    mov     cx, MRW_N
+    mov     cx, MRW_RN
 mrw_rd_print:
     push    cx
     mov     si, offset msg_memrw_idx
@@ -4676,9 +4757,6 @@ mrw_mk_loop:
     mov     dx, 0x0530
     mov     al, [mrw_530_was]
     call    note_restore
-    mov     dx, 0x0531
-    mov     al, [mrw_531_was]
-    call    note_restore
 
     mov     bp, offset mrw_mkres
     mov     cx, MRW_N
@@ -4714,7 +4792,7 @@ mrw_mk_print:
 
 mrw_done:
     mov     si, offset msg_end_memrw
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -4749,7 +4827,7 @@ mrw_done:
  *   - the only 0x053D writer is sh_gate_set, whose byte is computed from the
  *     first-touch read as (was | 0x02) or (was & ~0x02): bit 4 - the D8000 gate
  *     the resident IDE driver's INT 1Bh handler executes from, clearing which
- *     locked this machine up on 2026-09-13 - always keeps its as-found value;
+ *     locks the machine up (/D8 WRITE) - always keeps its as-found value;
  *   - the marker byte is saved, put back through the same physical address and
  *     read back before sti, and the bank selection is restored by searching for
  *     the 0x043D value that reproduces the bank byte found at 0xF8000:0000
@@ -4765,7 +4843,7 @@ mrw_done:
  */
 sec_shadow:
     mov     si, offset msg_begin_shadow
-    call    puts
+    call    putsc
     mov     si, offset msg_shadow_hdr
     call    puts
 
@@ -4929,8 +5007,8 @@ sh_write:
     cli
 
     /* (0) The flat-0x98E90 discriminator. The marker write below goes
-     * through the ITF's own 0x0461=0x0E alias, logical 98E8:0010. The last run's
-     * sweep read A5 in no state at all, so either the store only lands in the
+     * through the ITF's own 0x0461=0x0E alias, logical 98E8:0010. A sweep that
+     * reads A5 in no state at all (docs/probes/SHADOWW.TXT st01-st08) means either the store only lands in the
      * BIOS-top bank, or the 0x0461 bias applies to reads but not to writes and
      * the marker went to flat physical 0x98E90. Save that flat byte now, read it
      * back after the write, and print both: A5 there after the write is the
@@ -4952,6 +5030,15 @@ sh_write:
     xor     al, al
     call    latch_set
     call    io_delay
+    /* The as-found 0x043F select's signature, under 043D=00 (where 0x043F
+     * selects, st04/st05) before any 0x043F write: 0x043F reads back a strap
+     * (C4), so its restore is a search for this signature (sh_find_43f). */
+    mov     ax, 0xF800
+    mov     es, ax
+    mov     eax, es:[0]
+    mov     [sh_sig0], eax
+    mov     eax, es:[0x7FF0]
+    mov     [sh_sig1], eax
 
     /* (2) Save the byte about to move, then choose the addressing path: the
      * ITF's own alias (0x461=0x0E with ES=0x98E8, exactly BANK4@0x19D4) when
@@ -4995,6 +5082,19 @@ sh_win_back:
      * marker write. A5 = the store went to the flat address, not F8E90. */
     call    sh_read_98e90
     mov     [sh_98e90], al
+
+    /* The marker's result, read at once under the ITF bank (043D=00, where it was
+     * stored) and under the BIOS-top bank (043D=02, the writable copy). */
+    mov     ax, 0xF8E8
+    mov     es, ax
+    mov     al, es:[0x10]
+    mov     [sh_mark_itf], al
+    mov     dx, 0x043D
+    mov     al, 0x02
+    call    latch_set
+    call    io_delay
+    mov     al, es:[0x10]
+    mov     [sh_mark_now], al
 
     /* (3) Read the same physical byte back under each selection. Every state
      * writes the latches it names, so no state depends on the one before it;
@@ -5057,10 +5157,18 @@ sh_st_no43f:
     jmp     sh_st_loop
 sh_st_done:
 
-    /* (4) Put the marker byte back through the same physical address, with the
-     * gate set and the ITF bank selected exactly as in (1), then read it back
-     * under the BIOS-top selection, where the writable copy is in front of the
-     * ROM. */
+    /* (4) Put back only where the marker showed, through the store's own path
+     * (gate set, ITF bank selected and the as-found 0x043F select, as in (1)):
+     * the as-found byte when the BIOS-top view read A5, the ITF bank's byte when
+     * only that view did, and no write when neither did. */
+    call    sh_find_43f
+    mov     ah, [sh_rd_e90]
+    cmp     byte ptr [sh_mark_now], 0xA5
+    je      sh_pb_go
+    mov     ah, [sh_mark_was]
+    cmp     byte ptr [sh_mark_itf], 0xA5
+    jne     sh_pb_done
+sh_pb_go:
     mov     al, [sh_gate_on]
     mov     [sh_gate_now], al
     call    sh_gate_set
@@ -5069,31 +5177,21 @@ sh_st_done:
     xor     al, al
     call    latch_set
     call    io_delay
-    mov     ax, 0xF8E8
-    mov     es, ax
-    mov     al, [sh_mark_was]
-    mov     es:[0x10], al
-    mov     dx, 0x043D
-    mov     al, 0x02
-    call    latch_set
-    call    io_delay
-    mov     al, es:[0x10]
-    mov     [sh_mark_now], al
+    mov     dx, 0xF8E8
+    mov     es, dx
+    mov     es:[0x10], ah
+sh_pb_done:
 
     /* (5) The Q5 half: the 0xDA000 work-RAM marker with 0x1E8E both ways. */
     call    sh_work_test
 
     /* (6) Restore every latch, then verify the window rather than trusting the
-     * writes. 0x053D and 0x043F go back to their as-found bytes; 0x043D cannot
-     * (its read is a strap), so sh_restore_bank searches for a value that
-     * reproduces the bank byte this section found. */
+     * writes. 0x053D goes back to its as-found byte; 0x043F and 0x043D read back
+     * straps, so sh_find_43f (run in (4)) and sh_restore_bank search for the
+     * values that reproduce what this section found. */
     mov     al, [sh_was53d]
     mov     [sh_gate_now], al
     call    sh_gate_set
-    call    io_delay
-    mov     dx, 0x043F
-    mov     al, [sh_was43f]
-    call    latch_set
     call    io_delay
     mov     dx, 0x0461
     mov     al, [sh_was461]
@@ -5155,6 +5253,10 @@ sh_p_mark3:
     mov     si, offset msg_shadow_mark3
     call    puts
     mov     al, [sh_mark_now]
+    call    puthex8
+    mov     dl, '/'
+    call    putc
+    mov     al, [sh_mark_itf]
     call    puthex8
     call    putnl
 
@@ -5242,9 +5344,9 @@ sh_pr_loop:
 
     /* MEM: reports - every byte this section wrote, and the two addresses that
      * prove the restore. */
-    mov     al, [sh_mark_was]
+    mov     al, [sh_rd_e90]
     mov     [sh_mb_was], al
-    mov     al, [sh_mark_now]
+    mov     al, [sh_ver_e90]
     mov     [sh_mb_now], al
     mov     word ptr [mr_label], offset msg_shadow_mem0
     mov     word ptr [mr_was], offset sh_mb_was
@@ -5258,8 +5360,8 @@ sh_pr_loop:
     mov     word ptr [mr_len], 16
     call    mem_report
     mov     word ptr [mr_label], offset msg_shadow_mem81
-    mov     word ptr [mr_was], offset sh_work_was
-    mov     word ptr [mr_now], offset sh_work_81
+    mov     word ptr [mr_was], offset sh_work_81
+    mov     word ptr [mr_now], offset sh_work_81r
     mov     word ptr [mr_len], 16
     call    mem_report
     mov     word ptr [mr_label], offset msg_shadow_memend
@@ -5300,6 +5402,12 @@ sh_bank_ok_out:
 sh_bank_out:
     call    putnl
 
+    mov     si, offset msg_shadow_43f
+    call    puts
+    mov     al, [sh_43f_found]
+    call    puthex8
+    call    putnl
+
     /* The interrupts the section found are already back; say so, and say which
      * of the writes the global restore report can and cannot prove. */
     mov     si, offset msg_shadow_ifback
@@ -5307,9 +5415,6 @@ sh_bank_out:
 
     mov     dx, 0x043D
     mov     al, [sh_43d_restored]
-    call    note_restore
-    mov     dx, 0x043F
-    mov     al, [sh_was43f]
     call    note_restore
     mov     dx, 0x0461
     mov     al, [sh_was461]
@@ -5322,7 +5427,43 @@ sh_bank_out:
     call    note_restore
 sh_done:
     mov     si, offset msg_end_shadow
-    call    puts
+    call    putsc
+    ret
+
+/* sh_find_43f: under the writable-copy gate and 043D=00, write each 0x043F select
+ * this section itself wrote (E8, EE) and keep the first whose F8000:0000 and
+ * F8000:7FF0 dwords match the as-found signature; sh_43f_found = it, or FF when
+ * none matched (0x043F is then left at EE). Called under cli. */
+sh_find_43f:
+    mov     al, [sh_gate_on]
+    mov     [sh_gate_now], al
+    call    sh_gate_set
+    call    io_delay
+    mov     dx, 0x043D
+    xor     al, al
+    call    latch_set
+    call    io_delay
+    mov     ax, 0xF800
+    mov     es, ax
+    mov     bl, 0xE8
+sf_loop:
+    mov     dx, 0x043F
+    mov     al, bl
+    call    latch_set
+    call    io_delay
+    mov     eax, es:[0]
+    cmp     eax, [sh_sig0]
+    jne     sf_next
+    mov     eax, es:[0x7FF0]
+    cmp     eax, [sh_sig1]
+    je      sf_hit
+sf_next:
+    add     bl, 6
+    cmp     bl, 0xEE
+    jbe     sf_loop
+    mov     bl, 0xFF
+sf_hit:
+    mov     [sh_43f_found], bl
     ret
 
 /* sh_gate_set: writes 0x053D from sh_gate_now. This is the ONLY 0x053D writer
@@ -5454,9 +5595,10 @@ srb_out:
 /* sh_work_test: the Q5 half of the section. 0xDA000-0xDFFFF is the IDE option
  * ROM's work RAM, paged in by 0x1E8E (the machine reads 0xFE there at a DOS
  * prompt; QEMU's non-PCI path treats 0x80/0x81 as the gate). 16 bytes at
- * 0xDA000 are saved, a distinct marker word is written and read back under each
- * gate value, then the 16 saved bytes are written back under BOTH values and
- * read back under each, and read again after the as-found gate value returns.
+ * 0xDA000 are read under each gate value before its marker word is written and
+ * read back; each value's bytes are then put back under that value (0x81 first,
+ * so an 0x80 alias of the same RAM ends with its own pre-marker bytes), read under
+ * 0x81 after the put-back, and read again after the as-found gate value returns.
  * Called under cli; the two copies use the DS=window / ES=window directions
  * that snap_tram got backwards once, so check them in the disassembly. */
 sh_work_test:
@@ -5497,19 +5639,21 @@ sh_work_test:
     mov     es:[0], ax
     mov     ax, es:[0]
     mov     [sh_work_81w], ax
-    /* put the saved bytes back under both gate values */
+    /* put each gate value's own bytes back under it, 0x81 (still selected) first */
+    mov     si, offset sh_work_81
+    call    sh_work_write16
     mov     dx, 0x1E8E
     mov     al, 0x80
     call    latch_set
     call    io_delay
-    mov     si, offset sh_work_was
+    mov     si, offset sh_work_80
     call    sh_work_write16
     mov     dx, 0x1E8E
     mov     al, 0x81
     call    latch_set
     call    io_delay
-    mov     si, offset sh_work_was
-    call    sh_work_write16
+    mov     di, offset sh_work_81r
+    call    sh_work_read16
     /* and read again with the as-found gate value back */
     mov     dx, 0x1E8E
     mov     al, [sh_was1e8e]
@@ -5574,12 +5718,13 @@ sh_work_write16:
     pop     ax
     ret
 
-/* region_scan: prints one line per 2 KiB block of a region (the block's offset
- * from the region base and its first 8 bytes) and a summary over every byte:
+/* region_scan: prints one line per 2 KiB block of a region (the block's physical
+ * address and its first 8 bytes) and a summary over every byte:
  * min, max, the number of blocks that are entirely 0xFF, and the number whose
  * first two bytes are FF,CB (the pattern QEMU's non-PCI C-Bus ROM filler uses,
  * which is what an absent ROM area should look like). Inputs: rr_label (a
- * message), rr_seg (the region base as a segment), rr_blocks (2 KiB blocks).
+ * message), rr_seg (the region base as a segment, stepped 0x80 per block, so a
+ * region may span more than 64 KiB), rr_blocks (2 KiB blocks).
  * READ-ONLY: it reads and prints, nothing else. */
 region_scan:
     push    ax
@@ -5595,22 +5740,23 @@ region_scan:
     mov     byte ptr [rr_max], 0x00
     mov     word ptr [rr_ffblk], 0
     mov     word ptr [rr_fccb], 0
-    mov     word ptr [rr_off], 0
     mov     bx, [rr_blocks]
 rs_blk:
     /* the line: offset and the block's first 8 bytes, copied out of the region
      * into a buffer first so no DOS call sits between two reads of it */
     mov     si, offset msg_rr_off
     call    puts
-    mov     ax, [rr_off]
+    mov     ax, [rr_seg]
     call    puthex16
+    mov     dl, '0'
+    call    putc
     mov     dl, ':'
     call    putc
     mov     dl, ' '
     call    putc
     mov     ax, [rr_seg]
     mov     es, ax
-    mov     di, [rr_off]
+    xor     di, di
     mov     si, offset rr_line
     mov     cx, 8
 rs_head:
@@ -5626,7 +5772,7 @@ rs_head:
     /* the whole 2 KiB block: min, max, and whether it is all 0xFF */
     mov     ax, [rr_seg]
     mov     es, ax
-    mov     di, [rr_off]
+    xor     di, di
     mov     cx, 0x800
     mov     byte ptr [rr_ffcur], 0
 rs_bytes:
@@ -5648,7 +5794,7 @@ rs_next_byte:
     /* the FF,CB pattern of an absent ROM area */
     mov     ax, [rr_seg]
     mov     es, ax
-    mov     di, [rr_off]
+    xor     di, di
     mov     al, es:[di]
     cmp     al, 0xFF
     jne     rs_no_fccb
@@ -5662,7 +5808,7 @@ rs_no_fccb:
     jne     rs_not_ff
     inc     word ptr [rr_ffblk]
 rs_not_ff:
-    add     word ptr [rr_off], 0x800
+    add     word ptr [rr_seg], 0x80
     dec     bx
     jnz     rs_blk
     /* summary */
@@ -5773,7 +5919,7 @@ xp_emit:
     mov     [xp_hdr], si
     mov     [xp_tab], di
     mov     si, offset msg_begin_colon
-    call    puts
+    call    putsc
     mov     si, [xp_tag]
     call    puts
     call    putnl
@@ -5784,7 +5930,7 @@ xp_emit:
     mov     si, offset msg_xport_ro
     call    puts
     mov     si, offset msg_end_colon
-    call    puts
+    call    putsc
     mov     si, [xp_tag]
     call    puts
     call    putnl
@@ -5854,7 +6000,7 @@ sec_xpflt:
  * calls no DOS function inside that window, and puts the pair back before sti. */
 sec_xp0br:
     mov     si, offset msg_begin_xp0br
-    call    puts
+    call    putsc
     mov     si, offset msg_xp0br_hdr
     call    puts
 
@@ -5910,6 +6056,9 @@ xbr_loop:
     call    io_delay
     in      al, dx
     mov     [bp+5], al              /* 0B02 after OR 80 */
+    mov     al, [bp+1]
+    out     dx, al                  /* this index's own byte back */
+    call    io_delay
     sti
     add     si, 1
     add     bp, 6
@@ -5982,7 +6131,7 @@ xbr_b3_out:
     jnz     xbr_print
 
     mov     si, offset msg_end_xp0br
-    call    puts
+    call    putsc
     ret
 
 /* /XPORT: the union. It reads the families in the order above; the isolated
@@ -6006,15 +6155,9 @@ sec_xport:
  * skipped by read_byte and prints `-- --`, and 0x0640/0x0641/0x0740/0x0741 get no
  * 16-bit read either (a word read there would drain two words from the ATA data
  * register). READ-ONLY.
- *
- * BUG FIXED 2026-09: xpd_one's print path loads SI with msg_xp_w/msg_xp_dashes
- * (`mov si,offset msg_xp_w`), so this loop's table pointer in SI was destroyed
- * after the FIRST port. The next `mov dx,[si]` read the message string instead of
- * the table, and because xpd_one re-clobbers SI the same way every time, the loop
- * never reached the 0xFFFF terminator: it spun forever reading port 0x3D57 (the
- * bytes `W=`) and writing a line each iteration. The redirected transcript is only
- * closed - and so given a size - when the program ends, which is why the last run's
- * XPORT.TXT came back 0 bytes. SI is now saved across the call. */
+
+ * xpd_one clobbers SI (its print path loads message pointers), so the table
+ * pointer is saved across the call. */
 dump_port_xp:
     push    ax
     push    dx
@@ -6040,7 +6183,9 @@ xpd_done:
  * the machine, the address is already in the transcript - and INT 21h/68h
  * (DOS 3.3+, a harmless CF-set failure on a character device) pushes it into
  * the file's directory entry, which DOS otherwise writes only on close, so a
- * redirected capture survives a freeze. */
+ * redirected capture survives a freeze. The commit runs the disk driver, so the
+ * port's first read follows that driver's I/O (the IDE task file, the DMA and
+ * the PIC included), not a resting state. */
 xpd_addr:
     push    ax
     push    bx
@@ -6142,9 +6287,8 @@ xpw_no:
 /*            through its own counter-latch command. It measures the I/O     */
 /*            access time per port class, the raster edge rates and the CPU  */
 /*            rate as ratios against those two counters.               */
-/* /TIMEREF   the ABSOLUTE reference. Two are provided, because      */
-/*            the machine's uPD4993 calendar does not run and the    */
-/*            calendar's 32.768 kHz second is therefore unavailable. */
+/* /TIMEREF   the ABSOLUTE reference. Two are provided, so a run     */
+/*            whose calendar second does not move still has one.      */
 /*            (1) OPNA Timer B on the PC-9801-86: 0188/018A register */
 /*                writes, period = (256-NB)*2304/7.9872e6 s. It is   */
 /*                the RTC-independent reference and the fallback.    */
@@ -6384,18 +6528,19 @@ pc_done:
  * carry cnt[15:8] and 005F carries cnt[23:16] (pc9821_iobus.sv HX_005C..005F;
  * NP2kai io/artic.c artic_bind attaches 005D and 005E to the same handler,
  * `cnt >> 8`, and 005F to `cnt >> 16`). Reading 005E as if it were cnt[23:16]
- * mixes cnt[23:8] into the high half and inflates every delta ~513x - which is
- * exactly the unusable per-class ARTIC column the 2026-09-14 /TIME captures
- * printed. 005F is a single byte, not a word: 0060 is the GDC status. The low
+ * mixes cnt[23:8] into the high half and inflates every delta ~513x. 005F is a single byte, not a word: 0060 is the GDC status. The low
  * word wraps every 213 ms at the documented 307200 Hz, so it is read again
- * after the high byte and a wrap (lo2 < lo1) bumps the high byte. Read-only. */
+ * after the high byte; when it wrapped (lo2 < lo1) the high byte is read again, so
+ * the one returned pairs with lo2. The count is 24 bits (NP2kai io/artic.c:76
+ * `return((UINT8)(artic_getcnt() >> 16));`), so every delta of two reads is
+ * masked to 24 bits. Read-only. */
 artic_read:
     push    dx
     push    bx
     push    cx
     mov     dx, 0x005c
     in      ax, dx
-    movzx   ebx, ax
+    mov     bx, ax
     mov     dx, 0x005f
     in      al, dx
     movzx   ecx, al
@@ -6403,7 +6548,11 @@ artic_read:
     in      ax, dx
     cmp     ax, bx
     jae     ar_nowrap
-    inc     ecx
+    mov     bx, ax
+    mov     dx, 0x005f
+    in      al, dx
+    movzx   ecx, al
+    mov     ax, bx
 ar_nowrap:
     movzx   eax, ax
     shl     ecx, 16
@@ -6417,8 +6566,8 @@ ar_nowrap:
 /* the OPNA (YM2608) Timer B, an RTC-independent absolute reference    */
 /* ------------------------------------------------------------------ */
 /* The machine's calendar (uPD4993) is the tree's other independent time
- * base, and on this machine it does not run, so /TIMEREF's calendar second
- * is unavailable. Timer B on the PC-9801-86's OPNA does not depend on the
+ * base; when its seconds field does not move inside the liveness bound, /TIMEREF
+ * has no calendar second. Timer B on the PC-9801-86's OPNA does not depend on the
  * calendar. Its board interface is two ports: 0188 write = register select,
  * 018A write = data, 0188 read = chip status (bit 1 = Timer B flag, bit 7 =
  * BUSY). Register 026 is the period and 027 the control - bit 1 starts
@@ -6557,6 +6706,7 @@ tw_next:
      * ARTIC. */
     call    artic_read
     sub     eax, [tb_a0]
+    and     eax, 0x00FFFFFF
     cmp     eax, [tb_tmax]
     jae     tw_timeout
     dec     word ptr [tb_guard]
@@ -6568,6 +6718,7 @@ tw_done:
     mov     [tb_p1], ax
     call    artic_read
     sub     eax, [tb_a0]
+    and     eax, 0x00FFFFFF
     mov     [tb_artic], eax
     pop     dx
     pop     cx
@@ -6583,19 +6734,10 @@ tw_done:
  * printed columns stay comparable with the archived captures; quote xBASE
  * ratios, and absolute ns only from idelat/ioprobe (raw counts). */
 tb_pclocks:
-    mov     eax, [tb_reloads]
-    movzx   ebx, word ptr [tm_div]
-    mul     ebx
-    push    eax
-    movzx   eax, word ptr [tb_p0]
-    movzx   ecx, word ptr [tb_p1]
-    sub     eax, ecx
-    jns     tpc_pos
-    movzx   ecx, word ptr [tm_div]
-    add     eax, ecx
-tpc_pos:
-    pop     ebx
-    add     eax, ebx
+    mov     edx, [tb_reloads]
+    mov     ax, [tb_p0]
+    mov     cx, [tb_p1]
+    call    pit_span
     shr     eax, 1
     ret
 
@@ -7179,6 +7321,7 @@ cs_loop:
     jne     cs_found
     call    artic_read
     sub     eax, [cal_a0]
+    and     eax, 0x00FFFFFF
     cmp     eax, [cal_tmax]
     jae     cs_timeout
     dec     word ptr [cal_guard]
@@ -7242,6 +7385,7 @@ cw_done:
     mov     [cal_p1], ax
     call    artic_read
     sub     eax, [cal_a0]
+    and     eax, 0x00FFFFFF
     mov     [cal_ticks], eax
     pop     dx
     pop     cx
@@ -7258,25 +7402,39 @@ cw_done:
  * The halve is kept only so /TIME's printed
  * columns stay comparable with the archived captures (docs/probes/T*.TXT);
  * quote xBASE ratios from /TIME, and absolute ns only from idelat/ioprobe,
- * which print raw counts.  One reload is a full divisor sweep of counts, the
- * partial sweep is taken modulo the divisor with one reload correction, and
- * the halve is last (the old order - halving the partial term before adding
- * the divisor - put a reloaded window ~2x too high). */
+ * which print raw counts.  The distance is pit_span's, and the halve is
+ * last. */
 pit_clocks:
-    mov     eax, [cal_reloads]
-    movzx   ebx, word ptr [tm_div]
-    mul     ebx
-    push    eax
-    movzx   eax, word ptr [cal_p0]
-    movzx   ecx, word ptr [cal_p1]
-    sub     eax, ecx
-    jns     pc_pos
-    movzx   ecx, word ptr [tm_div]
-    add     eax, ecx
-pc_pos:
-    pop     ebx
-    add     eax, ebx
+    mov     edx, [cal_reloads]
+    mov     ax, [cal_p0]
+    mov     cx, [cal_p1]
+    call    pit_span
     shr     eax, 1
+    ret
+
+/* pit_span: EDX = the reloads counted, AX/CX = the first/last latched counts ->
+ * EAX = R x modulus + (p0 - p1). The window loops count every reload they see, so
+ * a negative partial is one more reload only when none was counted. The modulus
+ * is 65536 when the scan read the mode-0 band (channel 0 as found:
+ * docs/probes/XE10T-XE10.TXT `pit_mod=65536`), else the scanned divisor. */
+pit_span:
+    movzx   ebx, word ptr [tm_div]
+    cmp     bx, 0xFF00
+    jb      1f
+    mov     ebx, 0x10000
+1:  movzx   eax, ax
+    movzx   ecx, cx
+    sub     eax, ecx
+    test    edx, edx
+    jnz     2f
+    test    eax, eax
+    jns     2f
+    inc     edx
+2:  push    eax
+    mov     eax, edx
+    mul     ebx
+    pop     ecx
+    add     eax, ecx
     ret
 
 /* ------------------------------------------------------------------ */
@@ -7286,9 +7444,9 @@ pc_pos:
  * [tm_n] back-to-back accesses of that class inside one cli window and stores
  * the ARTIC delta in [tm_ad] and the PIT oscillator counts in [tm_pd].
  *
- * kind 0 = the baseline: the same dispatch and the same loop, with the bus
- * access replaced by a register move of the same length, so a class's excess
- * over BASE is the access itself.
+ * kind 0 = the baseline. The kind is dispatched once, before the loop, to a loop
+ * of its own (`access; dec cx; jnz`); BASE's access is `mov al,bl`, so a class's
+ * excess over BASE is the access less one register move.
  * kind 1 = in al,dx     kind 2 = out dx,al     kind 3 = a memory read (ES:DI)
  *
  * The PIT arithmetic is the HALVED-ERA convention (the mode-3 /2
@@ -7328,7 +7486,6 @@ tm_haveseg:
     call    pit_read
     mov     [tm_p0], ax
     mov     cx, [tm_n]
-tm_l1:
     mov     al, [tm_kind]
     test    al, al
     jz      tm_k_none
@@ -7336,19 +7493,26 @@ tm_l1:
     je      tm_k_out
     cmp     al, 3
     je      tm_k_mem
+tm_k_in:
     in      al, dx
+    dec     cx
+    jnz     tm_k_in
     jmp     tm_k_done
 tm_k_out:
     out     dx, al
+    dec     cx
+    jnz     tm_k_out
     jmp     tm_k_done
 tm_k_mem:
     mov     al, es:[di]
+    dec     cx
+    jnz     tm_k_mem
     jmp     tm_k_done
 tm_k_none:
     mov     al, bl
-tm_k_done:
     dec     cx
-    jnz     tm_l1
+    jnz     tm_k_none
+tm_k_done:
     call    pit_read
     mov     [tm_p1], ax
     call    artic_read
@@ -7356,6 +7520,7 @@ tm_k_done:
     popf
     mov     eax, [tm_a1]
     sub     eax, [tm_a0]
+    and     eax, 0x00FFFFFF
     mov     [tm_ad], eax
     /* PIT: the count distance modulo the divisor is one mode-3 sweep; a
      * negative raw difference means the counter reloaded once, and adding the
@@ -7425,6 +7590,7 @@ tdp_d1:
 tdp_next:
     call    artic_read
     sub     eax, [tm_a0]
+    and     eax, 0x00FFFFFF
     cmp     eax, 9216
     jae     tdp_done
     dec     word ptr [tm_guard]
@@ -7689,9 +7855,8 @@ tcl_have:
     mov     eax, [tm_ad]
     mov     [tm_basea], eax
     mov     word ptr [tm_have_base], 1
-    /* This run's OWN control spread. A run whose baseline moves within itself is
-     * not trustworthy at any ratio, and this is the in-run version of the
-     * between-run spread the 2026-09-14 captures showed. */
+    /* This run's OWN control spread: a run whose baseline moves within itself is
+     * not trustworthy at any ratio. */
     mov     eax, [tm_pd]
     cmp     eax, [tm_bmin]
     jae     tcl_bmin_ok
@@ -7770,6 +7935,7 @@ tr_next:
     loop    tr_poll
     call    artic_read
     sub     eax, [tm_art0]
+    and     eax, 0x00FFFFFF
     mov     [tm_ed], eax
     cmp     eax, [tm_rticks]
     jae     tr_done
@@ -7808,6 +7974,7 @@ tc_inner:
     add     dword ptr [tm_cpu_iters], 0x1000
     call    artic_read
     sub     eax, [tm_art0]
+    and     eax, 0x00FFFFFF
     mov     [tm_cpu_ad], eax
     cmp     eax, [tm_cputicks]
     jae     tc_done
@@ -7909,7 +8076,7 @@ cms_out:
 /* ------------------------------------------------------------------ */
 sec_time:
     mov     si, offset msg_begin_time
-    call    puts
+    call    putsc
     mov     si, offset msg_time_hdr
     call    puts
     mov     byte ptr [tm_used], 1
@@ -7938,6 +8105,7 @@ sec_time:
     call    puts
     mov     eax, [tm_art1]
     sub     eax, [tm_art0]
+    and     eax, 0x00FFFFFF
     call    puthex32
     mov     si, offset msg_time_artic4
     call    puts
@@ -8019,9 +8187,7 @@ st_div_ok:
      * 005F is the machine's documented 0.6 us I/O wait - the one class whose
      * value is known independently of this probe - so it is what says whether
      * this run's time base is right. Every magnitude above inherits it: if this
-     * row is 2x out, so is the whole table, whatever the rows say. The three
-     * 2026-09-14 captures read 1478, 1376 and 819 ns here, i.e. up to 2.5x the
-     * documented value, and the same classes moved 9x between those runs.
+     * row is 2x out, so is the whole table, whatever the rows say.
      *
      * That is what the interleaved baseline and the xBASE column are for: the
      * RATIO survives a scale error, the nanoseconds do not. A run that fails
@@ -8119,7 +8285,7 @@ st_scale_skip:
     call    puts
 
     mov     si, offset msg_end_time
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -8127,7 +8293,7 @@ st_scale_skip:
 /* ------------------------------------------------------------------ */
 sec_timeref:
     mov     si, offset msg_begin_timeref
-    call    puts
+    call    putsc
     mov     si, offset msg_timeref_hdr
     call    puts
     mov     byte ptr [tr_used], 1
@@ -8140,9 +8306,8 @@ sec_timeref:
 tr_div_ok:
     call    tm_div_check
 
-    /* The RTC-independent reference, before the calendar. The machine's
-     * uPD4993 calendar does not run, so Timer B is what /TIMEREF falls back to.
-     * It is also the reference the DERIVED block uses when the calendar is dead. */
+    /* The RTC-independent reference, before the calendar: the DERIVED block
+     * uses it when the calendar's seconds field does not move. */
     call    tb_report
 
     /* The two calendar latches and the tick rate. 0128's read clears a pending
@@ -8444,14 +8609,14 @@ tr_notes:
     mov     si, offset msg_tr_notes
     call    puts
     mov     si, offset msg_end_timeref
-    call    puts
+    call    putsc
     ret
 
 tr_dead:
     mov     si, offset msg_tr_dead
     call    puts
-    /* The calendar is dead, but Timer B above is the fallback: hand its measured
-     * rates to the DERIVED block so /TIME's rows still convert into ns. */
+    /* No calendar second: hand Timer B's measured rates to the DERIVED block
+     * so /TIME's rows still convert into ns. */
     cmp     byte ptr [tb_ok], 0
     je      tr_notes
     mov     si, offset msg_tr_tbfallback
@@ -8488,7 +8653,10 @@ rdback_round:                   /* DX = port, BL = marker */
     in      al, dx
     mov     [rb2_after], al
     mov     al, bh
-    out     dx, al              /* restore */
+    cmp     dx, 0x007C          /* the GRCG mode reads FF whatever it holds */
+    jne     1f                  /* (docs/probes/RDBACK.TXT), so it goes back */
+    xor     al, al              /* to 00, the GRCG off */
+1:  out     dx, al              /* restore */
     in      al, dx
     mov     [rb2_back], al
     sti
@@ -8681,14 +8849,30 @@ rb2_43d_prdone:
     call    putnl
     ret
 
-/* rb2_lpen_master: GDC master (text GDC) LPEN arm - out 0x62,0xC0, poll 0x60
- * bit 0, pop 0x62 x3. Settles whether the master echoes CSRFORM or the LPEN
- * slots. */
+/* rb2_lpen_master: GDC master (text GDC) LPEN arm - drain the FIFO first (pops
+ * while 0x60 bit 0 is set, at most 16, counted), out 0x62,0xC0, poll 0x60 bit 0,
+ * then three pops of 0x62 with the 0x60 status read before each. Bit 0 of the
+ * master's status also toggles on every CPU read of 0x60 on the Xe10
+ * (docs/probes/XAUTO2-XE10-RAST2.TXT `CSRR_RAW st=04 05 04 05`), so the per-pop
+ * status is printed beside each byte rather than trusted as a ready flag. */
 rb2_lpen_master:
+    cli
+    xor     bx, bx
+rb2_m_drain:
+    mov     dx, 0x0060
+    in      al, dx
+    test    al, 0x01
+    jz      rb2_m_drained
+    mov     dx, 0x0062
+    in      al, dx
+    inc     bx
+    cmp     bx, 16
+    jb      rb2_m_drain
+rb2_m_drained:
+    mov     [rb2_m_drn], bl
     mov     dx, 0x0060
     in      al, dx
     mov     [rb2_m_st0], al
-    cli
     mov     dx, 0x0062
     mov     al, 0xC0
     out     dx, al
@@ -8701,17 +8885,25 @@ rb2_m_poll:
     loop    rb2_m_poll
 rb2_m_rdy:
     mov     [rb2_m_st1], al
+    xor     bx, bx
+rb2_m_pop:
+    mov     dx, 0x0060
+    in      al, dx
+    mov     [rb2_m_p0 + bx], al
     mov     dx, 0x0062
     in      al, dx
-    mov     [rb2_m_b0], al
-    in      al, dx
-    mov     [rb2_m_b1], al
-    in      al, dx
-    mov     [rb2_m_b2], al
+    mov     [rb2_m_b0 + bx], al
+    inc     bx
+    cmp     bx, 3
+    jb      rb2_m_pop
     sti
     mov     si, offset msg_rb2_m_hdr
     call    puts
     mov     al, [rb2_m_st0]
+    call    puthex8
+    mov     si, offset msg_rb2_m_drn
+    call    puts
+    mov     al, [rb2_m_drn]
     call    puthex8
     mov     si, offset msg_rb2_m_st1
     call    puts
@@ -8719,14 +8911,18 @@ rb2_m_rdy:
     call    puthex8
     mov     si, offset msg_rb2_m_pops
     call    puts
-    mov     al, [rb2_m_b0]
+    xor     bx, bx
+rb2_m_pr:
+    mov     al, [rb2_m_p0 + bx]
+    call    puthex8
+    mov     dl, '/'
+    call    putc
+    mov     al, [rb2_m_b0 + bx]
     call    puthex8
     call    putsp
-    mov     al, [rb2_m_b1]
-    call    puthex8
-    call    putsp
-    mov     al, [rb2_m_b2]
-    call    puthex8
+    inc     bx
+    cmp     bx, 3
+    jb      rb2_m_pr
     call    putnl
     ret
 
@@ -8824,7 +9020,7 @@ rb2_s_c0rdy:
 sec_rdback:
     mov     byte ptr [inline_used], 1
     mov     si, offset msg_begin_rdback
-    call    puts
+    call    putsc
     mov     si, offset msg_rdback_hdr
     call    puts
 
@@ -8901,25 +9097,17 @@ sec_rdback:
     call    rb2_lpen_slave
 
     mov     si, offset msg_end_rdback
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
 /* section: /PIT - the PIT read byte-phase and byte-only count writes  */
 /* ------------------------------------------------------------------ */
-/* Reuses pit_cal/pit_latch/pit_bytes and tm_div_probe. The only state-changing
- * writes are the control-word + count reprogramming of channel 0.  Gate:
- * the reprogramming tests run ONLY when the coherent-pair scan
- * is confident (tm_divok, the >=50% coherence gate) AND tm_div_check accepts
- * the range - the coherent filter can false-accept two identically-torn words,
- * so a range pass alone must never authorize a write.  And the restore writes
- * the STRAP-DERIVED divisor (work-area 0501 bit 7 -> 0x6000/0x4E00), never the
- * measured one: restoring a torn measurement would leave the DOS tick wrong
- * until reboot. */
+/* Reuses pit_cal/pit_latch/pit_bytes and tm_div_probe. Its only writes are the
+ * stateless counter-latch commands: channel 0 is never reprogrammed. */
 sec_pit:
-    mov     byte ptr [inline_used], 1
     mov     si, offset msg_begin_pitsec
-    call    puts
+    call    putsc
     mov     si, offset msg_pitsec_hdr
     call    puts
 
@@ -8933,13 +9121,10 @@ sec_pit:
 
     /* Experiment 1 (no reprogramming): does a latch reset the read phase?  The
      * raw `in` below MOVES the phase one step - that is what the experiment is
-     * for - so everything after it (the divisor scan and the reprogramming
-     * tests) must re-measure the byte order: pit_swap describes the phase as it
-     * was BEFORE this read, and a word assembled with the wrong order turns a
-     * two-count difference between two samples into ~256 counts, which is why
-     * the coherent-pair filter then accepts NOTHING (the 2026-09-25 PIT.TXT:
-     * `measured channel-0 divisor = 0000` + FAIL, on a machine where the same
-     * helper accepted ~100% of its pairs in idelat and ioprobe). */
+     * for - so everything after it (the divisor scan) must re-measure the byte
+     * order: pit_swap describes the phase as it was BEFORE this read, and a word
+     * assembled with the wrong order turns a two-count difference between two
+     * samples into ~256 counts, which the coherent-pair filter then rejects. */
     cli
     mov     dx, 0x0071
     in      al, dx              /* consume one byte: the phase moves one step */
@@ -8967,18 +9152,16 @@ sec_pit:
     mov     si, offset msg_pitsec_swap2
     call    puts
 
-    /* Measure the divisor; reprogram only on a coherent AND in-range scan. */
+    /* The divisor scan, reported with its coherent-pair evidence. Channel 0 as
+     * found counts mode 0 with a 65536 wrap (docs/probes/XE10T-XE10.TXT
+     * `pit_mod=65536`), so the scan reads the top of the 16-bit range there; the
+     * section writes no count and needs no restore. */
     call    tm_div_probe
-    call    tm_div_check
-    mov     ax, [tm_div]
-    mov     [p2_div], ax
     mov     si, offset msg_pitsec_div
     call    puts
-    mov     ax, [p2_div]
+    mov     ax, [tm_div]
     call    puthex16
-    mov     si, offset msg_pitsec_divacc /* ACC/TRY: the scan's own evidence, so a
-                                          * capture distinguishes a torn read from
-                                          * the machine's real band */
+    mov     si, offset msg_pitsec_divacc
     call    puts
     mov     ax, [tm_daccept]
     call    puthex16
@@ -8987,151 +9170,23 @@ sec_pit:
     mov     ax, [tm_dtry]
     call    puthex16
     call    putnl
-    cmp     byte ptr [tm_divbad], 0
-    je      pitsec_divok
-    mov     si, offset msg_divbad_note
-    call    puts
-    jmp     pitsec_skip
-pitsec_divok:
-    cmp     byte ptr [tm_divok], 0
-    je      pitsec_skip
-
-    /* Experiment 2: a control word (with the same divisor) resets the phase. */
-    cli
-    mov     dx, 0x0071
-    in      al, dx              /* leave the phase at the MSB again */
-    mov     dx, 0x0077
-    mov     al, 0x36
-    out     dx, al
-    mov     dx, 0x0071
-    mov     ax, [p2_div]
-    out     dx, al
-    mov     al, ah
-    out     dx, al
-    in      al, dx              /* first byte after the control word */
-    mov     [p2_cw_b1], al
-    in      al, dx
-    mov     [p2_cw_b2], al
-    sti
-    mov     si, offset msg_pitsec_cw
-    call    puts
-    mov     al, [p2_cw_b1]
-    call    puthex8
-    call    putsp
-    mov     al, [p2_cw_b2]
-    call    puthex8
-    call    putnl
-
-    /* Experiment 3: LSB-only count write. Word mode with
-     * 0x1234, then LSB-only control 0x14, write 0x56, latch+read. */
-    cli
-    mov     dx, 0x0077
-    mov     al, 0x36
-    out     dx, al
-    mov     dx, 0x0071
-    mov     al, 0x34
-    out     dx, al
-    mov     al, 0x12
-    out     dx, al
-    mov     dx, 0x0077
-    mov     al, 0x14
-    out     dx, al
-    mov     dx, 0x0071
-    mov     al, 0x56
-    out     dx, al
-    call    pit_latch
-    call    pit_bytes
-    mov     al, [pit_b1]
-    mov     [p2_lsb_b1], al
-    mov     al, [pit_b2]
-    mov     [p2_lsb_b2], al
-    sti
-    mov     si, offset msg_pitsec_lsb
-    call    puts
-    mov     al, [p2_lsb_b1]
-    call    puthex8
-    call    putsp
-    mov     al, [p2_lsb_b2]
-    call    puthex8
-    call    putnl
-
-    /* Experiment 4: MSB-only count write. */
-    cli
-    mov     dx, 0x0077
-    mov     al, 0x36
-    out     dx, al
-    mov     dx, 0x0071
-    mov     al, 0x34
-    out     dx, al
-    mov     al, 0x12
-    out     dx, al
-    mov     dx, 0x0077
-    mov     al, 0x24
-    out     dx, al
-    mov     dx, 0x0071
-    mov     al, 0x56
-    out     dx, al
-    call    pit_latch
-    call    pit_bytes
-    mov     al, [pit_b1]
-    mov     [p2_msb_b1], al
-    mov     al, [pit_b2]
-    mov     [p2_msb_b2], al
-    sti
-    mov     si, offset msg_pitsec_msb
-    call    puts
-    mov     al, [p2_msb_b1]
-    call    puthex8
-    call    putsp
-    mov     al, [p2_msb_b2]
-    call    puthex8
-    call    putnl
-
-    /* Restore channel 0 to the STRAP-DERIVED divisor - never the measured
-     * value: work-area 0501 bit 7 selects exactly one of the two
-     * documented divisors and cannot tear, while [p2_div] can. */
-    mov     ax, 0x6000
-    test    byte ptr [wa_buf + 0x101], 0x80
-    jz      pitsec_div6000
-    mov     ax, 0x4E00
-pitsec_div6000:
-    mov     [p2_strap], ax
-    cli
-    mov     dx, 0x0077
-    mov     al, 0x36
-    out     dx, al
-    mov     dx, 0x0071
-    mov     ax, [p2_strap]
-    out     dx, al
-    mov     al, ah
-    out     dx, al
-    sti
-    mov     si, offset msg_pitsec_restored
-    call    puts
-    mov     ax, [p2_strap]
-    call    puthex16
-    mov     si, offset msg_pitsec_restored2
-    call    puts
-    jmp     pitsec_end
-pitsec_skip:
     mov     si, offset msg_pitsec_skip
     call    puts
 pitsec_end:
     mov     si, offset msg_end_pitsec
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
 /* section: /VSYNC - VSYNC/IRQ2 delivery (and frame drops)            */
 /* ------------------------------------------------------------------ */
 /* IRQ2 (INT 0Ah) is the CRTC's VSYNC interrupt and the vector OP.COM and
- * CLABLOGO.EXE pace their frames on. The 2026-09-23 run of this
- * section proved nothing: the master IMR read 7D, i.e. bit 2 SET, and bit 2 set
- * means MASKED. 0002 is the master IMR (NP2kai io/pic.c pic_i02; its reset
- * default is 0x7d, pic_o02 unmasks the bits the write CLEARS), so both phases
- * recorded 0 IRQs.
+ * CLABLOGO.EXE pace their frames on. The master IMR at a DOS prompt reads 7D:
+ * bit 2 SET, which means MASKED (0002 is the master IMR, NP2kai io/pic.c
+ * pic_i02; its reset default is 0x7d, pic_o02 unmasks the bits the write
+ * CLEARS).
  *
- * This revision clears bit 2 for its window and puts the as-found byte back from
+ * This section clears bit 2 for its window and puts the as-found byte back from
  * a save, so one run answers two questions. The exact form is the one OP.COM's own
  * install stub uses (its disassembly, 0x0333-0x0343:
  * `in al,2` / save / `and al,0xfb` / `out 2,al`, then `out 0x64,al`): 0002 is the
@@ -9387,9 +9442,91 @@ vs_settle_loop:
     pop     cx
     ret
 
+/* vs_hold: one forced in-service window (phase C, or phase D when vs_drop = 1);
+ * results at BP: +0 edges, +2 deliveries before the EOI, +4 after it, +6 at the
+ * next edge, +8 IRR before the 0064 write, +9 IRR after it (phase C: no write),
+ * +10 = 1 when the next-edge wait expired. Returns with IF set. */
+vs_hold:
+    mov     byte ptr [bp+10], 0
+    mov     byte ptr [vs_noeoi], 1
+    mov     byte ptr [vs_rearm], 1
+    call    vs_arm_sync
+    mov     cx, VS_HOLD_EDGES
+    call    vs_count_frames     /* these edges arrive while IRQ2 is in service */
+    cli
+    mov     ax, [vs_frames]
+    mov     [bp+0], ax
+    mov     ax, [vs_count]
+    mov     [bp+2], ax
+    mov     byte ptr [vs_rearm], 0  /* from here the handler cannot arm 0064 */
+    mov     byte ptr [vs_noeoi], 0  /* the released handler EOIs itself */
+    xor     dx, dx
+    mov     al, 0x0A            /* OCW3: the next 0000 read is the IRR */
+    out     dx, al
+    in      al, dx
+    mov     [bp+8], al
+    cmp     byte ptr [vs_drop], 0
+    je      1f
+    mov     dx, 0x0064
+    out     dx, al
+    call    io_delay
+    xor     dx, dx
+1:  in      al, dx
+    mov     [bp+9], al
+    mov     al, 0x62
+    out     dx, al              /* release the in-service condition */
+    sti
+    call    vs_settle
+    cli
+    mov     ax, [vs_count]
+    mov     [bp+4], ax
+    sti
+    call    vs_wait_edge_to
+    jnc     2f
+    mov     byte ptr [bp+10], 1
+2:  call    vs_settle
+    cli
+    mov     ax, [vs_count]
+    mov     [bp+6], ax
+    sti
+    ret
+
+/* vs_print_hold: SI = the row label, BP = a vs_hold result block. */
+vs_print_hold:
+    call    puts
+    mov     ax, [bp+0]
+    call    putdec16
+    mov     si, offset msg_vsyncsec_irr
+    call    puts
+    mov     al, [bp+8]
+    call    puthex8
+    mov     dl, '/'
+    call    putc
+    mov     al, [bp+9]
+    call    puthex8
+    mov     si, offset msg_vsyncsec_pre
+    call    puts
+    mov     ax, [bp+2]
+    call    putdec16
+    mov     si, offset msg_vsyncsec_post
+    call    puts
+    mov     ax, [bp+4]
+    call    putdec16
+    mov     si, offset msg_vsyncsec_next
+    call    puts
+    cmp     byte ptr [bp+10], 0
+    je      1f
+    mov     si, offset msg_vsyncsec_timeout
+    call    puts
+    jmp     2f
+1:  mov     ax, [bp+6]
+    call    putdec16
+2:  call    putnl
+    ret
+
 sec_vsync:
     mov     si, offset msg_begin_vsyncsec
-    call    puts
+    call    putsc
     mov     si, offset msg_vsyncsec_hdr
     call    puts
 
@@ -9504,7 +9641,8 @@ vs_bit2_done:
      * (io/pic.c:254-259 + pccore.c:1647-1649). vs_rearm goes to 0 BEFORE the EOI,
      * so nothing this section writes can arm 0064 again: whatever the next edge
      * delivers can only be a request the machine itself kept from the window.
-     *   held:        post = pre+1 and next == post   (the 8259 IRR latched it)
+     *   held:        post = pre+1 and next == post   (an IRR latch, or a CRTV
+     *                request still high at the EOI: phase D separates the two)
      *   deferred:    post = pre   and next = post+1  (NP2kai's re-arm)
      *   not at all:  post = pre   and next == post   (re-run a 0/0/0 before calling it a
      *                genuine discard: the next-edge count is taken VS_SETTLE (~150 us)
@@ -9513,46 +9651,19 @@ vs_bit2_done:
      *                the next edge - report it; no write here can arm 0064 by then)
      * pre > 0 is its own finding: the machine delivers in-service edges with no
      * EOI, one per window edge, so pre = VS_HOLD_EDGES would be no blocking. */
-    mov     byte ptr [vs_noeoi], 1
-    call    vs_arm_sync
-    mov     cx, VS_HOLD_EDGES
-    call    vs_count_frames     /* these edges arrive while IRQ2 is in service */
+    mov     byte ptr [vs_drop], 0
+    mov     bp, offset vs_resC
+    call    vs_hold
+    /* Phase D: phase C with 0064 written after the window's last edge and before
+     * the EOI, the IRR read through OCW3 before and after that write. 0064 drops
+     * the CRTV request (MAME pc9801.cpp vrtc_clear_w `m_pic1->ir2_w(0);`), so a request still delivered at the EOI
+     * with IRR bit 2 clear is one the 8259 kept after its input fell; a request
+     * that goes with the input was level-held, not latched. Its own re-arm is
+     * consumed by the next edge, which phase D waits for as phase C does. */
+    mov     byte ptr [vs_drop], 1
+    mov     bp, offset vs_resD
+    call    vs_hold
     cli
-    mov     ax, [vs_frames]
-    mov     [vs_edC], ax
-    mov     ax, [vs_count]
-    mov     [vs_preC], ax
-    mov     byte ptr [vs_rearm], 0  /* from here the handler cannot arm 0064 */
-    mov     byte ptr [vs_noeoi], 0  /* the released handler EOIs itself */
-    mov     dx, 0x0000
-    mov     al, 0x62
-    out     dx, al              /* release the in-service condition */
-    sti
-    call    vs_settle
-    cli
-    mov     ax, [vs_count]
-    mov     [vs_postC], ax
-
-    /* One more edge. A request the window latched and the EOI did not deliver has
-     * nowhere else to appear, so this separates NP2kai's one-frame deferral from a
-     * request that never comes back. With vs_rearm still 0 it also leaves 0064
-     * unarmed, so restoring the masked IMR cannot strand a latched request in the
-     * IRR for the rest of the session. Bounded (vs_wait_edge_to): this is the last
-     * wait before the restore, so it must not spin forever on a stopped raster. */
-    sti
-    call    vs_wait_edge_to
-    jc      vs_next_expired
-    call    vs_settle
-    cli
-    mov     ax, [vs_count]
-    mov     [vs_nextC], ax
-    jmp     vs_next_doneC
-vs_next_expired:
-    cli
-    mov     byte ptr [vs_next_to], 1
-    mov     ax, [vs_count]
-    mov     [vs_nextC], ax
-vs_next_doneC:
 
     /* Restore the vector and the IMR, and read both back. */
     xor     ax, ax
@@ -9638,29 +9749,11 @@ vs_win_done:
     call    putnl
 
     mov     si, offset msg_vsyncsec_C
-    call    puts
-    mov     ax, [vs_edC]
-    call    putdec16
-    mov     si, offset msg_vsyncsec_pre
-    call    puts
-    mov     ax, [vs_preC]
-    call    putdec16
-    mov     si, offset msg_vsyncsec_post
-    call    puts
-    mov     ax, [vs_postC]
-    call    putdec16
-    mov     si, offset msg_vsyncsec_next
-    call    puts
-    cmp     byte ptr [vs_next_to], 0
-    je      vs_next_pr
-    mov     si, offset msg_vsyncsec_timeout
-    call    puts
-    jmp     vs_next_prdone
-vs_next_pr:
-    mov     ax, [vs_nextC]
-    call    putdec16
-vs_next_prdone:
-    call    putnl
+    mov     bp, offset vs_resC
+    call    vs_print_hold
+    mov     si, offset msg_vsyncsec_D
+    mov     bp, offset vs_resD
+    call    vs_print_hold
 
     mov     si, offset msg_vsyncsec_after
     call    puts
@@ -9688,7 +9781,7 @@ vs_next_prdone:
     call    puts
 
     mov     si, offset msg_end_vsyncsec
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -9736,23 +9829,24 @@ vs_next_prdone:
  *     the same class (one byte from a 256-byte table in this program's PSP block).
  *
  * THE EXPERIMENTS (each prints its hypothesis as a HYP row):
- *   W1  the CPU term, MEASURED instead of derived (the report's section 5.5 called
- *       this its only soft number): a known-instruction-mix loop and the row body
- *       itself, ns/iteration. Run in text mode AND in the game's graphics mode, so
- *       the instruction-fetch side of display contention shows up too.
+ *   W1  the CPU term: a known-instruction-mix loop and the row body itself,
+ *       ns/iteration, in text mode. W1b repeats the row body in the game's
+ *       graphics mode: the loop runs from L1 and main RAM, so it is a CPU-rate
+ *       repeat, not a display-contention measurement.
  *   W2  THE STEP REPLAY: 10 steps in the game's mode, display ON, each phase (fill /
  *       100-row loop / GRCG-off+flip) bracketed AND the whole step. First step vs
- *       steady state, in ARTIC ticks, against the core's 22,508 clk_sys/step.
- *   W3  DISPLAY CONTENTION: the same arm with the display blanked (0x68 bit 7, MODE
- *       FF1's DISP - a readable latch) and then enabled again as a drift control.
- *       The blanked-vs-enabled difference IS the display's GVRAM fetch contention,
- *       which the core's arbiter does not model (its own policy is not the
- *       machine's).
+ *       steady state, in ARTIC ticks. The core side is the same binary run on the
+ *       core, not a constant here.
+ *   W3  DISPLAY CONTENTION: the same arm with the graphics GDC's display stopped
+ *       (INT 18h AH=41h) and then started again (AH=40h) as a drift control, the
+ *       0xA0 status printed after each call. The stopped-vs-running difference is
+ *       the display's GVRAM fetch contention.
  *   W4  INTERRUPT COST: the same arm with IF=0; with IF=1 and the as-found IMR (the
  *       machine's normal state - IMR 7D masks IRQ2); and with IRQ2 unmasked and a
  *       counting ISR installed. The item-11 discipline: master IMR and INT 0Ah
  *       saved, restored from the save and read back, the last 0x64 arm consumed.
- *       The IRQ count says how many VSYNC deliveries landed inside the arms.
+ *       Each STEP row's IRQ= counts the deliveries inside that step's brackets; the
+ *       IRQS total also holds the ones during printing and the consume edge.
  *   W5  THE RASTER PERIOD during the logo: the 0xA0 bit-5 VSYNC edge period over 64
  *       frames in the game's mode, plus every 0xA0 bit-6 rising edge in the same
  *       window (the blanking flag) - so the line count, and therefore the implied
@@ -9763,10 +9857,11 @@ vs_next_prdone:
  *       the machine vs 600 ns in the core, so this is the largest priced non-wipe
  *       term.
  *
- * SAFETY. Every latch it writes is saved first and restored from the save, with an
- * as-found -> read-back row in the RESTORE line and in the global ledger: 0x68
- * (the blank arm), 0x6A (analog 16-colour), 0x7C (GRCG mode; left OFF), and master
- * IMR 0x0002 (W4C, written through write_byte so the footer carries the row). INT
+ * SAFETY. 0x7C and 0x6A are command ports whose reads are not their state, so the
+ * RESTORE line writes them as commands (0x7C <- 00, the GRCG off; 0x6A <- the
+ * as-found bit 0) and prints what it wrote; 0x68 is never written (W3 goes through
+ * the BIOS). Master IMR 0x0002 (W4C, written through write_byte so the footer
+ * carries the row) is restored from its save and read back. INT
  * 0Ah is saved, restored and read back. The video mode is restored with the BIOS's
  * own AH=41h + AH=0Ch pair. 0xA4/0xA6 are left at 0 by the
  * graphics-probe convention (as gfxbenc2 does): their as-found bytes are
@@ -9777,18 +9872,14 @@ vs_next_prdone:
  * inside one, EXCEPT W4's live arms - which are the measurement. RUN IT REDIRECTED:
  * the console is in graphics mode for most of the section.
  *
- * CORE-SIDE COMPARISON (what wipe_decode.py diffs against):
- *   step, walk only     22,508 clk_sys = 450.16 us, 16,400 array accesses
- *   fill 11,999 clk = 240.0 us; blit 9,997 clk = 199.9 us; I/O 1,624 clk = 32.5 us
- *   frame period 5445 ARTIC ticks = 17.7232 ms / 440 lines (FLIP.TXT, same mode)
- *   CPU term per run: 9900 row bodies, derived ~740 clk/row (machine) / ~890
- *   clk_sys/row (core) before this probe runs.
+ * CORE-SIDE COMPARISON: the same PROBE2.COM /WIPE run on the core, decoded beside
+ * the machine's capture (the BEGIN row's id= names the binary on both sides).
  */
 sec_wipe:
     mov     byte ptr [wp_used], 1
     mov     byte ptr [inline_used], 1
     mov     si, offset msg_begin_wipe
-    call    puts
+    call    putsc
     mov     si, offset msg_w_intro
     call    puts
     mov     si, offset msg_w_hyp1
@@ -9816,9 +9907,8 @@ sec_wipe:
     /* W6 + the mode set the game itself uses (AH=41h/42h/40h + 0x6A) */
     call    wp_modeset
 
-    /* W1 again: the row body in the game's graphics mode (display ON), so the
-     * instruction-fetch side of display contention is measured separately from the
-     * GVRAM side W3 isolates. */
+    /* W1 again in the game's graphics mode: a CPU-rate repeat (the loop runs from
+     * L1 and main RAM, which the display does not read). */
     call    wp_w1b
 
     /* W5: the raster period in the game's own mode, display ON */
@@ -9830,7 +9920,7 @@ sec_wipe:
     mov     word ptr [wp_mode_id], WP_MODE_DISPON
     call    wp_run_arm
 
-    /* W3: the same arm with the display blanked (MODE FF1 DISP cleared) */
+    /* W3: the same arm with the graphics GDC's display stopped (INT 18h AH=41h) */
     call    wp_disp_blank
     mov     word ptr [wp_arm_id], WP_ARM_W3
     mov     word ptr [wp_mode_id], WP_MODE_BLANK
@@ -9870,7 +9960,7 @@ wp_w4c_done:
     call    wp_restore
 
     mov     si, offset msg_end_wipe
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -9971,6 +10061,7 @@ w1a_inner:
     call    puts
     mov     eax, [wp_t1]
     sub     eax, [wp_t0]
+    and     eax, 0x00FFFFFF
     call    putdec32
     call    putnl
 
@@ -9999,13 +10090,13 @@ w1b_loop:
     call    puts
     mov     eax, [wp_t1]
     sub     eax, [wp_t0]
+    and     eax, 0x00FFFFFF
     call    putdec32
     call    putnl
     ret
 
-/* wp_w1b: the row-body mix again, now in the game's graphics mode with the display
- * ON. Compared with W1 MIX=rowbody it isolates the instruction-fetch half of
- * display contention (W3 isolates the GVRAM half). */
+/* wp_w1b: the row-body mix again, in the game's graphics mode with the display ON:
+ * a repeat of W1's CPU rate, not a contention measurement. */
 wp_w1b:
     cli
     call    artic_read
@@ -10032,6 +10123,7 @@ w1c_loop:
     call    puts
     mov     eax, [wp_t1]
     sub     eax, [wp_t0]
+    and     eax, 0x00FFFFFF
     call    putdec32
     call    putnl
     ret
@@ -10044,7 +10136,7 @@ wp_row_arith:
     imul    ax, 0xFF                /* the game's imul ax,[bp-4],0xff */
     cwd
     idiv    word ptr [wp_div]       /* the game's 16-bit idiv with a MEMORY operand */
-    mov     bl, al
+    movzx   bx, al
     mov     al, [wp_tab+bx]         /* the game's DS table lookup, same access class */
     mov     ah, 0
     mov     bx, 0x2E1F              /* the 32-bit multiply helper's shape: three muls */
@@ -10103,16 +10195,16 @@ wd_keep:
     ret
 
 /* wp_stamp_now: SI = a label. Reads ARTIC, prints the ARTIC delta since the previous
- * stamp (`WIPE W6 CALL=<label> ARTIC=<n>`) and makes this read the next base. */
+ * base (`WIPE W6 CALL=<label> ARTIC=<n>`), and takes the next base AFTER the print,
+ * so a delta holds the call alone and not the previous row's DOS output. */
 wp_stamp_now:
     push    eax
-    push    ebx
     call    artic_read
-    mov     ebx, eax
     sub     eax, [wp_t0]
-    mov     [wp_t0], ebx
+    and     eax, 0x00FFFFFF
     call    wp_stamp
-    pop     ebx
+    call    artic_read
+    mov     [wp_t0], eax
     pop     eax
     ret
 
@@ -10167,11 +10259,6 @@ wp_modeset:
     out     dx, al
     mov     word ptr [wp_pg_a4], 0
     mov     word ptr [wp_pg_a6], 1
-    /* the post-mode-set MODE FF1 byte, so the blank arm can clear DISP from the value
-     * the mode set actually left (the as-found byte is the text-mode 0x18) */
-    mov     dx, 0x0068
-    in      al, dx
-    mov     [wp_68_mode], al
     ret
 
 /* wp_unmodeset: the game's own return to the text screen (W6 restore rows). */
@@ -10188,49 +10275,30 @@ wp_unmodeset:
     call    wp_stamp_now
     ret
 
-/* wp_disp_blank / wp_disp_restore: W3's display blank, MODE FF1 bit 7 (DISP) cleared,
- * restored from the byte the mode set left - each with its own read-back row. */
+/* wp_disp_blank / wp_disp_restore: W3 stops the graphics GDC's display with the
+ * BIOS call the game itself uses, INT 18h AH=41h (NP2kai bios/bios18.c sends
+ * CMD_STOP to 0xA2), and starts it again with AH=40h. 0x68 is a flip-flop command
+ * port (NP2kai io/gdc.c gdc_o68 ignores a byte with bits 7:4 set), so no 0x68
+ * byte is written. Each prints the 0xA0 status read after the call. The call
+ * runs with IF set, as wp_modeset's calls do; the caller's IF comes back after. */
 wp_disp_blank:
-    mov     dx, 0x0068
-    mov     al, [wp_68_mode]
-    and     al, 0x7F
-    mov     [wp_68_blank], al
-    out     dx, al
+    mov     ax, 0x4100
     mov     si, offset msg_w_w3blk
-    call    puts
-    mov     dx, 0x0068
-    mov     al, [wp_68_mode]
-    call    putport
-    mov     si, offset msg_w_blankarrow
-    call    puts
-    mov     al, [wp_68_blank]
-    call    puthex8
-    mov     si, offset msg_w_readback
-    call    puts
-    mov     dx, 0x0068
-    in      al, dx
-    call    puthex8
-    call    putnl
-    ret
-
+    jmp     wp_disp_call
 wp_disp_restore:
-    mov     dx, 0x0068
-    mov     al, [wp_68_mode]
-    out     dx, al
+    mov     ax, 0x4000
     mov     si, offset msg_w_w3unblk
+wp_disp_call:
+    push    si
+    pushf
+    sti
+    int     0x18
+    popf
+    pop     si
     call    puts
-    mov     dx, 0x0068
-    mov     al, [wp_68_blank]
-    call    putport
-    mov     si, offset msg_w_blankarrow
-    call    puts
-    mov     al, [wp_68_mode]
-    call    puthex8
-    mov     si, offset msg_w_readback
-    call    puts
-    mov     dx, 0x0068
+    mov     dx, 0x00A0
     in      al, dx
-    call    puthex8
+    call    putport
     call    putnl
     ret
 
@@ -10284,6 +10352,7 @@ w5_no_ln:
     call    puts
     mov     eax, [wp_t1]
     sub     eax, [wp_t0]
+    and     eax, 0x00FFFFFF
     call    putdec32
     call    putnl
     ret
@@ -10300,6 +10369,8 @@ wra_loop:
     jne     wra_live
     cli
 wra_live:
+    mov     eax, [wp_irqs]
+    mov     [wp_irq0], eax
     call    artic_read
     mov     [wp_t0], eax
     call    wipe_p_fill
@@ -10311,21 +10382,28 @@ wra_live:
     call    wipe_p_tail
     call    artic_read
     mov     [wp_t3], eax
+    mov     eax, [wp_irqs]
+    sub     eax, [wp_irq0]
+    mov     [wp_d_irq], eax
     cmp     byte ptr [wp_irq_on], 0
     jne     wra_nosti
     sti
 wra_nosti:
     mov     eax, [wp_t1]
     sub     eax, [wp_t0]
+    and     eax, 0x00FFFFFF
     mov     [wp_d_fill], eax
     mov     eax, [wp_t2]
     sub     eax, [wp_t1]
+    and     eax, 0x00FFFFFF
     mov     [wp_d_rows], eax
     mov     eax, [wp_t3]
     sub     eax, [wp_t2]
+    and     eax, 0x00FFFFFF
     mov     [wp_d_flip], eax
     mov     eax, [wp_t3]
     sub     eax, [wp_t0]
+    and     eax, 0x00FFFFFF
     mov     [wp_d_tot], eax
     call    wp_print_step
     inc     word ptr [wp_i]
@@ -10368,6 +10446,10 @@ wp_print_step:
     mov     si, offset msg_w_total
     call    puts
     mov     eax, [wp_d_tot]
+    call    putdec32
+    mov     si, offset msg_w_irq
+    call    puts
+    mov     eax, [wp_d_irq]
     call    putdec32
     call    putnl
     ret
@@ -10640,6 +10722,19 @@ wp_irq_end_to:
     call    putnl
     ret
 
+/* wp_cmd: DX = port, AL = a command byte. Writes it and prints `PPPP<-VV `. */
+wp_cmd:
+    out     dx, al
+    push    ax
+    mov     ax, dx
+    call    puthex16
+    mov     si, offset msg_w_cmd
+    call    puts
+    pop     ax
+    call    puthex8
+    call    putsp
+    ret
+
 /* wp_rchk: DX = port, AL = the as-found value. Writes it back, re-reads the port and
  * prints `PPPP=WW -> NN` (WW = as-found, NN = the read-back). */
 wp_rchk:
@@ -10661,30 +10756,24 @@ wp_rchk:
     pop     ax
     ret
 
-/* wp_restore: put every latch this section wrote back from its save and print the
- * as-found -> read-back row. 0xA4/0xA6 are left at 0 by the graphics-probe convention
- * (their as-found bytes are in the ASFOUND row; see the header). */
+/* wp_restore: the command ports go back as commands, printed `PPPP<-VV`: 0x7C <- 00
+ * (the GRCG off: 0x7C reads FF whatever it holds, docs/probes/RDBACK.TXT) and
+ * 0x6A <- the as-found byte's bit 0 (FF2 index 0, the analog 16-colour flip-flop
+ * the mode set wrote; NP2kai gdc_o6a takes bits 2:1 as the index and bit 0 as the
+ * value). 0x68 is not written: its read is not its flip-flop state, and the BIOS's
+ * AH=41h/0Ch pair in wp_unmodeset restores the display. 0xA4/0xA6 are left at 0
+ * by the graphics-probe convention and the IMR goes back from its save; those
+ * print the as-found -> read-back row. */
 wp_restore:
     mov     si, offset msg_w_restore
     call    puts
-    mov     dx, 0x0068
-    mov     al, [wp_68_was]
-    call    wp_rchk
-    mov     al, [wp_68_was]
-    call    note_restore
-    call    putsp
+    mov     dx, 0x007C
+    xor     al, al
+    call    wp_cmd
     mov     dx, 0x006A
     mov     al, [wp_6a_was]
-    call    wp_rchk
-    mov     al, [wp_6a_was]
-    call    note_restore
-    call    putsp
-    mov     dx, 0x007C
-    mov     al, [wp_7c_was]
-    call    wp_rchk
-    mov     al, [wp_7c_was]
-    call    note_restore
-    call    putsp
+    and     al, 1
+    call    wp_cmd
     mov     dx, 0x00A4
     xor     al, al
     call    wp_rchk
@@ -10728,7 +10817,7 @@ wp_restore:
 /* ------------------------------------------------------------------ */
 sec_srst:
     mov     si, offset msg_begin_srst
-    call    puts
+    call    putsc
     mov     dx, 0x074C
     mov     al, 0x06            /* SRST */
     call    write_byte
@@ -10742,19 +10831,33 @@ sec_srst:
     mov     dx, 0x074C
     mov     al, 0x00
     call    write_byte
-    /* Wait for BSY to clear, bounded. */
-    mov     cx, 0xFFFF
+    /* Wait for BSY to clear, bounded at the 31 s ATA allows after a soft reset;
+     * while BSY is set the task file reads status, not the signature. */
+    call    artic_read
+    mov     [srst_a0], eax
 2:  mov     dx, 0x064E
     in      al, dx
     test    al, 0x80
     jz      3f
-    loop    2b
-3:  mov     si, offset msg_srst_state
+    call    artic_read
+    sub     eax, [srst_a0]
+    and     eax, 0x00FFFFFF
+    cmp     eax, 31 * 307200
+    jb      2b
+    mov     si, offset msg_srst_bsy
+    call    puts
+3:  mov     si, offset msg_srst_bank
+    call    puts
+    mov     dx, 0x0432
+    call    read_byte
+    call    puthex8
+    call    putnl
+    mov     si, offset msg_srst_state
     call    puts
     mov     si, offset tab_ata
     call    dump_port_table
     mov     si, offset msg_end_srst
-    call    puts
+    call    putsc
     ret
 
 /* ------------------------------------------------------------------ */
@@ -10787,6 +10890,8 @@ handler_int24:
 /* data                                                               */
 /* ------------------------------------------------------------------ */
 
+img_sum:        .long 0
+srst_a0:        .long 0
 flags:          .byte 0
 all_seen:       .byte 0
 flags2:         .byte 0
@@ -10814,24 +10919,25 @@ vram_save:      .space 8
 vram_pat:       .byte 0x00, 0xFF, 0x55, 0xAA, 0x00, 0x00, 0x00, 0x00
 vram_got:       .space 8
 hist_bits:      .space 32
-cal_bits:       .space 16
 
-msg_banner:     .asciz "PROBE2 BEGIN\r\n"
+msg_banner:     .asciz "PROBE2 BEGIN id="
+msg_args:       .asciz " args="
 msg_done:       .asciz "PROBE2 END\r\n"
 msg_runfail:    .asciz "  ** RUN FAILED (exit code 1): the PIT divisor above is outside the documented\r\n     mode-3 band, so this capture's ABSOLUTE PIT figures are not trustworthy - the\r\n     xBASE ratios are. Read the divisor line's `coherent pairs = ACC/TRY`: ~1/1 means\r\n     the value is what the MACHINE returns (a hardware reading to report, not a probe\r\n     fault), a low ratio means the latch read tore. Neither case makes the capture\r\n     unusable - it only stops the absolute PIT columns being quoted. **\r\n"
 msg_restore:    .asciz "RESTORE (port=original -> now):\r\n"
 msg_none:       .asciz "  none (no writes were made)\r\n"
-msg_inline_note: .asciz "  none registered here - but do NOT read this footer as 'no writes were made':\r\n  sections that write and restore INLINE are not in this table. /RDBACK wrote every\r\n  latch it tested and put it back itself (its per-port back= values are the proof;\r\n  0x43D was restored by search), and /PIT reprogrammed channel 0 and restored it to\r\n  the measured divisor. Their own rows are the evidence; see their sections.\r\n"
+msg_inline_note: .asciz "  none registered here - but /RDBACK and /WIPE write and restore INLINE, outside this\r\n  table: their own back= and WIPE RESTORE rows are the evidence.\r\n"
 msg_arrow:      .asciz " -> "
 msg_mute:       .asciz " (write-only port: read-back is not the written state; not replayed)\r\n"
 msg_restore_full: .asciz "  WARNING: restore table full; writes not recorded: "
 /* 0x43F/0x461/0x463/0x53D answer from a strap, so a restore cannot be proven
  * by reading them back: the value read is fixed state, not the byte written. */
-msg_strap:      .asciz "  note: 043F/0461/0463/053D read back a strap, not a mirror of the write;\r\n        their 'now' byte cannot prove or disprove a restore.\r\n"
+msg_strap:      .asciz "  note: 043F/053D read back a strap and 0461/0463 need not echo the write (/WIN rb=);\r\n        their 'now' byte cannot prove or disprove a restore.\r\n"
 msg_port_note:  .asciz "  (-- = consume-on-read port, not sampled: 0041 keyboard data, 0062 GDC1 data, 0640/0740 ATA data)\r\n"
 
 msg_begin_snap: .asciz "BEGIN:SNAPSHOT\r\n"
 msg_end_snap:   .asciz "END:SNAPSHOT\r\n"
+msg_snap_note:  .asciz "  every run prints this block; it is the first-touch state only in the boot's first PROBE2 run\r\n  (a run after another section shows what that section left).\r\n"
 msg_wa:         .asciz "WORKAREA 0000:0400..05FF (16 per line):\r\n"
 msg_tram:       .asciz "TRAM A0000/A2000 first 160 cells (read before any output):\r\n"
 msg_tram_tail:  .asciz "TRAM TAIL A3FE0..A3FFF (ITF row counter + 8 memory-switch cells):\r\n"
@@ -10862,7 +10968,7 @@ msg_count:      .asciz " count="
 msg_begin_cal:  .asciz "BEGIN:CAL\r\n"
 msg_end_cal:    .asciz "END:CAL\r\n"
 msg_cal_mode:   .asciz "  mode 0022 first touch="
-msg_cal_stream: .asciz "  raw 52-bit stream (stream order, then nibbles):\r\n  "
+msg_cal_stream: .asciz "  52-bit stream after TIMEREAD+SHIFT, CDAT before each CLK edge:\r\n  "
 
 msg_begin_ata:  .asciz "BEGIN:ATA\r\n"
 msg_end_ata:    .asciz "END:ATA\r\n"
@@ -10888,6 +10994,8 @@ msg_got:        .asciz "got=   "
 
 msg_begin_srst: .asciz "BEGIN:SRST\r\n"
 msg_end_srst:   .asciz "END:SRST\r\n"
+msg_srst_bsy:   .asciz "  ** BSY still set after 31 s: the block below is status, not a signature\r\n"
+msg_srst_bank:  .asciz "  0432="
 msg_srst_state: .asciz "  block after SRST release:\r\n"
 
 /* Port tables. Every entry is read as a byte, and its odd partner is read too,
@@ -10900,7 +11008,7 @@ tab_latches:
     .word 0x0070, 0x0072, 0x0074, 0x0076, 0x0078, 0x007A, 0x007C, 0x007E
     .word 0x0090, 0x0092, 0x0094, 0x0096, 0x0098, 0x009A, 0x009C, 0x009E
     .word 0x00A0, 0x00A2, 0x00A4, 0x00A6, 0x00A8, 0x00AA, 0x00AC, 0x00AE
-    .word 0x0128, 0x0430, 0x0432, 0x0433, 0x0435, 0x043B, 0x053D, 0x063C
+    .word 0x0430, 0x0432, 0x0433, 0x0435, 0x043B, 0x053D, 0x063C
     .word 0x09A0, 0x09A8, 0x0EE0, 0x1E8E
     .word 0x04A0, 0x04A2, 0x04A4, 0x04A6, 0x04A8, 0x04AA, 0x04AC, 0x04AE
     .word 0xFFFF
@@ -10982,6 +11090,8 @@ win_res0:       .space 80
 win_res1:       .space 64
 
 ems_was:        .byte 0
+em_pages:       .byte 0x20, 0x21, 0x22, 0x24
+ems_pg_save:    .space 64
 ems_rb20:       .byte 0
 ems_rb20b:      .byte 0
 ems_rb80:       .byte 0
@@ -11012,6 +11122,7 @@ joy_a1:         .byte 0
 joy_a2:         .byte 0
 joy_188a:       .byte 0
 joy_188b:       .byte 0
+joy_0f:         .byte 0
 
 mode_r1:        .byte 0
 mode_r2:        .byte 0
@@ -11061,11 +11172,18 @@ mcnt_sweepv:    .space 256  /* the 0x531 data at 0x530 = 00..FF */
  * interior of the range the ITF's own copy block reads (BANK4@0xF8DC8 reads
  * 0..9 and 0x80..0x89). 0xFF is outside that range on purpose - a register the
  * firmware never touches is the cleanest control for the write test. */
-mrw_idx:        .byte 0x79, 0x00, 0x09, 0x80, 0x89, 0xFF
+mrw_idx:        .byte 0x79, 0x00, 0x09, 0x80, 0x89, 0xFF, 0xF9
 mrw_530_was:    .byte 0
 mrw_531_was:    .byte 0
 mrw_was:        .byte 0
-mrw_rd:         .space MRW_N * 2    /* {index, 0x531 value} */
+/* the read-only pass: 0x79 and 0xF9 first, then every index the ITF's copy block reads (0..9,
+ * 0x80..0x89: the SIMM controller's base and limit cells per socket, bit 7 selecting the limit,
+ * Takeshi KONO's undocumented I/O notes, io_mem.txt 0x0530, https://www.webtech.co.jp/company/doc/undocumented_mem/;
+ * todo/capture-pending/memsw-0x79-ram-size.md),
+ * then 0xFF */
+mrw_ridx:       .byte 0x79, 0xF9, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09
+                .byte 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x89, 0xFF
+mrw_rd:         .space MRW_RN * 2   /* {index, 0x531 value} */
 mrw_mkres:      .space MRW_N * 5    /* {index, as found, after 5A, after A5, put back} */
 /* The (code high, row) pairs the ITF reads through A1/A3/A5 -> A9. The code
  * low byte is always 0x57. Sites, from BANK4.BIN: code 0x7157 row 0x27 at
@@ -11080,6 +11198,9 @@ mcnt_cg_pairs:
 sh_if_was:      .byte 0
 sh_was43d:      .byte 0
 sh_was43f:      .byte 0
+sh_43f_found:   .byte 0
+sh_sig0:        .long 0
+sh_sig1:        .long 0
 sh_was461:      .byte 0
 sh_was53d:      .byte 0
 sh_was1e8e:     .byte 0
@@ -11094,6 +11215,7 @@ sh_rd_e91:      .byte 0
 sh_rd_ew:       .word 0
 sh_mark_was:    .byte 0
 sh_mark_now:    .byte 0
+sh_mark_itf:    .byte 0
 sh_mb_was:      .byte 0
 sh_mb_now:      .byte 0
 sh_alias:       .byte 0
@@ -11134,6 +11256,7 @@ sh_work_was:    .space 16
 sh_work_80:     .space 16
 sh_work_81:     .space 16
 sh_work_end:    .space 16
+sh_work_81r:    .space 16
 sh_work_80w:    .word 0
 sh_work_81w:    .word 0
 sh_g80:         .byte 0
@@ -11144,7 +11267,6 @@ sh_g_end:       .byte 0
 rr_label:       .word 0
 rr_seg:         .word 0
 rr_blocks:      .word 0
-rr_off:         .word 0
 rr_min:         .byte 0
 rr_max:         .byte 0
 rr_ffcur:       .byte 0
@@ -11250,7 +11372,7 @@ msg_ems_was:    .asciz "  EMS first-touch 43F: "
 msg_ems_itf:    .asciz "  ITF: 22 wrote AA55 at B0000, 20 read: "
 msg_ems_rb20:   .asciz "  43F read-back after 20/20/80/82/restore: "
 msg_ems_pages:  .asciz "  B0000 under 20/22/24: "
-msg_ems_p21:    .asciz "  B0000 under 20 after 21 wrote FF21: "
+msg_ems_p21:    .asciz "  B0000 under 20 after 21 wrote 2121: "
 msg_ems_f8:     .asciz "  F8000 word under 80/82: "
 msg_ems_ext20:  .asciz "  B0000..BE000 under 20: "
 msg_ems_ext22:  .asciz "  B0000..BE000 under 22: "
@@ -11268,7 +11390,8 @@ msg_d8_write:   .asciz "  writing 53D 00/02/10 (opt-in; closes the D8000 window 
 msg_begin_joy:  .asciz "BEGIN:JOY\r\n"
 msg_end_joy:    .asciz "END:JOY\r\n"
 msg_joy_bare:   .asciz "  bare 18A/188: "
-msg_joy_seq:    .asciz "  after 188<-0F,188<-0E: 18A/18A/188: "
+msg_joy_seq:    .asciz "  after 0F<-80,188<-0E: 18A/18A/188: "
+msg_joy_0f:     .asciz " 0F as found (put back)="
 
 msg_begin_int1b: .asciz "BEGIN:INT1B\r\n"
 msg_end_int1b:  .asciz "END:INT1B\r\n"
@@ -11351,7 +11474,7 @@ msg_memcnt_rb:    .asciz "  0530 read-back after writing 00/55/AA (a latch retur
 msg_begin_memrw:  .asciz "BEGIN:MEMRW\r\n"
 msg_end_memrw:    .asciz "END:MEMRW\r\n"
 msg_memrw_hdr:    .asciz "MEMRW: is the 0530/0531 pair a writable register file or a read-only strap? Read-only by default; /MEMRW WRITE adds the marker test. The firmware cannot tell the two apart (it writes the pair at BANK4@0x8C12 and 0x9146 and reads it back at 0x8DC8), so only a write followed by a read-back at the same index discriminates."
-msg_memrw_rd_hdr: .asciz "  0531 read at six 0530 indices, 0x79 first: a strap returns the same byte everywhere, an indexed register file does not"
+msg_memrw_rd_hdr: .asciz "  0531 read at 23 0530 indices, 0x79 and 0xF9 first: a strap returns the same byte everywhere, an indexed register file does not"
 msg_memrw_idx:    .asciz "    0530="
 msg_memrw_val:    .asciz " 0531="
 msg_memrw_ro:     .asciz "  read-only: no 0531 data byte was written and no 0530 index was left changed. Add WRITE for the marker test (it writes 0531 DATA - the most invasive write in this probe set - reads every byte back first, and restores each index)."
@@ -11370,9 +11493,9 @@ msg_shadow_if:    .asciz "  IF on entry (bit 1 of AH after pushf/pop ax; the wri
 msg_shadow_found: .asciz "  as found: F8000:0000 / F8E8F / F8E90 / F8E91 / word = "
 msg_shadow_id_itf: .asciz "  -> F8000:0000 = EB = BANK4.BIN[0]: the window shows the ITF image (the reset-time selection).\r\n"
 msg_shadow_id_bios: .asciz "  -> F8000:0000 = A1 = BANK7.BIN[0] = BIOS.ROM[0x10000]: the window shows the main BIOS's top bank (the selection the ITF hands over with, and the one BANK3@0x078E reads the drive bitmap under).\r\n"
-msg_shadow_rc:    .asciz "  REGION C0000..D7FFF: on a non-PCI machine an ABSENT ROM area (QEMU fills it FF,CB at every 2 KiB so a spurious probe call returns at once). 48 blocks of 2 KiB, offset + first 8 bytes:\r\n"
-msg_shadow_rd:    .asciz "  REGION DA000..DFFFF: the IDE option ROM's work RAM, paged by 0x1E8E. 12 blocks of 2 KiB, offset + first 8 bytes:\r\n"
-msg_rr_off:       .asciz "    +"
+msg_shadow_rc:    .asciz "  REGION C0000..D7FFF: on a non-PCI machine an ABSENT ROM area (QEMU fills it FF,CB at every 2 KiB so a spurious probe call returns at once). 48 blocks of 2 KiB, address + first 8 bytes:\r\n"
+msg_shadow_rd:    .asciz "  REGION DA000..DFFFF: the IDE option ROM's work RAM, paged by 0x1E8E. 12 blocks of 2 KiB, address + first 8 bytes:\r\n"
+msg_rr_off:       .asciz "    "
 msg_rr_sum:       .asciz "    summary: blocks="
 msg_rr_bytes:     .asciz " bytes="
 msg_rr_min:       .asciz " min="
@@ -11386,7 +11509,7 @@ msg_shadow_mark1: .asciz "  MARK F8E90 as found "
 msg_shadow_mark2: .asciz " -> wrote A5 through "
 msg_shadow_alias: .asciz "the ITF's own path (0461=0E, ES=98E8:0010 -> physical F8E90, BANK4@0x19D4) with the ITF bank selected and the writable-copy gate set"
 msg_shadow_direct: .asciz "the flat segment F8E8:0010 (physical F8E90; 0461 was NOT moved because the 80000-9FFFF window would have hidden this program's own pages) with the ITF bank selected and the writable-copy gate set"
-msg_shadow_mark3: .asciz " -> now "
+msg_shadow_mark3: .asciz " -> read at once under 043D=02/00: "
 msg_shadow_flat:  .asciz "  FLAT 98E90 (0461=identity, the write path used 98E8:0010): was "
 msg_shadow_flat2: .asciz " -> now "
 msg_shadow_flat_note: .asciz "   (now=A5: the 0x0461 window bias did NOT apply to the write, so the marker landed at flat physical 98E90 and the write rule is the open question. Any other value: the store reached F8E90, so the marker is captured only in a state that selects the write's own bank. This line is also the flat put-back's proof.)\r\n"
@@ -11400,9 +11523,10 @@ msg_shadow_sew:   .asciz " word="
 msg_shadow_statenote: .asciz "    (st01/st02 leave 043F at the firmware's value; st03-st06 select a bank through 043F as well; st07/st08 are the same two banks with the writable-copy gate cleared. F8000:0000 identifies the bank actually shown; a marker A5 in the 053D=gate-on rows is the answer to Q1.)\r\n"
 msg_shadow_work:  .asciz "  1E8E read-back after 80/81/restore = "
 msg_shadow_workm: .asciz "  DA000 word read back after the 80 and the 81 marker write = "
-msg_shadow_mem0:  .asciz "MEM: F8E90 (the marker byte; the put-back below uses the flat segment F8E8:0010, the same physical address) "
-msg_shadow_mem80: .asciz "MEM: DA000..DA00F after the restore under 1E8E=80 "
-msg_shadow_mem81: .asciz "MEM: DA000..DA00F after the restore under 1E8E=81 "
+msg_shadow_43f:   .asciz "  043F select restored by signature search (FF = no match, left at EE): "
+msg_shadow_mem0:  .asciz "MEM: F8E90 under the as-found selection, before the marker -> after the restore "
+msg_shadow_mem80: .asciz "MEM: DA000..DA00F as found -> under 1E8E=80 before its marker: "
+msg_shadow_mem81: .asciz "MEM: DA000..DA00F under 1E8E=81 before its marker -> after the put-back: "
 msg_shadow_memend: .asciz "MEM: DA000..DA00F with the as-found 1E8E back "
 msg_shadow_verify: .asciz "  VERIFY as found -> now: F8000:0000 "
 msg_shadow_bank:  .asciz "  BANK restore: 043D left at "
@@ -11418,7 +11542,7 @@ msg_xp411_hdr:    .asciz "XPORT: 0411/0412/0413/0414 - the ITF's index/data pair
 msg_xp0b0_hdr:    .asciz "XPORT: 0B00/0B01/0B02/0B03 - the 0xB0000 window programmer. The ITF writes 0B00 with a 16-bit out dx,ax (12 direct sites at BANK4@0xFC1FA-0xFC238 and 0xF847B) and read-modify-writes 0B02 with OR 80 (0xF9BE3, 0xFCA12). No write here, so this is the cold value only.\r\n"
 msg_begin_xp0br:   .asciz "BEGIN:XP0BR\r\n"
 msg_end_xp0br:     .asciz "END:XP0BR\r\n"
-msg_xp0br_hdr:     .asciz "XPORT: 0B00/0B02 write-then-read-back - the branch operand /XP0B0's cold read cannot see. The ITF writes the index word (out 0B00,ax) then reads 0B02 and branches on bit 3: BANK4@0xF9E50-0xF9E5D (index 0x69, test al,8). This replicates that for the six indices the ITF writes (69 50 55 59 5C 00), reads back 0B02 plus the neighbours 0B00/0B01/0B03, then the ITF's 0B02 bit-7 RMW (or al,80) and its read-back. The as-found 0B00 word and 0B02 byte are put back.\r\n"
+msg_xp0br_hdr:     .asciz "XPORT: 0B00/0B02 write-then-read-back - the branch operand /XP0B0's cold read cannot see. The ITF writes the index word (out 0B00,ax) then reads 0B02 and branches on bit 3: BANK4@0xF9E50-0xF9E5D (index 0x69, test al,8). This replicates that for the six indices the ITF writes (69 50 55 59 5C 00), reads back 0B02 plus the neighbours 0B00/0B01/0B03, then the ITF's 0B02 bit-7 RMW (or al,80) and its read-back; each index gets its own 0B02 byte back, then the as-found 0B00 word and 0B02 byte.\r\n"
 msg_xp0br_cold:    .asciz "  as-found 0B00 word="
 msg_xp0br_cold_dat: .asciz " 0B02="
 msg_xp0br_idx:     .asciz "  idx "
@@ -11433,7 +11557,7 @@ msg_xp535_hdr:    .asciz "XPORT: 0535 - written 0xFF by the stage-05 init table 
 msg_xp238_hdr:    .asciz "XPORT: 0238-023C - an 8250 register sequence (23B=LCR with DLAB, 238/239=divisor, 23C=MCR, 239=IER) at BANK4@0xFC2B8-0xFC2EA. Five ports, not one.\r\n"
 msg_xp18f_hdr:    .asciz "XPORT: 18F0-18F3 - the ITF's 16-bit out dx,ax pairs (r11/14 section 2.5; BANK4@0xF8067/0xF806E and 13 sites). r5/03 calls 18F0 the PCI configuration address and 18F2 the configuration data (in ax,0x18F2 at BANK4@0xFD48F-0xFD527), so this family is the strongest INFERRED candidate for the read that hung the last /XPORT; that is inference, not a measurement.\r\n"
 msg_xpflt_hdr:    .asciz "XPORT: the ports the machine is measured to answer and the core floats (r12/04 section 2), plus the 09A0-09AE graphics block the main BIOS polls (section 6): 09A8=00, the DMA block 0010-002F, 0040=00, the ATA mirror 0740-074A=0F, 98D7=0D.\r\n"
-msg_xport_ro:     .asciz "  per port: PPPP=V1 V2 W=WWWW - the address is printed before the first read, so a hang names the port. Two byte reads (V1 != V2 = the port consumed state or auto-incremented) and one 16-bit read (a live high byte = a wide register). W=---- = the 16-bit read was skipped. read-only: no port write at all (nothing to restore).\r\n"
+msg_xport_ro:     .asciz "  per port: PPPP=V1 V2 W=WWWW - the address is printed and committed to disk before the first read, so a hang names the port - and V1 is read right after that disk write (the IDE driver, DMA and PIC ran just before it). Two byte reads (V1 != V2 = the port consumed state or auto-incremented) and one 16-bit read (a live high byte = a wide register). W=---- = the 16-bit read was skipped. read-only: no port write at all (nothing to restore).\r\n"
 tag_xp411:        .asciz "XP411"
 tag_xp0b0:        .asciz "XP0B0"
 tag_xp467:        .asciz "XP467"
@@ -11628,11 +11752,9 @@ ns_artic:       .long 0
  * THE BASELINE IS INTERLEAVED, one TM_BASE_ROW between every pair of classes and
  * one after the last, so a class's control is measured immediately beside it.
  * A single BASE row measured once at the start cannot tell "the machine warmed
- * up" from "this class is slow". The three 2026-09-14 captures show why that
- * matters: between runs the same classes moved by up to 9x while the BASE row
- * moved with them (8x), and GDC/TRAM moved by ~70x. The first is a run-varying
- * SCALE, which a ratio against an adjacent BASE cancels; the second is not, and
- * the ratio is what shows the difference. See docs/probes/README.md. */
+ * up" from "this class is slow": a run-varying SCALE moves the BASE row with
+ * the classes and a ratio against an adjacent BASE cancels it; a class-only
+ * change does not cancel, and the ratio is what shows the difference. */
 .macro TM_BASE_ROW
     .word 0x0000
     .byte 0, 0
@@ -11740,19 +11862,12 @@ msg_time_div6000: .asciz "0x6000 = 24576, so it expects a 2.4576 MHz counter"
 msg_time_div4e00: .asciz "0x4E00 = 19968, so it expects a 1.9968 MHz counter"
 msg_time_pits:  .asciz "\r\n  PIT channel 0 latch/read, three samples = "
 msg_time_pitmax: .asciz "\r\n    measured divisor = "
-msg_time_pitd:  .asciz " (largest count over a 20 ms scan; mode 3 sweeps divisor..0 in steps of 2)\r\n"
-msg_time_divzero: .asciz " ** the counter never changed over 20 ms: the PIT read is not working on this machine,\r\n    so every PIT column below (and in /TIMEREF) is meaningless **"
+msg_time_pitd:  .asciz " (largest count over a 30 ms scan; mode 3 sweeps divisor..0 in steps of 2)\r\n"
+msg_time_divzero: .asciz " ** the counter never changed over 30 ms: the PIT read is not working on this machine,\r\n    so every PIT column below (and in /TIMEREF) is meaningless **"
 msg_divbad:     .asciz " ** PIT DIVISOR OUT OF RANGE: not a documented mode-3 count (0x6000 = 2.4576 MHz,\r\n    0x4E00 = 1.9968 MHz at BANK7@0x5DE3, so the band is 0x4000..0x7000). The xBASE\r\n    ratios below stay valid; every ABSOLUTE PIT figure is only as good as this word.\r\n    A value at the very top of the 16-bit range with the scan's pairs coherent is a\r\n    MACHINE reading (channel 0's as-found 65536-tick wrap), NOT proof the latch read is broken; a low\r\n    coherent ratio means the read tore. THE RUN EXITS 1 ON THIS EITHER WAY. **\r\n"
-/* Read the divisor line's own `coherent pairs = ACC/TRY`: ACC/TRY == 1 means the
- * scan's sampled pairs agreed, so the value is what the machine returns (the
- * 2026-09-25 captures return ~0xFFEx: samples of channel 0's as-found mode 0, which counts
- * through a 65536-tick wrap, docs/probes/XE10T-XE10.TXT:20 `vmax=65535 vmin=0`), while a low ratio means the latch read itself tore. */
-msg_divbad_note: .asciz "    The coherent pairs = ACC/TRY on the line above says which: ACC/TRY = 1 means the "
-    .asciz "pairs agreed and the value is what the machine returns (report it, do not "
-    .asciz "read it as the BIOS's divisor); a low ratio means the latch read itself tore.\r\n"
 msg_time_54d:   .asciz "  work-area 054D bit 2 (the GDC clock the BIOS published: 0 = 2.5 MHz, 1 = 5 MHz) = "
 msg_time_cls:   .asciz "  I/O access time: "
-msg_time_clsn:  .asciz " back-to-back accesses per class, cli across each class's window, no DOS call inside it.\r\n  BASE is the same loop with the bus access replaced by a same-length register move; it is\r\n  INTERLEAVED, measured between every pair of classes, so each class's control sits beside it.\r\n  xBASE is the class's own PIT delta over that neighbouring control, as a ratio x100: a run\r\n  whose time base is wrong cancels in it, so xBASE compares between runs where nanoseconds do\r\n  not. exc_ns(pit) is the excess over the control, and carries an upper bound - a 486 cannot\r\n  separate the instruction's own cost from bus time. artic_d is printed for diagnosis only:\r\n  the ARTIC-DERIVED figure is dropped, because the ARTIC check fails on this machine and every\r\n  ARTIC-derived number from such a run is unusable (see the README). The ns columns use the\r\n  DOCUMENTED rates (PIT 2.4576 MHz); /TIMEREF measures the rate and reprints them corrected.\r\n"
+msg_time_clsn:  .asciz " back-to-back accesses per class, cli across each class's window, no DOS call inside it.\r\n  Each kind runs its own `access; dec cx; jnz` loop; BASE's access is `mov al,bl`, measured\r\n  between every pair of classes. xBASE = the class's PIT delta over its neighbouring BASE x100;\r\n  exc_ns(pit) = the excess over BASE (the access less one register move). artic_d is for\r\n  diagnosis only. The ns columns use the DOCUMENTED PIT rate; /TIMEREF reprints them measured.\r\n"
 msg_time_cols:  .asciz "    class    port  artic_d  pit_c    xBASE  exc_ns(pit)\r\n"
 msg_time_scale: .asciz "  SCALE CHECK: the 005F wait port is the machine's documented 0.6 us - the one class\r\n  with a value known independently of this probe - so it is the run's time base. wait="
 msg_time_scale2: .asciz " ns/access = "
@@ -11779,7 +11894,7 @@ msg_end_timeref:   .asciz "END:TIMEREF\r\n"
 msg_timeref_hdr:   .asciz "TIMEREF: the calendar (uPD4990A) as an absolute reference. Its 32.768 kHz crystal is\r\n  independent of the PIT's oscillator, whose value - 2.4576 MHz or 1.9968 MHz, 23% apart - is an\r\n  unmeasured premise (r12/02 P1-4) that every time base in this core inherits. This section\r\n  writes the calendar's command latch at 0020 exactly as the ITF's own INT 1Ah reader does\r\n  (BANK7@0x5D22: TIMEREAD, SHIFT, then clocks on 0033 bit 0, leaving the latch at 07); it\r\n  writes the calendar's COUNTERS only when /TIMESET is given. cli covers each bit sequence.\r\n"
 /* The OPNA Timer B reference, printed by /TIMEREF before the calendar block. It
  * is the RTC-independent absolute reference this machine needs. */
-msg_tb_hdr:     .asciz "  OPNA Timer B (the PC-9801-86 YM2608) - the RTC-independent reference. The machine's\r\n  calendar does not run, so Timer B is the independent clock. Register sequence (NP2kai\r\n  cbus/board86.c): 0188 <- 26 ; 018A <- NB (period); 0188 <- 27 ; 018A <- 2a (bit1 run B,\r\n  bit3 IRQ B enable - the flag reads only while it is on - and bit5 clear flag B); 0188 read\r\n  bit1 = flag B; 0188 <- 27 ; 018A <- 30 (stop+clear).\r\n  Period = (256-NB) * 2304 / 7987200 s = 288.46 us per count.\r\n"
+msg_tb_hdr:     .asciz "  OPNA Timer B (the PC-9801-86 YM2608) - the RTC-independent reference.\r\n  Register sequence (NP2kai\r\n  cbus/board86.c): 0188 <- 26 ; 018A <- NB (period); 0188 <- 27 ; 018A <- 2a (bit1 run B,\r\n  bit3 IRQ B enable - the flag reads only while it is on - and bit5 clear flag B); 0188 read\r\n  bit1 = flag B; 0188 <- 27 ; 018A <- 30 (stop+clear).\r\n  Period = (256-NB) * 2304 / 7987200 s = 288.46 us per count.\r\n"
 msg_tb_id:      .asciz "    018A with 0188=ff (the -86 chip ID, expect 01) = "
 msg_tb_ssg:     .asciz " ; SSG reg 7 (expect bf) = "
 msg_tb_id_unread: .asciz "    -> 018A does not answer the -86 chip ID (01). R10.TXT /PORTS still sees a device at the\r\n       0188/018A pair, so this is \"the chip-ID register is not readable\", NOT \"no card\": the\r\n       Timer B period window below is measured regardless, and its flag B decides.\r\n"
@@ -11796,10 +11911,10 @@ msg_tb_fartic2: .asciz " Hz  [documented 307200; this measurement is "
 msg_tb_fartic3: .asciz " per-mille off it]\r\n      1 PIT count = "
 msg_tb_nspit:   .asciz " ns ; 1 ARTIC tick = "
 msg_tb_nsartic: .asciz " ns\r\n"
-msg_tr_tbfallback: .asciz "    -> the calendar is dead, so the DERIVED rows below use the Timer B rates measured above.\r\n"
+msg_tr_tbfallback: .asciz "    -> no calendar second, so the DERIVED rows below use the Timer B rates measured above.\r\n"
 msg_tr_latch:   .asciz "  note: /TIMEREF wrote the calendar's command latch at 0020 and left it at 07, the state\r\n        the ITF's own reader leaves (BANK7@0x5D5A). It is not in the restore table because\r\n        0020's read-back is FF and replaying FF would pulse STB with DATA=1 - a command.\r\n        It also wrote the OPNA timer registers 0188 <- 26 / 018A <- NB and 0188 <- 27 /\r\n        018A <- 30 (Timer B stopped, flags cleared). NP2kai's board model does not read those registers back,\r\n        so they cannot be restored; a DOS prompt leaves the card's timers stopped anyway.\r\n"
 msg_tr_mode:    .asciz "  0022 mode latch (first touch) = "
-msg_vs_latch:   .asciz "  note: /VSYNC's only latch write is the master IMR (0002): bit 2 was cleared for the\r\n        window and put back from the save, so it is the first row of this table. Its other\r\n        writes are stateless and are not replayed: 0064 (the one-shot VSYNC IRQ arm) and\r\n        0000 <- 0x62 (the master specific EOI for level 2 - write-only, and an EOI to nothing\r\n        is a no-op). The handler's re-arm is cleared before the release EOI (vs_rearm), so\r\n        the last arm fires inside the window; the extra edge taken before the masked IMR\r\n        goes back can only consume a request the machine kept, and nothing is left armed.\r\n        It also writes its own memory: the load phase's two 1 KiB buffers\r\n        (vs_load_src/vs_load_dst) inside this program's PSP block - no machine latch and no\r\n        VRAM/TRAM cell. INT 0Ah is restored and read back.\r\n"
+msg_vs_latch:   .asciz "  note: /VSYNC's latch write is the master IMR (0002, its row above). Not replayed: 0064 (the\r\n        one-shot CRTV arm; the last arm is consumed by the extra edge before the IMR goes back),\r\n        0000 <- 62 (specific EOI) and 0000 <- 0A (OCW3: the 0000 read is left on the IRR).\r\n        INT 0Ah is restored and read back.\r\n"
 msg_tr_128:     .asciz "  0128 = "
 msg_tr_128b:    .asciz " (calendar tick rate, 0x80|rate; this read also clears a pending tick)\r\n"
 msg_tr_read1:   .asciz "  full read: 52 bits from 0033 bit 0, then the six fields decoded both ways - the uPD4993A\r\n  four-bit prefix question (r6/08 C19) is what separates the two lines:\r\n    "
@@ -11819,7 +11934,7 @@ msg_tr_align_4: .asciz "payload at bit 4 (four-bit prefix present)"
 msg_tr_align_unk: .asciz "UNDECIDED (run /TIMEREF /TIMESET, or repeat)"
 msg_tr_live:    .asciz "  liveness: polling the seconds field for up to 2 s of ARTIC ticks ...\r\n"
 msg_tr_live_ok: .asciz "    -> the seconds field CHANGED: the calendar's counters are RUNNING, so its second is an absolute reference.\r\n"
-msg_tr_dead:    .asciz "    -> the seconds field did NOT move: the calendar's counters are not running (a dead backup\r\n       battery, or counters left held). The OPNA Timer B block above is the fallback reference\r\n       when it ran; /TIMEREF /TIMESET writes a known time into the calendar's counters, which is\r\n       not restorable.\r\n"
+msg_tr_dead:    .asciz "    -> the seconds field did not move inside the bound (cal_tmax ARTIC ticks); the Timer B\r\n       block above is the fallback reference when it ran.\r\n"
 msg_tr_sync:    .asciz "  synchronised to a seconds-field change; the field reads "
 msg_tr_win:     .asciz "  window: counting "
 msg_tr_win2:    .asciz " calendar seconds, with the PIT counter sampled between every pair of seconds reads\r\n  (32 samples per read, ~70 us apart - one reload is ~10 ms, so every reload is seen) ...\r\n"
@@ -11850,7 +11965,7 @@ msg_tr_rasend:  .asciz " Hz\r\n    (one of the two is the vertical rate and the 
 msg_tr_cpu:     .asciz "    CPU: the /TIME baseline loop = "
 msg_tr_cpuend:  .asciz " iterations/s\r\n"
 msg_tr_norows:  .asciz "  DERIVED: /TIME did not run in this invocation, so there are no rows to convert.\r\n  Run PROBE2 /TIME /TIMEREF.\r\n"
-msg_tr_notes:   .asciz "  notes: the PIT line is the strong one - it uses no CPU timing, only the PIT reload count,\r\n  the divisor and the reference period (the calendar's second, or the Timer B block above when\r\n  the calendar is dead). If the ARTIC line disagrees with the documented 307200 Hz, the ARTIC\r\n  is not the clean timestamp source the tree's other reports assume, and the PIT-derived\r\n  columns are the ones to quote. The CPU line is an effective rate, not a clock.\r\n"
+msg_tr_notes:   .asciz "  notes: the PIT line is the strong one - it uses no CPU timing, only the PIT reload count,\r\n  the divisor and the reference period (the calendar's second, or the Timer B block above when\r\n  it has none). If the ARTIC line disagrees with the documented 307200 Hz, the ARTIC\r\n  is not the clean timestamp source the tree's other reports assume, and the PIT-derived\r\n  columns are the ones to quote. The CPU line is an effective rate, not a clock.\r\n"
 
 msg_cf_sec:     .asciz "sec="
 msg_cf_min:     .asciz " min="
@@ -11880,15 +11995,16 @@ msg_rb2_43d_wrote: .asciz "    043D wrote="
 msg_rb2_43d_f8:   .asciz " F8000:0000="
 msg_rb2_43d_restored: .asciz "  043D restored with (search) = "
 msg_rb2_m_hdr:    .asciz "  GDC master 0x62 LPEN: 0060 status before arm = "
-msg_rb2_m_st1:    .asciz " ; after arm = "
-msg_rb2_m_pops:   .asciz " ; 0062 pops = "
+msg_rb2_m_drn:    .asciz " (after draining "
+msg_rb2_m_st1:    .asciz " pops) ; after arm = "
+msg_rb2_m_pops:   .asciz " ; 0060 status/0062 pop x3 = "
 msg_rb2_s_hdr:    .asciz "  GDC slave 0xA2 CSRR: 00A0 status before arm = "
 msg_rb2_s_st1:    .asciz " ; after 0xE0 arm = "
 msg_rb2_s_pops:   .asciz " ; 00A2 pops = "
 msg_rb2_s_st2:    .asciz "  GDC slave 0xA2 LPEN: 00A0 status after 0xC0 arm = "
 
 msg_begin_pitsec: .asciz "BEGIN:PIT\r\n"
-msg_pitsec_hdr:   .asciz "  PIT (uPD71054 at 0071/0073/0075/0077) read byte-phase and byte-only count writes.\r\n  Note: the PC-9821 PIT data ports are 0071/0073/0075, NOT the IBM-PC 0040-0042 set.\r\n"
+msg_pitsec_hdr:   .asciz "  PIT (uPD71054 at 0071/0073/0075/0077) read byte-phase and the channel-0 divisor scan.\r\n  Note: the PC-9821 PIT data ports are 0071/0073/0075, NOT the IBM-PC 0040-0042 set.\r\n"
 msg_pitsec_swap:  .asciz "  calibration: 0071 returns "
 msg_pitsec_swap2: .asciz " first (0 = low byte first, 1 = high byte first).\r\n"
 msg_pitsec_swap3: .asciz "  calibration after the half word read (the raw read moved the phase): 0071 returns "
@@ -11896,14 +12012,7 @@ msg_pitsec_n1:    .asciz "  latch after a half word read (one byte consumed from
 msg_pitsec_div:   .asciz "  measured channel-0 divisor = "
 msg_pitsec_divslash: .asciz "/"
 msg_pitsec_divacc: .asciz " coherent pairs = "
-msg_pitsec_cw:    .asciz "  after control word 0036 + same divisor (does it reset phase?): first/second = "
-msg_pitsec_lsb:   .asciz "  LSB-only control 0014 + write 56, latched pair = "
-msg_pitsec_msb:   .asciz "  MSB-only control 0024 + write 56, latched pair = "
-msg_pitsec_restored: .asciz "  channel 0 restored to mode-3 word at the STRAP divisor "
-msg_pitsec_restored2: .asciz " (work-area 0501 bit 7 ->
-    0x6000/0x4E00), never the measured value: the measured divisor can be a tear. The
-    DOS tick is back to the BIOS's rate.\r\n"
-msg_pitsec_skip:  .asciz "  -> the divisor scan was not coherent, or failed the mode-3 range check;\r\n     skipping the reprogramming tests. Experiment 2 is the one write here that stops the\r\n     DOS tick (cli) and loads channel 0 with the MEASURED divisor, so it stays gated on a\r\n     scan that is coherent AND in range: a torn word must never be written back. The exit\r\n     code and the RUN FAILED line at the end still stand - they mark the time base.\r\n"
+msg_pitsec_skip:  .asciz "  -> the count-write experiments (control-word phase reset, LSB-/MSB-only writes) are not run:\r\n     they reprogram channel 0, whose as-found mode this probe cannot read back.\r\n"
 msg_end_pitsec:   .asciz "END:PIT\r\n"
 
 msg_begin_vsyncsec: .asciz "BEGIN:VSYNC\r\n"
@@ -11924,6 +12033,8 @@ msg_vsyncsec_stale: .asciz " sync_irqs="
 msg_vsyncsec_A:     .asciz "  VA idle  frames="
 msg_vsyncsec_B:     .asciz "  VB load  frames="
 msg_vsyncsec_C:     .asciz "  VC hold  edges="
+msg_vsyncsec_D:     .asciz "  VD drop  edges="
+msg_vsyncsec_irr:   .asciz " irr_eoi="
 msg_vsyncsec_irqs:  .asciz " irqs="
 msg_vsyncsec_delta: .asciz " delta="
 msg_vsyncsec_pre:   .asciz " irqs_pre_eoi="
@@ -11931,37 +12042,13 @@ msg_vsyncsec_post:  .asciz " irqs_post_eoi="
 msg_vsyncsec_next:  .asciz " irqs_next_edge="
 msg_vsyncsec_timeout: .asciz "TIMEOUT (no edge inside the bound - is the raster stopped?)"
 msg_vsyncsec_after: .asciz "  after: imr="
-msg_vsyncsec_interpret:
-    .asciz "  -> VA is the baseline with IRQ2 unmasked: delta=+0 is the 1:1 delivery, one INT 0Ah per\r\n"
-    .asciz "     polled 0xA0 edge. A VA delta of -1 is one frame not delivered (the dropped-frame f_drop =\r\n"
-    .asciz "     -delta/frames); a lone -1 can also be the last edge's delivery landing just after the\r\n"
-    .asciz "     count read. A +1 has no mechanism here (it would need a delivered edge the poll did not\r\n"
-    .asciz "     count) - report it rather than reading it as noise. VB repeats VA with a bounded memory\r\n"
-    .asciz "     burst between polls, so its delta is f_drop under load.\r\n"
-    .asciz "     VC is the forced edge-during-in-service case: the handler counts and re-arms 0064 but\r\n"
-    .asciz "     sends no EOI, so the sync edge leaves IRQ2 in service while the main loop counts the\r\n"
-    .asciz "     edges that arrive inside that window. One EOI releases it, and because the handler is\r\n"
-    .asciz "     no longer arming 0064 by then, what the NEXT edge delivers can only be a request the\r\n"
-    .asciz "     machine itself kept. With pre=0:\r\n"
-    .asciz "       post = pre+1 and next = post   -> HELD: the 8259's one-bit IRR retained the edge and\r\n"
-    .asciz "                                         the EOI delivered it (this core's ir_latch model).\r\n"
-    .asciz "       post = pre   and next = post+1 -> NOT delivered at the EOI but deferred to the next\r\n"
-    .asciz "                                         frame: exactly NP2kai (its in-service arm is a\r\n"
-    .asciz "                                         SIBLING of the imr test, io/pic.c:254-259, and\r\n"
-    .asciz "                                         re-arms gdc.vsyncint; pccore.c:1633-1636/:1647-1649).\r\n"
-    .asciz "       post = pre   and next = post   -> the edge never came back at all. Re-run a 0/0/0 before\r\n"
-    .asciz "                                         reading it as a genuine discard: the next-edge count is\r\n"
-    .asciz "                                         taken ~150 us (VS_SETTLE) after the polled rise, so a\r\n"
-    .asciz "                                         deferral slower than that would look the same.\r\n"
-    .asciz "       post = pre+1 and next = post+1 -> delivered AT the EOI and a SECOND delivery at the next\r\n"
-    .asciz "                                         edge: report it - no write in this section can arm 0064\r\n"
-    .asciz "                                         by then, so both deliveries are the machine's.\r\n"
-    .asciz "     pre > 0 is its own finding: the machine delivers in-service edges with no EOI, one per\r\n"
-    .asciz "     window edge (pre = VS_HOLD_EDGES would be no in-service blocking at all) - read the tail\r\n"
-    .asciz "     only when pre = 0. VA and VB irqs=0 with the readback line showing bit 2 clear means\r\n"
-    .asciz "     IRQ2's delivery path is not the mask - send the capture and say so. next_edge=TIMEOUT\r\n"
-    .asciz "     means no VSYNC edge arrived inside the bound (VS_EDGE_TIMEOUT) - report the raster state;\r\n"
-    .asciz "     the IMR and the vector were still restored.\r\n"
+msg_vsyncsec_interpret: .ascii "  -> VA/VB delta = irqs - frames: 0 is one INT 0Ah per polled edge, -1 a frame not delivered.\r\n"
+    .ascii "     VC/VD: IRQ2 is held in service across the window's edges, then one EOI. irr_eoi is the\r\n"
+    .ascii "     IRR (OCW3 0x0A) before / after VD's 0064 write (VC writes nothing between). With pre=0:\r\n"
+    .ascii "     VC post=1 is delivered at the EOI (an IRR latch OR a CRTV request still high); VD post=1\r\n"
+    .ascii "     with IRR bit 2 clear after 0064 is a latch that outlived its input, VD post=0 a level-held\r\n"
+    .ascii "     request. next counts the following edge (VD's own 0064 arm lands there). TIMEOUT = no\r\n"
+    .asciz "     edge inside the bound; the IMR and the vector were still restored. 0000 is left on IRR.\r\n"
 msg_end_vsyncsec: .asciz "END:VSYNC\r\n"
 
 /* /RDBACK variables */
@@ -11988,6 +12075,8 @@ rb2_m_st1:      .byte 0
 rb2_m_b0:       .byte 0
 rb2_m_b1:       .byte 0
 rb2_m_b2:       .byte 0
+rb2_m_p0:       .space 3
+rb2_m_drn:      .byte 0
 rb2_s_st0:      .byte 0
 rb2_s_st1:      .byte 0
 rb2_s_st2:      .byte 0
@@ -12001,16 +12090,8 @@ rb2_s_c0b1:     .byte 0
 rb2_s_c0b2:     .byte 0
 
 /* /PIT variables */
-p2_div:         .word 0
-p2_strap:       .word 0     /* the strap-derived divisor the restore writes */
 p2_n1_b1:       .byte 0
 p2_n1_b2:       .byte 0
-p2_cw_b1:       .byte 0
-p2_cw_b2:       .byte 0
-p2_lsb_b1:      .byte 0
-p2_lsb_b2:      .byte 0
-p2_msb_b1:      .byte 0
-p2_msb_b2:      .byte 0
 
 /* /VSYNC variables */
 vs_used:        .byte 0     /* sec_vsync ran: gates the footer's ledger paragraph */
@@ -12035,11 +12116,9 @@ vs_cntA:        .word 0
 vs_frA:         .word 0
 vs_cntB:        .word 0
 vs_frB:         .word 0
-vs_edC:         .word 0     /* edges counted inside the in-service window */
-vs_preC:        .word 0     /* deliveries before the releasing EOI */
-vs_postC:       .word 0     /* deliveries after it (at the EOI) */
-vs_nextC:       .word 0     /* deliveries at the next edge (a deferral shows here) */
-vs_next_to:     .byte 0     /* that edge wait expired (vs_wait_edge_to) */
+vs_resC:        .space 12   /* phase C's vs_hold block */
+vs_resD:        .space 12   /* phase D's */
+vs_drop:        .byte 0
     .balign 2
 vs_load_src:    .space VS_LOAD_WORDS * 2
 vs_load_dst:    .space VS_LOAD_WORDS * 2
@@ -12049,8 +12128,6 @@ vs_load_dst:    .space VS_LOAD_WORDS * 2
 /* ------------------------------------------------------------------ */
 wp_used:        .byte 0     /* sec_wipe ran: gates the footer's ledger paragraph */
 wp_68_was:      .byte 0     /* MODE FF1 as found (text mode: DISP clear) */
-wp_68_mode:     .byte 0     /* MODE FF1 as the mode set left it (DISP set) */
-wp_68_blank:    .byte 0     /* the blank arm's byte (DISP cleared) */
 wp_6a_was:      .byte 0
 wp_7c_was:      .byte 0     /* GRCG mode as found */
 wp_a4_was:      .byte 0     /* display page as found (recorded, not replayed) */
@@ -12077,6 +12154,8 @@ wp_d_fill:      .long 0
 wp_d_rows:      .long 0
 wp_d_flip:      .long 0
 wp_d_tot:       .long 0
+wp_d_irq:       .long 0     /* IRQ2 deliveries inside the step's brackets */
+wp_irq0:        .long 0
 wp_irqs:        .long 0
 wp_lines:       .long 0
 wp_acc:         .long 0     /* the row body's 32-bit result (a real store, as the game writes it) */
@@ -12100,14 +12179,15 @@ msg_begin_wipe:  .asciz "BEGIN:WIPE\r\n"
 msg_end_wipe:    .asciz "END:WIPE\r\n"
 msg_w_intro:     .asciz "WIPE: the C-Lab logo's 99-step wipe, replicated in the game's 640x400 mode\r\nWIPE: (CS:0x2C0; the probe source header lists the shapes and every deviation)\r\n"
 msg_w_hyp1:      .asciz "WIPE HYP W1: a known instruction mix gives ns/iteration, so the CPU term is MEASURED not derived\r\n"
-msg_w_hyp2:      .asciz "WIPE HYP W2: the replica prices the machine's per-step work; the core twin is 22508 clk_sys = 450.16 us\r\n"
-msg_w_hyp3:      .asciz "WIPE HYP W3: blanking the display (0x68 DISP) removes GVRAM fetch contention; the difference IS its cost\r\n"
+msg_w_hyp2:      .asciz "WIPE HYP W2: the replica prices the machine's per-step work; the core twin is this binary run on the core\r\n"
+msg_w_hyp3:      .asciz "WIPE HYP W3: stopping the graphics GDC (INT 18h AH=41h) removes GVRAM fetch contention; the difference IS its cost\r\n"
 msg_w_hyp4:      .asciz "WIPE HYP W4: a VSYNC IRQ2 landing inside a step is real machine time the core may deliver differently\r\n"
 msg_w_hyp5:      .asciz "WIPE HYP W5: the 0xA0 bit-5 period and the line count decide the vertical total; y=525 makes the logo 5.94 s not 4.98 s\r\n"
 msg_w_hyp6:      .asciz "WIPE HYP W6: the mode set's AH=41h/42h/40h is the largest priced non-wipe term (0x5F = 1621 ns vs 600 ns in the core)\r\n"
 msg_w_anchor:    .asciz "WIPE ANCHOR ARTIC=307200 (3255.208 ns/tick, 162.7604 clk50/tick); core frame = 5445 ticks / 440 lines (FLIP.TXT)\r\n"
 msg_w_asfound:   .asciz "WIPE ASFOUND "
 msg_w_restore:   .asciz "WIPE RESTORE "
+msg_w_cmd:       .asciz "<-"
 msg_w_restvec:   .asciz "WIPE RESTVEC "
 msg_w_w1:        .asciz "WIPE W1 "
 msg_w_mixalu:    .asciz "MIX=alu "
@@ -12117,9 +12197,8 @@ msg_w_w1a:       .asciz "OPS=6 "
 msg_w_iters:     .asciz "ITERS="
 msg_w_artic:     .asciz " ARTIC="
 msg_w_w6:        .asciz "WIPE W6 CALL="
-msg_w_w3blk:     .asciz "WIPE W3 DISPLAY "
-msg_w_w3unblk:   .asciz "WIPE W3 DISPLAY "
-msg_w_blankarrow: .asciz " -> blank "
+msg_w_w3blk:     .asciz "WIPE W3 GDC STOP AH=41h "
+msg_w_w3unblk:   .asciz "WIPE W3 GDC START AH=40h "
 msg_w_readback:  .asciz " readback="
 msg_w_w5:        .asciz "WIPE W5 "
 msg_w_frames:    .asciz "FRAMES="
@@ -12131,6 +12210,7 @@ msg_w_fill:      .asciz " FILL="
 msg_w_rows:      .asciz " ROWS="
 msg_w_flip:      .asciz " FLIP="
 msg_w_total:     .asciz " TOTAL="
+msg_w_irq:       .asciz " IRQ="
 msg_w_w4imr:     .asciz "WIPE W4 IMR "
 msg_w_w4win:     .asciz " window="
 msg_w_w4done:    .asciz "WIPE W4 IMR restored "
@@ -12151,9 +12231,10 @@ s_arm_w4a:       .asciz "W4A"
 s_arm_w4b:       .asciz "W4B"
 s_arm_w4c:       .asciz "W4C"
 s_mode_on:       .asciz "disp-on"
-s_mode_blk:      .asciz "disp-blank"
+s_mode_blk:      .asciz "gdc-stop"
 s_mode_on2:      .asciz "disp-on2"
 s_mode_masked:   .asciz "irq-masked"
 s_mode_normal:   .asciz "irq-normal"
 s_mode_irq2:     .asciz "irq2-unmasked"
-msg_wp_latch:    .asciz "  note: /WIPE's ledger rows are 0068 (the blank arm's DISP clear, put back from the\r\n        mode-set byte through note_restore), 006A (analog 16-colour), 007C (the GRCG mode:\r\n        written 0xC0/0x00 every step, left at the as-found byte with the GRCG off) and, for\r\n        W4C only, master IMR 0002 through write_byte (bit 2 cleared for the window, put back\r\n        from the save). Its stateless writes are NOT replayed: 007E x404 per arm (the GRCG\r\n        tile datum - left loaded and inert with 007C = 0, as the game leaves it), 0064 (the\r\n        one-shot VSYNC arm, re-armed by wp_isr and consumed by the bounded extra edge before\r\n        the restore) and 0000 <- 0x62 (the master specific EOI for level 2). 0xA4/0xA6 are\r\n        left at 0 by the graphics-probe convention (their as-found bytes are in the ASFOUND\r\n        row; they are not state this probe claims to restore). The video mode goes back with\r\n        the BIOS's own AH=41h + AH=0Ch pair. It writes GVRAM (scribbled by design), the GRCG\r\n        tile registers and this program's own PSP block (wp_src/wp_tab/wp_acc). INT 0Ah is\r\n        restored and read back.\r\n"
+msg_wp_latch:    .asciz "  note: /WIPE's ledger row is master IMR 0002 (W4C only, through write_byte). Its RESTORE\r\n        line writes 007C <- 00 (GRCG off) and 006A <- the as-found bit 0 as commands: their\r\n        reads are not their state. 0068 is never written (W3 uses INT 18h AH=41h/40h). Not\r\n        replayed: 007E (GRCG tile, inert with the GRCG off), 0064 (consumed by the extra edge)\r\n        and 0000 <- 62 (EOI). 0xA4/0xA6 are left at 0. The mode goes back with AH=41h + AH=0Ch.\r\n        Written: GVRAM, the GRCG tile registers, this program's own data. INT 0Ah is restored\r\n        and read back.\r\n"
+image_end:

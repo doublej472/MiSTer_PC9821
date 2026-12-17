@@ -94,7 +94,10 @@ always @(posedge clk or negedge rst_n)
         sh6     <= db5[6:3];
         // VI close the loop
         lracl1  <= lracl6;
-        lin1    <= sh6[3] ? 4'd0 : lin6;
+        // LOCAL FIX (PC-98 core, rhythm mute at 63): db5 == 63 (sh6 7, lin6 8) mutes too; the
+        // die loads no multiplier at tl == 63 (YM2608-LLE fmopna_impl.c:2698 `int load =
+        // chip->rss_cnt1[1] == 5 && tl != 63;`; ymfm ymfm_adpcm.cpp:229 `if (vol >= 63)`).
+        lin1    <= (sh6[3] || (sh6 == 4'd7 && lin6 == 4'd8)) ? 4'd0 : lin6;
         sh1     <= sh6;
     end
 

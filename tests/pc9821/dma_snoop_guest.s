@@ -1,6 +1,6 @@
 # The DMA-snoop throttle tier's guest (tests/pc9821/tb_pc9821_dma_snoop_throttle.sv).
 # GNU as, 16-bit real mode, assembled into the 32 KiB ITF bank by
-# firmware/diagnostic/build.py --itf-src.
+# tests/pc9821/diagnostic/build.py --itf-src.
 #
 # It reproduces the held-snoop counterexample end to end: the CPU caches one dword of a
 # floppy buffer, a single uPD71071 byte (a count-0 channel-3 transfer) is DMA'd into the
@@ -12,10 +12,15 @@
 # It then reproduces the back-pressure counterexample: a TWO-byte software-request transfer
 # on channel 0 (port-to-memory, no device, so the uPD71071 engine moves both bytes at bus
 # rate - ~8-10 clk_sys each) walks BACKWARDS from 0x2020, so its two bytes land in two
-# DIFFERENT 32-byte lines (0x2020 and 0x201F, sets 1 and 0 of the 16-set D$). At the 1 MHz
-# setting the disabled run is 49 clk_sys, so both accepts fall inside one run. With a
+# DIFFERENT 16-byte lines (0x2020 and 0x201F, sets 2 and 1 of the 16-set D$). At the 1 MHz
+# setting the disabled run is 89 clk_sys, so both accepts fall inside one run. With a
 # one-deep snoop hold the second accept replaces the first address and only the second
 # line is invalidated; the bench requires BOTH cached lines to be coherent afterwards.
+#
+# Phase 3 runs at the bench's phase-3 CPU Speed (8 MHz by default): a 1024-byte FDC READ
+# DATA on channel 3, unpaced (the bench holds the medium ready), while the program loops a
+# store, a DMAC status read and a marker OUT until terminal count. The bench times the
+# longest gap between two passes inside the burst.
 #
 # POST codes on port 0x0EE0 (the bench keys on them):
 #   B0 the buffer line is cached (0xA5A51234 written then read back)
@@ -31,6 +36,11 @@
 #   EB the 0x2020 line is stale (the FIRST write's invalidate was lost) - the G1 defect
 #   EC the 0x201C line is stale (the second write's invalidate was lost)
 #   E8 the two-byte transfer never reached terminal count (phase 2)
+#   B5 the FDC result phase is drained - the bench's cue to set the phase-3 CPU Speed
+#   B8 one pass of the phase-3 program (a store, a DMAC status read, this OUT)
+#   5C the 1024-byte channel-3 burst reached terminal count - phase 3 done
+#   E6 the 1024-byte burst never reached terminal count
+#   E5 the FDC never left its phase-1 result phase
 
 .intel_syntax noprefix
 .code16
@@ -45,8 +55,10 @@ start:
     mov sp, 0x7f00
 
     # Cache one line of the buffer: store a distinctive dword, then read it back so the
-    # D$ really holds the line (the store itself does not allocate).
+    # D$ really holds the line (the store itself does not allocate). The I/O write between
+    # them drains the store: a load answered from a store still posted allocates no line.
     mov dword ptr [0x2000], 0xa5a51234
+    out 0x5f, al
     mov eax, dword ptr [0x2000]
     mov al, 0xb0
     mov dx, 0x0ee0
@@ -137,12 +149,13 @@ done:
     out dx, al
 
     # ---- PHASE 2: TWO accepted DMA writes inside one disabled run ----
-    # Cache both target lines. 0x201C is in the 0x2000 line (D$ set 0), 0x2020 is the
-    # next line (set 1). The transfer below is programmed to walk DOWN from 0x2020, so
+    # Cache both target lines. 0x201C is in the 0x2010 line (D$ set 1), 0x2020 is the
+    # next line (set 2). The transfer below is programmed to walk DOWN from 0x2020, so
     # its two bytes land in 0x2020 (first) and 0x201F (second), one per line.
     mov dword ptr [0x201c], 0xa5a5beef
-    mov eax, dword ptr [0x201c]
     mov dword ptr [0x2020], 0xa5a55678
+    out 0x5f, al
+    mov eax, dword ptr [0x201c]
     mov eax, dword ptr [0x2020]
     mov al, 0xb3
     mov dx, 0x0ee0
@@ -212,6 +225,107 @@ delay0:
     cmp eax, 0xffa5beef
     jne bad_second
     mov al, 0x5b
+    mov dx, 0x0ee0
+    out dx, al
+
+    # ---- PHASE 3: the CPU keeps running through an unpaced 1024-byte FDC DMA burst ----
+    # Read out phase 1's READ DATA result bytes (the DMA terminal count ended it) so the
+    # FDC takes a new command: while the MSR shows RQM|DIO, read the data port.
+    mov bx, 0
+drain:
+    dec bx
+    jz no_drain
+    mov dx, 0x00c8
+    in al, dx
+    and al, 0xd0
+    cmp al, 0xd0
+    jne drained
+    mov dx, 0x00ca
+    in al, dx
+    jmp drain
+drained:
+    cmp al, 0x80
+    jne drain
+    # The bench sets the phase-3 CPU Speed on this marker.
+    mov al, 0xb5
+    mov dx, 0x0ee0
+    out dx, al
+    mov cx, 16
+settle3:
+    loop settle3
+
+    # uPD71071 channel 3 -> physical 0x004000, count 0x03FF (1024 bytes), port->memory.
+    mov dx, 0x001b
+    xor al, al
+    out dx, al                      # master clear
+    mov dx, 0x0019
+    out dx, al                      # clear byte-pointer flip-flop
+    mov dx, 0x000d
+    out dx, al                      # address low = 0x00
+    mov al, 0x40
+    out dx, al                      # address high = 0x40
+    mov dx, 0x0025
+    xor al, al
+    out dx, al                      # bank = 0x00
+    mov dx, 0x000f
+    mov al, 0xff
+    out dx, al                      # count low = 0xFF
+    mov al, 0x03
+    out dx, al                      # count high = 0x03
+    mov dx, 0x0017
+    mov al, 0x07                    # din[3:2]=01 port->memory, channel 3
+    out dx, al
+    mov dx, 0x0015
+    mov al, 0x03                    # unmask channel 3
+    out dx, al
+
+    # FDC READ DATA (2DD): C 0, H 0, R 1, N 3 (1024 bytes), EOT 1, GPL 1Bh, DTL FFh.
+    mov dx, 0x00ca
+    mov al, 0x06
+    out dx, al
+    xor al, al
+    out dx, al                      # unit/head
+    out dx, al                      # C
+    out dx, al                      # H
+    mov al, 0x01
+    out dx, al                      # R
+    mov al, 0x03
+    out dx, al                      # N
+    mov al, 0x01
+    out dx, al                      # EOT
+    mov al, 0x1b
+    out dx, al                      # GPL
+    mov al, 0xff
+    out dx, al                      # DTL
+
+    # The ordinary program: a store, a DMAC status read and a marker OUT per pass, until
+    # channel 3's terminal count. The bench times the gaps between B8 markers.
+    mov ecx, 0
+prog3:
+    inc ecx
+    mov dword ptr [0x3000], ecx
+    mov dx, 0x0011
+    in al, dx
+    test al, 0x08
+    jnz done3
+    mov al, 0xb8
+    mov dx, 0x0ee0
+    out dx, al
+    cmp ecx, 0x100000
+    jb prog3
+    mov al, 0xe6
+    mov dx, 0x0ee0
+    out dx, al
+    hlt
+
+done3:
+    mov al, 0x5c
+    mov dx, 0x0ee0
+    out dx, al
+    hlt
+
+no_drain:
+    mov al, 0xe5
     mov dx, 0x0ee0
     out dx, al
     hlt

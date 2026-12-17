@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_GVRAM_FILL:
-// A 32 KiB fill of the GVRAM plane window (the ITF's stage-0x1B graphics VRAM test shape, 8192 dword stores of distinct values) completes through the memory route, is served by the block-RAM GVRAM with no request reaching the memory backend, and every dword reads back as its own store's value; and a cache-line read to normal RAM, against a backend that answers the way src/memory/sdram.v documents (a one-cycle accept pulse, several cycles to the first read beat, one response per beat, one request at a time), completes as FOUR WORD BEATS with no line producer anywhere, the beat-uniform fill (tb_pc9821_fill_beat_uniform diffs every beat against the bytes its route holds and pins the streaming cadence) - the old 128-bit line path is deleted end to end now, not merely dead.
+// A 32 KiB fill of the GVRAM plane window (the ITF's stage-0x1B graphics VRAM test shape, 8192 dword stores of distinct values) completes through the memory route, is served by the block-RAM GVRAM with no request reaching the memory backend, and every dword reads back as its own store's value; and a cache-line read to normal RAM, against a backend that answers the way src/memory/sdram.v documents (a one-cycle accept pulse, several cycles to the first read beat, one response per beat, one request at a time), completes as FOUR WORD BEATS with no line producer anywhere, the beat-uniform fill (tb_pc9821_fill_beat_uniform diffs every beat against the bytes its route holds and pins the streaming cadence); the memory subsystem has no 128-bit line port.
 
 // ==== DUT ====
 
@@ -101,21 +101,15 @@ module tb_pc9821_gvram_fill;
   wire        mem_line_read, mem_valid, mem_write;
 
   reg slow_mode = 1;
-  reg line_producer = 0;
 
-  wire        fast_ready, fast_resp_valid, fast_line_resp_valid;
+  wire        fast_ready, fast_resp_valid;
   wire [31:0] fast_dout;
-  wire [127:0] fast_line_dout;
-  wire        slow_ready, slow_resp_valid, slow_line_resp_valid;
+  wire        slow_ready, slow_resp_valid;
   wire [31:0] slow_dout;
-  wire [127:0] slow_line_dout;
 
   wire mem_ready          = slow_mode ? slow_ready : fast_ready;
   wire mem_resp_valid     = slow_mode ? slow_resp_valid : fast_resp_valid;
   wire [31:0] mem_dout    = slow_mode ? slow_dout : fast_dout;
-  wire mem_line_resp_valid = line_producer &&
-                             (slow_mode ? slow_line_resp_valid : fast_line_resp_valid);
-  wire [127:0] mem_line_dout = slow_mode ? slow_line_dout : fast_line_dout;
   wire [31:0] mem3_addr, mem3_din;
   wire  [3:0] mem3_be;
   wire  [7:0] mem3_burstcount;
@@ -130,7 +124,7 @@ module tb_pc9821_gvram_fill;
       .valid(mem_valid), .ready(fast_ready), .write(mem_write),
       .addr(mem_addr), .din(mem_din), .din_hi(mem_din_hi), .be(mem_be), .burstcount(mem_burstcount), .gath(mem_gath), .gath_extra(mem_gath_extra),
       .dout(fast_dout), .resp_valid(fast_resp_valid),
-      .line_dout(fast_line_dout), .line_resp_valid(fast_line_resp_valid),
+      .line_dout(), .line_resp_valid(),
       .busy(), .accepts(), .beats()
   );
 
@@ -141,7 +135,7 @@ module tb_pc9821_gvram_fill;
       .valid(mem_valid), .ready(slow_ready), .write(mem_write),
       .addr(mem_addr), .din(mem_din), .din_hi(mem_din_hi), .be(mem_be), .burstcount(mem_burstcount), .gath(mem_gath), .gath_extra(mem_gath_extra),
       .dout(slow_dout), .resp_valid(slow_resp_valid),
-      .line_dout(slow_line_dout), .line_resp_valid(slow_line_resp_valid),
+      .line_dout(), .line_resp_valid(),
       .busy(), .accepts(slow_accepts), .beats(slow_beats)
   );
   wire [31:0] slow_accepts, slow_beats;
@@ -223,7 +217,6 @@ module tb_pc9821_gvram_fill;
   // The ITF's own fill: ES=0xA800, di=0, cx=0x2000 dwords.
   localparam [31:0] FILL_BASE = 32'h000A_8000;
   localparam integer FILL_DWORDS = 8192;
-  // well above the realistic worst case so a wedge is a timeout rather than a
   localparam integer STORE_BUDGET = 2000;
 
   initial begin
@@ -379,7 +372,6 @@ module tb_pc9821_gvram_fill;
     load_rom;
 
     slow_mode = 1;
-    line_producer = 0;
     repeat (4) @(posedge clk);
 
     ok_count = 0;
@@ -449,7 +441,6 @@ module tb_pc9821_gvram_fill;
       $display("PASS stub-fill: 256 stores completed against the immediate stub too");
 
     slow_mode = 1;
-    line_producer = 0;
     repeat (4) @(posedge clk);
     cpu_line_load(32'h0002_0000);
     if (!c_q_ok) begin
@@ -457,7 +448,7 @@ module tb_pc9821_gvram_fill;
       errors = errors + 1;
       nfail = nfail + 1;
     end else
-      $display("PASS line-beats: the map route completes a cache-line read to normal RAM as four word beats - the beat-uniform fill every route answers with now (tb_pc9821_fill_beat_uniform); the old dead line path is deleted now, not merely dead.");
+      $display("PASS line-beats: the map route completes a cache-line read to normal RAM as four word beats - the beat-uniform fill every route answers with now (tb_pc9821_fill_beat_uniform); no 128-bit line response exists.");
 
     // ==== VERDICT ====
     if (errors == 0) begin

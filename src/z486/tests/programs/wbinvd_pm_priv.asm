@@ -69,6 +69,13 @@ pm_entry:
     mov eax, [es:DAT_PHYS]
     cmp eax, 0x11112222
     jne fail_p1a
+    ; z486 answers a load right behind a same-address MOV store from the store
+    ; (its E-to-M forward) without a cache lookup, so that load allocates no
+    ; line where a 486 fills one; a second load reads through the cache and
+    ; allocates on both.
+    mov eax, [es:DAT_PHYS]
+    cmp eax, 0x11112222
+    jne fail_p1a
 
     mov eax, DAT_PHYS
     mov dx, POKE_ADDR

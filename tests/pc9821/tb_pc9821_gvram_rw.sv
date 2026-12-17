@@ -217,6 +217,20 @@ module tb_pc9821_gvram_rw;
       $display("FAIL plane isolation at col 0x0100: %02x %02x %02x %02x", b0, b1, b2, b3);
       errors = errors + 1;
     end
+    // The descending pass: a store that also wrote a HIGHER plane is caught here.
+    put_byte(2'd3, 0, 15'h0101, 8'h3D);
+    put_byte(2'd2, 0, 15'h0101, 8'h2C);
+    put_byte(2'd1, 0, 15'h0101, 8'h1B);
+    put_byte(2'd0, 0, 15'h0101, 8'h0A);
+    get_byte(2'd0, 0, 15'h0101, b0);
+    get_byte(2'd1, 0, 15'h0101, b1);
+    get_byte(2'd2, 0, 15'h0101, b2);
+    get_byte(2'd3, 0, 15'h0101, b3);
+    checks = checks + 1;
+    if (b0 !== 8'h0A || b1 !== 8'h1B || b2 !== 8'h2C || b3 !== 8'h3D) begin
+      $display("FAIL descending plane isolation at col 0x0101: %02x %02x %02x %02x", b0, b1, b2, b3);
+      errors = errors + 1;
+    end
 
     for (p = 0; p < 4; p = p + 1) begin
       check_byte(p[1:0], 0, 15'h0000, 8'h5A + p[7:0]);
@@ -257,6 +271,19 @@ module tb_pc9821_gvram_rw;
     checks = checks + 1;
     if (d0 !== 32'hA0A1A2A3 || d1 !== 32'hB0B1B2B3 || d2 !== 32'hC0C1C2C3 || d3 !== 32'hD0D1D2D3) begin
       $display("FAIL dword plane isolation at col 0x0600: %08x %08x %08x %08x", d0, d1, d2, d3);
+      errors = errors + 1;
+    end
+    put_be(2'd3, 0, 15'h0604, 4'hF, 32'h3D3C3B3A);
+    put_be(2'd2, 0, 15'h0604, 4'hF, 32'h2D2C2B2A);
+    put_be(2'd1, 0, 15'h0604, 4'hF, 32'h1D1C1B1A);
+    put_be(2'd0, 0, 15'h0604, 4'hF, 32'h0D0C0B0A);
+    get_dw(2'd0, 0, 15'h0604, d0);
+    get_dw(2'd1, 0, 15'h0604, d1);
+    get_dw(2'd2, 0, 15'h0604, d2);
+    get_dw(2'd3, 0, 15'h0604, d3);
+    checks = checks + 1;
+    if (d0 !== 32'h0D0C0B0A || d1 !== 32'h1D1C1B1A || d2 !== 32'h2D2C2B2A || d3 !== 32'h3D3C3B3A) begin
+      $display("FAIL descending dword plane isolation at col 0x0604: %08x %08x %08x %08x", d0, d1, d2, d3);
       errors = errors + 1;
     end
 

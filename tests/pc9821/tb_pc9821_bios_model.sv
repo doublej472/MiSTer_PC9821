@@ -1,15 +1,7 @@
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_BIOS_MODEL: the four-bit Machine field reaches the port-0xF0 machine-ID
-// PC-9821Xe10 ITF tests bits 5 and 6 together (BANK4@0xF8207), the PC-9821Xe ITF tests
-// bit 5 alone (BANK4@0xF81DF) and with bit 5 SET skips the 0xD8000 option-ROM shadow copy
-// its own boot needs. So the core answers the MEASURED Xe10 strap 0xA9 for set 0, 0x89
-// (the same byte with bit 5 clear) for set 1, and the measured Xe10 strap 0xA9 again for
-// THE TWO ENDS, MEASURED. probes/PORTS.TXT:198 is a real PC-9821Xe10 reading
-// 0xF0 = 0xA9, and that is the config-less default. The Xe value is not a machine capture
-// (no Xe probe exists); it is fixed by what the Xe ITF's own branch requires -- with 0xA9
-// - which status bits feed fb_fmt - that a Verilator bench cannot observe, so its guard
-// 0xFF in the masked power-on state - it tracks the latch per NP2kai cpuio_if2, and
-// The Machine field reaches port 0xF0's four-bit machine-ID strap LUT and nowhere else: set 0 (the config-less default) reads the MEASURED PC-9821Xe10 strap 0xA9, set 1 (PC-9821Xe) reads 0x89 (the same byte with bit 5 clear, the branch the Xe ITF needs to shadow the option ROM), and the reserved sets 2..15 read the measured Xe10 0xA9, while the neighbouring 0xF1 and 0xF2 straps stay put for every set (0xF1 open bus 0xFF; 0xF2 is the A20 read and answers 0xFF, its masked power-on state, tracking the latch per NP2kai cpuio_if2 as tb_pc9821_iobus pins). The set field is O[31:28], NOT the status[5]/status[6] pair the DDR framebuffer's fb_fmt assignment read until that descriptor was deleted - the reason the field moved; the OSD contract gate's field-disjointness check lives in tools/check_osd_contract.py. Without a non-Xe10 answer the authentic Xe set never runs its IDE option ROM (ATA cmds=0) and the guest runs away.
+// TB_PC9821_BIOS_MODEL: docs/probes/PORTS.TXT:198 `00F0` (0xF0 reads A9, 0xF1 FF) is a real PC-9821Xe10; the Xe10 ITF tests 0xF0
+// bits 5 and 6 together (BANK4@0xF8207), the Xe ITF bit 5 alone (BANK4@0xF81DF).
+// The Machine field reaches port 0xF0's four-bit machine-ID strap LUT and nowhere else: set 0 (the config-less default) reads the MEASURED PC-9821Xe10 strap 0xA9, set 1 (PC-9821Xe) reads 0x89 (the same byte with bit 5 clear, the branch the Xe ITF needs to shadow the option ROM), and the reserved sets 2..15 read the measured Xe10 0xA9, while the neighbouring 0xF1 and 0xF2 straps stay put for every set (0xF1 open bus 0xFF; 0xF2 is the A20 read and answers 0xFF, its masked power-on state, tracking the latch per NP2kai cpuio_if2 as tb_pc9821_iobus pins). The set field is O[31:28], NOT the status[5]/status[6] pair the DDR framebuffer's fb_fmt assignment read until that descriptor was deleted - the reason the field moved; the OSD contract gate's field-disjointness check lives in tools/check/check_osd_contract.py. Without a non-Xe10 answer the authentic Xe set never runs its IDE option ROM (ATA cmds=0) and the guest runs away.
 
 `timescale 1ns/1ps
 
@@ -327,6 +319,16 @@ module tb_pc9821_bios_model;
       probe_port = 16'h00F0; read_port;
       if (got !== want) begin
         $display("FAIL set %0d reads 0xF0=%02x, want %02x", set_idx, got, want);
+        errors = errors + 1;
+      end
+      probe_port = 16'h00F1; read_port;
+      if (got !== 8'hFF) begin
+        $display("FAIL set %0d reads 0xF1=%02x, want the open bus 0xFF", set_idx, got);
+        errors = errors + 1;
+      end
+      probe_port = 16'h00F2; read_port;
+      if (got !== 8'hFF) begin
+        $display("FAIL set %0d reads 0xF2=%02x, want the A20 read's masked-state 0xFF", set_idx, got);
         errors = errors + 1;
       end
     end

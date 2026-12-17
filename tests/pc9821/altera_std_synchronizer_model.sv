@@ -1,4 +1,5 @@
 // The Quartus megafunction `altera_std_synchronizer` (depth-stage synchronizer) as a plain
+// simulation model: `dout` is `din` delayed by `depth` clocks, cleared while `reset_n` is low.
 module altera_std_synchronizer #(
 	parameter integer depth = 3
 ) (

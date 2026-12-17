@@ -60,19 +60,31 @@ module tb_pc9821_ata_datapath;
       .irq(irq), .dbg_state(dbg_state), .dbg_cmd(dbg_cmd)
   );
 
-  pc9821_block_io block_io (
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_block_share block_io (
       .clk(clk), .rst_n(rst_n),
-      .img_mounted(img_mounted), .img_readonly(img_readonly), .img_size(img_size),
-      .mounted(mounted), .readonly(readonly), .capacity(capacity),
-      .req_read(ata_block_read), .req_write(ata_block_write), .req_lba(ata_block_lba),
-      .req_window(1'b1), .win_flush(img_mounted),
-      .req_done(ata_block_done), .req_error(ata_block_error),
-      .buf_we(ata_buf_we), .buf_addr(ata_buf_addr), .buf_data(ata_buf_data),
-      .buf_rd_addr(ata_buf_rd_addr), .buf_rd_data(ata_buf_rd_data),
-      .sd_lba(sd_lba), .sd_rd(sd_rd), .sd_wr(sd_wr), .sd_ack(sd_ack),
-      .sd_buff_wr(sd_buff_wr), .sd_buff_addr(sd_buff_addr),
-      .sd_buff_dout(sd_buff_dout), .sd_buff_din(sd_buff_din), .busy(busy)
+      .a_img_mounted(img_mounted), .a_img_readonly(img_readonly), .a_img_size(img_size),
+      .a_mounted(mounted), .a_readonly(readonly), .a_capacity(capacity),
+      .a_req_read(ata_block_read), .a_req_write(ata_block_write), .a_req_lba(ata_block_lba),
+      .a_req_window(1'b1), .a_req_done(ata_block_done), .a_req_error(ata_block_error),
+      .a_buf_we(ata_buf_we), .a_buf_addr(ata_buf_addr), .a_buf_data(ata_buf_data),
+      .a_buf_rd_addr(ata_buf_rd_addr), .a_buf_rd_data(ata_buf_rd_data), .a_sd_lba(sd_lba),
+      .a_sd_rd(sd_rd), .a_sd_wr(sd_wr), .a_sd_ack(sd_ack),
+      .sd_buff_wr(sd_buff_wr), .sd_buff_addr(sd_buff_addr), .sd_buff_dout(sd_buff_dout),
+      .a_sd_buff_din(sd_buff_din), .a_busy(busy),
+      .a_req_unit(1'b0),
+      .d_img_mounted(1'b0), .d_img_readonly(1'b1), .d_img_size(64'd0),
+      .d_sd_lba(), .d_sd_blk_cnt(), .d_sd_rd(), .d_sd_wr(), .d_sd_ack(1'b0), .d_sd_buff_din(),
+      .b_img_mounted(1'b0), .b_img_readonly(1'b1), .b_img_size(64'd0),
+      .b_req_read(1'b0), .b_req_write(1'b0), .b_req_lba(16'd0), .b_req_slot(1'b0),
+      .b_req_done(), .b_req_error(), .b_busy(),
+      .b_buf_we(), .b_buf_addr(), .b_buf_data(), .b_buf_rd_addr(), .b_buf_rd_data(16'd0),
+      .b_sd_lba(), .b_sd_blk_cnt(), .b_sd_rd(), .b_sd_wr(), .b_sd_ack(1'b0), .b_sd_buff_din(),
+      .c_img_mounted(1'b0), .c_img_readonly(1'b1), .c_img_size(64'd0),
+      .c_sd_lba(), .c_sd_blk_cnt(), .c_sd_rd(), .c_sd_wr(), .c_sd_ack(1'b0), .c_sd_buff_din(),
+      .dbg_hps_cycles()
   );
+  /* verilator lint_on PINCONNECTEMPTY */
 
   integer errors = 0, cases = 0, waivers = 0;
   reg [7:0] value, lo, hi;
@@ -492,7 +504,7 @@ module tb_pc9821_ata_datapath;
 
     // A data read DURING a write data phase. Both references answer 0: NP2kai
     // ideio_r16 requires `drv->bufdir == IDEDIR_IN`, qemu ide_data_readw requires
-    // ide_is_pio_out. The core answers the sector buffer's current word.
+    // ide_is_pio_out.
     set_lba28(32'h00005001, 8'h01);
     write_byte(16'h064E, 8'h30); wait_drq;
     write_word(image_word(32'h00005001, 8'd0));

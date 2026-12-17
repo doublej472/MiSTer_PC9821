@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_GAMEPORT_NP2: an INDEPENDENT differential of the game port against NP2kai cbus/board118.c, the PRIMARY reference, and NOT against the module's own bench: the -118's eight addresses 0x1480-0x1487 and no neighbour, the byte's bits 4..7 = A/B/X/Y active low and bits 0/1 the two axis one-shots, and the whole byte again against a direct port of ao486's joystick.v read expression (with this core's one-term disable-mask correction), which is where the module's fields come from. In every single-stick configuration NP2kai can model, the byte is BIT-FOR-BIT its board118.c:341 transform of the pad, at power-up, the instant after a trigger, and after the axes have run out. It records, one named DIVERGENCE line each, the four remaining places the core and NP2kai disagree - the axis one-shot length (IBM 22..1022 ticks against NP2kai's own clkmax/1430 ~= 0.7 ms), the live second-stick bits 2/3 and 6/7 the OSD default leaves enabled, the no-pad 0xF0 where NP2kai answers 0xFF, and the pad's 3rd/4th buttons not merged onto OPNA register 0x0E's two switch lines - and none of them is asserted, because none is an RTL defect. The fifth divergence, a disabled stick 1's buttons 3/4 leaking in 4-button mode, WAS a latent RTL defect: it is FIXED in pc9821_gameport and case 5d now asserts the disabled stick reads absent.
+// TB_PC9821_GAMEPORT_NP2: an INDEPENDENT differential of the game port against NP2kai cbus/board118.c, the PRIMARY reference, and NOT against the module's own bench: the -118's eight addresses 0x1480-0x1487 and no neighbour, the byte's bits 4..7 = A/B/X/Y active low and bits 0/1 the two axis one-shots, and the whole byte again against a direct port of ao486's joystick.v read expression (with this core's one-term disable-mask correction), which is where the module's fields come from. In every single-stick configuration NP2kai can model, the byte is BIT-FOR-BIT its board118.c:397 transform of the pad at power-up and the instant after a trigger, and after the axes have run out it is bit for bit outside bits 2/3 (the idle second stick's discharged axes, a divergence recorded below). It records, one named DIVERGENCE line each, the four remaining places the core and NP2kai disagree - the axis one-shot length (IBM 22..1022 ticks against NP2kai's own clkmax/1430 ~= 0.7 ms), the live second-stick bits 2/3 and 6/7 the OSD default leaves enabled, the no-pad 0xF0 where NP2kai answers 0xFF, and the pad's 3rd/4th buttons not merged onto OPNA register 0x0E's two switch lines - and none of them is asserted, because none is an RTL defect. The fifth divergence, a disabled stick 1's buttons 3/4 leaking in 4-button mode, WAS a latent RTL defect: it is FIXED in pc9821_gameport and case 5d now asserts the disabled stick reads absent.
 
 `default_nettype none
 
@@ -101,8 +101,8 @@ module tb_pc9821_gameport_np2;
   endtask
 
   // NP2kai's transform of a pad byte, SETTLED (its one-read decide latency ignored): the
-  // buttons from the live joyflag, the low nibble 0x0f after any trigger (:341) with bits
-  // 0/1 cleared once elapsed has passed that axis's threshold (:420-457).
+  // buttons from the live joyflag, the low nibble 0x0f after any trigger (:397) with bits
+  // 0/1 cleared once elapsed has passed that axis's threshold (:489-510).
   function automatic [7:0] np2_joyflag(input up, down, left, right,
                                        input b1, b2, b3, b4);
     begin
@@ -154,7 +154,7 @@ module tb_pc9821_gameport_np2;
     repeat (8) @(negedge clk);
 
     // ---- 1. the card's claim: exactly 0x1480-0x1487 and no neighbour ----------------
-    // board118.c:816-822 attaches both handlers to all eight addresses and nothing else.
+    // board118.c:860-866 attaches both handlers to all eight addresses and nothing else.
     checks = checks + 1;
     for (pa = 16'h1470; pa <= 16'h1490; pa = pa + 16'd1) begin
       addr = pa; #1;
@@ -188,7 +188,7 @@ module tb_pc9821_gameport_np2;
     // 4-button mode bits 6/7 carry stick 1's X/Y, which is where NP2kai puts them too.
     mode = 2'd1; dis = 2'b00; dig_2 = 14'd0; timed = 2'd0;
 
-    // 3a. untriggered: NP2kai's power-up low nibble is 0 (:312); no trigger has run, so the
+    // 3a. untriggered: NP2kai's power-up low nibble is 0 (:368); no trigger has run, so the
     // core's four counters are all 0. Every combination of the pad's eight bits.
     for (i = 0; i < 256; i = i + 1) begin
       dig_1 = {6'd0, i[7:0]};
@@ -231,8 +231,8 @@ module tb_pc9821_gameport_np2;
     end
     mode = 2'd1; dig_1 = 14'd0; discharge;
 
-    // 3c. after the axes run out: bits 0/1 clear. A representative set, because each one
-    // costs a full discharge; the direction bits set NP2kai's threshold (:429-446).
+    // 3c. after the axes run out: bits 0/1 clear, the buttons unchanged; bits 2/3 are 5b's divergence. A representative set, because each one
+    // costs a full discharge; the direction bits set NP2kai's threshold (:489-502).
     begin : after_discharge
       integer k;
       integer combo [0:7];
@@ -245,7 +245,7 @@ module tb_pc9821_gameport_np2;
         checks = checks + 1;
         got = io_dout;
         want = np2_read(np2_pad(combo[k][7:0]), np2_pad(combo[k][7:0]), 100000, 1'b1);
-        if ((got & 8'h03) !== (want & 8'h03)) begin
+        if ((got & 8'hF3) !== (want & 8'hF3)) begin
           $display("FAIL: NP2kai single-stick after discharge dig_1=%02x: got %02x, board118.c wants %02x",
                    combo[k][7:0], got, want);
           errors = errors + 1;
@@ -312,11 +312,11 @@ module tb_pc9821_gameport_np2;
     end
     checks = checks + 1;
     if (tx_lo >= NP2_MGN2 * 55)
-      diverge("axis one-shot, near end: core clears after 22 ticks (24.2 us, IBM 24.2+0.011R); NP2kai board118.c:407 clkmax/1430*50 gives clkmax/100 = 7 us");
+      diverge("axis one-shot, near end: core clears after 22 ticks (24.2 us, IBM 24.2+0.011R); NP2kai board118.c:463 clkmax/1430*50 gives clkmax/100 = 7 us");
     if (tx_mid >= NP2_MID * 55)
-      diverge("axis one-shot, centre: core clears after 524 ticks (576 us); NP2kai board118.c:429 clkmax/2 = 350 us");
+      diverge("axis one-shot, centre: core clears after 524 ticks (576 us); NP2kai board118.c:489 clkmax/2 = 350 us");
     if (tx_hi >= NP2_FAR * 55)
-      diverge("axis one-shot, far end: core clears after 1022 ticks (1124 us); NP2kai board118.c:407 clkmax = 700 us");
+      diverge("axis one-shot, far end: core clears after 1022 ticks (1124 us); NP2kai board118.c:463 clkmax = 700 us");
     dig_1 = 14'd0;
     discharge;
 
@@ -328,16 +328,16 @@ module tb_pc9821_gameport_np2;
     discharge;
     checks = checks + 1;
     if ((io_dout & 8'h0C) !== 8'h0C)
-      diverge("second stick, bits 2/3 after discharge: core reads stick 2's discharged axes as 0; NP2kai board118.c:341 leaves bits 2/3 at 1 (it models one pad)");
+      diverge("second stick, bits 2/3 after discharge: core reads stick 2's discharged axes as 0; NP2kai board118.c:397 leaves bits 2/3 at 1 (it models one pad)");
 
-    // 5c. no joystick. NP2kai returns 0xFF whenever joymng_available() is 0 (:383-386);
+    // 5c. no joystick. NP2kai returns 0xFF whenever joymng_available() is 0 (:441-443);
     // the core's equivalent is a per-stick disable, which the OSD cannot reach, so with
     // nothing plugged in the core answers an enabled but idle stick.
     reset = 1'b1; repeat (4) @(negedge clk); reset = 1'b0; repeat (4) @(negedge clk);
     dis = 2'b00;
     checks = checks + 1;
     if (io_dout !== 8'hFF)
-      diverge("no joystick: core's default dis=2'b00 answers an idle enabled stick; NP2kai board118.c:383-386 answers 0xFF with no joystick available");
+      diverge("no joystick: core's default dis=2'b00 answers an idle enabled stick; NP2kai board118.c:441-443 answers 0xFF with no joystick available");
 
     dis = 2'b01; mode = 2'd1; dig_1 = 14'b0000_0000_0100_0000; dig_2 = 14'd0; #1;
     checks = checks + 1;

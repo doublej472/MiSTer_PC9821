@@ -28,10 +28,12 @@ THE QUESTIONS AND THEIR SEGMENTS
   A   aref against fmref (each pass): the ADPCM-B's level against the FM's; `dac` within 1.5 dB
       of the arithmetic above, `none` when no 866.67 Hz tone stands 15 dB over the floor. The
       feed's pace: bytes per second between the first and the last write, against 6933.3
-      (`paced` within 2 %, `fast` above 1.5 times: BRDY did not pace the writes).
+      (`paced` within 2 %, `fast` above 1.5 times: BRDY did not pace the writes). A pass whose
+      feed is not `paced` reads `void` for the level, and the select-000 table is void: the
+      bytes did not reach the chip at its rate, so the 866.67 Hz band measures no decoded tone.
   S   astep 01-0F against the two nearest arefs: the select-000 table, against the FM's law on
       this board (docs/probes/PCMVOL2-steps-XE10-B1.txt, the L/R mean) and the core's law
-      (src/pc9821/audio/pc9821_snd86_join.sv opna_gain): `fm-law`, `untouched` or `other`.
+      (src/pc9821/audio/pc9821_snd86_analog.sv opna_gain): `fm-law`, `untouched` or `other`.
   G   g_close: channel 4 keyed open, closed mid-note, reopened: while closed it `continues` or is
       `silent`, after reopening it `sounds` or stays `silent`. g_keyc: keyed (0x28) while
       closed: sounds while closed or not, sounds after opening or not. g_xw: channel 4's
@@ -84,7 +86,7 @@ STEP_MIN, STEP_MAX = 127, 24576
 STEP_SCALE = (57, 57, 57, 57, 77, 102, 128, 153)
 LFO_HZ = 9.63
 # select 000 on this board's FM (docs/probes/PCMVOL2-steps-XE10-B1.txt, the FM L/R mean) and the
-# core's law (src/pc9821/audio/pc9821_snd86_join.sv opna_gain), attenuation 1-F
+# core's law (src/pc9821/audio/pc9821_snd86_analog.sv opna_gain), attenuation 1-F
 LAW_B1 = [None, -0.912, -2.106, -3.599, -5.392, -7.516, -9.959, -12.667, -15.605, -18.702, -21.962,
           -25.316, -28.730, -37.389, -65.584, -85.961]
 LAW_CORE = [None, -0.913, -2.064, -3.500, -5.280, -7.376, -9.721, -12.317, -15.235, -18.309, -21.450,
@@ -313,6 +315,16 @@ PCM_RE = re.compile(r"^  PCM frames=([0-9A-F]{6}) empty=([0-9A-F]{6}) drain=([0-
 AD_RE = re.compile(r"^  ADPCM bytes=([0-9A-F]{4}) late=([0-9A-F]{4}) polls=([0-9A-F]{8}) t0=([0-9A-F]{6}) "
                    r"t1=([0-9A-F]{6}) st0=([0-9A-F]{2}) st1=([0-9A-F]{2}) end=([0-9A-F]{2}) stall=([0-9A-F]{2})$")
 END_RE = re.compile(r"^  ENDSEG art=([0-9A-F]{6}) bio=([0-9A-F]{4})$")
+
+
+def bio_note(text):
+    """A note when every ENDSEG's bio field is 0000: the 0040:006C word is the IBM-PC BIOS tick
+    count, which the PC-98 BIOS does not keep, so the field checks nothing (None otherwise)."""
+    bios = [int(m.group(2), 16) for m in (END_RE.match(ln.rstrip("\r")) for ln in text.splitlines()) if m]
+    if bios and not any(bios):
+        return (f"NOTE: all {len(bios)} ENDSEG bio fields read 0000 (the IBM-PC tick word at 0040:006C, "
+                "not a PC-98 counter): the slot length is checked against the ARTIC alone")
+    return None
 AD_KEYS = ("bytes", "late", "polls", "t0", "t1", "st0", "st1", "end", "stall")
 
 
@@ -701,6 +713,9 @@ def verdicts(m, d, run):
             v["pace"] = "other"
         why["pace"] = (f"median {rate:.1f} bytes/s against {AD_BPS:.1f}, {late} of {tot} writes late, "
                        f"{stalls} feeds stalled")
+        if v["pace"] != "paced":
+            why["adlev"] = f"void: the feed was {v['pace']}, not paced ({why['adlev']})"
+            v["adlev"] = "void"
         on = g("g_on")
         ref = pmean(on["L"], on["R"])
 
@@ -766,6 +781,8 @@ def sel000(m):
 
 
 def sel000_verdict(tab, adlev):
+    if "void" in adlev:
+        return "void", "a pass's feed was not paced: the table measures no decoded tone"
     if not tab or all(a == "none" for a in adlev):
         return "none", "no ADPCM-B tone"
     law = all(abs(c["model"] - LAW_B1[v]) <= max(0.5, 3 * c["tol"]) for v, c in tab.items() if v <= 0x0D)
@@ -788,16 +805,15 @@ QUESTIONS = [
     ("l_closed", "L  the LFO played closed (0x22 written open)"),
 ]
 
-# What each model predicts. CORE: this tree's core (src/opna): a CPU-fed ADPCM-B plays no tone
-# (jt08_adpcm_drvB takes its nibbles only from memory reads, and BRDY stands set through CPU
-# playback, so the feed runs unpaced), channels 4-6 muted while closed (mute_ch456), 0x28 and
-# 0x22 taken closed, 0x18C/0x18E closed dropped. MUTE: the core's closed rules, with a CPU-fed
-# ADPCM-B that plays paced on the FM's select-000 law. GATE: the board only drops writes (kit
+# What each model predicts. UNFED: a chip that takes no CPU-fed ADPCM-B byte and holds BRDY set,
+# so the feed runs unpaced and its level is void, channels 4-6 muted while closed, 0x28 and 0x22
+# taken closed, 0x18C/0x18E closed dropped. MUTE: UNFED's closed rules, with a CPU-fed ADPCM-B
+# that plays paced on the FM's select-000 law. GATE: the board only drops writes (kit
 # 10's rule extended): channel 4 plays on while closed, 0x22 is dropped like 0xB4. SPLIT: the
 # ADPCM-B outside select 000, channels 4-6 keyed off at the close and keyless while closed, the
 # extended bank written closed, 0x22 dropped and no LFO while closed.
 MODELS = {
-    "core": dict(adlev="none", pace="fast", sel000="none", g_closed="silent", g_reopen="sounds",
+    "unfed": dict(adlev="void", pace="fast", sel000="void", g_closed="silent", g_reopen="sounds",
                  k_closed="silent", k_open="sounds", xw="drop", l_store="stored", l_closed="present"),
     "mute": dict(adlev="dac", pace="paced", sel000="fm-law", g_closed="silent", g_reopen="sounds",
                  k_closed="silent", k_open="sounds", xw="drop", l_store="stored", l_closed="present"),
@@ -846,7 +862,10 @@ def report(d, run, x, sr, name):
     print("   model = the L/R mean; tol = the larger of half |L-R| and the two passes' sd; margin = over the "
           "silence floor at 866.67 Hz; B1 FM = this board's FM (PCMVOL2-steps-XE10-B1.txt); core = opna_gain")
     print(f"{'byte':<6}{'L':>9}{'R':>9}{'model':>9}{'tol':>7}{'n':>3}{'margin':>8}{'B1 FM':>9}{'d':>8}{'core':>9}")
-    if not tab:
+    if sv == "void":
+        print("   -- VOID (" + swhy + ")")
+        tab = {}
+    elif not tab:
         print("   -- (no ADPCM-B reference stands 15 dB over the floor at 866.67 Hz)")
     for v in range(1, 16):
         c = tab.get(v)
@@ -905,18 +924,18 @@ def synth_transcript(scripts, run, model="mute", a460=0x40, fmt=0xB0):
             t += 12
             if w[:3] == ("X", 0x00, 0x80):
                 t0 = t + 40
-                t1 = t0 + (int((nbytes - 1) * ARTIC_HZ / 200000) if model == "core" else
+                t1 = t0 + (int((nbytes - 1) * ARTIC_HZ / 200000) if model == "unfed" else
                            int(round((nbytes - 1) / AD_BPS * ARTIC_HZ)))
-                ad = (f"  ADPCM bytes={nbytes:04X} late={(nbytes - 1 if model == 'core' else 0):04X} "
-                      f"polls={nbytes * (2 if model == 'core' else 40):08X} t0={t0:06X} t1={t1:06X} st0=08 "
-                      f"st1={'08' if model == 'core' else '00'} end={'08' if model == 'core' else '0C'} stall=00")
+                ad = (f"  ADPCM bytes={nbytes:04X} late={(nbytes - 1 if model == 'unfed' else 0):04X} "
+                      f"polls={nbytes * (2 if model == 'unfed' else 40):08X} t0={t0:06X} t1={t1:06X} st0=08 "
+                      f"st1={'08' if model == 'unfed' else '00'} end={'08' if model == 'unfed' else '0C'} stall=00")
                 t = t1 + 20
         if name == "mark":
             L.append("  PCM frames=00B000 empty=000000 drain=0618A0")
         if ad:
             L.append(ad)
         end = slot + 5 + i % 7
-        L.append(f"  ENDSEG art={end:06X} bio=0020")
+        L.append(f"  ENDSEG art={end:06X} bio=0000")
         T += end + 2500
     L += ["END:SEGMENTS", "BEGIN:RESTORE"]
     setup = dict(a460=f"{a460:02X}", a468="00", a46a=f"{fmt:02X}")
@@ -1066,8 +1085,8 @@ def selftest():
     good = synth_transcript(scripts, run)
     if check(good):
         fails.append("check() rejects a well-formed transcript: " + "; ".join(check(good)[:3]))
-    if check(synth_transcript(scripts, run, "core")):
-        fails.append("check() rejects the core's unpaced feed: " + "; ".join(check(synth_transcript(scripts, run, "core"))[:3]))
+    if check(synth_transcript(scripts, run, "unfed")):
+        fails.append("check() rejects an unpaced feed: " + "; ".join(check(synth_transcript(scripts, run, "unfed"))[:3]))
     first_close = good.index("  P A460 00", good.index("BEGIN:SEGMENTS"))
     never = re.sub(r"ADPCM bytes=2B58 late=0000 polls=([0-9A-F]{8}) t0=[0-9A-F]{6} t1=[0-9A-F]{6} st0=08 st1=00 end=0C stall=00",
                    "ADPCM bytes=0000 late=0000 polls=\\1 t0=FFFFFF t1=FFFFFF st0=00 st1=00 end=00 stall=01", good)
@@ -1131,6 +1150,8 @@ def main(argv):
         bad = check(text)
         for b in bad:
             print("CHECK FAIL: " + b)
+        if bio_note(text):
+            print(bio_note(text))
         d = parse(text)
         _s, run = load_table()
         notes = feed_notes(d, run)
@@ -1146,6 +1167,8 @@ def main(argv):
         bad = check(text)
         for b in bad:
             print("CHECK FAIL: " + b)
+        if bio_note(text):
+            print(bio_note(text))
         _scripts, run = load_table()
         x, sr = load(argv[1])
         report(parse(text), run, x, sr, Path(argv[1]).name)

@@ -1,71 +1,109 @@
 # DOS and Windows 95
 
-Setting up NEC MS-DOS on a new hard disk, the `CONFIG.SYS` and `AUTOEXEC.BAT` lines the core
-needs, and the PC-98 version of Windows 95. The drivers named here come with NEC MS-DOS or with the
-software that uses them. Which drivers and memory managers each tested title needs is in the
-[compatibility list](compatibility.md#dos-utilities-and-drivers).
+How to install NEC MS-DOS on a new hard disk, which drivers to load, how to play a CD title, and what
+Windows 95 needs. The drivers named here come with NEC MS-DOS or with the software that uses them.
 
 ## Setting up DOS on a new hard disk
 
-Checked with NEC MS-DOS 6.20.
+These steps are for NEC MS-DOS 6.20.
 
-1. Make a blank image on a computer: `python3 tools/pc98_hdd_convert.py --new 500 NEW.img`
-   ([sizes](images.md#making-a-new-hard-disk)) and copy it to the SD card.
-2. **Mount HDD** the new image and **Mount FDD1** an NEC MS-DOS boot floppy with `FORMAT.EXE`.
-3. Run `FORMAT`, choose the fixed disk (固定ディスク, listed as `1: 固定ディスク #1`) and confirm.
-4. Choose initialize (初期化), then allocate (領域確保): accept the size and start cylinder, keep
-   "transfer the system" (システム: 転送する) and run it (実行).
-5. Leave `FORMAT` (Esc, then yes) and restart. Booted from the floppy, the hard disk is C:; copy
-   files to it.
-6. Eject the floppy and reset: DOS starts from the hard disk, now A:. Without `CONFIG.SYS` and
-   `AUTOEXEC.BAT` it asks for the date and time first.
+1. [Make a blank hard-disk image](images.md#making-a-new-hard-disk) on a computer and copy it to the SD card.
+2. **Mount HDD** the new image and **Mount FDD1** an NEC MS-DOS boot floppy that has `FORMAT.EXE`. Reset.
+3. Run `FORMAT`, choose the fixed disk (固定ディスク, `1: 固定ディスク #1`) and confirm.
+4. Choose initialize (初期化), then allocate (領域確保).
+5. Accept the size and start cylinder, keep "transfer the system" (システム: 転送する) and run it (実行).
+6. Leave `FORMAT` (Esc, then yes) and restart. The floppy boots again and the hard disk is now `C:`. Copy
+   your files to it.
+7. [Eject the floppy](images.md#ejecting-an-image) and reset. DOS starts from the hard disk, which is now
+   `A:`.
 
-## CONFIG.SYS and AUTOEXEC.BAT
+DOS asks for the date and time at each start until you add an `AUTOEXEC.BAT`, such as the one below.
 
-With this configuration the hard disk is `A:` and the CD is `Q:`:
+## Recommended drivers
+
+Start with this setup. Change it only for the titles listed under [Exceptions](#exceptions).
+
+| for | use | notes |
+|---|---|---|
+| memory | `HIMEM.SYS` and `EMM386.EXE /UMB` | from NEC MS-DOS 6.2; almost all software needs `HIMEM.SYS` |
+| CD-ROM | the Oak OTI-011 driver and `MSCDEX.EXE` | the driver file is usually named `NECCDD.SYS` |
+| mouse | `QMOUSE` | some games read the mouse directly and need no driver |
+
+**Check the CD driver by the name it prints while DOS starts**, not by its file name. Different drivers share the
+same names. The one to use prints `Oak Technology Inc. OTI-011 CD-ROM device driver`.
+
+### CONFIG.SYS and AUTOEXEC.BAT
+
+Here the hard disk is `A:`, the drivers are in `A:\DOS`, and the CD becomes `Q:`. The name after `/D:` must be
+the same in both files.
 
 ```
 REM CONFIG.SYS
-DOS=HIGH
+DOS=HIGH,UMB
 DEVICE=A:\DOS\HIMEM.SYS
 DEVICE=A:\DOS\EMM386.EXE /UMB
-DEVICE=A:\DOS\NECCD.SYS /D:CD_101
+DEVICE=A:\DOS\NECCDD.SYS /D:CD_101
 LASTDRIVE=Z
 
 REM AUTOEXEC.BAT
 LH A:\DOS\MSCDEX.EXE /D:CD_101 /L:Q
 ```
 
-- **Memory:** `HIMEM.SYS` is needed by almost everything. `EMM386.EXE /UMB` (NEC MS-DOS 6.2)
-  provides EMS and upper memory. `VEM486.EXE /U` also works (plain `/U`: an address range after
-  it stops VEM486 with a general protection error); software needing EMS under it also needs
-  `VEMEMM.SYS`. NEC's `EMM.SYS` works, but `EMM386.EXE /UMB` is preferred. A DOS extender that
-  refuses to run in virtual-86 mode needs a boot with `HIMEM.SYS` only.
-- **CD-ROM:** `NECCD.SYS` with `MSCDEX.EXE` as above (the `/D:` name must match on both lines).
-  `NECCDD.SYS`, `NECCDM.SYS` and the Oak OTI-011 driver also work. `PATACD.SYS` reads files and
-  plays CD audio but rejects some direct driver calls. While a CD audio track plays, `NECCD.SYS`
-  refuses file reads (`CDR101: Not ready`), as on the real machine.
-- **Mouse:** `QMOUSE` works; some games read the mouse directly and need no driver.
+### Exceptions
+
+| setup | titles |
+|---|---|
+| `HIMEM.SYS` only | Needed by DOOM, Doom II, Theme Park, Race into Space and Golf Links 386 Pro. Also used for Alone in the Dark 3 and Warcraft. |
+| No `VEM486.EXE` | PGA Tour Golf III, SimCity 2000 DX, Strike Commander and Viper F-40 |
+| `VEM486.EXE /U` and `VEMEMM.SYS` | Genpei Kassen, Nobunaga no Yabou - Tenshouki, Policenauts, Professional Baseball 1996, Riql, Sangokushi V, Teitoku no Ketsudan III and Winning Post 2 Plus |
+
+- **`HIMEM.SYS` only**: remove the `EMM386.EXE` or `VEM486.EXE` line. With either loaded, such a title stops with
+  a message like "already running in virtual-86 mode".
+- **No `VEM486.EXE`**: these titles were tested without it. If one fails with `EMM386.EXE`, try `HIMEM.SYS` only.
+- **`VEM486.EXE` and `VEMEMM.SYS`**: use them in place of `EMM386.EXE`. The titles listed were
+  tested this way; `EMM386.EXE` has not been tried with them. Use plain `/U`: with an address range after it, VEM486 crashes.
+
+Policenauts was tested with these `CONFIG.SYS` lines, with each file's folder added:
+
+```
+DOS=HIGH,UMB
+DEVICE=VEM486.EXE /U
+DEVICE=VEMEMM.SYS
+DEVICE=NECCDD.SYS /D:CD_101
+DEVICE=AVSDRV.SYS /E
+```
+
+### Drivers to avoid
+
+| driver | problem |
+|---|---|
+| `Sony ATAPI CDROM Device Driver, Version 2.10`, usually named `NECCD.SYS` | In Policenauts, the montage after the opening song has no music. It works for other uses. |
+| `PATACD.SYS` | Reads files and plays CD audio, but rejects some programs' direct requests. |
+| NEC's `EMM.SYS` from 1989 | Flame Zapper Kotsujin runs slowly with leftover sprites, or stays black. Use `EMM386.EXE /UMB`. |
+
+What each tested title needs is in the [compatibility list](compatibility.md).
 
 ## Playing a CD title
 
-1. Convert a CUE/BIN or CloneCD set to `.pcd` ([Converting CD images](images.md#converting-cd-images));
-   an `.iso` needs no conversion.
-2. Boot DOS from the hard disk with the CD driver and `MSCDEX` loaded (above).
-3. **Mount CD-ROM** the image; mounting or ejecting a CD does not restart the machine.
-4. Start the title from its drive letter (`Q:` above).
+1. Convert a CUE/BIN or CloneCD set [to `.pcd`](images.md#converting-cd-images). An `.iso` needs no conversion.
+2. Boot DOS from the hard disk with the [CD drivers](#recommended-drivers) loaded.
+3. Choose **Mount CD-ROM** and pick the image. The machine does not restart.
+4. Start the title from the CD's drive letter, `Q:` in the setup above.
 
-The OSD's **IDE bank 1** must be `CD-ROM` (the default). CD audio has its own level on the OSD's
-Audio page.
+**IDE bank 1** must be `CD-ROM`, which is the default. If the title comes with a boot floppy, start from that
+with the CD mounted.
 
 ## Windows 95
 
-The PC-98 version of Windows 95, installed on the hard-disk image, runs with the memory lines from
-[CONFIG.SYS and AUTOEXEC.BAT](#configsys-and-autoexecbat) (`HIMEM.SYS` and `EMM386.EXE /UMB`) in
-`CONFIG.SYS`. The 640x480 and 640x400 256-colour and the 640x400 16-colour display drivers work
-(with the 640x400 256-colour one Windows shows its own display-settings message). Restart, Shut
-down, and MS-DOS mode (with `exit` back to Windows) work.
+The PC-98 version of Windows 95 runs from a hard-disk image. Its `CONFIG.SYS` needs the `HIMEM.SYS` and
+`EMM386.EXE /UMB` lines [above](#configsys-and-autoexecbat).
 
-**If `CONFIG.SYS` loads `NECCDM.SYS`**, add it to Windows' safe list, or the first access to a
-720 KB floppy hangs Windows (a real Xe10 does the same): open `C:\WINDOWS\IOS.INI`, add the line
-`NECCDM.SYS` under `[SafeList]`, and restart. The CD-ROM keeps working.
+These display drivers work: 256 colours at 640x480 or 640x400, and 16 colours at 640x400. With 256 colours at
+640x400, Windows shows a display-settings message. Restart, Shut down and MS-DOS mode work.
+
+**If `CONFIG.SYS` loads `NECCDM.SYS`**, Windows hangs the first time it reads a 720 KB floppy. The real machine
+does the same. To prevent it:
+
+1. Open `IOS.INI` in the Windows folder (`C:\WINDOWS\IOS.INI`).
+2. Add the line `NECCDM.SYS` under `[SafeList]`.
+3. Restart.

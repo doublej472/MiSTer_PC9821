@@ -35,6 +35,14 @@ module pc9821_pit #(
   reg armed[0:2];
   reg running[0:2];
   reg lsb_written[0:2];
+  // A two-byte count's first byte is held apart from the reload, and a mode-2 count written after
+  // the channel loaded waits for the terminal count with NULL COUNT set:
+  //   docs/probes/XAUTO2-XE10-IRQS.TXT:27 `X IRQS PRL lsb=512,512,512,511,512 msb=513,1040,1040,1039,1041 st=B4F4B4`
+  // 8254 datasheet mode 2: a new count written during counting is loaded at the end of the current period.
+  reg [7:0] lsb_hold[0:2];
+  reg loaded[0:2];
+  reg pend_load[0:2];
+  reg [15:0] pend_val[0:2];
   reg output_ff[0:2];
   reg [15:0] read_latch[0:2];
   reg read_latched[0:2];
@@ -73,10 +81,12 @@ module pc9821_pit #(
   wire pit_tick = !pit_diff[PHASE_W];
   wire [PHASE_W-1:0] pit_phase_n = pit_tick ? pit_diff[PHASE_W-1:0] : pit_sum[PHASE_W-1:0];
 
+  // A mode-3 count of 1 acts as 65536: MAME pit8253.cpp load_count ("determined experimentally"),
+  // NP2kai io/pit.c setsystimerevent.
   function automatic [15:0] mode3_half(input [15:0] value, input high_phase);
     reg [16:0] full_count;
     begin
-      full_count = (value == 16'd0) ? 17'h10000 : {1'b0, value};
+      full_count = (value[15:1] == 15'd0) ? 17'h10000 : {1'b0, value};
       mode3_half = full_count[16:1] + (high_phase ? {15'd0, full_count[0]} : 16'd0);
     end
   endfunction
@@ -95,9 +105,9 @@ module pc9821_pit #(
     end
   endfunction
 
-  wire [15:0] elem0 = count_element(count[0], reload[0][0], mode[0], output_ff[0]);
-  wire [15:0] elem1 = count_element(count[1], reload[1][0], mode[1], output_ff[1]);
-  wire [15:0] elem2 = count_element(count[2], reload[2][0], mode[2], output_ff[2]);
+  wire [15:0] elem0 = count_element(count[0], reload[0][0] && (reload[0][15:1] != 15'd0), mode[0], output_ff[0]);
+  wire [15:0] elem1 = count_element(count[1], reload[1][0] && (reload[1][15:1] != 15'd0), mode[1], output_ff[1]);
+  wire [15:0] elem2 = count_element(count[2], reload[2][0] && (reload[2][15:1] != 15'd0), mode[2], output_ff[2]);
   wire [15:0] elem_ri [0:2];
   assign elem_ri[0] = elem0;
   assign elem_ri[1] = elem1;
@@ -160,6 +170,10 @@ module pc9821_pit #(
         armed[ch]        <= 1'b0;
         running[ch]      <= 1'b0;
         lsb_written[ch]  <= 1'b0;
+        lsb_hold[ch]     <= 8'h00;
+        loaded[ch]       <= 1'b0;
+        pend_load[ch]    <= 1'b0;
+        pend_val[ch]     <= 16'h0;
         output_ff[ch]    <= 1'b0;
         read_latched[ch] <= 1'b0;
         read_latch[ch]   <= 16'h0;
@@ -179,6 +193,12 @@ module pc9821_pit #(
         for (ch = 0; ch < 3; ch = ch + 1) begin
           if (running[ch]) begin
             count[ch] <= pit_tick_next(count[ch], reload[ch], mode[ch], output_ff[ch]);
+            if (pend_load[ch] && (mode[ch] == 3'd2) && (count[ch] == 16'd1)) begin
+              count[ch]      <= pend_val[ch];
+              reload[ch]     <= pend_val[ch];
+              pend_load[ch]  <= 1'b0;
+              null_count[ch] <= 1'b0;
+            end
             case (mode[ch])
               // Mode 0 keeps counting through the terminal count: QEMU hw/timer/i8254-pc98.c:97 and NP2kai.
               3'd0, 3'd1: begin
@@ -267,6 +287,8 @@ module pc9821_pit #(
               arm_clear[ch] = 1'b1;
               bcd[ch] <= din[0];
               lsb_written[ch] <= 1'b0;
+              loaded[ch]      <= 1'b0;
+              pend_load[ch]   <= 1'b0;
               // Mode-set clears the byte phase and latch state: NP2kai pit_setflag io/pit.c:246-249.
               // QEMU hw/timer/i8254.c pit_ioport_write keeps count_latched.
               read_hi[ch] <= 1'b0;
@@ -288,30 +310,42 @@ module pc9821_pit #(
             //   docs/probes/XE10Y-XE10-K3M.TXT:36 `case=M12F0_01 st0=20 irr0=0 out_art=33`
             // QEMU hw/timer/i8254.c `pit_load_count(s, val << 8)`; NP2kai io/pit.c `pitch->value = value << 8`.
             2'd1: begin
-              reload[ch] <= {8'h00, din};
               write_load  = 1'b1;
               write_val   = {8'h00, din};
             end
             2'd2: begin
-              reload[ch] <= {din, 8'h00};
               write_load  = 1'b1;
               write_val   = {din, 8'h00};
             end
             2'd3: begin
               if (!lsb_written[ch]) begin
-                reload[ch][7:0] <= din;
+                lsb_hold[ch]    <= din;
                 lsb_written[ch] <= 1'b1;
               end else begin
-                reload[ch][15:8] <= din;
                 lsb_written[ch]  <= 1'b0;
                 write_load        = 1'b1;
-                write_val         = {din, reload[ch][7:0]};
+                write_val         = {din, lsb_hold[ch]};
               end
             end
             default: ;
           endcase
 
-          if (write_load) begin
+          // Channel 0 in modes 1/5 never takes a count: NULL stays 1, OUT high, the old count runs on:
+          //   docs/probes/XAUTO2-XE10-IRQS.TXT:31 `X IRQS PMODE m=1 c=6B54,6846,6207,589E st=F2F2F2F2`
+          //   docs/probes/XAUTO2-XE10-IRQS.TXT:35 `X IRQS PMODE m=5 c=6B3D,682C,61EE,5889 st=FAFAFAFA`
+          // 8254 datasheet: modes 1/5 load on a GATE rising edge; MAME pc9801.cpp never drives a GATE.
+          // Channels 1/2 have no capture; they keep NP2kai's load at the write (no gate).
+          if (write_load && (ch == 0) && ((mode[ch] == 3'd1) || (mode[ch] == 3'd5)))
+            write_load = 1'b0;
+
+          if (write_load && (mode[ch] == 3'd2) && running[ch] && loaded[ch]) begin
+            pend_load[ch]  <= 1'b1;
+            pend_val[ch]   <= write_val;
+            null_count[ch] <= 1'b1;
+          end else if (write_load) begin
+            reload[ch] <= write_val;
+            loaded[ch] <= 1'b1;
+            pend_load[ch] <= 1'b0;
             running[ch] <= 1'b1;
             arm_load[ch] = 1'b1;
             // NP2kai pit_setcount, io/pit.c:285-307.
