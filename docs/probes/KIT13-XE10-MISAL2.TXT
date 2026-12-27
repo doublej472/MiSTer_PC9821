@@ -1,0 +1,494 @@
+XE10T v1 sha=8e9d77759f29b78c crc=B8EA6C6C imgcrc=B8EA6C6C size=45556 build=gas-xe10w args= /MISAL2 /O MISAL2.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0032 cr0=00000032 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=02000000 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=96FE
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6146 pit=49167
+P CAL PITWIN i=1 art=6145 pit=49161
+P CAL PITWIN i=2 art=6145 pit=49155
+P CAL PITWIN i=3 art=6145 pit=49158
+P CAL PITWIN i=4 art=6144 pit=49157
+P CAL PITWIN i=5 art=6145 pit=49161
+P CAL PITWIN i=6 art=6145 pit=49157
+P CAL PITWIN i=7 art=6145 pit=49157
+P CAL PITEDGE edges=19 art=155650 vmax=65535 vmin=0
+P CAL VSYNC edges=60 art=326700 pit=2597905 tsc=-
+I CAL pit_mod=65536 ratio_x1000=7999 vsync_x10=54450 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=21E6
+BEGIN:MISAL2
+STATE MISAL2 egc=off grcg=off a6=0 q07=00 q04=00 q0A=00
+STATE MISAL2 as_found bda054C=4F bda054D=50 bufparas=4000
+R MISAL2 RLWH_0 unit=w n=4096 nop=0 rep=5 art=74/74/81 pit=578/578/638 ctl_art=38/39/40 ctl_pit=289/289/298 shell=C56A bshell=C56A if1=75
+R MISAL2 RLWH_1 unit=w n=4096 nop=0 rep=5 art=74/75/79 pit=578/578/616 ctl_art=38/39/39 ctl_pit=288/289/293 shell=81B9 bshell=81B9 if1=75
+R MISAL2 RLWH_3 unit=w n=4096 nop=0 rep=5 art=112/112/117 pit=880/882/916 ctl_art=38/39/39 ctl_pit=289/290/295 shell=9EFE bshell=9EFE if1=112
+R MISAL2 RLWH_15 unit=w n=4096 nop=0 rep=5 art=112/112/115 pit=880/881/909 ctl_art=38/39/39 ctl_pit=288/289/293 shell=DD6C bshell=DD6C if1=112
+R MISAL2 RLWM_0 unit=w n=4000 nop=0 rep=5 art=402/405/405 pit=3191/3215/3216 ctl_art=25/25/26 ctl_pit=187/188/189 shell=452B bshell=452B if1=405
+R MISAL2 RLWM_1 unit=w n=4000 nop=0 rep=5 art=404/406/406 pit=3215/3216/3222 ctl_art=25/25/26 ctl_pit=186/189/190 shell=0AE8 bshell=0AE8 if1=406
+R MISAL2 RLWM_3 unit=w n=4000 nop=0 rep=5 art=528/529/530 pit=4205/4206/4211 ctl_art=25/25/27 ctl_pit=187/189/192 shell=4082 bshell=4082 if1=529
+R MISAL2 RLWM_15 unit=w n=4000 nop=0 rep=5 art=405/405/406 pit=3220/3220/3225 ctl_art=25/26/26 ctl_pit=189/189/191 shell=EDDF bshell=EDDF if1=406
+R MISAL2 RLDH_0 unit=d n=4096 nop=0 rep=5 art=76/77/82 pit=591/593/642 ctl_art=38/38/38 ctl_pit=288/289/295 shell=C56A bshell=C56A if1=76
+R MISAL2 RLDH_1 unit=d n=4096 nop=0 rep=5 art=114/114/118 pit=892/895/928 ctl_art=38/39/39 ctl_pit=289/289/296 shell=81B9 bshell=81B9 if1=113
+R MISAL2 RLDH_2 unit=d n=4096 nop=0 rep=5 art=114/114/119 pit=893/895/940 ctl_art=38/38/39 ctl_pit=289/290/293 shell=194D bshell=194D if1=114
+R MISAL2 RLDH_13 unit=d n=4096 nop=0 rep=5 art=113/114/118 pit=892/895/922 ctl_art=38/39/39 ctl_pit=289/291/294 shell=C22B bshell=C22B if1=114
+R MISAL2 RLDM_0 unit=d n=4000 nop=0 rep=5 art=402/405/406 pit=3192/3214/3215 ctl_art=25/27/27 ctl_pit=189/190/190 shell=452B bshell=452B if1=406
+R MISAL2 RLDM_1 unit=d n=4000 nop=0 rep=5 art=533/534/534 pit=4240/4243/4244 ctl_art=25/26/27 ctl_pit=188/190/193 shell=0AE8 bshell=0AE8 if1=534
+R MISAL2 RLDM_13 unit=d n=4000 nop=0 rep=5 art=405/406/406 pit=3218/3220/3223 ctl_art=25/26/27 ctl_pit=189/190/192 shell=A7B5 bshell=A7B5 if1=405
+R MISAL2 RLBH_0 unit=b n=4096 nop=0 rep=5 art=74/75/81 pit=578/578/633 ctl_art=38/39/39 ctl_pit=288/289/297 shell=C56A bshell=C56A if1=74
+R MISAL2 RSWH_0 unit=w n=4096 nop=0 rep=5 art=130/131/132 pit=1026/1028/1037 ctl_art=38/39/39 ctl_pit=288/290/293 shell=C56A bshell=C56A if1=131
+R MISAL2 RSWH_0 unit=w n=4096 nop=2 rep=5 art=130/131/131 pit=1027/1028/1035 ctl_art=63/63/64 ctl_pit=490/490/494 shell=9A0C bshell=9A0C if1=131
+R MISAL2 RSWH_0 unit=w n=4096 nop=4 rep=5 art=130/131/133 pit=1027/1028/1048 ctl_art=88/89/89 ctl_pit=691/691/697 shell=07B3 bshell=07B3 if1=131
+R MISAL2 RSWH_0 unit=w n=4096 nop=8 rep=5 art=168/169/170 pit=1334/1334/1346 ctl_art=138/138/140 ctl_pit=1094/1095/1100 shell=9D6D bshell=9D6D if1=168
+R MISAL2 RSWH_0 unit=w n=4096 nop=16 rep=5 art=264/266/267 pit=2102/2103/2112 ctl_art=239/239/240 ctl_pit=1899/1902/1907 shell=CAD2 bshell=CAD2 if1=265
+R MISAL2 RSWH_0 unit=w n=4096 nop=32 rep=5 art=466/466/468 pit=3712/3712/3729 ctl_art=440/441/443 ctl_pit=3510/3511/3521 shell=9065 bshell=9065 if1=467
+R MISAL2 RSWH_1 unit=w n=4096 nop=0 rep=5 art=130/131/132 pit=1026/1027/1035 ctl_art=38/38/39 ctl_pit=289/290/294 shell=81B9 bshell=81B9 if1=131
+R MISAL2 RSWH_1 unit=w n=4096 nop=2 rep=5 art=130/131/131 pit=1026/1027/1036 ctl_art=63/64/65 ctl_pit=490/490/497 shell=4542 bshell=4542 if1=130
+R MISAL2 RSWH_1 unit=w n=4096 nop=4 rep=5 art=130/130/133 pit=1025/1027/1044 ctl_art=88/89/90 ctl_pit=691/692/698 shell=02DD bshell=02DD if1=131
+R MISAL2 RSWH_1 unit=w n=4096 nop=8 rep=5 art=169/169/170 pit=1333/1337/1345 ctl_art=138/139/140 ctl_pit=1094/1095/1101 shell=CD3A bshell=CD3A if1=169
+R MISAL2 RSWH_1 unit=w n=4096 nop=16 rep=5 art=265/265/268 pit=2102/2103/2120 ctl_art=239/240/242 ctl_pit=1899/1903/1912 shell=C7FA bshell=C7FA if1=265
+R MISAL2 RSWH_1 unit=w n=4096 nop=32 rep=5 art=466/466/468 pit=3712/3714/3726 ctl_art=440/441/442 ctl_pit=3510/3511/3521 shell=A28D bshell=A28D if1=467
+R MISAL2 RSWH_3 unit=w n=4096 nop=0 rep=5 art=251/251/253 pit=1995/1996/2005 ctl_art=38/39/40 ctl_pit=289/289/295 shell=9EFE bshell=9EFE if1=252
+R MISAL2 RSWH_3 unit=w n=4096 nop=2 rep=5 art=251/252/253 pit=1994/1997/2004 ctl_art=63/64/64 ctl_pit=490/490/496 shell=4DCC bshell=4DCC if1=252
+R MISAL2 RSWH_3 unit=w n=4096 nop=4 rep=5 art=251/251/253 pit=1995/1996/2009 ctl_art=88/89/89 ctl_pit=691/693/696 shell=B664 bshell=B664 if1=251
+R MISAL2 RSWH_3 unit=w n=4096 nop=8 rep=5 art=252/252/253 pit=1994/1997/2008 ctl_art=138/139/140 ctl_pit=1094/1094/1099 shell=946D bshell=946D if1=251
+R MISAL2 RSWH_3 unit=w n=4096 nop=16 rep=5 art=313/314/316 pit=2491/2493/2505 ctl_art=239/240/241 ctl_pit=1899/1900/1905 shell=86D6 bshell=86D6 if1=313
+R MISAL2 RSWH_3 unit=w n=4096 nop=32 rep=5 art=507/508/509 pit=4043/4045/4063 ctl_art=440/441/442 ctl_pit=3510/3511/3521 shell=34E9 bshell=34E9 if1=508
+R MISAL2 RSWH_15 unit=w n=4096 nop=0 rep=5 art=257/257/258 pit=2041/2043/2050 ctl_art=38/39/39 ctl_pit=289/291/293 shell=DD6C bshell=DD6C if1=257
+R MISAL2 RSWH_15 unit=w n=4096 nop=2 rep=5 art=257/258/259 pit=2042/2044/2049 ctl_art=63/63/64 ctl_pit=490/493/496 shell=7EE8 bshell=7EE8 if1=258
+R MISAL2 RSWH_15 unit=w n=4096 nop=4 rep=5 art=257/257/259 pit=2041/2042/2056 ctl_art=88/88/89 ctl_pit=691/692/699 shell=3D91 bshell=3D91 if1=258
+R MISAL2 RSWH_15 unit=w n=4096 nop=8 rep=5 art=257/257/259 pit=2040/2044/2053 ctl_art=139/139/140 ctl_pit=1094/1096/1102 shell=53BE bshell=53BE if1=258
+R MISAL2 RSWH_15 unit=w n=4096 nop=16 rep=5 art=313/314/315 pit=2492/2493/2504 ctl_art=239/239/241 ctl_pit=1899/1903/1905 shell=101F bshell=101F if1=314
+R MISAL2 RSWH_15 unit=w n=4096 nop=32 rep=5 art=507/508/509 pit=4042/4045/4061 ctl_art=441/441/442 ctl_pit=3510/3511/3521 shell=71D2 bshell=71D2 if1=508
+R MISAL2 RSWM_0 unit=w n=4000 nop=0 rep=5 art=124/124/125 pit=975/976/981 ctl_art=25/25/26 ctl_pit=183/184/189 shell=452B bshell=452B if1=124
+R MISAL2 RSWM_0 unit=w n=4000 nop=2 rep=5 art=124/125/125 pit=976/977/982 ctl_art=49/50/51 ctl_pit=380/381/384 shell=B492 bshell=B492 if1=125
+R MISAL2 RSWM_0 unit=w n=4000 nop=4 rep=5 art=123/125/125 pit=975/977/983 ctl_art=74/75/75 ctl_pit=577/577/581 shell=4A7B bshell=4A7B if1=125
+R MISAL2 RSWM_0 unit=w n=4000 nop=8 rep=5 art=152/153/154 pit=1202/1202/1212 ctl_art=123/124/124 ctl_pit=970/970/975 shell=8318 bshell=8318 if1=153
+R MISAL2 RSWM_0 unit=w n=4000 nop=16 rep=5 art=246/247/248 pit=1955/1956/1969 ctl_art=221/222/222 ctl_pit=1757/1757/1762 shell=6D2E bshell=6D2E if1=247
+R MISAL2 RSWM_0 unit=w n=4000 nop=32 rep=5 art=442/443/445 pit=3527/3528/3544 ctl_art=418/418/420 ctl_pit=3330/3330/3336 shell=6B28 bshell=6B28 if1=444
+R MISAL2 RSWM_1 unit=w n=4000 nop=0 rep=5 art=124/125/125 pit=975/976/984 ctl_art=25/26/26 ctl_pit=184/186/188 shell=0AE8 bshell=0AE8 if1=125
+R MISAL2 RSWM_1 unit=w n=4000 nop=2 rep=5 art=124/125/125 pit=976/977/985 ctl_art=49/50/50 ctl_pit=380/382/386 shell=DC9E bshell=DC9E if1=124
+R MISAL2 RSWM_1 unit=w n=4000 nop=4 rep=5 art=124/124/125 pit=975/976/982 ctl_art=74/74/75 ctl_pit=577/577/581 shell=2D35 bshell=2D35 if1=124
+R MISAL2 RSWM_1 unit=w n=4000 nop=8 rep=5 art=152/153/154 pit=1201/1202/1214 ctl_art=123/124/124 ctl_pit=970/972/975 shell=1C2F bshell=1C2F if1=153
+R MISAL2 RSWM_1 unit=w n=4000 nop=16 rep=5 art=246/247/248 pit=1956/1957/1968 ctl_art=222/222/223 ctl_pit=1757/1758/1762 shell=4F97 bshell=4F97 if1=247
+R MISAL2 RSWM_1 unit=w n=4000 nop=32 rep=5 art=442/443/445 pit=3527/3527/3542 ctl_art=418/418/419 ctl_pit=3330/3330/3337 shell=8B0A bshell=8B0A if1=443
+R MISAL2 RSWM_15 unit=w n=4000 nop=0 rep=5 art=246/246/247 pit=1951/1953/1962 ctl_art=25/25/26 ctl_pit=184/184/193 shell=EDDF bshell=EDDF if1=247
+R MISAL2 RSWM_15 unit=w n=4000 nop=2 rep=5 art=246/247/247 pit=1951/1953/1959 ctl_art=49/50/50 ctl_pit=380/380/384 shell=DD45 bshell=DD45 if1=247
+R MISAL2 RSWM_15 unit=w n=4000 nop=4 rep=5 art=246/246/247 pit=1950/1953/1960 ctl_art=74/75/76 ctl_pit=577/579/583 shell=71E0 bshell=71E0 if1=246
+R MISAL2 RSWM_15 unit=w n=4000 nop=8 rep=5 art=246/247/247 pit=1951/1951/1961 ctl_art=123/124/124 ctl_pit=970/973/974 shell=2363 bshell=2363 if1=246
+R MISAL2 RSWM_15 unit=w n=4000 nop=16 rep=5 art=293/293/296 pit=2332/2333/2346 ctl_art=221/222/223 ctl_pit=1759/1759/1765 shell=D43E bshell=D43E if1=294
+R MISAL2 RSWM_15 unit=w n=4000 nop=32 rep=5 art=488/488/490 pit=3885/3886/3904 ctl_art=418/418/419 ctl_pit=3330/3330/3337 shell=3A75 bshell=3A75 if1=488
+R MISAL2 RSDH_0 unit=d n=4096 nop=0 rep=5 art=130/131/132 pit=1027/1027/1034 ctl_art=38/39/39 ctl_pit=288/289/295 shell=C56A bshell=C56A if1=131
+R MISAL2 RSDH_0 unit=d n=4096 nop=2 rep=5 art=130/131/132 pit=1026/1026/1036 ctl_art=63/63/65 ctl_pit=491/492/498 shell=9A0C bshell=9A0C if1=131
+R MISAL2 RSDH_0 unit=d n=4096 nop=4 rep=5 art=132/132/134 pit=1039/1041/1051 ctl_art=88/89/90 ctl_pit=691/691/698 shell=07B3 bshell=07B3 if1=132
+R MISAL2 RSDH_0 unit=d n=4096 nop=8 rep=5 art=180/181/182 pit=1430/1430/1438 ctl_art=139/139/140 ctl_pit=1094/1094/1101 shell=9D6D bshell=9D6D if1=180
+R MISAL2 RSDH_0 unit=d n=4096 nop=16 rep=5 art=277/278/279 pit=2204/2204/2217 ctl_art=239/240/241 ctl_pit=1899/1900/1910 shell=CAD2 bshell=CAD2 if1=277
+R MISAL2 RSDH_0 unit=d n=4096 nop=32 rep=5 art=478/479/480 pit=3813/3814/3831 ctl_art=441/441/442 ctl_pit=3510/3513/3521 shell=9065 bshell=9065 if1=478
+R MISAL2 RSDH_1 unit=d n=4096 nop=0 rep=5 art=251/252/253 pit=1994/1997/2002 ctl_art=38/38/39 ctl_pit=289/289/293 shell=81B9 bshell=81B9 if1=252
+R MISAL2 RSDH_1 unit=d n=4096 nop=2 rep=5 art=251/251/252 pit=1995/1997/2002 ctl_art=63/64/64 ctl_pit=490/492/495 shell=4542 bshell=4542 if1=251
+R MISAL2 RSDH_1 unit=d n=4096 nop=4 rep=5 art=251/252/253 pit=1995/1996/2006 ctl_art=88/89/89 ctl_pit=691/692/696 shell=02DD bshell=02DD if1=251
+R MISAL2 RSDH_1 unit=d n=4096 nop=8 rep=5 art=251/252/253 pit=1994/1997/2007 ctl_art=138/139/139 ctl_pit=1094/1095/1099 shell=CD3A bshell=CD3A if1=251
+R MISAL2 RSDH_1 unit=d n=4096 nop=16 rep=5 art=325/325/326 pit=2581/2583/2595 ctl_art=239/239/240 ctl_pit=1899/1900/1908 shell=C7FA bshell=C7FA if1=326
+R MISAL2 RSDH_1 unit=d n=4096 nop=32 rep=5 art=520/520/522 pit=4146/4148/4161 ctl_art=441/441/442 ctl_pit=3510/3511/3518 shell=A28D bshell=A28D if1=520
+R MISAL2 RSDH_2 unit=d n=4096 nop=0 rep=5 art=251/252/252 pit=1995/1996/2002 ctl_art=38/39/39 ctl_pit=288/290/293 shell=194D bshell=194D if1=251
+R MISAL2 RSDH_2 unit=d n=4096 nop=2 rep=5 art=251/251/253 pit=1995/1997/2002 ctl_art=63/64/64 ctl_pit=490/490/497 shell=498B bshell=498B if1=252
+R MISAL2 RSDH_2 unit=d n=4096 nop=4 rep=5 art=252/252/253 pit=1996/1997/2005 ctl_art=88/89/89 ctl_pit=691/693/696 shell=6428 bshell=6428 if1=252
+R MISAL2 RSDH_2 unit=d n=4096 nop=8 rep=5 art=252/252/253 pit=1995/1997/2004 ctl_art=138/139/140 ctl_pit=1094/1094/1102 shell=30D6 bshell=30D6 if1=251
+R MISAL2 RSDH_2 unit=d n=4096 nop=16 rep=5 art=324/325/326 pit=2581/2583/2595 ctl_art=240/240/241 ctl_pit=1899/1900/1906 shell=A640 bshell=A640 if1=325
+R MISAL2 RSDH_2 unit=d n=4096 nop=32 rep=5 art=520/520/523 pit=4145/4145/4161 ctl_art=440/441/443 ctl_pit=3510/3512/3519 shell=7FDB bshell=7FDB if1=520
+R MISAL2 RSDH_13 unit=d n=4096 nop=0 rep=5 art=257/258/258 pit=2042/2044/2050 ctl_art=38/39/39 ctl_pit=289/290/293 shell=C22B bshell=C22B if1=257
+R MISAL2 RSDH_13 unit=d n=4096 nop=2 rep=5 art=257/258/258 pit=2040/2043/2050 ctl_art=63/64/64 ctl_pit=490/492/496 shell=7666 bshell=7666 if1=258
+R MISAL2 RSDH_13 unit=d n=4096 nop=4 rep=5 art=258/258/259 pit=2042/2043/2059 ctl_art=88/89/90 ctl_pit=691/694/700 shell=8928 bshell=8928 if1=258
+R MISAL2 RSDH_13 unit=d n=4096 nop=8 rep=5 art=257/258/259 pit=2041/2043/2055 ctl_art=138/139/140 ctl_pit=1094/1096/1099 shell=0AE9 bshell=0AE9 if1=258
+R MISAL2 RSDH_13 unit=d n=4096 nop=16 rep=5 art=326/326/328 pit=2585/2586/2602 ctl_art=239/239/241 ctl_pit=1899/1900/1906 shell=5133 bshell=5133 if1=325
+R MISAL2 RSDH_13 unit=d n=4096 nop=32 rep=5 art=520/521/522 pit=4144/4147/4163 ctl_art=441/441/442 ctl_pit=3510/3511/3521 shell=E7B6 bshell=E7B6 if1=521
+R MISAL2 RSDM_0 unit=d n=4000 nop=0 rep=5 art=124/125/125 pit=975/976/984 ctl_art=25/26/26 ctl_pit=184/184/190 shell=452B bshell=452B if1=124
+R MISAL2 RSDM_0 unit=d n=4000 nop=2 rep=5 art=124/125/126 pit=976/976/983 ctl_art=49/50/51 ctl_pit=380/383/386 shell=B492 bshell=B492 if1=124
+R MISAL2 RSDM_0 unit=d n=4000 nop=4 rep=5 art=123/124/125 pit=975/976/982 ctl_art=74/74/75 ctl_pit=577/577/581 shell=4A7B bshell=4A7B if1=125
+R MISAL2 RSDM_0 unit=d n=4000 nop=8 rep=5 art=164/165/166 pit=1301/1301/1311 ctl_art=123/123/124 ctl_pit=971/974/975 shell=8318 bshell=8318 if1=165
+R MISAL2 RSDM_0 unit=d n=4000 nop=16 rep=5 art=258/259/260 pit=2052/2054/2065 ctl_art=221/222/222 ctl_pit=1757/1757/1762 shell=6D2E bshell=6D2E if1=259
+R MISAL2 RSDM_0 unit=d n=4000 nop=32 rep=5 art=455/455/457 pit=3625/3626/3636 ctl_art=418/418/420 ctl_pit=3330/3330/3337 shell=6B28 bshell=6B28 if1=456
+R MISAL2 RSDM_13 unit=d n=4000 nop=0 rep=5 art=246/246/247 pit=1950/1953/1959 ctl_art=25/25/26 ctl_pit=183/184/187 shell=A7B5 bshell=A7B5 if1=246
+R MISAL2 RSDM_13 unit=d n=4000 nop=2 rep=5 art=246/246/247 pit=1952/1952/1957 ctl_art=49/50/51 ctl_pit=381/381/386 shell=DD00 bshell=DD00 if1=247
+R MISAL2 RSDM_13 unit=d n=4000 nop=4 rep=5 art=246/247/247 pit=1951/1952/1956 ctl_art=74/74/75 ctl_pit=577/577/581 shell=6EA7 bshell=6EA7 if1=246
+R MISAL2 RSDM_13 unit=d n=4000 nop=8 rep=5 art=246/247/247 pit=1951/1954/1963 ctl_art=123/124/124 ctl_pit=971/971/975 shell=97DA bshell=97DA if1=246
+R MISAL2 RSDM_13 unit=d n=4000 nop=16 rep=5 art=306/307/308 pit=2433/2435/2443 ctl_art=221/222/223 ctl_pit=1757/1758/1764 shell=E7DD bshell=E7DD if1=306
+R MISAL2 RSDM_13 unit=d n=4000 nop=32 rep=5 art=494/495/497 pit=3943/3944/3964 ctl_art=418/419/420 ctl_pit=3330/3330/3340 shell=07BC bshell=07BC if1=495
+R MISAL2 RSBH_0 unit=b n=4096 nop=0 rep=5 art=130/131/131 pit=1026/1028/1035 ctl_art=38/39/39 ctl_pit=288/289/293 shell=C56A bshell=C56A if1=131
+R MISAL2 RSBH_0 unit=b n=4096 nop=2 rep=5 art=130/131/131 pit=1026/1029/1032 ctl_art=63/64/64 ctl_pit=490/492/495 shell=9A0C bshell=9A0C if1=130
+R MISAL2 RSBH_0 unit=b n=4096 nop=4 rep=5 art=130/131/132 pit=1026/1029/1039 ctl_art=88/89/90 ctl_pit=691/691/699 shell=07B3 bshell=07B3 if1=130
+R MISAL2 RSBH_0 unit=b n=4096 nop=8 rep=5 art=168/169/170 pit=1333/1334/1343 ctl_art=138/139/140 ctl_pit=1094/1095/1102 shell=9D6D bshell=9D6D if1=170
+R MISAL2 RSBH_0 unit=b n=4096 nop=16 rep=5 art=265/266/267 pit=2102/2104/2114 ctl_art=239/240/240 ctl_pit=1899/1901/1905 shell=CAD2 bshell=CAD2 if1=285
+R MISAL2 RSBH_0 unit=b n=4096 nop=32 rep=5 art=466/466/468 pit=3712/3712/3728 ctl_art=441/441/442 ctl_pit=3510/3512/3522 shell=9065 bshell=9065 if1=467
+R MISAL2 RMSW_0 unit=w n=2048 nop=0 rep=5 art=65/66/118 pit=506/506/921 ctl_art=4/5/5 ctl_pit=14/15/17 shell=B7F1 bshell=B7F1 if1=64
+R MISAL2 RMSW_1 unit=w n=2048 nop=0 rep=5 art=96/96/122 pit=750/752/955 ctl_art=4/4/5 ctl_pit=14/15/17 shell=A297 bshell=A297 if1=96
+R MISAL2 RMSW_3 unit=w n=2048 nop=0 rep=5 art=96/97/122 pit=750/754/967 ctl_art=4/4/5 ctl_pit=14/14/20 shell=885B bshell=885B if1=95
+R MISAL2 RMSS_1 unit=w n=2048 nop=0 rep=5 art=66/66/90 pit=511/513/709 ctl_art=4/4/5 ctl_pit=15/16/18 shell=6364 bshell=6364 if1=64
+R MISAL2 RMSS_3 unit=w n=2048 nop=0 rep=5 art=66/66/116 pit=511/511/905 ctl_art=4/4/5 ctl_pit=18/18/19 shell=9289 bshell=9289 if1=65
+R MISAL2 RMSD_0 unit=d n=1024 nop=0 rep=5 art=34/35/63 pit=262/263/480 ctl_art=4/4/4 ctl_pit=14/15/17 shell=2BC7 bshell=2BC7 if1=34
+R MISAL2 RMSD_1 unit=d n=1024 nop=0 rep=5 art=65/65/94 pit=507/508/734 ctl_art=4/4/5 ctl_pit=14/16/19 shell=3EA1 bshell=3EA1 if1=65
+R MISAL2 RMSD_2 unit=d n=1024 nop=0 rep=5 art=65/66/100 pit=508/508/792 ctl_art=4/4/5 ctl_pit=14/15/17 shell=010B bshell=010B if1=66
+R MISAL2 IOIW_0 unit=io n=1024 nop=0 rep=5 art=254/255/255 pit=2020/2022/2024 ctl_art=5/6/7 ctl_pit=30/30/37 shell=A602 bshell=A602 if1=254
+R MISAL2 IOIW_1 unit=io n=1024 nop=0 rep=5 art=464/464/465 pit=3695/3696/3698 ctl_art=6/6/7 ctl_pit=30/31/33 shell=93B1 bshell=93B1 if1=464
+R MISAL2 IOIW_2 unit=io n=1024 nop=0 rep=5 art=254/255/256 pit=2021/2022/2023 ctl_art=6/6/7 ctl_pit=30/32/33 shell=CD64 bshell=CD64 if1=255
+R MISAL2 IOIW_3 unit=io n=1024 nop=0 rep=5 art=484/484/484 pit=3855/3855/3859 ctl_art=6/6/7 ctl_pit=30/32/34 shell=F8D7 bshell=F8D7 if1=485
+R MISAL2 IOIB_3 unit=io n=1024 nop=0 rep=5 art=525/526/527 pit=4188/4188/4193 ctl_art=5/6/7 ctl_pit=30/30/32 shell=F8D7 bshell=F8D7 if1=526
+R MISAL2 IOOW_4 unit=io n=1024 nop=0 rep=5 art=106/106/107 pit=829/829/833 ctl_art=5/6/7 ctl_pit=30/30/33 shell=87C7 bshell=87C7 if1=106
+R MISAL2 IOOW_5 unit=io n=1024 nop=0 rep=5 art=106/106/106 pit=829/830/835 ctl_art=6/6/7 ctl_pit=30/31/34 shell=B274 bshell=B274 if1=106
+R MISAL2 IOOW_3 unit=io n=1024 nop=0 rep=5 art=163/164/164 pit=1292/1293/1295 ctl_art=6/6/6 ctl_pit=30/32/33 shell=0FDE bshell=0FDE if1=163
+R MISAL2 IOOB_3 unit=io n=1024 nop=0 rep=5 art=224/224/225 pit=1776/1777/1780 ctl_art=5/6/7 ctl_pit=30/30/31 shell=0FDE bshell=0FDE if1=224
+P MISAL2 RASTER_O frames=8 art=43559 hi=792 to=0
+STATE MISAL2 grcg=00 gvram reads phase=_O
+R MISAL2 GRW_0_O unit=w n=512 nop=0 rep=5 art=104/105/106 pit=818/821/831 ctl_art=6/6/7 ctl_pit=31/33/38 shell=BDFC bshell=BDFC if1=104
+R MISAL2 GRW_1_O unit=w n=512 nop=0 rep=5 art=136/137/138 pit=1069/1075/1083 ctl_art=6/7/7 ctl_pit=32/33/38 shell=EFCC bshell=EFCC if1=135
+R MISAL2 GRW_3_O unit=w n=512 nop=0 rep=5 art=201/202/202 pit=1594/1598/1602 ctl_art=6/6/7 ctl_pit=31/32/37 shell=A5A6 bshell=A5A6 if1=202
+R MISAL2 GRD_0_O unit=d n=512 nop=0 rep=5 art=136/136/138 pit=1069/1074/1080 ctl_art=6/6/7 ctl_pit=31/33/38 shell=BDFC bshell=BDFC if1=136
+R MISAL2 GRD_1_O unit=d n=512 nop=0 rep=5 art=232/233/234 pit=1839/1844/1852 ctl_art=6/7/7 ctl_pit=31/32/39 shell=EFCC bshell=EFCC if1=233
+R MISAL2 GRD_2_O unit=d n=512 nop=0 rep=5 art=201/202/203 pit=1593/1597/1604 ctl_art=6/6/7 ctl_pit=31/31/37 shell=8093 bshell=8093 if1=202
+R MISAL2 GRB_0_O unit=b n=512 nop=0 rep=5 art=104/105/105 pit=814/822/829 ctl_art=6/6/7 ctl_pit=31/33/36 shell=BDFC bshell=BDFC if1=104
+R MISAL2 GLSW_0_O unit=w n=512 nop=0 rep=5 art=99/100/101 pit=778/786/792 ctl_art=3/4/4 ctl_pit=9/9/12 shell=D39C bshell=D39C if1=99
+R MISAL2 GLSW_1_O unit=w n=512 nop=0 rep=5 art=165/167/167 pit=1302/1310/1313 ctl_art=3/4/4 ctl_pit=9/10/13 shell=020C bshell=020C if1=167
+R MISAL2 GLSD_0_O unit=d n=256 nop=0 rep=5 art=67/67/70 pit=519/519/532 ctl_art=3/3/4 ctl_pit=9/10/12 shell=BE20 bshell=BE20 if1=68
+R MISAL2 GLSD_1_O unit=d n=256 nop=0 rep=5 art=117/118/119 pit=917/927/933 ctl_art=3/3/4 ctl_pit=9/11/12 shell=3DA6 bshell=3DA6 if1=118
+R MISAL2 GMVR_0_O unit=w n=512 nop=0 rep=5 art=125/125/126 pit=977/982/989 ctl_art=3/4/4 ctl_pit=9/12/12 shell=8414 bshell=8414 if1=125
+R MISAL2 GMVR_1_O unit=w n=512 nop=0 rep=5 art=188/189/190 pit=1490/1494/1498 ctl_art=3/3/4 ctl_pit=9/10/13 shell=9F87 bshell=9F87 if1=188
+R MISAL2 GMVV_0_O unit=w n=512 nop=0 rep=5 art=129/131/131 pit=1020/1025/1032 ctl_art=3/3/4 ctl_pit=9/9/12 shell=AB9F bshell=AB9F if1=129
+R MISAL2 GMVV_1_O unit=w n=512 nop=0 rep=5 art=215/216/216 pit=1703/1705/1707 ctl_art=3/3/4 ctl_pit=10/11/16 shell=B29F bshell=B29F if1=217
+R MISAL2 TCRW_0_O unit=w n=512 nop=0 rep=5 art=112/113/114 pit=880/888/892 ctl_art=6/7/7 ctl_pit=31/33/38 shell=BDFC bshell=BDFC if1=113
+R MISAL2 TCRW_1_O unit=w n=512 nop=0 rep=5 art=153/154/154 pit=1206/1212/1219 ctl_art=5/6/7 ctl_pit=31/32/37 shell=EFCC bshell=EFCC if1=154
+R MISAL2 TCRW_3_O unit=w n=512 nop=0 rep=5 art=217/218/218 pit=1719/1722/1727 ctl_art=5/6/7 ctl_pit=31/32/35 shell=A5A6 bshell=A5A6 if1=218
+R MISAL2 TCRB_0_O unit=b n=512 nop=0 rep=5 art=112/113/114 pit=882/889/894 ctl_art=5/7/7 ctl_pit=31/33/34 shell=BDFC bshell=BDFC if1=112
+R MISAL2 BLSS_0_O unit=row n=50 nop=0 rep=5 art=80/82/83 pit=629/640/644 ctl_art=3/4/5 ctl_pit=13/15/20 shell=203C bshell=203C if1=87
+R MISAL2 BLSS_1_O unit=row n=50 nop=0 rep=5 art=158/160/160 pit=1249/1256/1261 ctl_art=3/4/4 ctl_pit=13/13/19 shell=AE9B bshell=AE9B if1=160
+R MISAL2 BLSS_9_O unit=row n=50 nop=0 rep=5 art=158/160/161 pit=1252/1263/1270 ctl_art=3/4/4 ctl_pit=13/14/20 shell=3BD9 bshell=3BD9 if1=159
+R MISAL2 XCW_0_O unit=w n=512 nop=0 rep=5 art=26/26/27 pit=186/188/192 ctl_art=6/7/7 ctl_pit=32/33/37 shell=5B3A bshell=5B3A if1=26
+R MISAL2 XCW_0_O unit=w n=512 nop=2 rep=5 art=26/26/27 pit=186/187/196 ctl_art=9/10/10 ctl_pit=56/57/60 shell=DA36 bshell=DA36 if1=26
+R MISAL2 XCW_0_O unit=w n=512 nop=4 rep=5 art=25/25/28 pit=186/187/204 ctl_art=12/13/14 ctl_pit=81/82/88 shell=8666 bshell=8666 if1=25
+R MISAL2 XCW_0_O unit=w n=512 nop=8 rep=5 art=25/26/27 pit=184/186/196 ctl_art=18/19/19 ctl_pit=132/132/139 shell=6A49 bshell=6A49 if1=26
+R MISAL2 XCW_0_O unit=w n=512 nop=16 rep=5 art=34/35/35 pit=258/258/269 ctl_art=31/32/32 ctl_pit=232/232/239 shell=6398 bshell=6398 if1=34
+R MISAL2 XCW_0_O unit=w n=512 nop=32 rep=5 art=59/60/62 pit=459/460/472 ctl_art=56/57/57 ctl_pit=434/434/441 shell=3F45 bshell=3F45 if1=59
+R MISAL2 XCW_1_O unit=w n=512 nop=0 rep=5 art=47/47/48 pit=354/357/359 ctl_art=5/6/6 ctl_pit=32/32/35 shell=7E0F bshell=7E0F if1=48
+R MISAL2 XCW_1_O unit=w n=512 nop=2 rep=5 art=47/47/49 pit=356/357/375 ctl_art=9/10/10 ctl_pit=57/58/60 shell=5204 bshell=5204 if1=47
+R MISAL2 XCW_1_O unit=w n=512 nop=4 rep=5 art=46/47/49 pit=354/359/367 ctl_art=12/13/13 ctl_pit=81/83/87 shell=01D5 bshell=01D5 if1=46
+R MISAL2 XCW_1_O unit=w n=512 nop=8 rep=5 art=33/34/34 pit=247/251/256 ctl_art=18/19/19 ctl_pit=132/132/137 shell=B805 bshell=B805 if1=34
+R MISAL2 XCW_1_O unit=w n=512 nop=16 rep=5 art=34/35/35 pit=259/261/268 ctl_art=31/31/32 ctl_pit=232/233/239 shell=F279 bshell=F279 if1=35
+R MISAL2 XCW_1_O unit=w n=512 nop=32 rep=5 art=60/60/60 pit=459/459/470 ctl_art=56/57/58 ctl_pit=434/436/443 shell=A9B1 bshell=A9B1 if1=60
+R MISAL2 XCW_3_O unit=w n=512 nop=0 rep=5 art=47/49/50 pit=364/371/379 ctl_art=6/6/6 ctl_pit=31/31/37 shell=3465 bshell=3465 if1=47
+R MISAL2 XCW_3_O unit=w n=512 nop=2 rep=5 art=47/48/49 pit=363/365/377 ctl_art=9/9/10 ctl_pit=56/58/59 shell=5241 bshell=5241 if1=48
+R MISAL2 XCW_3_O unit=w n=512 nop=4 rep=5 art=47/48/49 pit=363/364/380 ctl_art=12/12/13 ctl_pit=81/81/86 shell=1E92 bshell=1E92 if1=48
+R MISAL2 XCW_3_O unit=w n=512 nop=8 rep=5 art=47/48/50 pit=363/366/383 ctl_art=18/19/19 ctl_pit=131/133/138 shell=0CBC bshell=0CBC if1=47
+R MISAL2 XCW_3_O unit=w n=512 nop=16 rep=5 art=48/48/48 pit=363/365/375 ctl_art=31/31/32 ctl_pit=232/233/238 shell=C19A bshell=C19A if1=48
+R MISAL2 XCW_3_O unit=w n=512 nop=32 rep=5 art=65/65/67 pit=502/504/518 ctl_art=56/56/58 ctl_pit=434/434/441 shell=9478 bshell=9478 if1=65
+R MISAL2 XCB_0_O unit=b n=512 nop=0 rep=5 art=25/25/27 pit=184/188/190 ctl_art=5/6/6 ctl_pit=32/32/34 shell=5B3A bshell=5B3A if1=26
+R MISAL2 XCB_0_O unit=b n=512 nop=2 rep=5 art=25/26/27 pit=185/186/197 ctl_art=9/10/10 ctl_pit=56/57/60 shell=DA36 bshell=DA36 if1=26
+R MISAL2 XCB_0_O unit=b n=512 nop=4 rep=5 art=25/26/27 pit=185/187/201 ctl_art=12/13/14 ctl_pit=81/83/91 shell=8666 bshell=8666 if1=26
+R MISAL2 XCB_0_O unit=b n=512 nop=8 rep=5 art=25/26/27 pit=186/188/194 ctl_art=18/19/19 ctl_pit=131/132/137 shell=6A49 bshell=6A49 if1=28
+R MISAL2 XCB_0_O unit=b n=512 nop=16 rep=5 art=34/34/36 pit=258/260/269 ctl_art=31/32/32 ctl_pit=232/233/238 shell=6398 bshell=6398 if1=34
+R MISAL2 XCB_0_O unit=b n=512 nop=32 rep=5 art=59/60/61 pit=459/461/472 ctl_art=56/56/58 ctl_pit=434/434/444 shell=3F45 bshell=3F45 if1=60
+R MISAL2 XCR_0_O unit=w n=512 nop=0 rep=5 art=104/105/106 pit=815/816/829 ctl_art=5/7/7 ctl_pit=31/32/37 shell=5B3A bshell=5B3A if1=106
+R MISAL2 XCR_1_O unit=w n=512 nop=0 rep=5 art=135/136/138 pit=1067/1070/1081 ctl_art=6/6/7 ctl_pit=31/32/35 shell=7E0F bshell=7E0F if1=136
+R MISAL2 XCR_3_O unit=w n=512 nop=0 rep=5 art=201/202/203 pit=1592/1600/1604 ctl_art=5/6/6 ctl_pit=31/32/37 shell=3465 bshell=3465 if1=202
+R MISAL2 XAW_0_O unit=w n=512 nop=0 rep=5 art=25/26/26 pit=186/188/191 ctl_art=5/6/6 ctl_pit=31/31/34 shell=1EE6 bshell=1EE6 if1=25
+R MISAL2 XAW_0_O unit=w n=512 nop=2 rep=5 art=25/25/27 pit=184/188/193 ctl_art=9/9/10 ctl_pit=56/57/62 shell=F28E bshell=F28E if1=25
+R MISAL2 XAW_0_O unit=w n=512 nop=4 rep=5 art=25/26/27 pit=188/188/199 ctl_art=12/13/14 ctl_pit=81/82/89 shell=713E bshell=713E if1=25
+R MISAL2 XAW_0_O unit=w n=512 nop=8 rep=5 art=25/26/26 pit=185/187/195 ctl_art=18/19/19 ctl_pit=132/132/139 shell=0058 bshell=0058 if1=26
+R MISAL2 XAW_0_O unit=w n=512 nop=16 rep=5 art=34/35/36 pit=258/258/270 ctl_art=31/31/33 ctl_pit=232/232/238 shell=DA78 bshell=DA78 if1=35
+R MISAL2 XAW_0_O unit=w n=512 nop=32 rep=5 art=60/60/61 pit=459/459/469 ctl_art=56/56/58 ctl_pit=434/434/444 shell=2B8A bshell=2B8A if1=59
+R MISAL2 XAW_1_O unit=w n=512 nop=0 rep=5 art=33/33/34 pit=249/250/260 ctl_art=5/6/7 ctl_pit=32/34/37 shell=3BD3 bshell=3BD3 if1=33
+R MISAL2 XAW_1_O unit=w n=512 nop=2 rep=5 art=33/34/35 pit=247/249/263 ctl_art=9/10/10 ctl_pit=56/57/62 shell=7ABC bshell=7ABC if1=34
+R MISAL2 XAW_1_O unit=w n=512 nop=4 rep=5 art=34/34/36 pit=250/251/265 ctl_art=13/13/13 ctl_pit=82/84/86 shell=F68D bshell=F68D if1=34
+R MISAL2 XAW_1_O unit=w n=512 nop=8 rep=5 art=33/34/36 pit=248/249/264 ctl_art=18/18/19 ctl_pit=132/132/137 shell=D214 bshell=D214 if1=33
+R MISAL2 XAW_1_O unit=w n=512 nop=16 rep=5 art=34/35/36 pit=259/262/268 ctl_art=31/32/32 ctl_pit=232/234/238 shell=4B99 bshell=4B99 if1=35
+R MISAL2 XAW_1_O unit=w n=512 nop=32 rep=5 art=59/60/60 pit=459/459/469 ctl_art=56/57/57 ctl_pit=434/434/443 shell=BD7E bshell=BD7E if1=60
+R MISAL2 XAW_3_O unit=w n=512 nop=0 rep=5 art=47/48/50 pit=363/369/378 ctl_art=5/6/7 ctl_pit=31/32/36 shell=71B9 bshell=71B9 if1=47
+R MISAL2 XAW_3_O unit=w n=512 nop=2 rep=5 art=47/48/49 pit=364/365/370 ctl_art=9/10/10 ctl_pit=56/57/60 shell=7AF9 bshell=7AF9 if1=47
+R MISAL2 XAW_3_O unit=w n=512 nop=4 rep=5 art=47/48/49 pit=363/365/369 ctl_art=13/13/14 ctl_pit=82/82/88 shell=E9CA bshell=E9CA if1=48
+R MISAL2 XAW_3_O unit=w n=512 nop=8 rep=5 art=47/48/49 pit=363/364/373 ctl_art=18/19/19 ctl_pit=132/133/136 shell=66AD bshell=66AD if1=48
+R MISAL2 XAW_3_O unit=w n=512 nop=16 rep=5 art=47/48/49 pit=364/366/375 ctl_art=31/31/33 ctl_pit=232/233/240 shell=787A bshell=787A if1=47
+R MISAL2 XAW_3_O unit=w n=512 nop=32 rep=5 art=65/65/67 pit=501/505/514 ctl_art=56/57/57 ctl_pit=434/434/442 shell=80B7 bshell=80B7 if1=65
+R MISAL2 XAR_0_O unit=w n=512 nop=0 rep=5 art=104/105/105 pit=815/822/827 ctl_art=5/7/8 ctl_pit=31/32/37 shell=1EE6 bshell=1EE6 if1=104
+R MISAL2 XAR_1_O unit=w n=512 nop=0 rep=5 art=136/136/137 pit=1071/1073/1079 ctl_art=6/6/7 ctl_pit=31/32/36 shell=3BD3 bshell=3BD3 if1=137
+R MISAL2 XAR_3_O unit=w n=512 nop=0 rep=5 art=201/202/203 pit=1593/1599/1604 ctl_art=6/6/7 ctl_pit=31/32/36 shell=71B9 bshell=71B9 if1=200
+STATE MISAL2 pegc=256 packed bank0=0 phase=_O
+R MISAL2 PKW_0_O unit=w n=512 nop=0 rep=5 art=23/24/25 pit=169/171/181 ctl_art=5/6/8 ctl_pit=31/33/41 shell=BDFC bshell=BDFC if1=23
+R MISAL2 PKW_0_O unit=w n=512 nop=2 rep=5 art=24/25/25 pit=175/176/185 ctl_art=9/9/10 ctl_pit=56/59/62 shell=70B0 bshell=70B0 if1=25
+R MISAL2 PKW_0_O unit=w n=512 nop=4 rep=5 art=24/24/25 pit=176/179/190 ctl_art=12/12/13 ctl_pit=81/82/86 shell=1B96 bshell=1B96 if1=24
+R MISAL2 PKW_0_O unit=w n=512 nop=8 rep=5 art=24/24/26 pit=176/179/185 ctl_art=18/19/19 ctl_pit=131/133/137 shell=3825 bshell=3825 if1=24
+R MISAL2 PKW_0_O unit=w n=512 nop=16 rep=5 art=34/35/36 pit=258/260/268 ctl_art=31/31/32 ctl_pit=233/233/240 shell=19F2 bshell=19F2 if1=34
+R MISAL2 PKW_0_O unit=w n=512 nop=32 rep=5 art=59/60/60 pit=459/459/470 ctl_art=57/57/57 ctl_pit=433/434/442 shell=D40C bshell=D40C if1=60
+R MISAL2 PKW_1_O unit=w n=512 nop=0 rep=5 art=24/25/25 pit=174/176/182 ctl_art=6/6/7 ctl_pit=31/31/34 shell=EFCC bshell=EFCC if1=25
+R MISAL2 PKW_1_O unit=w n=512 nop=2 rep=5 art=24/25/25 pit=176/179/189 ctl_art=9/9/10 ctl_pit=56/58/60 shell=4C65 bshell=4C65 if1=24
+R MISAL2 PKW_1_O unit=w n=512 nop=4 rep=5 art=24/24/25 pit=175/177/179 ctl_art=12/12/13 ctl_pit=81/82/87 shell=EA00 bshell=EA00 if1=24
+R MISAL2 PKW_1_O unit=w n=512 nop=8 rep=5 art=24/25/26 pit=174/177/185 ctl_art=18/18/20 ctl_pit=132/133/138 shell=023A bshell=023A if1=25
+R MISAL2 PKW_1_O unit=w n=512 nop=16 rep=5 art=34/35/36 pit=258/261/266 ctl_art=31/32/32 ctl_pit=233/234/239 shell=B143 bshell=B143 if1=35
+R MISAL2 PKW_1_O unit=w n=512 nop=32 rep=5 art=59/60/60 pit=459/461/470 ctl_art=56/57/58 ctl_pit=434/434/445 shell=E065 bshell=E065 if1=60
+R MISAL2 PKW_3_O unit=w n=512 nop=0 rep=5 art=43/44/44 pit=330/331/334 ctl_art=6/6/7 ctl_pit=31/31/34 shell=A5A6 bshell=A5A6 if1=44
+R MISAL2 PKW_3_O unit=w n=512 nop=2 rep=5 art=43/44/44 pit=329/331/338 ctl_art=9/10/10 ctl_pit=56/59/60 shell=4C20 bshell=4C20 if1=43
+R MISAL2 PKW_3_O unit=w n=512 nop=4 rep=5 art=43/44/45 pit=329/329/334 ctl_art=12/13/13 ctl_pit=81/83/91 shell=F547 bshell=F547 if1=44
+R MISAL2 PKW_3_O unit=w n=512 nop=8 rep=5 art=43/44/44 pit=329/330/336 ctl_art=18/19/20 ctl_pit=132/134/138 shell=B683 bshell=B683 if1=44
+R MISAL2 PKW_3_O unit=w n=512 nop=16 rep=5 art=43/44/45 pit=331/331/342 ctl_art=31/32/32 ctl_pit=232/233/238 shell=82A0 bshell=82A0 if1=43
+R MISAL2 PKW_3_O unit=w n=512 nop=32 rep=5 art=64/65/66 pit=501/504/516 ctl_art=56/57/58 ctl_pit=434/434/446 shell=DDAC bshell=DDAC if1=65
+R MISAL2 PKD_0_O unit=d n=512 nop=0 rep=5 art=23/24/24 pit=169/171/176 ctl_art=6/6/7 ctl_pit=31/32/37 shell=BDFC bshell=BDFC if1=24
+R MISAL2 PKD_0_O unit=d n=512 nop=2 rep=5 art=23/24/24 pit=169/171/174 ctl_art=9/10/10 ctl_pit=56/57/60 shell=70B0 bshell=70B0 if1=23
+R MISAL2 PKD_0_O unit=d n=512 nop=4 rep=5 art=24/24/24 pit=169/169/177 ctl_art=12/13/13 ctl_pit=81/81/86 shell=1B96 bshell=1B96 if1=23
+R MISAL2 PKD_0_O unit=d n=512 nop=8 rep=5 art=24/25/25 pit=176/179/187 ctl_art=18/19/20 ctl_pit=131/132/138 shell=3825 bshell=3825 if1=25
+R MISAL2 PKD_0_O unit=d n=512 nop=16 rep=5 art=35/36/37 pit=270/271/277 ctl_art=32/32/32 ctl_pit=232/233/238 shell=19F2 bshell=19F2 if1=36
+R MISAL2 PKD_0_O unit=d n=512 nop=32 rep=5 art=61/62/63 pit=471/472/486 ctl_art=56/57/57 ctl_pit=433/434/443 shell=D40C bshell=D40C if1=61
+R MISAL2 PKD_1_O unit=d n=512 nop=0 rep=5 art=45/45/48 pit=345/346/361 ctl_art=6/6/7 ctl_pit=31/32/35 shell=EFCC bshell=EFCC if1=47
+R MISAL2 PKD_1_O unit=d n=512 nop=2 rep=5 art=45/46/47 pit=346/347/354 ctl_art=9/9/10 ctl_pit=56/57/59 shell=4C65 bshell=4C65 if1=45
+R MISAL2 PKD_1_O unit=d n=512 nop=4 rep=5 art=45/46/46 pit=343/346/354 ctl_art=12/12/13 ctl_pit=82/82/86 shell=EA00 bshell=EA00 if1=46
+R MISAL2 PKD_1_O unit=d n=512 nop=8 rep=5 art=45/46/49 pit=345/347/370 ctl_art=18/19/21 ctl_pit=132/132/140 shell=023A bshell=023A if1=46
+R MISAL2 PKD_1_O unit=d n=512 nop=16 rep=5 art=45/46/47 pit=345/346/357 ctl_art=31/32/32 ctl_pit=232/232/239 shell=B143 bshell=B143 if1=46
+R MISAL2 PKD_1_O unit=d n=512 nop=32 rep=5 art=66/67/68 pit=512/513/528 ctl_art=56/57/57 ctl_pit=434/434/441 shell=E065 bshell=E065 if1=66
+R MISAL2 PKR_0_O unit=w n=512 nop=0 rep=5 art=104/104/106 pit=814/816/826 ctl_art=6/6/7 ctl_pit=31/31/34 shell=BDFC bshell=BDFC if1=105
+R MISAL2 PKR_1_O unit=w n=512 nop=0 rep=5 art=104/105/105 pit=814/818/827 ctl_art=6/6/7 ctl_pit=31/32/35 shell=EFCC bshell=EFCC if1=104
+R MISAL2 PKR_3_O unit=w n=512 nop=0 rep=5 art=201/202/203 pit=1596/1599/1601 ctl_art=6/6/7 ctl_pit=31/31/37 shell=A5A6 bshell=A5A6 if1=202
+STATE MISAL2 gfx=on ah42=C0 bda054C=CF bda054D=50
+P MISAL2 RASTER_G frames=8 art=43560 hi=792 to=0
+STATE MISAL2 grcg=00 gvram reads phase=_A
+R MISAL2 GRW_0_A unit=w n=512 nop=0 rep=5 art=115/115/116 pit=904/905/909 ctl_art=6/7/7 ctl_pit=32/33/37 shell=BDFC bshell=BDFC if1=116
+R MISAL2 GRW_1_A unit=w n=512 nop=0 rep=5 art=147/148/148 pit=1159/1162/1167 ctl_art=5/6/7 ctl_pit=31/33/35 shell=EFCC bshell=EFCC if1=148
+R MISAL2 GRW_3_A unit=w n=512 nop=0 rep=5 art=222/222/223 pit=1755/1760/1762 ctl_art=5/7/7 ctl_pit=31/31/37 shell=A5A6 bshell=A5A6 if1=222
+R MISAL2 GRD_0_A unit=d n=512 nop=0 rep=5 art=147/147/148 pit=1161/1165/1168 ctl_art=6/6/7 ctl_pit=32/32/36 shell=BDFC bshell=BDFC if1=147
+R MISAL2 GRD_1_A unit=d n=512 nop=0 rep=5 art=252/254/254 pit=2001/2011/2015 ctl_art=5/6/7 ctl_pit=31/32/38 shell=EFCC bshell=EFCC if1=253
+R MISAL2 GRD_2_A unit=d n=512 nop=0 rep=5 art=221/223/223 pit=1750/1759/1764 ctl_art=6/6/7 ctl_pit=31/33/37 shell=8093 bshell=8093 if1=222
+R MISAL2 GRB_0_A unit=b n=512 nop=0 rep=5 art=115/115/117 pit=904/908/915 ctl_art=6/7/8 ctl_pit=33/33/38 shell=BDFC bshell=BDFC if1=116
+R MISAL2 GLSW_0_A unit=w n=512 nop=0 rep=5 art=110/111/112 pit=867/874/879 ctl_art=3/4/4 ctl_pit=9/11/14 shell=D39C bshell=D39C if1=112
+R MISAL2 GLSW_1_A unit=w n=512 nop=0 rep=5 art=181/183/185 pit=1437/1448/1460 ctl_art=3/4/4 ctl_pit=9/10/14 shell=020C bshell=020C if1=183
+R MISAL2 GLSD_0_A unit=d n=256 nop=0 rep=5 art=74/74/74 pit=568/577/579 ctl_art=3/4/4 ctl_pit=9/11/14 shell=BE20 bshell=BE20 if1=75
+R MISAL2 GLSD_1_A unit=d n=256 nop=0 rep=5 art=127/128/129 pit=1005/1010/1014 ctl_art=3/4/4 ctl_pit=9/10/14 shell=3DA6 bshell=3DA6 if1=129
+R MISAL2 GMVR_0_A unit=w n=512 nop=0 rep=5 art=137/137/138 pit=1078/1086/1087 ctl_art=3/4/4 ctl_pit=9/9/12 shell=8414 bshell=8414 if1=137
+R MISAL2 GMVR_1_A unit=w n=512 nop=0 rep=5 art=204/206/208 pit=1621/1631/1644 ctl_art=3/4/4 ctl_pit=9/10/13 shell=9F87 bshell=9F87 if1=207
+R MISAL2 GMVV_0_A unit=w n=512 nop=0 rep=5 art=146/147/148 pit=1154/1157/1161 ctl_art=4/4/4 ctl_pit=9/11/13 shell=AB9F bshell=AB9F if1=166
+R MISAL2 GMVV_1_A unit=w n=512 nop=0 rep=5 art=237/239/240 pit=1885/1897/1903 ctl_art=3/3/4 ctl_pit=9/9/12 shell=B29F bshell=B29F if1=238
+R MISAL2 TCRW_0_A unit=w n=512 nop=0 rep=5 art=125/125/127 pit=983/986/993 ctl_art=6/6/7 ctl_pit=32/35/40 shell=BDFC bshell=BDFC if1=125
+R MISAL2 TCRW_1_A unit=w n=512 nop=0 rep=5 art=168/169/169 pit=1332/1336/1336 ctl_art=6/6/7 ctl_pit=31/31/37 shell=EFCC bshell=EFCC if1=168
+R MISAL2 TCRW_3_A unit=w n=512 nop=0 rep=5 art=238/238/238 pit=1884/1887/1890 ctl_art=6/7/7 ctl_pit=31/31/36 shell=A5A6 bshell=A5A6 if1=237
+R MISAL2 TCRB_0_A unit=b n=512 nop=0 rep=5 art=124/126/126 pit=981/990/994 ctl_art=6/7/7 ctl_pit=32/32/37 shell=BDFC bshell=BDFC if1=126
+R MISAL2 BLSS_0_A unit=row n=50 nop=0 rep=5 art=94/95/95 pit=738/741/750 ctl_art=4/5/5 ctl_pit=15/17/20 shell=203C bshell=203C if1=95
+R MISAL2 BLSS_1_A unit=row n=50 nop=0 rep=5 art=184/184/186 pit=1456/1460/1466 ctl_art=4/4/5 ctl_pit=14/15/18 shell=AE9B bshell=AE9B if1=184
+R MISAL2 BLSS_9_A unit=row n=50 nop=0 rep=5 art=184/184/185 pit=1454/1458/1465 ctl_art=4/5/6 ctl_pit=15/17/24 shell=3BD9 bshell=3BD9 if1=185
+R MISAL2 XCW_0_A unit=w n=512 nop=0 rep=5 art=28/28/30 pit=210/214/220 ctl_art=5/6/7 ctl_pit=31/32/35 shell=5B3A bshell=5B3A if1=29
+R MISAL2 XCW_0_A unit=w n=512 nop=2 rep=5 art=28/29/29 pit=210/211/218 ctl_art=9/10/10 ctl_pit=57/58/61 shell=DA36 bshell=DA36 if1=30
+R MISAL2 XCW_0_A unit=w n=512 nop=4 rep=5 art=28/29/29 pit=212/214/217 ctl_art=12/13/14 ctl_pit=82/83/87 shell=8666 bshell=8666 if1=28
+R MISAL2 XCW_0_A unit=w n=512 nop=8 rep=5 art=28/29/30 pit=213/215/223 ctl_art=18/18/20 ctl_pit=133/133/139 shell=6A49 bshell=6A49 if1=29
+R MISAL2 XCW_0_A unit=w n=512 nop=16 rep=5 art=34/36/37 pit=262/265/273 ctl_art=31/32/33 ctl_pit=233/235/242 shell=6398 bshell=6398 if1=35
+R MISAL2 XCW_0_A unit=w n=512 nop=32 rep=5 art=59/60/60 pit=459/460/468 ctl_art=56/57/58 ctl_pit=435/436/442 shell=3F45 bshell=3F45 if1=59
+R MISAL2 XCW_1_A unit=w n=512 nop=0 rep=5 art=52/52/54 pit=402/404/407 ctl_art=6/6/7 ctl_pit=31/32/35 shell=7E0F bshell=7E0F if1=53
+R MISAL2 XCW_1_A unit=w n=512 nop=2 rep=5 art=52/53/53 pit=401/403/406 ctl_art=9/10/10 ctl_pit=57/57/62 shell=5204 bshell=5204 if1=53
+R MISAL2 XCW_1_A unit=w n=512 nop=4 rep=5 art=52/52/53 pit=402/404/407 ctl_art=12/12/13 ctl_pit=82/83/86 shell=01D5 bshell=01D5 if1=52
+R MISAL2 XCW_1_A unit=w n=512 nop=8 rep=5 art=52/53/53 pit=400/402/409 ctl_art=18/18/19 ctl_pit=133/134/136 shell=B805 bshell=B805 if1=52
+R MISAL2 XCW_1_A unit=w n=512 nop=16 rep=5 art=52/53/54 pit=403/405/411 ctl_art=31/32/33 ctl_pit=233/233/242 shell=F279 bshell=F279 if1=53
+R MISAL2 XCW_1_A unit=w n=512 nop=32 rep=5 art=60/61/61 pit=460/462/471 ctl_art=56/56/57 ctl_pit=435/435/443 shell=A9B1 bshell=A9B1 if1=59
+R MISAL2 XCW_3_A unit=w n=512 nop=0 rep=5 art=54/54/55 pit=415/416/423 ctl_art=5/6/7 ctl_pit=31/33/35 shell=3465 bshell=3465 if1=55
+R MISAL2 XCW_3_A unit=w n=512 nop=2 rep=5 art=54/54/55 pit=416/419/422 ctl_art=9/10/10 ctl_pit=56/59/60 shell=5241 bshell=5241 if1=53
+R MISAL2 XCW_3_A unit=w n=512 nop=4 rep=5 art=54/55/55 pit=415/418/424 ctl_art=12/13/14 ctl_pit=82/82/86 shell=1E92 bshell=1E92 if1=54
+R MISAL2 XCW_3_A unit=w n=512 nop=8 rep=5 art=54/55/56 pit=414/418/425 ctl_art=18/19/20 ctl_pit=133/135/139 shell=0CBC bshell=0CBC if1=54
+R MISAL2 XCW_3_A unit=w n=512 nop=16 rep=5 art=54/55/55 pit=416/418/426 ctl_art=31/31/33 ctl_pit=233/235/240 shell=C19A bshell=C19A if1=53
+R MISAL2 XCW_3_A unit=w n=512 nop=32 rep=5 art=65/66/68 pit=511/512/528 ctl_art=56/56/58 ctl_pit=435/435/448 shell=9478 bshell=9478 if1=66
+R MISAL2 XCB_0_A unit=b n=512 nop=0 rep=5 art=28/29/29 pit=211/213/217 ctl_art=6/6/7 ctl_pit=31/34/37 shell=5B3A bshell=5B3A if1=28
+R MISAL2 XCB_0_A unit=b n=512 nop=2 rep=5 art=29/29/29 pit=211/214/216 ctl_art=9/9/9 ctl_pit=56/59/60 shell=DA36 bshell=DA36 if1=29
+R MISAL2 XCB_0_A unit=b n=512 nop=4 rep=5 art=28/29/30 pit=211/214/219 ctl_art=12/13/13 ctl_pit=82/82/87 shell=8666 bshell=8666 if1=29
+R MISAL2 XCB_0_A unit=b n=512 nop=8 rep=5 art=29/29/30 pit=213/216/221 ctl_art=18/19/20 ctl_pit=133/133/137 shell=6A49 bshell=6A49 if1=28
+R MISAL2 XCB_0_A unit=b n=512 nop=16 rep=5 art=34/36/37 pit=261/262/274 ctl_art=31/32/33 ctl_pit=233/234/239 shell=6398 bshell=6398 if1=37
+R MISAL2 XCB_0_A unit=b n=512 nop=32 rep=5 art=59/60/61 pit=459/460/471 ctl_art=56/56/58 ctl_pit=435/435/446 shell=3F45 bshell=3F45 if1=60
+R MISAL2 XCR_0_A unit=w n=512 nop=0 rep=5 art=115/115/116 pit=902/906/909 ctl_art=6/7/7 ctl_pit=31/32/36 shell=5B3A bshell=5B3A if1=114
+R MISAL2 XCR_1_A unit=w n=512 nop=0 rep=5 art=148/148/148 pit=1161/1161/1167 ctl_art=5/6/7 ctl_pit=31/32/35 shell=7E0F bshell=7E0F if1=148
+R MISAL2 XCR_3_A unit=w n=512 nop=0 rep=5 art=222/222/223 pit=1754/1760/1774 ctl_art=5/6/7 ctl_pit=31/31/37 shell=3465 bshell=3465 if1=223
+R MISAL2 XAW_0_A unit=w n=512 nop=0 rep=5 art=28/29/30 pit=211/213/219 ctl_art=6/7/8 ctl_pit=31/31/38 shell=1EE6 bshell=1EE6 if1=29
+R MISAL2 XAW_0_A unit=w n=512 nop=2 rep=5 art=28/29/30 pit=210/214/219 ctl_art=9/10/10 ctl_pit=57/57/61 shell=F28E bshell=F28E if1=28
+R MISAL2 XAW_0_A unit=w n=512 nop=4 rep=5 art=28/28/30 pit=213/213/218 ctl_art=12/13/13 ctl_pit=82/83/87 shell=713E bshell=713E if1=28
+R MISAL2 XAW_0_A unit=w n=512 nop=8 rep=5 art=28/29/30 pit=210/214/221 ctl_art=18/18/19 ctl_pit=133/134/136 shell=0058 bshell=0058 if1=29
+R MISAL2 XAW_0_A unit=w n=512 nop=16 rep=5 art=35/35/37 pit=260/266/271 ctl_art=31/31/33 ctl_pit=233/234/238 shell=DA78 bshell=DA78 if1=35
+R MISAL2 XAW_0_A unit=w n=512 nop=32 rep=5 art=59/60/61 pit=460/461/469 ctl_art=56/56/58 ctl_pit=435/435/444 shell=2B8A bshell=2B8A if1=59
+R MISAL2 XAW_1_A unit=w n=512 nop=0 rep=5 art=52/53/54 pit=400/403/408 ctl_art=6/6/7 ctl_pit=31/34/35 shell=3BD3 bshell=3BD3 if1=53
+R MISAL2 XAW_1_A unit=w n=512 nop=2 rep=5 art=37/39/39 pit=284/290/294 ctl_art=9/9/10 ctl_pit=57/57/62 shell=7ABC bshell=7ABC if1=38
+R MISAL2 XAW_1_A unit=w n=512 nop=4 rep=5 art=38/38/39 pit=283/289/290 ctl_art=12/12/13 ctl_pit=82/84/87 shell=F68D bshell=F68D if1=37
+R MISAL2 XAW_1_A unit=w n=512 nop=8 rep=5 art=38/38/39 pit=285/289/295 ctl_art=18/18/19 ctl_pit=133/133/137 shell=D214 bshell=D214 if1=39
+R MISAL2 XAW_1_A unit=w n=512 nop=16 rep=5 art=37/38/39 pit=284/286/292 ctl_art=31/32/32 ctl_pit=233/234/240 shell=4B99 bshell=4B99 if1=38
+R MISAL2 XAW_1_A unit=w n=512 nop=32 rep=5 art=59/60/60 pit=460/460/469 ctl_art=56/57/57 ctl_pit=435/435/442 shell=BD7E bshell=BD7E if1=60
+R MISAL2 XAW_3_A unit=w n=512 nop=0 rep=5 art=54/55/55 pit=414/416/423 ctl_art=6/6/6 ctl_pit=31/31/37 shell=71B9 bshell=71B9 if1=53
+R MISAL2 XAW_3_A unit=w n=512 nop=2 rep=5 art=54/54/55 pit=411/416/420 ctl_art=9/9/10 ctl_pit=57/59/62 shell=7AF9 bshell=7AF9 if1=53
+R MISAL2 XAW_3_A unit=w n=512 nop=4 rep=5 art=53/55/55 pit=411/419/423 ctl_art=12/12/13 ctl_pit=82/82/86 shell=E9CA bshell=E9CA if1=54
+R MISAL2 XAW_3_A unit=w n=512 nop=8 rep=5 art=54/54/55 pit=414/416/422 ctl_art=18/19/20 ctl_pit=132/133/138 shell=66AD bshell=66AD if1=54
+R MISAL2 XAW_3_A unit=w n=512 nop=16 rep=5 art=54/55/56 pit=415/418/424 ctl_art=31/31/33 ctl_pit=233/233/241 shell=787A bshell=787A if1=54
+R MISAL2 XAW_3_A unit=w n=512 nop=32 rep=5 art=66/67/68 pit=511/512/522 ctl_art=56/57/57 ctl_pit=435/435/443 shell=80B7 bshell=80B7 if1=66
+R MISAL2 XAR_0_A unit=w n=512 nop=0 rep=5 art=114/116/117 pit=900/907/916 ctl_art=5/6/7 ctl_pit=31/32/36 shell=1EE6 bshell=1EE6 if1=116
+R MISAL2 XAR_1_A unit=w n=512 nop=0 rep=5 art=146/147/149 pit=1159/1161/1169 ctl_art=5/6/7 ctl_pit=32/32/35 shell=3BD3 bshell=3BD3 if1=147
+R MISAL2 XAR_3_A unit=w n=512 nop=0 rep=5 art=220/222/223 pit=1749/1758/1764 ctl_art=6/6/7 ctl_pit=31/33/35 shell=71B9 bshell=71B9 if1=222
+STATE MISAL2 pegc=256 packed bank0=0 phase=_A
+R MISAL2 PKW_0_A unit=w n=512 nop=0 rep=5 art=25/25/26 pit=180/183/190 ctl_art=6/6/7 ctl_pit=32/34/36 shell=BDFC bshell=BDFC if1=24
+R MISAL2 PKW_0_A unit=w n=512 nop=2 rep=5 art=24/25/25 pit=183/183/190 ctl_art=9/10/10 ctl_pit=57/57/60 shell=70B0 bshell=70B0 if1=24
+R MISAL2 PKW_0_A unit=w n=512 nop=4 rep=5 art=25/25/26 pit=181/184/191 ctl_art=12/12/14 ctl_pit=82/82/88 shell=1B96 bshell=1B96 if1=25
+R MISAL2 PKW_0_A unit=w n=512 nop=8 rep=5 art=25/26/26 pit=182/185/190 ctl_art=18/18/20 ctl_pit=132/133/139 shell=3825 bshell=3825 if1=25
+R MISAL2 PKW_0_A unit=w n=512 nop=16 rep=5 art=34/34/36 pit=259/259/267 ctl_art=31/32/32 ctl_pit=233/234/239 shell=19F2 bshell=19F2 if1=35
+R MISAL2 PKW_0_A unit=w n=512 nop=32 rep=5 art=59/60/62 pit=459/461/472 ctl_art=56/57/58 ctl_pit=435/435/445 shell=D40C bshell=D40C if1=60
+R MISAL2 PKW_1_A unit=w n=512 nop=0 rep=5 art=30/31/31 pit=226/227/234 ctl_art=6/6/7 ctl_pit=31/31/38 shell=EFCC bshell=EFCC if1=31
+R MISAL2 PKW_1_A unit=w n=512 nop=2 rep=5 art=30/31/32 pit=228/229/239 ctl_art=9/9/10 ctl_pit=57/58/59 shell=4C65 bshell=4C65 if1=31
+R MISAL2 PKW_1_A unit=w n=512 nop=4 rep=5 art=30/30/32 pit=226/228/233 ctl_art=12/13/13 ctl_pit=82/83/88 shell=EA00 bshell=EA00 if1=31
+R MISAL2 PKW_1_A unit=w n=512 nop=8 rep=5 art=30/30/32 pit=228/228/233 ctl_art=18/19/19 ctl_pit=132/133/136 shell=023A bshell=023A if1=31
+R MISAL2 PKW_1_A unit=w n=512 nop=16 rep=5 art=34/35/35 pit=258/259/269 ctl_art=32/32/33 ctl_pit=233/235/240 shell=B143 bshell=B143 if1=35
+R MISAL2 PKW_1_A unit=w n=512 nop=32 rep=5 art=59/60/60 pit=460/460/468 ctl_art=56/57/58 ctl_pit=435/436/443 shell=E065 bshell=E065 if1=59
+R MISAL2 PKW_3_A unit=w n=512 nop=0 rep=5 art=58/58/59 pit=447/448/456 ctl_art=5/6/6 ctl_pit=31/31/34 shell=A5A6 bshell=A5A6 if1=59
+R MISAL2 PKW_3_A unit=w n=512 nop=2 rep=5 art=58/58/60 pit=447/451/456 ctl_art=9/10/10 ctl_pit=57/57/62 shell=4C20 bshell=4C20 if1=58
+R MISAL2 PKW_3_A unit=w n=512 nop=4 rep=5 art=58/59/59 pit=447/450/456 ctl_art=12/13/13 ctl_pit=82/84/86 shell=F547 bshell=F547 if1=58
+R MISAL2 PKW_3_A unit=w n=512 nop=8 rep=5 art=58/59/60 pit=448/451/458 ctl_art=18/19/19 ctl_pit=133/134/137 shell=B683 bshell=B683 if1=59
+R MISAL2 PKW_3_A unit=w n=512 nop=16 rep=5 art=46/46/48 pit=354/354/361 ctl_art=31/32/32 ctl_pit=233/233/243 shell=82A0 bshell=82A0 if1=47
+R MISAL2 PKW_3_A unit=w n=512 nop=32 rep=5 art=65/65/66 pit=503/504/514 ctl_art=56/57/57 ctl_pit=435/435/442 shell=DDAC bshell=DDAC if1=65
+R MISAL2 PKD_0_A unit=d n=512 nop=0 rep=5 art=25/25/26 pit=183/184/188 ctl_art=6/6/7 ctl_pit=33/34/35 shell=BDFC bshell=BDFC if1=25
+R MISAL2 PKD_0_A unit=d n=512 nop=2 rep=5 art=25/25/25 pit=181/184/185 ctl_art=9/10/10 ctl_pit=56/57/62 shell=70B0 bshell=70B0 if1=26
+R MISAL2 PKD_0_A unit=d n=512 nop=4 rep=5 art=25/25/25 pit=181/182/191 ctl_art=12/13/13 ctl_pit=82/82/86 shell=1B96 bshell=1B96 if1=24
+R MISAL2 PKD_0_A unit=d n=512 nop=8 rep=5 art=25/25/26 pit=181/184/192 ctl_art=18/19/19 ctl_pit=133/133/136 shell=3825 bshell=3825 if1=24
+R MISAL2 PKD_0_A unit=d n=512 nop=16 rep=5 art=35/36/37 pit=271/273/278 ctl_art=31/32/33 ctl_pit=233/235/239 shell=19F2 bshell=19F2 if1=36
+R MISAL2 PKD_0_A unit=d n=512 nop=32 rep=5 art=61/61/63 pit=472/473/484 ctl_art=56/57/58 ctl_pit=435/437/445 shell=D40C bshell=D40C if1=62
+R MISAL2 PKD_1_A unit=d n=512 nop=0 rep=5 art=46/47/47 pit=351/352/360 ctl_art=6/7/7 ctl_pit=31/34/34 shell=EFCC bshell=EFCC if1=47
+R MISAL2 PKD_1_A unit=d n=512 nop=2 rep=5 art=46/47/47 pit=352/355/360 ctl_art=9/10/10 ctl_pit=56/58/60 shell=4C65 bshell=4C65 if1=47
+R MISAL2 PKD_1_A unit=d n=512 nop=4 rep=5 art=58/59/59 pit=448/451/459 ctl_art=13/13/13 ctl_pit=82/84/88 shell=EA00 bshell=EA00 if1=58
+R MISAL2 PKD_1_A unit=d n=512 nop=8 rep=5 art=58/59/59 pit=449/449/454 ctl_art=18/19/20 ctl_pit=132/135/139 shell=023A bshell=023A if1=59
+R MISAL2 PKD_1_A unit=d n=512 nop=16 rep=5 art=58/59/60 pit=448/450/464 ctl_art=31/32/32 ctl_pit=233/233/239 shell=B143 bshell=B143 if1=58
+R MISAL2 PKD_1_A unit=d n=512 nop=32 rep=5 art=66/67/67 pit=514/516/526 ctl_art=56/57/58 ctl_pit=435/435/446 shell=E065 bshell=E065 if1=67
+R MISAL2 PKR_0_A unit=w n=512 nop=0 rep=5 art=125/126/127 pit=980/989/994 ctl_art=6/6/8 ctl_pit=32/33/37 shell=BDFC bshell=BDFC if1=125
+R MISAL2 PKR_1_A unit=w n=512 nop=0 rep=5 art=125/125/126 pit=984/988/993 ctl_art=6/6/7 ctl_pit=31/34/35 shell=EFCC bshell=EFCC if1=126
+R MISAL2 PKR_3_A unit=w n=512 nop=0 rep=5 art=241/242/243 pit=1912/1921/1924 ctl_art=6/7/7 ctl_pit=31/34/36 shell=A5A6 bshell=A5A6 if1=243
+STATE MISAL2 grcg=00 gvram reads phase=_V
+R MISAL2 GRW_0_V unit=w n=512 nop=0 rep=5 art=104/104/105 pit=815/817/820 ctl_art=6/6/7 ctl_pit=32/34/37 shell=BDFC bshell=BDFC if1=104
+R MISAL2 GRW_1_V unit=w n=512 nop=0 rep=5 art=135/136/137 pit=1065/1068/1076 ctl_art=6/6/7 ctl_pit=31/33/38 shell=EFCC bshell=EFCC if1=135
+R MISAL2 GRW_3_V unit=w n=512 nop=0 rep=5 art=200/201/201 pit=1582/1587/1593 ctl_art=6/6/7 ctl_pit=31/32/36 shell=A5A6 bshell=A5A6 if1=200
+R MISAL2 GRD_0_V unit=d n=512 nop=0 rep=5 art=135/136/137 pit=1065/1069/1074 ctl_art=6/7/7 ctl_pit=32/33/39 shell=BDFC bshell=BDFC if1=135
+R MISAL2 GRD_1_V unit=d n=512 nop=0 rep=5 art=231/232/233 pit=1837/1837/1841 ctl_art=5/6/7 ctl_pit=31/33/37 shell=EFCC bshell=EFCC if1=232
+R MISAL2 GRD_2_V unit=d n=512 nop=0 rep=5 art=200/201/202 pit=1587/1589/1592 ctl_art=5/7/7 ctl_pit=31/31/36 shell=8093 bshell=8093 if1=201
+R MISAL2 GRB_0_V unit=b n=512 nop=0 rep=5 art=104/105/105 pit=815/817/823 ctl_art=6/6/8 ctl_pit=32/33/38 shell=BDFC bshell=BDFC if1=104
+R MISAL2 GLSW_0_V unit=w n=512 nop=0 rep=5 art=99/99/100 pit=778/780/781 ctl_art=3/3/4 ctl_pit=9/10/12 shell=D39C bshell=D39C if1=100
+R MISAL2 GLSW_1_V unit=w n=512 nop=0 rep=5 art=165/165/166 pit=1302/1304/1308 ctl_art=3/4/4 ctl_pit=9/9/12 shell=020C bshell=020C if1=165
+R MISAL2 GLSD_0_V unit=d n=256 nop=0 rep=5 art=67/67/68 pit=517/521/526 ctl_art=3/4/4 ctl_pit=9/10/14 shell=BE20 bshell=BE20 if1=68
+R MISAL2 GLSD_1_V unit=d n=256 nop=0 rep=5 art=116/117/118 pit=917/919/924 ctl_art=3/3/4 ctl_pit=9/10/12 shell=3DA6 bshell=3DA6 if1=118
+R MISAL2 GMVR_0_V unit=w n=512 nop=0 rep=5 art=124/124/125 pit=974/977/984 ctl_art=3/4/4 ctl_pit=9/9/13 shell=8414 bshell=8414 if1=125
+R MISAL2 GMVR_1_V unit=w n=512 nop=0 rep=5 art=187/188/189 pit=1483/1490/1492 ctl_art=3/4/4 ctl_pit=10/10/12 shell=9F87 bshell=9F87 if1=188
+R MISAL2 GMVV_0_V unit=w n=512 nop=0 rep=5 art=129/130/130 pit=1019/1020/1026 ctl_art=3/3/4 ctl_pit=9/10/13 shell=AB9F bshell=AB9F if1=130
+R MISAL2 GMVV_1_V unit=w n=512 nop=0 rep=5 art=214/214/215 pit=1691/1697/1700 ctl_art=3/4/4 ctl_pit=9/10/12 shell=B29F bshell=B29F if1=215
+R MISAL2 TCRW_0_V unit=w n=512 nop=0 rep=5 art=112/112/113 pit=880/883/887 ctl_art=6/6/7 ctl_pit=32/34/37 shell=BDFC bshell=BDFC if1=112
+R MISAL2 TCRW_1_V unit=w n=512 nop=0 rep=5 art=152/153/153 pit=1203/1204/1209 ctl_art=6/6/7 ctl_pit=31/31/35 shell=EFCC bshell=EFCC if1=153
+R MISAL2 TCRW_3_V unit=w n=512 nop=0 rep=5 art=215/216/218 pit=1709/1713/1718 ctl_art=6/6/7 ctl_pit=31/32/37 shell=A5A6 bshell=A5A6 if1=219
+R MISAL2 TCRB_0_V unit=b n=512 nop=0 rep=5 art=112/112/113 pit=880/881/885 ctl_art=6/6/7 ctl_pit=33/33/34 shell=BDFC bshell=BDFC if1=113
+R MISAL2 BLSS_0_V unit=row n=50 nop=0 rep=5 art=81/82/82 pit=630/632/638 ctl_art=4/4/5 ctl_pit=15/17/21 shell=203C bshell=203C if1=81
+R MISAL2 BLSS_1_V unit=row n=50 nop=0 rep=5 art=157/158/159 pit=1246/1247/1248 ctl_art=3/4/5 ctl_pit=14/15/19 shell=AE9B bshell=AE9B if1=157
+R MISAL2 BLSS_9_V unit=row n=50 nop=0 rep=5 art=157/159/159 pit=1244/1247/1253 ctl_art=4/4/5 ctl_pit=15/17/20 shell=3BD9 bshell=3BD9 if1=158
+R MISAL2 XCW_0_V unit=w n=512 nop=0 rep=5 art=25/26/26 pit=185/188/194 ctl_art=5/6/7 ctl_pit=31/34/35 shell=5B3A bshell=5B3A if1=26
+R MISAL2 XCW_0_V unit=w n=512 nop=2 rep=5 art=25/26/26 pit=187/189/193 ctl_art=9/9/10 ctl_pit=57/57/60 shell=DA36 bshell=DA36 if1=25
+R MISAL2 XCW_0_V unit=w n=512 nop=4 rep=5 art=25/26/27 pit=188/189/194 ctl_art=12/13/13 ctl_pit=82/82/86 shell=8666 bshell=8666 if1=26
+R MISAL2 XCW_0_V unit=w n=512 nop=8 rep=5 art=25/26/27 pit=187/189/194 ctl_art=18/18/20 ctl_pit=132/133/138 shell=6A49 bshell=6A49 if1=26
+R MISAL2 XCW_0_V unit=w n=512 nop=16 rep=5 art=34/34/35 pit=259/259/268 ctl_art=31/31/33 ctl_pit=233/233/238 shell=6398 bshell=6398 if1=35
+R MISAL2 XCW_0_V unit=w n=512 nop=32 rep=5 art=59/60/62 pit=460/460/472 ctl_art=56/56/57 ctl_pit=435/436/445 shell=3F45 bshell=3F45 if1=60
+R MISAL2 XCW_1_V unit=w n=512 nop=0 rep=5 art=33/34/34 pit=249/250/253 ctl_art=6/6/7 ctl_pit=31/31/37 shell=7E0F bshell=7E0F if1=33
+R MISAL2 XCW_1_V unit=w n=512 nop=2 rep=5 art=33/34/35 pit=248/252/257 ctl_art=9/10/10 ctl_pit=56/59/63 shell=5204 bshell=5204 if1=33
+R MISAL2 XCW_1_V unit=w n=512 nop=4 rep=5 art=33/34/35 pit=249/252/256 ctl_art=12/13/13 ctl_pit=82/82/87 shell=01D5 bshell=01D5 if1=34
+R MISAL2 XCW_1_V unit=w n=512 nop=8 rep=5 art=46/47/48 pit=354/356/361 ctl_art=19/19/20 ctl_pit=132/132/137 shell=B805 bshell=B805 if1=46
+R MISAL2 XCW_1_V unit=w n=512 nop=16 rep=5 art=46/47/47 pit=356/356/363 ctl_art=31/32/32 ctl_pit=233/233/238 shell=F279 bshell=F279 if1=47
+R MISAL2 XCW_1_V unit=w n=512 nop=32 rep=5 art=59/60/61 pit=460/460/472 ctl_art=56/57/58 ctl_pit=435/435/444 shell=A9B1 bshell=A9B1 if1=60
+R MISAL2 XCW_3_V unit=w n=512 nop=0 rep=5 art=47/47/48 pit=362/365/367 ctl_art=6/6/7 ctl_pit=31/32/35 shell=3465 bshell=3465 if1=47
+R MISAL2 XCW_3_V unit=w n=512 nop=2 rep=5 art=47/48/49 pit=364/365/369 ctl_art=9/9/10 ctl_pit=56/57/60 shell=5241 bshell=5241 if1=48
+R MISAL2 XCW_3_V unit=w n=512 nop=4 rep=5 art=47/48/48 pit=363/364/368 ctl_art=12/13/13 ctl_pit=82/83/87 shell=1E92 bshell=1E92 if1=47
+R MISAL2 XCW_3_V unit=w n=512 nop=8 rep=5 art=47/48/48 pit=363/365/370 ctl_art=18/19/19 ctl_pit=132/134/137 shell=0CBC bshell=0CBC if1=48
+R MISAL2 XCW_3_V unit=w n=512 nop=16 rep=5 art=47/48/49 pit=363/364/376 ctl_art=31/32/32 ctl_pit=233/234/238 shell=C19A bshell=C19A if1=48
+R MISAL2 XCW_3_V unit=w n=512 nop=32 rep=5 art=64/65/67 pit=502/503/514 ctl_art=56/56/58 ctl_pit=435/435/444 shell=9478 bshell=9478 if1=64
+R MISAL2 XCB_0_V unit=b n=512 nop=0 rep=5 art=25/25/27 pit=183/188/193 ctl_art=5/6/7 ctl_pit=31/33/34 shell=5B3A bshell=5B3A if1=26
+R MISAL2 XCB_0_V unit=b n=512 nop=2 rep=5 art=25/25/27 pit=188/189/192 ctl_art=9/10/10 ctl_pit=57/57/63 shell=DA36 bshell=DA36 if1=25
+R MISAL2 XCB_0_V unit=b n=512 nop=4 rep=5 art=25/25/27 pit=186/189/192 ctl_art=12/13/13 ctl_pit=82/82/88 shell=8666 bshell=8666 if1=25
+R MISAL2 XCB_0_V unit=b n=512 nop=8 rep=5 art=25/26/26 pit=187/188/195 ctl_art=18/19/19 ctl_pit=132/132/136 shell=6A49 bshell=6A49 if1=26
+R MISAL2 XCB_0_V unit=b n=512 nop=16 rep=5 art=34/35/36 pit=259/260/268 ctl_art=31/32/33 ctl_pit=233/233/243 shell=6398 bshell=6398 if1=35
+R MISAL2 XCB_0_V unit=b n=512 nop=32 rep=5 art=59/60/61 pit=460/462/472 ctl_art=56/57/57 ctl_pit=435/436/442 shell=3F45 bshell=3F45 if1=59
+R MISAL2 XCR_0_V unit=w n=512 nop=0 rep=5 art=104/104/105 pit=814/815/823 ctl_art=5/6/7 ctl_pit=31/32/34 shell=5B3A bshell=5B3A if1=104
+R MISAL2 XCR_1_V unit=w n=512 nop=0 rep=5 art=135/135/137 pit=1067/1069/1071 ctl_art=5/6/7 ctl_pit=31/32/36 shell=7E0F bshell=7E0F if1=135
+R MISAL2 XCR_3_V unit=w n=512 nop=0 rep=5 art=200/201/202 pit=1587/1589/1595 ctl_art=6/6/7 ctl_pit=31/32/34 shell=3465 bshell=3465 if1=201
+R MISAL2 XAW_0_V unit=w n=512 nop=0 rep=5 art=25/26/27 pit=188/188/193 ctl_art=6/6/7 ctl_pit=31/31/35 shell=1EE6 bshell=1EE6 if1=26
+R MISAL2 XAW_0_V unit=w n=512 nop=2 rep=5 art=25/25/27 pit=187/189/192 ctl_art=9/9/10 ctl_pit=57/57/62 shell=F28E bshell=F28E if1=25
+R MISAL2 XAW_0_V unit=w n=512 nop=4 rep=5 art=25/26/27 pit=186/189/193 ctl_art=12/13/13 ctl_pit=82/83/87 shell=713E bshell=713E if1=26
+R MISAL2 XAW_0_V unit=w n=512 nop=8 rep=5 art=25/25/27 pit=187/188/195 ctl_art=18/19/20 ctl_pit=132/132/138 shell=0058 bshell=0058 if1=25
+R MISAL2 XAW_0_V unit=w n=512 nop=16 rep=5 art=34/35/35 pit=259/260/267 ctl_art=31/32/32 ctl_pit=233/233/238 shell=DA78 bshell=DA78 if1=34
+R MISAL2 XAW_0_V unit=w n=512 nop=32 rep=5 art=59/60/61 pit=460/460/472 ctl_art=56/56/58 ctl_pit=435/435/444 shell=2B8A bshell=2B8A if1=60
+R MISAL2 XAW_1_V unit=w n=512 nop=0 rep=5 art=46/47/47 pit=355/356/361 ctl_art=5/6/7 ctl_pit=31/32/37 shell=3BD3 bshell=3BD3 if1=47
+R MISAL2 XAW_1_V unit=w n=512 nop=2 rep=5 art=46/47/47 pit=355/356/360 ctl_art=9/9/10 ctl_pit=57/59/60 shell=7ABC bshell=7ABC if1=47
+R MISAL2 XAW_1_V unit=w n=512 nop=4 rep=5 art=46/47/48 pit=354/356/365 ctl_art=12/12/13 ctl_pit=82/82/91 shell=F68D bshell=F68D if1=47
+R MISAL2 XAW_1_V unit=w n=512 nop=8 rep=5 art=46/47/48 pit=355/355/361 ctl_art=18/19/20 ctl_pit=132/134/138 shell=D214 bshell=D214 if1=46
+R MISAL2 XAW_1_V unit=w n=512 nop=16 rep=5 art=46/47/48 pit=355/356/364 ctl_art=31/32/32 ctl_pit=234/234/238 shell=4B99 bshell=4B99 if1=46
+R MISAL2 XAW_1_V unit=w n=512 nop=32 rep=5 art=59/60/62 pit=460/462/473 ctl_art=56/57/58 ctl_pit=435/437/444 shell=BD7E bshell=BD7E if1=59
+R MISAL2 XAW_3_V unit=w n=512 nop=0 rep=5 art=47/48/48 pit=361/363/368 ctl_art=5/6/6 ctl_pit=31/32/34 shell=71B9 bshell=71B9 if1=47
+R MISAL2 XAW_3_V unit=w n=512 nop=2 rep=5 art=47/48/49 pit=363/365/369 ctl_art=9/9/10 ctl_pit=57/58/60 shell=7AF9 bshell=7AF9 if1=48
+R MISAL2 XAW_3_V unit=w n=512 nop=4 rep=5 art=47/48/48 pit=363/366/368 ctl_art=12/12/14 ctl_pit=82/83/91 shell=E9CA bshell=E9CA if1=48
+R MISAL2 XAW_3_V unit=w n=512 nop=8 rep=5 art=47/48/48 pit=363/364/371 ctl_art=18/19/19 ctl_pit=132/133/136 shell=66AD bshell=66AD if1=48
+R MISAL2 XAW_3_V unit=w n=512 nop=16 rep=5 art=47/48/49 pit=363/365/374 ctl_art=31/32/32 ctl_pit=233/233/241 shell=787A bshell=787A if1=48
+R MISAL2 XAW_3_V unit=w n=512 nop=32 rep=5 art=64/65/67 pit=501/504/515 ctl_art=56/57/58 ctl_pit=435/436/443 shell=80B7 bshell=80B7 if1=65
+R MISAL2 XAR_0_V unit=w n=512 nop=0 rep=5 art=104/104/105 pit=815/817/818 ctl_art=5/6/6 ctl_pit=31/32/34 shell=1EE6 bshell=1EE6 if1=104
+R MISAL2 XAR_1_V unit=w n=512 nop=0 rep=5 art=135/136/137 pit=1062/1068/1075 ctl_art=6/6/7 ctl_pit=31/32/35 shell=3BD3 bshell=3BD3 if1=136
+R MISAL2 XAR_3_V unit=w n=512 nop=0 rep=5 art=200/201/202 pit=1586/1589/1595 ctl_art=6/6/7 ctl_pit=31/34/37 shell=71B9 bshell=71B9 if1=200
+STATE MISAL2 pegc=256 packed bank0=0 phase=_V
+R MISAL2 PKW_0_V unit=w n=512 nop=0 rep=5 art=23/23/25 pit=170/172/178 ctl_art=6/6/7 ctl_pit=32/33/34 shell=BDFC bshell=BDFC if1=24
+R MISAL2 PKW_0_V unit=w n=512 nop=2 rep=5 art=24/25/25 pit=175/177/183 ctl_art=9/10/10 ctl_pit=56/57/60 shell=70B0 bshell=70B0 if1=25
+R MISAL2 PKW_0_V unit=w n=512 nop=4 rep=5 art=24/25/25 pit=175/178/182 ctl_art=12/13/13 ctl_pit=82/83/86 shell=1B96 bshell=1B96 if1=25
+R MISAL2 PKW_0_V unit=w n=512 nop=8 rep=5 art=24/24/26 pit=175/178/186 ctl_art=18/19/20 ctl_pit=132/134/138 shell=3825 bshell=3825 if1=24
+R MISAL2 PKW_0_V unit=w n=512 nop=16 rep=5 art=34/34/36 pit=259/260/267 ctl_art=31/32/33 ctl_pit=233/233/241 shell=19F2 bshell=19F2 if1=34
+R MISAL2 PKW_0_V unit=w n=512 nop=32 rep=5 art=59/60/61 pit=459/460/472 ctl_art=56/57/57 ctl_pit=435/435/443 shell=D40C bshell=D40C if1=60
+R MISAL2 PKW_1_V unit=w n=512 nop=0 rep=5 art=24/24/25 pit=175/178/183 ctl_art=5/6/7 ctl_pit=31/33/35 shell=EFCC bshell=EFCC if1=25
+R MISAL2 PKW_1_V unit=w n=512 nop=2 rep=5 art=24/25/25 pit=176/178/182 ctl_art=9/9/10 ctl_pit=57/58/60 shell=4C65 bshell=4C65 if1=25
+R MISAL2 PKW_1_V unit=w n=512 nop=4 rep=5 art=24/25/25 pit=175/178/183 ctl_art=12/12/13 ctl_pit=82/82/85 shell=EA00 bshell=EA00 if1=25
+R MISAL2 PKW_1_V unit=w n=512 nop=8 rep=5 art=24/25/26 pit=175/178/185 ctl_art=18/19/19 ctl_pit=133/133/137 shell=023A bshell=023A if1=25
+R MISAL2 PKW_1_V unit=w n=512 nop=16 rep=5 art=34/34/35 pit=259/260/267 ctl_art=31/32/32 ctl_pit=233/233/238 shell=B143 bshell=B143 if1=35
+R MISAL2 PKW_1_V unit=w n=512 nop=32 rep=5 art=59/60/62 pit=460/462/471 ctl_art=56/57/58 ctl_pit=435/435/442 shell=E065 bshell=E065 if1=60
+R MISAL2 PKW_3_V unit=w n=512 nop=0 rep=5 art=43/44/45 pit=329/331/336 ctl_art=6/6/7 ctl_pit=31/31/34 shell=A5A6 bshell=A5A6 if1=44
+R MISAL2 PKW_3_V unit=w n=512 nop=2 rep=5 art=43/44/44 pit=329/332/334 ctl_art=9/10/11 ctl_pit=56/58/60 shell=4C20 bshell=4C20 if1=44
+R MISAL2 PKW_3_V unit=w n=512 nop=4 rep=5 art=43/43/44 pit=330/331/337 ctl_art=12/13/13 ctl_pit=82/83/86 shell=F547 bshell=F547 if1=44
+R MISAL2 PKW_3_V unit=w n=512 nop=8 rep=5 art=43/43/45 pit=330/332/341 ctl_art=18/19/21 ctl_pit=132/133/140 shell=B683 bshell=B683 if1=44
+R MISAL2 PKW_3_V unit=w n=512 nop=16 rep=5 art=43/44/44 pit=329/332/342 ctl_art=31/31/32 ctl_pit=233/233/239 shell=82A0 bshell=82A0 if1=44
+R MISAL2 PKW_3_V unit=w n=512 nop=32 rep=5 art=64/66/67 pit=502/504/517 ctl_art=56/57/58 ctl_pit=435/435/447 shell=DDAC bshell=DDAC if1=65
+R MISAL2 PKD_0_V unit=d n=512 nop=0 rep=5 art=23/23/24 pit=170/172/174 ctl_art=6/6/7 ctl_pit=32/33/35 shell=BDFC bshell=BDFC if1=23
+R MISAL2 PKD_0_V unit=d n=512 nop=2 rep=5 art=23/24/25 pit=170/172/176 ctl_art=9/10/10 ctl_pit=56/57/60 shell=70B0 bshell=70B0 if1=24
+R MISAL2 PKD_0_V unit=d n=512 nop=4 rep=5 art=23/24/25 pit=170/171/177 ctl_art=12/13/13 ctl_pit=82/82/86 shell=1B96 bshell=1B96 if1=24
+R MISAL2 PKD_0_V unit=d n=512 nop=8 rep=5 art=24/25/25 pit=176/179/187 ctl_art=18/18/20 ctl_pit=133/135/136 shell=3825 bshell=3825 if1=25
+R MISAL2 PKD_0_V unit=d n=512 nop=16 rep=5 art=36/36/38 pit=271/272/281 ctl_art=31/31/32 ctl_pit=233/233/239 shell=19F2 bshell=19F2 if1=37
+R MISAL2 PKD_0_V unit=d n=512 nop=32 rep=5 art=61/62/63 pit=472/473/482 ctl_art=56/57/58 ctl_pit=435/435/444 shell=D40C bshell=D40C if1=62
+R MISAL2 PKD_1_V unit=d n=512 nop=0 rep=5 art=45/45/46 pit=342/346/350 ctl_art=5/6/7 ctl_pit=31/33/36 shell=EFCC bshell=EFCC if1=45
+R MISAL2 PKD_1_V unit=d n=512 nop=2 rep=5 art=45/46/46 pit=346/346/350 ctl_art=9/10/10 ctl_pit=56/58/60 shell=4C65 bshell=4C65 if1=45
+R MISAL2 PKD_1_V unit=d n=512 nop=4 rep=5 art=45/45/47 pit=345/346/350 ctl_art=12/13/13 ctl_pit=82/83/88 shell=EA00 bshell=EA00 if1=45
+R MISAL2 PKD_1_V unit=d n=512 nop=8 rep=5 art=45/46/47 pit=346/346/352 ctl_art=18/19/20 ctl_pit=132/135/136 shell=023A bshell=023A if1=46
+R MISAL2 PKD_1_V unit=d n=512 nop=16 rep=5 art=45/45/47 pit=346/346/354 ctl_art=31/32/33 ctl_pit=233/234/241 shell=B143 bshell=B143 if1=46
+R MISAL2 PKD_1_V unit=d n=512 nop=32 rep=5 art=66/66/69 pit=514/516/527 ctl_art=56/57/58 ctl_pit=435/435/442 shell=E065 bshell=E065 if1=66
+R MISAL2 PKR_0_V unit=w n=512 nop=0 rep=5 art=104/104/104 pit=814/815/821 ctl_art=6/6/7 ctl_pit=32/33/35 shell=BDFC bshell=BDFC if1=104
+R MISAL2 PKR_1_V unit=w n=512 nop=0 rep=5 art=104/104/105 pit=814/815/824 ctl_art=6/6/7 ctl_pit=31/31/38 shell=EFCC bshell=EFCC if1=105
+R MISAL2 PKR_3_V unit=w n=512 nop=0 rep=5 art=200/200/201 pit=1585/1589/1599 ctl_art=6/6/7 ctl_pit=31/31/35 shell=A5A6 bshell=A5A6 if1=200
+RESTORE MISAL2 Q9A0A_256 was=00 now=00 kind=readback OK
+RESTORE MISAL2 Q9A04_16C was=00 now=00 kind=readback OK
+RESTORE MISAL2 E0004_BANK was=- now=00 kind=default OK
+RESTORE MISAL2 P7E_TILE was=- now=00 kind=default OK
+RESTORE MISAL2 PA3A4A5A6_00 was=- now=00 kind=default OK
+RESTORE MISAL2 TRAM_1000_1FFF was=0000 now=0000 kind=self OK
+RESTORE MISAL2 BDA054C_BIT7 was=00 now=00 kind=readback OK
+RESTORE MISAL2 BDA054D_BIT2 was=00 now=00 kind=readback OK
+I MISAL2 sync_to=0
+RESTORE MISAL2 P7C_GRCG was=- now=00 kind=default OK
+RESTORE MISAL2 PA6_PAGE was=- now=00 kind=default OK
+RESTORE MISAL2 Q9A07_EGC was=00 now=00 kind=readback OK
+END:MISAL2 rows=428 sum=26E6
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=20BE
+XE10T DONE sections=4 sum=094A7090

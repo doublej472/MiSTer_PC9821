@@ -150,21 +150,19 @@ ms_load_ss_pm:
 
 ms_lfp_rm:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.OPSZ([TMPA], SEC_TMPA_STEP)
-    TMP_SEL := MOV.16([TMPA])
-    @REG := MOV.OPSZ(T0)
-    [EOM] @SREG := SEG_LOAD_RM.16(TMP_SEL)
+    T0 := MOV.OPSZ([EA], SEC_TMPA_STEP)
+    @SREG := SEG_LOAD_RM.16([TMPA])
+    [EOM] @REG := MOV.OPSZ(T0)
 
 ms_lss_rm:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.OPSZ([TMPA], SEC_TMPA_STEP)
-    TMP_SEL := MOV.16([TMPA])
-    @REG := MOV.OPSZ(T0)
-    [EOM] SS := SEG_LOAD_RM.16(TMP_SEL)
+    T0 := MOV.OPSZ([EA], SEC_TMPA_STEP)
+    SS := SEG_LOAD_RM.16([TMPA])
+    [EOM] @REG := MOV.OPSZ(T0)
 
 ms_lfp_pm:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.OPSZ([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.OPSZ([EA], SEC_TMPA_STEP)
     TMP_SEL := MOV.16([TMPA])
     DESC_OP(TMP_SEL, DESC_CHK_DATA) -> JCC.PROT_ALT(ms_lfp_pm_null)
     DESC_LO := LOAD_SYS.32([LINEAR:TMPA], SEC_TMPA_STEP)
@@ -177,7 +175,7 @@ ms_lfp_pm_null:
 
 ms_lss_pm:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.OPSZ([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.OPSZ([EA], SEC_TMPA_STEP)
     TMP_SEL := MOV.16([TMPA])
     DESC_OP(TMP_SEL, DESC_CHK_SS)
     DESC_LO := LOAD_SYS.32([LINEAR:TMPA], SEC_TMPA_STEP)
@@ -207,13 +205,13 @@ ms_sidt:
 
 ms_lgdt:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.16([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.16([EA], SEC_TMPA_STEP)
     T1 := MOV.32([TMPA])
     [EOM] DTBL_OP.OPSZ(T0, T1, DTBL_LGDT)
 
 ms_lidt:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.16([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.16([EA], SEC_TMPA_STEP)
     T1 := MOV.32([TMPA])
     [EOM] DTBL_OP.OPSZ(T0, T1, DTBL_LIDT)
 
@@ -281,7 +279,7 @@ ms_jmp_far_imm_rm:
 
 ms_jmp_far_mem_rm:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.OPSZ([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.OPSZ([EA], SEC_TMPA_STEP)
     TMP_SEL := MOV.16([TMPA])
 ms_jmp_far_do_rm:
     JMP_NEAR_ABS.OPSZ(T0)
@@ -294,7 +292,7 @@ ms_jmp_far_imm_pm:
 
 ms_jmp_far_mem_pm:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.OPSZ([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.OPSZ([EA], SEC_TMPA_STEP)
     TMP_SEL := MOV.16([TMPA])
 ms_jmp_far_do_pm:
     DESC_OP(TMP_SEL, DESC_CHK_CS_JMP)
@@ -309,7 +307,7 @@ ms_call_far_imm_rm:
 
 ms_call_far_mem_rm:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.OPSZ([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.OPSZ([EA], SEC_TMPA_STEP)
     TMP_SEL := MOV.16([TMPA])
 ms_call_far_do_rm:
     PUSH.OPSZ(CS)
@@ -324,7 +322,7 @@ ms_call_far_imm_pm:
 
 ms_call_far_mem_pm:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.OPSZ([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.OPSZ([EA], SEC_TMPA_STEP)
     TMP_SEL := MOV.16([TMPA])
 ms_call_far_do_pm:
     DESC_OP(TMP_SEL, DESC_CHK_CS_CALL)

@@ -3,14 +3,12 @@
 - Status: **UNVERIFIED (INFERRED)**
 - Theme: storage
 
-With
-SPECIFY's ND bit set the core moves data through the data port with RQM, but raises no
-interrupt per byte and never ends a transfer with an overrun when the host is late; the
-uPD765A in non-DMA mode interrupts for every byte and sets OR (ST1 bit 4) when a byte is not
-taken in time (datasheet, not re-fetched here); NP2kai polls without either. Affected: a
-program that reads the floppy by PIO under interrupts (some copy-protection loaders); none
-known. **Xe10 test:** an `/FDC2` `PIO` row: SPECIFY with ND set, a one-sector READ DATA
-taken (1) by polling RQM fast, (2) by IRQ11 with a counting handler, (3) with a deliberate 100 us
-stall per byte, recording the interrupt count, ST0/ST1 and the bytes. **Done when:** the row is
-committed and the PIO path follows it, with a fail-first `tb_pc9821_fdc_handoff` case (expected
-interrupt count and the overrun result from the row).
+With SPECIFY's ND bit set the core moves data through the data port under RQM, with no interrupt per byte and
+no overrun when the host is late; NP2kai is the same. The uPD765A data sheet has an interrupt for every byte
+and OR (ST1 bit 4) when a byte is not taken in time (from memory, not checked against the text). Affected:
+loaders that read the floppy by PIO under interrupts; none known.
+
+**Xe10 test:** an `/FDC2` row `PIO`, core first: ND set, a one-sector READ DATA taken by (1) fast polling, (2)
+IRQ11 with a counting handler, (3) a 100 us stall per byte. Log the interrupt count, ST0, ST1 and the bytes.
+
+**Done when:** the row is committed and followed, with a fail-first `tb_pc9821_fdc_handoff` case.

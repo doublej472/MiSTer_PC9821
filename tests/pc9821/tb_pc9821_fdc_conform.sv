@@ -1,14 +1,14 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// The FDC model is driven through its own three ports against NP2kai io/fdc.c with a PC-9821's two drives equipped and no diskette inserted, and each command's dispatch (which opcodes take parameters and how many), its status (ST0/ST1/ST3), its interrupt, the SENSE INTERRUPT STATUS drain and the DOR read-back are compared byte for byte. The real register bugs the model had are ASSERTED and fixed: the drive/unit is parameter 0 (not the last byte), RECALIBRATE/SEEK completion is the PER-STATE class -- an equipped drive with no diskette answers SE|NR = 0x28 to RECALIBRATE, which the BIOS's drive-present probe counts as PRESENT, and a unit whose READY is never asserted answers SE|IC0|NR = 0x68 and is not counted, with the guest's forced-ready strap adding EC (SE|IC0|EC = 0x70|unit for an unequipped unit, SE = 0x20 for an equipped one), while SEEK has NP2kai FDC_Seek's single not-ready class SE|IC0|NR = 0x68|unit even under forced ready -- a data command on a drive with no diskette answers the seven-byte result with its interrupt and ST0 = IC0|NR (0x48|u, READ ID included, where NP2kai's READ ID answers ND) after an MSR of CB alone with no drive-busy bit - the real Xe10's NRID/NRRD rows (docs/probes/XE10T-XE10-FDC2C.TXT) - and SENSE INTERRUPT STATUS then answers 80, the SENSE DRIVE STATUS ST3 bits are TS/T0/HD for an equipped drive and the fault bit 0x80 for a unit the PC-9821 does not equip (drives 2/3), its WP bit is the MOUNTED MEDIUM's protect state -- the D88 header's bit 4 OR the mount's read-only flag, never "media is present" -- the parameter-phase MSR is RQM|CB, the DOR read is NP2kai's computed 0x44, and the 0x92 idle byte is the MACHINE's 0x80 (R10.TXT/PORTS.TXT), not NP2kai's zeroed lastdata. WRITE DATA with no diskette is asserted as NP2kai FDC_WriteData answers it (its FDC_DriveCheck): MSR 0x90 after the opcode, eight parameters, the seven-byte result with ST0 = IC0|NR|u (0x48|u, units 0 and 1) and its interrupt, and READ TRACK/WRITE DATA/WRITE DELETED/READ DELETED (0x02/0x05/0x09/0x0C) dispatch their eight parameters. The reference deviations this model KEEPS are printed as WAIVED, not asserted: the three SCANs no target game issues (0x11/0x19/0x1D), its explicit ST_EXEC MSR for FORMAT, the absent media/data phase, and the MSR right after a RECALIBRATE's or SEEK's last parameter while the head moves (the model keeps CB with the drive's busy bit, 0x11; NP2kai answers 0x81; no capture reads the machine's). The MSR read-back is pinned bit for bit against fdc.status (fdc_i90 returns it verbatim): the low nibble carries one drive-busy bit per unit from the command's claim to the result drain (set fdc.c:643-644/381-382/111-113, cleared fdc.c:994-996) and bit 5 NDM tracks the SPECIFY ND latch (fdc.c:345) over a data command's transfer window (fdc.c:534-536) -- FAIL-FIRST: the model answered 0x90/0xD0/0x80 only and 7 of the 12 new cases mismatched.
+// The FDC model is driven through its own three ports against NP2kai io/fdc.c with a PC-9821's two drives equipped and no diskette inserted, and each command's dispatch (which opcodes take parameters and how many), its status (ST0/ST1/ST3), its interrupt, the SENSE INTERRUPT STATUS drain and the DOR read-back are compared byte for byte. The real register bugs the model had are ASSERTED and fixed: the drive/unit is parameter 0 (not the last byte), RECALIBRATE/SEEK completion is the PER-STATE class -- an equipped drive with no diskette answers SE|NR = 0x28 to RECALIBRATE, which the BIOS's drive-present probe counts as PRESENT, and a unit whose READY is never asserted answers SE|IC0|NR = 0x68 and is not counted, with the guest's forced-ready strap adding EC (SE|IC0|EC = 0x70|unit for an unequipped unit, SE = 0x20 for an equipped one), while SEEK has NP2kai FDC_Seek's single not-ready class SE|IC0|NR = 0x68|unit even under forced ready -- a data command on a drive with no diskette answers the seven-byte result with its interrupt and ST0 = IC0|NR (0x48|u, READ ID included, where NP2kai's READ ID answers ND) after an MSR of CB alone with no drive-busy bit - the real Xe10's NRID/NRRD rows (docs/probes/XE10T-XE10-FDC2C.TXT) - and SENSE INTERRUPT STATUS then answers 80, the SENSE DRIVE STATUS ST3 bits are TS/T0/HD for an equipped drive and the fault bit 0x80 for a unit the PC-9821 does not equip (drives 2/3), its WP bit is the MOUNTED MEDIUM's protect state -- the D88 header's bit 4 OR the mount's read-only flag, never "media is present" -- the parameter-phase MSR is RQM|CB, the DOR read is NP2kai's computed 0x44, and the 0x92 idle byte is the MACHINE's 0x80 (R10.TXT/PORTS.TXT), not NP2kai's zeroed lastdata. WRITE DATA with no diskette is asserted as NP2kai FDC_WriteData answers it (its FDC_DriveCheck): MSR 0x90 after the opcode, eight parameters, the seven-byte result with ST0 = IC0|NR|u (0x48|u, units 0 and 1) and its interrupt, and READ TRACK/WRITE DATA/WRITE DELETED/READ DELETED (0x02/0x05/0x09/0x0C) dispatch their eight parameters. The reference deviations this model KEEPS are printed as WAIVED, not asserted: its explicit ST_EXEC MSR for FORMAT, the absent media/data phase, and the MSR right after a RECALIBRATE's or SEEK's last parameter while the head moves (the model keeps CB with the drive's busy bit, 0x11; NP2kai answers 0x81; the Xe10 reads 0x92 after a SEEK of its empty unit 1, docs/probes/XE10FD-XE10-F2A.TXT NRSEEK). The MSR read-back is pinned bit for bit against fdc.status (fdc_i90 returns it verbatim): the low nibble carries one drive-busy bit per unit from the command's claim to the result drain (set fdc.c:643-644/381-382/111-113, cleared fdc.c:994-996) and bit 5 NDM tracks the SPECIFY ND latch (fdc.c:345) over a data command's transfer window (fdc.c:534-536) -- FAIL-FIRST: the model answered 0x90/0xD0/0x80 only and 7 of the 12 new cases mismatched. The three SCANs (0x11/0x19/0x1D) take eight parameters and, with no diskette, answer IC0|NR as READ DATA does (MAME upd765.cpp scan_start), and the next command decodes in step; the commands with no MT, MF or SK bit are decoded in all eight bits, so 0x43, 0x48, 0x87 and 0x8F answer one byte 80 at once (docs/probes/XE10FD-XE10-F2A.TXT DEC43, DEC48, DEC87, DEC8F; FAIL-FIRST: they ran as SPECIFY, SENSE INTERRUPT STATUS, RECALIBRATE and SEEK). ST3 of an empty unit 1 is 59, WP set, and of an empty unit 0 is 18 (docs/probes/XE10T-XE10-FDC2A.TXT:31-32).
 
 
 module tb_pc9821_fdc_conform;
 
   // ==== DUT ====
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg cs = 0, wr = 0, rd = 0;
   reg [1:0] addr = 0;
@@ -17,7 +17,7 @@ module tb_pc9821_fdc_conform;
   wire irq;
   wire       strap_2hd;
 
-  pc9821_fdc dut (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
 
       .win_2dd(1'b0), .strap_2hd(strap_2hd),
@@ -141,16 +141,6 @@ module tb_pc9821_fdc_conform;
     end
   endfunction
 
-  // The SCANs (0x11/0x19/0x1D) are not implemented and are waived; READ TRACK 0x02, WRITE DATA 0x05, WRITE DELETED 0x09 and READ DELETED 0x0C take eight parameters as FDCCMD_TABLE does.
-  function automatic ref_unimplemented(input [4:0] op);
-    begin
-      case (op)
-        5'h11, 5'h19, 5'h1D: ref_unimplemented = 1'b1;
-        default: ref_unimplemented = 1'b0;
-      endcase
-    end
-  endfunction
-
   // ==== CHECKS ====
   task automatic check(input [8*34-1:0] name, input [7:0] got, input [7:0] want);
     begin
@@ -181,14 +171,6 @@ module tb_pc9821_fdc_conform;
     end
   endtask
 
-  task automatic waive_dispatch(input [5:0] op, input [7:0] got, input [7:0] want);
-    begin
-      cases = cases + 1;
-      waivers = waivers + 1;
-      $display("WAIVED   dispatch_%02x: rtl=%0d np2kai=%0d (unimplemented opcode)", op, got, want);
-    end
-  endtask
-
   initial begin
     // ---- reset/idle: fdcstatusreset() leaves RQM; fdc_i94 answers a computed 0x44 ----
     reset_dut();
@@ -202,12 +184,41 @@ module tb_pc9821_fdc_conform;
       reset_dut();
       cmd(i[7:0]);
       get_msr;
-      if (ref_unimplemented(i[4:0]))
-        waive_dispatch(i[5:0], ((g_msr & 8'h40) == 0) ? 8'd1 : 8'd0,
-                       (ref_params(i[4:0]) != 4'd0) ? 8'd1 : 8'd0);
-      else
-        check_dispatch(i[5:0], ((g_msr & 8'h40) == 0) ? 8'd1 : 8'd0,
-                       (ref_params(i[4:0]) != 4'd0) ? 8'd1 : 8'd0);
+      check_dispatch(i[5:0], ((g_msr & 8'h40) == 0) ? 8'd1 : 8'd0,
+                     (ref_params(i[4:0]) != 4'd0) ? 8'd1 : 8'd0);
+    end
+
+    // ---- The SCANs take eight parameters and run as data commands (docs/probes/XE10FD-XE10-F2A.TXT `SCANEQ`); with
+    // no diskette they answer as READ DATA does, IC0|NR (MAME upd765.cpp scan_start `fi.st0 |= ST0_NR | ST0_FAIL;`).
+    for (i = 0; i < 3; i = i + 1) begin
+      reset_dut();
+      cmd((i == 0) ? 8'h11 : (i == 1) ? 8'h19 : 8'h1D);
+      repeat (7) param(8'h08);
+      get_msr; check("scan_7_params_msr", g_msr, 8'h90);
+      param(8'h00);
+      wait_irq(3000); check("scan_irq", g_irq, 8'd1);
+      get_result;
+      check("scan_len", g_len[7:0], 8'd7);
+      check("scan_st0", g_b0, 8'h48);
+      get_msr; check("scan_msr_after", g_msr, 8'h80);
+      cmd(8'h04); param(8'h00); get_result;
+      check("scan_next_command", g_b0, 8'h18);
+    end
+
+    // ---- The commands with no MT, MF or SK bit are decoded in all eight bits: 0x43, 0x48, 0x87 and 0x8F answer
+    // one byte 80 at once and the next command decodes in step (docs/probes/XE10FD-XE10-F2A.TXT `DEC43 ... nres=1
+    // st0=80`, `DEC48`, `DEC87`, `DEC8F`). FAIL-FIRST: 0x43 ran as SPECIFY, 0x48 as SENSE INTERRUPT STATUS, 0x87 as
+    // RECALIBRATE and 0x8F as SEEK.
+    for (i = 0; i < 4; i = i + 1) begin
+      reset_dut();
+      cmd((i == 0) ? 8'h43 : (i == 1) ? 8'h48 : (i == 2) ? 8'h87 : 8'h8F);
+      get_msr; check("decode_msr", g_msr, 8'hD0);
+      get_result;
+      check("decode_len", g_len[7:0], 8'd1);
+      check("decode_st0", g_b0, 8'h80);
+      wait_irq(3000); check("decode_irq", g_irq, 8'd0);
+      cmd(8'h04); param(8'h00); get_result;
+      check("decode_next_command", g_b0, 8'h18);
     end
 
     // ---- SPECIFY (0x03): FDC_Specify takes 2 parameters, then is NEUTRAL, no IRQ ----
@@ -228,7 +239,7 @@ module tb_pc9821_fdc_conform;
 
     reset_dut();
     cmd(8'h04); param(8'h01); get_result;
-    check("st3_drive1", g_b0, 8'h19);
+    check("st3_drive1", g_b0, 8'h59);             // empty: WP set on unit 1 only (docs/probes/XE10T-XE10-FDC2A.TXT:31-32)
 
     reset_dut();
     cmd(8'h04); param(8'h04); get_result;
@@ -262,7 +273,9 @@ module tb_pc9821_fdc_conform;
     reset_dut();
     cmd(8'h07); get_msr; check("recal_msr_param", g_msr, 8'h90);
     param(8'h00);
-    // The 0x81 want carries NP2kai's drive-busy bit (fdc.c:643-644).
+    // The 0x81 want carries NP2kai's drive-busy bit (fdc.c:643-644). The Xe10 reads 0x92, RQM|CB|busy, after a SEEK
+    // of its empty unit 1 (docs/probes/XE10FD-XE10-F2A.TXT `NRSEEK da=91 ... msr0=92 msr_end=82`); the model keeps CB
+    // with the busy bit, 0x11, and takes no command until the answer.
     get_msr; waive("recal_msr_after", g_msr, 8'h81);
     wait_irq(3000); check("recal_irq", g_irq, 8'd1);
     get_sis;
@@ -347,12 +360,14 @@ module tb_pc9821_fdc_conform;
     check("seek_forced_equipped_st0", g_sis0, 8'h68);
     check("seek_forced_equipped_pcn", g_sis1, 8'h00);
 
-    // NP2kai FDC_Seek ends the command phase at once (`fdc.status |= FDCSTAT_RQM; fdc.status &= ~FDCSTAT_CB;`).
+    // NP2kai FDC_Seek ends the command phase at once (`fdc.status |= FDCSTAT_RQM; fdc.status &= ~FDCSTAT_CB;`); the Xe10 later.
     reset_dut();
     cmd(8'h0F); param(8'h00); param(8'h2A);
     n = 0;
     get_msr;
-    while (((g_msr & 8'hC0) != 8'h80) && n < 5000) begin get_msr; n = n + 1; end
+    // The Xe10 holds CB with RQM for 5-7 ARTIC ticks after the last parameter, then reads 81 with the interrupt
+    // raised (docs/probes/XE10FD-XE10-F2A.TXT MSRSK40 `log=091@6,081@13`): the SIS follows that.
+    while (((g_msr & 8'hD0) != 8'h80) && n < 5000) begin get_msr; n = n + 1; end
     cmd(8'h08);
     n = 0;
     get_msr;

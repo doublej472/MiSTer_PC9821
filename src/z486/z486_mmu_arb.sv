@@ -312,8 +312,8 @@ module z486_mmu_arb #(
     // Device page (not plain RAM under the memory-map template): no posted
     // store, no VIPT load. Window 0 and the A20 gate are qualified live.
     `Z486_MEMMAP_PAGE_DEV_FN
-    localparam bit MEMMAP_TEMPLATE = VGA_ENABLE | APERTURE_ENABLE | ALIAS_ENABLE |
-                                     WIN0_ENABLE | NO_ALLOC_ENABLE;
+    localparam bit MEMMAP_TEMPLATE = VGA_ENABLE | APERTURE_ENABLE | DEVWIN_ENABLE | DEVWIN1_ENABLE |
+                                     ALIAS_ENABLE | WIN0_ENABLE | NO_ALLOC_ENABLE;
 
     wire [3:0] dr7_en_mask = { |dr7[7:6], |dr7[5:4], |dr7[3:2], |dr7[1:0] };
     logic [3:0] dbg_match_r;

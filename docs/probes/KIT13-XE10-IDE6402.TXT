@@ -1,0 +1,25 @@
+IDE640 v1: 0x0640/0x0641 per bank (0x0432) and device (0x064C), no command
+IDE bank=00 dh=-- r640=06 r641=FF FF r64E=50 r64C=A4
+IDE bank=00 dh=A0 r640=06 r641=FF FF r64E=50 r64C=A0
+IDE bank=00 dh=B0 r640=06 r641=FF FF r64E=00 r64C=0E
+IDE bank=01 dh=-- r640=A0 r641=FF FF r64E=50 r64C=A0
+IDE bank=01 dh=A0 r640=A0 r641=FF FF r64E=50 r64C=A0
+IDE bank=01 dh=B0 r640=0E r641=FF FF r64E=0E r64C=0E
+RESTORE 0432 was=00 now=00
+IDE2 bank=00 step=S01 st=50 r640=06 r641=FF
+IDE2 bank=00 step=S02 st=50 r640=06 r641=FF
+IDE2 bank=00 step=S03 st=50 r640=06 r641=FF
+IDE2 bank=00 step=S04 st=50 r640=06 r641=FF
+IDE2 bank=00 step=S05 st=50 r640=06 r641=FF
+IDETF bank=00 dh=B0 tf=0E 0E 0E 0E 0E 0E 00 a74C=00 a74E=0F
+IDETF bank=00 dh=A0 tf=00 3C 5A 11 00 A0 50 a74C=50 a74E=00
+RESTORE2 bank=00 0644 was=00 now=00 0646 was=11 now=11
+IDE2 bank=01 step=S01 st=50 r640=5A r641=FF
+IDE2 bank=01 step=S02 st=50 r640=03 r641=FF
+IDE2 bank=01 step=S03 st=50 r640=A0 r641=FF
+IDE2 bank=01 step=S04 st=50 r640=50 r641=FF
+IDE2 bank=01 step=S05 st=50 r640=00 r641=FF
+IDETF bank=01 dh=B0 tf=0E 0E 0E 0E 0E 0E 0E a74C=0F a74E=0F
+IDETF bank=01 dh=A0 tf=00 03 5A 02 00 A0 50 a74C=50 a74E=02
+RESTORE2 bank=01 0644 was=03 now=03 0646 was=01 now=01
+IDE640 DONE

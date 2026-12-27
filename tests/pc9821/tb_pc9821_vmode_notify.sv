@@ -35,26 +35,33 @@ module tb_pc9821_vmode_notify;
     r_de <= (hx < HA) && (vy < VA);
   end
 
-  reg vclk_31 = 1'b0, busy = 1'b0;
+  reg vclk_31 = 1'b0, vclk_15 = 1'b0, busy = 1'b0;
 
   // ==== DUT ====
-  wire       ce_out, hs_out, vs_out, de_out, dbl_active, fifo_ev, vmode_31;
+  wire       ce_out, hs_out, vs_out, de_out, dbl_active, il_active, scaler_f1, fifo_ev, vmode_31;
   wire [7:0] r_out, g_out, b_out;
   /* verilator lint_off PINCONNECTEMPTY */
-  pc9821_video_out #(.DBL_EN(1'b1)) dut (
+  pc9821_video_out #(.DBL_EN(1'b1), .TV_EN(1'b1)) dut (
     .clk_sys(clk_sys), .ce(ce),
     .r_in(hx[7:0]), .g_in(vy[7:0]), .b_in(8'd0), .hs_in(r_hs), .vs_in(r_vs), .de_in(r_de),
-    .dbl_on(1'b0),
-    .clk_vid(clk_vid), .vclk_31(vclk_31), .vclk_15(1'b0), .vid_rst(busy),
+    .dbl_on(1'b0), .prog_on(1'b0),
+    .clk_vid(clk_vid), .vclk_31(vclk_31), .vclk_15(vclk_15), .vid_rst(busy),
     .clk_video(), .ce_out(ce_out),
     .r_out(r_out), .g_out(g_out), .b_out(b_out), .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out),
-    .dbl_active(dbl_active), .il_active(), .il_field(), .vmode_31(vmode_31), .fifo_ev(fifo_ev)
+    .dbl_active(dbl_active), .il_active(il_active), .scaler_f1(scaler_f1), .il_field(), .vmode_31(vmode_31), .fifo_ev(fifo_ev)
+  );
+
+  // z486_mister.sv feeds video_calc through pc9821_hdmi_ce (so 480i keeps vcnt=400 across two 200-line fields).
+  wire hdmi_ce;
+  pc9821_hdmi_ce hdmi_ce_mask (
+    .clk(clk_vid), .ce(ce_out), .hs(~hs_out), .vs(~vs_out), .de(de_out),
+    .dbl(dbl_active), .il(il_active), .ce_out(hdmi_ce), .vs_frame()
   );
 
   // sys/sys_top.v:1716 `sync_fix sync_v(clk_vid, vs_emu, vs_fix)` makes the syncs active high; the core's are active low.
   video_calc vc (
     .clk_100(clk_100), .clk_vid(clk_vid), .clk_sys(clk_sys),
-    .ce_pix(ce_out), .de(de_out), .hs(~hs_out), .vs(~vs_out), .vs_hdmi(1'b1), .f1(1'b0),
+    .ce_pix(hdmi_ce), .de(de_out), .hs(~hs_out), .vs(~vs_out), .vs_hdmi(1'b1), .f1(scaler_f1),
     .new_vmode(vmode_31), .video_rotated(1'b0),
     .par_num(5'd0), .dout()
   );
@@ -75,7 +82,7 @@ module tb_pc9821_vmode_notify;
     integer i;
     for (i = 0; i < n; i++) @(negedge r_vs);
   endtask
-  task automatic switch_to(input bit to31);
+  task automatic switch_mode(input bit to31, input bit to15);
     integer i;
     begin
       @(negedge r_vs);
@@ -84,6 +91,7 @@ module tb_pc9821_vmode_notify;
       @(posedge clk_sys);
       c31 = to31;
       vclk_31 = to31;
+      vclk_15 = to15;
       busy = 1'b1;
       for (i = 0; i < 2 * 848 * 2; i++) @(posedge clk_sys);
       busy = 1'b0;
@@ -101,7 +109,7 @@ module tb_pc9821_vmode_notify;
     wait_frames(20);
     check(vc.vid_nres == nres0, $sformatf("24 kHz: 20 steady frames report nothing (vid_nres %0d -> %0d)", nres0, vc.vid_nres));
 
-    switch_to(1'b1);
+    switch_mode(1'b1, 1'b0);
     wait_frames(20);
     check(!dbl_active, "31 kHz: native (the doubler is not running)");
     check(vc.vid_hcnt == 640 && vc.vid_vcnt == 400,
@@ -111,12 +119,27 @@ module tb_pc9821_vmode_notify;
     wait_frames(20);
     check(vc.vid_nres == nres0 + 1, $sformatf("31 kHz: 20 steady frames report nothing (vid_nres %0d)", vc.vid_nres));
 
-    switch_to(1'b0);
+    switch_mode(1'b0, 1'b0);
     wait_frames(20);
     check(vc.vid_hcnt == 640 && vc.vid_vcnt == 400,
           $sformatf("24 kHz again: the active area is unchanged (hcnt %0d vcnt %0d)", vc.vid_hcnt, vc.vid_vcnt));
     check(vc.vid_nres == nres0 + 2, $sformatf("24 kHz again: the switch is reported once (vid_nres %0d)", vc.vid_nres));
     check(vc.vid_fclks == 848 * 440 * 2, $sformatf("24 kHz again: fclks %0d (want 746240)", vc.vid_fclks));
+
+    // 24 kHz -> 15 kHz 480i: active area stays 640 x 400 across two fields, so new_vmode must toggle for yc_out PhaseInc.
+    switch_mode(1'b0, 1'b1);
+    wait_frames(40);
+    check(il_active, "15 kHz 480i: interlacer active");
+    check(vc.vid_nres == nres0 + 3, $sformatf("15 kHz 480i: the switch is reported once (vid_nres %0d -> %0d)", nres0 + 2, vc.vid_nres));
+    wait_frames(20);
+    check(vc.vid_nres == nres0 + 3, $sformatf("15 kHz 480i: 20 steady fields report nothing (vid_nres %0d)", vc.vid_nres));
+
+    // 15 kHz 480i -> 31 kHz directly: both vclk_15 and vclk_31 flip at once.
+    switch_mode(1'b1, 1'b0);
+    wait_frames(20);
+    check(!il_active && vc.vid_nres == nres0 + 4,
+          $sformatf("15 kHz -> 31 kHz: reported once (vid_nres %0d -> %0d)", nres0 + 3, vc.vid_nres));
+    check(vc.vid_fclks == 800 * 449 * 2, $sformatf("15 kHz -> 31 kHz: fclks %0d (want 718400)", vc.vid_fclks));
 
     // ==== VERDICT ====
     if (errors != 0) $fatal(1, "TB_PC9821_VMODE_NOTIFY: %0d check(s) failed", errors);

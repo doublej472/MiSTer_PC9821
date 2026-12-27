@@ -445,6 +445,9 @@ PORT_RE = re.compile(r"^PORT base=([0-9A-F]{4}) st=([0-9A-F]{2}) dat=([0-9A-F]{2
 FOUND_RE = re.compile(r"^(FOUND|NOTFOUND)(?: base=([0-9A-F]{4}))?")
 IRQ_RE = re.compile(r"^IRQ imr=([0-9A-F]{4}) before=([0-9A-F]{4}) pend=([0-9A-F]{4}) "
                     r"after=([0-9A-F]{4}) ack=(\S\S)")
+IRQU_RE = re.compile(r"^IRQU imr=([0-9A-F]{4}) before=([0-9A-F]{4}) pend=([0-9A-F]{4}) "
+                     r"after=([0-9A-F]{4}) after2=([0-9A-F]{4}) end=([0-9A-F]{4}) ack=(\S\S) "
+                     r"stub=([0-9A-F]{2})")
 FIFO_RE = re.compile(r"^FIFO n=([0-9A-F]+) first_busy=([0-9A-F]+) busy_polls=([0-9A-F]+) "
                      r"t=([0-9A-F]+) timeouts=([0-9A-F]+)")
 RAWR_RE = re.compile(r"^RAWW n=([0-9A-F]+) t=([0-9A-F]+) st=([0-9A-F]{2})")
@@ -454,7 +457,7 @@ STS_RE = re.compile(r"^FIFOST ((?:[0-9A-F]{2} ?)+)$")
 def parse_capture(text):
     lines = [l.rstrip("\r") for l in text.split("\n")]
     cap = {"hdr": None, "begins": [], "ends": [], "cmds": [], "ports": [], "found": None,
-           "irq": None, "fifo": None, "fifost": [], "raww": None, "done": False,
+           "irq": None, "irqu": None, "fifo": None, "fifost": [], "raww": None, "done": False,
            "errors": [], "notes": []}
     for no, l in enumerate(lines, 1):
         m = HDR_RE.match(l)
@@ -481,6 +484,11 @@ def parse_capture(text):
         if m:
             cap["irq"] = dict(imr=int(m[1], 16), before=int(m[2], 16), pend=int(m[3], 16),
                               after=int(m[4], 16), ack=m[5]); continue
+        m = IRQU_RE.match(l)
+        if m:
+            cap["irqu"] = dict(imr=int(m[1], 16), before=int(m[2], 16), pend=int(m[3], 16),
+                               after=int(m[4], 16), after2=int(m[5], 16), end=int(m[6], 16),
+                               ack=m[7], stub=int(m[8], 16)); continue
         m = FIFO_RE.match(l)
         if m:
             cap["fifo"] = dict(n=int(m[1], 16), first_busy=int(m[2], 16),
@@ -557,6 +565,15 @@ def summarise(cap, out=print, strict=False):
                 ("HELD in the IRR" if q["after"] & ir6 else "WITHDRAWN"))
         elif new:
             out("       no IR6 request: the lines that rose are not the card's")
+    if cap["irqu"]:
+        q = cap["irqu"]
+        ir6 = 1 << 6
+        out("  IRQU (IR6 unmasked, IF=0): IRR before %04X, ACK pending %04X, after the read %04X, "
+            "100 us later %04X, end %04X, stub entries %d (IMR %04X)" % (
+                q["before"], q["pend"], q["after"], q["after2"], q["end"], q["stub"], q["imr"]))
+        if q["pend"] & ir6 and not q["before"] & ir6:
+            out("       IR6 with the mask open after the ACK read: %s (NP2kai and the core withdraw it)" %
+                ("HELD" if q["after"] & ir6 else "WITHDRAWN"))
     flow = h.get("flow", "DEFAULT")
     card = expected(flow, "manual", h.get("raw", RAW_DEFAULT))
     np2 = expected(flow, "np2", h.get("raw", RAW_DEFAULT))
@@ -789,6 +806,13 @@ def selftest():
     check(irq_lines(xe)[1:] == (0x0040, 0x8800) and
           any(ln.startswith("  IRQ: request seen on [6] ") for ln in o4),
           "MPUTEST-XE10.TXT:37: only IR6, withdrawn by the ACK read, is the card's line")
+    uq = parse_capture("IRQU imr=FFBF before=1001 pend=9841 after=9841 after2=9841 end=9801 "
+                       "ack=FE stub=01\n")["irqu"]
+    o5 = []
+    summarise(dict(cap, irqu=uq), o5.append)
+    check(uq and uq["stub"] == 1 and any("IR6 with the mask open after the ACK read: HELD" in ln
+                                         for ln in o5),
+          "an IRQU row with IR6 still set after the ACK read decodes as HELD")
     check(wire_report(parse_capture(synth_capture("BYTES")), b.wire, None, lines.append) == 0,
           "wire report: an exact manual stream passes")
     check(wire_report(parse_capture(synth_capture("BYTES")), lost, "np2", lines.append) == 1,

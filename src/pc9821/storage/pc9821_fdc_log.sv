@@ -1,8 +1,9 @@
-// Floppy controller debug instrument (--dbg-fdc, DBG_FDC_EN): port accesses, the interrupt line and DMA programming go out on the debug UART as seven-byte records 0xA5, type 0x50-0x5F, 24-bit time in 10 us, a, b; decoder: tools/debug/decode_dbglog.py.
+// Logs the floppy controller's port accesses, interrupt and DMA set-up to the debug UART (--dbg-fdc). Records:
+// tools/debug/decode_dbglog.py.
 `default_nettype none
 /* verilator lint_off PROCASSINIT */
 module pc9821_fdc_log #(
-    parameter integer LOG_CLK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -16,7 +17,7 @@ module pc9821_fdc_log #(
     output wire        log_we,
     input  wire        log_accept
 );
-  localparam integer TDIV = LOG_CLK_HZ / 100_000;
+  localparam integer TDIV = SYS_CLOCK_HZ / 100_000;
   reg [31:0] tdiv = 32'd0;
   reg [23:0] t = 24'd0;
   always @(posedge clk) begin
@@ -33,7 +34,7 @@ module pc9821_fdc_log #(
       16'h04BE: ctl = 3'd3;  16'h00BF: ctl = 3'd4;  default:  ctl = 3'd7;
     endcase
   end
-  // Channel 2 (1 MB interface) and channel 3 (640K): NP2kai io/dmac.c dmac_o01/dmac_o03 `(port >> 2) & 3`, dmac_o21 `((port >> 1) + 1) & 3`.
+  // DMA channels 2 and 3 (NP2kai io/dmac.c dmac_o01, dmac_o03, dmac_o21).
   wire p_dmaw = (io_addr == 16'h0009) || (io_addr == 16'h000B) ||
                 (io_addr == 16'h000D) || (io_addr == 16'h000F) ||
                 ((io_addr[15:5] == 11'd0) && (io_addr[4] == 1'b1) && io_addr[0]) ||

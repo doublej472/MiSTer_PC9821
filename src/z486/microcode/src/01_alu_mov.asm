@@ -382,6 +382,6 @@
 
 ms_bound:
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.OPSZ([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.OPSZ([EA], SEC_TMPA_STEP)
     T1 := MOV.OPSZ([TMPA])
     [EOM] BOUND.OPSZ(@REG, T0)

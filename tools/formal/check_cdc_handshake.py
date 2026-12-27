@@ -34,9 +34,9 @@ MIX = "src/pc9821/audio/pc9821_audio_mix.sv"
 DEPTH = int(os.environ.get("CDC_DEPTH", "12"))
 WIDTHS = (29, 6, 40, 32)
 
-CAPTURE = "            data_out <= data_hold_clk_in;\n"
-NV_IN = "        .in(new_value_clk_in),\n"
-NV_OUT = "        .in(new_value_clk_out),\n"
+CAPTURE = "      data_out <= data_hold_clk_in;\n"
+NV_IN = "      .in(new_value_clk_in),\n"
+NV_OUT = "      .in(new_value_clk_out),\n"
 PROPS = r"""
     // ---- check_cdc_handshake.py (pasted into a copy; never in the tree) ----
     logic [DATA_WIDTH-1:0] fv_prev = 0;   // the word the hold register held before its current one
@@ -152,13 +152,13 @@ def hs_text(props=True):
     d1, nv_in = cf.meta("new_value_clk_in", 1, "nv_in")
     d2, nv_out = cf.meta("new_value_clk_out", 1, "nv_out")
     d3, hold = cf.meta("data_hold_clk_in", "DATA_WIDTH", "hold")
-    h = cf.edit(h, "    logic ack_clk_in;\n", "    logic ack_clk_in;\n" + d1 + d2 + d3, HS)
+    h = cf.edit(h, "  logic ack_clk_in;\n", "  logic ack_clk_in;\n" + d1 + d2 + d3, HS)
     h = cf.edit(h, NV_IN, "        .in(%s),\n" % nv_in, HS)
-    h = cf.edit(h, NV_OUT, "        .in(%s),\n" % nv_out, HS)
-    h = cf.edit(h, CAPTURE, "            data_out <= %s;\n" % hold, HS)
-    h = cf.edit(h, "        .out(new_value_clk_out)\n", "        .out(new_value_clk_out), .fv_s0(fv_n0)\n", HS)
-    h = cf.edit(h, "        .out(ack_clk_in)\n", "        .out(ack_clk_in), .fv_s0(fv_a0)\n", HS)
-    h = cf.edit(h, "    logic ack_clk_in;\n", "    logic ack_clk_in;\n    wire fv_n0, fv_a0;\n", HS)
+    h = cf.edit(h, NV_OUT, "      .in(%s),\n" % nv_out, HS)
+    h = cf.edit(h, CAPTURE, "      data_out <= %s;\n" % hold, HS)
+    h = cf.edit(h, "      .out(new_value_clk_out)\n", "      .out(new_value_clk_out), .fv_s0(fv_n0)\n", HS)
+    h = cf.edit(h, "      .out(ack_clk_in)\n", "      .out(ack_clk_in), .fv_s0(fv_a0)\n", HS)
+    h = cf.edit(h, "  logic ack_clk_in;\n", "  logic ack_clk_in;\n  wire fv_n0, fv_a0;\n", HS)
     # the hold register probed out, for a proof over an enclosing module
     h = cf.edit(h, "    output logic [DATA_WIDTH-1:0] data_out = 0\n",
                 "    output logic [DATA_WIDTH-1:0] data_out = 0,\n    output wire [DATA_WIDTH-1:0] fv_hold_o\n", HS)
@@ -175,13 +175,13 @@ def texts(width):
 
 PLANTS = [
     ("the destination captures on the raw new_value (no synchroniser)", "hs",
-     "        if (new_value_clk_out)\n", "        if (new_value_clk_in)\n"),
+     "    if (new_value_clk_out)\n", "    if (new_value_clk_in)\n"),
     ("the hold register reloads without waiting for the acknowledge", "hs",
-     "        else if (!new_value_clk_in) begin\n", "        else begin\n"),
+     "    else if (!new_value_clk_in) begin\n", "    else begin\n"),
     ("the acknowledge is taken from new_value itself (the destination's load is not awaited)", "hs",
-     "        .clk(clk_in),\n        .in((new_value_clk_out", "        .clk(clk_in),\n        .in((new_value_clk_in"),
+     "      .clk(clk_in),\n      .in((new_value_clk_out", "      .clk(clk_in),\n      .in((new_value_clk_in"),
     ("raw multi-bit crossing: the hold register captured on every clk_out edge", "hs",
-     "        if (new_value_clk_out)\n            data_out <=", "        if (1'b1)\n            data_out <="),
+     "    if (new_value_clk_out)\n      data_out <=", "    if (1'b1)\n      data_out <="),
 ]
 
 

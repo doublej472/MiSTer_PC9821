@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_VIDEO_MIXER:
-// The graphics side of the scanout: the four planes fold to the 4-bit index {E,G,R,B} -- one bit per lane per dot, B bit 0, R bit 1, G bit 2, E bit 3, MSB first -- the palette reads that index out of the 16-entry analogue table or, in 8-colour digital mode, out of the pack the machine's own power-on bytes imply (0xA8/AA/AC/AE = 37/15/26/04 -> black, blue, red, magenta, green, cyan, yellow, white), a 256-colour index bypasses the fold into the 256-entry FULL-byte table (NP2kai pal_make9821 renders the bytes verbatim) whose registered read delays BOTH arms by one clk_sys in 256-colour mode only - the uniform one-dot delay, with the boundary capture still showing the old TEXT dot - while the 16-colour path moves not one dot (a 24-vector sweep against the closed-form old path), the 256-colour index is the full 8-bit byte (0x16 is not 0x06), and the 200-line odd-line gate is dropped in packed mode and kept in 16-colour mode, and the D4 compositor puts an opaque text dot over the graphics pixel, shows graphics under a transparent one, and changes its answer when the rule select is flipped.
+// The graphics side of the scanout: the four planes fold to the 4-bit index {E,G,R,B} -- one bit per lane per dot, B bit 0, R bit 1, G bit 2, E bit 3, MSB first -- the palette reads that index out of the 16-entry analogue table or, in 8-colour digital mode, out of the pack the machine's own power-on bytes imply (0xA8/AA/AC/AE = 37/15/26/04 -> black, blue, red, magenta, green, cyan, yellow, white), a 256-colour index bypasses the fold into the 256-entry FULL-byte table (NP2kai pal_make9821 renders the bytes verbatim) whose registered read delays BOTH arms by one clk_sys in 256-colour mode only - the uniform one-dot delay, with the boundary capture still showing the old TEXT dot - while the 16-colour path moves not one dot (a 24-vector sweep against the closed-form old path), the 256-colour index is the full 8-bit byte (0x16 is not 0x06), and the 200-line odd-line gate is dropped in packed mode and kept in 16-colour mode, and the D4 compositor puts an opaque text dot over the graphics pixel, shows graphics under a transparent one, and changes its answer when the rule select is flipped. The 4-bit level n renders as {n,n}, which lands within one code of the Xe10's analog output at every step (docs/probes/LNX-XE10-RGBDAC.TXT), through the text colour and through the path the capture measured, graphics dots through the 16-colour analog palette (FAIL-FIRST, checked by a mutant: a graphics expansion of {n,0} fails it).
 
 
 `default_nettype none
@@ -518,6 +518,54 @@ module tb_pc9821_video_mixer;
                              k[3]);
         sample_pixel("16-colour equivalence sweep: the new vector's dot before any clock edge", want);
         check_pixel("16-colour equivalence sweep", want);
+      end
+    end
+
+    // The Xe10's analog level per 4-bit step n, grey bars (docs/probes/LNX-XE10-RGBDAC.TXT, grabs decoded by
+    // tools/xe10/rows/rgbdac_decode.py, GREY_A red gun). The capture path's full scale is 251, so the core's
+    // 8-bit level times 251/255 must land within one code of each.
+    begin : xe10_levels
+      integer n, got;
+      integer cap [0:15];
+      cap = '{0, 16, 33, 50, 66, 83, 100, 117, 133, 150, 167, 184, 201, 217, 234, 251};
+      for (n = 0; n < 16; n = n + 1) begin
+        @(negedge clk);
+        h_active = 1'b1; v_active = 1'b1; comp_rule = 2'b00; grph_disp = 1'b0;
+        text_opaque = 1'b1; text_cell = 1'b1; text_colour = {3{4'(n)}};
+        @(posedge clk); #1;
+        got = (r_out * 251 + 127) / 255;
+        if (got - cap[n] > 1 || cap[n] - got > 1 || r_out !== g_out || r_out !== b_out) begin
+          $display("FAIL: analog step %0d -> %02x (%0d at the capture's scale), the Xe10 reads %0d",
+                   n, r_out, got, cap[n]);
+          errors = errors + 1;
+        end
+      end
+    end
+
+    // The same levels through the path the capture measured: graphics bars, the 16-colour analog palette holding
+    // grey n at entry n (tools/xe10/rows/rgbdac.py), each dot's four plane bits selecting the entry.
+    begin : xe10_levels_graphics
+      integer n, got, q;
+      integer cap [0:15];
+      reg [11:0] grey [0:15];
+      cap = '{0, 16, 33, 50, 66, 83, 100, 117, 133, 150, 167, 184, 201, 217, 234, 251};
+      for (n = 0; n < 16; n = n + 1) grey[n] = {3{4'(n)}};
+      load_mixer_table(grey);
+      @(negedge clk);
+      pal_mode16 = 1'b1; mix_pegc_256 = 1'b0; fold_bypass = 1'b0; gfx_odd_line = 1'b0;
+      text_opaque = 1'b0; text_cell = 1'b0; grph_disp = 1'b1; line_ready = 1'b1;
+      h_active = 1'b1; v_active = 1'b1; comp_rule = 2'b00; dot_x = 10'd0;
+      for (n = 0; n < 16; n = n + 1) begin
+        @(negedge clk);
+        line_data = 32'h0;
+        for (q = 0; q < 4; q = q + 1) line_data[8*q + 7] = n[q];
+        @(posedge clk); #1;
+        got = (r_out * 251 + 127) / 255;
+        if (got - cap[n] > 1 || cap[n] - got > 1 || r_out !== g_out || r_out !== b_out) begin
+          $display("FAIL: graphics analog step %0d -> %02x%02x%02x (%0d at the capture's scale), the Xe10 reads %0d",
+                   n, r_out, g_out, b_out, got, cap[n]);
+          errors = errors + 1;
+        end
       end
     end
 

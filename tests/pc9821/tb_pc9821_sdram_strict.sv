@@ -2,14 +2,17 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_SDRAM_STRICT:
-// The platform's SDRAM controller, at the platform's OWN settings (ADQM=1 so the byte mask rides A11/A12, FAST_GRADE=0, a 128 MB module and GATHER_K=4), at EVERY preset clock - 90 MHz CL2 (base, the shipping build), 100 MHz CL3 (mediumoc) and 120 MHz CL3 (heavyoc) - and at 50 MHz CL2 (the integrated boot tier's clock, where tWR is one clock and a store's tDAL three), one rig per clock running the same program, the 90 MHz one with the module size arriving from the HPS only after the controller's power-up init has finished (so the second chip must have been initialised without it) - is driven against the MiSTer community's STRICT XSDS module model set to the -7 speed grade (the slowest part of the supported set, AS4C32M16SB datasheet Rev 1.4 Table 16: tRCD/tRP 21, tRC/tRFC 63, tRRD/tMRD/tWR 14, tRAS 42 ns), with CKE tied to VCC and DQML/DQMH strapped to A11/A12, and the MODULE ITSELF is the judge: every command it sees is decoded against the CONTROLLER_GUIDE's protocol and AC-timing rules plus the model's local checks (tMRD to any command, tRAS for both auto-precharge forms with no tRAS lockout, tRP before AUTO REFRESH, tCK at the programmed CAS latency), every AUTO REFRESH is recorded per chip, and a single violation anywhere in the run fails this bench through the model's own error count rather than through anything this bench believes. The traffic is a real one: the power-up hold the model requires, a dword write/read-back walk across BOTH chips and across rows and banks, byte-masked writes (the mask-on-address path the XSDS board forces), a burst read spanning a row boundary, a port-0 gather session, a store and a gather session whose byte enables are all 0 (each must write nothing and still close its row before the next ACT to that bank), and bursts across the 64 MB chip boundary (a 4-dword and a 15-dword read and a two-word write that start in chip 0's last row and continue in chip 1's first, every word checked against single-dword writes and against distinct data at chip 0's first row, so a second segment on the wrong chip select reads or writes the wrong word). The module is clocked the MiSTer way - by the forwarded SDRAM_CLK, lagging the controller clock by the pin-clock lead the configuration's STA I/O model implies, with read data returning through the FPGA's I/O path - so the controller's DQ capture register samples the module where the fit's STA places that capture, about 1 ns before the module's CAS-latency edge. Each chip's AUTO REFRESH commands, read off the module's own pins (RAS#/CAS#/WE# = 0/0/1, the chip by Cs1_n), arrive at least twice in the run and never more than 64 ms / 8192 = 7812.5 ns apart (nor that long before the run ends; on the late-size rig chip 1 is counted from the moment the size names it, since nothing can address it before), since the model only warns on tREFI.
+// The platform's SDRAM controller, at the platform's OWN settings (ADQM=1 so the byte mask rides A11/A12, FAST_GRADE=0, a 128 MB module and GATHER_K=4), at EVERY preset clock - 90 MHz CL2 (base, the shipping build), 100 MHz CL3 (mediumoc) and 120 MHz CL3 (heavyoc) - and at 50 MHz CL2 (the integrated boot tier's clock, where tWR is one clock and a store's tDAL three), one rig per clock running the same program, the 90 MHz one with the module size arriving from the HPS only after the controller's power-up init has finished (so the second chip must have been initialised without it) - is driven against the MiSTer community's STRICT XSDS module model set to the -7 speed grade (the slowest part of the supported set, AS4C32M16SB datasheet Rev 1.4 Table 16: tRCD/tRP 21, tRC/tRFC 63, tRRD/tMRD/tWR 14, tRAS 42 ns), with CKE tied to VCC and DQML/DQMH strapped to A11/A12, and the MODULE ITSELF is the judge: every command it sees is decoded against the CONTROLLER_GUIDE's protocol and AC-timing rules plus the model's local checks (tMRD to any command, tRAS for both auto-precharge forms with no tRAS lockout, tRP before AUTO REFRESH, tCK at the programmed CAS latency), every AUTO REFRESH is recorded per chip, and a single violation anywhere in the run fails this bench through the model's own error count rather than through anything this bench believes. The traffic is a real one: the power-up hold the model requires, a dword write/read-back walk across BOTH chips and across rows and banks, byte-masked writes (the mask-on-address path the XSDS board forces), a burst read spanning a row boundary, a port-0 gather session, a store and a gather session whose byte enables are all 0 (each must write nothing and still close its row before the next ACT to that bank), and bursts across the 64 MB chip boundary (a 4-dword and a 15-dword read and a two-word write that start in chip 0's last row and continue in chip 1's first, every word checked against single-dword writes and against distinct data at chip 0's first row, so a second segment on the wrong chip select reads or writes the wrong word). The module is clocked the MiSTer way - by the forwarded SDRAM_CLK, lagging the controller clock by the pin-clock lead the configuration's STA I/O model implies, with read data returning through the FPGA's I/O path - so the controller's DQ capture register samples the module where the fit's STA places that capture, about 1 ns before the module's CAS-latency edge. Each chip's AUTO REFRESH commands, read off the module's own pins (RAS#/CAS#/WE# = 0/0/1, the chip by Cs1_n), arrive at least twice in the run and never more than 64 ms / 8192 = 7812.5 ns apart (nor that long before the run ends; on the late-size rig chip 1 is counted from the moment the size names it, since nothing can address it before), since the model only warns on tREFI. The run ends with the longest accesses, 15-dword reads whose first row holds one dword, accepted on every clock around a due refresh, alone and with a second one waiting (FAIL-FIRST: the old margin let the gap reach 7840 ns).
 // Judge: the MiSTer community XSDS module model (xsds_128mbyte_sdram_model.sv, CONTROLLER_GUIDE rules) at the -7 grade, AS4C32M16SB datasheet Rev 1.4 Table 16.
 
 `default_nettype none
 
 module tb_pc9821_sdram_strict_rig #(
-  parameter  integer FREQ   = 90_000_000,
-  parameter  bit     SIZE_LATE = 1'b0
+  parameter  integer FREQ         = 90_000_000,
+  parameter  bit     SIZE_LATE    = 1'b0,
+  parameter  integer DBG_CL       = 0,
+  parameter  integer DBG_TRCD_TRP = 0,
+  parameter  integer MODEL_GRADE  = 7
 );
   localparam real    TCK_NS = 1e9 / FREQ;
   localparam integer POWERUP_CYCLES = (FREQ / 1_000_000) * 230;
@@ -80,10 +83,12 @@ module tb_pc9821_sdram_strict_rig #(
   /* verilator lint_on UNUSEDSIGNAL */
 
   sdram #(
-      .FREQ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0),
+      .SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0),
       .GATHER_K(4),
       .DQ_IN_DDIO(1'b1),
-      .OUT_DDIO(1'b1)
+      .OUT_DDIO(1'b1),
+      .DBG_CL(DBG_CL),
+      .DBG_TRCD_TRP(DBG_TRCD_TRP)
   ) dut (
       .SDRAM_DQ(SDRAM_DQ), .SDRAM_A(SDRAM_A), .SDRAM_DQM(SDRAM_DQM), .SDRAM_BA(SDRAM_BA),
       .SDRAM_nWE(SDRAM_nWE), .SDRAM_nRAS(SDRAM_nRAS), .SDRAM_nCAS(SDRAM_nCAS),
@@ -119,10 +124,31 @@ module tb_pc9821_sdram_strict_rig #(
       ref_count[SDRAM_nCS] = ref_count[SDRAM_nCS] + 1;
     end
 
+  // Power-up DQM check (AS4C32M16SB Rev 1.4 Note 11): DQM (A[12:11] and SDRAM_DQM) must be high
+  // on every power-up NOP edge before the first non-NOP command (PRECHARGE ALL).
+  reg     first_cmd_seen = 1'b0;
+  integer dqm_low_nops   = 0;
+  integer wb_late_oe     = 0;
+  always @(posedge sdram_clk) begin
+    if (!first_cmd_seen) begin
+      if ({SDRAM_nRAS, SDRAM_nCAS, SDRAM_nWE} != 3'b111)
+        first_cmd_seen <= 1'b1;
+      else if ((SDRAM_A[12:11] !== 2'b11) || (SDRAM_DQM !== 2'b11))
+        dqm_low_nops <= dqm_low_nops + 1;
+    end
+  end
+  // WRITE_BURST must release DQ immediately after its last write half, not hold it through tDAL or
+  // across WRITE_BURST_ACT.
+  always @(posedge clk) begin
+    if (resetn && (((dut.state == 4'd10) && !dut.dq_oen) ||
+        ((dut.state == 4'd9) && (dut.cycle > ({1'b0, dut.T_RCD} + {2'b0, dut.wr_seg_h})) && !dut.dq_oen)))
+      wb_late_oe <= wb_late_oe + 1;
+  end
+
   // The board straps DQML/DQMH to A11/A12, so the model has no DQM port.
   xsds_128mbyte_sdram_model #(
       .DEBUG(1'b0), .STRICT_TIMING(1'b1), .WARN_TREFI(1'b1), .INIT_UNWRITTEN_TO_X(1'b0),
-      .GRADE(7)
+      .GRADE(MODEL_GRADE)
   ) model (
       .Clk(sdram_clk), .Cs1_n(SDRAM_nCS), .Ras_n(SDRAM_nRAS), .Cas_n(SDRAM_nCAS), .We_n(SDRAM_nWE),
       .Ba(SDRAM_BA), .Addr(SDRAM_A), .Dq(MODULE_DQ)
@@ -359,6 +385,23 @@ module tb_pc9821_sdram_strict_rig #(
       wr1 = 1'b0; wr2 = 1'b0;
       settle(60);
     end
+    // The longest accesses, accepted on every clock around the one where the next refresh comes due: a 15-dword read whose
+    // first row holds one dword, alone and with a second one waiting on another port and bank.
+    for (i = 0; i < 48; i = i + 1) begin
+      g = ref_count[0];
+      while (ref_count[0] == g) @(negedge clk);
+      settle(FREQ / 128_000 - 85 + (i % 24) * 2 + (i / 24));
+      addr0 = 27'h000_27FC; be0 = 4'hF; wr0 = 1'b0; burst_cnt0 = 4'd15; gath0 = 1'b0; valid0 = 1'b1;
+      addr1 = 27'h000_57FC; be1 = 4'hF; wr1 = 1'b0; burst_cnt1 = 4'd15; valid1 = (i % 2) == 1;
+      while (valid0 || valid1) begin
+        @(negedge clk);
+        if (ready0) valid0 = 1'b0;
+        if (ready1) valid1 = 1'b0;
+      end
+      settle(60);
+    end
+    burst_cnt0 = 4'd1; burst_cnt1 = 4'd1;
+
     checks = checks + 1;
     g = 0;
     while (busy && g < 200) begin @(negedge clk); g = g + 1; end
@@ -381,12 +424,23 @@ module tb_pc9821_sdram_strict_rig #(
     end
 
     checks = checks + 1;
+    if (dqm_low_nops != 0) begin
+      $display("FAIL power-up DQM (%0d MHz): DQM was not 11 on %0d power-up NOP edge(s)", FREQ / 1_000_000, dqm_low_nops);
+      errors = errors + 1;
+    end
+    checks = checks + 1;
+    if (wb_late_oe != 0) begin
+      $display("FAIL WRITE_BURST DQ release (%0d MHz): dq_oen stayed low for %0d cycle(s) after the last write half", FREQ / 1_000_000, wb_late_oe);
+      errors = errors + 1;
+    end
+    checks = checks + 1;
     if (model.module_error_count() != 0) begin
       $display("FAIL (%0d MHz): the strict XSDS model recorded %0d protocol/timing violation(s)", FREQ / 1_000_000, model.module_error_count());
       errors = errors + 1;
     end
-    $display("TB_PC9821_SDRAM_STRICT %0d MHz: %0d check(s), %0d mismatch(es), model violations %0d",
-             FREQ / 1_000_000, checks, errors, model.module_error_count());
+    $display("TB_PC9821_SDRAM_STRICT %0d MHz (CL%0d grade-%0d): %0d check(s), %0d mismatch(es), model violations %0d",
+             FREQ / 1_000_000, (DBG_CL != 0) ? DBG_CL : ((FREQ < 100_000_000) ? 2 : 3), MODEL_GRADE,
+             checks, errors, model.module_error_count());
     done = 1'b1;
     end
   endtask
@@ -395,29 +449,38 @@ endmodule
 module tb_pc9821_sdram_strict;
   // ==== DUT ====
   tb_pc9821_sdram_strict_rig #(.FREQ(90_000_000), .SIZE_LATE(1'b1)) r90 ();
+  tb_pc9821_sdram_strict_rig #(.FREQ(95_000_000)) r95 ();
   tb_pc9821_sdram_strict_rig #(.FREQ(100_000_000)) r100 ();
+  tb_pc9821_sdram_strict_rig #(.FREQ(100_000_000), .DBG_CL(2), .DBG_TRCD_TRP(0), .MODEL_GRADE(7)) r100_cl2 ();
+  tb_pc9821_sdram_strict_rig #(.FREQ(100_000_000), .DBG_CL(2), .DBG_TRCD_TRP(2), .MODEL_GRADE(6)) r100_cl2_g6 ();
   tb_pc9821_sdram_strict_rig #(.FREQ(120_000_000)) r120 ();
   tb_pc9821_sdram_strict_rig #(.FREQ(50_000_000))  r50 ();
 
   initial begin
     #200_000_000;
-    $fatal(1, "TB_PC9821_SDRAM_STRICT: FAIL (watchdog; done 90=%0d 100=%0d 120=%0d 50=%0d)", r90.done, r100.done, r120.done, r50.done);
+    $fatal(1, "TB_PC9821_SDRAM_STRICT: FAIL (watchdog; done 90=%0d 95=%0d 100=%0d 100cl2=%0d 100cl2g6=%0d 120=%0d 50=%0d)",
+           r90.done, r95.done, r100.done, r100_cl2.done, r100_cl2_g6.done, r120.done, r50.done);
   end
 
   // ==== VERDICT ====
   initial begin
     fork
       r90.run();
+      r95.run();
       r100.run();
+      r100_cl2.run();
+      r100_cl2_g6.run();
       r120.run();
       r50.run();
     join
-    if (r90.done && r100.done && r120.done && r50.done &&
-        (r90.errors == 0) && (r100.errors == 0) && (r120.errors == 0) && (r50.errors == 0)) begin
+    if (r90.done && r95.done && r100.done && r100_cl2.done && r100_cl2_g6.done && r120.done && r50.done &&
+        (r90.errors == 0) && (r95.errors == 0) && (r100.errors == 0) && (r100_cl2.errors == 0) &&
+        (r100_cl2_g6.errors == 0) && (r120.errors == 0) && (r50.errors == 0)) begin
       $display("TB_PC9821_SDRAM_STRICT: PASS");
       $finish;
     end else begin
-      $fatal(1, "TB_PC9821_SDRAM_STRICT: FAIL (errors 90=%0d 100=%0d 120=%0d 50=%0d)", r90.errors, r100.errors, r120.errors, r50.errors);
+      $fatal(1, "TB_PC9821_SDRAM_STRICT: FAIL (errors 90=%0d 95=%0d 100=%0d 100cl2=%0d 100cl2g6=%0d 120=%0d 50=%0d)",
+             r90.errors, r95.errors, r100.errors, r100_cl2.errors, r100_cl2_g6.errors, r120.errors, r50.errors);
     end
   end
 

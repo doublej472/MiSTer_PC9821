@@ -1,4 +1,4 @@
-// Frozen golden copy of pc9821_pic.sv at 6b457f7f for tb_pc9821_pic_equiv.
+// Golden copy of pc9821_pic.sv at 6b457f7f for tb_pc9821_pic_equiv, with the later SFNM and ICW1 ISR changes mirrored.
 // Per-line request withdraw (WD_*): docs/dev/interrupts.md.
 `default_nettype none
 
@@ -47,19 +47,20 @@ module pc9821_pic_ref #(
   reg     [2:0] int_hold;
 
   // In-service priority block: QEMU hw/intc/i8259.c get_priority/`cur_priority`.
-  // SFNM: the ITF programs ICW4 = 0x1D master / 0x09 slave (BANK4@0x4BB1-0x4BC3); QEMU exempts the cascade input (`mask &= ~(1 << 7)`).
+  // SFNM: the ITF programs ICW4 = 0x1D master / 0x09 slave (BANK4@0x4BB1-0x4BC3); changed after the copy: a slave in service blocks the levels ranked below it, not itself (MAME pic8259.cpp irq_timer_tick).
   wire sfnm_cascade = icw4_sfnm && (CASCADE_IRQ >= 0);
   // Special mask mode: QEMU hw/intc/i8259.c:87-88 (`mask &= ~imr`); NP2kai io/pic.c:163 drops the whole ISR; this core follows QEMU.
   wire    [7:0] isr_eff = smm ? (isr & ~imr) : isr;
-  wire    [7:0] isr_blk_src = sfnm_cascade ? (isr_eff & 8'h7F) : isr_eff;
   // Priority counts from the OCW2 pointer: QEMU hw/intc/i8259.c:80-105 (priority_add).
   wire    [3:0] pry_ext = {1'b0, pry};
-  wire    [7:0] isr_rot = (isr_blk_src >> pry_ext) |
-                          (isr_blk_src << (4'd8 - pry_ext));
+  wire    [7:0] isr_rot = (isr_eff >> pry_ext) |
+                          (isr_eff << (4'd8 - pry_ext));
   wire    [7:0] isr_block_rot = { |isr_rot[7:0], |isr_rot[6:0], |isr_rot[5:0], |isr_rot[4:0],
                                   |isr_rot[3:0], |isr_rot[2:0], |isr_rot[1:0], isr_rot[0] };
-  wire    [7:0] isr_block = (isr_block_rot << pry_ext) |
-                            (isr_block_rot >> (4'd8 - pry_ext));
+  wire    [7:0] isr_block_full = (isr_block_rot << pry_ext) |
+                                 (isr_block_rot >> (4'd8 - pry_ext));
+  wire          ir7_by_others  = |(isr_rot & ~(8'hFF << (3'd7 - pry)));
+  wire    [7:0] isr_block = {sfnm_cascade ? ir7_by_others : isr_block_full[7], isr_block_full[6:0]};
   wire    [7:0] pending = ir_latch & ~imr & ~isr_block;
   reg     [2:0] highest;
   reg           highest_valid;
@@ -136,7 +137,8 @@ module pc9821_pic_ref #(
             icw_step    <= 2'd0;
             icw4_needed <= din[0];
             icw3_needed <= ~din[1];
-            // ICW1 keeps the ISR: NP2kai io/pic.c:326-337 (the clear is under #if 0); QEMU clears it; the 8259A datasheet's ICW1 reset list does not name it.
+            // Changed after the copy: ICW1 clears the ISR (docs/probes/D3-XE10-PIR1.TXT:8 `isr=00`).
+            isr         <= 8'h00;
             imr         <= 8'h00;
             ir_latch    <= 8'h00;
             read_irr    <= 1'b1;

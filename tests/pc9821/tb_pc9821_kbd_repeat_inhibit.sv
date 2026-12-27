@@ -8,7 +8,7 @@
 module tb_pc9821_kbd_repeat_inhibit;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -18,7 +18,7 @@ module tb_pc9821_kbd_repeat_inhibit;
 
   // ==== DUT ====
   pc9821_kbd #(
-      .XFER_TICK_CYCLES(26'd8),
+      .SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'd8),
       .REPEAT_DELAY(26'd400),
       .REPEAT_INTERVAL(26'd200)
   ) dut (
@@ -46,7 +46,7 @@ module tb_pc9821_kbd_repeat_inhibit;
       guard = 0;
       @(negedge clk);
       while (guard < 5000 &&
-             !(which == 0 ? (dut.rep_pend == 2'd0 && dut.rep_timer == 26'd0)
+             !(which == 0 ? (dut.rep_pend == 2'd0 && &dut.rep_timer)
                           : (dut.rep_pend == 2'd2 && dut.repeat_push))) begin
         @(negedge clk);
         guard = guard + 1;

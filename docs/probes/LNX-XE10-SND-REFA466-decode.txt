@@ -1,0 +1,50 @@
+# snd86_audio.py docs/probes/LNX-XE10-SND-REFA466.TXT wav sha256=759c606f8f96e56e... (not committed)
+ALIGN markers=36/36 drift_ppm=-209.7 first_s=4.0296 resid_ms_max=0.09 id_mismatch=none marker_dbfs=-31.89
+WRAP case=PCM_A2 line=62 src_end=4561065 stopped=4746869 v=21 (rows cut at src_end + 32768 bytes, 4.7469 s)
+WRAP case=PCM_A3 line=79 src_end=6138573 stopped=6324379 v=20 (rows cut at src_end + 32768 bytes, 6.3244 s)
+WRAP case=PCM_A4 line=96 src_end=7720247 stopped=7906047 v=20 (rows cut at src_end + 32768 bytes, 7.9060 s)
+WRAP case=PCM_A6 line=130 src_end=10888482 stopped=11074305 v=21 (rows cut at src_end + 32768 bytes, 11.0743 s)
+WRAP case=PCM_A7 line=147 src_end=12465098 stopped=12650905 v=21 (rows cut at src_end + 32768 bytes, 12.6509 s)
+WRAP case=PCM_A8 line=164 src_end=14047422 stopped=14233239 v=20 (rows cut at src_end + 32768 bytes, 14.2332 s)
+WRAP case=PCM_A9 line=181 src_end=15629146 stopped=15814948 v=21 (rows cut at src_end + 32768 bytes, 15.8149 s)
+WRAP case=PCM_AA line=198 src_end=17214939 stopped=17400790 v=21 (rows cut at src_end + 32768 bytes, 17.4008 s)
+WRAP case=PCM_AB line=215 src_end=18797435 stopped=18983250 v=20 (rows cut at src_end + 32768 bytes, 18.9833 s)
+WRAP case=PCM_AC line=232 src_end=20383651 stopped=20569262 v=21 (rows cut at src_end + 32768 bytes, 20.5693 s)
+WRAP case=PCM_AD line=249 src_end=21970056 stopped=22155850 v=20 (rows cut at src_end + 32768 bytes, 22.1559 s)
+WRAP case=PCM_AF line=283 src_end=25139396 stopped=25325230 v=21 (rows cut at src_end + 32768 bytes, 25.3252 s)
+REFA466 PCM_A0 dbfs=-15.92 re_0=+0.00 rails=0
+REFA466 PCM_A1 dbfs=-16.85 re_0=-0.94 step=-0.94 rails=0
+REFA466 PCM_A2 dbfs=-18.07 re_0=-2.15 step=-1.21 rails=0
+REFA466 PCM_A3 dbfs=-19.57 re_0=-3.65 step=-1.50 rails=0
+REFA466 PCM_A4 dbfs=-21.37 re_0=-5.46 step=-1.80 rails=0
+REFA466 PCM_A5 dbfs=-23.48 re_0=-7.57 step=-2.11 rails=0
+REFA466 PCM_A6 dbfs=-25.90 re_0=-9.98 step=-2.42 rails=0
+REFA466 PCM_A7 dbfs=-28.57 re_0=-12.65 step=-2.67 rails=0
+REFA466 PCM_A8 dbfs=-31.47 re_0=-15.55 step=-2.90 rails=0
+REFA466 PCM_A9 dbfs=-34.53 re_0=-18.61 step=-3.05 rails=0
+REFA466 PCM_AA dbfs=-37.73 re_0=-21.81 step=-3.21 rails=0
+REFA466 PCM_AB dbfs=-41.04 re_0=-25.12 step=-3.31 rails=0
+REFA466 PCM_AC dbfs=-44.38 re_0=-28.46 step=-3.34 rails=0
+REFA466 PCM_AD dbfs=-53.23 re_0=-37.31 step=-8.85 rails=0
+REFA466 PCM_AE dbfs=-81.19 re_0=-65.27 step=-27.96 rails=0
+REFA466 PCM_AF dbfs=-96.77 re_0=-80.86 step=-15.58 rails=0
+REFA466 FM_00 dbfs=-19.25 re_0=+0.00 rails=0
+REFA466 FM_01 dbfs=-20.18 re_0=-0.93 step=-0.93 rails=0
+REFA466 FM_02 dbfs=-21.39 re_0=-2.14 step=-1.21 rails=0
+REFA466 FM_03 dbfs=-22.89 re_0=-3.64 step=-1.51 rails=0
+REFA466 FM_04 dbfs=-24.69 re_0=-5.44 step=-1.80 rails=0
+REFA466 FM_05 dbfs=-26.81 re_0=-7.57 step=-2.12 rails=0
+REFA466 FM_06 dbfs=-29.25 re_0=-10.00 step=-2.43 rails=0
+REFA466 FM_07 dbfs=-31.94 re_0=-12.69 step=-2.69 rails=0
+REFA466 FM_08 dbfs=-34.85 re_0=-15.60 step=-2.91 rails=0
+REFA466 FM_09 dbfs=-37.92 re_0=-18.67 step=-3.07 rails=0
+REFA466 FM_0A dbfs=-41.15 re_0=-21.90 step=-3.23 rails=0
+REFA466 FM_0B dbfs=-44.47 re_0=-25.22 step=-3.32 rails=0
+REFA466 FM_0C dbfs=-47.85 re_0=-28.60 step=-3.38 rails=0
+REFA466 FM_0D dbfs=-56.83 re_0=-37.58 step=-8.98 rails=0
+REFA466 FM_0E dbfs=-84.87 re_0=-65.63 step=-28.05 rails=0
+REFA466 FM_0F dbfs=-91.89 re_0=-72.65 step=-7.02 rails=0
+REFA466 SSG_00 dbfs=-28.96 re_0=+0.00 rails=0
+REFA466 SSG_04 dbfs=-34.40 re_0=-5.44 step=-5.44 rails=0
+REFA466 SSG_08 dbfs=-44.56 re_0=-15.59 step=-10.16 rails=0
+REFA466 SSG_0C dbfs=-57.54 re_0=-28.58 step=-12.99 rails=0

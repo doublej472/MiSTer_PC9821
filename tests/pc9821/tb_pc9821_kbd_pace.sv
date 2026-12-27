@@ -6,7 +6,7 @@
 module tb_pc9821_kbd_pace;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -18,7 +18,7 @@ module tb_pc9821_kbd_pace;
 
   // ==== DUT ====
   pc9821_kbd #(
-      .XFER_TICK_CYCLES(26'(TICK))
+      .SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'(TICK))
   ) dut (
       .clk(clk),
       .rst_n(rst_n),
@@ -149,7 +149,7 @@ module tb_pc9821_kbd_pace;
       if (value !== want[0]) fail("burst byte 0 is not the first make (1D)");
       for (i = 1; i < 4; i = i + 1) begin
         wait_rx(3 * TICK + 80, at);
-        gap = (rx_rise_time - last_rx_time) / 10;
+        gap = (rx_rise_time - last_rx_time) / 20;
         if (gap < TICK) begin
           $display("FAIL: burst byte %0d presented %0d clk after the previous one, not a transfer tick (%0d clk) @ %0t",
                    i, gap, TICK, $time);
@@ -272,7 +272,7 @@ module tb_pc9821_kbd_pace;
     repeat (TICK + 8) @(posedge clk);
     send_key(1'b1, 1'b0, 8'h1C);
     read_byte(8'h1D);
-    if (dut.pace_div == 26'd0) fail("case (f): the pace divider is not armed after a delivery");
+    if (dut.pace_ready) fail("case (f): the pace divider is not armed after a delivery");
     begin : bit3_reset_join
       reg [6:0] epoch_before;
       integer at;
@@ -280,7 +280,7 @@ module tb_pc9821_kbd_pace;
       write_port(1'b1, 8'h3A);
       write_port(1'b1, 8'h32);
       #1;
-      if (dut.pace_div !== 26'd0)
+      if (dut.pace_ready !== 1'b1)
         fail("case (f): the 8251 bit-3 reset did not clear the presentation pace");
       if (dut.key_epoch !== epoch_before)
         fail("case (f): the 8251 bit-3 reset bumped the dedup epoch (a held key's break would be swallowed)");

@@ -37,6 +37,8 @@ STANDALONE_BENCHES = {
     "TB_PC9821_USERDISK",
     "TB_PC9821_THROTTLE",
     "TB_PC9821_DMA_SNOOP_THROTTLE",
+    "TB_PC9821_VRAM_CODE",
+    "TB_PC9821_BOOT_SNAP",
 }
 EXPECTED_BENCHES = len(TABLE)
 declared = {marker.upper() for marker, _claim, _files in TABLE.values()}
@@ -330,9 +332,13 @@ check("core_soft_reset_req" not in top,
 check(re.search(r"wire\s+reset_req\s*=\s*buttons\[1\]\s*\|\s*status\[0\]", top) is not None,
       "the framework's own reset_req = buttons[1] | status[0] still starts the core's reset wire")
 
-check(re.search(r"\)\s*de10_guest_memory\s*\((?:(?!\);).)*?\.reset\(\s*rst_top\[T_SDRAM\]\s*&&\s*!pack_load_hold\s*\)",
-                top, re.S) is not None,
-      "the SDRAM backend's reset is its reset-tree copy rst_top[T_SDRAM] && !pack_load_hold")
+check(re.search(r"\)\s*de10_guest_memory\s*\((?:(?!\);).)*?\.reset\(\s*clk_lost_r\[2\]\s*\),\s*"
+                r"\.warm_reset\(\s*rst_top\[T_SDRAM\]\s*&&\s*!pack_load_hold\s*\)", top, re.S) is not None,
+      "the SDRAM backend's warm reset is its reset-tree copy rst_top[T_SDRAM] && !pack_load_hold, "
+      "and only a lost clock gives it the power-up reset")
+check(re.search(r"always\s*@\(posedge clk_sys or negedge pll_locked\)\s*begin\s*if\s*\(!pll_locked\)\s*"
+                r"clk_lost_r\s*<=\s*3'b111;\s*else\s*clk_lost_r\s*<=\s*\{clk_lost_r\[1:0\],\s*1'b0\};", top) is not None,
+      "clk_lost_r is set by the PLL losing lock and by nothing else")
 
 def code_only(text):
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
@@ -416,6 +422,23 @@ check(share is not None
       and re.search(r"\.irq_b\s*\(\s*pcm86_irq\s*\)", share.group(1)) is not None
       and re.search(r"\.irq\s*\(\s*int5_irq\s*\)", share.group(1)) is not None,
       "pc9821_system.sv's pc9821_irq_share takes opna_irq and pcm86_irq and drives int5_irq")
+# The battery's benches on pc9821_system do not notice most of these when they are cut (IR2 and IR6:
+# docs/dev/interrupts.md).
+for port, net, what in (
+        ("vsync_irq", "gdc_vsync_irq", "the PIC takes the GDC's VSYNC request"),
+        ("master_aux_irq", "{mpu_irq,3'b000}", "the MPU's request is the master PIC's IR6"),
+        ("p_snoop_valid", "dma_snoop_valid", "a DMA write's snoop crosses to the CPU clock"),
+        ("p_snoop_addr", "dma_snoop_addr", "a DMA write's snoop address crosses to the CPU clock"),
+        ("snoop_valid", "zc_snoop_valid", "the CPU's caches take the DMA snoop"),
+        ("snoop_addr", "zc_snoop_addr", "the CPU's caches take the DMA snoop address"),
+        ("a20_enable", "a20_enable", "the I/O bus's A20 gate reaches the CPU")):
+    # pc9821_dbg_cpu also has a .vsync_irq port; this row checks the PIC instance only.
+    scope = system_src
+    if port == "vsync_irq":
+        intr = re.search(r"\bpc9821_interrupts\s*#\s*\((?:(?!\);).)*?\)\s*interrupts\s*\(((?:(?!\);).)*)\);", system_src, re.S)
+        scope = intr.group(1) if intr else ""
+    nets = [re.sub(r"\s+", "", n) for n in re.findall(rf"\.{port}\s*\(([^()]*)\)", scope)]
+    check(set(nets) == {net}, f"pc9821_system.sv: {what} (.{port} on {net}; found {nets})")
 # A bench on pc9821_opna cannot see what drives its reset: docs/probes/XAUTO2-XE10-IRQS.TXT.
 opna_inst = re.search(r"\bpc9821_opna\s*#\s*\((?:(?!\);).)*?\)\s*sound\s*\(((?:(?!\);).)*)\);", system_src, re.S)
 opna_rst = opna_inst and re.search(r"\.reset\s*\(([^)]*)\)", opna_inst.group(1))
@@ -454,10 +477,14 @@ gamma = re.search(r"gamma_fast\s+gamma\s*\(((?:(?!\);).)*)\);", top_live, re.S)
 gamma_body = re.sub(r"\s+", "", gamma.group(1)) if gamma else ""
 check(all(s in link_body for s in (".clk_vid(clk_vid)", ".vid_ce(vid_ce)", ".vid_vs(gamma_vs)", ".vid_de(gamma_de)",
                                    ".rgb_in({clean_r,clean_g,clean_b})", ".rgb_out(mt32_rgb)",
-                                   ".info_req(info_req)", ".info(mt32_info)"))
-      and ".RGB_in(mt32_rgb)" in gamma_body and "#(.CLK_SYS_HZ(CLOCK_RATE_HZ))" in re.sub(r"\s+", "", top_live),
+                                   ".info_req(mt32_info_req)", ".info(mt32_info)"))
+      and ".RGB_in(mt32_rgb)" in gamma_body and "#(.SYS_CLOCK_HZ(CLOCK_RATE_HZ))" in re.sub(r"\s+", "", top_live)
+      and re.search(r"\.info_req\s*\(\s*info_req\s*\)", top_live) is not None
+      and re.search(r"\.input_info_req\s*\(\s*input_info_req\s*\)", top_live) is not None
+      and "mt32_info_req" in top_live and "input_info_req" in top_live,
       "the MT32-Pi display mixes at gamma_fast's RGB_in, counted on gamma_fast's VS/DE output in the video "
-      "clock (ao486_MiSTer ao486.sv), its hold timed by the clk_sys rate, and its popup drives hps_io's info bus")
+      "clock (ao486_MiSTer ao486.sv), its hold timed by the clk_sys rate, and its popup arbitrates with input "
+      "toasts onto hps_io's info bus")
 
 uo = re.findall(r"assign\s+USER_OUT\s*=\s*([^;]*);", top_live)
 check(not uo and len(re.findall(r"\.user_out\s*\(\s*USER_OUT\s*\)", top_live)) == 1,

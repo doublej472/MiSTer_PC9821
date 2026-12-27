@@ -1,11 +1,10 @@
-// 9-pin game port as the PC-9801-118 answers it at 0x1480-0x1487, all eight addresses alike:
-// NP2kai cbus/board118.c:389-512 gameport_o1480/gameport_i1480, :860-866.
-// Byte layout is the IBM game port's (ao486 rtl/soc/joystick.v); NP2kai's single stick: board118.c:397.
+// The PC-9801-118's 9-pin game port at 0x1480-0x1487 (NP2kai cbus/board118.c:389-512, :860-866). The byte layout is
+// the IBM game port's (ao486 rtl/soc/joystick.v); NP2kai has one stick (:397).
 
 `default_nettype none
 
 module pc9821_gameport #(
-    parameter integer SYS_CLOCK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input  wire        clk,
     input  wire        reset,
@@ -24,11 +23,11 @@ module pc9821_gameport #(
     input  wire [15:0] ana_1,
     input  wire [15:0] ana_2,
 
-    // OPNA reg 0x0E switch lines: NP2kai sound/fmboard.c:54-90 fmboard_getjoy.
+    // OPNA register 0x0E: NP2kai sound/fmboard.c:55 `REG8 fmboard_getjoy(POPNA opna)`.
     output wire  [5:0] switch_lines
 );
 
-  // Analog/D-pad source latch: ao486 joystick.v:203-206.
+  // ao486 joystick.v:35 `ANALOG_ACTIVITY_THRESHOLD = 8'd60`
   localparam signed [7:0] ANA_ACTIVITY = 8'sd60;
   wire signed [7:0] ax_1 = ana_1[7:0];
   wire signed [7:0] ay_1 = ana_1[15:8];
@@ -67,8 +66,8 @@ module pc9821_gameport #(
   wire [7:0] pos_2x = axis_pos(ax_2, ana_mode_2, dig_2[1], dig_2[0]);
   wire [7:0] pos_2y = axis_pos(ay_2, ana_mode_2, dig_2[3], dig_2[2]);
 
-  // IBM timed one-shot t = 24.2 us + 0.011 us * R; 1000/255 as 4 - 1/16 - 1/64 - 1/256: ao486 joystick.v:251-262.
-  // Count-on-read forms: ao486 joystick.v:269-296.
+  // IBM's one-shot, 24.2 us + 0.011 us * R (ao486 joystick.v:83 `IBM joystick time in us = 24.2 us + 0.011 * (r_pot)`),
+  // with 1000/255 as 4 - 1/16 - 1/64 - 1/256.
   function automatic [9:0] discharge(input [7:0] pos, input [1:0] form);
     begin
       case (form)
@@ -83,7 +82,7 @@ module pc9821_gameport #(
     end
   endfunction
 
-  // 1.1 us tick: ao486 derives it as 909091/clock_rate.
+  // 1.1 us, as ao486.
   localparam [15:0] TICK_DIV = 16'((SYS_CLOCK_HZ + 454_545) / 909_091);
   localparam integer TICKC_W  = $clog2(TICK_DIV);
   localparam [TICKC_W-1:0] TICK_LAST = TICKC_W'(TICK_DIV - 1);
@@ -155,8 +154,7 @@ module pc9821_gameport #(
   wire [3:0] button_bits = ~{ m2_buttons ? dig_1[7] : dig_2[5],
                               m2_buttons ? dig_1[6] : dig_2[4],
                               dig_1[5], dig_1[4] };
-  // Disabled stick reads absent, port answers 0xFF with no joystick: NP2kai board118.c:441-443; untriggered axes 0: board118.c:368.
-  // ao486 joystick.v:67 masks bits 6/7 on dis[1] only.
+  // A disabled stick reads absent, 0xFF with no joystick (NP2kai board118.c:441-443); untriggered axes read 0 (:368).
   wire dis_34 = m2_buttons ? dis[0] : dis[1];
   wire [7:0] dis_mask = {{2{dis_34}}, {2{dis[0]}}, {2{dis[1]}}, {2{dis[0]}}};
 

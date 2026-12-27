@@ -1,48 +1,76 @@
-# Trade rows still Raised: a disposition for each.
+# Trade rows still open: a disposition for each.
 
 - Status: **DECISION (OWNER)**
 - Theme: owner-decisions
 
-24 rows of
-`docs/dev/trade-candidates.md` sit at Raised (open) with no recorded disposition: T10, T16, T19, T20,
-T25, T26, T33, T34, T39, T42, T55, T56, T59, T61, T63, T68, T73, T76, T80, T83, T90, T98, T101
-and T104. They are revisited after the current release. Three
-carry a
-measured case the disposition settles. T83 holds the z486 next-line prefetch behind a store with
-both a displacement and an immediate: on the Xe10 self-modifying code through the end of the 16-byte
-line after the one holding the store's last byte (line offset 0x1F or 0x2F; at most 30 bytes
-past the store) runs the old bytes (`docs/probes/KIT1-XE10-SM.TXT`, `KIT2-XE10-SM2.TXT`; Intel486 PRM
-timing footnote 22), with unexplained exceptions where a 16-bit field straddles a line boundary,
-while the core is stale only through the store's own line in every form
-(`docs/probes/core/KIT2-CORE-KIT-SM2.TXT`, `KIT2-CORE-SM2-CPU33.TXT`, both on a CPU the six-stage
-core replaced, so the core side is re-captured first); it is a fork change first.
-T90 is the SDRAM same-row write follow-on (tag `archive/sd-impl`): its route is the
-`CHAIN_KEY_REG=1` variant after a 6-seed per-side sweep, and either variant moves the
-real-controller pins (boot 1706068, Dhrystone 235211). T101 paces the EGC read at the Xe10's
-677 ns (`docs/probes/EGCP.TXT`); its core side is `todo/capture-pending/xe10t-core-run.md`'s `/EGC` run.
-Before a disposition, each row's measured basis is re-checked against the probe review's
-findings on the captures it quotes: T10, T20 and T85 quote IDELAT, which has no core run, whose
-143.2 us is the guest's IDE word loop alone (no floppy sector, no inter-block gap), whose
-cold/warm medians hide a bimodal command-to-DRQ (about 77 us or about 1 ms, not following the
-warm flag), and whose T85 "at least 76 us" includes about 7 us of the probe's own bracket; T41
-and T101 rest on EGCP read+write rows, and an EGC read fetches all four planes whatever 0x4A0
-says, so they cannot show a plane-count dependence; T68 quotes GRCGPACE nets made by subtracting
-a shell from posted stores, with no 16-bit control and no committed capture; T83 rests on
-SELFMOD, whose "fresh" R1 runs from lines the previous case left in the L1, so R1 against R2 is
-not cold against warm; T99's OPNAX row counts the 20 ms idle tail with the transfer (its BRDY
-storm is the idle unit's BRDY returning, and the decoder labels the Xe10's own capture with a
-core-side cause), and the bench models the IRR read two I/O accesses after the closing write
-where the probe makes four; T103 cites a GDCFIG core dump from an older draw path (`todo/video/gdc-draw-replay.md`) and
-a DRAWING wait that is not an end-of-draw wait (`todo/video/gdc-figure-start.md`); the PEGCRD index-width verdict reads
-back each row right after its own write, so it cannot show the 256-entry index.
-**Done when:** each
-Raised row has a one-line disposition (Taken, Refused, or Raised with the condition that reopens
-it). A taken T83 is in the fork and reproduces the SELFMOD tables (the disp+imm clock at least),
-or the owner accepts the difference. A taken T90 costs no clk_sys margin on a 6-seed sweep per
-side and no `pll_hdmi` loss, keeps the SDRAM benches and `tb_pc9821_sdram_chain` green, and moves
-the real-controller pins (`docs/dev/dhrystone-numbers.md`, `docs/dev/testing.md`) with the change's
-attribution. A taken T101 is a class-table row from `EGCP.TXT`'s 677 ns with a fail-first bench.
-T33/T34 waited on a PEGC store-rate capture, which exists: XE10W `/MISAL2`'s PKW, PKD and PKR
-rows (word, dword and read, aligned, odd and across a line, in the visible and blank windows;
-`docs/probes/XE10W-XE10-MIS2RUN1.TXT`); the 24 kHz rate's two states are `todo/video/gvram-store-period.md`, so the two
-rows' disposition is judged against the higher state's rate.
+**Sorted under the Xe10-matching policy (ce67148b3):**
+
+| row | class | disposition |
+|---|---|---|
+| T25 | policy | taken: 0x68 plus the unit, as in the UNIT rows of `docs/probes/XE10T-XE10-FDC2B.TXT`. Its bench also checks that `DISK_EQUIP` keeps the Xe10's value |
+| T83 | policy | refused: a stale prefetch is the policy's own example of a quirk that breaks games, and `docs/dev/known-differences.md` lists it |
+| T101, T112 | mode | taken for CPU IO port timing `Xe10` by the Xe10-timing rule (c5138c16f), unpaced in `Fast`: T101 a 677 ns class row for EGC reads, T112 the Xe10's extra 16-22 ns on an I/O after a non-I/O instruction in the `Xe10` arm of `pc9821_iobus`. Area not priced; a large cost goes to the owner with the default "build it" |
+| T98, T117 | device | taken after this release, under a device-timing option to be added (question 3); until then the devices keep their current timing in both modes. The CPU IO port timing option prices CPU accesses only, not a device's own rate. T98: the paced build options in every preset (1400 ns a word, 1401 a dot). T117: the step time from SRT (`todo/storage/disk-mechanics.md`). Area not priced; a large cost goes to the owner with the default "build it" |
+| T55 | policy | refused: 0.19 ppb is far inside any crystal's tolerance, so no capture can tell the two apart |
+| T20 | settled | refused: at 97.5 us a sector the core already beats the Xe10's 143.2, and wider bursts gain nearly nothing for their area |
+| T26 | settled | refused: it gives up read speed for pin timing (`AGENTS.md`, never reduce performance to meet timing) |
+| T33, T34 | test | the rate model at depth 4 and at K = 3, against the Xe10's fast-state PKW, PKD and PKR rates (`docs/probes/XE10W-XE10-MIS2RUN1.TXT`, kit 14 `PKAB`). Refused if slower than the Xe10; otherwise it joins the area rows below |
+| T39 | test | read how Main_MiSTer uses the `sd_lba` word. Take the row if it reads the word only for a slot whose read or write bit is set, and refuse it otherwise |
+| T90, T118 | test | a six-seed sweep per side of `CHAIN_KEY_REG` against `WRITE_CHAIN`, with the real-controller lines. Take the one that keeps the clk_sys and `pll_hdmi` margins |
+| T104 | test | price it in the fork with `res_exp_map.py` and Dhrystone. It only removes refills, so the policy allows it, and the area decides; a large cost goes to the owner |
+| T119 | test | an Xe10 row for the TLB size: page walks timed with 16, 24, 32, 48 and 64 pages touched in a loop, at a page stride and at an 8-page stride. Take the 8 x 4 shape only if the Xe10 shows 32 entries and the area is small: it is slower than now, but never slower than the Xe10 |
+| T63, T73 | open | value-identical. T63 reopens after the next Quartus change, T73 after a new path census |
+| T10, T16, T19, T42, T56, T61, T68 | owner | area bought with speed or fit margin. Each is still faster than the Xe10, or not guest-visible |
+| T76 | owner | about 674 ALMs to overlap the two IDE banks |
+
+**Owner question 1:** for the area rows T10, T16, T19, T42, T56, T61 and T68, either hold them in reserve as
+T113 is, taking one only when a sweep fails placement, or refuse them now. **Recommended:** reserve them, except
+T56, which should be refused, since a stability argument should not replace the synchroniser that every other
+audio crossing uses.
+
+**Owner question 2:** for T76, either build the second IDE engine (about 674 ALMs, more than the device has
+free) or keep the shared engine and list in `docs/dev/known-differences.md` that a command to one bank waits
+for the other bank's transfer. **Recommended:** keep the shared engine. First run an Xe10 row with a command on
+bank 1 during a bank 0 transfer, to see whether this differs from the Xe10 at all.
+
+**Owner question 3 (answered 2026-12-22):** device timing that the CPU IO port timing option does not select
+(the GDC's draw rate T98, the floppy seek T117 and `todo/storage/disk-mechanics.md`, the keyboard's answer pace,
+the MPU's ACK) does not go under that option. The owner: "For now we can rename it CPU IO port timing, and we can
+add more later after this release for device timing, etc." The OSD option is named **CPU IO port timing** and
+sets only the cost of a CPU access. Device pacing is work after this release, under a device-timing option to be
+added; until then each device keeps its current timing in both modes.
+
+These rows of `docs/dev/trade-candidates.md`, "Open", have no disposition: T10, T16, T19, T20, T25, T26, T33,
+T34, T39, T42, T55, T56, T61, T63, T68, T73, T76, T83, T90, T98, T101, T104, T112, T118 and T119. T113 is held in reserve for a placement failure (`docs/dev/trade-candidates.md`).
+
+**Rows with a measured case:**
+
+- **T83**, the CPU prefetch behind a store with a displacement and an immediate. On the Xe10, code changed up
+  to the end of the next 16-byte line still runs the old bytes (`docs/probes/KIT1-XE10-SM.TXT`,
+  `docs/probes/KIT2-XE10-SM2.TXT`), with unexplained exceptions for a field across a line. The core's captures
+  are from an earlier CPU and must be made again. A fork change first.
+- **T90**, the SDRAM row kept open (tag `archive/sd-impl`): use the `CHAIN_KEY_REG=1` variant after a 6-seed
+  sweep per side. It moves the real-controller pins (boot 1722180, Dhrystone 235346).
+- **T101**, EGC reads at the Xe10's 677 ns (`docs/probes/EGCP.TXT`). Its core side is the `/EGC` part of
+  `todo/capture-pending/xe10t-core-run.md`.
+- **T33, T34**, judged against the PKW, PKD and PKR rows of `docs/probes/XE10W-XE10-MIS2RUN1.TXT`, at the
+  higher of the two 24 kHz rates (`todo/video/gvram-store-period.md`).
+
+**Limits of the captures that rows quote** (taken rows included):
+
+- T10, T20, T85: IDELAT has no core run. Its 143.2 us is the guest's word loop alone; the command-to-DRQ time
+  has two modes (77 us or 1 ms) that its medians hide; T85's "at least 76 us" includes about 7 us of the
+  probe's own time.
+- T41, T101: an EGC read fetches all four planes, so these rows cannot show a dependence on the plane count.
+- T68: the GRCGPACE figures have no 16-bit control and no committed capture.
+- T83: the "fresh" R1 of SELFMOD runs from lines already in the L1, so R1 against R2 is not cold against warm.
+- T99: the OPNAX row includes the 20 ms idle tail, its decoder gives the Xe10's capture a core-side cause, and
+  the bench models two I/O accesses where the probe makes four.
+- T103: a core dump from an older draw path (`todo/video/gdc-draw-replay.md`) and a wait that is not an
+  end-of-draw wait (`todo/video/gdc-figure-start.md`).
+- PEGCRD reads each row right after its own write, so it does not prove 256 separate entries.
+
+**Done when:** every row is taken, refused, or left open with the condition that reopens it. A taken T83
+reproduces the SELFMOD tables; a taken T90 costs no clk_sys or `pll_hdmi` margin on the sweep, keeps
+`tb_pc9821_sdram_chain` green and moves the pins with its attribution; a taken T101 has a class row and a
+fail-first bench.

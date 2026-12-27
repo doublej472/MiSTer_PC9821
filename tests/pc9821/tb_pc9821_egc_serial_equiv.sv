@@ -297,13 +297,18 @@ module tb_pc9821_egc_serial_equiv;
   endfunction
   // A byte access under a pattern-load selector (ope[9:8] = 01 or 10) is left out: the serial engine loads the
   // whole aligned word there, as the Xe10 does (docs/probes/XAUTO2-XE10-GVST.TXT:31, :33); the frozen copy loads one byte.
+  // So is a byte under ope[12:11] = 10 with the fgbg selector 00: the serial engine stores the pattern byte, as the
+  // Xe10 does (docs/probes/KIT14-XE10-PWD.TXT:29-30); the frozen copy stores the shifter.
   reg [15:0] gen_ope = 16'h0000;
+  reg [15:0] gen_fgbg = 16'h0000;
   function automatic [3:0] no_byte_pload(input [3:0] be);
-    no_byte_pload = ((gen_ope[9:8] == 2'b01) || (gen_ope[9:8] == 2'b10))
+    no_byte_pload = ((gen_ope[9:8] == 2'b01) || (gen_ope[9:8] == 2'b10) ||
+                     ((gen_ope[12:11] == 2'b10) && (gen_fgbg[14:13] == 2'b00)))
                     ? (be | {be[2], be[3], be[0], be[1]}) : be;
   endfunction
   task automatic add_reg(input integer r, input [15:0] v);
     begin if (r == 2) gen_ope = v;
+          if (r == 1) gen_fgbg = v;
           op_kind[nops] = K_REG; op_reg[nops] = r; op_val[nops] = v; op_gap[nops] = rnd(3);
           nops = nops + 1; end
   endtask

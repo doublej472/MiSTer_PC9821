@@ -37,6 +37,7 @@ module z486_btb_pf (
     // D1 speculative branch redirect + RSB push/pop + GHR update
     input  logic         d1_consume_valid,
     input  logic [3:0]   d1_consume_len,      // 1..15 bytes consumed from ibuf
+    input  logic         d1_need_more,        // D1 is waiting on more bytes for the head instruction
     input  logic         d1_redirect_valid,   // D1 predicted taken branch (JMP/CALL/RET/Jcc)
     input  logic [31:0]  d1_redirect_eip,
     input  logic [3:0]   d1_redirect_lane4,
@@ -92,6 +93,7 @@ module z486_btb_pf (
     input  logic         pf_ic_pfault,
     input  logic [2:0]   pf_ic_pfcode,
     input  logic [127:0] pf_ic_line,
+    input  logic         pf_ic_no_alloc,     // the returning line is from a NO_ALLOC window
     output logic         pf_ic_discard       // the accepted fetch was flushed away
 );
 
@@ -315,6 +317,7 @@ module z486_btb_pf (
     end
     logic [4:0] fill_push_cnt;
     logic       fill_hit_lim;
+    logic       q_no_alloc;      // the newest line in the queue came from a NO_ALLOC window
 
     // Direct 16-lane fill alignment shared across q_data[k] & q_data[k+16] (zero 128b ShiftRight0!)
     wire  [3:0] sh_amt = d1_cons_f ? d1_consume_len : 4'd0;
@@ -335,8 +338,11 @@ module z486_btb_pf (
     end
 
     // Keep smc_wr_valid (EX VIPT segment/TLB path) completely off pf_ic_req -> l1_icache!
+    // A line from a NO_ALLOC window is a slow bus read that is never cached: the
+    // next one is asked for only once half of it is consumed, so a short loop
+    // inside it redirects in the queue instead of waiting behind a sequential read.
     wire direct_ic_ok = !pf_hold && !fault_stopped && !wait_smc_drain && !req_inflight &&
-                        (q_cnt <= 6'd16) && !cs_limit_exceeded_now;
+                        (q_cnt <= (q_no_alloc ? 6'd8 : 6'd16)) && !cs_limit_exceeded_now;
     wire can_issue_ic = !ex_flush_valid && !d1_redir_f && direct_ic_ok;
 
     assign pf_ic_req = (req_inflight && !req_mmu_owned && !req_discard) || direct_ic_ok;
@@ -403,6 +409,7 @@ module z486_btb_pf (
             q_is_0f         <= 32'd0;
             q_is_66         <= 32'd0;
             q_is_67         <= 32'd0;
+            q_no_alloc      <= 1'b0;
         end else begin
             rd_ptr           <= rd_ptr_next;
             rd_ptr_d1        <= rd_ptr_next;
@@ -432,6 +439,12 @@ module z486_btb_pf (
             end
 
             // Decouple q_data[0..31] FF clock-enables from D1 redirect / EX flush cones!
+            // If D1 needs more bytes than the NO_ALLOC 8-byte cap allows (a 10..15 B instruction
+            // starting with 9..14 bytes queued), lift the cap so the next line fetches immediately.
+            if (use_ic_ret)
+                q_no_alloc <= pf_ic_no_alloc;
+            else if (d1_need_more)
+                q_no_alloc <= 1'b0;
             if (use_ic_ret) begin
                 for (int s = 0; s < 32; s++) begin
                     if (w_en[s]) begin

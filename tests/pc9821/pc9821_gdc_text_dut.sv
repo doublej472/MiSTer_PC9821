@@ -18,13 +18,12 @@ module pc9821_gdc_text_dut (
 
     input wire [2:0] cfg_fdd_mode,
 
-    input wire [3:0] bios_set,
 
     input wire [17:0] font_ld_addr,
     input wire [15:0] font_ld_data,
     input wire        font_ld_we,
 
-    input  wire  [4:0] cg_win_byte_sel,
+    input  wire  [5:0] cg_win_byte_sel,
     input  wire        cg_win_rd,
     output wire  [7:0] cg_win_dout,
     input  wire  [7:0] cg_win_din,
@@ -83,6 +82,7 @@ module pc9821_gdc_text_dut (
 );
 
   wire [10:0] crtc_ank_rd_addr;
+  wire        crtc_o_v_font8, crtc_o_font8;
   wire [15:0] cg_ank_word;
   wire [1:0]  crtc_jc_rd_bank;
   wire [6:0]  crtc_jc_rd_cell;
@@ -130,6 +130,7 @@ module pc9821_gdc_text_dut (
       .jc_rd_word(crtc_jc_rd_word), .jc_rd_q(cg_jc_rd_q),
       .cg_ram_vid_addr(crtc_cg_ram_vid_addr), .cg_ram_vid_q(cg_cg_ram_vid_q),
       .o_v_pitch(crtc_o_v_pitch), .o_v_col40(crtc_o_v_col40),
+      .o_v_font8(crtc_o_v_font8), .o_font8(crtc_o_font8),
       .o_v_sad(crtc_o_v_sad), .o_v_row0_stale(), .o_wk_go(crtc_o_wk_go),
       .o_wk_k(crtc_o_wk_k), .o_wk_bank(crtc_o_wk_bank),
       .o_vline(crtc_o_vline), .o_hdot(crtc_o_hdot),
@@ -172,7 +173,7 @@ module pc9821_gdc_text_dut (
   // by default a draw holds its first visit.
   reg  gdc2_mem_ack_en = 1'b0;
   wire gdc2_mem_valid;
-  pc9821_gdc2 u_gdc2 (
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(50_000_000)) u_gdc2 (
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(pixel_ce),
       .mem_valid(gdc2_mem_valid), .mem_ready(gdc2_mem_valid && gdc2_mem_ack_en),
       .mem_resp(1'b0), .mem_rdata(32'd0),
@@ -204,10 +205,10 @@ module pc9821_gdc_text_dut (
       // The OSD configuration at the measured machine's values (pc9821_iobus's setup_cfg:
       // port 0x31 = 0xF3, docs/probes/MEMSW.TXT; 0x871E = 0x3E, docs/probes/PORTS.TXT:258).
       .setup_cfg(24'h763EF3),
-      .bios_set(bios_set),
       .cfg_ram_mib(cfg_ram_mib), .cfg_seed_en(cfg_seed_en),
       .cfg_seed_reload(cfg_seed_reload),
       .ank_rd_addr(crtc_ank_rd_addr), .ank_word(cg_ank_word),
+      .v_font8(crtc_o_v_font8), .font8(crtc_o_font8),
       .jc_rd_bank(crtc_jc_rd_bank), .jc_rd_cell(crtc_jc_rd_cell),
       .jc_rd_word(crtc_jc_rd_word), .jc_rd_q(cg_jc_rd_q),
       .cg_ram_vid_addr(crtc_cg_ram_vid_addr), .cg_ram_vid_q(cg_cg_ram_vid_q),

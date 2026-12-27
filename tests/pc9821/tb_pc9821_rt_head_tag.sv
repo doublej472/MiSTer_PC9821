@@ -61,7 +61,7 @@ module tb_pc9821_rt_head_tag;
       tram_dout <= tram_din;
     end else tram_dout <= tram[tram_addr];
   end
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire cg_win_rd;
   reg [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;
@@ -121,6 +121,7 @@ module tb_pc9821_rt_head_tag;
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
   reg  [31:0] dma_addr = 32'd0;
   wire [31:0] dma_snoop_addr;
   wire [31:0] dma_addr_nx = dma_addr;

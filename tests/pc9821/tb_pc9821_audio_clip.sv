@@ -14,7 +14,6 @@
 //     (ymfm_adpcm.cpp:226-239, `int8_t mul = 15 - (vol & 7);` ... `& ~3;`).
 
 module tb_pc9821_audio_clip;
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -96,6 +95,11 @@ module tb_pc9821_audio_clip;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -121,7 +125,7 @@ module tb_pc9821_audio_clip;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs,
@@ -302,7 +306,6 @@ module tb_pc9821_audio_clip;
   wire        dr_en_sum = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.en_sum;
   wire [5:0]  dr_cur_ch = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.cur_ch;
   wire [5:0]  dr_en_ch  = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.en_ch;
-  wire [2:0]  dr_gain   = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.gain_shift;
   wire signed [15:0] dr_pcm_in = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.pcm_in;
   wire signed [19:0] drumacc = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.acc;
   wire signed [19:0] presum   = sound.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.pcm_out;
@@ -336,10 +339,8 @@ module tb_pc9821_audio_clip;
     end
   endfunction
 
-  // The (b) per-drum term: the DUT's decoded sample through its RHYTHM shift.
-  // `rhythm_gain_shift` is hardwired to 0 (jtopna.v:98 `.rhythm_gain_shift ( 3'd0 ),`): this
-  // leg cannot see a wrong decode or gain.
-  wire signed [15:0] dr_term = dr_en_sum ? (dr_pcm_in >>> dr_gain) : 16'sd0;
+  // The (b) per-drum term: the DUT's decoded sample. This leg cannot see a wrong decode.
+  wire signed [15:0] dr_term = dr_en_sum ? dr_pcm_in : 16'sd0;
 
   integer io_strobes_opna, io_strobes_pcm, wrq_pushes, wrq_lands, pcm_pushes;
   initial begin
@@ -354,7 +355,7 @@ module tb_pc9821_audio_clip;
         if (presum !== model_expected) clip_events = clip_events + 1;
         if (drumacc !== model_acc)     wrap_events = wrap_events + 1;
       end
-      if (dr_cen && !$isunknown({dr_match, dr_en_sum, dr_cur_ch, dr_en_ch, dr_gain})) begin
+      if (dr_cen && !$isunknown({dr_match, dr_en_sum, dr_cur_ch, dr_en_ch})) begin
         if (dr_en_ch[0] && dr_cur_ch[0]) begin
           model_expected = model_acc;
           model_started  = 1;

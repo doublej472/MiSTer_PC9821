@@ -17,7 +17,7 @@ module tb_pc9821_fdc_log;
   reg acc_en = 1'b1;
   wire log_accept = log_we && acc_en;
 
-  pc9821_fdc_log #(.LOG_CLK_HZ(50_000_000)) dut (
+  pc9821_fdc_log #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk(clk), .rst_n(rst_n), .io_stb(io_stb), .io_wr(io_wr), .io_addr(io_addr), .io_data(io_data),
       .fdc_irq(fdc_irq), .fdc_state(fdc_state),
       .log_byte(log_byte), .log_we(log_we), .log_accept(log_accept));

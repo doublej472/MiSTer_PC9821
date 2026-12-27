@@ -62,7 +62,7 @@ module tb_pc9821_memory_subsystem;
   wire tram_we;
   reg [7:0] tram_dout = 0;
   reg [7:0] tram [0:16383];
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire cg_win_rd;
   reg [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;
@@ -123,6 +123,7 @@ module tb_pc9821_memory_subsystem;
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;
@@ -246,7 +247,7 @@ module tb_pc9821_memory_subsystem;
       last_gvram_data  = dut.u_gvram_arb.cc_owns_plain ? dut.u_gvram_arb.c_cl_wdata :
                          dut.u_gvram_arb.cc_owns_grcg  ? dut.u_gvram_arb.grcg_cl_wdata :
                                                          dut.u_gvram_arb.egc_cl_wdata;
-      last_gvram_lanes = dut.u_gvram_arb.cc_lane_be;
+      last_gvram_lanes = dut.u_gvram_arb.cc_owns_grcg ? dut.u_gvram_arb.grcg_cl_be : dut.u_gvram_arb.c_be;
       last_gvram_plane = dut.u_gvram_arb.cc_byte_lane;
     end
   end
@@ -663,6 +664,7 @@ module tb_pc9821_memory_subsystem;
       $display("FAIL the map route answered a fifth beat of a 4-beat line read");
       errors = errors + 1;
     end
+    cpu_burstcount = 8'd1;
 
     cpu_addr = 32'h000A_0001;
     cpu_din = 32'h0000_5A00;
@@ -738,7 +740,7 @@ module tb_pc9821_memory_subsystem;
     end
     win0_sel = 8'h08;
 
-    // Absent C-Bus option-ROM area reads FF, stores discarded: docs/probes/SHADOW.TXT "REGION C0000..D7FFF", docs/probes/WIN.TXT `0461=0C rb=0D`.
+    // Absent C-Bus option-ROM area reads FF, stores discarded: docs/probes/KIT13-XE10-SHADOW.TXT "REGION C0000..D7FFF", docs/probes/WIN.TXT `0461=0C rb=0D`.
     cpu_addr = 32'h000C_0000;
     cpu_din = 32'hDEAD_BEEF;
     cpu_be = 4'hF;
@@ -1206,6 +1208,29 @@ module tb_pc9821_memory_subsystem;
                font_writes, last_font_addr, last_font_data, last_write_addr);
       errors = errors + 1;
     end
+
+    // FONT.ROM's 8x8 font, 0x80000-0x807FF of the pack, goes to the tap's words 0x800-0xBFF.
+    ioctl_download = 1;
+    w0 = font_writes;
+    send_word(27'h00F_FFFE, 16'hFFFF);
+    send_word(27'h007_FFFE, 16'h1111);
+    send_word(27'h008_0000, 16'h2418);
+    repeat (2) @(posedge clk);
+    if (font_writes - w0 != 1 || last_font_addr !== 18'h800 || last_font_data !== 16'h2418) begin
+      $display("FAIL 8x8 font tap, first word: count=%0d addr=%05x data=%04x",
+               font_writes - w0, last_font_addr, last_font_data);
+      errors = errors + 1;
+    end
+    send_word(27'h008_07FE, 16'h5A5A);
+    send_word(27'h008_0800, 16'h2222);
+    repeat (2) @(posedge clk);
+    if (font_writes - w0 != 2 || last_font_addr !== 18'hBFF || last_font_data !== 16'h5A5A) begin
+      $display("FAIL 8x8 font tap, last word: count=%0d addr=%05x data=%04x",
+               font_writes - w0, last_font_addr, last_font_data);
+      errors = errors + 1;
+    end
+    ioctl_download = 0;
+    repeat (3) @(posedge clk);
 
     ioctl_download = 1;
     w0 = font_writes;

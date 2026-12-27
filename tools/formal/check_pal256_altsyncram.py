@@ -124,7 +124,7 @@ def duts(text):
 
 def run(text, sim_image):
     (WORK / "duts.sv").write_text(duts(text))
-    cmd = "iverilog -g2012 -o sim duts.sv altera_mf.v tb.sv && vvp -n sim"
+    cmd = "iverilog -g2012 -s tb -o sim duts.sv altera_mf.v tb.sv && vvp -n sim"
     if shutil.which("iverilog"):
         r = subprocess.run(["sh", "-c", cmd], cwd=WORK, capture_output=True, text=True)
     else:

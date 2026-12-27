@@ -21,17 +21,13 @@
 
 // YM2608 wrapper
 // Clock enabled at 7.5 - 8.5MHz
-// LOCAL CHANGE (this repository): the RHYTHM (ADPCM-A) gain is a
-// 3-bit input port rather than a parameter, and is passed straight to jt12_top
-// (steps 0..5 = 0/-6/-12/-18/-24/-30 dB). jtopna.v ties it to 0: no shift.
 
-module jt08 (
+module jt08(
     input           rst,        // rst should be at least 6 clk&cen cycles long
     input           clk,        // CPU clock
     input           cen,        // optional clock enable, if not needed leave as 1'b1
     input           rst_nx,     // LOCAL PATCH (rst_nx seam, PC-98 core): rst one cycle early, for jt12_rst's posedge synchroniser; see jt12_rst.v's LOCAL PATCH
     input           cen_nx,     // LOCAL PATCH (cen_nx seam, PC-98 core): the next cycle's cen, for jt12_div's posedge clock-enable registers; see jt12_div.v's LOCAL PATCH
-    input   [2:0]   rhythm_gain_shift, // ADPCM-A (RHYTHM) per-drum attenuation; 0 = no shift
     // LOCAL CHANGE (flag-reset seam, this repository): the glue's timer flag reset at
     // the guest's bus write; see jtopna.v and jt12_top.v.
     input   [1:0]   host_clr_tmr,
@@ -139,7 +135,6 @@ u_jt12(
     .host_irq_mask  ( host_irq_mask ),  // LOCAL CHANGE (flag-reset seam)
     // unused pins
     .en_hifi_pcm    ( 1'b0         ), // used only on YM2612 mode
-    .rhythm_gain_shift ( rhythm_gain_shift ),
     .debug_view     (              )
 );
 

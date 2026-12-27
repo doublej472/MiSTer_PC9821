@@ -126,7 +126,7 @@ module spb_stress_unit #(
   wire [15:0] dq; wire [12:0] sa; wire [1:0] ba, dqm;
   wire nwe, nras, ncas, ncs, cke;
   /* verilator lint_off PINCONNECTEMPTY */
-  split_sdram_backend #(.FREQ(SYS_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be (
+  split_sdram_backend #(.SYS_CLOCK_HZ(SYS_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be (
     .clk(clk), .reset(reset), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(sd_busy),
     .mem0_valid(v0), .mem0_ready(r0), .mem0_write(w0), .mem0_addr(a0), .mem0_din(32'hA5A5_5A5A),
     .mem0_din_hi(32'h0F0F_F0F0), .mem0_gath(g0), .mem0_gath_extra(g0 ? gx_row : 441'd0), .mem0_dout(),

@@ -10,7 +10,7 @@ Source: `https://github.com/MiSTer-devel/PC88_MiSTer`, directory `rtl/sound/`, c
 `09e56f54b6d36b23a154fd3390d3f36160fce661` (2026-09-10).
 
 The vendored files are the union of upstream's `jt08.qip` and `jt49.qip`, plus `jtopna.v`. All are
-byte-identical to upstream except **eighteen** files with local changes.
+byte-identical to upstream except **seventeen** files with local changes.
 
 - The tree is frozen: do not refactor it. Do not add a change without a reference and a `LOCAL CHANGE`, `LOCAL FIX` or `LOCAL PATCH` mark in
   the file, and record it here.
@@ -24,20 +24,19 @@ Files written here, not vendored: `rhythm_rom/RHYTHM_ROM.v`, `pc9821_opna.sv` an
 
 | file | changes, described below |
 |---|---|
-| `jtopna.v` | rhythm ROM port, rhythm gain, junction, flag-reset seam, `cen_nx`, `rst_nx`, RAM ready |
-| `jt12/hdl/jt08.v` | rhythm gain, flag-reset seam, `cen_nx`, `rst_nx`, prescaler, SSG law, RAM ready |
-| `jt12/hdl/jt12_top.v` | rhythm gain, junction, flag-reset seam, IRQ line, `cen_nx`, `rst_nx`, RAM ready |
+| `jtopna.v` | rhythm ROM port, junction, flag-reset seam, `cen_nx`, `rst_nx`, RAM ready |
+| `jt12/hdl/jt08.v` | junction, flag-reset seam, `cen_nx`, `rst_nx`, prescaler, SSG law, RAM ready |
+| `jt12/hdl/jt12_top.v` | junction, flag-reset seam, IRQ line, EOS mask, `cen_nx`, `rst_nx`, RAM ready |
 | `jt12/hdl/jt08_acc.v` | junction, prescaler |
 | `jt12/hdl/jt12_mmr.v` | SSG strobe, limit reset, CH3 F-number latch, flag-reset seam, SCH, prescaler stop, `cen_nx` |
 | `jt12/hdl/jt12_div.v` | rising-edge enables, prescaler stop |
 | `jt12/hdl/jt12_rst.v` | rising-edge reset |
 | `jt12/hdl/jt12_timers.v` | timer flag gate (A-2) |
 | `jt12/hdl/jt12_lfo.v` | LFO rate |
-| `jt12/hdl/jt12_eg.v` | reset shift chains |
+| `jt12/hdl/jt12_eg.v` | SSG-EG release, reset shift chains |
 | `jt12/hdl/jt12_eg_final.v` | LFO AM polarity |
-| `jt12/hdl/adpcm/jt08_adpcm_drvA.v` | rhythm gain, junction |
-| `jt12/hdl/adpcm/jt08_adpcm_acc.v` | rhythm gain, junction |
-| `jt12/hdl/adpcm/jt08_adpcm_cnt.v` | reset typo |
+| `jt12/hdl/adpcm/jt08_adpcm_drvA.v` | junction |
+| `jt12/hdl/adpcm/jt08_adpcm_acc.v` | junction |
 | `jt12/hdl/adpcm/jt08_adpcm_gain.v` | rhythm mute at 63 |
 | `jt12/hdl/adpcm/jt08_adpcm_drvB.v` | BRDY after a reset, fetch order, start latch, RAM ready, CPU-fed ADPCM-B |
 | `jt12/hdl/adpcm/jt10_adpcmb.v` | ADPCM-B delta |
@@ -48,14 +47,11 @@ Below, "die" means the chip model YM2608-LLE (`fmopna_impl.c`).
 ### Rhythm and the output sum
 
 - **Rhythm ROM port.** `jtopna.v` brings out the ROM's write port, which upstream leaves unconnected.
-- **Rhythm gain.** A `rhythm_gain_shift` input attenuates each drum before the six-drum sum.
-  `jtopna.v` ties it to 0, which is 0 dB.
 - **Junction.** The six-drum sum wraps at 16 bits, as on the die (`fmopna_impl.c:5370`). The FM and ADPCM sum is
   20 bits wide and clamps once, at `jt08_acc`'s output, as on the chip, in ymfm and in NP2kai.
   Upstream clamps the drums first, which flattens dense overlaps.
 - **Rhythm mute at 63.** A drum whose attenuation adds up to 63 is silent, as from 64 up (die
   `fmopna_impl.c:2681-2684`; ymfm `ymfm_adpcm.cpp:226-230`). Bench: `tb_pc9821_opna_rhythm_mute`.
-- **Reset typo.** Upstream resets `clr2` twice and `clr5` never.
 
 ### Timers, flags and interrupts
 
@@ -75,6 +71,9 @@ Below, "die" means the chip model YM2608-LLE (`fmopna_impl.c`).
 - **IRQ line.** The `0x27` enables no longer gate the interrupt, so a flag already up keeps it up, as
   on the Xe10 (`docs/probes/XAUTO2-XE10-OPNIRQ1.TXT`, `-OPNIRQ2.TXT`). Register `0x29` gates it. Timer
   B's gate follows the die, ymfm and qemu; it is not captured. Bench: `tb_pc9821_opna_opnirq`.
+- **EOS mask.** While `0x110` bit 2 masks EOS, the flag stays clear, so an end of sample reached under the mask
+  does not show when the mask is lifted (die `fmopna_impl.c:5554-5557`). Upstream only hides it. Bench:
+  `tb_pc9821_opna_eos_mask`.
 
 ### Registers and FM
 
@@ -91,6 +90,9 @@ Below, "die" means the chip model YM2608-LLE (`fmopna_impl.c`).
 - **LFO AM polarity.** With the LFO off, an operator with AM on takes the full attenuation, and a
   running LFO starts there (die `fmopna_impl.c:1300-1303`; the same capture). Upstream swaps the two halves.
   Bench: `tb_pc9821_opna_lfo_am`.
+- **SSG-EG release.** A key-off while the SSG-EG output is inverted goes on from the inverted level, the one
+  that was sounding (die `fmopna_impl.c:1578`; jotego/jt12 a779100). Upstream jumps to the uninverted
+  level, which can be full volume. Bench: `tb_pc9821_opna_ssgeg_release`.
 - **SSG law.** Table 5 in `jt49_exp.v` is the die's DAC table (`fmopna_impl.c:2430-2435`), scaled to 1023. Upstream
   uses the YM2149 law of about 3 dB per step, which the Xe10 does not follow
   (`docs/probes/SNDTEST-balance-2026-09-25.txt`, `docs/probes/XAUTO2-XE10-AUDENV-ssgsteps.txt`). Full
@@ -174,8 +176,7 @@ the same terms and author, "Based on sqmusic, by the same author".
 `PC8801SR.sv:4-9`: "either version 2 of the License, or (at your option) any later version". That grant
 is recorded here. It is compatible with GPL-3.0-or-later, so the combined work is conveyed as GPL-3.0.
 
-Its local changes are the [seams listed above](#the-changed-files), the 20-bit `fm_snd_left`/`right`
-outputs and a marked spacing change. The rest is upstream's.
+Its local changes are the [ones listed above](#the-changed-files). The rest is upstream's.
 
 ## `rhythm_rom/RHYTHM_ROM.v` — written here, not vendor code
 

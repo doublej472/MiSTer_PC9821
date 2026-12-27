@@ -6,7 +6,7 @@
 module tb_pc9821_raster_reset_geom;
 
   reg clk_sys = 0;
-  always #5 clk_sys = ~clk_sys;
+  always #5.5556 clk_sys = ~clk_sys;
 
   // ==== THE RESET PATH (z486_mister.sv + pc9821_system.sv, as tb_pc9821_raster_hold) ====
   reg  req = 1'b0;
@@ -28,7 +28,7 @@ module tb_pc9821_raster_reset_geom;
     .cpu_run(cpu_run), .cpu_run_crtc(cpu_run_crtc), .reseed_cnt(reseed_cnt), .reseed_dot(reseed_dot)
   );
   wire pixel_ce;
-  pc9821_dot_ce #(.SYS_FREQ(90_000_000)) dot_ce (.clk(clk_sys), .reset(reseed_dot), .c31(1'b0), .ce(pixel_ce));
+  pc9821_dot_ce #(.SYS_CLOCK_HZ(90_000_000)) dot_ce (.clk(clk_sys), .reset(reseed_dot), .c31(1'b0), .ce(pixel_ce));
 
   // ==== DUT ====
   reg        io_wr = 0, io_rd = 0;

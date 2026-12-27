@@ -58,6 +58,8 @@ the capture for a subject and the limits on its numbers.
 | `XE10CFG-XE10-CFGEND.TXT` | every SETUP item back as found |
 | `KIT1-XE10-{CFG0,CFGWR}.TXT` | the dump with the CPU line and `[0x59A]`; `/WR` with 0x68 (display off) and 0x6C |
 | `XAUTO*-XE10-CFG0.TXT` | the dump at each XAUTO run's first boot |
+| `LNX-XE10-BEEPSTRAP.TXT` | 0x7FDD, 0x31, 0x00BE, 0x871E and 0x8F1E with the software-DIP bank select 0x8F1F at 80 and C0 |
+| `LNX-XE10-CGJIS.TXT` | port 0xA9, lines 0-15 of both halves, for 0xA3 = 00, 80, 01, 81 with 0xA1 = 21, 01, 2F, 7E |
 | `MEMSW.TXT`, `MEMSW-XE10-MEMSW0.TXT` | memory switches: 0x530/0x531, the text-RAM switch cells, the CG rows the ITF reads |
 | `XUNI-XE10-MEMRW.TXT` | 0x0530/0x0531 read at 23 indexes |
 | `KIT1-XE10-{CG0,CGR1,CGR2,CGR3,CGSW,CGCHK}-USERCG.TXT` | CG RAM after a cold start, three RESETs, a software reboot and `/CGWR` |
@@ -122,7 +124,7 @@ complete.
 - **CPUEDGE:** the machine's CR0 reads 32h (MP set) and the core's 30h. The BEGIN row, the `M-SREG-CRMOD`
   MOV r32,CR0 trials and the PF pushed after `or al, 1` differ for that reason alone. `A-RM-JMPN`'s pushed FLAGS
   hold IOPL/NT bits DOS left set. Results: `todo/capture-pending/cpuedge-core-recapture.md`,
-  `todo/capture-pending/cpu-segment-edges.md`.
+  `todo/cpu/cpu-segment-edges.md`.
 - **K1:** one clock is 10 ns; take it from NOP, because `K1I`'s ADD and MOV rows carry a 0x66 prefix and take
   two. The cache is 8 KiB with 16-byte lines. A chase hop takes 75 ns on a hit and 418 ns on a miss, so a miss
   costs about 343 ns. The store period is 98.7 ns. The 503 ns uncached hop includes uncached code fetches.
@@ -142,6 +144,11 @@ complete.
 | `KIT2-XE10-RISKY-43F.TXT`, `KIT2-XE10-RISKY-43B.TXT` | writes to 0x043F and to 0x043B |
 | `DMAROUTE-XE10.TXT`, `KIT1-XE10-DMAROUTE.TXT` | where a DMA byte lands in each memory window |
 | `XAUTO*-XE10-DMAK.TXT` | DMA bank ports, wrap modes, DMA to 0xE0004, and CPU speed during DMA |
+| `LNX-XE10-DMAHI.TXT` | 0x0E05-0x0E0B and 0x23 read after 0x0E09 <- 01 and 81, 0x0E05 <- FF, and 0x23 bank writes |
+| `LNX-XE10-DMAMC.TXT` | the master clear (0x1B): 0x1F, 0x11, the byte flip-flop, addresses and counts, software requests |
+| `LNX-XE10-DMAMC2.TXT` | 0x11 after a master clear and with the command at 00 and 40; a verify on each channel unmasked alone |
+| `LNX-XE10-SYSRD.TXT` | 0x0439, the four bank ports, 0x9892 and 0x9894 as Linux leaves them |
+| `LNX-XE10-D8RAM.TXT` | 0xD8000 and 0xD9FF0 read, stored and read back with 0x053D bit 4 as found and clear |
 | `R10.TXT` | a general pass: snapshots plus `MODE`, `INT1B`, `WIN` and `D8` |
 | `PROBE.TXT`, `T.TXT` | one small early capture, kept under both cited names |
 
@@ -164,8 +171,9 @@ complete.
 | Capture | What it measures |
 |---|---|
 | `PORTS.TXT` | the port sweep, the 0xA4000 CG window across the text-RAM boundary, the software-DIP ports |
-| `RDBACK.TXT` | write, read back, restore: each port's read-back value |
+| `RDBACK.TXT`, `KIT13-XE10-RDBACK.TXT` | write, read back, restore: each port's read-back value |
 | `KIT2-XE10-RISKY-989.TXT` | write and read-back of port 0x989 |
+| `LNX-XE10-{P63F,P43B}.TXT` | each bit of 0x063F and 0x043B polled for a change from its usual value for 131 ms |
 | `XPORT-XE10-{XP45F,XP63E,XPIDE,XPMB,XPCB}.TXT` | ports the core did not decode, read as found |
 | `XPORT-XE10-{XPMBS,XPCBS}.TXT` | index sweeps of 0x0411/0x0413 and 0x0B00/0x0B02 |
 | `XPORT-XE10-decode.txt` | the decoded XPORT session |
@@ -198,7 +206,9 @@ complete.
   of the control.
 - **XE10T CAL:** the VSYNC row's `pit=` is not a measurement; use `art=` and `edges=`. The PIT:ARTIC ratio is in
   the `CAL PITWIN` rows.
-- **XE10T `CHASE64`** times one load that hits the cache. Use the K1C rows for cache figures.
+- **XE10T `CHASE64` in v1 binaries** (`XE10T-XE10.TXT`) times one load that hits the cache. The v2 row chases
+  64 KiB: 321.1 ns a load on the Xe10, 210.2 on the core (`KIT13-XE10-KCPU.TXT:71`,
+  `core/KIT13-CORE-9511e55a0-s3-KCPU.TXT:71`).
 - **XE10T run 1** hung at the 0x4A0/0x4A1 alternation, a row since removed.
 - **AUDIT:** `RESTORE AUDIT P128_TICK ... FAIL` is not a fault. Reading 0x128 clears the tick bit 4 found set.
 - **TRS:** the `/TIMEREF` window was about 8 ms, not 2 s, so its "did NOT move" verdict says nothing about the
@@ -217,9 +227,17 @@ complete.
 | `KIT1-XE10-PIT.TXT` | `probe2 /PIT` in kit 1 |
 | `VSYNC.TXT` | how long the VSYNC interrupt is held |
 | `XAUTO*-XE10-CALSET.TXT` | calendar set and restore: skipped, the calendar was invalid |
+| `LNX-XE10-CAL40.TXT` | a 40-bit TIME SET after 48-bit sets with top bytes 00, 01, 10, 98, 99; 1-bit sets after BASE |
+| `LNX-XE10-CALSET.TXT` | the calendar set to the host's time after CAL40 |
 | `RBOOT-XE10.TXT` | 0x063C, 0x1E8E and 0xF8E90 before and after the 0x534 software reboot |
 | `KIT2-XE10-RSTDTR.TXT` | IDTR, GDTR, EDX and CR0 after the CPU-only reset |
 | `XAUTO*-XE10-RSTV.TXT` | 20 CPU-only resets across a frame: does the raster keep running |
+| `D3-XE10-PICP.TXT`, `D3-XE10-PIR1.TXT` to `PIR5` | the master 8259's poll, special mask, AEOI, ICW1 ISR clear and LTIM (`PICROT2`) |
+| `D3-XE10-CALH.TXT` | the calendar's DATA OUT in REGISTER HOLD against a TIME SET |
+| `D3-XE10-MOUI.TXT` | IRQ13 from the bus mouse: rate, level and phase, and a 0x7FD9 read |
+| `D3C-XE10-LTA.TXT` | the reworked `/LATEA` on the CDU76E-NE: A1, A1 and EC busy times, `/LATEW` and the slave IRR after a withdraw |
+| `D3-XE10-{LTK,LTI,LTO}.TXT` | the late-acknowledge window: `/LATEW` at large K, the IRR after a withdraw, OPNA timer A |
+| `D4-XE10-{LTX,LTY,LTP}.TXT` | IR4 after a withdraw to K = 2048: OPNA timer A with an INTA, the slave and master IRR and the YM2608 flag without one, the 86-PCM acknowledge |
 
 **Limits and findings**
 
@@ -231,6 +249,11 @@ complete.
 - **RSTV:** the reset returns in 6-8 ARTIC ticks and leaves the raster running: phase, return and first VSYNC add
   up to 5450-5453 ticks. The runs agree within 2 ticks.
 - **RBOOT:** the machine came back to DOS by itself.
+- **D3 PIC:** a poll answers 80 plus the level and acknowledges it, 07 with nothing pending; ICW1 clears the ISR;
+  LTIM gives level-triggered requests (PIR5 `LT`, a storm).
+- **D3 MOUI:** IRQ13 is a level that dips for 2 ARTIC ticks at each tick of a free-running timer.
+- **D3 LTI/LTO:** the slave IRR keeps a withdrawn IDE request for under 96 nops (about 1 us) while 0x0433 reads it low, and
+  OPNA timer A's IRQ12 is held the same way.
 
 ## Video memory timing
 
@@ -244,7 +267,7 @@ complete.
 | `XE10Y-XE10-{PKAB_AB,PKAB_D,PKAB_N}.TXT` | the PEGC packed store's two rates, against drain and cache-off controls |
 | `XE10Y-XE10-{CELLS,REP}.TXT`, `XAUTO*-XE10-CELLS3.TXT` | the remaining cells of the store and load table, and repeatability |
 | `XE10Y-XE10-{APER,RUN3-APER2}.TXT` | the PEGC linear aperture at 0xF00000 |
-| `WIPE-rerun.TXT`, `WIPE-XE10-RWIPEKIT-{S01,S11}.TXT` | a game's GRCG wipe step replayed by `probe2 /WIPE` |
+| `WIPE-rerun.TXT`, `WIPE-XE10-RWIPEKIT-{S01,S11}.TXT`, `KIT13-XE10-WIPE.TXT` | a game's GRCG wipe step replayed by `probe2 /WIPE` |
 | `RWIPE-XE10.TXT` | the real game program's 99 wipe steps, stamped in nine arms |
 
 In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active lines, and in its vertical blank.
@@ -263,13 +286,17 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 - **APER** does not answer the aperture: its rows set 0x043B bit 2, which puts plain RAM at 0xF00000. **APER2**
   does: 0xF00000 is the packed bank 0. Loads take 731.2 ns (active) and 591.3 ns (blank) at 24 kHz with 256
   colours, and 657.3 and 544.4 at 640x480. Stores take 98-127 ns per word.
-- **0x043B restore** rows that read F3 for FB show the unstable bit 3, `todo/reverification/port-043b-bit3.md`.
+- **0x043B restore** rows that read F3 for FB show the unstable bit 3, `todo/capture-pending/port-043b-bit3.md`.
 - **CELLS:** 0xB8000 is no plane with 256 colours on. `XCWM_48V` reads 229 ns in all six CELLS3 passes but 139 in
   `XE10Y-XE10-CELLS.TXT`. CELLS3 repeats within 2.1 %, REP within 3 %.
 - `XAUTO-XE10-CELLS3.TXT` has one sector overwritten by a directory sector, so its section checksum is bad:
   `todo/storage/xe10n-idek.md`.
 - **WIPE-rerun:** the W3 `disp-blank` arm is void, because its 0x68 write left the display on. `007C=FF -> FF` is
   no proof of a restore: the port is write-only, and the program exits with the GRCG on and every plane disabled.
+- **KIT13 WIPE** (`KIT13-XE10-WIPE.TXT` and `core/KIT13-CORE-9511e55a0-s3-WIPE.TXT`, one binary, `wipe_decode.py`):
+  W3 stops the graphics GDC through the BIOS. The display costs 219.0 us a step (+7.1 %) on the Xe10 and 226.4
+  (+8.3 %) on the core. W4C: an IRQ2 delivery costs less than the IF=0 spread on the Xe10; no delivery fell inside
+  a core step. W6's calls are single samples, so each depends on the VSYNC phase it starts in.
 - **WIPE ALU rate:** W1 `MIX=alu` reads 29001 ticks in the kit and 25780 in `WIPE-rerun.TXT`, while `MIX=rowbody`
   agrees within 2. The ALU rate is not a repeatable constant. No capture records the binary's hash.
 - **RWIPE:** the kit's `/WIPE` steps ran first, so the logo arms start with the GRCG on until the program writes
@@ -293,6 +320,13 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 | `KIT1-XE10-TXTMODE.TXT`, `KIT2-XE10-TXTMODE.TXT` | logs of the text row-geometry states; the films are not committed |
 | `KIT2-XE10-P6C.TXT` | log of `XE10CFG /6C`, a filmed step |
 | `KTDEMO-XE10.jpg` | photograph of a text-mode demo: the reference for a CRTC attribute case |
+| `LNX-XE10-GDCWCMD.TXT` | RDAT between a WDAT mode select and FIGD: the mode the next line draws in |
+| `LNX-XE10-GDCGRCG.TXT` | GRCG TDW and RMW, with plane enables, on a 4-dot GDC line in each mode, and on CPU byte stores |
+| `LNX-XE10-GDCPITCH.TXT` | a 2-dot vertical FIGD line at PITCH 0x50, DGD 0 and 1, at 2.5 and 5 MHz |
+| `LNX-XE10-GDCGC.TXT` | FIGD and GCHRD areas with D1, D2 and DM outside the datasheet forms, FIGD with GC alone, a draw after a bare SYNC |
+| `LNX-XE10-GDCRAW.TXT` | the `RAW_*` rows of the conformance suite's GDCDRAW (rectangles and arcs from raw D, D2, D1, DM), and two arcs with D1 = -1, D2 = 2D |
+| `LNX-XE10-{CONF5_GDCADDR,CONF5_GDPIT}.TXT` | the suite's GDCADDR and GDPIT rows at a 5 MHz GDC clock: every case equals the 2.5 MHz capture |
+| `LNX-XE10-RGBDAC.TXT`, `-decode.txt` | the analog output's level per 4-bit palette step on each gun, and digital and text white, from grabs (not committed) |
 
 **Limits and findings**
 
@@ -309,6 +343,14 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 - **GDCRUN:** all 32 arcs match NP2kai's `arc_s`. The EAD is 20 bits with bit 19 visible.
 - **GDCRUN and the GRCG:** the GRCG route is taken per write. The DRAWING bit can read clear while a character is
   still being drawn, so one idle read means neither "not started" nor "done".
+- **GDCWCMD:** RDAT sets the drawing mode: after WDAT SET (2B), RDAT A2 makes the next line CLEAR, with DC 0 (no
+  data) and DC 1; after 2A, RDAT A3 makes it SET. RDAT's data bytes are printed but not checked.
+- **GDCGRCG:** under RMW each drawn dot takes its plane's tile bit and a disabled plane is left alone; CLEAR under
+  RMW paints nothing; under TDW every mode writes the whole tile word.
+- **GDCPITCH:** at 5 MHz (0x9A0 index 9 reads 03) the y step is still PITCH, and DGD halves it, as at 2.5 MHz
+  (CSRR `c0 40` with DGD 0, `70 40` with DGD 1).
+- **RGBDAC:** each step n reads 17n scaled to the path's full scale (251) within one code, on every gun; digital
+  and text white read analog 15. The 256-colour path is not in the row.
 
 ## EGC and PEGC
 
@@ -321,6 +363,13 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 | `PEGC.TXT` | PEGC registers read once while a 256-colour game ran |
 | `PEGCRD-XE10.TXT`, `KIT1-XE10-PEGCRD.TXT` | 256-colour palette read-back; the kit-1 file adds the `ALIAS16` rows |
 | `XAUTO*-XE10-PEGCR.TXT` | the 0xE0100-0xE019F registers and the 0xF00000 gate |
+| `LNX-XE10-SHRA2R.TXT` | XE15D `/SHRA2` rows NONE, W4AC5 and W4AE replayed under Linux: the runner's check against the DOS kit |
+| `LNX-XE10-EGC4AE.TXT` | the length's high byte changed by one word OUT 0x4AE (W) or by byte OUTs 0x4AE, 0x4AF (B), then eight CPU word stores |
+| `LNX-XE10-SFTCPU.TXT` | 0x4AC written after 0x4AE and before a CPU-fed run's first store; 0x4AC 0000 alone after a run |
+| `LNX-XE10-SHRA3.TXT` | the Brah draw-back copy (ope 29F0, MOVSW) with the shift written before or after 0x4AE: rows C8, A8, A5, AS8, E8 |
+| `LNX-XE10-EGCRD.TXT` | four word loads from 0x0E00 under ope 2000-0000 with shift 00, 08, 80, 1000 and read plane 0 or 1 |
+| `LNX-XE10-EGCBYTE.TXT` | sixteen byte stores at sft 0070 from 0x0E80 and 0x0E81, 4AE 0007-001F, with and without a word first |
+| `LNX-XE10-EGCPPRS.TXT` | the pattern after each of twenty 0x4AA writes under selector 00, with ope 0000, byte and 4A4 variants |
 
 **Limits and findings**
 
@@ -337,6 +386,12 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
   case of `DMAROUTE-XE10.TXT` for the round trip and masking.
 - **PEGCR:** 0xE0100-0xE019F reads FF in 8-colour mode and 00 in 16- and 256-colour modes. 0xE0102 returns bit 0
   only, and that bit alone opens the 0xF00000 aperture. The rest of the block keeps nothing.
+- **SHRA2R** stores every byte of the DOS kit's c16=1 rows (`KIT15-XE10-SHRA2.TXT:45-51`).
+- **EGC4AE, SFTCPU, SHRA3:** a 0x4AC write after 0x4AE and before the first unit re-arms with the new shift, for
+  srcbit and dstbit; a word OUT 0x4AE takes all sixteen length bits; byte OUT 0x4AE 3F then 0x4AF 01 gives a 64-dot
+  run, so the 0x4AF byte re-arms nothing (row B breaks at 0x0F08 with `1a a5`).
+- **SHRA3's MOVSW lines** print the word each EGC read returned to the CPU. It differed between two runs with the
+  same dumps; the stores under ope 29F0 do not use it.
 
 ## Keyboard, MIDI, game port, serial and printer
 
@@ -347,6 +402,8 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 | `MPUTEST-XE10.TXT`, `MPUTEST-XE10-BYTES.TXT` | the MIDI card: `/RAW` and `/BYTES` |
 | `XAUTO*-XE10-MPU2.TXT` | MIDI card timing: clock-to-host, SysEx writes, waits |
 | `JOY.TXT` | the sound board's game port (0x188/0x18A) and its work area |
+| `D3-XE10-KBDI.TXT` | eight unread 0x9F answers (one byte comes back, no OE) and IRQ1 with one byte unread |
+| `D3-XE10-MPUU.TXT` | `MPUTEST /IRQU`: no MIDI card was fitted (`NOTFOUND`) |
 
 **Limits and findings**
 
@@ -373,6 +430,7 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 | `XAUTO*-XE10-FDPORT.TXT` | port reads and the ready interrupt after motor-on |
 | `XE10T-XE10-FDC.TXT` | the XE10T floppy section on DA/UA 91 |
 | `XE10T-XE10-{FDC2A,FDC2B,FDC2C}.TXT` | controller answers: floppy in drive 1, both empty, floppy in drive 2 |
+| `XE10FD-XE10-{F2A,FDW,FDC,F2B,FC26}.TXT` | `XE10FD.COM`'s rows: `/FDC2` and `/FDC` on the scratch disk with drive 2 empty (`F2A`, `FDC`) and on a 26 x 256 disk in drive 2 (`F2B`, `FC26`); `/FDW` on the scratch disk; `FDWPREP`, `RESULT`, `STATUS` are the batch's logs |
 | `XUNI-XE10-FDC2M.TXT` | the 640K mode: inconclusive, no command completed |
 | `XAUTO*-XE10-FDW.TXT` | the controller's write side: format, write, deleted data |
 | `KIT1-XE10-{FDW,FDWV}.TXT`, `XAUTO2-XE10-FDWPREP.TXT`, `XUNI-XE10-BPPREP.TXT` | `FDWRITE` logs: format, write and verify through the BIOS |
@@ -385,6 +443,9 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 - **FDW:** FORMAT TRACK with N 3, SC 8 takes the whole 32-byte ID list. It answers C = the cylinder, H = R = 08 and
   N = 03 about two turns later. In the `RECALMSR` and `SEEKMSR` rows, `sis=` prints PCN then ST0, the reverse of
   the other rows.
+- **XE10FD:** `NOIDRID76` (an MFM READ ID on a track formatted in FM) gets no answer within the probe's 3 s. The
+  controller then refuses the command bytes of `NOIDRD76` and `FMRID76` (`end=C`, `sec_ncom.inc` `nx_end`). The
+  disk's earlier format shows in `NOIDRID76A`.
 - The first XAUTO run's `FDW` agrees in every result byte, and within 1 % in timing except `XR_R1 k=2`.
 
 ## IDE
@@ -401,6 +462,8 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 | `XE10Y-XE10-{K3M,K3M2,RUN3-KATA}.TXT` | IDENTIFY and IDENTIFY PACKET on the CF card, with other kit-3 rows |
 | `XE10Y-XE10-{SELF,RUN3-SELF3}.TXT` | self-tests; `SELF3` loading shows the card works after KATA |
 | `XE10T-XE10-CD.TXT` | the CD section: a faulty drive, only the failures hold |
+| `D3-XE10-LTA.TXT` | `XE16P /LATEA` on the CDU76E-NE: hung in LAW_K2; the first IDENTIFY PACKET after a reset holds BSY about 2 s |
+| `D3C-XE10-LTA.TXT` | the reworked row: IDENTIFY PACKET 13.4 and 3.9 ms, IDENTIFY DEVICE (aborted) 2.09 s |
 
 **Limits and findings**
 
@@ -439,6 +502,8 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 | `XE10T-XE10-{OPNA3,OPNA3-LISTEN}.TXT` | BUSY after a rhythm level write, and back-to-back writes |
 | `XE10T-XE10-{OPNA3-SWEEP,OPNA3-SWEEP2}.TXT` | the gap between two level writes, by ear: invalid as a gap measurement |
 | `XAUTO*-XE10-SWEEP.TXT`, `XAUTO2-XE10-{SWEEPN.TXT,SWEEPN-decode.txt}` | the same gap with the BUSY wait, and without it |
+| `LNX-XE10-SND-DACADC.TXT`, `-decode.txt` | 0x18C after writes to 0x10E and 0x10F, and the two read back through 0x18E |
+| `LNX-XE10-YM18AE.TXT` | 0x18A/0x18E read twice after select and data, selects 30, 22, B4, both banks, 0xA460 bit 0 clear and set |
 | `RHYEN-XE10.TXT`, `RHYEN-steps-XE10.txt` | what closing 0xA460 bit 0 does to the rhythm, 0xB4 and 0x29 |
 | `ADPCMB-XE10.TXT`, `ADPCMB-steps-XE10.txt` | FM channel 4 and the LFO with the extension closed |
 | `ADPCMB2-XE10.TXT`, `ADPCMB2-steps-XE10.txt` | the CPU-fed ADPCM-B: the BRDY rule, paced feeds, level |
@@ -452,7 +517,8 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 - **OPNIRQ:** 0x29 bit 0 gates timer A as a level. A closed 0x29 write is dropped. Timer A's flag holds the line
   after 0x27 <- 00, and an idle ADPCM-B's BRDY holds it through the extension's close.
 - **OPNAXG:** row 1F is not an ADPCM count, because timers left running by the boot are gated in. Rows 08 and 1F
-  each include one request latched while masked. See `todo/capture-pending/opnax-g-row-1f.md`.
+  each include one request latched while masked. With the timers stopped first (`KIT14-XE10-OPNAXT.TXT`) rows 08,
+  1C and 1F count the same 200 ADPCM requests as the core.
 - **OPNA4:** no delay from a burst is visible; the rows' spreads overlap the control's, and the control itself
   exceeds the decoder's idle bound. With the extension open a data read of 0x29 returns the select, 29. 0x188
   bits 6:2 keep the last data byte read from the chip.
@@ -503,6 +569,9 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 | `PCMVOL-XE10.TXT`, `PCMVOL-steps-XE10.txt`, `PCMVOL-steps-XE10-board2.txt` | the 16 volume steps of 0xA466, on two -86 boards |
 | `PCMVOL2-XE10-{B1,B2}.TXT`, `PCMVOL2-steps-XE10-{B1,B2}.txt` | the other 0xA466 selects against each source, on two boards |
 | `PCMVOL3-XE10.TXT`, `PCMVOL3-steps-XE10.txt` | what enables the rhythm, and select 000 on it |
+| `LNX-XE10-SND-PCMTRK.TXT`, `-decode.txt` | the FIFO and its flag at a driver's edges: threshold refills, stop, reset with play on, writes after empty, a track change |
+| `LNX-XE10-SND-PCMODD.TXT`, `-decode.txt` | the odd byte and the bytes past full, against a stale square wave |
+| `LNX-XE10-SND-ONSET.TXT`, `-decode.txt` | the PCM's start against an FM key-on at rates 0-7, and the drain time at rate 7 |
 
 **Limits and findings**
 
@@ -514,8 +583,8 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
 - The first XAUTO run used the probe's v1: its `PCMAUD` skipped 17 of 18 cases.
 - **PCMST:** the status settles within 0-600 ns, and only a FIFO reset clears bit 5. Open rows:
   `todo/audio/pcm86-status.md`.
-- **PCMAUD:** bytes past full overwrite the oldest. A trailing odd byte is counted but not stored. Whether two
-  leftover bytes play is open.
+- **PCMAUD:** bytes past full overwrite the oldest. A trailing odd byte seems not to be stored, and two leftover bytes
+  play as one frame completed from the ring (the `+X` models fit d = 2 and 3 best).
 - **AUDFMT:** bits 6:4 follow NP2kai's format table, and 8-bit samples are signed. Bit 0 silences both channels while
   the FIFO drains at the same rate. Bits 2:1 do nothing.
 - **AUDBEEP:** nothing was heard, but the probe never checked that the beeper sounded. It cannot tell "not on the
@@ -538,6 +607,17 @@ In these files `_O`, `_A` and `_V` mean graphics display stopped, on its active 
   The other selects change nothing. The RHY rows are invalid: the rhythm never sounded.
 - **PCMVOL3:** the rhythm is silent until 0xA460 <- 01. Writing 0x2D, or 0x29 <- 80, does not enable it.
 - `pcmvol2_decode.py --check` checks less than `pcmvol_decode.py --check`: not the DAC format, frame count or start.
+- **PCMTRK:** the threshold flag sets again as a refill's writes cross the threshold, and an acknowledge clears it;
+  no gap in 24 refills at rates 2 and 4. 4 of 5 drains, every FIFO left empty with play on, and a FIFO reset
+  written with play on, wrapped (bit 5).
+- **PCMODD:** in 16-bit stereo 0xA466 counts words: a lone byte past full keeps bit 7 and leaves bit 5 clear, and a
+  partial frame (2 or 3 bytes) drains to empty. The E0 rows decode flat, so they do not show where the odd byte
+  goes.
+- **ONSET:** with the FIFO prefilled, the PCM starts with an FM key-on written with it at every rate index 0-7,
+  -0.47 to +0.07 ms, 8 trials each (the core -0.48 to +0.04 ms). The rate-7 drain is 4134.375 Hz within 0.03 %. XUNI's
+  ONSET rows (1.29 ms at rate 0, 11.4 ms at rate 7) used another FM voice (440 Hz, TL 0) and PCM signal, and their
+  decoder put the core at 0.94 and 5.73 ms. Since the core's behaviour is the same in both runs, those delays come
+  from the method, not from the board.
 
 ## Sessions and binaries
 
@@ -557,10 +637,14 @@ do not print, as the first eight digits of the sha256 unless it says md5.
 | `RWIPE-XE10.TXT`, `WIPE-XE10-RWIPEKIT-*` | `rwipe/mkrwipe.py`, one boot |
 | `XAUTO*`, `XAUD*`, `XPORT*` | `xe10auto/mkauto.py`; md5: CRT24K d8590db6, IDE640 56250842, OPNAX 3ebd944e, PICROT f9a2bac6, XE10CFG 90ee41c4, XE10CG3 ac58092f |
 | `XUNI-XE10-*` | `mkauto.py --unified`, image 574c6955; first -86 board |
+| `LNX-XE10-*` | `tools/xe10/xe10run.py` under Linux over SSH, 2026-12; the header names the row file and the runner's, row file's and script's hashes. From runner v2, a step inside a `case` is marked (`R`) only when it prints. Text with LF line ends |
 | `CPUEDGE-XE10.TXT`; `-SEGS`, `-2` | 65e8d634; 3f0259e3 |
 | `SNDTEST-XE10-PCM.TXT` | 426fa0cd |
 | `PCMVOL*` | kits 7, 8, 9; PCMVOL 23eb8186, PCMVOL2 1f904486, PCMVOL3 4309587c |
 | `RHYEN-*`, `ADPCMB-*`, `ADPCMB2-*` | kits 10, 11, 12; ac9a3b1e, 339ff01a, f2f4d120; recordings ea903efe, df992863, a3588bc9 |
+| `KIT13-XE10-*` | `xe10kit13/mkkit13.py`, one unattended session of 29 steps; every binary's sha in `KIT13-XE10-MANIFEST.TXT`. Step 28 (`EGCF2`) froze (`docs/dev/pc9821-port-status.md`, the EGC file reads), and a power cycle came before step 29 |
+| `D3-XE10-*`, `D3C-XE10-*` | batches D3, D3b and D3c, 2026-12-21, `RUNTEST.BAT` under DOS; each file's `#` header names the binary's md5 and the drive state |
+| `D4-XE10-*` | batch D4, 2026-12-22, `XE17S` (md5 daa878dd) from `RUNTEST.BAT` under DOS; the `#` header as D3's |
 
 Build the older XE10T binaries from these commits: OPNA3 7d3ce947 at dbe7b059, the first sweeps 1c721ef1 at
 db5cc563, AUDIT cfc2bece at bedb0811.
@@ -570,7 +654,7 @@ Session logs, which hold no measurement except the boot times:
 | Capture | What it holds |
 |---|---|
 | `KIT1-XE10-{RUNLOG,BOOTLOG}.TXT`, `KIT2-XE10-{RUNLOG,BOOTLOG}.TXT` | steps run, and `STAMP`'s boot times |
-| `XAUTO*-XE10-BOOTLOG.TXT`, `XUNI-XE10-{RUNLOG,BOOTLOG}.TXT` | the same for the later sessions |
+| `XAUTO*-XE10-BOOTLOG.TXT`, `XUNI-XE10-{RUNLOG,BOOTLOG}.TXT`, `KIT13-XE10-{RUNLOG,BOOTLOG}.TXT` | the same for the later sessions |
 | `XUNI-XE10-decode.txt` | every XUNI step compared with the core |
 | [`itf-paired-7287bed6/`](itf-paired-7287bed6/README.md) | conventional memory after cold and warm boots, on the Xe10 and the core |
 | [`GALF-SPEED.md`](GALF-SPEED.md) | one title's intro against CPU speed |
@@ -592,6 +676,5 @@ Three captures were rebuilt from unlinked sectors of the card image, because DOS
 
 ### Captures with no core run
 
-Core runs of the same binary are still owed for many probes: `todo/probe-corrections/core-runs-25-kits.md`,
-`todo/capture-pending/core-probe-runs.md` and `todo/capture-pending/audio-probe-core-runs.md`. None is committed
+Core runs of the same binary are still owed for many probes: `todo/capture-pending/core-probe-runs.md`. None is committed
 for `ATA.TXT`, `IO.TXT`, `PEGC.TXT`, either CPUSUITE pack or `ADPCMB-XE10.TXT` either.

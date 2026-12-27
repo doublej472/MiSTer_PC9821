@@ -1,6 +1,6 @@
 // OPNA with JT12
 
-module jtopna (
+module jtopna(
     input           rst,
     input           clk,
     input           cen,
@@ -50,9 +50,9 @@ module jtopna (
     // sound/opntimer.c opna_settimer `opna->s.status &= ~((cData & 0x30) >> 4);`), but
     // the glue feeds the register port through a queue (pc9821_opna.sv), so the reset
     // comes in here at the write instead and the queued copy no longer carries it.
-    // [1] is also held high, a level, while the guest's 0x110 Timer-B mask (bit 1)
-    // stands: a real Xe10 keeps that flag clear under the mask while the timer runs
-    // (pc9821_opna.sv tmr_mask_b, docs/probes/KIT1-XE10-OPNA.TXT STATUS3).
+    // Each is also held high, a level, while the guest's 0x110 mask for its timer (bit 0 timer
+    // A, bit 1 timer B) stands: a real Xe10 keeps the flag clear under the mask while the timer
+    // runs (docs/probes/KIT1-XE10-OPNA.TXT STATUS3, KIT2-XE10-OPNA4.TXT).
     input   [1:0]   host_clr_tmr,
     // The same seam's timer registers (0x24-0x26, 0x27 bits 3-0) as the glue latched them
     // at the guest's write: {value_A[9:0], value_B[7:0], enable B, enable A, load B,
@@ -92,10 +92,6 @@ jt08 u_jt08(
     .cen            ( cen          ),
     .cen_nx         ( cen_nx       ),   // LOCAL PATCH (cen_nx seam, PC-98 core)
     .rst_nx         ( rst_nx       ),   // LOCAL PATCH (rst_nx seam, PC-98 core)
-    // LOCAL CHANGE (rhythm_gain_shift seam): the per-drum ADPCM-A gain input the
-    // local jt08/jt12_top/drvA/acc seam adds (docs/dev/opna-vendoring.md), hard-wired at 0
-    // (no shift, 0 dB).
-    .rhythm_gain_shift ( 3'd0 ),
     .din            ( din          ),
     .addr           ( addr         ),
     .cs_n           ( cs_n         ),

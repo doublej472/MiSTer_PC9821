@@ -1,7 +1,7 @@
 /* risky.s - the write-then-read rows the earlier kits left out because a write may hang or
  * move memory under DOS (todo/capture-pending/port-043f-readback.md,
  * todo/capture-pending/port-989x-latch.md, todo/capture-pending/port-0461-window.md,
- * todo/reverification/port-043b-bit3.md). One item per run; the kit power-cycles the machine after
+ * todo/capture-pending/port-043b-bit3.md). One item per run; the kit power-cycles the machine after
  * each.
  *
  *   RISKY /43F [/O FILE]  todo/capture-pending/port-043f-readback.md: 0x043F written with every
@@ -37,7 +37,7 @@
  *       `R461 00 rb=01`). Page 08's direct words are the window's own addresses, so its row cannot
  *       tell an identity map. docs/probes/WIN.TXT read FFFF at page 0 with no comparison. Restored
  *       to the as-found read (09 maps as 08, WIN.TXT `after restore`).
- *   RISKY /43B [/O FILE]  todo/reverification/port-043b-bit3.md: 0x043B bit 2 (the 15-16 MiB system
+ *   RISKY /43B [/O FILE]  todo/capture-pending/port-043b-bit3.md: 0x043B bit 2 (the 15-16 MiB system
  *       space): unreal-mode (FS 4 GiB) dword reads of 0xF00000 (PEGC window), 0xF80000 (hole),
  *       0xFA1F00 (the 0xA0000 mirror) beside 0x0A1F00 (a text-VRAM cell past the 80x25 screen, a
  *       marker written there first and put back after), 0xFE8000 beside 0x0E8000, 0xFFFFF0 beside
@@ -873,7 +873,7 @@ hex4w:                                  /* four words at SI */
     ret
 
 /* ======================================================================
- * todo/reverification/port-043b-bit3.md: 0x043B
+ * todo/capture-pending/port-043b-bit3.md: 0x043B
  * ====================================================================== */
 item_43b:
     mov     si, offset s_b43b

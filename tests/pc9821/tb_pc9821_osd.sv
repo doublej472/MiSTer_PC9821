@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_OSD:
-// The OSD's two stored selections, decoded: all eight RAM Size list positions select the guest size their label names, the list rotated so position 0 - what a card with no config file passes - is 16 MB instead of the 1 MB that cannot boot the firmware, with every size in the set still reachable exactly once; Floppy mode passes its list position through unchanged (0 = Auto (1M), the default, to 3 = 640K; pc9821_iobus decodes it). Keyboard position 0 is the US host layout and position 1 JIS. The two SETUP items: Text lines position 0 is 25 lines and position 1 20 (port 0x31 bit 3), Memory switch position 0 Initialise and position 1 Keep, each position 0 the measured Xe10 (0x31 = 0xF3).
+// The OSD's stored selections, decoded: all eight RAM Size list positions select the guest size their label names, the list rotated so position 0 - what a card with no config file passes - is 16 MB instead of the 1 MB that cannot boot the firmware, with every size in the set still reachable exactly once; Floppy mode passes its list position through unchanged (0 = Auto (1M), the default, to 3 = 640K; pc9821_iobus decodes it). The two SETUP items: Text lines position 0 is 25 lines and position 1 20 (port 0x31 bit 3), Memory switch position 0 Initialise and position 1 Keep, each position 0 the measured Xe10 (0x31 = 0xF3).
 //
 
 module tb_pc9821_osd;
@@ -13,8 +13,6 @@ module tb_pc9821_osd;
   reg        osd_msw_keep = 1'b0;
   wire       text_lines_20, msw_keep;
   reg  [1:0] osd_floppy_mode = 2'd0;
-  reg        osd_kbd_layout = 1'b0;
-  wire       kbd_layout_jis;
   wire [2:0] ram_size_code;
   wire [1:0] floppy_mode;
 
@@ -29,9 +27,6 @@ module tb_pc9821_osd;
     .text_lines_20(text_lines_20),
     .msw_keep     (msw_keep),
     .gdc_clock_5m (),
-    
-    .osd_kbd_layout(osd_kbd_layout),
-    .kbd_layout_jis(kbd_layout_jis),
     .osd_cd_volume(3'd0),
     .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code()
   );
@@ -133,19 +128,6 @@ module tb_pc9821_osd;
         $display("FAIL Floppy mode position %0d reads %0d", fm, floppy_mode);
         errors = errors + 1;
       end
-    end
-
-    osd_kbd_layout = 1'b0;
-    #1;
-    if (kbd_layout_jis !== 1'b0) begin
-      $display("FAIL Keyboard entry 0 is US, but kbd_layout_jis=%0b", kbd_layout_jis);
-      errors = errors + 1;
-    end
-    osd_kbd_layout = 1'b1;
-    #1;
-    if (kbd_layout_jis !== 1'b1) begin
-      $display("FAIL Keyboard entry 1 is JIS, but kbd_layout_jis=%0b", kbd_layout_jis);
-      errors = errors + 1;
     end
 
     // ==== VERDICT ====

@@ -108,40 +108,40 @@ module pc9821_rom_loader #(
       got_last <= (got_last && !sel_edge) || last_word;
 
       case (state)
-      S_IDLE: begin
-        if (incoming) begin
-          if (address_ok) begin
-            mem_addr <= {pack_base[31:20], stage_off[19:0]};
-            if (ioctl_addr[1]) begin
-              mem_din <= {ioctl_dout, 16'd0};
-              mem_be <= 4'b1100;
-            end else begin
-              mem_din <= {16'd0, ioctl_dout};
-              mem_be <= 4'b0011;
+        S_IDLE: begin
+          if (incoming) begin
+            if (address_ok) begin
+              mem_addr <= {pack_base[31:20], stage_off[19:0]};
+              if (ioctl_addr[1]) begin
+                mem_din <= {ioctl_dout, 16'd0};
+                mem_be <= 4'b1100;
+              end else begin
+                mem_din <= {16'd0, ioctl_dout};
+                mem_be <= 4'b0011;
+              end
+              tee_needed <= stage_in_top;
+              mem_valid  <= 1'b1;
+              state      <= S_PACK;
             end
-            tee_needed <= stage_in_top;
-            mem_valid  <= 1'b1;
-            state      <= S_PACK;
           end
         end
-      end
-      S_PACK: begin
-        if (mem_ready) begin
-          mem_valid <= 1'b0;
-          state     <= tee_needed ? S_GAP : S_IDLE;
+        S_PACK: begin
+          if (mem_ready) begin
+            mem_valid <= 1'b0;
+            state     <= tee_needed ? S_GAP : S_IDLE;
+          end
         end
-      end
-      S_GAP: begin
-        mem_addr  <= {shadow_base[31:15], mem_addr[14:0]};
-        mem_valid <= 1'b1;
-        state     <= S_SHADOW;
-      end
-      S_SHADOW: begin
-        if (mem_ready) begin
-          mem_valid <= 1'b0;
-          state     <= S_IDLE;
+        S_GAP: begin
+          mem_addr  <= {shadow_base[31:15], mem_addr[14:0]};
+          mem_valid <= 1'b1;
+          state     <= S_SHADOW;
         end
-      end
+        S_SHADOW: begin
+          if (mem_ready) begin
+            mem_valid <= 1'b0;
+            state     <= S_IDLE;
+          end
+        end
       endcase
 
     end

@@ -1,0 +1,2198 @@
+LNX-XE10-SND v1 row=ONSET script=tools/xe10/snd86/scripts/onset.py script_sha=c2270e1a13ba6674 module_sha=deebdfa347212090 tool_sha=5e53ea0fd9c317f6 runner_sha=1cfab83f12fc6619 host=xe10 date=2026-12-21T23:47Z
+I title 86-PCM start against an FM key-on at rates 0-7 (start swept across the sample clock), drain time at rate 7
+I audio wav=captures/xe10/wav/LNX-XE10-SND-ONSET-20261221-184602.wav sha256=cb753ecbedcd1a492326e0875e8d4077dc112b10116134d0f9bf658634f555bb bytes=59167472 rate=192000 seconds=51.4 files=1 rec=rec/snd86/ONSET-20261221-184602 (not committed)
+I rec start in3: recording rec/snd86/ONSET-20261221-184602/20261221-184602-in3-1920x1080p-56.438Hz.mkv for 00:00:00; 1920x1080p 56.438 Hz RGB 4:4:4 full 10-bit; 192000 Hz 24-bit 2ch LPCM; 40475 frames, 0 missed, 0 duplicate, 0 not recorded, 0 not encoded, 0 incomplete, 0 last line late, 0 last line missing, 0 invalid times, audio 0 dropped / 0 gaps
+I rec end in3: recording rec/snd86/ONSET-20261221-184602/20261221-184602-in3-1920x1080p-56.438Hz.mkv for 00:00:51; 1920x1080p 56.438 Hz RGB 4:4:4 full 10-bit; 192000 Hz 24-bit 2ch LPCM; 43345 frames, 0 missed, 0 duplicate, 0 not recorded, 0 not encoded, 0 incomplete, 0 last line late, 0 last line missing, 0 invalid times, audio 0 dropped / 0 gaps drops=0/0
+BEGIN:SCRIPT n=1771
+S 0001 title 86-PCM start against an FM key-on at rates 0-7 (start swept across the sample clock), drain time at rate 7
+S 0002 markcfg 6 -18
+S 0003 out 0xA460 0x01
+S 0004 opn 0x29 0x80
+S 0005 opn 0x27 0x30
+S 0006 opn 0x28 0x00
+S 0007 opn 0x28 0x01
+S 0008 opn 0x28 0x02
+S 0009 opn 0x28 0x04
+S 0010 opn 0x28 0x05
+S 0011 opn 0x28 0x06
+S 0012 opn 0x08 0x00
+S 0013 opn 0x09 0x00
+S 0014 opn 0x0A 0x00
+S 0015 opn 0x07 0x3F
+S 0016 opn 0x10 0xBF
+S 0017 onto cont
+S 0018 opn 0x30 0x01
+S 0019 opn 0x40 0x10
+S 0020 opn 0x50 0x1F
+S 0021 opn 0x60 0x00
+S 0022 opn 0x70 0x00
+S 0023 opn 0x80 0x0F
+S 0024 opn 0x90 0x00
+S 0025 opn 0x38 0x01
+S 0026 opn 0x48 0x7F
+S 0027 opn 0x58 0x1F
+S 0028 opn 0x68 0x00
+S 0029 opn 0x78 0x00
+S 0030 opn 0x88 0x0F
+S 0031 opn 0x98 0x00
+S 0032 opn 0x34 0x01
+S 0033 opn 0x44 0x7F
+S 0034 opn 0x54 0x1F
+S 0035 opn 0x64 0x00
+S 0036 opn 0x74 0x00
+S 0037 opn 0x84 0x0F
+S 0038 opn 0x94 0x00
+S 0039 opn 0x3C 0x01
+S 0040 opn 0x4C 0x7F
+S 0041 opn 0x5C 0x1F
+S 0042 opn 0x6C 0x00
+S 0043 opn 0x7C 0x00
+S 0044 opn 0x8C 0x0F
+S 0045 opn 0x9C 0x00
+S 0046 opn 0xB0 0x07
+S 0047 opn 0xB4 0xC0
+S 0048 opn 0xA4 0x34
+S 0049 opn 0xA0 0x9E
+S 0050 mark 1
+S 0051 note case 1 ONSET_R0
+S 0052 opn 0x28 0x00
+S 0053 out 0xA468 0x00
+S 0054 out 0xA468 0x08
+S 0055 out 0xA468 0x00
+S 0056 out 0xA46A 0xB0
+S 0057 out 0xA466 0xA4
+S 0058 pcmsrc sine 1000 -12 300 0xB0 0
+S 0059 pcmfill
+S 0060 feed off
+S 0061 delay 50000
+S 0062 cli
+S 0063 wait 0xA466 0x01 0x00 2000 LOW
+S 0064 wait 0xA466 0x01 0x01 2000 RISE
+S 0065 note go 0 0
+S 0066 opn 0x28 0x10
+S 0067 out 0xA468 0x80
+S 0068 sti
+S 0069 feed on
+S 0070 delay 300000
+S 0071 opn 0x28 0x00
+S 0072 out 0xA468 0x00
+S 0073 out 0xA468 0x08
+S 0074 out 0xA468 0x00
+S 0075 pcmsrc none
+S 0076 delay 200000
+S 0077 opn 0x28 0x00
+S 0078 out 0xA468 0x00
+S 0079 out 0xA468 0x08
+S 0080 out 0xA468 0x00
+S 0081 out 0xA46A 0xB0
+S 0082 out 0xA466 0xA4
+S 0083 pcmsrc sine 1000 -12 300 0xB0 0
+S 0084 pcmfill
+S 0085 feed off
+S 0086 delay 50000
+S 0087 cli
+S 0088 wait 0xA466 0x01 0x00 2000 LOW
+S 0089 wait 0xA466 0x01 0x01 2000 RISE
+S 0090 delay 2
+S 0091 note go 0 1
+S 0092 opn 0x28 0x10
+S 0093 out 0xA468 0x80
+S 0094 sti
+S 0095 feed on
+S 0096 delay 300000
+S 0097 opn 0x28 0x00
+S 0098 out 0xA468 0x00
+S 0099 out 0xA468 0x08
+S 0100 out 0xA468 0x00
+S 0101 pcmsrc none
+S 0102 delay 200000
+S 0103 opn 0x28 0x00
+S 0104 out 0xA468 0x00
+S 0105 out 0xA468 0x08
+S 0106 out 0xA468 0x00
+S 0107 out 0xA46A 0xB0
+S 0108 out 0xA466 0xA4
+S 0109 pcmsrc sine 1000 -12 300 0xB0 0
+S 0110 pcmfill
+S 0111 feed off
+S 0112 delay 50000
+S 0113 cli
+S 0114 wait 0xA466 0x01 0x00 2000 LOW
+S 0115 wait 0xA466 0x01 0x01 2000 RISE
+S 0116 delay 5
+S 0117 note go 0 2
+S 0118 opn 0x28 0x10
+S 0119 out 0xA468 0x80
+S 0120 sti
+S 0121 feed on
+S 0122 delay 300000
+S 0123 opn 0x28 0x00
+S 0124 out 0xA468 0x00
+S 0125 out 0xA468 0x08
+S 0126 out 0xA468 0x00
+S 0127 pcmsrc none
+S 0128 delay 200000
+S 0129 opn 0x28 0x00
+S 0130 out 0xA468 0x00
+S 0131 out 0xA468 0x08
+S 0132 out 0xA468 0x00
+S 0133 out 0xA46A 0xB0
+S 0134 out 0xA466 0xA4
+S 0135 pcmsrc sine 1000 -12 300 0xB0 0
+S 0136 pcmfill
+S 0137 feed off
+S 0138 delay 50000
+S 0139 cli
+S 0140 wait 0xA466 0x01 0x00 2000 LOW
+S 0141 wait 0xA466 0x01 0x01 2000 RISE
+S 0142 delay 8
+S 0143 note go 0 3
+S 0144 opn 0x28 0x10
+S 0145 out 0xA468 0x80
+S 0146 sti
+S 0147 feed on
+S 0148 delay 300000
+S 0149 opn 0x28 0x00
+S 0150 out 0xA468 0x00
+S 0151 out 0xA468 0x08
+S 0152 out 0xA468 0x00
+S 0153 pcmsrc none
+S 0154 delay 200000
+S 0155 opn 0x28 0x00
+S 0156 out 0xA468 0x00
+S 0157 out 0xA468 0x08
+S 0158 out 0xA468 0x00
+S 0159 out 0xA46A 0xB0
+S 0160 out 0xA466 0xA4
+S 0161 pcmsrc sine 1000 -12 300 0xB0 0
+S 0162 pcmfill
+S 0163 feed off
+S 0164 delay 50000
+S 0165 cli
+S 0166 wait 0xA466 0x01 0x00 2000 LOW
+S 0167 wait 0xA466 0x01 0x01 2000 RISE
+S 0168 delay 11
+S 0169 note go 0 4
+S 0170 opn 0x28 0x10
+S 0171 out 0xA468 0x80
+S 0172 sti
+S 0173 feed on
+S 0174 delay 300000
+S 0175 opn 0x28 0x00
+S 0176 out 0xA468 0x00
+S 0177 out 0xA468 0x08
+S 0178 out 0xA468 0x00
+S 0179 pcmsrc none
+S 0180 delay 200000
+S 0181 opn 0x28 0x00
+S 0182 out 0xA468 0x00
+S 0183 out 0xA468 0x08
+S 0184 out 0xA468 0x00
+S 0185 out 0xA46A 0xB0
+S 0186 out 0xA466 0xA4
+S 0187 pcmsrc sine 1000 -12 300 0xB0 0
+S 0188 pcmfill
+S 0189 feed off
+S 0190 delay 50000
+S 0191 cli
+S 0192 wait 0xA466 0x01 0x00 2000 LOW
+S 0193 wait 0xA466 0x01 0x01 2000 RISE
+S 0194 delay 14
+S 0195 note go 0 5
+S 0196 opn 0x28 0x10
+S 0197 out 0xA468 0x80
+S 0198 sti
+S 0199 feed on
+S 0200 delay 300000
+S 0201 opn 0x28 0x00
+S 0202 out 0xA468 0x00
+S 0203 out 0xA468 0x08
+S 0204 out 0xA468 0x00
+S 0205 pcmsrc none
+S 0206 delay 200000
+S 0207 opn 0x28 0x00
+S 0208 out 0xA468 0x00
+S 0209 out 0xA468 0x08
+S 0210 out 0xA468 0x00
+S 0211 out 0xA46A 0xB0
+S 0212 out 0xA466 0xA4
+S 0213 pcmsrc sine 1000 -12 300 0xB0 0
+S 0214 pcmfill
+S 0215 feed off
+S 0216 delay 50000
+S 0217 cli
+S 0218 wait 0xA466 0x01 0x00 2000 LOW
+S 0219 wait 0xA466 0x01 0x01 2000 RISE
+S 0220 delay 17
+S 0221 note go 0 6
+S 0222 opn 0x28 0x10
+S 0223 out 0xA468 0x80
+S 0224 sti
+S 0225 feed on
+S 0226 delay 300000
+S 0227 opn 0x28 0x00
+S 0228 out 0xA468 0x00
+S 0229 out 0xA468 0x08
+S 0230 out 0xA468 0x00
+S 0231 pcmsrc none
+S 0232 delay 200000
+S 0233 opn 0x28 0x00
+S 0234 out 0xA468 0x00
+S 0235 out 0xA468 0x08
+S 0236 out 0xA468 0x00
+S 0237 out 0xA46A 0xB0
+S 0238 out 0xA466 0xA4
+S 0239 pcmsrc sine 1000 -12 300 0xB0 0
+S 0240 pcmfill
+S 0241 feed off
+S 0242 delay 50000
+S 0243 cli
+S 0244 wait 0xA466 0x01 0x00 2000 LOW
+S 0245 wait 0xA466 0x01 0x01 2000 RISE
+S 0246 delay 19
+S 0247 note go 0 7
+S 0248 opn 0x28 0x10
+S 0249 out 0xA468 0x80
+S 0250 sti
+S 0251 feed on
+S 0252 delay 300000
+S 0253 opn 0x28 0x00
+S 0254 out 0xA468 0x00
+S 0255 out 0xA468 0x08
+S 0256 out 0xA468 0x00
+S 0257 pcmsrc none
+S 0258 delay 200000
+S 0259 mark 2
+S 0260 note case 2 ONSET_R1
+S 0261 opn 0x28 0x00
+S 0262 out 0xA468 0x01
+S 0263 out 0xA468 0x09
+S 0264 out 0xA468 0x01
+S 0265 out 0xA46A 0xB0
+S 0266 out 0xA466 0xA4
+S 0267 pcmsrc sine 1000 -12 300 0xB0 1
+S 0268 pcmfill
+S 0269 feed off
+S 0270 delay 50000
+S 0271 cli
+S 0272 wait 0xA466 0x01 0x00 2000 LOW
+S 0273 wait 0xA466 0x01 0x01 2000 RISE
+S 0274 note go 1 0
+S 0275 opn 0x28 0x10
+S 0276 out 0xA468 0x81
+S 0277 sti
+S 0278 feed on
+S 0279 delay 300000
+S 0280 opn 0x28 0x00
+S 0281 out 0xA468 0x01
+S 0282 out 0xA468 0x09
+S 0283 out 0xA468 0x01
+S 0284 pcmsrc none
+S 0285 delay 200000
+S 0286 opn 0x28 0x00
+S 0287 out 0xA468 0x01
+S 0288 out 0xA468 0x09
+S 0289 out 0xA468 0x01
+S 0290 out 0xA46A 0xB0
+S 0291 out 0xA466 0xA4
+S 0292 pcmsrc sine 1000 -12 300 0xB0 1
+S 0293 pcmfill
+S 0294 feed off
+S 0295 delay 50000
+S 0296 cli
+S 0297 wait 0xA466 0x01 0x00 2000 LOW
+S 0298 wait 0xA466 0x01 0x01 2000 RISE
+S 0299 delay 3
+S 0300 note go 1 1
+S 0301 opn 0x28 0x10
+S 0302 out 0xA468 0x81
+S 0303 sti
+S 0304 feed on
+S 0305 delay 300000
+S 0306 opn 0x28 0x00
+S 0307 out 0xA468 0x01
+S 0308 out 0xA468 0x09
+S 0309 out 0xA468 0x01
+S 0310 pcmsrc none
+S 0311 delay 200000
+S 0312 opn 0x28 0x00
+S 0313 out 0xA468 0x01
+S 0314 out 0xA468 0x09
+S 0315 out 0xA468 0x01
+S 0316 out 0xA46A 0xB0
+S 0317 out 0xA466 0xA4
+S 0318 pcmsrc sine 1000 -12 300 0xB0 1
+S 0319 pcmfill
+S 0320 feed off
+S 0321 delay 50000
+S 0322 cli
+S 0323 wait 0xA466 0x01 0x00 2000 LOW
+S 0324 wait 0xA466 0x01 0x01 2000 RISE
+S 0325 delay 7
+S 0326 note go 1 2
+S 0327 opn 0x28 0x10
+S 0328 out 0xA468 0x81
+S 0329 sti
+S 0330 feed on
+S 0331 delay 300000
+S 0332 opn 0x28 0x00
+S 0333 out 0xA468 0x01
+S 0334 out 0xA468 0x09
+S 0335 out 0xA468 0x01
+S 0336 pcmsrc none
+S 0337 delay 200000
+S 0338 opn 0x28 0x00
+S 0339 out 0xA468 0x01
+S 0340 out 0xA468 0x09
+S 0341 out 0xA468 0x01
+S 0342 out 0xA46A 0xB0
+S 0343 out 0xA466 0xA4
+S 0344 pcmsrc sine 1000 -12 300 0xB0 1
+S 0345 pcmfill
+S 0346 feed off
+S 0347 delay 50000
+S 0348 cli
+S 0349 wait 0xA466 0x01 0x00 2000 LOW
+S 0350 wait 0xA466 0x01 0x01 2000 RISE
+S 0351 delay 11
+S 0352 note go 1 3
+S 0353 opn 0x28 0x10
+S 0354 out 0xA468 0x81
+S 0355 sti
+S 0356 feed on
+S 0357 delay 300000
+S 0358 opn 0x28 0x00
+S 0359 out 0xA468 0x01
+S 0360 out 0xA468 0x09
+S 0361 out 0xA468 0x01
+S 0362 pcmsrc none
+S 0363 delay 200000
+S 0364 opn 0x28 0x00
+S 0365 out 0xA468 0x01
+S 0366 out 0xA468 0x09
+S 0367 out 0xA468 0x01
+S 0368 out 0xA46A 0xB0
+S 0369 out 0xA466 0xA4
+S 0370 pcmsrc sine 1000 -12 300 0xB0 1
+S 0371 pcmfill
+S 0372 feed off
+S 0373 delay 50000
+S 0374 cli
+S 0375 wait 0xA466 0x01 0x00 2000 LOW
+S 0376 wait 0xA466 0x01 0x01 2000 RISE
+S 0377 delay 15
+S 0378 note go 1 4
+S 0379 opn 0x28 0x10
+S 0380 out 0xA468 0x81
+S 0381 sti
+S 0382 feed on
+S 0383 delay 300000
+S 0384 opn 0x28 0x00
+S 0385 out 0xA468 0x01
+S 0386 out 0xA468 0x09
+S 0387 out 0xA468 0x01
+S 0388 pcmsrc none
+S 0389 delay 200000
+S 0390 opn 0x28 0x00
+S 0391 out 0xA468 0x01
+S 0392 out 0xA468 0x09
+S 0393 out 0xA468 0x01
+S 0394 out 0xA46A 0xB0
+S 0395 out 0xA466 0xA4
+S 0396 pcmsrc sine 1000 -12 300 0xB0 1
+S 0397 pcmfill
+S 0398 feed off
+S 0399 delay 50000
+S 0400 cli
+S 0401 wait 0xA466 0x01 0x00 2000 LOW
+S 0402 wait 0xA466 0x01 0x01 2000 RISE
+S 0403 delay 18
+S 0404 note go 1 5
+S 0405 opn 0x28 0x10
+S 0406 out 0xA468 0x81
+S 0407 sti
+S 0408 feed on
+S 0409 delay 300000
+S 0410 opn 0x28 0x00
+S 0411 out 0xA468 0x01
+S 0412 out 0xA468 0x09
+S 0413 out 0xA468 0x01
+S 0414 pcmsrc none
+S 0415 delay 200000
+S 0416 opn 0x28 0x00
+S 0417 out 0xA468 0x01
+S 0418 out 0xA468 0x09
+S 0419 out 0xA468 0x01
+S 0420 out 0xA46A 0xB0
+S 0421 out 0xA466 0xA4
+S 0422 pcmsrc sine 1000 -12 300 0xB0 1
+S 0423 pcmfill
+S 0424 feed off
+S 0425 delay 50000
+S 0426 cli
+S 0427 wait 0xA466 0x01 0x00 2000 LOW
+S 0428 wait 0xA466 0x01 0x01 2000 RISE
+S 0429 delay 22
+S 0430 note go 1 6
+S 0431 opn 0x28 0x10
+S 0432 out 0xA468 0x81
+S 0433 sti
+S 0434 feed on
+S 0435 delay 300000
+S 0436 opn 0x28 0x00
+S 0437 out 0xA468 0x01
+S 0438 out 0xA468 0x09
+S 0439 out 0xA468 0x01
+S 0440 pcmsrc none
+S 0441 delay 200000
+S 0442 opn 0x28 0x00
+S 0443 out 0xA468 0x01
+S 0444 out 0xA468 0x09
+S 0445 out 0xA468 0x01
+S 0446 out 0xA46A 0xB0
+S 0447 out 0xA466 0xA4
+S 0448 pcmsrc sine 1000 -12 300 0xB0 1
+S 0449 pcmfill
+S 0450 feed off
+S 0451 delay 50000
+S 0452 cli
+S 0453 wait 0xA466 0x01 0x00 2000 LOW
+S 0454 wait 0xA466 0x01 0x01 2000 RISE
+S 0455 delay 26
+S 0456 note go 1 7
+S 0457 opn 0x28 0x10
+S 0458 out 0xA468 0x81
+S 0459 sti
+S 0460 feed on
+S 0461 delay 300000
+S 0462 opn 0x28 0x00
+S 0463 out 0xA468 0x01
+S 0464 out 0xA468 0x09
+S 0465 out 0xA468 0x01
+S 0466 pcmsrc none
+S 0467 delay 200000
+S 0468 mark 3
+S 0469 note case 3 ONSET_R2
+S 0470 opn 0x28 0x00
+S 0471 out 0xA468 0x02
+S 0472 out 0xA468 0x0A
+S 0473 out 0xA468 0x02
+S 0474 out 0xA46A 0xB0
+S 0475 out 0xA466 0xA4
+S 0476 pcmsrc sine 1000 -12 300 0xB0 2
+S 0477 pcmfill
+S 0478 feed off
+S 0479 delay 50000
+S 0480 cli
+S 0481 wait 0xA466 0x01 0x00 2000 LOW
+S 0482 wait 0xA466 0x01 0x01 2000 RISE
+S 0483 note go 2 0
+S 0484 opn 0x28 0x10
+S 0485 out 0xA468 0x82
+S 0486 sti
+S 0487 feed on
+S 0488 delay 300000
+S 0489 opn 0x28 0x00
+S 0490 out 0xA468 0x02
+S 0491 out 0xA468 0x0A
+S 0492 out 0xA468 0x02
+S 0493 pcmsrc none
+S 0494 delay 200000
+S 0495 opn 0x28 0x00
+S 0496 out 0xA468 0x02
+S 0497 out 0xA468 0x0A
+S 0498 out 0xA468 0x02
+S 0499 out 0xA46A 0xB0
+S 0500 out 0xA466 0xA4
+S 0501 pcmsrc sine 1000 -12 300 0xB0 2
+S 0502 pcmfill
+S 0503 feed off
+S 0504 delay 50000
+S 0505 cli
+S 0506 wait 0xA466 0x01 0x00 2000 LOW
+S 0507 wait 0xA466 0x01 0x01 2000 RISE
+S 0508 delay 5
+S 0509 note go 2 1
+S 0510 opn 0x28 0x10
+S 0511 out 0xA468 0x82
+S 0512 sti
+S 0513 feed on
+S 0514 delay 300000
+S 0515 opn 0x28 0x00
+S 0516 out 0xA468 0x02
+S 0517 out 0xA468 0x0A
+S 0518 out 0xA468 0x02
+S 0519 pcmsrc none
+S 0520 delay 200000
+S 0521 opn 0x28 0x00
+S 0522 out 0xA468 0x02
+S 0523 out 0xA468 0x0A
+S 0524 out 0xA468 0x02
+S 0525 out 0xA46A 0xB0
+S 0526 out 0xA466 0xA4
+S 0527 pcmsrc sine 1000 -12 300 0xB0 2
+S 0528 pcmfill
+S 0529 feed off
+S 0530 delay 50000
+S 0531 cli
+S 0532 wait 0xA466 0x01 0x00 2000 LOW
+S 0533 wait 0xA466 0x01 0x01 2000 RISE
+S 0534 delay 11
+S 0535 note go 2 2
+S 0536 opn 0x28 0x10
+S 0537 out 0xA468 0x82
+S 0538 sti
+S 0539 feed on
+S 0540 delay 300000
+S 0541 opn 0x28 0x00
+S 0542 out 0xA468 0x02
+S 0543 out 0xA468 0x0A
+S 0544 out 0xA468 0x02
+S 0545 pcmsrc none
+S 0546 delay 200000
+S 0547 opn 0x28 0x00
+S 0548 out 0xA468 0x02
+S 0549 out 0xA468 0x0A
+S 0550 out 0xA468 0x02
+S 0551 out 0xA46A 0xB0
+S 0552 out 0xA466 0xA4
+S 0553 pcmsrc sine 1000 -12 300 0xB0 2
+S 0554 pcmfill
+S 0555 feed off
+S 0556 delay 50000
+S 0557 cli
+S 0558 wait 0xA466 0x01 0x00 2000 LOW
+S 0559 wait 0xA466 0x01 0x01 2000 RISE
+S 0560 delay 17
+S 0561 note go 2 3
+S 0562 opn 0x28 0x10
+S 0563 out 0xA468 0x82
+S 0564 sti
+S 0565 feed on
+S 0566 delay 300000
+S 0567 opn 0x28 0x00
+S 0568 out 0xA468 0x02
+S 0569 out 0xA468 0x0A
+S 0570 out 0xA468 0x02
+S 0571 pcmsrc none
+S 0572 delay 200000
+S 0573 opn 0x28 0x00
+S 0574 out 0xA468 0x02
+S 0575 out 0xA468 0x0A
+S 0576 out 0xA468 0x02
+S 0577 out 0xA46A 0xB0
+S 0578 out 0xA466 0xA4
+S 0579 pcmsrc sine 1000 -12 300 0xB0 2
+S 0580 pcmfill
+S 0581 feed off
+S 0582 delay 50000
+S 0583 cli
+S 0584 wait 0xA466 0x01 0x00 2000 LOW
+S 0585 wait 0xA466 0x01 0x01 2000 RISE
+S 0586 delay 22
+S 0587 note go 2 4
+S 0588 opn 0x28 0x10
+S 0589 out 0xA468 0x82
+S 0590 sti
+S 0591 feed on
+S 0592 delay 300000
+S 0593 opn 0x28 0x00
+S 0594 out 0xA468 0x02
+S 0595 out 0xA468 0x0A
+S 0596 out 0xA468 0x02
+S 0597 pcmsrc none
+S 0598 delay 200000
+S 0599 opn 0x28 0x00
+S 0600 out 0xA468 0x02
+S 0601 out 0xA468 0x0A
+S 0602 out 0xA468 0x02
+S 0603 out 0xA46A 0xB0
+S 0604 out 0xA466 0xA4
+S 0605 pcmsrc sine 1000 -12 300 0xB0 2
+S 0606 pcmfill
+S 0607 feed off
+S 0608 delay 50000
+S 0609 cli
+S 0610 wait 0xA466 0x01 0x00 2000 LOW
+S 0611 wait 0xA466 0x01 0x01 2000 RISE
+S 0612 delay 28
+S 0613 note go 2 5
+S 0614 opn 0x28 0x10
+S 0615 out 0xA468 0x82
+S 0616 sti
+S 0617 feed on
+S 0618 delay 300000
+S 0619 opn 0x28 0x00
+S 0620 out 0xA468 0x02
+S 0621 out 0xA468 0x0A
+S 0622 out 0xA468 0x02
+S 0623 pcmsrc none
+S 0624 delay 200000
+S 0625 opn 0x28 0x00
+S 0626 out 0xA468 0x02
+S 0627 out 0xA468 0x0A
+S 0628 out 0xA468 0x02
+S 0629 out 0xA46A 0xB0
+S 0630 out 0xA466 0xA4
+S 0631 pcmsrc sine 1000 -12 300 0xB0 2
+S 0632 pcmfill
+S 0633 feed off
+S 0634 delay 50000
+S 0635 cli
+S 0636 wait 0xA466 0x01 0x00 2000 LOW
+S 0637 wait 0xA466 0x01 0x01 2000 RISE
+S 0638 delay 34
+S 0639 note go 2 6
+S 0640 opn 0x28 0x10
+S 0641 out 0xA468 0x82
+S 0642 sti
+S 0643 feed on
+S 0644 delay 300000
+S 0645 opn 0x28 0x00
+S 0646 out 0xA468 0x02
+S 0647 out 0xA468 0x0A
+S 0648 out 0xA468 0x02
+S 0649 pcmsrc none
+S 0650 delay 200000
+S 0651 opn 0x28 0x00
+S 0652 out 0xA468 0x02
+S 0653 out 0xA468 0x0A
+S 0654 out 0xA468 0x02
+S 0655 out 0xA46A 0xB0
+S 0656 out 0xA466 0xA4
+S 0657 pcmsrc sine 1000 -12 300 0xB0 2
+S 0658 pcmfill
+S 0659 feed off
+S 0660 delay 50000
+S 0661 cli
+S 0662 wait 0xA466 0x01 0x00 2000 LOW
+S 0663 wait 0xA466 0x01 0x01 2000 RISE
+S 0664 delay 39
+S 0665 note go 2 7
+S 0666 opn 0x28 0x10
+S 0667 out 0xA468 0x82
+S 0668 sti
+S 0669 feed on
+S 0670 delay 300000
+S 0671 opn 0x28 0x00
+S 0672 out 0xA468 0x02
+S 0673 out 0xA468 0x0A
+S 0674 out 0xA468 0x02
+S 0675 pcmsrc none
+S 0676 delay 200000
+S 0677 mark 4
+S 0678 note case 4 ONSET_R3
+S 0679 opn 0x28 0x00
+S 0680 out 0xA468 0x03
+S 0681 out 0xA468 0x0B
+S 0682 out 0xA468 0x03
+S 0683 out 0xA46A 0xB0
+S 0684 out 0xA466 0xA4
+S 0685 pcmsrc sine 1000 -12 300 0xB0 3
+S 0686 pcmfill
+S 0687 feed off
+S 0688 delay 50000
+S 0689 cli
+S 0690 wait 0xA466 0x01 0x00 2000 LOW
+S 0691 wait 0xA466 0x01 0x01 2000 RISE
+S 0692 note go 3 0
+S 0693 opn 0x28 0x10
+S 0694 out 0xA468 0x83
+S 0695 sti
+S 0696 feed on
+S 0697 delay 300000
+S 0698 opn 0x28 0x00
+S 0699 out 0xA468 0x03
+S 0700 out 0xA468 0x0B
+S 0701 out 0xA468 0x03
+S 0702 pcmsrc none
+S 0703 delay 200000
+S 0704 opn 0x28 0x00
+S 0705 out 0xA468 0x03
+S 0706 out 0xA468 0x0B
+S 0707 out 0xA468 0x03
+S 0708 out 0xA46A 0xB0
+S 0709 out 0xA466 0xA4
+S 0710 pcmsrc sine 1000 -12 300 0xB0 3
+S 0711 pcmfill
+S 0712 feed off
+S 0713 delay 50000
+S 0714 cli
+S 0715 wait 0xA466 0x01 0x00 2000 LOW
+S 0716 wait 0xA466 0x01 0x01 2000 RISE
+S 0717 delay 7
+S 0718 note go 3 1
+S 0719 opn 0x28 0x10
+S 0720 out 0xA468 0x83
+S 0721 sti
+S 0722 feed on
+S 0723 delay 300000
+S 0724 opn 0x28 0x00
+S 0725 out 0xA468 0x03
+S 0726 out 0xA468 0x0B
+S 0727 out 0xA468 0x03
+S 0728 pcmsrc none
+S 0729 delay 200000
+S 0730 opn 0x28 0x00
+S 0731 out 0xA468 0x03
+S 0732 out 0xA468 0x0B
+S 0733 out 0xA468 0x03
+S 0734 out 0xA46A 0xB0
+S 0735 out 0xA466 0xA4
+S 0736 pcmsrc sine 1000 -12 300 0xB0 3
+S 0737 pcmfill
+S 0738 feed off
+S 0739 delay 50000
+S 0740 cli
+S 0741 wait 0xA466 0x01 0x00 2000 LOW
+S 0742 wait 0xA466 0x01 0x01 2000 RISE
+S 0743 delay 15
+S 0744 note go 3 2
+S 0745 opn 0x28 0x10
+S 0746 out 0xA468 0x83
+S 0747 sti
+S 0748 feed on
+S 0749 delay 300000
+S 0750 opn 0x28 0x00
+S 0751 out 0xA468 0x03
+S 0752 out 0xA468 0x0B
+S 0753 out 0xA468 0x03
+S 0754 pcmsrc none
+S 0755 delay 200000
+S 0756 opn 0x28 0x00
+S 0757 out 0xA468 0x03
+S 0758 out 0xA468 0x0B
+S 0759 out 0xA468 0x03
+S 0760 out 0xA46A 0xB0
+S 0761 out 0xA466 0xA4
+S 0762 pcmsrc sine 1000 -12 300 0xB0 3
+S 0763 pcmfill
+S 0764 feed off
+S 0765 delay 50000
+S 0766 cli
+S 0767 wait 0xA466 0x01 0x00 2000 LOW
+S 0768 wait 0xA466 0x01 0x01 2000 RISE
+S 0769 delay 22
+S 0770 note go 3 3
+S 0771 opn 0x28 0x10
+S 0772 out 0xA468 0x83
+S 0773 sti
+S 0774 feed on
+S 0775 delay 300000
+S 0776 opn 0x28 0x00
+S 0777 out 0xA468 0x03
+S 0778 out 0xA468 0x0B
+S 0779 out 0xA468 0x03
+S 0780 pcmsrc none
+S 0781 delay 200000
+S 0782 opn 0x28 0x00
+S 0783 out 0xA468 0x03
+S 0784 out 0xA468 0x0B
+S 0785 out 0xA468 0x03
+S 0786 out 0xA46A 0xB0
+S 0787 out 0xA466 0xA4
+S 0788 pcmsrc sine 1000 -12 300 0xB0 3
+S 0789 pcmfill
+S 0790 feed off
+S 0791 delay 50000
+S 0792 cli
+S 0793 wait 0xA466 0x01 0x00 2000 LOW
+S 0794 wait 0xA466 0x01 0x01 2000 RISE
+S 0795 delay 30
+S 0796 note go 3 4
+S 0797 opn 0x28 0x10
+S 0798 out 0xA468 0x83
+S 0799 sti
+S 0800 feed on
+S 0801 delay 300000
+S 0802 opn 0x28 0x00
+S 0803 out 0xA468 0x03
+S 0804 out 0xA468 0x0B
+S 0805 out 0xA468 0x03
+S 0806 pcmsrc none
+S 0807 delay 200000
+S 0808 opn 0x28 0x00
+S 0809 out 0xA468 0x03
+S 0810 out 0xA468 0x0B
+S 0811 out 0xA468 0x03
+S 0812 out 0xA46A 0xB0
+S 0813 out 0xA466 0xA4
+S 0814 pcmsrc sine 1000 -12 300 0xB0 3
+S 0815 pcmfill
+S 0816 feed off
+S 0817 delay 50000
+S 0818 cli
+S 0819 wait 0xA466 0x01 0x00 2000 LOW
+S 0820 wait 0xA466 0x01 0x01 2000 RISE
+S 0821 delay 37
+S 0822 note go 3 5
+S 0823 opn 0x28 0x10
+S 0824 out 0xA468 0x83
+S 0825 sti
+S 0826 feed on
+S 0827 delay 300000
+S 0828 opn 0x28 0x00
+S 0829 out 0xA468 0x03
+S 0830 out 0xA468 0x0B
+S 0831 out 0xA468 0x03
+S 0832 pcmsrc none
+S 0833 delay 200000
+S 0834 opn 0x28 0x00
+S 0835 out 0xA468 0x03
+S 0836 out 0xA468 0x0B
+S 0837 out 0xA468 0x03
+S 0838 out 0xA46A 0xB0
+S 0839 out 0xA466 0xA4
+S 0840 pcmsrc sine 1000 -12 300 0xB0 3
+S 0841 pcmfill
+S 0842 feed off
+S 0843 delay 50000
+S 0844 cli
+S 0845 wait 0xA466 0x01 0x00 2000 LOW
+S 0846 wait 0xA466 0x01 0x01 2000 RISE
+S 0847 delay 45
+S 0848 note go 3 6
+S 0849 opn 0x28 0x10
+S 0850 out 0xA468 0x83
+S 0851 sti
+S 0852 feed on
+S 0853 delay 300000
+S 0854 opn 0x28 0x00
+S 0855 out 0xA468 0x03
+S 0856 out 0xA468 0x0B
+S 0857 out 0xA468 0x03
+S 0858 pcmsrc none
+S 0859 delay 200000
+S 0860 opn 0x28 0x00
+S 0861 out 0xA468 0x03
+S 0862 out 0xA468 0x0B
+S 0863 out 0xA468 0x03
+S 0864 out 0xA46A 0xB0
+S 0865 out 0xA466 0xA4
+S 0866 pcmsrc sine 1000 -12 300 0xB0 3
+S 0867 pcmfill
+S 0868 feed off
+S 0869 delay 50000
+S 0870 cli
+S 0871 wait 0xA466 0x01 0x00 2000 LOW
+S 0872 wait 0xA466 0x01 0x01 2000 RISE
+S 0873 delay 52
+S 0874 note go 3 7
+S 0875 opn 0x28 0x10
+S 0876 out 0xA468 0x83
+S 0877 sti
+S 0878 feed on
+S 0879 delay 300000
+S 0880 opn 0x28 0x00
+S 0881 out 0xA468 0x03
+S 0882 out 0xA468 0x0B
+S 0883 out 0xA468 0x03
+S 0884 pcmsrc none
+S 0885 delay 200000
+S 0886 mark 5
+S 0887 note case 5 ONSET_R4
+S 0888 opn 0x28 0x00
+S 0889 out 0xA468 0x04
+S 0890 out 0xA468 0x0C
+S 0891 out 0xA468 0x04
+S 0892 out 0xA46A 0xB0
+S 0893 out 0xA466 0xA4
+S 0894 pcmsrc sine 1000 -12 300 0xB0 4
+S 0895 pcmfill
+S 0896 feed off
+S 0897 delay 50000
+S 0898 cli
+S 0899 wait 0xA466 0x01 0x00 2000 LOW
+S 0900 wait 0xA466 0x01 0x01 2000 RISE
+S 0901 note go 4 0
+S 0902 opn 0x28 0x10
+S 0903 out 0xA468 0x84
+S 0904 sti
+S 0905 feed on
+S 0906 delay 300000
+S 0907 opn 0x28 0x00
+S 0908 out 0xA468 0x04
+S 0909 out 0xA468 0x0C
+S 0910 out 0xA468 0x04
+S 0911 pcmsrc none
+S 0912 delay 200000
+S 0913 opn 0x28 0x00
+S 0914 out 0xA468 0x04
+S 0915 out 0xA468 0x0C
+S 0916 out 0xA468 0x04
+S 0917 out 0xA46A 0xB0
+S 0918 out 0xA466 0xA4
+S 0919 pcmsrc sine 1000 -12 300 0xB0 4
+S 0920 pcmfill
+S 0921 feed off
+S 0922 delay 50000
+S 0923 cli
+S 0924 wait 0xA466 0x01 0x00 2000 LOW
+S 0925 wait 0xA466 0x01 0x01 2000 RISE
+S 0926 delay 11
+S 0927 note go 4 1
+S 0928 opn 0x28 0x10
+S 0929 out 0xA468 0x84
+S 0930 sti
+S 0931 feed on
+S 0932 delay 300000
+S 0933 opn 0x28 0x00
+S 0934 out 0xA468 0x04
+S 0935 out 0xA468 0x0C
+S 0936 out 0xA468 0x04
+S 0937 pcmsrc none
+S 0938 delay 200000
+S 0939 opn 0x28 0x00
+S 0940 out 0xA468 0x04
+S 0941 out 0xA468 0x0C
+S 0942 out 0xA468 0x04
+S 0943 out 0xA46A 0xB0
+S 0944 out 0xA466 0xA4
+S 0945 pcmsrc sine 1000 -12 300 0xB0 4
+S 0946 pcmfill
+S 0947 feed off
+S 0948 delay 50000
+S 0949 cli
+S 0950 wait 0xA466 0x01 0x00 2000 LOW
+S 0951 wait 0xA466 0x01 0x01 2000 RISE
+S 0952 delay 22
+S 0953 note go 4 2
+S 0954 opn 0x28 0x10
+S 0955 out 0xA468 0x84
+S 0956 sti
+S 0957 feed on
+S 0958 delay 300000
+S 0959 opn 0x28 0x00
+S 0960 out 0xA468 0x04
+S 0961 out 0xA468 0x0C
+S 0962 out 0xA468 0x04
+S 0963 pcmsrc none
+S 0964 delay 200000
+S 0965 opn 0x28 0x00
+S 0966 out 0xA468 0x04
+S 0967 out 0xA468 0x0C
+S 0968 out 0xA468 0x04
+S 0969 out 0xA46A 0xB0
+S 0970 out 0xA466 0xA4
+S 0971 pcmsrc sine 1000 -12 300 0xB0 4
+S 0972 pcmfill
+S 0973 feed off
+S 0974 delay 50000
+S 0975 cli
+S 0976 wait 0xA466 0x01 0x00 2000 LOW
+S 0977 wait 0xA466 0x01 0x01 2000 RISE
+S 0978 delay 34
+S 0979 note go 4 3
+S 0980 opn 0x28 0x10
+S 0981 out 0xA468 0x84
+S 0982 sti
+S 0983 feed on
+S 0984 delay 300000
+S 0985 opn 0x28 0x00
+S 0986 out 0xA468 0x04
+S 0987 out 0xA468 0x0C
+S 0988 out 0xA468 0x04
+S 0989 pcmsrc none
+S 0990 delay 200000
+S 0991 opn 0x28 0x00
+S 0992 out 0xA468 0x04
+S 0993 out 0xA468 0x0C
+S 0994 out 0xA468 0x04
+S 0995 out 0xA46A 0xB0
+S 0996 out 0xA466 0xA4
+S 0997 pcmsrc sine 1000 -12 300 0xB0 4
+S 0998 pcmfill
+S 0999 feed off
+S 1000 delay 50000
+S 1001 cli
+S 1002 wait 0xA466 0x01 0x00 2000 LOW
+S 1003 wait 0xA466 0x01 0x01 2000 RISE
+S 1004 delay 45
+S 1005 note go 4 4
+S 1006 opn 0x28 0x10
+S 1007 out 0xA468 0x84
+S 1008 sti
+S 1009 feed on
+S 1010 delay 300000
+S 1011 opn 0x28 0x00
+S 1012 out 0xA468 0x04
+S 1013 out 0xA468 0x0C
+S 1014 out 0xA468 0x04
+S 1015 pcmsrc none
+S 1016 delay 200000
+S 1017 opn 0x28 0x00
+S 1018 out 0xA468 0x04
+S 1019 out 0xA468 0x0C
+S 1020 out 0xA468 0x04
+S 1021 out 0xA46A 0xB0
+S 1022 out 0xA466 0xA4
+S 1023 pcmsrc sine 1000 -12 300 0xB0 4
+S 1024 pcmfill
+S 1025 feed off
+S 1026 delay 50000
+S 1027 cli
+S 1028 wait 0xA466 0x01 0x00 2000 LOW
+S 1029 wait 0xA466 0x01 0x01 2000 RISE
+S 1030 delay 56
+S 1031 note go 4 5
+S 1032 opn 0x28 0x10
+S 1033 out 0xA468 0x84
+S 1034 sti
+S 1035 feed on
+S 1036 delay 300000
+S 1037 opn 0x28 0x00
+S 1038 out 0xA468 0x04
+S 1039 out 0xA468 0x0C
+S 1040 out 0xA468 0x04
+S 1041 pcmsrc none
+S 1042 delay 200000
+S 1043 opn 0x28 0x00
+S 1044 out 0xA468 0x04
+S 1045 out 0xA468 0x0C
+S 1046 out 0xA468 0x04
+S 1047 out 0xA46A 0xB0
+S 1048 out 0xA466 0xA4
+S 1049 pcmsrc sine 1000 -12 300 0xB0 4
+S 1050 pcmfill
+S 1051 feed off
+S 1052 delay 50000
+S 1053 cli
+S 1054 wait 0xA466 0x01 0x00 2000 LOW
+S 1055 wait 0xA466 0x01 0x01 2000 RISE
+S 1056 delay 68
+S 1057 note go 4 6
+S 1058 opn 0x28 0x10
+S 1059 out 0xA468 0x84
+S 1060 sti
+S 1061 feed on
+S 1062 delay 300000
+S 1063 opn 0x28 0x00
+S 1064 out 0xA468 0x04
+S 1065 out 0xA468 0x0C
+S 1066 out 0xA468 0x04
+S 1067 pcmsrc none
+S 1068 delay 200000
+S 1069 opn 0x28 0x00
+S 1070 out 0xA468 0x04
+S 1071 out 0xA468 0x0C
+S 1072 out 0xA468 0x04
+S 1073 out 0xA46A 0xB0
+S 1074 out 0xA466 0xA4
+S 1075 pcmsrc sine 1000 -12 300 0xB0 4
+S 1076 pcmfill
+S 1077 feed off
+S 1078 delay 50000
+S 1079 cli
+S 1080 wait 0xA466 0x01 0x00 2000 LOW
+S 1081 wait 0xA466 0x01 0x01 2000 RISE
+S 1082 delay 79
+S 1083 note go 4 7
+S 1084 opn 0x28 0x10
+S 1085 out 0xA468 0x84
+S 1086 sti
+S 1087 feed on
+S 1088 delay 300000
+S 1089 opn 0x28 0x00
+S 1090 out 0xA468 0x04
+S 1091 out 0xA468 0x0C
+S 1092 out 0xA468 0x04
+S 1093 pcmsrc none
+S 1094 delay 200000
+S 1095 mark 6
+S 1096 note case 6 ONSET_R5
+S 1097 opn 0x28 0x00
+S 1098 out 0xA468 0x05
+S 1099 out 0xA468 0x0D
+S 1100 out 0xA468 0x05
+S 1101 out 0xA46A 0xB0
+S 1102 out 0xA466 0xA4
+S 1103 pcmsrc sine 1000 -12 300 0xB0 5
+S 1104 pcmfill
+S 1105 feed off
+S 1106 delay 50000
+S 1107 cli
+S 1108 wait 0xA466 0x01 0x00 2000 LOW
+S 1109 wait 0xA466 0x01 0x01 2000 RISE
+S 1110 note go 5 0
+S 1111 opn 0x28 0x10
+S 1112 out 0xA468 0x85
+S 1113 sti
+S 1114 feed on
+S 1115 delay 300000
+S 1116 opn 0x28 0x00
+S 1117 out 0xA468 0x05
+S 1118 out 0xA468 0x0D
+S 1119 out 0xA468 0x05
+S 1120 pcmsrc none
+S 1121 delay 200000
+S 1122 opn 0x28 0x00
+S 1123 out 0xA468 0x05
+S 1124 out 0xA468 0x0D
+S 1125 out 0xA468 0x05
+S 1126 out 0xA46A 0xB0
+S 1127 out 0xA466 0xA4
+S 1128 pcmsrc sine 1000 -12 300 0xB0 5
+S 1129 pcmfill
+S 1130 feed off
+S 1131 delay 50000
+S 1132 cli
+S 1133 wait 0xA466 0x01 0x00 2000 LOW
+S 1134 wait 0xA466 0x01 0x01 2000 RISE
+S 1135 delay 15
+S 1136 note go 5 1
+S 1137 opn 0x28 0x10
+S 1138 out 0xA468 0x85
+S 1139 sti
+S 1140 feed on
+S 1141 delay 300000
+S 1142 opn 0x28 0x00
+S 1143 out 0xA468 0x05
+S 1144 out 0xA468 0x0D
+S 1145 out 0xA468 0x05
+S 1146 pcmsrc none
+S 1147 delay 200000
+S 1148 opn 0x28 0x00
+S 1149 out 0xA468 0x05
+S 1150 out 0xA468 0x0D
+S 1151 out 0xA468 0x05
+S 1152 out 0xA46A 0xB0
+S 1153 out 0xA466 0xA4
+S 1154 pcmsrc sine 1000 -12 300 0xB0 5
+S 1155 pcmfill
+S 1156 feed off
+S 1157 delay 50000
+S 1158 cli
+S 1159 wait 0xA466 0x01 0x00 2000 LOW
+S 1160 wait 0xA466 0x01 0x01 2000 RISE
+S 1161 delay 30
+S 1162 note go 5 2
+S 1163 opn 0x28 0x10
+S 1164 out 0xA468 0x85
+S 1165 sti
+S 1166 feed on
+S 1167 delay 300000
+S 1168 opn 0x28 0x00
+S 1169 out 0xA468 0x05
+S 1170 out 0xA468 0x0D
+S 1171 out 0xA468 0x05
+S 1172 pcmsrc none
+S 1173 delay 200000
+S 1174 opn 0x28 0x00
+S 1175 out 0xA468 0x05
+S 1176 out 0xA468 0x0D
+S 1177 out 0xA468 0x05
+S 1178 out 0xA46A 0xB0
+S 1179 out 0xA466 0xA4
+S 1180 pcmsrc sine 1000 -12 300 0xB0 5
+S 1181 pcmfill
+S 1182 feed off
+S 1183 delay 50000
+S 1184 cli
+S 1185 wait 0xA466 0x01 0x00 2000 LOW
+S 1186 wait 0xA466 0x01 0x01 2000 RISE
+S 1187 delay 45
+S 1188 note go 5 3
+S 1189 opn 0x28 0x10
+S 1190 out 0xA468 0x85
+S 1191 sti
+S 1192 feed on
+S 1193 delay 300000
+S 1194 opn 0x28 0x00
+S 1195 out 0xA468 0x05
+S 1196 out 0xA468 0x0D
+S 1197 out 0xA468 0x05
+S 1198 pcmsrc none
+S 1199 delay 200000
+S 1200 opn 0x28 0x00
+S 1201 out 0xA468 0x05
+S 1202 out 0xA468 0x0D
+S 1203 out 0xA468 0x05
+S 1204 out 0xA46A 0xB0
+S 1205 out 0xA466 0xA4
+S 1206 pcmsrc sine 1000 -12 300 0xB0 5
+S 1207 pcmfill
+S 1208 feed off
+S 1209 delay 50000
+S 1210 cli
+S 1211 wait 0xA466 0x01 0x00 2000 LOW
+S 1212 wait 0xA466 0x01 0x01 2000 RISE
+S 1213 delay 60
+S 1214 note go 5 4
+S 1215 opn 0x28 0x10
+S 1216 out 0xA468 0x85
+S 1217 sti
+S 1218 feed on
+S 1219 delay 300000
+S 1220 opn 0x28 0x00
+S 1221 out 0xA468 0x05
+S 1222 out 0xA468 0x0D
+S 1223 out 0xA468 0x05
+S 1224 pcmsrc none
+S 1225 delay 200000
+S 1226 opn 0x28 0x00
+S 1227 out 0xA468 0x05
+S 1228 out 0xA468 0x0D
+S 1229 out 0xA468 0x05
+S 1230 out 0xA46A 0xB0
+S 1231 out 0xA466 0xA4
+S 1232 pcmsrc sine 1000 -12 300 0xB0 5
+S 1233 pcmfill
+S 1234 feed off
+S 1235 delay 50000
+S 1236 cli
+S 1237 wait 0xA466 0x01 0x00 2000 LOW
+S 1238 wait 0xA466 0x01 0x01 2000 RISE
+S 1239 delay 75
+S 1240 note go 5 5
+S 1241 opn 0x28 0x10
+S 1242 out 0xA468 0x85
+S 1243 sti
+S 1244 feed on
+S 1245 delay 300000
+S 1246 opn 0x28 0x00
+S 1247 out 0xA468 0x05
+S 1248 out 0xA468 0x0D
+S 1249 out 0xA468 0x05
+S 1250 pcmsrc none
+S 1251 delay 200000
+S 1252 opn 0x28 0x00
+S 1253 out 0xA468 0x05
+S 1254 out 0xA468 0x0D
+S 1255 out 0xA468 0x05
+S 1256 out 0xA46A 0xB0
+S 1257 out 0xA466 0xA4
+S 1258 pcmsrc sine 1000 -12 300 0xB0 5
+S 1259 pcmfill
+S 1260 feed off
+S 1261 delay 50000
+S 1262 cli
+S 1263 wait 0xA466 0x01 0x00 2000 LOW
+S 1264 wait 0xA466 0x01 0x01 2000 RISE
+S 1265 delay 90
+S 1266 note go 5 6
+S 1267 opn 0x28 0x10
+S 1268 out 0xA468 0x85
+S 1269 sti
+S 1270 feed on
+S 1271 delay 300000
+S 1272 opn 0x28 0x00
+S 1273 out 0xA468 0x05
+S 1274 out 0xA468 0x0D
+S 1275 out 0xA468 0x05
+S 1276 pcmsrc none
+S 1277 delay 200000
+S 1278 opn 0x28 0x00
+S 1279 out 0xA468 0x05
+S 1280 out 0xA468 0x0D
+S 1281 out 0xA468 0x05
+S 1282 out 0xA46A 0xB0
+S 1283 out 0xA466 0xA4
+S 1284 pcmsrc sine 1000 -12 300 0xB0 5
+S 1285 pcmfill
+S 1286 feed off
+S 1287 delay 50000
+S 1288 cli
+S 1289 wait 0xA466 0x01 0x00 2000 LOW
+S 1290 wait 0xA466 0x01 0x01 2000 RISE
+S 1291 delay 105
+S 1292 note go 5 7
+S 1293 opn 0x28 0x10
+S 1294 out 0xA468 0x85
+S 1295 sti
+S 1296 feed on
+S 1297 delay 300000
+S 1298 opn 0x28 0x00
+S 1299 out 0xA468 0x05
+S 1300 out 0xA468 0x0D
+S 1301 out 0xA468 0x05
+S 1302 pcmsrc none
+S 1303 delay 200000
+S 1304 mark 7
+S 1305 note case 7 ONSET_R6
+S 1306 opn 0x28 0x00
+S 1307 out 0xA468 0x06
+S 1308 out 0xA468 0x0E
+S 1309 out 0xA468 0x06
+S 1310 out 0xA46A 0xB0
+S 1311 out 0xA466 0xA4
+S 1312 pcmsrc sine 1000 -12 300 0xB0 6
+S 1313 pcmfill
+S 1314 feed off
+S 1315 delay 50000
+S 1316 cli
+S 1317 wait 0xA466 0x01 0x00 2000 LOW
+S 1318 wait 0xA466 0x01 0x01 2000 RISE
+S 1319 note go 6 0
+S 1320 opn 0x28 0x10
+S 1321 out 0xA468 0x86
+S 1322 sti
+S 1323 feed on
+S 1324 delay 300000
+S 1325 opn 0x28 0x00
+S 1326 out 0xA468 0x06
+S 1327 out 0xA468 0x0E
+S 1328 out 0xA468 0x06
+S 1329 pcmsrc none
+S 1330 delay 200000
+S 1331 opn 0x28 0x00
+S 1332 out 0xA468 0x06
+S 1333 out 0xA468 0x0E
+S 1334 out 0xA468 0x06
+S 1335 out 0xA46A 0xB0
+S 1336 out 0xA466 0xA4
+S 1337 pcmsrc sine 1000 -12 300 0xB0 6
+S 1338 pcmfill
+S 1339 feed off
+S 1340 delay 50000
+S 1341 cli
+S 1342 wait 0xA466 0x01 0x00 2000 LOW
+S 1343 wait 0xA466 0x01 0x01 2000 RISE
+S 1344 delay 22
+S 1345 note go 6 1
+S 1346 opn 0x28 0x10
+S 1347 out 0xA468 0x86
+S 1348 sti
+S 1349 feed on
+S 1350 delay 300000
+S 1351 opn 0x28 0x00
+S 1352 out 0xA468 0x06
+S 1353 out 0xA468 0x0E
+S 1354 out 0xA468 0x06
+S 1355 pcmsrc none
+S 1356 delay 200000
+S 1357 opn 0x28 0x00
+S 1358 out 0xA468 0x06
+S 1359 out 0xA468 0x0E
+S 1360 out 0xA468 0x06
+S 1361 out 0xA46A 0xB0
+S 1362 out 0xA466 0xA4
+S 1363 pcmsrc sine 1000 -12 300 0xB0 6
+S 1364 pcmfill
+S 1365 feed off
+S 1366 delay 50000
+S 1367 cli
+S 1368 wait 0xA466 0x01 0x00 2000 LOW
+S 1369 wait 0xA466 0x01 0x01 2000 RISE
+S 1370 delay 45
+S 1371 note go 6 2
+S 1372 opn 0x28 0x10
+S 1373 out 0xA468 0x86
+S 1374 sti
+S 1375 feed on
+S 1376 delay 300000
+S 1377 opn 0x28 0x00
+S 1378 out 0xA468 0x06
+S 1379 out 0xA468 0x0E
+S 1380 out 0xA468 0x06
+S 1381 pcmsrc none
+S 1382 delay 200000
+S 1383 opn 0x28 0x00
+S 1384 out 0xA468 0x06
+S 1385 out 0xA468 0x0E
+S 1386 out 0xA468 0x06
+S 1387 out 0xA46A 0xB0
+S 1388 out 0xA466 0xA4
+S 1389 pcmsrc sine 1000 -12 300 0xB0 6
+S 1390 pcmfill
+S 1391 feed off
+S 1392 delay 50000
+S 1393 cli
+S 1394 wait 0xA466 0x01 0x00 2000 LOW
+S 1395 wait 0xA466 0x01 0x01 2000 RISE
+S 1396 delay 68
+S 1397 note go 6 3
+S 1398 opn 0x28 0x10
+S 1399 out 0xA468 0x86
+S 1400 sti
+S 1401 feed on
+S 1402 delay 300000
+S 1403 opn 0x28 0x00
+S 1404 out 0xA468 0x06
+S 1405 out 0xA468 0x0E
+S 1406 out 0xA468 0x06
+S 1407 pcmsrc none
+S 1408 delay 200000
+S 1409 opn 0x28 0x00
+S 1410 out 0xA468 0x06
+S 1411 out 0xA468 0x0E
+S 1412 out 0xA468 0x06
+S 1413 out 0xA46A 0xB0
+S 1414 out 0xA466 0xA4
+S 1415 pcmsrc sine 1000 -12 300 0xB0 6
+S 1416 pcmfill
+S 1417 feed off
+S 1418 delay 50000
+S 1419 cli
+S 1420 wait 0xA466 0x01 0x00 2000 LOW
+S 1421 wait 0xA466 0x01 0x01 2000 RISE
+S 1422 delay 90
+S 1423 note go 6 4
+S 1424 opn 0x28 0x10
+S 1425 out 0xA468 0x86
+S 1426 sti
+S 1427 feed on
+S 1428 delay 300000
+S 1429 opn 0x28 0x00
+S 1430 out 0xA468 0x06
+S 1431 out 0xA468 0x0E
+S 1432 out 0xA468 0x06
+S 1433 pcmsrc none
+S 1434 delay 200000
+S 1435 opn 0x28 0x00
+S 1436 out 0xA468 0x06
+S 1437 out 0xA468 0x0E
+S 1438 out 0xA468 0x06
+S 1439 out 0xA46A 0xB0
+S 1440 out 0xA466 0xA4
+S 1441 pcmsrc sine 1000 -12 300 0xB0 6
+S 1442 pcmfill
+S 1443 feed off
+S 1444 delay 50000
+S 1445 cli
+S 1446 wait 0xA466 0x01 0x00 2000 LOW
+S 1447 wait 0xA466 0x01 0x01 2000 RISE
+S 1448 delay 113
+S 1449 note go 6 5
+S 1450 opn 0x28 0x10
+S 1451 out 0xA468 0x86
+S 1452 sti
+S 1453 feed on
+S 1454 delay 300000
+S 1455 opn 0x28 0x00
+S 1456 out 0xA468 0x06
+S 1457 out 0xA468 0x0E
+S 1458 out 0xA468 0x06
+S 1459 pcmsrc none
+S 1460 delay 200000
+S 1461 opn 0x28 0x00
+S 1462 out 0xA468 0x06
+S 1463 out 0xA468 0x0E
+S 1464 out 0xA468 0x06
+S 1465 out 0xA46A 0xB0
+S 1466 out 0xA466 0xA4
+S 1467 pcmsrc sine 1000 -12 300 0xB0 6
+S 1468 pcmfill
+S 1469 feed off
+S 1470 delay 50000
+S 1471 cli
+S 1472 wait 0xA466 0x01 0x00 2000 LOW
+S 1473 wait 0xA466 0x01 0x01 2000 RISE
+S 1474 delay 136
+S 1475 note go 6 6
+S 1476 opn 0x28 0x10
+S 1477 out 0xA468 0x86
+S 1478 sti
+S 1479 feed on
+S 1480 delay 300000
+S 1481 opn 0x28 0x00
+S 1482 out 0xA468 0x06
+S 1483 out 0xA468 0x0E
+S 1484 out 0xA468 0x06
+S 1485 pcmsrc none
+S 1486 delay 200000
+S 1487 opn 0x28 0x00
+S 1488 out 0xA468 0x06
+S 1489 out 0xA468 0x0E
+S 1490 out 0xA468 0x06
+S 1491 out 0xA46A 0xB0
+S 1492 out 0xA466 0xA4
+S 1493 pcmsrc sine 1000 -12 300 0xB0 6
+S 1494 pcmfill
+S 1495 feed off
+S 1496 delay 50000
+S 1497 cli
+S 1498 wait 0xA466 0x01 0x00 2000 LOW
+S 1499 wait 0xA466 0x01 0x01 2000 RISE
+S 1500 delay 158
+S 1501 note go 6 7
+S 1502 opn 0x28 0x10
+S 1503 out 0xA468 0x86
+S 1504 sti
+S 1505 feed on
+S 1506 delay 300000
+S 1507 opn 0x28 0x00
+S 1508 out 0xA468 0x06
+S 1509 out 0xA468 0x0E
+S 1510 out 0xA468 0x06
+S 1511 pcmsrc none
+S 1512 delay 200000
+S 1513 mark 8
+S 1514 note case 8 ONSET_R7
+S 1515 opn 0x28 0x00
+S 1516 out 0xA468 0x07
+S 1517 out 0xA468 0x0F
+S 1518 out 0xA468 0x07
+S 1519 out 0xA46A 0xB0
+S 1520 out 0xA466 0xA4
+S 1521 pcmsrc sine 1000 -12 300 0xB0 7
+S 1522 pcmfill
+S 1523 feed off
+S 1524 delay 50000
+S 1525 cli
+S 1526 wait 0xA466 0x01 0x00 2000 LOW
+S 1527 wait 0xA466 0x01 0x01 2000 RISE
+S 1528 note go 7 0
+S 1529 opn 0x28 0x10
+S 1530 out 0xA468 0x87
+S 1531 sti
+S 1532 feed on
+S 1533 delay 300000
+S 1534 opn 0x28 0x00
+S 1535 out 0xA468 0x07
+S 1536 out 0xA468 0x0F
+S 1537 out 0xA468 0x07
+S 1538 pcmsrc none
+S 1539 delay 200000
+S 1540 opn 0x28 0x00
+S 1541 out 0xA468 0x07
+S 1542 out 0xA468 0x0F
+S 1543 out 0xA468 0x07
+S 1544 out 0xA46A 0xB0
+S 1545 out 0xA466 0xA4
+S 1546 pcmsrc sine 1000 -12 300 0xB0 7
+S 1547 pcmfill
+S 1548 feed off
+S 1549 delay 50000
+S 1550 cli
+S 1551 wait 0xA466 0x01 0x00 2000 LOW
+S 1552 wait 0xA466 0x01 0x01 2000 RISE
+S 1553 delay 30
+S 1554 note go 7 1
+S 1555 opn 0x28 0x10
+S 1556 out 0xA468 0x87
+S 1557 sti
+S 1558 feed on
+S 1559 delay 300000
+S 1560 opn 0x28 0x00
+S 1561 out 0xA468 0x07
+S 1562 out 0xA468 0x0F
+S 1563 out 0xA468 0x07
+S 1564 pcmsrc none
+S 1565 delay 200000
+S 1566 opn 0x28 0x00
+S 1567 out 0xA468 0x07
+S 1568 out 0xA468 0x0F
+S 1569 out 0xA468 0x07
+S 1570 out 0xA46A 0xB0
+S 1571 out 0xA466 0xA4
+S 1572 pcmsrc sine 1000 -12 300 0xB0 7
+S 1573 pcmfill
+S 1574 feed off
+S 1575 delay 50000
+S 1576 cli
+S 1577 wait 0xA466 0x01 0x00 2000 LOW
+S 1578 wait 0xA466 0x01 0x01 2000 RISE
+S 1579 delay 60
+S 1580 note go 7 2
+S 1581 opn 0x28 0x10
+S 1582 out 0xA468 0x87
+S 1583 sti
+S 1584 feed on
+S 1585 delay 300000
+S 1586 opn 0x28 0x00
+S 1587 out 0xA468 0x07
+S 1588 out 0xA468 0x0F
+S 1589 out 0xA468 0x07
+S 1590 pcmsrc none
+S 1591 delay 200000
+S 1592 opn 0x28 0x00
+S 1593 out 0xA468 0x07
+S 1594 out 0xA468 0x0F
+S 1595 out 0xA468 0x07
+S 1596 out 0xA46A 0xB0
+S 1597 out 0xA466 0xA4
+S 1598 pcmsrc sine 1000 -12 300 0xB0 7
+S 1599 pcmfill
+S 1600 feed off
+S 1601 delay 50000
+S 1602 cli
+S 1603 wait 0xA466 0x01 0x00 2000 LOW
+S 1604 wait 0xA466 0x01 0x01 2000 RISE
+S 1605 delay 90
+S 1606 note go 7 3
+S 1607 opn 0x28 0x10
+S 1608 out 0xA468 0x87
+S 1609 sti
+S 1610 feed on
+S 1611 delay 300000
+S 1612 opn 0x28 0x00
+S 1613 out 0xA468 0x07
+S 1614 out 0xA468 0x0F
+S 1615 out 0xA468 0x07
+S 1616 pcmsrc none
+S 1617 delay 200000
+S 1618 opn 0x28 0x00
+S 1619 out 0xA468 0x07
+S 1620 out 0xA468 0x0F
+S 1621 out 0xA468 0x07
+S 1622 out 0xA46A 0xB0
+S 1623 out 0xA466 0xA4
+S 1624 pcmsrc sine 1000 -12 300 0xB0 7
+S 1625 pcmfill
+S 1626 feed off
+S 1627 delay 50000
+S 1628 cli
+S 1629 wait 0xA466 0x01 0x00 2000 LOW
+S 1630 wait 0xA466 0x01 0x01 2000 RISE
+S 1631 delay 120
+S 1632 note go 7 4
+S 1633 opn 0x28 0x10
+S 1634 out 0xA468 0x87
+S 1635 sti
+S 1636 feed on
+S 1637 delay 300000
+S 1638 opn 0x28 0x00
+S 1639 out 0xA468 0x07
+S 1640 out 0xA468 0x0F
+S 1641 out 0xA468 0x07
+S 1642 pcmsrc none
+S 1643 delay 200000
+S 1644 opn 0x28 0x00
+S 1645 out 0xA468 0x07
+S 1646 out 0xA468 0x0F
+S 1647 out 0xA468 0x07
+S 1648 out 0xA46A 0xB0
+S 1649 out 0xA466 0xA4
+S 1650 pcmsrc sine 1000 -12 300 0xB0 7
+S 1651 pcmfill
+S 1652 feed off
+S 1653 delay 50000
+S 1654 cli
+S 1655 wait 0xA466 0x01 0x00 2000 LOW
+S 1656 wait 0xA466 0x01 0x01 2000 RISE
+S 1657 delay 151
+S 1658 note go 7 5
+S 1659 opn 0x28 0x10
+S 1660 out 0xA468 0x87
+S 1661 sti
+S 1662 feed on
+S 1663 delay 300000
+S 1664 opn 0x28 0x00
+S 1665 out 0xA468 0x07
+S 1666 out 0xA468 0x0F
+S 1667 out 0xA468 0x07
+S 1668 pcmsrc none
+S 1669 delay 200000
+S 1670 opn 0x28 0x00
+S 1671 out 0xA468 0x07
+S 1672 out 0xA468 0x0F
+S 1673 out 0xA468 0x07
+S 1674 out 0xA46A 0xB0
+S 1675 out 0xA466 0xA4
+S 1676 pcmsrc sine 1000 -12 300 0xB0 7
+S 1677 pcmfill
+S 1678 feed off
+S 1679 delay 50000
+S 1680 cli
+S 1681 wait 0xA466 0x01 0x00 2000 LOW
+S 1682 wait 0xA466 0x01 0x01 2000 RISE
+S 1683 delay 181
+S 1684 note go 7 6
+S 1685 opn 0x28 0x10
+S 1686 out 0xA468 0x87
+S 1687 sti
+S 1688 feed on
+S 1689 delay 300000
+S 1690 opn 0x28 0x00
+S 1691 out 0xA468 0x07
+S 1692 out 0xA468 0x0F
+S 1693 out 0xA468 0x07
+S 1694 pcmsrc none
+S 1695 delay 200000
+S 1696 opn 0x28 0x00
+S 1697 out 0xA468 0x07
+S 1698 out 0xA468 0x0F
+S 1699 out 0xA468 0x07
+S 1700 out 0xA46A 0xB0
+S 1701 out 0xA466 0xA4
+S 1702 pcmsrc sine 1000 -12 300 0xB0 7
+S 1703 pcmfill
+S 1704 feed off
+S 1705 delay 50000
+S 1706 cli
+S 1707 wait 0xA466 0x01 0x00 2000 LOW
+S 1708 wait 0xA466 0x01 0x01 2000 RISE
+S 1709 delay 211
+S 1710 note go 7 7
+S 1711 opn 0x28 0x10
+S 1712 out 0xA468 0x87
+S 1713 sti
+S 1714 feed on
+S 1715 delay 300000
+S 1716 opn 0x28 0x00
+S 1717 out 0xA468 0x07
+S 1718 out 0xA468 0x0F
+S 1719 out 0xA468 0x07
+S 1720 pcmsrc none
+S 1721 delay 200000
+S 1722 mark 9
+S 1723 note case 9 DRAIN7
+S 1724 out 0xA468 0x07
+S 1725 out 0xA468 0x0F
+S 1726 out 0xA468 0x07
+S 1727 out 0xA46A 0xB0
+S 1728 out 0xA466 0xA4
+S 1729 pcmsrc bytes 4096 0x00
+S 1730 pcmfill
+S 1731 pcmsrc none
+S 1732 note drain 4096
+S 1733 out 0xA468 0x87
+S 1734 wait 0xA466 0x40 0x40 3000000 EMPTY4096
+S 1735 out 0xA468 0x07
+S 1736 out 0xA468 0x0F
+S 1737 out 0xA468 0x07
+S 1738 out 0xA468 0x07
+S 1739 out 0xA468 0x0F
+S 1740 out 0xA468 0x07
+S 1741 out 0xA46A 0xB0
+S 1742 out 0xA466 0xA4
+S 1743 pcmsrc bytes 8192 0x00
+S 1744 pcmfill
+S 1745 pcmsrc none
+S 1746 note drain 8192
+S 1747 out 0xA468 0x87
+S 1748 wait 0xA466 0x40 0x40 3000000 EMPTY8192
+S 1749 out 0xA468 0x07
+S 1750 out 0xA468 0x0F
+S 1751 out 0xA468 0x07
+S 1752 out 0xA468 0x07
+S 1753 out 0xA468 0x0F
+S 1754 out 0xA468 0x07
+S 1755 out 0xA46A 0xB0
+S 1756 out 0xA466 0xA4
+S 1757 pcmsrc bytes 16384 0x00
+S 1758 pcmfill
+S 1759 pcmsrc none
+S 1760 note drain 16384
+S 1761 out 0xA468 0x87
+S 1762 wait 0xA466 0x40 0x40 3000000 EMPTY16384
+S 1763 out 0xA468 0x07
+S 1764 out 0xA468 0x0F
+S 1765 out 0xA468 0x07
+S 1766 opn 0x28 0x00
+S 1767 opn 0x28 0x01
+S 1768 opn 0x28 0x02
+S 1769 opn 0x28 0x04
+S 1770 opn 0x28 0x05
+S 1771 opn 0x28 0x06
+END:SCRIPT
+BEGIN:RUN
+H snd86 v1 script_fnv=dc5145cd58a98558 ops=1771 dry=0 first=0 min_att=4 rt=0 cli=nop
+H prov kernel=7.2.0 uptime_s=4538 boot_epoch=1797874225 prev_epoch=2641276827 prev='dosrun seq=14 wd=900'
+H found imr_s=FF a460=40 a466=40 a468=08 a46a=B0 st188=00 ssg=0000000000000000000000000000
+L 0001 5011 1519 title 86-PCM start against an FM key-on at rates 0-7 (start swept across the sample clock), drain time at rate 7
+L 0050 149535 45907 mark 1 bytes=29104 wrote=29104 start_art=45907,45941 wrap_us=330189
+L 0051 480230 147506 note case 1 ONSET_R0
+L 0059 481061 184652 pcmfill bytes=32768 done=32768/52920 us=119999 st=81
+L 0060 601547 184775 feed off
+L 0063 653319 200679 wait A466 ok n=1 us=49 ticks=16 v=80 LOW
+L 0064 653862 200846 wait A466 ok n=8 us=59 ticks=19 v=81 RISE
+L 0065 654291 200978 note go 0 0
+L 0069 654919 201170 feed on
+L 0084 1156333 392124 pcmfill bytes=32768 done=32768/52920 us=120080 st=80
+L 0085 1276914 392248 feed off
+L 0088 1327509 407790 wait A466 ok n=1 us=49 ticks=15 v=80 LOW
+L 0089 1328950 408233 wait A466 ok n=1 us=50 ticks=15 v=81 RISE
+L 0091 1329467 408392 note go 0 1
+L 0095 1330098 408586 feed on
+L 0110 1831548 599530 pcmfill bytes=32768 done=32768/52920 us=120024 st=81
+L 0111 1952065 599654 feed off
+L 0114 2002659 615196 wait A466 ok n=2 us=49 ticks=15 v=80 LOW
+L 0115 2003197 615362 wait A466 ok n=1 us=50 ticks=16 v=81 RISE
+L 0117 2003697 615515 note go 0 2
+L 0121 2004321 615707 feed on
+L 0136 2505718 806620 pcmfill bytes=32768 done=32768/52920 us=119968 st=81
+L 0137 2626190 806745 feed off
+L 0140 2676767 822282 wait A466 ok n=3 us=53 ticks=16 v=80 LOW
+L 0141 2677300 822446 wait A466 ok n=1 us=49 ticks=15 v=81 RISE
+L 0143 2678581 822840 note go 0 3
+L 0147 2679261 823048 feed on
+L 0162 3180657 1013967 pcmfill bytes=32768 done=32768/52920 us=120000 st=80
+L 0163 3301148 1014092 feed off
+L 0166 3351718 1029627 wait A466 ok n=1 us=49 ticks=15 v=80 LOW
+L 0167 3352253 1029792 wait A466 ok n=1 us=48 ticks=16 v=81 RISE
+L 0169 3352750 1029945 note go 0 4
+L 0173 3353371 1030135 feed on
+L 0188 3854757 1221085 pcmfill bytes=32768 done=32768/52920 us=120099 st=81
+L 0189 3975359 1221210 feed off
+L 0192 4025934 1236746 wait A466 ok n=6 us=55 ticks=17 v=80 LOW
+L 0193 4026470 1236911 wait A466 ok n=1 us=48 ticks=15 v=81 RISE
+L 0195 4027023 1237081 note go 0 5
+L 0199 4027650 1237273 feed on
+L 0214 4529834 1428443 pcmfill bytes=32768 done=32768/52920 us=120031 st=81
+L 0215 4650351 1428567 feed off
+L 0218 4700935 1444106 wait A466 ok n=1 us=49 ticks=15 v=80 LOW
+L 0219 4701470 1444271 wait A466 ok n=1 us=48 ticks=15 v=81 RISE
+L 0221 4702019 1444440 note go 0 6
+L 0225 4702648 1444633 feed on
+L 0240 5204044 1635562 pcmfill bytes=32768 done=32768/52920 us=120019 st=80
+L 0241 5324565 1635686 feed off
+L 0244 5375173 1651232 wait A466 ok n=7 us=58 ticks=18 v=80 LOW
+L 0245 5375711 1651398 wait A466 ok n=1 us=49 ticks=16 v=81 RISE
+L 0247 5376263 1651568 note go 0 7
+L 0251 5376886 1651759 feed on
+L 0259 6007205 1845382 mark 2 bytes=29104 wrote=29104 start_art=1845382,1845420 wrap_us=330232
+L 0260 6338611 1947201 note case 2 ONSET_R1
+L 0268 6339462 1984374 pcmfill bytes=32768 done=32768/39688 us=120077 st=81
+L 0269 6460026 1984499 feed off
+L 0272 6510607 2000038 wait A466 ok n=2 us=50 ticks=16 v=80 LOW
+L 0273 6511145 2000203 wait A466 ok n=1 us=52 ticks=16 v=81 RISE
+L 0274 6511572 2000334 note go 1 0
+L 0278 6512202 2000527 feed on
+L 0293 7013600 2191552 pcmfill bytes=32768 done=32768/39688 us=120328 st=81
+L 0294 7134431 2191676 feed off
+L 0297 7185025 2207219 wait A466 ok n=6 us=55 ticks=17 v=80 LOW
+L 0298 7185562 2207384 wait A466 ok n=1 us=49 ticks=15 v=81 RISE
+L 0300 7186062 2207538 note go 1 1
+L 0304 7186690 2207731 feed on
+L 0319 7688751 2398871 pcmfill bytes=32769 done=32769/39688 us=120063 st=80
+L 0320 7809299 2398996 feed off
+L 0323 7859872 2414532 wait A466 ok n=1 us=48 ticks=15 v=80 LOW
+L 0324 7860406 2414696 wait A466 ok n=1 us=49 ticks=15 v=81 RISE
+L 0326 7860904 2414849 note go 1 2
+L 0330 7861526 2415040 feed on
+L 0345 8362931 2606067 pcmfill bytes=32768 done=32768/39688 us=120331 st=81
+L 0346 8483764 2606192 feed off
+L 0349 8534347 2621730 wait A466 ok n=4 us=53 ticks=16 v=80 LOW
+L 0350 8534884 2621896 wait A466 ok n=1 us=48 ticks=15 v=81 RISE
+L 0352 8535386 2622050 note go 1 3
+L 0356 8536009 2622241 feed on
+L 0371 9037431 2813195 pcmfill bytes=32768 done=32768/39688 us=120071 st=81
+L 0372 9158731 2813541 feed off
+L 0375 9209343 2829089 wait A466 ok n=1 us=48 ticks=14 v=80 LOW
+L 0376 9209883 2829255 wait A466 ok n=1 us=50 ticks=15 v=81 RISE
+L 0378 9210438 2829426 note go 1 4
+L 0382 9211059 2829617 feed on
+L 0397 9712467 3020611 pcmfill bytes=32768 done=32768/39688 us=120227 st=81
+L 0398 9833191 3020736 feed off
+L 0401 9883798 3036282 wait A466 ok n=9 us=72 ticks=22 v=80 LOW
+L 0402 9884358 3036454 wait A466 ok n=9 us=73 ticks=22 v=81 RISE
+L 0404 9884912 3036625 note go 1 5
+L 0408 9885539 3036817 feed on
+L 0423 10386934 3227753 pcmfill bytes=32768 done=32768/39688 us=120043 st=80
+L 0424 10507481 3227878 feed off
+L 0427 10558693 3243609 wait A466 ok n=1 us=50 ticks=14 v=80 LOW
+L 0428 10559229 3243775 wait A466 ok n=1 us=49 ticks=16 v=81 RISE
+L 0430 10559783 3243945 note go 1 6
+L 0434 10560408 3244137 feed on
+L 0449 11061793 3435170 pcmfill bytes=32768 done=32768/39688 us=120375 st=81
+L 0450 11182665 3435294 feed off
+L 0453 11233261 3450837 wait A466 ok n=2 us=49 ticks=15 v=80 LOW
+L 0454 11233799 3451002 wait A466 ok n=1 us=49 ticks=15 v=81 RISE
+L 0456 11234353 3451173 note go 1 7
+L 0460 11234984 3451366 feed on
+L 0468 11870021 3646440 mark 3 bytes=29104 wrote=29104 start_art=3646440,3646474 empty_us=330137
+L 0469 12200675 3748027 note case 3 ONSET_R2
+L 0477 12201512 3778169 pcmfill bytes=26460 done=26460/26460 us=97205 st=01
+L 0478 12299201 3778294 feed off
+L 0481 12349787 3793834 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 0482 12350354 3794008 wait A466 ok n=9 us=72 ticks=22 v=01 RISE
+L 0483 12350790 3794142 note go 2 0
+L 0487 12351413 3794334 feed on
+L 0502 12852867 3978258 pcmfill bytes=26460 done=26460/26460 us=97179 st=00
+L 0503 12950533 3978383 feed off
+L 0506 13001110 3993920 wait A466 ok n=1 us=48 ticks=15 v=00 LOW
+L 0507 13001665 3994091 wait A466 ok n=6 us=57 ticks=18 v=01 RISE
+L 0509 13002172 3994247 note go 2 1
+L 0513 13002802 3994440 feed on
+L 0528 13504228 4178348 pcmfill bytes=26460 done=26460/26460 us=97147 st=00
+L 0529 13601867 4178473 feed off
+L 0532 13652462 4194015 wait A466 ok n=9 us=72 ticks=21 v=00 LOW
+L 0533 13653033 4194191 wait A466 ok n=9 us=72 ticks=23 v=01 RISE
+L 0535 13653539 4194347 note go 2 2
+L 0539 13654169 4194540 feed on
+L 0554 14155563 4378452 pcmfill bytes=26460 done=26460/26460 us=97188 st=01
+L 0555 14253245 4378577 feed off
+L 0558 14303865 4394126 wait A466 ok n=9 us=71 ticks=21 v=00 LOW
+L 0559 14304438 4394302 wait A466 ok n=9 us=73 ticks=22 v=01 RISE
+L 0561 14304999 4394476 note go 2 3
+L 0565 14305624 4394667 feed on
+L 0580 14807005 4578561 pcmfill bytes=26460 done=26460/26460 us=97134 st=00
+L 0581 14904639 4578685 feed off
+L 0584 14955224 4594224 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 0585 14955793 4594399 wait A466 ok n=9 us=71 ticks=22 v=01 RISE
+L 0587 14956352 4594571 note go 2 4
+L 0591 14956983 4594765 feed on
+L 0606 15459053 4778694 pcmfill bytes=26460 done=26460/26460 us=96559 st=01
+L 0607 15556118 4778819 feed off
+L 0610 15606728 4794366 wait A466 ok n=9 us=73 ticks=22 v=00 LOW
+L 0611 15607281 4794536 wait A466 ok n=5 us=55 ticks=17 v=01 RISE
+L 0613 15608482 4794905 note go 2 5
+L 0617 15609164 4795115 feed on
+L 0632 16110591 4978844 pcmfill bytes=26460 done=26460/26460 us=96554 st=01
+L 0633 16207644 4978968 feed off
+L 0636 16258945 4994727 wait A466 ok n=9 us=73 ticks=22 v=00 LOW
+L 0637 16259502 4994898 wait A466 ok n=5 us=53 ticks=17 v=01 RISE
+L 0639 16260062 4995071 note go 2 6
+L 0643 16260697 4995266 feed on
+L 0658 16762125 5179176 pcmfill bytes=26460 done=26460/26460 us=97160 st=00
+L 0659 16859767 5179300 feed off
+L 0662 16910357 5194841 wait A466 ok n=1 us=48 ticks=15 v=00 LOW
+L 0663 16910906 5195010 wait A466 ok n=2 us=50 ticks=16 v=01 RISE
+L 0665 16911468 5195183 note go 2 7
+L 0669 16912095 5195375 feed on
+L 0677 17542357 5388982 mark 4 bytes=29104 wrote=29104 start_art=5388982,5389017 empty_us=330145
+L 0678 17873021 5490571 note case 4 ONSET_R3
+L 0686 17873855 5513096 pcmfill bytes=19844 done=19844/19844 us=72394 st=01
+L 0687 17946752 5513222 feed off
+L 0690 17997344 5528763 wait A466 ok n=5 us=53 ticks=16 v=00 LOW
+L 0691 17998526 5529126 wait A466 ok n=9 us=72 ticks=22 v=01 RISE
+L 0692 17999011 5529276 note go 3 0
+L 0696 17999643 5529470 feed on
+L 0711 18501063 5705710 pcmfill bytes=19844 done=19844/19844 us=72189 st=00
+L 0712 18573747 5705835 feed off
+L 0715 18624318 5721370 wait A466 ok n=1 us=51 ticks=16 v=00 LOW
+L 0716 18624892 5721546 wait A466 ok n=9 us=72 ticks=23 v=01 RISE
+L 0718 18625403 5721703 note go 3 1
+L 0722 18626026 5721895 feed on
+L 0737 19127422 5898408 pcmfill bytes=19844 done=19844/19844 us=73109 st=01
+L 0738 19201022 5898533 feed off
+L 0741 19251608 5914073 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 0742 19252161 5914243 wait A466 ok n=2 us=50 ticks=16 v=01 RISE
+L 0744 19252721 5914416 note go 3 2
+L 0748 19253350 5914608 feed on
+L 0763 19754770 6090876 pcmfill bytes=19844 done=19844/19844 us=72271 st=01
+L 0764 19827543 6091001 feed off
+L 0767 19878934 6106788 wait A466 ok n=1 us=51 ticks=16 v=00 LOW
+L 0768 19879491 6106959 wait A466 ok n=8 us=58 ticks=18 v=01 RISE
+L 0770 19880054 6107132 note go 3 3
+L 0774 19880679 6107324 feed on
+L 0789 20382088 6283553 pcmfill bytes=19844 done=19844/19844 us=72162 st=01
+L 0790 20454744 6283677 feed off
+L 0793 20505342 6299220 wait A466 ok n=4 us=53 ticks=16 v=00 LOW
+L 0794 20505918 6299397 wait A466 ok n=14 us=80 ticks=25 v=01 RISE
+L 0796 20506481 6299571 note go 3 4
+L 0800 20507107 6299763 feed on
+L 0815 21009208 6476289 pcmfill bytes=19844 done=19844/19844 us=72446 st=00
+L 0816 21082141 6476413 feed off
+L 0819 21132739 6491957 wait A466 ok n=1 us=48 ticks=15 v=00 LOW
+L 0820 21133312 6492133 wait A466 ok n=9 us=71 ticks=22 v=01 RISE
+L 0822 21133877 6492307 note go 3 5
+L 0826 21134505 6492499 feed on
+L 0841 21635904 6668932 pcmfill bytes=19844 done=19844/19844 us=72848 st=00
+L 0842 21709235 6669057 feed off
+L 0845 21759830 6684599 wait A466 ok n=1 us=48 ticks=15 v=00 LOW
+L 0846 21760405 6684775 wait A466 ok n=9 us=72 ticks=22 v=01 RISE
+L 0848 21760965 6684948 note go 3 6
+L 0852 21761595 6685141 feed on
+L 0867 22263011 6861420 pcmfill bytes=19844 done=19844/19844 us=72314 st=01
+L 0868 22335823 6861544 feed off
+L 0871 22386433 6877091 wait A466 ok n=7 us=58 ticks=18 v=00 LOW
+L 0872 22387006 6877267 wait A466 ok n=10 us=74 ticks=22 v=01 RISE
+L 0874 22387567 6877440 note go 3 7
+L 0878 22388881 6877844 feed on
+L 0886 23023507 7072791 mark 5 bytes=29104 wrote=29104 start_art=7072791,7072826 wrap_us=330180
+L 0887 23354201 7174390 note case 5 ONSET_R4
+L 0895 23355040 7189596 pcmfill bytes=13228 done=13228/13228 us=48565 st=01
+L 0896 23404107 7189721 feed off
+L 0899 23454682 7205257 wait A466 ok n=1 us=50 ticks=15 v=00 LOW
+L 0900 23455268 7205437 wait A466 ok n=17 us=89 ticks=27 v=01 RISE
+L 0901 23455711 7205574 note go 4 0
+L 0905 23456339 7205767 feed on
+L 0920 23958376 7374793 pcmfill bytes=13228 done=13228/13228 us=48081 st=01
+L 0921 24006964 7374919 feed off
+L 0924 24057548 7390458 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 0925 24058780 7390836 wait A466 ok n=9 us=72 ticks=22 v=01 RISE
+L 0927 24059303 7390998 note go 4 1
+L 0931 24059934 7391191 feed on
+L 0946 24561311 7560166 pcmfill bytes=13228 done=13228/13228 us=48589 st=00
+L 0947 24610384 7560290 feed off
+L 0950 24660983 7575833 wait A466 ok n=1 us=50 ticks=15 v=00 LOW
+L 0951 24661554 7576008 wait A466 ok n=9 us=72 ticks=22 v=01 RISE
+L 0953 24662116 7576182 note go 4 2
+L 0957 24662744 7576375 feed on
+L 0972 25164143 7745427 pcmfill bytes=13228 done=13228/13228 us=48811 st=00
+L 0973 25213450 7745551 feed off
+L 0976 25264031 7761090 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 0977 25264603 7761265 wait A466 ok n=9 us=72 ticks=22 v=01 RISE
+L 0979 25265163 7761438 note go 4 3
+L 0983 25265792 7761631 feed on
+L 0998 25767213 7930614 pcmfill bytes=13228 done=13228/13228 us=48554 st=00
+L 0999 25816271 7930738 feed off
+L 1002 25866870 7946281 wait A466 ok n=9 us=72 ticks=21 v=00 LOW
+L 1003 25867459 7946462 wait A466 ok n=17 us=91 ticks=27 v=01 RISE
+L 1005 25868727 7946853 note go 4 4
+L 1009 25869357 7947046 feed on
+L 1024 26370777 8116064 pcmfill bytes=13228 done=13228/13228 us=48689 st=01
+L 1025 26419953 8116189 feed off
+L 1028 26470556 8131734 wait A466 ok n=9 us=73 ticks=23 v=00 LOW
+L 1029 26471144 8131915 wait A466 ok n=17 us=89 ticks=28 v=01 RISE
+L 1031 26471710 8132089 note go 4 5
+L 1035 26472330 8132279 feed on
+L 1050 26973748 8301268 pcmfill bytes=13228 done=13228/13228 us=48588 st=01
+L 1051 27022827 8301391 feed off
+L 1054 27073420 8316934 wait A466 ok n=5 us=56 ticks=18 v=00 LOW
+L 1055 27074009 8317114 wait A466 ok n=18 us=92 ticks=28 v=01 RISE
+L 1057 27074572 8317288 note go 4 6
+L 1061 27075194 8317479 feed on
+L 1076 27576566 8486481 pcmfill bytes=13228 done=13228/13228 us=48665 st=01
+L 1077 27625732 8486605 feed off
+L 1080 27676315 8502143 wait A466 ok n=1 us=48 ticks=15 v=00 LOW
+L 1081 27676881 8502317 wait A466 ok n=9 us=71 ticks=22 v=01 RISE
+L 1083 27677491 8502505 note go 4 7
+L 1087 27678852 8502923 feed on
+L 1095 28313361 8697834 mark 6 bytes=29104 wrote=29104 start_art=8697834,8697869 empty_us=330123
+L 1096 28643987 8799412 note case 6 ONSET_R5
+L 1104 28644820 8810950 pcmfill bytes=9920 done=9920/9920 us=36643 st=01
+L 1105 28681949 8811074 feed off
+L 1108 28732548 8826618 wait A466 ok n=9 us=72 ticks=22 v=00 LOW
+L 1109 28733098 8826787 wait A466 ok n=1 us=49 ticks=15 v=01 RISE
+L 1110 28733530 8826920 note go 5 0
+L 1114 28734146 8827109 feed on
+L 1129 29235509 8992401 pcmfill bytes=9920 done=9920/9920 us=36608 st=00
+L 1130 29272604 8992524 feed off
+L 1133 29323230 9008075 wait A466 ok n=25 us=108 ticks=33 v=00 LOW
+L 1134 29323778 9008244 wait A466 ok n=1 us=50 ticks=15 v=01 RISE
+L 1136 29324330 9008414 note go 5 1
+L 1140 29324949 9008604 feed on
+L 1155 29826326 9173909 pcmfill bytes=9920 done=9920/9920 us=36632 st=01
+L 1156 29863450 9174031 feed off
+L 1159 29914035 9189570 wait A466 ok n=9 us=72 ticks=21 v=00 LOW
+L 1160 29914583 9189739 wait A466 ok n=1 us=50 ticks=15 v=01 RISE
+L 1162 29915139 9189910 note go 5 2
+L 1166 29915757 9190100 feed on
+L 1181 30417123 9355398 pcmfill bytes=9920 done=9920/9920 us=36619 st=01
+L 1182 30454241 9355522 feed off
+L 1185 30504828 9371062 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 1186 30505373 9371230 wait A466 ok n=1 us=48 ticks=15 v=01 RISE
+L 1188 30505929 9371401 note go 5 3
+L 1192 30506547 9371591 feed on
+L 1207 31008589 9536952 pcmfill bytes=9920 done=9920/9920 us=36147 st=00
+L 1208 31045229 9537074 feed off
+L 1211 31095809 9552611 wait A466 ok n=1 us=49 ticks=14 v=00 LOW
+L 1212 31096417 9552799 wait A466 ok n=25 us=108 ticks=34 v=01 RISE
+L 1214 31096986 9552974 note go 5 4
+L 1218 31097604 9553163 feed on
+L 1233 31599710 9718523 pcmfill bytes=9920 done=9920/9920 us=36073 st=00
+L 1234 31636280 9718645 feed off
+L 1237 31686910 9734198 wait A466 ok n=17 us=90 ticks=28 v=00 LOW
+L 1238 31687456 9734366 wait A466 ok n=1 us=48 ticks=16 v=01 RISE
+L 1240 31688870 9734800 note go 5 5
+L 1244 31689501 9734994 feed on
+L 1259 32190890 9900091 pcmfill bytes=9920 done=9920/9920 us=35937 st=00
+L 1260 32227324 9900213 feed off
+L 1263 32278687 9915992 wait A466 ok n=1 us=48 ticks=15 v=00 LOW
+L 1264 32279232 9916159 wait A466 ok n=1 us=50 ticks=15 v=01 RISE
+L 1266 32279842 9916347 note go 5 6
+L 1270 32280460 9916537 feed on
+L 1285 32781844 10081834 pcmfill bytes=9920 done=9920/9920 us=36615 st=00
+L 1286 32818933 10081956 feed off
+L 1289 32869514 10097494 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 1290 32870059 10097661 wait A466 ok n=1 us=50 ticks=15 v=01 RISE
+L 1292 32870665 10097848 note go 5 7
+L 1296 32871287 10098039 feed on
+L 1304 33510776 10294480 mark 7 bytes=29104 wrote=29104 start_art=10294480,10294515 wrap_us=330166
+L 1305 33841444 10396071 note case 7 ONSET_R6
+L 1313 33842268 10403730 pcmfill bytes=6612 done=6612/6612 us=24009 st=01
+L 1314 33866777 10403853 feed off
+L 1317 33917356 10419391 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 1318 33918546 10419757 wait A466 ok n=1 us=50 ticks=16 v=01 RISE
+L 1319 33919020 10419902 note go 6 0
+L 1323 33919646 10420095 feed on
+L 1338 34421012 10581595 pcmfill bytes=6612 done=6612/6612 us=24252 st=00
+L 1339 34445757 10581716 feed off
+L 1342 34496342 10597255 wait A466 ok n=1 us=51 ticks=15 v=00 LOW
+L 1343 34496968 10597448 wait A466 ok n=33 us=126 ticks=39 v=01 RISE
+L 1345 34497528 10597620 note go 6 1
+L 1349 34498806 10598013 feed on
+L 1364 35000214 10759451 pcmfill bytes=6612 done=6612/6612 us=24009 st=00
+L 1365 35024718 10759573 feed off
+L 1368 35075340 10775123 wait A466 ok n=17 us=92 ticks=28 v=00 LOW
+L 1369 35075972 10775318 wait A466 ok n=39 us=134 ticks=41 v=01 RISE
+L 1371 35076535 10775491 note go 6 2
+L 1375 35077156 10775682 feed on
+L 1390 35579413 10937375 pcmfill bytes=6612 done=6612/6612 us=23993 st=00
+L 1391 35603901 10937498 feed off
+L 1394 35654526 10953049 wait A466 ok n=18 us=91 ticks=27 v=00 LOW
+L 1395 35655169 10953247 wait A466 ok n=41 us=148 ticks=45 v=01 RISE
+L 1397 35655727 10953419 note go 6 3
+L 1401 35656346 10953609 feed on
+L 1416 36158366 11115263 pcmfill bytes=6612 done=6612/6612 us=24109 st=00
+L 1417 36182966 11115387 feed off
+L 1420 36233564 11130930 wait A466 ok n=1 us=51 ticks=15 v=00 LOW
+L 1421 36234170 11131116 wait A466 ok n=25 us=107 ticks=33 v=01 RISE
+L 1423 36234789 11131307 note go 6 4
+L 1427 36235406 11131496 feed on
+L 1442 36736766 11293116 pcmfill bytes=6612 done=6612/6612 us=24656 st=00
+L 1443 36761910 11293238 feed off
+L 1446 36812538 11308791 wait A466 ok n=28 us=111 ticks=34 v=00 LOW
+L 1447 36813171 11308985 wait A466 ok n=39 us=132 ticks=40 v=01 RISE
+L 1449 36813786 11309175 note go 6 5
+L 1453 36814404 11309364 feed on
+L 1468 37315767 11470991 pcmfill bytes=6612 done=6612/6612 us=24679 st=00
+L 1469 37340932 11471114 feed off
+L 1472 37391544 11486661 wait A466 ok n=13 us=77 ticks=23 v=00 LOW
+L 1473 37392178 11486856 wait A466 ok n=39 us=133 ticks=41 v=01 RISE
+L 1475 37392843 11487061 note go 6 6
+L 1479 37393459 11487250 feed on
+L 1494 37894848 11648845 pcmfill bytes=6612 done=6612/6612 us=24557 st=00
+L 1495 37919882 11648967 feed off
+L 1498 37970557 11664534 wait A466 ok n=41 us=144 ticks=44 v=00 LOW
+L 1499 37971184 11664727 wait A466 ok n=33 us=126 ticks=39 v=01 RISE
+L 1501 37971853 11664933 note go 6 7
+L 1505 37972471 11665123 feed on
+L 1513 38602723 11858726 mark 8 bytes=29104 wrote=29104 start_art=11858726,11858761 empty_us=330135
+L 1514 38933366 11960310 note case 8 ONSET_R7
+L 1522 38934195 11966248 pcmfill bytes=4960 done=4960/4960 us=18412 st=00
+L 1523 38953093 11966370 feed off
+L 1526 39003658 11981903 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 1527 39004201 11982070 wait A466 ok n=1 us=47 ticks=15 v=01 RISE
+L 1528 39004637 11982204 note go 7 0
+L 1532 39005257 11982395 feed on
+L 1547 39506642 12142054 pcmfill bytes=4960 done=4960/4960 us=18248 st=01
+L 1548 39525383 12142177 feed off
+L 1551 39575973 12157718 wait A466 ok n=7 us=58 ticks=18 v=00 LOW
+L 1552 39576577 12157903 wait A466 ok n=25 us=109 ticks=33 v=01 RISE
+L 1554 39577139 12158077 note go 7 1
+L 1558 39578535 12158505 feed on
+L 1573 40079985 12318181 pcmfill bytes=4960 done=4960/4960 us=17649 st=00
+L 1574 40098736 12318310 feed off
+L 1577 40149357 12333862 wait A466 ok n=17 us=89 ticks=27 v=00 LOW
+L 1578 40149965 12334048 wait A466 ok n=25 us=107 ticks=33 v=01 RISE
+L 1580 40150525 12334221 note go 7 2
+L 1584 40151143 12334411 feed on
+L 1599 40652530 12494078 pcmfill bytes=4960 done=4960/4960 us=18281 st=00
+L 1600 40671297 12494202 feed off
+L 1603 40721863 12509736 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 1604 40722406 12509903 wait A466 ok n=1 us=48 ticks=16 v=01 RISE
+L 1606 40723014 12510090 note go 7 3
+L 1610 40723631 12510279 feed on
+L 1625 41225025 12669991 pcmfill bytes=4960 done=4960/4960 us=18407 st=00
+L 1626 41243923 12670113 feed off
+L 1629 41294502 12685650 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 1630 41295045 12685817 wait A466 ok n=1 us=49 ticks=15 v=01 RISE
+L 1632 41295650 12686003 note go 7 4
+L 1636 41296271 12686194 feed on
+L 1651 41797649 12845957 pcmfill bytes=4960 done=4960/4960 us=18588 st=01
+L 1652 41816732 12846079 feed off
+L 1655 41867325 12861621 wait A466 ok n=9 us=71 ticks=21 v=00 LOW
+L 1656 41868479 12861976 wait A466 ok n=1 us=49 ticks=15 v=01 RISE
+L 1658 41869198 12862197 note go 7 5
+L 1662 41869824 12862389 feed on
+L 1677 42371233 13022096 pcmfill bytes=4960 done=4960/4960 us=18389 st=01
+L 1678 42390103 13022219 feed off
+L 1681 42440710 13037765 wait A466 ok n=9 us=72 ticks=22 v=00 LOW
+L 1682 42441305 13037948 wait A466 ok n=23 us=98 ticks=30 v=01 RISE
+L 1684 42442025 13038169 note go 7 6
+L 1688 42442642 13038359 feed on
+L 1703 42944010 13198034 pcmfill bytes=4960 done=4960/4960 us=18318 st=01
+L 1704 42962819 13198158 feed off
+L 1707 43013389 13213692 wait A466 ok n=1 us=49 ticks=15 v=00 LOW
+L 1708 43013960 13213868 wait A466 ok n=14 us=79 ticks=24 v=01 RISE
+L 1710 43014678 13214089 note go 7 7
+L 1714 43015295 13214278 feed on
+L 1722 43651510 13409713 mark 9 bytes=29104 wrote=29104 start_art=13409713,13409748 wrap_us=330162
+L 1723 43982171 13511302 note case 9 DRAIN7
+L 1730 43982777 13515966 pcmfill bytes=4096 done=4096/4096 us=14500 st=00
+L 1732 43998457 13516305 note drain 4096
+L 1734 44246512 13592508 wait A466 ok n=37901 us=247649 ticks=76078 v=41 EMPTY4096
+L 1744 44247461 13601865 pcmfill bytes=8192 done=8192/8192 us=29434 st=00
+L 1746 44277427 13602005 note drain 8192
+L 1748 44773926 13754529 wait A466 ok n=74694 us=495359 ticks=152174 v=41 EMPTY8192
+L 1758 44774875 13773012 pcmfill bytes=16384 done=16384/16384 us=59139 st=01
+L 1760 44834553 13773154 note drain 16384
+L 1762 45825872 14077688 wait A466 ok n=151841 us=990953 ticks=304422 v=41 EMPTY16384
+C restored a460=40 a468=08 a46a=B0 ssg=0-13 presc=- a66e=- busy_tmo=0 imr_s=FF underruns=0 midwraps=0 feedgap_us=1204
+E rc=0 ok t=45833926
+X stderr snd86: SCHED_FIFO (continuing): Function not implemented
+END:RUN rc=0

@@ -7,7 +7,7 @@
 module tb_pc9821_kbd_pic_dip;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
 
   reg        kbd_cs = 0, kbd_a0 = 0, kbd_wr = 0, kbd_rd = 0;
@@ -29,10 +29,10 @@ module tb_pc9821_kbd_pic_dip;
 
   // ==== DUT ====
   localparam integer XFER = 16;
-  pc9821_kbd #(.XFER_TICK_CYCLES(26'(XFER))) kbd (
+  pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'(XFER))) kbd (
       .clk(clk), .rst_n(rst_n),
       .cs(kbd_cs), .a0(kbd_a0), .wr(kbd_wr), .rd(kbd_rd), .din(kbd_din), .dout(kbd_dout),
-      .irq(kbd_irq), .ps2_key(ps2_key), .layout_jis(1'b1)
+      .irq(kbd_irq), .ps2_key(ps2_key)
   );
 
   pc9821_interrupts #(.SYS_CLOCK_HZ(50_000_000)) irqblk (
@@ -60,7 +60,7 @@ module tb_pc9821_kbd_pic_dip;
   reg [XFER-1:0] phase_hit;
   always @(posedge clk)
     if (!rst_n) phase_hit <= '0;
-    else if (irqblk.pic_ack) phase_hit[kbd.xfer_div] <= 1'b1;
+    else if (irqblk.pic_ack) phase_hit[kbd.xfer_gap ? '0 : kbd.xfer_div - kbd.XFER_START + 1'b1] <= 1'b1;
 
   task automatic kbd_write(input control, input [7:0] data);
     begin

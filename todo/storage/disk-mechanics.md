@@ -3,17 +3,22 @@
 - Status: **WORK**
 - Theme: storage
 
-The floppy controller finishes a seek or a sector read in microseconds: a seek from track 0 to
-40 takes 164.8 ms on the Xe10 and 172 us on the core, a one-sector READ DATA 166.73 ms and
-1.07 ms (`docs/user/troubleshooting.md`, Known issues; the Xe10 steps (16 - SRT) ms per track,
-`docs/probes/XAUTO-XE10-FDW.TXT:41`). The IDE disk answers faster than the machine's too: 97.5 us
-per sector against 143.2 us (`docs/dev/trade-candidates.md` T20, from `docs/probes/IDELAT-clean.TXT`).
-The aim is a model of the mechanism rather than fixed delays: a rotating floppy (360 rpm, the
-head's angular position deciding when each sector ID and data field pass, step time from SRT,
-head settle) and a hard disk with seek and rotational latency, so loaders and protections that
-time a turn or count sector IDs per turn see the machine's figures. Whether the hard-disk model
-is wanted at all is a latency trade (T10, T20 and T85 bear on it). **Done when:** a design
-note fixes what each model holds (angular position, current cylinder, settle) and which captured
-rows calibrate it, the floppy model lands with fail-first benches whose expected times come from
-the FDW and RWIPE captures (more rows from the `fdw` probe where a figure is missing), and the
-hard-disk part is either built against IDELAT or recorded as a trade.
+The core's disks are faster than the machine's:
+
+| | Xe10 | core |
+|---|---|---|
+| floppy seek, track 0 to 40 | 164.8 ms ((16 - SRT) ms a track, `docs/probes/XAUTO-XE10-FDW.TXT:41`) | 172 us |
+| floppy READ DATA, one sector | 166.73 ms | 1.07 ms |
+| IDE, per sector | 143.2 us (`docs/probes/IDELAT-clean.TXT`) | 97.5 us (T20) |
+
+Loaders and protections that time a turn, or count sector IDs per turn, see the difference. The aim is a model
+of the mechanism, not fixed delays: a floppy at 360 rpm whose angle decides when each ID and data field
+passes, step time from SRT and head settle; and possibly a hard disk with seek and rotation. `lane/disk-mech`
+holds an earlier floppy model, deferred for its area. The disks are to follow the Xe10's rows, erring faster,
+after this release, under a device-timing option to be added (T117, and question 3 of
+`todo/owner-decisions/trade-rows-raised.md`); until then they keep their current timing in both modes. The
+model's area is the trade, built by default.
+
+**Done when:** a design note fixes what each model holds and which captured rows calibrate it; the floppy
+model is in with fail-first benches from the FDW and RWIPE captures; and the hard-disk part is built against
+IDELAT or recorded as a trade.

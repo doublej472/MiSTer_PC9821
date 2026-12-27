@@ -32,13 +32,13 @@ module tb_pc9821_dbg_trig_io;
         .m_valid(1'b0), .m_ready(1'b0), .m_write(1'b0), .m_addr(32'h0), .m_be(4'h0), .m_burst(8'h0), \
         .m_line(1'b0), .m_wdata(32'h0), .m_resp_valid(1'b0), .m_rdata(32'h0), \
         .log_byte(lb[n]), .log_we(lw[n]), .log_accept(acc[n]))
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
       .TRIG_ADDR(32'h0000_920F), .ARM_S(1), .POST(5), .TRACE_AW(3)) uf `DTIO_PORTS(0);
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
       .TRIG_ADDR(32'h0100_9200), .ARM_S(0), .POST(0), .TRACE_AW(3)) ug `DTIO_PORTS(1);
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
       .TRIG_ADDR(32'h0100_9200), .ARM_S(0), .POST(3), .TRACE_AW(3), .LAST_MS(50)) uh `DTIO_PORTS(2);
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(4),
       .TRIG_ADDR(32'h0100_9200), .ARM_S(0), .POST(3), .TRACE_AW(3), .LAST_MS(20)) ui `DTIO_PORTS(3);
   `undef DTIO_PORTS
 

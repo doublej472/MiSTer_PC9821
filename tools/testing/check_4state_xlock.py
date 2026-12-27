@@ -79,24 +79,24 @@ COVERS: dict[str, dict] = {
              "reg [3:0] ch = 4'd0;", "reg [3:0] ch;",
              "drop the channel counter's power-up seed (the self-fed X-lock)"),
             ("src/pc9821/audio/pc9821_audio_volume.sv",
-             "initial begin\n    out_q = '0;\n    sum_a = '0;\n    sum_b = '0;\n    valid = 1'b0;\nend",
-             "initial begin\n    valid = 1'b0;\nend",
+             "initial begin\n    out_q = '0;\n    sum_a = '0;\n    sum_b = '0;\n    valid = 1'b0;\n  end",
+             "initial begin\n    valid = 1'b0;\n  end",
              "drop the captured output fields' and the sums' power-up seed (they read X until first captured)"),
         ],
     },
     "cdda_div_reset": {
         "mutations": [
             ("src/soc/cdda.v",
-             "reg         clk_44100 = 0;\nreg  [CNT_W-1:0] clk_44100_cnt = 0;",
-             "reg         clk_44100;\nreg  [CNT_W-1:0] clk_44100_cnt;",
+             "reg         clk_44100 = 0;\n  reg  [CNT_W-1:0] clk_44100_cnt = 0;",
+             "reg         clk_44100;\n  reg  [CNT_W-1:0] clk_44100_cnt;",
              "drop the 44.1 kHz divider's power-up seed (the accumulator X-lock)"),
             ("src/soc/cdda.v",
              "reg [BUFFER_WIDTH-1:0] read_addr = 0, write_addr = 0;",
              "reg [BUFFER_WIDTH-1:0] read_addr, write_addr;",
              "drop the ring pointers' power-up seed (buffer_q reads X)"),
             ("src/soc/cdda.v",
-             "reg [15:0] audio_l = 0;\nreg [15:0] audio_r = 0;",
-             "reg [15:0] audio_l;\nreg [15:0] audio_r;",
+             "  reg [15:0] audio_l = 0;\n  reg [15:0] audio_r = 0;",
+             "  reg [15:0] audio_l;\n  reg [15:0] audio_r;",
              "drop the resample flops' power-up seed"),
         ],
     },
@@ -114,7 +114,7 @@ COVERS: dict[str, dict] = {
     "crtc_stat_seed": {
         "mutations": [
             ("src/pc9821/video/pc9821_crtc.sv",
-             "    reg       stat_dr = 1'b0;", "    reg       stat_dr;",
+             "  reg       stat_dr = 1'b0;", "  reg       stat_dr;",
              "drop the GDC status toggle's power-up seed (the self-fed X-lock)"),
             ("src/pc9821/video/pc9821_crtc.sv",
              "      vs_sync_ff <= 2'b00;\n      de_ff      <= 2'b00;",
@@ -134,9 +134,9 @@ COVERS: dict[str, dict] = {
 UNCOVERED: dict[str, str] = {
     "system_reset_seed": (
         "pc9821_system still does not elaborate in iverilog, but NOT for the two reasons "
-        "this bench once listed: those are fixed (pc9821_dmac.sv:334 (dout_comb = 8'hFF;) is now a "
+        "this bench once listed: those are fixed (pc9821_dmac.sv:328 (dout_comb = 8'hFF;) is now a "
         "legal l-value, and its iobus sibling "
-        "src/pc9821/core/pc9821_iobus.sv:252 (assign dbg_itf_stage = itf_stage;) now "
+        "src/pc9821/core/pc9821_iobus.sv:220 (assign dbg_itf_stage = itf_stage;) now "
         "follows its declaration). What iverilog reports FIRST is a frozen file: "
         "src/opna/jt12/hdl/jt12_top.v labels two generate blocks `gen_adpcm` "
         "(use_adpcm==1 and use_adpcm==2), which iverilog rejects even "

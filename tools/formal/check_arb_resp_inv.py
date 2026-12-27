@@ -87,10 +87,10 @@ PROPS = r"""
       assert (!gma_we || gma_en);
       assert (!((gstate == G_RDC) || (gstate == G_RMWC) || (gstate == G_RBC)) || en_chk);
       assert (gstate != G_RMWC || m_mode);
-      assert (gstate != G_RMWC || (pq[0].x_gr_d_m == pq[0].x_gr_d_old));
-      assert (gstate != G_RMWC || (pq[1].x_gr_d_m == pq[1].x_gr_d_old));
-      assert (gstate != G_RMWC || (pq[2].x_gr_d_m == pq[2].x_gr_d_old));
-      assert (gstate != G_RMWC || (pq[3].x_gr_d_m == pq[3].x_gr_d_old));
+      assert (gstate != G_RMWC || (pq[0].x_gr_d_m == pq[0].a_wdata[{pq[0].x_lane, 3'b000} +: 8]));
+      assert (gstate != G_RMWC || (pq[1].x_gr_d_m == pq[1].a_wdata[{pq[1].x_lane, 3'b000} +: 8]));
+      assert (gstate != G_RMWC || (pq[2].x_gr_d_m == pq[2].a_wdata[{pq[2].x_lane, 3'b000} +: 8]));
+      assert (gstate != G_RMWC || (pq[3].x_gr_d_m == pq[3].a_wdata[{pq[3].x_lane, 3'b000} +: 8]));
       // The capture-arm invariant: the GRCG's live capture presentation (cap_arm, lane_live_cap,
       // the x_cap_arm arms) is only taken while the GRCG owns the port, no walk is in flight and
       // the array FSM is idle.
@@ -168,9 +168,10 @@ PLANTS = [
      "end else if (1'b1) begin\n      own_egc_q  <= cc_owns_egc_comb;"),
     ("tests/pc9821/pc9821_gvram_dut.sv", ".cpu_valid(gvr_valid && own_grcg)", ".cpu_valid(gvr_valid)"),
     ("tests/pc9821/pc9821_gvram_dut.sv", ".cpu_valid(gvr_valid && own_egc)", ".cpu_valid(gvr_valid)"),
-    (ARB, "wire  [7:0] x_gr_d_m   = x_wdata[{m_lane[1:0], 3'b000} +: 8];",
-     "wire  [7:0] x_gr_d_m   = x_wdata[{m_lane[1:0] ^ 2'b01, 3'b000} +: 8];"),
-    (ARB, "              m_mode  <= 1'b1;\n              m_write <= ef_wr;", "              m_mode  <= 1'b0;\n              m_write <= ef_wr;"),
+    (ARB, "wire  [7:0] x_gr_d_m   = a_wdata[{m_lane[1:0], 3'b000} +: 8];",
+     "wire  [7:0] x_gr_d_m   = a_wdata[{m_lane[1:0] ^ 2'b01, 3'b000} +: 8];"),
+    (ARB, "              m_mode  <= 1'b1;\n              if (ef_wr && gr_merge) begin",
+     "              m_mode  <= 1'b0;\n              if (ef_wr && gr_merge) begin"),
     (ARB, "C_IDLE: if (cpu_valid && cc_owns_plain) begin", "C_IDLE: if (cpu_valid) begin"),
     (ARB, "      b_done_r <= 1'b0;\n\n      case (gstate)",
      "      b_done_r <= 1'b0;\n      if (cs == C_RESP) b_rdata <= ~b_rdata;\n\n      case (gstate)"),

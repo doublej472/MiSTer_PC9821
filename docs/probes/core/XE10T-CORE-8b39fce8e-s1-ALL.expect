@@ -1,0 +1,567 @@
+# derived from XE10T-CORE-8b39fce8e-s1-ALL.TXT by xe10t_decode.py; name value unit source method
+CAL.pit_per_artic 7.99988 ratio source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:12 method=median
+CAL.pit_mod 65536 counts source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:22 method=median
+CAL.vsync_ticks 5444.58 ticks source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:21 method=period
+CAL.vsync_hz 56.4231 Hz source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:21 method=period
+CAL.window_pit 12.0 counts source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:107 method=median
+CPU.ALU4D.gross_ns 89.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:26 method=gross
+CPU.ALU4D.pit_o_ns 88.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:26 method=pit less window O
+CPU.ALU4D.net_ns 44.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:26 method=net
+CPU.ALU4I.gross_ns 89.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:27 method=gross
+CPU.ALU4I.pit_o_ns 88.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:27 method=pit less window O
+CPU.ALU4I.net_ns 44.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:27 method=net
+CPU.IMUL16.gross_ns 28.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:28 method=gross
+CPU.IMUL16.pit_o_ns 27.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:28 method=pit less window O
+CPU.IMUL16.net_ns 16.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:28 method=net
+CPU.IMUL32.gross_ns 39.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:29 method=gross
+CPU.IMUL32.pit_o_ns 38.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:29 method=pit less window O
+CPU.IMUL32.net_ns 28.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:29 method=net
+CPU.IDIV16.gross_ns 301.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:30 method=gross
+CPU.IDIV16.pit_o_ns 300.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:30 method=pit less window O
+CPU.IDIV16.net_ns 266.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:30 method=net
+CPU.IDIV32.gross_ns 479.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:31 method=gross
+CPU.IDIV32.pit_o_ns 477.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:31 method=pit less window O
+CPU.IDIV32.net_ns 444.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:31 method=net
+CPU.RCL.gross_ns 17.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:32 method=gross
+CPU.RCL.pit_o_ns 16.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:32 method=pit less window O
+CPU.RCL.net_ns 11.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:32 method=net
+CPU.RCR.gross_ns 17.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:33 method=gross
+CPU.RCR.pit_o_ns 16.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:33 method=pit less window O
+CPU.RCR.net_ns 11.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:33 method=net
+CPU.LOAD32.gross_ns 17.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:34 method=gross
+CPU.LOAD32.pit_o_ns 16.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:34 method=pit less window O
+CPU.LOAD32.net_ns 11.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:34 method=net
+CPU.STORE32.gross_ns 17.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:35 method=gross
+CPU.STORE32.pit_o_ns 16.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:35 method=pit less window O
+CPU.STORE32.net_ns 11.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:35 method=net
+CPU.SEGLD.gross_ns 37.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:36 method=gross
+CPU.SEGLD.pit_o_ns 37.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:36 method=pit less window O
+CPU.SEGLD.net_ns 31.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:36 method=net
+CPU.PUSHPOP.gross_ns 28.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:37 method=gross
+CPU.PUSHPOP.pit_o_ns 27.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:37 method=pit less window O
+CPU.PUSHPOP.net_ns 22.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:37 method=net
+CPU.CALLN.gross_ns 100.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:38 method=gross
+CPU.CALLN.pit_o_ns 100.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:38 method=pit less window O
+CPU.CALLN.net_ns 89.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:38 method=net
+CPU.CALLF.gross_ns 579.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:39 method=gross
+CPU.CALLF.pit_o_ns 577.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:39 method=pit less window O
+CPU.CALLF.net_ns 566.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:39 method=net
+CPU.LOOP.gross_ns 47.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:40 method=gross
+CPU.LOOP.pit_o_ns 47.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:40 method=pit less window O
+CPU.LOOP.net_ns 30.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:40 method=net
+CPU.DECJNZ.gross_ns 44.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:41 method=gross
+CPU.DECJNZ.pit_o_ns 44.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:41 method=pit less window O
+CPU.DECJNZ.net_ns 27.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:41 method=net
+CPU.INTIRET.gross_ns 658.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:42 method=gross
+CPU.INTIRET.pit_o_ns 655.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:42 method=pit less window O
+CPU.INTIRET.net_ns 645.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:42 method=net
+CPU.PUSHFPOPF.gross_ns 193.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:43 method=gross
+CPU.PUSHFPOPF.pit_o_ns 193.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:43 method=pit less window O
+CPU.PUSHFPOPF.net_ns 187.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:43 method=net
+CPU.CLI.gross_ns 37.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:44 method=gross
+CPU.CLI.pit_o_ns 37.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:44 method=pit less window O
+CPU.CLI.net_ns 31.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:44 method=net
+CPU.STICLI.gross_ns 71.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:45 method=gross
+CPU.STICLI.pit_o_ns 70.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:45 method=pit less window O
+CPU.STICLI.net_ns 65.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:45 method=net
+CPU.MIX.gross_ns 100.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:46 method=gross
+CPU.MIX.pit_o_ns 100.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:46 method=pit less window O
+CPU.MIX.net_ns 88.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:46 method=net
+CPU.STOSD4K.gross_ns 82397.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:47 method=gross
+CPU.STOSD4K.pit_o_ns 81584.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:47 method=pit less window O
+CPU.STOSD4K.net_ns 81583.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:47 method=net
+CPU.MOVSD4K.gross_ns 83007.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:48 method=gross
+CPU.MOVSD4K.pit_o_ns 82119.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:48 method=pit less window O
+CPU.MOVSD4K.net_ns 82194.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:48 method=net
+CPU.MOVSD32K.gross_ns 1050618.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:49 method=gross
+CPU.MOVSD32K.pit_o_ns 1046972.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:49 method=pit less window O
+CPU.MOVSD32K.net_ns 1048177.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:49 method=net
+CPU.STOSD256K.gross_ns 1308593.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:50 method=gross
+CPU.STOSD256K.pit_o_ns 1305968.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:50 method=pit less window O
+CPU.STOSD256K.net_ns 1306152.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:50 method=net
+CPU.CHASE64.gross_ns 27.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:51 method=gross
+CPU.CHASE64.pit_o_ns 26.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:51 method=pit less window O
+CPU.CHASE64.net_ns 20.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:51 method=net
+GVRAM.W16.gross_ns 145.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:56 method=gross
+GVRAM.W16.pit_o_ns 144.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:56 method=pit less window O
+GVRAM.W16.period_ns 145.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:56 method=period
+GVRAM.W16.shell_ns 18.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:56 method=knee
+GVRAM.W16.issue_ns 55.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:56 method=knee
+GVRAM.W16.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:56 method=knee
+GVRAM.W8.gross_ns 145.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:62 method=gross
+GVRAM.W8.pit_o_ns 144.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:62 method=pit less window O
+GVRAM.W8.period_ns 145.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:62 method=period
+GVRAM.W8.shell_ns 18.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:62 method=knee
+GVRAM.W8.issue_ns 56.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:62 method=knee
+GVRAM.W8.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:62 method=knee
+GVRAM.W32.gross_ns 280.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:68 method=gross
+GVRAM.W32.pit_o_ns 277.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:68 method=pit less window O
+GVRAM.W32.period_ns 280.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:68 method=period
+GVRAM.W32.shell_ns 19.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:68 method=knee
+GVRAM.W16ODD.gross_ns 284.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:74 method=gross
+GVRAM.W16ODD.pit_o_ns 283.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:74 method=pit less window O
+GVRAM.W16ODD.period_ns 284.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:74 method=period
+GVRAM.W16ODD.shell_ns 17.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:74 method=knee
+GVRAM.W16S80.gross_ns 145.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:80 method=gross
+GVRAM.W16S80.pit_o_ns 144.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:80 method=pit less window O
+GVRAM.W16S80.period_ns 145.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:80 method=period
+GVRAM.W16S80.shell_ns 29.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:80 method=knee
+GVRAM.W16S80.issue_ns 55.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:80 method=knee
+GVRAM.W16S80.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:80 method=knee
+GVRAM.W16P3.gross_ns 435.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:86 method=gross
+GVRAM.W16P3.pit_o_ns 433.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:86 method=pit less window O
+GVRAM.W16P3.period_ns 435.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:86 method=period
+GVRAM.W16P3.shell_ns 19.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:86 method=knee
+GVRAM.W16P3.issue_ns 244.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:86 method=knee
+GVRAM.W16P3.knee_nop 16 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:86 method=knee
+GVRAM.R16.gross_ns 623.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:92 method=gross
+GVRAM.R16.pit_o_ns 622.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:92 method=pit less window O
+GVRAM.R16.net_ns 605.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:92 method=net
+GVRAM.R8.gross_ns 623.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:93 method=gross
+GVRAM.R8.pit_o_ns 622.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:93 method=pit less window O
+GVRAM.R8.net_ns 605.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:93 method=net
+GVRAM.R32.gross_ns 825.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:94 method=gross
+GVRAM.R32.pit_o_ns 822.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:94 method=pit less window O
+GVRAM.R32.net_ns 806.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:94 method=net
+GVRAM.PAIRWR.gross_ns 770.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:95 method=gross
+GVRAM.PAIRWR.pit_o_ns 766.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:95 method=pit less window O
+GVRAM.PAIRWR.period_ns 770.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:95 method=period
+GVRAM.PAIRWR.shell_ns 19.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:95 method=knee
+GVRAM.PAIRWR.issue_ns 733.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:95 method=knee
+GVRAM.PAIRWR.knee_nop 2 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:95 method=knee
+GVRAM.PAIRRW.gross_ns 734.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:101 method=gross
+GVRAM.PAIRRW.pit_o_ns 733.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:101 method=pit less window O
+GVRAM.PAIRRW.period_ns 734.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:101 method=period
+GVRAM.PAIRRW.shell_ns 17.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:101 method=knee
+GVRAM.PAIRRW.issue_ns 644.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:101 method=knee
+GVRAM.PAIRRW.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:101 method=knee
+GVRAM.LODSW.gross_ns 600.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:107 method=gross
+GVRAM.LODSW.pit_o_ns 600.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:107 method=pit less window O
+GVRAM.LODSW.net_ns 600.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:107 method=net
+GVRAM.LODSD.gross_ns 801.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:108 method=gross
+GVRAM.LODSD.pit_o_ns 800.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:108 method=pit less window O
+GVRAM.LODSD.net_ns 799.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:108 method=net
+GVRAM.STOSW.gross_ns 145.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:109 method=gross
+GVRAM.STOSW.pit_o_ns 144.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:109 method=pit less window O
+GVRAM.STOSW.net_ns 144.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:109 method=net
+GVRAM.STOSD.gross_ns 279.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:110 method=gross
+GVRAM.STOSD.pit_o_ns 277.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:110 method=pit less window O
+GVRAM.STOSD.net_ns 278.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:110 method=net
+GVRAM.STOSB.gross_ns 144.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:111 method=gross
+GVRAM.STOSB.pit_o_ns 144.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:111 method=pit less window O
+GVRAM.STOSB.net_ns 144.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:111 method=net
+GVRAM.MOVSWR2V.gross_ns 150.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:112 method=gross
+GVRAM.MOVSWR2V.pit_o_ns 149.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:112 method=pit less window O
+GVRAM.MOVSWR2V.net_ns 149.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:112 method=net
+GVRAM.MOVSWV2R.gross_ns 648.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:113 method=gross
+GVRAM.MOVSWV2R.pit_o_ns 647.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:113 method=pit less window O
+GVRAM.MOVSWV2R.net_ns 647.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:113 method=net
+GVRAM.MOVSWV2V.gross_ns 745.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:114 method=gross
+GVRAM.MOVSWV2V.pit_o_ns 744.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:114 method=pit less window O
+GVRAM.MOVSWV2V.net_ns 744.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:114 method=net
+GVRAM.MOVSWV2X.gross_ns 745.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:115 method=gross
+GVRAM.MOVSWV2X.pit_o_ns 744.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:115 method=pit less window O
+GVRAM.MOVSWV2X.net_ns 744.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:115 method=net
+GRCG.RMW16.gross_ns 256.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:123 method=gross
+GRCG.RMW16.pit_o_ns 255.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:123 method=pit less window O
+GRCG.RMW16.period_ns 256.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:123 method=period
+GRCG.RMW16.shell_ns 17.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:123 method=knee
+GRCG.RMW16.issue_ns 55.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:123 method=knee
+GRCG.RMW16.knee_nop 32 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:123 method=knee
+GRCG.RMW8.gross_ns 257.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:129 method=gross
+GRCG.RMW8.pit_o_ns 255.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:129 method=pit less window O
+GRCG.RMW8.period_ns 257.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:129 method=period
+GRCG.RMW8.shell_ns 17.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:129 method=knee
+GRCG.RMW8.issue_ns 55.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:129 method=knee
+GRCG.RMW8.knee_nop 32 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:129 method=knee
+GRCG.RMW32.gross_ns 503.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:135 method=gross
+GRCG.RMW32.pit_o_ns 499.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:135 method=pit less window O
+GRCG.RMW32.period_ns 502.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:135 method=period
+GRCG.RMW32.shell_ns 19.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:135 method=knee
+GRCG.RMWSTOSW.gross_ns 256.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:141 method=gross
+GRCG.RMWSTOSW.pit_o_ns 255.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:141 method=pit less window O
+GRCG.RMWSTOSW.net_ns 255.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:141 method=net
+GRCG.RMWSTOSD.gross_ns 501.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:142 method=gross
+GRCG.RMWSTOSD.pit_o_ns 499.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:142 method=pit less window O
+GRCG.RMWSTOSD.net_ns 500.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:142 method=net
+GRCG.TILE4W.gross_ns 1386.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:143 method=gross
+GRCG.TILE4W.pit_o_ns 1383.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:143 method=pit less window O
+GRCG.TILE4W.net_ns 1361.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:143 method=net
+GRCG.TDW16.gross_ns 168.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:145 method=gross
+GRCG.TDW16.pit_o_ns 166.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:145 method=pit less window O
+GRCG.TDW16.period_ns 168.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:145 method=period
+GRCG.TDW16.shell_ns 18.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:145 method=knee
+GRCG.TDW16.issue_ns 56.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:145 method=knee
+GRCG.TDW16.knee_nop 16 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:145 method=knee
+GRCG.TDW8.gross_ns 168.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:151 method=gross
+GRCG.TDW8.pit_o_ns 166.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:151 method=pit less window O
+GRCG.TDW8.period_ns 168.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:151 method=period
+GRCG.TDW8.shell_ns 18.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:151 method=knee
+GRCG.TDW8.issue_ns 55.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:151 method=knee
+GRCG.TDW8.knee_nop 16 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:151 method=knee
+GRCG.TDW32.gross_ns 214.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:157 method=gross
+GRCG.TDW32.pit_o_ns 211.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:157 method=pit less window O
+GRCG.TDW32.period_ns 214.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:157 method=period
+GRCG.TDW32.shell_ns 19.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:157 method=knee
+GRCG.TDW32.issue_ns 66.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:157 method=knee
+GRCG.TDW32.knee_nop 16 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:157 method=knee
+GRCG.TDWSTOSW.gross_ns 167.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:163 method=gross
+GRCG.TDWSTOSW.pit_o_ns 166.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:163 method=pit less window O
+GRCG.TDWSTOSW.net_ns 166.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:163 method=net
+GRCG.TDWSTOSD.gross_ns 212.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:164 method=gross
+GRCG.TDWSTOSD.pit_o_ns 211.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:164 method=pit less window O
+GRCG.TDWSTOSD.net_ns 211.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:164 method=net
+GRCG.TCR16.gross_ns 679.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:165 method=gross
+GRCG.TCR16.pit_o_ns 677.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:165 method=pit less window O
+GRCG.TCR16.net_ns 661.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:165 method=net
+GRCG.TCR8.gross_ns 679.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:166 method=gross
+GRCG.TCR8.pit_o_ns 677.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:166 method=pit less window O
+GRCG.TCR8.net_ns 661.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:166 method=net
+EGC.EGCWP1.gross_ns 168.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:175 method=gross
+EGC.EGCWP1.pit_o_ns 166.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:175 method=pit less window O
+EGC.EGCWP1.period_ns 168.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:175 method=period
+EGC.EGCWP1.shell_ns 17.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:175 method=knee
+EGC.EGCWP1.issue_ns 55.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:175 method=knee
+EGC.EGCWP1.knee_nop 16 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:175 method=knee
+EGC.EGCWP2.gross_ns 167.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:182 method=gross
+EGC.EGCWP2.pit_o_ns 166.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:182 method=pit less window O
+EGC.EGCWP2.period_ns 168.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:182 method=period
+EGC.EGCWP2.shell_ns 18.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:182 method=knee
+EGC.EGCWP2.issue_ns 55.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:182 method=knee
+EGC.EGCWP2.knee_nop 16 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:182 method=knee
+EGC.EGCWP3.gross_ns 168.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:189 method=gross
+EGC.EGCWP3.pit_o_ns 166.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:189 method=pit less window O
+EGC.EGCWP3.period_ns 168.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:189 method=period
+EGC.EGCWP3.shell_ns 17.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:189 method=knee
+EGC.EGCWP3.issue_ns 55.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:189 method=knee
+EGC.EGCWP3.knee_nop 16 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:189 method=knee
+EGC.EGCWP4.gross_ns 123.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:196 method=gross
+EGC.EGCWP4.pit_o_ns 122.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:196 method=pit less window O
+EGC.EGCWP4.period_ns 124.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:196 method=period
+EGC.EGCWP4.shell_ns 17.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:196 method=knee
+EGC.EGCWP4.issue_ns 55.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:196 method=knee
+EGC.EGCWP4.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:196 method=knee
+EGC.EGCR.gross_ns 223.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:203 method=gross
+EGC.EGCR.pit_o_ns 222.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:203 method=pit less window O
+EGC.EGCR.net_ns 205.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:203 method=net
+EGC.EGCRW.gross_ns 312.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:204 method=gross
+EGC.EGCRW.pit_o_ns 311.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:204 method=pit less window O
+EGC.EGCRW.period_ns 313.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:204 method=period
+EGC.EGCRW.shell_ns 17.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:204 method=knee
+EGC.EGCRW.issue_ns 244.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:204 method=knee
+EGC.EGCRW.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:204 method=knee
+EGC.EGCA6.gross_ns 332.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:210 method=gross
+EGC.EGCA6.pit_o_ns 326.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:210 method=pit less window O
+EGC.EGCA6.net_ns 321.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:210 method=net
+EGC.EGCA6R.gross_ns 539.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:211 method=gross
+EGC.EGCA6R.pit_o_ns 536.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:211 method=pit less window O
+EGC.EGCA6R.net_ns 520.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:211 method=net
+EGC.EGCA6W.gross_ns 405.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:212 method=gross
+EGC.EGCA6W.pit_o_ns 402.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:212 method=pit less window O
+EGC.EGCA6W.net_ns 385.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:212 method=net
+EGC.EGCREGW.gross_ns 346.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:213 method=gross
+EGC.EGCREGW.pit_o_ns 337.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:213 method=pit less window O
+EGC.EGCREGW.net_ns 327.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:213 method=net
+EGC.EGCREGR.gross_ns 6065.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:214 method=gross
+EGC.EGCREGR.pit_o_ns 6014.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:214 method=pit less window O
+EGC.EGCREGR.net_ns 6014.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:214 method=net
+PEGC.PKW8.gross_ns 145.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:223 method=gross
+PEGC.PKW8.pit_o_ns 144.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:223 method=pit less window O
+PEGC.PKW8.period_ns 145.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:223 method=period
+PEGC.PKW8.shell_ns 18.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:223 method=knee
+PEGC.PKW8.issue_ns 44.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:223 method=knee
+PEGC.PKW8.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:223 method=knee
+PEGC.PKW16.gross_ns 146.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:229 method=gross
+PEGC.PKW16.pit_o_ns 144.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:229 method=pit less window O
+PEGC.PKW16.period_ns 146.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:229 method=period
+PEGC.PKW16.shell_ns 17.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:229 method=knee
+PEGC.PKW16.issue_ns 44.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:229 method=knee
+PEGC.PKW16.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:229 method=knee
+PEGC.PKW32.gross_ns 150.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:235 method=gross
+PEGC.PKW32.pit_o_ns 148.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:235 method=pit less window O
+PEGC.PKW32.period_ns 151.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:235 method=period
+PEGC.PKW32.shell_ns 19.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:235 method=knee
+PEGC.PKW32.issue_ns 55.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:235 method=knee
+PEGC.PKW32.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:235 method=knee
+PEGC.PKR8.gross_ns 622.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:241 method=gross
+PEGC.PKR8.pit_o_ns 620.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:241 method=pit less window O
+PEGC.PKR8.net_ns 604.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:241 method=net
+PEGC.PKR16.gross_ns 622.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:242 method=gross
+PEGC.PKR16.pit_o_ns 621.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:242 method=pit less window O
+PEGC.PKR16.net_ns 604.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:242 method=net
+PEGC.PKSTOSD.gross_ns 149.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:243 method=gross
+PEGC.PKSTOSD.pit_o_ns 148.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:243 method=pit less window O
+PEGC.PKSTOSD.net_ns 147.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:243 method=net
+PEGC.PKMOVSD.gross_ns 199.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:244 method=gross
+PEGC.PKMOVSD.pit_o_ns 197.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:244 method=pit less window O
+PEGC.PKMOVSD.net_ns 197.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:244 method=net
+TEXT.TCW16.gross_ns 151.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:254 method=gross
+TEXT.TCW16.pit_o_ns 144.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:254 method=pit less window O
+TEXT.TCW16.period_ns 151.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:254 method=period
+TEXT.TCW16.shell_ns 22.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:254 method=knee
+TEXT.TCW16.issue_ns 55.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:254 method=knee
+TEXT.TCW16.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:254 method=knee
+TEXT.TCW8.gross_ns 147.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:260 method=gross
+TEXT.TCW8.pit_o_ns 144.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:260 method=pit less window O
+TEXT.TCW8.period_ns 147.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:260 method=period
+TEXT.TCW8.shell_ns 19.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:260 method=knee
+TEXT.TCW8.issue_ns 55.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:260 method=knee
+TEXT.TCW8.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:260 method=knee
+TEXT.TCR16.gross_ns 629.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:266 method=gross
+TEXT.TCR16.pit_o_ns 622.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:266 method=pit less window O
+TEXT.TCR16.net_ns 607.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:266 method=net
+TEXT.TAW16.gross_ns 149.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:267 method=gross
+TEXT.TAW16.pit_o_ns 144.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:267 method=pit less window O
+TEXT.TAW16.period_ns 149.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:267 method=period
+TEXT.TAW16.shell_ns 22.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:267 method=knee
+TEXT.TAW16.issue_ns 55.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:267 method=knee
+TEXT.TAW16.knee_nop 8 nops source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:267 method=knee
+TEXT.TAR16.gross_ns 627.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:273 method=gross
+TEXT.TAR16.pit_o_ns 622.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:273 method=pit less window O
+TEXT.TAR16.net_ns 604.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:273 method=net
+TEXT.CGWINR8.gross_ns 252.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:274 method=gross
+TEXT.CGWINR8.pit_o_ns 247.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:274 method=pit less window O
+TEXT.CGWINR8.net_ns 219.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:274 method=net
+TEXT.CGROW.gross_ns 1177.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:275 method=gross
+TEXT.CGROW.pit_o_ns 1172.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:275 method=pit less window O
+TEXT.CGROW.net_ns 1133.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:275 method=net
+TEXT.CGSEL.gross_ns 1195.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:276 method=gross
+TEXT.CGSEL.pit_o_ns 1182.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:276 method=pit less window O
+TEXT.CGSEL.net_ns 1179.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:276 method=net
+IO.R8_005F.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:286 method=gross
+IO.R8_005F.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:286 method=pit less window O
+IO.R8_005F.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:286 method=net
+IO.R8_005C.gross_ns 813.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:288 method=gross
+IO.R8_005C.pit_o_ns 803.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:288 method=pit less window O
+IO.R8_005C.net_ns 794.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:288 method=net
+IO.R8_0000.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:290 method=gross
+IO.R8_0000.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:290 method=pit less window O
+IO.R8_0000.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:290 method=net
+IO.R8_0002.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:292 method=gross
+IO.R8_0002.pit_o_ns 803.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:292 method=pit less window O
+IO.R8_0002.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:292 method=net
+IO.R8_0008.gross_ns 813.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:294 method=gross
+IO.R8_0008.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:294 method=pit less window O
+IO.R8_0008.net_ns 794.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:294 method=net
+IO.R8_000A.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:296 method=gross
+IO.R8_000A.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:296 method=pit less window O
+IO.R8_000A.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:296 method=net
+IO.R8_0071.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:298 method=gross
+IO.R8_0071.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:298 method=pit less window O
+IO.R8_0071.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:298 method=net
+IO.R8_0073.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:300 method=gross
+IO.R8_0073.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:300 method=pit less window O
+IO.R8_0073.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:300 method=net
+IO.R8_0020.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:302 method=gross
+IO.R8_0020.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:302 method=pit less window O
+IO.R8_0020.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:302 method=net
+IO.R8_0022.gross_ns 813.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:304 method=gross
+IO.R8_0022.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:304 method=pit less window O
+IO.R8_0022.net_ns 794.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:304 method=net
+IO.R8_0043.gross_ns 813.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:306 method=gross
+IO.R8_0043.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:306 method=pit less window O
+IO.R8_0043.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:306 method=net
+IO.R8_0060.gross_ns 451.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:308 method=gross
+IO.R8_0060.pit_o_ns 437.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:308 method=pit less window O
+IO.R8_0060.net_ns 432.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:308 method=net
+IO.R8_0062.gross_ns 451.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:310 method=gross
+IO.R8_0062.pit_o_ns 437.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:310 method=pit less window O
+IO.R8_0062.net_ns 432.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:310 method=net
+IO.R8_00A0.gross_ns 670.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:312 method=gross
+IO.R8_00A0.pit_o_ns 659.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:312 method=pit less window O
+IO.R8_00A0.net_ns 651.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:312 method=net
+IO.R8_00A2.gross_ns 670.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:314 method=gross
+IO.R8_00A2.pit_o_ns 659.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:314 method=pit less window O
+IO.R8_00A2.net_ns 654.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:314 method=net
+IO.R8_006A.gross_ns 381.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:316 method=gross
+IO.R8_006A.pit_o_ns 370.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:316 method=pit less window O
+IO.R8_006A.net_ns 362.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:316 method=net
+IO.R8_007C.gross_ns 826.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:318 method=gross
+IO.R8_007C.pit_o_ns 815.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:318 method=pit less window O
+IO.R8_007C.net_ns 807.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:318 method=net
+IO.R8_00A6.gross_ns 381.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:320 method=gross
+IO.R8_00A6.pit_o_ns 370.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:320 method=pit less window O
+IO.R8_00A6.net_ns 362.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:320 method=net
+IO.R8_04A0.gross_ns 6014.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:322 method=gross
+IO.R8_04A0.pit_o_ns 6004.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:322 method=pit less window O
+IO.R8_04A0.net_ns 5995.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:322 method=net
+IO.R8_04A1.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:324 method=gross
+IO.R8_04A1.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:324 method=pit less window O
+IO.R8_04A1.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:324 method=net
+IO.R8_04A2.gross_ns 6014.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:326 method=gross
+IO.R8_04A2.pit_o_ns 6004.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:326 method=pit less window O
+IO.R8_04A2.net_ns 5998.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:326 method=net
+IO.R8_0188.gross_ns 826.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:328 method=gross
+IO.R8_0188.pit_o_ns 815.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:328 method=pit less window O
+IO.R8_0188.net_ns 810.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:328 method=net
+IO.R8_018A.gross_ns 826.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:330 method=gross
+IO.R8_018A.pit_o_ns 815.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:330 method=pit less window O
+IO.R8_018A.net_ns 810.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:330 method=net
+IO.R8_018C.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:332 method=gross
+IO.R8_018C.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:332 method=pit less window O
+IO.R8_018C.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:332 method=net
+IO.R8_018E.gross_ns 813.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:334 method=gross
+IO.R8_018E.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:334 method=pit less window O
+IO.R8_018E.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:334 method=net
+IO.R8_A460.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:336 method=gross
+IO.R8_A460.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:336 method=pit less window O
+IO.R8_A460.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:336 method=net
+IO.R8_0430.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:338 method=gross
+IO.R8_0430.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:338 method=pit less window O
+IO.R8_0430.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:338 method=net
+IO.R8_0432.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:340 method=gross
+IO.R8_0432.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:340 method=pit less window O
+IO.R8_0432.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:340 method=net
+IO.R8_0433.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:342 method=gross
+IO.R8_0433.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:342 method=pit less window O
+IO.R8_0433.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:342 method=net
+IO.R8_0435.gross_ns 813.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:344 method=gross
+IO.R8_0435.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:344 method=pit less window O
+IO.R8_0435.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:344 method=net
+IO.R8_0642.gross_ns 813.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:346 method=gross
+IO.R8_0642.pit_o_ns 803.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:346 method=pit less window O
+IO.R8_0642.net_ns 794.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:346 method=net
+IO.R8_064C.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:348 method=gross
+IO.R8_064C.pit_o_ns 803.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:348 method=pit less window O
+IO.R8_064C.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:348 method=net
+IO.R8_064E.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:350 method=gross
+IO.R8_064E.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:350 method=pit less window O
+IO.R8_064E.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:350 method=net
+IO.R8_074C.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:352 method=gross
+IO.R8_074C.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:352 method=pit less window O
+IO.R8_074C.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:352 method=net
+IO.R8_074E.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:354 method=gross
+IO.R8_074E.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:354 method=pit less window O
+IO.R8_074E.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:354 method=net
+IO.R8_0090.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:356 method=gross
+IO.R8_0090.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:356 method=pit less window O
+IO.R8_0090.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:356 method=net
+IO.R8_0094.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:358 method=gross
+IO.R8_0094.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:358 method=pit less window O
+IO.R8_0094.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:358 method=net
+IO.R8_00BE.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:360 method=gross
+IO.R8_00BE.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:360 method=pit less window O
+IO.R8_00BE.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:360 method=net
+IO.R8_0021.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:362 method=gross
+IO.R8_0021.pit_o_ns 803.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:362 method=pit less window O
+IO.R8_0021.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:362 method=net
+IO.R8_043B.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:364 method=gross
+IO.R8_043B.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:364 method=pit less window O
+IO.R8_043B.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:364 method=net
+IO.R8_043F.gross_ns 813.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:366 method=gross
+IO.R8_043F.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:366 method=pit less window O
+IO.R8_043F.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:366 method=net
+IO.R8_0461.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:368 method=gross
+IO.R8_0461.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:368 method=pit less window O
+IO.R8_0461.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:368 method=net
+IO.R8_0463.gross_ns 817.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:370 method=gross
+IO.R8_0463.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:370 method=pit less window O
+IO.R8_0463.net_ns 801.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:370 method=net
+IO.R8_09A0.gross_ns 371.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:372 method=gross
+IO.R8_09A0.pit_o_ns 360.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:372 method=pit less window O
+IO.R8_09A0.net_ns 352.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:372 method=net
+IO.R8_09A8.gross_ns 371.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:374 method=gross
+IO.R8_09A8.pit_o_ns 359.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:374 method=pit less window O
+IO.R8_09A8.net_ns 352.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:374 method=net
+IO.R8_0FAA.gross_ns 270.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:376 method=gross
+IO.R8_0FAA.pit_o_ns 259.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:376 method=pit less window O
+IO.R8_0FAA.net_ns 251.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:376 method=net
+IO.R16_005C.gross_ns 826.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:378 method=gross
+IO.R16_005C.pit_o_ns 815.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:378 method=pit less window O
+IO.R16_005C.net_ns 810.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:378 method=net
+IO.R16_0188.gross_ns 839.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:380 method=gross
+IO.R16_0188.pit_o_ns 826.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:380 method=pit less window O
+IO.R16_0188.net_ns 820.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:380 method=net
+IO.W8_005F.gross_ns 1751.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:382 method=gross
+IO.W8_005F.pit_o_ns 1742.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:382 method=pit less window O
+IO.W8_005F.period_ns 1753.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:382 method=period
+IO.W8_005F.shell_ns 19.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:382 method=knee
+IO.W8_007E.gross_ns 337.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:389 method=gross
+IO.W8_007E.pit_o_ns 326.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:389 method=pit less window O
+IO.W8_007E.period_max_ns 337.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:389 method=period
+IO.W8_007E.shell_ns 15.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:389 method=knee
+IO.W8_007E.issue_ns 324.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:389 method=knee
+IO.W8_007C.gross_ns 340.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:396 method=gross
+IO.W8_007C.pit_o_ns 326.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:396 method=pit less window O
+IO.W8_007C.net_ns 324.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:396 method=net
+IO.W8_00A4.gross_ns 340.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:398 method=gross
+IO.W8_00A4.pit_o_ns 326.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:398 method=pit less window O
+IO.W8_00A4.net_ns 321.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:398 method=net
+IO.W8_00A6.gross_ns 337.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:400 method=gross
+IO.W8_00A6.pit_o_ns 326.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:400 method=pit less window O
+IO.W8_00A6.net_ns 321.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:400 method=net
+IO.W8_0000.gross_ns 848.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:402 method=gross
+IO.W8_0000.pit_o_ns 837.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:402 method=pit less window O
+IO.W8_0000.net_ns 829.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:402 method=net
+IO.W8_0008.gross_ns 848.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:404 method=gross
+IO.W8_0008.pit_o_ns 837.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:404 method=pit less window O
+IO.W8_0008.net_ns 829.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:404 method=net
+IO.W8_0064.gross_ns 340.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:406 method=gross
+IO.W8_0064.pit_o_ns 326.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:406 method=pit less window O
+IO.W8_0064.net_ns 324.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:406 method=net
+IO.W8_006A.gross_ns 337.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:408 method=gross
+IO.W8_006A.pit_o_ns 326.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:408 method=pit less window O
+IO.W8_006A.net_ns 317.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:408 method=net
+IO.W8_0188.gross_ns 848.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:410 method=gross
+IO.W8_0188.pit_o_ns 837.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:410 method=pit less window O
+IO.W8_0188.net_ns 829.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:410 method=net
+IO.W16_04A8.gross_ns 349.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:412 method=gross
+IO.W16_04A8.pit_o_ns 337.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:412 method=pit less window O
+IO.W16_04A8.net_ns 330.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:412 method=net
+IO.GDCWMASK_A0.gross_ns 2708.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:414 method=gross
+IO.GDCWMASK_A0.pit_o_ns 2664.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:414 method=pit less window O
+IO.GDCWMASK_A0.net_ns 1958.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:414 method=net
+IO.GDCWMASK_60.gross_ns 1818.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:416 method=gross
+IO.GDCWMASK_60.pit_o_ns 1775.5 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:416 method=pit less window O
+IO.GDCWMASK_60.net_ns 1297.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:416 method=net
+IRQ.IRQ0_ENTRY.lat_pit_med 3 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:426 method=median
+IRQ.INT08_SOFT.swint_pit_med 8 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:427 method=median
+IRQ.UNMASK_ENTRY.unmask_pit_med 8 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:428 method=median
+OPNA.BUSY_ADDR.busy_pit_med 11 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:436 method=median
+OPNA.BUSY_ADDR.polls_med 1 count source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:436 method=median
+OPNA.BUSY_FM30.busy_pit_med 11 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:438 method=median
+OPNA.BUSY_FM30.polls_med 1 count source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:438 method=median
+OPNA.BUSY_FM40.busy_pit_med 11 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:440 method=median
+OPNA.BUSY_FM40.polls_med 1 count source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:440 method=median
+OPNA.BUSY_FMA0.busy_pit_med 11 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:442 method=median
+OPNA.BUSY_FMA0.polls_med 1 count source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:442 method=median
+OPNA.BUSY_FMB0.busy_pit_med 11 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:444 method=median
+OPNA.BUSY_FMB0.polls_med 1 count source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:444 method=median
+OPNA.BUSY_SSG08.busy_pit_med 11 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:446 method=median
+OPNA.BUSY_SSG08.polls_med 1 count source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:446 method=median
+OPNA.BUSY_RHY11.busy_pit_med 11 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:448 method=median
+OPNA.BUSY_RHY11.polls_med 1 count source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:448 method=median
+OPNA.BUSY_ADPCMB00.busy_pit_med 11 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:450 method=median
+OPNA.BUSY_ADPCMB00.polls_med 1 count source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:450 method=median
+PCM86.FIFOW.gross_ns 848.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:457 method=gross
+PCM86.FIFOW.pit_o_ns 837.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:457 method=pit less window O
+PCM86.FIFOW.net_ns 829.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:457 method=net
+PCM86.STATR.gross_ns 813.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:459 method=gross
+PCM86.STATR.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:459 method=pit less window O
+PCM86.STATR.net_ns 797.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:459 method=net
+PCM86.CTLR.gross_ns 813.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:461 method=gross
+PCM86.CTLR.pit_o_ns 804.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:461 method=pit less window O
+PCM86.CTLR.net_ns 794.7 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:461 method=net
+IDE.R1.drq_art_med 4 art source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:490 method=median
+IDE.R1.drq_pit_med 32 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:490 method=median
+IDE.R1.xfer_art_med 71 art source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:490 method=median
+IDE.R1.xfer_pit_med 565 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:490 method=median
+IDE.R8NEXT.drq_art_med 4 art source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:500 method=median
+IDE.R8NEXT.drq_pit_med 32 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:500 method=median
+IDE.R8NEXT.xfer_art_med 70 art source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:500 method=median
+IDE.R8NEXT.xfer_pit_med 564 pit source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:500 method=median
+BIOS.INT18_01.gross_ns 2581.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:507 method=gross
+BIOS.INT18_01.pit_o_ns 2528.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:507 method=pit less window O
+BIOS.INT18_01.net_ns 2479.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:507 method=net
+BIOS.INT18_02.gross_ns 2670.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:509 method=gross
+BIOS.INT18_02.pit_o_ns 2624.2 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:509 method=pit less window O
+BIOS.INT18_02.net_ns 2581.3 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:509 method=net
+BIOS.INT18_0C.gross_ns 17722676.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:511 method=gross
+BIOS.INT18_0C.pit_o_ns 17722724.4 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:511 method=pit less window O
+BIOS.INT18_0C.net_ns 17722473.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:511 method=net
+BIOS.INT1B_04.gross_ns 12613.9 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:513 method=gross
+BIOS.INT1B_04.pit_o_ns 11876.6 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:513 method=pit less window O
+BIOS.INT1B_04.net_ns 11800.1 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:513 method=net
+BIOS.INT21_30.gross_ns 6307.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:515 method=gross
+BIOS.INT21_30.pit_o_ns 6257.8 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:515 method=pit less window O
+BIOS.INT21_30.net_ns 6218.0 ns source=XE10T-CORE-8b39fce8e-s1-ALL.TXT:515 method=net

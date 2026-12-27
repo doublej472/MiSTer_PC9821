@@ -157,11 +157,11 @@ module tb_pc9821_egc_post_walk;
   reg win_on = 1'b0;
 
   integer walk_cycles = 0, walk_before = 0;
-  always @(posedge clk) if (win_on && dut.u_arb.m_mode && dut.u_arb.m_write) walk_cycles = walk_cycles + 1;
+  always @(posedge clk) if (win_on && dut.u_arb.m_mode && dut.u_arb.ef_wr) walk_cycles = walk_cycles + 1;
 
   integer race_cycles = 0;
   always @(posedge clk)
-    if (win_on && dut.u_arb.m_mode && dut.u_arb.m_write && !dut.u_arb.cc_write) race_cycles = race_cycles + 1;
+    if (win_on && dut.u_arb.m_mode && dut.u_arb.ef_wr && !dut.u_arb.cc_write) race_cycles = race_cycles + 1;
   reg [31:0] d0;
 
   // ==== CHECKS ====

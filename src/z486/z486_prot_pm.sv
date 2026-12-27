@@ -40,7 +40,7 @@ module z486_prot_pm (
     input  logic [3:0]        uop_mem_bytes,
     input  logic [31:0]       src_a,
     input  logic [31:0]       src_b,
-    input  logic [1:0]        sw_int_kind,     // 2 = INT imm8 (CD), 3 = INT3/INTO
+    input  logic [1:0]        sw_int_kind,     // 1 = F1 (#DB trap), 2 = INT imm8 (CD), 3 = INT3/INTO
 
     input  logic              start_exc,       // Deliver architectural fault / trap (#DE..#AC, #DB)
     input  logic [7:0]        exc_vec,
@@ -52,6 +52,7 @@ module z486_prot_pm (
     input  logic [7:0]        irq_vec,
 
     // Completion & result interface to EX
+    output logic              cr2_hold,        // a #PF met while delivering a #PF: CR2 keeps the first address
     output logic              busy,
     output logic              done,
     output logic [31:0]       res_out,
@@ -353,6 +354,7 @@ module z486_prot_pm (
     logic        flt_newstk_seen; // this delivery already turned into that #SS
     logic [15:0] flt_err;
     logic [1:0]  flt_depth;      // 0=normal, 1=delivering 1st fault, 2=delivering #DF
+    assign cr2_hold = busy && (flt_depth != 2'd0) && (first_flt_vec == 8'd14);
 
     // Subroutine working registers
     logic [31:0] cur_dlo, cur_dlin;

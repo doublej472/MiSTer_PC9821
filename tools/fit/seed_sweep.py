@@ -235,6 +235,19 @@ def do_seed(root: Path, seed: int, profile_argv: list[str], expected: str, retri
             host_slots.release(slot, token)
 
 
+REPEATABLE_ERRORS = {"170012": "DOES NOT FIT", "332000": "has an SDC ERROR"}
+
+
+def repeatable_error(log_path: Path) -> str | None:
+    """What went wrong when the same seed must give the same error again, so that a retry is wasted."""
+    if log_path.exists():
+        text = log_path.read_text(errors="replace")
+        for code, what in REPEATABLE_ERRORS.items():
+            if f"Error ({code})" in text:
+                return f"{what} (error {code})"
+    return None
+
+
 def _fit_seed(sd: Path, seed: int, profile_argv: list[str], expected: str,
               retries: int, identity: str) -> None:
     tree = sd / "tree"
@@ -247,6 +260,9 @@ def _fit_seed(sd: Path, seed: int, profile_argv: list[str], expected: str,
         log(f"[seed {seed:03d}] fit attempt {attempt}")
         if fit_once(tree, seed, profile_argv, expected):
             verdict = "passed"
+            break
+        if (why := repeatable_error(tree / "build.log")) is not None:
+            log(f"[seed {seed:03d}] fit attempt {attempt} {why}, no retry")
             break
         log(f"[seed {seed:03d}] fit attempt {attempt} FAILED (the Quartus flake is expected ~30% of the time)")
         if (tree / "build.log").exists() and attempt <= retries:

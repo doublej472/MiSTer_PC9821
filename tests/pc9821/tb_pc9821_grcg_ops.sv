@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_GRCG_OPS: a DIFFERENTIAL conformance suite for the GRCG. The REAL pc9821_grcg (through the REAL pc9821_gvram client against a byte-enable block-RAM backend) and the behavioural REFERENCE model tests/pc9821/pc9821_grcg_ref.sv - a function-for-function transcription of NP2kai's io/crtc.c register file, vram/vram.h's operating-mode decode, i386c/cpumem.c's vacctbl dispatch and mem/memvram.c's VRAM/RMW/TDW/TCR memory functions - are driven through the same matrix of mode/tile registers and CPU accesses and must agree BYTE FOR BYTE on every resulting plane byte and on every read datum. The matrix covers the plain plane-window read/write (all four windows, both access pages, every byte-enable set), the TDW tile write (all 16 active-low plane-enable masks, all 16 colours, the CPU datum ignored), the RMW merge (old & ~data) | (tile & data) over a seeded destination with data in {00, FF, mixed} so the read-skip and partial-byte paths are both taken, the four tile bytes in B,R,G,E order with the pointer's wrap and the 0x7C re-arm, the 0xA6 access page's separation, the low-15-bit address fold through every window, an exhaustive byte-enable x plane-mask x datum sweep, and a randomised 2400-case sweep. The WRITE path agrees with NP2kai on every one of those cases. The READ path now agrees too when the GRCG is armed for TDW: NP2kai's vacctbl sends a read with 0x7C = 0x80 to memtcr (the tile-compare read, window-independent, ~(OR of the enabled planes' (byte ^ tile))), and TH01 issues exactly that shape (grcg_setcolor_tcr -> mode 0x80, then grcg_chunk = VRAM_CHUNK(B,...) reads in th01/op_01.cpp:47 and th01/main/boss/b20m.cpp:1210); section 9 runs 80 TCR byte/word/DWORD/window cases through run_rd_tcr and asserts them BYTE-EXACT against the reference's tcr_read. Section xe10_tcr replays the Xe10's own compare rows (docs/probes/XAUTO2-XE10-GDCM.TXT:39-46, XE10L /GDCM: planes B,R,G = F0,CC,AA, E operand 00, tiles F1,CE,AE,9E, plane 0 read as byte, word and dword) and asserts the captured bytes, not the reference's: m=80 60, 81 61, 85 61, 8E FE, B0 60, 30 F0 (a plain read), and m=F0 60 - the machine compares under bits 7:6 = 11 with bits 5:4 set, where NP2kai's vacctbl sends 0xC0 reads to the plain path (the bench keeps NP2kai's plain read for 0xC0 itself, which no capture has; FAIL-FIRST: the pre-change tcr_gate = mode[7] & ~mode[6] reads F0 at m=F0, the core's own run docs/probes/core/XAUTO2-CORE-GDCM-rc-ccfd6d047-s1.TXT:45). It also records that the 0x7C register read-back is not this module's: the video device answers open bus 0xFF (probe2 /RDBACK wrote 0x5A and read FF anyway, docs/probes/RDBACK.TXT:152; pinned in tb_pc9821_readback_gdc and tb_pc9821_gdc_text_regs), where NP2kai's crtc_i7c returns the live modereg.
+// TB_PC9821_GRCG_OPS: a DIFFERENTIAL conformance suite for the GRCG. The REAL pc9821_grcg (through the REAL pc9821_gvram client against a byte-enable block-RAM backend) and the behavioural REFERENCE model tests/pc9821/pc9821_grcg_ref.sv - a function-for-function transcription of NP2kai's io/crtc.c register file, vram/vram.h's operating-mode decode, i386c/cpumem.c's vacctbl dispatch and mem/memvram.c's VRAM/RMW/TDW/TCR memory functions - are driven through the same matrix of mode/tile registers and CPU accesses and must agree BYTE FOR BYTE on every resulting plane byte and on every read datum. The matrix covers the plain plane-window read/write (all four windows, both access pages, every byte-enable set), the TDW tile write (all 16 active-low plane-enable masks, all 16 colours, the CPU datum ignored), the RMW merge (old & ~data) | (tile & data) over a seeded destination with data in {00, FF, mixed} so the read-skip and partial-byte paths are both taken, the four tile bytes in B,R,G,E order with the pointer's wrap and the 0x7C re-arm, the 0xA6 access page's separation, the low-15-bit address fold through every window, an exhaustive byte-enable x plane-mask x datum sweep, and a randomised 2400-case sweep. The WRITE path agrees with NP2kai on every one of those cases. The READ path now agrees too when the GRCG is armed for TDW: NP2kai's vacctbl sends a read with 0x7C = 0x80 to memtcr (the tile-compare read, window-independent, ~(OR of the enabled planes' (byte ^ tile))), and TH01 issues exactly that shape (grcg_setcolor_tcr -> mode 0x80, then grcg_chunk = VRAM_CHUNK(B,...) reads in th01/op_01.cpp:47 and th01/main/boss/b20m.cpp:1210); section 9 runs 80 TCR byte/word/DWORD/window cases through run_rd_tcr and asserts them BYTE-EXACT against the reference's tcr_read. Section xe10_tcr replays the Xe10's own compare rows (docs/probes/XAUTO2-XE10-GDCM.TXT:39-46, XE10L /GDCM: planes B,R,G = F0,CC,AA, E operand 00, tiles F1,CE,AE,9E, plane 0 read as byte, word and dword) and asserts the captured bytes, not the reference's: m=80 60, 81 61, 85 61, 8E FE, B0 60, 30 F0 (a plain read), and m=F0 60, and from docs/probes/KIT13-XE10-GDCMH.TXT:49-57 C0 60, C1 61, CE FE, D0 60, E0 60, 40 F0 (plain), 8D FD, 8B FB, 87 61 - the machine compares whenever bit 7 is set, where NP2kai's vacctbl sends 0xC0 reads to the plain path, so every read with bit 7 set is checked against the reference's memtcr (FAIL-FIRST: the gate mode[7] & (~mode[6] | mode[5] | mode[4]) read F0 at C0, C1 and CE; earlier, the pre-change tcr_gate = mode[7] & ~mode[6] reads F0 at m=F0, the core's own run docs/probes/core/XAUTO2-CORE-GDCM-rc-ccfd6d047-s1.TXT:45). It also records that the 0x7C register read-back is not this module's: the video device answers open bus 0xFF (probe2 /RDBACK wrote 0x5A and read FF anyway, docs/probes/RDBACK.TXT:152; pinned in tb_pc9821_readback_gdc and tb_pc9821_gdc_text_regs), where NP2kai's crtc_i7c returns the live modereg.
 // TB_PC9821_GRCG_OPS: a DIFFERENTIAL conformance suite for the GRCG. The REAL pc9821_grcg (through the REAL pc9821_gvram client against a byte-enable block-RAM backend) and the behavioural REFERENCE model tests/pc9821/pc9821_grcg_ref.sv - a function-for-function transcription of NP2kai's io/crtc.c register file, vram/vram.h's operating-mode decode, i386c/cpumem.c's vacctbl dispatch and mem/memvram.c's VRAM/RMW/TDW/TCR memory functions - are driven through the same matrix of mode/tile registers and CPU accesses and must agree BYTE FOR BYTE on every resulting plane byte and on every read datum. The matrix covers the plain plane-window read/write (all four windows, both access pages, every byte-enable set), the TDW tile write (all 16 active-low plane-enable masks, all 16 colours, the CPU datum ignored), the RMW merge (old & ~data) | (tile & data) over a seeded destination with data in {00, FF, mixed} so the read-skip and partial-byte paths are both taken, the four tile bytes in B,R,G,E order with the pointer's wrap and the 0x7C re-arm, the 0xA6 access page's separation, the low-15-bit address fold through every window, an exhaustive byte-enable x plane-mask x datum sweep, and a randomised 2400-case sweep. The WRITE path agrees with NP2kai on every one of those cases. The READ path now agrees too when the GRCG is armed for TDW: NP2kai's vacctbl sends a read with 0x7C = 0x80 to memtcr (the tile-compare read, window-independent, ~(OR of the enabled planes' (byte ^ tile))), and TH01 issues exactly that shape (grcg_setcolor_tcr -> mode 0x80, then grcg_chunk = VRAM_CHUNK(B,...) reads in th01/op_01.cpp:47 and th01/main/boss/b20m.cpp:1210); section 9 runs 80 TCR byte/word/DWORD/window cases through run_rd_tcr and asserts them BYTE-EXACT against the reference's tcr_read. It also records that the 0x7C register read-back is not this module's (the video device answers 0xFF, NP2kai's crtc_i7c returns modereg, and the core follows the machine's measured open bus).
 
 `default_nettype none
@@ -204,14 +204,16 @@ module tb_pc9821_grcg_ops;
     end
   endtask
 
-  // A read, compared datum for datum against NP2kai's own read function.
+  // A read, compared datum for datum against NP2kai's own read function; with 0x7C bit 7 set, against its memtcr,
+  // since the Xe10 compares whenever bit 7 is set (docs/probes/KIT13-XE10-GDCMH.TXT:49 `X GDCM TCR m=C0 b=60`).
   task automatic run_rd(input [8*40-1:0] tag, input pg, input [1:0] plane,
                         input [14:0] off, input [3:0] be);
     reg [31:0] dd, dr;
     begin
       cases = cases + 1;
       access_op(pg, plane, off, 32'd0, be, 1'b0, dd);
-      gold.op(pg, plane, off, 32'd0, be, 1'b0, dr);
+      if (gold.r_mode[7]) gold.tcr_read(pg, plane, off, be, dr);
+      else gold.op(pg, plane, off, 32'd0, be, 1'b0, dr);
       if (dd !== dr) begin
         $display("MISMATCH case %0d (%0s) read pg%0d pl%0d off %04x be %x: DUT %08x NP2kai %08x",
                  cases, tag, pg, plane, off, be, dd, dr);
@@ -430,8 +432,8 @@ module tb_pc9821_grcg_ops;
     // word and dword at 0xA8000.
     begin : xe10_tcr
       integer xi;
-      reg [7:0] xm [0:6];
-      reg [7:0] xb [0:6];
+      reg [7:0] xm [0:15];
+      reg [7:0] xb [0:15];
       reg [31:0] xd;
       xm[0] = 8'h80; xb[0] = 8'h60;
       xm[1] = 8'h81; xb[1] = 8'h61;
@@ -440,9 +442,19 @@ module tb_pc9821_grcg_ops;
       xm[4] = 8'hB0; xb[4] = 8'h60;
       xm[5] = 8'hF0; xb[5] = 8'h60;
       xm[6] = 8'h30; xb[6] = 8'hF0;
+      // docs/probes/KIT13-XE10-GDCMH.TXT:49-57, the same planes and tiles (:41): bit 7 alone gates the compare.
+      xm[7]  = 8'hC0; xb[7]  = 8'h60;
+      xm[8]  = 8'hC1; xb[8]  = 8'h61;
+      xm[9]  = 8'hCE; xb[9]  = 8'hFE;
+      xm[10] = 8'hD0; xb[10] = 8'h60;
+      xm[11] = 8'hE0; xb[11] = 8'h60;
+      xm[12] = 8'h40; xb[12] = 8'hF0;
+      xm[13] = 8'h8D; xb[13] = 8'hFD;
+      xm[14] = 8'h8B; xb[14] = 8'hFB;
+      xm[15] = 8'h87; xb[15] = 8'h61;
       take_win(off);
       seed_win(off, 8'hF0, 8'hCC, 8'hAA, 8'h00);
-      for (xi = 0; xi < 7; xi = xi + 1) begin
+      for (xi = 0; xi < 16; xi = xi + 1) begin
         set_mode(xm[xi]);
         put_tiles(8'hF1, 8'hCE, 8'hAE, 8'h9E);
         cases = cases + 1;

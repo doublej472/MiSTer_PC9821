@@ -114,7 +114,9 @@ module pc9821_egc_ref;
   task automatic set_mask(input [15:0] v);
     begin if ((r_fgbg & 16'h6000) == 16'h0000) r_mask = v; end
   endtask
-  // 0x4AC/0x4AE: egcshift() then srcmask = 0xffff (io/egc.c:91-113).
+  // 0x4AC/0x4AE: egcshift() then srcmask = 0xffff (io/egc.c:91-113). The Xe10 re-arms on 0x4AE only
+// mid-run (docs/probes/KIT15-XE10-SHRA2.TXT:47 `cfg=W4AC c16=1 p0=00014127856BC9AF`); the one caller writes sft
+// and leng between runs, where the two rules agree.
   task automatic set_sft(input [15:0] v);
     begin r_sft = v; egcshift(); srcmask = 16'hFFFF; end
   endtask
@@ -609,12 +611,13 @@ module pc9821_egc_ref;
         16'h1000: begin
           if ((r_fgbg & 16'h6000) == 16'h2000) begin
             for (integer p = 0; p < 4; p = p + 1) dqw[p] = bgc[p];
-          end else if ((r_fgbg & 16'h6000) == 16'h4000) begin
+          end else if ((r_fgbg & 16'h4000) == 16'h4000) begin   // 0x6000 too, machine over NP2kai: KIT15-XE10-BS11.TXT:45
             for (integer p = 0; p < 4; p = p + 1) dqw[p] = fgc[p];
           end else begin
             feed_byte_cpu(ext, value);
             mask2 = mask2 & srcmask;
-            for (integer p = 0; p < 4; p = p + 1) dqw[p] = sft_q[p];
+            // 0x0000 stores the pattern, machine over NP2kai: KIT14-XE10-PWD.TXT:29-30 (PWD, PWD0)
+            for (integer p = 0; p < 4; p = p + 1) dqw[p] = patreg[p];
           end
         end
         default: begin

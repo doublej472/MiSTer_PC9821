@@ -8,8 +8,8 @@
  * Main RAM rows are reported only (the policy prices no main-RAM latency). CHASE64 walks the
  * stride-64 chain built before run_list over the buffer's first 64 KiB, 1024 lines against the
  * L1's 512; in v1 binaries it runs after STOSD4K and STOSD256K have zeroed that chain, so each
- * load reads fs:[0] (an L1 hit: docs/probes/XE10T-XE10.TXT:51, about 27 ns net), and HV2 runs
- * it before them. STOSD256K writes 4 x 64 KiB: HV2 skips it on the 128 KiB fallback buffer.
+ * load reads fs:[0] (an L1 hit), and HV2 runs it before them: 321.1 ns a load on the Xe10
+ * (docs/probes/KIT13-XE10-KCPU.TXT:71 `R CPU CHASE64 unit=load`, decoded by xe10t_decode.py). STOSD256K writes 4 x 64 KiB: HV2 skips it on the 128 KiB fallback buffer.
  * INT n uses vector 0xF5, hooked to an IRET for this section and restored (RESTORE line).
  */
 TPL c_nil,      ""

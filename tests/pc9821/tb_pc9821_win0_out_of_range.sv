@@ -50,7 +50,7 @@ module tb_pc9821_win0_out_of_range;
   wire [7:0] tram_din;
   wire tram_we;
   reg [7:0] tram_dout = 0;
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire cg_win_rd;
   reg [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;

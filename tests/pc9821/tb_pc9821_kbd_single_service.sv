@@ -7,7 +7,7 @@
 module tb_pc9821_kbd_single_service;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -19,7 +19,7 @@ module tb_pc9821_kbd_single_service;
   localparam integer TICK_CYCLES = 50_000_000 / 1280;
 
   // ==== DUT ====
-  pc9821_kbd dut (
+  pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk(clk),
       .rst_n(rst_n),
       .cs(cs),
@@ -145,7 +145,7 @@ module tb_pc9821_kbd_single_service;
     write_port(1'b1, 8'h05);
 
     edges = 0;
-    while (dut.xfer_div !== (TICK_CYCLES - 100)) @(posedge clk);
+    while (dut.xfer_gap || (dut.xfer_div - dut.XFER_START + 1 !== TICK_CYCLES - 100)) @(posedge clk);
     send_key(1'b1, 1'b0, 8'h1C);
     wait_request();
     if (edges != 1) fail("the delivery did not make exactly one request");

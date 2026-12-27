@@ -25,7 +25,7 @@ module tb_pc9821_gdc_text_regs;
   reg [15:0] font_ld_data = 0;
   reg font_ld_we = 0;
 
-  reg [4:0] cg_win_byte_sel = 0;
+  reg [5:0] cg_win_byte_sel = 0;
   reg cg_win_rd = 0;
   wire [7:0] cg_win_dout;
   reg [7:0] cg_win_din = 0;
@@ -37,7 +37,6 @@ module tb_pc9821_gdc_text_regs;
   reg [31:0] font_word_data = 0;
 
   reg cg_record_restore = 0;
-  reg [3:0] bios_set = 4'd0;
   wire vsync_active, vsync_irq;
   wire        vsync_edge;
   reg vsync_irq_arm = 0;
@@ -514,6 +513,27 @@ module tb_pc9821_gdc_text_regs;
     write_io(8'h7A, 8'hFF);
     read_io(8'h7A, value);
     check("crtc_sdr_five_bits", {8'h00, value}, 16'h001f);
+
+    // RESET (MAME upd7220.cpp:1214-1262): 00 and 01 blank, 09 does not; SYNC bytes may follow. EAD is kept, as the
+    // graphics GDC's uPD7220 keeps it on the Xe10 (docs/probes/KIT14-XE10-GRST.TXT `R09_IDLE csrr0=2341F00FF0
+    // csrr=24 41 F0 1F E0`; no capture resets the text GDC, which is the same part).
+    for (f = 0; f < 3; f = f + 1) begin
+      write_io(8'h62, 8'h0D);
+      set_csrw(16'h0123);
+      write_io(8'h62, (f == 0) ? 8'h00 : (f == 1) ? 8'h01 : 8'h09);
+      @(negedge clk_sys);
+      check("reset_display", {15'd0, dut.u_crtc.gdc_start}, (f == 2) ? 16'h0001 : 16'h0000);
+      for (int k = 0; k < 8; k = k + 1) write_io(8'h60, 8'h30 + 8'(k) + 8'(f << 4));
+      write_io(8'h60, 8'hEE);
+      @(negedge clk_sys);
+      check("reset_sync_first", {8'h00, dut.u_crtc.sync_live[0]}, 16'h0030 + 16'(f << 4));
+      check("reset_sync_last",  {8'h00, dut.u_crtc.sync_live[7]}, 16'h0037 + 16'(f << 4));
+      write_io(8'h62, 8'hE0);
+      @(negedge clk_sys); io_addr = 8'h62; io_rd = 1;
+      @(negedge clk_sys); io_rd = 0; #1 check("reset_ead_lo", {8'h00, io_dout}, 16'h0023);
+      @(negedge clk_sys); io_rd = 1;
+      @(negedge clk_sys); io_rd = 0; #1 check("reset_ead_hi", {8'h00, io_dout}, 16'h0001);
+    end
 
     f = 0;
 

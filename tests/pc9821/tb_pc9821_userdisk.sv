@@ -202,7 +202,7 @@ module tb_pc9821_userdisk;
   end
   reg       ext_mem0_ready_r = 1'b1;
   reg [7:0] lat_cnt = 8'd0;
-  // A read is answered one beat per word, burstcount beats, as src/memory/sdram.v:7 (`Read latency is T_RCD + CAS + 2*burst_cnt - 1`) and src/memory/sdram.v:1189 `IDLE: if (~nce) begin` do.
+  // A read is answered one beat per word, burstcount beats, as src/memory/sdram.v:1144 `cycle >= (rd_cas0 + CAS + 2)` and src/memory/sdram.v:918 `IDLE: if (~nce) begin` do.
   reg [7:0]  rd_left = 8'd0;
   reg [31:0] rd_addr = 32'd0;
   assign ext_mem0_ready = ext_mem0_ready_r && (rd_left == 8'd0);
@@ -237,7 +237,6 @@ module tb_pc9821_userdisk;
     void'($value$plusargs("RAM_SIZE=%d", ram_size_arg));
     ram_size = ram_size_arg[2:0];
   end
-  reg [3:0] bios_set = 4'd0;
   reg kbd_mon = 1'b0;
   initial kbd_mon = $test$plusargs("KBD_MON");
   always @(posedge clk_sys)
@@ -251,7 +250,6 @@ module tb_pc9821_userdisk;
         (dut.u_cg.cg_wr_addr[12:5] == 8'h80 || dut.u_cg.cg_wr_addr[12:5] == 8'hE1))
       $display("KEYCELL WR st=%04x d=%02x cyc=%0d", dut.u_cg.cg_wr_addr,
                dut.u_cg.cg_wr_data, tb_cycle);
-  initial if ($test$plusargs("BIOS_MODEL_XE")) bios_set = 4'd1;
   // GDC clock strap: BIOS.ROM@0xFD93C copies port 0x31 bit 7 to 0x54D bit 5, BIOS.ROM@0xF65AF-0xF65DF derives bit 2;
   // TH01 builds its SCROLL im bit from it (rec98 th01/hardware/scrollup.cpp:22-27), TH03 refuses to run on it (th03/op_01.cpp:836-847).
   reg gdc_5mhz = 1'b0;
@@ -580,7 +578,7 @@ module tb_pc9821_userdisk;
 `endif
 
   pc9821_system #(
-      .SYS_FREQ(TB_FREQ), .DCACHE_SET_BITS(TB_CBITS), .ICACHE_SET_BITS(TB_CBITS),
+      .SYS_CLOCK_HZ(TB_FREQ), .DCACHE_SET_BITS(TB_CBITS), .ICACHE_SET_BITS(TB_CBITS),
       .ENABLE_X87(1'b0),
       .CDROM_EN(TB_CDROM), .CDROM_AUDIO_EN(TB_CDROM), .CDROM_LOG_EN(TB_CDROM),
       .SDRAM_PHASE_DYN(TB_SDPH)
@@ -628,7 +626,6 @@ module tb_pc9821_userdisk;
       .cdda_flush(cdda_flush), .cdda_wr(cdda_wr), .cdda_data(),
       .ps2_key(ps2_key), .ps2_mouse(ps2_mouse), .ram_size(ram_size),
       .ram_size_max(ram_size),
-      .bios_set(bios_set),
       .ide_bank1_hdd(ide_bank1_hdd_osd || !TB_CDROM),
       .gdc_clock_5m(gdc_5mhz), 
       .cfg_fdd_mode(fdd_mode),
@@ -2403,7 +2400,7 @@ module tb_pc9821_userdisk;
       rom_call_cycle <= tb_cycle;
       $display("ROM CALL at pc=%08x cyc=%0d window=%0s d8=%02x top_bank=%0d",
                pc_now, tb_cycle, dut.iobus.rom_gate_ide ? "open" : "CLOSED",
-               dut.iobus.pci_d8_select, dut.iobus.top_bank);
+               (dut.iobus.scratch_dirty[11] ? dut.iobus.iobus_mem[10'h08B] : 8'hFC), dut.iobus.top_bank);
     end
   end
 
@@ -2739,13 +2736,13 @@ module tb_pc9821_userdisk;
   reg [7:0] d8sel_d = 0;
   always @(posedge clk_sys) begin
     rom_gate_d <= dut.iobus.rom_gate_ide;
-    d8sel_d    <= dut.iobus.pci_d8_select;
+    d8sel_d    <= (dut.iobus.scratch_dirty[11] ? dut.iobus.iobus_mem[10'h08B] : 8'hFC);
     if (dut.iobus.rom_gate_ide != rom_gate_d)
       $display("ROM GATE (0x53D bit 4) -> %0d at cs:eip=%04x:%08x",
                dut.iobus.rom_gate_ide, cpu_cs, cpu_eip);
-    if (dut.iobus.pci_d8_select != d8sel_d)
+    if ((dut.iobus.scratch_dirty[11] ? dut.iobus.iobus_mem[10'h08B] : 8'hFC) != d8sel_d)
       $display("D8 SELECT (0x63C) -> %02x at cs:eip=%04x:%08x",
-               dut.iobus.pci_d8_select, cpu_cs, cpu_eip);
+               (dut.iobus.scratch_dirty[11] ? dut.iobus.iobus_mem[10'h08B] : 8'hFC), cpu_cs, cpu_eip);
   end
 
   reg shadow_seen = 0;
@@ -2761,7 +2758,7 @@ module tb_pc9821_userdisk;
     if (!copy_pc_seen && pc_now == 32'h000FC215) begin
       copy_pc_seen <= 1;
       $display("ITF REACHED THE COPY at 0xFC215 gate=%0d d8sel=%02x",
-               dut.iobus.rom_gate_ide, dut.iobus.pci_d8_select);
+               dut.iobus.rom_gate_ide, (dut.iobus.scratch_dirty[11] ? dut.iobus.iobus_mem[10'h08B] : 8'hFC));
     end
   end
 
@@ -3079,9 +3076,9 @@ module tb_pc9821_userdisk;
       $display("  SDIP as stored (bank A idx0..11, then bank B idx0..11):");
       // The read returns the stored byte verbatim: docs/probes/RDBACK.TXT:162 reads back the even-parity 0x0C it wrote.
       for (k = 0; k < 12; k = k + 1)
-        $display("    A%02d stored=%02x", k, dut.iobus.sdip[k]);
+        $display("    A%02d stored=%02x", k, dut.iobus.iobus_mem[k]);
       for (k = 0; k < 12; k = k + 1)
-        $display("    B%02d stored=%02x", k, dut.iobus.sdip[12+k]);
+        $display("    B%02d stored=%02x", k, dut.iobus.iobus_mem[12+k]);
       $display("  ctrl=0x%02x bank=%0d writable=%0d", dut.iobus.sdip_ctrl,
                dut.iobus.sdip_ctrl[6], dut.iobus.sdip_writable);
       $display("  ITF shadow at 0x98000 (its own copy of the option ROM):");
@@ -3399,7 +3396,7 @@ module tb_pc9821_userdisk;
                  dut.memory.u_gvram_arb.grcg_expand_gate, dut.memory.u_gvram_arb.c_cl_valid,
                  dut.memory.u_gvram_arb.cc_write, dut.memory.u_gvram_arb.cc_addr,
                  dut.memory.u_gvram_arb.win_plane, dut.memory.u_gvram_arb.win_offset,
-                 dut.memory.u_gvram_arb.cc_lane_be);
+                 dut.memory.u_gvram_arb.lane_live);
         $fatal(1, "TB_PC9821_USERDISK: FAIL (a memory access at %08x was never ready: the responder for that route is wedged and the CPU cannot make progress)",
                dut.memory.cpu_addr);
       end
@@ -3469,7 +3466,7 @@ module tb_pc9821_userdisk;
                dut.iobus.device_io_wr);
       $display("GATE ide_en=%b rom_ide=%b d8=%02x top_bank=%x",
                dut.iobus.ide_rom_enable, dut.iobus.rom_gate_ide,
-               dut.iobus.pci_d8_select, dut.iobus.top_bank);
+               (dut.iobus.scratch_dirty[11] ? dut.iobus.iobus_mem[10'h08B] : 8'hFC), dut.iobus.top_bank);
       // 0xF8E90 candidate-drive byte: pack BIOS-top slot BANK7@0x0E90 before any gated store, then the top-window shadow.
       $display("DRIVEBYTE pack[02020E90]=%02x shadow[02158E90]=%02x (shadow is authoritative once gated)",
                ram_byte(sdram_pack_lo + 32'h0002_0000 + 32'h0E90),

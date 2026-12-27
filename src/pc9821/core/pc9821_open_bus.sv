@@ -61,6 +61,12 @@ module pc9821_open_bus (
     end
   end
 
+  // synthesis translate_off
+  always @(posedge clk)
+    if (!reset && cpu_valid && cpu_write && cpu_line_read)
+      $fatal(1, "pc9821_open_bus: a line read presented as a write");
+  // synthesis translate_on
+
 endmodule
 
 `default_nettype wire

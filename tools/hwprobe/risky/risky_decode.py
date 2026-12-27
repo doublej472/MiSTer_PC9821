@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""risky_decode.py - tabulate a RISKY capture (tools/hwprobe/risky/risky.s; todo/capture-pending/port-043f-readback.md, todo/capture-pending/port-989x-latch.md, todo/capture-pending/port-0461-window.md, todo/reverification/port-043b-bit3.md).
+"""risky_decode.py - tabulate a RISKY capture (tools/hwprobe/risky/risky.s; todo/capture-pending/port-043f-readback.md, todo/capture-pending/port-989x-latch.md, todo/capture-pending/port-0461-window.md, todo/capture-pending/port-043b-bit3.md).
 
     risky_decode.py CAPTURE.TXT [CAPTURE2.TXT ...]   each capture decoded in turn
     risky_decode.py --selftest
@@ -20,7 +20,7 @@ Per item:
                  reads FFFF where memory does not), and the marker written through the window
                  (landed in the cell or not). Page 08/09's direct words are the window's own
                  addresses: SELF-REFERENTIAL.
-  43B (todo/reverification/port-043b-bit3.md)  per write: the read-back and every address's dword,
+  43B (todo/capture-pending/port-043b-bit3.md)  per write: the read-back and every address's dword,
                  with the change against the as-found row marked.
 Exit 0 when every item block present ends with its END line, 1 otherwise.
 """

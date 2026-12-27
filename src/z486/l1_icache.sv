@@ -21,6 +21,7 @@ module l1_icache #(
     output        cpu_ready,
     output        cpu_resp_valid,
     output        cpu_resp_uncached, // the responding line was read but not installed
+    output        cpu_resp_no_alloc, // ... because the request was in a no-allocate window
 
     // Memory side.
     output [31:0] mem_addr,
@@ -106,6 +107,7 @@ reg [2:0] rd_plru_r;
 
 reg [31:4] req_line_r;
 reg        req_uncacheable_r;
+reg        req_no_alloc_r;         // the request's memory-map class is NO_ALLOC
 reg        req_no_fill_r;          // CR0.CD / PCD: the miss is not installed
 reg        req_snoop_conflict_r;   // the request's tag read raced a snoop's tag clear
 wire [TAG_BITS-1:0] req_tag_r = req_line_r[TAG_MSB:TAG_LSB];
@@ -235,6 +237,8 @@ wire [127:0] fill_line_next = patch_line_word(fill_line, fill_count, mem_dout);
 assign cpu_line = lookup_read_hit_now ? lookup_way_line : fill_line;
 assign cpu_resp_valid = lookup_read_hit_now || resp_valid_r;
 assign cpu_resp_uncached = (state != S_LOOKUP) && fill_uncached_r;
+// A NO_ALLOC request never hits, so its response is always a fill's.
+assign cpu_resp_no_alloc = req_no_alloc_r;
 
 wire snoop_capture = invalidate_valid || patch_valid;
 wire [SET_BITS-1:0] snoop_capture_set = invalidate_valid ?
@@ -373,6 +377,7 @@ always_ff @(posedge clk) begin
         init_set <= {SET_BITS{1'b0}};
         req_line_r <= 28'd0;
         req_snoop_conflict_r <= 1'b0;
+        req_no_alloc_r <= 1'b0;
         ready_r <= 1'b0;
         resp_valid_r <= 1'b0;
         mem_valid_r <= 1'b0;
@@ -416,6 +421,7 @@ always_ff @(posedge clk) begin
                     ready_r <= 1'b0;
                     req_line_r <= cpu_addr[31:4];
                     req_uncacheable_r <= cpu_uncacheable;
+                    req_no_alloc_r <= cpu_no_alloc;
                     req_no_fill_r <= cpu_no_fill;
                     // A matching snoop clears its tag on this edge, while this
                     // request reads the old one.

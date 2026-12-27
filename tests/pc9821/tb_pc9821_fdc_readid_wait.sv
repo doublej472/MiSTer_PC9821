@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// A READ ID that finds its header answers only once the ID field has passed the head, as the uPD765A reads it off the spinning medium (MAME src/devices/machine/upd765.cpp read_id_continue, the result only at COMMAND_DONE): back-to-back READ IDs complete one sector period of the track apart - REV / sectors at 360 rpm on the 1 MB interface and at 300 rpm once port 0x04BE selects it, within the Xe10's measured 0.92 of the nominal period (docs/probes/XE10T-XE10-FDC.TXT `c2c_art=5908/5917/9842` on an 8-sector track) and the full period between neighbouring headers, while the gap across the index (R = last to R = 1), which the machine stretches to 1.54 periods (XE10T-XE10-FDC.TXT:40 `READID i=5 art=9842 ... r=01`), is held only to that lower bound and printed WAIVED - no answer ever comes within the 160 us an MFM ID field takes to read, the MSR shows CB alone (no RQM, no DIO) while the field is searched, and the seven-byte answer {hd<<2|us, 0, 0, C, H, R, N} still carries the track register and the header's R/N, so a driver that sets its "interrupt expected" bit after the last command byte (Windows 95 HSFLOP.PDR's media check, obj3 0x3015E8 `mov al,0x4a` .. 0x3015FD `or byte [0x100980],0x2`) cannot lose the interrupt to an instant answer.
+// A READ ID that finds its header answers only once the ID field has passed the head, as the uPD765A reads it off the spinning medium (MAME src/devices/machine/upd765.cpp read_id_continue, the result only at COMMAND_DONE): back-to-back READ IDs complete one sector period of the track apart - REV / sectors at 360 rpm on the 1 MB interface and at 300 rpm once port 0x04BE selects it, the Xe10's periods between neighbouring headers within 1 % and its index crossing (R = last to R = 1) within 3 % (docs/probes/XE10FD-XE10-F2A.TXT `RIDRUN`, 8 x 1024: 5917 and 9816 ARTIC ticks of a 51200-tick turn; -F2B.TXT `RIDRUN`, 26 x 256: 1832 and 5434), and at 300 rpm, which no capture measures, neighbours within [0.85, 1.05] of REV / sectors and the crossing no shorter (printed UNMEASURED) - no answer ever comes within the 160 us an MFM ID field takes to read, the MSR shows CB alone (no RQM, no DIO) while the field is searched, and the seven-byte answer {hd<<2|us, 0, 0, C, H, R, N} still carries the track register and the header's R/N, so a driver that sets its "interrupt expected" bit after the last command byte (Windows 95 HSFLOP.PDR's media check, obj3 0x3015E8 `mov al,0x4a` .. 0x3015FD `or byte [0x100980],0x2`) cannot lose the interrupt to an instant answer.
 // EXPECTED VALUES. The chip: READ ID reads "the first ID field it can find" (NEC uPD765A data
 // sheet), MAME upd765.cpp read_id_continue (SEARCH_ADDRESS_MARK_HEADER, then COMMAND_DONE) and
 // msr_r (PHASE_EXEC: CB, RQM only for a data byte). The machine: twenty back-to-back READ IDs on
@@ -40,7 +40,7 @@ module tb_pc9821_fdc_readid_wait;
   reg  [7:0] sim_hr = 8'h00;
   reg  [7:0] sim_hs = 8'd8;
 
-  pc9821_fdc #(.SYS_CLOCK_HZ(HZ)) dut (
+  pc9821_fdc #(.SYS_CLOCK_HZ(HZ)) /* time-scaled instance */ dut (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(strap_2hd),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
@@ -168,27 +168,40 @@ module tb_pc9821_fdc_readid_wait;
     end
   endtask
 
-  // [0.85, 1.05] x rev / spt (the Xe10 reads 0.92 of the nominal period between neighbouring
-  // headers, docs/probes/XE10T-XE10-FDC.TXT:41-47 art=5908..5925 against 6400 ticks per sector).
-  // Across the index the machine takes 1.54 periods (:40, :48 art=9842/9835); the model spaces
-  // that gap as the others, so it is held only to the lower bound and printed WAIVED.
-  integer per, lo, hi, cyc, last_done, c2c;
+  // The Xe10's READ ID runs, in ARTIC ticks of a 51200-tick turn at 360 rpm: 8 x 1024, neighbours 5913-5922 and
+  // 9814-9818 across the index (docs/probes/XE10FD-XE10-F2A.TXT `RIDRUN`); 26 x 256, neighbours 1827-1835 and
+  // 5434-5435 (-F2B.TXT `RIDRUN`). Neighbours are held to 1 % of 5917 and 1832, the index crossing to 3 % of 9816 and
+  // 5434 (the core keeps one gap for both formats). 300 rpm is not measured: there the neighbours are held to
+  // [0.85, 1.05] x rev / spt and the crossing to at least that, printed UNMEASURED.
+  integer per, lo, hi, glo, ghi, cyc, last_done, c2c;
   always @(posedge clk) cyc <= reset ? 0 : cyc + 1;
-  task automatic run(input integer rev, input integer spt, input [8*40-1:0] what);
+  task automatic run(input integer rev, input integer spt, input integer per_art, input integer gap_art,
+                     input [8*40-1:0] what);
     begin
-      per = rev / spt;
-      lo  = (per * 85) / 100;
-      hi  = (per * 105) / 100;
+      if (per_art != 0) begin
+        per = (rev * per_art) / 51200;
+        lo  = (per * 99) / 100;
+        hi  = (per * 101) / 100;
+        glo = ((rev * gap_art) / 51200 * 97) / 100;
+        ghi = ((rev * gap_art) / 51200 * 103) / 100;
+      end else begin
+        per = rev / spt;
+        lo  = (per * 85) / 100;
+        hi  = (per * 105) / 100;
+        glo = lo;
+        ghi = rev;
+      end
       recal;
       for (n = 0; n < spt + 2; n = n + 1) begin
         readid(8'(((n % spt) + 1)), what);
         c2c = cyc - last_done;
         last_done = cyc;
         if (n != 0 && ((n % spt) == 0)) begin
-          $display("  WAIVED: %0s #%0d: %0d clocks across the index (%0d.%02d periods; the Xe10: 1.54)",
-                   what, n, c2c, c2c / per, ((c2c % per) * 100) / per);
-          if (c2c < lo) begin
-            $display("  FAIL: %0s #%0d: %0d clocks across the index, under %0d", what, n, c2c, lo);
+          $display("  %0s: %0s #%0d: %0d clocks across the index (%0d.%02d periods), want [%0d, %0d]",
+                   (per_art != 0) ? "checked" : "UNMEASURED", what, n, c2c, c2c / per, ((c2c % per) * 100) / per,
+                   glo, ghi);
+          if (c2c < glo || c2c > ghi) begin
+            $display("  FAIL: %0s #%0d: %0d clocks across the index, outside [%0d, %0d]", what, n, c2c, glo, ghi);
             fails = fails + 1;
           end
         end else if (n != 0 && (c2c < lo || c2c > hi)) begin
@@ -210,14 +223,14 @@ module tb_pc9821_fdc_readid_wait;
     end
 
     sim_hs = 8'd8;
-    run(REV_360, 8, "360 rpm, 8 sectors");
+    run(REV_360, 8, 5917, 9816, "360 rpm, 8 sectors");
 
-    sim_hs = 8'd9;
-    run(REV_360, 9, "360 rpm, 9 sectors");
+    sim_hs = 8'd26;
+    run(REV_360, 26, 1832, 5434, "360 rpm, 26 sectors");
 
     wr8(3'd3, 8'h11);
     sim_hs = 8'd18;
-    run(REV_300, 18, "300 rpm, 18 sectors");
+    run(REV_300, 18, 0, 0, "300 rpm, 18 sectors");
 
     // ==== VERDICT ====
     if (fails != 0) $fatal(1, "TB_PC9821_FDC_READID_WAIT: FAIL (%0d errors)", fails);

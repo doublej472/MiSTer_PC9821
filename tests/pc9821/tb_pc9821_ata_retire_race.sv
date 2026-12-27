@@ -234,6 +234,26 @@ module tb_pc9821_ata_retire_race;
     if (dut.xfer_state !== 3'd0)
       fail("S3: an errored latched read-ahead must abort at the boundary");
 
+    // S4: bank 1 selected (live_if == 0) when a CD-ROM 0x0641 read lands on the same clk as
+    // bank 0's read-ahead block_done: last_word_take must NOT suppress the prefetch latch.
+    reset_drive;
+    read_sectors_lba(8'h03, 8'h70);
+    fire_done(1'b0);
+    repeat (3) @(negedge clk);
+    drain_to_last_word;
+    write_byte(16'h0432, 8'h01);
+    last_word_read_with_done(1'b0, value);
+    @(negedge clk);
+    write_byte(16'h0432, 8'h00);
+    if (dut.prefetch_busy !== 1'b0)
+      fail("S4: bank-1 0x0641 read suppressed bank-0 prefetch retire (prefetch_busy stuck)");
+    if (dut.prefetch_valid !== 1'b1)
+      fail("S4: bank-1 0x0641 read dropped bank-0 prefetch_valid");
+    read_byte(16'h0641, value);
+    @(negedge clk);
+    if (dut.xfer_state !== 3'd3 || dut.sectors_left !== 9'd2)
+      fail("S4: bank-0 last-word read did not swap to the latched read-ahead sector");
+
     // ==== VERDICT ====
     if (errors == 0) begin
       $display("TB_PC9821_ATA_RETIRE_RACE: PASS");

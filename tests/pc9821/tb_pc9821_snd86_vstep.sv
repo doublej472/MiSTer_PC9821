@@ -73,8 +73,8 @@ module tb_pc9821_snd86_vstep;
     end
     if (stb_t) begin
       y[ns] = $itor(out_l);
-      g[ns] = (pass_no == 0) ? $itor(u_dut.pg_q[16+u_dut.GAIN_EASE:u_dut.GAIN_EASE])
-                             : $itor(u_dut.og_q[17+u_dut.GAIN_EASE:u_dut.GAIN_EASE]);
+      g[ns] = (pass_no == 0) ? $itor(u_dut.gb[16+u_dut.GAIN_EASE:u_dut.GAIN_EASE])
+                             : $itor(u_dut.ga[17+u_dut.GAIN_EASE:u_dut.GAIN_EASE]);
       ns = ns + 1;
       if (ns % SEG == 0 && ns < SEG * NSEG) begin
         seg = ns / SEG;

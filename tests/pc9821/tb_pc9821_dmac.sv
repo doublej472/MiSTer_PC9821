@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The uPD71071 register file answering the machine's own captured values (the address and count registers readable, 0x11/0x1B/0x29 reading 0x00, the write-only registers driving 0xFF), the ITF self-test shape surviving a real low/high byte flip-flop, and the engine moving bytes in both directions: a programmed count of N+1, the address walking by the mode's direction, terminal count reported on the last byte, the channel masked at terminal count, and the status bits cleared when the status register is read. S7 pins the clear WIDTH: the 0x11 read clears only the terminal-count nibble stat[3:0] and leaves the request-state nibble stat[7:4] standing, exactly NP2kai's dmac_i11 `dmac.stat &= 0xf0` (io/dmac.c:290-294) (FAIL-FIRST against a full-byte clear that eats the nibble). And 0x29 reads all four channels' bank bounds packed, channel n in bits 2n+1:2n: the Xe10's XE10Z D29 write sequence replayed write for write reads 00 0C 0C 8C 8E 86 86 50 as the machine did (docs/probes/XE10Z-XE10.TXT:205), and a channel-0 write alone reads its bound in bits 1:0 (docs/probes/RDBACK.TXT:157) (FAIL-FIRST against the channel-0-only read, 00 00 00 00 02 02 02 00).
+// The uPD71071 register file answering the machine's own captured values (the address and count registers readable, 0x11 reading the idle request lines as F0 under command 00 and 00 under the BIOS's command 40, whose bit 6 sets the request lines' active-low sense (docs/probes/LNX-XE10-DMAMC2.TXT:342 and :307), 0x1B/0x29 reading 0x00, the write-only registers driving 0xFF), the ITF self-test shape surviving a real low/high byte flip-flop, and the engine moving bytes in both directions: a programmed count of N+1, the address walking by the mode's direction, terminal count reported on the last byte, the channel masked at terminal count, and the status bits cleared when the status register is read. S7 pins the clear WIDTH: the 0x11 read clears only the terminal-count nibble and leaves the request lines in bits 7:4 standing, exactly NP2kai's dmac_i11 `dmac.stat &= 0xf0` (io/dmac.c:290-294) (FAIL-FIRST against a full-byte clear that eats the nibble). And 0x29 reads all four channels' bank bounds packed, channel n in bits 2n+1:2n: the Xe10's XE10Z D29 write sequence replayed write for write reads 00 0C 0C 8C 8E 86 86 50 as the machine did (docs/probes/XE10Z-XE10.TXT:205), and a channel-0 write alone reads its bound in bits 1:0 (docs/probes/RDBACK.TXT:157) (FAIL-FIRST against the channel-0-only read, 00 00 00 00 02 02 02 00).
 
 module tb_pc9821_dmac;
 
@@ -160,7 +160,10 @@ module tb_pc9821_dmac;
       end
     end
 
-    reg_rd(5'd8);  expect8(8'h00, "0x11 status at reset");
+    reg_rd(5'd8);  expect8(8'hF0, "0x11 at reset: command 00 reads the idle request lines as active (docs/probes/LNX-XE10-DMAMC2.TXT:342 `O 0xf0`)");
+    // The BIOS's command, active-low sense: 0x11 then reads 00 (docs/probes/LNX-XE10-DMAMC2.TXT:307 `O 0x00`).
+    reg_wr(5'd8, 8'h40);
+    reg_rd(5'd8);  expect8(8'h00, "0x11 status with command 40");
     reg_rd(5'd13); expect8(8'h00, "0x1B master clear reads 0x00 on the machine");
     reg_rd(5'd20); expect8(8'h00, "0x29 bound reads 0x00 on the machine");
     // Bank port read: RDBACK wrote 0xA5 at 0x21 and read 0x05 on all four (docs/probes/RDBACK.TXT:153-156); NP2kai has no read handler (io/dmac.c:354), qemu returns the whole byte (hw/dma/pc98-dma.c:296-298).
@@ -266,10 +269,12 @@ module tb_pc9821_dmac;
 
     // NP2kai dmac_i11: `dmac.stat &= 0xf0` after the read (io/dmac.c:290-294).
     repeat (2) @(negedge clk);
-    dut.stat = 8'hF5;
-    reg_rd(5'd8); expect8(8'hF5, "S7 0x11 returns all 8 stat bits");
-    reg_rd(5'd8); expect8(8'hF0, "S7 0x11 clears only stat[3:0]");
-    reg_rd(5'd8); expect8(8'hF0, "S7 stat[7:4] survives every read");
+    dut.stat = 4'h5;
+    reg_wr(5'd8, 8'h00);
+    reg_rd(5'd8); expect8(8'hF5, "S7 0x11 returns the request lines and the TC bits");
+    reg_rd(5'd8); expect8(8'hF0, "S7 0x11 clears only the TC bits");
+    reg_rd(5'd8); expect8(8'hF0, "S7 bits 7:4 survive every read");
+    reg_wr(5'd8, 8'h40);
 
     // ==== VERDICT ====
     if (errors != 0) $fatal(1, "%0d DMAC case(s) failed", errors);

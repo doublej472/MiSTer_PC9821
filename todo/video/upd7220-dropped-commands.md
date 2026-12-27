@@ -1,77 +1,46 @@
-# uPD7220 commands the GDCs drop: RDAT, RESET, ZOOM's display zoom, VECTE's T and combined figure types.
+# uPD7220 commands the GDCs drop or only partly follow: RDAT's open cases, ZOOM's display zoom, VECTE's T and combined figure types.
 
-- Status: **WORK**
+- Status: **CAPTURE-PENDING**
 - Theme: video
 
-**WORK** (RESET) / **CAPTURE-PENDING** (RDAT's data, ZOOM DISP, VECTE T). (a)
-RDAT (0xA0-0xBF): `src/pc9821/video/pc9821_gdc2.sv` takes it into the WRITE-family arm
-(`(p_din & 8'h60) == 8'h20`), whose draw never fires (`(gdc2_wcmd & 8'hE4) == 8'h20`), and its
-read-back queue loads only for 0xE0 and 0xC0 (the `case (p_din)` after `if (p_cmd)`), so 0xA2
-returns no data; `src/pc9821/video/pc9821_crtc.sv` (the master) has no read path either (the
-text GDC never reads VRAM; only the graphics GDC matters). NP2kai takes 0xA0 into the same arm
-(`io/gdc.c:275`; `CMD_READ` is unused, `io/gdc_cmd.h:28`). MAME reads DC+1 words from EAD along
-DIR into the FIFO as low then high byte (type 0, 0xA0), low only (type 2, 0xB0) or high only
-(type 3, 0xB8; type 1 invalid), at most 14/15 FIFO bytes, and sets DATA READY
-(`src/devices/video/upd7220.cpp:1537-1545`, `rdat` :483). The Xe10 answers RDAT with data
-(`docs/probes/gdc-conformance/xe10-2.5MHz/GDCRDAT.CSV` STEP_DIR0, `GDCRDX.CSV`; the core's rows
-under `mister/` read 00), but the bytes do not match the probe's wiring hypothesis (`match=0`),
-no status sample shows bit 0 (status0 04/24/44/64 only), the CURD read after each row errors
-(`ERR-1`), and the suite did not record the VRAM it read, so which words come back in which
-order is open. What the rows do show: `GDCRDX.CSV` word reads start `2D-70` for every DIR at
-DC>=1 and end in the same pair across DIR (DC=15: `00-05`; DC=16 adds a DIR-dependent pair then
-`CC-86`), while the words between differ per DIR (DC=2: `5A-41`, `4B-0B`, `8F-E4`, `20-C6`,
-`86-56`, `29-FC`, `E3-14`, `4A-35` for DIR 0-7); DC=0 returns `00-00`. Whether the first and
-last words are VRAM or stale FIFO bytes is open. RDAT_ABORT (STRICT PASS): a new command aborts
-unread data. (b) RESET 0x00/0x01/0x09: `pc9821_crtc.sv` only ends the current command
-(`// RESET: the uPD7220 datasheet clears the FIFO and blanks the display; not modelled.`),
-`pc9821_gdc2.sv` has no arm for it, and both drop the eight SYNC-format bytes that may follow.
-MAME clears EAD, MASK, the FIFO and a draw in progress, blanks the display except on RESET3 and
-loads the bytes as a SYNC block (`upd7220.cpp:1214-1266`); NP2kai treats RESET as a no-op
-(`io/gdc_cmd.tbl:10`). On the Xe10 a RESET ends a draw: `GDCRESET.CSV` RESET_DURING_DRAW status
-6E (drawing, bit 3) to 60, then 64 and 24 samples with bit 3 clear for the rest of a 4096-pixel
-zero-pattern FIGD, and RESET_RECOVERY (STRICT PASS) reads EAD 08123 after the BIOS restores the
-interface. The FIFO-clear and display-blank effects, and what RESET does to EAD and MASK, have
-no Xe10 row (RESET_PARTIAL_FIGS only shows status 24 to 64 and 32 samples of 24). (c) ZOOM
-(0x46): `pc9821_gdc2.sv` keeps `p_din[3:0]` (`RCV_ZOOM: gdc2_zoom <= p_din[3:0]`, the drawing
-zoom) and drops the DISP nibble, which MAME applies by drawing each display line DISP+1 times
-(`upd7220.cpp:1361`, :1861, :1902); NP2kai drops it too (`io/gdc_sub.c:317`, `& 15`). (d) VECTE
-with FIGS type bit 4 (T) or several type bits: `pc9821_gdc2.sv` picks one figure by priority
-(`f_ntype_w`), so T alone plots one dot; NP2kai runs every set type bit in turn (0x08 line, 0x10
-T, 0x20 arc, 0x40 rectangle), T as a patterned D-dot run
-(`io/gdc.c:211-225`, `io/gdc_sub.c:301`); MAME draws types 0/1/4/8 only
-(`upd7220.cpp:1509-1520`); `todo/video/gdc-draw-replay.md`'s captures have no such rows. Software: none known; NP2kai
-lacks (a)-(c), so a title tested on it does not depend on them. MAME's RESET comments name two
-other PC-9801 titles (`upd7220.cpp:1225`, :1234: a BIOS-startup DMAW and a RESET without SYNC
-reprogramming). **Capture needed (a, c, d):** a new probe `tools/hwprobe/gdcrdat/`, modelled on
-`tools/hwprobe/gdcfig/` (a byte stream replayed through 0xA2/0xA0 with status waits; run on the
-core first, then on the Xe10 with the SAME binary; raw output under `docs/probes/`). Section 1,
-RDAT: GRCG off (`out 0x7C,0`), page 0, fill plane 0 (A800) from the CPU with 64 words whose
-bytes are all distinct (low = 2i, high = 2i+1, i = 0..63) and log the fill; CSRW (0x49) to word
-0x20 of that plane, ZOOM 0, FIGS (0x4C) with P1 = DIR (0..7), DC = n-1; then RDAT 0xA0 (word),
-0xB0 (low), 0xB8 (high); after the command byte poll 0xA0 up to 65536 times per byte for status
-bit 0, log (status before, polls until bit 0, byte read, status after) for DC = 0, 1, 2, 5, 6,
-7; then CSRR (0xE0) and log EAD to see where the address ended, then the same with the pitch
-word 0x28 and an unread tail (new command at once). Run it also with plane 1 (B000) holding a
-different pattern. Section 2, RESET: queue a FIGD of a long pattern, then 0x00; send 0x09
-followed by 8 SYNC bytes and CSRR/status; send 0x00 with 3 FIGS bytes already queued, then a
-clean command, log the bytes CSRR returns; log status bit 6/5 and the picture (display blank?)
-after 0x00 and 0x09 by eye. Section 3, ZOOM: fill the plane with a 16-line ruler (line n = a
-distinct pattern), ZOOM 0x46 + 0x10, then 0x30, then 0x00; photograph the screen each time.
-Section 4, VECTE: FIGS P1 = 0x10, 0x18, 0x28 (and 0x38) with DC/D set and a TEXTW pattern of
-0xF0F0, FIGD; `gvdump` the plane (`gdcfig_gen.py` already emits FIGS/FIGD streams to extend).
-Results: bit 0 seen with a byte stream in VRAM order (word i at EAD +/- stepped by DIR) means
-the GDC queues VRAM words low/high with DATA READY, so the core's queue follows MAME; bytes that
-never match VRAM (or bit 0 never set) mean the answer is a stale/other source and the core must
-reproduce the captured bytes, not MAME's; display lines repeated 2 or 4 times means DISP is
-honoured and the display path repeats each graphics line DISP+1 times, unchanged means close as
-not honoured; a T row that draws a patterned run (or combined bits that draw both figures) means
-NP2kai's behaviour is right, a single dot or one figure means the priority pick is the
-hardware's, and the core stays. **Done when:** (RESET, WORK) a bench drives 0x00/0x01/0x09 into
-the graphics GDC mid-FIGD and mid-parameter and expects the draw to end (status bit 3 clear, no
-more VRAM writes), the FIFO to empty, the stale parameter bytes not to execute, and for 0x09 the
-eight bytes to load as SYNC, with the draw end checked against GDCRESET RESET_DURING_DRAW and
-the rest against MAME `upd7220.cpp:1214-1266` (EAD and MASK cleared there are MAME-only until
-captured); fail-first against today's RTL. (RDAT, after capture) the GDC queues the captured
-bytes and DATA READY per the new rows, with a bench whose expected bytes are the capture's over
-the same VRAM fill. (ZOOM DISP, VECTE T) benches from the photographs and the plane dump, or the
-item's part closed as not honoured with the capture committed.
+Software: none known. NP2kai lacks (a) and (c), so a title tested on it does not depend on them.
+
+- **(b) RESET (00, 01, 09)** is built: it ends a draw, and keeps EAD and MASK, one dot past the last dot drawn
+  (kit 14 `docs/probes/KIT14-XE10-GRST.TXT`: `R00_FIGD csrr=E4 6E F0 80 00 d=71`, `R09_IDLE csrr0=2341F00FF0`;
+  `tb_pc9821_gdc2_reset`; MAME clears both). The blank follows the Xe10: kit 15's photographs
+  (`docs/probes/KIT15-XE10-PHOTOS.TXT`, GBLANK) show RESET 00 with the SYNC bytes blanking the graphics until START,
+  and RESET 09 not blanking. Open: after RESET 09 and the same SYNC bytes the Xe10's picture is narrower (the right
+  sixth black), about two lines higher, and plane R's bar is gone, before and after START; after RESET 00 and START
+  it is unchanged. The core takes the bytes alike after 00 and 09. Clearing the FIFO is still MAME's
+  (`upd7220.cpp:1214-1262`). Kit 16 (attended): RESET 09 with the SYNC bytes, then the same bytes again after
+  RESET 00, photographed, and CSRR after each.
+- **(a) RDAT (A0, B0, B8)** is built from kit 14 step 28 (`docs/probes/KIT14-XE10-RDAT.TXT`) and the Linux
+  conformance rows (`docs/probes/LNX-XE10-CONF_GDCRDAT.TXT`, `LNX-XE10-CONF_GDCRDX.TXT`): DC words along the WRITE
+  walk, the bytes in the GDC's bit order, DC 0 reading nothing (`docs/dev/gdc.md`, byte WDAT and RDAT;
+  `tb_pc9821_xe10_lnx_core`). Open, none of it captured:
+  - MASK other than FFFF: every captured RDAT with data ran under FFFF;
+  - the GRCG or EGC on during RDAT: the core reads the plane as stored;
+  - the read-ahead: the Xe10 fills its 16-byte FIFO ahead of the CPU (`TAIL_P0 b=2000F04000`: six steps on after
+    one word of seven), the core four bytes, so a command sent with data unread leaves another CSRR;
+  - type 1 (A8): the core reads nothing.
+- **(c) ZOOM's DISP nibble** is dropped, as in NP2kai. MAME shows each line DISP+1 times (`:1361`, `:1861`).
+- **(d) VECTE with the T bit or several type bits:** the core picks one figure. NP2kai draws each set type in
+  turn, T as a patterned run (`io/gdc.c:211-225`). MAME draws types 0, 1, 4 and 8 only. Kit 14 step 29: P1 10
+  never ended on the Xe10 and stopped the machine in the BIOS after it; P1 18, 28 and 38 did not run
+  (`todo/video/gdc-figd-gc-endless.md`, which carries (d) from here).
+
+**Xe10 test:** a new probe `tools/hwprobe/gdcrdat` like `gdcfig`, core first:
+
+1. RDAT: GRCG off, plane 0 filled with 64 words of distinct bytes (low = 2i, high = 2i+1); CSRW to word 0x20,
+   ZOOM 0, FIGS with DIR 0-7 and DC = 0, 1, 2, 5, 6, 7; then A0, B0 and B8; poll for bit 0 (65536 at most)
+   before each byte and log status, polls and byte; CSRR for the end address; a new command on an unread tail;
+   again with a different plane 1.
+2. RESET: during a long FIGD, 00; 09 with eight SYNC bytes, then CSRR; 00 with three FIGS bytes queued, then a
+   clean command; the display after 00 and 09 (kit 15 GBLANK).
+3. ZOOM: a 16-line ruler, then 46 with 10, 30 and 00; photographs.
+4. VECTE: FIGS P1 = 10, 18, 28 and 38 with TEXTW F0F0, then a plane dump.
+
+**Kit 14 steps 28, 36 and 29** (`XE10O /RDAT, /GRST, /VECTE`, `tools/hwprobe/xe10kit14/README.md`): tests 1, 2 (without the display-blank check) and 4; test 3 needs photographs.
+
+**Done when:** (a)'s open cases, (c) and (d) follow a capture with benches, or close as not honoured; and test 2 confirms or
+corrects what (b) takes from MAME (`tb_pc9821_gdc2_reset`).

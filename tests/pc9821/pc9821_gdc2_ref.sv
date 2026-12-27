@@ -73,12 +73,14 @@ module pc9821_gdc2_ref (
 
   // Slave CSRW block for CSRR (NP2kai gdc.s.para); 0xC0 LPEN answers para[29..31], not CSRFORM (io/gdc_cmd.h:34,38).
   reg [7:0] gdc2_csrw[0:2];
+  reg       gdc2_wg;
   // One armed parameter capture; a new command discards it (NP2kai gdc_work). VECTW keeps 11 bytes, MASK 2 (io/gdc_cmd.tbl rows 0x4c, 0x4a);
   // WRITE data bytes go to GDC_CODE (`item->ptr = GDC_CODE; item->rcv = 2/1/0`, io/gdc.c gdc_work).
   localparam [2:0] RCV_NONE = 3'd0, RCV_CSRW = 3'd1, RCV_CSRFORM = 3'd2,
                    RCV_VECTW = 3'd3, RCV_CODE = 3'd4, RCV_MASK = 3'd5,
                    RCV_PITCH = 3'd6;
   reg [7:0] gdc2_pitch;
+  reg [7:0] gdc2_dpitch;   // the draw's pitch
   reg [3:0] gdc2_recv_left;
   reg [2:0] gdc2_recv_tgt;
   reg [3:0] gdc2_recv_ptr;
@@ -155,11 +157,12 @@ module pc9821_gdc2_ref (
   wire [15:0] pend_data_w = (pend_wctl[3:2] == 2'b00) ? {pend_code1, pend_code0} :
                             (pend_wctl[3:2] == 2'b11) ? {pend_code0, 8'h00} :
                             {8'h00, pend_code0};
-  wire [15:0] pend_mask_w = (pend_wctl[3:2] == 2'b11) ? {pend_mask1, pend_mask0} & 16'hFF00 :
-                            (pend_wctl[3:2] == 2'b10) ? {pend_mask1, pend_mask0} & 16'h00FF :
-                            {pend_mask1, pend_mask0};
-  wire [15:0] pend_col_w = pend_wg ? pend_data_w :
-                           (pend_code0[0] ? 16'hFFFF : 16'h0000);
+  // The Xe10's byte WDAT (mirrored): the whole MASK, and bit 0 of the data word without WG.
+  wire [15:0] pend_mask_w = {pend_mask1, pend_mask0};
+  // Kit 15's CLEAR WDAT through the GRCG writes no bit (mirrored).
+  wire        pend_grcg_clr_w = (pend_wctl[1:0] == 2'd2) && grcg_cg_gate && !pend_egc;
+  wire [15:0] pend_raw_col_w  = pend_wg ? pend_data_w : {16{pend_data_w[0]}};
+  wire [15:0] pend_col_w      = pend_grcg_clr_w ? 16'h0000 : pend_raw_col_w;
   wire [15:0] pend_msk_w = pend_mask_w;
   wire        pend_plain_w = !pend_egc && !grcg_cg_gate;
   wire        pend_need_rd_w = pend_plain_w &&
@@ -170,18 +173,19 @@ module pc9821_gdc2_ref (
 
   wire d_plain_w = !d_route_egc && !grcg_cg_gate;
   wire d_need_rd_w = d_plain_w && !((d_rop == 2'd00) && (d_mask == 16'hFFFF));
+  wire        d_grcg_clr_w = (d_rop == 2'd2) && grcg_cg_gate && !d_route_egc;
+  wire [15:0] d_col_w = d_grcg_clr_w ? 16'h0000 : d_color;
   wire [3:0]  d_be_w = d_waddr[0] ? 4'b1100 : 4'b0011;
-  wire [31:0] d_din_w = d_waddr[0] ? {rev16(d_color & d_mask), 16'h0000}
-                                   : {16'h0000, rev16(d_color & d_mask)};
+  wire [31:0] d_din_w = d_waddr[0] ? {rev16(d_col_w & d_mask), 16'h0000}
+                                   : {16'h0000, rev16(d_col_w & d_mask)};
   wire [15:0] d_rd_i = rev16(d_waddr[0] ? mem_rdata[31:16] : mem_rdata[15:0]);
-  wire [15:0] d_res_i = gdc_rop16(d_rop, d_rd_i, d_color, d_mask);
+  wire [15:0] d_res_i = gdc_rop16(d_rop, d_rd_i, d_col_w, d_mask);
   wire [31:0] d_din_merge_w = d_waddr[0] ? {rev16(d_res_i), 16'h0000}
                                          : {16'h0000, rev16(d_res_i)};
   wire d_load_w = pend_valid && (d_state == D_IDLE);
 
   // 40 is the chip's reset value (NP2kai io/gdc.c:1107). Step per line follows SCROLL "im" (bit 14), per partition:
   // NP2kai vram/makegrph.c:146-148 `if (!(remain & (1 << 14))) pitch <<= 1; pitch &= 0xfe;`; MAME upd7220.cpp:611 / pc9821.cpp:103-106 agree.
-  localparam [7:0] GDC2_PITCH    = 8'd40;
   // Partition fields from para[GDC_SCROLL + 4k ..] (NP2kai vram/makegrph.c grphput_*).
   wire [15:0] g_start_w [0:3];
   wire [9:0]  g_lines_w [0:3];
@@ -204,7 +208,8 @@ module pc9821_gdc2_ref (
   wire [15:0] adv_mask_w = adv_xp_w ? {d_mask[14:0], d_mask[15]} :
                            adv_xm_w ? {d_mask[0], d_mask[15:1]} :
                            d_mask;
-  wire [15:0] adv_pitch_w = {8'd0, gdc_5m ? GDC2_PITCH : (d_gd ? {1'b0, gdc2_pitch[7:1]} : gdc2_pitch)};
+  // The y step is PITCH, halved by DGD, at either GDC clock (mirrored).
+  wire [15:0] adv_pitch_w = {8'd0, d_gd ? {1'b0, gdc2_dpitch[7:1]} : gdc2_dpitch};
   wire [19:0] adv_waddr_w = (adv_yp_w ? d_waddr + {4'd0, adv_pitch_w} :
                              adv_ym_w ? d_waddr - {4'd0, adv_pitch_w} : d_waddr) +
                             (adv_wrap_p_w ? 20'd1 :
@@ -226,6 +231,7 @@ module pc9821_gdc2_ref (
       gdc2_recv_left <= 4'd0;
       gdc2_recv_tgt <= RCV_NONE;
       gdc2_pitch <= 8'd40;
+      gdc2_dpitch <= 8'd40;
       gdc2_recv_ptr <= 4'd0;
       gdc2_snd_cnt <= 3'd0;
       gdc2_snd_ptr <= 3'd0;
@@ -237,6 +243,7 @@ module pc9821_gdc2_ref (
       gdc2_wcmd <= 8'h00;
       for (i = 0; i < 16; i = i + 1) gdc2_scr[i] <= 8'h00;
       for (i = 0; i < 3; i = i + 1) gdc2_csrw[i] <= 8'h00;
+      gdc2_wg <= 1'b0;
       for (i = 0; i < 2; i = i + 1) begin
         gdc2_code[i] <= 8'h00;
         gdc2_mask[i] <= 8'h00;
@@ -302,13 +309,14 @@ module pc9821_gdc2_ref (
         8'hC0: begin
           gdc2_snd[0] <= 8'h00;
           gdc2_snd[1] <= 8'h00;   // para[30] (io/gdc.c:1160)
-          gdc2_snd[2] <= 8'h00;
+          gdc2_snd[2] <= 8'hF0;   // docs/probes/XUNI-XE10-GDCM.TXT:26-40
           gdc2_snd_cnt <= 3'd3;
         end
         default: gdc2_snd_cnt <= 3'd0;
       endcase
       // Every command byte ends an unfinished SYNC block (NP2kai gdc_work reloads ptr/rcv, io/gdc.c).
-      gdc2_sync_pend <= (io_din == 8'h0F) || (io_din == 8'h0E);
+      gdc2_sync_pend <= (io_din == 8'h0F) || (io_din == 8'h0E) ||
+                        (io_din == 8'h00) || (io_din == 8'h01) || (io_din == 8'h09);
       gdc2_sync_cnt  <= 3'd0;
       if (io_din[7:4] == 4'h7) begin
         gdc2_ptr  <= io_din[3:0];
@@ -322,6 +330,10 @@ module pc9821_gdc2_ref (
           gdc2_grph_start <= 1'b0;
         end else if (io_din == 8'h0F || io_din == 8'h0E) begin
           gdc2_grph_start <= io_din[0];
+        end
+        // RESET of an idle engine, mirrored from the shipped module.
+        if (io_din == 8'h00 || io_din == 8'h01 || io_din == 8'h09) begin
+          if (io_din != 8'h09) gdc2_grph_start <= 1'b0;
         end
         // A command byte discards a pending parameter count (NP2kai gdc_work). CSRFORM's first byte is the line step (BANK6@0x787e-0x788c).
         if (io_din == 8'h49) begin
@@ -361,6 +373,7 @@ module pc9821_gdc2_ref (
       end
     end else if (io_wr && (io_addr == 8'hA0)) begin
       if (gdc2_sync_pend) begin
+        if (gdc2_sync_cnt == 3'd1) gdc2_dpitch <= io_din;   // mirrored: RESET's and SYNC's C/R byte loads the draw pitch
         if (gdc2_sync_cnt == 3'd6) gdc2_sal[7:0] <= io_din;
         if (gdc2_sync_cnt == 3'd7) begin
           gdc2_sal[9:8] <= io_din[1:0];
@@ -373,8 +386,10 @@ module pc9821_gdc2_ref (
           RCV_CSRW: begin
             gdc2_csrw[gdc2_recv_ptr[1:0]] <= io_din;
             if (gdc2_recv_ptr[1:0] == 2'd2) begin
-              gdc2_mask[0] <= (io_din[7] == 1'b0) ? (8'h01 << io_din[6:4]) : 8'h00;
-              gdc2_mask[1] <= (io_din[7] == 1'b1) ? (8'h01 << io_din[6:4]) : 8'h00;
+              gdc2_wg <= io_din[3];
+              // Kit 15: with WG set the mask is 0001 (mirrored).
+              gdc2_mask[0] <= io_din[3] ? 8'h01 : (io_din[7] == 1'b0) ? (8'h01 << io_din[6:4]) : 8'h00;
+              gdc2_mask[1] <= (io_din[7] == 1'b1) && !io_din[3] ? (8'h01 << io_din[6:4]) : 8'h00;
             end
           end
           RCV_CSRFORM: if (gdc2_recv_ptr == 4'd0)
@@ -382,7 +397,7 @@ module pc9821_gdc2_ref (
           RCV_VECTW:   gdc2_vect[gdc2_recv_ptr[3:0]] <= io_din;
           RCV_CODE:    gdc2_code[gdc2_recv_ptr[0]] <= io_din;
           RCV_MASK:    gdc2_mask[gdc2_recv_ptr[0]] <= io_din;
-          RCV_PITCH:   gdc2_pitch <= io_din;
+          RCV_PITCH:   begin gdc2_pitch <= io_din; gdc2_dpitch <= io_din; end
           default: ;
         endcase
         if (draw_fire_w) begin
@@ -401,7 +416,7 @@ module pc9821_gdc2_ref (
 
     if (draw_fire_w && (!pend_valid || d_load_w)) begin
       pend_wctl  <= {gdc2_wcmd[4:3], gdc2_wcmd[1:0]};
-      pend_wg    <= gdc2_csrw[2][3];
+      pend_wg    <= gdc2_wg;
       pend_code0 <= (gdc2_recv_ptr[0] == 1'b0) ? io_din : gdc2_code[0];
       pend_code1 <= (gdc2_recv_ptr[0] == 1'b0) ? gdc2_code[1] : io_din;
       pend_csrw0 <= gdc2_csrw[0];
@@ -428,7 +443,7 @@ module pc9821_gdc2_ref (
       D_IDLE: if (d_load_w) begin
         d_rop        <= pend_wctl[1:0];
         d_ope        <= pend_dir;
-        d_color      <= pend_col_w;
+        d_color      <= pend_raw_col_w;
         d_mask       <= pend_msk_w;
         d_waddr      <= {pend_csrw2, pend_csrw1, pend_csrw0};
         d_gd         <= pend_vect2[6];

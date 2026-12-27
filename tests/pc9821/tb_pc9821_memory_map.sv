@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_MEMORY_MAP:
-// The memory map's decode: every region routes where it should, including the 32 MiB open-bus boundary and the absent ROM area at 0xC0000-0xD7FFF minus the 0xCC000-0xCFFFF PC-9801-86 SOUND.ROM window (served from the pack; its 0x461 = 0x0C alias included), which this block decodes and leaves unclaimed rather than serving. The local open-bus path answers in one cycle and these assertions record that shape: it is a z486 hazard, unreachable in the built design, and tb_pc9821_open_bus.sv is the bench that pins the correct phases. It also transforms the 0x043F 0x2-nibble EMS window at 0xB0000-0xBFFFF: the identity state leaves the GVRAM planes there alone, the 0x22 state reads and writes a 64 KiB page in the backend, and the unmapped state reaches neither the planes nor the backend -- and the window is a first-MiB aperture, so a guest address above 1 MiB with the same low 20 bits stays ordinary RAM. And it pins the ROM windows' read-only contract: a store into the 0xE8000-0xF7FFF main BIOS, the 0xD8000-0xD9FFF option-ROM window or the 0xCC000-0xCFFFF SOUND.ROM window is rejected in BOTH 0x053D bit-1 gate states (their only backing is the pack, and NP2kai discards those stores: cpumem.c:135 memnc_wr8), while the 0xF8000-0xFFFFF window's store is gated by 0x053D bit 1 and falls into the BIOS shadow. The intensity window 0xE0000-0xE7FFF, and its window-0 0x0E alias at 0x80000, is a plane only in the 16-colour mode (0x6A FF2 num 0): in the digital mode it decodes no plane and is the open-bus slot e_plane_nc, as the machine answers FF there and keeps no store (docs/probes/DMAROUTE-XE10.TXT case P4 view V1, docs/probes/VRAM2.TXT `E000wrote= 00 FF 55 AA` / `got= FF FF FF FF`, docs/probes/WIN.TXT `0461=0E rb=0F b=FFFF a=FFFF`) - FAIL-FIRST, the core decoded the plane in every mode.
+// The memory map's decode: every region routes where it should, including the 32 MiB open-bus boundary and the absent ROM area at 0xC0000-0xD7FFF minus the 0xCC000-0xCFFFF PC-9801-86 SOUND.ROM window (served from the pack; its 0x461 = 0x0C alias included), which this block decodes and leaves unclaimed rather than serving. The local open-bus path answers in one cycle and these assertions record that shape: it is a z486 hazard, unreachable in the built design, and tb_pc9821_open_bus.sv is the bench that pins the correct phases. It also transforms the 0x043F 0x2-nibble EMS window at 0xB0000-0xBFFFF: the identity state leaves the GVRAM planes there alone, the 0x22 state reads and writes a 64 KiB page in the backend, and the unmapped state reaches neither the planes nor the backend -- and the window is a first-MiB aperture, so a guest address above 1 MiB with the same low 20 bits stays ordinary RAM. And it pins the ROM windows' read-only contract: a store into the 0xE8000-0xF7FFF main BIOS, the 0xD8000-0xD9FFF option-ROM window or the 0xCC000-0xCFFFF SOUND.ROM window is rejected in BOTH 0x053D bit-1 gate states (their only backing is the pack, and NP2kai discards those stores: cpumem.c:135 memnc_wr8), while the 0xF8000-0xFFFFF window's store is gated by 0x053D bit 1 and falls into the BIOS shadow. The intensity window 0xE0000-0xE7FFF, and its window-0 0x0E alias at 0x80000, is a plane only in the 16-colour mode (0x6A FF2 num 0): in the digital mode it decodes no plane and is the open-bus slot e_plane_nc, as the machine answers FF there and keeps no store (docs/probes/DMAROUTE-XE10.TXT case P4 view V1, docs/probes/VRAM2.TXT `E000wrote= 00 FF 55 AA` / `got= FF FF FF FF`, docs/probes/WIN.TXT `0461=0E rb=0F b=FFFF a=FFFF`) - FAIL-FIRST, the core decoded the plane in every mode. With 0x053D bit 4 clear, 0xD8000-0xD9FFF is the open-bus slot for reads and stores (docs/probes/LNX-XE10-D8RAM.TXT GATE_OFF: FF before and after a fill) - FAIL-FIRST, the core fell through to RAM.
 
 module tb_pc9821_memory_map;
   reg [3:0] top_bank = 4'd8;
@@ -158,7 +158,28 @@ module tb_pc9821_memory_map;
     end
     cpu_valid = 0;
 
-    check_addr(32'h000D_8000, 32'h000D_8000);
+    // 0x053D bit 4 clear: 0xD8000-0xD9FFF reads FF and keeps no store (docs/probes/LNX-XE10-D8RAM.TXT GATE_OFF and
+    // GATE_OFF_STORED: 0xD8000 and 0xD9FF0 read FF before and after a pattern fill).
+    begin : d8_gate_off
+      reg [31:0] a8 [0:2];
+      integer k, w;
+      a8[0] = 32'h000D_8000; a8[1] = 32'h000D_9FF0; a8[2] = 32'h000D_9FFF;
+      cpu_valid = 1;
+      cpu_line_read = 0;
+      for (w = 0; w < 2; w = w + 1)
+        for (k = 0; k < 3; k = k + 1) begin
+          cpu_write = w[0];
+          cpu_addr = a8[k];
+          #1;
+          if (!absent_area || mem_valid) begin
+            $display("FAIL gate-off %05x (%s) not absent: absent_area=%b mem_valid=%b", a8[k][19:0],
+                     w ? "store" : "read", absent_area, mem_valid);
+            errors = errors + 1;
+          end
+        end
+      cpu_write = 0;
+      cpu_valid = 0;
+    end
     ide_rom_enable = 1;
     check_addr(32'h000D_8000, 32'h0207_0000);
     check_addr(32'h000D_9FFF, 32'h0207_1FFF);
@@ -319,7 +340,7 @@ module tb_pc9821_memory_map;
     cpu_din = 32'h13579BDF;
     cpu_be = 4'b0101;
     cpu_burstcount = 8'd4;
-    cpu_line_read = 1;
+    cpu_line_read = 0;
     cpu_valid = 1;
     cpu_write = 1;
     mem_ready = 1;

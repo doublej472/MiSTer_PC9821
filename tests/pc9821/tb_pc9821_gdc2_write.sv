@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The graphics GDC's WRITE command executes against the ITF's own GVRAM pattern test: the exact BANK4@0xFA70F stream (GRCG TDW tiles 0x33/0x55, VECTW then CSRW 00 40 08, WRITE FF FF) reads back the tile words 0x3333 at 0xA8000 and 0x5555 at 0xB0000 exactly as the Xe10 does - the test that SETS BIOS work-area 0000:054D bit 6, the FLAMEZAP boot check - and with the GRCG never armed those tile words are ABSENT, so the bit becomes correct because the test genuinely passes and never because it is forced. The write's data path is the machine's own WDAT_WORD/GDCWG rows: the uPD7220's internal bit order lands per-byte bit-reversed in CPU VRAM (GDCCURS's MASK_0001 reads expected-cpu=0080), CURS.WG - bit 3 of CSRW's third byte - selects the WDAT word directly or the 7220's bit-0 replication of it, and the four ROPs paint the mask bits with the pattern exactly as the STRICT capture rows say (W_0_FFFF_0000_0001 lands FF7F, W_2_FFFF_0001_A55A lands 5AA5, which refutes NP2kai gdcsub_write's clear formula; the capture wins) - fifteen capture vectors replayed byte for byte. Multi-unit draws walk ONE DOT along the VECTW direction per unit and advance the cursor, exactly WDAT_STEP's observed pixels (dir 0 paints word 0x0800 and leaves the cursor at 0x0828 = +40 words, dir 1 paints (0x0800,D7) and (0x0828,D8), dir 2 paints D7 then D8 inside word 0x0800, dir 3 paints (0x0800,D7) and (0x07D8,D8); directions 4-7 and the three-unit draws replay the same capture's STEP_DC01_D4..D7 and STEP_DC02_D1..D7 rows), with the cursor write-back readable over CSRR's first two bytes (the raw_curd EAD the machine reports); a second draw queued while the first walks lands its own capture outcome and nothing is dropped, and three WRITEs chained with no CSRW between them while the first still walks run in order on the cursor each one leaves (one 48-row dir-0 column from word 0x0800, every word 0x0001 as WDAT_STEP's rows paint it) with a CURD written behind them answering the advanced cursor 0x8F80, as the uPD7220's FIFO and NP2kai gdc_work's in-order execution (io/gdc.c:347-349) do. The GRCG-RMW and EGC routes carry each unit as ONE store visit on the GVRAM port share - the route latched per draw exactly as NP2kai's gdcpset_prepare latches its pset functions (io/gdc_pset.c:117-137) - and are checked DIFFERENTIALLY against the CPU path's own store of the same word, so no expected pixel is ever derived from this repo's RTL. Two-unit draws replay the Xe10's GDCADDR ADDR_BOUNDARY and ADDR_PITCH_CARRY rows (docs/probes/gdc-conformance/xe10-2.5MHz/GDCADDR.CSV): a full MASK FFFF stays FFFF along x with the EAD stepping a whole word per unit (BND_04000_D2 paints B:0000 and B:0001), the walk carries and borrows into the plane bits (BND_03FFF_D2 paints E:3FFF then B:0000 and ends at 04001; BND_03FFF_D6, BND_04000_D6, BND_07FFF_D2/D6, BND_0BFFF_D2, BND_0C000_D6, BND_0FFFF_D2 and BND_10000_D6 likewise), and the y step is the PITCH command's value at 2.5 MHz (VP_001, VP_039, VP_040, VP_041, VP_080 and VP_255, dir 0 and 4: VP_039_D0 paints E:3FF0 then B:0017 and ends at 0403E) - each row's two painted words, a word the plane-local or PITCH-40 walk would paint instead left clear, and the CSRR EAD, byte 2 and MASK read back as the row's curd column, byte 2's low bits carrying and borrowing with the EAD past bit 15 (all 22 ADDR_BOUNDARY rows: BND_0FFFF_D2 reads F1, BND_1FFFF_D2 F2, BND_3FFFF_D2 F4, BND_3FFFF_D6 F3). Three parameter pairs under one WDAT are three draws on the advancing cursor (GDCWDAT WDAT_STREAM_3: R:0800..0803 read FFFF/0000/FFFF/0000, CURD 08803, MASK FFFF). The XAUTO GDCRUN EAD rows (docs/probes/XAUTO2-XE10-GDCRUN.TXT, four WDAT units after a raw CSRW) pin a 20-bit walk: EAD bit 19 carries and borrows into CSRR byte 2 bit 3 (EAD00001_D6 reads FD-FF-FF, EAD7FFFE_D2 02-00-F8) and CSRW byte 2 bit 2 loads EAD bit 18 (EAD7FFFE_D6 reads FA-FF-F7). It does not cover the FIFO/drawing-busy timing (the conformance capture's FIFO_TURN/STATE rows), the 5 MHz drawing step, a streamed byte-width WDAT, or the FIGD/line/rect/arc command space.
+// The graphics GDC's WRITE command executes against the ITF's own GVRAM pattern test: the exact BANK4@0xFA70F stream (GRCG TDW tiles 0x33/0x55, VECTW then CSRW 00 40 08, WRITE FF FF) reads back the tile words 0x3333 at 0xA8000 and 0x5555 at 0xB0000 exactly as the Xe10 does - the test that SETS BIOS work-area 0000:054D bit 6, the FLAMEZAP boot check - and with the GRCG never armed those tile words are ABSENT, so the bit becomes correct because the test genuinely passes and never because it is forced. The write's data path is the machine's own WDAT_WORD/GDCWG rows: the uPD7220's internal bit order lands per-byte bit-reversed in CPU VRAM (GDCCURS's MASK_0001 reads expected-cpu=0080), CURS.WG - bit 3 of CSRW's third byte - selects the WDAT word directly or the 7220's bit-0 replication of it, and a walk that carries or borrows through EAD bit 19 leaves it alone while CSRR byte 2 shows the bit (docs/probes/KIT14-XE10-CSRWG.TXT W1_00_D6_W, W0_7FFFF_D2_W; FAIL-FIRST: the core took WG from the walked bit and wrote FFFF and C3 3C the other way round), and the four ROPs paint the mask bits with the pattern exactly as the STRICT capture rows say (W_0_FFFF_0000_0001 lands FF7F, W_2_FFFF_0001_A55A lands 5AA5, which refutes NP2kai gdcsub_write's clear formula; the capture wins) - fifteen capture vectors replayed byte for byte. Multi-unit draws walk ONE DOT along the VECTW direction per unit and advance the cursor, exactly WDAT_STEP's observed pixels (dir 0 paints word 0x0800 and leaves the cursor at 0x0828 = +40 words, dir 1 paints (0x0800,D7) and (0x0828,D8), dir 2 paints D7 then D8 inside word 0x0800, dir 3 paints (0x0800,D7) and (0x07D8,D8); directions 4-7 and the three-unit draws replay the same capture's STEP_DC01_D4..D7 and STEP_DC02_D1..D7 rows), with the cursor write-back readable over CSRR's first two bytes (the raw_curd EAD the machine reports); a second draw queued while the first walks lands its own capture outcome and nothing is dropped, and three WRITEs chained with no CSRW between them while the first still walks run in order on the cursor each one leaves (one 48-row dir-0 column from word 0x0800, every word 0x0001 as WDAT_STEP's rows paint it) with a CURD written behind them answering the advanced cursor 0x8F80, as the uPD7220's FIFO and NP2kai gdc_work's in-order execution (io/gdc.c:347-349) do. The GRCG-RMW and EGC routes carry each unit as ONE store visit on the GVRAM port share - the route latched per draw exactly as NP2kai's gdcpset_prepare latches its pset functions (io/gdc_pset.c:117-137) - and are checked DIFFERENTIALLY against the CPU path's own store of the same word, so no expected pixel is ever derived from this repo's RTL. Two-unit draws replay the Xe10's GDCADDR ADDR_BOUNDARY and ADDR_PITCH_CARRY rows (docs/probes/gdc-conformance/xe10-2.5MHz/GDCADDR.CSV): a full MASK FFFF stays FFFF along x with the EAD stepping a whole word per unit (BND_04000_D2 paints B:0000 and B:0001), the walk carries and borrows into the plane bits (BND_03FFF_D2 paints E:3FFF then B:0000 and ends at 04001; BND_03FFF_D6, BND_04000_D6, BND_07FFF_D2/D6, BND_0BFFF_D2, BND_0C000_D6, BND_0FFFF_D2 and BND_10000_D6 likewise), and the y step is the PITCH command's value at 2.5 MHz (VP_001, VP_039, VP_040, VP_041, VP_080 and VP_255, dir 0 and 4: VP_039_D0 paints E:3FF0 then B:0017 and ends at 0403E) - each row's two painted words, a word the plane-local or PITCH-40 walk would paint instead left clear, and the CSRR EAD, byte 2 and MASK read back as the row's curd column, byte 2's low bits carrying and borrowing with the EAD past bit 15 (all 22 ADDR_BOUNDARY rows: BND_0FFFF_D2 reads F1, BND_1FFFF_D2 F2, BND_3FFFF_D2 F4, BND_3FFFF_D6 F3). Three parameter pairs under one WDAT are three draws on the advancing cursor (GDCWDAT WDAT_STREAM_3: R:0800..0803 read FFFF/0000/FFFF/0000, CURD 08803, MASK FFFF). The XAUTO GDCRUN EAD rows (docs/probes/XAUTO2-XE10-GDCRUN.TXT, four WDAT units after a raw CSRW) pin a 20-bit walk: EAD bit 19 carries and borrows into CSRR byte 2 bit 3 (EAD00001_D6 reads FD-FF-FF, EAD7FFFE_D2 02-00-F8) and CSRW byte 2 bit 2 loads EAD bit 18 (EAD7FFFE_D6 reads FA-FF-F7). It does not cover the FIFO/drawing-busy timing (the conformance capture's FIFO_TURN/STATE rows), the 5 MHz drawing step, a streamed byte-width WDAT, or the FIGD/line/rect/arc command space. Kit 15's GGRCG2 WDAT rows: a CLEAR WDAT under the GRCG's RMW leaves every plane, as a CLEAR figure does, while TDW, COMPLEMENT and REPLACE paint the tile (FAIL-FIRST: the core painted the tile under CLEAR). Kit 15's CSRWG2 rows: a CSRW with WG set loads mask 0001 whatever dAD says, and a figure started under WG steps whole words on that mask (FAIL-FIRST: the core loaded the dAD mask and rotated it).
 
 module tb_pc9821_gdc2_write;
   reg clk_sys = 0;
@@ -50,7 +50,7 @@ module tb_pc9821_gdc2_write;
   integer checks = 0;
 
   // ==== DUT ====
-  pc9821_gdc2 dut_gdc2 (
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(50_000_000)) dut_gdc2 (
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
@@ -512,10 +512,18 @@ module tb_pc9821_gdc2_write;
     grcg_wr(8'h7E, 8'h00);
     cpu_wr_word(2'd0, 15'h0140, 16'h00FF);
     cpu_wr_word(2'd1, 15'h0140, 16'h00FF);
+    // A read under 0x7C = C0 is the tile compare (docs/probes/KIT13-XE10-GDCMH.TXT:49 `X GDCM TCR m=C0 b=60`): read
+    // the planes with the GRCG off, then arm it again for the draw.
+    grcg_wr(8'h7C, 8'h00);
     cpu_rd_word(2'd0, 15'h0140, exp_cpu);
     begin : rmw_r
       reg [15:0] exp_r;
       cpu_rd_word(2'd1, 15'h0140, exp_r);
+      grcg_wr(8'h7C, 8'hC0);
+      grcg_wr(8'h7E, 8'hF0);
+      grcg_wr(8'h7E, 8'h0F);
+      grcg_wr(8'h7E, 8'h00);
+      grcg_wr(8'h7E, 8'h00);
       gdc_csrw(16'h8080, 8'h08);
       gdc_mask(16'hFFFF);
       gdc_write2(8'h20, 8'hFF, 8'h00);
@@ -661,6 +669,148 @@ module tb_pc9821_gdc2_write;
     ead_case("EAD3FFFE_D2", 19'h3FFFE, 3'd2, 16'h0002, 8'hF4);
     ead_case("EAD7FFFE_D2", 19'h7FFFE, 3'd2, 16'h0002, 8'hF8);
     ead_case("EAD7FFFE_D6", 19'h7FFFE, 3'd6, 16'hFFFA, 8'hF7);
+
+    // docs/probes/KIT14-XE10-CSRWG.TXT:70 `W1_00_D6_W C02 lo=0000000000000000 hi=000000000000C33C` and :91
+    // `W0_7FFFF_D2_W C03 lo=FFFF000000000000`: a walk that borrows or carries through EAD bit 19 moves CSRR byte 2
+    // bit 3 but not WG, which only CSRW sets; the next WDAT C3 3C lands raw (WG 1) or as FFFF (WG 0).
+    $display("CHECK 12: WG is CSRW's alone; the walk's bit 19 does not change it (KIT14 CSRWG)");
+    begin
+      reg [15:0] rd_ead, rd_msk;
+      reg [7:0]  rd_b2;
+      cpu_wr_word(2'd2, 15'h7FFE, 16'h0000);
+      cpu_wr_word(2'd3, 15'h0000, 16'h0000);
+      gdc_csrw(16'h0000, 8'h08);
+      gdc_mask(16'hFFFF);
+      gdc_vectw(3'd6, 16'd0);
+      gdc_write2(8'h20, 8'h5A, 8'hA5);
+      gdc_wait_idle;
+      csrr_all(rd_ead, rd_b2, rd_msk);
+      check16({rd_b2, 8'h00}, 16'hF700, "CSRWG W1 borrow: CSRR byte 2 F7");
+      gdc_vectw(3'd2, 16'd0);
+      gdc_write2(8'h20, 8'hC3, 8'h3C);
+      gdc_wait_idle;
+      cpu_rd_word(2'd2, 15'h7FFE, w);
+      check16(w, 16'h3CC3, "CSRWG W1_00_D6_W: G 3FFF raw C3 3C (WG kept 1)");
+      csrr_all(rd_ead, rd_b2, rd_msk);
+      check16({rd_b2, 8'h00}, 16'hF800, "CSRWG W1 carry back: CSRR byte 2 F8");
+
+      cpu_wr_word(2'd2, 15'h7FFE, 16'h0000);
+      cpu_wr_word(2'd3, 15'h0000, 16'h0000);
+      gdc_csrw(16'hFFFF, 8'h07);
+      gdc_mask(16'hFFFF);
+      gdc_vectw(3'd2, 16'd0);
+      gdc_write2(8'h20, 8'hA5, 8'h5A);
+      gdc_wait_idle;
+      csrr_all(rd_ead, rd_b2, rd_msk);
+      check16({rd_b2, 8'h00}, 16'hF800, "CSRWG W0 carry: CSRR byte 2 F8");
+      gdc_vectw(3'd2, 16'd0);
+      gdc_write2(8'h20, 8'hC3, 8'h3C);
+      gdc_wait_idle;
+      cpu_rd_word(2'd3, 15'h0000, w);
+      check16(w, 16'hFFFF, "CSRWG W0_7FFFF_D2_W: E 0000 FFFF (WG kept 0)");
+    end
+
+    // Kit 15 GGRCG2 WDAT rows: tile B=33 R=55 G=0F E=F0, words prefilled A55A on all four planes, CSRW 4FF0
+    // (y=102), MASK FFFF, VECTW DIR 2 DC 3, WRITE C3 3C (WG clear: each word FFFF). A CLEAR WDAT under RMW leaves
+    // every plane, as a CLEAR figure does (docs/probes/KIT15-XE10-GGRCG2.TXT:47 `W_C0_CLR st=04 ip=4 to=0
+    // B=A55A.A55A.A55A.A55A`); TDW, COMPLEMENT and REPLACE paint the tile (:49 `W_80_CLR ... B=3333.3333.3333.3333
+    // R=5555.5555.5555.5555 G=0F0F.0F0F.0F0F.0F0F E=F0F0.F0F0.F0F0.F0F0`, :51 `W_C0_COMP`, :53 `W_C0`).
+    $display("CHECK 13: a CLEAR WDAT under the GRCG's RMW writes nothing (KIT15 GGRCG2 W rows)");
+    begin : ggrcg2_w
+      integer r, p, k;
+      reg [7:0]  m7c [0:3];
+      reg [7:0]  rop [0:3];
+      reg        clr [0:3];
+      reg [15:0] tile [0:3];
+      m7c[0] = 8'hC0; rop[0] = 8'h22; clr[0] = 1'b1;
+      m7c[1] = 8'h80; rop[1] = 8'h22; clr[1] = 1'b0;
+      m7c[2] = 8'hC0; rop[2] = 8'h21; clr[2] = 1'b0;
+      m7c[3] = 8'hC0; rop[3] = 8'h20; clr[3] = 1'b0;
+      tile[0] = 16'h3333; tile[1] = 16'h5555; tile[2] = 16'h0F0F; tile[3] = 16'hF0F0;
+      for (r = 0; r < 4; r = r + 1) begin
+        grcg_wr(8'h7C, 8'h00);
+        for (p = 0; p < 4; p = p + 1)
+          for (k = 0; k < 4; k = k + 1) cpu_wr_word(p[1:0], 15'h1FE0 + 15'(2 * k), 16'hA55A);
+        grcg_wr(8'h7C, m7c[r]);
+        grcg_wr(8'h7E, 8'h33);
+        grcg_wr(8'h7E, 8'h55);
+        grcg_wr(8'h7E, 8'h0F);
+        grcg_wr(8'h7E, 8'hF0);
+        gdc_csrw(16'h4FF0, 8'h00);
+        gdc_mask(16'hFFFF);
+        gdc_vectw(3'd2, 16'd3);
+        gdc_write2(rop[r], 8'hC3, 8'h3C);
+        gdc_wait_idle;
+        grcg_wr(8'h7C, 8'h00);
+        for (p = 0; p < 4; p = p + 1)
+          for (k = 0; k < 4; k = k + 1) begin
+            cpu_rd_word(p[1:0], 15'h1FE0 + 15'(2 * k), w);
+            check16(w, clr[r] ? 16'hA55A : tile[p], "GGRCG2 W row word");
+          end
+      end
+    end
+
+    // Kit 15 CSRWG2: CSRW EAD 0 with WG set, TEXTW FF FF, REPLACE, then a one-dot FIGD (FIGS 02/06, DC 0) or a
+    // 3-dot line (FIGS 0A/0E, DC 2, D -2, D2 -4, D1 0, DM -1), optionally after MASK 00F0. With WG set the CSRW
+    // loads mask 0001 whatever dAD says, and an x step moves EAD one word and keeps the mask
+    // (docs/probes/KIT15-XE10-CSRWG2.TXT:97 `G1_8_D2 st=04 to=0 ip=1 rto=0 csrr=01 00 F8 01 00`, :101 `G1_8_D2 C03
+    // lo=8000000000000000`, :147 `L1_4_D6 st=44 to=0 ip=1 rto=0 csrr=FD FF F7 01 00`, :177 `ML1_D2 st=04 to=0 ip=1
+    // rto=0 csrr=03 00 F8 F0 00`).
+    $display("CHECK 14: a figure after CSRW with WG set steps whole words on mask 0001 (KIT15 CSRWG2)");
+    begin : csrwg2
+      integer r, k;
+      reg [15:0] rd_ead, rd_msk;
+      reg [7:0]  rd_b2;
+      reg [3:0]  dad [0:13];
+      reg [2:0]  dir [0:13];
+      reg [1:0]  kind [0:13];   // 0 dot, 1 line, 2 MASK 00F0 + dot, 3 MASK 00F0 + line
+      reg [15:0] e_ead [0:13];
+      reg [7:0]  e_b2 [0:13];
+      reg [15:0] e_msk [0:13];
+      reg [15:0] e_w;
+      for (r = 0; r < 10; r = r + 1) begin
+        dad[r] = (r < 2) ? 4'd0 : (r < 4) ? 4'd1 : (r < 6) ? 4'd7 : (r < 8) ? 4'd8 : 4'd15;
+        dir[r] = r[0] ? 3'd6 : 3'd2;
+        kind[r] = 2'd0;
+        e_ead[r] = r[0] ? 16'hFFFF : 16'h0001;
+        e_b2[r] = r[0] ? 8'hF7 : 8'hF8;
+        e_msk[r] = 16'h0001;
+      end
+      dad[10] = 4'd4; dir[10] = 3'd2; kind[10] = 2'd1; e_ead[10] = 16'h0003; e_b2[10] = 8'hF8; e_msk[10] = 16'h0001;
+      dad[11] = 4'd4; dir[11] = 3'd6; kind[11] = 2'd1; e_ead[11] = 16'hFFFD; e_b2[11] = 8'hF7; e_msk[11] = 16'h0001;
+      dad[12] = 4'd0; dir[12] = 3'd2; kind[12] = 2'd3; e_ead[12] = 16'h0003; e_b2[12] = 8'hF8; e_msk[12] = 16'h00F0;
+      dad[13] = 4'd0; dir[13] = 3'd6; kind[13] = 2'd3; e_ead[13] = 16'hFFFD; e_b2[13] = 8'hF7; e_msk[13] = 16'h00F0;
+      for (r = 0; r < 14; r = r + 1) begin
+        for (k = 0; k < 3; k = k + 1) begin
+          cpu_wr_word(2'd3, 15'(2 * k), 16'h0000);
+          cpu_wr_word(2'd2, 15'h7FFE - 15'(2 * k), 16'h0000);
+        end
+        io_a2(8'h20);
+        io_a2(8'h78); io_a0(8'hFF); io_a0(8'hFF);
+        gdc_csrw(16'h0000, {dad[r], 4'h8});
+        if (kind[r][1]) gdc_mask(16'h00F0);
+        io_a2(8'h4C);
+        if (kind[r][0]) begin
+          io_a0({5'd1, dir[r]}); io_a0(8'h02); io_a0(8'h00); io_a0(8'hFE); io_a0(8'h3F);
+          io_a0(8'hFC); io_a0(8'h3F); io_a0(8'h00); io_a0(8'h00); io_a0(8'hFF); io_a0(8'h3F);
+        end else begin
+          io_a0({5'd0, dir[r]}); io_a0(8'h00); io_a0(8'h00);
+        end
+        io_a2(8'h6C);
+        gdc_wait_idle;
+        csrr_all(rd_ead, rd_b2, rd_msk);
+        check16(rd_ead, e_ead[r], "CSRWG2 CSRR EAD");
+        check16({8'h00, rd_b2}, {8'h00, e_b2[r]}, "CSRWG2 CSRR byte 2");
+        check16(rd_msk, e_msk[r], "CSRWG2 CSRR mask");
+        e_w = kind[r][1] ? 16'h000F : 16'h0080;
+        for (k = 0; k < 3; k = k + 1) begin
+          cpu_rd_word(2'd3, 15'(2 * k), w);
+          check16(w, (k == 0 || (kind[r][0] && dir[r] == 3'd2)) ? e_w : 16'h0000, "CSRWG2 plane E word");
+          cpu_rd_word(2'd2, 15'h7FFE - 15'(2 * k), w);
+          check16(w, (kind[r][0] && dir[r] == 3'd6 && k < 2) ? e_w : 16'h0000, "CSRWG2 plane G word");
+        end
+      end
+    end
 
     // ==== VERDICT ====
     $display("NOTE gdc2_write: %0d checks, %0d errors", checks, errors);

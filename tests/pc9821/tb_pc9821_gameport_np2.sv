@@ -321,7 +321,7 @@ module tb_pc9821_gameport_np2;
     discharge;
 
     // 5b. the second stick. The OSD declares no joystick entry, so joystick_dis is 0 and
-    // BOTH sticks are enabled (pc9821_gameport.sv:17, `input  wire  [1:0] dis,`, all clear): bits 2/3 are stick 2's live axes, which
+    // BOTH sticks are enabled (pc9821_gameport.sv:16, `input  wire  [1:0] dis,`, all clear): bits 2/3 are stick 2's live axes, which
     // run down, where NP2kai - which models one pad - latches 2/3 to 1 and never clears them.
     dis = 2'b00; mode = 2'd0; dig_1 = 14'd0; dig_2 = 14'd0;
     trigger;

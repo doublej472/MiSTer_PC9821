@@ -1,17 +1,19 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_FDC_SEEK_TRACK: a READ DATA reads the sector on the track the head is on - the drive's track register as the last SEEK left it, with the command's HD bit for the side - and matches the command's C and H against the sector header, so a D88 whose sector IDs do not name their own cylinder or side (a copy-protected layout: side 1 holding H=0 IDs, cylinder N holding C=N-1 IDs) is read where the head is, READ ID reports the SEEKed cylinder, and a READ DATA replaces the track register with its C only when the register differs from the last SEEK's (NP2kai io/fdc.c FDC_ReadData fdc_lasttreg, diskimage/fd/fdd_d88.c fdd_read_d88 trkseek((treg << 1) + hd) and searchsector_d88).
-// WHERE THE EXPECTATIONS COME FROM (NP2kai, the primary reference):
+// TB_PC9821_FDC_SEEK_TRACK: a READ DATA reads the sector on the track the head is on - the drive's track register as the last SEEK or RECALIBRATE left it, with the command's HD bit for the side - and matches the command's C and H against the sector header, so a D88 whose sector IDs do not name their own cylinder or side (a copy-protected layout: side 1 holding H=0 IDs, cylinder N holding C=N-1 IDs) is read where the head is, READ ID reports the header's own cylinder and side, and a READ DATA never moves the head to its C, also after a RECALIBRATE that follows a SEEK elsewhere (the Xe10, docs/probes/XE10FD-XE10-F2A.TXT RCCSEL_A/B/C).
+// WHERE THE EXPECTATIONS COME FROM (NP2kai, the primary reference, and the Xe10 where they differ):
 //   * fdd_read_d88: `trkseek(fdd, (fdc.treg[fdc.us] << 1) + fdc.hd)` - the track is the track
 //     register and the command's HD bit (get_hdus: `fdc.hd = (fdc.cmds[0] >> 2) & 1`);
 //   * searchsector_d88: `->c == fdc.C`, `->h == fdc.H`, `->r == fdc.R`, `->n == fdc.N` - the
 //     header is matched against the command's C/H/R/N;
-//   * FDC_ReadData: `if(fdc_lasttreg[fdc.us] != fdc.treg[fdc.us]) fdc.treg[fdc.us] = fdc.C;`
-//     with fdc_lasttreg set only by FDC_Seek (`fdc_lasttreg[fdc.us] = fdc.treg[fdc.us];`) and
-//     RECALIBRATE zeroing treg alone - so after a SEEK the head stays put, and after a
-//     RECALIBRATE that left the two different the command's C is adopted;
-//   * READ ID answers C = the track register (fdd_readid_d88, fdd_d88.c:487-548);
+//   * the head stays where SEEK or RECALIBRATE left it (docs/probes/XE10FD-XE10-F2A.TXT:54
+//     `RCCSEL_A ... st0=40 st1=04 st2=10 c=03 h=00 r=01 n=03 ... rid=00/00000103` for SEEK 3,
+//     RECALIBRATE, READ C=3; :52 RCCSEL_B the same after SEEK 0; :56 RCCSEL_C `st0=00` and
+//     cylinder 3's data for SEEK 3, READ C=3). NP2kai's FDC_ReadData adopts C after such a
+//     RECALIBRATE (`if(fdc_lasttreg[fdc.us] != fdc.treg[fdc.us]) fdc.treg[fdc.us] = fdc.C;`);
+//   * READ ID answers the header's own C and H, as the Xe10 does (docs/probes/XAUTO2-XE10-FDW.TXT:134
+//     `XRIDS ... 00/500104` on cylinder 72 head 0); NP2kai answers the track register (fdd_readid_d88);
 //   * the seven-byte result {ST0,ST1,ST2,C,H,R,N}; a one-sector read (EOT = R) ended by the
 //     terminal count answers C+1 and R = 1, the real Xe10's answer
 //     (docs/probes/XE10T-XE10-FDC.TXT READ1; NP2kai keeps C there), and
@@ -20,9 +22,13 @@
 `define IMGMAX 65536
 
 module tb_pc9821_fdc_seek_track;
+  // the controller-medium seam: READ DIAGNOSTIC order, the written mark, the ID's C/H, ST2 WC/BC
+  wire        fx_ord, fx_del;
+  wire [7:0]  fx_hc, fx_hh;
+  wire [1:0]  fx_swc;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
   localparam integer A_T0 = 688;
@@ -103,7 +109,7 @@ module tb_pc9821_fdc_seek_track;
   reg         dma_dack = 0, dma_stb = 0, dma_tc = 0;
   wire [7:0]  dma_dout;
 
-  pc9821_fdc fdc (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
       .media_present({2'b00, fdd_present}), .writeprotect({2'b00, fdd_wp}),
@@ -114,6 +120,7 @@ module tb_pc9821_fdc_seek_track;
       .media_ready(fdd_ready), .media_rdy(fdd_rdy), .media_hdrv(fdd_hdrv),
       .media_err(fdd_err), .media_dout(fdd_dout),
       .media_hr(fdd_hr), .media_hn(fdd_hn), .media_hs(fdd_hs),
+      .media_ord(fx_ord), .media_del(fx_del), .media_hc(fx_hc), .media_hh(fx_hh), .media_swc(fx_swc),
       .media_adv(fdd_adv),
       .dma_drq(dma_drq), .dma_dack(dma_dack), .dma_stb(dma_stb), .dma_tc(dma_tc),
       .dma_dout(dma_dout)
@@ -134,7 +141,8 @@ module tb_pc9821_fdc_seek_track;
       .req(fdd_req), .req_hdr(fdd_req_hdr), .unit(fdd_unit),
       .req_c(fdd_c), .req_h(fdd_h), .req_tc(fdd_tc), .req_hd(fdd_hd), .req_mf(fdd_mf), .req_2hd(fdd_2hd), .req_rpm(fdd_rpm), .req_r(fdd_r), .req_n(fdd_n), .req_idx(fdd_idx),
       .ready(fdd_ready), .rdy(fdd_rdy), .hdrv(fdd_hdrv), .err(fdd_err),
-      .dout(fdd_dout), .adv(fdd_adv),
+      .dout(fdd_dout), .req_ord(fx_ord), .req_del(fx_del), .hdr_c(fx_hc), .hdr_h(fx_hh), .sec_wc(fx_swc),
+      .adv(fdd_adv),
       .hdr_r(fdd_hr), .hdr_n(fdd_hn), .hdr_sects(fdd_hs)
   );
 
@@ -432,6 +440,39 @@ module tb_pc9821_fdc_seek_track;
     end
   endtask
 
+  // A READ DATA on unit 0 side 0 whose C is not the cylinder's: ST0 IC0, ST1 ND, ST2 WC, the command's
+  // C/H/R/N, no byte (XE10FD-XE10-F2A.TXT:54 `st0=40 st1=04 st2=10 c=03 h=00 r=01 n=03 dmacnt=03FF`).
+  task automatic read_wc(input [7:0] c, input [8*48-1:0] what);
+    begin
+      arm_dma(1024);
+      read_cmd(8'h46, 8'h00, c, 8'h00, 8'h01, 8'h03, 8'h01);
+      wait_irq(ND_WAIT);
+      get_result;
+      expecti(g_rlen, 7, {what, ": result length"});
+      expect8(g_rs[0], 8'h40, {what, ": ST0 = IC0"});
+      expect8(g_rs[1], 8'h04, {what, ": ST1 = ND"});
+      expect8(g_rs[2], 8'h10, {what, ": ST2 = WC"});
+      expect8(g_rs[3], c,     {what, ": C"});
+      expect8(g_rs[4], 8'h00, {what, ": H"});
+      expect8(g_rs[5], 8'h01, {what, ": R"});
+      expect8(g_rs[6], 8'h03, {what, ": N"});
+      expecti(dm_n, 0, {what, ": no byte moved"});
+    end
+  endtask
+  // READ ID on unit 0 side 0: ST0 0 and the header of the cylinder the head is on (`rid=00/CC000103`).
+  task automatic read_id0(input [7:0] c, input [8*48-1:0] what);
+    begin
+      wr8(3'd1, 8'h4A); wr8(3'd1, 8'h00);
+      wait_irq(ND_WAIT);
+      get_result;
+      expect8(g_rs[0], 8'h00, {what, ": ST0"});
+      expect8(g_rs[3], c,     {what, ": C"});
+      expect8(g_rs[4], 8'h00, {what, ": H"});
+      expect8(g_rs[5], 8'h01, {what, ": R"});
+      expect8(g_rs[6], 8'h03, {what, ": N"});
+    end
+  endtask
+
   initial begin
     build_image;
     reset = 1; repeat (6) @(negedge clk);
@@ -448,7 +489,8 @@ module tb_pc9821_fdc_seek_track;
     wr8(3'd1, 8'h4A); wr8(3'd1, 8'h00);
     wait_irq(ND_WAIT);
     get_result;
-    expect8(g_rs[3], 8'h01, "S1 READ ID C = the SEEKed track register, not the read's C");
+    expect8(g_rs[3], 8'h00, "S1 READ ID C = the header's own C (Xe10 XRIDS), not the track register");
+    expect8(g_rs[4], 8'h01, "S1 READ ID H = the header's own H");
     expect8(g_rs[5], 8'h01, "S1 READ ID R = track 2's header");
     read_one(2'd0, 1'b0, 8'h00, 8'h01, 8'h01, "S1b the head stayed on cylinder 1");
     check_track(2, "S1b the head stayed on cylinder 1");
@@ -462,9 +504,25 @@ module tb_pc9821_fdc_seek_track;
     read_one(2'd0, 1'b0, 8'h01, 8'h00, 8'h01, "S3 seek 2, C=1 H=0");
     check_track(4, "S3 seek 2, C=1 H=0");
 
+    // RCCSEL_A (XE10FD-XE10-F2A.TXT:54): SEEK elsewhere, RECALIBRATE, READ C=3.
+    seek(2'd0, 8'h03);
     recalibrate(2'd0);
-    read_one(2'd0, 1'b0, 8'h03, 8'h00, 8'h01, "S4 after recalibrate, C=3 adopted");
-    check_track(6, "S4 after recalibrate, C=3 adopted");
+    read_wc(8'h03, "S4 RCCSEL_A seek 3, recalibrate, C=3");
+    read_id0(8'h00, "S4 RCCSEL_A READ ID: the head is on cylinder 0");
+    read_one(2'd0, 1'b0, 8'h00, 8'h00, 8'h01, "S4b RCCSEL_A then C=0 reads cylinder 0");
+    check_track(0, "S4b RCCSEL_A then C=0 reads cylinder 0");
+
+    // RCCSEL_B (:52): SEEK 0, RECALIBRATE, READ C=3.
+    seek(2'd0, 8'h00);
+    recalibrate(2'd0);
+    read_wc(8'h03, "S5 RCCSEL_B seek 0, recalibrate, C=3");
+    read_id0(8'h00, "S5 RCCSEL_B READ ID: the head is on cylinder 0");
+
+    // RCCSEL_C (:56): SEEK 3, READ C=3.
+    seek(2'd0, 8'h03);
+    read_one(2'd0, 1'b0, 8'h03, 8'h00, 8'h01, "S6 RCCSEL_C seek 3, C=3");
+    check_track(6, "S6 RCCSEL_C seek 3, C=3");
+    read_id0(8'h03, "S6 RCCSEL_C READ ID: the head is on cylinder 3");
 
     // ==== VERDICT ====
     if (fails == 0) begin

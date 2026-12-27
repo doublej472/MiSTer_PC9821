@@ -5,9 +5,9 @@ tables; an empty note means there is nothing special to do.
 
 | Section | Entries | works | works with notes | partial | fails | missing feature | not a core bug |
 |---|---|---|---|---|---|---|---|
-| [HDD-installed games](#hdd-installed-games) | 144 | 126 | 14 | 3 | 0 | 0 | 1 |
-| [CD-ROM titles](#cd-rom-titles) | 54 | 44 | 8 | 0 | 0 | 0 | 2 |
-| [Floppy titles](#floppy-titles) | 178 | 154 | 9 | 1 | 5 | 1 | 8 |
+| [HDD-installed games](#hdd-installed-games) | 148 | 125 | 16 | 3 | 0 | 0 | 4 |
+| [CD-ROM titles](#cd-rom-titles) | 54 | 44 | 8 | 1 | 0 | 0 | 1 |
+| [Floppy titles](#floppy-titles) | 178 | 153 | 10 | 1 | 5 | 1 | 8 |
 
 There is also a short table for [Windows 95](#windows-95) and one for
 [DOS utilities and drivers](#dos-utilities-and-drivers). A title that is not listed has not been
@@ -64,12 +64,14 @@ Some titles refuse to start under a memory manager, often with a message about v
 |---|---|---|---|
 | 3x3 Eyes - Sanjiyan Henjou | HDD image | works | Use the mouse in the setup menu. |
 | 46 Okunen Monogatari - The Shinkaron | HDD image | works |  |
+| A Ressha de Ikou III HD | HDD image | not a core bug | Says there is not enough memory and asks for its boot disk, as on a real PC-9821Xe10. |
 | A Ressha de Ikou IV | HDD image | works |  |
 | AD&D Eye of the Beholder II - The Legend of Darkmoon | HDD image | works |  |
 | Advanced Power Dolls 2 | HDD image | works | Move the mouse slowly in the setup menu: the pointer speeds up. [Mouse speed](input.md#mouse-speed) slows it. |
-| alchem | HDD image | works |  |
 | Alice no Yakata III | HDD image | works |  |
 | Battle Skin Panic 9821 | HDD image | works | Enter your name with the mouse, then click 終わり. |
+| Big Honour | HDD image | not a core bug | Returns to DOS right after its mouse driver loads, as on a real PC-9821Xe10. |
+| Brah - Choushinden | HDD image | works with notes | Needs [`HIMEM.SYS` alone](dos-windows.md#exceptions): a memory manager such as `VEM486` or `EMM386` breaks it. |
 | Brandish 2 - The Planet Buster | HDD image | works | Click Game Start in the launcher. |
 | Brandish 3 - Spirit of Balcan | HDD image | works | The launcher needs the mouse. |
 | Brandish VT | HDD image | works |  |
@@ -80,11 +82,11 @@ Some titles refuse to start under a memory manager, often with a message about v
 | Cybernetic Hi-School IV | HDD image | works | Asks for the system disk in drive 1. |
 | Daikoukai Jidai II | HDD image | works | Keep Disk A in floppy drive 1. Without it a red DISK ERROR bar appears. |
 | Dalk | HDD image | works |  |
-| Dawn Patrol - Yoake no Pilot | HDD image | works with notes | Load VEM486 with the `/U` option alone. Remove any address range after it in `CONFIG.SYS`. |
+| Dawn Patrol - Yoake no Pilot | HDD image | works with notes | Load VEM486 with the `/U` option alone. With an address range after it, the machine stops after VEM486's banner, as on a real PC-9821Xe10. |
 | Dead of the Brain 2 | HDD image | works |  |
 | Devil Force Trilogy | HDD image | works | At the boot menu, press 1, then pick a game. |
 | Disc Station Vol. 09-10-11 | HDD image | works |  |
-| DOOM (installed on the hard disk) | HDD image | works with notes | Run it with [HIMEM only](#himem-only). |
+| DOOM (installed on the hard disk) | HDD image | works with notes | Run it with [HIMEM only](#himem-only). Under EMM386 its extender refuses to start, as on a real PC-9821Xe10. |
 | Doukyuusei | HDD image | works |  |
 | Doukyuusei 2 | HDD image | works | At the boot menu, press 1. |
 | Dr. Brain - Puzzle no Shiro | HDD image | works |  |
@@ -103,7 +105,7 @@ Some titles refuse to start under a memory manager, often with a message about v
 | Farland Story - Kamigami no Isan | HDD image | works | Install it to a hard disk first. Pick the sound source at its prompt. |
 | Final Breaker | HDD image | works |  |
 | First Queen III | HDD image | works |  |
-| Flame Zapper Kotsujin | HDD image | works with notes | Use `EMM386.EXE /UMB`. With NEC's `EMM.SYS` the intro is slow and garbled, or the screen stays black. |
+| Flame Zapper Kotsujin | HDD image | works with notes | Use `EMM386.EXE /UMB`. With the `EMM.SYS` on its disk the screen goes black and the machine restarts, as on a real PC-9821Xe10. |
 | Flashback | HDD image | works |  |
 | Foxy 2 | HDD image | works |  |
 | Fushigi no Umi no Nadia | HDD image | works | Use the mouse in the display menu. |
@@ -121,7 +123,7 @@ Some titles refuse to start under a memory manager, often with a message about v
 | King's Quest V | HDD image | works |  |
 | Kizuato | HDD image | works |  |
 | Kono Yo no Hate de Koi o Utau Shoujo YU-NO | HDD image | works |  |
-| Konpeki no Kantai | HDD image | not a core bug | An installed copy only runs on the machine it was installed on. Install it again on the core. |
+| Konpeki no Kantai | HDD image | not a core bug | An installed copy only runs on the machine it was installed on, as on a real PC-9821Xe10. Install it again on the core. |
 | Kyrandia II - The Hand of Fate | HDD image | works |  |
 | Lands of Lore | HDD image | works |  |
 | Lemmings | HDD image | works | The view can scroll past the edge of a level into black. The minimap shows where you are. |
@@ -145,7 +147,7 @@ Some titles refuse to start under a memory manager, often with a message about v
 | New 3D Golf Simulation | HDD image | works |  |
 | Nobunaga no Yabou - Haouden | HDD image | works |  |
 | Nobunaga no Yabou - Tenshouki | HDD image | works with notes | Needs [EMS memory](#ems-memory). |
-| Olivia's Mystery | HDD image | partial | The title and demo run, but no way to start a game was found. |
+| Olivia's Mystery | HDD image | partial | Needs `VEM486 /U` and `QMOUSE`. The title and demo run, but no way to start a game was found. |
 | Otome Senki | HDD image | works |  |
 | Phantasie IV | HDD image | works |  |
 | Pia Carrot e Youkoso!! | HDD image | works |  |
@@ -165,7 +167,7 @@ Some titles refuse to start under a memory manager, often with a message about v
 | Rance IV | HDD image | works |  |
 | Revival Xanadu | HDD image | works |  |
 | Riql | HDD image | works | The box with the lace frame above the menu is empty, as on a real PC-9821Xe10. |
-| Rusty | HDD image | works | At CPU Speed `Full` the opening's voice is cut short, as on a real PC-9821Xe10. At `16 MHz` it plays complete. |
+| Rusty | HDD image | works with notes | At CPU Speed `Full` the opening's voice is cut short, as on a real PC-9821Xe10. At `16 MHz` it plays complete. |
 | Sangokushi IV | HDD image | works | Asks for the game disk in a floppy drive. |
 | Sangokushi V | HDD image | works with notes | Needs [EMS memory](#ems-memory). A click outside the menu box quits to DOS. |
 | ShadowCaster | HDD image | works | Boot from the game's HD Boot disk with the hard disk mounted. |
@@ -174,7 +176,8 @@ Some titles refuse to start under a memory manager, often with a message about v
 | Sid Meier's Civilization | HDD image | works |  |
 | SimAnt | HDD image | works with notes | Once DOS is up, put the Data disk in floppy drive 1. Answer R when the game asks for drive B. |
 | SimCity 2000 DX | HDD image | works with notes | Run it from the hard disk [without VEM486](#himem-only), with a mouse driver loaded. |
-| SimEarth | HDD image | works | A hint strip stays drawn over the windows. It was not compared with a real machine. |
+| SimEarth | HDD image | works | A hint strip stays drawn over the windows, as on a real PC-9821Xe10. |
+| Sinora's Quest 2 (alchem) | HDD image | works |  |
 | Slayers | HDD image | works |  |
 | Space Hulk | HDD image | works |  |
 | Space Quest IV | HDD image | works |  |
@@ -187,6 +190,7 @@ Some titles refuse to start under a memory manager, often with a message about v
 | Tenbu - Mankan Zenseki | HDD image | works | Press N at the "MIDI sound?" question, unless you use MIDI. |
 | Tetris | HDD image | works |  |
 | Tetris 2 + Bombliss | HDD image | works |  |
+| The Atlas HD | HDD image | not a core bug | Says there is not enough memory and asks for its boot disk, as on a real PC-9821Xe10. |
 | The Atlas II | HDD image | works |  |
 | The Legend of Heroes (Eiyuu Densetsu) III - Shiroki Majo | HDD image | works |  |
 | The Magic Candle | HDD image | works |  |
@@ -202,7 +206,7 @@ Some titles refuse to start under a memory manager, often with a message about v
 | Ultima VIII - Pagan | HDD image | works | Asks for a keyword from the manual. |
 | Urban Soldier | HDD image | works |  |
 | Winning Post 2 Plus | HDD image | works with notes | Needs [EMS memory](#ems-memory). |
-| Wizardry VI | HDD image | works with notes | Use a copy installed from the floppies. The hard-disk image tested stops with a font error. |
+| Wizardry VI | HDD image | works with notes | Use a copy installed from the floppies. The hard-disk image tested stops with a font error, as on a real PC-9821Xe10. |
 | Wolfenstein 3D | HDD image | works | Tested without a memory manager. |
 | Words Worth | HDD image | works |  |
 | Yougekitai - Jashin Koumaroku | HDD image | works | Click Initial Start in the setup menu. |
@@ -236,7 +240,7 @@ The hard disk alone stops on a black screen, because it lacks the drivers the bo
 | F-117A Nighthawk Stealth Fighter 2.0 (256-color version) | CD + HDD image | works | Answer the setup questions with N (joystick), 2 (sound) and 1 (256 colours). |
 | Gakuen King | CD + HDD image | works |  |
 | Giten Megami Tensei - Tokyo Mokushiroku | CD + HDD image | works |  |
-| Golf Links 386 Pro | CD + HDD image | works with notes | Run it [without VEM486](#himem-only). |
+| Golf Links 386 Pro | CD + HDD image | works with notes | Run it [without VEM486](#himem-only). Under VEM486 its extender refuses to start, as on a real PC-9821Xe10. |
 | Inherit the Earth - Quest for the Orb | CD + HDD image | works |  |
 | Macross - Skull Leader Complete Pack | CD + HDD image | works | When it asks where to save, pick the hard disk's letter. |
 | Magical Squadron | CD + HDD image | works | Right-click to leave the setup menu on the first start. |
@@ -251,20 +255,20 @@ The hard disk alone stops on a black screen, because it lacks the drivers the bo
 | Psychic Detective Series Vol. 1 - Invitation | CD + boot floppy | works | Boots from the game's own CD boot disk. |
 | Psychic Detective Series Vol. 2 - Memories | CD + boot floppy | works | Boots from the game's own CD boot disk. |
 | Psychic Detective Series Vol. 3 - Aya | CD + boot floppy | works | Boots from the game's own CD boot disk. |
-| Race into Space - Uchuu e no Chousen | CD + HDD image | works with notes | Run it with [HIMEM only](#himem-only). |
+| Race into Space - Uchuu e no Chousen | CD + HDD image | works with notes | Run it with [HIMEM only](#himem-only). Under VEM486 its extender refuses to start, as on a real PC-9821Xe10. |
 | Revival Xanadu | CD + HDD image | works |  |
 | Revival Xanadu II Remix | CD + HDD image | works |  |
 | Sangokushi V | CD + HDD image | works with notes | Needs [EMS memory](#ems-memory). |
 | Schwarzschild GX - Sabita Sousei | CD + HDD image | works |  |
 | Shamhat - The Holy Circlet | CD + boot floppy | works | Boots from the game's own CD boot disk. |
-| Star Cruiser 2 | CD + boot floppy | not a core bug | Stops at the first text of the intro. Press Enter during the Arsys logo to skip it. Keep `EMM386` in its `CONFIG.SYS`. |
+| Star Cruiser 2 | CD + boot floppy | partial | Stops at the first text of the intro. Press Enter during the Arsys logo to skip it. Keep `EMM386` in its `CONFIG.SYS`. |
 | Strike Commander Plus | CD + HDD image | works | Keep the CD mounted: it does not start without it. |
 | Super Real Mahjong PIV Final | CD + HDD image | works |  |
-| TFX | CD + HDD image | not a core bug | Hangs while loading. |
-| The Legend of Heroes III - Shiroki Majo Renewal | CD + HDD image | works |  |
+| TFX | CD + HDD image | not a core bug | Does not start, as on a real PC-9821Xe10: under VEM486 the machine restarts, and without it the screen stays garbled. |
+| The Legend of Heroes (Eiyuu Densetsu) III - Shiroki Majo Renewal | CD + HDD image | works |  |
 | The Legend of Heroes (Eiyuu Densetsu) IV - Akai Shizuku | CD + HDD image | works |  |
 | The Legend of Kyrandia | CD + boot floppy | works | Boots from the game's own CD boot disk. |
-| Theme Park | CD + HDD image | works with notes | Run it with [HIMEM only](#himem-only). |
+| Theme Park | CD + HDD image | works with notes | Run it with [HIMEM only](#himem-only). Under VEM486 its extender refuses to start, as on a real PC-9821Xe10. |
 | Tokio 2 - Kaitaku Imin Boshuuchuu! | CD + HDD image | works | Asks for a code from the manual's table. |
 | Touhou Project CD (with Touhou 5 HDD install) | CD + HDD image | works | A CD with Touhou 1 to 5. Touhou 5 was tested here. |
 | Toushin Toshi II - Soshite, Sorekara | CD + HDD image | works | A separate side story on CD, not the same release as Toushin Toshi II. |
@@ -284,12 +288,12 @@ The hard disk alone stops on a black screen, because it lacks the drivers the bo
 | Title | Media | Status | Notes |
 |---|---|---|---|
 | 46 Okunen Monogatari - The Shinkaron | Floppy | works | Boot from Disk 1, the user disk, with Disk 2 in drive 2. |
-| 7N2BXW | Floppy | works |  |
+| 7N2BXW (Packet Fighter 2) | Floppy | works |  |
 | A Ressha de Ikou | Floppy | works |  |
 | A Ressha de Ikou III | Floppy | works | Put the user disk in drive 2, then click the mouse. |
 | Acrojet | Floppy | works |  |
 | AD&D Pool of Radiance | Floppy | works |  |
-| Advanced Lord Monarch | Floppy | works | Put the User disk in drive 2. Click MAP LOAD to load a map. The day counter did not advance in testing. |
+| Advanced Lord Monarch | Floppy | works with notes | Put the User disk in drive 2. Click MAP LOAD to load a map. The day counter did not advance in testing. |
 | Albatross | Floppy | works | Answer the sound-board question with Y or N. |
 | Alpha | Floppy | works |  |
 | Angelus - Akuma no Fukuin | Floppy | works |  |
@@ -339,8 +343,8 @@ The hard disk alone stops on a black screen, because it lacks the drivers the bo
 | Fantasy Knight | Floppy | works | At the RAM disk prompt, type 1. |
 | Farland Story | Floppy | works | Put Disk B in drive 2. The opening is on Disk D: boot that disk alone to watch it. |
 | Farland Story - Daichi no Kizuna | Floppy | works | Put Disk B in drive 2. A new game asks for the barcode digits from the box and the letter it shows (A). |
-| Farland Story - Tenshi no Namida | Floppy | works | Put Disk B in drive 2. A new game asks for Disk C. |
 | Farland Story - Hakugin no Tsubasa | Floppy | works | Put Disk B in drive 2. A new game asks for Disk C. |
+| Farland Story - Tenshi no Namida | Floppy | works | Put Disk B in drive 2. A new game asks for Disk C. |
 | Farland Story Denki - Arc Ou no Ensei | Floppy | works | Put Disk B in drive 2. The opening is on Disk D: boot that disk alone to watch it. |
 | Fray | Floppy | works | Uses Disk 1 and Disk 2. |
 | Galaga | Floppy | works |  |
@@ -489,8 +493,8 @@ every one that was tried.
 |---|---|---|
 | `HIMEM.SYS` | works | Almost everything needs it. |
 | `EMM386.EXE /UMB` (NEC MS-DOS 6.2) | works | Gives EMS and upper memory. Some titles need [HIMEM only](#himem-only) instead. |
-| NEC `EMM.SYS` (1989) | works with notes | One title's intro is slow and garbled, or black, under it. Use `EMM386.EXE /UMB`. |
-| `VEM486.EXE /U` + `VEMEMM.SYS` | works | Some Koei titles use it for [EMS](#ems-memory). Use plain `/U`: an address range after it can stop VEM486 with an error. |
+| NEC `EMM.SYS` (1989) | works with notes | One title's screen goes black and the machine restarts under it, as on a real PC-9821Xe10. Use `EMM386.EXE /UMB`. |
+| `VEM486.EXE /U` + `VEMEMM.SYS` | works | Some Koei titles use it for [EMS](#ems-memory). Use plain `/U`: an address range after it can stop the machine, as on a real PC-9821Xe10. |
 | `HSB.EXE` (HSB-98) | works | `HSB.EXE IGDC:31` switches to the 31 kHz mode. |
 | MSCDEX 2.23 + `NECCD.SYS` | works | The `/D:` name must match on both lines. Files cannot be read while CD audio plays, as on real hardware. |
 | `NECCDD.SYS` (Oak OTI-011 CD driver) + MSCDEX | works | The recommended CD driver. |
@@ -499,8 +503,8 @@ every one that was tried.
 | `CDXNP.SYS` | works | The CD driver one title uses. |
 | `SGSCD` resident driver | works | Viper F-40 needs it: load it before the game. |
 | DX386 DOS extender (DOOM, Theme Park) | works with notes | Boot with [HIMEM only](#himem-only). |
-| DOS/4GW extender | not a core bug | Hangs at "Loading..." under VEM486 in one title. |
-| DOS/16M extender | not a core bug | Stops with a keyboard-controller (8042) timeout without VEM486 in one title. |
+| DOS/4GW extender | works with notes | Restarts the machine under VEM486 in one title, as on a real PC-9821Xe10. |
+| DOS/16M extender | works with notes | Leaves a garbled screen without VEM486 in one title, as on a real PC-9821Xe10. |
 | 32-bit extender titles (256-colour) | works | Run them [without VEM486](#himem-only). |
 | Mouse driver (`QMOUSE`) | works | Most mouse-driven hard-disk titles load it. Some games need no driver. |
 | Floppy `FORMAT` | works with notes | Use a raw `.hdm` image, or a [blank D88 made for it](images.md#making-a-blank-floppy). |

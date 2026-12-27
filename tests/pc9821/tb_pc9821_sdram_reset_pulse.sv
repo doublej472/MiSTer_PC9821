@@ -68,7 +68,7 @@ module tb_pc9821_sdram_reset_pulse;
   /* verilator lint_on UNUSEDSIGNAL */
 
   sdram #(
-      .FREQ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0),
+      .SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0),
       .GATHER_K(4),
       .DQ_IN_DDIO(1'b1),
       .OUT_DDIO(1'b1)

@@ -8,7 +8,7 @@
 
 module tb_pc9821_fdc_2dd_bank;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
 
@@ -29,7 +29,6 @@ module tb_pc9821_fdc_2dd_bank;
   reg         device_wr_wait = 1'b0;
 
 
-  reg  [3:0]  bios_set = 4'd0;
 
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
@@ -102,6 +101,11 @@ module tb_pc9821_fdc_2dd_bank;
   wire        fdd_rpm;
   wire        fdd_ready, fdd_rdy, fdd_hdrv, fdd_err;
   wire  [7:0] fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
 
 
   wire [31:0] dma_mem_addr, dma_mem_din;
@@ -122,7 +126,7 @@ module tb_pc9821_fdc_2dd_bank;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   // ==== STIMULUS ====
@@ -286,6 +290,7 @@ module tb_pc9821_fdc_2dd_bank;
   task automatic dmac_arm(input [1:0] ch, input [23:0] addr, input [15:0] count);
     begin
       port_wr(P_DMA_MASTER, 8'h00);
+      port_wr(16'h0011, 8'h40);   // the BIOS's DMA command, active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`)
       port_wr(P_DMA_CLRFF,  8'h00);
       port_wr(16'h0001 + {12'd0, ch, 2'b00}, addr[7:0]);
       port_wr(16'h0001 + {12'd0, ch, 2'b00}, addr[15:8]);
@@ -380,12 +385,13 @@ module tb_pc9821_fdc_2dd_bank;
       $fatal(1, "msr_2dd_window: with the strap at 0x02, 0xC8 reads %02x, expected the controller's own idle MSR 0x80 (NP2kai fdc_i90 :1123-1132)",
              rd_val);
 
-    // RECALIBRATE through the 2DD window. RQM/CB during the delay are the model's (0x11, tb_pc9821_fdc_conform seek_then_sis); NP2kai shows 0x81.
+    // RECALIBRATE through the 2DD window: CB alone after the last parameter, as the Xe10 shows it at its 2HD window
+    // (docs/probes/XE10FD-XE10-F2A.TXT `MSRRCL da=90 msr0=10`).
     port_wr(P_DATA_2DD, 8'h07);
     port_wr(P_DATA_2DD, 8'h00);
     port_rd(P_MSR_2DD);
-    if ((rd_val & 8'h4F) !== 8'h01)
-      $fatal(1, "command_2dd_window: MSR after RECALIBRATE on 0xCA reads %02x, expected the busy bit of unit 0 with DIO clear",
+    if (rd_val !== 8'h10)
+      $fatal(1, "command_2dd_window: MSR after RECALIBRATE on 0xCA reads %02x, expected CB alone (10)",
              rd_val);
     wait_level(W_IRQ10, cyc);
     if (cyc >= WAIT_CAP)

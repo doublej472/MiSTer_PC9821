@@ -28,7 +28,7 @@ module tb_pc9821_spb_system;
   reg         m2_resp = 1'b0;
 
   /* verilator lint_off PINCONNECTEMPTY */
-  pc9821_system #(.SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
+  pc9821_system #(.SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .MPU_EN(1'b0)) dut (
       .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0), .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
@@ -44,7 +44,7 @@ module tb_pc9821_spb_system;
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
       .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
-      .ram_size(3'd5), .ram_size_max(3'd7), .bios_set(4'd0),
+      .ram_size(3'd5), .ram_size_max(3'd7),
       .mpu_present(1'b0), .sound_board_spb(osd_spb));
   /* verilator lint_on PINCONNECTEMPTY */
 

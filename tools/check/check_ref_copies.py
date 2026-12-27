@@ -24,8 +24,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 TB = "tests/pc9821"
 
 FROZEN = {
-    "pc9821_pic_ref.sv": ("6b457f7f", "src/pc9821/interrupts/pc9821_pic.sv",
-                          {"pc9821_pic": "pc9821_pic_ref"}),
     "pc9821_gvram_arb_ref.sv": ("3b134fe4", "src/pc9821/core/pc9821_gvram_arb.sv",
                                 {"pc9821_gvram_arb": "pc9821_gvram_arb_ref"}),
     "pc9821_pegc_storebuf_ref.sv": ("7c421753^", "src/pc9821/core/pc9821_pegc_storebuf.sv",
@@ -40,12 +38,14 @@ FROZEN = {
 }
 
 LOCKSTEP = {
+    "pc9821_pic_ref.sv": "tb_pc9821_pic_equiv",
     "pc9821_crtc_ref.sv": "tb_pc9821_crtc_geom_equiv",
     "pc9821_gdc2_ref.sv": "tb_pc9821_gdc2_equiv",
     "pc9821_fdd_media_ref.sv": "tb_pc9821_fdd_media_equiv",
     "pc9821_atapi_ref.sv": "tb_pc9821_atapi_equiv",
     "pc9821_pcm86_ref.sv": "tb_pc9821_pcm86_equiv",
     "pc9821_pegc_ref.sv": "tb_pc9821_pegc_equiv",
+    "pc9821_hdd_image_ref.sv": "tb_pc9821_hdd_image_equiv",
 }
 
 MODELS = {"pc9821_egc_ref.sv", "pc9821_grcg_ref.sv"}

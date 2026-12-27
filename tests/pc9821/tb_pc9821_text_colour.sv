@@ -13,7 +13,7 @@
 
 module tb_pc9821_text_colour;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg clk_vid_ce = 1;
   reg reset = 1;
   reg rst_n = 0;
@@ -37,7 +37,7 @@ module tb_pc9821_text_colour;
   reg [10:0] font_ld_addr = 0;
   reg [15:0] font_ld_data = 0;
   reg font_ld_we = 0;
-  reg [4:0] cg_win_byte_sel = 0;
+  reg [5:0] cg_win_byte_sel = 0;
   reg cg_win_rd = 0;
   wire [7:0] cg_win_dout;
   reg [7:0] cg_win_din = 0;
@@ -59,7 +59,7 @@ module tb_pc9821_text_colour;
   wire [7:0] dbg_pitch;
   wire dbg_col40, dbg_disp;
 
-  wire [4:0] byte_sel_unused;
+  wire [5:0] byte_sel_unused;
   wire       byte_rd_unused;
   wire [7:0] byte_din_unused;
   wire       byte_we_unused;
@@ -67,7 +67,7 @@ module tb_pc9821_text_colour;
   // ==== DUT ====
   wire       unused_dma_ready, unused_dma_resp;
   wire [7:0] unused_dma_dout;
-  pc9821_window_responder u_bridge (
+  pc9821_window_responder #(.SYS_CLOCK_HZ(50_000_000)) u_bridge (
       .clk(clk), .reset(reset), .route_cg(1'b0), .timing_xe10(1'b0), .gfx_scan_on(1'b0),
       .cpu_addr(cpu_addr), .cpu_din(cpu_din), .cpu_be(cpu_be),
       .cpu_line_read(cpu_line_read), .cpu_valid(cpu_valid),
@@ -358,7 +358,7 @@ module tb_pc9821_text_colour;
   end
 
   initial begin
-    #200_000_000;
+    #400_000_000;
     $fatal(1, "TB_PC9821_TEXT_COLOUR: TIMEOUT");
   end
 

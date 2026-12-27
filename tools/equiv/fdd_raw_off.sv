@@ -3,7 +3,7 @@
 // PLANT: a_t9e * {9'd0, a_sects}; => a_t9e * {9'd0, a_sects[6:0], 1'b0};
 // Equivalence: pc9821_fdd_media raw file offset from live request fields against the latched form.
 // The raw reader locates a sector on the physical track: NP2kai diskimage/fddfile.c fdd_seeksector_common (`fdc.treg[fdc.us]`, `fdc.hd`).
-module m(input [7:0] req_tc, req_r, input req_hd, input [1:0] unit,
+module m(input [7:0] req_tc, req_r, req_idx, input req_hd, req_ord, input [1:0] unit,
          input [7:0] sects0, sects1, n0, n1, output mismatch);
   localparam [7:0] RAW_N1 = 8'd1, RAW_N2 = 8'd2, RAW_N3 = 8'd3;
   wire [7:0] raw_sects [0:1];
@@ -11,7 +11,7 @@ module m(input [7:0] req_tc, req_r, input req_hd, input [1:0] unit,
   assign raw_sects[0] = sects0; assign raw_sects[1] = sects1;
   assign raw_n[0] = n0; assign raw_n[1] = n1;
   // SPAN-HERE
-  wire [7:0] rq_tc = req_tc, rq_r = req_r;
+  wire [7:0] rq_tc = req_tc, rq_r = req_ord ? (req_idx + 8'd1) : req_r;
   wire       rq_hd = req_hd;
   wire       req_u = unit[0];
   wire [31:0] rq_track = ({24'd0, rq_tc} << 1) | {31'd0, rq_hd};

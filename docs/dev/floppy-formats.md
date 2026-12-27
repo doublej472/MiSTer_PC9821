@@ -13,6 +13,55 @@ a conversion to D88 loses. The user's view is [`user/images.md`](../user/images.
 `fdconv.py` converts everything else, and also an FDI the core mounts. It recognises the input by
 content, never by name. Each reader follows NP2kai's.
 
+## FORMAT TRACK on each image
+
+The controller takes four ID bytes per sector over DMA on every image, as the Xe10 does
+(`docs/probes/XAUTO2-XE10-FDW.TXT` FMT74H0 `dmacnt=FFFF`), and fills each sector with D.
+
+| image | what is stored | refused with IC0, NW |
+|---|---|---|
+| D88 | the track is rebuilt in place: each ID's own C, H, R, N in the given order, so interleave, repeated or foreign IDs read back | the new track is larger than the track's extent in the file, the track has no pointer or shares its data with another, SC = 0, or the mode is not the disk's density |
+| raw, FDI | sectors 1 to SC of the track in file order; the IDs are dropped, as in NP2kai | N, the 2HD/2DD mode or the rate differ from the image's layout |
+
+- A raw track keeps its old bytes past SC, and a FORMAT with more sectors than the track holds stops at the
+  track's end and answers normally.
+- A track's extent runs from its pointer to the next higher track pointer, or to fd_size for the last
+  track, as NP2kai's nexttrackptr (`diskimage/fd/fdd_d88.c`). Bytes past the track's sectors are room a new
+  layout can use.
+- A saved disk's density does not change (the owner's decision). A D88 FORMAT is taken only in the disk's
+  own mode: 2DD on fd_type 0x00 and 0x10, 2HD at 360 rpm on a type with minor 0 (0x20, 0x30), and 2HD at
+  300 rpm (1.44 MB) on a type with a minor (0x21). Any other mode answers IC0, NW. Any layout inside the
+  density is taken when it fits the track's extent. NP2kai formats in any mode and then refuses the disk
+  in the other one (`fdd_diskaccess_d88`). The Xe10 formats 2DD on 2HD media on the same cylinders and the
+  track then reads only in 2DD mode (`docs/probes/FD2DD-XE10.TXT`); a D88 has no per-track density, so the
+  core keeps the refusal (the owner's decision, [`known-differences.md`](known-differences.md)).
+- A protected medium (D88 header bit 4 or a read-only mount) answers IC0, NW and takes no byte.
+- Neither image grows.
+
+### Room for a new layout
+
+The largest track a FORMAT writes is 10,560 bytes: records are added while the track stays under NP2kai's
+`D88TRACKMAX` of 10,600 bytes (`fdd_d88.c:709`), and 20 x (16 + 512) is the largest such track. The bound is
+the same on every medium. Common layouts, each a record of 16 + the sector size:
+
+| medium | layout | bytes |
+|---|---|---|
+| 2HD | 8 x 1024 / 9 x 1024 / 10 x 1024 | 8,320 / 9,360 / 10,400 |
+| 2HD | 15 x 512 / 18 x 512 (1.44 MB) / 20 x 512 | 7,920 / 9,504 / 10,560 |
+| 2HD | 26 x 256 | 7,072 |
+| 2DD | 8 x 512 / 9 x 512 / 10 x 512 | 4,224 / 4,752 / 5,280 |
+| 2DD | 16 x 256 / 5 x 1024 | 4,352 / 5,200 |
+
+`fdconv.py --new` gives every D88 track an extent of 10,560 bytes, so any FORMAT the core takes fits (2HD
+1,626,928 bytes, 2DD and 1.44 MB 1,690,288; `--tight` gives each track only its own layout). `fdconv.py
+--repad IN OUT` copies a D88 with the same room. Each track's old extent is copied byte for byte and zeros
+follow, up to 10,560 bytes, so a larger track keeps its size. The header keeps every byte but fd_size and the
+track table (`--writable` also clears the protect bit). Absent tracks stay absent, and tracks that share a
+pointer still share it. 164 tracks with room take 1,732,528 bytes, under the 2,000,000 the core mounts. When
+oversized tracks would push the file past that, the room is lowered to the most that fits, and the tool names
+the largest layout above that still fits. Data that runs past a track's extent, a track pointer inside the
+header, or a file over 2,000,000 bytes is refused.
+
 ## Reader layouts
 
 In all of them a track number is cylinder x 2 + head, 128 << N is the sector size, and LE16/LE32 are
@@ -114,8 +163,31 @@ A track is a run of 16-byte `_D88SEC` headers, each followed by its data:
 ## What a D88 can hold
 
 Each sector keeps its ID, MFM/FM, deleted mark, result code (stat) and one copy of the data, in the
-track's own order. NP2kai returns stat as the read's result, as it does byStatus for an NFD. A disk
-has one medium.
+track's own order. A disk has one medium.
+
+stat is the BIOS's INT 1Bh answer to the dumper's read (NP2kai bios/bios1b.c:521 `ret_ah =
+fddlasterror`). The core's controller answers a data read of such a sector as MAME's uPD765 does
+(upd765.cpp read_data_continue, read_track_continue), and as the Xe10 does where it was measured
+(`docs/probes/XAUTO2-XE10-FDW.TXT`, rows XR_R6 to XRIDS):
+
+| stat | the read | ST0 / ST1 / ST2 |
+|---|---|---|
+| 0xB0 data CRC | moves the sector, then ends; READ DIAGNOSTIC goes on | 40 / 20 / 20 |
+| 0xA0 ID CRC | ends at once, moves nothing; READ DIAGNOSTIC moves it and goes on | 40 / 20 / 00 |
+| 0xC0 no data | ends after two index pulses | 40 / 04 / 00 |
+| 0xE0 no ID mark | ends after two index pulses | 40 / 01 / 00 |
+| 0xF0 no data mark | ends at once, moves nothing | 40 / 01 / 01 |
+| 0x10, or del_flg set | moves the sector; READ DATA ends there with SK clear and skips it unread with SK set; READ DIAGNOSTIC goes on | 00 / 00 / 40 |
+
+READ DELETED DATA reverses the deleted case. A data command reads the cylinder the last SEEK or RECALIBRATE left
+the head on and never moves it to its C (`docs/probes/XE10FD-XE10-F2A.TXT` rows RCCSEL_A to RCCSEL_C). A
+search that fails after passing a header of another cylinder adds ST2 WC (0x10), or BC (0x02) alone for a header
+with C = 0xFF; a search that meets no header of the command's density answers ST1 MA (01). READ DIAGNOSTIC reads the track's sectors in their order from the
+first, whatever R says, counts them against EOT past the track's last, skips and counts a deleted one under SK,
+steps R and sets ST1 ND once an ID differs from the expected one (`docs/probes/XE10FD-XE10-FDW.TXT`, rows
+XRTK_R3 to NOIDRD78). An FM FORMAT writes its sectors with mfm_flg 0x40. READ ID answers each
+header's own C, H, R and N. A sector's data is read only up to its size. WRITE DATA and WRITE DELETED
+DATA rewrite the header's del_flg (0x00 or 0x10) and drop a stat of 0x10, 0xB0 or 0xF0.
 
 How the converter writes the special cases:
 
@@ -130,7 +202,13 @@ A D88 cannot hold the following. A conversion that would drop any of it is refus
 given, and the message lists what goes:
 
 - an NFD r1 sector's retry copies (weak-bit protection): only the first is kept;
-- an NFD r1 track's special-read entries;
-- the ST0/ST1/ST2 bytes of a sector whose status is not 0 (the status itself is kept);
+- an NFD r1 track's special-read entries, except two kinds. A read of a sector the track lists, with
+  the same status and data, adds nothing. A read of an ID the track does not list (a hidden sector)
+  becomes a sector with its status and data, when its copies agree, its ST1/ST2 are the ones the
+  core gives its command for that status, and it is not a READ DIAGNOSTIC that found no ID. An entry
+  records no mark: the sector takes the one its command reads, or the other when ST2 CM is set, and a
+  status 0x10 that reports only that CM is written as 0;
+- the ST0/ST1/ST2 bytes of a sector whose status is not 0, unless its ST1/ST2 are the ones the core
+  gives for that status (the status itself is kept);
 - sectors of a second medium on one disk;
 - tracks past the D88's 164.

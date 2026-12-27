@@ -1,18 +1,22 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_FDD_WRITE: WRITE DATA reaches the floppy image end to end through the real pc9821_fdc, pc9821_fdd_media, pc9821_block_share and pc9821_block_io: a raw-image sector written over DMA lands at its raw offset and reads back through READ DATA, a multi-sector write walks R to EOT and answers NP2kai's FDC_WriteData result (R=1, C+1), a D88 sector that straddles three host blocks or starts on an odd byte rewrites only its own bytes (the read-modify-write keeps every neighbouring header and sector), a D88 sector whose stored size is short stores only its stored bytes, a missing sector takes its bytes and then answers IC0|ND, a protected medium (D88 header bit 4 or a read-only mount) answers IC0|NW with no byte moved and reports ST3 WP, a terminal count inside a sector still completes and answers, padding the sector with 0x00 (the Xe10's RB74H0 row, docs/probes/XAUTO2-XE10-FDW.TXT `1024.726.1`), a DMA WRITE R5 EOT6 given a three-sector count (no terminal count) ends as the Xe10's WREOT row does - ST0 IC0, ST1 EN, C/H/R the last sector's (st0=40 st1=80 c h r=06), two sectors written and 1024 bytes left in the DMA count - with the data phase reading CB alone (MSR 10, no busy bit and no RQM: the WR1 row's msr=10), FAIL-FIRST against the NP2kai-style C+1 R=1 end and the 0x91 data-phase MSR, a polled write runs after SPECIFY ND and ends at EOT with EN, a write whose image is swapped before the host takes it is withdrawn (from the engine or from the shared queue) so no byte of it reaches the new image, an ejected drive refuses a write with no host write at all, a PIO write that polls RQM loses no byte while a block is in flight, a raw write whose EOT is past the track takes its bytes and answers IC0|ND, a READ ended by a terminal count inside a sector and a DOR reset in the middle of a read or a write leave the drive serving the next command (a reset write leaves its sector unchanged), a raw FORMAT fills the head's track with D and answers at once with no ID byte taken, and a D88 FORMAT of a track the image does not hold answers IC0|NW with the image untouched.
+// TB_PC9821_FDD_WRITE: WRITE DATA reaches the floppy image end to end through the real pc9821_fdc, pc9821_fdd_media, pc9821_block_share and pc9821_block_io: a raw-image sector written over DMA lands at its raw offset and reads back through READ DATA, a multi-sector write walks R to EOT and answers NP2kai's FDC_WriteData result (R=1, C+1), a D88 sector that straddles three host blocks or starts on an odd byte rewrites only its own bytes (the read-modify-write keeps every neighbouring header and sector), a D88 sector whose stored size is short stores only its stored bytes, a missing sector takes no byte and answers IC0|ND after the two-index search (docs/probes/XE10FD-XE10-FDW.TXT BCWR_R9), a protected medium (D88 header bit 4 or a read-only mount) answers IC0|NW with no byte moved and reports ST3 WP, a terminal count inside a sector still completes and answers, padding the sector with 0x00 (the Xe10's RB74H0 row, docs/probes/XAUTO2-XE10-FDW.TXT `1024.726.1`), a DMA WRITE R5 EOT6 given a three-sector count (no terminal count) ends as the Xe10's WREOT row does - ST0 IC0, ST1 EN, C/H/R the last sector's (st0=40 st1=80 c h r=06), two sectors written and 1024 bytes left in the DMA count - with the data phase reading CB alone (MSR 10, no busy bit and no RQM: the WR1 row's msr=10), FAIL-FIRST against the NP2kai-style C+1 R=1 end and the 0x91 data-phase MSR, a polled write runs after SPECIFY ND and ends at EOT with EN, a write whose image is swapped before the host takes it is withdrawn (from the engine or from the shared queue) so no byte of it reaches the new image, an ejected drive refuses a write with no host write at all, a PIO write that polls RQM loses no byte while a block is in flight, a raw write whose EOT is past the track takes no byte and answers IC0|ND, a READ ended by a terminal count inside a sector and a DOR reset in the middle of a read or a write leave the drive serving the next command (a reset write leaves its sector unchanged), a raw FORMAT takes each sector's four ID bytes over DMA as the Xe10 does (FMT74H1 dmacnt=FFFF; FAIL-FIRST against none, NP2kai's raw format), keeps none of them, fills the head's track with D and answers the Xe10's C, H = 1 << N, R = SC, and a D88 FORMAT of a track the image does not hold answers IC0|NW with the image untouched.
 // ==== DUT ====
 `define IMGMAX 1261568
 
 module tb_pc9821_fdd_write;
+  // the controller-medium seam: READ DIAGNOSTIC order, the written mark, the ID's C/H, ST2 WC/BC
+  wire        fx_ord, fx_del;
+  wire [7:0]  fx_hc, fx_hh;
+  wire [1:0]  fx_swc;
   // Expected values: NP2kai io/fdc.c FDC_WriteData :427-485, writesector :394-425, FDC_DriveCheck :175-193, success7 :120-155.
   // A terminal count before EOT steps R+1 with C unchanged (uPD765 datasheet; MAME upd765.cpp `command[4]++`), as the Xe10
   // does at EOT (docs/probes/XE10T-XE10-FDC.TXT READ1/READ8); NP2kai's terminal-count arms differ.
   // D88 header protect byte 0x1A bit 4: NP2kai fdd_head_d88.h.
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
   // ==== the images ====
@@ -45,7 +49,7 @@ module tb_pc9821_fdd_write;
     pw = (j * 13 + seed * 37 + 5) & 8'hFF;
   endfunction
 
-  integer i, j, n;
+  integer i, j, k, n;
 
   task automatic put_hdr(input integer off, input [7:0] c, h, r, nn,
                          input integer nsec, input integer size);
@@ -119,7 +123,7 @@ module tb_pc9821_fdd_write;
   reg  [7:0]  dma_din = 0;
   wire [7:0]  dma_dout;
 
-  pc9821_fdc fdc (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq), .res_done(),
@@ -131,6 +135,7 @@ module tb_pc9821_fdd_write;
       .media_ready(fdd_ready), .media_rdy(fdd_rdy), .media_hdrv(fdd_hdrv),
       .media_err(fdd_err), .media_dout(fdd_dout),
       .media_hr(fdd_hr), .media_hn(fdd_hn), .media_hs(fdd_hs),
+      .media_ord(fx_ord), .media_del(fx_del), .media_hc(fx_hc), .media_hh(fx_hh), .media_swc(fx_swc),
       .media_adv(fdd_adv),
       .dma_drq(dma_drq), .dma_dack(dma_dack), .dma_stb(dma_stb), .dma_tc(dma_tc),
       .dma_dout(dma_dout), .dma_we(dma_we), .dma_din(dma_din),
@@ -154,7 +159,8 @@ module tb_pc9821_fdd_write;
       .req(fdd_req), .req_hdr(fdd_req_hdr), .req_wr(fdd_req_wr), .unit(fdd_unit),
       .req_c(fdd_c), .req_h(fdd_h), .req_tc(fdd_tc), .req_hd(fdd_hd), .req_mf(fdd_mf), .req_2hd(fdd_2hd), .req_rpm(fdd_rpm), .req_r(fdd_r), .req_n(fdd_n), .req_idx(fdd_idx),
       .ready(fdd_ready), .rdy(fdd_rdy), .hdrv(fdd_hdrv), .err(fdd_err),
-      .dout(fdd_dout), .adv(fdd_adv), .din(fdd_din), .abort(fdd_abort),
+      .dout(fdd_dout), .req_ord(fx_ord), .req_del(fx_del), .hdr_c(fx_hc), .hdr_h(fx_hh), .sec_wc(fx_swc),
+      .adv(fdd_adv), .din(fdd_din), .abort(fdd_abort),
       .hdr_r(fdd_hr), .hdr_n(fdd_hn), .hdr_sects(fdd_hs)
   );
 
@@ -327,7 +333,7 @@ module tb_pc9821_fdd_write;
   // ==== CHECKS ====
   integer fails = 0;
   initial begin
-    #200_000_000;
+    #1_600_000_000;
     $fatal(1, "TB_PC9821_FDD_WRITE: watchdog timeout (no verdict reached)");
   end
 
@@ -432,7 +438,7 @@ module tb_pc9821_fdd_write;
   endtask
 
   task automatic seek_to(input [1:0] u, input [7:0] c);
-  // NP2kai reads on physical track (treg << 1) + hd and matches only C against the header (fdd_d88.c searchsector_d88; io/fdc.c fdc_lasttreg), so a data command for another cylinder follows a SEEK, as the BIOS does.
+  // NP2kai reads on physical track (treg << 1) + hd and matches only C against the header (fdd_d88.c searchsector_d88), and a data command does not move the head (docs/probes/XE10FD-XE10-F2A.TXT RCCSEL_A), so a data command for another cylinder follows a SEEK, as the BIOS does.
     begin
       if (fdd_present[u[0]] && (u[1] == 1'b0) && (fdc.treg[u] != c)) begin
         wr8(3'd1, 8'h0F); wr8(3'd1, {6'd0, u}); wr8(3'd1, c);
@@ -575,6 +581,7 @@ module tb_pc9821_fdd_write;
     arm_dma_out(1024, 4);
     data_cmd(8'h45, 8'h01, 8'h00, 8'h00, 8'h02, 8'h03, 8'h02);
     wait_irq(800000, "W3b");
+    // NP2kai diskimage/fd/fdd_d88.c:475 fdd_write_d88: `if (size > secsize) {` `size = secsize;` before the copy.
     expect_result(8'h01, 8'h00, 8'h01, 8'h00, 8'h01, 8'h03, "W3b write D88 T0 R2 (short stored)");
     expecti(dm_n, 1024, "W3b the whole 128 << N taken");
     for (j = 0; j < 512; j = j + 1) expD[1744 + j] = pw(4, j);
@@ -597,9 +604,12 @@ module tb_pc9821_fdd_write;
     hwa0 = hw_a;
     arm_dma_out(1024, 6);
     data_cmd(8'h45, 8'h00, 8'h00, 8'h00, 8'h09, 8'h03, 8'h09);
-    wait_irq(400000, "W4");
+    // A write that finds no ID takes no byte and answers ND after the two-index search (docs/probes/
+    // XE10FD-XE10-FDW.TXT `BCWR_R9 ... st0=44 st1=04 st2=02 ... dmacnt=03FF`, t_art=97683, about two turns).
+    // FAIL-FIRST: the 1024 bytes were taken at once.
+    wait_irq(20_000_000, "W4");
     expect_result(8'h40, 8'h04, 8'h00, 8'h00, 8'h09, 8'h03, "W4 missing sector");
-    expecti(dm_n, 1024, "W4 the missing sector's bytes were still taken");
+    expecti(dm_n, 0, "W4 no byte taken for a missing sector");
     expecti(hw_a - hwa0, 0, "W4 no host write for a missing sector");
     cmp_raw("W4 the raw image is unchanged");
 
@@ -736,7 +746,9 @@ module tb_pc9821_fdd_write;
     arm_dma_out(19 * 512, 15);
     data_cmd(8'hC5, 8'h01, 8'h0A, 8'h00, 8'h12, 8'h02, 8'h12);
     wait_irq(4000000, "W9");
-    expect_result(8'h01, 8'h00, 8'h0B, 8'h00, 8'h01, 8'h02, "W9 MT write side 0 R18 .. side 1 R18");
+    // ST0 carries the head of the last sector written (docs/probes/XE10FD-XE10-FDW.TXT `WRTCMT1 ... st0=04 ... c=4B
+    // h=00 r=01`). FAIL-FIRST: 01, the side flipped back at side 1's EOT.
+    expect_result(8'h05, 8'h00, 8'h0B, 8'h00, 8'h01, 8'h02, "W9 MT write side 0 R18 .. side 1 R18");
     expecti(dm_n, 19 * 512, "W9 nineteen 512-byte sectors taken");
     expecti(hw_d - hwa0, 19, "W9 one host block write per 512-byte sector");
     t0 = ((10 * 2 + 0) * 18 + 17) * 512;
@@ -764,13 +776,17 @@ module tb_pc9821_fdd_write;
     // A polled (PIO) write runs in non-DMA mode: in DMA mode the machine shows no RQM through a
     // write's data phase (docs/probes/XAUTO2-XE10-FDW.TXT:82 `WR1 ... msr=10:11583:5`).
     wr8(3'd1, 8'h03); wr8(3'd1, 8'hDF); wr8(3'd1, 8'h01);
+    // A write that finds no sector asks for no byte and answers ND after the two-index search (docs/probes/
+    // XE10FD-XE10-FDW.TXT `BCWR_R9 ... st1=04 ... dmacnt=03FF`).
     data_cmd(8'h45, 8'h01, 8'h14, 8'h00, 8'h01, 8'h03, 8'h01);
-    for (j = 0; j < 1024; j = j + 1) begin
-      n = 0;
+    k = 0;
+    n = 0;
+    while (!irq && n < 10_000_000) begin
       rd8(3'd0);
-      while (((rd_val & 8'hC0) != 8'h80) && (n < 200000)) begin rd8(3'd0); n = n + 1; end
-      wr8(3'd1, pw(17, j));
+      if ((rd_val & 8'hC0) == 8'h80) k = k + 1;
+      n = n + 1;
     end
+    expecti(k, 0, "W11a MSR reads asking for a byte (RQM, DIO clear) before the answer");
     wait_irq(400000, "W11");
     expect_result(8'h41, 8'h04, 8'h14, 8'h00, 8'h01, 8'h03, "W11a PIO write, wrong N for the image");
     data_cmd(8'h45, 8'h01, 8'h14, 8'h00, 8'h01, 8'h02, 8'h02);
@@ -793,13 +809,14 @@ module tb_pc9821_fdd_write;
 
     // ---------------- W12: a raw write whose EOT is past the track -------------------------
     // fdd_write_xdf (diskimage/fd/fdd_xdf.c:399-404): `if (fdc.eot > fdd->inf.xdf.sectors)`
-    // -> 0xc0, i.e. writesector's IC0|ND after the sector's bytes (the 8-sector raw row, EOT 9).
+    // -> 0xc0, writesector's IC0|ND (the 8-sector raw row, EOT 9). The answer comes as for any write that finds
+    // no sector: no byte taken, after the two-index search (docs/probes/XE10FD-XE10-FDW.TXT `BCWR_R9`).
     hwa0 = hw_a;
     arm_dma_out(1024, 19);
     data_cmd(8'h45, 8'h00, 8'h0B, 8'h00, 8'h01, 8'h03, 8'h09);
-    wait_irq(400000, "W12");
+    wait_irq(20_000_000, "W12");
     expect_result(8'h40, 8'h04, 8'h0B, 8'h00, 8'h01, 8'h03, "W12 raw write with EOT 9 > 8 sectors");
-    expecti(dm_n, 1024, "W12 the sector's bytes were taken first");
+    expecti(dm_n, 0, "W12 no byte taken");
     expecti(hw_a - hwa0, 0, "W12 nothing written");
     cmp_raw("W12 the raw image is unchanged");
 
@@ -855,7 +872,9 @@ module tb_pc9821_fdd_write;
     wait_irq(200000, "W15 SEEK");
     wr8(3'd1, 8'h08); get_result;
     hwa0 = hw_a;
-    arm_dma_out(1024, 22);
+    // The ID list for SC 8: 32 bytes, the terminal count on the last (the Xe10's FMT74H1 takes all of it,
+    // docs/probes/XAUTO2-XE10-FDW.TXT:80 `dmacnt=FFFF`).
+    arm_dma_out(32, 22);
     wr8(3'd1, 8'h4D); wr8(3'd1, 8'h04); wr8(3'd1, 8'h03); wr8(3'd1, 8'h08);
     wr8(3'd1, 8'h74); wr8(3'd1, 8'hE5);
     wait_irq(1200000, "W15 FORMAT");
@@ -865,7 +884,11 @@ module tb_pc9821_fdd_write;
     expect8(g_rs[1], 8'h00, "W15 FORMAT ST1");
     expect8(g_rs[2], 8'h00, "W15 FORMAT ST2");
     expect8(g_rs[6], 8'h03, "W15 FORMAT N = the command's N (FDC_WriteID's fdc.N = cmds[1])");
-    expecti(dm_n, 0, "W15 the raw FORMAT takes no ID byte");
+    expect8(g_rs[3], 8'h09, "W15 FORMAT C = the cylinder (FMT74H1 c=4A on C74)");
+    expect8(g_rs[4], 8'h08, "W15 FORMAT H = SC (FMT74H1 h=08)");
+    expect8(g_rs[5], 8'h08, "W15 FORMAT R = SC (FMT74H1 r=08)");
+    expecti(dm_n, 32, "W15 the raw FORMAT takes the four ID bytes of each of its 8 sectors (FAIL-FIRST: 0)");
+    expecti(dm_left, 0, "W15 the whole ID list taken (FMT74H1 dmacnt=FFFF)");
     dm_run = 0;
     t0 = ((9 * 2 + 1) * 8) * 1024;
     for (j = 0; j < 8 * 1024; j = j + 1) expA[t0 + j] = 8'hE5;
@@ -877,6 +900,9 @@ module tb_pc9821_fdd_write;
     get_result;
     expect8(g_rs[5], 8'h02, "W15 READ ID after FORMAT answers R = 2 (crcn = 1)");
 
+    // SC = 0 still takes four ID bytes per sector written (MAME upd765.cpp WRITE_TRACK_SECTOR
+    // `fifo_expect(4, true);`), here the image track's 8.
+    arm_dma_out(32, 23);
     wr8(3'd1, 8'h4D); wr8(3'd1, 8'h00); wr8(3'd1, 8'h03); wr8(3'd1, 8'h00);
     wr8(3'd1, 8'h74); wr8(3'd1, 8'hE5);
     wait_irq(1200000, "W15c FORMAT SC=0");
@@ -885,6 +911,8 @@ module tb_pc9821_fdd_write;
     expect8(g_rs[0], 8'h00, "W15c FORMAT SC=0 ST0 = hd<<2|us (ended at the index)");
     expect8(g_rs[1], 8'h00, "W15c FORMAT SC=0 ST1 (no NW: the disk is writable)");
     expect8(g_rs[2], 8'h00, "W15c FORMAT SC=0 ST2");
+    expecti(dm_n, 32, "W15c the SC=0 FORMAT takes the ID bytes of the track's 8 sectors");
+    dm_run = 0;
     t0 = ((9 * 2 + 0) * 8) * 1024;
     for (j = 0; j < 8 * 1024; j = j + 1) expA[t0 + j] = 8'hE5;
     cmp_raw("W15c the track (C9 H0) is filled with D and nothing else changed");
@@ -907,6 +935,52 @@ module tb_pc9821_fdd_write;
     expect8(g_rs[1], 8'h02, "W16 D88 FORMAT ST1 = NW");
     expecti(hw_d - hwa0, 0, "W16 nothing written to the D88");
     cmp_d88("W16 the D88 is unchanged");
+
+    // ---------------- W15d: raw FORMAT with early DMA TC during the 4-byte ID phase ----------
+    // TC on byte 1 (x_fid == 0) sets x_pad early; adv_go must still suppress the remaining 3 ID
+    // bytes so fdd_media receives exactly 1024 fill bytes (no deadlock in X_XFER).
+    wr8(3'd1, 8'h0F); wr8(3'd1, 8'h00); wr8(3'd1, 8'h0A);
+    wait_irq(200000, "W15d SEEK");
+    wr8(3'd1, 8'h08); get_result;
+    arm_dma_out(1, 24);
+    wr8(3'd1, 8'h4D); wr8(3'd1, 8'h00); wr8(3'd1, 8'h03); wr8(3'd1, 8'h08);
+    wr8(3'd1, 8'h74); wr8(3'd1, 8'hA5);
+    wait_irq(400000, "W15d FORMAT early TC");
+    get_result;
+    dm_run = 0;
+    expecti(g_rlen, 7, "W15d FORMAT result length");
+    expect8(g_rs[0], 8'h00, "W15d FORMAT ST0");
+    expect8(g_rs[1], 8'h00, "W15d FORMAT ST1");
+    expect8(g_rs[2], 8'h00, "W15d FORMAT ST2");
+    t0 = ((10 * 2 + 0) * 8) * 1024;
+    for (j = 0; j < 1024; j = j + 1) expA[t0 + j] = 8'hA5;
+    cmp_raw("W15d sector 1 filled with 0xA5 and sector 2 untouched");
+
+    // ---------------- W17: eject on the exact wbwant launch cycle must not write back --------
+    hwa0 = hw_a;
+    arm_dma_out(1024, 25);
+    data_cmd(8'h45, 8'h00, 8'h0B, 8'h00, 8'h01, 8'h03, 8'h01);
+    n = 0;
+    while (!(media.wbwant && !media.rbusy && !media.blk_req_rd) && n < 200000) begin
+      @(negedge clk); n = n + 1;
+    end
+    if (!(media.wbwant && !media.rbusy && !media.blk_req_rd)) begin
+      $display("  FAIL: W17 setup: media never reached wbwant launch cycle");
+      fails = fails + 1;
+    end else begin
+      // Assert eject on this exact negedge so mnt_ev[0] -> abort_now coincides with wbwant launch.
+      img_size = 64'd0;
+      mnt0 = 1'b1;
+      @(negedge clk);
+      mnt0 = 1'b0;
+      if (media.blk_req_rd && media.blk_req_wr) begin
+        $display("  FAIL: W17 wbwant launched blk_req_wr on the abort_now cycle");
+        fails = fails + 1;
+      end
+      dm_run = 0;
+      repeat (2000) @(negedge clk);
+      expecti(hw_a - hwa0, 0, "W17 no writeback reached the ejected image");
+    end
 
     // ==== VERDICT ====
     if (fails == 0) begin

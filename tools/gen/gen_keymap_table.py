@@ -3,12 +3,11 @@
 
 Sources: PC_KEYS (the set-2 code Main_MiSTer input.cpp ev2ps2[] sends per PC key) and PC98_KEYS (NP2kai
 keystat.tbl key numbers; symbols per the BIOS key table, unshifted / shifted). --check also holds that
-remap_slot() names exactly the codes whose translations differ between layouts and that every code
-translate() maps is a PC key this table knows.
+every code translate() and translate_shift() map is a PC key this table knows.
 
 Usage:
   tools/gen/gen_keymap_table.py           rewrite docs/user/input.md's block
-  tools/gen/gen_keymap_table.py --check   exit 1 when the block, remap_slot() or PC_KEYS disagree
+  tools/gen/gen_keymap_table.py --check   exit 1 when the block or PC_KEYS disagree
   tools/gen/gen_keymap_table.py --print   print the block
 """
 
@@ -51,19 +50,19 @@ for _code, _n in ((0x42, 7), (0x43, 8), (0x44, 9), (0x46, 4), (0x47, 5), (0x48, 
 # Set-2 codes as Main_MiSTer input.cpp ev2ps2[] sends them (hps_io normalizes Pause to E0 0x77, PrintScreen to E0 0x7C).
 PC_KEYS: list[tuple[tuple[bool, int], str, str | None]] = [
     ((False, 0x76), "Esc", "ESC"),
-    ((False, 0x0E), "`` ` `` (JIS: 半角/全角)", None),
+    ((False, 0x0E), "`` ` ``", None),
     ((False, 0x4E), "`-`", "`-` `=`"),
-    ((False, 0x55), "`=` (JIS: `^`)", None),
+    ((False, 0x55), "`=`", None),
     ((False, 0x6A), "JIS `¥`", None),
     ((False, 0x66), "Backspace", "BS"),
     ((False, 0x0D), "Tab", "TAB"),
-    ((False, 0x54), "`[` (JIS: `@`)", None),
-    ((False, 0x5B), "`]` (JIS: `[`)", None),
-    ((False, 0x5D), "`\\` (JIS: `]`)", None),
+    ((False, 0x54), "`[`", "`[` `{`"),
+    ((False, 0x5B), "`]`", "`]` `}`"),
+    ((False, 0x5D), "`\\`", None),
     ((False, 0x5A), "Enter", "RETURN"),
     ((False, 0x58), "Caps Lock", "CAPS"),
     ((False, 0x4C), "`;`", "`;` `+`"),
-    ((False, 0x52), "`'` (JIS: `:`)", None),
+    ((False, 0x52), "`'`", None),
     ((False, 0x12), "left Shift", "SHIFT"),
     ((False, 0x59), "right Shift", "SHIFT"),
     ((False, 0x41), "`,`", "`,` `<`"),
@@ -117,12 +116,12 @@ for _n, _code in ((0, 0x70), (1, 0x69), (2, 0x72), (3, 0x7A), (4, 0x6B), (5, 0x7
                   (7, 0x6C), (8, 0x75), (9, 0x7D)):
     PC_KEYS.append(((False, _code), "keypad %d" % _n, "keypad %d" % _n))
 
-SUMMARY = "Any key not listed: letters, digits, F1-F10, Esc, Enter, Shift, arrows, keypad"
+SUMMARY = "Any key not listed: letters, digits, `[` `]`, F1-F10, Esc, Enter, Shift, arrows, keypad"
 
 
-def parse_translate(text: str) -> dict[str, dict[tuple[bool, int], int]]:
-    """translate() -> {'us': {(ext, set2): pc98}, 'jis': {...}}; unmapped codes are absent."""
-    body = text[text.index("function automatic [7:0] translate"):]
+def parse_translate(text: str) -> dict[tuple[bool, int], int]:
+    """translate() -> {(ext, set2): pc98}; unmapped codes are absent."""
+    body = text[text.index("function automatic [7:0] translate("):]
     body = body[:body.index("endfunction")]
     code = re.sub(r"//[^\n]*", "", body)
     shape = re.fullmatch(r"(?s).*?\bif\s*\(\s*extended\s*\)\s*begin\s*case\s*\(\s*set2\s*\)"
@@ -134,24 +133,34 @@ def parse_translate(text: str) -> dict[str, dict[tuple[bool, int], int]]:
                          "... endcase end else begin case (set2) ... endcase end`; update "
                          "parse_translate() for its new shape")
     ext_part, base_part = shape.group("ext"), shape.group("base")
-    tables: dict[str, dict[tuple[bool, int], int]] = {"us": {}, "jis": {}}
+    table: dict[tuple[bool, int], int] = {}
     row = re.compile(r"^\s*((?:8'h[0-9A-Fa-f]{2},\s*)*8'h[0-9A-Fa-f]{2}):\s*translate\s*=\s*"
-                     r"(?:jis\s*\?\s*8'h([0-9A-Fa-f]{2})\s*:\s*)?8'h([0-9A-Fa-f]{2})\s*;", re.M)
+                     r"8'h([0-9A-Fa-f]{2})\s*;", re.M)
     for ext, part in ((True, ext_part), (False, base_part)):
         for m in row.finditer(part):
-            us = int(m.group(3), 16)
-            jis = int(m.group(2), 16) if m.group(2) else us
+            v = int(m.group(2), 16)
             for k in re.findall(r"8'h([0-9A-Fa-f]{2})", m.group(1)):
-                for lay, v in (("us", us), ("jis", jis)):
-                    if v != 0xFF:
-                        tables[lay][(ext, int(k, 16))] = v
-    return tables
+                if v != 0xFF:
+                    table[(ext, int(k, 16))] = v
+    return table
 
 
-def parse_remap_slot(text: str) -> set[tuple[bool, int]]:
-    body = text[text.index("function automatic [2:0] remap_slot"):]
+def parse_translate_shift(text: str, base: dict[tuple[bool, int], int]) -> dict[tuple[bool, int], int]:
+    """translate_shift() -> {(ext, set2): pc98} built on top of base."""
+    shift = dict(base)
+    body = text[text.index("function automatic [7:0] translate_shift("):]
     body = body[:body.index("endfunction")]
-    return {(False, int(c, 16)) for c in re.findall(r"8'h([0-9A-Fa-f]{2}):\s*remap_slot\s*=\s*3'b1", body)}
+    code = re.sub(r"//[^\n]*", "", body)
+    row = re.compile(r"^\s*((?:8'h[0-9A-Fa-f]{2},\s*)*8'h[0-9A-Fa-f]{2}):\s*translate_shift\s*=\s*"
+                     r"8'h([0-9A-Fa-f]{2})\s*;", re.M)
+    for m in row.finditer(code):
+        v = int(m.group(2), 16)
+        for k in re.findall(r"8'h([0-9A-Fa-f]{2})", m.group(1)):
+            if v == 0xFF:
+                shift.pop((False, int(k, 16)), None)
+            else:
+                shift[(False, int(k, 16))] = v
+    return shift
 
 
 def name(code: int | None) -> str:
@@ -161,37 +170,33 @@ def name(code: int | None) -> str:
     return PC98_KEYS.get(code, f"unknown {code:02X}").replace("|", "\\|")
 
 
-def build(tables) -> tuple[str, list[str]]:
+def build(table: dict[tuple[bool, int], int]) -> tuple[str, list[str]]:
     problems: list[str] = []
     known = {k for k, _, _ in PC_KEYS}
-    for lay in ("us", "jis"):
-        for k, v in sorted(tables[lay].items()):
-            if v not in PC98_KEYS:
-                problems.append(f"translate() maps set-2 {'E0 ' if k[0] else ''}{k[1]:02X} "
-                                f"({lay}) to PC-98 {v:02X}, which PC98_KEYS does not name")
-        for k in sorted(set(tables[lay]) - known):
-            problems.append(f"translate() maps set-2 {'E0 ' if k[0] else ''}{k[1]:02X} ({lay}), "
-                            "which PC_KEYS does not name: add the key to the table")
+    for k, v in sorted(table.items()):
+        if v not in PC98_KEYS:
+            problems.append(f"translate() maps set-2 {'E0 ' if k[0] else ''}{k[1]:02X} "
+                            f"to PC-98 {v:02X}, which PC98_KEYS does not name")
+    for k in sorted(set(table) - known):
+        problems.append(f"translate() maps set-2 {'E0 ' if k[0] else ''}{k[1]:02X}, "
+                        "which PC_KEYS does not name: add the key to the table")
     rows = []
-    folded = []
     for key, label, same in PC_KEYS:
-        us, jis = tables["us"].get(key), tables["jis"].get(key)
+        pc98 = table.get(key)
         if same is not None:
-            if us is not None and us == jis and PC98_KEYS.get(us) == same:
-                folded.append(label)
+            if pc98 is not None and PC98_KEYS.get(pc98) == same:
                 continue
-            problems.append(f"{label}: marked as giving {same!r} but gives US {name(us)!r} / "
-                            f"JIS {name(jis)!r}")
-        rows.append(f"| {label} | {name(us)} | {name(jis)} |")
-    reached = set(tables["us"].values()) | set(tables["jis"].values())
+            problems.append(f"{label}: marked as giving {same!r} but gives {name(pc98)!r}")
+        rows.append(f"| {label} | {name(pc98)} |")
+    reached = set(table.values())
     missing = [PC98_KEYS[c] for c in sorted(PC98_KEYS) if c not in reached]
     lines = [
         BEGIN,
         "<!-- generated by tools/gen/gen_keymap_table.py from pc9821_kbd.sv; do not edit by hand -->",
         "",
-        "| PC key | PC-98 key, US layout | PC-98 key, JIS layout |",
-        "|---|---|---|",
-        f"| {SUMMARY} | the same key | the same key |",
+        "| PC key | PC-98 key |",
+        "|---|---|",
+        f"| {SUMMARY} | the same key |",
         *rows,
         "",
         "No PC key gives " + ", ".join(missing) + ".",
@@ -202,14 +207,15 @@ def build(tables) -> tuple[str, list[str]]:
 
 def main(argv: list[str]) -> int:
     text = KBD.read_text()
-    tables = parse_translate(text)
-    block, problems = build(tables)
-    differ = {k for k in set(tables["us"]) | set(tables["jis"])
-              if tables["us"].get(k) != tables["jis"].get(k)}
-    slots = parse_remap_slot(text)
-    if differ != slots:
-        problems.append("remap_slot() names %s but the rows that differ between the layouts are %s"
-                        % (sorted(slots), sorted(differ)))
+    table = parse_translate(text)
+    shift_table = parse_translate_shift(text, table)
+    block, problems = build(table)
+    known = {k for k, _, _ in PC_KEYS}
+    for k, v in sorted(shift_table.items()):
+        if v not in PC98_KEYS:
+            problems.append(f"translate_shift() maps {k} to unknown PC-98 {v:02X}")
+        if k not in known:
+            problems.append(f"translate_shift() maps unknown PC key {k}")
     if "--print" in argv:
         print(block)
         return 0
@@ -225,8 +231,7 @@ def main(argv: list[str]) -> int:
             problems.append("docs/user/input.md's keyboard table is stale: run tools/gen/gen_keymap_table.py")
         for p in problems:
             print("FAIL:", p)
-        print("KEYMAP TABLE: " + ("FAIL" if problems else "PASS (input.md table, remap_slot and "
-                                  "PC_KEYS agree with translate())"))
+        print("KEYMAP TABLE: " + ("FAIL" if problems else "PASS (input.md table and PC_KEYS agree with translate())"))
         return 1 if problems else 0
     if problems:
         for p in problems:

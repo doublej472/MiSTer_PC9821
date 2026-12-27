@@ -39,6 +39,7 @@
 
 ; --- Software Interrupts & IRET ---
 @inst int3_cc op=CC       -> ms_int3
+@inst int1_f1 op=F1       -> ms_int1
 @inst int_cd  op=CD imm=8 -> ms_int_imm
 @inst into_ce op=CE       -> ms_into
 @inst iret_cf op=CF       rm=ms_iret_rm pm=ms_iret_pm vm=ms_iret_vm
@@ -52,6 +53,12 @@ ms_reset:
 
 ms_int3:
     T0 := MOV.32(#3)
+    [EOM] EVENT_OP(T0, EVT_SW_INT_PREP)
+
+; F1 is undocumented in the i486 PRM; the Xe10's CPU raises a #DB trap that leaves
+; DR6 alone (docs/probes/CPUEDGE-XE10-2.TXT J-ICEBP, PC-9821 core repository)
+ms_int1:
+    T0 := MOV.32(#1)
     [EOM] EVENT_OP(T0, EVT_SW_INT_PREP)
 
 ms_into:

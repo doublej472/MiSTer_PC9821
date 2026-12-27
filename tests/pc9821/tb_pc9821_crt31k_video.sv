@@ -20,7 +20,7 @@ module tb_pc9821_crt31k_video;
   reg c31 = 1'b0;
 
   wire ce;
-  pc9821_dot_ce #(.SYS_FREQ(SYS_HZ)) dot_ce (.clk(clk_sys), .reset(reset), .c31(c31), .ce(ce));
+  pc9821_dot_ce #(.SYS_CLOCK_HZ(SYS_HZ)) dot_ce (.clk(clk_sys), .reset(reset), .c31(c31), .ce(ce));
 
   // 24 kHz gdcmastersync[1] 10 4E 07 25 07 07 90 65: 848 x 440, HFP 80 / HS 64, VFP 7 / VS 8.
   // 31 kHz gdcmastersync[2] 10 4E 47 0C 07 0D 90 89: 800 x 449, HFP 32 / HS 64, VFP 13 / VS 2.
@@ -124,7 +124,7 @@ module tb_pc9821_crt31k_video;
     .clk_vid(clk_vid), .vclk_31(vclk_31), .vclk_15(1'b0), .vid_rst(busy),
     .clk_video(clk_video), .ce_out(ce_out),
     .r_out(r_out), .g_out(g_out), .b_out(b_out), .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out),
-    .dbl_active(dbl_active), .il_active(), .il_field(), .fifo_ev(fifo_ev)
+    .dbl_active(dbl_active), .il_active(), .scaler_f1(), .il_field(), .fifo_ev(fifo_ev)
   );
 
   reg      measure = 1'b0;

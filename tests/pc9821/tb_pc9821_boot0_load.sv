@@ -89,7 +89,7 @@ module tb_pc9821_boot0_load;
 
   // ==== DUT ====
   pc9821_system #(
-      .SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4),
+      .SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4),
       .ENABLE_X87(1'b0)
   ) dut (
       .clk_sys(clk_sys),
@@ -119,8 +119,7 @@ module tb_pc9821_boot0_load;
       .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
       .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0),
       .trace_trig(),
-      .ram_size(3'd0), .ram_size_max(3'd0),
-      .bios_set(4'd0)
+      .ram_size(3'd0), .ram_size_max(3'd0)
   );
 `ifdef PRE_BOOT0_LOAD
   assign pack_load_hold = 1'b0;

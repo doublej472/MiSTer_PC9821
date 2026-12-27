@@ -709,6 +709,13 @@ f2_nr:
     mov     al, byte ptr [fd_us]
     mov     byte ptr [fd_cmdb+1], al
     mov     cx, 2
+    .ifdef LGZ
+    cmp     byte ptr [f2_kind], 2
+    jb      19f
+    call    f2z_nrcmd
+    jmp     1f
+19:
+    .endif
     cmp     byte ptr [f2_kind], 0
     je      1f
     mov     eax, dword ptr [fd_phys]
@@ -1167,6 +1174,9 @@ f2_tl:
     add     word ptr [f2_ti], 6
     jmp     f2_tl
 f2_tdone:
+    .ifdef LGZ
+    call    f2z_disk
+    .endif
     /* ---- IRQHOLD ---- */
     mov     si, offset tg2_hold
     mov     ax, 0x0092
@@ -1392,10 +1402,18 @@ f2_empty:
     mov     si, offset tg2_nrrd
     mov     al, 1
     call    f2_nr
+    .ifdef LGZ
+    call    f2z_empty
+    .endif
 24: mov     byte ptr [fd_us], 2
     mov     si, offset tg2_nru2
     mov     al, 0
     call    f2_nr
+    .ifdef LGZ
+    mov     si, offset f2z_t_nrsk2
+    mov     al, 4
+    call    f2_nr
+    .endif
     /* ---- 165: the controller reset, motor bit set and clear ---- */
     mov     byte ptr [fd_us], 0
     mov     si, offset tg2_rstm
@@ -1751,3 +1769,523 @@ f2_m640w:   .byte 0
 f2_mot:     .byte 0
 m_m640:     .byte 0
     ENDVARS
+
+    .ifdef LGZ
+/* ======================================================================== XE10FD rows (LGZ)
+ * Read-only rows on the disk unit, after the TC/EOT rows, each behind its own ROW line; the
+ * nx_* rows (sec_ncom.inc) address unit 0, so they run only when the disk is in drive 1 and
+ * GEOM read 8 sectors of N = 3:
+ *   RCCSEL_B  SEEK 0, RECALIBRATE, READ DATA C=3 H0 R1 EOT1   (NP2kai's rule, io/fdc.c:
+ *   RCCSEL_A  SEEK 3, RECALIBRATE, READ DATA C=3               549-550; in this order, so
+ *   RCCSEL_C  SEEK 3, READ DATA C=3                            _B runs with no earlier
+ *   RCCSEL_D  RECALIBRATE, READ DATA C=0                       SEEK away from 0)
+ *             each: the result, d16= the first 16 bytes, crc16= CRC-16/CCITT-FALSE of the
+ *             1024 bytes, rid= a READ ID after it
+ *   SCREF     READ DATA C0 H0 R1 (the bytes the SCAN rows send)
+ *   SCANEQ    0x51 C0 H0 R1 N3 EOT1 GPL 0x35 STP 1, DMA memory -> FDC with SCREF's bytes
+ *   SCANEQ_X / SCANLE_X / SCANHE_X  0x51 / 0x59 / 0x5D with byte 0x100 of the copy one higher
+ *             (the uPD765A data sheet's SCAN: ST2 bit 3 SH, bit 2 SN)
+ *   DEC43 DEC48 DEC87 DEC8F  0x43 C1 46, 0x48, 0x87 00, 0x8F 00 00 (MAME upd765.cpp
+ *             check_command decodes every bit of these; NP2kai FDC_Ope[cmd & 0x1f] does not):
+ *             each byte sent only while MSR shows RQM with DIO clear, MSR after each, the result
+ *             bytes when a result phase comes, then SENSE INTERRUPT STATUS until 80
+ *   MSRSK40 / MSRRCL  SEEK 0 -> 40 / RECALIBRATE 40 -> 0: the last parameter byte written
+ *             straight after RQM, MSR read at once (msr0) and every change of MSR and IR11
+ *             for 500 ms (log= 1vv@t: IR11 and MSR, ARTIC ticks), then SENSE INTERRUPT STATUS
+ *   RIDRUN    (any unit) READ ID 80 times back to back after a reference one: r:ticks per
+ *             completion, the index crossing among them
+ * On the empty unit, after NRRD (f2_nr kinds 2-4; run only when the unit's ST3 shows RDY
+ * clear): NRWR WRITE DATA C0 H0 R1 N3 EOT8 (1024 bytes armed), NRFMT FORMAT N3 SC8 GPL 0x74
+ * (the 32-byte ID list armed), NRSEEK SEEK 5; NRSEEK_U2 SEEK 5 on unit 2. */
+f2z_skip:
+    call    skip_line
+    ret
+f2z_disk:
+    call    nx_wdre
+    mov     word ptr [nx_hook], 0
+    mov     byte ptr [nx_dtl], 0xFF
+    call    f2z_ridrun
+    mov     si, offset f2z_w_u0
+    cmp     byte ptr [fd_us], 0
+    jne     f2z_skip
+    mov     si, offset f2z_w_geo
+    cmp     byte ptr [fd_n], 3
+    jne     f2z_skip
+    cmp     byte ptr [f2_spt], 8
+    jne     f2z_skip
+    /* ---- RCCSEL ---- */
+    mov     bx, offset f2z_rcct
+1:  mov     si, word ptr [bx]
+    test    si, si
+    jz      5f
+    push    bx
+    mov     ax, 0x0092
+    call    row_mark
+    call    fdc_drain_sis
+    pop     bx
+    push    bx
+    mov     al, byte ptr [bx+2]
+    cmp     al, 0xFF
+    je      2f
+    call    nx_seek
+2:  pop     bx
+    push    bx
+    cmp     byte ptr [bx+3], 0
+    je      3f
+    call    nx_recal
+3:  pop     bx
+    push    bx
+    mov     al, byte ptr [bx+4]
+    mov     byte ptr [f2z_rd + NXR_C], al
+    mov     si, offset f2z_rd
+    call    nx_fdrun
+    pop     bx
+    push    bx
+    mov     si, word ptr [bx]
+    call    f2_x
+    call    nx_fdtail
+    PS      " d16="
+    mov     bx, 0x4000
+    mov     cx, 16
+    call    f2z_dump
+    PS      " crc16="
+    mov     bx, 0x4000
+    mov     cx, 1024
+    call    f2z_crc
+    call    out_x4
+    call    fw_ridp
+    call    out_nl
+    pop     bx
+    add     bx, 6
+    jmp     1b
+5:  call    nx_recal
+    call    fdc_drain_sis
+    /* ---- SCAN ---- */
+    mov     si, offset f2z_t_scref
+    mov     ax, 0x0092
+    call    row_mark
+    mov     si, offset f2z_rdref
+    call    nx_fdrun
+    mov     si, offset f2z_t_scref
+    call    f2_x
+    call    nx_fdtail
+    call    out_nl
+    push    ds
+    push    es
+    mov     bx, 0x4000
+    call    nx_seg
+    mov     ds, ax
+    mov     es, ax
+    mov     si, bx
+    and     si, 15
+    mov     di, si
+    add     di, 0x1000
+    mov     cx, 1024
+    rep     movsb
+    sub     di, 1024 - 0x100
+    inc     byte ptr es:[di]
+    pop     es
+    pop     ds
+    mov     byte ptr [nx_dtl], 1
+    mov     bx, offset f2z_sct
+6:  mov     si, word ptr [bx]
+    test    si, si
+    jz      7f
+    push    bx
+    mov     si, word ptr [si]
+    mov     ax, 0x0092
+    call    row_mark
+    pop     bx
+    push    bx
+    movzx   eax, word ptr [bx+2]
+    add     eax, dword ptr [fd_phys]
+    mov     dword ptr [nx_abs], eax
+    mov     si, word ptr [bx]
+    call    nx_fdrun
+    mov     si, word ptr [nx_row]
+    mov     si, word ptr [si]
+    call    f2_x
+    call    nx_fdtail
+    call    out_nl
+    pop     bx
+    add     bx, 4
+    jmp     6b
+7:  mov     byte ptr [nx_dtl], 0xFF
+    call    fdc_drain_sis
+    /* ---- DECODE ---- */
+    mov     bx, offset f2z_dect
+8:  mov     si, word ptr [bx]
+    test    si, si
+    jz      9f
+    push    bx
+    mov     di, word ptr [bx+2]
+    call    f2z_dec
+    pop     bx
+    add     bx, 4
+    jmp     8b
+9:  mov     byte ptr [f2_didrst], 1     /* the exit sends HSFLOP's SPECIFY and RECALIBRATEs */
+    call    nx_wdre
+    /* ---- MSR during a head move ---- */
+    mov     si, offset f2z_t_msk
+    mov     al, 0
+    call    f2z_msr
+    mov     si, offset f2z_t_mrc
+    mov     al, 1
+    call    f2z_msr
+    call    fdc_drain_sis
+    ret
+
+/* f2z_dump: page offset BX, CX bytes -> hex. */
+f2z_dump:
+    push    es
+    push    ax
+    push    bx
+    call    nx_seg
+    mov     es, ax
+    and     bx, 15
+1:  mov     al, byte ptr es:[bx]
+    call    out_x2
+    inc     bx
+    loop    1b
+    pop     bx
+    pop     ax
+    pop     es
+    ret
+
+/* f2z_crc: page offset BX, CX bytes -> AX = CRC-16/CCITT-FALSE (lib.inc crc16_step_bl). */
+f2z_crc:
+    push    es
+    push    bx
+    push    dx
+    push    ax
+    call    nx_seg
+    mov     es, ax
+    pop     ax
+    and     bx, 15
+    mov     dx, bx
+    mov     ax, 0xFFFF
+1:  push    bx
+    mov     bx, dx
+    mov     bl, byte ptr es:[bx]
+    call    crc16_step_bl
+    pop     bx
+    inc     dx
+    loop    1b
+    pop     dx
+    pop     bx
+    pop     es
+    ret
+
+/* f2z_dec: SI = tag, DI = byte list (count, bytes): each byte only while MSR = RQM with DIO
+ * clear (50 ms), MSR after it; a result phase read; then SENSE INTERRUPT STATUS until 80. */
+f2z_dec:
+    mov     word ptr [f2_tag], si
+    push    di
+    mov     ax, 0x0092
+    call    row_mark
+    call    fdc_drain_sis
+    pop     di
+    mov     word ptr [f2z_dl], di
+    mov     byte ptr [f2z_dn], 0
+    mov     word ptr [f2_nres], 0
+    mov     dword ptr [fd_res], 0xFFFFFFFF
+    mov     dword ptr [fd_res+4], 0xFFFFFFFF
+    movzx   cx, byte ptr [di]
+    inc     di
+1:  push    cx
+    mov     eax, 50 * T_1MS
+    call    dl_start
+2:  in      al, 0x90
+    test    al, 0x80
+    jnz     3f
+    call    dl_check
+    jnc     2b
+    pop     cx
+    jmp     5f
+3:  test    al, 0x40
+    jz      4f
+    pop     cx
+    jmp     5f
+4:  mov     al, byte ptr [di]
+    out     0x92, al
+    call    io_settle
+    in      al, 0x90
+    movzx   bx, byte ptr [f2z_dn]
+    mov     byte ptr [f2z_dm + bx], al
+    inc     byte ptr [f2z_dn]
+    inc     di
+    pop     cx
+    loop    1b
+5:  mov     eax, 50 * T_1MS
+    call    dl_start
+6:  in      al, 0x90
+    test    al, 0x80
+    jnz     7f
+    call    dl_check
+    jnc     6b
+7:  mov     byte ptr [f2_msre], al
+    and     al, 0xC0
+    cmp     al, 0xC0
+    jne     8f
+    mov     eax, T_500MS
+    call    fdc_result
+    mov     word ptr [f2_nres], cx
+8:  call    f2_rsave
+    mov     eax, T_100MS
+    call    f2_wait
+    mov     di, offset f2_sis
+    call    f2_drain
+    mov     si, word ptr [f2_tag]
+    call    f2_x
+    PS      " sent="
+    mov     di, word ptr [f2z_dl]
+    movzx   cx, byte ptr [f2z_dn]
+    xor     bx, bx
+    jcxz    11f
+9:  mov     al, byte ptr [di + bx + 1]
+    call    out_x2
+    mov     al, ':'
+    call    out_c
+    mov     al, byte ptr [f2z_dm + bx]
+    call    out_x2
+    inc     bx
+    cmp     bx, cx
+    jae     12f
+    mov     al, ','
+    call    out_c
+    jmp     9b
+11: mov     al, '-'
+    call    out_c
+12: PS      " msr_end="
+    mov     al, byte ptr [f2_msre]
+    call    out_x2
+    PS      " sis="
+    mov     di, offset f2_sis
+    call    f2_plist
+    call    f2_pres
+    jmp     out_nl
+
+/* f2z_msr: SI = tag, AL = 0 SEEK 0 -> 40 or 1 RECALIBRATE: the last byte at RQM, MSR at once,
+ * then the MSR/IR11 transitions for 500 ms, then SENSE INTERRUPT STATUS. */
+f2z_msr:
+    mov     word ptr [f2_tag], si
+    mov     byte ptr [f2_kind], al
+    mov     ax, 0x0092
+    call    row_mark
+    call    fdc_drain_sis
+    call    nx_lreset
+    mov     al, 0x07
+    cmp     byte ptr [f2_kind], 0
+    jne     1f
+    mov     al, 0x0F
+1:  call    fdc_out
+    mov     ah, 40
+    mov     al, byte ptr [fd_us]
+    cmp     byte ptr [f2_kind], 0
+    jne     2f
+    call    fdc_out
+    mov     al, ah
+2:  mov     byte ptr [f2z_last], al
+    cli
+    mov     cx, 0xFFFF
+3:  in      al, 0x90
+    and     al, 0xC0
+    cmp     al, 0x80
+    je      4f
+    loop    3b
+4:  mov     al, byte ptr [f2z_last]
+    out     0x92, al
+    in      al, 0x90
+    mov     byte ptr [f2_msr0], al
+    call    nx_t0set
+    mov     eax, T_500MS
+    call    dl_start
+5:  in      al, 0x90
+    mov     bl, al
+    call    nx_sirr
+    shr     al, 3
+    and     al, 1
+    mov     ah, al
+    mov     al, bl
+    call    nx_ladd
+    call    dl_check
+    jnc     5b
+    sti
+    call    fdc_sis
+    mov     word ptr [f2z_sis], ax
+    mov     si, word ptr [f2_tag]
+    call    f2_x
+    PS      " msr0="
+    mov     al, byte ptr [f2_msr0]
+    call    out_x2
+    PS      " log="
+    call    nx_lprint
+    PS      " sis="
+    mov     ax, word ptr [f2z_sis]
+    xchg    al, ah
+    call    out_x4
+    jmp     out_nl
+
+/* f2z_ridrun: READ ID 80 times back to back on [fd_us] after a reference one. */
+f2z_ridrun:
+    mov     si, offset f2z_t_rid
+    mov     ax, 0x0092
+    call    row_mark
+    call    fdc_drain_sis
+    mov     si, offset f2z_t_rid
+    call    f2_x
+    PS      " ids="
+    call    fd_readid
+    jc      3f
+    call    artic_read
+    mov     dword ptr [f2z_tp], eax
+    mov     cx, 80
+1:  push    cx
+    call    fd_readid
+    pop     cx
+    jc      3f
+    call    artic_read
+    mov     ebx, eax
+    sub     eax, dword ptr [f2z_tp]
+    and     eax, 0x00FFFFFF
+    mov     dword ptr [f2z_tp], ebx
+    push    eax
+    mov     al, byte ptr [fd_res]
+    test    al, 0xC0
+    jz      2f
+    call    out_x2
+    mov     al, '/'
+    call    out_c
+2:  mov     al, byte ptr [fd_res+5]
+    call    out_x2
+    mov     al, ':'
+    call    out_c
+    pop     eax
+    call    out_d
+    cmp     cx, 1
+    je      4f
+    mov     al, ','
+    call    out_c
+    loop    1b
+    jmp     4f
+3:  PS      "TO"
+4:  call    out_nl
+    jmp     fdc_drain_sis
+
+/* f2z_nrcmd: f2_nr's command for kinds 2 (WRITE DATA), 3 (FORMAT), 4 (SEEK 5) -> fd_cmdb, CX. */
+f2z_nrcmd:
+    mov     al, byte ptr [fd_us]
+    mov     byte ptr [fd_cmdb+1], al
+    cmp     byte ptr [f2_kind], 4
+    jne     1f
+    mov     byte ptr [fd_cmdb], 0x0F
+    mov     byte ptr [fd_cmdb+2], 5
+    mov     cx, 3
+    ret
+1:  mov     eax, dword ptr [fd_phys]
+    add     eax, 0xC000
+    mov     dword ptr [nx_dphys], eax
+    cmp     byte ptr [f2_kind], 3
+    je      2f
+    mov     bx, 0xC000
+    mov     cx, 1024
+    mov     dl, 0x5A
+    call    nx_fillp
+    mov     al, 0x4A
+    call    nx_dma2
+    mov     word ptr [f2_cnt0], 1023
+    mov     dword ptr [fd_cmdb], 0x00004500
+    mov     al, byte ptr [fd_us]
+    mov     byte ptr [fd_cmdb+1], al
+    mov     dword ptr [fd_cmdb+4], 0x35080301
+    mov     byte ptr [fd_cmdb+8], 0xFF
+    mov     byte ptr [fd_cmdb], 0x45
+    mov     cx, 9
+    ret
+2:  xor     ax, ax
+    mov     bx, 0xC000
+    call    nx_idlist
+    mov     cx, 32
+    mov     al, 0x4A
+    call    nx_dma2
+    mov     word ptr [f2_cnt0], 31
+    mov     byte ptr [fd_cmdb], 0x4D
+    mov     dword ptr [fd_cmdb+2], 0xE5740803
+    mov     cx, 6
+    ret
+
+/* f2z_empty: NRWR, NRFMT (only on a unit whose ST3 shows RDY clear), NRSEEK on [fd_us]. */
+f2z_empty:
+    movzx   bx, byte ptr [fd_us]
+    test    byte ptr [f2_st3a + bx], 0x20
+    jz      1f
+    mov     si, offset f2z_w_rdy
+    call    skip_line
+    jmp     2f
+1:  mov     si, offset f2z_t_nrwr
+    mov     al, 2
+    call    f2_nr
+    mov     si, offset f2z_t_nrfmt
+    mov     al, 3
+    call    f2_nr
+2:  mov     si, offset f2z_t_nrsk
+    mov     al, 4
+    jmp     f2_nr
+
+/* RCCSEL: tag, SEEK target (FF none), RECALIBRATE first (1), the command's C */
+f2z_rcct:   .word f2z_t_rccb
+            .byte 0, 1, 3, 0
+            .word f2z_t_rcca
+            .byte 3, 1, 3, 0
+            .word f2z_t_rccc
+            .byte 3, 0, 3, 0
+            .word f2z_t_rccd
+            .byte 0xFF, 1, 0, 0
+            .word 0
+f2z_rd:     NXROW f2z_t_rccb, 0x46, 0, 0, 1, 3, 1, 0x35, 0, NXF_DIN | NXF_PRE, 0, 1024, 0x4000
+f2z_rdref:  NXROW f2z_t_scref, 0x46, 0, 0, 1, 3, 1, 0x35, 0, NXF_DIN | NXF_PRE, 0, 1024, 0x4000
+f2z_sceq:   NXROW f2z_t_sceq, 0x51, 0, 0, 1, 3, 1, 0x35, 0, NXF_DOUT | NXF_ABS, 0, 1024, 0x6000
+f2z_sceqx:  NXROW f2z_t_sceqx, 0x51, 0, 0, 1, 3, 1, 0x35, 0, NXF_DOUT | NXF_ABS, 0, 1024, 0x6000
+f2z_sclex:  NXROW f2z_t_sclex, 0x59, 0, 0, 1, 3, 1, 0x35, 0, NXF_DOUT | NXF_ABS, 0, 1024, 0x6000
+f2z_schex:  NXROW f2z_t_schex, 0x5D, 0, 0, 1, 3, 1, 0x35, 0, NXF_DOUT | NXF_ABS, 0, 1024, 0x6000
+/* descriptor, page offset of the bytes sent */
+f2z_sct:    .word f2z_sceq, 0x4000, f2z_sceqx, 0x5000, f2z_sclex, 0x5000, f2z_schex, 0x5000, 0
+f2z_dect:   .word f2z_t_d43, f2z_b43, f2z_t_d48, f2z_b48, f2z_t_d87, f2z_b87, f2z_t_d8f, f2z_b8f, 0
+f2z_b43:    .byte 3, 0x43, 0xC1, 0x46
+f2z_b48:    .byte 1, 0x48
+f2z_b87:    .byte 2, 0x87, 0x00
+f2z_b8f:    .byte 3, 0x8F, 0x00, 0x00
+f2z_t_rccb: .asciz "RCCSEL_B"
+f2z_t_rcca: .asciz "RCCSEL_A"
+f2z_t_rccc: .asciz "RCCSEL_C"
+f2z_t_rccd: .asciz "RCCSEL_D"
+f2z_t_scref: .asciz "SCREF"
+f2z_t_sceq: .asciz "SCANEQ"
+f2z_t_sceqx: .asciz "SCANEQ_X"
+f2z_t_sclex: .asciz "SCANLE_X"
+f2z_t_schex: .asciz "SCANHE_X"
+f2z_t_d43:  .asciz "DEC43"
+f2z_t_d48:  .asciz "DEC48"
+f2z_t_d87:  .asciz "DEC87"
+f2z_t_d8f:  .asciz "DEC8F"
+f2z_t_msk:  .asciz "MSRSK40"
+f2z_t_mrc:  .asciz "MSRRCL"
+f2z_t_rid:  .asciz "RIDRUN"
+f2z_t_nrwr: .asciz "NRWR"
+f2z_t_nrfmt: .asciz "NRFMT"
+f2z_t_nrsk: .asciz "NRSEEK"
+f2z_t_nrsk2: .asciz "NRSEEK_U2"
+f2z_w_u0:   .asciz "disk_not_in_unit0"
+f2z_w_geo:  .asciz "not_8x1024"
+f2z_w_rdy:  .asciz "empty_unit_st3_rdy"
+
+    VARS
+    .p2align 2
+f2z_tp:     .long 0
+f2z_dl:     .word 0
+f2z_sis:    .word 0
+f2z_dm:     .space 8
+f2z_dn:     .byte 0
+f2z_last:   .byte 0
+    ENDVARS
+    .endif

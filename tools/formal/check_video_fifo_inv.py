@@ -11,7 +11,7 @@ reference: tools/fit/profile_gen.py's VCE15 check): E = NUM x (clk_vid edges) - 
 a window [0, K] of width K, K/DEN dots of phase wander (the dot enable's one-clk_sys jitter, at
 most 63/75 dot at the 25 MHz clk_sys floor, plus one clk_vid and one dot of quantisation, needs
 K >= 170). `vclk_15` is held high (the 15 kHz setting, the video PLL locked); `vid_rst` (the
-flush), `dbl_on`, `vclk_31` and the pixel data are free.
+flush), `dbl_on`, `vclk_31`, `prog_on` and the pixel data are free.
 
  pattern  Every 75 consecutive clk_vid edges carry exactly 32 read enables (`vce`), and over any
           n edges the count is within one of 32n/75 (75 x count + vacc == vacc0 + 32n, exact).
@@ -38,13 +38,13 @@ K_DEFAULT = 170
 
 STUB = r"""
 module pc9821_interlacer #(parameter bit POOL = 1'b0) (
-	input clk, input ce, input [3:0] r_in, input [3:0] g_in, input [3:0] b_in, input vs_in,
+	input clk, input ce, input prog, input [1:0] deflicker, input [3:0] h_off, input [3:0] v_off, input [3:0] r_in, input [3:0] g_in, input [3:0] b_in, input vs_in,
 	input de_in, output ce_out, output [7:0] r_out, output [7:0] g_out, output [7:0] b_out,
-	output hs_out, output vs_out, output de_out, output field,
+	output hs_out, output vs_out, output de_out, output field, output prog_out,
 	input pool_own, input pool_we, input [10:0] pool_waddr, input [26:0] pool_wdata,
 	input [10:0] pool_raddr, output [26:0] pool_q
 );
-	assign {ce_out, r_out, g_out, b_out, hs_out, vs_out, de_out, field, pool_q} = '0;
+	assign {ce_out, r_out, g_out, b_out, hs_out, vs_out, de_out, field, prog_out, pool_q} = '0;
 endmodule
 """
 
@@ -138,13 +138,13 @@ def sources(k, plants=()):
     src = sf.replace_once(src, "parameter bit     DBL_EN     = 1'b1", "parameter bit     DBL_EN     = 1'b0",
                           "DBL_EN")
     # yosys reads no `return` in a function: the same value through the function's name.
-    src = sf.replace_once(src, "\treturn b ^ (b >> 1);", "\tbin2gray = b ^ (b >> 1);", "bin2gray")
-    src = sf.replace_once(src, "\treturn b;\n", "\tgray2bin = b;\n", "gray2bin")
+    src = sf.replace_once(src, "    return b ^ (b >> 1);", "    bin2gray = b ^ (b >> 1);", "bin2gray")
+    src = sf.replace_once(src, "    return b;\n", "    gray2bin = b;\n", "gray2bin")
     if src.count(GATE_VID) < 4:
         sys.exit("expected the clk_vid blocks of pc9821_video_out")
     src = src.replace(GATE_VID, "always @(posedge clk_vid) if (f_v) begin")
     src = sf.replace_once(src, SYS, "always @(posedge clk_vid) begin", "clk_sys block")
-    src = sf.replace_once(src, "import pc9821_vclk_pkg::*;\n", "(* anyseq *) reg f_v;\n", "import")
+    src = sf.replace_once(src, "  import pc9821_vclk_pkg::*;\n", "(* anyseq *) reg f_v;\n", "import")
     pkg = open(os.path.join(sf.REPO, "src/pc9821/video/pc9821_vclk_pkg.sv")).read()
     cl, ch = c_bounds(k)
     return pkg + "\nimport pc9821_vclk_pkg::*;\n" + sf.paste(src, PROP % {"K": k, "CL": cl, "CH": ch, "DM": (k + 32) // 75}) + STUB

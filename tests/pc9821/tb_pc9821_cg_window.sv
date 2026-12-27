@@ -10,7 +10,7 @@
 `default_nettype none
 
 // ==== WHAT THIS PROVES ====
-// The memory-mapped CG window at 0xA4000: a 32-byte repeating view of the glyph the CG registers select, the user CG RAM write/read path (and that only a user-CG code takes a store: window and port 0xA9 stores under a JIS, an ANK and a ver0.78 code leave the byte and the user-CG store unchanged), the code registers packing as A1 high / A3 low, the decode boundary at 0xA5000, a ready-then-response phase, and the ITF configuration record present on a fresh power-up store (the marker at window offsets 0x11/0x13 and the ten bytes the ITF sums, read before anything writes them). It does NOT cover the ROM glyph classes: the ANK page is answered from the pack slice by tb_pc9821_cg_read_path. The even/low page is ASSERTED at the dummy byte the machine itself measures, 0x8F (docs/probes/VRAM.TXT, exactly this class; NP2kai has one dummy page shared by every class, io/cgrom.c:18): a store there vanishes and a read answers 0x8F.
+// The memory-mapped CG window at 0xA4000: a 32-byte repeating view of the glyph the CG registers select, the user CG RAM write/read path (and that only a user-CG code takes a store: window and port 0xA9 stores under a JIS, an ANK and a ver0.78 code leave the byte and the user-CG store unchanged), the code registers packing as A1 high / A3 low, the decode boundary at 0xA5000, a ready-then-response phase, and the ITF configuration record present on a fresh power-up store (the marker at window offsets 0x11/0x13 and the ten bytes the ITF sums, read before anything writes them). The configuration cells are re-seeded by the seed reload and by the platform reset: 0x811, written by the guest, reads C1 again and 0x81D FF, while the plain cell 0x820 keeps the guest's byte. It does NOT cover the ROM glyph classes: the ANK page is answered from the pack slice by tb_pc9821_cg_read_path. The even/low page is ASSERTED at the dummy byte the machine itself measures, 0x8F (docs/probes/VRAM.TXT, exactly this class; NP2kai has one dummy page shared by every class, io/cgrom.c:18): a store there vanishes and a read answers 0x8F.
 
 module tb_pc9821_cg_window;
   reg clk_sys = 0;
@@ -56,7 +56,7 @@ module tb_pc9821_cg_window;
   wire [7:0] tram_din, tram_dout;
   wire tram_we;
 
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire cg_win_rd;
   wire [7:0] cg_win_dout;
   wire [7:0] cg_win_din;
@@ -109,7 +109,7 @@ module tb_pc9821_cg_window;
   wire        line_ready;
   reg        mode2_16color = 1'b0;
 
-  pc9821_memory_subsystem dut_mem (
+  pc9821_memory_subsystem #(.SYS_CLOCK_HZ(50_000_000)) dut_mem (
       .mode2_16color(mode2_16color),
       .scan_dot_ce(1'b0), .scan_dot_act(1'b1),
       .clk(clk_sys), .reset(reset),
@@ -182,7 +182,7 @@ module tb_pc9821_cg_window;
       .font_req_addr(font_req_addr), .font_req(font_req),
       .font_word_valid(font_word_valid), .font_word_data(font_word_data),
       .cg_record_restore(1'b0),
-      .cfg_seed_reload(1'b0),
+      .cfg_seed_en(1'b1), .cfg_ram_mib(7'd32), .cfg_seed_reload(cfg_seed_reload),
       .vsync_active(vsync_active), .vsync_irq_arm(vsync_irq_arm),
       .vsync_irq(vsync_irq), .disp_on(disp_on), .gfx_access_page(gfx_access_page_t),
       .dbg_sad(dbg_sad), .dbg_pitch(dbg_pitch), .dbg_col40(dbg_col40),
@@ -197,7 +197,7 @@ module tb_pc9821_cg_window;
       $fatal(1, "ready and response in the same cycle");
 
   reg [7:0] rval;
-  reg [7:0] record_after_reset, record_tail_after_reset;
+  reg       cfg_seed_reload = 1'b0;
   reg [31:0] backend_addr_before;
   integer   sum_stride1, sum_stride2, sum_powerup;
   // Double-sourced: BANK4@0x4924 with its count byte at 0x4923, and QEMU's pc98bios/memsw.inc replayed from
@@ -400,28 +400,34 @@ module tb_pc9821_cg_window;
     if (sum_stride2[7:0] !== 8'h00)
       fail("the ten record bytes written through the window do not sum to zero");
 
-    select_code(8'h20, 8'h56, 8'h08);
-    mem_write_byte(32'h000A_4003, 8'hAB);
-    mem_read_byte(32'h000A_4003, rval);
-    if (rval !== 8'hAB) fail("record write did not read back before the reset");
-    mem_read_byte(32'h000A_401B, rval);
-    if (rval !== 8'hFF) fail("record tail (store 0x81D) is not the power-up image before the reset");
-    reset = 1;
-    repeat (4) @(posedge clk_sys);
-    reset = 0;
-    repeat (4) @(posedge clk_sys);
-    if (!cpu_run) fail("the platform reset lost the pack: cpu_run low after a warm reset");
-    select_code(8'h20, 8'h56, 8'h08);
-    mem_read_byte(32'h000A_4003, rval);
-    record_after_reset = rval;
-    mem_read_byte(32'h000A_401B, rval);
-    record_tail_after_reset = rval;
-    if (record_after_reset !== 8'hAB)
-      fail("the guest's DIP-record store did NOT survive the warm reset");
-    if (record_tail_after_reset !== 8'hFF)
-      fail("the untouched DIP-record byte was re-seeded across the warm reset");
-    $display("CGW DIP record survives a warm reset: store 0x811 = %02x (guest-written), store 0x81D = %02x (power-up image)",
-             record_after_reset, record_tail_after_reset);
+    // The configuration cells are seeded again at every reset until the guest writes them (docs/dev/bios-setup.md):
+    // the record cell 0x811 the guest wrote, and 0x81D it did not. 0x820, the next code's first row, is plain RAM.
+    select_code(8'h20, 8'h57, 8'h20);
+    mem_write_byte(32'h000A_4001, 8'h6D);
+    for (integer pass = 0; pass < 2; pass = pass + 1) begin
+      select_code(8'h20, 8'h56, 8'h08);
+      mem_write_byte(32'h000A_4003, 8'hAB);
+      mem_read_byte(32'h000A_4003, rval);
+      if (rval !== 8'hAB) fail("a record write did not read back before the re-seed");
+      if (pass == 0) begin                     // the seed reload alone
+        @(negedge clk_sys); cfg_seed_reload = 1;
+        @(negedge clk_sys); cfg_seed_reload = 0;
+      end else begin                           // the platform reset
+        reset = 1;
+        repeat (4) @(posedge clk_sys);
+        reset = 0;
+        repeat (4) @(posedge clk_sys);
+        if (!cpu_run) fail("the platform reset lost the pack: cpu_run low after a warm reset");
+      end
+      select_code(8'h20, 8'h56, 8'h08);
+      mem_read_byte(32'h000A_4003, rval);
+      if (rval !== RECORD_BYTES[0]) fail("store 0x811 does not read the seed C1 after the re-seed");
+      mem_read_byte(32'h000A_401B, rval);
+      if (rval !== 8'hFF) fail("store 0x81D does not read the seed FF after the re-seed");
+      select_code(8'h20, 8'h57, 8'h20);
+      mem_read_byte(32'h000A_4001, rval);
+      if (rval !== 8'h6D) fail("store 0x820 lost the guest's byte to the re-seed");
+    end
 
     select_code(8'h10, 8'h56, 8'h23);
     mem_read_byte(32'h000A_4007, rval);

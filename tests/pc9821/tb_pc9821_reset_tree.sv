@@ -60,7 +60,7 @@ module tb_pc9821_reset_tree;
 
   // ==== DUT ====
   pc9821_system #(
-      .SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
+      .SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .CDROM_EN(1'b1), .CDROM_AUDIO_EN(1'b0), .MPU_EN(1'b1), .SDRAM_PHASE_DYN(1'b1),
       .PERF_LOG_EN(1'b1)
   ) dut (
@@ -93,8 +93,7 @@ module tb_pc9821_reset_tree;
       .mpu_present(1'b1),
       .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0),
       .trace_trig(),
-      .ram_size(3'd0), .ram_size_max(3'd0),
-      .bios_set(4'd0)
+      .ram_size(3'd0), .ram_size_max(3'd0)
   );
 
   // ==== CHECKS ====
@@ -151,7 +150,7 @@ module tb_pc9821_reset_tree;
     want(dut.u_cg.rst_n_sys, !run_rst, "cg (rst_n_sys)");
     want(dut.dot_ce.reset, (reset && !pr) || (crd && !dut.cpu_run_crtc) || (pr && !reset), "dot_ce");
     want(dut.g_sdph.u_sdph.reset, pr, "sdram_phase_ctl");
-    want(dut.g_mpu.u_mpu.reset, pr || !dut.g_mpu.mpu_present_r, "mpu");
+    want(dut.g_mpu.u_mpu.reset, run_rst || !dut.g_mpu.mpu_present_r, "mpu");
     want(dut.g_telemetry.u_wdg_trigger.reset, pr, "wdg_trigger");
     want(dut.g_telemetry.u_perf_msg.reset, pr, "perf_msg");
     want(dut.g_telemetry.u_gfx_msg.reset, pr, "gfx_msg");

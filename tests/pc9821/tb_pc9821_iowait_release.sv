@@ -7,7 +7,7 @@
 module tb_pc9821_iowait_release;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
   reg  [31:0] cpu_addr = 0, cpu_din = 0;
@@ -20,7 +20,6 @@ module tb_pc9821_iowait_release;
   wire [6:0]  cfg_ram_mib = 7'd0;
   wire        cfg_seed_en = 1'b0;
   reg         triple_fault_reset = 1'b0;
-  reg  [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -85,6 +84,11 @@ module tb_pc9821_iowait_release;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -110,7 +114,7 @@ module tb_pc9821_iowait_release;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) bus (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) bus (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire ata_cs, pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs,

@@ -80,7 +80,7 @@ module tb_pc9821_cpu_line_burst;
   wire [1:0]  SDRAM_BA, SDRAM_DQM;
   wire        nWE, nRAS, nCAS, nCS, CKE;
 
-  sdram_sync_bridge #(.FREQ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)) backend (
+  sdram_sync_bridge #(.SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)) backend (
       .clk(clk_sys), .resetn(resetn),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(sdram_size),
       .valid0(p0_valid), .ready0(p0_ready), .wr0(p0_write), .addr0(p0_addr[26:0]),

@@ -1,0 +1,74 @@
+XE10T v1 sha=906f60b4d086827a crc=EBC70114 imgcrc=EBC70114 size=47292 build=gas-xe10t args= /TEXT /O TTEXT.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0030 cr0=00000030 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00000080 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=7DEC
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6145 pit=49160
+P CAL PITWIN i=1 art=6144 pit=49159
+P CAL PITWIN i=2 art=6144 pit=49159
+P CAL PITWIN i=3 art=6144 pit=49159
+P CAL PITWIN i=4 art=6145 pit=49160
+P CAL PITWIN i=5 art=6145 pit=49161
+P CAL PITWIN i=6 art=6145 pit=49160
+P CAL PITWIN i=7 art=6145 pit=49159
+P CAL PITEDGE edges=19 art=155648 vmax=65535 vmin=2
+P CAL VSYNC edges=60 art=326675 pit=2600388 tsc=-
+I CAL pit_mod=65536 ratio_x1000=8000 vsync_x10=54445 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=962E
+BEGIN:TEXT
+STATE TEXT egc=off grcg=off a6=0 q07=00 q04=00 q0A=00
+R TEXT TCW16 unit=w n=2048 nop=0 rep=5 art=94/94/95 pit=739/739/741 ctl_art=14/15/15 ctl_pit=96/97/101 shell=A271 bshell=A271 if1=95
+R TEXT TCW16 unit=w n=2048 nop=2 rep=5 art=94/95/95 pit=739/739/741 ctl_art=28/29/29 ctl_pit=207/208/212 shell=8977 bshell=8977 if1=94
+R TEXT TCW16 unit=w n=2048 nop=4 rep=5 art=95/96/96 pit=746/746/749 ctl_art=42/42/43 ctl_pit=320/320/324 shell=03BF bshell=03BF if1=96
+R TEXT TCW16 unit=w n=2048 nop=8 rep=5 art=104/105/106 pit=822/823/827 ctl_art=70/70/70 ctl_pit=543/543/548 shell=B8DC bshell=B8DC if1=104
+R TEXT TCW16 unit=w n=2048 nop=16 rep=5 art=161/161/162 pit=1270/1270/1275 ctl_art=125/126/127 ctl_pit=990/991/996 shell=A3CB bshell=A3CB if1=161
+R TEXT TCW16 unit=w n=2048 nop=32 rep=5 art=272/273/274 pit=2165/2165/2169 ctl_art=237/238/239 ctl_pit=1885/1886/1891 shell=6F97 bshell=6F97 if1=273
+R TEXT TCW8 unit=b n=4096 nop=0 rep=5 art=185/186/186 pit=1466/1466/1467 ctl_art=24/24/26 ctl_pit=179/180/184 shell=762D bshell=762D if1=185
+R TEXT TCW8 unit=b n=4096 nop=2 rep=5 art=185/185/186 pit=1466/1466/1469 ctl_art=52/53/53 ctl_pit=403/404/407 shell=1550 bshell=1550 if1=185
+R TEXT TCW8 unit=b n=4096 nop=4 rep=5 art=187/187/188 pit=1480/1480/1483 ctl_art=80/81/81 ctl_pit=627/628/631 shell=C439 bshell=C439 if1=188
+R TEXT TCW8 unit=b n=4096 nop=8 rep=5 art=206/206/207 pit=1634/1634/1637 ctl_art=136/136/137 ctl_pit=1075/1075/1078 shell=70D7 bshell=70D7 if1=207
+R TEXT TCW8 unit=b n=4096 nop=16 rep=5 art=318/319/319 pit=2528/2529/2533 ctl_art=248/248/249 ctl_pit=1969/1970/1973 shell=A83C bshell=A83C if1=318
+R TEXT TCW8 unit=b n=4096 nop=32 rep=5 art=541/542/543 pit=4318/4319/4323 ctl_art=472/472/473 ctl_pit=3759/3759/3764 shell=B4D9 bshell=B4D9 if1=542
+R TEXT TCR16 unit=w n=2048 nop=0 rep=5 art=395/395/395 pit=3143/3144/3147 ctl_art=14/14/15 ctl_pit=96/96/100 shell=A271 bshell=A271 if1=395
+R TEXT TAW16 unit=w n=2048 nop=0 rep=5 art=94/94/95 pit=739/739/741 ctl_art=14/14/15 ctl_pit=96/96/101 shell=E7AD bshell=E7AD if1=94
+R TEXT TAW16 unit=w n=2048 nop=2 rep=5 art=94/95/95 pit=739/739/741 ctl_art=28/28/29 ctl_pit=208/208/212 shell=A1CF bshell=A1CF if1=95
+R TEXT TAW16 unit=w n=2048 nop=4 rep=5 art=96/96/96 pit=746/746/748 ctl_art=42/42/42 ctl_pit=319/320/325 shell=F4E7 bshell=F4E7 if1=95
+R TEXT TAW16 unit=w n=2048 nop=8 rep=5 art=105/105/105 pit=823/823/826 ctl_art=70/70/71 ctl_pit=543/544/548 shell=D2CD bshell=D2CD if1=105
+R TEXT TAW16 unit=w n=2048 nop=16 rep=5 art=160/160/162 pit=1270/1271/1274 ctl_art=125/125/127 ctl_pit=991/991/996 shell=1A2B bshell=1A2B if1=161
+R TEXT TAW16 unit=w n=2048 nop=32 rep=5 art=272/273/274 pit=2165/2165/2170 ctl_art=237/237/239 ctl_pit=1885/1885/1891 shell=7B58 bshell=7B58 if1=272
+R TEXT TAR16 unit=w n=2048 nop=0 rep=5 art=395/395/396 pit=3143/3144/3147 ctl_art=14/14/15 ctl_pit=96/96/99 shell=E7AD bshell=E7AD if1=395
+R TEXT CGWINR8 unit=b n=2048 nop=0 rep=5 art=159/159/160 pit=1256/1256/1257 ctl_art=21/21/21 ctl_pit=151/152/156 shell=2F70 bshell=2F70 if1=159
+R TEXT CGROW unit=row n=2048 nop=0 rep=5 art=741/741/742 pit=5912/5912/5915 ctl_art=28/28/28 ctl_pit=207/208/212 shell=3899 bshell=3899 if1=741
+R TEXT CGSEL unit=sel n=1024 nop=0 rep=5 art=214/214/215 pit=1700/1700/1702 ctl_art=5/5/6 ctl_pit=25/26/28 shell=23CD bshell=23CD if1=214
+RESTORE TEXT TRAM_0000_3FFF was=0000 now=0000 kind=self OK
+RESTORE TEXT PA1A3_CGCODE was=- now=00 kind=default OK
+RESTORE TEXT P7C_GRCG was=- now=00 kind=default OK
+RESTORE TEXT PA6_PAGE was=- now=00 kind=default OK
+RESTORE TEXT Q9A07_EGC was=00 now=00 kind=readback OK
+END:TEXT rows=23 sum=0679
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD802369 now=FD802369 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=3E7D
+XE10T DONE sections=4 sum=E3F7BADE

@@ -1,18 +1,10 @@
-// PC-9821 PEGC register file: the 0xE0000 MMIO window, visible while the PEGC MMIO view is up
-// (NP2kai i386c/cpumem.c installs memvgaio at 0xE0000 on VOPBIT_VGA; MAME pc9821.cpp pc9821_video_ff_w).
-// Layout follows NP2kai mem/memvga.c memvgaio_rd8/wr8:
-//   0xE0004-7  mio1: bank A 0xE0004 (0xA8000 window), bank B 0xE0006 (0xB0000); the machine keeps bits 5-0
-//              of the written byte, bits 7-6 read 0, and 0xE0005/7 read 0x00: docs/probes/DMAROUTE-XE10.TXT
-//              case P4 (`ORIG=05000600`, `PRE=31001A00`, `POST=2B000000`: bank A bits 7 and 5, B1->31, EB->2B),
-//              docs/probes/KIT1-XE10-DMAROUTE.TXT:163-165 (`PRE=31000A00`, `POST=2B001000`: bank B bit 7,
-//              CA->0A, 90->10). Bank B bit 5 is never written as 1 in either capture; it follows bank A.
-//              Bits 5-4 are kept but do not bank (NP2kai VGARD8 `& 15`).
-//   0xE0100    mode, bit 0 selects plane mode (`value &= 0x1`); reads 00 whatever was written
-//   0xE0102    VRAM enable, bit 0 gates 0xF00000 (memvgaf_rd8/wr8) and is the only bit that reads back
-//   0xE0104-19F plane-engine registers and pattern block: stores dropped, reads 00 (the engine is not built)
-//   The read side is the Xe10's, not NP2kai's stored bytes: docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50 (WR rows),
-//   :58-82 (every byte, word and dword pass over 0xE0104-0xE019F dumps 00).
-// Other offsets read 0x00 as NP2kai memvgaio_rd8's default.
+// The PEGC registers in the 0xE0000 window (layout: NP2kai mem/memvga.c). The machine's read side is cited:
+//   0xE0004, 0xE0006  banks of the 0xA8000 and 0xB0000 windows: bits 5-0 are kept, 7-6 and the odd bytes read 0
+//   (docs/probes/DMAROUTE-XE10.TXT case P4, KIT1-XE10-DMAROUTE.TXT:163-165). Bits 5-4 do not bank.
+//   0xE0100  bit 0 selects plane mode; reads 00
+//   0xE0102  bit 0 opens 0xF00000; the only bit that reads back
+//   0xE0104-0xE019F  the plane engine, not built: stores dropped, reads 00 (docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50,
+//   :58-82)
 
 `default_nettype none
 
@@ -71,7 +63,7 @@ module pc9821_pegc (
     end else if (write_accept) begin
       for (lane = 0; lane < 4; lane = lane + 1) begin : wr_lane
         if (cpu_be[lane] && (req_addr[14:2] == 13'd1) && (lane[0] == 1'b0))
-          mio1[lane] <= {2'b00, cpu_din[lane*8 +: 6]};   // bits 5-0: DMAROUTE-XE10 P4, KIT1-XE10-DMAROUTE P4
+          mio1[lane] <= {2'b00, cpu_din[lane*8 +: 6]};   // bits 5-0
       end
       if (ctl_sel && cpu_be[0]) plane_mode_r <= cpu_din[0];
       if (ctl_sel && cpu_be[2]) vram_en_r    <= cpu_din[16];

@@ -1,5 +1,5 @@
-// EGC engine. State names are NP2kai's (mem/memegc.c, io/egc.c); descending direction mirrors NP2kai's
-// bytemask_d0/d1 and `(cur >> l) | (prev << r)`; source stream is NP2kai's egc.buf row buffer (inptr/outptr).
+// The EGC: shifter, raster operation, compare read and write mask over the four GVRAM planes. State names and the
+// shifter follow NP2kai mem/memegc.c; compare reads follow docs/probes/egc-conformance/ (README.md there).
 
 `default_nettype none
 
@@ -26,7 +26,7 @@ module pc9821_egc (
     input wire clk,
     input wire reset,
 
-  /* verilator lint_off UNUSEDSIGNAL */
+    /* verilator lint_off UNUSEDSIGNAL */
     input wire [15:0] reg_access,
     input wire [15:0] reg_fgbg,
     input wire [15:0] reg_ope,
@@ -35,9 +35,9 @@ module pc9821_egc (
     input wire [15:0] reg_bg,
     input wire [15:0] reg_sft,
     input wire [15:0] reg_leng,
-    // Shifter re-arm: NP2kai egcshift(), mem/memegc.c:51-107.
+    // Re-arms the shifter (memegc.c:50 `void egcshift(void)`).
     input wire        reg_shift_we,
-  /* verilator lint_on UNUSEDSIGNAL */
+    /* verilator lint_on UNUSEDSIGNAL */
 
     input wire        cpu_page,
     input wire [14:0] cpu_offset,
@@ -87,24 +87,26 @@ module pc9821_egc (
 
   wire [1:0]  fgbg_sel   = acc_fgbg[1:0];
   wire [1:0]  read_plane = acc_fgbg[3:2];
-  // NP2kai's byte path feeds the shifter in the default of its fgbg switch (0x6000 falls into it); only 0x2000/0x4000 bypass (egc_opeb case 0x1000).
-  wire        byte_no_color = (fgbg_sel == 2'b00) || (fgbg_sel == 2'b11);
-  // COMPAREREAD (OPE bit 13) compares unconditionally, also with 0x4A2 pattern source P=PAT: docs/probes/egc-conformance/
-  // (RD21, RD22_PATSEL, CK00_*_MASK, B08_CMP_*, RD10_RAMP_*). NP2kai mem/memegc.c:1170-1172 has no compare; MAME pc9801_v.cpp:866-874 gates it on the selector; the Xe10 disagrees with both.
+  // A byte store under 0x6000 takes FG, as 0x4000 (docs/probes/KIT15-XE10-BS11.TXT:45 `cfg=F11_BL c16=1
+  // p0=00010203FF05`); NP2kai feeds the shifter (memegc.c:1024 `default:` of egc_opeb's fgbg switch).
+  wire        byte_no_color = (fgbg_sel == 2'b00);
+  // OPE bit 13 compares whatever 0x4A2 selects (RD21, RD22_PATSEL, CK00_*_MASK, B08_CMP_*, RD10_RAMP_*). NP2kai has
+  // no compare (memegc.c:1318 `return(LOADINTELWORD(mem + addr))`); MAME makes it depend on the selector
+  // (pc9801_v.cpp:878 `egc_color_pat(0)`).
   wire        ope_cmprd  = acc_ope[13];
   wire        ope_sftcpu = acc_ope[10];
   wire [1:0]  ope_mode   = acc_ope[12:11];
   wire        pat_rd     = (acc_ope[9:8] == 2'b01);
   wire        pat_wr     = (acc_ope[9:8] == 2'b10);
 
-  // Colour registers expand to per-plane quads: NP2kai maskword[value & 15] (io/egc.c:11-19).
+  // NP2kai io/egc.c:11 `static const UINT16 maskword[16][4]`.
   function [15:0] colour_plane(input [15:0] colour, input [1:0] p);
     begin
       colour_plane = colour[{2'b0, p}] ? 16'hFFFF : 16'h0000;
     end
   endfunction
 
-  // ROP needs dst per NP2kai opefn[] class decode (mem/memegc.c:935-997).
+  // The operations that read the destination: NP2kai's opefn[] classes (memegc.c:935 `opefn[256]`).
   wire rop_needs_dst = |((acc_ope[7:0] ^ (acc_ope[7:0] >> 2)) & 8'h33);
 
   reg [15:0] pat_r0, pat_r1, pat_r2, pat_r3;
@@ -121,7 +123,7 @@ module pc9821_egc (
   reg [5:0]  stack;
   reg [3:0]  dstbit;
   reg [3:0]  srcbit;
-  // Row buffer: NP2kai egc.buf, egc.inptr/egc.outptr, egc.func/sft8bitl/sft8bitr (egcshift()).
+  // NP2kai's egc.buf and its pointers.
   reg [5:0]  inptr, outptr;
   wire [2:0] sft_src8 = acc_sft[2:0];
   wire [2:0] sft_dst8 = acc_sft[6:4];
@@ -135,7 +137,7 @@ module pc9821_egc (
 
   reg [31:0] lastvram [0:3];
 
-  // bytemask_d0/d1 are bytemask_u0/u1 bit-reversed: NP2kai mem/memegc.c:20-38 vs :40-54.
+  // bytemask_d0/d1 are u0/u1 reversed (memegc.c:36 `bytemask_d0[64]`, :23 `bytemask_u0[64]`).
   function [7:0] bitrev8(input [7:0] v);
     integer k;
     begin
@@ -143,7 +145,7 @@ module pc9821_egc (
     end
   endfunction
 
-  // Closed forms of NP2kai bytemask_u0/u1 (mem/memegc.c:26-38).
+  // memegc.c:23 `bytemask_u0[64]`, :33 `bytemask_u1[8]`
   function [7:0] mask_u0(input [5:0] idx);
     begin
       mask_u0 = (8'hFF << (3'd7 - idx[5:3])) >> idx[2:0];
@@ -156,7 +158,7 @@ module pc9821_egc (
     end
   endfunction
 
-  // NP2kai egcsftb_upn_sub/upl_sub head (mem/memegc.c:109-137, :288-320).
+  // memegc.c:109 `egcsftb_upn_sub`, :285 `egcsftb_upl_sub`
   function [24:0] mask_step(input [3:0] db, input [12:0] rm);
     reg [7:0]  m;
     reg [12:0] rm_out;
@@ -169,12 +171,12 @@ module pc9821_egc (
           m = mask_u0({2'b0, db} + 6'd56);
           rm_out = rm - (13'd8 - {9'd0, db});
         end else begin
-  /* verilator lint_off WIDTHEXPAND */
-  /* verilator lint_off WIDTHTRUNC */
+          /* verilator lint_off WIDTHEXPAND */
+          /* verilator lint_off WIDTHTRUNC */
           m = mask_u0({2'b0, db} + ((rm - 13'd1) << 3)); rm_out = 13'd0;
         end
-  /* verilator lint_on WIDTHEXPAND */
-  /* verilator lint_on WIDTHTRUNC */
+        /* verilator lint_on WIDTHEXPAND */
+        /* verilator lint_on WIDTHTRUNC */
         db_out = 4'd0;
       end else if (rm >= 13'd8) begin
         m = 8'hFF; rm_out = rm - 13'd8; db_out = 4'd0;
@@ -194,7 +196,8 @@ module pc9821_egc (
     end
   endfunction
 
-  // 3-byte unaligned dword halves (be 1110/0111) are two odd memegc_wr16/rd16s, three byte ops: NP2kai memegc.c:1421-1424 over :1397-1413.
+  // A 3-byte access is two odd words, so three byte operations (memegc.c:1422 `memegc_wr16(address, (REG16)value)`,
+  // :1406 `egc_writebyte(addr, (REG8)value)`).
   function word_unit(input [3:0] be, input [1:0] lane);
     begin
       word_unit = !lane[0] && (lane != 2'd3) && be[lane] && be[lane + 2'd1] &&
@@ -220,7 +223,7 @@ module pc9821_egc (
     end
   endfunction
 
-  // Byte-enable sets with a hole have no NP2kai counterpart (memegc_wr8/wr16/wr32 take address, size).
+  // Byte-enable sets with a hole have no counterpart in NP2kai.
   function [3:0] next_set_lane(input [3:0] be, input [3:0] from);
     integer i;
     begin
@@ -264,7 +267,7 @@ module pc9821_egc (
   /* verilator lint_on UNUSEDSIGNAL */
   wire [14:0] unit_dword = {unit_off[14:2], 2'b00};
 
-  // A byte access that loads the pattern register loads the whole aligned word: docs/probes/XAUTO2-XE10-GVST.TXT:31, :33.
+  // A byte read loads the whole aligned word of the pattern register (docs/probes/XAUTO2-XE10-GVST.TXT:31 `cfg=PWB`, :33 `cfg=PRB`).
   function [3:0] word_cols(input [3:0] be);
     begin
       word_cols = be | {be[2], be[3], be[0], be[1]};
@@ -279,7 +282,7 @@ module pc9821_egc (
   wire [1:0] acc_col1 = acc_col1_full[1:0];
   /* verilator lint_on UNUSEDSIGNAL */
 
-  // EGC store time is flat across 1-4 enabled planes: docs/probes/XE10T-XE10.TXT:175, :182, :189, :196 (EGCWP1-4, pit medians 3372/3375/3369/3374); EGCP.TXT's read+write rows time the read, which loads all four planes (NP2kai mem/memegc.c:1094-1097).
+  // Store time does not depend on the enabled planes (docs/probes/XE10T-XE10.TXT:175 `EGCWP1`, :182 `EGCWP2`, :189 `EGCWP3`, :196 `EGCWP4`).
   reg  [2:0]  pl;
   wire        in_loop   = (state == S_EVAL) || (state == S_COMMIT);
   wire        loop_last = in_loop && pl[2];
@@ -316,7 +319,7 @@ module pc9821_egc (
   wire [7:0]  wold_hi = (unit_lane == 4'd0) ? lv_b[15:8] :
                         (unit_lane == 4'd1) ? lv_b[23:16] : lv_b[31:24];
 
-  // NP2kai feeds: EGCOPE_SHIFTW2 unconditional; EGCOPE_SHIFTW and EGCOPE_SHIFTB guarded by SHIFT_CPU; byte WS_PATREG feed only in the switch default (memegc.c egc_opeb/egc_opew).
+  // Which writes feed the shifter (memegc.c:1004 `egc_opeb`, :1042 `egc_opew`).
   wire feed_from_cpu = unit_write &&
                        ((ope_mode == 2'b10 && (unit_word || (ope_sftcpu && byte_no_color))) ||
                         (ope_mode == 2'b01 && ope_sftcpu) ||
@@ -335,7 +338,8 @@ module pc9821_egc (
     end
   endgenerate
 
-  // Feed gate `if (egc.stack <= 16)` in shiftinput_byte/incw/decw: NP2kai mem/memegc.c:590-637; the ring write is not gated (:639-706).
+  // The feed is gated at stack <= 16 (memegc.c:613 `if (egc.stack <= 16)`), the ring write is not (memegc.c:642
+  // `egc.inptr[ 0] = (UINT8)value`).
   wire       feed_gate   = (stack <= 6'd16);
   wire [5:0]  fd_lo = (unit_word && sft_dir) ? (inptr - 6'd1) : inptr;
   /* verilator lint_off UNUSEDSIGNAL */
@@ -343,44 +347,46 @@ module pc9821_egc (
   /* verilator lint_on UNUSEDSIGNAL */
   wire [5:0]  outptr_feed = outptr + ((feed_gate && unit_word && (srcbit >= 4'd8))
                                       ? (sft_dir ? -6'd1 : 6'd1) : 6'd0);
-  wire [5:0]  ebuf_base = outptr_feed - (sft_dir ? 6'd2 : 6'd1);
-  wire [4:0]  ebuf_m    = ebuf_base[5:1];
-  wire [31:0] ebuf_e_q0, ebuf_e_q1, ebuf_o_q0, ebuf_o_q1;
-  wire [7:0]  win_e0 = ebuf_e_q0[{pa, 3'b000} +: 8];
-  wire [7:0]  win_e1 = ebuf_e_q1[{pa, 3'b000} +: 8];
-  wire [7:0]  win_o0 = ebuf_o_q0[{pa, 3'b000} +: 8];
-  wire [7:0]  win_o1 = ebuf_o_q1[{pa, 3'b000} +: 8];
-  wire [5:0]  win_k = sft_dir ? 6'd2 : 6'd1;
+  wire [5:0]  base3  = sft_dir ? (outptr_feed - 6'd2) : outptr_feed;
+  wire [4:0]  b3_m   = base3[5:1];
+  wire [4:0]  b3_m1  = b3_m + 5'd1;
+  wire [4:0]  ra_e   = (state == S_FEED) ? b3_m : b3_m1;
+  wire [4:0]  ra_o   = (state == S_FEED) ? b3_m : (b3_m + {4'd0, base3[0]});
+  reg  [31:0] ebuf_e_q, ebuf_o_q;
+  reg  [31:0] win_s0;
+  reg         byp0_hit;
+  wire [7:0]  win_0 = win_s0[{pa, 3'b000} +: 8];
+  wire [7:0]  win_e = ebuf_e_q[{pa, 3'b000} +: 8];
+  wire [7:0]  win_o = ebuf_o_q[{pa, 3'b000} +: 8];
+  wire [5:0]  win_k = sft_dir ? 6'd2 : 6'd0;
   function [7:0] rd(input [5:0] r);
     begin
       case (r + win_k)
-        6'd0:    rd = ebuf_base[0] ? win_o0 : win_e0;
-        6'd1:    rd = ebuf_base[0] ? win_e0 : win_o0;
-        6'd2:    rd = ebuf_base[0] ? win_o1 : win_e1;
-        default: rd = ebuf_base[0] ? win_e1 : win_o1;
+        6'd0:    rd = win_0;
+        6'd1:    rd = base3[0] ? win_e : win_o;
+        default: rd = base3[0] ? win_o : win_e;
       endcase
     end
   endfunction
 
   function [7:0] sub_data(input [5:0] o, input [3:0] db);
-    reg [7:0] b0, b1, bm0, bm1;
+    reg [7:0] b0, nb;
+    reg       z;
+    reg [3:0] k;
+    reg [15:0] f;
     begin
-      b0 = rd(o); b1 = rd(o + 6'd1);
-      case (efunc)
-        3'd0, 3'd1: sub_data = b0;
-        3'd2: sub_data = (db != 4'd0) ? (b0 >> e_s8r)
-                                      : ((b0 << e_s8l) | (b1 >> e_s8r));
-        3'd4: sub_data = (b0 << e_s8l) | (b1 >> e_s8r);
-        3'd3: begin bm0 = rd(o - 6'd1); bm1 = rd(o);
-                    sub_data = (db != 4'd0) ? (b0 << e_s8r)
-                                            : ((bm1 >> e_s8l) | (bm0 << e_s8r)); end
-        default: begin bm0 = rd(o - 6'd1); bm1 = rd(o);
-                    sub_data = (bm1 >> e_s8l) | (bm0 << e_s8r); end
-      endcase
+      b0 = rd(o);
+      nb = rd(o + (sft_dir ? 6'h3F : 6'd1));
+      z  = !sft_moved || (!sft_right && (db != 4'd0));
+      k  = !sft_moved ? 4'd0 : sft_dir ? e_s8r : e_s8l;
+      if (sft_dir || !sft_moved) f = z ? {b0, 8'd0} : {nb, b0};
+      else                       f = z ? {8'd0, b0} : {b0, nb};
+      f = f << k;
+      sub_data = f[15:8];
     end
   endfunction
 
-  // A dstbit >= 8 step emits nothing and does not move: NP2kai memegc.c:109-119.
+  // A step with dstbit >= 8 emits nothing (memegc.c:111 `if (egc.dstbit >= 8)`).
   function [5:0] sub_move(input [3:0] db);
     begin
       if (db >= 4'd8) sub_move = 6'd0;
@@ -393,7 +399,8 @@ module pc9821_egc (
     end
   endfunction
 
-  // Feed adds `stack += 16 - srcbit` (word) / `8 - srcbit` (byte, srcbit >= 8 adds nothing): NP2kai shiftinput_incw/byte, mem/memegc.c:590-637 (:611-623 vs :590-609).
+  // A feed adds 16 - srcbit, or 8 - srcbit for a byte (memegc.c:618 `egc.stack += (16 - egc.srcbit)`, :597
+  // `egc.stack += (8 - egc.srcbit)`).
   wire [5:0] stack_add = unit_word ? (6'd16 - {2'd0, srcbit})
                                     : ((srcbit >= 4'd8) ? 6'd0
                                                         : (6'd8 - {2'd0, srcbit[2:0]}));
@@ -409,7 +416,6 @@ module pc9821_egc (
   reg  [12:0] pr_remain_1;
   reg  [3:0]  pr_db_lo;
 
-  // NP2kai `if (egc.remain) { sub(H); if (egc.remain) return; } else srcmask._b[H] = 0;`.
   wire        produce_hi = !produce_gated && unit_word && (pr_remain_1 != 13'd0);
   wire [24:0] step_hi = mask_step(pr_db_lo, pr_remain_1);
   wire [7:0]  m_hi_c   = produce_hi ? step_hi[24:17] : 8'h00;
@@ -419,28 +425,27 @@ module pc9821_egc (
   reg  [3:0]  pr_db_n;
 
   wire [15:0] srcmask_n   = (unit_word && sft_dir) ? {m_lo_c, m_hi_c} : {m_hi_c, m_lo_c};
-  // A byte feed sets srcmask._b[ext] only and leaves the other lane: NP2kai shiftinput_byte + egcsftb_*0.
+  // A byte feed leaves the other lane's srcmask (memegc.c:607 `egc.srcmask._b[ext] = 0xff`).
   wire [15:0] srcmask_u   = unit_word ? srcmask_n :
                             (unit_ext ? {m_lo_c, srcmask[7:0]} : {srcmask[15:8], m_lo_c});
-  // `egc.mask2.w &= egc.srcmask.w` reads the post-produce srcmask: NP2kai egc_opew.
+  // egc_opew uses the srcmask from after the step (memegc.c:1050 `egc.mask2.w &= egc.srcmask.w`).
   wire [15:0] srcmask_eff = do_produce ? srcmask_u : srcmask;
   reg  [15:0] srcmask_q;
-  // NP2kai shiftinput_* adds to the stack unconditionally; only the produce is gated.
   wire [5:0] stack_n     = produce_gated ? stack_fed : (stack_fed - stack_room);
-  // NP2kai updates srcbit only inside `if (egc.stack <= 16)`: mem/memegc.c:590-637.
+  // srcbit moves only inside the gate (memegc.c:592 `if (egc.stack <= 16)`).
   wire [3:0]  srcbit_n    = !feed_gate ? srcbit
                             : unit_word ? 4'd0
                             : ((srcbit >= 4'd8) ? (srcbit - 4'd8) : 4'd0);
   wire        shifter_rearm = !produce_gated && (pr_remain_n == 13'd0);
 
-  // Byte unit runs one sub call; descending-word low lane: NP2kai egcsftb_dnn_sub (:174-178), egcsftb_dnl_sub (memegc.c:145-179, :331-369).
+  // memegc.c:145 `egcsftb_dnn_sub`, :331 `egcsftb_dnl_sub`
   wire db_early   = (dstbit >= 4'd8);
   wire prod_hi_ok = unit_word && (sft_dir ? (!produce_gated && !db_early) : produce_hi);
   wire prod_lo_ok = !produce_gated && (unit_word && sft_dir ? produce_hi : !db_early);
   wire [5:0] mv1 = sub_move(dstbit);
   wire [5:0] mv2 = produce_hi ? sub_move(pr_db_lo) : 6'd0;
   wire [5:0] mv_total = produce_gated ? 6'd0 : (mv1 + mv2);
-  // Feed pointer arithmetic: NP2kai shiftinput_incw/decw (memegc.c:590-640).
+  // memegc.c:614 `egc.inptr += 2`, :628 `egc.inptr -= 2`
   wire [5:0] inptr_n     = sft_dir ? (inptr - (unit_word ? 6'd2 : 6'd1))
                                    : (inptr + (unit_word ? 6'd2 : 6'd1));
   wire  [5:0] lane_d_lo  = (unit_word && sft_dir) ? mv1 : 6'd0;
@@ -452,15 +457,15 @@ module pc9821_egc (
                                     : (unit_ext ? sd_a[15:8] : sd_a[7:0]);
   wire [7:0]  prod_hi  = prod_hi_ok ? sub_data(lane_d_hi, lane_db_hi) : sd_a[15:8];
 
-  // A unit that feeds nothing leaves egc_src: NP2kai byte WS_PATREG default returns egc_src.
+  // A unit that feeds nothing keeps egc_src (memegc.c:1027 `return(&egc_src)`).
   wire        held_src = produce_gated || !do_produce;
   wire [15:0] sd_b  = sd_r0;
   wire [15:0] sdn_b = unit_word ? {st_hi, st_lo} :
                       unit_ext  ? {st_lo, sd_b[7:0]} : {sd_b[15:8], st_lo};
   wire [15:0] src_b = held_src ? sd_b : sdn_b;
-  // RL_MEMWRITE latches patreg before the ROP: NP2kai mem/memegc.c:1337-1343. Which planes latch (compare read: all four; normal read: selected PAT plane; PLOAD_W: all four):
-  // docs/probes/egc-conformance/ EGCREAD.CSV RD17_P_*, RD02_PAT_S0..S3, B05_PLOAD_READ, EGCWRITE.CSV W10_PLOADW_CAPTURE.
-  // Games do one compare read per word under egc_setup_copy() 0x3100: ReC98 th01/hardware/egcrect.cpp:23, th04/main/tile/render_a.asm:21.
+  // The pattern register latches before the raster operation (memegc.c:1337 `if ((egc.ope & 0x0300) == 0x0200)`).
+  // A compare read latches all four planes, a normal read the selected one, PLOAD_W all four (EGCREAD.CSV RD17_P_*,
+  // RD02_PAT_S0..S3, B05_PLOAD_READ; EGCWRITE.CSV W10_PLOADW_CAPTURE). Games read once per word so (ReC98 th01/hardware/egcrect.cpp:23).
   wire        lat_b = (unit_write && pat_wr) ||
                       (unit_read && pat_rd && (ope_cmprd || (pb == read_plane)));
   wire [15:0] pr_b  = pat_r0;
@@ -472,9 +477,9 @@ module pc9821_egc (
                       (fgbg_sel == 2'b11) ? (pb[1] ? bgc_b : fgc_b) :
                       (pat_rd ? src_b : patreg_new);
   wire [15:0] patreg_data_b = (fgbg_sel == 2'b01) ? bgc_b :
-                              fgbg_sel[1]         ? fgc_b : patreg_new;   // 11 is FG: docs/probes/XAUTO2-XE10-GVST.TXT:65 (G11 FFFF/0000/0000, FG 9)
+                              fgbg_sel[1]         ? fgc_b : patreg_new;   // 11 is FG (docs/probes/XAUTO2-XE10-GVST.TXT:65)
 
-  // ROP: NP2kai opefn[] (mem/memegc.c:935-997, bodies :709-960).
+  // memegc.c:935 `opefn[256]`
   wire [15:0] rop_b;
   genvar gb;
   generate
@@ -483,18 +488,20 @@ module pc9821_egc (
     end
   endgenerate
 
-  // Word path: NP2kai egc_opew.
+  // Words (memegc.c:1042 `egc_opew`).
   wire [15:0] mask2_w = acc_mask & ((state == S_STEP_HI) ? srcmask_eff : srcmask_q);
   wire [15:0] word_data_b = (ope_mode == 2'b10) ? patreg_data_b :
                             (ope_mode == 2'b01) ? rop_b : cpu_word;
-  // Byte path: NP2kai egc_opeb (WS_PATREG default returns the shifter output ANDed with srcmask; WS_CPU does not AND srcmask).
+  // Bytes (memegc.c:1004 `egc_opeb`). Only shifter data is masked with srcmask (:1012
+  // `egc.mask2.w &= egc.srcmask.w`). Selector 00 stores the pattern byte, as the word path
+  // (docs/probes/KIT14-XE10-PWD.TXT:29-30 `cfg=PWD c16=0 p0=000102030405`, `cfg=PWD0 c16=0 p0=00010203040B`).
   wire [7:0] mask_b_sft = mask2_w[8*{2'b0, unit_ext} +: 8];
   wire [7:0] mask_b_reg = acc_mask[8*{2'b0, unit_ext} +: 8];
   wire [7:0] byte_data_b =
       (ope_mode == 2'b01) ? (unit_ext ? rop_b[15:8] : rop_b[7:0]) :
       (ope_mode == 2'b10) ? ((fgbg_sel == 2'b01) ? bgc_b[7:0] :
-                             (fgbg_sel == 2'b10) ? fgc_b[7:0] :
-                             (unit_ext ? src_b[15:8] : src_b[7:0])) :
+                             fgbg_sel[1]         ? fgc_b[7:0] :
+                             (unit_ext ? patreg_new[15:8] : patreg_new[7:0])) :
       cpu_byte;
   wire [7:0] byte_mask =
       (ope_mode == 2'b01) ? mask_b_sft :
@@ -516,9 +523,9 @@ module pc9821_egc (
   wire need_read_w = rop_needs_dst || (pat_wr && unit_write) || unit_needs_rmw;
   wire eval_fetch = (unit_read || need_read_w) && !dword_valid;
 
-  // SHIFT_CPU read returns the READ plane: NP2kai mem/memegc.c:1091-1098. COMPAREREAD returns a per-pixel mask against retained FG over the 0x4A0 enabled planes,
-  // unshifted, aperture irrelevant: docs/probes/egc-conformance/ EGCREAD.CSV RD13/RD14/RD21/RD22. NP2kai returns mem[addr] (memegc.c:1170-1172, :1102);
-  // MAME pc9801_v.cpp:863-874 gates the reference on 0x4A2's selector and ignores ACCESS; the Xe10 wins.
+  // A SHIFT_CPU read returns the READ plane (memegc.c:1120 `return(mem[ad + planead[pl]])`). A compare read
+  // returns a pixel mask against FG over the enabled planes, not shifted (EGCREAD.CSV RD13/RD14/RD21/RD22); NP2kai
+  // returns memory, and MAME ignores the enables.
   wire [15:0] eq_b = !plane_en[pb] ? 16'hFFFF :
                      unit_word     ? ~(dq_w ^ fgc_b) : {8'hFF, ~(dq_b ^ fgc_b[7:0])};
   wire [15:0] cmp_now  = (pb == 2'd0) ? eq_b : (cmp_acc & eq_b);
@@ -530,7 +537,7 @@ module pc9821_egc (
 
   wire [31:0] feed_lo_w = {feed_lo[3], feed_lo[2], feed_lo[1], feed_lo[0]};
   wire [31:0] feed_hi_w = {feed_hi[3], feed_hi[2], feed_hi[1], feed_hi[0]};
-  // Feed ring write is not stack-gated: NP2kai mem/memegc.c:639-706 (updates gated at :590-637).
+  // Not gated by the stack (memegc.c:642 `egc.inptr[ 0] = (UINT8)value`).
   wire        feed_commit = (state == S_FEED) && do_produce;
   wire        fd_even = !fd_lo[0];
   wire [4:0]  fd_lo_k = fd_lo[5:1];
@@ -541,21 +548,45 @@ module pc9821_egc (
   wire [4:0]  wa_o    = fd_even ? fd_hi_k : fd_lo_k;
   wire [31:0] wd_e    = fd_even ? feed_lo_w : feed_hi_w;
   wire [31:0] wd_o    = fd_even ? feed_hi_w : feed_lo_w;
-  wire [4:0]  ea0 = ebuf_m + {4'd0, ebuf_base[0]};
-  wire [4:0]  ea1 = ea0 + 5'd1;
-  wire [4:0]  oa0 = ebuf_m;
-  wire [4:0]  oa1 = ebuf_m + 5'd1;
   reg  [4:0] scrub;
   reg        scrubbing;
   wire       scrub_we = scrubbing;
-  pc9821_dpram #(.AW(5), .DW(32)) u_ebuf_e (
-      .clock_a(clk), .address_a(scrub_we ? scrub : (we_e ? wa_e : ea0)),
-      .data_a(scrub_we ? 32'd0 : wd_e), .wren_a(scrub_we | we_e), .q_a(ebuf_e_q0),
-      .clock_b(clk), .en_b(1'b1), .address_b(ea1), .data_b(32'd0), .wren_b(1'b0), .q_b(ebuf_e_q1));
-  pc9821_dpram #(.AW(5), .DW(32)) u_ebuf_o (
-      .clock_a(clk), .address_a(scrub_we ? scrub : (we_o ? wa_o : oa0)),
-      .data_a(scrub_we ? 32'd0 : wd_o), .wren_a(scrub_we | we_o), .q_a(ebuf_o_q0),
-      .clock_b(clk), .en_b(1'b1), .address_b(oa1), .data_b(32'd0), .wren_b(1'b0), .q_b(ebuf_o_q1));
+  // Simple dual-port 32x32 M10K banks (1 M10K each): S_FEED reads slot 0 into win_s0 on S_STEP_LO
+  // (with same-cycle write bypass), then S_STEP_LO reads slots 1 and 2 onto ebuf_e_q/ebuf_o_q (#21).
+  wire       eb_we_e = scrub_we || we_e;
+  wire       eb_we_o = scrub_we || we_o;
+  wire [4:0] eb_wa_e = scrub_we ? scrub : wa_e;
+  wire [4:0] eb_wa_o = scrub_we ? scrub : wa_o;
+  wire [31:0] eb_wd_e = scrub_we ? 32'd0 : wd_e;
+  wire [31:0] eb_wd_o = scrub_we ? 32'd0 : wd_o;
+  generate
+    if (1) begin : u_ebuf_e
+      (* ramstyle = "M10K, no_rw_check" *) reg [31:0] ram [0:31];
+      always @(posedge clk) begin
+        if (eb_we_e) ram[eb_wa_e] <= eb_wd_e;
+        ebuf_e_q <= ram[ra_e];
+      end
+    end
+    if (1) begin : u_ebuf_o
+      (* ramstyle = "M10K, no_rw_check" *) reg [31:0] ram [0:31];
+      always @(posedge clk) begin
+        if (eb_we_o) ram[eb_wa_o] <= eb_wd_o;
+        ebuf_o_q <= ram[ra_o];
+      end
+    end
+  endgenerate
+  always @(posedge clk) begin
+    if (reset) begin
+      byp0_hit <= 1'b0;
+      win_s0   <= 32'd0;
+    end else begin
+      if (state == S_FEED)
+        byp0_hit <= base3[0] ? (we_o && (wa_o == b3_m)) : (we_e && (wa_e == b3_m));
+      if (state == S_STEP_LO)
+        win_s0 <= base3[0] ? (byp0_hit ? wd_o : ebuf_o_q)
+                           : (byp0_hit ? wd_e : ebuf_e_q);
+    end
+  end
 
   wire [1:0] col_lo   = unit_lane[1:0];
   wire [1:0] col_last = unit_word ? (col_lo + 2'd1) : col_lo;
@@ -568,7 +599,7 @@ module pc9821_egc (
   assign cl_datum0 = {(cl_wdata[31:24] == 8'h00), (cl_wdata[23:16] == 8'h00),
                       (cl_wdata[15:8]  == 8'h00), (cl_wdata[7:0]   == 8'h00)};
 
-  // Odd memegc_wr16/rd16 pair order: NP2kai memegc.c:1421-1424 over :1397-1413; cross-beat order vs the 486 beat order is capture-pending on real hardware.
+  // Odd word order (memegc.c:1405 `else if (!(egc.sft & 0x1000))`). The order across beats is not captured.
   function [3:0] byte_walk_next(input [3:0] be, input desc, input [3:0] cur);
     begin
       if (be == 4'b1110)
@@ -583,7 +614,8 @@ module pc9821_egc (
     end
   endfunction
 
-  // 32-bit access is two 16-bit EGC ops, low first, odd address two byte ops: NP2kai memegc_wr32/rd32, odd memegc_wr16/rd16.
+  // A 32-bit access is two words, low first (memegc.c:1422 `memegc_wr16(address, (REG16)value)`); an odd word is
+  // two bytes.
   wire       byte_walk = (acc_be == 4'b0110) || (acc_be == 4'b1110) || (acc_be == 4'b0111);
   /* verilator lint_off WIDTHTRUNC */
   wire [3:0] next_lane = unit_lane + (unit_word ? 4'd2 : 4'd1);
@@ -597,7 +629,13 @@ module pc9821_egc (
   assign dbg_egc_unit = produce_commit_step;
 
   reg  shift_arm_pend;
-  wire shifter_arm = (state == S_IDLE) && (shift_arm_pend || reg_shift_we);
+  // A shift written before a run's first unit re-arms with it: NP2kai re-arms on 0x4AC (io/egc.c:92
+  // `egc.sft |= value;`, :93 `egcshift();`); the Xe10 keeps a run 0x4AC is written into
+  // (docs/probes/KIT15-XE10-SHRA2.TXT:49 `cfg=W4AC5 c16=1 p0=000141270AD7935E`).
+  reg        sft_fresh;
+  reg  [8:0] sft_armed;
+  wire       sft_rewritten = sft_fresh && ({reg_sft[12], reg_sft[7:0]} != sft_armed);
+  wire shifter_arm = (state == S_IDLE) && (shift_arm_pend || reg_shift_we || sft_rewritten);
   wire cl_valid_set = ((state == S_STEP_HI) && !unit_read && eval_fetch &&
                        (acc_col0 != 3'd4)) ||
                       ((state == S_IDLE) && cpu_valid && !scrubbing && !cpu_write &&
@@ -634,7 +672,7 @@ module pc9821_egc (
         lastvram[sp] <= 32'h0000;
       end
       srcmask <= 16'hFFFF;
-      // egc_reset ends in egcshift() at leng 0x000F: NP2kai io/egc.c:118-125.
+      // NP2kai io/egc.c:124 `egc.leng = 0x000f`.
       remain  <= 13'd16;
       stack   <= 6'd0;
       dstbit  <= 4'd0;
@@ -671,6 +709,8 @@ module pc9821_egc (
       acc_ref_leng   <= 16'h000F;
 `endif
       shift_arm_pend <= 1'b0;
+      sft_fresh      <= 1'b1;
+      sft_armed      <= 9'h000;
       scrub          <= 5'd0;
       scrubbing      <= 1'b1;
     end else begin
@@ -708,7 +748,8 @@ module pc9821_egc (
       cl_valid <= cl_valid_set | (cl_valid & ~cl_ready);
       if (cl_valid && cl_ready) req_acc <= 1'b1;
 
-      // 0x4AC/0x4AE re-arm: egcshift() then `srcmask = 0xffff` (NP2kai io/egc.c:90-113); egc_opew ANDs srcmask in all three mode cases (mem/memegc.c:1046-1078).
+      // A re-arm (pc9821_iobus pulses it on a 0x4AE write) sets srcmask to 0xFFFF (NP2kai io/egc.c:93
+      // `egcshift();`, :94 `egc.srcmask.w = 0xffff`).
       if (shifter_arm) begin
         remain  <= {1'd0, reg_leng[11:0]} + 13'd1;
         stack   <= 6'd0;
@@ -720,9 +761,15 @@ module pc9821_egc (
       end
       if (shifter_arm)    shift_arm_pend <= 1'b0;
       else if (reg_shift_we) shift_arm_pend <= 1'b1;
+      if (shifter_arm) begin
+        sft_fresh <= 1'b1;
+        sft_armed <= {reg_sft[12], reg_sft[7:0]};
+      end
 
       if (produce_commit_step) begin
         if (do_produce) begin
+          sft_fresh <= shifter_rearm;
+          if (shifter_rearm) sft_armed <= acc_sft;
           srcmask <= srcmask_u;
           stack   <= shifter_rearm ? 6'd0 : stack_n;
           dstbit  <= shifter_rearm ? acc_sft[7:4] : pr_db_n;
@@ -738,9 +785,9 @@ module pc9821_egc (
         end
         if (unit_read) begin
           if (unit_word) resp_data[unit_shift +: 16] <= resp_piece;
-  /* verilator lint_off WIDTHTRUNC */
+          /* verilator lint_off WIDTHTRUNC */
           else           resp_data[{unit_lane, 3'b000} +: 8] <= resp_piece[7:0];
-  /* verilator lint_on WIDTHTRUNC */
+        /* verilator lint_on WIDTHTRUNC */
         end
       end
 
@@ -748,21 +795,21 @@ module pc9821_egc (
         S_FEED:    state <= S_STEP_LO;
         S_STEP_LO: state <= S_STEP_HI;
         S_STEP_HI: begin
-                   pl <= 3'd1;
-                   if (unit_read) state <= S_EVAL;
-                   else if (eval_fetch && (acc_col0 != 3'd4)) begin
-                     plane_idx <= acc_col0[1:0];
-                     cl_write <= 1'b0;
-                     cl_burst <= 1'b1;
-                     cl_addr  <= {acc_page, unit_dword + {13'd0, acc_col0[1:0]}};
-                     cl_wbe   <= acc_fetch_be;
-                     req_acc  <= 1'b0;
-                     state    <= S_RD_RESP;
-                   end else begin
-                     if (eval_fetch) dword_valid <= 1'b1;
-                     state <= S_COMMIT;
-                   end
-                   end
+          pl <= 3'd1;
+          if (unit_read) state <= S_EVAL;
+          else if (eval_fetch && (acc_col0 != 3'd4)) begin
+            plane_idx <= acc_col0[1:0];
+            cl_write <= 1'b0;
+            cl_burst <= 1'b1;
+            cl_addr  <= {acc_page, unit_dword + {13'd0, acc_col0[1:0]}};
+            cl_wbe   <= acc_fetch_be;
+            req_acc  <= 1'b0;
+            state    <= S_RD_RESP;
+          end else begin
+            if (eval_fetch) dword_valid <= 1'b1;
+            state <= S_COMMIT;
+          end
+        end
         S_COMMIT: begin
           if (!pl[2]) pl <= pl + 3'd1;
           else begin
@@ -797,7 +844,6 @@ module pc9821_egc (
           unit_write <= cpu_write;
           unit_read <= !cpu_write;
           if (cpu_write) cpu_ready <= 1'b1;
-          // Word units: NP2kai memegc_wr16/rd16 split a 32-bit access at addr and addr+2.
           unit_word <= word_unit(cpu_be, cpu_lane0);
           resp_data <= 32'hFFFF_FFFF;
           dword_valid <= 1'b0;
@@ -900,6 +946,20 @@ module pc9821_egc (
     end
   end
 
+  // Declared ranges, proved by tools/formal/check_gfx_contracts.py: LENG is 12 bits and remain = LENG + 1
+  // (NP2kai mem/memegc.c:54 `egc.remain = LOW12(egc.leng) + 1`); a feed adds at most 16 while stack <= 16
+  // (mem/memegc.c:613 `if (egc.stack <= 16)`).
+  localparam [12:0] REMAIN_MAX = 13'd4096;
+  localparam [5:0]  STACK_MAX  = 6'd32;
+  // synthesis translate_off
+  always @(posedge clk) if (!reset) begin
+    if (stack > STACK_MAX)
+      $fatal(1, "pc9821_egc: stack %0d past its declared range %0d", stack, STACK_MAX);
+    if (remain == 13'd0 || remain > REMAIN_MAX)
+      $fatal(1, "pc9821_egc: remain %0d outside 1..%0d", remain, REMAIN_MAX);
+  end
+  // synthesis translate_on
+
 `ifdef VERILATOR
   /* verilator lint_off UNUSEDSIGNAL */
   reg [15:0] acc_ref_access, acc_ref_fgbg, acc_ref_ope, acc_ref_sft, acc_ref_leng;
@@ -963,7 +1023,7 @@ module pc9821_egc (
              sf_unit_word})
           $fatal(1, "pc9821_egc stability fence: shifter state moved inside a produce (state %0d: outptr %0h/%0h stack %0h/%0h remain %0h/%0h)",
                  state, outptr, sf_outptr, stack, sf_stack, remain, sf_remain);
-        if ({outptr_feed, ebuf_base} !== {sf_outptr_feed, sf_ebuf_base})
+        if ({outptr_feed, base3} !== {sf_outptr_feed, sf_ebuf_base})
           $fatal(1, "pc9821_egc stability fence: the ring window moved inside a produce");
         if (sf_hi && ({pr_db_lo, pr_remain_1} !== {sf_db_lo, sf_remain_1}))
           $fatal(1, "pc9821_egc stability fence: the step_lo latches moved after S_STEP_LO");
@@ -979,7 +1039,7 @@ module pc9821_egc (
         sf_srcmask     <= srcmask;
         sf_unit_word   <= unit_word;
         sf_outptr_feed <= outptr_feed;
-        sf_ebuf_base   <= ebuf_base;
+        sf_ebuf_base   <= base3;
       end else if (produce_commit_step)
         sf_win <= 1'b0;
       if (state == S_STEP_LO) begin

@@ -159,6 +159,13 @@ module tb_pc9821_gfx_palette;
     see(8'd5,  rgb(0,1,1), "digital entry 5");
     see(8'd13, rgb(0,1,1), "digital 8-colour ignores idx[3]");
 
+    // docs/probes/LINE200-XE10.TXT: A8..AE <- 37 26 15 04, rows of plane R (entry 2) show blue and
+    // rows of plane G (entry 4) green ("NOTE STATE D blue green blue green").
+    dig = { 8'h37, 8'h26, 8'h15, 8'h04 };
+    see(8'd2, rgb(0,0,1), "LINE200 entry 2 under AC = 15 is blue");
+    see(8'd4, rgb(0,1,0), "LINE200 entry 4 under AE = 04 is green");
+    dig = { 8'h37, 8'h15, 8'h26, 8'h04 };
+
     for (i = 0; i < 16; i = i + 1) begin
       n = i;
       gn = 4'd15 - n[3:0];

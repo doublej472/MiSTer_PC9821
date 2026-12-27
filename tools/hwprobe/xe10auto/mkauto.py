@@ -11,6 +11,8 @@
     mkauto.py --unified --folder DIR
     mkauto.py --xuni2 --base BASE.img --out KIT.img      the XUNI follow-up (XUNI2)
     mkauto.py --xuni2 --folder DIR
+    mkauto.py --irace --base BASE.img --out KIT.img      the interrupt race session (IRACE)
+    mkauto.py --irace --folder DIR
 
 BASE.img is an earlier kit's raw CF image (the Xe10 IDE BIOS layout, the DOS partition at byte
 69632, the user's own NEC MS-DOS 6.20); it is read, never written. The copy keeps only DOS and the
@@ -49,6 +51,10 @@ SETUP's 640K floppy mode (XE10T /FDC2 /M640).
 tools/hwprobe/xe10t/README.md "XUNI2"): XE10G /KBDR (paced reads, resends) with the A key held,
 then the optional 640K step with XE10G /M640 (the 0xCC reset first). A run on the core takes
 --only KBDR,M640 with the core's Floppy mode set to 640K.
+
+--irace builds IRACE (XE10R.COM, tools/hwprobe/xe10t/sec_irace.inc; the run sheet is
+tools/hwprobe/xe10t/README.md "XE10R.COM"): XE10R /IRACE twice, one boot each, no prompt, nothing to
+set up; each run about a minute.
 """
 from __future__ import annotations
 
@@ -393,6 +399,12 @@ XUNI2_STEPS = [
     ('M640', 'SENSE DRIVE STATUS and port 0xCC in the 640K mode, after the 0xCC reset (XE10G /M640)',
      run('XE10G /M640', 'M640.TXT', XK) + BACK1M, ''),
 ]
+IRACE_STEPS = [
+    ('IRACE1', 'a request withdrawn or masked as the CPU takes it, IF=1: IDE IRQ9, keyboard IR1 (about 1 minute)',
+     run('XE10R /IRACE', 'IRACE1.TXT', XK), ''),
+    ('IRACE2', 'the same again on a fresh boot (a second sample)', run('XE10R /IRACE', 'IRACE2.TXT', XK), ''),
+]
+IRACE_COMS = {'XE10R.COM': 'xe10t/xe10r.com', 'RBOOT.COM': 'rboot/rboot.com', 'STAMP.COM': 'stamp/stamp.com'}
 XUNI2_COMS = {'XE10G.COM': 'xe10t/xe10g.com', 'RBOOT.COM': 'rboot/rboot.com', 'STAMP.COM': 'stamp/stamp.com'}
 UNI_COMS = {'XE10E.COM': 'xe10t/xe10e.com', 'XE10F.COM': 'xe10t/xe10f.com', 'XE10P.COM': 'xe10t/xe10p.com',
             'XE10L.COM': 'xe10t/xe10l.com', 'XE10T.COM': 'xe10t/xe10t.com', 'PROBE2.COM': 'probe2/probe2.com',
@@ -570,6 +582,34 @@ AFTERWARDS: bring back the whole A:\\XUNI2 folder.
 '''
 
 
+def readme_irace() -> str:
+    rows = '\n'.join(f'  {i:2d}  {sid:<7} {title}' for i, (sid, title, _, _) in enumerate(STEPS, 1))
+    return f'''IRACE: interrupt requests that go away as the CPU takes them
+============================================================
+
+Nothing to set up: plain DOS, no drivers (this card's CONFIG.SYS and
+AUTOEXEC.BAT), drive 1 empty. Boot the card from power-off and leave
+the machine. PRESS NO KEY while it runs: the probe talks to the
+keyboard itself (ID and mode queries) and a key press spoils its
+counts. Each step runs on its own boot and ends with a software
+reboot; the whole run takes about three minutes. When every step is
+done the screen says IRACE FINISHED and A:\\IRACE\\DONE.FLG exists.
+
+Nothing is written to a disk but the result files in A:\\IRACE. The
+CF card only answers IDENTIFY DEVICE (read-only).
+
+IF THE MACHINE FREEZES: switch it off, wait 5 seconds, switch it on. The
+kit skips the step that froze (RUNLOG.TXT records it).
+
+TO RUN AGAIN FROM THE START: DEL A:\\IRACE\\S*.FLG and DEL A:\\IRACE\\DONE.FLG
+
+STEPS
+{rows}
+
+AFTERWARDS: bring back the whole A:\\IRACE folder.
+'''
+
+
 def readme_unified() -> str:
     rows = '\n'.join(f'  {i:2d}  {sid:<7} {title}' + (f'  [{needs}]' if needs else '')
                      for i, (sid, title, _, needs) in enumerate(STEPS, 1))
@@ -621,9 +661,10 @@ def sh(*a, **k):
 
 
 def folder(dst: str) -> None:
-    if KD in ('XAUD', 'XPORT', 'XUNI', 'XUNI2'):
+    if KD in ('XAUD', 'XPORT', 'XUNI', 'XUNI2', 'IRACE'):
         COMS.clear()
-        COMS.update({'XAUD': AUDIO_COMS, 'XPORT': XPORT_COMS, 'XUNI': UNI_COMS, 'XUNI2': XUNI2_COMS}[KD])
+        COMS.update({'XAUD': AUDIO_COMS, 'XPORT': XPORT_COMS, 'XUNI': UNI_COMS, 'XUNI2': XUNI2_COMS,
+                     'IRACE': IRACE_COMS}[KD])
     sh('make', '-C', HW, *COMS.values(), *(['bootprb/bootprb.bin'] if KD == 'XUNI' else []))
     os.makedirs(dst, exist_ok=True)
     for dosname, src in COMS.items():
@@ -637,7 +678,8 @@ def folder(dst: str) -> None:
         mkbootprb.build(os.path.join(dst, 'BOOTPRB.FDW'))
     files['RUN.BAT'] = run_bat()
     files['README.TXT'] = {'XAUD': readme_audio, 'XPORT': readme_xport,
-                           'XUNI': readme_unified, 'XUNI2': readme_xuni2}.get(KD, readme)()
+                           'XUNI': readme_unified, 'XUNI2': readme_xuni2,
+                           'IRACE': readme_irace}.get(KD, readme)()
     for name, text in files.items():
         open(os.path.join(dst, name), 'wb').write(crlf(text))
     for n in sorted(os.listdir(dst)):
@@ -656,12 +698,16 @@ def main() -> int:
     ap.add_argument('--xport', action='store_true', help='the undecoded-port kit (XPORT) instead of XAUTO')
     ap.add_argument('--unified', action='store_true', help='the unified session (XUNI) instead of XAUTO')
     ap.add_argument('--xuni2', action='store_true', help='the XUNI follow-up (XUNI2) instead of XAUTO')
+    ap.add_argument('--irace', action='store_true', help='the interrupt race session (IRACE) instead of XAUTO')
     ap.add_argument('--core', action='store_true',
                     help='with --unified: FDWRITE /NF (the core cannot FORMAT a D88; mount BOOTPRB.D88 in FDD1)')
     a = ap.parse_args()
     global KD
-    if a.audio + a.xport + a.unified + a.xuni2 > 1:
-        ap.error('one of --audio, --xport, --unified, --xuni2')
+    if a.audio + a.xport + a.unified + a.xuni2 + a.irace > 1:
+        ap.error('one of --audio, --xport, --unified, --xuni2, --irace')
+    if a.irace:
+        KD = 'IRACE'
+        STEPS[:] = IRACE_STEPS
     if a.xuni2:
         KD = 'XUNI2'
         STEPS[:] = XUNI2_STEPS

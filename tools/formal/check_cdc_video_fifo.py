@@ -45,7 +45,7 @@ STUBS = [("src/pc9821/video/pc9821_interlacer.sv", "pc9821_interlacer"),
 DEPTH = int(os.environ.get("CDC_DEPTH", "4"))
 
 META_DECL = "reg  [AW:0]   wgray = '0;\n"
-META_SYNC = "\twg_s1 <= wgray;\n"
+META_SYNC = "    wg_s1 <= wgray;\n"
 
 PROPS = r"""
   // ---- check_cdc_video_fifo.py (pasted into a copy; never in the tree) ----
@@ -134,13 +134,13 @@ endmodule
 def texts(rate=True, w1=2, w2=3):
     v = cf.read(VOUT)
     v = cf.edit(v, META_DECL, META_DECL + "(* anyseq *) reg [AW:0] fv_meta;\nreg [AW:0] fv_wgray_prev = '0;\n", VOUT)
-    v = cf.edit(v, META_SYNC, "\twg_s1 <= wgray ^ (fv_meta & (wgray ^ fv_wgray_prev));\n", VOUT)
+    v = cf.edit(v, META_SYNC, "    wg_s1 <= wgray ^ (fv_meta & (wgray ^ fv_wgray_prev));\n", VOUT)
     # yosys's parser takes a package import at file scope but not as a module item
     imp = "import pc9821_vclk_pkg::*;\n"
     v = imp + cf.edit(v, imp, "", VOUT)
     # ... nor a function's `return`: the assignment to the function name it means
-    v = cf.edit(v, "\treturn b ^ (b >> 1);", "\tbin2gray = b ^ (b >> 1);", VOUT)
-    v = cf.edit(v, "\treturn b;\nendfunction", "\tgray2bin = b;\nendfunction", VOUT)
+    v = cf.edit(v, "    return b ^ (b >> 1);", "    bin2gray = b ^ (b >> 1);", VOUT)
+    v = cf.edit(v, "    return b;\n  endfunction", "    gray2bin = b;\n  endfunction", VOUT)
     hdr = "`define FV_RATE\n" if rate else ""
     hdr += "`define FV_W1 %d\n`define FV_W2 %d\n`define FV_UNPRIMED 9\n`define FV_PRIMED 14\n" % (w1, w2)
     v = cf.before_endmodule(v, PROPS.replace("FV_W1", "`FV_W1").replace("FV_W2", "`FV_W2").replace("FV_UNPRIMED", "`FV_UNPRIMED").replace("FV_PRIMED", "`FV_PRIMED"))
@@ -153,9 +153,9 @@ def texts(rate=True, w1=2, w2=3):
 # overrun, a reader that takes on an empty FIFO, and a read port one word behind.
 PLANTS = [
     ("binary pointer crosses (no Gray code)", "vout",
-     "\t\twgray <= bin2gray(wptr + 1'd1);", "\t\twgray <= wptr + 1'd1;"),
+     "      wgray <= bin2gray(wptr + 1'd1);", "      wgray <= wptr + 1'd1;"),
     ("pointer published a word ahead of its data", "vout",
-     "\t\twgray <= bin2gray(wptr + 1'd1);", "\t\twgray <= bin2gray(wptr + 2'd2);"),
+     "      wgray <= bin2gray(wptr + 1'd1);", "      wgray <= bin2gray(wptr + 2'd2);"),
     ("re-centre with the wrong sign (wbin + PRIME)", "vout",
      "recentre ? wbin - (AW+1)'(PRIME) :", "recentre ? wbin + (AW+1)'(PRIME) :"),
     ("re-centre only above 15", "vout",
@@ -163,7 +163,7 @@ PLANTS = [
     ("take without the level test", "vout",
      "wire        take  = primed & vce & (level != '0);", "wire        take  = primed & vce;"),
     ("q read from rptr, not rptr_n", "vout",
-     "\tq      <= mem[rptr_n[AW-1:0]];", "\tq      <= mem[rptr[AW-1:0]];"),
+     "    q      <= mem[rptr_n[AW-1:0]];", "    q      <= mem[rptr[AW-1:0]];"),
 ]
 
 

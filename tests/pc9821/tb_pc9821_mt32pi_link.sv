@@ -32,7 +32,7 @@ module tb_pc9821_mt32pi_link;
   wire        use_pi, present, mpu_present, uart_tx;
   wire  [4:0] vol_code;
   wire [15:0] pi_l, pi_r;
-  pc9821_mt32pi_link dut (
+  pc9821_mt32pi_link #(.SYS_CLOCK_HZ(90_000_000)) dut (
     .clk_sys(clk_sys), .clk_audio(clk_audio), .reset(reset),
     .clk_vid(1'b0), .vid_ce(1'b0), .vid_vs(1'b0), .vid_de(1'b0), .rgb_in(24'd0), .rgb_out(),
     .osd_info(2'd0), .info_req(), .info(),

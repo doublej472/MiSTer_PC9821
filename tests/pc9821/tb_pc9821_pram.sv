@@ -6,7 +6,7 @@
 
 module tb_pc9821_pram;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg [31:0] cpu_addr = 0, cpu_din = 0;
   reg [3:0] cpu_be = 0;
@@ -65,7 +65,6 @@ module tb_pc9821_pram;
 
   // ==== DUT ====
   reg device_rd_hold = 1'b0;
-  reg [3:0]  bios_set = 4'd0;      // OSD BIOS set: 0 = PC-9821Xe10 (the default strap)
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -85,6 +84,11 @@ module tb_pc9821_pram;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -112,7 +116,7 @@ module tb_pc9821_pram;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   integer errors = 0;
@@ -277,7 +281,7 @@ module tb_pc9821_pram;
     for (integer n = 0; n < 12; n = n + 1)
       read_byte(16'h841E + (n << 8), machine_banka[n]);
     for (integer n = 0; n < 12; n = n + 1)
-      if (n != 6 && !is_odd_parity(dut.sdip[n]))
+      if (n != 6 && !is_odd_parity(dut.iobus_mem[n]))
         fail("a bank A power-up byte is not odd parity");
     read_byte(16'h901E, 8'hFF);
     read_byte(16'h911E, 8'hFF);
@@ -476,10 +480,10 @@ module tb_pc9821_pram;
       end
       write_byte(16'h8F1F, 8'h80);
       $display("  two boot: p31=%02x presented=%02x store[1]=%02x next_read=%02x; 20-byte pass: %0d byte(s) fail odd parity",
-               p31, presented, dut.sdip[1], next_read, visited_bad);
+               p31, presented, dut.iobus_mem[1], next_read, visited_bad);
       if (visited_bad != 0)
         fail("a byte the ITF's own pass visits is not odd parity out of this boot");
-      if (dut.sdip[2] === machine_banka[2])
+      if (dut.iobus_mem[2] === machine_banka[2])
         fail("the machine-reset seed check is vacuous: the guest write never moved the store");
 
       reset = 1;
@@ -488,15 +492,15 @@ module tb_pc9821_pram;
       reset = 0;
       write_byte(16'h8F1F, 8'h80);
       for (n = 0; n < 12; n = n + 1)
-        if (dut.sdip[n] !== machine_banka[n])
+        if (dut.iobus_mem[n] !== machine_banka[n])
           fail("the machine-reset strobe left a bank A byte off the power-up image");
       read_byte(16'h861E, machine_banka[2]);
       read_byte(16'h851E, machine_banka[1]);
       read_byte(16'h881E, machine_banka[4]);
       read_raw(16'h851E, next_read);
       $display("  two boot after the reset: store[1]=%02x next_read=%02x (the image byte)",
-               dut.sdip[1], next_read);
-      if (dut.sdip[1] !== machine_banka[1])
+               dut.iobus_mem[1], next_read);
+      if (dut.iobus_mem[1] !== machine_banka[1])
         fail("the reset did not restore the byte the previous boot's ITF had derived");
     end
 
@@ -520,7 +524,7 @@ module tb_pc9821_pram;
       @(negedge clk);
       reset = 0;
       write_byte(16'h8F1F, 8'h80);
-      if (dut.sdip[7] !== 8'hBF)
+      if (dut.iobus_mem[7] !== 8'hBF)
         fail("the repair-replay premise is vacuous: idx 7 is not the machine image 0xBF");
 
       read_raw(16'h8B1E, rd);

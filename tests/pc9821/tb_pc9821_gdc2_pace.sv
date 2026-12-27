@@ -45,7 +45,7 @@ module gdc2_pace_rig #(
   end
 
   // ==== DUT ====
-  pc9821_gdc2 #(.SYS_FREQ(SYS_HZ), .WRITE_PACE_NS(PACE_NS), .FIG_PACE_NS(PACE_NS)) dut (
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(SYS_HZ), .WRITE_PACE_NS(PACE_NS), .FIG_PACE_NS(PACE_NS)) dut (
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(io_dout),
       .frame_end(1'b0), .cfg_snap(1'b0), .cfg_pending(1'b0),

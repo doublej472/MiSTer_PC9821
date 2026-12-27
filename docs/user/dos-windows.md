@@ -53,7 +53,7 @@ LH A:\DOS\MSCDEX.EXE /D:CD_101 /L:Q
 
 | setup | titles |
 |---|---|
-| `HIMEM.SYS` only | Needed by DOOM, Doom II, Theme Park, Race into Space and Golf Links 386 Pro. Also used for Alone in the Dark 3 and Warcraft. |
+| `HIMEM.SYS` only | Needed by Brah - Choushinden, DOOM, Doom II, Theme Park, Race into Space and Golf Links 386 Pro. Also used for Alone in the Dark 3 and Warcraft. |
 | No `VEM486.EXE` | PGA Tour Golf III, SimCity 2000 DX, Strike Commander and Viper F-40 |
 | `VEM486.EXE /U` and `VEMEMM.SYS` | Genpei Kassen, Nobunaga no Yabou - Tenshouki, Policenauts, Professional Baseball 1996, Riql, Sangokushi V, Teitoku no Ketsudan III and Winning Post 2 Plus |
 
@@ -61,7 +61,8 @@ LH A:\DOS\MSCDEX.EXE /D:CD_101 /L:Q
   a message like "already running in virtual-86 mode".
 - **No `VEM486.EXE`**: these titles were tested without it. If one fails with `EMM386.EXE`, try `HIMEM.SYS` only.
 - **`VEM486.EXE` and `VEMEMM.SYS`**: use them in place of `EMM386.EXE`. The titles listed were
-  tested this way; `EMM386.EXE` has not been tried with them. Use plain `/U`: with an address range after it, VEM486 crashes.
+  tested this way; `EMM386.EXE` has not been tried with them. Use plain `/U`: with an address range after it, the machine can stop after VEM486's banner, as on a real
+  PC-9821Xe10.
 
 Policenauts was tested with these `CONFIG.SYS` lines, with each file's folder added:
 
@@ -79,7 +80,7 @@ DEVICE=AVSDRV.SYS /E
 |---|---|
 | `Sony ATAPI CDROM Device Driver, Version 2.10`, usually named `NECCD.SYS` | In Policenauts, the montage after the opening song has no music. It works for other uses. |
 | `PATACD.SYS` | Reads files and plays CD audio, but rejects some programs' direct requests. |
-| NEC's `EMM.SYS` from 1989 | Flame Zapper Kotsujin runs slowly with leftover sprites, or stays black. Use `EMM386.EXE /UMB`. |
+| NEC's `EMM.SYS` from 1989 | Under it Flame Zapper Kotsujin's screen goes black and the machine restarts, as on a real PC-9821Xe10. Use `EMM386.EXE /UMB`. |
 
 What each tested title needs is in the [compatibility list](compatibility.md).
 

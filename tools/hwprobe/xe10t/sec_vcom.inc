@@ -338,9 +338,17 @@ vc_g400:
     push    cx
     mov     ah, 0x42
     mov     ch, 0xC0
+    .ifdef K15
+    call    k15_int18
+    .else
     int     0x18
+    .endif
     mov     ah, 0x40
+    .ifdef K15
+    call    k15_int18
+    .else
     int     0x18
+    .endif
     pop     cx
     pop     ax
     ret
@@ -349,17 +357,29 @@ vc_grest:
     je      9f
     mov     byte ptr [vc_gdisp], 0
     mov     ah, 0x41
+    .ifdef K15
+    call    k15_int18
+    .else
     int     0x18
+    .endif
     mov     ch, 0x80
     test    byte ptr [vc_bda0 + 1], 0x04
     jz      1f
     mov     ch, 0xC0
 1:  mov     ah, 0x42
+    .ifdef K15
+    call    k15_int18
+    .else
     int     0x18
+    .endif
     test    byte ptr [vc_bda0], 0x80
     jz      2f
     mov     ah, 0x40
+    .ifdef K15
+    call    k15_int18
+    .else
     int     0x18
+    .endif
 2:  call    vc_bda
     and     al, 0x80
     movzx   edx, al
@@ -435,7 +455,11 @@ vc_mset:
     mov     byte ptr [vc_wbh], bh
     push    si
     mov     ah, 0x30
+    .ifdef K15
+    call    k15_int18
+    .else
     int     0x18
+    .endif
     mov     byte ptr [vc_ret], ah
     mov     ah, 0x0C
     int     0x18
@@ -468,7 +492,11 @@ vc_mrest:
     mov     al, byte ptr [vc_al0]
     mov     bh, byte ptr [vc_bh0]
     mov     ah, 0x30
+    .ifdef K15
+    call    k15_int18
+    .else
     int     0x18
+    .endif
     mov     ah, 0x0C
     int     0x18
     call    vc_q31

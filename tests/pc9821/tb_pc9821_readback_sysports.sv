@@ -1,10 +1,9 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The system-port read-backs, against NP2kai and the machine captures: 0x9A0 is the extended-video INDEX/DATA QUERY (write the index, read the indexed bit; un-written it answers the machine's 0x01), 0x043B round-trips the guest's own bit-2 request on the machine's base byte, the bus mouse's uPD8255 PPI answers its live latches through NP2kai's mode-masked read model (mouseif.c), the printer trio echoes lastData and the strobe latch and carries the one-shot SELECT-BUSY read side effect, 0x11 returns the DMA status register and clears its low nibble on the read, and 0x00BE/0x00BF decode the FDD channel-group media strap instead of floating. 0xA460 reads the board ID 0x40 with the extension-enable bit 0 following the guest's write (0x40 as found, 0x41 once enabled; docs/probes/OPNA.TXT:6). 0x006C is a latch of bits 7-4 that reads 00 as found, 70 after a write of 70, 50 after 5A and 00 again after 00 (docs/probes/KIT1-XE10-CFGWR.TXT:8-9 `RT 006C was=00 wrote=70 got=70`, `wrote=5A got=50`), where the core read open bus FF and NP2kai attaches nothing.
+// The system-port read-backs, against NP2kai and the machine captures: 0x9A0 is the extended-video INDEX/DATA QUERY (write the index, read the indexed bit; un-written it answers the machine's 0x01), 0x043B round-trips the guest's own bit-2 request on the machine's base byte, the bus mouse's uPD8255 PPI answers its live latches through NP2kai's mode-masked read model (mouseif.c), the printer trio echoes lastData and the strobe latch and 0x42 stays 94 after seven DC1 bytes (docs/probes/XAUTO2-XE10-KBDK.TXT:70, where NP2kai clears bit 2 once), 0x11 returns the DMA status register and clears its low nibble on the read, and 0x00BE/0x00BF decode the FDD channel-group media strap instead of floating. 0xA460 reads the board ID 0x40 with the extension-enable bit 0 following the guest's write (0x40 as found, 0x41 once enabled; docs/probes/OPNA.TXT:6). 0x006C is a latch of bits 7-4 that reads 00 as found, 70 after a write of 70, 50 after 5A and 00 again after 00 (docs/probes/KIT1-XE10-CFGWR.TXT:8-9 `RT 006C was=00 wrote=70 got=70`, `wrote=5A got=50`), where the core read open bus FF and NP2kai attaches nothing. The 0x09A0 query indices 06, 0C, 0E and 0F read FF, as every Xe10 boot of kit 15 reads them (docs/probes/KIT15-XE10-Q9A0R.TXT:1; FAIL-FIRST: 00, NP2kai's answer).
 
 module tb_pc9821_readback_sysports;
-  reg [3:0]  bios_set = 4'd0;      // OSD BIOS set: 0 = PC-9821Xe10 (the default strap)
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -17,7 +16,7 @@ module tb_pc9821_readback_sysports;
   wire [1:0]  beep_vol;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
 
   reg reset = 1;
   reg triple_fault_reset = 0;
@@ -84,6 +83,11 @@ module tb_pc9821_readback_sysports;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -112,7 +116,7 @@ module tb_pc9821_readback_sysports;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   integer errors = 0, cases = 0;
@@ -181,6 +185,9 @@ module tb_pc9821_readback_sysports;
     wr(16'h006C, 8'h70); rd_is(16'h006C, 8'h70, "6C after a write of 70 = 70");
     wr(16'h006C, 8'h00); rd_is(16'h006C, 8'h00, "6C written back 00 = 00");
     wr(16'h006C, 8'h5A); rd_is(16'h006C, 8'h50, "6C after a write of 5A = 50 (bits 3-0 read 0)");
+    // docs/probes/KIT2-XE10-P6C.TXT:4-8 `P6C w=80 r=80`, `P6C w=FF r=F0`
+    wr(16'h006C, 8'h80); rd_is(16'h006C, 8'h80, "6C after a write of 80 = 80");
+    wr(16'h006C, 8'hFF); rd_is(16'h006C, 8'hF0, "6C after a write of FF = F0");
     wr(16'h006C, 8'h00); rd_is(16'h006C, 8'h00, "6C written back 00 again = 00");
     rd_is(16'hA460, 8'h40, "A460 as found = board ID 0x40, extension clear");
     wr(16'hA460, 8'h01); rd_is(16'hA460, 8'h41, "A460 after enabling the extension = 0x41");
@@ -191,7 +198,8 @@ module tb_pc9821_readback_sysports;
     wr(16'h09A0, 8'h03); rd_is(16'h09A0, 8'h00, "P1 index 3 = mode1[7], clear");
     wr(16'h09A0, 8'h04); rd_is(16'h09A0, 8'h00, "P1 index 4 = mode2[0], clear");
     wr(16'h09A0, 8'h05); rd_is(16'h09A0, 8'h00, "P1 index 5 = PLAZMA, clear");
-    wr(16'h09A0, 8'h06); rd_is(16'h09A0, 8'h00, "P1 index 6 is unlisted: 0");
+    // docs/probes/KIT15-XE10-Q9A0R.TXT:1 `i06=FF` and `i0C=FF i0D=00 i0E=FF i0F=FF`, every boot; NP2kai gdc_i9a0 answers 0.
+    wr(16'h09A0, 8'h06); rd_is(16'h09A0, 8'hFF, "P1 index 6 reads FF (KIT15 Q9A0R)");
     wr(16'h09A0, 8'h07); rd_is(16'h09A0, 8'h00, "P1 index 7 = mode2[2], clear");
     wr(16'h09A0, 8'h08); rd_is(16'h09A0, 8'h00, "P1 index 8 = mode2[3], clear");
     wr(16'h09A0, 8'h09); rd_is(16'h09A0, 8'h00, "P1 index 9 = clock[0], clear");
@@ -199,20 +207,36 @@ module tb_pc9821_readback_sysports;
     // Index 0x0B reads 0xFF on the Xe10 (docs/probes/RDBACK.TXT `port=09A0 before=01 wrote=0B after=FF back=00`); NP2kai gdc_i9a0 answers 1.
     wr(16'h09A0, 8'h0B); rd_is(16'h09A0, 8'hFF, "P1 index 0x0B reads FF on the machine (RDBACK.TXT)");
     wr(16'h09A0, 8'h01); rd_is(16'h09A0, 8'h00, "P1 RDBACK.TXT's restore: index 1 reads back=00");
-    wr(16'h09A0, 8'h0C); rd_is(16'h09A0, 8'h00, "P1 index 0x0C is unlisted: 0");
+    wr(16'h09A0, 8'h0C); rd_is(16'h09A0, 8'hFF, "P1 index 0x0C reads FF (KIT15 Q9A0R)");
     wr(16'h09A0, 8'h0D); rd_is(16'h09A0, 8'h00, "P1 index 0x0D = analog-256E, clear");
+    wr(16'h09A0, 8'h0E); rd_is(16'h09A0, 8'hFF, "P1 index 0x0E reads FF (KIT15 Q9A0R)");
+    wr(16'h09A0, 8'h0F); rd_is(16'h09A0, 8'hFF, "P1 index 0x0F reads FF (KIT15 Q9A0R)");
     gdc_ff2_state = 11'h609;
     wr(16'h09A0, 8'h01); rd_is(16'h09A0, 8'h01, "P1 index 1 follows mode1[1] live");
     wr(16'h09A0, 8'h02); rd_is(16'h09A0, 8'h00, "P1 index 2 follows mode1[4] live");
     wr(16'h09A0, 8'h04); rd_is(16'h09A0, 8'h01, "P1 index 4 follows mode2[0] live");
     wr(16'h09A0, 8'h0A); rd_is(16'h09A0, 8'h01, "P1 index 0x0A follows analog-256 live");
     wr(16'h09A0, 8'h0D); rd_is(16'h09A0, 8'h01, "P1 index 0x0D follows analog-256E live");
-    // gdc.clock bit 1 ORs into the answer (NP2kai `ret |= (gdc.clock & 2)`) except at index 0x0A,
-    // which reads 00/01 with the clock bit set on the Xe10 (docs/probes/XAUTO2-XE10-RAST2.TXT
-    // `STATE RAST2 mode=31 ... q0A=00`; tb_pc9821_gdc_port_reads runs the mode sequence).
+    // Index 2 is MODE FF1 bit 4, the 200-line bit (docs/probes/LINE200-XE10.TXT:2 `LINE200 STATE A 68=09
+    // LR=02 ZOOM=00 9A0.02=01`, :3 `LINE200 STATE B 68=08 LR=02 ZOOM=00 9A0.02=00`).
+    gdc_ff2_state = 11'h002;
+    wr(16'h09A0, 8'h02); rd_is(16'h09A0, 8'h01, "P1 index 2 under 68 <- 09 (LINE200 A)");
+    gdc_ff2_state = 11'h000;
+    wr(16'h09A0, 8'h02); rd_is(16'h09A0, 8'h00, "P1 index 2 under 68 <- 08 (LINE200 B)");
+    // gdc.clock bit 1 reads only at index 9, beside bit 0 (docs/probes/KIT14-XE10-Q9A0.TXT:35
+    // `C11 q00=FF q04=00 q07=00 q08=00 q09=03`, :38 `C10 q00=FF q04=00 q07=00 q08=00 q09=02`); NP2kai ORs it into
+    // every index (`ret |= (gdc.clock & 2)`).
     gdc_ff2_state = 11'h100;
-    wr(16'h09A0, 8'h01); rd_is(16'h09A0, 8'h02, "P1 clock bit 1 ORs into the answer");
+    wr(16'h09A0, 8'h01); rd_is(16'h09A0, 8'h00, "P1 index 1: no clock bit (KIT14 Q9A0)");
+    wr(16'h09A0, 8'h04); rd_is(16'h09A0, 8'h00, "P1 index 4: no clock bit (KIT14 Q9A0 C10 q04=00)");
+    wr(16'h09A0, 8'h07); rd_is(16'h09A0, 8'h00, "P1 index 7: no clock bit (KIT14 Q9A0 C10 q07=00)");
+    wr(16'h09A0, 8'h08); rd_is(16'h09A0, 8'h00, "P1 index 8: no clock bit (KIT14 Q9A0 C10 q08=00)");
+    wr(16'h09A0, 8'h0D); rd_is(16'h09A0, 8'h00, "P1 index 0x0D: no clock bit (KIT14 Q9A0 C10 q0D=00)");
+    wr(16'h09A0, 8'h09); rd_is(16'h09A0, 8'h02, "P1 index 9 reads clock bit 1 (KIT14 Q9A0 C10 q09=02)");
     wr(16'h09A0, 8'h0A); rd_is(16'h09A0, 8'h00, "P1 index 0x0A: no clock bit (XAUTO2 RAST2 q0A=00)");
+    gdc_ff2_state = 11'h180;
+    wr(16'h09A0, 8'h09); rd_is(16'h09A0, 8'h03, "P1 index 9 reads both clock bits (KIT14 Q9A0 C11 q09=03)");
+    wr(16'h09A0, 8'h04); rd_is(16'h09A0, 8'h00, "P1 index 4 under both clock bits (KIT14 Q9A0 C11 q04=00)");
     gdc_ff2_state = 11'h300;
     wr(16'h09A0, 8'h0A); rd_is(16'h09A0, 8'h01, "P1 index 0x0A: 256 set, no clock bit (RAST2 q0A=01)");
     gdc_ff2_state = 11'h100;
@@ -248,12 +272,12 @@ module tb_pc9821_readback_sysports;
     // ==== P8/P9: the bus mouse's uPD8255 PPI ==============================
     // Power-up (NP2kai mouseif_reset: mode 0x93, portc 0xF0, latch -1):
     // Port A composes to 0xEF (buttons 0xE0 | the latch -1 high nibble 0xF),
-    // Port B answers 0x40, Port C reads 0xF8 (0xF0 upper | 0x08 | the three
+    // Port B answers 0xFF (docs/probes/KIT15-XE10-DMAMS2.TXT:26 `7fdb=FF`), Port C reads 0xF8 (0xF0 upper | 0x08 | the three
     // strap bits mouseif.c:296-303 computes from the software-DIP bank - all
     // three clear over the measured power-up image 0x841E = 0x7C /
     // 0x8E1E = 0x49), the control word 0xFF.
     rd_is(16'h7FD9, 8'hEF, "P9 porta power-up composition (latch -1 nibble)");
-    rd_is(16'h7FDB, 8'h40, "P8 portb power-up (B is an input)");
+    rd_is(16'h7FDB, 8'hFF, "P8 portb power-up (B is an input)");
     rd_is(16'h7FDD, 8'hF8, "P8 portc power-up is the masked latch | 0x08 | strap 0");
     rd_is(16'h7FDF, 8'hFF, "P8 control word reads open bus");
     wr(16'h7FDD, 8'h00);
@@ -285,27 +309,21 @@ module tb_pc9821_readback_sysports;
     rd_is(16'h0040, 8'h5A, "P10 0x40 echoes lastData");
     wr(16'h0044, 8'h21);
     rd_is(16'h0044, 8'h21, "P10 0x44 echoes the strobe latch");
-    // SELECT-BUSY one-shot (NP2kai prt_o40/prt_i42): seven consecutive DC1 bytes arm it, the next 0x42 read answers bit 2 clear once.
+    // Seven DC1 bytes leave 0x42 at 94 (docs/probes/XAUTO2-XE10-KBDK.TXT:70, `X KBDK PRN`); NP2kai clears bit 2 once.
     wr(16'h0040, 8'h00);
-    wr(16'h0040, 8'h11); wr(16'h0040, 8'h11); wr(16'h0040, 8'h11);
-    wr(16'h0040, 8'h11); wr(16'h0040, 8'h11); wr(16'h0040, 8'h11);
-    rd_is(16'h0042, 8'h94, "P11 six DC1s do not arm the busy");
-    wr(16'h0040, 8'h11);
-    rd_is(16'h0042, 8'h90, "P11 the seventh arms it: one read of bit 2 clear");
-    rd_is(16'h0042, 8'h94, "P11 ...and the busy is a one-shot");
-    wr(16'h0040, 8'h00);
-    wr(16'h0040, 8'h11); wr(16'h0040, 8'h11); wr(16'h0040, 8'h11);
-    wr(16'h0040, 8'h11); wr(16'h0040, 8'h11); wr(16'h0040, 8'h11);
-    wr(16'h0040, 8'h00);
-    wr(16'h0040, 8'h11); wr(16'h0040, 8'h11); wr(16'h0040, 8'h11);
-    wr(16'h0040, 8'h11); wr(16'h0040, 8'h11); wr(16'h0040, 8'h11);
-    rd_is(16'h0042, 8'h94, "P11 a non-DC1 byte resets the run");
+    repeat (7) wr(16'h0040, 8'h11);
+    rd_is(16'h0042, 8'h94, "P11 seven DC1s do not make 0x42 busy");
+    rd_is(16'h0042, 8'h94, "P11 nor at the next read");
 
     // ==== P12: 0x11 is the DMA status register with a read side effect ====
-    rd_is(16'h0011, 8'h00, "P12 0x11 power-up is the machine's 00");
-    dut.u_dma.stat = 8'h9B;
-    rd_is(16'h0011, 8'h9B, "P12 0x11 returns dmac.stat");
-    rd_is(16'h0011, 8'h90, "P12 ...and the read cleared its low nibble");
+    // Command 00 at power-up reads the idle request lines as active; the BIOS's 40 reads 00
+    // (docs/probes/LNX-XE10-DMAMC2.TXT:342 `O 0xf0`, :307 `O 0x00`).
+    rd_is(16'h0011, 8'hF0, "P12 0x11 power-up: command 00 reads F0");
+    wr(16'h0011, 8'h40);
+    rd_is(16'h0011, 8'h00, "P12 0x11 with command 40 is the machine's 00");
+    dut.u_dma.stat = 4'hB;
+    rd_is(16'h0011, 8'h0B, "P12 0x11 returns the TC bits");
+    rd_is(16'h0011, 8'h00, "P12 ...and the read cleared them");
 
     // ==== P13: 0x00BE/0x00BF FDD channel-group media strap ================
     // The machine reads FF at the power-up strap (docs/probes/FDMODE-XE10.TXT PORT 00BE=FF,

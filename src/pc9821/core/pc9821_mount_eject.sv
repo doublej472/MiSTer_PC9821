@@ -1,5 +1,5 @@
-// Turns the OSD eject actions into the img_mounted event with img_size 0 that hps_io slot consumers read.
-// img_size/img_readonly are valid only while img_mounted is active: sys/hps_io.sv:158-159 `valid only for active bit in img_mounted`; written at sys/hps_io.sv:518-523 `img_mounted  <= io_din[VD:0] ? io_din[VD:0] : 1'b1;`, img_mounted falls at sys/hps_io.sv:349 `img_mounted <= 0;`.
+// Turns the OSD eject actions into an img_mounted event with img_size 0. The size is valid only while img_mounted is
+// set: sys/hps_io.sv:158-159 `valid only for active bit in img_mounted`.
 `default_nettype none
 
 module pc9821_mount_eject #(

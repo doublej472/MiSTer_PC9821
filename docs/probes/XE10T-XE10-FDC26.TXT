@@ -1,0 +1,107 @@
+# XE10T /FDC DA 91 on the Xe10, 2026-12-21: a 2HD disk written by D88W (26 sectors of 256 bytes, MFM, 2:1 interleave, BIOS FORMAT gaps).
+# dosres output as fetched; the drive-1 run's output was overwritten (the /O path came out as A:\DOSRUN\OUT\F).
+XE10T v1 sha=906f60b4d086827a crc=EBC70114 imgcrc=EBC70114 size=47292 build=gas-xe10t args= /FDC DA 91 /O A:\DOSRUN\OUT\FDC91.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0032 cr0=00000032 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26F2 bufparas=4000 sel=00008000 rep=5 da=91 unknown_args=0
+STATE ID imr_m=7C imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=9D5D
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=1155 pit=18466
+P CAL PITWIN i=1 art=1153 pit=18462
+P CAL PITWIN i=2 art=1153 pit=18458
+P CAL PITWIN i=3 art=1155 pit=18468
+P CAL PITWIN i=4 art=1153 pit=18462
+P CAL PITWIN i=5 art=1154 pit=18464
+P CAL PITWIN i=6 art=1149 pit=18394
+P CAL PITWIN i=7 art=1154 pit=18462
+P CAL PITEDGE edges=101 art=155135 vmax=24568 vmin=4
+P CAL VSYNC edges=60 art=326697 pit=5221828 tsc=-
+I CAL pit_mod=24579 ratio_x1000=16002 vsync_x10=54449 tsc_khz=- verdict=FAIL why=pit_ratio
+END:CAL rows=10 sum=CAF7
+BEGIN:FDC
+STATE FDC imr_s=75 bda0480=DB bda0485=91 msr=80
+ROW FDC DRIVE91 port=0092
+X FDC DRIVE da=91 st3=39 motor=01 st3_spun=39 recal_st0=21 pcn=00 n=01 OK
+I FDC using da=91 n=01 dma_phys=00030000
+ROW FDC SEEK port=0092
+X FDC SEEK i=0 out40_art=50549 in0_art=50700 st0=21
+X FDC SEEK i=1 out40_art=50630 in0_art=50707 st0=21
+X FDC SEEK i=2 out40_art=50640 in0_art=50705 st0=21
+T FDC SEEK40 trials=3 out40_art=50549/50630/50640 in0_art=50700/50705/50707
+ROW FDC READ_ID port=0092
+X FDC READID i=0 art=1839 st0=01 st1=00 st2=00 c=00 h=00 r=0B n=01
+X FDC READID i=1 art=1839 st0=01 st1=00 st2=00 c=00 h=00 r=18 n=01
+X FDC READID i=2 art=1838 st0=01 st1=00 st2=00 c=00 h=00 r=0C n=01
+X FDC READID i=3 art=1838 st0=01 st1=00 st2=00 c=00 h=00 r=19 n=01
+X FDC READID i=4 art=1838 st0=01 st1=00 st2=00 c=00 h=00 r=0D n=01
+X FDC READID i=5 art=1837 st0=01 st1=00 st2=00 c=00 h=00 r=1A n=01
+X FDC READID i=6 art=5446 st0=01 st1=00 st2=00 c=00 h=00 r=01 n=01
+X FDC READID i=7 art=1838 st0=01 st1=00 st2=00 c=00 h=00 r=0E n=01
+X FDC READID i=8 art=1833 st0=01 st1=00 st2=00 c=00 h=00 r=02 n=01
+X FDC READID i=9 art=1833 st0=01 st1=00 st2=00 c=00 h=00 r=0F n=01
+X FDC READID i=10 art=1837 st0=01 st1=00 st2=00 c=00 h=00 r=03 n=01
+X FDC READID i=11 art=1834 st0=01 st1=00 st2=00 c=00 h=00 r=10 n=01
+X FDC READID i=12 art=1833 st0=01 st1=00 st2=00 c=00 h=00 r=04 n=01
+X FDC READID i=13 art=1834 st0=01 st1=00 st2=00 c=00 h=00 r=11 n=01
+X FDC READID i=14 art=1833 st0=01 st1=00 st2=00 c=00 h=00 r=05 n=01
+X FDC READID i=15 art=1836 st0=01 st1=00 st2=00 c=00 h=00 r=12 n=01
+X FDC READID i=16 art=1832 st0=01 st1=00 st2=00 c=00 h=00 r=06 n=01
+X FDC READID i=17 art=1834 st0=01 st1=00 st2=00 c=00 h=00 r=13 n=01
+X FDC READID i=18 art=1834 st0=01 st1=00 st2=00 c=00 h=00 r=07 n=01
+X FDC READID i=19 art=1834 st0=01 st1=00 st2=00 c=00 h=00 r=14 n=01
+T FDC READID trials=20 c2c_art=1832/1836/5446
+ROW FDC READ_DATA port=0092
+X FDC READ1 i=0 art=51224 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=1 art=51220 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=2 art=51219 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=3 art=51220 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=4 art=51216 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=5 art=51220 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=6 art=51219 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=7 art=51220 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=8 art=51219 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=9 art=51219 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=10 art=51219 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=11 art=51217 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=12 art=51218 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=13 art=51219 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=14 art=51220 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=15 art=51218 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=16 art=51220 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=17 art=51219 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=18 art=51217 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+X FDC READ1 i=19 art=51218 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+T FDC READ1 trials=20 c2c_art=51216/51219/51224
+ROW FDC READ_DATA8 port=0092
+X FDC READ8 sectors=8 bytes=2048 rids=10 art=52673 st0=01 st1=00 st2=00 c=01 h=00 r=01 n=01
+RESTORE FDC DMA2_MASK was=- now=06 kind=default OK
+I FDC irq11_taken=0
+RESTORE FDC P94_MOTOR_HANDBACK_BDA0485 was=- now=96 kind=default OK
+RESTORE FDC VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE FDC IMR_S was=75 now=75 kind=readback OK
+END:FDC rows=48 sum=0C85
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=16D20112 now=16D20112 kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7C now=7C kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=65AD
+XE10T DONE sections=4 sum=E3D31EE6

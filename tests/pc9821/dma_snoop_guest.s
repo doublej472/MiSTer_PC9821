@@ -73,6 +73,9 @@ start:
     mov dx, 0x001b
     xor al, al
     out dx, al                      # master clear
+    mov dx, 0x0011
+    mov al, 0x40                    # active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`)
+    out dx, al
     mov dx, 0x0019
     xor al, al
     out dx, al                      # clear byte-pointer flip-flop
@@ -167,6 +170,9 @@ done:
     mov dx, 0x001b
     xor al, al
     out dx, al                      # master clear (masks all channels, zeroes addr/count)
+    mov dx, 0x0011
+    mov al, 0x40                    # active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`)
+    out dx, al
     mov dx, 0x0019
     xor al, al
     out dx, al                      # clear byte-pointer flip-flop
@@ -258,6 +264,10 @@ settle3:
     mov dx, 0x001b
     xor al, al
     out dx, al                      # master clear
+    mov dx, 0x0011
+    mov al, 0x40                    # active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`)
+    out dx, al
+    xor al, al
     mov dx, 0x0019
     out dx, al                      # clear byte-pointer flip-flop
     mov dx, 0x000d

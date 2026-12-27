@@ -95,9 +95,23 @@ def port_or(ports):
     return " || ".join("(port_addr == 16'h%04X)" % p for p in sorted(ports)) or "1'b0"
 
 
+def mem_use_expr():
+    """Combinational membership of port_addr in pc9821_iobus's unified iobus_mem M10K."""
+    mem_ports = (
+        0x0531, 0x18F2, 0x18F3,
+        0x0040, 0x0044, 0x006C, 0x0149, 0x0436, 0x0439, 0x0463, 0x063F,
+        0x9892, 0x9894, 0x00F4, 0x063C, 0x18F0, 0x18F1,
+        0x0032, 0x0042, 0x00F6, 0x0134, 0x0434, 0x043F, 0x045F, 0x0534,
+        0x053E, 0x063D, 0x063E, 0x98D7,
+        0x0413, 0x0B02,
+    )
+    return "sdip_data_port || " + " || ".join("(port_addr == 16'h%04X)" % p for p in mem_ports)
+
+
 def props_s():
     return ("\n  // ---- check_iobus_decode.py part S (pasted into a copy; never in the tree) ----\n" +
-            ds_inst("fv_ds", "port_addr") + r"""
+            ds_inst("fv_ds", "port_addr") +
+            "  wire fv_mem_use = " + mem_use_expr() + ";\n" + r"""
   reg fv_spb_q;
   always @(posedge clk) fv_spb_q <= sound_spb;
   always @* if (!reset) assume (sound_spb == fv_spb_q);
@@ -108,7 +122,10 @@ def props_s():
     assert (ems_state != 2'd3);
     assert (top_bank <= 4'd9);
     assert (!win0_sel[0]);
-    if ((state == S_BYTE) || (state == S_DEVWAIT)) assert (sel_q == fv_sel);
+    if ((state == S_BYTE) || (state == S_DEVWAIT)) begin
+      assert (sel_q == fv_sel);
+      assert (mem_rd_use_q == fv_mem_use);
+    end
   end
 """)
 
@@ -122,19 +139,22 @@ def props_d(io, params):
     shipped = mpu == 1 and sdph == 0 and gp == 0 and dbg == 0
     s = "\n  // ---- check_iobus_decode.py part D (pasted into a copy; never in the tree) ----\n"
     s += ds_inst("fv_ds", "port_addr")
+    s += "  wire fv_mem_use = " + mem_use_expr() + ";\n"
     s += "  wire fv_sys = " + " || ".join("hit[%s]" % n for n in used) + ";\n"
     s += "  wire fv_mark = " + (" || ".join("hit[%s]" % n for n in unused) or "1'b0") + ";\n"
     s += r"""
   wire fv_dev  = fv_ds_dev_bus_cs;
   wire fv_sdip = sdip_data_port || sdip_ctrl_port;
-  wire fv_drop = fv_mark && !dma_port;   // accepted, no state: the read is 0xFF, the write dropped
-  wire [3:0] fv_r = {fv_dev, dma_port, fv_sys || fv_drop, fv_sdip};
+  wire fv_mem_sys = fv_mem_use && !sdip_data_port;
+  wire fv_drop = fv_mark && !dma_port && !fv_mem_sys;   // accepted, no state: the read is 0xFF, the write dropped
+  wire [3:0] fv_r = {fv_dev, dma_port, fv_sys || fv_mem_sys || fv_drop, fv_sdip};
   wire fv_any = |fv_r;
   wire [10:0] fv_cs = {fv_ds_pic_master_cs, fv_ds_pic_slave_cs, fv_ds_pit_cs, fv_ds_cal_cs,
                        fv_ds_kbd_cs, fv_ds_ata_cs, fv_ds_opna_cs, fv_ds_pcm_cs, fv_ds_gameport_cs,
                        fv_ds_mpu_cs, fv_ds_sdph_cs};
-  // device_port is the registered select; part S proves it equals this port's.
+  // device_port and mem_rd_use_q are registered selects; part S proves both equal this port's.
   always @* assume (dev_bus_cs == fv_dev);
+  always @* assume (mem_rd_use_q == fv_mem_use);
   always @* begin
     assert ((fv_r & (fv_r - 4'd1)) == 4'd0);                       // D1
     assert (!fv_drop || (lane_rdata == 8'hFF));                    // D2
@@ -191,7 +211,7 @@ def yosys(txt, script):
 
 def chparams(params):
     names = ("MPU_EN", "SDRAM_PHASE_DYN", "GAMEPORT_118", "DBG_STATUS_PORT")
-    return " ".join("-chparam %s %d" % (n, v) for n, v in zip(names, params))
+    return " ".join("-chparam %s %d" % (n, v) for n, v in zip(names + ("SYS_CLOCK_HZ",), params + (50_000_000,)))
 
 
 def prove_s(plants=(), ds_plants=(), params=(1, 0, 0, 0)):

@@ -1,10 +1,9 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The uPD71071's eight address/count ports are four 16-bit PAIRS behind ONE shared byte flip-flop, not eight independent byte latches - a single write then two reads returns the written byte then the untouched high half, two different writes then two reads return both bytes in order, a write to a neighbouring channel does not leak into 0x01, every channel's address and count hold their own two distinct bytes once all eight are written and master clear zeroes all eight (NP2kai io/dmac.c:128-157, 202-215), and the flip-flop is genuinely shared so a write to 0x01 moves which half a later write to 0x03 lands in - while the ITF's own doubled self-test (BANK4@0x3E9) still passes, which eight latches satisfied by accident. Plus 0x19, the 8237's clear-byte-pointer: writing it resets the shared flip-flop to LOW (NP2kai dmac_o19, io/dmac.c:196-200) so the next byte write lands the low half (FAIL-FIRST against an undecoded 0x19, which lands it in the wrong half silently); 0x19 is not one of the eight register ports, so it does not itself toggle the flip-flop and its read is the write-only port's 0xFF (docs/probes/RDBACK.TXT:158 `0019 clear-byte-pointer before/after = FF after=FF`). Plus the extended bank window: 0x0E05, 0x0E07, 0x0E09 and 0x0E0B each read 70 as the Xe10 reads them as found (docs/probes/XAUTO2-XE10-DMAK.TXT:31 PORTS; FAIL-FIRST against the unmapped FF).
+// The uPD71071's eight address/count ports are four 16-bit PAIRS behind ONE shared byte flip-flop, not eight independent byte latches - a single write then two reads returns the written byte then the untouched high half, two different writes then two reads return both bytes in order, a write to a neighbouring channel does not leak into 0x01, every channel's address and count hold their own two distinct bytes once all eight are written and master clear keeps all eight and resets the flip-flop (docs/probes/LNX-XE10-DMAMC.TXT; FAIL-FIRST against NP2kai's zeroing, io/dmac.c:202-215), and the flip-flop is genuinely shared so a write to 0x01 moves which half a later write to 0x03 lands in - while the ITF's own doubled self-test (BANK4@0x3E9) still passes, which eight latches satisfied by accident. Plus 0x19, the 8237's clear-byte-pointer: writing it resets the shared flip-flop to LOW (NP2kai dmac_o19, io/dmac.c:196-200) so the next byte write lands the low half (FAIL-FIRST against an undecoded 0x19, which lands it in the wrong half silently); 0x19 is not one of the eight register ports, so it does not itself toggle the flip-flop and its read is the write-only port's 0xFF (docs/probes/RDBACK.TXT:158 `0019 clear-byte-pointer before/after = FF after=FF`). Plus the bank ports' read-back: each of 0x21-0x27 reads the low nibble of 5A, F0, 10, 80, FF and 0F as the Xe10 does (docs/probes/KIT14-XE10-DMABK.TXT). Plus the extended bank window: 0x0E05, 0x0E07, 0x0E09 and 0x0E0B each read 70 as the Xe10 reads them as found (docs/probes/XAUTO2-XE10-DMAK.TXT:31 PORTS; FAIL-FIRST against the unmapped FF), and a write sets address bits 30:24 of channels 0-3, which a bank write clears and an address byte keeps (NP2kai io/dmac.c dmac_oe05, dmac_o21), while the port reads back the byte written with bits 6:4 set, bit 7 kept, across a bank write (docs/probes/LNX-XE10-DMAHI.TXT; FAIL-FIRST against the constant 70). Plus the command register's DREQ sense (bit 6) over request lines that idle high: with the BIOS's 40 status bits 7:4 read 0 and an unmasked verify channel waits; after a master clear, or 0x11 <- 00, they read F0 and an unmasked channel runs at once, sets its TC bit for one read and leaves its count at FFFF (docs/probes/LNX-XE10-DMAMC2.TXT; FAIL-FIRST: the core read 00 and ran nothing).
 
 module tb_pc9821_dma_regs;
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -13,7 +12,7 @@ module tb_pc9821_dma_regs;
   wire        beep_mute;
   wire [1:0]  beep_vol;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
 
   reg reset = 1;
   reg triple_fault_reset = 0;
@@ -81,6 +80,11 @@ module tb_pc9821_dma_regs;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -108,7 +112,7 @@ module tb_pc9821_dma_regs;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   integer errors = 0;
@@ -216,12 +220,20 @@ module tb_pc9821_dma_regs;
       end
     end
 
-    // Master clear: NP2kai dmac_o1b zeroes every channel's adrs.d and leng.w (io/dmac.c:202-215).
-    wr(16'h0001, 8'h11);
-    wr(16'h0001, 8'h22);
+    // Master clear keeps the addresses and counts and resets the byte flip-flop (docs/probes/LNX-XE10-DMAMC.TXT:
+    // channel 0 programmed 10 90 / 03 00, 0x19, one read of 0x01, 0x1B, then 0x01 reads 10, 90 and 0x03 03, 00).
+    wr(16'h0019, 8'h00);
+    wr(16'h0001, 8'h10);
+    wr(16'h0001, 8'h90);
+    wr(16'h0003, 8'h03);
+    wr(16'h0003, 8'h00);
+    wr(16'h0019, 8'h00);
+    rd_is(16'h0001, 8'h10, "12 channel 0's address low byte before the clear");
     wr(16'h001B, 8'h00);
-    rd_is(16'h0001, 8'h00, "13 master clear zeroed channel 0's address, one half");
-    rd_is(16'h0001, 8'h00, "14 ...and the other half");
+    rd_is(16'h0001, 8'h10, "13 master clear reset the flip-flop and kept channel 0's address low byte");
+    rd_is(16'h0001, 8'h90, "14 ...and its high byte");
+    rd_is(16'h0003, 8'h03, "14a ...and the count's low byte");
+    rd_is(16'h0003, 8'h00, "14b ...and its high byte");
 
     // 0x19 clear-byte-pointer: NP2kai dmac_o19 `dmac.lh = DMA16_LOW` (io/dmac.c:196-200); its read is 0xFF (docs/probes/RDBACK.TXT:158 `0019 clear-byte-pointer before/after = FF after=FF`).
     repeat (2) @(negedge clk);
@@ -259,9 +271,8 @@ module tb_pc9821_dma_regs;
       wr(16'h001B, 8'h00);
       for (r = 0; r < 8; r = r + 1) begin
         p = 16'h0001 + 16'(2 * r);
-        wr(16'h0019, 8'h00);
-        rd_is(p, 8'h00, "17 master clear zeroed this register's low half");
-        rd_is(p, 8'h00, "18 ...and its high half");
+        rd_is(p, 8'hA0 + r[7:0], "17 master clear kept this register's low half (LNX-XE10-DMAMC.TXT)");
+        rd_is(p, 8'h50 + r[7:0], "18 ...and its high half");
       end
     end
 
@@ -286,6 +297,22 @@ module tb_pc9821_dma_regs;
     end
     rd_is(16'h0021, 8'h05, "19 0x21 reads back the capture's low nibble");
     rd_is(16'h0027, 8'h0C, "20 0x27 reads its own channel's low nibble");
+    // Every bank port reads its marker's low nibble: docs/probes/KIT14-XE10-DMABK.TXT:26 `X DMABK P0021 af=00 5A:0A
+    // F0:00 10:00 80:00 FF:0F 0F:0F` and the same on 0x23, 0x25 and 0x27.
+    begin : dmabk
+      integer bp, bm;
+      reg [7:0] mk [0:5];
+      mk[0] = 8'h5A; mk[1] = 8'hF0; mk[2] = 8'h10; mk[3] = 8'h80; mk[4] = 8'hFF; mk[5] = 8'h0F;
+      for (bp = 0; bp < 4; bp = bp + 1)
+        for (bm = 0; bm < 6; bm = bm + 1) begin
+          wr(16'h0021 + 16'(2 * bp), mk[bm]);
+          rd_is(16'h0021 + 16'(2 * bp), {4'h0, mk[bm][3:0]}, "20b a bank port reads its marker's low nibble (DMABK)");
+        end
+      wr(16'h0021, 8'hA5);
+      wr(16'h0023, 8'h00);
+      wr(16'h0025, 8'h00);
+      wr(16'h0027, 8'h3C);
+    end
     // 0x29: NP2kai `dmac.dmach + (dat & 3)` (io/dmac.c:260-263); qemu `regs[data & 3]` (hw/dma/pc98-dma.c:269-272);
     // the read packs four bounds, channel n in bits 2n+1:2n (docs/probes/XE10Z-XE10.TXT:205).
     wr(16'h0029, 8'h0D);
@@ -303,6 +330,86 @@ module tb_pc9821_dma_regs;
     rd_is(16'h0E07, 8'h70, "25 0x0E07 reads 70 (XAUTO2-XE10-DMAK.TXT:31)");
     rd_is(16'h0E09, 8'h70, "25 0x0E09 reads 70 (XAUTO2-XE10-DMAK.TXT:31)");
     rd_is(16'h0E0B, 8'h70, "25 0x0E0B reads 70 (XAUTO2-XE10-DMAK.TXT:31)");
+
+    // 0x0E05-0x0E0B hold address bits 31:24 of channels 0-3; a bank write clears them, an address byte does not (NP2kai
+    // io/dmac.c dmac_oe05, dmac_o21).
+    wr(16'h0E05, 8'h01); wr(16'h0E07, 8'h02); wr(16'h0E09, 8'h03); wr(16'h0E0B, 8'h04);
+    for (int c = 0; c < 4; c++)
+      if (dut.u_dma.ch_addr[c][30:24] !== 7'(c + 1)) begin
+        $display("FAIL 26 the high byte of channel %0d is %02x, want %02x", c, dut.u_dma.ch_addr[c][30:24], c + 1);
+        errors = errors + 1;
+      end
+    wr(16'h0009, 8'h00); wr(16'h0009, 8'h10);
+    if (dut.u_dma.ch_addr[2][30:24] !== 7'd3) begin $display("FAIL 27 an address write cleared the high byte"); errors = errors + 1; end
+    wr(16'h0023, 8'h00);
+    if (dut.u_dma.ch_addr[2][30:24] !== 7'd0) begin $display("FAIL 28 the bank write kept the high byte"); errors = errors + 1; end
+    if (dut.u_dma.ch_addr[1][30:24] !== 7'd2 || dut.u_dma.ch_addr[3][30:24] !== 7'd4) begin
+      $display("FAIL 29 the channel 2 bank write changed another channel"); errors = errors + 1;
+    end
+    // The read-back is the byte written with bits 6:4 set, bit 7 kept, and a bank write leaves it
+    // (docs/probes/LNX-XE10-DMAHI.TXT: 0x0E09 <- 01 reads 71 before and after 0x23 <- 00, <- 81 reads F1,
+    // 0x0E05 <- FF reads FF, 00 reads 70 again).
+    rd_is(16'h0E09, 8'h73, "30 0x0E09 reads its byte 03 with bits 6:4 set after a bank write");
+    rd_is(16'h0E07, 8'h72, "31 0x0E07 reads 72");
+    wr(16'h0E09, 8'h81);
+    rd_is(16'h0E09, 8'hF1, "32 0x0E09 <- 81 reads F1: bit 7 is kept");
+    wr(16'h0023, 8'h00);
+    rd_is(16'h0E09, 8'hF1, "33 ...and a bank write leaves it");
+    wr(16'h0E05, 8'hFF);
+    rd_is(16'h0E05, 8'hFF, "34 0x0E05 <- FF reads FF");
+    rd_is(16'h0E0B, 8'h74, "35 0x0E0B is untouched by the others");
+    wr(16'h0E05, 8'h00); wr(16'h0E09, 8'h00);
+    rd_is(16'h0E05, 8'h70, "36 0x0E05 <- 00 reads 70 again");
+    rd_is(16'h0E09, 8'h70, "37 0x0E09 <- 00 reads 70 again");
+
+    // Status bits 7:4 follow the command register's bit 6 (DREQ sense) over idle request lines, and an unmasked
+    // channel runs when they read active (docs/probes/LNX-XE10-DMAMC2.TXT; the line of each answer is cited per row).
+    begin : dmamc2
+      reg [7:0] g;
+      integer n, ch;
+      wr(16'h0011, 8'h40);
+      rd_is(16'h0011, 8'h00, "38 command 40: 0x11 reads 00 (DMAMC2:307 `O 0x00`)");
+      wr(16'h001B, 8'h00);
+      rd_is(16'h0011, 8'hF0, "39 after the master clear 0x11 reads F0 (DMAMC2:342 `O 0xf0`)");
+      rd_is(16'h0011, 8'hF0, "40 ...on the next read too (:344 `O 0xf0`)");
+      rd_is(16'h001F, 8'hFF, "41 0x1F reads FF (:346 `O 0xff`)");
+      wr(16'h0011, 8'h40);
+      rd_is(16'h0011, 8'h00, "42 0x11 <- 40 reads 00 (:379 `O 0x00`)");
+      wr(16'h0011, 8'h00);
+      rd_is(16'h0011, 8'hF0, "43 0x11 <- 00 reads F0 (:385 `O 0xf0`)");
+      for (int cv = 0; cv < 2; cv++)
+        for (ch = 0; ch < 4; ch++) begin
+          wr(16'h0015, 8'h04 | 8'(ch));
+          wr(16'h0017, 8'h40 | 8'(ch));
+          wr(16'h0019, 8'h00);
+          wr(16'h0003 + 16'(4 * ch), 8'h03);
+          wr(16'h0003 + 16'(4 * ch), 8'h00);
+          wr(16'h0011, cv ? 8'h40 : 8'h00);
+          wr(16'h0015, 8'(ch));
+          n = 0;
+          g = 8'h00;
+          while (n < 200 && !g[ch]) begin
+            rd1(16'h0011, g);
+            n = n + 1;
+          end
+          if (cv == 0 && g !== (8'hF0 | (8'h01 << ch))) begin
+            $display("FAIL 44 command 00: channel %0d unmasked alone gives status %02x after %0d reads, want %02x (DMAMC2:424 `O n=1 v=0xf1`)",
+                     ch, g, n, 8'hF0 | (8'h01 << ch));
+            errors = errors + 1;
+          end
+          if (cv == 1 && n != 200) begin
+            $display("FAIL 45 command 40: channel %0d ran with no request (status %02x; DMAMC2:513 `O TIMEOUT n=200 v=0x00`)",
+                     ch, g);
+            errors = errors + 1;
+          end
+          rd_is(16'h0011, cv ? 8'h00 : 8'hF0, "46 the read after the poll: TC cleared by the read (:426 `O 0xf0`, :515 `O 0x00`)");
+          wr(16'h0015, 8'h04 | 8'(ch));
+          wr(16'h0019, 8'h00);
+          rd_is(16'h0003 + 16'(4 * ch), cv ? 8'h03 : 8'hFF, "47 the count's low byte: FF after four verify cycles, 03 untouched (:432 `O 0xff`, :521 `O 0x03`)");
+          rd_is(16'h0003 + 16'(4 * ch), cv ? 8'h00 : 8'hFF, "48 ...and its high byte (:434 `O 0xff`, :523 `O 0x00`)");
+        end
+      wr(16'h0011, 8'h40);
+    end
 
   // ==== VERDICT ====
     if (errors == 0) begin

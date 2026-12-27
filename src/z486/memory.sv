@@ -85,6 +85,7 @@ module memory #(
     output             icache_req_complete, // Full instruction line is valid
     output     [127:0] icache_rdata,
     output             icache_resp_uncached, // ... and was not installed
+    output             icache_resp_no_alloc, // ... because its window is NO_ALLOC
 
     // External memory writers invalidate both caches.
     input      [31:0]  snoop_addr,
@@ -206,6 +207,7 @@ cache_unit #(.PROTECT_UMA_ROM(PROTECT_UMA_ROM), .ENABLE_SHARED_MAILBOX(ENABLE_SH
     .icache_req_complete(icache_req_complete),
     .icache_rdata(icache_rdata),
     .icache_resp_uncached(icache_resp_uncached),
+    .icache_resp_no_alloc(icache_resp_no_alloc),
     // Bus interface unit: request routing and D-cache CPU response
     .x87_req_selected(x87_req_selected),
     .normal_cache_req(normal_cache_req),

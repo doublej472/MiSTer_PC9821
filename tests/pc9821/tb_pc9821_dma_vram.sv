@@ -149,7 +149,7 @@ module tb_pc9821_dma_vram;
   endtask
 
   task automatic cold();
-    begin reg_wr(5'd13, 8'h00); end
+    begin reg_wr(5'd13, 8'h00); reg_wr(5'd8, 8'h40); end   // the BIOS's DMA command, active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`)
   endtask
 
   task automatic run(input [3:0] req, input integer cycles);

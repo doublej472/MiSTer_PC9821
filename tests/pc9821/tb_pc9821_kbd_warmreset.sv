@@ -8,7 +8,7 @@
 module tb_pc9821_kbd_warmreset;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -20,7 +20,7 @@ module tb_pc9821_kbd_warmreset;
   wire [7:0] dbg_ctrl0, dbg_ctrl1;
 
   // ==== DUT ====
-  pc9821_kbd dut (
+  pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk(clk),
       .rst_n(rst_n),
       .cs(cs),
@@ -31,6 +31,8 @@ module tb_pc9821_kbd_warmreset;
       .dout(dout),
       .irq(irq),
       .ps2_key(ps2_key),
+      .lut_we(1'b0), .lut_waddr(10'd0), .lut_wdata(8'd0), .lut_restore(1'b0),
+      .aux_valid(1'b0), .aux_pressed(1'b0), .aux_code(7'd0),
       .dbg_events(dbg_events), .dbg_delivered(dbg_delivered),
       .dbg_rd_data(dbg_rd_data), .dbg_wr_ctrl(dbg_wr_ctrl),
       .dbg_rts(), .dbg_rx_en(),

@@ -154,6 +154,35 @@ module tb_pc9821_hdd_mount_in_reset;
     if (mounted || capacity != 32'd0) fail("the drive ejected in reset still reports an image");
     if (probes != p0) fail("an ejected drive was probed");
 
+    // T3: eject while a probe is in flight, then reset before a_req_done: must not resurrect probe_pending.
+    hold = 1'b1;
+    pulse_mount(1'b0, 64'd8192);
+    repeat (4) @(negedge clk);
+    if (!dut.probe_busy) fail("T3 setup: probe did not go in flight");
+    pulse_mount(1'b0, 64'd0);
+    @(negedge clk); rst_n = 0;
+    repeat (3) @(negedge clk);
+    hold = 1'b0;
+    rst_n = 1;
+    settle;
+    if (mounted || busy || (dut.probe_pending != 2'b00))
+      fail("T3: reset after eject during in-flight probe resurrected probe_pending / stuck busy");
+
+    // T4: eject on the exact cycle probe_go would launch a pending probe (first cycle out of reset).
+    @(negedge clk); rst_n = 0;
+    pulse_mount(1'b0, 64'd8192);
+    repeat (2) @(negedge clk);
+    p0 = probes;
+    @(negedge clk);
+    rst_n = 1;
+    img_mounted = 1;
+    img_size = 64'd0;
+    @(negedge clk);
+    img_mounted = 0;
+    settle;
+    if (probes != p0) fail("T4: probe_go launched a probe on the same cycle as an eject");
+    if (mounted || busy) fail("T4: drive stayed mounted or busy after same-cycle eject");
+
     // ==== VERDICT ====
     if (fails == 0) begin
       $display("TB_PC9821_HDD_MOUNT_IN_RESET: PASS");

@@ -6,7 +6,7 @@
 
 module tb_pc9821_gvram_arb_equiv;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
   reg        access_page = 0, cpu_line_read = 0, cpu_valid = 0, cpu_write = 0;
@@ -65,7 +65,7 @@ module tb_pc9821_gvram_arb_equiv;
   wire  d_dbg_access_page;
   wire  r_dbg_access_page;
 
-  pc9821_gvram_arb dut (
+  pc9821_gvram_arb #(.SYS_CLOCK_HZ(50_000_000)) dut (
     .clk(clk),
     .timing_xe10(1'b0), .gfx_scan_on(1'b0),
     .reset(reset),

@@ -1,0 +1,14 @@
+LINE200 200-line odd rasters, states A-F (tools/hwprobe/line200)
+LINE200 STATE A 68=09 LR=02 ZOOM=00 9A0.02=01
+LINE200 STATE B 68=08 LR=02 ZOOM=00 9A0.02=00
+LINE200 STATE C 68=09 LR=01 ZOOM=00 9A0.02=01
+LINE200 STATE D 68=08 LR=01 ZOOM=00 9A0.02=00
+LINE200 STATE E 68=09 LR=01 ZOOM=10 9A0.02=01
+LINE200 STATE F 68=08 LR=01 ZOOM=10 9A0.02=00
+OWNER NOTES (seen on the Xe10's monitor, top to bottom; the top rows may be cut off, so the phase of state A is uncertain)
+NOTE STATE A black blue black green
+NOTE STATE B green green blue blue
+NOTE STATE C blue black blue black
+NOTE STATE D blue green blue green
+NOTE STATE E blue black blue black
+NOTE STATE F blue green blue green

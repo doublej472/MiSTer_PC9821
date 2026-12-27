@@ -9,7 +9,7 @@
 module tb_pc9821_calendar_rollover;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
 
   reg  [55:0] rtc_bcd = 56'h00_00_01_01_00_00_00;
@@ -22,7 +22,7 @@ module tb_pc9821_calendar_rollover;
   integer     errors = 0;
 
   // ==== DUT ====
-  pc9821_calendar dut (
+  pc9821_calendar #(.SYS_CLOCK_HZ(50_000_000)) dut (
     .clk(clk), .rst_n(rst_n),
     .rtc_bcd(rtc_bcd), .rtc_load(rtc_load),
     .cmd_we(cmd_we), .cmd_din(cmd_din),
@@ -93,7 +93,6 @@ module tb_pc9821_calendar_rollover;
   task tick_once;
     begin
       @(negedge clk);
-      dut.hz_div = 26'd49_999_999;
       dut.hz_wrap_r = 1'b1;
       @(posedge clk);
       @(negedge clk);

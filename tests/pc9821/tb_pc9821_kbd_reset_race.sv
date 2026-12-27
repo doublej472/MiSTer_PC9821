@@ -7,7 +7,7 @@
 module tb_pc9821_kbd_reset_race;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -16,7 +16,7 @@ module tb_pc9821_kbd_reset_race;
   reg [10:0] ps2_key = 0;
 
   // ==== DUT ====
-  pc9821_kbd dut (
+  pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk(clk),
       .rst_n(rst_n),
       .cs(cs),
@@ -135,7 +135,7 @@ module tb_pc9821_kbd_reset_race;
     // The 0x1D delivery reloaded the presentation pace: the queued 0x11 delivers on the first
     // clk the pace reads zero, and the 0x32 write is put on exactly that clk.
     @(negedge clk);
-    while (dut.pace_div != '0) @(negedge clk);
+    while (!dut.pace_ready) @(negedge clk);
     a0  = 1'b1;
     din = 8'h32;
     cs  = 1;
@@ -167,6 +167,43 @@ module tb_pc9821_kbd_reset_race;
     if (irq) fail("a duplicate make after the bit-3 reset was delivered: the dedup state did not survive");
     send_key(1'b0, 1'b0, 8'h1D);
     read_byte(8'h91);
+
+    // (C) (#20): a held key's stage-2 release coinciding with kbd_reset_now must still clear
+    // key_state and decrement brk_owed so the key does not stick down or leak a FIFO slot.
+    // (0x1C is still held from case (A), so brk_owed == 1 here.)
+    begin : case_c_release_race
+      integer guard;
+      if (dut.brk_owed !== 8'd1)
+        fail("(C) setup: expected 0x1C still held from case (A) with brk_owed == 1");
+      write_port(1'b1, 8'h3A);
+      // Toggle ps2_key for release of 0x1C, then wait until stage-2 (ev2_valid && !ev2_pressed).
+      @(negedge clk);
+      toggle  = ~toggle;
+      ps2_key = {toggle, 1'b0, 1'b0, 8'h1C};
+      guard = 0;
+      while (!(dut.ev2_valid && !dut.ev2_pressed) && guard < 20) begin
+        @(negedge clk); guard = guard + 1;
+      end
+      if (!(dut.ev2_valid && !dut.ev2_pressed))
+        fail("(C) setup: stage-2 release never reached ev2_valid");
+      // Fire kbd_reset_now (0x32) on this exact stage-2 release cycle.
+      a0  = 1'b1;
+      din = 8'h32;
+      cs  = 1'b1;
+      wr  = 1'b1;
+      @(posedge clk);
+      @(negedge clk);
+      cs = 0;
+      wr = 0;
+      repeat (2) @(negedge clk);
+      if (dut.brk_owed !== 8'd0) begin
+        $display("FAIL: (C) brk_owed = %0d after release on kbd_reset_now, want 0", dut.brk_owed);
+        errors = errors + 1;
+      end
+      write_port(1'b1, 8'h05);
+      send_key(1'b1, 1'b0, 8'h1C);
+      read_byte(8'h1D);
+    end
 
     // ==== VERDICT ====
     if (errors == 0) begin

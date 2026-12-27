@@ -1,5 +1,4 @@
-// GVRAM plane fold: four plane bits of one dot -> one 4-bit palette index {E,G,R,B}.
-// Plane windows: NP2kai i386c/cpumem.h:26-29 (VRAM_B 0x0a8000 ... VRAM_E 0x0e0000).
+// Folds one dot's four plane bits into a palette index {E,G,R,B}.
 
 `default_nettype none
 

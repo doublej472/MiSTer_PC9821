@@ -133,10 +133,11 @@ module pc9821_pcm86_ref #(
   wire [2:0] nbytes  = frame_bytes(fmt_sel);
 
   // Count modulo 65536 over the 32 KiB ring; full at exactly 32768 (docs/probes/XAUTO2-XE10-PCMOVF.TXT DEEP, THR).
-  wire buf_full  = (count == 16'h8000);
-  // NP2kai's "effectively empty" widening: virbuf <= stepmask, i.e. fewer bytes
-  // than one sample frame (qemu's `count < frame_bytes` is the same test).
-  wire buf_empty = (count < {13'd0, nbytes});
+  wire        word16 = !dactrl[6];
+  wire buf_full  = ({count[15:1], count[0] && !word16} == 16'h8000);
+  // NP2kai's "effectively empty" widening (virbuf <= stepmask, fewer bytes than one frame) is per sample word on
+  // the Xe10: 2 bytes in a 16-bit format, 1 in an 8-bit one (docs/probes/LNX-XE10-SND-PCMST-decode.txt FILLF).
+  wire buf_empty = (count < (dactrl[6] ? 16'd1 : 16'd2));
 
   localparam [1:0] D_IDLE = 2'd0, D_REQ = 2'd1, D_WAIT = 2'd2, D_DONE = 2'd3;
 
@@ -192,12 +193,13 @@ module pc9821_pcm86_ref #(
   // (docs/probes/XAUTO2-XE10-PCMOVF.TXT IRQX S/L/T, THR, DEEP).
   wire        drain_now = (dstate == D_DONE) && !buf_rst;
   wire        write_now = wr_data && !buf_rst;
-  wire [15:0] after_drain = drain_now ? count - {13'd0, nbyte_rg} : count;
+  wire        part_rg     = (count < {13'd0, nbyte_rg});
+  wire [15:0] after_drain = drain_now ? (part_rg ? 16'd0 : count - {13'd0, nbyte_rg}) : count;
   wire [14:0] thr_last = fifosize[14:0] - 15'd1;
   wire [14:0] above      = count[14:0] - thr_last;
   wire        pass_drain = drain_now && (above != 15'd0) && (above <= {12'd0, nbyte_rg});
   wire        land_write = write_now && (after_drain[14:0] + 15'd1 == thr_last);
-  wire        start_on   = wr_fifo && io_din[7] && io_din[5] && !fifo[7] && (count[14:0] == thr_last);
+  wire        start_on   = wr_fifo && !buf_rst && io_din[7] && io_din[5] && !fifo[7] && (after_drain[14:0] == thr_last);
   wire irq_set = (fifo[7] && fifo[5] && (pass_drain || land_write)) || start_on;
 
   wire irq_query = irq_pending && fifo[5];
@@ -274,8 +276,10 @@ module pc9821_pcm86_ref #(
         end else if (io_din[3:0] != 4'hF) begin
           // NP2kai's `(val & 0xf) == 0xf` early return (cbus/pcm86io.c:155-160) is its own "WORKAROUND: for WinNT 3.5", not hardware evidence.
           // Its write-to-interrupt delay (sound/pcm86c.c:120-122) and irq-clear wait (cbus/pcm86io.c:113-118) are not modelled.
-          // While playing, bit 0 (the mute) is not taken (docs/probes/XUNI-XE10-PSTOP.TXT PDCMU rb=B0).
-          dactrl <= {io_din[7:1], fifo[7] ? dactrl[0] : io_din[0]};
+          // While playing, no bit is taken (docs/probes/XUNI-XE10-PSTOP.TXT PDCMU rb=B0;
+          // docs/probes/LNX-XE10-SND-PCMUND-decode.txt).
+          if (!fifo[7])
+            dactrl <= io_din[7:0];
         end
       end
 
@@ -285,12 +289,12 @@ module pc9821_pcm86_ref #(
         count <= after_drain + (write_now ? 16'd1 : 16'd0);
       if (buf_rst)
         ovf_seen <= 1'b0;
-      else if (write_now && after_drain[15])
+      else if (write_now && after_drain[15] && !(word16 && after_drain[14:0] == 15'd0))
         ovf_seen <= 1'b1;
 
       if (!buf_rst) case (dstate)
         D_IDLE: if (sample_tick && fifo[7]) begin
-          if (count >= {13'd0, nbytes}) begin
+          if (count >= {13'd0, nbytes} || (nbytes == 3'd4 && count >= 16'd2)) begin
             bidx     <= 2'd0;
             nbyte_rg <= nbytes;
             acc      <= 32'd0;
@@ -311,7 +315,7 @@ module pc9821_pcm86_ref #(
           end
         end
         default: begin
-          rdptr  <= rdptr + {12'd0, nbyte_rg};
+          rdptr  <= rdptr + (part_rg ? count[14:0] : {12'd0, nbyte_rg});
           hold_l <= frame_l;
           hold_r <= frame_r;
           dstate <= D_IDLE;

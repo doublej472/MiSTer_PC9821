@@ -107,6 +107,13 @@ Each is an induction from reset over the real module text, with every input free
 | `check_micro_equiv` | each `tools/equiv/*.sv` rewrite equals its earlier form |
 | `check_fir_acc_bound` | each audio producer stays inside its consumer's range; every word and sum fits its width |
 | `check_cd_phase_range` | the CD-DA divider keeps the interpolator's `cd_cnt` range |
+| `check_sdram_contracts` | the SDRAM requesters: the bus bridge's FIFO count, the phase stepper's counters, the backend's burst clamp, every address inside the capacity at each `sdram_size` |
+| `check_gfx_contracts` | the EGC shifter's stack and remaining length, and the GDC's command FIFO, SCROLL and parameter pointers and WRITE count, stay in their declared ranges; the EGC's `remain != 0` and the GDC figure's zoom counters are held by simulation assertions only |
+| `check_counters_contracts` | the PIT, DMAC, FDC and floppy-media counters and indexes stay in the ranges the RTL declares, on both sides of each port |
+| `check_video_contracts` | the CRTC geometry and raster counters, the CG bank ordinals, the PEGC and GVRAM scan fetches, the aspect counts and the raster reseed stay inside the ranges and tables they address |
+| `check_iobus_contracts` | the memory map's declared input ranges (`top_bank`, `ems_state`, the shadow and hidden-RAM bases, the guest RAM size) hold at their producers, and the I/O bus's declared `SYS_CLOCK_HZ` range keeps its hold arithmetic in width |
+| `check_mpu_contracts` | the MPU's response and transmit queues, framer positions and internal clock stay in range; its port decode and strobes hold at the producers; the MT32-Pi link's info code and LCD hold stay in range |
+| `check_cdpath_contracts` | the CD and disk path: the CD-DA ring's counts and fetch budget, the ATAPI sector and block arithmetic, the block and HDI image widths, the ATA CHS and LBA28 sums, the HPS slot demux |
 
 ### `check_event_inv`: no event is lost
 
@@ -141,8 +148,7 @@ Both decodes are combinational, so these cover every input and register value, n
 
 - **`check_memmap_decode`** (about 1 s; selftest 10 s): every CPU or DMA memory address has exactly one responder, the one
   the PC-98/Xe10 map gives. An address the CPU caches is plain RAM, and no write reaches the pack. No reference fixes
-  0xD8000-0xD9FFF with the IDE ROM disabled, nor window-0 pages above 0x0A, so for those it proves only that there is one
-  responder.
+  window-0 pages above 0x0A, so for those it proves only that there is one responder.
 - **`check_iobus_decode`** (about 35 s, 1.4 GB; selftest 2.5 min): every I/O port has at most one responder, in every build
   and with both sound boards. Every port the Xe10 sweep (`docs/probes/PORTS.TXT`) read as 0xFF reads 0xFF, bar the
   software-DIP byte 0x8A1E. Every port it read as another byte has a responder, and absent ports read 0xFF. It also
@@ -167,12 +173,12 @@ GRCG records of `check_gdc_egc_gate_inv --history`.
 ### The SDRAM command bus
 
 `check_sdram_cmd_legal.py` proves by induction that every command `sdram.v` puts on the pins is legal for the supported
-modules, with every request input free: the power-up order per chip select, tRCD, tRP, tRAS, tRC, tRRD, tWR, tRFC and tMRD,
+modules, with every request input and both resets free: the power-up order per chip select, tRCD, tRP, tRAS, tRC, tRRD, tWR, tRFC and tMRD,
 idle banks for AUTO REFRESH and MRS, and every CAS to the bank and row the controller latched. The cycle counts come from
 `build_profile.SDRAM_NS_7`, not from `sdram.v`.
 
 It takes about 3 min and 6.2 GB at `base`, and its selftest about 4 min. `--profile mediumoc` also proves. At `heavyoc` the
-induction does not close. Not proven: the refresh interval (`todo/memory/sdram-refresh-margin.md`), that the latched address
+induction does not close. Not proven: the refresh interval (measured by `tb_pc9821_sdram_strict`), that the latched address
 is the requester's, `ADQM = 0`, and the DDIO output cells.
 
 ### The video buffers
@@ -181,7 +187,7 @@ is the requester's, `ADQM = 0`, and the DDIO output cells.
 |---|---|---|
 | `check_video_fifo_inv.py [--k K]` | in the 15 kHz setting, 32 reads per 75 `clk_vid` edges, and the dot FIFO never underflows or overwrites | 33 s |
 | `check_line_doubler_inv.py` | a line of up to 1024 samples replays exactly twice; a longer one is never doubled | 6 s |
-| `check_interlacer_ring.py` | on the BIOS 24 kHz raster, the interlacer never reads a missing or overwritten pixel, and field parity alternates | 1 min |
+| `check_interlacer_ring.py` | on the BIOS 24 kHz raster, the interlacer never reads a missing or overwritten pixel, field parity alternates, and a change between 480i and 240p moves no line | 4 min |
 
 - The line-doubler proof covers the build without `POOL`. `tb_pc9821_video_pool` holds the `POOL` build equal to it.
 - The interlacer takes `--raster nominal|retimed|legal`, `--ht LO,HI` and `--vt LO,HI`. `--raster retimed --ht 840,848 --vt
@@ -198,7 +204,8 @@ counterexample is expected to fail. If it proves, update the tool with the RTL.
 | tool | crossing | shows |
 |---|---|---|
 | `check_cdc_video_fifo.py` (35 s) | V1, V2: the dot FIFO | no word lost, repeated or stale, with at most one write between two `clk_vid` edges; the Gray pointer is safe at any write rate (`--any-rate`) |
-| `check_cdc_handshake.py` (2 s) | A1, A3/A7, A5, A9, A14: the held handshake | the output is always a whole captured word, and every captured word arrives |
+| `check_cdc_sample.py` (2 s) | A1: the 86-board's sample pair | the output is always a whole captured word, and every captured word arrives before the next is taken |
+| `check_cdc_handshake.py` (2 s) | A3/A7, A5, A9, A14: the held handshake | the output is always a whole captured word, and every captured word arrives |
 | `check_cdc_vpll_req.py` (2 s) | P1: the video PLL's mode request | the 15 kHz request never glitches and names a real mode |
 | `check_cdc_mt32pi_link.py` (14 s) | A8/A13, A14: the MT32-Pi link | every display and mode toggle arrives exactly once, and every machine reset reaches the Pi |
 
@@ -242,12 +249,13 @@ by a few cycles.
 
 ## The CPU Speed tiers
 
-Every other gate runs the CPU at Full, where its clock is `clk_sys`. These two run the whole system with the OSD CPU Speed
+Every other gate runs the CPU at Full, where its clock is `clk_sys`. These three run the whole system with the OSD CPU Speed
 throttle on:
 
 ```
 bash tests/pc9821/run_throttle.sh            # TB_PC9821_THROTTLE: PASS (about 2 min)
 bash tests/pc9821/run_dma_snoop_throttle.sh  # TB_PC9821_DMA_SNOOP_THROTTLE: PASS (about 20 s)
+bash tests/pc9821/run_vram_code.sh           # TB_PC9821_VRAM_CODE: PASS (about 40 s)
 ```
 
 - **`run_throttle.sh`** runs one guest at Full and nine speeds from 33 to 0.5 MHz. It checks the speed ratio, the rate the OSD
@@ -256,8 +264,13 @@ bash tests/pc9821/run_dma_snoop_throttle.sh  # TB_PC9821_DMA_SNOOP_THROTTLE: PAS
 - **`run_dma_snoop_throttle.sh`** proves at 1 MHz that DMA writes accepted between two CPU edges still invalidate the cached
   lines they hit. At 8 MHz it fails if an FDC burst stalls the CPU for longer than one 2HD byte time (16 us). `+sel3=N` on the
   simulator picks another speed and prints the burst's length (trade T111).
+- **`run_vram_code.sh`** calls code in the graphics windows at Full, 33, 25 and 16 MHz under both CPU IO port timings. After an
+  access-page write, a GDC draw, a GRCG fan-out store or a PEGC bank change, the next call must run the new bytes. A routine
+  at 0xF00000 called in protected mode must run what was last stored through A800, also after 0xE0102 bit 0 is cleared and
+  set again. Data reads across the same changes must match NP2kai. K7 and K7L run from A800:0000 must take no longer than on
+  the Xe10 (`docs/probes/XAUTO2-XE10-IOK.TXT`), and so must 512 word loads at 0xF00100 and at A800:0100, at Full and 33 MHz.
 
-Both are [heavy gates](gates.md#heavy-gates): run them alone, under the memory cap. The unit-level half is the fork's
+All three are [heavy gates](gates.md#heavy-gates): run them alone, under the memory cap. The unit-level half is the fork's
 `test-fill-response` (`src/z486/tests/tb_fill_response.sv`).
 
 Defects each tier is known to catch, for re-checking a change to it in a scratch copy:
@@ -270,14 +283,41 @@ Defects each tier is known to catch, for re-checking a change to it in a scratch
 | `pc9821_cpu_bus_bridge.sv`: `p_snoop_busy` tied low | snoop | `the 0x2020 line was STALE` |
 | `pc9821_cpu_bus_bridge.sv`: `p_snoop_busy` without `snoop_rest` | snoop | `the CPU stalled 11510 clk_sys` at 8 MHz |
 
+## Snapshots of a system tier
+
+A Verilator model built `--savable` can be saved and restored, so a short run or a sweep over a knob starts after
+the boot prefix (the pack load and the frame-end wait) instead of at reset. `--savable` excludes `--timing`, so the
+snapshot tier is a timing-free top, `tests/pc9821/tb_pc9821_boot_snap.sv` (the boot tier's sequence as clocked
+processes), and `tests/pc9821/snap_main.cpp` owns the clock (its header lists the plusargs):
+
+```
+bash tests/pc9821/run_boot_snap.sh                     # BOOT_SNAP: PASS
+bash tests/pc9821/run_boot_snap.sh --run +SAVE=<f>.zst [+SAVE_AT=<posedge>] [+SAVE_EXIT]
+bash tests/pc9821/run_boot_snap.sh --run +RESTORE=<f>.zst [+SPEED=<sel>] [+SWEEP=<a,b,..> +SWEEP_JOBS=<n>]
+```
+
+The default run is the round-trip proof: runs restored from a snapshot taken when CPU_RUN is released and from one
+in the middle of POST end with the uninterrupted run's CYCLES line and the same FNV-1a hash over the whole
+serialized model; 33 MHz selected at the restore ends in the state of a run that selects it from the first cycle.
+This top reads the cycle counter after the edge's increment, so it reports the boot golden plus one. `+SWEEP`
+restores once and `fork()`s one child per value.
+
+- **The key.** The runner hashes the Verilator and compiler versions, the flags, the generated model, the driver
+  and every `$readmem` image loaded before the save; the driver refuses a snapshot with another key (exit 3).
+- **Restore does not re-run** initial blocks, plusargs they read, `$fopen` handles or C++ and DPI state. A knob is
+  a top-level port the driver sets, and a verdict reads saved state, never a log line from the prefix.
+- **A knob applied at the snapshot point** is compared once against the run that selects it from the first cycle.
+- **From reset stays from reset:** `run_boot.sh`, `run_boot_real.sh` and the throttle tiers.
+- **Snapshots are build output** under `tests/pc9821/build/`, never committed: they hold the loaded pack.
+
 ## Real-controller measurements
 
 The boot golden and the CPU's Dhrystone use a fixed-latency memory model, so an SDRAM controller change cannot move them. These
 two run the same programs on the real controller and a chip model with protocol and timing checks:
 
 ```
-bash tests/pc9821/run_boot_real.sh           # the boot tier (50 MHz clk_sys): CYCLES used=1706068
-python3 tools/testing/dhrystone_real.py              # Dhrystone at 90 MHz: 235211 cycles
+bash tests/pc9821/run_boot_real.sh           # the boot tier (50 MHz clk_sys): CYCLES used=1722180
+python3 tools/testing/dhrystone_real.py              # Dhrystone at 90 MHz: 235346 cycles
 ```
 
 Both are pinned: any other count fails. A controller change that moves one reports the new value with its attribution and updates

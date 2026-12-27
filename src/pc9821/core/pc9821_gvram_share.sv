@@ -1,6 +1,5 @@
-// GVRAM CPU-side port share: CPU plane-window access or the GDC draw-engine visit, one at a time.
-// GDC stores take the same GRCG/EGC tile path as CPU stores: NP2kai io/gdc_pset.c dispatch;
-// the ITF GVRAM test at BANK4@0xFA70F passes only because a GDC store is served by the GRCG TDW tile write.
+// Shares the GVRAM port between the CPU and the GDC draw engine. GDC stores take the CPU's GRCG/EGC path (NP2kai
+// io/gdc_pset.c); the ITF's GVRAM test at BANK4@0xFA70F needs it.
 `default_nettype none
 
 module pc9821_gvram_share (

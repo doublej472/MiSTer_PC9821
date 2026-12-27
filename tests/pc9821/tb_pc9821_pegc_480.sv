@@ -14,7 +14,7 @@ module tb_pc9821_pegc_480;
 
   // ==== DUT ====
   wire pixel_ce;
-  pc9821_dot_ce #(.SYS_FREQ(SYS_HZ)) dot_ce (.clk(clk), .reset(reset), .c31(1'b1), .ce(pixel_ce));
+  pc9821_dot_ce #(.SYS_CLOCK_HZ(SYS_HZ)) dot_ce (.clk(clk), .reset(reset), .c31(1'b1), .ce(pixel_ce));
 
   reg        io_wr = 1'b0, io_rd = 1'b0;
   reg  [7:0] io_addr = 8'h00, io_din = 8'h00;
@@ -71,7 +71,7 @@ module tb_pc9821_pegc_480;
       .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out)
   );
 
-  pc9821_gdc2 u_gdc2 (
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(SYS_HZ)) u_gdc2 (
       .clk_sys(clk), .rst_n_sys(!reset), .pixel_ce(pixel_ce),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(gdc2_io_dout),
       .frame_end(o_frame_end), .cfg_snap(o_cfg_snap), .cfg_pending(o_cfg_pending),
@@ -167,7 +167,7 @@ module tb_pc9821_pegc_480;
   reg         resetn = 1'b0;
 
   /* verilator lint_off PINCONNECTEMPTY */
-  sdram_sync_bridge #(.FREQ(SYS_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) backend (
+  sdram_sync_bridge #(.SYS_CLOCK_HZ(SYS_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) backend (
       .clk(clk), .resetn(resetn),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),
       .valid0(p0_valid), .ready0(p0_ready), .wr0(p0_write), .addr0(p0_addr[26:0]),

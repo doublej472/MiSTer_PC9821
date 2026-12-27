@@ -114,6 +114,46 @@ module tb_pc9821_pit_modeset_latch;
       errors = errors + 1;
     end
 
+    // P1 (#19): Mode 4 count reloaded during its 1-PIT-clock OUT=0 pulse must still return OUT high
+    // on the very next PIT tick (must not stay LOW for the entire new reload period).
+    begin : p1_mode4_reload
+      integer guard;
+      write_pit(2'd3, 8'h38); // ch0, LSB+MSB, Mode 4, binary
+      write_pit(2'd0, 8'h02);
+      write_pit(2'd0, 8'h00);
+      guard = 0;
+      while (out0 && guard < 2000) begin @(negedge clk); guard = guard + 1; end
+      if (out0) begin
+        $display("MISMATCH P1 setup: Mode 4 OUT0 never pulsed low");
+        errors = errors + 1;
+      end else begin
+        // Reload count = 0x0100 while OUT0 is LOW.
+        write_pit(2'd0, 8'h00);
+        write_pit(2'd0, 8'h01);
+        repeat (100) @(posedge clk); // ~5 PIT ticks (<< 256)
+        if (!out0) begin
+          $display("MISMATCH P1 Mode 4 OUT0 stuck LOW after reload during low pulse");
+          errors = errors + 1;
+        end
+      end
+    end
+
+    // P2 (#22): A second Read-Back Status command while the first latched status is still unread
+    // must preserve the first latched status (8254 datasheet / QEMU / MAME).
+    begin : p2_status_no_overwrite
+      reg [7:0] st;
+      write_pit(2'd3, 8'h30); // ch0 Mode 0, null_count == 1
+      write_pit(2'd3, 8'hE2); // latch ch0 status (null_count == 1)
+      write_pit(2'd0, 8'h10);
+      write_pit(2'd0, 8'h00); // load count -> null_count == 0 now
+      write_pit(2'd3, 8'hE2); // second status latch while first is unread
+      read_pit(2'd0, st);
+      if (!st[6]) begin
+        $display("MISMATCH P2 second read-back status overwrote unread status (got %02x, want bit6=1)", st);
+        errors = errors + 1;
+      end
+    end
+
     // ==== VERDICT ====
     if (errors == 0) begin
       $display("TB_PC9821_PIT_MODESET_LATCH: PASS");

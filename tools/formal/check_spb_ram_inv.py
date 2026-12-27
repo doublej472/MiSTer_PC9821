@@ -61,14 +61,14 @@ PROP = r"""
 
 PLANTS = [
     # 1: the victim choice protecting only a fill whose response is owed (review finding 26)
-    ("                              !((f_on || (bstate == B_RD)) && (f_ent == ai[2:0])))) begin",
+    ("                        !((f_on || (bstate == B_RD)) && (f_ent == ai[2:0])))) begin",
      "                              !(f_on && (f_ent == ai[2:0])))) begin"),
     # 1: a fill's word taken from the wrong entry
-    ("    wire [15:0] go_word = (go_idx == ZE) ? 16'd0 : e_tag[go_idx];",
-     "    wire [15:0] go_word = (go_idx == ZE) ? 16'd0 : e_tag[wb_idx];"),
+    ("  wire [15:0] go_word = (go_idx == ZE) ? 16'd0 : e_tag[go_idx];",
+     "  wire [15:0] go_word = (go_idx == ZE) ? 16'd0 : e_tag[wb_idx];"),
     # 2: the owed byte held while a read strobe is high
-    ("            wt_v <= w_set || (wt_v && f_resp);",
-     "            wt_v <= w_set || (wt_v && (f_resp || ram_oe));"),
+    ("      wt_v <= w_set || (wt_v && f_resp);",
+     "      wt_v <= w_set || (wt_v && (f_resp || ram_oe));"),
     # 2: the glue's quiet time one enable short
     ("      mem_hold <= 2'd2;", "      mem_hold <= 2'd1;"),
 ]

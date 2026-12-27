@@ -53,7 +53,7 @@ module tb_pc9821_pcm86_equiv;
   localparam [31:0] BUF_BASE = 32'h0214_0000;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #6.25 clk = ~clk;
 
   reg         reset = 1;
   reg  [15:0] io_addr = 16'hFFFF;
@@ -223,7 +223,7 @@ module tb_pc9821_pcm86_equiv;
   end
 
   initial begin
-    #(10 * (CLOCKS + 100000));
+    #(12.5 * (CLOCKS + 100000));
     $fatal(1, "TB_PC9821_PCM86_EQUIV: TIMEOUT");
   end
 endmodule

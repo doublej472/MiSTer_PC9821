@@ -25,7 +25,7 @@ module tb_pc9821_mpu_seq;
   wire        irq;
   /* verilator lint_on UNUSEDSIGNAL */
 
-  pc9821_mpu #(.SYS_CLOCK_HZ(SYS_HZ)) dut (
+  pc9821_mpu #(.SYS_CLOCK_HZ(SYS_HZ)) /* time-scaled instance */ dut (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr), .wr(wr), .rd(rd),
       .din(din), .dout(dout), .uart_tx(uart_tx), .irq(irq));
 

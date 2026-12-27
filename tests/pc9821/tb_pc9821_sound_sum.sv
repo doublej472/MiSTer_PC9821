@@ -53,7 +53,6 @@ module tb_pc9821_sound_sum;
   wire        dr_en_sum = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.en_sum;
   wire [5:0]  dr_cur_ch = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.cur_ch;
   wire [5:0]  dr_en_ch  = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.en_ch;
-  wire [2:0]  dr_gain   = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.gain_shift;
   wire signed [15:0] dr_pcm_in = dut.u_opna.u_jt08.u_jt12.gen_adpcm.u_adpcm_a.u_acc_left.pcm_in;
 
   integer model_acc, model_raw, model_expected, model_started;
@@ -74,13 +73,13 @@ module tb_pc9821_sound_sum;
     end
   endfunction
 
-  wire signed [15:0] dr_term = dr_en_sum ? (dr_pcm_in >>> dr_gain) : 16'sd0;
+  wire signed [15:0] dr_term = dr_en_sum ? dr_pcm_in : 16'sd0;
   always @(posedge clk) begin
     if (model_started) begin
       if (presum !== model_expected) clip_events = clip_events + 1;
       if (drumacc !== model_acc)     wrap_events = wrap_events + 1;
     end
-    if (dr_cen && !$isunknown({dr_match, dr_en_sum, dr_cur_ch, dr_en_ch, dr_gain})) begin
+    if (dr_cen && !$isunknown({dr_match, dr_en_sum, dr_cur_ch, dr_en_ch})) begin
       if (dr_en_ch[0] && dr_cur_ch[0]) begin
         model_expected = model_acc;
         model_started  = 1;

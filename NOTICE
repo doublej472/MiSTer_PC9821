@@ -67,8 +67,6 @@ This project is built on, and redistributes, work by others:
    Derived from it, under the same GPL terms:
    - src/pc9821/video/pc9821_video_cleaner.sv: reduced from sys/video_cleaner.sv,
      Copyright (c) 2018 Sorgelig, "GPL Licensed".
-   - tests/pc9821/tb_pc9821_shadowmask.sv (simulation only): embeds an earlier
-     revision of sys/shadowmask.sv (Sorgelig) as a test oracle.
 
 --------------------------------------------------------------------------------
 3. YM2608 / SSG sound - src/opna/jt12/, src/opna/jt49/, src/opna/jtopna.v

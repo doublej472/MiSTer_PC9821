@@ -158,6 +158,7 @@ module tb_pc9821_dmac_engine;
   task automatic prog_ch0(input [15:0] a, input [15:0] c, input [7:0] m);
     begin
       reg_wr(5'd13, 8'h00);
+      reg_wr(5'd8, 8'h40);   // the BIOS's DMA command, active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`)
       // NP2kai dmac_o1b (0x1B) leaves the byte flip-flop (dmac.lh) alone.
       reg_wr(5'd12, 8'h00);
       reg_wr(5'd11, m);
@@ -176,6 +177,7 @@ module tb_pc9821_dmac_engine;
     repeat (8) @(negedge clk);
     reset = 0;
     repeat (4) @(negedge clk);
+    reg_wr(5'd8, 8'h40);   // the BIOS's DMA command, active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`)
 
     for (i = 0; i < 256; i = i + 1) mem[i] = 8'h00;
     mem[0] = 8'h11; mem[1] = 8'h22; mem[2] = 8'h33; mem[3] = 8'h44;
@@ -373,6 +375,7 @@ module tb_pc9821_dmac_engine;
       // Channel 2, as the capture's rows run it, with channel 0 left in the opposite class.
       for (m = 0; m < 2; m = m + 1) begin
         reg_wr(5'd13, 8'h00);
+        reg_wr(5'd8, 8'h40);
         reg_wr(5'd12, 8'h00);
         reg_wr(5'd11, 8'h06);
         reg_wr(5'd4, 8'hFE); reg_wr(5'd4, 8'hFF);

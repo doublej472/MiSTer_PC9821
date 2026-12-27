@@ -22,7 +22,7 @@ outputs are clk_audio registers loaded from free inputs. k-induction from the po
       RESET_MIN clk_sys clocks (the core's machine reset, reset_sync_r[2] in z486_mister.sv, is at
       least three; --reset-min N proves it for N); a one-clock reset is a recorded counterexample.
 
-CLK_SYS_HZ is 2 in the proof (the display hold's count, LCD_HOLD = 2 * CLK_SYS_HZ, which no
+SYS_CLOCK_HZ is 2 in the proof (the display hold's count, LCD_HOLD = 2 * SYS_CLOCK_HZ, which no
 property reads; it only shortens the counter).
 
   python3 tools/formal/check_cdc_mt32pi_link.py [--selftest] [--reset-min N] [--gap N]
@@ -192,7 +192,7 @@ module fv_top;
   // the machine reset: a clk_sys register (its length is assumed in the link's copy)
   reg reset = 1'b0;
   always @(posedge clk_sys) reset <= reset_in;
-  pc9821_mt32pi_link #(.CLK_SYS_HZ(2)) dut (
+  pc9821_mt32pi_link #(.SYS_CLOCK_HZ(2)) dut (
     .clk_sys(clk_sys), .clk_audio(clk_audio), .clk_vid(clk_vid), .vid_ce(vid_ce), .vid_vs(vid_vs),
     .vid_de(vid_de), .rgb_in(rgb_in), .rgb_out(), .osd_info(osd_info), .info_req(), .info(),
     .reset(reset), .osd_off(osd_off), .osd_fluidsynth(osd_fluidsynth), .osd_rom(osd_rom),

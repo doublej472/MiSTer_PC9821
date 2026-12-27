@@ -20,33 +20,33 @@ module cdc_vector_handshake_continuous #(
     input wire [DATA_WIDTH-1:0] data_in,
     output logic [DATA_WIDTH-1:0] data_out = 0
 );
-    logic [DATA_WIDTH-1:0] data_hold_clk_in = 0;
-    logic new_value_clk_in = 0;
-    logic new_value_clk_out;
-    logic ack_clk_in;
+  logic [DATA_WIDTH-1:0] data_hold_clk_in = 0;
+  logic new_value_clk_in = 0;
+  logic new_value_clk_out;
+  logic ack_clk_in;
 
-    always_ff @(posedge clk_in)
-        if (ack_clk_in)
-            new_value_clk_in <= 0;
-        else if (!new_value_clk_in) begin
-            new_value_clk_in <= 1;
-            data_hold_clk_in <= data_in;
-        end
+  always_ff @(posedge clk_in)
+    if (ack_clk_in)
+      new_value_clk_in <= 0;
+    else if (!new_value_clk_in) begin
+      new_value_clk_in <= 1;
+      data_hold_clk_in <= data_in;
+    end
 
-    synchronizer #(.DATA_WIDTH(1)) new_value_sync (
-        .clk(clk_out),
-        .in(new_value_clk_in),
-        .out(new_value_clk_out)
-    );
+  synchronizer #(.DATA_WIDTH(1)) new_value_sync (
+      .clk(clk_out),
+      .in(new_value_clk_in),
+      .out(new_value_clk_out)
+  );
 
-    synchronizer #(.DATA_WIDTH(1)) ack_sync (
-        .clk(clk_in),
-        .in(new_value_clk_out),
-        .out(ack_clk_in)
-    );
+  synchronizer #(.DATA_WIDTH(1)) ack_sync (
+      .clk(clk_in),
+      .in(new_value_clk_out),
+      .out(ack_clk_in)
+  );
 
-    always_ff @(posedge clk_out)
-        if (new_value_clk_out)
-            data_out <= data_hold_clk_in;
+  always_ff @(posedge clk_out)
+    if (new_value_clk_out)
+      data_out <= data_hold_clk_in;
 endmodule
 `default_nettype wire

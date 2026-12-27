@@ -75,10 +75,10 @@
 @inst esc_db_fld80   op=DB/5 modrm=mem -> ms_x87_m80
 @inst esc_db_fstp80  op=DB/7 modrm=mem -> ms_x87_stp80
 
-; DB /1, /4 and /6 have no memory form (Intel486 PRM, floating-point
-; instruction encoding table) but are ESC instructions: #NM with CR0.EM or
-; TS set (PRM 9.9.7), otherwise no operand access and no state change.
-@inst esc_db_rsv_mem op=DB/1,DB/4,DB/6 modrm=mem
+; D9 /1, DB /1, /4 and /6, DD /1 and /5 and DF /1 have no memory form (Intel486
+; PRM, floating-point instruction encoding table) but are ESC instructions: #NM
+; with CR0.EM or TS set (PRM 9.9.7), otherwise no operand access and no state change.
+@inst esc_db_rsv_mem op=D9/1,DB/1,DB/4,DB/6,DD/1,DD/5,DF/1 modrm=mem
     [X87] SYS_OP(SYS_WAIT_FPU)
 
 @inst esc_dc_mem     op=DC/0..7 modrm=mem -> ms_x87_m64
@@ -112,14 +112,14 @@
 ms_x87_m64:
     [X87] SYS_OP(SYS_WAIT_FPU)
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.32([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.32([EA], SEC_TMPA_STEP)
     T1 := MOV.32([TMPA])
     [X87, EOM] X87_DISPATCH(T0, T1, X87_CMD)
 
 ms_x87_m80:
     [X87] SYS_OP(SYS_WAIT_FPU)
     TMPA := EA_CALC.ASZ()
-    T0 := MOV.32([TMPA], SEC_TMPA_STEP)
+    T0 := MOV.32([EA], SEC_TMPA_STEP)
     T1 := MOV.32([TMPA], SEC_TMPA_STEP)
     T2 := MOV.16([TMPA])
     [X87, EOM] X87_DISPATCH(T0, T1, X87_CMD)
@@ -156,7 +156,7 @@ ms_x87_st64:
     TMPA := ADD.ASZ(TMPA, #7)
     PROBE_W.8([TMPA])
     TMPA := EA_CALC.ASZ()
-    [TMPA] := MOV.32(T1, SEC_TMPA_STEP)
+    [EA] := MOV.32(T1, SEC_TMPA_STEP)
     [EOM] [TMPA] := MOV.32(T2)
 
 ms_x87_stp64:
@@ -165,7 +165,7 @@ ms_x87_stp64:
     TMPA := ADD.ASZ(TMPA, #7)
     PROBE_W.8([TMPA])
     TMPA := EA_CALC.ASZ()
-    [TMPA] := MOV.32(T1, SEC_TMPA_STEP)
+    [EA] := MOV.32(T1, SEC_TMPA_STEP)
     [TMPA] := MOV.32(T2)
     [X87, EOM] X87_DISPATCH(X87_COMMIT_POP)
 
@@ -175,7 +175,7 @@ ms_x87_stp80:
     TMPA := ADD.ASZ(TMPA, #9)
     PROBE_W.8([TMPA])
     TMPA := EA_CALC.ASZ()
-    [TMPA] := MOV.32(T1, SEC_TMPA_STEP)
+    [EA] := MOV.32(T1, SEC_TMPA_STEP)
     [TMPA] := MOV.32(T2, SEC_TMPA_STEP)
     [TMPA] := MOV.16(T3)
     [X87, EOM] X87_DISPATCH(X87_COMMIT_POP)

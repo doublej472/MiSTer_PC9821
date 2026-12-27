@@ -41,7 +41,7 @@ module tb_pc9821_gdc2_figure_xe10;
   wire        gdc_mem_resp;
 
   // ==== DUT ====
-  pc9821_gdc2 dut_gdc2 (
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(50_000_000)) dut_gdc2 (
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),

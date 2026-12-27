@@ -1,7 +1,7 @@
 `default_nettype none
 
 module pc9821_gvram_arb #(
-    parameter integer SYS_CLOCK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input wire clk,
     input wire reset,
@@ -41,7 +41,9 @@ module pc9821_gvram_arb #(
     input  wire [15:0] grcg_cl_cap_addr,
     input  wire [3:0]  grcg_cl_cap_wbe,
     input  wire [31:0] grcg_cl_cap_wdata,
+    /* verilator lint_off UNUSEDSIGNAL */
     input  wire [63:0] grcg_cl_cap_wdata2,
+    /* verilator lint_on UNUSEDSIGNAL */
     input  wire [3:0]  grcg_cl_cap_be,
     input  wire        grcg_cl_hold_valid,
     input  wire        grcg_cl_hold_write,
@@ -49,7 +51,9 @@ module pc9821_gvram_arb #(
     input  wire [15:0] grcg_cl_hold_addr,
     input  wire [3:0]  grcg_cl_hold_wbe,
     input  wire [31:0] grcg_cl_hold_wdata,
+    /* verilator lint_off UNUSEDSIGNAL */
     input  wire [63:0] grcg_cl_hold_wdata2,
+    /* verilator lint_on UNUSEDSIGNAL */
     input  wire [3:0]  grcg_cl_hold_be,
     input  wire        grcg_cl_hold_rmw,
     input  wire [3:0]  grcg_cl_hold_datum0,
@@ -73,7 +77,9 @@ module pc9821_gvram_arb #(
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire [3:0]  egc_cl_wbe,
     input  wire        egc_cl_burst,
+    /* verilator lint_off UNUSEDSIGNAL */
     input  wire [63:0] egc_cl_wdata2,
+    /* verilator lint_on UNUSEDSIGNAL */
     output wire        egc_cl_ready,
     input  wire [31:0] egc_cpu_dout,
     input  wire        egc_cpu_ready,
@@ -117,8 +123,10 @@ module pc9821_gvram_arb #(
   wire        grcg_cl_burst  = grcg_cl_cap ? grcg_cl_cap_burst  : grcg_cl_hold_burst;
   wire [15:0] grcg_cl_addr   = grcg_cl_cap ? grcg_cl_cap_addr   : grcg_cl_hold_addr;
   wire  [3:0] grcg_cl_wbe    = grcg_cl_cap ? grcg_cl_cap_wbe    : grcg_cl_hold_wbe;
+  /* verilator lint_off UNUSEDSIGNAL */
   wire [31:0] grcg_cl_wdata  = grcg_cl_cap ? grcg_cl_cap_wdata  : grcg_cl_hold_wdata;
   wire [31:0] grcg_cl_wdata2_hi = grcg_cl_cap ? grcg_cl_cap_wdata2[63:32] : grcg_cl_hold_wdata2[63:32];
+  /* verilator lint_on UNUSEDSIGNAL */
   wire  [3:0] grcg_cl_be     = grcg_cl_cap ? grcg_cl_cap_be     : grcg_cl_hold_be;
   wire        grcg_cl_rmw    = grcg_cl_cap ? grcg_cl_cap_rmw    : grcg_cl_hold_rmw;
 
@@ -129,7 +137,7 @@ module pc9821_gvram_arb #(
                    C_RESP2 = 4'd4,
                    C_MWAIT = 4'd5;
 
-  // Dispatch order EGC, GRCG, plain is NP2kai's; a GVRAM read is the GRCG's only in tile-compare mode (0x80), a 0xC0 read is plain: NP2kai vacctbl.
+  // EGC, then GRCG, then plain. The GRCG takes a read only in tile-compare mode, 0x80 (NP2kai vacctbl).
   reg  [2:0]  gstate;
   reg         m_mode;
   reg  [3:0]  cs;
@@ -168,9 +176,7 @@ module pc9821_gvram_arb #(
   assign cc_wbe   = cc_owns_plain ? c_cl_wbe :
                     cc_owns_grcg  ? grcg_cl_wbe : egc_cl_wbe;
   wire        cc_burst;
-  wire [31:0] cc_wdata2_hi;
   assign cc_burst     = (cc_owns_egc && egc_cl_burst) || (cc_owns_grcg && grcg_cl_burst);
-  assign cc_wdata2_hi = cc_owns_grcg ? grcg_cl_wdata2_hi : egc_cl_wdata2[63:32];
 
   wire cc_plain_ready = cc_owns_plain && cc_ready;
   wire cc_grcg_ready  = cc_owns_grcg  && cc_ready;
@@ -201,12 +207,17 @@ module pc9821_gvram_arb #(
   wire  [3:0] cpu_din_datum0 = cpu_din_z;
   wire  [3:0] cpu_din_datmid = ~cpu_din_z & ~cpu_din_f;
 
-  // GVRAM per-access timing from the Xe10 captures (docs/probes GFX2/GFXB/XE10X RDLAT/MISAL): docs/dev/gvram-timing.md.
+  // docs/dev/gvram-timing.md (docs/probes GFX2, GFXB, XE10X RDLAT and MISAL).
   localparam [15:0] GVRAM_RD_HOLD = 16'((SYS_CLOCK_HZ * 64'd478 + 64'd500_000_000) / 64'd1_000_000_000);
   localparam [15:0] GVRAM_WR_HOLD = 16'((SYS_CLOCK_HZ * 64'd142 + 64'd500_000_000) / 64'd1_000_000_000);
   localparam [15:0] GVRAM_GR_HOLD = 16'((SYS_CLOCK_HZ * 64'd104 + 64'd500_000_000) / 64'd1_000_000_000);
 
-  // Xe10 timing table, store/read shapes and the core CPU share: docs/dev/gvram-timing.md.
+  // Line reads, one period per line: docs/dev/gvram-timing.md#line-reads-code-fetched-from-the-planes.
+  localparam [15:0] GVRAM_LINE_HOLD = 16'(4 * GVRAM_RD_HOLD);
+  localparam integer XE10_CODE_LINE_NS = 2910;
+  localparam [15:0] XE10_LINE_HOLD = 16'((SYS_CLOCK_HZ * 64'(XE10_CODE_LINE_NS) + 64'd500_000_000) / 64'd1_000_000_000);
+
+  // docs/dev/gvram-timing.md
   localparam integer XE10_MEM_CPU_CYC = 8;
   localparam integer XE10_RD_PORT_PLAIN = 2;
   localparam integer XE10_RD_PORT_TCR   = 3;
@@ -233,10 +244,14 @@ module pc9821_gvram_arb #(
                                     : ((GVRAM_WR_HOLD > GVRAM_GR_HOLD) ? GVRAM_WR_HOLD : GVRAM_GR_HOLD);
   localparam [15:0] HOLD_XE10_MAX = 16'((64'(SYS_CLOCK_HZ) * 64'(XE10_GV_MAX_NS_X10) + 64'd5_000_000_000) /
                                          64'd10_000_000_000);
-  localparam [15:0] HOLD_MAX = (HOLD_FAST_MAX > HOLD_XE10_MAX) ? HOLD_FAST_MAX : HOLD_XE10_MAX;
+  localparam [15:0] HOLD_RD_MAX = (HOLD_FAST_MAX > HOLD_XE10_MAX) ? HOLD_FAST_MAX : HOLD_XE10_MAX;
+  localparam [15:0] HOLD_LINE_MAX = (GVRAM_LINE_HOLD > XE10_LINE_HOLD) ? GVRAM_LINE_HOLD : XE10_LINE_HOLD;
+  localparam [15:0] HOLD_MAX = (HOLD_RD_MAX > HOLD_LINE_MAX) ? HOLD_RD_MAX : HOLD_LINE_MAX;
   localparam integer HOLD_BITS = ($clog2(HOLD_MAX + 1) < 1) ? 1 : $clog2(HOLD_MAX + 1);
 
   wire [2:0] gv_sel = {mode_q, 1'b0} + {2'b00, gfx_scan_q};
+  reg  [2:0] gv_sel_q;
+  always @(posedge clk) gv_sel_q <= gv_sel;
   wire [10*HOLD_BITS-1:0] gv_ld;
   genvar gc;
   generate
@@ -251,8 +266,7 @@ module pc9821_gvram_arb #(
         localparam [63:0] C = (64'(SYS_CLOCK_HZ) * {48'd0, XE10_NS_X10[16 * (BASE + ge) +: 16]} + 64'd5_000_000_000) / 64'd10_000_000_000;
         assign e[16 * ge +: 16] = 16'((C > SUB) ? (C - SUB) : 64'd0);
       end
-      reg [HOLD_BITS-1:0] ld;
-      always @(posedge clk) ld <= HOLD_BITS'(e[16 * gv_sel +: 16]);
+      wire [HOLD_BITS-1:0] ld = HOLD_BITS'(e[16 * gv_sel_q +: 16]);
       assign gv_ld[HOLD_BITS * gc +: HOLD_BITS] = ld;
     end
   endgenerate
@@ -267,9 +281,13 @@ module pc9821_gvram_arb #(
   wire [HOLD_BITS-1:0] acc_ld_x = gv_ld[HOLD_BITS * {28'd0, acc_idx} +: HOLD_BITS];
   wire [HOLD_BITS-1:0] acc_ld_f = (acc_hold_fast == 16'd0) ? {HOLD_BITS{1'b0}}
                                                            : HOLD_BITS'(acc_hold_fast - 16'd1);
-  wire [HOLD_BITS-1:0] acc_ld   = timing_xe10_q ? acc_ld_x : acc_ld_f;
+  // A line's period is armed by its first byte; its other fifteen bytes run inside it.
+  wire        line_acc   = cc_owns_plain && c_line_mode;
+  wire        line_inner = line_acc && (c_line_n != 5'd0);
+  wire [HOLD_BITS-1:0] line_ld  = HOLD_BITS'((timing_xe10_q ? XE10_LINE_HOLD : GVRAM_LINE_HOLD) - 16'd1);
+  wire [HOLD_BITS-1:0] acc_ld   = line_acc ? line_ld : timing_xe10_q ? acc_ld_x : acc_ld_f;
   reg         gr_arm_pend;
-  wire        acc_arm   = cc_owns_plain ? 1'b1 :
+  wire        acc_arm   = cc_owns_plain ? !line_inner :
                           cc_owns_grcg  ? (cc_write ? (grcg_cl_cap || gr_arm_pend) : 1'b1) : 1'b0;
   reg  [HOLD_BITS-1:0] hold_left;
   wire        hold_busy = (hold_left != {HOLD_BITS{1'b0}});
@@ -279,7 +297,7 @@ module pc9821_gvram_arb #(
   wire        gr_same_store = timing_xe10_q && cc_owns_grcg && cc_write &&
                               !grcg_cl_cap && !gr_arm_pend;
   wire        accept_ok = (gstate == G_IDLE) && !m_mode &&
-                          (cc_owns_egc || !hold_busy || gr_same_store);
+                          (cc_owns_egc || !hold_busy || gr_same_store || line_inner);
 
   always @(posedge clk) begin
     if (reset) begin
@@ -309,7 +327,6 @@ module pc9821_gvram_arb #(
   wire        c_many       = (cs == C_MWAIT);
   wire        cc_lane_many = (cc_owns_plain && c_many && !c_line_mode) ||
                              (cc_owns_grcg && grcg_cl_write && !grcg_cl_burst);
-  wire [3:0]  cc_lane_be   = cc_owns_grcg ? grcg_cl_be : c_be;
   wire [1:0]  cc_byte_lane = c_plane;
 
   always @(posedge clk) begin
@@ -392,9 +409,7 @@ module pc9821_gvram_arb #(
     end
   end
 
-  reg        m_write;
   reg  [2:0] m_lane;
-  reg [15:2] m_base;
 
   localparam [2:0] G_IDLE = 3'd0,
                    G_RDC  = 3'd1,
@@ -405,22 +420,16 @@ module pc9821_gvram_arb #(
   reg [31:0] b_rdata;
   reg        b_done_r;
   reg [15:0] b_addr_q;
-  reg [31:0] b_w2_hi_q;
-  reg [15:0] rb_word;
   reg  [2:0] rb_left_n;
+  wire [15:0] b_addr_inc = {b_addr_q[15], (b_addr_q[14:0] + 15'd1)};
 
-  wire        ef_wr   = m_mode ? m_write : (cc_owns_plain ? c_write_q : cc_write);
-
-  reg  [3:0]  m_lane_be;
-  reg [31:0]  m_tile;
-  wire [31:0] w_tile    = m_mode ? m_tile    : grcg_cl_tile;
+  wire        ef_wr   = cc_owns_plain ? c_write_q : cc_write;
 
   wire [3:0]  lane_datum0_hold = grcg_cl_hold_datum0;
   wire        lane_rmw_hold = ef_wr && cc_owns_grcg && grcg_cl_hold_rmw;
   wire        lane_rmw_cap  = ef_wr && cc_owns_grcg && grcg_cl_cap_rmw;
   wire [3:0]  lane_skip_hold  = lane_rmw_hold ? lane_datum0_hold : 4'd0;
-  wire [3:0]  lane_live_hold  = (m_mode ? m_lane_be :
-                                (cc_owns_grcg ? grcg_cl_hold_be : c_be)) & ~lane_skip_hold;
+  wire [3:0]  lane_live_hold  = (cc_owns_grcg ? grcg_cl_hold_be : c_be) & ~lane_skip_hold;
   wire [3:0]  lane_live_cap   = cpu_be & ~(lane_rmw_cap ? cpu_din_datum0 : 4'd0);
   wire        cap_arm         = grcg_cl_cap && !m_mode;
 `ifdef VERILATOR
@@ -435,7 +444,7 @@ module pc9821_gvram_arb #(
   wire [2:0]  w_first_hold = first_live(lane_live_hold);
   wire [2:0]  w_lane_hold  = m_mode ? m_lane : w_first_hold;
   wire [2:0]  w_lane = cap_arm ? w_first_cap : w_lane_hold;
-  wire [15:2] w_base = m_mode ? m_base : cc_addr[15:2];
+  wire [15:2] w_base = cc_addr[15:2];
 
   function automatic [2:0] first_live(input [3:0] l);
     integer fi;
@@ -531,6 +540,50 @@ module pc9821_gvram_arb #(
       grcg_cl_wdata_d <= grcg_cl_wdata;
     end
   end
+
+  reg        chk_m_mode_d, chk_w_write_d;
+  reg [15:2] chk_w_base_d;
+  reg  [3:0] chk_w_be_d;
+  reg [31:0] chk_w_tile_d, chk_w2_hi_d;
+  always @(posedge clk) begin
+    if (reset) begin
+      chk_m_mode_d  <= 1'b0;
+      chk_w_write_d <= 1'b0;
+      chk_w_base_d  <= 14'd0;
+      chk_w_be_d    <= 4'd0;
+      chk_w_tile_d  <= 32'd0;
+      chk_w2_hi_d   <= 32'd0;
+    end else begin
+      if (m_mode && chk_m_mode_d) begin
+        if (ef_wr !== chk_w_write_d)
+          $error("pc9821_gvram_arb: ef_wr moved mid-walk");
+        if (w_base !== chk_w_base_d)
+          $error("pc9821_gvram_arb: w_base moved mid-walk");
+        if ((cc_owns_grcg ? grcg_cl_hold_be : c_be) !== chk_w_be_d)
+          $error("pc9821_gvram_arb: walk byte-enables moved mid-walk");
+        if (cc_owns_grcg && (grcg_cl_tile !== chk_w_tile_d))
+          $error("pc9821_gvram_arb: grcg_cl_tile moved mid-walk");
+      end
+      if (gstate == G_IDLE && cc_valid && accept_ok && !cc_lane_many && burst_fits) begin
+        chk_w2_hi_d <= cc_owns_grcg ? grcg_cl_wdata2_hi : egc_cl_wdata2[63:32];
+        if (cc_owns_egc && (egc_cl_wdata !== egc_cl_wdata2[31:0]))
+          $error("pc9821_gvram_arb: EGC write burst beat 0 egc_cl_wdata != egc_cl_wdata2[31:0]");
+        if (cc_owns_grcg && ((grcg_cl_cap ? grcg_cl_cap_wdata2[31:0] : grcg_cl_hold_wdata2[31:0]) !== grcg_cl_tile))
+          $error("pc9821_gvram_arb: GRCG write burst beat 0 wdata2[31:0] != grcg_cl_tile");
+      end
+      if (gstate == G_W2B && ((cc_owns_grcg ? grcg_cl_tile : egc_cl_wdata2[63:32]) !== chk_w2_hi_d))
+        $error("pc9821_gvram_arb: G_W2B beat-1 write data moved or disagrees with wdata2[63:32]");
+      if (gstate == G_RBC && (rb_left_n != 3'd1) && (b_addr_q[1:0] == 2'b11))
+        $error("pc9821_gvram_arb: G_RBC increment crossed dword boundary (b_addr_q=%04x)", b_addr_q);
+      chk_m_mode_d  <= m_mode || walk_first;
+      if (walk_first) begin
+        chk_w_write_d <= ef_wr;
+        chk_w_base_d  <= cc_addr[15:2];
+        chk_w_be_d    <= cc_owns_grcg ? (cap_arm ? grcg_cl_cap_be : grcg_cl_hold_be) : c_be;
+        chk_w_tile_d  <= grcg_cl_tile;
+      end
+    end
+  end
 `endif
 
   assign dbg_walk_start = walk_first;
@@ -548,23 +601,19 @@ module pc9821_gvram_arb #(
       wire [15:0] a_addr   = CAP ? {grcg_cl_cap_addr[15:2], PH, 1'b0} : grcg_cl_hold_addr;
       wire  [3:0] a_wbe    = CAP ? grcg_cl_cap_wbe    : grcg_cl_hold_wbe;
       wire [31:0] a_wdata  = CAP ? (BURST ? 32'hFFFF_FFFF : cpu_din) : grcg_cl_hold_wdata;
-      wire [31:0] a_wdata2 = CAP ? grcg_cl_cap_wdata2[31:0] : grcg_cl_hold_wdata2[31:0];
       wire        a_rmw    = CAP ? grcg_cl_cap_rmw    : grcg_cl_hold_rmw;
       wire        x_valid  = cc_owns_plain ? c_cl_valid : cc_owns_grcg ? a_valid  : egc_cl_valid;
       wire        x_write  = cc_owns_plain ? cpu_write  : cc_owns_grcg ? a_write  : egc_cl_write;
       wire [15:0] x_addr   = cc_owns_plain ? c_cl_addr  : cc_owns_grcg ? a_addr   : egc_cl_addr;
-      wire [31:0] x_wdata  = cc_owns_plain ? c_cl_wdata : cc_owns_grcg ? a_wdata  : egc_cl_wdata;
       wire  [3:0] x_wbe    = cc_owns_plain ? c_cl_wbe   : cc_owns_grcg ? a_wbe    : egc_cl_wbe;
       wire        x_burst  = (cc_owns_egc && egc_cl_burst) || (cc_owns_grcg && a_burst);
-      wire [31:0] x_wdata2 = cc_owns_grcg ? a_wdata2 : egc_cl_wdata2[31:0];
       wire        x_lane_many = (cc_owns_plain && c_many && !c_line_mode) ||
                                 (cc_owns_grcg && a_write && !a_burst);
-      wire        x_ef_wr      = m_mode ? m_write : (cc_owns_plain ? c_write_q : x_write);
+      wire        x_ef_wr      = cc_owns_plain ? c_write_q : x_write;
       wire        x_cap_arm    = CAP && !m_mode;
-      wire        xg_ef_wr    = m_mode ? m_write : a_write;
-      wire        xg_rmw_hold = xg_ef_wr && grcg_cl_hold_rmw;
-      wire        xg_rmw_cap  = xg_ef_wr && grcg_cl_cap_rmw;
-      wire  [3:0] xg_live_hold = (m_mode ? m_lane_be : grcg_cl_hold_be) &
+      wire        xg_rmw_hold = a_write && grcg_cl_hold_rmw;
+      wire        xg_rmw_cap  = a_write && grcg_cl_cap_rmw;
+      wire  [3:0] xg_live_hold = grcg_cl_hold_be &
                                  ~(xg_rmw_hold ? lane_datum0_hold : 4'd0);
       wire  [3:0] xg_live_cap  = cpu_be & ~(xg_rmw_cap ? cpu_din_datum0 : 4'd0);
       /* verilator lint_off UNUSEDSIGNAL */
@@ -590,33 +639,18 @@ module pc9821_gvram_arb #(
                                     (x_cap_arm ? (|cpu_be) : (|c_be));
       wire  [1:0] xg_lane      = x_cap_arm ? xg_first_cap[1:0] : xg_lane_hold;
       wire  [1:0] x_lane       = cc_owns_grcg ? xg_lane : x_lane_nog;
-      wire [15:2] x_base       = m_mode ? m_base : x_addr[15:2];
+      wire [15:2] x_base       = x_addr[15:2];
       wire        x_walk_first = cc_owns_grcg ? xg_walk_first : x_walk_first_ng;
       wire        x_walk_act   = m_mode || x_walk_first;
       wire        x_walk_gr    = x_walk_act && cc_owns_grcg;
-      wire  [7:0] x_ef_byte_nog = x_wdata[{x_lane_nog, 3'b000} +: 8];
+      wire  [7:0] x_ef_byte_nog = c_cl_wdata[{x_lane_nog, 3'b000} +: 8];
       wire [15:0] x_ef_addr = {x_base, x_walk_act ? x_lane[1:0] : x_addr[1:0]};
       wire  [3:0] x_ef_wbe  = x_walk_gr ? x_wbe :
                               !x_walk_act ? x_wbe :
                               (4'h1 << cc_byte_lane);
-      wire [31:0] x_ef_data = x_walk_gr ? w_tile :
-                              !x_walk_act ? x_wdata :
-                              {4{x_ef_byte_nog}};
       wire [31:0] x_gr_emask = { {8{x_wbe[3]}}, {8{x_wbe[2]}}, {8{x_wbe[1]}}, {8{x_wbe[0]}} };
-      wire  [7:0] x_gr_d_m   = x_wdata[{m_lane[1:0], 3'b000} +: 8];
+      wire  [7:0] x_gr_d_m   = a_wdata[{m_lane[1:0], 3'b000} +: 8];
       wire [31:0] x_gr_mask  = a_rmw ? (x_gr_emask & {4{x_gr_d_m}}) : x_gr_emask;
-      /* verilator lint_off UNUSEDSIGNAL */
-      wire  [7:0] x_gr_d_old = x_wdata[{x_lane[1:0], 3'b000} +: 8];
-      wire  [7:0] x_ef_byte_old = x_wdata[{x_lane[1:0], 3'b000} +: 8];
-      /* verilator lint_on UNUSEDSIGNAL */
-`ifdef VERILATOR
-      always @(posedge clk) begin
-        if (!reset && gstate == G_RMWC && x_gr_d_m != x_gr_d_old)
-          $error("pc9821_gvram_arb: pq[%0d] G_RMWC merge byte differs from the earlier lane form", pk);
-        if (!reset && x_walk_act && !cc_owns_grcg && x_ef_byte_nog != x_ef_byte_old)
-          $error("pc9821_gvram_arb: pq[%0d] replicated byte differs from the earlier lane form", pk);
-      end
-`endif
       wire        x_gr_merge = cc_owns_grcg && xg_merge;
       wire x_rd_burst   = x_burst && !x_write && !m_mode;
       wire x_burst_fits = x_burst && x_write && !m_mode;
@@ -635,7 +669,8 @@ module pc9821_gvram_arb #(
         case (gstate)
           G_IDLE: begin
             p_addr = x_ef_addr;
-            p_din  = (x_burst_fits && !x_lane_many) ? x_wdata2 : x_ef_data;
+            p_din  = cc_owns_grcg ? grcg_cl_tile :
+                     cc_owns_plain ? {4{x_ef_byte_nog}} : egc_cl_wdata;
             p_be   = (x_burst_fits && !x_lane_many) ? 4'hF : x_ef_wbe;
             if (x_g_walk) begin
               p_en   = 1'b1;
@@ -649,21 +684,21 @@ module pc9821_gvram_arb #(
             p_en   = 1'b1;
             p_we   = 1'b1;
             p_addr = b_addr_q;
-            p_din  = (gma_dout & ~x_gr_mask) | (w_tile & x_gr_mask);
+            p_din  = (gma_dout & ~x_gr_mask) | (grcg_cl_tile & x_gr_mask);
             p_be   = 4'hF;
           end
           G_W2B: begin
             p_en   = 1'b1;
             p_we   = 1'b1;
-            // Second word wraps at 15 bits (LOW15): NP2kai mem/memvram.c:42,114,136, mem/memegc.c:1131,1327.
-            p_addr = {b_addr_q[15], (b_addr_q[14:0] + 15'd1)};
-            p_din  = b_w2_hi_q;
+            // Wraps at 15 bits: NP2kai mem/memvram.c:42,114,136, mem/memegc.c:1131,1327.
+            p_addr = b_addr_inc;
+            p_din  = cc_owns_grcg ? grcg_cl_tile : egc_cl_wdata2[63:32];
             p_be   = 4'hF;
           end
           G_RBC: if (rb_left_n != 3'd1) begin
             p_en   = 1'b1;
             p_we   = 1'b0;
-            p_addr = rb_word + 16'd1;
+            p_addr = b_addr_inc;
           end
           default: ;
         endcase
@@ -690,15 +725,9 @@ module pc9821_gvram_arb #(
       b_rdata   <= 32'd0;
       b_done_r  <= 1'b0;
       b_addr_q  <= 16'd0;
-      b_w2_hi_q <= 32'd0;
-      rb_word   <= 16'd0;
       rb_left_n <= 3'd0;
       m_mode    <= 1'b0;
-      m_write   <= 1'b0;
       m_lane    <= 3'd0;
-      m_base    <= 14'd0;
-      m_lane_be <= 4'd0;
-      m_tile    <= 32'd0;
     end else begin
       b_done_r <= 1'b0;
 
@@ -711,10 +740,6 @@ module pc9821_gvram_arb #(
               b_done_r <= 1'b1;
             end else begin
               m_mode  <= 1'b1;
-              m_write <= ef_wr;
-              m_base  <= cc_addr[15:2];
-              m_lane_be <= cc_lane_be;
-              m_tile    <= grcg_cl_tile;
               if (ef_wr && gr_merge) begin
                 m_lane <= w_first_lane;
                 gstate <= G_RMWC;
@@ -738,11 +763,9 @@ module pc9821_gvram_arb #(
           else if (cc_valid && accept_ok) begin
             b_addr_q <= ef_addr;
             if (cc_rd_burst) begin
-              rb_word   <= ef_addr;
               rb_left_n <= rd_cnt;
               gstate    <= G_RBC;
             end else if (burst_fits) begin
-              b_w2_hi_q <= cc_wdata2_hi;
               gstate <= G_W2B;
             end
             else if (ef_wr) b_done_r <= 1'b1;
@@ -779,7 +802,7 @@ module pc9821_gvram_arb #(
           if (rb_left_n == 3'd1) begin
             gstate <= G_IDLE;
           end else begin
-            rb_word   <= rb_word + 16'd1;
+            b_addr_q  <= b_addr_inc;
             rb_left_n <= rb_left_n - 3'd1;
             gstate    <= G_RBC;
           end

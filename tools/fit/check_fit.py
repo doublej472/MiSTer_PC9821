@@ -117,7 +117,7 @@ def active_profile_and_clock(tree: pathlib.Path) -> tuple[str | None, int | None
             profile = match.group(1)
     top = tree / "z486_mister.sv"
     if top.is_file():
-        match = re.search(r"^localparam[ \t]+CLOCK_RATE_HZ[ \t]*=[ \t]*([0-9_]+);",
+        match = re.search(r"^[ \t]*localparam[ \t]+CLOCK_RATE_HZ[ \t]*=[ \t]*([0-9_]+);",
                           top.read_text(), re.MULTILINE)
         if match:
             clock = int(match.group(1).replace("_", ""))

@@ -173,6 +173,8 @@ module tb_memmap_template;
             addr, addr, addr,
             1'b1, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000b_ffff,
             1'b0, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000f_ffff,
+            1'b0, Z486_CACHE_NO_ALLOC, 32'h000e_0000, 32'h000e_7fff,
+            1'b0, 32'h00f0_0000, 32'h00f7_ffff,
             1'b0, Z486_CACHE_DIRECT,
             32'h00f0_0000, 32'h00ff_ffff,
             32'hfff0_0000, 32'hfff7_ffff,
@@ -187,6 +189,8 @@ module tb_memmap_template;
             addr, addr, addr,
             1'b0, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000b_ffff,
             1'b0, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000f_ffff,
+            1'b0, Z486_CACHE_NO_ALLOC, 32'h000e_0000, 32'h000e_7fff,
+            1'b0, 32'h00f0_0000, 32'h00f7_ffff,
             1'b0, Z486_CACHE_DIRECT,
             32'h00f0_0000, 32'h00ff_ffff,
             32'hfff0_0000, 32'hfff7_ffff,
@@ -202,6 +206,8 @@ module tb_memmap_template;
             raw, post, post,
             1'b1, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000b_ffff,
             1'b0, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000f_ffff,
+            1'b0, Z486_CACHE_NO_ALLOC, 32'h000e_0000, 32'h000e_7fff,
+            1'b0, 32'h00f0_0000, 32'h00f7_ffff,
             1'b0, Z486_CACHE_DIRECT,
             32'h00f0_0000, 32'h00ff_ffff,
             32'hfff0_0000, 32'hfff7_ffff,
@@ -211,7 +217,8 @@ module tb_memmap_template;
     endfunction
 
     // PC-98 preset: A20 off clears bit 20 only (the Xe10's gate drives A20M#);
-    // A0000-FFFFF and aliases non-cacheable. The value is the preset's own.
+    // A0000-FFFFF and aliases non-cacheable, the graphics windows A0000-BFFFF,
+    // E0000-E7FFF and F00000-F7FFFF no-allocate. The value is the preset's own.
     localparam [31:0] PC98_A20_MASK_OFF = `Z486_PC98_A20_MASK_OFF;
     // No-allocate bound straight from the preset (the 128 MiB L1 tag reach).
     localparam [31:0] PC98_RAM_TOP      = `Z486_PC98_NO_ALLOC_BOUND;
@@ -222,8 +229,10 @@ module tb_memmap_template;
                                                      input logic win0_unmapped);
         pc98_class = z486_classify_phys(
             addr, addr, addr,
-            1'b1, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000b_ffff,
+            1'b1, Z486_CACHE_NO_ALLOC, 32'h000a_0000, 32'h000b_ffff,
             1'b1, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000f_ffff,
+            1'b1, Z486_CACHE_NO_ALLOC, 32'h000e_0000, 32'h000e_7fff,
+            1'b1, 32'h00f0_0000, 32'h00f7_ffff,
             1'b1, Z486_CACHE_DIRECT,
             32'h00f0_0000, 32'h00ff_ffff,
             32'hfff0_0000, 32'hfff7_ffff,
@@ -233,12 +242,31 @@ module tb_memmap_template;
             1'b1, Z486_CACHE_NO_ALLOC, PC98_RAM_TOP);
     endfunction
 
+    // PC-98 windows on a raw / A20-masked address pair (A20 off clears bit 20).
+    function automatic z486_cache_class_t pc98_a20_class(input logic [31:0] raw,
+                                                         input logic [31:0] post);
+        pc98_a20_class = z486_classify_phys(
+            raw, post, post,
+            1'b1, Z486_CACHE_NO_ALLOC, 32'h000a_0000, 32'h000b_ffff,
+            1'b1, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000f_ffff,
+            1'b1, Z486_CACHE_NO_ALLOC, 32'h000e_0000, 32'h000e_7fff,
+            1'b1, 32'h00f0_0000, 32'h00f7_ffff,
+            1'b1, Z486_CACHE_DIRECT,
+            32'h00f0_0000, 32'h00ff_ffff,
+            32'hfff0_0000, 32'hfff7_ffff,
+            32'hffff_8000, 32'hffff_ffff,
+            1'b0, Z486_CACHE_NO_ALLOC, 32'h0008_0000, 32'h0009_ffff,
+            1'b1, Z486_CACHE_NO_ALLOC, PC98_RAM_TOP);
+    endfunction
+
     // PC-98 windows with the bound overridden to a 96 MiB RAM top.
     function automatic z486_cache_class_t pc98_96m_class(input logic [31:0] addr);
         pc98_96m_class = z486_classify_phys(
             addr, addr, addr,
-            1'b1, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000b_ffff,
+            1'b1, Z486_CACHE_NO_ALLOC, 32'h000a_0000, 32'h000b_ffff,
             1'b1, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000f_ffff,
+            1'b1, Z486_CACHE_NO_ALLOC, 32'h000e_0000, 32'h000e_7fff,
+            1'b1, 32'h00f0_0000, 32'h00f7_ffff,
             1'b1, Z486_CACHE_DIRECT,
             32'h00f0_0000, 32'h00ff_ffff,
             32'hfff0_0000, 32'hfff7_ffff,
@@ -251,8 +279,10 @@ module tb_memmap_template;
     function automatic z486_cache_class_t pc98_nobound_class(input logic [31:0] addr);
         pc98_nobound_class = z486_classify_phys(
             addr, addr, addr,
-            1'b1, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000b_ffff,
+            1'b1, Z486_CACHE_NO_ALLOC, 32'h000a_0000, 32'h000b_ffff,
             1'b1, Z486_CACHE_DIRECT, 32'h000a_0000, 32'h000f_ffff,
+            1'b1, Z486_CACHE_NO_ALLOC, 32'h000e_0000, 32'h000e_7fff,
+            1'b1, 32'h00f0_0000, 32'h00f7_ffff,
             1'b1, Z486_CACHE_DIRECT,
             32'h00f0_0000, 32'h00ff_ffff,
             32'hfff0_0000, 32'hfff7_ffff,
@@ -330,11 +360,30 @@ module tb_memmap_template;
 
         $display("--- PC-98 preset classification ---");
         check_class("pc98 0x0009FFFF cacheable",   pc98_class(32'h0009_ffff, 1'b0), Z486_CACHE_CACHEABLE);
-        check_class("pc98 0x000A0000 direct",      pc98_class(32'h000a_0000, 1'b0), Z486_CACHE_DIRECT);
+        check_class("pc98 0x000A0000 no-alloc",    pc98_class(32'h000a_0000, 1'b0), Z486_CACHE_NO_ALLOC);
+        check_class("pc98 0x000A8000 no-alloc",    pc98_class(32'h000a_8000, 1'b0), Z486_CACHE_NO_ALLOC);
+        check_class("pc98 0x000BFFFF no-alloc",    pc98_class(32'h000b_ffff, 1'b0), Z486_CACHE_NO_ALLOC);
         check_class("pc98 0x000C0000 direct",      pc98_class(32'h000c_0000, 1'b0), Z486_CACHE_DIRECT);
+        check_class("pc98 0x000DFFFF direct",      pc98_class(32'h000d_ffff, 1'b0), Z486_CACHE_DIRECT);
+        check_class("pc98 0x000E0000 no-alloc",    pc98_class(32'h000e_0000, 1'b0), Z486_CACHE_NO_ALLOC);
+        check_class("pc98 0x000E7FFF no-alloc",    pc98_class(32'h000e_7fff, 1'b0), Z486_CACHE_NO_ALLOC);
+        check_class("pc98 0x000E8000 direct",      pc98_class(32'h000e_8000, 1'b0), Z486_CACHE_DIRECT);
+        check_class("pc98 0x001E0000 A20 on cacheable", pc98_class(32'h001e_0000, 1'b0), Z486_CACHE_CACHEABLE);
         check_class("pc98 0x000FFFFF direct",      pc98_class(32'h000f_ffff, 1'b0), Z486_CACHE_DIRECT);
-        check_class("pc98 0x00F00000 direct",      pc98_class(32'h00f0_0000, 1'b0), Z486_CACHE_DIRECT);
+        // The PEGC linear window F00000-F7FFFF (device window 1) is NO_ALLOC
+        // over alias window 0; the rest of alias 0 stays DIRECT.
+        check_class("pc98 0x00EFFFFF cacheable",   pc98_class(32'h00ef_ffff, 1'b0), Z486_CACHE_CACHEABLE);
+        check_class("pc98 0x00F00000 no-alloc",    pc98_class(32'h00f0_0000, 1'b0), Z486_CACHE_NO_ALLOC);
+        check_class("pc98 0x00F7FFFF no-alloc",    pc98_class(32'h00f7_ffff, 1'b0), Z486_CACHE_NO_ALLOC);
+        check_class("pc98 0x00F80000 direct",      pc98_class(32'h00f8_0000, 1'b0), Z486_CACHE_DIRECT);
         check_class("pc98 0x00FFFFFF direct",      pc98_class(32'h00ff_ffff, 1'b0), Z486_CACHE_DIRECT);
+        // With A20 off, raw 0x00F00000 is physical 0x00E00000: plain RAM.
+        check_class("pc98 A20 off 0x00F00000->0x00E00000 cacheable",
+                    pc98_a20_class(32'h00f0_0000, 32'h00e0_0000), Z486_CACHE_CACHEABLE);
+        check_class("pc98 A20 off 0x00E00000 cacheable",
+                    pc98_a20_class(32'h00e0_0000, 32'h00e0_0000), Z486_CACHE_CACHEABLE);
+        check_class("pc98 A20 off 0x00F80000->0x00E80000 cacheable",
+                    pc98_a20_class(32'h00f8_0000, 32'h00e8_0000), Z486_CACHE_CACHEABLE);
         // Above the bound, NO_ALLOC shadows the alias windows.
         check_class("pc98 0xFFF00000 no-alloc",    pc98_class(32'hfff0_0000, 1'b0), Z486_CACHE_NO_ALLOC);
         check_class("pc98 0xFFF7FFFF no-alloc",    pc98_class(32'hfff7_ffff, 1'b0), Z486_CACHE_NO_ALLOC);
@@ -360,7 +409,8 @@ module tb_memmap_template;
         check_class("pc98-96M 0x01000000 cacheable", pc98_96m_class(32'h0100_0000), Z486_CACHE_CACHEABLE);
         check_class("pc98-96M 0x05FFFFFF cacheable", pc98_96m_class(32'h05ff_ffff), Z486_CACHE_CACHEABLE);
         check_class("pc98-96M 0x06000000 no-alloc",  pc98_96m_class(32'h0600_0000), Z486_CACHE_NO_ALLOC);
-        check_class("pc98-96M 0x00F00000 direct",    pc98_96m_class(32'h00f0_0000), Z486_CACHE_DIRECT);
+        check_class("pc98-96M 0x00F00000 no-alloc",  pc98_96m_class(32'h00f0_0000), Z486_CACHE_NO_ALLOC);
+        check_class("pc98-96M 0x00F80000 direct",    pc98_96m_class(32'h00f8_0000), Z486_CACHE_DIRECT);
         check_class("pc98-96M 0xFFFF8000 no-alloc",  pc98_96m_class(32'hffff_8000), Z486_CACHE_NO_ALLOC);
         // window-0 overlay only classifies when the runtime verdict is asserted
         check_class("pc98 win0 0x00080000 mapped cacheable",
@@ -369,12 +419,14 @@ module tb_memmap_template;
                     pc98_class(32'h0008_0000, 1'b1), Z486_CACHE_NO_ALLOC);
         check_class("pc98 win0 0x0009FFFF unmapped no-alloc",
                     pc98_class(32'h0009_ffff, 1'b1), Z486_CACHE_NO_ALLOC);
-        check_class("pc98 win0 0x000A0000 unmapped direct (aperture wins)",
-                    pc98_class(32'h000a_0000, 1'b1), Z486_CACHE_DIRECT);
+        check_class("pc98 win0 0x000A0000 unmapped no-alloc (the VGA window)",
+                    pc98_class(32'h000a_0000, 1'b1), Z486_CACHE_NO_ALLOC);
 
         $display("--- reduced-predicate equivalence (vs magnitude) ---");
         check_window_predicates("eq VGA A0000-BFFFF",      32'h000a_0000, 32'h000b_ffff);
         check_window_predicates("eq aperture A0000-FFFFF", 32'h000a_0000, 32'h000f_ffff);
+        check_window_predicates("eq device E0000-E7FFF",   32'h000e_0000, 32'h000e_7fff);
+        check_window_predicates("eq device1 F00000-F7FFFF", 32'h00f0_0000, 32'h00f7_ffff);
         check_window_predicates("eq alias0 F00000-FFFFFF", 32'h00f0_0000, 32'h00ff_ffff);
         check_window_predicates("eq alias1 FFF00000-FFF7FFFF", 32'hfff0_0000, 32'hfff7_ffff);
         check_window_predicates("eq alias2 FFFF8000-FFFFFFFF", 32'hffff_8000, 32'hffff_ffff);

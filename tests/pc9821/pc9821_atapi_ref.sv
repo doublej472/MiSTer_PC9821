@@ -571,7 +571,7 @@ module pc9821_atapi_ref #(
                       if (io_din[2] && !srst) begin
                         status <= 8'h00; error <= 8'h00; st <= S_IDLE;
                       end else if (!io_din[2] && srst) begin
-                        t_signature;
+                        t_signature; drhd <= 8'h00; dev1 <= 1'b0;
                         status <= ST_DRDY | ST_DSC | ST_ERR; error <= ERR_AMNF; st <= S_IDLE;
                       end
                     end
@@ -599,10 +599,11 @@ module pc9821_atapi_ref #(
         if (io_addr == 16'h064E && bank1 && (mine || io_din == 8'h90)) begin
           case (io_din)
             8'h90: begin
-              t_signature; status <= 8'h00; error <= ERR_AMNF; st <= S_IDLE;
+              t_signature; drhd <= 8'h00; dev1 <= 1'b0; status <= 8'h00; error <= ERR_AMNF; st <= S_IDLE;
+              if (!nien) irq <= 1'b1;
             end
             8'h08: begin
-              t_signature; status <= 8'h00; error <= ERR_AMNF; st <= S_IDLE;
+              t_signature; drhd <= 8'h00; dev1 <= 1'b0; status <= 8'h00; error <= ERR_AMNF; st <= S_IDLE;
               if (!nien) irq <= 1'b1;
             end
             default: if (st == S_IDLE || st == S_PKT || st == S_DATA) case (io_din)

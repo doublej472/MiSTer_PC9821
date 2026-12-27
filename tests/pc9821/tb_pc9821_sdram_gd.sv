@@ -35,7 +35,7 @@ module tb_pc9821_sdram_gd;
   wire        busy;
 
   sdram_sync_bridge #(
-      .FREQ(`TB_SDRAM_FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(GK)
+      .SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(GK)
   ) backend (
       .clk(clk_sys), .resetn(resetn),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),

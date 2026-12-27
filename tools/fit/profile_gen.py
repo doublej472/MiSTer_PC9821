@@ -736,7 +736,7 @@ def render_dq_lo_cut(dq_ddio: bool) -> str:
     ])
 
 
-OUT_DDIO_INSTANCES = ("altddio_out:cmd_out", "altddio_out:ca_out", "altddio_out:dq_out_cell")
+OUT_DDIO_INSTANCES = ("altddio_out:cmd_out", "altddio_out:ca_out", "altddio_out:dqm_out", "altddio_out:dq_out_cell")
 OUT_CELL_REGS = "*|sdram:ctrl|*_out*|*ddio_outa[*]~DFF* *|sdram:ctrl|*dq_oe_q[*]"
 OUT_CELL_COUNT = 2 * (3 + 18 + 16) + 16
 
@@ -855,7 +855,8 @@ def render_cen_multicycles(clk_sys_hz: int) -> str:
 
 
 def render_sdc(name: str, clk_sys_hz: int, tv: bool = False, dq_ddio: bool = True,
-               out_ddio: bool = True, clk_ddio: bool | None = None, dps: bool = False) -> str:
+               out_ddio: bool = True, clk_ddio: bool | None = None, dps: bool = False,
+               alsa: bool = True) -> str:
     text = SDC_TEMPLATE.read_text()
     if text.count(SDC_BLOCK_PLACEHOLDER) != 1:
         raise GenerationError(f"{SDC_TEMPLATE}: expected exactly one {SDC_BLOCK_PLACEHOLDER}")
@@ -882,7 +883,9 @@ def render_sdc(name: str, clk_sys_hz: int, tv: bool = False, dq_ddio: bool = Tru
     text = text.replace(CEN_MC_PLACEHOLDER, render_cen_multicycles(clk_sys_hz))
     for token, value in (("@SDRAM_DQ_CAPTURE_REGS@", DQ_CAPTURE_REGS[dq_ddio]),
                          ("@SDRAM_DQ_LO_CUT@", render_dq_lo_cut(dq_ddio)),
-                         ("@SDRAM_OUT_CELL_CUT@", render_out_cut(out_ddio))):
+                         ("@SDRAM_OUT_CELL_CUT@", render_out_cut(out_ddio)),
+                         # sys_top.v drives the HPS SPI clock only for ALSA
+                         ("@SPI_SCK@", "spi_sck " if alsa else "")):
         if text.count(token) < 1:
             raise GenerationError(f"{SDC_TEMPLATE}: expected {token}")
         text = text.replace(token, value)

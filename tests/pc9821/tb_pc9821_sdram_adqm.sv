@@ -41,7 +41,7 @@ module tb_pc9821_sdram_adqm;
 
   // ==== DUT ====
   sdram #(
-      .FREQ(FREQ),
+      .SYS_CLOCK_HZ(FREQ),
       .ADQM(1'b1),
       .FAST_GRADE(1'b1)
   ) dut (
@@ -68,7 +68,7 @@ module tb_pc9821_sdram_adqm;
   );
 
   sdram #(
-      .FREQ(FREQ),
+      .SYS_CLOCK_HZ(FREQ),
       .ADQM(1'b0),
       .FAST_GRADE(1'b1)
   ) dut_r (

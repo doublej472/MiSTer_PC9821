@@ -16,10 +16,11 @@ and jumps to its first byte, and takes a return as "boot the next device" (xe10k
 BLANK12.FDW), so the boot goes on to the CF. The rest of a sector is byte i = i ^ (i >> 8) ^
 (C * 2 + H) * 7 ^ R * 29 (low 8 bits).
 
---d88 also writes the same layout as a D88 for the core, with cylinders 72 and 74 (both heads)
+--d88 also writes the same layout as a D88 for the core, with cylinders 72, 74 and 76 (both heads)
 added formatted (8 x N=3, 0xE5): the core formats a D88 track only within the space it already
-takes, so /FDW's FORMAT and write rows need those tracks to exist there already. The FDW holds
-only cylinders 0-9: /FDW formats 72 and 74 itself on the real disk.
+takes, so /FDW's FORMAT and write rows need those tracks to exist there already (76: XE10FD's
+FM format of C76 H0). The FDW holds only cylinders 0-9: /FDW formats 72, 74 and 76 itself on the
+real disk.
 """
 import os
 import sys
@@ -31,7 +32,7 @@ CYLS = 10
 SPT = 8
 N = 3
 MARK = b'XE10NSCRATCH'
-EXTRA_CYLS = (72, 74)
+EXTRA_CYLS = (72, 74, 76)
 
 
 def sector(c, h, r):

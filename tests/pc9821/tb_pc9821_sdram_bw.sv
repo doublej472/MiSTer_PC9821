@@ -79,7 +79,7 @@ module tb_pc9821_sdram_bw;
   wire        busy;
 
   sdram_sync_bridge #(
-      .FREQ(CTRL_MHZ * 1_000_000), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(GK)
+      .SYS_CLOCK_HZ(CTRL_MHZ * 1_000_000), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(GK)
   ) backend (
       .clk(clk_sys), .resetn(resetn),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),

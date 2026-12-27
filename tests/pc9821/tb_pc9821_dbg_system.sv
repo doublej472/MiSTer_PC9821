@@ -17,7 +17,7 @@ module tb_pc9821_dbg_system;
   wire [7:0] off_byte, on_byte;
   reg        on_acc_en = 1'b1;
   wire       on_accept = on_we && on_acc_en;
-  pc9821_system #(.SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0)) dut_off (
+  pc9821_system #(.SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0)) dut_off (
       .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0), .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
       .joystick_ana_1(16'd0), .joystick_ana_2(16'd0), .joystick_mode(2'd0), .joystick_timed(2'd0),
@@ -30,8 +30,8 @@ module tb_pc9821_dbg_system;
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
       .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
       .dbg_uart_byte(off_byte), .dbg_uart_we(off_we), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
-      .ram_size(3'd5), .ram_size_max(3'd7), .bios_set(4'd0));
-  pc9821_system #(.SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
+      .ram_size(3'd5), .ram_size_max(3'd7));
+  pc9821_system #(.SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .DBG_GDC_EN(1'b1), .DBG_FDC_EN(1'b1), .DBG_CPU_EN(1'b1), .DBG_SAMPLE_MS(1), .DBG_SNOOP_EN(1'b1),
       .DBG_SNOOP_LO(32'h0001_0000), .DBG_SNOOP_HI(32'h0002_0000),
       .DBG_TRIG_KIND(4), .DBG_TRIG_ADDR(32'h0000_9203), .DBG_POST(0), .DBG_TRACE_AW(6)) dut_on (
@@ -47,7 +47,7 @@ module tb_pc9821_dbg_system;
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
       .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
       .dbg_uart_byte(on_byte), .dbg_uart_we(on_we), .dbg_uart_accept(on_accept), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
-      .ram_size(3'd5), .ram_size_max(3'd7), .bios_set(4'd0));
+      .ram_size(3'd5), .ram_size_max(3'd7));
 
   // ==== CHECKS ====
   reg [31:0] lfsr = 32'h1BADB002;

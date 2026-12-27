@@ -10,7 +10,7 @@ on a new disk, see [DOS and Windows 95](dos-windows.md#setting-up-dos-on-a-new-h
 | hard disk | raw | `.img` | 512-byte sectors, 8 heads x 17 sectors; [convert](#converting-hard-disk-images) any other layout |
 | | HDI | `.hdi` | the same layout; a file with a 32-byte header must be [converted](#converting-hard-disk-images) |
 | | VHD | `.vhd` | fixed size only, not dynamic or differencing |
-| floppy | D88 | `.d88`, `.d98`, `.88d`, `.98d` | 2DD and 2HD; to format one, start from a [blank disk](#making-a-blank-floppy) |
+| floppy | D88 | `.d88`, `.d98`, `.88d`, `.98d` | 2DD and 2HD; to format one, see [formatting floppies](floppy-formatting.md) |
 | | raw | `.hdm`, `.xdf`, `.fdd` | must be one of [these sizes](#raw-floppy-sizes) |
 | | FDI | rename `.fdi` to `.hdm` | 2DD, 2HD or 1.44 MB; [convert it](#converting-floppy-images) if it still does not mount |
 | CD-ROM | ISO | `.iso` | data only |
@@ -140,7 +140,8 @@ python3 tools/images/fdconv.py --batch FOLDER         # every .nfd, .fdi and .fd
 ```
 
 Some NFD images hold copy-protection data that a D88 cannot store. The tool refuses these and lists what
-would be lost. `--lossy` converts them anyway, but the disk may not run.
+would be lost. `--lossy` converts them anyway, but the disk will most likely not run. Error sectors and hidden
+sectors that the core can answer are kept without `--lossy`.
 
 ### Converting hard-disk images
 
@@ -175,9 +176,17 @@ python3 tools/images/fdconv.py --new 1.44 USER.d88    # 1.44 MB
 python3 tools/images/fdconv.py --new 2hd USER.hdm     # 1.25 MB as a raw image
 ```
 
-DOS `FORMAT` and a game's own format command both work on these disks. A D88 image cannot grow, so it
-cannot be formatted to a larger layout than it was made with. For a full format in Windows 95, use a raw
-`.hdm` image.
+DOS `FORMAT` and a game's own format command both work on these disks. Every track of a D88 blank has
+room for any layout of its disk type. `--tight` makes a smaller D88 with room only for its own layout. For a
+full format in Windows 95, use a raw `.hdm` image.
+
+To give an existing D88 the same room, keeping everything on it:
+
+```
+python3 tools/images/fdconv.py --repad OLD.d88 NEW.d88
+```
+
+Step-by-step recipes are in [formatting floppies](floppy-formatting.md).
 
 ## Making a new hard disk
 

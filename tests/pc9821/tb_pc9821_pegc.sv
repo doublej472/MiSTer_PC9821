@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_PEGC: the PEGC register file at 0xE0000 answers as NP2kai's memvgaio byte store does, except where the machine's read-back differs - bank A at 0xE0004 and bank B at 0xE0006 keep bits 5-0 of the written byte (bits 7-6 read 0) and 0xE0005/0xE0007 read 0x00 whatever is written, as the real Xe10 answers (docs/probes/DMAROUTE-XE10.TXT case P4: B1 53 5A 5A reads back 31 00 1A 00 and EB 09 00 00 reads back 2B 00 00 00; NP2kai round-trips the whole byte), while the exported bank value is the low nibble, 0xE0100's bit 0 selects plane mode but the register reads 00, 0xE0102's bit 0 is the flat-aperture VRAM enable and the only bit that reads back (FF reads 01, 80 reads 00), and 0xE0104-0xE019F read 00 after byte and dword stores, as the Xe10 answers (docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50 WR rows, :58-82 DUMP rows; NP2kai returns the stored bytes), every other offset in the 32 KiB window reads 0x00 with its stores dropped, a dword read composes the four byte answers in little-endian lane order, and the responder never accepts and answers in one cycle. FAIL-FIRST: the full-byte round-trip read 0xB1/0x53 and 0xEB/0x09 back where the machine reads 0x31/0x00 and 0x2B/0x00; the stored-byte 0xE0100-0xE019F read side read 01, FF, 5A and 11223344 back where the machine reads 00 and 01.
+// TB_PC9821_PEGC: the PEGC register file at 0xE0000 answers as NP2kai's memvgaio byte store does, except where the machine's read-back differs - bank A at 0xE0004 and bank B at 0xE0006 keep bits 5-0 of the written byte (bits 7-6 read 0) and 0xE0005/0xE0007 read 0x00 whatever is written, as the real Xe10 answers (docs/probes/DMAROUTE-XE10.TXT case P4: B1 53 5A 5A reads back 31 00 1A 00 and EB 09 00 00 reads back 2B 00 00 00; kit 14's PEGCB rows store 20, 21, 3F, FF, 80 and 01 to each bank alone and read 20, 21, 3F, 3F, 00 and 01 with the other bank untouched, docs/probes/KIT14-XE10-PEGCB.TXT; NP2kai round-trips the whole byte), while the exported bank value is the low nibble, 0xE0100's bit 0 selects plane mode but the register reads 00, 0xE0102's bit 0 is the flat-aperture VRAM enable and the only bit that reads back (FF reads 01, 80 reads 00), and 0xE0104-0xE019F read 00 after byte and dword stores, as the Xe10 answers (docs/probes/XAUTO2-XE10-PEGCR.TXT:43-50 WR rows, :58-82 DUMP rows; NP2kai returns the stored bytes), every other offset in the 32 KiB window reads 0x00 with its stores dropped, a dword read composes the four byte answers in little-endian lane order, and the responder never accepts and answers in one cycle. FAIL-FIRST: the full-byte round-trip read 0xB1/0x53 and 0xEB/0x09 back where the machine reads 0x31/0x00 and 0x2B/0x00; the stored-byte 0xE0100-0xE019F read side read 01, FF, 5A and 11223344 back where the machine reads 00 and 01.
 
 // ==== DUT ====
 // Expected values: NP2kai memvgaio (mem/memvga.c), io/pegc.h; the bank round-trip and masking from docs/probes/DMAROUTE-XE10.TXT case P4.
@@ -128,6 +128,26 @@ module tb_pc9821_pegc;
     store_byte(15'h0006, 8'h05);
     expect_byte(15'h0004, 8'h2B, "bank A keeps bits 5-0 (0xAB -> 0x2B)");
     expect_byte(15'h0006, 8'h05, "bank B keeps bits 5-0");
+    // Bank B alone, then bank A alone, for each kit 14 marker:
+    // docs/probes/KIT14-XE10-PEGCB.TXT:29 `X PEGCB W3F b_b=3F b_w=003F b_a=00 a_a=3F a_b=00`
+    // docs/probes/KIT14-XE10-PEGCB.TXT:30 `X PEGCB WFF b_b=3F b_w=003F b_a=00 a_a=3F a_b=00`
+    begin : pegcb
+      integer m;
+      reg [7:0] mk [0:5];
+      mk[0] = 8'h20; mk[1] = 8'h21; mk[2] = 8'h3F; mk[3] = 8'hFF; mk[4] = 8'h80; mk[5] = 8'h01;
+      for (m = 0; m < 6; m = m + 1) begin
+        store_byte(15'h0004, 8'h00);
+        store_byte(15'h0006, mk[m]);
+        expect_byte(15'h0006, mk[m] & 8'h3F, "PEGCB: bank B reads bits 5-0 of its marker");
+        expect_byte(15'h0004, 8'h00, "PEGCB: a bank B store leaves bank A");
+        store_byte(15'h0006, 8'h00);
+        store_byte(15'h0004, mk[m]);
+        expect_byte(15'h0004, mk[m] & 8'h3F, "PEGCB: bank A reads bits 5-0 of its marker");
+        expect_byte(15'h0006, 8'h00, "PEGCB: a bank A store leaves bank B");
+      end
+      store_byte(15'h0004, 8'hAB);
+      store_byte(15'h0006, 8'h05);
+    end
     if (bank_a !== 4'hB) begin
       $display("FAIL: bank_a exported %x, want b (the nibble NP2kai banks on)", bank_a);
       errors = errors + 1;

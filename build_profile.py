@@ -177,21 +177,21 @@ SDRAM_NS_7 = {"rcd": 21, "rp": 21, "rc": 68, "wr": 15, "ras": 42, "wr_ds": 14}
 
 
 def xe10_hold_problem(clk_hz: int) -> str | None:
-    """Why pc9821_iobus's Xe10 hold would underflow at clk_hz, or None when it cannot."""
+    """Why pc9821_iobus's Xe10 hold would clip at zero at clk_hz, or None when it cannot."""
     cycles = (clk_hz * XE10_FASTEST_CLASS_NS + 999_999_999) // 1_000_000_000
     if cycles >= XE10_HOLD_TAKE:
         return None
     return (f"clk_sys {clk_hz:_} Hz makes pc9821_iobus's fastest Xe10 I/O class (0x0FAA, "
             f"{XE10_FASTEST_CLASS_NS} ns) {cycles} cycles, under the {XE10_HOLD_TAKE} its hold "
-            "subtracts (class - 1, less 2 + IO_XE10_CPU_CYC + 2): with the OSD's I/O timing set to "
-            "Xe10 the hold count wraps and every such access stalls about 4090 cycles. "
+            "subtracts (class - 1, less 2 + IO_XE10_CPU_CYC + 2): with the OSD's CPU IO port timing set to "
+            "Xe10 the hold clips at zero and every such access takes longer than the Xe10's class. "
             "The OSD field exists in every build, so clk_sys must make "
             f"ceil({XE10_FASTEST_CLASS_NS} ns x clk_sys) >= {XE10_HOLD_TAKE} "
             f"(clk_sys >= {xe10_hold_min_hz():_} Hz)")
 
 
 def xe10_hold_min_hz() -> int:
-    """The lowest clk_sys in Hz at which the Xe10 hold cannot underflow."""
+    """The lowest clk_sys in Hz at which the Xe10 hold cannot clip."""
     return (XE10_HOLD_TAKE - 1) * 1_000_000_000 // XE10_FASTEST_CLASS_NS + 1
 
 
@@ -206,16 +206,19 @@ def xe10_hold_model_problems(iobus_text: str) -> list[str]:
     cpu = re.search(r"localparam\s*\[15:0\]\s*IO_XE10_CPU_CYC\s*=\s*16'd(\d+)\s*;", iobus_text)
     if cpu is None or int(cpu.group(1)) != XE10_CPU_CYC:
         problems.append(f"IO_XE10_CPU_CYC is {cpu.group(1) if cpu else None}, the model has {XE10_CPU_CYC}")
-    if not re.search(r"-\s*12'd2\s*-\s*12'\(IO_XE10_CPU_CYC\)\s*-\s*12'd2\s*;", iobus_text):
-        problems.append("the S_IOWAIT load no longer subtracts 2 + IO_XE10_CPU_CYC + 2")
-    if not re.search(r"io_access_cycles\(base_addr\[15:0\] \+ 16'\(xl\), request_write, 1'b1\) - 16'd1",
+    if not re.search(r"-\s*13'd2\s*-\s*13'\(IO_XE10_CPU_CYC\)\s*-\s*13'd2\s*-\s*\{11'd0,\s*hold_free\}\s*;",
+                     iobus_text):
+        problems.append("the Xe10 hold sum no longer subtracts 2 + IO_XE10_CPU_CYC + 2 and the free walk cycles")
+    if not re.search(r"io_hold\s*<=\s*xe10_hold_sum\[12\]\s*\?\s*12'd0\s*:\s*xe10_hold_sum\[11:0\]\s*;", iobus_text):
+        problems.append("the S_IOWAIT load no longer clips the Xe10 hold sum at zero")
+    if not re.search(r"io_access_cycles\(base_addr\[15:0\] \+ 16'\(xl\), request_write, 1'b1\)+ - 16'd1",
                      iobus_text):
         problems.append("the per-lane Xe10 class is no longer taken less one")
     return problems
 
 
 def sdram_table(clk_hz: int, dbg_cl: int = 0, dbg_trcd: int = 0) -> dict:
-    """sdram.v's localparams at FREQ = clk_hz, FAST_GRADE 0 (its ns_to_cycles, CAS_I, EXIT_TRIM)."""
+    """sdram.v's localparams at SYS_CLOCK_HZ = clk_hz, FAST_GRADE 0 (its ns_to_cycles, CAS_I, EXIT_TRIM)."""
     def cyc(ns: int) -> int:
         return max((ns * ((clk_hz + 999) // 1000) + 999_999) // 1_000_000, 1)
     ns = SDRAM_NS_7
@@ -248,12 +251,12 @@ def sdram_table_problems(clk_hz: int, dbg_cl: int = 0, dbg_trcd: int = 0) -> dic
 
 
 def sdram_rtl_table(clk_hz: int, dbg_cl: int, dbg_trcd: int, scratch: Path) -> tuple[dict, set]:
-    """sdram.v elaborated by Verilator (--json-only) at FREQ = clk_hz, FAST_GRADE 0: the localparams
+    """sdram.v elaborated by Verilator (--json-only) at SYS_CLOCK_HZ = clk_hz, FAST_GRADE 0: the localparams
     sdram_table models and the names of the elaboration-check generate blocks that exist."""
     with tempfile.TemporaryDirectory(dir=scratch) as mdir:
         run = subprocess.run(
             ["verilator", "--json-only", "-Wno-fatal", "-Wno-lint", "-Wno-style",
-             f"-GFREQ={clk_hz}", "-GFAST_GRADE=0", "-GADQM=1", f"-GDBG_CL={dbg_cl}",
+             f"-GSYS_CLOCK_HZ={clk_hz}", "-GFAST_GRADE=0", "-GADQM=1", f"-GDBG_CL={dbg_cl}",
              f"-GDBG_TRCD_TRP={dbg_trcd}", "--top-module", "sdram", "--Mdir", mdir,
              str(PROJECT_DIR / SDRAM_V)], capture_output=True, text=True)
         if run.returncode:
@@ -425,22 +428,26 @@ class Config:
 
     @property
     def conf_str_video(self) -> str:
-        """z486_mister.sv's CONF_STR_VIDEO: the analog converters' fields.
+        """z486_mister.sv's CONF_STR_VIDEO: the analog converters' fields and 200-line mode.
 
         "Analog video" (status[81:80]) lists Native first and then the BUILT converters in the order
-        z486_mister.sv's VIDEO_SEL_* constants number them (the doubler, then the 15 kHz interlaced
-        output); the doubler adds "Scanlines"
-        (status[83:82]). A rewritten line for the same reason as CONF_STR_CD. It ENDS WITH the
-        separator that closes the video section, so it is never empty (an empty Verilog string is
-        a NUL byte), and a build with no converter on the analog port gets that one separator
-        rather than a filler separator beside it.
+        z486_mister.sv's VIDEO_SEL_* constants number them (the doubler, then the two 15 kHz
+        outputs). All conditional options it toggles ("VGA 49kHz scanlines" via h1, "200-line
+        mode" via h2, "15kHz deflicker" via h3, "15kHz H-offset"/"V-offset" via h4) sit AFTER
+        "Analog video" so hiding/showing them never shifts the OSD cursor off "Analog video". Ends
+        with the separator that closes the video section.
         """
-        modes = (["Doubled 49kHz"] if self.vga_dbl_en else []) + (["Interlaced 15kHz"] if self.vga_tv_en else [])
+        modes = (["Doubled 49kHz"] if self.vga_dbl_en else []) + (["15kHz", "15kHz (240p)"] if self.vga_tv_en else [])
         line = ""
         if modes:
             line += "O[81:80],Analog video,Native 24kHz," + ",".join(modes) + ";"
         if self.vga_dbl_en:
-            line += "O[83:82],Scanlines (doubled),None,25%,50%,75%;"
+            line += "h1O[83:82],VGA 49kHz scanlines,None,25%,50%,75%;"
+        if self.vga_tv_en:
+            line += "h3O[105:104],15kHz deflicker,Off,Low,High;"
+            line += "h4O[109:106],15kHz H-offset,0,+2,+4,+6,+8,+10,+12,+14,+16,-12,-10,-8,-6,-4,-2;"
+            line += "h4O[113:110],15kHz V-offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;"
+        line += "h2O[52],200-line mode,Black lines,Doubled;"
         return line + "-;"
 
     @property
@@ -793,8 +800,8 @@ def dbg_localparams(config) -> list[tuple[str, str, str]]:
     out = []
     for name, width, value in spec:
         decl = re.escape(width).replace(r"\ ", r"[ \t]+") if width else ""
-        pattern = rf"^localparam[ \t]+{decl}{name}[ \t]*=[ \t]*[^;]+;[ \t]*$"
-        out.append((name, pattern, f"localparam {width}{name} = {value};"))
+        pattern = rf"^  localparam[ \t]+{decl}{name}[ \t]*=[ \t]*[^;]+;[ \t]*$"
+        out.append((name, pattern, f"  localparam {width}{name} = {value};"))
     return out
 
 
@@ -1373,55 +1380,55 @@ def active_config(root: Path) -> Config | None:
 def top_localparams(config: Config) -> list[tuple[str, str, str]]:
     """(name, regex matching the line, the line to write)."""
     return [
-        ("CLOCK_RATE_HZ", r"^localparam[ \t]+CLOCK_RATE_HZ[ \t]*=[ \t]*[0-9_]+;[ \t]*$",
-         f"localparam CLOCK_RATE_HZ = {config.clk_sys_hz:_};"),
-        ("TRACE_EN", r"^localparam[ \t]+TRACE_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam TRACE_EN = 1'b{int(config.trace_en)};"),
-        ("PERF_LOG_EN", r"^localparam[ \t]+PERF_LOG_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam PERF_LOG_EN = 1'b{int(config.perf_log_en)};"),
-        ("MPU_EN", r"^localparam[ \t]+MPU_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam MPU_EN = 1'b{int(config.mpu_en)};"),
-        ("SDRAM_CLK_DDIO", r"^localparam[ \t]+SDRAM_CLK_DDIO[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam SDRAM_CLK_DDIO = 1'b{int(config.sdram_clk_ddio)};"),
-        ("SDRAM_DQ_DDIO", r"^localparam[ \t]+SDRAM_DQ_DDIO[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam SDRAM_DQ_DDIO = 1'b{int(config.sdram_dq_ddio)};"),
-        ("SDRAM_OUT_DDIO", r"^localparam[ \t]+SDRAM_OUT_DDIO[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam SDRAM_OUT_DDIO = 1'b{int(config.sdram_out_ddio)};"),
-        ("SDRAM_PHASE_DYN", r"^localparam[ \t]+SDRAM_PHASE_DYN[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam SDRAM_PHASE_DYN = 1'b{int(config.sdram_phase_dyn)};"),
-        ("SDRAM_DBG_CL", r"^localparam[ \t]+integer[ \t]+SDRAM_DBG_CL[ \t]*=[ \t]*[0-9]+;[ \t]*$",
-         f"localparam integer SDRAM_DBG_CL = {2 if config.dbg_sdram_cl2 else 0};"),
+        ("CLOCK_RATE_HZ", r"^  localparam[ \t]+CLOCK_RATE_HZ[ \t]*=[ \t]*[0-9_]+;[ \t]*$",
+         f"  localparam CLOCK_RATE_HZ = {config.clk_sys_hz:_};"),
+        ("TRACE_EN", r"^  localparam[ \t]+TRACE_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam TRACE_EN = 1'b{int(config.trace_en)};"),
+        ("PERF_LOG_EN", r"^  localparam[ \t]+PERF_LOG_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam PERF_LOG_EN = 1'b{int(config.perf_log_en)};"),
+        ("MPU_EN", r"^  localparam[ \t]+MPU_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam MPU_EN = 1'b{int(config.mpu_en)};"),
+        ("SDRAM_CLK_DDIO", r"^  localparam[ \t]+SDRAM_CLK_DDIO[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam SDRAM_CLK_DDIO = 1'b{int(config.sdram_clk_ddio)};"),
+        ("SDRAM_DQ_DDIO", r"^  localparam[ \t]+SDRAM_DQ_DDIO[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam SDRAM_DQ_DDIO = 1'b{int(config.sdram_dq_ddio)};"),
+        ("SDRAM_OUT_DDIO", r"^  localparam[ \t]+SDRAM_OUT_DDIO[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam SDRAM_OUT_DDIO = 1'b{int(config.sdram_out_ddio)};"),
+        ("SDRAM_PHASE_DYN", r"^  localparam[ \t]+SDRAM_PHASE_DYN[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam SDRAM_PHASE_DYN = 1'b{int(config.sdram_phase_dyn)};"),
+        ("SDRAM_DBG_CL", r"^  localparam[ \t]+integer[ \t]+SDRAM_DBG_CL[ \t]*=[ \t]*[0-9]+;[ \t]*$",
+         f"  localparam integer SDRAM_DBG_CL = {2 if config.dbg_sdram_cl2 else 0};"),
         ("SDRAM_DBG_TRCD_TRP",
-         r"^localparam[ \t]+integer[ \t]+SDRAM_DBG_TRCD_TRP[ \t]*=[ \t]*[0-9]+;[ \t]*$",
-         f"localparam integer SDRAM_DBG_TRCD_TRP = {config.dbg_sdram_trcd};"),
+         r"^  localparam[ \t]+integer[ \t]+SDRAM_DBG_TRCD_TRP[ \t]*=[ \t]*[0-9]+;[ \t]*$",
+         f"  localparam integer SDRAM_DBG_TRCD_TRP = {config.dbg_sdram_trcd};"),
         ("GDC_WRITE_PACE_NS",
-         r"^localparam[ \t]+integer[ \t]+GDC_WRITE_PACE_NS[ \t]*=[ \t]*[0-9_]+;[ \t]*$",
-         f"localparam integer GDC_WRITE_PACE_NS = {config.gdc_write_pace_ns};"),
+         r"^  localparam[ \t]+integer[ \t]+GDC_WRITE_PACE_NS[ \t]*=[ \t]*[0-9_]+;[ \t]*$",
+         f"  localparam integer GDC_WRITE_PACE_NS = {config.gdc_write_pace_ns};"),
         ("GDC_FIG_PACE_NS",
-         r"^localparam[ \t]+integer[ \t]+GDC_FIG_PACE_NS[ \t]*=[ \t]*[0-9_]+;[ \t]*$",
-         f"localparam integer GDC_FIG_PACE_NS = {config.gdc_fig_pace_ns};"),
-        ("CONF_STR_HEADER", r'^localparam[ \t]+CONF_STR_HEADER[ \t]*=[ \t]*"[^"]*";[ \t]*$',
-         f'localparam CONF_STR_HEADER = "{config.conf_str_header}";'),
-        ("CDROM_EN", r"^localparam[ \t]+CDROM_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam CDROM_EN = 1'b{int(config.cdrom_en)};"),
-        ("CDROM_AUDIO_EN", r"^localparam[ \t]+CDROM_AUDIO_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam CDROM_AUDIO_EN = 1'b{int(config.cdrom_en and config.cdrom_audio_en)};"),
-        ("CDROM_LOG_EN", r"^localparam[ \t]+CDROM_LOG_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam CDROM_LOG_EN = 1'b{int(config.cdrom_en and config.cdrom_log_en and not config.perf_log_en)};"),
-        ("CONF_STR_CD", r'^localparam[ \t]+CONF_STR_CD[ \t]*=[ \t]*"[^"]*";[ \t]*$',
-         f'localparam CONF_STR_CD = "{config.conf_str_cd}";'),
-        ("CONF_STR_BANK1", r'^localparam[ \t]+CONF_STR_BANK1[ \t]*=[ \t]*"[^"]*";[ \t]*$',
-         f'localparam CONF_STR_BANK1 = "{config.conf_str_bank1}";'),
-        ("CONF_STR_CD_VOL", r'^localparam[ \t]+CONF_STR_CD_VOL[ \t]*=[ \t]*"[^"]*";[ \t]*$',
-         f'localparam CONF_STR_CD_VOL = "{config.conf_str_cd_vol}";'),
-        ("HPS_VDNUM", r"^localparam[ \t]+HPS_VDNUM[ \t]*=[ \t]*[0-9]+;[ \t]*$",
-         f"localparam HPS_VDNUM = {config.hps_vdnum};"),
-        ("VIDEO_DBL_EN", r"^localparam[ \t]+VIDEO_DBL_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam VIDEO_DBL_EN = 1'b{int(config.vga_dbl_en)};"),
-        ("VIDEO_TV_EN", r"^localparam[ \t]+VIDEO_TV_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
-         f"localparam VIDEO_TV_EN = 1'b{int(config.vga_tv_en)};"),
-        ("CONF_STR_VIDEO", r'^localparam[ \t]+CONF_STR_VIDEO[ \t]*=[ \t]*"[^"]*";[ \t]*$',
-         f'localparam CONF_STR_VIDEO = "{config.conf_str_video}";'),
+         r"^  localparam[ \t]+integer[ \t]+GDC_FIG_PACE_NS[ \t]*=[ \t]*[0-9_]+;[ \t]*$",
+         f"  localparam integer GDC_FIG_PACE_NS = {config.gdc_fig_pace_ns};"),
+        ("CONF_STR_HEADER", r'^  localparam[ \t]+CONF_STR_HEADER[ \t]*=[ \t]*"[^"]*";[ \t]*$',
+         f'  localparam CONF_STR_HEADER = "{config.conf_str_header}";'),
+        ("CDROM_EN", r"^  localparam[ \t]+CDROM_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam CDROM_EN = 1'b{int(config.cdrom_en)};"),
+        ("CDROM_AUDIO_EN", r"^  localparam[ \t]+CDROM_AUDIO_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam CDROM_AUDIO_EN = 1'b{int(config.cdrom_en and config.cdrom_audio_en)};"),
+        ("CDROM_LOG_EN", r"^  localparam[ \t]+CDROM_LOG_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam CDROM_LOG_EN = 1'b{int(config.cdrom_en and config.cdrom_log_en and not config.perf_log_en)};"),
+        ("CONF_STR_CD", r'^  localparam[ \t]+CONF_STR_CD[ \t]*=[ \t]*"[^"]*";[ \t]*$',
+         f'  localparam CONF_STR_CD = "{config.conf_str_cd}";'),
+        ("CONF_STR_BANK1", r'^  localparam[ \t]+CONF_STR_BANK1[ \t]*=[ \t]*"[^"]*";[ \t]*$',
+         f'  localparam CONF_STR_BANK1 = "{config.conf_str_bank1}";'),
+        ("CONF_STR_CD_VOL", r'^  localparam[ \t]+CONF_STR_CD_VOL[ \t]*=[ \t]*"[^"]*";[ \t]*$',
+         f'  localparam CONF_STR_CD_VOL = "{config.conf_str_cd_vol}";'),
+        ("HPS_VDNUM", r"^  localparam[ \t]+HPS_VDNUM[ \t]*=[ \t]*[0-9]+;[ \t]*$",
+         f"  localparam HPS_VDNUM = {config.hps_vdnum};"),
+        ("VIDEO_DBL_EN", r"^  localparam[ \t]+VIDEO_DBL_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam VIDEO_DBL_EN = 1'b{int(config.vga_dbl_en)};"),
+        ("VIDEO_TV_EN", r"^  localparam[ \t]+VIDEO_TV_EN[ \t]*=[ \t]*1'b[01];[ \t]*$",
+         f"  localparam VIDEO_TV_EN = 1'b{int(config.vga_tv_en)};"),
+        ("CONF_STR_VIDEO", r'^  localparam[ \t]+CONF_STR_VIDEO[ \t]*=[ \t]*"[^"]*";[ \t]*$',
+         f'  localparam CONF_STR_VIDEO = "{config.conf_str_video}";'),
         *dbg_localparams(config),
     ]
 
@@ -1450,7 +1457,7 @@ def generate_outputs(config: Config, root: Path, log=print) -> dict:
 def render_config_sdc(config: Config) -> str:
     return pg.render_sdc(config.name, config.clk_sys_hz, tv=False, dq_ddio=config.sdram_dq_ddio,
                          clk_ddio=config.sdram_clk_ddio, dps=config.sdram_phase_dyn,
-                         out_ddio=config.sdram_out_ddio)
+                         out_ddio=config.sdram_out_ddio, alsa=config.alsa_en)
 
 
 def describe(config: Config, rb: dict | None = None) -> str:
@@ -1565,16 +1572,16 @@ def agreement(root: Path, *, require_generated: bool = False) -> list[str]:
 
     top_text = top.read_text()
     for name in RETIRED_LOCALPARAMS:
-        if re.search(rf"^localparam\b[^;]*\b{name}\b", top_text, re.MULTILINE):
+        if re.search(rf"^[ \t]*localparam\b[^;]*\b{name}\b", top_text, re.MULTILINE):
             problems.append(f"{top} declares the retired split-clock localparam {name}: the SDRAM "
                             "runs on CLOCK_RATE_HZ, and nothing may decide a second clock")
     for name, pattern, line in top_localparams(config):
         m = re.search(pattern, top_text, re.MULTILINE)
         if m is None:
             problems.append(f"no {name} localparam in {top} to agree with")
-        elif m.group(0).strip() != line:
+        elif m.group(0).strip() != line.strip():
             problems.append(f"{top} declares `{m.group(0).strip()}` but the active configuration "
-                            f"'{config.name}' means `{line}`")
+                            f"'{config.name}' means `{line.strip()}`")
 
     problems += dq_ddio_wiring_problems(root)
     problems += out_ddio_wiring_problems(root)
@@ -1741,13 +1748,13 @@ def selftest() -> int:
 
     @plant("top level: the retired SDRAM_RATE_HZ reappears (an old branch merged in)")
     def _(root, cfg):
-        sub(root / TOP_NAME, f"localparam CLOCK_RATE_HZ = {cfg.clk_sys_hz:_};",
-            f"localparam CLOCK_RATE_HZ = {cfg.clk_sys_hz:_};\nlocalparam SDRAM_RATE_HZ = 100_000_000;")
+        sub(root / TOP_NAME, f"  localparam CLOCK_RATE_HZ = {cfg.clk_sys_hz:_};",
+            f"  localparam CLOCK_RATE_HZ = {cfg.clk_sys_hz:_};\n  localparam SDRAM_RATE_HZ = 100_000_000;")
 
     @plant("top level: the retired SDRAM_SYNC reappears (an old branch merged in)")
     def _(root, cfg):
-        sub(root / TOP_NAME, f"localparam CLOCK_RATE_HZ = {cfg.clk_sys_hz:_};",
-            f"localparam CLOCK_RATE_HZ = {cfg.clk_sys_hz:_};\nlocalparam SDRAM_SYNC = 1'b0;")
+        sub(root / TOP_NAME, f"  localparam CLOCK_RATE_HZ = {cfg.clk_sys_hz:_};",
+            f"  localparam CLOCK_RATE_HZ = {cfg.clk_sys_hz:_};\n  localparam SDRAM_SYNC = 1'b0;")
 
     @plant("top level: TRACE_EN flipped against the record")
     def _(root, cfg):
@@ -1783,7 +1790,7 @@ def selftest() -> int:
 
     @plant("bridge: DQ_IN_DDIO not passed on to sdram.v")
     def _(root, cfg):
-        sub(root / "src/memory/sdram_sync_bridge.sv", ",\n    .DQ_IN_DDIO(DQ_IN_DDIO)", "")
+        sub(root / "src/memory/sdram_sync_bridge.sv", ",\n      .DQ_IN_DDIO(DQ_IN_DDIO)", "")
 
     @plant("top level: SDRAM_OUT_DDIO flipped against the record")
     def _(root, cfg):
@@ -1799,11 +1806,11 @@ def selftest() -> int:
 
     @plant("backend: OUT_DDIO not passed on to the bridge")
     def _(root, cfg):
-        sub(root / "src/memory/split_sdram_backend.sv", ",\n    .OUT_DDIO(OUT_DDIO)", "")
+        sub(root / "src/memory/split_sdram_backend.sv", ",\n      .OUT_DDIO(OUT_DDIO)", "")
 
     @plant("bridge: OUT_DDIO not passed on to sdram.v")
     def _(root, cfg):
-        sub(root / "src/memory/sdram_sync_bridge.sv", ",\n    .OUT_DDIO(OUT_DDIO)", "")
+        sub(root / "src/memory/sdram_sync_bridge.sv", ",\n      .OUT_DDIO(OUT_DDIO)", "")
 
     @plant("qsf: the cell build's fabric-OE line dropped (the OE would be packed again)")
     def _(root, cfg):
@@ -1856,6 +1863,10 @@ def selftest() -> int:
     def _(root, cfg):
         sub(root / SDC_NAME, "[get_pins {emu|pll|pll_inst|altera_pll_i|general[0]*|divclk}]",
             "[get_pins {emu|pll|pll_inst|altera_pll_i|general[1]*|divclk}]")
+
+    @plant("SDC: an ALSA-off build names spi_sck, a clock it does not have", tree="noalsa")
+    def _(root, cfg):
+        sub(root / SDC_NAME, " hdmi_sck {", " spi_sck hdmi_sck {")
 
     @plant("SDC: the CL3 build keeps the CL2 tAC", tree="mediumoc")
     def _(root, cfg):
@@ -1915,8 +1926,8 @@ def selftest() -> int:
 
     @plant("top level: CONF_STR_VIDEO offers an analog mode the build does not have")
     def _(root, cfg):
-        sub(root / TOP_NAME, "Native 24kHz,Doubled 49kHz,Interlaced 15kHz;",
-            "Native 24kHz,Doubled 49kHz,Interlaced 15kHz,Composite;")
+        sub(root / TOP_NAME, "Native 24kHz,Doubled 49kHz,15kHz,15kHz (240p);",
+            "Native 24kHz,Doubled 49kHz,15kHz,15kHz (240p),Composite;")
 
     @plant("video PLL: the RTL's 15 kHz output setting is not the generator's (pc9821_vclk_pkg)")
     def _(root, cfg):
@@ -2249,6 +2260,7 @@ def selftest() -> int:
     configs = {
         "base": PROFILES["base"],
         "mediumoc": PROFILES["mediumoc"],
+        "noalsa": dataclasses.replace(PROFILES["base"], name="custom", preset="base", alsa_en=False),
         "nocd": dataclasses.replace(PROFILES["base"], name="custom", preset="base", cdrom_en=False,
                                     cdrom_audio_en=False),
         "dbg": dataclasses.replace(PROFILES["base"], name="custom", preset="base", dbg=(
@@ -2332,7 +2344,7 @@ def selftest() -> int:
         failures += 1
     got_cfg = resolve_config("base", contract_parser.parse_args(
         ["--gdc-write-pace", "1400", "--gdc-fig-pace", "1401"]))
-    lines = {n: l for n, _, l in top_localparams(got_cfg)}
+    lines = {n: l.strip() for n, _, l in top_localparams(got_cfg)}
     rec = config_from_record(got_cfg.record())
     if (lines["GDC_WRITE_PACE_NS"] != "localparam integer GDC_WRITE_PACE_NS = 1400;"
             or lines["GDC_FIG_PACE_NS"] != "localparam integer GDC_FIG_PACE_NS = 1401;"
@@ -2358,7 +2370,7 @@ def selftest() -> int:
     got_cfg = resolve_config(None, contract_parser.parse_args(
         ["--custom", "--clk-sys-mhz", "100", "--dbg-sdram-cl2", "--dbg-sdram-trcd-cycles", "3",
          "--dbg-sdram-phase"]))
-    lines = {n: l for n, _, l in top_localparams(got_cfg)}
+    lines = {n: l.strip() for n, _, l in top_localparams(got_cfg)}
     if (got_cfg.sdram_clk_ddio or lines["SDRAM_DBG_CL"] != "localparam integer SDRAM_DBG_CL = 2;"
             or lines["SDRAM_DBG_TRCD_TRP"] != "localparam integer SDRAM_DBG_TRCD_TRP = 3;"
             or "-invert" in render_config_sdc(got_cfg).split("create_generated_clock", 1)[1][:200]
@@ -2413,10 +2425,10 @@ def selftest() -> int:
             got = "Xe10 I/O class" in str(exc)
         if got != refused:
             print(f"SELFTEST FAIL: {' '.join(argv)} is {'accepted' if not got else 'refused'}, "
-                  f"want {'refused (the Xe10 hold underflows)' if refused else 'accepted'}")
+                  f"want {'refused (the Xe10 hold clips)' if refused else 'accepted'}")
             failures += 1
         else:
-            print(f"selftest: {' '.join(argv)} is {'refused (Xe10 hold underflow)' if refused else 'accepted'}")
+            print(f"selftest: {' '.join(argv)} is {'refused (Xe10 hold clips)' if refused else 'accepted'}")
     for name, prof in PROFILES.items():
         if xe10_hold_problem(prof.clk_sys_hz):
             print(f"SELFTEST FAIL: preset {name} ({prof.clk_sys_hz:_} Hz) is under the Xe10 hold floor")

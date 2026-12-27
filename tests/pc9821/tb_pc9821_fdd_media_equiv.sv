@@ -44,12 +44,19 @@ module tb_pc9821_fdd_media_equiv;
   pc9821_fdd_media     dut  (`FDD_PORTS(d));
   pc9821_fdd_media_ref ref0 (`FDD_PORTS(r));
 
+  // pc9821_fdc reads hdr_r/n/sects only on a READ ID's hdrv (media_ord is not driven here), so they are compared
+  // while the last accepted request was a header read and hdrv is up.
+  reg hdr_req_q = 1'b0;
+  always @(posedge clk)
+    if (reset) hdr_req_q <= 1'b0;
+    else if (req && r_ready) hdr_req_q <= req_hdr && !req_wr;
+  wire [23:0] hdr_mask = (hdr_req_q && r_ready && r_hdrv) ? 24'hFFFFFF : 24'h000000;
   wire [92:0] d_all = {d_blk_req_rd, d_blk_slot, d_blk_req_wr, d_ready, d_rdy, d_hdrv, d_err,
                        d_blk_req_lba, d_blk_rd_data, d_present, d_writeprotect, d_chg,
-                       d_dout, d_hdr_r, d_hdr_n, d_hdr_sects};
+                       d_dout, {d_hdr_r, d_hdr_n, d_hdr_sects} & hdr_mask};
   wire [92:0] r_all = {r_blk_req_rd, r_blk_slot, r_blk_req_wr, r_ready, r_rdy, r_hdrv, r_err,
                        r_blk_req_lba, r_blk_rd_data, r_present, r_writeprotect, r_chg,
-                       r_dout, r_hdr_r, r_hdr_n, r_hdr_sects};
+                       r_dout, {r_hdr_r, r_hdr_n, r_hdr_sects} & hdr_mask};
 
   localparam [31:0] D88_TRK = 32'd8320, D88_SIZE = 32'd688 + 32'd160 * 32'd8320;
   reg        is_d88 [0:1];

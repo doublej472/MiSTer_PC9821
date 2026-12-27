@@ -101,7 +101,7 @@ always @(posedge clk or negedge rst_n)
         on1    <= 'd0;    on2   <= 'd0;    on3   <= 'd0;
         on4    <= 'd0;    on5   <= 'd0;    on6   <= 'd0;
         clr1   <= 'd0;    clr2  <= 'd0;    clr3  <= 'd0;
-        clr4   <= 'd0;    clr5  <= 'd0;    clr6  <= 'd0;  // LOCAL FIX (this repository): upstream resets clr2 twice and clr5 never (2-line reset typo)
+        clr4   <= 'd0;    clr2  <= 'd0;    clr6  <= 'd0;
         roe_n1 <= 'd1;    decon1<= 'd0;    sumup6<= 'd0;
         start1 <= 'h0000; end1  <= 'h01BF; half1 <= 'd0;  // bass drum
         start6 <= 'h01C0; end6  <= 'h043F; half6 <= 'd0;  // snare drum

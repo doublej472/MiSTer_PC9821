@@ -1,11 +1,11 @@
-// Access lamps: LED_DISK (every drive's data transfers) and LED_USER (floppy only), held HOLD_MS after activity.
-// As ao486: lamps follow data transfers only (ao486.sv `led hdd_led(clk_sys, |mgmt_req[5:0], LED_DISK[0]);`, 50 ms `counter <= 4500000`).
-// LED_USER shares the I/O board pin with the VGA DAC clock (sys_top.v `assign LED_USER  = VGA_TX_CLK;`).
+// Access lamps, held 50 ms after a data transfer as ao486 does (ao486.sv `counter <= 4500000`): LED_DISK for every
+// drive, LED_USER for the floppy. LED_USER shares its pin with the VGA DAC clock (sys_top.v `assign LED_USER  =
+// VGA_TX_CLK;`).
 
 `default_nettype none
 
 module pc9821_disk_led #(
-    parameter integer CLK_HZ  = 50_000_000,
+    parameter integer SYS_CLOCK_HZ  = 0,
     parameter integer HOLD_MS = 50
 ) (
     input  wire       clk,
@@ -17,27 +17,30 @@ module pc9821_disk_led #(
     output wire       led_fdd
 );
 
-  localparam integer HOLD = (CLK_HZ / 1000) * HOLD_MS;
+  localparam integer HOLD = (SYS_CLOCK_HZ / 1000) * HOLD_MS;
   localparam integer W    = $clog2(HOLD + 1);
-  localparam [W-1:0] HOLD_W = W'(HOLD);
+  // Counts up from here and carries out HOLD clocks after the load; a lamp that is off ignores its counter.
+  localparam [W-1:0] START = W'((1 << W) - 1 - HOLD);
 
   wire fdd_xfer  = (fdc_x_st != 3'd0);
   wire disk_xfer = ata_xfer | cd_xfer | fdd_xfer;
 
-  reg [W-1:0] disk_hold, fdd_hold;
+  reg [W-1:0] disk_ctr, fdd_ctr;
   reg         disk_lit, fdd_lit;
   assign led_disk = disk_lit;
   assign led_fdd  = fdd_lit;
+  wire [W:0] disk_next = {1'b0, disk_xfer ? START : disk_ctr} + {{W{1'b0}}, !disk_xfer};
+  wire [W:0] fdd_next  = {1'b0, fdd_xfer ? START : fdd_ctr} + {{W{1'b0}}, !fdd_xfer};
 
   always @(posedge clk) begin
+    disk_ctr <= disk_next[W-1:0];
+    fdd_ctr  <= fdd_next[W-1:0];
     if (reset) begin
-      disk_hold <= '0; disk_lit <= 1'b0;
-      fdd_hold  <= '0; fdd_lit  <= 1'b0;
+      disk_lit <= 1'b0;
+      fdd_lit  <= 1'b0;
     end else begin
-      disk_hold <= disk_xfer ? HOLD_W : (disk_hold != '0) ? disk_hold - 1'b1 : '0;
-      disk_lit  <= disk_xfer | (disk_hold != '0);
-      fdd_hold  <= fdd_xfer ? HOLD_W : (fdd_hold != '0) ? fdd_hold - 1'b1 : '0;
-      fdd_lit   <= fdd_xfer | (fdd_hold != '0);
+      disk_lit <= disk_xfer | (disk_lit & !disk_next[W]);
+      fdd_lit  <= fdd_xfer | (fdd_lit & !fdd_next[W]);
     end
   end
 

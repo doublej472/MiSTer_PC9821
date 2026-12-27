@@ -50,7 +50,7 @@ module tb_pc9821_gdc2_grcg_off;
   integer checks = 0;
 
   // ==== DUT ====
-  pc9821_gdc2 dut_gdc2 (
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(50_000_000)) dut_gdc2 (
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(1'b1),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
@@ -443,6 +443,55 @@ module tb_pc9821_gdc2_grcg_off;
     cpu_wr_word(2'd2, 15'h0200, 16'hA55A);
     cpu_rd_word(2'd2, 15'h0200, w);
     check16(w, 16'hA55A, "plain CPU store after the draws");
+
+    // Multi-unit WDAT CLEAR started with GRCG on, GRCG turned off mid-walk: prefix units write
+    // nothing (CLEAR through GRCG leaves every plane untouched, W_C0_CLR), suffix units after GRCG
+    // off clear bit 0 on plane R only (F0F1 -> F0F0). FAIL-FIRST: d_color latched 0000 at launch.
+    $display("CHECK 7: GRCG RMW WDAT CLEAR, GRCG turned off mid-walk");
+    begin : wdat_clear_off
+      integer k, p, split;
+      reg [15:0] cw [0:3];
+      reg        is_grcg, is_plain;
+      for (k = 0; k < 64; k = k + 1)
+        for (p = 0; p < 4; p = p + 1)
+          cpu_wr_word(p[1:0], 15'h1000 + 15'd80 * k[14:0], 16'hF0F1);
+      grcg_wr(8'h7C, 8'hC0);
+      grcg_wr(8'h7E, 8'hFF); grcg_wr(8'h7E, 8'h00); grcg_wr(8'h7E, 8'hFF); grcg_wr(8'h7E, 8'h00);
+      io_a2(8'h47); io_a0(8'd40);
+      gdc_csrw(16'h8800, 8'h00);
+      gdc_mask(16'h0080);
+      gdc_vectw(3'd0, 16'd63);
+      gdc_write2(8'h22, 8'hFF, 8'hFF);
+      grcg_wr(8'h7C, 8'h00);
+      checks = checks + 1;
+      if ((dut_gdc2.d_state === 3'd0) || (dut_gdc2.d_left == 16'd0))
+        fail("WDAT CLEAR GRCG-off write did not land mid-walk (vacuous case)");
+      wait_idle_bounded("WDAT CLEAR, GRCG off mid-walk");
+      split = -1;
+      for (k = 0; k < 64; k = k + 1) begin
+        for (p = 0; p < 4; p = p + 1)
+          cpu_rd_word(p[1:0], 15'h1000 + 15'd80 * k[14:0], cw[p]);
+        is_grcg  = (cw[0] === 16'hF0F1) && (cw[1] === 16'hF0F1) && (cw[2] === 16'hF0F1) && (cw[3] === 16'hF0F1);
+        is_plain = (cw[0] === 16'hF0F1) && (cw[1] === 16'hF0F0) && (cw[2] === 16'hF0F1) && (cw[3] === 16'hF0F1);
+        checks = checks + 1;
+        if (split < 0) begin
+          if (!is_grcg) begin
+            split = k;
+            if (!is_plain) begin
+              $display("MISMATCH WDAT CLEAR word %0d: %04x %04x %04x %04x", k, cw[0], cw[1], cw[2], cw[3]);
+              errors = errors + 1;
+            end
+          end
+        end else if (!is_plain) begin
+          $display("MISMATCH WDAT CLEAR word %0d after switch: %04x %04x %04x %04x", k, cw[0], cw[1], cw[2], cw[3]);
+          errors = errors + 1;
+        end
+      end
+      checks = checks + 1;
+      if (split == 0) fail("WDAT CLEAR: no prefix unit stayed untouched under GRCG");
+      checks = checks + 1;
+      if (split < 0) fail("WDAT CLEAR: no suffix unit cleared bit 0 after GRCG off");
+    end
 
     // ==== VERDICT ====
     $display("NOTE gdc2_grcg_off: %0d checks, %0d errors", checks, errors);

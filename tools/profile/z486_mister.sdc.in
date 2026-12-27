@@ -60,7 +60,7 @@ if {[get_collection_size $pc9821_clk_vid] != 1} {
 # otherwise drop out of the group silently and be timed against the video clock again.
 foreach pc9821_vg_member {{pll_hdmi|pll_hdmi_inst|altera_pll_i|*[0].*|divclk}
                           {pll_audio|pll_audio_inst|altera_pll_i|*[0].*|divclk}
-                          spi_sck hdmi_sck {*|h2f_user0_clk}
+                          @SPI_SCK@hdmi_sck {*|h2f_user0_clk}
                           FPGA_CLK1_50 FPGA_CLK2_50 FPGA_CLK3_50} {
     if {[get_collection_size [get_clocks -nowarn $pc9821_vg_member]] != 1} {
         error "PC9821: video clock group member $pc9821_vg_member: expected exactly 1 clock"
@@ -69,7 +69,7 @@ foreach pc9821_vg_member {{pll_hdmi|pll_hdmi_inst|altera_pll_i|*[0].*|divclk}
 set_clock_groups -asynchronous -group $pc9821_clk_vid \
     -group [get_clocks { pll_hdmi|pll_hdmi_inst|altera_pll_i|*[0].*|divclk \
                          pll_audio|pll_audio_inst|altera_pll_i|*[0].*|divclk \
-                         spi_sck hdmi_sck *|h2f_user0_clk \
+                         @SPI_SCK@hdmi_sck *|h2f_user0_clk \
                          FPGA_CLK1_50 FPGA_CLK2_50 FPGA_CLK3_50 }]
 # clk_sys <-> the video clock. Both come from the 50 MHz reference, so TimeQuest relates them by
 # their edges (a setup relationship of a fraction of a nanosecond somewhere in the 19-cycle
@@ -217,13 +217,13 @@ set_false_path -from $pc9821_sdramsz_regs
 #   pulses are >= floor(DEN / NUM31) apart: 3 at 90 MHz; N is capped at 3, the shortest rst_n_sys
 #   assertion, because the sources also take their reset values on the edge it asserts). From the CRTC's SYNC-block roots
 #   s_x_r .. s_lc40_r and v_sync, loaded only in
-#   pc9821_crtc.sv:284 `end else if (pixel_ce && frame_end) begin` (reset by rst_n_sys), to the
-#   text-fetch registers loaded only in pc9821_crtc.sv:1113 `end else if (pixel_ce) begin` (the same
+#   pc9821_crtc.sv:290 `end else if (pixel_ce && frame_end) begin` (reset by rst_n_sys), to the
+#   text-fetch registers loaded only in pc9821_crtc.sv:1139 `end else if (pixel_ce) begin` (the same
 #   rst_n_sys) and f_rowbase_r
-#   (pc9821_crtc.sv:978 `else if (pixel_ce) f_rowbase_r <= {6'd0, f_k} * {8'd0, v_pitch};`).
+#   (pc9821_crtc.sv:1005 `else if (pixel_ce) f_rowbase_r <= {6'd0, f_k} * {8'd0, v_pitch};`).
 #   The raster counter hdot/vline is NOT a source: rst_n_vid re-seeds it on clocks that need not
 #   be pixel_ce clocks (pc9821_raster_reseed: the machine reset's last clock and the one after it,
-#   cpu_run's rise; pc9821_system.sv:1332, `wire rst_n_vid = !cpu_run_reseed;`), so it stays timed.
+#   cpu_run's rise; pc9821_system.sv:1433, `wire rst_n_vid = !cpu_run_reseed;`), so it stays timed.
 # jt12 - the OPNA cen (pc9821_opna.sv `cen           <= cen_sum[32];`, >= floor(2^32 / CEN_STEP)
 #   apart: 11 at 90 MHz). From the slot counter, loaded only on clk_en and never cleared
 #   (jt12_reg.v:199-201, `always @(posedge clk) begin : up_counter` / `if( clk_en ) begin`), to the

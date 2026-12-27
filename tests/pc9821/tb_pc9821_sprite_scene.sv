@@ -92,7 +92,7 @@ module tb_pc9821_sprite_scene;
 
   always @(posedge clk) begin
     if (dut.u_arb.cc_valid && dut.u_arb.cc_ready) client_accesses <= client_accesses + 1;
-    if (dut.u_arb.cc_plain_ready && dut.u_arb.c_write_q) plane_bytes <= plane_bytes + popcount4(dut.u_arb.cc_lane_be);
+    if (dut.u_arb.cc_plain_ready && dut.u_arb.c_write_q) plane_bytes <= plane_bytes + popcount4(dut.u_arb.c_be);
     if (dut.u_arb.cc_egc_ready && dut.u_egc.cl_write)
       plane_bytes <= plane_bytes + (dut.u_egc.cl_burst ? 2 : 1) * popcount4(dut.u_egc.cl_wbe);
     if (dut.u_arb.cc_egc_ready && !dut.u_egc.cl_write) egc_arb_reads <= egc_arb_reads + 1;

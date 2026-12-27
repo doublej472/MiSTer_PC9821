@@ -32,7 +32,7 @@ module tb_pc9821_sdram_split_trc_rig #(
   wire [31:0] dout0;
   wire [15:0] dq; wire [12:0] sa; wire [1:0] sba, sdqm; wire nwe, nras, ncas, ncs, cke;
 
-  sdram #(.FREQ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) dut (
+  sdram #(.SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) dut (
       .clk(clk), .resetn(resetn), .nce(1'b0), .refresh_allowed(1'b1),
       .busy(busy), .sdram_size(2'd2),
       .valid0(valid0), .ready0(ready0), .wr0(wr0), .addr0(addr0),

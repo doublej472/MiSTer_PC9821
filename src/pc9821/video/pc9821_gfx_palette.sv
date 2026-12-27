@@ -1,7 +1,5 @@
-// PC-9821 graphics palette: palette index and colour mode -> {R,G,B} nibbles.
-// A palette write reaches the next dot, mid-line: the real Xe10 DAC takes a write at once
-// (docs/probes/XE10T-XE10-RASTER.TXT:27 `P RASTER TOGGLE`, :28 `P RASTER DTOGGLE`); NP2kai draws it from
-// the next line pair (vram/scrndraw.c rasterdraw) and MAME from the next line (pc9801.cpp pc9801rs_a0_w).
+// The graphics palettes: index and colour mode to RGB. A write shows on the next dot, as on the Xe10
+// (docs/probes/XE10T-XE10-RASTER.TXT:27, :28); NP2kai and MAME wait for the next line.
 
 `default_nettype none
 
@@ -12,15 +10,14 @@ module pc9821_gfx_palette (
     /* verilator lint_on UNUSEDSIGNAL */
     input  wire        mode16,
     input  wire [31:0] dig,
-    // widx is palnum & 15 (NP2kai io/gdc.c:862 gdc_setanalogpal(gdc.palnum & 15)).
+    // palnum & 15 (NP2kai io/gdc.c:862)
     input  wire        we,
     input  wire [3:0]  widx,
     input  wire [1:0]  wchan,
     input  wire [3:0]  wdata,
     output wire [11:0] colour,
 
-    // The 256-colour table is separate from the 16-colour one in the references (MAME m_pegc.r/g/b[256]; NP2kai
-    // anareg[16*3 + palnum*4 + c]) and holds full bytes (NP2kai vram/palettes.c pal_make9821 `p[i].p.g = pal[i*4+0]`).
+    // The 256-colour table is separate and holds full bytes (NP2kai vram/palettes.c pal_make9821; MAME m_pegc).
     input  wire        p256_we,
     input  wire [7:0]  p256_widx,
     input  wire [1:0]  p256_wchan,
@@ -45,7 +42,7 @@ module pc9821_gfx_palette (
 
   integer p256_i;
   initial begin
-    // NP2kai gdc_reset zeroes the store.
+    // NP2kai gdc_reset zeroes it.
     for (p256_i = 0; p256_i < 256; p256_i = p256_i + 1) begin
       pal256_g[p256_i] = 8'h00;
       pal256_r[p256_i] = 8'h00;
@@ -74,10 +71,8 @@ module pc9821_gfx_palette (
     colour256_q <= {pal256_r[idx256], pal256_g[idx256], pal256_b[idx256]};
   end
 `else
-  // Quartus 17.0 infers this read-enable hold beside a mixed-port OLD_DATA read only as two simple
-  // dual-port copies per lane; the instance is one true dual-port block. altera_mf.v altsyncram: with
-  // rden_a low the port-A output keeps its last read (i_rden_reg_a), and it has no OLD_DATA /
-  // NEW_DATA_WITH_NBE_READ for same-port read during write.
+  // Instantiated: Quartus 17.0 infers this read-enable hold beside a mixed-port OLD_DATA read only as two copies per
+  // lane.
   wire [2:0] lane_we = {we_b, we_r, we_g};
   wire [7:0] lane_qa [0:2];
   wire [7:0] lane_qb [0:2];
@@ -115,8 +110,7 @@ module pc9821_gfx_palette (
   assign colour256  = {lane_qb[1], lane_qb[0], lane_qb[2]};
 `endif
 
-  // An MLAB read of the entry written at the last edge is undefined for that clk (no_rw_check:
-  // read-during-write DONT_CARE); the *_d registers return the written nibble for it.
+  // An MLAB read of an entry written at the last edge is undefined for that clock, so the *_d registers answer it.
   (* ramstyle = "MLAB, no_rw_check" *) reg [3:0] lane_g [0:15];
   (* ramstyle = "MLAB, no_rw_check" *) reg [3:0] lane_r [0:15];
   (* ramstyle = "MLAB, no_rw_check" *) reg [3:0] lane_b [0:15];
@@ -125,8 +119,8 @@ module pc9821_gfx_palette (
   reg [1:0]  wchan_d;
   reg [3:0]  wdata_d;
 
-  // NEC 16-colour power-on table: itf.rom 0x042F (the source packs {G,R,B}).
-  // A case function: Quartus 17.0.2 rejects an aggregate parameter.
+  // NEC's 16-colour power-on table, itf.rom 0x042F, packed {G,R,B}. A function, because Quartus 17.0.2 rejects an
+  // aggregate parameter.
   function [11:0] pal_power_on(input [3:0] e);
     case (e)
       4'd0:  pal_power_on = 12'h000;

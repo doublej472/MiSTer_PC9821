@@ -331,8 +331,13 @@ module tb_pc9821_snd86_join_chain #(
   // The gain words the DUT's next round takes (the eased 0xA466 gains, held to the Xe10 by
   // tb_pc9821_snd86_vstep, tb_pc9821_snd86_att_law and tb_pc9821_snd86_opna_att): the reference's
   // join takes them at its join_stb, where phase 1 holds the attenuations and so these words.
-  wire [17:0] g_og = dut.og_n[17+dut.GAIN_EASE:dut.GAIN_EASE];
-  wire [16:0] g_pg = dut.pg_n[16+dut.GAIN_EASE:dut.GAIN_EASE];
+  // Outside the DUT's stb cycle its easing step computes the YM2608's next gain; the PCM's is the same step on gb.
+  wire signed [27:0] g_pd   = $signed({2'b00, dut.pcm_g_n, {dut.GAIN_EASE{1'b0}}}) - $signed({1'b0, dut.gb});
+  wire signed [18:0] g_pd_s = 19'(g_pd >>> dut.GAIN_EASE);
+  wire        [26:0] g_pn   = (g_pd_s == 19'sd0 || g_pd_s == -19'sd1) ? {1'b0, dut.pcm_g_n, {dut.GAIN_EASE{1'b0}}}
+                                                                     : 27'($signed({1'b0, dut.gb}) + 28'(g_pd_s));
+  wire [17:0] g_og = dut.e_n[17+dut.GAIN_EASE:dut.GAIN_EASE];
+  wire [16:0] g_pg = g_pn[16+dut.GAIN_EASE:dut.GAIN_EASE];
   function automatic signed [19:0] join1(input signed [19:0] o, input signed [17:0] p,
                                          input [17:0] og, input [16:0] pg);
     reg signed [38:0] ox;

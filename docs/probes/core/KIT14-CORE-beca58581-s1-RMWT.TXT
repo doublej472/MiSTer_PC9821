@@ -1,0 +1,73 @@
+XE10T v1 sha=1d042f210d2762b5 crc=6CC56453 imgcrc=6CC56453 size=36840 build=gas-xe10o args= /RMWT /O RMWT.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0030 cr0=00000030 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00000400 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=435C
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6146 pit=49168
+P CAL PITWIN i=1 art=6145 pit=49167
+P CAL PITWIN i=2 art=6146 pit=49168
+P CAL PITWIN i=3 art=6143 pit=49144
+P CAL PITWIN i=4 art=6147 pit=49169
+P CAL PITWIN i=5 art=6146 pit=49168
+P CAL PITWIN i=6 art=6147 pit=49169
+P CAL PITWIN i=7 art=6145 pit=49167
+P CAL PITEDGE edges=19 art=155651 vmax=65534 vmin=1
+P CAL VSYNC edges=60 art=326676 pit=2590783 tsc=-
+I CAL pit_mod=65536 ratio_x1000=8000 vsync_x10=54446 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=E154
+BEGIN:RMWT
+STATE RMWT as_found q04=00 al=09 bh=01 p9a8=00 q0A=00 bda054C=4F bda054D=50
+ROW RMWT RMW0000_24A
+R RMWT RMW0000_24A unit=w n=512 nop=0 rep=5 art=50/51/51 pit=388/388/390 ctl_art=7/7/8 ctl_pit=46/46/52 shell=2518 bshell=2518 if1=50
+ROW RMWT RMWFFFF_24A
+R RMWT RMWFFFF_24A unit=w n=512 nop=0 rep=5 art=50/50/51 pit=387/387/390 ctl_art=7/8/8 ctl_pit=46/46/52 shell=A5F4 bshell=A5F4 if1=50
+ROW RMWT RMW55AA_24A
+R RMWT RMW55AA_24A unit=w n=512 nop=0 rep=5 art=50/50/51 pit=387/388/390 ctl_art=7/7/8 ctl_pit=45/46/51 shell=6CA1 bshell=6CA1 if1=50
+ROW RMWT RMWC7_24A
+R RMWT RMWC7_24A unit=w n=512 nop=0 rep=5 art=50/50/51 pit=387/387/390 ctl_art=7/8/9 ctl_pit=45/46/51 shell=6CA1 bshell=6CA1 if1=50
+ROW RMWT TDW55AA_24A
+R RMWT TDW55AA_24A unit=w n=512 nop=0 rep=5 art=34/35/35 pit=262/262/265 ctl_art=7/8/9 ctl_pit=45/46/51 shell=6CA1 bshell=6CA1 if1=35
+ROW RMWT RMW0000_24V
+R RMWT RMW0000_24V unit=w n=512 nop=0 rep=5 art=44/44/44 pit=331/332/334 ctl_art=7/7/9 ctl_pit=45/46/51 shell=2518 bshell=2518 if1=43
+ROW RMWT RMWFFFF_24V
+R RMWT RMWFFFF_24V unit=w n=512 nop=0 rep=5 art=43/43/44 pit=331/332/334 ctl_art=7/8/9 ctl_pit=46/46/51 shell=A5F4 bshell=A5F4 if1=43
+ROW RMWT RMW55AA_24V
+R RMWT RMW55AA_24V unit=w n=512 nop=0 rep=5 art=43/43/44 pit=331/332/334 ctl_art=7/8/9 ctl_pit=46/46/52 shell=6CA1 bshell=6CA1 if1=43
+ROW RMWT RMWC7_24V
+R RMWT RMWC7_24V unit=w n=512 nop=0 rep=5 art=43/44/44 pit=332/332/334 ctl_art=7/8/9 ctl_pit=46/46/51 shell=6CA1 bshell=6CA1 if1=44
+ROW RMWT TDW55AA_24V
+R RMWT TDW55AA_24V unit=w n=512 nop=0 rep=5 art=29/29/30 pit=220/220/223 ctl_art=7/7/9 ctl_pit=46/46/51 shell=6CA1 bshell=6CA1 if1=29
+RESTORE RMWT P7C_GRCG was=- now=00 kind=default OK
+RESTORE RMWT P7E_TILE was=- now=00 kind=default OK
+RESTORE RMWT EGC_OFF was=- now=00 kind=default OK
+RESTORE RMWT BDA054C_BIT7 was=00 now=00 kind=readback OK
+RESTORE RMWT BDA054D_BIT2 was=00 now=00 kind=readback OK
+RESTORE RMWT GVRAM_0000_0FFF was=0000 now=0000 kind=self OK
+I RMWT sync_to=0
+END:RMWT rows=10 sum=FDE8
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD802369 now=FD802369 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=3E7D
+XE10T DONE sections=4 sum=49488803

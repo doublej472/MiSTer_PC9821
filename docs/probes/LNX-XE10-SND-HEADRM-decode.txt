@@ -1,0 +1,17 @@
+# snd86_audio.py docs/probes/LNX-XE10-SND-HEADRM.TXT wav sha256=e1884237b49a7029... (not committed)
+ALIGN markers=8/8 drift_ppm=-208.6 first_s=4.3021 resid_ms_max=0.05 id_mismatch=none marker_dbfs=-31.89
+WRAP case=HPF6 line=305 src_end=12862410 laps=1.00 v=61 (rows cut at src_end + 32768 bytes, 13.0482 s)
+WRAP case=HPF6SX24 line=581 src_end=21954354 laps=5.38 v=20 (rows cut at src_end + 32768 bytes, 22.1401 s)
+HEADRM HREF peak_dbfs=-19.03 model_dbfs=-19.10 comp_db=+0.07 resid_db=-42.9 rails=0
+HEADRM HS peak_dbfs=-28.94 model_dbfs=-28.81 comp_db=-0.13 resid_db=-17.3 rails=0
+HEADRM HP peak_dbfs=-3.65 model_dbfs=-3.66 comp_db=+0.01 resid_db=-58.1 rails=0 re_p=+0.00
+HEADRM HF6 peak_dbfs=-4.88 model_dbfs=-4.90 comp_db=+0.02 resid_db=-54.1 rails=0 re_p=-1.22
+HEADRM HPF6 peak_dbfs=0.00 model_dbfs=1.15 comp_db=-1.00 resid_db=-25.0 rails=3183 re_p=+3.65
+HEADRM HPF6S peak_dbfs=0.00 model_dbfs=1.39 comp_db=-1.25 resid_db=-24.5 rails=3109 re_p=+3.65
+HEADRM HF6X24 peak_dbfs=-3.86 model_dbfs=-3.88 comp_db=+0.02 resid_db=-54.6 rails=0 re_p=-0.21
+HEADRM X24 fm_gain_pred_db=+1.03
+HEADRM X16 fm_gain_pred_db=+1.95
+HEADRM X12 fm_gain_pred_db=+2.64
+HEADRM X8 fm_gain_pred_db=+3.53
+HEADRM X4 fm_gain_pred_db=+4.65
+HEADRM X0 fm_gain_pred_db=+6.02

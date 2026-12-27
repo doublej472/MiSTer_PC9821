@@ -40,12 +40,6 @@ module jt12_top (
     output          irq_n,
     // Configuration
     input           en_hifi_pcm,  // high to enable PCM interpolation on YM2612 mode
-    // LOCAL CHANGE (this repository): the RHYTHM (ADPCM-A) attenuation is a 3-bit
-    // SHIFT input, not a parameter. It is applied to EACH of the six ADPCM-A drums
-    // inside jt08_adpcm_acc, BEFORE the die's 16-bit wrapping six-drum sum, so the sum
-    // wraps as the die's does at every setting. Steps 0..5 are 0/-6/-12/-18/-24/-30
-    // dB; 0 applies no shift, and is what jtopna.v ties it to.
-    input   [2:0]   rhythm_gain_shift,
     // ADPCM pins
     output  [19:0]  adpcma_addr,  // real hardware has 10 pins multiplexed through RMPX pin
     output  [ 3:0]  adpcma_bank,
@@ -337,10 +331,7 @@ end
 if( use_adpcm==2 ) begin: gen_adpcm
     wire rst_n;
     wire sel_ram;
-    // The RHYTHM (ADPCM-A) drum bus: jt08_adpcm_acc's accumulator is the die's
-    // 16-BIT WRAPPING six-drum sum (fmopna_impl.c:5370), sign-extended here, and
-    // jt08_acc's output is the single clamp (the ymfm clamp16 junction on
-    // FM+ADPCM-A). The 16-bit module ports adpcmA_l/r carry the wrapped bus.
+    // LOCAL CHANGE (junction): the drum bus, see jt08_adpcm_acc.v.
     wire signed [19:0] adpcmA_sum_l, adpcmA_sum_r;
 
     jt12_rst u_rst(
@@ -374,9 +365,6 @@ if( use_adpcm==2 ) begin: gen_adpcm
         .aon_cmd    ( aon_a         ),    // ADPCM ON equivalent to key on for FM
         .up_aon     ( up_aon        ),
 
-        // RHYTHM GAIN: each of the six drums is attenuated BEFORE the
-        // 6-channel sum below. See jt08_adpcm_acc.v.
-        .gain_shift ( rhythm_gain_shift ),
         .pcm55_l    ( adpcmA_sum_l  ),
         .pcm55_r    ( adpcmA_sum_r  ),
         .ch_enable  ( ch_enable     )
@@ -404,7 +392,10 @@ if( use_adpcm==2 ) begin: gen_adpcm
         .alimit_b   ( alimit_b      ),  // Limit address
         // Flag
         .flag       ( adpcmb_flag2  ),
-        .clr_flag   ( flag_ctl[5:2] ),
+        // LOCAL FIX (EOS mask): EOS is held clear while 0x110 bit 2 masks it (YM2608-LLE
+        // fmopna_impl.c:5554-5557 `if (chip->irq_mask_eos) chip->eos_flag = 0;`), so an end reached
+        // under the mask does not show when the mask is lifted.
+        .clr_flag   ( flag_ctl[5:2] | { 3'd0, ~flag_mask[2] } ),
         // memory
         .addr       ( adpcmb_addr   ),
         .ram_din    ( adpcmb_data   ),
@@ -442,10 +433,7 @@ if( use_adpcm==2 ) begin: gen_adpcm
         .cur_ch     ( cur_ch        ),
         .cur_op     ( cur_op        ),
         .alg        ( alg_I         ),
-        // The RHYTHM gain is applied per drum inside u_adpcm_a; these carry the
-        // die's 16-BIT WRAPPING drum bus (u_adpcm_a's pcm55_*), so the
-        // FM+rhythm sum below saturates ONCE at its output - the junction
-        // NP2kai/ymfm clamp.
+        // LOCAL CHANGE (junction): the drum bus, see jt08_adpcm_acc.v.
         .adpcmA_l   ( adpcmA_sum_l  ),
         .adpcmA_r   ( adpcmA_sum_r  ),
         .adpcmB_l   ( adpcmB_l      ),
@@ -727,14 +715,8 @@ generate
             // Unused:
             .sample     (           )
         );
-        // DEAD: jtopna leaves .snd_left()/.snd_right() unconnected (pc9821_opna does the
-        // board's FM+ADPCM+SSG join itself, with the SSG term at
-        // psg_snd << 2). Kept ALIGNED with that shipped join so wiring this upstream
-        // combined output cannot reintroduce the SSG-2x-hot bug: << 2 is the PC88 board
-        // join for THIS chip (PC88MiSTer.vhd:2505, the JTOPNA/YM2608 path), where upstream
-        // wrote << 3 for the YM2203 (OPN) path, a different chip with a different SSG scale.
-        assign snd_left  = fm_snd_left  + { 6'b0, psg_snd[11:0],2'd0};
-        assign snd_right = fm_snd_right + { 6'b0, psg_snd[11:0],2'd0};
+        assign snd_left  = fm_snd_left  + { 1'b0, psg_snd[11:0],3'd0};
+        assign snd_right = fm_snd_right + { 1'b0, psg_snd[11:0],3'd0};
     end else begin : gen_nossg
         assign psg_snd  = 12'd0;
         assign snd_left = fm_snd_left;

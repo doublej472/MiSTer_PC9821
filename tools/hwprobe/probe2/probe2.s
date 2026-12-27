@@ -6998,7 +6998,8 @@ cal_head:
     ret
 
 /* cal_full: 52 bits out of the calendar. The ITF reads 48; 52 covers the
- * uPD4993A four-bit prefix our RTL models (pc9821_calendar.sv:255 `sreg     <= {4'b0001, emit_payload};`), so both
+ * uPD4993A four-bit prefix our RTL models, the SHIFT opcode DATA passes through
+ * (pc9821_calendar.sv:78 `wire   sreg_in   = (parallel == 3'd7) ? cmd_serial[0] : cmd_din[5];`), so both
  * alignments can be printed from one read and the prefix question is
  * settled by the capture. cli covers the whole sequence. */
 cal_full:

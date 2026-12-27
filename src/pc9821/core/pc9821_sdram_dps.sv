@@ -1,5 +1,4 @@
-// Scan-clock half of the run-time SDRAM_CLK phase instrument (pc9821_sdram_phase_ctl).
-// PLL protocol: Intel Cyclone V Device Handbook, "Dynamic Phase Shift".
+// The scan-clock half of pc9821_sdram_phase_ctl. Protocol: Cyclone V Device Handbook, "Dynamic Phase Shift".
 
 `default_nettype none
 
@@ -27,6 +26,18 @@ module pc9821_sdram_dps #(
   assign step_ack = step_ack_q;
   assign fault = fault_q;
   localparam integer TW = $clog2(TIMEOUT + 1);
+  // synthesis translate_off
+  // Declared parameter range: MIN_EN, TIMEOUT and FLT_LEAD are counts held in the TW-bit cnt, so
+  // each (less one) is at most TIMEOUT; PHASEEN is held at least one scan clock (MIN_EN >= 1).
+  initial begin
+    if (MIN_EN < 1 || MIN_EN - 1 > TIMEOUT)
+      $fatal(1, "pc9821_sdram_dps: MIN_EN %0d outside 1..TIMEOUT+1 (%0d)", MIN_EN, TIMEOUT + 1);
+    if (FLT_LEAD < 1 || FLT_LEAD - 1 > TIMEOUT)
+      $fatal(1, "pc9821_sdram_dps: FLT_LEAD %0d outside 1..TIMEOUT+1 (%0d)", FLT_LEAD, TIMEOUT + 1);
+    if (TIMEOUT < 1)
+      $fatal(1, "pc9821_sdram_dps: TIMEOUT %0d below 1", TIMEOUT);
+  end
+  // synthesis translate_on
   reg [1:0] req_sync = 2'b00;
   reg [1:0] done_sync = 2'b11;
   reg       req_seen = 1'b0;

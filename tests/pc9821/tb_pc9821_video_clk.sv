@@ -1,7 +1,7 @@
 `timescale 1ps/1ps
 
 // ==== WHAT THIS PROVES ====
-// The analog video leaves the core on an exact dot-locked video clock with a CONSTANT pixel period and a CONSTANT line and frame period in every analog mode, at every clk_sys: with clk_sys at 80, 90 (the shipped CLOCK_RATE_HZ), 100 and 120 MHz (four lanes in one simulation) and the core's own dot enable (pc9821_dot_ce) driving a 848 x 440 raster (640 x 400 active, the default SYNC block's geometry) into pc9821_video_out, the CLK_VIDEO it hands the framework runs at 2 x 400/19 MHz (period 23 750 ps) and over three whole frames after the output has settled every CE_PIXEL period, every hsync period and every vsync period is one and the same number of video clocks: native 2 clocks a pixel and 1696 a line (848 x 47.5 ns = 40.28 us, 24.83 kHz), doubled 1 clock a pixel and 848 a line (49.66 kHz), each frame 440 x 1696 = 746 240 native clocks (56.42 Hz) whatever the mode; and in every mode every active pixel is the raster's own dot in order (none dropped, repeated or reordered across the crossing); and over a LONG doubled run (100 frames, at each clk_sys) there is no FIFO flush, re-centre or underflow (the module's own fifo_ev port), every frame is exactly 880 lines x 848 clocks with a 3-LINE VSYNC (the doubled picture's compatibility pulse: the replayed 16-line one lost sync on a VGA monitor under composite sync; FAIL-FIRST on the 16-line output), every VSYNC edge lands on an HSYNC leading edge, every VS-delimited frame holds exactly 800 DE lines (what the framework's scaler frames on, sys/ascal.vhd), and DE is never high inside HSYNC or VSYNC. The figures are the dot clock's (400/19 MHz = 50 MHz x 8/19, docs/dev/pc9821-port-status.md "Pixel clock and the video pipeline") and the raster's, never read out of the DUT. FAIL-FIRST: on the fractional-enable design (CLK_VIDEO = clk_sys, CE_PIXEL a 24-bit accumulator carry) the video clock is clk_sys and every pixel period takes two values (3 or 4 clocks at 80 MHz), so the clock, pixel and line checks all fail.
+// The analog video leaves the core on an exact dot-locked video clock with a CONSTANT pixel period and a CONSTANT line and frame period in every analog mode, at every clk_sys: with clk_sys at 80, 90 (the shipped CLOCK_RATE_HZ), 100 and 120 MHz (four lanes in one simulation) and the core's own dot enable (pc9821_dot_ce) driving a 848 x 440 raster (640 x 400 active, the default SYNC block's geometry) into pc9821_video_out, the CLK_VIDEO it hands the framework runs at 2 x 400/19 MHz (period 23 750 ps) and over three whole frames after the output has settled every CE_PIXEL period, every hsync period and every vsync period is one and the same number of video clocks: native 2 clocks a pixel and 1696 a line (848 x 47.5 ns = 40.28 us, 24.83 kHz), doubled 1 clock a pixel and 848 a line (49.66 kHz), each frame 440 x 1696 = 746 240 native clocks (56.42 Hz) whatever the mode; and in every mode every active pixel is the raster's own dot in order (none dropped, repeated or reordered across the crossing); and over a LONG doubled run (12 frames, at each clk_sys) the output VSYNC follows the raster's own by the same time in every frame to within one clk_sys period plus 1 ns a frame (the PLL word's dot rate is 0.04 ppm, 0.7 ns a frame, under the bench's nominal 400/19 MHz), so a dot enable that drifts against the video clock fails long before the FIFO slips, there is no FIFO flush, re-centre or underflow (the module's own fifo_ev port), every frame is exactly 880 lines x 848 clocks with a 3-LINE VSYNC (the doubled picture's compatibility pulse: the replayed 16-line one lost sync on a VGA monitor under composite sync; FAIL-FIRST on the 16-line output), every VSYNC edge lands on an HSYNC leading edge, every VS-delimited frame holds exactly 800 DE lines (what the framework's scaler frames on, sys/ascal.vhd), and DE is never high inside HSYNC or VSYNC. The figures are the dot clock's (400/19 MHz = 50 MHz x 8/19, docs/dev/pc9821-port-status.md "Pixel clock and the video pipeline") and the raster's, never read out of the DUT. FAIL-FIRST: on the fractional-enable design (CLK_VIDEO = clk_sys, CE_PIXEL a 24-bit accumulator carry) the video clock is clk_sys and every pixel period takes two values (3 or 4 clocks at 80 MHz), so the clock, pixel and line checks all fail.
 
 module tb_pc9821_video_clk_lane #(
   parameter integer SYS_HZ = 80_000_000,
@@ -30,7 +30,7 @@ module tb_pc9821_video_clk_lane #(
   initial begin repeat (8) @(posedge clk_sys); reset = 1'b0; end
 
   wire ce;
-  pc9821_dot_ce #(.SYS_FREQ(SYS_HZ)) dot_ce (.clk(clk_sys), .reset(reset), .c31(1'b0), .ce(ce));
+  pc9821_dot_ce #(.SYS_CLOCK_HZ(SYS_HZ)) dot_ce (.clk(clk_sys), .reset(reset), .c31(1'b0), .ce(ce));
 
   localparam integer HT = 848, HA = 640, HFP = 80, HSW = 64;
   localparam integer VT = 440, VA = 400, VFP = 7, VSW = 8;
@@ -67,12 +67,14 @@ module tb_pc9821_video_clk_lane #(
     .clk_vid(clk_vid), .vclk_31(1'b0), .vclk_15(1'b0), .vid_rst(vid_rst),
     .clk_video(clk_video), .ce_out(ce_out),
     .r_out(r_out), .g_out(g_out), .b_out(b_out), .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out),
-    .dbl_active(dbl_active), .il_active(), .il_field(), .fifo_ev(fifo_ev)
+    .dbl_active(dbl_active), .il_active(), .scaler_f1(), .il_field(), .fifo_ev(fifo_ev)
   );
 
   integer n_fifo_ev = 0, n_vs_off = 0, n_de_sync = 0, lpf_lo = 0, lpf_hi = 0, vsw_lo = 0, vsw_hi = 0;
   integer lpf_cnt = 0, vsw_cnt = 0, n_frames = 0;
-  longint vs_off_ref = -1;
+  longint vlat = 0, vlat_lo = 0, vlat_hi = 0;   // raster VSYNC fall to output VSYNC fall, ps
+  realtime t_vs_in = 0;
+  always @(negedge r_vs) t_vs_in = $realtime;
   integer dlpf_cnt = 0, dlpf_lo = 0, dlpf_hi = 0;
   reg     de_q2 = 1'b0;
   always @(posedge clk_vid) if (measure && fifo_ev) n_fifo_ev = n_fifo_ev + 1;
@@ -114,6 +116,9 @@ module tb_pc9821_video_clk_lane #(
         if (de_out && !de_q2) dlpf_cnt = dlpf_cnt + 1;
         de_q2 = de_out;
         if (vs_q && !vs_out) begin
+          vlat = longint'($realtime - t_vs_in);
+          if (vlat < vlat_lo) vlat_lo = vlat;
+          if (vlat > vlat_hi) vlat_hi = vlat;
           if (last_vs >= 0) begin
             if (lpf_cnt < lpf_lo) lpf_lo = lpf_cnt;
             if (lpf_cnt > lpf_hi) lpf_hi = lpf_cnt;
@@ -150,7 +155,7 @@ module tb_pc9821_video_clk_lane #(
       n_vs_lo <= 32'hFFFF_FFFF; n_vs_hi <= 0;
       n_hs_cnt <= 0; n_vs_cnt <= 0;
       n_px_bad <= 0; n_px_ok <= 0;
-      n_fifo_ev = 0; n_vs_off = 0; n_de_sync = 0; n_frames = 0; vs_off_ref = -1;
+      n_fifo_ev = 0; n_vs_off = 0; n_de_sync = 0; n_frames = 0; vlat_lo = 64'd1 << 60; vlat_hi = -1;
       dlpf_cnt = 0; dlpf_lo = 1 << 30; dlpf_hi = -1;
       lpf_lo = 1 << 30; lpf_hi = -1; vsw_lo = 1 << 30; vsw_hi = -1; lpf_cnt = 0; vsw_cnt = 0;
     end
@@ -171,6 +176,7 @@ module tb_pc9821_video_clk;
   tb_pc9821_video_clk_lane #(.SYS_HZ(90_000_000),  .LANE(3)) l90  (run_dbl, measure,
     ce_lo[3], ce_hi[3], hs_lo[3], hs_hi[3], vs_lo[3], vs_hi[3], hs_n[3], vs_n[3], vps[3], pbad[3], pok[3]);
 
+  localparam integer LONG_FRAMES = 12;
   localparam longint FRAME_PS = 64'd848 * 64'd440 * 64'd47_500;
   integer fails = 0;
   integer sys_mhz [NL] = '{80, 100, 120, 90};
@@ -209,10 +215,10 @@ module tb_pc9821_video_clk;
 
   task automatic check_long(input integer i, input integer fifo_ev, input integer vs_off, input integer de_sync,
                             input integer lpf_lo, input integer lpf_hi, input integer vsw_lo, input integer vsw_hi,
-                            input integer frames);
-    $display("  long doubled @ %0d MHz: %0d frames, %0d..%0d lines a frame, VSYNC %0d..%0d lines, %0d FIFO events, %0d VS edges off an HS leading edge, %0d DE samples inside HS/VS",
-             sys_mhz[i], frames, lpf_lo, lpf_hi, vsw_lo, vsw_hi, fifo_ev, vs_off, de_sync);
-    if (frames < 99 || lpf_lo != 880 || lpf_hi != 880 || vsw_lo != 3 || vsw_hi != 3 ||
+                            input integer frames, input longint vlat_lo, input longint vlat_hi);
+    $display("  long doubled @ %0d MHz: %0d frames, %0d..%0d lines a frame, VSYNC %0d..%0d lines, %0d FIFO events, %0d VS edges off an HS leading edge, %0d DE samples inside HS/VS, VS latency %0d..%0d ps",
+             sys_mhz[i], frames, lpf_lo, lpf_hi, vsw_lo, vsw_hi, fifo_ev, vs_off, de_sync, vlat_lo, vlat_hi);
+    if (frames < LONG_FRAMES - 1 || vlat_hi - vlat_lo > 64'd1_000_000 / sys_mhz[i] + 1000 * LONG_FRAMES || lpf_lo != 880 || lpf_hi != 880 || vsw_lo != 3 || vsw_hi != 3 ||
         fifo_ev != 0 || vs_off != 0 || de_sync != 0) begin
       $display("FAIL long doubled @ %0d MHz", sys_mhz[i]);
       fails++;
@@ -238,7 +244,7 @@ module tb_pc9821_video_clk;
     run_dbl = 1'b1;
     #(FRAME_PS * 3);
     measure = 1'b1;
-    #(FRAME_PS * 100 + FRAME_PS / 10);
+    #(FRAME_PS * LONG_FRAMES + FRAME_PS / 10);
     measure = 1'b0;
     $display("  scaler framing (DE lines between VS leading edges): 80 MHz %0d..%0d, 100 MHz %0d..%0d, 120 MHz %0d..%0d, 90 MHz %0d..%0d",
              l80.dlpf_lo, l80.dlpf_hi, l100.dlpf_lo, l100.dlpf_hi, l120.dlpf_lo, l120.dlpf_hi, l90.dlpf_lo, l90.dlpf_hi);
@@ -247,11 +253,11 @@ module tb_pc9821_video_clk;
       $display("FAIL: the doubled picture is not 800 DE lines in every VS-delimited frame");
       fails++;
     end
-    check_long(0, l80.n_fifo_ev,  l80.n_vs_off,  l80.n_de_sync,  l80.lpf_lo,  l80.lpf_hi,  l80.vsw_lo,  l80.vsw_hi,  l80.n_frames);
-    check_long(1, l100.n_fifo_ev, l100.n_vs_off, l100.n_de_sync, l100.lpf_lo, l100.lpf_hi, l100.vsw_lo, l100.vsw_hi, l100.n_frames);
-    check_long(2, l120.n_fifo_ev, l120.n_vs_off, l120.n_de_sync, l120.lpf_lo, l120.lpf_hi, l120.vsw_lo, l120.vsw_hi, l120.n_frames);
-    check_long(3, l90.n_fifo_ev,  l90.n_vs_off,  l90.n_de_sync,  l90.lpf_lo,  l90.lpf_hi,  l90.vsw_lo,  l90.vsw_hi,  l90.n_frames);
-    check_mode("doubled, 100 frames", 23_750, 1, 848, 2 * 848 * 440, 100 * 880);
+    check_long(0, l80.n_fifo_ev,  l80.n_vs_off,  l80.n_de_sync,  l80.lpf_lo,  l80.lpf_hi,  l80.vsw_lo,  l80.vsw_hi,  l80.n_frames, l80.vlat_lo, l80.vlat_hi);
+    check_long(1, l100.n_fifo_ev, l100.n_vs_off, l100.n_de_sync, l100.lpf_lo, l100.lpf_hi, l100.vsw_lo, l100.vsw_hi, l100.n_frames, l100.vlat_lo, l100.vlat_hi);
+    check_long(2, l120.n_fifo_ev, l120.n_vs_off, l120.n_de_sync, l120.lpf_lo, l120.lpf_hi, l120.vsw_lo, l120.vsw_hi, l120.n_frames, l120.vlat_lo, l120.vlat_hi);
+    check_long(3, l90.n_fifo_ev,  l90.n_vs_off,  l90.n_de_sync,  l90.lpf_lo,  l90.lpf_hi,  l90.vsw_lo,  l90.vsw_hi,  l90.n_frames, l90.vlat_lo, l90.vlat_hi);
+    check_mode("doubled, long", 23_750, 1, 848, 2 * 848 * 440, LONG_FRAMES * 880);
     // ==== VERDICT ====
     if (fails != 0) $fatal(1, "TB_PC9821_VIDEO_CLK: %0d check(s) failed", fails);
     $display("TB_PC9821_VIDEO_CLK: PASS");

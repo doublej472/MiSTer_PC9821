@@ -24,7 +24,7 @@ module tb_pc9821_cg_gaiji_record;
   reg [7:0] tram_cpu_din = 0;
   reg tram_cpu_we = 0;
   wire [7:0] tram_cpu_dout;
-  reg  [4:0] cg_win_byte_sel = 0;
+  reg  [5:0] cg_win_byte_sel = 0;
   reg  cg_win_rd = 0;
   wire [7:0] cg_win_dout;
   reg  [7:0] cg_win_din = 0;
@@ -56,7 +56,6 @@ module tb_pc9821_cg_gaiji_record;
   wire [3:0]  pal_wr_data;
   wire hs_out, vs_out, de_out;
   reg cg_record_restore = 0;
-  reg [3:0] bios_set = 4'd0;
   wire gfx_egc_gate;
   wire [15:0] dbg_sad;
   wire  [7:0] dbg_pitch;
@@ -112,7 +111,7 @@ module tb_pc9821_cg_gaiji_record;
   task automatic win_write(input [4:0] ofs, input [7:0] data);
     begin
       @(negedge clk_sys);
-      cg_win_byte_sel = {ofs[0], ofs[4:1]}; cg_win_din = data; cg_win_we = 1;
+      cg_win_byte_sel = {1'b0, ofs[0], ofs[4:1]}; cg_win_din = data; cg_win_we = 1;
       @(negedge clk_sys);
       cg_win_we = 0;
     end

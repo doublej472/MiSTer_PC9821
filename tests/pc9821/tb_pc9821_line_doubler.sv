@@ -26,7 +26,7 @@ module tb_pc9821_line_doubler;
   reg [15:0] font_ld_data = 16'd0;
   reg        font_ld_we   = 1'b0;
   wire [7:0]  cg_win_dout;
-  wire  [4:0] cg_win_byte_sel = 5'd0;
+  wire  [5:0] cg_win_byte_sel = 6'd0;
   wire        cg_win_rd = 1'b0;
   wire        cg_win_we = 1'b0;
   wire  [7:0] cg_win_din = 8'h00;

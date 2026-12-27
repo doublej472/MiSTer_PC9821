@@ -32,7 +32,7 @@ module tb_pc9821_sdram_bridge;
   wire        nWE, nRAS, nCAS, nCS, CKE;
 
   split_sdram_backend #(
-      .FREQ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)
+      .SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)
   ) backend (
       .clk(clk), .reset(reset), .refresh_allowed(refresh_allowed),
       .sdram_size(2'd3), .busy(busy),

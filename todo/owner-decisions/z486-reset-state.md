@@ -1,57 +1,41 @@
-# z486 reset-state divergences.
+# z486 reset state: the FPU.
 
 - Status: **DECISION (OWNER)**
 - Theme: owner-decisions
 
-One open divergence (the FPU); the
-IDTR/GDTR, cache and reset-EDX halves are answered. **Now (core):** `CR0` resets to `0x00000010`
-(`src/z486/z486.sv:4566` `CR0            <= 32'h0000_0010;`; the
-datasheet value is `0x60000010`). EDX at reset is the Xe10's
-`0x00000432` (`src/z486/z486.sv:4556` `gpr[2]         <= 32'h0000_0432;`), checked whole
-by `src/z486/tests/tb_reset_dtr.sv`. No FPU:
-`localparam ENABLE_X87 = 1'b0;` (`z486_mister.sv:166` `localparam ENABLE_X87 = 1'b0;`).
-**Machine (Xe10, Am486-class, reset signature 0x0432, no CPUID):** at the DOS prompt
-`CR0 = 0x00000032` and
-`fpu_sw=0000 fpu_cw=037F`, i.e. FNINIT answers (`docs/probes/KIT1-XE10-CFG0.TXT:78`); the core
-prints `CR0 = 0x00000030`,
-`fpu_sw=5A5A fpu_cw=5A5A` (`docs/probes/core/KIT1-CORE-rc-e6db0f05-s3-CFG0.TXT:78`), so MP (bit
-1) differs only because the BIOS sets it when it finds an FPU. Straight after a CPU-only reset
-(out 0xF0, SHUT0 clear, return through 0000:0404, no POST): `cr0=00000030` (CD and NW clear: the
-ITF clears them whatever the reset value) and `edx=00000432`
-(family 4, model 3, stepping 2) (`docs/probes/KIT2-XE10-RSTDTR.TXT:2`). IDTR/GDTR are
-`FFFF:00000000` on the machine and in NP2kai (`i386c/ia32/interface.c`, limits reset to 0xffff);
-the fork resets both to `FFFF` (z486 `d5cf5bd`, vendored, `src/z486/tests/tb_reset_dtr.sv`). The
-core's only RSTDTR capture (`docs/probes/core/KIT2-CORE-KIT-RSTDTR.TXT`:
-`idt=03FF ... cr0=00000030 edx=00000420`) predates the fix, and `KIT2-XE10-RSTDTR.TXT` cannot
-show that the reset loads FFFF (the value could be the BIOS's); the RSTDTR sentinel build runs on
-the core, then kit-2 style on the Xe10. **Software affected:** none known.
-Only code that reads DX after a reset (CPU detection through the reset signature) or tests
-FNINIT/CR0.MP sees these; the BIOS and the booted DOS programs run without them, and FPU-using
-software currently takes the no-FPU path. **Decision:** (b) below is decided: EDX after reset
-is the Xe10's `0x00000432`. (a) is open, with costs: (a) FPU
-(`ENABLE_X87` 0 -> 1): the machine has one, so FPU-detecting software takes its FPU path and MP
-matches; cost is area/timing on the DE10-Nano (not measured in this tree: a fit with
-`--ENABLE_X87` and the `pll_hdmi` floor would be needed, per `docs/dev/fitting.md`), and it is an
-area trade the maintainer decides; and a correctness cost: the fork's x87 has known gaps that
-become guest-visible once it is enabled (today it is compiled out,
-`src/z486/z486_eu3_x87.sv:117` `if (ENABLE_X87) begin : gen_x87`). They are fork work owed before
-or with (a), and were listed against an earlier x87; the six-stage core's x87 (upstream
-`f150aef`, `z486_eu3_x87.sv`) is re-checked against each before (a) is taken: FST ST(i) (DD D0+i), FSINCOS, FXTRACT, FPREM1, FYL2XP1 and FBLD retire as no-ops
-(`build_x87_command_decode.py`, `x87_control.sv`); FUCOMPP is decoded as a signalling compare;
-FPREM raises no exceptions and never reports an incomplete reduction; FYL2X, FSCALE, F2XM1 and
-FPTAN mishandle zero, infinity, NaN and empty-register cases; FXCH with one empty register
-destroys the other register's value; an FLDCW that unmasks a pending exception does not set
-ES/B; the unmasked-exception write and pop rules and `busy_n` timing (`x87_control.sv`);
-FADD/FSUB/FMUL never flag exponent overflow or underflow; FIST of |x| >= 2^53 rounds at the
-wrong bit; DE is never raised for FADD/FSUB/FMUL/FCOM or FLD m32/m64, and an FLD m32/m64
-denormal gets tag 10; precision control is applied to transcendental results; the NaN chosen
-between two NaNs is always the first operand's (`x87_executor.sv`); unnormals,
-pseudo-infinities and pseudo-NaNs are accepted as operands (`x87_pkg.sv` `x87_from_m80`); keep 0 and the FPU is absent. (b) Reset EDX:
-decided, `0x00000432` (`KIT2-XE10-RSTDTR.TXT:2`). **Done when:** (a) is decided on this data;
-a core RSTDTR capture (`tools/hwprobe/rstdtr`, run in the kit-2
-image) on the current build reads
-`reset idt=FFFF:00000000 gdt=FFFF:00000000 cr0=00000030 edx=<decided value>` and is committed
-under `docs/probes/core/` replacing the stale one; and if (a) is taken, the x87 gaps listed
-in (a) are fixed in the fork (each with a fork test whose expected value comes from the
-Intel486 PRM) or recorded as accepted divergences in `docs/dev/z486-local-patch.md`, before
-`ENABLE_X87` ships as 1.
+The Xe10's CPU has an FPU; the core's has none (`ENABLE_X87 = 1'b0` in `z486_mister.sv`). The other reset
+differences are settled: part (b), EDX = 0x00000432, and IDTR/GDTR limits FFFF
+(`src/z486/tests/tb_reset_dtr.sv`; `docs/probes/KIT2-XE10-RSTDTR.TXT:2`, `cr0=00000030 edx=00000432`). CR0
+resets to 10 where the data sheet says 60000010; the ITF clears CD and NW, so a guest does not see it.
+
+At the DOS prompt the machine reads CR0 = 32 and `fpu_sw=0000 fpu_cw=037F`
+(`docs/probes/KIT1-XE10-CFG0.TXT:78`), the core CR0 = 30 and `5A5A 5A5A`. Software that looks for an FPU takes
+its no-FPU path.
+
+**(a) Decision: enable the FPU?** Costs:
+
+- Area and timing, not measured (a fit with `--ENABLE_X87`, `docs/dev/fitting.md`).
+- Correctness: these gaps were listed against an earlier x87 and must be checked again on the vendored one
+  (`src/z486/z486_eu3_x87.sv`, `src/z486/x87/`): - FST ST(i) (DD D0+i), FSINCOS, FXTRACT, FPREM1, FYL2XP1 and
+  FBLD do nothing; FUCOMPP is decoded as a signalling compare. - FPREM raises no exceptions and never reports
+  an incomplete reduction; FYL2X, FSCALE, F2XM1 and FPTAN mishandle zero, infinity, NaN and empty registers;
+  FXCH with one empty register destroys the other. - An FLDCW that unmasks a pending exception does not set
+  ES/B; the unmasked-exception write and pop rules and the `busy_n` timing are wrong; FADD, FSUB and FMUL
+  never flag overflow or underflow; DE is never raised for FADD, FSUB, FMUL, FCOM or FLD m32/m64. - FIST of
+  2^53 and above rounds at the wrong bit; an FLD m32/m64 denormal gets tag 10; precision control is applied to
+  transcendental results; of two NaNs the first operand's is always taken; unnormals, pseudo-infinities and
+  pseudo-NaNs are accepted.
+  - A page fault on an x87 memory operand is lost: FNSTENV, FNSAVE, FLDENV and FRSTOR on a not-present page do
+  nothing and raise no #PF, and an FST m64 that crosses into a not-present page can be skipped. P2i Lab's fix
+  (github.com/P2i-Lab/z486, branch `x87-memory-faults`, commit `80530ce`, Apache-2.0, test `x87_page_fault`)
+  applies to the vendored `bfed818`; taking it adds "with contributions by P2i Lab" to `NOTICE`.
+
+**Owner (2026-12-21):** the core runs without the x87; the FPU waits until the core has room for it.
+
+**The reset line** (kit 13 step 27, the sentinel build of `tools/hwprobe/rstdtr`): the Xe10 and the core print the same reset line, `reset idt=FFFF:00000000
+gdt=FFFF:00000000 cr0=00000030 edx=00000432 a20=0`, after the sentinels 1234 and 2345:00ABCDE0
+(`docs/probes/KIT13-XE10-RSTDTR.TXT:2`, `docs/probes/core/KIT13-CORE-9511e55a0-s3-RSTDTR.TXT:2`); only the
+`pre cr0` differs (32 against 30, the MP bit with the FPU). Only decision (a) remains.
+
+**Done when:** (a) is decided; if the FPU is enabled, each gap is fixed in the fork with a test from the
+Intel486 PRM or accepted in `docs/dev/z486-local-patch.md`.

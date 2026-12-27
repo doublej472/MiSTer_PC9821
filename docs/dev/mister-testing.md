@@ -110,20 +110,11 @@ one reads pixel data, often zeros. The fault follows the RBF: [the load screen](
 
 The OSD, the scaler's output and the audio need an HDMI capture card on the test computer.
 
-- **Use the capture card's lossless mode** (raw RGB or BGR). YUYV, NV12 and MJPEG blur single-pixel detail.
-- **A raw BGR capture can be upside down.** Flip it (`vflip` in ffmpeg); it is never a core fault.
+- **Set `vsync_adjust=2` in the card's MiSTer.ini.** The HDMI output then runs at the core's own rate (56.42 Hz in 400-line
+  mode, 59.92 Hz in 480-line mode), so each captured frame is one core frame.
+- **Record lossless 4:4:4 RGB.** YUYV, NV12 and MJPEG blur single-pixel detail.
 - **Skip the first frames**: they can be black.
 - **Check that you are capturing the right card**: put a distinct screen on it first.
-- **The capture runs at 60 Hz, the core does not** (56.42 Hz in 400-line mode, 59.92 Hz in 480-line mode), so some frames repeat.
-  This keeps each core frame once:
-
-  ```
-  python3 tools/mister/hdmi_native.py IN.mkv OUT.mkv --mode 400      # or 480
-  ```
-
-  `--lossless` keeps the pixels exact, `--report FILE` writes the frame accounting, and `--upright` says an FFV1 input is already
-  flipped. Without `--mode` the rate is fitted, which needs moving content. The 31 kHz 400-line mode (70.1 Hz) is faster than the
-  capture, and its dropped frames cannot be recovered.
 
 ## Typing keys and clicking the mouse
 
@@ -300,6 +291,13 @@ An item passes when the screen is not frozen or black and a known frame is reach
   Windows 95.
 
 Every run keeps all its screenshots, a contact sheet and a thumbnail per title for review.
+
+**The gallery picture diff** finds the gallery titles whose picture changed between two captured runs of the same recipes,
+so only those are re-recorded. `tools/mister/gallery_diff.py scenario` rebuilds each take's recipe from a run's `run.txt`;
+`extract` (recordings) and `ingest` (captured stills) reduce each run to the core's own pixels at two frames a second;
+`compare` matches every frame against the other run's best frame within a few seconds, after a per-device level table and
+an alignment, and writes a ranked list, side-by-side pictures and an HTML report. Each differing title is then judged by
+eye as a fix or a regression. The usage is in the script's header.
 
 ## Several MiSTers
 

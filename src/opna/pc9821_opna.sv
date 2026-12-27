@@ -18,7 +18,7 @@
 `default_nettype none
 
 module pc9821_opna #(
-    parameter integer SYS_CLOCK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input  wire        clk,
     input  wire        reset,        // synchronous, active high
@@ -121,11 +121,7 @@ module pc9821_opna #(
 );
 
   // ------------------------------------------------------------------
-  // Clock enable: 7.9872 MHz on clk.
-  // The numerator MUST be 64-bit: 2**32 * 7_987_200 overflows 32 bits, and the
-  // truncation is the point of the accumulator. The quotient fits in 32 bits for
-  // any SYS_CLOCK_HZ above 7.9872 MHz - it is 686_095_255 at 50 MHz - because
-  // CEN_STEP = 2**32 * 7.9872e6 / SYS_CLOCK_HZ, so raising SYS_CLOCK_HZ lowers it.
+  // Clock enable: 7.9872 MHz on clk, CEN_STEP = 2**32 * 7.9872e6 / SYS_CLOCK_HZ.
   // ------------------------------------------------------------------
   /* verilator lint_off WIDTHEXPAND */
   /* verilator lint_off WIDTHTRUNC */
@@ -163,7 +159,7 @@ module pc9821_opna #(
 
   // ------------------------------------------------------------------
   // Reset: jt12 wants rst held for at least six clk&cen cycles
-  // (jt12/hdl/jt08.v:29), so stretch it on the chip's own clock enable.
+  // (jt12/hdl/jt08.v:26), so stretch it on the chip's own clock enable.
   // ------------------------------------------------------------------
   reg [4:0] rst_cnt;
   // op_rst is a REGISTER clocked by this same clk and stretched for 16 cen cycles, and jt12
@@ -242,6 +238,10 @@ module pc9821_opna #(
   // Registers the chip latches on the bus write itself (SSG, ADPCM-A/B, timers, LFO,
   // the 0x1x selects) need only a couple of cycles.
   localparam integer DRAIN_GAP = 216;
+  // Extended flag/control writes (0x100, 0x110) set one-shot pulses in jt12_mmr (acmd_up_b,
+  // flag_ctl) that clear only on its /6 cen prescaler (clk_en): hold the drain and flg_fly
+  // for 7 cen (6 + 1) so the pulse clears before a following write or status read.
+  localparam integer FLAG_GAP  = 6;
   localparam integer SHORT_GAP = 2;
 
   // The queue storage is ONE 128x12 M10K, not three per-slot arrays (flip-flops
@@ -597,7 +597,7 @@ module pc9821_opna #(
       case (dr_state)
         // The word is already in dr_word (the read port below registers it every
         // clk), so entering the present state needs no load of its own.
-        2'd0: if (!wrq_empty && dr_gap == 8'd0)
+        2'd0: if (!op_rst && !wrq_empty && dr_gap == 8'd0)
                 dr_state <= 2'd1;
         // The fire is armed one cycle ahead and RETRIES until its cycle is
         // host-free: a host read of 0x188 (the BUSY poll) or a host write
@@ -610,7 +610,8 @@ module pc9821_opna #(
               end else if (dr_go) begin
                 dr_fire  <= 1'b0;
                 wrq_rd   <= wrq_rd + 1'b1;
-                dr_gap   <= dr_str ? DRAIN_GAP[7:0] : SHORT_GAP[7:0];
+                dr_gap   <= dr_str ? DRAIN_GAP[7:0] :
+                            (dr_flagc && !dr_ramw) ? FLAG_GAP[7:0] : SHORT_GAP[7:0];
                 dr_state <= 2'd2;
               end
         2'd2: if (cen) begin
@@ -772,7 +773,7 @@ module pc9821_opna #(
   wire       ramrd_host = host_rd && (op_addr == 2'b11) && (sel_hi == 8'h08);
   reg  [7:0] rr_cnt;
   wire       rr_pend    = (rr_cnt != 8'd0);
-  wire       rr_fire    = rr_pend && cen && wrq_empty && (dr_state == 2'd0) && !dr_fire &&
+  wire       rr_fire    = rr_pend && !op_rst && cen && wrq_empty && (dr_state == 2'd0) && !dr_fire &&
                           mem_quiet && !io_wr && !host_rd && (!spb || ram_ready_next);
   always @(posedge clk) begin
     // ramrd_host needs a host read and rr_fire a host-free cycle, so the two never meet.
@@ -807,6 +808,14 @@ module pc9821_opna #(
 
   wire [7:0] op_dout;
   wire       op_irq_n;
+  // The base-bank selects that read FF through 0x18A while 0xA460 bit 0 holds the extension
+  // closed (the read map below, docs/probes/KIT1-XE10-YM29.TXT READMAP).
+  // Kit 2 read every select (docs/probes/KIT2-XE10-OPNA4.TXT:126-142, RMAP_C): 0x30-0xFE echo
+  // the select except 0xB4-0xB7, which read FF (`RMAP_C rB0=B0B1B2B3FFFFFFFFB8B9BABBBCBDBEBF`).
+  function automatic reads_ff_closed(input [7:0] sel);
+    reads_ff_closed = (sel[7:4] == 4'h1) || (sel == 8'h22) || (sel == 8'h29) ||
+                      (sel[7:2] == 6'b1011_01);
+  endfunction
   // THE 0x188 READ'S BITS 6:2. On a real Xe10's -86 board a 0x188 read returns in bits 6:2 those of the last
   // byte read through 0x18A, 0x18C or 0x18E; the die drives only bits 7, 1 and 0 there (YM2608-LLE
   // fmopna_impl.c:5660-5667). docs/probes/KIT2-XE10-OPNA4.TXT: `RD29_O v29=1F pre=29 post=29` (0x18A),
@@ -816,14 +825,19 @@ module pc9821_opna #(
   // answers FF and leaves them (docs/probes/XAUTO2-XE10-OPNIRQ1.TXT and -OPNIRQ2.TXT, every sample
   // `<0x188>.<0x18C>` against the previous open 0x18C: 242 of 248 pairs, the six others the RE rows,
   // whose ADE step reads 0x18C between samples). With the Speak Board 0x188 is the chip's extended status.
+  // A closed 0x18A read the board answers FF (reads_ff_closed) leaves them too: docs/probes/
+  // LNX-XE10-SND-BUSYBITS-decode.txt `FFR sel=10 known=A5 st=24,24 b62=24 | 18A=FF st=24,24 b62=24 latched=no`,
+  // the same for sel 11, 18, 22, 29 and B4, where SSG 0E and 0F's FF does latch
+  // (`FFR sel=0E known=A5 st=24,24 b62=24 | 18A=FF st=7C,7C`).
   reg        xs_pend;
   reg  [6:2] xs_bus;
+  wire       xs_ff_closed = (op_addr == 2'b01) && !spb && !extend && reads_ff_closed(sel_lo);
   always @(posedge clk) begin
     if (reset) begin
       xs_pend <= 1'b0;
       xs_bus  <= 5'b00000;
     end else begin
-      xs_pend <= (host_rd && (op_addr != 2'b00)) || (xs_pend && io_rd_hold);
+      xs_pend <= (host_rd && (op_addr != 2'b00) && !xs_ff_closed) || (xs_pend && io_rd_hold);
       if (xs_pend && !io_rd_hold) xs_bus <= io_dout[6:2];
     end
   end
@@ -1152,14 +1166,22 @@ module pc9821_opna #(
     end
   end
 
-  // The base-bank selects that read FF through 0x18A while 0xA460 bit 0 holds the extension
-  // closed (the read map below, docs/probes/KIT1-XE10-YM29.TXT READMAP).
-  // Kit 2 read every select (docs/probes/KIT2-XE10-OPNA4.TXT:126-142, RMAP_C): 0x30-0xFE echo
-  // the select except 0xB4-0xB7, which read FF (`RMAP_C rB0=B0B1B2B3FFFFFFFFB8B9BABBBCBDBEBF`).
-  function automatic reads_ff_closed(input [7:0] sel);
-    reads_ff_closed = (sel[7:4] == 4'h1) || (sel == 8'h22) || (sel == 8'h29) ||
-                      (sel[7:2] == 6'b1011_01);
-  endfunction
+  // THE -86's 0x108 READ OUTSIDE MEMORY MODE. The die answers a 0x108 read from one latch that a 0x108 write
+  // and a memory read cycle load, and reset leaves (YM2608-LLE fmopna_impl.c:4011-4022, `if (write8 || w25)`
+  // ... `chip->ad_mem_data_l3 = t3;`, `if (read8)` ... `chip->data_bus1 |= chip->ad_mem_data_l3 & 255;`).
+  // With 0x100 bit 5 clear the unit runs no memory cycle, so the read answers the byte last written, every
+  // time (docs/probes/LNX-XE10-SND-BUSYBITS-decode.txt `L3 w=5A 18E=5A,5A,5A`), where jt08_adpcm_drvB.v's CPU
+  // mode answers 00 (`bus_dout <= 8'd0;`). In memory mode the unit's own byte is kept (op_dout).
+  reg       adb_mem;     // 0x100 bit 5, at the guest's write
+  reg [7:0] adb_l3;      // the last byte written to 0x108; reset leaves it
+  initial adb_l3 = 8'h00;
+  always @(posedge clk) begin
+    if (reset) adb_mem <= 1'b0;
+    else if (io_wr && op_sel && (op_addr == 2'b11)) begin
+      if (sel_hi == 8'h00) adb_mem <= io_din[5];
+      if (sel_hi == 8'h08) adb_l3  <= io_din;
+    end
+  end
 
   // The read of the shadow entry sel_lo names, through the sweep above: an entry below 0x10 this
   // epoch's sweep has not restored (and the guest has not written) still holds its PRE-reset
@@ -1205,13 +1227,18 @@ module pc9821_opna #(
       // Extended status. Bit 7 is the chip's BUSY (jt12_dout 2'b10: {busy, 0,
       // adpcmb_flag2, flag_B, flag_A}), replaced as at 0x188 (an ADPCM-B write, extension open, is busy as an
       // FM write is: docs/probes/XE10T-XE10-OPNA2.TXT `T OPNA2 BUSY_ADB100 trials=128 busy_pit=10/11/73 polls=1/1/29`).
-      2'b10: io_dout = extend ? {wrq_busy, op_dout[6:0]} : 8'hFF;   // extended status
+      // On the -86 bit 6, which the die leaves undriven (YM2608-LLE fmopna_impl.c:5670-5688, `if (chip->read2)`
+      // sets bits 7 and 5-0), is the last read byte's, as at 0x188: docs/probes/LNX-XE10-SND-BUSYBITS-decode.txt
+      // `MSK m=1C 18C=40,40`, `MSK m=00 18C=48,48`. It does not always hold: the same file's
+      // `EXR xsel=08 ... 18E=FF st188=7C,48 b62=7C st18C=48,08`, where an earlier take read 48,48.
+      2'b10: io_dout = !extend ? 8'hFF :
+                       spb     ? {wrq_busy, op_dout[6:0]} : {wrq_busy, xs_bus[6], op_dout[5:0]};
       // Extended data: the chip answers only for addrh 0x08 and 0x0F; every
       // other extended register reads back the data shadow (NP2kai opna_i18e), with the
       // Speak Board the base-bank entry sel_lo names, and 0x0F the byte last written there
       // (spb_i18e).
       default: io_dout = !extend          ? 8'hFF :
-                         (sel_hi == 8'h08) ? op_dout :
+                         (sel_hi == 8'h08) ? ((spb || adb_mem) ? op_dout : adb_l3) :
                          (sel_hi == 8'h0F) ? (spb ? spb_r10f : op_dout) :
                          spb               ? reg_rd : last_data;
     endcase

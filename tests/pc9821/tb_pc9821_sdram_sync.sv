@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_SDRAM_SYNC: the SDRAM backend - split_sdram_backend over sdram_sync_bridge, the controller on clk_sys at FREQ = clk_sys, the only build since the split-clock configuration was removed - keeps its requester-side contract at EVERY preset clock, 90 MHz (base, the shipping build), 95 MHz (the fastest CL2 clock), 100 MHz (mediumoc), 120 MHz (heavyoc, at the SDRAM part's limit) and 50 MHz (the clock the other bridge benches run), each driven by the SAME requester program against sdram_chip_model at the deployed module settings (ADQM=1, FAST_GRADE=0, GATHER_K=4) with its protocol checks and the -7 grade's AC checks (AS4C32M16SB datasheet Rev 1.4 Table 16) on and the AUTO REFRESH gap held to tREFI = 64 ms / 8192: every ready is one clk_sys cycle and answers a presented request, every read answers exactly one resp_valid per dword on the port that asked and nowhere else, a write answers none, every word read back is the word written (single dwords, 4-dword line fills, byte-masked stores, 8/10-dword bursts), port 0's dout holds its last word between its own pulses while ports 1-3 answer in between (the hold the controller does not keep and the bridge must), and all four ports are served while they contend. The single-dword read/write round trip, the 4-dword line fill, the posted-store and line-fill stream rates and the byte-store cost are MEASURED at each clock in clk_sys cycles and ns and REPORTED, not asserted. Every MODE REGISTER SET the controller issues programs the CAS latency the hardware requires - CL2 below 100 MHz (90, 95, 50), CL3 at 100 MHz and up (100, 120), the cutover two DE10-Nano boards set on 2026-10-13 - and the device model returns read data at that latency, so a controller reading at the CL2 edge at 100 MHz also fails the data checks. FAIL-FIRST: a bare pass-through without port 0's hold fails the dout0 hold check. FAIL-FIRST: with CL2 kept at 100 MHz (the old FREQ <= 100 MHz rule) the 100 MHz harness fails its MRS and read-data checks.
+// TB_PC9821_SDRAM_SYNC: the SDRAM backend - split_sdram_backend over sdram_sync_bridge, the controller on clk_sys at FREQ = clk_sys, the only build since the split-clock configuration was removed - keeps its requester-side contract at EVERY preset clock, 90 MHz (base, the shipping build), 95 MHz (the fastest CL2 clock), 100 MHz (mediumoc), 120 MHz (heavyoc, at the SDRAM part's limit) and 50 MHz (the clock the other bridge benches run), each driven by the SAME requester program against sdram_chip_model at the deployed module settings (ADQM=1, FAST_GRADE=0, GATHER_K=4) with its protocol checks and the -7 grade's AC checks (AS4C32M16SB datasheet Rev 1.4 Table 16) on and the AUTO REFRESH gap held to tREFI = 64 ms / 8192: every ready is one clk_sys cycle and answers a presented request, every read answers exactly one resp_valid per dword on the port that asked and nowhere else, a write answers none, every word read back is the word written (single dwords, 4-dword line fills, byte-masked stores, 8/10-dword bursts), every port's dout is read only in its own resp_valid cycle (its readers sample it nowhere else, so the bridge keeps no hold), and all four ports are served while they contend. The single-dword read/write round trip, the 4-dword line fill, the posted-store and line-fill stream rates and the byte-store cost are MEASURED at each clock in clk_sys cycles and ns and REPORTED, not asserted. Every MODE REGISTER SET the controller issues programs the CAS latency the hardware requires - CL2 below 100 MHz (90, 95, 50), CL3 at 100 MHz and up (100, 120), the cutover two DE10-Nano boards set on 2026-10-13 - and the device model returns read data at that latency, so a controller reading at the CL2 edge at 100 MHz also fails the data checks. FAIL-FIRST: with CL2 kept at 100 MHz (the old FREQ <= 100 MHz rule) the 100 MHz harness fails its MRS and read-data checks.
 
 `default_nettype none
 
@@ -37,7 +37,7 @@ module tb_pc9821_sdram_sync_harness #(
   wire        nWE, nRAS, nCAS, nCS, CKE;
 
   split_sdram_backend #(
-      .FREQ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)
+      .SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)
   ) backend (
       .clk(clk), .reset(reset), .refresh_allowed(1'b1),
       .sdram_size(2'd2), .busy(busy),
@@ -90,9 +90,6 @@ module tb_pc9821_sdram_sync_harness #(
   reg [3:0]        ready_q = 4'b0;
   reg [3:0]        valid_at_edge = 4'b0;
   always @(posedge clk) valid_at_edge <= valid;
-  reg [31:0]       p0_last = 32'd0;
-  reg              p0_have = 1'b0;
-  integer          hold_checks = 0;
   integer          ready_checks = 0;
   initial for (int p = 0; p < 4; p++) begin beats_owed[p] = 0; beats_got[p] = 0; end
 
@@ -121,18 +118,6 @@ module tb_pc9821_sdram_sync_harness #(
       end
     end
     ready_q = ready;
-    if (resp[0]) begin
-      p0_last = dout[0];
-      p0_have = 1'b1;
-    end else if (p0_have) begin
-      hold_checks = hold_checks + 1;
-      if (dout[0] !== p0_last) begin
-        errors = errors + 1;
-        if (errors < 20)
-          $display("FAIL %0d MHz: dout0 moved between port-0 pulses: %08x, last port-0 word %08x (cyc %0d)",
-                   MHZ, dout[0], p0_last, cyc);
-      end
-    end
   end
 
   // ==== STIMULUS ====
@@ -302,8 +287,8 @@ module tb_pc9821_sdram_sync_harness #(
     $display("MEASURE %-18s byte stream   %0d bytes in %0d clk = %5.2f clk/byte = %6.1f ns/byte",
              name, N_BSTREAM, bstream_cycles, bstream_cycles * 1.0 / N_BSTREAM,
              bstream_cycles * ns / N_BSTREAM);
-    $display("MEASURE %-18s contention served p0..p3 = %0d %0d %0d %0d; %0d ready checks, %0d dout0 hold checks, %0d error(s)",
-             name, served[0], served[1], served[2], served[3], ready_checks, hold_checks, errors);
+    $display("MEASURE %-18s contention served p0..p3 = %0d %0d %0d %0d; %0d ready checks, %0d error(s)",
+             name, served[0], served[1], served[2], served[3], ready_checks, errors);
     $display("MEASURE %-18s mode register: %0d MRS seen, expected CL%0d, %0d programmed another latency",
              name, mrs_count, CAS, mrs_bad);
   endtask
@@ -331,10 +316,10 @@ module tb_pc9821_sdram_sync;
            h90.done, h95.done, h100.done, h120.done, h50.done);
   end
 
-  function automatic bit clean(input integer errors, input bit done, input integer hold_checks,
+  function automatic bit clean(input integer errors, input bit done,
                                input integer s0, input integer s1, input integer s2,
                                input integer s3, input integer mrs_count, input integer mrs_bad);
-    clean = errors == 0 && done && hold_checks > 1000 &&
+    clean = errors == 0 && done &&
             s0 == 120 && s1 == 40 && s2 == 80 && s3 == 40 &&
             mrs_count >= 1 && mrs_bad == 0;
   endfunction
@@ -354,18 +339,17 @@ module tb_pc9821_sdram_sync;
     h100.report("100/100 (mediumoc)");
     h120.report("120/120 (heavyoc)");
     h50.report("50/50");
-    if (clean(h90.errors,  h90.done,  h90.hold_checks,  h90.served[0],  h90.served[1],  h90.served[2],  h90.served[3],  h90.mrs_count,  h90.mrs_bad) &&
-        clean(h95.errors,  h95.done,  h95.hold_checks,  h95.served[0],  h95.served[1],  h95.served[2],  h95.served[3],  h95.mrs_count,  h95.mrs_bad) &&
-        clean(h100.errors, h100.done, h100.hold_checks, h100.served[0], h100.served[1], h100.served[2], h100.served[3], h100.mrs_count, h100.mrs_bad) &&
-        clean(h120.errors, h120.done, h120.hold_checks, h120.served[0], h120.served[1], h120.served[2], h120.served[3], h120.mrs_count, h120.mrs_bad) &&
-        clean(h50.errors,  h50.done,  h50.hold_checks,  h50.served[0],  h50.served[1],  h50.served[2],  h50.served[3],  h50.mrs_count,  h50.mrs_bad)) begin
+    if (clean(h90.errors,  h90.done,  h90.served[0],  h90.served[1],  h90.served[2],  h90.served[3],  h90.mrs_count,  h90.mrs_bad) &&
+        clean(h95.errors,  h95.done,  h95.served[0],  h95.served[1],  h95.served[2],  h95.served[3],  h95.mrs_count,  h95.mrs_bad) &&
+        clean(h100.errors, h100.done, h100.served[0], h100.served[1], h100.served[2], h100.served[3], h100.mrs_count, h100.mrs_bad) &&
+        clean(h120.errors, h120.done, h120.served[0], h120.served[1], h120.served[2], h120.served[3], h120.mrs_count, h120.mrs_bad) &&
+        clean(h50.errors,  h50.done,  h50.served[0],  h50.served[1],  h50.served[2],  h50.served[3],  h50.mrs_count,  h50.mrs_bad)) begin
       $display("TB_PC9821_SDRAM_SYNC: PASS");
       $finish;
     end else begin
-      $fatal(1, "TB_PC9821_SDRAM_SYNC: FAIL (errors 90=%0d 95=%0d 100=%0d 120=%0d 50=%0d; MRS bad %0d/%0d/%0d/%0d/%0d; hold checks %0d/%0d/%0d/%0d/%0d)",
+      $fatal(1, "TB_PC9821_SDRAM_SYNC: FAIL (errors 90=%0d 95=%0d 100=%0d 120=%0d 50=%0d; MRS bad %0d/%0d/%0d/%0d/%0d",
              h90.errors, h95.errors, h100.errors, h120.errors, h50.errors,
-             h90.mrs_bad, h95.mrs_bad, h100.mrs_bad, h120.mrs_bad, h50.mrs_bad,
-             h90.hold_checks, h95.hold_checks, h100.hold_checks, h120.hold_checks, h50.hold_checks);
+             h90.mrs_bad, h95.mrs_bad, h100.mrs_bad, h120.mrs_bad, h50.mrs_bad);
     end
   end
 endmodule

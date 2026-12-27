@@ -2,8 +2,8 @@
 """Every `path:LINE` citation of a file in this repository must still point at its fact.
 
 Finds `path:LINE`, `path:A-B`, `path:N,M` / `path:N/M` citations in the tracked files and resolves
-`path` against them (exact path, else the one tracked path ending in `/path`; a path no tracked
-file matches is EXTERNAL and skipped). A `:N` later on the citation's line, or on one of the
+`path` against them (exact path, else the one tracked path ending in `/path`). A path no tracked
+file matches fails when it has the form of one of ours (own_path), else it is EXTERNAL and skipped. A `:N` later on the citation's line, or on one of the
 CONT_LINES lines after it that cite no file themselves, cites the same file. Every cited line
 must exist. A fragment quoted right after the citation (or, when none follows, the backticked one
 right before it on the same line) must appear on the cited lines when it looks like code (one of
@@ -31,7 +31,7 @@ WINDOW = 3
 CONT_LINES = 2
 SKIP_CITING_PREFIX = ("sys/", "src/z486/", "src/opna/", "docs/probes/")
 SELF = "tools/check/check_line_citations.py"
-UNQUOTED_CEILING = 30
+UNQUOTED_CEILING = 25
 UNQUOTED_EXEMPT = ("docs/probes/",)
 SH_APOS = "'\"'\"'"   # a single quote inside a single-quoted shell string
 CODE_CHARS = set("=;[]<>_`'{}|&!") | {"(", "->", "::"}
@@ -49,7 +49,20 @@ PATH = re.compile(r"(?<![\w/.-])((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_-][A-Za-z0-9_.-
 EXTERNAL = re.compile(r"\b(NP2kai|MAME|qemu|QEMU|ymfm|ReC98|Main_MiSTer|upstream)\b")
 SOURCE_EXT = {"sv", "v", "vh", "svh", "c", "cpp", "cc", "h", "hpp", "s", "asm", "py", "sh",
               "md", "txt", "tcl", "sdc", "qsf", "json", "tsv", "cfg", "inc", "mk", "rs"}
+OWN_DIR = ("src/", "tests/", "tools/", "docs/", "sys/", "todo/")
+OWN_EXT = {"sv", "svh", "py", "sh", "s", "md", "txt", "tcl", "sdc", "qsf", "inc"}
+MAME_DIR = ("src/mame/", "src/devices/")
+OTHER_CORES = {"ao486.sv", "PC8801SR.sv", "KF8237_Priority_Encoder.sv"}
 PRE = re.compile(r"`([^`]{1,200})`(?:\s*,)?\s*\(?\s*\Z")
+
+
+def own_path(path: str, before: str) -> bool:
+    """Whether an unresolved cited path has the form of one of this repository's files: under one of
+    its directories, or a bare name with an extension the cited projects' sources do not use."""
+    if EXTERNAL.search(before) or path in OTHER_CORES or path.startswith(MAME_DIR):
+        return False
+    return path.startswith(OWN_DIR) or ("/" not in path
+                                        and path.rsplit(".", 1)[1].lower() in OWN_EXT)
 
 
 def tracked(root: pathlib.Path) -> list[str]:
@@ -230,6 +243,8 @@ def scan(root: pathlib.Path, files: list[str] | None = None):
                     prev_end += fm.end()
                 cur, cur_name = targets, m.group(1)
                 if not targets:
+                    if is_cite and own_path(m.group(1), line[:st]):
+                        results.append((f, ln, m.group(0), "(none)", "no tracked file matches", True))
                     continue
                 if is_cite:
                     frag = fragment_after(tail)
@@ -312,11 +327,14 @@ def selftest() -> int:
             "// a.sv:2 `reg foo_r;`, a.sv:4",
             "// a.sv:2, then other.c (:900) and ext/b.txt :40 are not a.sv",
             "// a.sv:2; NP2kai fdc_reset :1159 is not a.sv",
+            "// MAME src/mame/nec/pc9801.cpp:13, upstream src/gone.sv:4 and ao486.sv:7 are external",
         ]
         good_cites = 18
         good_unquoted = 8
         planted = {
             "bad line": "// src/a.sv:0",
+            "missing file": "// src/gone.sv:2 `reg foo_r;`",
+            "missing bare file": "// gone.sv:2 `reg foo_r;`",
             "sentence end": "// the reset is at src/a.sv:9.",
             "out of range": "// `src/a.sv:9`",
             "inverted range": "// src/a.sv:4-2",

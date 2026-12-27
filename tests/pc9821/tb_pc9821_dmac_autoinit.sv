@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_DMAC_AUTOINIT:
-// The uPD71071's autoinitialize reload returns each channel to the values the guest PROGRAMMED, whatever the transfer has walked since: for each of the four channels a block is programmed with a distinct address (low byte, high byte and the 0x21-0x27 bank byte, whose port-to-channel map is NP2kai's ((port >> 1) + 1) & 3) and a count, the block is run through its terminal count and the next block starts again at exactly the programmed 24-bit address with the programmed length (checked on the bus addresses the engine presents, not on a register readback), a channel's reload is independent of the other three channels' programming, and re-programming only ONE byte lane of a channel afterwards (the address low byte, the count low byte, the bank byte) changes only that lane of its reload - the other lanes keep what was programmed before; and a count with a non-zero HIGH byte (0x0100, a 257-byte block) reloads whole, also after its low lane alone is re-programmed (0x0102, 259 bytes).
+// The uPD71071's autoinitialize reload returns each channel to the values the guest PROGRAMMED, whatever the transfer has walked since: for each of the four channels a block is programmed with a distinct address (low byte, high byte and the 0x21-0x27 bank byte, whose port-to-channel map is NP2kai's ((port >> 1) + 1) & 3) and a count, the block is run through its terminal count and the next block starts again at exactly the programmed 24-bit address with the programmed length (checked on the bus addresses the engine presents, not on a register readback), a channel's reload is independent of the other three channels' programming, and re-programming only ONE byte lane of a channel afterwards (the address low byte, the count low byte, the bank byte) changes only that lane of its reload - the other lanes keep what was programmed before; and a count with a non-zero HIGH byte (0x0100, a 257-byte block) reloads whole, also after its low lane alone is re-programmed (0x0102, 259 bytes). The high address byte of ports 0x0E05-0x0E0B is carried on the bus and by the reload; an address byte write keeps it and a bank write clears it.
 
 // ==== DUT ====
 module tb_pc9821_dmac_autoinit;
@@ -40,10 +40,10 @@ module tb_pc9821_dmac_autoinit;
   always #5 clk = ~clk;
   always @(posedge clk) mem_resp_valid <= mem_req && !mem_we;
 
-  reg [23:0] log [0:1023];
+  reg [31:0] log [0:1023];
   integer    log_n = 0;
   always @(posedge clk) if (mem_req && mem_ready) begin
-    if (log_n < 1024) log[log_n[9:0]] <= mem_addr[23:0];
+    if (log_n < 1024) log[log_n[9:0]] <= mem_addr;
     log_n <= log_n + 1;
   end
 
@@ -73,6 +73,7 @@ module tb_pc9821_dmac_autoinit;
   task automatic prog(input [1:0] c, input [15:0] a, input [7:0] b, input [15:0] n);
     begin
       reg_wr(5'd13, 8'h00);
+      reg_wr(5'd8, 8'h40);   // the BIOS's DMA command, active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`)
       reg_wr(5'd12, 8'h00);
       reg_wr(5'd11, {6'b000110, c});
       reg_wr({2'b00, c, 1'b0}, a[7:0]);
@@ -95,13 +96,13 @@ module tb_pc9821_dmac_autoinit;
     end
   endtask
 
-  task automatic expect_blocks(input [1:0] c, input [23:0] base, input integer len, input [255:0] what);
+  task automatic expect_blocks(input [1:0] c, input [31:0] base, input integer len, input [255:0] what);
     integer j;
     begin
       check(log_n >= 2 * len, what);
       for (j = 0; j < 2 * len && j < log_n; j = j + 1)
         if (log[j] !== base + (j % len)) begin
-          $display("  %0s: channel %0d request %0d at %06x, want %06x", what, c, j, log[j], base + (j % len));
+          $display("  %0s: channel %0d request %0d at %08x, want %08x", what, c, j, log[j], base + (j % len));
           fails = fails + 1;
           j = 2 * len;
         end
@@ -117,7 +118,7 @@ module tb_pc9821_dmac_autoinit;
     for (c = 0; c < 4; c = c + 1) begin
       prog(c[1:0], 16'h1200 + 16'h0101 * c, 8'h30 + c, 16'h0002);
       run(c[1:0], 400);
-      expect_blocks(c[1:0], {8'h30 + c[7:0], 16'h1200 + 16'h0101 * c[15:0]}, 3,
+      expect_blocks(c[1:0], {8'h00, 8'h30 + c[7:0], 16'h1200 + 16'h0101 * c[15:0]}, 3,
                     "the reload did not return to the programmed address and length");
     end
 
@@ -139,6 +140,21 @@ module tb_pc9821_dmac_autoinit;
     run(2'd2, 500);
     expect_blocks(2'd2, 24'hA94377, 2, "re-programming the count low byte moved another lane");
 
+    // Address bits 31:24, ports 0x0E05-0x0E0B (idx 24-27): kept by the reload and an address write, cleared by the bank.
+    for (c = 0; c < 4; c = c + 1) begin
+      prog(c[1:0], 16'h1000, 8'h00, 16'h0003);
+      reg_wr(5'd24 + 5'(c), 8'h01 + 8'(c));
+      run(c[1:0], 500);
+      expect_blocks(c[1:0], {8'h01 + 8'(c), 24'h001000}, 4, "the high address byte");
+    end
+    reg_wr(5'd12, 8'h00);
+    reg_wr(5'd6, 8'h40);
+    run(2'd3, 500);
+    expect_blocks(2'd3, 32'h0400_1040, 4, "an address byte write moved the high byte");
+    reg_wr(bank_idx(2'd3), 8'h02);
+    run(2'd3, 500);
+    expect_blocks(2'd3, 32'h0002_1040, 4, "a bank write did not clear the high byte");
+
     prog(2'd1, 16'h2000, 8'h41, 16'h0100);
     run(2'd1, 12000);
     expect_blocks(2'd1, 24'h412000, 257, "a count with a non-zero high byte did not reload whole");
@@ -148,12 +164,12 @@ module tb_pc9821_dmac_autoinit;
     run(2'd1, 40000);
     first_reload = -1;
     for (j0 = 1; j0 < log_n && j0 < 1024 && first_reload < 0; j0 = j0 + 1)
-      if (log[j0] === 24'h412000 && log[j0 - 1] !== 24'h411FFF) first_reload = j0;
+      if (log[j0] === 32'h412000 && log[j0 - 1] !== 32'h411FFF) first_reload = j0;
     check(first_reload >= 0 && first_reload + 2 * 259 <= log_n && first_reload + 2 * 259 <= 1024,
           "the channel did not reload and run two blocks after its count low byte was re-programmed");
     if (first_reload >= 0)
       for (j0 = 0; j0 < 2 * 259 && first_reload + j0 < 1024; j0 = j0 + 1)
-        if (log[first_reload + j0] !== 24'h412000 + 24'(j0 % 259)) begin
+        if (log[first_reload + j0] !== 32'h412000 + 32'(j0 % 259)) begin
           $display("  re-programming the count low byte lost the count high byte: request %0d after the reload at %06x, want %06x",
                    j0, log[first_reload + j0], 24'h412000 + 24'(j0 % 259));
           fails = fails + 1;

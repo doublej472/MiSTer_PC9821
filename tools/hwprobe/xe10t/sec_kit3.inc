@@ -77,7 +77,7 @@
  *      same load and IDENTIFY PACKET DEVICE 0xA1 on it (TF3 at BSY clear: an ATA disk aborts it,
  *      ERR + ABRT). Slave IMR bit 1 masked around each command, 0x0432 put back, output held
  *      while another bank is selected (as /IDE). No ATAPI device is addressed.
- *   IDIV (todo/owner-decisions/cpusuite-silicon.md A): AX = B0F8h / BL = 1Eh (US 5,689,721's worked
+ *   IDIV (todo/cpu/cpusuite-silicon.md A): AX = B0F8h / BL = 1Eh (US 5,689,721's worked
  *      example): AX after it, or #DE (an INT 0 stub that skips the 2-byte idiv).
  *   E0000 (todo/capture-pending/e0000-dma-write.md): the 0xE0000 dword in the as-found colour mode
  *      (read only), then with 0x6A <- 01 (16 colours): read, 00 FF 55 AA written, read back, the
@@ -176,6 +176,11 @@ tab_c_ap:                                   /* the 0xF00000 aperture */
     CASE "PAW",   "w", 512, 64, 8, k_aset, k_aw16, k_aadv, g_nil, CF_SWEEP
     CASE "PAR",   "w", 512, 64, 8, k_aset, k_ar16, k_aadv, g_nil, CF_SWEEP
     CASE "PAD",   "d", 512, 64, 8, k_aset, k_aw32, k_aadv, g_nil, CF_SWEEP
+    .ifdef APERC
+    /* kit 15 (todo/capture-pending/pegc-linear-uncached.md PARS): one address, 0xF00100 and A800:0100 */
+    CASE "PARS",  "w", 512, 64, 8, k_aset, k_ar16, g_nil,  g_nil, CF_SWEEP
+    CASE "PKRS",  "w", 512, 64, 8, m_set0, g_r16, g_nil,  g_nil, CF_SWEEP
+    .endif
     ENDTAB
 tl_cells:   .word tab_c_31, tab_c_31r, tab_c_31p, tab_c_tx2, tab_c_tx1, tab_c_tx1s, tab_c_b8, tab_c_b8s, tab_rd_pk, tab_c_ap, 0
 

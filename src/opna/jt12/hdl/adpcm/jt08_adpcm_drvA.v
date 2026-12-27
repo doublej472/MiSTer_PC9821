@@ -45,14 +45,7 @@ module jt08_adpcm_drvA(
 
     input   [7:0]   datain,
 
-    // RHYTHM (ADPCM-A) bus attenuation, applied to each of the six drums before
-    // jt08_adpcm_acc sums them; 0 = upstream level. See jt08_adpcm_acc.v.
-    input   [2:0]   gain_shift,
-
-    // The drum sum (a 20-bit PORT carrying the die's 16-bit WRAPPING bus, sign-extended):
-    // jt08_adpcm_acc's accumulator wraps at 16 bits exactly as the die's does
-    // (YM2608-LLE fmopna_impl.c:5370), and the single CLAMP is jt08_acc's output.
-    // See jt08_adpcm_acc.v's local-change note.
+    // LOCAL CHANGE (junction): the drum bus, see jt08_adpcm_acc.v.
     output signed [19:0]  pcm55_l,
     output signed [19:0]  pcm55_r,
 	 input   [5:0]   ch_enable
@@ -193,7 +186,6 @@ jt08_adpcm_acc u_acc_left(
     // left/right enable
     .en_sum ( lr[1] && (ch_enable & cur_ch) ),
 
-    .gain_shift ( gain_shift ),
     .pcm_in ( pcm_att   ),    // 18.5 kHz
     .pcm_out( pre_pcm55_l   )     // 55.5 kHz
 );
@@ -209,7 +201,6 @@ jt08_adpcm_acc u_acc_right(
     // left/right enable
     .en_sum ( lr[0] && (ch_enable & cur_ch) ),
 
-    .gain_shift ( gain_shift ),
     .pcm_in ( pcm_att   ),    // 18.5 kHz
     .pcm_out( pre_pcm55_r   )     // 55.5 kHz
 );

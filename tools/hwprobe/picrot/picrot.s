@@ -53,6 +53,9 @@ _start:
     push    cs
     pop     es
     cld
+    .ifdef PIC2
+    jmp     p2_main
+    .endif
     mov     dx, offset s_hdr
     call    puts
     cli
@@ -548,3 +551,7 @@ r_tmo:      .byte 0
 r_pre:      .byte 0
 hmode:      .byte 0
 hflag:      .byte 0
+
+    .ifdef PIC2
+    .include "picrot2.inc"
+    .endif

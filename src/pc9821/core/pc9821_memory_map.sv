@@ -1,4 +1,5 @@
-// PC-9821 physical-address translator; firmware pack storage sits in the 1 MiB reserve above guest RAM.
+// Translates a CPU address into a device window or a firmware-pack address. Table: docs/dev/pc9821-port-status.md,
+// "Memory map and firmware pack".
 
 `default_nettype none
 
@@ -11,15 +12,14 @@ module pc9821_memory_map (
     input wire top_shadow_en,
     input wire fw_shadow_dirty,
     input wire [31:0] fw_shadow_base,
-    // EMS window 0xB0000-0xBFFFF (port 0x043F 0x2 nibble): 0x20 identity, 0x22 64 KiB RAM (the ITF fills it: BANK4@0xF82C7-0xF8317), other 0x2x unmapped.
+    // 0 = identity, 1 = the RAM page, 2 = unmapped (port 0x043F, pc9821_iobus).
     input wire [1:0]  ems_state,
     /* verilator lint_off UNUSEDSIGNAL */
     input wire [31:0] ems_page_base,
     /* verilator lint_on UNUSEDSIGNAL */
     input wire [7:0] win0_sel,
     input wire       win0_sel_moved,
-    // The Speak Board is the fitted sound board: the 0xCC000 window serves its option ROM
-    // (MAME bus/pc98_cbus/speakboard.cpp `0xcc000, 0xcffff` ROM) instead of the -86's.
+    // 1: 0xCC000 serves the Speak Board's ROM (MAME bus/pc98_cbus/speakboard.cpp `0xcc000, 0xcffff`), not the -86's.
     input wire       sound_spb,
 
     /* verilator lint_off UNUSEDSIGNAL */
@@ -32,8 +32,8 @@ module pc9821_memory_map (
     input wire [31:0] peg_base,
     /* verilator lint_on UNUSEDSIGNAL */
 
-    // 256-colour mode shadows the planar windows and the EMS overlay: NP2kai installs memvga handlers over 0xA8000/0xB0000/0xB8000/0xE0000 (i386c/cpumem.c);
-    // 0xB8000-0xBFFFF is memnc_*, 0xE0000 is the PEGC register file (memvgaio_*).
+    // 256-colour mode replaces the planar windows and the EMS page (NP2kai i386c/cpumem.c): 0xB8000-0xBFFFF is open
+    // bus, 0xE0000 the PEGC registers.
     input wire        pegc_256,
     input wire        pegc_plane,
     input wire [3:0]  pegc_bank_a,
@@ -42,8 +42,7 @@ module pc9821_memory_map (
     output wire        pegc_reg_win,
     output wire        pegc_nc,
 
-    // 0xE0000-0xE7FFF reads FF and keeps no store in digital mode: docs/probes/DMAROUTE-XE10.TXT case P4 view V1, docs/probes/VRAM2.TXT;
-    // NP2kai memm_vram installs memnc_* when VOPBIT_ANALOG is clear (i386c/cpumem.c).
+    // In digital mode 0xE0000-0xE7FFF is open bus (docs/probes/DMAROUTE-XE10.TXT case P4 view V1, VRAM2.TXT).
     input wire        mode2_16color,
     output wire       e_plane_nc,
 
@@ -86,7 +85,7 @@ module pc9821_memory_map (
     input  wire        mem_resp_valid
 );
 
-            // Window 0 (port 0x0461): 0x80000-0x9FFFF aliases RAM page (value & 0xFE) * 0x10000, read-back value|1; docs/probes/DMAROUTE-XE10.TXT cases W1/W2.
+  // Window 0: 0x80000-0x9FFFF shows page (value & 0xFE) * 0x10000 (docs/probes/DMAROUTE-XE10.TXT cases W1/W2).
   wire        win0_in_window = !(|cpu_addr_raw[31:20]) && (cpu_addr_raw[19:17] == 3'b100);
   assign win0_moved = win0_in_window && win0_sel_moved;
   wire [8:0] win0_hi = {1'b0, win0_sel} + {8'd0, cpu_addr_raw[16]};
@@ -119,17 +118,17 @@ module pc9821_memory_map (
   wire [DV_W-1:0] dv_raw = region_dec(cpu_addr_raw[31:13]);
   wire [DV_W-1:0] dv_l20 = region_dec({12'd0, cpu_addr_raw[19:13]});
   wire [DV_W-1:0] dv_peg = region_dec({8'd0, cpu_addr_raw[23:13]});
-  // Window 0 page 0x0A is plain RAM: docs/probes/DMAROUTE-XE10.TXT cases W1/W2, docs/probes/WIN.TXT; QEMU pc98-mem.c:295.
+  // Page 0x0A is plain RAM (docs/probes/DMAROUTE-XE10.TXT cases W1/W2, WIN.TXT).
   wire            win0_ram_page = (win0_sel == 8'h0A);
-  // Window 0 pages below 8 read FFFF and drop stores: docs/probes/KIT2-XE10-RISKY-461.TXT:5-15. Pages above 0x09 are unmeasured.
+  // Pages below 8 are open bus (docs/probes/KIT2-XE10-RISKY-461.TXT:5-15). Pages above 0x09 are unmeasured.
   wire            win0_hole_page = (win0_sel[7:3] == 5'd0);
   wire [DV_W-1:0] dv_mv_dec = region_dec({7'd0, win0_hi, cpu_addr_raw[15:13]});
   wire [DV_W-1:0] dv_mv  = win0_ram_page  ? (dv_mv_dec & ~17'h00074) :
                            win0_hole_page ? (dv_mv_dec | 17'h00100)  : dv_mv_dec;
   wire [DV_W-1:0] dv     = win0_moved ? dv_mv : xl_low20 ? dv_l20 : xl_peg ? dv_peg : dv_raw;
 
-  // 0x063C bits 1-0 = 1/3 show 16 KiB halves of BANK0.BIN at D8000, 0/2 the IDE option ROM: docs/probes/D8BANK-XE10.TXT.
-  // INT 1Fh AH=CEh selects 1 and returns into D800:0018 (EMM386). The 0x053D gate on the alternate banks is assumed.
+  // 0x063C bits 1-0 = 1/3 show halves of BANK0.BIN at D8000 (docs/probes/D8BANK-XE10.TXT); INT 1Fh AH=CEh uses 1
+  // (EMM386). That 0x053D gates them too is assumed.
   wire d8_alt = ide_rom_enable && d8_bank[0];
   wire d8_alt_window = d8_alt && dv[15];
   wire ide_rom_window = ide_rom_enable && !d8_bank[0] && dv[14];
@@ -149,19 +148,20 @@ module pc9821_memory_map (
 
   wire [14:0] fw_offset = d_addr[14:0];
 
-            // Absent ROM area 0xC0000-0xD7FFF reads FF: docs/probes/SHADOW.TXT:199.
-            // -86 SOUND.ROM window 0xCC000-0xCFFFF: docs/probes/SHADOW.TXT:150-199.
+  // 0xC0000-0xD7FFF is open bus but for the sound ROM at 0xCC000-0xCFFFF (docs/probes/KIT13-XE10-SHADOW.TXT:151-200 `ffblocks=0028`).
   wire sound_rom_window = dv[10];
-            // 0x1E8E-gated IDE work RAM 0xDA000-0xDBFFF: docs/probes/SHADOWW.TXT:226-231; QEMU hw/i386/pc98-mem.c:1427-1433; NP2kai cbus/ideio.c:1478-1495; the option ROM sets ES=0xD800 at BANK3@0x0B40.
+  // IDE work RAM behind 0x1E8E (docs/probes/SHADOWW.TXT:226-231).
   wire ide_workram = !d8_alt && dv[9];
 
-            // 0xDC000-0xDFFFF reads FF in both gate states: docs/probes/SHADOW.TXT:201-213, docs/probes/XE10CFG-XE10-CFGWR.TXT:9-13; QEMU pc98-mem.c d8000_rom.
+  // Open bus in both gate states (docs/probes/SHADOW.TXT:201-213, XE10CFG-XE10-CFGWR.TXT:9-13).
   wire ide_worktail = dv[8];
+  // With 0x053D bit 4 clear the option-ROM window reads FF and keeps no store (docs/probes/LNX-XE10-D8RAM.TXT).
+  wire ide_rom_closed = !ide_rom_enable && dv[14];
   assign absent_area = (dv[7] && !sound_rom_window) ||
-                       (ide_workram && !ide_ram_gate) || ide_worktail;
+                       (ide_workram && !ide_ram_gate) || ide_worktail || ide_rom_closed;
 
   wire [15:0] gvram_low    = d_addr[15:0];
-  // Packed bank splice: NP2kai mem/memvga.c VGARD8 `(mio1[p*2] & 15) << 15`; MAME pegc_mmio_map `bank * 0x4000` words.
+  // NP2kai mem/memvga.c VGARD8 `(mio1[p*2] & 15) << 15`.
   wire        peg_first = dv[16];
   wire        peg_a8    = dv[6];
   wire        peg_b0    = dv[5];
@@ -179,13 +179,12 @@ module pc9821_memory_map (
   wire        gvram_contig = (dv[2] || dv[6]) && !ems_shadow;
   wire        gvram_inten  = dv[3] && mode2_16color;
   assign      e_plane_nc   = dv[3] && dv[16] && !pegc_256 && !mode2_16color;
-              // In 256-colour mode the plane set is shadowed: qemu pc98-vga.c MODE2_256COLOR arm precedes grcg_mem_readb/egc_mem_readb.
   assign      gvram_window = (gvram_contig || gvram_inten) && dv[16] && !pegc_256;
 
   assign gvram_win_plane  = gvram_contig ? dv[1:0] : 2'd3;
   assign gvram_win_offset = gvram_low[14:0];
 
-                      // Bank numbering follows qemu-pc98's enum: 0 PCI, 1 APIC, 2 BASIC, 3 IDE option ROM, 4 ITF, 5..7 the 96 KiB main BIOS.
+  // qemu-pc98's numbering: 0 PCI, 1 APIC, 2 BASIC, 3 IDE ROM, 4 ITF, 5-7 the main BIOS.
   function automatic [19:0] bank_offset(input [3:0] state);
     case (state)
       4'd0: bank_offset = 20'h31000;
@@ -202,11 +201,10 @@ module pc9821_memory_map (
     endcase
   endfunction
 
-                                  // Top-window shadow: the ITF stores its drive bitmap at 0xF8E90 and the IDE option ROM reads it back under the BIOS-top bank;
-                                  // the second ROM-sum pass (after 0x043F=0x80, BANK4@0x1D2) must see the pack.
+  // The shadow: the ITF stores its drive bitmap at 0xF8E90 and the IDE ROM reads it back, while the second ROM-sum
+  // pass must see the pack (after 0x043F = 0x80, BANK4@0x1D2).
   assign fw_shadow_store  = fw_window && cpu_write && bios_ram_gate;
-  // The shadow backs the BIOS-top bank only, with 0x053D bit 1 set: QEMU hw/i386/pc98-mem.c mem_apply_top_bank;
-  // docs/probes/SHADOWW.TXT (`st05 043D=00 ... 053D=1F`, `st07 043D=02 ... 053D=1D`).
+  // Only in the top BIOS bank, with 0x053D bit 1 set (docs/probes/SHADOWW.TXT st05, st07; QEMU mem_apply_top_bank).
   wire   fw_bios_top_visible = (top_bank == 4'd9);
   wire   fw_shadow_read   = fw_window && !cpu_write && top_shadow_en && bios_ram_gate &&
                             fw_shadow_dirty && fw_bios_top_visible;
@@ -239,7 +237,7 @@ module pc9821_memory_map (
   assign mem_din = cpu_din;
   assign mem_be = cpu_be;
   assign mem_burstcount = cpu_burstcount;
-                              // ROM windows have no writable layer; stores are discarded: NP2kai cpumem.c:135 memnc_wr8, :225, :269; qemu-pc98 ide_rom is a ROM alias.
+  // Stores to a ROM window are dropped (NP2kai i286c/cpumem.c:242 `memnc_wr8`).
   wire rom_pack_write = (bios_lower || ide_rom_window || d8_alt_window || sound_rom_window) && cpu_write;
   wire fw_shadow_write  = fw_window && cpu_write;
   wire fw_write_blocked = rom_pack_write || (fw_shadow_write && !bios_ram_gate);
@@ -252,6 +250,26 @@ module pc9821_memory_map (
   assign cpu_dout = local_open_bus ? 32'hFFFF_FFFF : mem_dout;
   assign cpu_resp_valid = mem_resp_valid ||
                           (cpu_valid && local_accept && !cpu_write && !cpu_line_read);
+
+
+  localparam [3:0] TOP_BANK_MAX  = 4'd9;   // qemu-pc98 bank enum 0-9
+  localparam [1:0] EMS_STATE_MAX = 2'd2;   // 0x043F nibble 0x2: unmapped
+  localparam [19:0] FW_SHADOW_LO_MAX = 20'hF8000;
+
+  // synthesis translate_off
+  always @* begin
+    if (ems_state > EMS_STATE_MAX)
+      $fatal(1, "pc9821_memory_map: ems_state %0d outside 0..%0d", ems_state, EMS_STATE_MAX);
+    if (top_bank > TOP_BANK_MAX)
+      $fatal(1, "pc9821_memory_map: top_bank %0d outside 0..%0d", top_bank, TOP_BANK_MAX);
+    if (cpu_valid && cpu_write && cpu_line_read)
+      $fatal(1, "pc9821_memory_map: a line read presented as a write");
+    if (guest_ram_bytes[19:0] != 20'd0 || guest_ram_bytes[31:20] == 12'd0)
+      $fatal(1, "pc9821_memory_map: guest_ram_bytes %08x is not a nonzero MiB multiple", guest_ram_bytes);
+    if (fw_shadow_base[19:0] > FW_SHADOW_LO_MAX)
+      $fatal(1, "pc9821_memory_map: fw_shadow_base low bits %05x above %05x", fw_shadow_base[19:0], FW_SHADOW_LO_MAX);
+  end
+  // synthesis translate_on
 
 endmodule
 

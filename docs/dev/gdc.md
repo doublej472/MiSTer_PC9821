@@ -72,15 +72,31 @@ toggle it (`XAUTO2-XE10-GDCM.TXT`). A loop that reads 0x60 an even number of tim
 constant, on the machine as on the core. The slave's 0xA0 bit 0 reads 0. The core toggles `stat_dr`
 on the one-cycle read strobe (`tb_pc9821_gdc_port_reads`).
 
+## RESET (00, 01, 09)
+
+Both GDCs run it as it arrives at the command port, ahead of the graphics GDC's FIFO.
+
+| effect | evidence |
+|---|---|
+| a draw ends and DRAWING clears | `GDCRESET.CSV` `RESET_DURING_DRAW` |
+| EAD and MASK are kept; a draw it ends leaves them one dot past the last dot drawn | `KIT14-XE10-GRST.TXT` `R00_FIGD`, `R01_FIGD`, `R09_IDLE` (graphics GDC; the text GDC is the same part and is not captured) |
+| a CSRW, MASK, FIGS and WDAT sent after a RESET that cut a FIGS short draw as sent | `KIT14-XE10-GRST.TXT` `R00_FIGSQ`, `R00_NOMASK` |
+| the FIFO empties; 00 and 01 blank the display, 09 does not; up to eight SYNC bytes may follow | MAME `upd7220.cpp:1214-1262`; not captured |
+
+NP2kai ignores the command; MAME also clears EAD and MASK. A GVRAM access already requested completes before the next draw starts.
+
 ## Graphics GDC: draw PITCH, display stride and the im bit
 
-**Draw step.** WRITE and figures step one row by the same amount:
+**Draw step.** WRITE and figures step one row by the same amount, the draw pitch, which PITCH and the C/R byte of
+RESET's or SYNC's parameters load ([Pitch](#graphics-gdc-cursor-advance-carries-and-the-arc)):
 
 | GDC clock | row step | evidence |
 |---|---|---|
-| 2.5 MHz | the guest's PITCH byte, in words | `GDCADDR.CSV` `ADDR_PITCH_CARRY` rows; MAME `next_pixel` |
-| 2.5 MHz, DGD set (FIGS P3 bit 6) | PITCH / 2, odd bit dropped | `GDPIT0.CSV`-`GDPIT3.CSV`, e.g. `P063_D1_VLINE` steps 0x1F |
-| 5 MHz | 40 words | not measured: NP2kai's reset value (`todo/capture-pending/gdc-pitch-dgd-5mhz.md`) |
+| 2.5 MHz | the draw pitch, in words | `GDCADDR.CSV` `ADDR_PITCH_CARRY` rows; MAME `next_pixel` |
+| 2.5 MHz, DGD set (FIGS P3 bit 6) | the draw pitch / 2, odd bit dropped | `GDPIT0.CSV`-`GDPIT3.CSV`, e.g. `P063_D1_VLINE` steps 0x1F |
+| 5 MHz, DGD clear or set | the same as at 2.5 MHz | `docs/probes/LNX-XE10-GDCPITCH.TXT` C5_D0, C5_D1; every `LNX-XE10-CONF5_GDCADDR.TXT` and `LNX-XE10-CONF5_GDPIT.TXT` case equals the 2.5 MHz capture |
+
+NP2kai draws with a fixed 40-word row at either clock (`io/gdc_pset.c:146` `pset->y = (UINT16)((csrw & 0x3fff) / 40);`).
 
 MAME applies DGD only in mixed mode. The Xe10 applies it to WRITE and figures alike.
 
@@ -96,6 +112,10 @@ MAME applies DGD only in mixed mode. The Xe10 applies it to WRITE and figures al
 - The im bit is bit 14 of the SCROLL length word, per partition. Guests build it from 0000:054D
   bit 2: clear at 2.5 MHz, set at 5 MHz.
 - The packed walk ignores im. MAME's `pitch << (im ^ 1)` is outranked there.
+- Planar mode walks partitions 1, 2, 3 and 4 in turn until the screen is full (NP2kai's default uPD7220 walk);
+  PEGC 256-colour packed mode walks partitions 1 and 2 only. The Xe10's uPD72020 walks only partitions 1 and 2 in
+  planar mode (`KIT15-XE10-PHOTOS.TXT`, GSCR S1-S3; kept unmodelled for compatibility with three-partition games
+  such as Quarth, [`known-differences.md`](known-differences.md)).
 - The arithmetic is 8 bits wide: a packed 2.5 MHz PITCH of 0x80 gives a stride of 0.
 
 | guest state | PITCH | stride |
@@ -125,14 +145,23 @@ figures. This is not NP2kai's linear `adrs + 2`.
   four low bits. A CSRW's byte 2 bit 2 loads bit 18 (`XAUTO2-XE10-GDCRUN.TXT` `EAD7FFFE_D2`,
   `EAD00001_D6`, `EAD7FFFE_D6`).
 - Bits 19:16 do not address GVRAM.
-- Not captured: whether a carry into bit 19 turns on WG for the next command. The core keeps one bit
-  for both.
+- WG is a register of its own: a walk through bit 19 changes CSRR's bit but not WG, which only CSRW
+  sets (`KIT14-XE10-CSRWG.TXT` `W1_00_D6_W`, `W0_7FFFF_D2_W`).
+- A CSRW with WG set loads mask 0001 whatever its dAD. A figure started with WG set steps whole words in x
+  and keeps the mask, so each dot writes the mask's bits (`KIT15-XE10-CSRWG2.TXT` `G1_8_D2`, `L1_4_D6`,
+  `ML1_D2`).
+- A CLEAR figure or WDAT through the GRCG writes no bit (`KIT14-XE10-GGRCG.TXT` `L_C0_CLR`,
+  `KIT15-XE10-GGRCG2.TXT` `W_C0_CLR`).
 
 **Arc.** The guest sends DC = r sin(phi), D = r - 1, D2 = 2(r - 1), D1 = -1, DM = r sin(theta)
-(uPD7220 datasheet). The core runs the midpoint circle from those values:
+(uPD7220 datasheet). The core runs the midpoint circle from the D and D1 it is sent, as the Xe10 does
+(`docs/probes/LNX-XE10-GDCRAW.TXT` `RAW_ARC_02`, `RAW_ARC_03`), with D2 = 2D. Those rows decide alike with the
+D2 sent and with 2D, and NP2kai's INT 18h sends D2 = D >> 1 for a circle (`bios/bios18.c` `data >>= 1;`), so
+the core keeps 2D until a capture of the firmware's arc parameters
+([`gdc-figd-gc-endless`](../../todo/video/gdc-figd-gc-endless.md)) or a row with D2 other than 2D decides it:
 
-- when D > 0, step along the axis and add D1 - 2 to D;
-- otherwise step diagonally, add D2 + D1 - 2 to D and subtract 2 from D2;
+- when D + D1 >= 0, step along the axis and add D1 to D;
+- otherwise step diagonally, add D1 + D2 to D and subtract 2 from D2;
 - subtract 2 from D1 on every step.
 
 It plots round(r - sqrt(r^2 - i^2)) at every step i, with r = D + 1. NP2kai misrounds a dot on most
@@ -142,3 +171,50 @@ radii and takes r = D. The Xe10 agrees with the core dot for dot on full, partia
 
 **Line.** When D < 0, take the octant's axial step and add D1 to D. Otherwise take the diagonal step
 and add D2 (MAME `draw_line`; the capture's 300 line rows).
+
+**Rectangle and GC area.** A rectangle side and a GC line write a dot, step, and add D1 to a count that ends the
+side or line at 0; a count that never reaches 0 draws until a RESET. A rectangle has DC + 1 sides: the first
+counts from D, each later one from DM when an odd number of sides is left after it, else from D2. Every captured
+rectangle has DM = D, so DM against D is not settled; MAME and NP2kai take D
+([`gdc-figd-gc-endless`](../../todo/video/gdc-figd-gc-endless.md)). A GC area's
+first line counts from D and the others from D2; after each line the area moves one dot to the +x side of DIR 0
+when DM is negative, else to the -x side. FIGD with GC alone draws one GC line with the FIGD pattern. Evidence:
+`docs/probes/LNX-XE10-GDCRAW.TXT` `RAW_RECT_*`, `docs/probes/LNX-XE10-GDCGC.TXT`.
+
+**Pitch.** PITCH sets the draw pitch and the display's stride. The C/R byte (AW - 2) of RESET's parameters sets the
+draw pitch as sent (`docs/probes/LNX-XE10-GDCGC.TXT` P_38, RESET 00 and eight parameters); the core does the same
+for SYNC 0E/0F's parameters, which no capture sends. The effect on the display is not measured, and the core leaves
+the stride.
+
+## Graphics GDC: byte WDAT and RDAT
+
+Evidence: the conformance suites run from Linux, `docs/probes/LNX-XE10-CONF_GDCWDAT.TXT`, `LNX-XE10-CONF_GDCWG.TXT`,
+`LNX-XE10-CONF_GDCRDAT.TXT` and `LNX-XE10-CONF_GDCRDX.TXT`, and kit 14's `KIT14-XE10-RDAT.TXT`.
+
+**Byte WDAT (30, 38).**
+
+- The byte goes in the named half of a 16-bit data word: the low half for 30, the high half for 38.
+- The write is under the whole MASK, and MASK keeps its value: CSRR returns it unchanged.
+- Without WG, the data word's bit 0 paints every masked bit. A high-byte WDAT therefore always paints 0.
+- With WG, the data word itself is written.
+
+| case | Xe10 word | rule |
+|---|---|---|
+| `B2_R0_O0000_S01_MA55A` | A55A; CSRR MASK `5a a5` | low byte 01: bit 0 set, all of MASK painted |
+| `B3_R0_O0000_S01_MFFFF` | 0000 | high byte 01: data word 0100, bit 0 clear |
+| `WGB_W1_X3_S96` | 9600 in GDC order | WG: the data word 9600 |
+
+MAME (`upd7220.cpp` `wdat`, `write_vram`) narrows the mask to the byte, which the capture refutes.
+
+**RDAT (A0, B0, B8).**
+
+- RDAT reads DC words, not DC + 1. With DC 0 it reads nothing and leaves CSRR as it was.
+- Each word is one unit of the WRITE walk.
+- A word's bytes are in the GDC's bit order. A0 gives the low byte, then the high byte. B0 gives the low byte only,
+  B8 the high byte only.
+- RDAT sets the drawing mode the next figure uses. Every captured RDAT with data ran under MASK FFFF, so whether
+  MASK changes the data is not measured.
+- A command sent before the data is read drops the unread bytes. The cursor stays past the last word fetched
+  (`gdc-conformance/xe10-2.5MHz/GDCRDAT.CSV` `RDAT_ABORT`).
+- The Xe10 fetches ahead into its 16-byte FIFO (`KIT14-XE10-RDAT.TXT` `TAIL_P0`). The core queues four bytes and fetches the next word while the queue
+  has room for it. DRAWING is clear while the core waits for the CPU.

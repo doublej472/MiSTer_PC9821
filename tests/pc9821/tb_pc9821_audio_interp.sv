@@ -94,7 +94,7 @@ module tb_pc9821_audio_interp;
   wire [15:0] mt32_l, mt32_r;
   wire        mt32_stb;
   wire  [4:0] mt32_vol;
-  pc9821_mt32pi_link #(.CLK_SYS_HZ(90_000_000)) u_link (
+  pc9821_mt32pi_link #(.SYS_CLOCK_HZ(90_000_000)) u_link (
       .clk_sys(clk_sys), .clk_audio(clk_audio), .clk_vid(clk_sys), .vid_ce(1'b0),
       .vid_vs(1'b0), .vid_de(1'b0), .rgb_in(24'd0), .rgb_out(), .osd_info(2'd0),
       .info_req(), .info(), .reset(1'b0), .osd_off(1'b0), .osd_fluidsynth(1'b0),

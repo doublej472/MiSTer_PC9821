@@ -1,124 +1,142 @@
 # GVRAM store period: the residuals of the Xe10 table.
 
-- Status: **DECISION (OWNER)**
+- Status: **VERIFIED (HW)**
 - Theme: video
 
-A capture is owed for (b). OSD I/O timing = Xe10 prices every GVRAM store by mode (GRCG RMW, TDW,
-plain),
-width (one 16-bit GVRAM word or two: a dword, or a word at dword offset 1) and raster (on a
-graphics line or not), from XE10V `/MISAL` on the machine (`docs/probes/XE10V-XE10-MISAL1.TXT`,
-`-MISAL2.TXT`; the generated class table `tools/gen/xe10_classes.csv`, priced in
-`src/pc9821/core/pc9821_gvram_arb.sv` from `pc9821_xe10_timing_pkg`;
-`tb_pc9821_gvram_xe10_store`; `docs/dev/gvram-timing.md` "Two GVRAM words"). The core's run of the
-same kit (`docs/probes/core/XE10V-CORE-grcgmis-2a8b78b5-s2-XE10-MISAL1.TXT`) lands within 3.4 %
-of every fixed-offset row and every RMW and plain string row. ns = `pit` median x 406.9 / n, nop
-0. Two residuals remain:
+**Settled by the Xe10-matching policy (ce67148b3) and the Xe10-timing rule (c5138c16f).** Every cell here
+is priced under CPU IO port timing `Xe10` only, so each follows the capture as closely as it can, erring faster; `Fast`
+is unchanged.
 
-(a) **TDW word string from an odd DI** (`TDW_SW1`, `TDW_SW3`, `TDW_MW1`, `TDW_MW3`, `TDW_WA`:
-offsets 1 and 3 alternating). Machine 298 ns a word off a graphics line (`_O`), 347-348 on one
-(`_A`), the same in both runs (MISAL1 :123/:126/:276/:279, MISAL2 the same lines); core 276 /
-315 (-7.6 % / -9.3 %). The core charges each access its own class, so a pair costs W1 (211 /
-245, one dword access) + W3 (340 / 390, two accesses) averaged = 275 / 317; the machine charges
-about 45 ns (`_O`) / 65 ns (`_A`) more per pair than that sum, an order effect (a word after a
-split pair) the per-access table does not model. The single-offset rows (`TDW_W1`, `TDW_W3`) are
-within 2.1 %. No capture isolates the rule; the cheapest model is one extra period term on a
-non-split access that follows a split one, in the TDW class only.
+- (a): add the flag and the one TDW cell for a word after a split pair (298 `_O`, 347 `_A`), with a fail-first
+  row in `tb_pc9821_gvram_xe10_store`.
+- (b) and (d): charge the fast state (about 200 ns for (b); 140.7 ns a store and 649 a read for (d), kit 13)
+  unless kit 16 names the rule that flips it. The upper state charged now leaves the core 40-46 % slower than
+  the Xe10 on half the rows.
+- (c): the aperture gets its own cells at the captured 730.4-731.2 and 591.3-592.9 ns. The core's 755.8 and
+  603.2 are slower.
+- (e): option (2), the open-bus class for the empty on-board windows in `Xe10` timing (about 20-40 ALMs, no
+  effect in `Fast`), priced with `todo/capture-pending/window-access-cost.md`.
 
-(b) **The plain two-word store is bimodal on the machine**: a dword (`PLN_D0`) or word at offset
-1 (`PLN_W1`) reads about 200 ns (`_A` 228) or 282 (`_A` 322), and which mode a row reads FLIPS
-between the kit's two runs in one boot, in opposite directions for the two shapes: `PLN_W1_O`
-195.9 in MISAL1 :135 and 281.3 in MISAL2 :135, `PLN_D0_O` 285.3 and 201.1 (:165); `_A` W1 223.7
-/ 322.3, D0 228.1 / 321.9 (:318). The word-string rows follow: `PLN_SW1/MW1/SW3/MW3` 283-289 in
-MISAL1 and 250 in MISAL2 (`_O`), 282-286 / 327-329 (`_A`); `PLN_WA` 253 / 284 (`_O`), 282 / 327
-(`_A`). XE10T `/GVRAM W32` (`XE10T-XE10.TXT:68-72`, nop 0-16) reads the upper mode, 278 ns, at
-every device-bound point. The table (`GV_WR_PLAIN_2W_*`, from MISAL2 :318, 321.9 ns `_A`)
-charges the upper mode, so the core is exact on the rows that read high (`PLN_D0_A` core 329.0
-is +44.3 % against MISAL1's low 228.1 and +2 % against MISAL2's 321.9; `PLN_W1_A` core 325.8 is
-+45.6 % against MISAL1 and +1 % against MISAL2). The same two-state signature is
-`todo/video/gvram-store-period.md`'s PEGC
-packed-store entry below (145 / 181 ns fixed per row, chosen before it); a common cause (a
-refresh or video-fetch beat the store stream phase-locks to) is not established.
+The cells change in `tools/gen/xe10_classes.csv`, followed by a regeneration.
 
-Affected software: none known. The wipe that motivated the table (C-Lab logo) uses RMW
-(`docs/probes/RWIPE-XE10.TXT`), which is not bimodal; plain 32-bit plane stores in a tight loop
-are the only exposure, and a 2.4x spread on one kind of store means no single value is right.
+With OSD CPU IO port timing = Xe10 every GVRAM, text and PEGC access is priced from `tools/gen/xe10_classes.csv`
+(`docs/dev/gvram-timing.md`). The core lands within 3.4 % of every fixed-offset row and every RMW and plain
+string row of `docs/probes/XE10V-XE10-MISAL1.TXT`
+(`docs/probes/core/XE10V-CORE-grcgmis-2a8b78b5-s2-XE10-MISAL1.TXT`). `_A` is on a graphics line, `_O` and `_V`
+off it. The EGC dword store (EGCD_31V) is `todo/video/egcd-31v-store.md`.
 
-**Options.** (1) Leave both: (a) costs 8-9 % on TDW odd-DI string stores, (b) is exact on one
-mode and 40 % slow on the other; zero risk, no area. (2) Model (a) only: one flag bit in the
-arbiter's store class (the previous access was a split) and one table cell; bench from MISAL1
-:276 (347.3 ns) with expected value from the capture; deterministic. (3) Charge (b) at the mean
-(about 240 ns / 275 `_A`): halves the worst error on both modes, but is right on neither and
-contradicts XE10T W32's steady upper reading; not recommended. (4) Model (b)'s phase: needs the
-capture below, and is worth it only if the rule is a function of observable store history; if it
-depends on the DRAM/refresh phase it is not reproducible and the upper mode stays.
-Recommendation: do (2) if the owner wants (a) closed, keep (b) at the upper mode unless the
-capture names a rule.
+**(a) A TDW word string from an odd DI.** The machine takes 298 ns a word `_O` and 347-348 `_A` (MISAL1 :123,
+:276); the core 276 and 315. Each pair costs the machine 45 or 65 ns more than its two accesses: a word after
+a split pair is slower. **Decision:** leave it (8-9 % fast), or add one flag and one table cell for an access
+after a split one, in the TDW class.
 
-**Xe10 test for (b)** (extend `tools/hwprobe/xe10t/sec_misal.inc`, built into XE10V only; XE10Y
-does not carry `/MISAL`, and `/REP n` exists only in XE10Y, so add `/REP` to the XE10V build or
-run the kit's two runs plus extra boots). Per boot, 6 passes of the PLN rows `_A` and `_O` in
-each of these orders, recording per row pit, the previous row's tag and the time since boot:
-`W1,D0`; `D0,W1`; `W1,W1`; `D0,D0`; `W1` after a 60-frame wait; `D0` after a `TDW_D0`/`RMW_D0`
-row (store history); each with the loop's alignment of the first store (DI = 0 and 8). Also run
-`PLN_W1` and `PLN_D0` alone in a fresh boot. Meaning: (i) mode follows the previous row's class
-or shape -> a store-history rule, model it (option 4) with a bench per ordered pair from the
-capture; (ii) mode follows the pass number or time (alternates run to run regardless of order)
--> an unobservable phase, keep the upper mode and close (b) with the capture cited; (iii) mode
-follows the loop's start alignment -> a fixed rule in DI, model it. The same boot should rerun
-XE10Y `/PKAB` rows for the PEGC two-state entry so the two are compared.
+**(b) The plain two-word store has two states.** A dword or a word at offset 1 takes about 200 ns (228 `_A`)
+or 282 (322 `_A`), and the state flips between two runs in one boot, the opposite way for the two shapes:
+`PLN_W1_O` 195.9 (MISAL1 :135) and 281.3 (`docs/probes/XE10V-XE10-MISAL2.TXT:135`), `PLN_D0_O` 285.3 and 201.1
+(:165). The table charges the upper state, which `docs/probes/XE10T-XE10.TXT:68-72` always reads, so the core
+is right on one state and 40-46 % slow on the other. No title is known to depend on it. The mean would be
+right on neither.
 
-**Done when:** the owner picks an option; for (a) a bench in `tb_pc9821_gvram_xe10_store` holds
-`TDW_SW1` at 298.8 ns `_O` / 347.3 `_A` (MISAL1 :123, :276) within one clk_sys and fails before
-the change (core 276 / 315); for (b) either the capture's rule has a fail-first bench per mode,
-or the item is closed as unmodellable with the upper-mode choice stated in
-`docs/dev/gvram-timing.md`.
+**Xe10 test for (b):** `sec_misal.inc` in XE10V with `/REP`; six passes per boot of the PLN rows in the orders
+`W1,D0`, `D0,W1`, `W1,W1`, `D0,D0`, after a 60-frame wait, and after `TDW_D0` or `RMW_D0`; DI = 0 and 8; and
+each row alone in a fresh boot. A state that follows the previous row or the alignment is a rule to model. One
+that follows time or the pass is not: keep the upper state. Run XE10Y `/PKAB` in the same boot.
 
-**Xe10 class table: the aperture's own read class.** **DECISION (OWNER)** (the aperture's read
-class). OSD I/O timing = Xe10 prices every GVRAM, text-RAM and PEGC packed access from
-`tools/gen/xe10_classes.csv` by display mode and raster phase; every cell still declared a fallback
-is so on purpose (unreachable, or the upper mode of a bimodal store, the two-state store below),
-so no capture is owed. The 0xF00000 linear aperture is measured
-(`docs/probes/XE10Y-XE10-RUN3-APER2.TXT`: it is the packed bank 0, and costs what the packed
-bank costs) and the core routes it through `pc9821_pegc_xe10_pace` with the packed classes
-(`tb_pc9821_xe10_aperture`). Left: the aperture's measured loads at 24 kHz with 256 colours
-(731.2 / 591.3 ns net, `:40` PAR_2PA, `:64` PAR_2PV) sit 4-5 % below the table's
-PK_RD_24PA/PK_RD_24PV (761.4 / 622.3), so the core's aperture read is slower than the machine's
-there. **Done when:** the aperture's loads get their own measured cells with a
-`tb_pc9821_xe10_aperture` row, or the owner accepts the 4-5 % as within the table's tolerance. The
-bench's "Expected values"
-header line cites the measured 731.2 / 144.6 ns while it asserts the packed cells 761.4 / 182.8;
-the change that closes this entry brings that line into line with what the bench asserts.
+**(c) The aperture's loads.** The 0xF00000 aperture is charged as the packed bank. Its own loads at 24 kHz in
+256 colours measure 731.2 and 591.3 ns (`docs/probes/XE10Y-XE10-RUN3-APER2.TXT:40`, `:64`) against the table's
+761.4 and 622.3. **Decision:** its own cells, or accept 4-5 %. Kit 15 repeats it: PAR 730.4 and 592.9 ns
+(`docs/probes/KIT15-XE10-APERC.TXT:264`, `:304`), PKR 759.0 and 624.7 (`:95`, `:207`); the core 755.8 and 603.2.
 
-**PEGC packed store: two states.** **CAPTURE-PENDING.** On the Xe10 a 24 kHz PEGC packed store
-on a graphics line runs at one of two rates, about 145 or about 181 ns per store, fixed within a
-row and chosen by something before it: /MISAL2's sequence always reads the low state and
-/RDLAT's always the high one (in every binary and in both `/REP` passes,
-`docs/probes/XE10Y-XE10-REP.TXT`), while `XE10Y /PKAB` flips between rows and even between the
-nop points of one sweep, in both test orders and every factor row
-(`docs/probes/XE10Y-XE10-PKAB_AB.TXT`; the L1 off, `-PKAB_N.TXT`, does not explain it, and
-`-PKAB_D.TXT`'s drain read cannot test the write buffer, `time_call`'s I/O reads emptying it
-first). What sets the state is unknown. PKAB's M/R rows each follow a STATE line's register
-reads; `XE10K /PKAB /AB` and `/PKAB /AB /NOSTATE` in one boot test that. Until a probe separates
-the
-two states by method, `tools/gen/xe10_classes.csv` keeps PK_WR_24A (and its 24P copy) at the high
-state, 182.8. The 24 kHz text stores with 256 colours on look like the same effect (CELLS' 3PA
-one-word store reads 162.1 ns where /RDLAT1 reads 139.9 in that state), so their 24P cells stay
-declared fallback-24 (the 24 kHz values). **Done when:** a probe names what selects the state
-(the access before the store stream, the loop's alignment or phase) and the table and
-`pc9821_pegc_xe10_pace.sv` follow it, with a bench row. The mode also changes between two runs
-of the same binary in one boot (`docs/probes/XAUTO2-XE10-GVSTS.TXT:78`, `-GVSTS2.TXT:78`,
-`-GVST.TXT:78`: GD_24A `pit=` medians 287, 404, then 289 counts per 512 after
-the reboot, about 228 / 321 / 230 ns; the gross ART medians 38, 53, 39 include both PIT reads), so
-it is set by run-time state, not by the loop shape;
-the 31 kHz rows are stable (GD_31A 47, GD_31V 40). The core always charges the upper mode at 24
-kHz. One more timed row: the EGC dword store in the 31 kHz vertical blank (EGCD_31V) is 32
-ART/512 on the machine (`docs/probes/XAUTO2-XE10-GVST.TXT:414`; 31 in `-GVSTS2.TXT:414`; the
-ART window holds both PIT reads, about 2.25 ticks over the PIT window across the capture's rows,
-so the store period is quoted and asserted from `pit=`, 231 counts, 183.6 ns) and was
-read as 38 on the core, about 19 % slower, from a core run that is not committed (no core GVST
-capture is under `docs/probes/core/`: commit the core's run of the same binary with the bench);
-every other EGC store row is equal or faster on the core (the EGC is exempt from the
-Xe10 class table). That row needs no new
-capture and comes first: it is done when
-a fail-first bench drives the EGC dword store in the 31 kHz vertical blank and expects the
-machine's 183.6 ns per store (pit 231 per 512), and the core's store path meets it.
+**Adjacent rows, settled (kit 14 steps 32-33).** A GRCG RMW word store costs the same whatever its data and plane
+mask: 260.7-273.4 ns net at `_24A` and 222.5-228.9 at `_24V` for data 0000, FFFF, 55AA and 0x7C = C7, against TDW's
+158.9 and 139.9 (`docs/probes/KIT14-XE10-RMWT.TXT`); the core is within 5 % on every row
+(`docs/probes/core/KIT14-CORE-beca58581-s1-RMWT.TXT`). A compare read under 0x7C = C0 takes what it does under
+80: 750.2 ns at 24 kHz and 686.6 at 31 kHz, the core 1.7 % faster (`KIT14-XE10-TCRC0.TXT`).
+
+**(d) The PEGC packed store has two states** on a graphics line at 24 kHz: about 145 or 181 ns, fixed within a
+row. `/MISAL2` always reads the low one and `/RDLAT` the high one; `/PKAB` flips
+(`docs/probes/XE10Y-XE10-REP.TXT`, `docs/probes/XE10Y-XE10-PKAB_AB.TXT`); turning the L1 off does not explain
+it. GD_24A moves too between runs of one binary (287, 404, 289 counts, line 78 of
+`docs/probes/XAUTO2-XE10-GVSTS.TXT`, `docs/probes/XAUTO2-XE10-GVSTS2.TXT` and
+`docs/probes/XAUTO2-XE10-GVST.TXT`), so run-time state sets it. The 31 kHz rows are stable. The table keeps
+the high state, 182.8; the 24 kHz text stores in 256 colours look alike (162.1 against 139.9). **Xe10 test:**
+`XE10K /PKAB /AB` and `/PKAB /AB /NOSTATE` in one boot show whether the STATE line's register reads select it.
+
+**Recommended:** the flag for (a) if it is to be closed; the upper state for (b) and (d) unless a capture
+names a rule.
+
+**Kit 13 (step 10):** the STATE reads are not the cause: `/NOSTATE` reads 141.5, 137.8, 140.9, 139.1 ns a
+store, and `/PKAB` rounds 2-3 about 140.7 with the reads in (`docs/probes/KIT13-XE10-PKABN.TXT`,
+`docs/probes/KIT13-XE10-PKAB.TXT`). The slow state shows only in round 1 of the first run in a boot, flipping
+between rows, and slows reads too (784 against 649 ns). Over a session the low state (140.7 store, 649 read)
+is the steady one; the core charges the slow one everywhere (190, 781). Decision (a) should weigh this.
+**Kit 14 (steps 20-24).** Both states follow the probe's own sequence, the same in every run; neither time
+nor the row's shape or alignment sets them.
+
+- (b) `/PLNORD` (`docs/probes/KIT14-XE10-PLNORD.TXT`): the plain store rows alternate fast and slow, one row to
+  the next, through all 168 PLN rows of six passes, whatever the order (WD, DW, WW, DD), DI (0 or 8), a 60-frame
+  wait or a TDW or RMW row between them, starting fast: W 195.5-200.3 and D 199.5-202.7 ns a store (pit) fast,
+  W 280.1-285.7 and D 283.7-290.1 slow. `/W1ONLY` and `/D0ONLY` (`KIT14-XE10-PLNW1.TXT`,
+  `KIT14-XE10-PLND0.TXT`) alternate the same way from a slow first row, so DI 0 is slow and DI 8 fast in every
+  pass. The core charges the slow state on every row (`docs/probes/core/KIT14-CORE-beca58581-s1-PLNORD.TXT`).
+  Each row stores an even number of times (six windows of n = 1024 or 512) from the same code address, so
+  what flips the state is something the harness does once per row.
+- (d) `/PKAB` three times in one boot and once two minutes in (`KIT14-XE10-PKAB1.TXT`, `PKAB2`, `PKAB3`,
+  `PKAB2M`): the four runs read alike, row by row and round by round. PKW_1 is slow in round 1 (181.2-182.0)
+  and fast in rounds 2-3 (143.9-146.2); PKW_3 and PKD_1 flip the other way (281.3-282.1 then 356.0-358.4;
+  356.0-359.2 then 279.8-282.1); the late PKW row is fast in round 3 only (143.9-146.2). XCW_1 and XAW_1 take
+  228-230 or 319-323 in a pattern that differs between runs. The core charges the high state everywhere
+  (PKW 190.7, PKW_3 367.2).
+- **Kit 15 step 14** (`XE15D /PLNTOG`, `docs/probes/KIT15-XE10-PLNTOG.TXT`; two passes of W8, then S, R, C and F
+  with five rows each). Each row flips the state, as in kit 14: W8 reads fast, slow, fast ... (pit 493-506
+  against 704-716 per 1024 stores, about 200 and 283 ns). One plain store, one GVRAM word read or one file commit
+  (INT 21h AH=68h and 0Dh) between rows leaves the alternation running. One console line between rows flips it
+  back: all ten C rows of both passes are fast (`:82` `pit=494/503/509`, `:85` `pit=491/495/514`), and the
+  alternation resumes after them. So the state follows an event that the row's harness and the DOS console
+  output both make once (an even count of them keeps it), not time, a GVRAM access or disk I/O. The core
+  charges the slow state on every row (`docs/probes/core/KIT15-CORE-ef429141d-s10-PLNTOG.TXT:28`,
+  `pit=710/710/712`).
+- **Kit 16:** split the console line: a text-VRAM word store, a text GDC CSRW (cursor) command, INT 18h AH=13h,
+  a port 0x60/0x62 status read, and INT 29h with one character, each between rows; and the harness's own
+  per-row steps (`vc_rearm`, the row line to disk) one at a time.
+
+**Done when:** (a) and (e) have their cells with fail-first rows; (c) has its own cells with a fail-first row in
+`tb_pc9821_xe10_aperture`; and (b) and (d)
+follow a captured rule with a bench per state, or charge the fast state with a fail-first row in
+`tb_pc9821_gvram_xe10_store`, and `docs/dev/gvram-timing.md` states why.
+
+**(e) 0xB8000 with 256 colours on.** The window reads FFFF and drops stores (`X CELLS B8`), and each access
+takes a fixed bus cycle. Net per access (PIT, n = 512, nop 0): word read 399.7 ns, dword read 750.2, word store
+359.2 ns a store, dword store 708.9 (`docs/probes/KIT15-XE10-APERC.TXT:111` `BRW_2PA unit=w`, `:119`, `:127`,
+`:135`). The figures are the same on and off a graphics line and in modes 2P, 3P and 48 (`:223` `BRW_2PV`,
+`:551` `BRW_3PA`, `:650` `BRW_48A`), and in two earlier sessions (`docs/probes/XE10Y-XE10-CELLS.TXT:111`
+`BRW_2PA`, `docs/probes/XAUTO2-XE10-CELLS3.TXT:111` `BRW_2PA`). Stores are posted: the word-store time does not
+grow up to 32 `nop`s (`docs/probes/KIT15-XE10-APERC.TXT:132` `nop=32`); reads add every `nop` past 2.
+
+- **Not a GVRAM cycle.** The plane-G read there in 16 colours costs 623.9 ns off a line and 697.0 on one, a
+  store 142.6 (`GV_RD_PLAIN_1W_24V`, `GV_RD_PLAIN_1W_24A`, `GV_WR_PLAIN_1W_24V` in
+  `tools/gen/xe10_classes.csv`); the hole is faster to read, slower to store and blind to the raster.
+- **The same cycle as the other empty on-board windows.** The text gap at 0xA5000 reads in 399.4 ns net and
+  0xE0000 in digital mode in 399.7, its store 333.0 (`docs/probes/KIT13-XE10-IOK.TXT:116` `MA5000`, `:164`
+  `ME0000D`, `:166` `ME0000DW`); the hole's word read is 399.7 and its store 334.6 net. An empty C-bus window
+  (0xC0000, 0xD0000, 0xCC000) is a different, slower cycle, 717 ns (`:112` `MC0000`). A dword is two word
+  cycles (750.2 against 2 x 399.7): a 16-bit bus.
+- NP2kai maps the hole to `memnc_rd16`/`memnc_wr16` (`i386c/cpumem.c:618`), which charge no wait; MAME returns
+  FFFF for the third bank (`src/mame/nec/pc9821.cpp:321-322`) with no wait. Neither models the cost.
+- The core sends every one of these windows to `pc9821_open_bus`, about 95 ns net whatever the timing
+  (`docs/probes/core/KIT15-CORE-ef429141d-s10-APERC.TXT:111` `BRW_2PA unit=w`; `MA5000` and `ME0000D` alike in
+  `docs/probes/core/KIT13-CORE-9511e55a0-s3-IOK.TXT:116` `MA5000`).
+- No title is known to touch these windows; a planar clear left running after the switch to 256 colours
+  would (32 KiB at 0xB8000: about 5.9 ms on the Xe10, 1.4 ms on the core).
+
+**Options.** (1) Leave it: speed only. (2) Under Xe10 timing, one open-bus class for the empty on-board
+windows (0xB8000 and the plane-mode banks under 256 colours, 0xA5000-0xA7FFF, 0xE0000 in digital mode): read
+latency 399.7 / 750.2 ns and store period 359.2 / 708.9 by width, rows in `tools/gen/xe10_classes.csv` and a
+wait counter in `pc9821_open_bus` (one counter, a 2-bit class from `pc9821_memory_map`; about 20-40 ALMs, no
+effect in Fast). The C-bus windows are a second class, from `todo/capture-pending/window-access-cost.md`.
+Benches: `tb_pc9821_open_bus` and `tb_pc9821_io_class` with the cells above, fail-first.
+
+**Kit 16 (`XE10T /CELLS`, bounded memory loops):** in one boot, byte, word, misaligned word (offset 1) and
+dword reads and stores with the `nop` sweep at 0xB8000 (256 colours), 0xA5000 and 0xE0000 (digital mode); the
+same at 0xA8000 and 0xB0000 with the 256-colour plane mode on (0xE0100 = 1, put back after); and store rows at
+0xC0000 for the C-bus class.

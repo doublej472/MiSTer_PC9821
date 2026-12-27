@@ -60,6 +60,10 @@ function automatic logic z486_page_in_window(input logic [19:0] pfn,
 endfunction
 
 // Classify against the window list; a later window overrides an earlier one.
+// The VGA window and the two device windows take precedence over the aperture,
+// and the device windows over the alias windows too, so a platform can keep an
+// on-chip window (inside the aperture or an alias) out of both L1 caches while
+// the rest stays DIRECT. Both device windows take DEVWIN_CLASS.
 // vga_addr is raw under the pre-wrap test, else the A20-masked physical.
 function automatic z486_cache_class_t z486_classify_phys(
     input logic [31:0] addr_raw,
@@ -73,6 +77,13 @@ function automatic z486_cache_class_t z486_classify_phys(
     input logic [1:0]  aperture_class,
     input logic [31:0] aperture_base,
     input logic [31:0] aperture_top,
+    input logic        devwin_en,
+    input logic [1:0]  devwin_class,
+    input logic [31:0] devwin_base,
+    input logic [31:0] devwin_top,
+    input logic        devwin1_en,
+    input logic [31:0] devwin1_base,
+    input logic [31:0] devwin1_top,
     input logic        alias_en,
     input logic [1:0]  alias_class,
     input logic [31:0] alias0_base,
@@ -91,14 +102,17 @@ function automatic z486_cache_class_t z486_classify_phys(
 );
     z486_cache_class_t cls;
     cls = Z486_CACHE_CACHEABLE;
-    if (vga_en && z486_addr_in_window(vga_addr, vga_base, vga_top))
-        cls = z486_cache_class_t'(vga_class);
     if (aperture_en && z486_window_match(addr_raw, addr_post, aperture_base, aperture_top))
         cls = z486_cache_class_t'(aperture_class);
+    if (vga_en && z486_addr_in_window(vga_addr, vga_base, vga_top))
+        cls = z486_cache_class_t'(vga_class);
     if (alias_en && (z486_window_match(addr_raw, addr_post, alias0_base, alias0_top) ||
                      z486_window_match(addr_raw, addr_post, alias1_base, alias1_top) ||
                      z486_window_match(addr_raw, addr_post, alias2_base, alias2_top)))
         cls = z486_cache_class_t'(alias_class);
+    if ((devwin_en && z486_window_match(addr_raw, addr_post, devwin_base, devwin_top)) ||
+        (devwin1_en && z486_window_match(addr_raw, addr_post, devwin1_base, devwin1_top)))
+        cls = z486_cache_class_t'(devwin_class);
     if (win0_en && z486_window_match(addr_raw, addr_post, win0_base, win0_top))
         cls = z486_cache_class_t'(win0_class);
     if (no_alloc_en && (addr_post >= no_alloc_bound))
@@ -131,6 +145,13 @@ function automatic logic [1:0] z486_page_post_bits(
     input logic [1:0]  aperture_class,
     input logic [31:0] aperture_base,
     input logic [31:0] aperture_top,
+    input logic        devwin_en,
+    input logic [1:0]  devwin_class,
+    input logic [31:0] devwin_base,
+    input logic [31:0] devwin_top,
+    input logic        devwin1_en,
+    input logic [31:0] devwin1_base,
+    input logic [31:0] devwin1_top,
     input logic        alias_en,
     input logic [1:0]  alias_class,
     input logic [31:0] alias0_base,
@@ -153,6 +174,8 @@ function automatic logic [1:0] z486_page_post_bits(
     p = (z486_classify_phys(a, a, a,
             vga_en, vga_class, vga_base, vga_top,
             aperture_en, aperture_class, aperture_base, aperture_top,
+            devwin_en, devwin_class, devwin_base, devwin_top,
+            devwin1_en, devwin1_base, devwin1_top,
             alias_en, alias_class,
             alias0_base, alias0_top, alias1_base, alias1_top, alias2_base, alias2_top,
             1'b0, win0_class, win0_base, win0_top,
@@ -160,6 +183,8 @@ function automatic logic [1:0] z486_page_post_bits(
     wb = (z486_classify_phys(a, a, a,
             vga_en, vga_class, vga_base, vga_top,
             aperture_en, aperture_class, aperture_base, aperture_top,
+            devwin_en, devwin_class, devwin_base, devwin_top,
+            devwin1_en, devwin1_base, devwin1_top,
             alias_en, alias_class,
             alias0_base, alias0_top, alias1_base, alias1_top, alias2_base, alias2_top,
             win0_en, win0_class, win0_base, win0_top,

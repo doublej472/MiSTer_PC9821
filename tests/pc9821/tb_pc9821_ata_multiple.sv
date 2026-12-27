@@ -3,7 +3,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_ATA_MULTIPLE:
-// ATA multiple-block mode, which NP2kai's IDENTIFY page advertises (word 47 = 0x8080) and the xe10 IDE option ROM drives: SET MULTIPLE MODE, tried at every count 0..255, accepts exactly 2/4/8/16/32/64/128 and ABRTs any other (NP2kai ideio.c case 0xc6), READ MULTIPLE serves its sectors byte-exact while raising the data interrupt once per negotiated BLOCK, and WRITE MULTIPLE (0xC5) drains its sectors byte-exact with the reference's block-end cadence (four sectors in a block of 2 raise two interrupts, because the final sector always interrupts); a partial final block (three sectors in a block of 2) raises NP2kai's two interrupts on both (readsec at in-block count 0, writesec at each block end plus the final sector). It also asserts the model's streaming limit, a documented divergence from NP2kai (whose synchronous image read serves a whole block before its interrupt) and the reason IDENTIFY word 47 withdraws the multiple advertisement: a host that takes the block's one interrupt and then streams the whole 2-sector block without checking DRQ, as the Xe10 ROM does, reads the first sector's 256 words byte-exact with DRQ set and then exactly 256 words of 0x0000 with DRQ clear while the second sector's fetch stalls - no stale or shifted data, and no 0x0000 while DRQ is set.
+// ATA multiple-block mode, which NP2kai's IDENTIFY page advertises (word 47 = 0x8080) and the xe10 IDE option ROM drives: SET MULTIPLE MODE, tried at every count 0..255, accepts exactly 2/4/8/16/32/64/128 (NP2kai ideio.c case 0xc6) and 1 (the Xe10, docs/probes/XAUTO-XE10-IDEK.TXT SETMULT) and ABRTs any other, READ MULTIPLE serves its sectors byte-exact while raising the data interrupt once per negotiated BLOCK, and WRITE MULTIPLE (0xC5) drains its sectors byte-exact with the reference's block-end cadence (four sectors in a block of 2 raise two interrupts, because the final sector always interrupts); a partial final block (three sectors in a block of 2) raises NP2kai's two interrupts on both (readsec at in-block count 0, writesec at each block end plus the final sector). It also asserts the model's streaming limit, a documented divergence from NP2kai (whose synchronous image read serves a whole block before its interrupt) and the reason IDENTIFY word 47 withdraws the multiple advertisement: a host that takes the block's one interrupt and then streams the whole 2-sector block without checking DRQ, as the Xe10 ROM does, reads the first sector's 256 words byte-exact with DRQ set and then exactly 256 words of 0x0000 with DRQ clear while the second sector's fetch stalls - no stale or shifted data, and no 0x0000 while DRQ is set.
 
 module tb_pc9821_ata_multiple;
 
@@ -221,6 +221,30 @@ module tb_pc9821_ata_multiple;
 
     write_byte(16'h0432, 8'h00);
 
+    // docs/probes/XAUTO-XE10-IDEK.TXT `SETMULT n=1 st=50 err=00`; NP2kai rejects 1.
+    set_multiple(8'd1);
+    if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00)
+      fail("SET MULTIPLE 1 was not accepted");
+    read_byte(16'h064E, value);
+    write_byte(16'h064C, 8'hA0);
+    write_byte(16'h0646, LBA_BASE[7:0]);
+    write_byte(16'h0648, LBA_BASE[15:8]);
+    write_byte(16'h064A, LBA_BASE[23:16]);
+    write_byte(16'h064C, 8'hE0);
+    write_byte(16'h0644, 8'd2);
+    irq_count = 0;
+    write_byte(16'h064E, 8'hC4);
+    for (s = 0; s < 2; s = s + 1) begin
+      while (!irq) @(negedge clk);
+      read_byte(16'h064E, value);
+      for (w = 0; w < 256; w = w + 1) begin
+        read_pio_word(word_value);
+        if (word_value !== sector_word_for(LBA_BASE + s[31:0], w[7:0])) fail("block-of-one READ MULTIPLE data");
+      end
+    end
+    while (dut.status_reg[7]) @(negedge clk);
+    if (irq_count !== 2) fail("READ MULTIPLE in blocks of one did not interrupt once per sector");
+
     set_multiple(8'd2);
     if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00)
       fail("SET MULTIPLE 2 was not accepted");
@@ -291,14 +315,14 @@ module tb_pc9821_ata_multiple;
     if (write_errors != 0)
       fail("WRITE MULTIPLE drain pattern mismatch");
 
-    // Accepted counts 2/4/8/16/32/64/128, others cmdabort: NP2kai cbus/ideio.c case 0xc6.
+    // Accepted counts 2/4/8/16/32/64/128 (NP2kai cbus/ideio.c case 0xc6) and 1, as the Xe10; others abort.
     begin : accept_set
       integer c, bad;
       bad = 0;
       for (c = 0; c < 256; c = c + 1) begin
         read_byte(16'h064E, value);
         set_multiple(c[7:0]);
-        if (c == 2 || c == 4 || c == 8 || c == 16 || c == 32 || c == 64 || c == 128) begin
+        if (c == 1 || c == 2 || c == 4 || c == 8 || c == 16 || c == 32 || c == 64 || c == 128) begin
           if (dut.status_reg !== 8'h50 || dut.error_reg !== 8'h00) begin
             if (bad < 4) $display("FAIL: SET MULTIPLE %0d was not accepted (status %02x error %02x)",
                                   c, dut.status_reg, dut.error_reg);
@@ -310,7 +334,7 @@ module tb_pc9821_ata_multiple;
           bad = bad + 1;
         end
       end
-      if (bad != 0) fail("SET MULTIPLE's accept set is not NP2kai's 2/4/8/16/32/64/128");
+      if (bad != 0) fail("SET MULTIPLE's accept set is not 1 and NP2kai's 2/4/8/16/32/64/128");
     end
 
     // NP2kai readsec interrupts at in-block counter 0; writesec at each block end and the final sector.

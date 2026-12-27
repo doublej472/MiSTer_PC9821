@@ -31,13 +31,11 @@ module tb_pc9821_audio_levels;
   pc9821_osd #(.CD_AUDIO_EN(1'b1)) u_osd (
     .osd_ram_size    (3'd0),
     .osd_gdc_clock   (1'b0),
-    .osd_kbd_layout  (1'b0),
     .osd_snd86_level (pos86),
     .osd_beep_level  (posbp),
     .osd_cd_volume   (poscd),
     .ram_size_code   (),
     .gdc_clock_5m    (),
-    .kbd_layout_jis  (),
     .snd86_level_code(code86),
     .beep_level_code (codebp),
     .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code  (codecd)

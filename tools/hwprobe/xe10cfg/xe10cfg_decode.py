@@ -40,7 +40,7 @@ def parse(text: str) -> dict:
     """Every value as key -> string, plus structured views."""
     d = {'ports': {}, 'cg': {}, 'sdip': {}, 'mem': {}, 'rt': {}, 'other': {},
          'cgs': {}, 'cgw': {}, 'cgp': {}, 'cgrep': {}, 'cgword': {}, 'cgx': {}, 'cgxraw': {},
-         'cgwr': {}, 'ide': [], 'cpu': None, 'w4a0': [], 'kit2': []}
+         'cgwr': {}, 'ide': [], 'cpu': None, 'w4a0': [], 'kit2': [], 'cgraw': {}, 'cgsum': []}
     for raw in text.splitlines():
         ln = raw.strip()
         m = re.match(r'(CGS|CGW|CGP) ([0-9A-F]{4}) ([0-9A-F]{2}) ([0-9A-F]+)$', ln)
@@ -58,6 +58,14 @@ def parse(text: str) -> dict:
         m = re.match(r'CGX ([0-9A-F]{4}) (.*)$', ln)
         if m:
             d['cgx'][int(m[1], 16)] = {k: int(v, 16) for k, v in re.findall(r'(\w+)=([0-9A-F]{4})', m[2])}
+            continue
+        m = re.match(r'CGRAW ([0-9A-F]{4}) ([0-9A-F]{2}) ([0-9A-F]{3}) ([0-9A-F]{128})$', ln)
+        if m:
+            d['cgraw'].setdefault((int(m[1], 16), int(m[2], 16)), {})[int(m[3], 16)] = bytes.fromhex(m[4])
+            continue
+        m = re.match(r'CG(?:X)?SUM (.*)$', ln)
+        if m:
+            d['cgsum'].append(m[1])
             continue
         m = re.match(r'CGXRAW ([0-9A-F]{4}) ([0-9A-F]{192})$', ln)
         if m:
@@ -353,6 +361,9 @@ def cg_report(d: dict, font: bytes | None = None) -> list[str]:
         if (code, h) in d['cgs']:
             txt += '' if d['cgs'][(code, h)] == od else ' (odd differs from its CGS line)'
         o.append(txt)
+    for (code, h), parts in sorted(d['cgraw'].items()):
+        o.append(cgraw_line(code, h, parts))
+    o.extend(d['cgsum'])
     for (code, h), (n, first) in sorted(d['cgrep'].items()):
         o.append(f'CGREP {code:04X} {h:02X}: ' + ('the 4 KiB window repeats its 32 bytes exactly' if n == 0
                                                   else f'{n} bytes differ from the first 32, first at +{first:03X}'))
@@ -502,6 +513,26 @@ def kit2_report(d: dict) -> list[str]:
     return o
 
 
+def cgraw_line(code: int, h: int, parts: dict) -> str:
+    """XE10CG4's CGRAW dump (todo/probe-corrections/xauto-split-steps.md (a)): the 4 KiB window as
+    128 blocks of 32 bytes, each named by the first block with the same bytes (0 = block 0). A block after
+    block 0 whose even bytes are one value and odd bytes another is printed as that pair (no glyph bytes)."""
+    if sorted(parts) != list(range(0, 0x1000, 64)):
+        return f'CGRAW {code:04X} {h:02X}: incomplete ({len(parts)} of 64 lines)'
+    w = b''.join(parts[o] for o in sorted(parts))
+    blocks = [w[i:i + 32] for i in range(0, 0x1000, 32)]
+    first = {}
+    ids = [first.setdefault(b, i) for i, b in enumerate(blocks)]
+    nd = sum(1 for a, b in zip(w, blocks[0] * 128) if a != b)
+    fo = next((i for i, (a, b) in enumerate(zip(w, blocks[0] * 128)) if a != b), None)
+    flat = ''.join(f'; block {i:02X}: even {b[0]:02X}, odd {b[1]:02X}' for b, i in first.items()
+                   if i and len(set(b[0::2])) == 1 and len(set(b[1::2])) == 1)
+    return (f'CGRAW {code:04X} {h:02X}: {nd} bytes differ from block 0' +
+            (f', first at +{fo:03X}' if fo is not None else '') +
+            f'; {len(first)} distinct blocks; block -> first equal block: ' +
+            ' '.join(f'{i:02X}' for i in ids) + flat)
+
+
 def selftest() -> int:
     fails = 0
 
@@ -583,6 +614,17 @@ def selftest() -> int:
     check('saved-table length with an invalid record is junk', '= 017F (UNRELIABLE, junk' in r4 and '(kept' not in r4)
     d3 = parse(cg.replace('CGS 2056 00 04C1', 'CGS 2056 00 00C1'))
     check('diff-cg finds the changed record row', len(diff_cg(d2, d3)) == 1)
+    blk0, blk1 = bytes(range(32)), bytes(range(32, 64))
+    win = blk0 + blk1 + blk0 * 126
+    raw = ''.join(f'CGRAW 0041 00 {o:03X} {win[o:o + 64].hex().upper()}\r\n' for o in range(0, 0x1000, 64))
+    rl = '\n'.join(cg_report(parse(raw)))
+    check('CGRAW: the 4 KiB window by 32-byte block', 'CGRAW 0041 00: 32 bytes differ from block 0, first at +020;'
+          ' 2 distinct blocks; block -> first equal block: 00 01 00' in rl)
+    win = blk0 + b'\xFF\x00' * 16 + blk0 * 126
+    raw2 = ''.join(f'CGRAW 0041 00 {o:03X} {win[o:o + 64].hex().upper()}\r\n' for o in range(0, 0x1000, 64))
+    check('CGRAW: a flat block is printed as its even and odd bytes',
+          '; block 01: even FF, odd 00' in '\n'.join(cg_report(parse(raw2))) and '; block 01:' not in rl)
+    check('CGRAW: a short dump is incomplete', 'incomplete (63 of 64' in '\n'.join(cg_report(parse(raw.split('\r\n', 1)[1]))))
     print(f'{"PASS" if not fails else "FAIL"}: xe10cfg_decode selftest ({fails} failing)')
     return 1 if fails else 0
 

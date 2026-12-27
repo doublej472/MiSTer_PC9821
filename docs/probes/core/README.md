@@ -7,7 +7,7 @@ hardware does.
 - **Check the build.** Many captures come from a build older than the current behaviour; the limits below say where.
 - **Counterpart.** Unless a row says otherwise, the Xe10's file has the same name with `XE10` in place of `CORE` and
   no build label, and was made with the same binary.
-- **Settings.** CPU Speed is Full wherever it was recorded. `FAST` and `XE10` after the build label mean OSD I/O timing Fast
+- **Settings.** CPU Speed is Full wherever it was recorded. `FAST` and `XE10` after the build label mean OSD CPU IO port timing Fast
   (status[79] = 0) and Xe10 (1). Other settings are stated where they were recorded.
 - `{A,B}` and `*` stand for several files. Decoders are the Xe10 files' own.
 
@@ -18,6 +18,7 @@ hardware does.
 | `rc6-s3` | seed 3, RBF sha256 8a031cc1 |
 | `opnasafe` | 39186eaf seed 4, RBF 6d89a1b7: the YM2608 BUSY safeguards |
 | `rc-1a0b94ba-s4` | RBF 6ca239bc |
+| `rc17-s5` | RBF 1d346d14, from `pc9821` 9aa4d36ec |
 | `rc-e6db0f05-s3` | RBF e2f22c41; also every `KIT2-CORE-*` and `XE10T-FDC2-CORE-*` file |
 | `IOT-CORE-*` | 1d91dddf seed 3 |
 | `rc-27591f01-s4` | RBF 73d7e5f2, before the GVRAM Xe10 store table |
@@ -31,6 +32,8 @@ hardware does.
 | `r5-17675b5a-s2` | RBF 5e4be860, z486 fork 5d890f9 |
 | `r6-c3ef0e7b-s5` | RBF cb26c9c4, z486 fork e6a6ae3 |
 | `6cfb872f-s3` | RBF e18f89b5, z486 fork 514cf42 |
+| `8b39fce8e-s1` | RBF e93729ed, z486 fork cf1ada8 |
+| `6b0325f8f-s5` | RBF 2c17cf6a, z486 fork a1d05b8 |
 | `9bebcb59-s8` | RBF 716dbbc9, before the measured 0xA466 table |
 | `d4f06ba2-s1` | seed 1 |
 | `rs-8b71a248-s6` | RBF e655a1d2 |
@@ -39,6 +42,8 @@ hardware does.
 | `batch1`, `batch2` | seed 4; 2aace8b0c seed 3 |
 | `6fe99a325s10` | seed 10 |
 | `full1` | build not recorded |
+| `rc17-s5` | seed 5, RBF sha256 1d346d14; run under dosrun's WDOG (PIT channel 0 at 100 Hz, so CAL reads `pit_ratio`) |
+| `xl1-s2` | seed 2 of the xe10-todo-batch XL1 sweep, RBF sha256 6c0390e6; run under WDOG as `rc17-s5`, on `mister` |
 
 ## CPU
 
@@ -47,10 +52,15 @@ hardware does.
 | `CPUEDGE-CORE-r6-c3ef0e7b-s5.TXT` | the binary of `CPUEDGE-XE10.TXT`, 88 rows |
 | `CPUEDGE-CORE-r5-17675b5a-s2.TXT` | an earlier binary (1f609b5e), 77 rows; every row is identical in the r6 capture |
 | `CPUEDGE-CORE-segs-6cfb872f-s3.TXT` | group S; counterpart `CPUEDGE-XE10-SEGS.TXT` |
-| `CPUEDGE-CORE-6cfb872f-s3.TXT` | the default groups, 91 rows; counterpart `CPUEDGE-XE10-2.TXT` |
-| `CPUEDGE-Z486-EXPECT.txt` | z486's answer for each case, from `cpuedge_decode.py --expect` on the r6 capture |
-| `KIT2-CORE-SPEED.TXT` | Dhrystone and timing loops |
-| `IOT-CORE-{FAST,XE10}-SPEED.TXT` | the same at each I/O timing; counterpart `KIT2-XE10-SPEED.TXT` |
+| `CPUEDGE-CORE-{8b39fce8e-s1,6cfb872f-s3}.TXT` | the default groups, 91 rows; counterpart `CPUEDGE-XE10-2.TXT` |
+| `CPUEDGE-Z486-EXPECT.txt` | z486's answer for each case, from `cpuedge_decode.py --expect` on the 8b39fce8e capture |
+| `SPEED-CORE-8b39fce8e-s1.TXT` | Dhrystone and timing loops, CPU IO port timing Xe10; counterpart `KIT2-XE10-SPEED.TXT` |
+| `KIT2-CORE-SPEED.TXT` | the same on an older build |
+| `XE10T-CORE-8b39fce8e-s1-ALL.TXT`, `.expect` | `XE10T /ALL`, CPU IO port timing Xe10; counterpart `XE10T-XE10.TXT` |
+| `XE10W-CORE-8b39fce8e-s1-MISAL2.TXT` | `/MISAL2`; counterpart `XE10W-XE10-MIS2RUN1.TXT` (decode with `--force`) |
+| `XE10T-CORE-6b0325f8f-s5-ALL.TXT` | the same run on the later build: a disk sector 47 ARTIC ticks (71 before, machine 45), a font-code write 668 ns net (1179, machine 696) |
+| `XAUTO2-CORE-{6b0325f8f-s5,8b39fce8e-s1}-{K1I,K1S,K1C}.TXT` | instructions, strings and cache; counterparts `XAUTO2-XE10-*` (`--force`) |
+| `IOT-CORE-{FAST,XE10}-SPEED.TXT` | the same at each CPU IO port timing; counterpart `KIT2-XE10-SPEED.TXT` |
 | `KIT2-CORE-SM-CPU33.TXT`, `KIT2-CORE-SM2-CPU33.TXT` | `SELFMOD` at CPU Speed 33 MHz; the v1 rows equal the kit-1 run at Full |
 | `XE10Z-CORE-rs-8b71a248-s6.TXT` | kit Z, OSD UART mode MIDI so that the MPU is present |
 
@@ -67,11 +77,21 @@ hardware does.
 | `XE10T-CORE-rc6-s3-{AUDIT2,AUDIT2-run2}.TXT` | `/AUDIT`, the machine's binary; counterpart `XE10T-XE10-AUDIT.TXT` |
 | `XE10T-CORE-rc6-s3-{AUDIT,AUDIT-run2}.TXT` | `/AUDIT`, an earlier binary (ce12fad7) with no counterpart |
 | `KIT2-CORE-AUDIT2.TXT` | `/AUDIT2` |
+| `XAUTO2-CORE-8b39fce8e-s1-IRQS.TXT` | interrupt latency and the calendar's periodic output |
+| `XAUTO2-CORE-8b39fce8e-s1-IOK.TXT` | port reads by width, lane and gap; counterpart `XAUTO2-XE10-IOK.TXT` |
+| `IRQWD-CORE-8b39fce8e-s1.TXT` | request withdraw; a later binary than `IRQWD.TXT`'s. Its IRQ9 row (12, 12) predates the unmasked withdraw |
+| `IRQWD-CORE-6b0325f8f-s5.TXT` | the same binary with the unmasked withdraw: IRQ9 reads 12 then 10, as the Xe10's |
+| `A20MAP-CORE-8b39fce8e-s1.TXT` | the A20 mask; identical to `A20MAP-XE10.TXT` |
 | `KIT2-CORE-RISKY-{43F,989,461,43B}.TXT` | write-then-read rows, one per boot |
 | `XPORT-CORE-batch2-{XP45F,XP63E,XPIDE,XPMB,XPCB,XPMBS,XPCBS}.TXT`, `XPORT-CORE-batch2-decode.txt` | the undecoded-port session and its comparison |
 | `KIT2-CORE-KIT-RSTDTR.TXT` | descriptor tables after a CPU-only reset |
 | `XAUTO2-CORE-IRQS-fbd1d1a7-s10.TXT` | interrupt latency; see `todo/interrupts/irq-entry-latency.md` |
 | `XAUTO-CORE-PICROT-fbd1d1a7-s10.TXT` | the 8259's priority pointer |
+| `D3-CORE-rc17-s5-{PICP,PIR1,PIR2,PIR3,PIR4,PIR5}.TXT` | `PICROT2` and `PICROT2 /R1`-`/R5`: poll, special mask, ICW1, AEOI, LTIM |
+| `D3-CORE-rc17-s5-MPUU.TXT` | `MPUTEST /NOPLAY /IRQU` |
+| `D3-CORE-rc17-s5-{MOUI,KBDI,CALH,LTK,LTI,LTA,LTO}.TXT` | `XE16P` `/MOUSEI` `/KBDI` `/CALH` `/LATEK` `/LATEI` `/LATEA` `/LATEO` |
+| `D3C-CORE-rc17-s5-LTA.TXT` | `XE16P /LATEA` from the D3c binary (md5 f3cee862, the command probe), on the secondary test card |
+| `D4-CORE-xl1-s2-{LTX,LTY,LTP}.TXT` | `XE17S` `/LATEX` `/LATEY` `/LATEP` (md5 daa878dd), batch D4's kit |
 
 - **`AUDIT`, the earlier binary:** its PIT and DMA rows loaded no known count or address, so those four reach no
   verdict. Every other row agrees with the later binary.
@@ -83,6 +103,8 @@ hardware does.
 
 | Capture | What ran |
 |---|---|
+| `XAUTO2-CORE-8b39fce8e-s1-KBDK.TXT` | keyboard commands: the core answers as a PC-9801-119 (`docs/dev/policies.md`), the Xe10's keyboard FC |
+| `CRT24K-CORE-8b39fce8e-s1.TXT` | the 24 kHz frame: 326673 ticks per 60 frames, 77 ppm short of the machine's 326698, the two oscillators' own spread; counterpart `XAUTO*-XE10-CRT24K.TXT` |
 | `KIT1-CORE-rc-e6db0f05-s3-{CFG0,CFGWR,IDE1,CGWR,W4A0}.TXT` | `XE10CFG` sections |
 | `KIT1-CORE-rc-e6db0f05-s3-{CG0,CGR1,CGSW,CGCHK}.TXT` | CG RAM, filtered; `CGR1` and `CGCHK` follow a software reboot, not the RESET button |
 | `KIT1-CORE-rc-e6db0f05-s3-{SM,YM29,OPNA,PEGCRD,FDW}.TXT`, `KIT1-CORE-rc-e6db0f05-s3-GDCFIG.BIN` | the other kit-1 programs |
@@ -118,7 +140,7 @@ hardware does.
 | `RWIPE-CORE-grcgmis-2a8b78b5-s2-XE10.TXT`, `RWIPE-CORE-grcgrd-d6722e67-s3-XE10.TXT` | the wipe kit |
 | `RWOP-CORE-grcgxe10-958b12b4-s4-{FAST,XE10}.TXT` | the wipe kit with the OP.COM rows, which the Xe10 has not run |
 
-**How close the core is at I/O timing Xe10**
+**How close the core is at CPU IO port timing Xe10**
 
 - **Wipe:** 363.8 ms against the machine's 332.7. Fill 1.208 ms a step against 1.198; rows 2.48 against 2.171.
 - **MISAL** (`grcgmis`): fixed-offset, RMW and plain string rows within 3.4 %. TDW odd-DI string rows are 7-9 %
@@ -145,12 +167,15 @@ hardware does.
 
 | Capture | What ran |
 |---|---|
-| `XAUTO2-CORE-RAST2-fbd1d1a7-s10.TXT`, `XAUTO2-CORE-{RAST2,GDCM}-rc-ccfd6d047-s1.TXT` | `/RAST2` and `/GDCM`; the `ccfd6d047` run at I/O timing Xe10 |
+| `XAUTO-CORE-8b39fce8e-s1-IDE640.TXT`, `IDEPROBE-CORE-8b39fce8e-s1.TXT` | idle task-file bytes; the full `ideprobe` (a later binary than `KIT1-XE10-IDEPROBE.TXT`'s) |
+| `XAUTO2-CORE-8b39fce8e-s1-{GDCRUN,GDCM,GVST,PEGCR}.TXT` | figures, commands, GVRAM and EGC stores, PEGC registers; counterparts `XAUTO2-XE10-*`. GVST's pattern rows differ because the Xe10's run was seeded by the one before |
+| `XAUTO2-CORE-RAST2-fbd1d1a7-s10.TXT`, `XAUTO2-CORE-{RAST2,GDCM}-rc-ccfd6d047-s1.TXT` | `/RAST2` and `/GDCM`; the `ccfd6d047` run at CPU IO port timing Xe10 |
 | `XUNI-CORE-6fe99a325s10-GDCM.TXT` | `/GDCM` in the XUNI session |
 | `XE10T-FDC2-CORE-{A,B,C,M640}.TXT` | `/FDC2`: disk in drive 1, none, disk in drive 2, 640K mode; counterparts `XE10T-XE10-FDC2A` to `FDC2C` |
 | `XAUTO-CORE-{FDPORT,FDW,FDWPREP}-full1.TXT` | floppy ports and write side; `FDW` and `FDWPREP` predate FORMAT on D88 images |
 | `XAUTO-CORE-FDPORT-v2.TXT` | `/FDPORT` with the corrected probe, two runs, no counterpart |
 | `FDCT-CORE-e21f550a-FDPORT-dbgfdc.txt` | a `--dbg-fdc` trace of one `/FDPORT` run |
+| `XE10FD-CORE-rc17-s5-{FDWPREP,F2A,FDW,FDC,F2B,FC26}.TXT` | `XE10FD.COM`'s rows on D88 images, the 26 x 256 image in drive 2 throughout; counterparts `XE10FD-XE10-*` |
 | `XAUTO2-CORE-{FDWPREP,FDW}-rc-ccfd6d047-s1.TXT` | the write side on a D88 scratch disk |
 | `XAUTO2-CORE-IDEKI-fbd1d1a7-s10.TXT`, `XUNI-CORE-6fe99a325s10-IDEKI.TXT` | IDE status and INTRQ |
 | `XUNI-CORE-6fe99a325s10-{XPIDE,XPBANK,XPMBPH,MEMRW,R461}.TXT` | XUNI port rows |
@@ -174,6 +199,7 @@ Audio was recorded from HDMI at 48 kHz; the recordings are not committed.
 
 | Capture | What ran |
 |---|---|
+| `XAUTO2-CORE-8b39fce8e-s1-{OPNK,PCMK}.TXT` | status, timers and the write queue; the -86 PCM rates and drains; counterparts `XAUTO2-XE10-*` |
 | `XE10T-CORE-rc6-s3-OPNA2.TXT`, `XE10T-CORE-{opnasafe-OPNA2,opnasafe-OPNA2-run2}.TXT` | `/OPNA2`, before and with the BUSY safeguards |
 | `XE10T-CORE-rc6-s3-{OPNA3,OPNA3-run2,OPNA3-LISTEN,OPNA3-LISTEN-run2}.TXT` | `/OPNA3` and `/LISTEN`, two runs each |
 | `XE10T-CORE-rc6-s3-{OPNA3-run3,OPNA3-SWEEP,OPNA3-SWEEP2}.TXT` | `/OPNA3` and its sweeps from the sweep binary |

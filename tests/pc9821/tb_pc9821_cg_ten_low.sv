@@ -46,7 +46,7 @@ module tb_pc9821_cg_ten_low;
   wire [7:0] tram_din, tram_dout;
   wire tram_we;
 
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire cg_win_rd;
   wire [7:0] cg_win_dout, cg_win_din;
   wire cg_win_we;
@@ -116,7 +116,7 @@ module tb_pc9821_cg_ten_low;
   wire        line_ready;
   reg        mode2_16color = 1'b0;
 
-  pc9821_memory_subsystem dut_mem (
+  pc9821_memory_subsystem #(.SYS_CLOCK_HZ(50_000_000)) dut_mem (
       .mode2_16color(mode2_16color),
       .scan_dot_ce(1'b0), .scan_dot_act(1'b1),
       .clk(clk_sys), .reset(reset),
@@ -174,7 +174,6 @@ module tb_pc9821_cg_ten_low;
 
   reg [6:0] cfg_ram_mib = 7'd32;
   reg       cfg_seed_en = 1'b1;
-  reg [3:0] bios_set = 4'd0;
   reg       cfg_seed_reload = 1'b0;
 
   pc9821_gdc_text_dut dut_gdc (
@@ -182,7 +181,6 @@ module tb_pc9821_cg_ten_low;
       .cfg_fdd_mode(3'd0),
       .pixel_ce(1'b1), .cfg_ram_mib(cfg_ram_mib), .cfg_seed_en(cfg_seed_en),
       .cfg_seed_reload(cfg_seed_reload),
-      .bios_set(bios_set),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
       .tram_cpu_addr(tram_addr), .tram_cpu_din(tram_din),

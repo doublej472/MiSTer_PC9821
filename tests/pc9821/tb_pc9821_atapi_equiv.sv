@@ -56,7 +56,7 @@ module eq_side #(parameter REF = 0) (
           .log_byte(log_byte), .log_we(log_we), .log_accept(1'b1)
       );
     end else begin : g_new
-      pc9821_atapi #(.AUDIO_EN(1'b1), .LOG_EN(1'b0)) cd (
+      pc9821_atapi #(.SYS_CLOCK_HZ(50_000_000), .AUDIO_EN(1'b1), .LOG_EN(1'b0)) cd (
           .clk(clk), .rst_n(rst_n),
           .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(cd_dout),
           .io_own(cd_own), .irq(cd_irq),
@@ -214,7 +214,7 @@ endmodule
 module tb_pc9821_atapi_equiv;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   eq_side #(.REF(1)) a (.clk(clk), .rst_n(rst_n));
   eq_side #(.REF(0)) b (.clk(clk), .rst_n(rst_n));

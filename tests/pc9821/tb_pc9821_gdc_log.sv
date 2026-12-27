@@ -24,7 +24,7 @@ module tb_pc9821_gdc_log;
   wire log_accept = log_we && accept_en;
 
   // ==== DUT ====
-  pc9821_gdc_log #(.LOG_CLK_HZ(10_000)) dut (
+  pc9821_gdc_log #(.SYS_CLOCK_HZ(10_000)) /* time-scaled instance */ dut (
       .clk(clk), .rst_n(rst_n), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .vline(vline),
       .tram_we(tram_we), .tram_addr(tram_addr), .tram_din(tram_din),
       .log_byte(log_byte), .log_we(log_we), .log_accept(log_accept));

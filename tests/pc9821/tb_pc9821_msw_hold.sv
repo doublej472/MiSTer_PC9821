@@ -6,7 +6,7 @@
 // The OSD Boot order field reaches the guest only if the ITF's memory-switch init leaves the seeded 0xA3FF2 cell alone: with port 0x31 bit 4 SET (the measured Xe10's 0xF3, MAME pc9801.cpp SW2:5 "Memory Switch Init" = initialise) the ITF rewrites the cells at every POST (BANK4@0x5B9A-0x5BD7, MSW5 = 0x01), so a non-default Boot order drives the switch to HOLD: after the next machine reset port 0x31 reads 0xE3 (NP2kai's default DIP-2 byte, pccore.c:135, bit 4 clear) at 2.5 MHz and 0x63 at 5 MHz, while Auto keeps the measured 0xF3; a mid-run change and the warm CPU-reset class move nothing, and the ITF's 0x851E merge stays odd in every state because the merge masks bit 4. Fail-first: on the tree before this change port 0x31 reads 0xF3 with the hold asked for, and the bench fails at step (d). Port 0x31 also follows the store as the Xe10 does (docs/probes/XE10CFG-XE10-CFGWR.TXT): bit 4 follows a bank-A 0x871E write's bit 5 (1E reads E3, 3E reads F3), and a bank-A 0x851E write stores only its bit 4 while its other bits become port 0x31's (12 reads back 12 on both ports, then 02 reads 02 with 0x31 still 12; the ITF's E3 merge reads 02 / F3), until the next machine reset puts the switches back (F3).
 module tb_pc9821_msw_hold;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
 
   reg  reset = 0;
   reg  triple_fault_reset = 0;
@@ -18,12 +18,10 @@ module tb_pc9821_msw_hold;
   reg  [7:0] debug_status = 0;
   reg  cal_cdat = 0;
   reg  [6:0] cfg_ram_mib = 0;
-  reg  cfg_seed_en = 0;
   reg  [7:0] device_io_dout = 0;
   reg  device_rd_wait = 0;
   reg  device_rd_hold = 0;
   reg  egc_gate = 0;
-  reg  [3:0] bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
 
@@ -63,10 +61,9 @@ module tb_pc9821_msw_hold;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(ide_unit0), .ide_unit2_present(1'b1),
       .clk(clk),
-      .bios_set(bios_set),
       .gdc_clock_5m(gdc_clock_5m), .msw_hold(msw_hold),
       .text_lines_20(1'b0),
       .reset(reset),
@@ -82,7 +79,6 @@ module tb_pc9821_msw_hold;
       .debug_status(debug_status),
       .cal_cdat(cal_cdat),
       .cfg_ram_mib(cfg_ram_mib),
-      .cfg_seed_en(cfg_seed_en),
       .device_io_wr(device_io_wr),
       .device_io_rd(device_io_rd),
       .device_io_addr(device_io_addr),
@@ -182,14 +178,6 @@ module tb_pc9821_msw_hold;
       @(negedge clk);
       triple_fault_reset = 1'b0;
       repeat (2) @(posedge clk);
-    end
-  endtask
-
-  task automatic osd_flip(input [3:0] set);
-    begin
-      @(negedge clk);
-      bios_set = set;
-      repeat (5) @(posedge clk);
     end
   endtask
 

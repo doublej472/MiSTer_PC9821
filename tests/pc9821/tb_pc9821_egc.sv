@@ -65,7 +65,7 @@ module tb_pc9821_egc;
   wire        tram_we;
   reg [7:0]   tram_dout = 0;
   reg [7:0]   tram [0:16383];
-  wire [4:0]  cg_win_byte_sel;
+  wire [5:0]  cg_win_byte_sel;
   wire        cg_win_rd;
   reg [7:0]   cg_win_dout = 0;
   wire [7:0]  cg_win_din;
@@ -128,6 +128,7 @@ module tb_pc9821_egc;
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;
@@ -1243,46 +1244,38 @@ module tb_pc9821_egc;
         fail("a STRIDED source walk was answered with the wide fill: it must fall back to the unit's run");
     end
 
-    // NP2kai egc_opeb memegc.c:1004-1035: the byte feed is gated by SHIFT_CPU.
-    begin : byte_feed_gate
+    // A byte store at ope 1000 or 1400 under the reserved selector 11 takes FG with the whole mask register, as
+    // selector 10 does, with or without SHIFT_CPU (docs/probes/KIT15-XE10-BS11.TXT:45 `cfg=F11_BL c16=1
+    // p0=00010203FF05`). NP2kai's egc_opeb (memegc.c:1004-1035) stores the shifter byte under srcmask there.
+    begin : byte_sel11_fg
       reg [7:0] hb;
       egc_enable = 1'b0;
       gvram_access_page = 1'b0;
       cpu_byte_write(WIN_P0 + 15'h2000, 8'hAB);
       cpu_byte_write(WIN_P0 + 15'h2100, 8'h00);
-      egc_enable = 1'b1;
-      egc_set_access(16'hFFF0);
-      egc_set_fgbg(16'h0000);
-      egc_set_mask(16'hFFFF);
-      egc_set_shift(16'h0000, 16'h000F);
-      egc_set_ope(16'h0000);
-      cpu_byte_read(WIN_P0 + 15'h2000, hb);
-      if (hb !== 8'hAB)
-        fail("byte feed gate: the setup read did not return the source byte");
-      egc_set_ope(16'h1000);
-      cpu_byte_write(WIN_P0 + 15'h2100, 8'h55);
-      if (gv_byte(0, 2'd0, 15'h2100) !== 8'hAB)
-        fail("byte feed gate: a byte WS_PATREG write with SHIFT_CPU clear stored the CPU byte, not the held shifter byte");
-      $display("NOTE egc: byte feed gate - SHIFT_CPU clear leaves the held shifter byte 0x%02x",
-               gv_byte(0, 2'd0, 15'h2100));
-    end
-
-    // NP2kai egc_opeb case 0x1000: the no-colour test is 00 or 11.
-    begin : byte_color_mask
-      egc_enable = 1'b0;
-      gvram_access_page = 1'b0;
       cpu_byte_write(WIN_P0 + 15'h2200, 8'h00);
       egc_enable = 1'b1;
       egc_set_access(16'hFFF0);
       egc_set_mask(16'hFFFF);
+      egc_set_fg(16'h0001);
+      egc_set_fgbg(16'h6000);
+      egc_set_shift(16'h0000, 16'h000F);
+      egc_set_ope(16'h0000);
+      cpu_byte_read(WIN_P0 + 15'h2000, hb);
+      if (hb !== 8'hAB)
+        fail("byte selector 11: the setup read did not return the source byte");
+      egc_set_ope(16'h1000);
+      cpu_byte_write(WIN_P0 + 15'h2100, 8'h55);
+      if (gv_byte(0, 2'd0, 15'h2100) !== 8'hFF)
+        fail("byte selector 11: a byte store at ope 1000 did not store FG 1's plane 0 (FF)");
       egc_set_fgbg(16'h60FF);
       egc_set_shift(16'h0000, 16'h0003);
       egc_set_ope(16'h1400);
-      cpu_byte_write(WIN_P0 + 15'h2200, 8'hFF);
-      if (gv_byte(0, 2'd0, 15'h2200) !== 8'hF0)
-        fail("byte colour mask: a 0x6000 byte WS_PATREG write did not AND the shifter srcmask");
-      $display("NOTE egc: byte colour mask - a 0x6000 byte write ANDs srcmask (0x%02x)",
-               gv_byte(0, 2'd0, 15'h2200));
+      cpu_byte_write(WIN_P0 + 15'h2200, 8'h0F);
+      if (gv_byte(0, 2'd0, 15'h2200) !== 8'hFF)
+        fail("byte selector 11: a byte store at ope 1400 was masked by the shifter srcmask, not the mask register");
+      $display("NOTE egc: byte selector 11 - FG with the mask register (0x%02x, 0x%02x)",
+               gv_byte(0, 2'd0, 15'h2100), gv_byte(0, 2'd0, 15'h2200));
     end
 
     // NP2kai opefn reads egc_src after EGCOPE_SHIFTW produces into it.

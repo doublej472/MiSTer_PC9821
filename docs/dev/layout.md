@@ -17,7 +17,7 @@ Where things are in the tree.
 | `rtl/` | the active configuration's generated PLL (git-ignored) |
 | `tools/` | the everyday entry points: `build.py` (Quartus), `bench.py` (the Verilator benches), `worktree.py` (lanes) and `proc.py`, their shared helper; everything else sits in a folder by purpose |
 | `tools/check/` | lint and the static contract, citation, vendoring and release-hygiene checks |
-| `tools/formal/` | the SAT and equivalence proofs (`check_*_inv.py`, the clock-domain proofs) and their shared harness |
+| `tools/formal/` | the SAT and equivalence proofs (`check_*_inv.py`, the interface-range contracts `check_*_contracts.py`, `check_seq_equiv.py`, the clock-domain proofs) and their shared harness |
 | `tools/testing/` | bench tooling: the bench-contract check, mutation testing, Dhrystone and the X-lock benches |
 | `tools/gen/` | generators of committed files: bench source lists, vectors, tables, the `todo/` index |
 | `tools/fit/` | seed sweeps, remote fits, fit metrics and the checks that judge a fit |
@@ -28,6 +28,7 @@ Where things are in the tree.
 | `tools/timing/` | the path census and `pll_hdmi` placement scripts (`QUARTUS_POST_STA_TCL`) |
 | `tools/equiv/` | yosys equivalence harnesses for value-identical rewrites (`tools/formal/check_micro_equiv.py`) |
 | `tools/hwprobe/` | DOS probe programs that measure a real PC-9821 |
+| `tools/xe10/` | the Linux probe-row runner for the reference Xe10, its row files, the conformance-suite driver `xe10conf.py`, the core-side runner `xe10core.py`, and `snd86/`, the PC-9801-86 kit |
 | `tests/pc9821/` | Verilator benches, the integrated boot/userdisk/portharness tiers, the z486 suite runner; `diagnostic/` is the boot tiers' test ROM pack (original code, no NEC bytes) |
 | `docs/` | `README.md`, the index; `CONTRIBUTING.md`, where a contributor starts |
 | `docs/dev/` | the developer documents |

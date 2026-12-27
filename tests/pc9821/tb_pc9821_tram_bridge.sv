@@ -5,7 +5,7 @@
 
 module tb_pc9821_tram_bridge;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg [13:0] cpu_addr = 0;
   reg [31:0] cpu_din = 0;
@@ -23,7 +23,7 @@ module tb_pc9821_tram_bridge;
   reg         route_cg = 0;
   reg         timing_xe10 = 0, gfx_scan_on = 0;
   reg   [1:0] xe10_mode = 2'd0;
-  wire [4:0]  byte_sel;
+  wire [5:0]  byte_sel;
   wire        byte_rd;
   reg  [7:0]  byte_dout = 8'h00;
   reg         byte_hold = 0;
@@ -37,7 +37,7 @@ module tb_pc9821_tram_bridge;
   wire  [7:0] dma_dout;
 
   // ==== DUT ====
-  pc9821_window_responder dut (.*);
+  pc9821_window_responder #(.SYS_CLOCK_HZ(50_000_000)) dut (.*);
 
   integer i, errors = 0;
 

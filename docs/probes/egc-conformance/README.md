@@ -59,3 +59,6 @@ Two things the columns show:
 - Bit 13 alone enables the compare, also with the pattern source set to PAT (`RD22_PATSEL`).
 - The `CK00`/`CK01` `*_DST` rows are a masked write done by software, `dst = (src & ~mask) | (data & mask)`, not a
   hardware overlay.
+
+The cases with a rebuilt stimulus also run as Linux rows on the Xe10 (`tools/xe10/rows/egcconf.py`;
+[`docs/dev/xe10-linux.md`](../../dev/xe10-linux.md#the-conformance-suites)).

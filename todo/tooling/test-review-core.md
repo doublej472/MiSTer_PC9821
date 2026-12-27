@@ -1,22 +1,27 @@
-# Open findings of the release candidate's test review: the core's benches and tiers.
+# Gaps in what the core's benches and tiers prove.
 
 - Status: **WORK**
 - Theme: tooling
 
-A test review ranked the gaps in what the gates prove. The core-side
-items not yet done, highest rank first:
+Highest rank first:
 
-- **The phase-swept DMA burst** at several CPU speeds: a DMA burst swept across the CPU's bus
-  phases, run at more than one throttle speed (the first user of
-  `todo/tooling/system-tier-snapshots.md`).
-- **A PIT boundary-count table**: a bench over each mode at the boundary counts of its range, and a correction of `tests/pc9821/tb_pc9821_pit_ref.sv`'s claim of what NP2kai
-  does, to what NP2kai's `io/pit.c` actually does.
-- **Product-config tier runs with latency jitter**: the integrated tiers at the core's shipped
-  configuration, with `tests/pc9821/sdram_backend_model.sv` varying its latency.
-- **`tools/bench.py --changed` selecting the tiers**: a change to a source an integrated tier
-  builds names that tier, not only the battery's benches.
-- **The INTA withdrawal leg of `tests/pc9821/run_throttle.sh`**: an interrupt request withdrawn
-  between the two INTA cycles, under the throttle.
+1. **A DMA burst swept across the CPU's bus phases** at several throttle speeds (needs
+   `todo/tooling/system-tier-snapshots.md`).
+2. **A PIT boundary-count table:** each mode at the boundary counts of its range, and `tb_pc9821_pit_ref`'s
+   claim corrected to what NP2kai's `io/pit.c` does. The counts NP2kai and MAME disagree on (a count
+   of 1 in modes 2 and 3) follow the Xe10 (`docs/probes/KIT14-XE10-PITY.TXT`, `tb_pc9821_pit`).
+3. **The integrated tiers at the shipped configuration with latency jitter** in
+   `tests/pc9821/sdram_backend_model.sv`.
+4. **`tools/bench.py --changed` naming the integrated tiers** a changed source belongs to, not only the
+   benches.
+5. **An interrupt request withdrawn between the two INTA cycles** under the throttle, in
+   `tests/pc9821/run_throttle.sh`.
+6. **A device interrupt through `pc9821_system`.** With the IDE, calendar, floppy or sound request cut off from the
+   PIC, all 14 benches that build it pass, and the boot tier passes without the IDE request; only the text check
+   `tools/check/check_wiring.py` holds those lines. Raise each request through the device's registers and check the
+   IRR bit and the vector.
+7. **The top level.** No bench builds `z486_mister.sv`, so its joins (CD audio, the audio mix, mount and reset glue,
+   the SDRAM backend) are checked as text only.
 
-**Done when:** each point has its bench or tier run in the gates, each new check proved able to
-fail with `tools/testing/mutate_bench.py`, with expected values from the references.
+**Done when:** each point has its bench or tier run in the gates, with expected values from the references,
+and each new check is proved able to fail (`tools/testing/mutate_bench.py`).

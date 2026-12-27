@@ -39,6 +39,8 @@ ALLOWED = {
         "hps_io's mount event delayed one cycle: an event, not a static value",
     ("src/pc9821/core/pc9821_mount_eject.sv", "mounted_q"):
         "the registered output event: an event, not a static value",
+    ("src/pc9821/storage/pc9821_ata.sv", "identify_rom_q"):
+        "the IDENTIFY ROM's read port, addressed by the moving word pointer: a block-RAM read, not a stage",
     ("src/pc9821/storage/pc9821_fdc.sv", "adv_q"):
         "the registered handoff to the medium (T84): one event per byte, a handshake",
     ("src/pc9821/storage/pc9821_fdc.sv", "abort_q"):
@@ -94,7 +96,7 @@ ALLOWED = {
 EXPECTED = {
     "src/pc9821/storage/pc9821_ata.sv": 2,
     "src/pc9821/storage/pc9821_atapi.sv": 3,
-    "src/pc9821/storage/pc9821_hdd_image.sv": 7,
+    "src/pc9821/storage/pc9821_hdd_image.sv": 2,
     "src/pc9821/storage/pc9821_fdd_media.sv": 3,
     "src/pc9821/core/pc9821_mount_eject.sv": 1,
 }

@@ -24,10 +24,10 @@ module tb_pc9821_video_mon;
   wire tx_a, tx_b;
 
   // ==== DUT ====
-  pc9821_video_mon #(.VCLK_HZ(WIN), .SYS_HZ(SYS_HZ)) mon_a (
+  pc9821_video_mon #(.VCLK_HZ(WIN), .SYS_CLOCK_HZ(SYS_HZ)) /* time-scaled instance */ mon_a (
     .clk_vid(clk_vid), .ce(1'b1), .hs(hs), .vs(vs_a), .de(1'b0), .fifo_ev(1'b0),
     .clk_sys(clk_sys), .tx(tx_a));
-  pc9821_video_mon #(.VCLK_HZ(WIN), .SYS_HZ(SYS_HZ)) mon_b (
+  pc9821_video_mon #(.VCLK_HZ(WIN), .SYS_CLOCK_HZ(SYS_HZ)) /* time-scaled instance */ mon_b (
     .clk_vid(clk_vid), .ce(1'b1), .hs(hs), .vs(vs_b), .de(1'b0), .fifo_ev(1'b0),
     .clk_sys(clk_sys), .tx(tx_b));
 

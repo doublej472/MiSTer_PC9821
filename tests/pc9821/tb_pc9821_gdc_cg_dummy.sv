@@ -16,7 +16,7 @@ module tb_pc9821_gdc_cg_dummy;
   reg        io_rd   = 1'b0;
   wire [7:0] io_dout;
 
-  reg  [4:0] cg_win_byte_sel = 5'd0;
+  reg  [5:0] cg_win_byte_sel = 6'd0;
   reg        cg_win_rd       = 1'b0;
   reg        cg_win_we       = 1'b0;
   reg  [7:0] cg_win_din      = 8'h00;
@@ -98,7 +98,7 @@ module tb_pc9821_gdc_cg_dummy;
   task read_window(input page, input [3:0] row, output [7:0] val);
     begin
       @(negedge clk);
-      cg_win_byte_sel = {page, row};
+      cg_win_byte_sel = {1'b0, page, row};
       cg_win_rd = 1'b1;
       @(negedge clk);
       #1;
@@ -131,7 +131,7 @@ module tb_pc9821_gdc_cg_dummy;
     end
 
     @(negedge clk);
-    cg_win_byte_sel = {1'b1, 4'd3};
+    cg_win_byte_sel = {1'b0, 1'b1, 4'd3};
     cg_win_din = 8'hA5;
     cg_win_we  = 1'b1;
     @(negedge clk);
@@ -143,7 +143,7 @@ module tb_pc9821_gdc_cg_dummy;
     end
 
     @(negedge clk);
-    cg_win_byte_sel = {1'b0, 4'd3};
+    cg_win_byte_sel = {1'b0, 1'b0, 4'd3};
     cg_win_din = 8'h5A;
     cg_win_we  = 1'b1;
     @(negedge clk);

@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_XE10_APERTURE: with OSD I/O timing = Xe10, through pc9821_memory_subsystem, the open 0xF00000 PEGC aperture is charged the packed bank's cells (XE10Y /CELLS /APER, docs/probes/XE10Y-XE10-RUN3-APER2.TXT: 0xF00000 is the packed bank 0, its loads LATENCY-shaped and its stores RATE-shaped; the aperture's own rows measure lower, PAR_2PA 731.2 ns and PAW_2PA 144.6 ns, and are not the charged values): at 24 kHz with the 256-colour display on, on a graphics line, an aperture read's response comes exactly as late as a packed-bank (0xA8000) read's, the PK_RD_24PA hold (761.4 ns, XE10X-XE10-RDLAT1.TXT:216) later than the same read in Fast, and aperture stores are spaced the packed store's period (PK_WR_24PA 182.8 ns, :223) as packed-bank stores are; the subsystem's display-mode column is 24P there (xe10_mode 3: a text RAM read on a graphics line costs TX_RD_1W_24PA's 759.0 ns, XE10Y-XE10-CELLS.TXT:31, against the 24 kHz column's 692.2 with the display off, and 31 kHz with it on stays the 48 column's 705.7); and in Fast the aperture and the packed bank answer as on the tree before the change, cycle for cycle.
+// TB_PC9821_XE10_APERTURE: with OSD CPU IO port timing = Xe10, through pc9821_memory_subsystem, the open 0xF00000 PEGC aperture is charged the packed bank's cells (XE10Y /CELLS /APER, docs/probes/XE10Y-XE10-RUN3-APER2.TXT: 0xF00000 is the packed bank 0, its loads LATENCY-shaped and its stores RATE-shaped; the aperture's own rows measure lower, PAR_2PA 731.2 ns and PAW_2PA 144.6 ns, and are not the charged values): at 24 kHz with the 256-colour display on, on a graphics line, an aperture read's response comes exactly as late as a packed-bank (0xA8000) read's, the PK_RD_24PA hold (761.4 ns, XE10X-XE10-RDLAT1.TXT:216) later than the same read in Fast, and aperture stores are spaced the packed store's period (PK_WR_24PA 182.8 ns, :223) as packed-bank stores are; the subsystem's display-mode column is 24P there (xe10_mode 3: a text RAM read on a graphics line costs TX_RD_1W_24PA's 759.0 ns, XE10Y-XE10-CELLS.TXT:31, against the 24 kHz column's 692.2 with the display off, and 31 kHz with it on stays the 48 column's 705.7); and in Fast the aperture and the packed bank answer as on the tree before the change, cycle for cycle.
 // Expected values: the packed-bank cells PK_RD_24PA / PK_WR_24PA (docs/probes/XE10X-XE10-RDLAT1.TXT:216, :223). The aperture's own rows measure lower: docs/probes/XE10Y-XE10-RUN3-APER2.TXT:40 PAR_2PA load 731.2 ns net and :33 PAW_2PA store 144.6 ns (nop 2); core run docs/probes/core/XE10Y-CORE-xt-3409ab24-s3-XE10-RUN3-APER2.TXT.
 
 `default_nettype none
@@ -82,7 +82,7 @@ module tb_pc9821_xe10_aperture;
   reg  [7:0]  tram [0:16383];
   assign tram_dout = tram[tram_addr];
 
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire       cg_win_rd;
   reg  [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;
@@ -128,6 +128,7 @@ module tb_pc9821_xe10_aperture;
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;

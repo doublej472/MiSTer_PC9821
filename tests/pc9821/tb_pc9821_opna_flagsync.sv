@@ -27,10 +27,9 @@
 
 module tb_pc9821_opna_flagsync;
 
-  reg [3:0]  bios_set = 4'd0;
   // The OSD GDC Clock field (port 0x31 bit 7: 0 = the measured 2.5 MHz strap, 1 = 5 MHz).
   // Static here: this bench is not about the strap and an UNDRIVEN input is 0, which is
-  // the machine's own state - tb_pc9821_bios_select and tb_pc9821_userdisk own the field.
+  // the machine's own state - tb_pc9821_dip_straps and tb_pc9821_userdisk own the field.
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;        // port 0x31 bit 4 at the measured machine's memory-switch init (0xF3)
   reg  text_lines_20 = 1'b0;   // port 0x31 bit 3 at the measured 25 lines (0xF3)
@@ -114,6 +113,11 @@ module tb_pc9821_opna_flagsync;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -142,7 +146,7 @@ module tb_pc9821_opna_flagsync;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire [7:0] opna_io_dout;
@@ -583,6 +587,54 @@ module tb_pc9821_opna_flagsync;
     $display("T6: %0d chip writes after an FM-register data write, %0d inside the chip's busy", t6_checked, t6_hits);
     if (t6_checked == 0) fail("T6: no write followed an FM-register data write");
     if (t6_hits != 0) fail($sformatf("T6: %0d chip writes inside the chip's 32-cycle busy after an FM data write", t6_hits));
+
+    // T8 (#61): back-to-back queued extended 0x100 writes behind an FM write across all 6 cen phases
+    // must each deliver a distinct acmd_up_b rising edge inside jt08_adpcm_drvB (PCMBSY on START, EOS on STOP).
+    $display("T8: back-to-back queued 0x100 writes across all 6 cen phases");
+    io_out(16'hA460, 8'h01);
+    for (k = 0; k < 6; k = k + 1) begin
+      drain_wait("T8 pre");
+      repeat (k) @(posedge sound.cen);
+      io_out(16'h0188, 8'h40);
+      io_out(16'h018A, 8'h20);
+      io_out(16'h018C, 8'h10);
+      io_out(16'h018E, 8'h80);
+      io_out(16'h018C, 8'h10);
+      io_out(16'h018E, 8'h00);
+      io_out(16'h018C, 8'h00);
+      io_out(16'h018E, 8'h01);
+      io_out(16'h018E, 8'h80);
+      io_in(16'h018C, v);
+      if (!v[5])
+        fail($sformatf("T8 phase %0d: 0x18C=%02h missing PCMBSY (bit 5) after queued 0x100=01,80", k, v));
+      io_out(16'h0188, 8'h40);
+      io_out(16'h018A, 8'h20);
+      io_out(16'h018C, 8'h00);
+      io_out(16'h018E, 8'h80);
+      io_out(16'h018E, 8'h00);
+      io_in(16'h018C, v);
+      if (!v[2])
+        fail($sformatf("T8 phase %0d: 0x18C=%02h missing EOS (bit 2) after queued 0x100=80,00", k, v));
+      io_out(16'h018C, 8'h00);
+      io_out(16'h018E, 8'h01);
+      io_out(16'h018C, 8'h10);
+      io_out(16'h018E, 8'h80);
+    end
+    drain_wait("T8 post");
+
+    // T9 (#62): a host write issued immediately after reset release (while op_rst is still held
+    // for 17 cen cycles) must stay queued until op_rst falls rather than draining into reset jtopna.
+    $display("T9: host write immediately after reset while op_rst is active");
+    @(negedge clk);
+    reset = 1'b1;
+    repeat (4) @(negedge clk);
+    reset = 1'b0;
+    io_out(16'h0188, 8'h00);
+    io_out(16'h018A, 8'h5A);
+    drain_wait("T9");
+    if (sound.u_opna.u_jt08.u_jt12.gen_ssg.u_psg.regarray[0] !== 8'h5A)
+      fail($sformatf("T9: SSG reg 0 = %02h after post-reset write during op_rst, want 5A",
+                     sound.u_opna.u_jt08.u_jt12.gen_ssg.u_psg.regarray[0]));
 
   // ==== VERDICT ====
     if (errors == 0) begin

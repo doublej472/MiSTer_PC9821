@@ -34,7 +34,7 @@ PC9821_Z486_RTL=(
   src/pc9821/core/pc9821_cpu_reset_gate.sv
   src/pc9821/core/pc9821_reset_tree.sv
   src/pc9821/core/pc9821_cpu_clk.sv src/pc9821/core/pc9821_cpu_bus_bridge.sv src/pc9821/core/pc9821_cpu_dbg_adapter.sv
-  src/pc9821/input/pc9821_kbd.sv src/pc9821/input/pc9821_mouse.sv src/pc9821/interrupts/pc9821_pic.sv
+  src/pc9821/input/pc9821_kbd.sv src/pc9821/input/pc9821_input_remap.sv src/pc9821/input/pc9821_mouse.sv src/pc9821/interrupts/pc9821_pic.sv
   src/pc9821/timers/pc9821_pit.sv src/pc9821/rtc/pc9821_calendar.sv
   src/pc9821/core/pc9821_xe10_timing_pkg.sv
   src/pc9821/core/pc9821_window_responder.sv

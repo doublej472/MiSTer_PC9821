@@ -1,7 +1,7 @@
-// Which image-slot mounts request a platform reset: HDD slots and the IDE bank 1 field do, the floppy does not.
-// A floppy swap resets nothing in NP2kai: its media test is live (`fdd_diskready`, diskimage/fddfile.c:94-100) and a mount swaps the handle in place.
-// NP2kai raises a media-change interrupt from the DOR (0x94) write when chgreg bit 2 is set (io/fdc.c:1106-1118); not modelled.
-// The IDE BIOS probes its drives at POST (Xe10 IDE ROM IDENTIFY loop, BANK3@0x0789-0x07B7).
+// Which image mounts reset the machine: a hard disk or a CD does, a floppy does not (NP2kai
+// diskimage/fddfile.c:94 `BOOL fdd_diskready(REG8 drv)`). The IDE BIOS looks for its drives only at POST
+// (BANK3@0x0789-0x07B7). Not modelled: the media-change interrupt of port 0x94 (NP2kai io/fdc.c:1111
+// `fdc.int_stat[i] = FDCRLT_AI | i`).
 `default_nettype none
 
 module pc9821_disk_change_reset (

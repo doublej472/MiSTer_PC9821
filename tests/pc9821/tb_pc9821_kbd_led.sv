@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// The PC-98 lock state reaches the MiSTer HOST keyboard's LEDs in hps_io's {scrolllock, numlock, capslock} order, on a CAPS lock toggle and on the host's 0x9D+0x7x set command, and agrees with the 0x9D+0x60 query. This is the bridge that did not exist: z486_mister.sv tied ps2_kbd_led_status to 0, so the keyboard's Caps Lock lamp never lit even though the lock itself toggled correctly.
+// The PC-98 lock state reaches the MiSTer HOST keyboard's LEDs in hps_io's {scrolllock, numlock, capslock} order, on a CAPS lock toggle and on the host's 0x9D+0x7x set command, and agrees with the 0x9D+0x60 query. This is the bridge that did not exist: z486_mister.sv tied ps2_kbd_led_status to 0, so the keyboard's Caps Lock lamp never lit even though the lock itself toggled correctly. The query reports CAPS and KANA only, never NUM, as the Xe10 does (docs/probes/KIT13-XE10-KLAMP.TXT:36 after 9D 71 reads FA 00, :68 after 9D 7F reads FA 0C); FAIL-FIRST: the query read 01 and 0D.
 // Expected: MkDocs_MiSTer/docs/developer/hps_io.md ({scrl_lock, num_lock, caps_lock}; ps2_kbd_led_use takes a lamp over from the HPS); NP2kai keystat.c reloadled()/getledstat().
 
 `default_nettype none
@@ -9,7 +9,7 @@
 module tb_pc9821_kbd_led;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -19,7 +19,7 @@ module tb_pc9821_kbd_led;
   reg [10:0] ps2_key = 0;
 
   // ==== DUT ====
-  pc9821_kbd #(.XFER_TICK_CYCLES(26'd8)) dut (
+  pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'd8)) dut (
       .clk(clk),
       .rst_n(rst_n),
       .cs(cs),
@@ -147,6 +147,21 @@ module tb_pc9821_kbd_led;
     write_port(1'b0, 8'h9D);  read_byte(8'hFA);
     write_port(1'b0, 8'h70);  read_byte(8'hFA);
     expect_led(LED_OFF, "0x9D+0x70 all off");
+
+    // The query reports CAPS and KANA only: docs/probes/KIT13-XE10-KLAMP.TXT:36 `b=FA00 s=8787` after
+    // 9D 71, :68 `b=FA0C s=8787` after 9D 7F.
+    write_port(1'b0, 8'h9D);  read_byte(8'hFA);
+    write_port(1'b0, 8'h71);  read_byte(8'hFA);
+    write_port(1'b0, 8'h9D);  read_byte(8'hFA);
+    write_port(1'b0, 8'h60);  read_byte(8'hFA);
+    read_byte(8'h00);
+    write_port(1'b0, 8'h9D);  read_byte(8'hFA);
+    write_port(1'b0, 8'h7F);  read_byte(8'hFA);
+    write_port(1'b0, 8'h9D);  read_byte(8'hFA);
+    write_port(1'b0, 8'h60);  read_byte(8'hFA);
+    read_byte(8'h0C);
+    write_port(1'b0, 8'h9D);  read_byte(8'hFA);
+    write_port(1'b0, 8'h70);  read_byte(8'hFA);
 
     send_key(1'b1, 1'b0, 8'h58);  read_byte(8'h71);
     expect_led(LED_CAPS, "CAPS on again");

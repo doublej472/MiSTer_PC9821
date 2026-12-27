@@ -5,7 +5,7 @@
 
 module tb_pc9821_atapi_b2_data;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   integer errors = 0;
   reg io_rd = 0, io_wr = 0;
@@ -28,7 +28,7 @@ module tb_pc9821_atapi_b2_data;
 
   // ==== DUT ====
   /* verilator lint_off PINCONNECTEMPTY */
-  pc9821_atapi #(.AUDIO_EN(1'b0)) cd (
+  pc9821_atapi #(.SYS_CLOCK_HZ(50_000_000), .AUDIO_EN(1'b0)) cd (
       .clk(clk), .rst_n(rst_n),
       .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(cd_dout),
       .io_own(cd_own), .irq(cd_irq), .xfer(),

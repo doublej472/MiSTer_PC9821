@@ -1,4 +1,4 @@
-; segs.inc - CPUEDGE group S (todo/capture-pending/cpu-segment-edges.md): which segment rules hold
+; segs.inc - CPUEDGE group S (todo/cpu/cpu-segment-edges.md): which segment rules hold
 ; outside plain protected mode. Not in the default list: CPUEDGE /C:S runs it.
 ;
 ; A row's test descriptor is GDT 70h, base = PSP + 2000h paragraphs (offsets up to 1FFFFh are the

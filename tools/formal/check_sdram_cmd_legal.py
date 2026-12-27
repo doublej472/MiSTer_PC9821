@@ -29,7 +29,7 @@ monitor is independent of sdram.v's own localparams. The proof runs at the shipp
 registers; the DDIO cells load the same next values) with sdram_size, resetn, nce and
 refresh_allowed free. The configured state is the module's initialisers, every other register
 0 (Cyclone V registers power up low). resetn is low in the configured cycle and a reset may last a
-single clock; --reset-pulse 2 assumes at least two (the core's reset pulses last three).
+single clock; warm_reset is free throughout. --reset-pulse 2 assumes at least two (the core's reset pulses last three).
 
 The copy is the module text with one mechanical rewrite yosys needs (`automatic reg x = e;` in
 a procedural block becomes `reg x; x = e;`).
@@ -71,13 +71,13 @@ def cyc(ns, hz):
     return max(1, -(-ns * hz // 1_000_000_000))
 
 
-def spec(hz):
+def spec(hz, dbg_cl=0):
     s = {k: cyc(NS[k], hz) for k in ("rcd", "rp", "rc", "wr", "ras", "rrd", "mrd", "rfc")}
     s["ras_wr"] = max(0, -(-(NS["ras"] - min(NS["wr_ds"], WR_FASTEST_NS)) * hz // 1_000_000_000))
     s["rap"] = 1 + s["rp"]               # READ with auto-precharge: BL (1) + tRP to the next ACT
     s["dal"] = s["wr"] + s["rp"]         # WRITE with auto-precharge: tWR + tRP (tDAL)
     s["wait"] = POWERUP_NS * (hz // 1000) // 1_000_000 + (1 if POWERUP_NS * hz % 1_000_000_000 else 0)
-    s["cl"] = 2 if hz < 100_000_000 else 3    # docs/dev/sdram.md: CL2 below 100 MHz, CL3 from 100 MHz
+    s["cl"] = dbg_cl if dbg_cl else (2 if hz < 100_000_000 else 3)    # docs/dev/sdram.md: CL2 below 100 MHz, CL3 from 100 MHz
     return s
 
 
@@ -208,28 +208,110 @@ def chip_text(c, s):
           mode="%x" % mode, nref=INIT_REFRESHES))
 
 
-INPUTS = (["clk", "resetn", "nce", "refresh_allowed", "[1:0] sdram_size", "din0_hi_w", "gath0",
+INPUTS = (["clk", "resetn", "warm_reset", "nce", "refresh_allowed", "[1:0] sdram_size", "din0_hi_w", "gath0",
            "[440:0] gath0_extra"] +
           ["%s%d" % (p, n) for n in range(4) for p in ("valid", "wr", "[26:0] addr", "[31:0] din",
                                                         "[3:0] be", "[3:0] burst_cnt")])
 
 
-def wrapper(hz, adqm):
+def wrapper(hz, adqm, dbg_cl=0):
     ports, conns = [], []
     for p in INPUTS:
         w, _, name = p.rpartition(" ")
         name = "din0_hi" if name == "din0_hi_w" else name
         ports.append("input %s %s" % ("[31:0]" if name == "din0_hi" else w, name))
         conns.append(".%s(%s)" % (name, name))
-    return ("module fv_top(%s);\n  sdram #(.FREQ(%d), .ADQM(1'b%d), .FAST_GRADE(1'b0), .GATHER_K(4),\n"
-            "    .DQ_IN_DDIO(1'b0), .OUT_DDIO(1'b0)) dut (%s);\nendmodule\n"
-            % (", ".join(ports), hz, adqm, ", ".join(conns)))
+    return ("module fv_top(%s);\n  sdram #(.SYS_CLOCK_HZ(%d), .ADQM(1'b%d), .FAST_GRADE(1'b0), .GATHER_K(4),\n"
+            "    .DQ_IN_DDIO(1'b0), .OUT_DDIO(1'b0), .DBG_CL(%d)) dut (%s);\nendmodule\n"
+            % (", ".join(ports), hz, adqm, dbg_cl, ", ".join(conns)))
 
 
-def yosys_text(text):
-    """The one rewrite yosys needs: `automatic reg [w] x = e;` -> `reg [w] x; x = e;`."""
+def prove_rst_lfsr_bijection(text, hz):
+    """Lemma 1: exhaustively verify that sdram.v's 15-bit XNOR LFSR hits RST_LFSR_END for the
+    first time at exact step RST_TERM (0 < RST_TERM < 32767), justifying the equivalent counter
+    abstraction in Lemma 2's k-induction."""
+    m = re.search(r"localparam integer RST_TERM = \(SYS_CLOCK_HZ/1000\)\*(\d+)/1000;", text)
+    if not m:
+        sys.exit("check_sdram_cmd_legal: RST_TERM anchor not found in %s" % SDRAM)
+    us = int(m.group(1))
+    rst_term = (hz // 1000) * us // 1000
+    for anchor in (
+        "localparam integer RST_W    = 15;",
+        "s = {s[13:0], ~(s[14] ^ s[13])};",
+        "localparam [14:0] RST_LFSR_END = rst_lfsr_after(RST_TERM);",
+        "if (rst_lfsr != RST_LFSR_END) begin",
+        "rst_lfsr  <= {rst_lfsr[13:0], ~(rst_lfsr[14] ^ rst_lfsr[13])};",
+        "rst_lfsr     <= {RST_W{1'b0}};",
+    ):
+        if anchor not in text:
+            sys.exit("check_sdram_cmd_legal: LFSR anchor missing from %s: %r" % (SDRAM, anchor))
+    if not (0 < rst_term < 32767):
+        sys.exit("check_sdram_cmd_legal: RST_TERM=%d outside 1..32766" % rst_term)
+    s_val = 0
+    seen = {0}
+    for _ in range(rst_term):
+        bit = (~(((s_val >> 14) ^ (s_val >> 13)) & 1)) & 1
+        s_val = ((s_val << 1) | bit) & 0x7FFF
+        if s_val in seen:
+            sys.exit("check_sdram_cmd_legal: 15-bit LFSR repeated state before RST_TERM=%d" % rst_term)
+        seen.add(s_val)
+    return rst_term
+
+
+def yosys_text(text, hz):
+    """Two rewrites for yosys induction: (1) `automatic reg [w] x = e;` -> `reg [w] x; x = e;`,
+    and (2) replace the 15-bit LFSR (proven bijective to 0..RST_TERM by Lemma 1) with an
+    equivalent saturating counter `rst_cnt` so 8-step k-induction can bound it against fv_cfg."""
+    prove_rst_lfsr_bijection(text, hz)
     pat = re.compile(r"automatic reg\s*(\[[^\]]*\])?\s*(\w+)\s*=\s*(.*?);", re.S)
-    return pat.sub(lambda m: "reg %s %s; %s = %s;" % (m.group(1) or "", m.group(2), m.group(2), m.group(3)), text)
+    text = pat.sub(lambda m: "reg %s %s; %s = %s;" % (m.group(1) or "", m.group(2), m.group(2), m.group(3)), text)
+    old_lfsr = """  reg  [RST_W-1:0] rst_lfsr;
+  reg           rst_done, rst_done_p1;
+
+  /* verilator lint_off WIDTHEXPAND */   // see the declarations
+  always @(posedge clk) begin
+    rst_done_p1 <= rst_done;
+    cfg_now     <= rst_done & ~rst_done_p1;
+
+    if (rst_lfsr != RST_LFSR_END) begin
+      rst_lfsr  <= {rst_lfsr[13:0], ~(rst_lfsr[14] ^ rst_lfsr[13])};
+      rst_done <= 1'b0;
+    end else begin
+      rst_done <= 1'b1;
+    end
+
+    if (!resetn) begin
+      rst_lfsr     <= {RST_W{1'b0}};
+      rst_done    <= 1'b0;
+      rst_done_p1 <= 1'b0;
+      cfg_now     <= 1'b0;
+    end
+  end"""
+    new_cnt = """  reg  [RST_W-1:0] rst_cnt;
+  reg           rst_done, rst_done_p1;
+
+  /* verilator lint_off WIDTHEXPAND */   // see the declarations
+  always @(posedge clk) begin
+    rst_done_p1 <= rst_done;
+    cfg_now     <= rst_done & ~rst_done_p1;
+
+    if (rst_cnt != RST_TERM) begin
+      rst_cnt  <= rst_cnt + 1'b1;
+      rst_done <= 1'b0;
+    end else begin
+      rst_done <= 1'b1;
+    end
+
+    if (!resetn) begin
+      rst_cnt     <= {RST_W{1'b0}};
+      rst_done    <= 1'b0;
+      rst_done_p1 <= 1'b0;
+      cfg_now     <= 1'b0;
+    end
+  end"""
+    if text.count(old_lfsr) != 1:
+        sys.exit("check_sdram_cmd_legal: rst_lfsr always block anchor not found in %s" % SDRAM)
+    return text.replace(old_lfsr, new_cnt)
 
 
 def inv_text(s):
@@ -285,11 +367,13 @@ def inv_text(s):
         ("i_cfg_now_r", "cfg_now && resetn", "rst_done && (rst_cnt == RST_TERM)"),
         ("i_rise", "rst_done && !rst_done_p1", "(state == INIT) && !cfg_now"),
         ("i_init_nop", "!fv_first && (state == INIT)", "fv_nop"),
+        ("p1_dqm_init", "!fv_first && (state == INIT)", "(a[12:11] == 2'b11) && (dqm_a == 2'b11)"),
+        ("i_dqm_twin", "!fv_first", "dqm_a == a[12:11]"),
         ("i_ph_norm", "fv_norm && !fv_first", "(fv_ph0 == 2'd2) && (fv_ph1 == 2'd2)"),
         ("i_cfg_waited", "!fv_first && (state == CONFIG)", "fv_waited"),
         ("i_cfg_chip0", "(state == CONFIG) && init_chip", "fv_ph0 == 2'd2"),
         ("i_init_chip", "!fv_first && (state != CONFIG)", "!init_chip"),
-        ("i_init_a", "!fv_first && !fv_norm", "a[12:11] == 2'b00"),
+        ("i_init_a", "!fv_first && (state == INIT)", "a == 13'h1800"),
         ("i_cfg_cbr", "state == CONFIG", "(cfg_cbr <= 4'd8) && (cycle <= T_RC + T_MRD)"),
         ("i_cfg_cyc", "(state == CONFIG) && (cfg_cbr == 4'd0)", "cycle <= T_RP"),
         ("i_cfg_cyc2", "(state == CONFIG) && (cfg_cbr != 4'd0) && (cfg_cbr != 4'd8)", "cycle <= T_RC"),
@@ -377,14 +461,14 @@ def inv_text(s):
     return _fmt(t, dict(rw=s["wait"].bit_length() + 1)) + _fmt(asserts(rows), dict(ww=s["wait"].bit_length(), wait=s["wait"]))
 
 
-def copy_text(s, plant=None, src=None, reset_pulse=1):
+def copy_text(s, hz, plant=None, src=None, reset_pulse=1):
     t = src if src is not None else open(os.path.join(REPO, SDRAM)).read()
     if plant:
         a, b = plant[0], plant[1]
         if t.count(a) != 1:
             sys.exit("plant anchor must occur exactly once in %s: %r" % (SDRAM, a))
         t = t.replace(a, b)
-    t = yosys_text(t)
+    t = yosys_text(t, hz)
     props = global_text(s, reset_pulse) + "".join(bank_text(i, s) for i in range(8)) + \
         "".join(chip_text(c, s) for c in range(2)) + inv_text(s)
     k = t.rindex("endmodule")
@@ -428,13 +512,13 @@ def report_trace(log, base_case):
     return out
 
 
-def prove(hz, adqm, plant=None, steps=8, reset_pulse=1):
+def prove(hz, adqm, plant=None, steps=8, reset_pulse=1, dbg_cl=0):
     """(verdict, detail lines, seconds, peak MB); verdict is PROVEN, FAIL or ERROR."""
-    s = spec(hz)
+    s = spec(hz, dbg_cl)
     os.makedirs(os.path.join(REPO, ".build"), exist_ok=True)
     with tempfile.TemporaryDirectory(dir=os.path.join(REPO, ".build")) as tmp:
-        open(os.path.join(tmp, "sdram.v"), "w").write(copy_text(s, plant, reset_pulse=reset_pulse))
-        open(os.path.join(tmp, "top.sv"), "w").write(wrapper(hz, adqm))
+        open(os.path.join(tmp, "sdram.v"), "w").write(copy_text(s, hz, plant, reset_pulse=reset_pulse))
+        open(os.path.join(tmp, "top.sv"), "w").write(wrapper(hz, adqm, dbg_cl))
         script = ("read_verilog -sv -formal sdram.v top.sv; hierarchy -top fv_top; proc; chformal -lower; "
                   "flatten; opt_clean; memory_map; opt -fast; setundef -undriven -anyseq; setundef -zero -init; opt_clean; "
                   "sat -tempinduct -prove-asserts -set-assumes -set-init-undef -set-def-inputs "
@@ -455,8 +539,11 @@ def prove(hz, adqm, plant=None, steps=8, reset_pulse=1):
 PLANTS = [
     ("powerup-mrs", "reg [2:0]  cmd = 3'b111;", "reg [2:0]  cmd = 3'b000;",
      "the command register powers up as MODE REGISTER SET (commit 118cdc51f's defect)"),
-    ("powerup-wait", "localparam integer RST_TERM = (FREQ/1000)*200/1000;",
-     "localparam integer RST_TERM = (FREQ/1000)*100/1000;", "a 100 us power-up hold"),
+    ("powerup-dqm", "        {dqm_a_n, a_n} = ax(13'h1800);\n        busy_buf_n = 1'b1;",
+     "        {dqm_a_n, a_n} = ax(13'd0);\n        busy_buf_n = 1'b1;",
+     "DQM driven low through the 200 us power-up wait"),
+    ("powerup-wait", "localparam integer RST_TERM = (SYS_CLOCK_HZ/1000)*200/1000;",
+     "localparam integer RST_TERM = (SYS_CLOCK_HZ/1000)*100/1000;", "a 100 us power-up hold"),
     ("mode-cl", "localparam [10:0] MODE_REG   = {4'b0000, CAS[2:0], BURST_MODE, BURST_LEN};",
      "localparam [10:0] MODE_REG   = {4'b0000, CAS[2:0] ^ 3'd1, BURST_MODE, BURST_LEN};",
      "the mode register's CAS latency differs from the one the read path captures at"),
@@ -479,8 +566,8 @@ def profile_hz(name):
     sys.exit("unknown profile %r (a build_profile.py preset or a clock in MHz)" % name)
 
 
-def run(label, hz, adqm, plant=None, steps=8, reset_pulse=1):
-    v, detail, dt, peak = prove(hz, adqm, plant, steps, reset_pulse)
+def run(label, hz, adqm, plant=None, steps=8, reset_pulse=1, dbg_cl=0):
+    v, detail, dt, peak = prove(hz, adqm, plant, steps, reset_pulse, dbg_cl)
     print("%-14s %-6s %.0f s, peak %.0f MB" % (label, v, dt, peak))
     return v, detail
 
@@ -489,13 +576,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--profile", default="base", help="build_profile.py preset or clock in MHz (default base)")
     ap.add_argument("--adqm", type=int, default=1, choices=(0, 1))
+    ap.add_argument("--cl", type=int, default=0, choices=(0, 2, 3), help="force CAS latency (0 = derived)")
     ap.add_argument("--steps", type=int, default=8, help="induction depth (default 8)")
     ap.add_argument("--reset-pulse", type=int, default=1, choices=(1, 2),
                     help="shortest resetn pulse assumed (default 1)")
     ap.add_argument("--selftest", action="store_true")
     ns = ap.parse_args()
     hz = profile_hz(ns.profile)
-    s = spec(hz)
+    s = spec(hz, ns.cl)
     print("check_sdram_cmd_legal: %s, %d Hz, ADQM %d, induction depth %d; cycles %s"
           % (ns.profile, hz, ns.adqm, ns.steps,
              " ".join("%s=%d" % (k, s[k]) for k in ("rcd", "rp", "rc", "ras", "ras_wr", "wr", "rrd",
@@ -503,7 +591,7 @@ def main():
     if ns.selftest:
         bad = 0
         for name, a, b, what in PLANTS:
-            v, detail = run(name, hz, ns.adqm, (a, b), ns.steps, ns.reset_pulse)
+            v, detail = run(name, hz, ns.adqm, (a, b), ns.steps, ns.reset_pulse, ns.cl)
             if v != "FAIL":
                 bad += 1
                 print("  NOT CAUGHT: %s" % what)
@@ -511,7 +599,7 @@ def main():
         print("check_sdram_cmd_legal --selftest: %s (%d/%d plants caught)"
               % ("PASS" if bad == 0 else "FAIL", len(PLANTS) - bad, len(PLANTS)))
         return 1 if bad else 0
-    v, detail = run("proof", hz, ns.adqm, None, ns.steps, ns.reset_pulse)
+    v, detail = run("proof", hz, ns.adqm, None, ns.steps, ns.reset_pulse, ns.cl)
     if v == "PROVEN":
         print("check_sdram_cmd_legal: PASS (P1-P5 proven by %d-induction)" % ns.steps)
         return 0

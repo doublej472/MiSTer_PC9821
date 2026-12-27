@@ -667,10 +667,8 @@ module tb_pc9821_hdi_img;
     wait_mounted;
     repeat (200) @(negedge clk);
     if (hdd_capacity !== CAP_DATA) begin
-      $display("    VHD dbg: cap=%0d vhd_ok=%b kind=%b sum=%08x csum=%08x cur_lo=%011x cur_hi_z=%b type_ok=%b%b dof_w=%b cookie=%b tailok=%b",
-               hdd_capacity, hdi.vhd_ok, hdi.probe_kind, hdi.vhd_sum, hdi.vhd_csum,
-               hdi.v_cur_lo, hdi.vhd_cur_hi_z, hdi.v_type_hi_z, hdi.v_type_lo_2, hdi.v_dof_w,
-               hdi.vhd_cookie_ok, hdi.tail_ok_q);
+      $display("    VHD dbg: cap=%0d vhd_ok=%b kind=%b words_ok=%b cur_nz=%b sum=%05x secs=%0d",
+               hdd_capacity, hdi.vhd_ok, hdi.probe_kind, hdi.words_ok, hdi.cur_nz, hdi.vhd_sum, hdi.vhd_secs);
       fail("D: the fixed VHD's capacity is not current size/512");
     end
     identify;

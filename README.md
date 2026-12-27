@@ -8,8 +8,8 @@ hard-disk, CD-ROM and floppy images.
 - **Graphics**: the 8-, 16- and 256-colour modes
 - **Video output**: the machine's native 24 kHz picture over HDMI and analog VGA, with optional line doubling.
 - **Sound**: the PC-9801-86 board or the Speak Board, CD audio, the beeper, and MIDI through MidiLink or an MT32-Pi
-- **Input**: keyboard (US or JIS layout), mouse and joypad
-- **Extension**: an interlaced 15 kHz output for TVs and RGB monitors (RGB, S-Video or composite).
+- **Input**: keyboard (with built-in `Right Ctrl + /` numpad Shift layer), mouse, up to 4 controllers (joypad/keyboard/mouse modes), and unified 2-layer `.kmp` remapping ([details](docs/user/input.md))
+- **Extension**: a 15 kHz output for TVs and RGB monitors (RGB, S-Video or composite), 240p or 480i.
   This is an addition of the core, not a mode of the original machine.
 
 Screenshots and videos: <https://pc98.doublej472.com>. Tested software:

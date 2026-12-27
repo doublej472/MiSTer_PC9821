@@ -6,7 +6,6 @@
 // Expected values: docs/probes/R10.TXT, PORTS.TXT, EMS.TXT (real Xe10 captures).
 
 module tb_pc9821_system_integration;
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -16,7 +15,7 @@ module tb_pc9821_system_integration;
   wire [1:0]  beep_vol;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg [31:0] cpu_addr = 0, cpu_din = 0;
   reg [3:0] cpu_be = 0;
@@ -85,6 +84,11 @@ module tb_pc9821_system_integration;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -112,7 +116,7 @@ module tb_pc9821_system_integration;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   reg  [15:0] ds_addr = 16'd0;
@@ -232,6 +236,8 @@ module tb_pc9821_system_integration;
       check_port(16'h0005, 8'h00, "R10.TXT"); check_port(16'h0007, 8'h00, "R10.TXT");
       check_port(16'h0009, 8'h00, "R10.TXT"); check_port(16'h000B, 8'h00, "R10.TXT");
       check_port(16'h000D, 8'h00, "R10.TXT"); check_port(16'h000F, 8'h00, "R10.TXT");
+      // The BIOS's DMA command, active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`); command 00 reads F0.
+      write_byte(16'h0011, 8'h40);
       check_port(16'h0011, 8'h00, "R10.TXT"); check_port(16'h001B, 8'h00, "R10.TXT");
       check_port(16'h0021, 8'h00, "R10.TXT"); check_port(16'h0023, 8'h00, "R10.TXT");
       check_port(16'h0025, 8'h00, "chip reset (R10.TXT's 0E is DOS traffic; see the note)"); check_port(16'h0027, 8'h00, "R10.TXT");
@@ -272,7 +278,7 @@ module tb_pc9821_system_integration;
       check_port(16'h053D, 8'h1F, "R10.TXT 53D=1F");
       check_port(16'h053E, 8'hFC, "R10.TXT");
       check_port(16'h063C, 8'hFC, "R10.TXT"); check_port(16'h063D, 8'hEC, "R10.TXT");
-      check_port(16'h063E, 8'hFE, "R10.TXT"); check_port(16'h063F, 8'h6C, "R10.TXT");
+      check_port(16'h063E, 8'hFE, "R10.TXT"); check_port(16'h063F, 8'h6C, "KIT13-XE10-CFG0.TXT");
       check_port(16'h09A0, 8'h01, "R10.TXT"); check_port(16'h09A8, 8'h00, "R10.TXT");
       check_port(16'h1E8E, 8'hFE, "R10.TXT"); check_port(16'h9892, 8'hF0, "R10.TXT");
       check_port(16'h9894, 8'hF0, "R10.TXT"); check_port(16'h98D7, 8'h0D, "R10.TXT");

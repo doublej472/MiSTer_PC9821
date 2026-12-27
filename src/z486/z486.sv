@@ -489,6 +489,7 @@ module z486
 
     wire          d1_consume_valid;
     wire  [3:0]   d1_consume_len;
+    wire          d1_need_more;
     wire          d1_redirect_valid;
     wire  [31:0]  d1_redirect_eip;
     wire  [3:0]   d1_redirect_lane4;
@@ -567,6 +568,7 @@ module z486
     wire          walk_wr_pending;
     wire          dcache_stores_drained;
     wire          icache_resp_uncached;
+    wire          icache_resp_no_alloc;
 
 
     // =========================================================================
@@ -595,6 +597,7 @@ module z486
         .ex_br_pht_idx       (ex_br_pht_idx),
         .d1_consume_valid    (d1_consume_valid),
         .d1_consume_len      (d1_consume_len),
+        .d1_need_more        (d1_need_more),
         .d1_redirect_valid   (d1_redirect_valid),
         .d1_redirect_eip     (d1_redirect_eip),
         .d1_redirect_lane4   (d1_redirect_lane4),
@@ -642,6 +645,7 @@ module z486
         .pf_ic_pfault        (pf_ic_pfault),
         .pf_ic_pfcode        (pf_ic_pfcode),
         .pf_ic_line          (pf_ic_line),
+        .pf_ic_no_alloc      (icache_resp_no_alloc),
         .pf_ic_discard       (pf_ic_discard)
     );
 
@@ -682,6 +686,7 @@ module z486
         .rsb_cnt_in        (rsb_cnt_w),
         .d1_consume_valid  (d1_consume_valid),
         .d1_consume_len    (d1_consume_len),
+        .d1_need_more      (d1_need_more),
         .d1_redirect_valid (d1_redirect_valid),
         .d1_redirect_eip   (d1_redirect_eip),
         .d1_redirect_lane4 (d1_redirect_lane4),
@@ -802,6 +807,7 @@ module z486
         .icache_req_complete               (icache_req_complete),
         .icache_rdata                      (icache_rdata),
         .icache_resp_uncached              (icache_resp_uncached),
+        .icache_resp_no_alloc              (icache_resp_no_alloc),
         .cache_flush                       (cache_flush),
         .cache_cd                          (CR0[30]),
         .cache_nw                          (CR0[29]),
@@ -1153,7 +1159,7 @@ module z486
     logic [7:0]        pm_exc_vec, pm_irq_vec;
     logic              pm_exc_herr, pm_exc_is_trap;
     logic [15:0]       pm_exc_err;
-    wire               pm_busy, pm_done, pm_sup_wb, pm_branched, pm_halted_set, pm_triple_fault, pm_tlb_flush;
+    wire               pm_cr2_hold, pm_busy, pm_done, pm_sup_wb, pm_branched, pm_halted_set, pm_triple_fault, pm_tlb_flush;
     wire               pm_faulted, pm_exc_fire;
     wire  [7:0]        pm_exc_fire_vec;
     wire  [15:0]       pm_exc_fire_err;
@@ -1209,7 +1215,7 @@ module z486
         .uop_mem_bytes    (pm_uop_bytes),
         .src_a            (pm_src_a),
         .src_b            (pm_src_b),
-        .sw_int_kind      ((ex_mar.opcode == 8'hCD) ? 2'd2 : 2'd3),
+        .sw_int_kind      ((ex_mar.opcode == 8'hCD) ? 2'd2 : (ex_mar.opcode == 8'hF1) ? 2'd1 : 2'd3),
         .start_exc        (pm_start_exc),
         .exc_vec          (pm_exc_vec),
         .exc_has_err      (pm_exc_herr),
@@ -1217,6 +1223,7 @@ module z486
         .exc_is_trap      (pm_exc_is_trap),
         .start_irq        (pm_start_irq),
         .irq_vec          (pm_irq_vec),
+        .cr2_hold         (pm_cr2_hold),
         .busy             (pm_busy),
         .done             (pm_done),
         .res_out          (pm_res),
@@ -1544,7 +1551,9 @@ module z486
                 UCOND_T0_BIT0:   eval_ucond_fn = t0_v[0];
                 UCOND_PROT_ALT:  eval_ucond_fn = palt_v;
                 UCOND_PROT_ALT2: eval_ucond_fn = palt2_v;
-                UCOND_REP_F3:    eval_ucond_fn = (m.rep_pfx == 2'd3);
+                // CMPS and SCAS go on: an element left, ZF as the prefix asks, no interrupt waiting.
+                UCOND_REP_MORE:  eval_ucond_fn = !ecx_zero_v && !irq_ev_v &&
+                                                 ((m.rep_pfx == 2'd2) ? !f[EFL_BIT_ZF] : f[EFL_BIT_ZF]);
                 UCOND_REP_CONT:  eval_ucond_fn = !ecx_zero_v && !irq_ev_v;
                 UCOND_REP_STOP:  eval_ucond_fn = ecx_zero_v ||
                                                  ((m.rep_pfx == 2'd2) ? f[EFL_BIT_ZF] : !f[EFL_BIT_ZF]);
@@ -2006,7 +2015,10 @@ module z486
     );
         begin
             if (m_en && m_mask[idx]) begin
-                ea_fwd_sel32_fn = (m_wb_sz == 2'd1) ? {raw_v[31:16], m_val[15:0]} : m_val;
+                ea_fwd_sel32_fn[15:0]  = m_val[15:0];
+                ea_fwd_sel32_fn[31:16] = (m_wb_sz != 2'd1) ? m_val[31:16] :
+                                         (e_en && e_mask[idx] && !e_hi8 && e_wb_sz[1]) ? e_val[31:16] :
+                                                             raw_v[31:16];
             end else if (e_en && e_mask[idx]) begin
                 ea_fwd_sel32_fn = e_hi8             ? {raw_v[31:16], e_val[7:0], raw_v[7:0]} :
                                   (e_wb_sz == 2'd0) ? {raw_v[31:8],  e_val[7:0]}             :
@@ -3360,10 +3372,21 @@ module z486
     // The guard is the EX store's own block (registered), as smc_meip_guard,
     // so chaining never runs into a hit it did not block.
     wire [26:0] smc_m_blk_d    = ex_mem_lin_r[31:5] - m_r.cs_meip_blk;
-    wire [26:0] smc_iq_blk_d   = ex_mem_lin_r[31:5] - ag_cs_meip_blk_w;
+    // base + EIP compared with the store's block (0, +1) and the block after it (-1) without carrying the sum:
+    // A + B + cin == K when every (A ^ B ^ K)[i] equals the carry in, (A & B) | ((A | B) & ~K) of bit i-1.
+    wire [26:0] smc_iq_a       = segs[ZSEG_CS].base[31:5];
+    wire [26:0] smc_iq_b       = iq_macro_eip[31:5];
+    wire [26:0] smc_st_blk_w   = ex_mem_lin_r[31:5];
+    wire [26:0] smc_st_nxt_w   = smc_st_blk_w + 27'd1;
+    wire [26:0] smc_iq_x0      = smc_iq_a ^ smc_iq_b ^ smc_st_blk_w;
+    wire [26:0] smc_iq_c0      = (smc_iq_a & smc_iq_b) | ((smc_iq_a | smc_iq_b) & ~smc_st_blk_w);
+    wire [26:0] smc_iq_x1      = smc_iq_a ^ smc_iq_b ^ smc_st_nxt_w;
+    wire [26:0] smc_iq_c1      = (smc_iq_a & smc_iq_b) | ((smc_iq_a | smc_iq_b) & ~smc_st_nxt_w);
+    wire        smc_iq_near    = (smc_iq_x0[26:1] == smc_iq_c0[25:0]) ||
+                                 (smc_iq_x1 == {smc_iq_c1[25:0], 1'b0});
     wire        smc_pipe_guard = ex_store_page_valid_w &&
                                  ((m_valid_r && ((smc_m_blk_d[26:1] == 26'd0) || (&smc_m_blk_d))) ||
-                                  (iq_valid  && ((smc_iq_blk_d[26:1] == 26'd0) || (&smc_iq_blk_d))));
+                                  (iq_valid  && smc_iq_near));
     wire        smc_pipe_hit   = smc_wr_valid && smc_pipe_guard;
     wire        smc_hit_all    = smc_hit || smc_pipe_hit || (smc_wr_valid && (smc_meip_blk_d[26:1] == 26'd0));
     wire [26:0] ex_meip_blk_d  = ex_mem_lin_r[31:5] - ex_cs_meip_blk_r;
@@ -4872,7 +4895,7 @@ module z486
             if (nmi && !nmi_prev) nmi_latched <= 1'b1;
             nmi_prev <= nmi;
             if (smc_hit_all || smc_alias_wr || map_chg_now) smc_pending_r <= 1'b1;
-            if (mmu_auth_cr2_we) CR2 <= mmu_auth_cr2_val;
+            if (mmu_auth_cr2_we && !pm_cr2_hold) CR2 <= mmu_auth_cr2_val;
             dr7_any_en_r   <= (DR7[7:0] != 8'd0);
             cs_limit_max_r   <= segs[ZSEG_CS].flags[6] && (segs[ZSEG_CS].limit_raw == 20'hFFFFF);
             cs_limit_ge64k_r <= segs[ZSEG_CS].flags[6] || (&segs[ZSEG_CS].limit_raw[15:0]);
@@ -5006,8 +5029,11 @@ module z486
                 end
                 // Intel SDM vol. 2 REP: a fault in a REPE/REPNE CMPS/SCAS restores
                 // the EFLAGS of the instruction's start (Xe10 CPUSUITE tri_rep_flags).
-                else if (pm_wb_rollback_ptrs && rep_active && (ex_mar.opcode[7:4] == 4'hA) &&
-                         (ex_mar.opcode[2:1] == 2'b11)) begin
+                // ARPL sets ZF ahead of its store, whose fault restores it too.
+                else if (pm_wb_rollback_ptrs &&
+                         ((rep_active && (ex_mar.opcode[7:4] == 4'hA) &&
+                           (ex_mar.opcode[2:1] == 2'b11)) ||
+                          (ex_mar.opcode == 8'h63))) begin
                     EFLAGS   <= (eflags_arch & ~32'h0000_08D5) | ({20'd0, efl0} & 32'h0000_08D5);
                     fres_v_r <= 1'b0;
                 end
@@ -5139,6 +5165,20 @@ module z486
                         e_from_m_r     <= 1'b0;
                         e_leg_probed_r <= 1'b0;
                         ex_state       <= EX_IDLE;
+                        if (trap_armed && !inhibit_tf && !single_step) begin
+                            // TF: #DB after the ESC like after any instruction (i486 PRM 11.3.1.4)
+                            DR6            <= DR6 | 32'h0000_4000;
+                            dbg_dclr_r     <= 1'b1;
+                            pm_sexc_r      <= 1'b1;
+                            pm_evec_r      <= 8'd1;
+                            pm_eherr_r     <= 1'b0;
+                            pm_etrap_r     <= 1'b1;
+                            pm_wait_mode_r <= 2'd2;
+                            m_valid_r      <= 1'b0;
+                            m_first_cyc_r  <= 1'b0;
+                            load_ag_to_m   = 1'b0;
+                            ex_state       <= EX_PM_WAIT;
+                        end
                     end else if (x87_need_pre && x87_pre_fault) begin
                         start_fault0_task(x87_pre_vec, 1'b0);
                     end else if (x87_need_pre && x87_pre_irq_abort) begin

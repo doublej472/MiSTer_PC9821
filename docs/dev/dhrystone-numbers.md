@@ -6,7 +6,7 @@ may move a gate, but must report the new value with per-change attribution.
 | gate | command | exact value |
 |---|---|---|
 | CPU, idealised memory | `make -C src/z486/tests dhrystone JOBS=4` | **201346 cycles / 121837 instructions / CPI 1.653** |
-| CPU on the core's SDRAM controller | `python3 tools/testing/dhrystone_real.py` | **235211 cycles** |
+| CPU on the core's SDRAM controller | `python3 tools/testing/dhrystone_real.py` | **235346 cycles** |
 
 The first isolates the CPU: a memory or controller change does not move it. The second moves with both,
 so a controller change is judged by it.
@@ -67,32 +67,37 @@ instructions, with the core's two boot lines when it is vendored:
 | upstream `f150aef` (six-stage) alone | 201345 | 1.653 | - | - | - |
 | `f150aef` + series, fork `00bc9d6` | 201362 | 1.653 | 235229 | 1706047 | 1706067 |
 | the same series, fork `998bcb0` | 201345 | 1.653 | 235210 | 1706047 | 1706067 |
-| fork `f8331ef` and `514cf42` (the gate values) | **201346** | 1.653 | **235211** | **1706055** | **1706068** |
+| fork `f8331ef`, `514cf42`, `c6bfa23` and `cf1ada8` | 201346 | 1.653 | 235211 | 1706055 | 1706068 |
+| `cf1ada8`, refreshes three clocks earlier to keep 7812.5 ns | 201346 | 1.653 | 235346 | 1706055 | 1706063 |
+| fork `a1d05b8` and `8fd4d86` (the gate values) | **201346** | 1.653 | **235346** | **1706047** | **1706063** |
+
+The boot columns predate the VSYNC request at the end of the sync pulse, which moves both by the pulse:
+the gates are now 1722164 and 1722180.
 
 - The six-stage pipeline accounts for -14520 cycles.
 - The series up to `00bc9d6` costs 17. `998bcb0` takes them back: the prefetch-alias check no longer
   flushes fetched code on a false match.
-- The last row adds the I/O-ordering, map-refetch, REP single-step, snoop-read, expand-down and
+- The `f8331ef` row adds the I/O-ordering, map-refetch, REP single-step, snoop-read, expand-down and
   double-#SS fixes. A load now waits behind an IN or OUT.
+- `a1d05b8` takes 8 cycles off the boot: LGDT and LIDT reach their operand sooner. With those two
+  routines as before, the boot is 1706055 again.
 
 ## On the card, against a real Xe10
 
 `tools/hwprobe/speed` (`SPEED`) runs the gate's Dhrystone objects and a set of timing loops, the same
 binary on both machines; `speed_decode.py A B` gives the ratios. The machine is
-`docs/probes/KIT2-XE10-SPEED.TXT`. The core is `docs/probes/core/KIT2-CORE-SPEED.TXT`, at CPU Speed
-Full on the 90 MHz `base` profile. That core run has an earlier z486 and is due for a repeat
-(`todo/capture-pending/core-probe-runs.md`).
+`docs/probes/KIT2-XE10-SPEED.TXT`. The core is `docs/probes/core/SPEED-CORE-8b39fce8e-s1.TXT`, at CPU Speed
+Full and CPU IO port timing Xe10 on the 90 MHz `base` profile.
 
 | row | Xe10 | core | core speed / Xe10 |
 |---|---|---|---|
-| Dhrystone 2.1, 100000 iterations | 51,149 /s (29.1 DMIPS) | 69,227 /s (39.4 DMIPS) | 1.35x |
-| `dec ecx / jnz` loop | 50.0 ns | 55.6 ns | 0.90x |
-| 4 register ALU ops, net | 80.0 ns | 100.0 ns | 0.80x |
-| `in al,dx` at 0x02 / 0xA0, net | 802 / 651 ns | 133 / 144 ns | 6.0x / 4.5x |
-| `rep movsd` / `rep stosd`, RAM | 15.2 / 41.1 MB/s | 30.6 / 50.2 MB/s | 2.0x / 1.2x |
-| `rep lodsb`, RAM | 16.2 MB/s | 11.5 MB/s | 0.71x |
-| `rep stos` to the blue plane, byte / word / dword | 7.05 / 14.1 / 14.4 MB/s | 6.9 / 13.9 / 27.7 MB/s | equal / equal / 1.9x |
-| `rep stosw` to text VRAM | 14.1 MB/s | 16.4 MB/s | 1.16x |
+| Dhrystone 2.1, 100000 iterations | 51,149 /s (29.1 DMIPS) | 79,942 /s (45.5 DMIPS) | 1.56x |
+| `dec ecx / jnz` loop | 50.0 ns | 44.4 ns | 1.13x |
+| 4 register ALU ops, net | 80.0 ns | 55.6 ns | 1.44x |
+| `in al,dx` at 0x02 / 0xA0, net | 802 / 651 ns | 789 / 644 ns | equal |
+| `rep movsd` / `rep stosd`, RAM | 15.2 / 41.1 MB/s | 31.3 / 50.2 MB/s | 2.1x / 1.2x |
+| `rep lodsb`, RAM | 16.2 MB/s | 27.5 MB/s | 1.7x |
+| `rep stos` to the blue plane, byte / word / dword | 7.05 / 14.1 / 14.4 MB/s | 6.9 / 13.9 / 14.4 MB/s | equal |
+| `rep stosw` to text VRAM | 14.1 MB/s | 13.8 MB/s | equal |
 
-Register-only loops run 10-20 % slower on the core, because the machine's clock is higher. Code bound by
-memory or I/O mostly runs faster. Byte string loads from RAM are slower.
+Code bound by the CPU or RAM runs faster on the core. I/O and VRAM run at the machine's rate, within 2 %.

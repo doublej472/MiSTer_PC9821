@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compile the five INTEGRATED tiers (boot, portharness, userdisk, throttle, dma_snoop_throttle) and stop. No simulation, no disk, no pack.
+# Compile the seven INTEGRATED tiers (boot, portharness, userdisk, throttle, dma_snoop_throttle, vram_code, boot_snap) and stop. No simulation, no disk, no pack.
 #
 #   bash tests/pc9821/run_integrated_build.sh
 set -uo pipefail
@@ -24,7 +24,8 @@ build_tier() {
 }
 
 for pair in "boot run_boot.sh" "portharness run_portharness.sh" "userdisk run_userdisk.sh" \
-            "throttle run_throttle.sh" "dma_snoop_throttle run_dma_snoop_throttle.sh"; do
+            "throttle run_throttle.sh" "dma_snoop_throttle run_dma_snoop_throttle.sh" \
+            "vram_code run_vram_code.sh" "boot_snap run_boot_snap.sh"; do
   set -- $pair
   if [[ ! -f "tests/pc9821/$2" ]]; then
     echo "no such runner: tests/pc9821/$2" >&2
@@ -35,7 +36,7 @@ done
 
 echo
 if [[ ${#FAILED[@]} -gt 0 ]]; then
-  echo "INTEGRATED BUILD: FAIL (${#FAILED[@]} of 5 tiers did not elaborate: ${FAILED[*]})"
+  echo "INTEGRATED BUILD: FAIL (${#FAILED[@]} of 7 tiers did not elaborate: ${FAILED[*]})"
   exit 1
 fi
-echo "INTEGRATED BUILD: PASS (5 of 5 tiers elaborated: boot, portharness, userdisk, throttle, dma_snoop_throttle)"
+echo "INTEGRATED BUILD: PASS (7 of 7 tiers elaborated: boot, portharness, userdisk, throttle, dma_snoop_throttle, vram_code, boot_snap)"

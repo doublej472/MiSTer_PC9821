@@ -42,7 +42,7 @@ module tb_pc9821_sdram_wburst;
   wire        nWE, nRAS, nCAS, nCS, CKE;
 
   sdram #(
-      .FREQ(FREQ),
+      .SYS_CLOCK_HZ(FREQ),
       .FAST_GRADE(1'b1)
   ) dut (
       .clk(clk), .resetn(resetn), .nce(1'b0), .refresh_allowed(1'b1),

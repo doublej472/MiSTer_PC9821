@@ -70,6 +70,7 @@ module tb_pc9821_dmac_reset_mask;
       repeat (8) @(negedge clk);
       reset = 0;
       repeat (4) @(negedge clk);
+      reg_wr(5'd8, 8'h40);   // the BIOS's DMA command, active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`)
       d0 = dack_clks; m0 = mem_reqs;
 
       reg_wr(5'd11, 8'h08 | c[7:0]);

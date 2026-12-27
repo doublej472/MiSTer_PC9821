@@ -4,12 +4,12 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_8251:
-// The keyboard's uPD8251A is pinned against NP2kai io/serial.c + keystat.c, qemu-pc98 hw/input/pc98-kbd.c and the NEC uPD8251A datasheet, every check carrying its reference: status bits DSR/TXEMPTY/TXRDY forced (0x85) and SYNDET 0, RXRDY set by a delivery and cleared by the 0x41 read (including a read while RXRDY=0, which returns the last latch as both software references do), RxEN/RTS not gating reception, delivery winning a same-clk read without losing the new byte, TxEN gating the 0x41 command path, unknown commands answered 0xFC, 0x95/0x9C/0x96/0x9F answered as the references do, 0x99 answered FA FB and the 0x9D 0x60 LED query FA then the lock state with high nibble 0 as the Xe10 answers them (docs/probes/XAUTO2-XE10-KBDK.TXT), an unrecognized 0x9D LED parameter answered with NO second byte (NP2kai and QEMU both ignore it), 0x9C 0x70 inhibiting typematic repeat, the bit-3 keyboard reset flushing the receive side while KEEPING the held-key state so the held key's break still reaches the guest, and the FIFO's 16-entry overrun semantics. The known, recorded divergences (the 8251's mode-after-IR phase, the die's overwrite-old overrun, the 0x96 and 0x95 answers (one FC each on the Xe10; QEMU's 0x96 ID byte 0x85), and TxRDY/TXEMPTY forced) are printed as WAIVED lines with both values instead of being asserted.
+// The keyboard's uPD8251A is pinned against NP2kai io/serial.c + keystat.c, qemu-pc98 hw/input/pc98-kbd.c and the NEC uPD8251A datasheet, every check carrying its reference: status bits DSR/TXEMPTY/TXRDY set at rest (0x85) and SYNDET 0, RXRDY set by a delivery and cleared by the 0x41 read (including a read while RXRDY=0, which returns the last latch as both software references do), RxEN/RTS not gating reception, delivery winning a same-clk read without losing the new byte, TxEN gating the 0x41 command path, unknown commands answered 0xFC, 0x95/0x9C/0x96/0x9F answered as the references do, 0x99 answered FA FB and the 0x9D 0x60 LED query FA then the lock state with high nibble 0 as the Xe10 answers them (docs/probes/XAUTO2-XE10-KBDK.TXT), an unrecognized 0x9D LED parameter answered with NO second byte (NP2kai and QEMU both ignore it), 0x9C 0x70 inhibiting typematic repeat, the bit-3 keyboard reset flushing the receive side while KEEPING the held-key state so the held key's break still reaches the guest, and the FIFO's 16-entry overrun semantics. The known, recorded divergences (the 8251's mode-after-IR phase, the die's overwrite-old overrun, the 0x96 and 0x95 answers (one FC each on the Xe10; QEMU's 0x96 ID byte 0x85), and TXEMPTY returning with TxRDY) are printed as WAIVED lines with both values instead of being asserted.
 
 module tb_pc9821_8251;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -20,9 +20,9 @@ module tb_pc9821_8251;
   // ==== DUT ====
   localparam integer TICK = 4;
   pc9821_kbd #(
-      .REPEAT_DELAY(26'd400),
+      .SYS_CLOCK_HZ(50_000_000), .REPEAT_DELAY(26'd400),
       .REPEAT_INTERVAL(26'd100),
-      .XFER_TICK_CYCLES(26'(TICK))
+      .XFER_TICK_CYCLES(26'(TICK)), .TX_BUSY_CYCLES(16'd2)
   ) dut (
       .clk(clk),
       .rst_n(rst_n),
@@ -154,7 +154,7 @@ module tb_pc9821_8251;
     begin
       status_read(value);
       if ((value & 8'hC5) !== 8'h85) begin
-        $display("FAIL: %0s: status %02x, DSR/TXEMPTY/TXRDY must be 111 (NP2kai i43 |0x85; PROBE.TXT 0043=85)",
+        $display("FAIL: %0s: status %02x, DSR/TXEMPTY/TXRDY must be 111 at rest (PROBE.TXT 0043=85)",
                  who, value);
         errors = errors + 1;
       end
@@ -328,7 +328,7 @@ module tb_pc9821_8251;
     read_byte(8'hA0);
     read_byte(8'h80);
     expect_status85("status after a command burst");
-    $display("WAIVED: the die clears TXEMPTY when 0x41 is written and drives TXRDY from the transmitter (datasheet note 2, TxRDY status = DB Buffer Empty - CTS*TxE); NP2kai i43 and the machine's 0043=85 capture force both high, and the model follows them (a guest that polls TXEMPTY, e.g. the ITF's 0x4F98 helper, always proceeds).");
+    $display("WAIVED: TXEMPTY returns with TxRDY after a 0x41 write; on the die it waits for the frame to leave the shift register. The Xe10 captures time TxRDY only.");
 
     //    The die returns to AWAIT_MODE (datasheet: "a reset operation ... will
     //    cause the 8251A to interpret the next control write ... as a mode

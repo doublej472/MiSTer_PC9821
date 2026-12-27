@@ -1,10 +1,9 @@
-// PEGC packed 256-colour scanout: line fetch, ping-pong line buffer, byte select.
-// Packed byte base {page, GDC line base[14:0], 3'b000}: MAME pc9821.cpp:104-113; qemu pc98-vga.c:4426-4437.
-// Page bit: GDC2 SCROLL bit 14 (NP2kai `LOW16(vad << 1)`, vram/makegrex.c:204, :247) XOR the 0xA4 display page (MAME pc9821.cpp:98,112),
-// forced 0 while the FF2 dat-0x68 f/f is set (MAME pc9821.cpp:98). NP2kai drops the 0xA4 term (makegrex.c:294-295) and
-// bit 15 in its non-packed arm (LOW15); a real Xe10 shows full frames under DOOM's flip.
-// No 200-line interleave: qemu pc98-vga.c:4422-4438, MAME pc9821.cpp:100-123 copy packed rows directly.
-// Byte 0 is the group's leftmost dot: NP2kai vram/makegrex.c (vramex + vc*8 + 0..7).
+// PEGC packed 256-colour scanout: the line fetch, a ping-pong line buffer and the byte select. The address is {page,
+// GDC line base[14:0], 3'b000} (MAME pc9821.cpp:112 `((base_address << 1) + (rel_y) * (pitch << pitch_shift)`).
+// Page = GDC2 SCROLL bit 14 (NP2kai vram/makegrex.c:204, :247) XOR port 0xA4, forced 0 while FF2 0x68 is set (MAME
+// pc9821.cpp:97 `BIT(m_ex_video_ff[0x68 >> 1], 0) ? 0`). NP2kai drops the 0xA4 term (makegrex.c:294-295); a real
+// Xe10 shows full frames under DOOM's flip. Rows are copied directly in a 200-line mode too (MAME pc9821.cpp:100-123,
+// qemu pc98-vga.c:4422-4438).
 
 `default_nettype none
 
@@ -42,7 +41,8 @@ module pc9821_pegc_scan (
 
   localparam [8:0] LINE_WORDS = 9'd160;
   localparam [3:0] BURST_LEN  = 4'd10;
-  // The line wraps at the end of the 512 KiB store: NP2kai vram/makegrex.c grphput_all (`vc = LOW16(vc + 1)`); MAME pc9821.cpp:104-113 (`& 0xffff`).
+  localparam [6:0] LINE_RD_MAX = 7'd126;
+  // Wraps at 512 KiB (NP2kai vram/makegrex.c grphput_all; MAME pc9821.cpp:104-113).
 
   reg [31:0] lbuf [0:511];
 
@@ -157,6 +157,15 @@ module pc9821_pegc_scan (
     rd_d <= lbuf[rd_addr];
   end
   assign packed_idx = rd_d[dot_in_col[1:0]*8 +: 8];
+
+  // synthesis translate_off
+  always @(posedge clk) begin
+    if (line_rd_addr > LINE_RD_MAX)
+      $fatal(1, "pc9821_pegc_scan: line_rd_addr %0d outside LINE_RD_MAX", line_rd_addr);
+    if (mem_valid && ({1'b0, off_dw} + {13'd0, burst_len}) > 18'h20000)
+      $fatal(1, "pc9821_pegc_scan: burst at dword %0d len %0d crosses the 512 KiB store end", off_dw, burst_len);
+  end
+  // synthesis translate_on
   assign line_sel   = line_sel_r;
   assign line_ready = line_ready_r;
 

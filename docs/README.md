@@ -11,6 +11,7 @@ Start with [installing and starting](user/setup.md). Nothing here needs knowledg
 | [Installing and starting](user/setup.md) | what you need, the BIOS pack, the SD card, the first start |
 | [DOS and Windows 95](user/dos-windows.md) | setting up DOS, the recommended drivers, playing a CD title |
 | [Disk and CD images](user/images.md) | formats, converting images, blank disks, mounting at start |
+| [Formatting floppies](user/floppy-formatting.md) | user disks for games, DOS FORMAT, DISKCOPY, write protection |
 | [Menu options](user/options.md) | every setting, and the one for your screen |
 | [Keyboard, mouse and joypad](user/input.md) | the key table for both layouts |
 | [What the core provides](user/hardware.md) | graphics, sound boards, MIDI, storage |
@@ -38,6 +39,7 @@ Start with [CONTRIBUTING.md](CONTRIBUTING.md), then [`AGENTS.md`](../AGENTS.md) 
 | [Lanes](dev/lanes.md) | working in parallel worktrees |
 | [Releasing](dev/releasing.md) | the release checklist |
 | [Hardware probes](../tools/hwprobe/README.md) | measuring a real PC-9821 |
+| [Probe rows under Linux](dev/xe10-linux.md) | port and VRAM rows run on the reference Xe10 over SSH |
 
 ### How the core models the machine
 

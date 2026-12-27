@@ -85,7 +85,7 @@ module tb_pc9821_stripe_repro;
   reg  [7:0]  tram_dout = 0;
   reg  [7:0]  tram [0:16383];
 
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire       cg_win_rd;
   reg  [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;
@@ -141,6 +141,7 @@ module tb_pc9821_stripe_repro;
   // ==== DUT ====
   wire cg_win_byte_hold = 1'b0;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;
@@ -188,10 +189,10 @@ module tb_pc9821_stripe_repro;
   reg        mode2_16color = 1'b1;
 
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_memory_subsystem dut (.*);
+  pc9821_memory_subsystem #(.SYS_CLOCK_HZ(50_000_000)) dut (.*);
 
   sdram_sync_bridge #(
-      .FREQ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)
+      .SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0)
   ) bridge (
       .clk(clk), .resetn(~reset),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),

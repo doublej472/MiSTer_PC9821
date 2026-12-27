@@ -1,0 +1,193 @@
+XE10T v1 sha=e9fab54ca4462873 crc=A83560C9 imgcrc=A83560C9 size=14596 build=gas-xe10s args= /EGCF /O EGCF1.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0032 cr0=00000032 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00000004 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=9D72
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6146 pit=49160
+P CAL PITWIN i=1 art=6144 pit=49159
+P CAL PITWIN i=2 art=6144 pit=49157
+P CAL PITWIN i=3 art=6145 pit=49158
+P CAL PITWIN i=4 art=6146 pit=49162
+P CAL PITWIN i=5 art=6145 pit=49160
+P CAL PITWIN i=6 art=6144 pit=49154
+P CAL PITWIN i=7 art=6144 pit=49158
+P CAL PITEDGE edges=19 art=155646 vmax=65534 vmin=0
+P CAL VSYNC edges=60 art=326701 pit=2569549 tsc=-
+I CAL pit_mod=65536 ratio_x1000=8000 vsync_x10=54450 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=C7F6
+BEGIN:EGCF
+STATE EGCF state=A q04=00 q07=00 q08=00
+ROW EGCF R8_04A0A port=04A0
+R EGCF R8_04A0A unit=io n=1024 nop=0 rep=5 art=1918/1932/1951 pit=15332/15439/15599 ctl_art=5/6/7 ctl_pit=30/32/37 shell=4BCB bshell=4BCB if1=1937
+ROW EGCF R8_04A2A port=04A2
+R EGCF R8_04A2A unit=io n=1024 nop=0 rep=5 art=2034/2145/2179 pit=16254/17138/17409 ctl_art=6/6/7 ctl_pit=30/30/38 shell=4BCB bshell=4BCB if1=2179
+ROW EGCF R8_04A4A port=04A4
+R EGCF R8_04A4A unit=io n=1024 nop=0 rep=5 art=1884/1892/1896 pit=15055/15121/15147 ctl_art=6/6/8 ctl_pit=30/30/40 shell=4BCB bshell=4BCB if1=1898
+ROW EGCF R8_04A6A port=04A6
+R EGCF R8_04A6A unit=io n=1024 nop=0 rep=5 art=2012/2029/2037 pit=16076/16211/16282 ctl_art=5/6/8 ctl_pit=30/30/40 shell=4BCB bshell=4BCB if1=2009
+ROW EGCF R8_04A8A port=04A8
+R EGCF R8_04A8A unit=io n=1024 nop=0 rep=5 art=1878/1879/1879 pit=15011/15012/15015 ctl_art=5/7/8 ctl_pit=30/30/41 shell=4BCB bshell=4BCB if1=1902
+ROW EGCF R8_04AAA port=04AA
+R EGCF R8_04AAA unit=io n=1024 nop=0 rep=5 art=1890/1895/1904 pit=15102/15146/15212 ctl_art=6/7/7 ctl_pit=32/33/39 shell=4BCB bshell=4BCB if1=2039
+ROW EGCF R8_04ACA port=04AC
+R EGCF R8_04ACA unit=io n=1024 nop=0 rep=5 art=1878/1879/1879 pit=15012/15013/15015 ctl_art=5/7/8 ctl_pit=30/32/40 shell=4BCB bshell=4BCB if1=1878
+ROW EGCF R8_04AEA port=04AE
+R EGCF R8_04AEA unit=io n=1024 nop=0 rep=5 art=2059/2063/2091 pit=16462/16489/16712 ctl_art=6/6/8 ctl_pit=30/32/40 shell=4BCB bshell=4BCB if1=2062
+ROW EGCF W8_005FA port=005F
+R EGCF W8_005FA unit=io n=1024 nop=0 rep=5 art=550/551/551 pit=4387/4387/4390 ctl_art=5/6/8 ctl_pit=28/30/39 shell=4BCB bshell=4BCB if1=550
+STATE EGCF state=B q04=00 q07=00 q08=00
+ROW EGCF R8_04A0B port=04A0
+R EGCF R8_04A0B unit=io n=1024 nop=0 rep=5 art=1939/1958/1960 pit=15490/15643/15662 ctl_art=6/6/8 ctl_pit=31/31/38 shell=4BCB bshell=4BCB if1=1941
+ROW EGCF R8_04A2B port=04A2
+R EGCF R8_04A2B unit=io n=1024 nop=0 rep=5 art=2046/2173/2192 pit=16351/17360/17518 ctl_art=5/6/8 ctl_pit=30/30/43 shell=4BCB bshell=4BCB if1=2177
+ROW EGCF R8_04A4B port=04A4
+R EGCF R8_04A4B unit=io n=1024 nop=0 rep=5 art=1889/1893/1907 pit=15100/15125/15241 ctl_art=6/6/7 ctl_pit=30/31/37 shell=4BCB bshell=4BCB if1=1909
+ROW EGCF R8_04A6B port=04A6
+R EGCF R8_04A6B unit=io n=1024 nop=0 rep=5 art=1995/2035/2067 pit=15943/16256/16523 ctl_art=6/6/8 ctl_pit=30/33/41 shell=4BCB bshell=4BCB if1=2015
+ROW EGCF R8_04A8B port=04A8
+R EGCF R8_04A8B unit=io n=1024 nop=0 rep=5 art=1878/1878/1882 pit=15010/15013/15040 ctl_art=6/6/6 ctl_pit=30/30/38 shell=4BCB bshell=4BCB if1=1879
+ROW EGCF R8_04AAB port=04AA
+R EGCF R8_04AAB unit=io n=1024 nop=0 rep=5 art=2082/2086/2108 pit=16641/16663/16844 ctl_art=6/6/7 ctl_pit=30/33/39 shell=4BCB bshell=4BCB if1=2074
+ROW EGCF R8_04ACB port=04AC
+R EGCF R8_04ACB unit=io n=1024 nop=0 rep=5 art=1878/1879/1879 pit=15010/15013/15015 ctl_art=6/6/8 ctl_pit=30/31/41 shell=4BCB bshell=4BCB if1=1878
+ROW EGCF R8_04AEB port=04AE
+R EGCF R8_04AEB unit=io n=1024 nop=0 rep=5 art=2068/2076/2092 pit=16535/16593/16714 ctl_art=6/6/6 ctl_pit=30/31/38 shell=4BCB bshell=4BCB if1=2110
+ROW EGCF W8_005FB port=005F
+R EGCF W8_005FB unit=io n=1024 nop=0 rep=5 art=550/551/551 pit=4386/4387/4390 ctl_art=5/6/7 ctl_pit=27/28/37 shell=4BCB bshell=4BCB if1=551
+STATE EGCF state=C q04=00 q07=00 q08=00
+ROW EGCF R8_04A0C port=04A0
+R EGCF R8_04A0C unit=io n=1024 nop=0 rep=5 art=1935/1961/1975 pit=15466/15663/15783 ctl_art=6/7/8 ctl_pit=30/30/40 shell=4BCB bshell=4BCB if1=1961
+ROW EGCF R8_04A2C port=04A2
+R EGCF R8_04A2C unit=io n=1024 nop=0 rep=5 art=2069/2176/2190 pit=16531/17388/17500 ctl_art=6/6/8 ctl_pit=30/32/40 shell=4BCB bshell=4BCB if1=2210
+ROW EGCF R8_04A4C port=04A4
+R EGCF R8_04A4C unit=io n=1024 nop=0 rep=5 art=1887/1898/1917 pit=15084/15171/15323 ctl_art=6/6/8 ctl_pit=30/31/40 shell=4BCB bshell=4BCB if1=1898
+ROW EGCF R8_04A6C port=04A6
+R EGCF R8_04A6C unit=io n=1024 nop=0 rep=5 art=2040/2048/2051 pit=16300/16369/16391 ctl_art=6/7/8 ctl_pit=30/33/38 shell=4BCB bshell=4BCB if1=2048
+ROW EGCF R8_04A8C port=04A8
+R EGCF R8_04A8C unit=io n=1024 nop=0 rep=5 art=1878/1879/1881 pit=15011/15013/15032 ctl_art=5/6/7 ctl_pit=30/33/38 shell=4BCB bshell=4BCB if1=1879
+ROW EGCF R8_04AAC port=04AA
+R EGCF R8_04AAC unit=io n=1024 nop=0 rep=5 art=2097/2106/2113 pit=16757/16824/16892 ctl_art=6/7/7 ctl_pit=30/32/41 shell=4BCB bshell=4BCB if1=2091
+ROW EGCF R8_04ACC port=04AC
+R EGCF R8_04ACC unit=io n=1024 nop=0 rep=5 art=1878/1879/1880 pit=15010/15013/15018 ctl_art=5/5/7 ctl_pit=30/31/38 shell=4BCB bshell=4BCB if1=1878
+ROW EGCF R8_04AEC port=04AE
+R EGCF R8_04AEC unit=io n=1024 nop=0 rep=5 art=2071/2083/2111 pit=16551/16643/16866 ctl_art=6/6/7 ctl_pit=30/30/38 shell=4BCB bshell=4BCB if1=2066
+ROW EGCF W8_005FC port=005F
+R EGCF W8_005FC unit=io n=1024 nop=0 rep=5 art=550/551/551 pit=4387/4387/4390 ctl_art=5/5/7 ctl_pit=28/28/37 shell=4BCB bshell=4BCB if1=551
+STATE EGCF state=D q04=00 q07=00 q08=01
+ROW EGCF R8_04A0D port=04A0
+R EGCF R8_04A0D unit=io n=1024 nop=0 rep=5 art=1947/1953/1983 pit=15556/15604/15846 ctl_art=5/6/7 ctl_pit=30/32/38 shell=4BCB bshell=4BCB if1=1977
+ROW EGCF R8_04A2D port=04A2
+R EGCF R8_04A2D unit=io n=1024 nop=0 rep=5 art=2152/2181/2185 pit=17207/17429/17457 ctl_art=6/6/7 ctl_pit=30/33/38 shell=4BCB bshell=4BCB if1=2187
+ROW EGCF R8_04A4D port=04A4
+R EGCF R8_04A4D unit=io n=1024 nop=0 rep=5 art=1887/1907/1910 pit=15083/15237/15259 ctl_art=6/7/7 ctl_pit=30/32/41 shell=4BCB bshell=4BCB if1=1905
+ROW EGCF R8_04A6D port=04A6
+R EGCF R8_04A6D unit=io n=1024 nop=0 rep=5 art=2021/2049/2057 pit=16147/16370/16434 ctl_art=5/6/8 ctl_pit=30/30/39 shell=4BCB bshell=4BCB if1=2032
+ROW EGCF R8_04A8D port=04A8
+R EGCF R8_04A8D unit=io n=1024 nop=0 rep=5 art=1878/1878/1879 pit=15011/15013/15018 ctl_art=5/6/7 ctl_pit=30/31/41 shell=4BCB bshell=4BCB if1=1905
+ROW EGCF R8_04AAD port=04AA
+R EGCF R8_04AAD unit=io n=1024 nop=0 rep=5 art=2105/2114/2136 pit=16821/16894/17069 ctl_art=6/6/7 ctl_pit=30/30/37 shell=4BCB bshell=4BCB if1=2133
+ROW EGCF R8_04ACD port=04AC
+R EGCF R8_04ACD unit=io n=1024 nop=0 rep=5 art=1878/1879/1881 pit=15011/15013/15035 ctl_art=6/6/8 ctl_pit=30/31/41 shell=4BCB bshell=4BCB if1=1879
+ROW EGCF R8_04AED port=04AE
+R EGCF R8_04AED unit=io n=1024 nop=0 rep=5 art=2074/2088/2116 pit=16572/16686/16910 ctl_art=5/6/7 ctl_pit=30/31/38 shell=4BCB bshell=4BCB if1=2071
+ROW EGCF W8_005FD port=005F
+R EGCF W8_005FD unit=io n=1024 nop=0 rep=5 art=550/551/551 pit=4387/4389/4390 ctl_art=6/6/7 ctl_pit=28/28/40 shell=4BCB bshell=4BCB if1=551
+STATE EGCF state=E q04=00 q07=01 q08=01
+ROW EGCF R8_04A0E port=04A0
+R EGCF R8_04A0E unit=io n=1024 nop=0 rep=5 art=1887/1970/1977 pit=15079/15737/15802 ctl_art=6/6/8 ctl_pit=30/30/41 shell=4BCB bshell=4BCB if1=1973
+ROW EGCF R8_04A2E port=04A2
+R EGCF R8_04A2E unit=io n=1024 nop=0 rep=5 art=2026/2201/2203 pit=16195/17587/17614 ctl_art=6/7/7 ctl_pit=30/33/42 shell=4BCB bshell=4BCB if1=2179
+ROW EGCF R8_04A4E port=04A4
+R EGCF R8_04A4E unit=io n=1024 nop=0 rep=5 art=1890/1896/1904 pit=15104/15154/15214 ctl_art=5/6/7 ctl_pit=30/30/42 shell=4BCB bshell=4BCB if1=1927
+ROW EGCF R8_04A6E port=04A6
+R EGCF R8_04A6E unit=io n=1024 nop=0 rep=5 art=2006/2032/2062 pit=16036/16238/16482 ctl_art=5/7/8 ctl_pit=31/31/40 shell=4BCB bshell=4BCB if1=2043
+ROW EGCF R8_04A8E port=04A8
+R EGCF R8_04A8E unit=io n=1024 nop=0 rep=5 art=1879/1881/1883 pit=15014/15036/15041 ctl_art=5/6/7 ctl_pit=30/31/38 shell=4BCB bshell=4BCB if1=1879
+ROW EGCF R8_04AAE port=04AA
+R EGCF R8_04AAE unit=io n=1024 nop=0 rep=5 art=2099/2124/2131 pit=16774/16979/17028 ctl_art=5/6/8 ctl_pit=30/31/39 shell=4BCB bshell=4BCB if1=2114
+ROW EGCF R8_04ACE port=04AC
+R EGCF R8_04ACE unit=io n=1024 nop=0 rep=5 art=1878/1878/1880 pit=15011/15013/15019 ctl_art=5/7/7 ctl_pit=30/32/40 shell=4BCB bshell=4BCB if1=1879
+ROW EGCF R8_04AEE port=04AE
+R EGCF R8_04AEE unit=io n=1024 nop=0 rep=5 art=2085/2114/2119 pit=16662/16890/16932 ctl_art=6/6/7 ctl_pit=30/31/41 shell=4BCB bshell=4BCB if1=2096
+ROW EGCF W8_005FE port=005F
+R EGCF W8_005FE unit=io n=1024 nop=0 rep=5 art=550/550/551 pit=4386/4387/4390 ctl_art=5/6/8 ctl_pit=27/30/38 shell=4BCB bshell=4BCB if1=554
+STATE EGCF state=F q04=00 q07=01 q08=00
+ROW EGCF R8_04A0F port=04A0
+R EGCF R8_04A0F unit=io n=1024 nop=0 rep=5 art=1966/1980/1992 pit=15712/15822/15915 ctl_art=5/7/8 ctl_pit=30/32/38 shell=4BCB bshell=4BCB if1=1977
+ROW EGCF R8_04A2F port=04A2
+R EGCF R8_04A2F unit=io n=1024 nop=0 rep=5 art=2152/2185/2215 pit=17204/17456/17702 ctl_art=5/6/8 ctl_pit=30/31/39 shell=4BCB bshell=4BCB if1=2221
+ROW EGCF R8_04A4F port=04A4
+R EGCF R8_04A4F unit=io n=1024 nop=0 rep=5 art=1879/1895/1905 pit=15016/15143/15217 ctl_art=6/6/8 ctl_pit=30/32/38 shell=4BCB bshell=4BCB if1=1907
+ROW EGCF R8_04A6F port=04A6
+R EGCF R8_04A6F unit=io n=1024 nop=0 rep=5 art=1901/2042/2063 pit=15196/16325/16482 ctl_art=6/6/8 ctl_pit=30/31/40 shell=4BCB bshell=4BCB if1=2045
+ROW EGCF R8_04A8F port=04A8
+R EGCF R8_04A8F unit=io n=1024 nop=0 rep=5 art=1878/1879/1883 pit=15011/15012/15041 ctl_art=6/6/7 ctl_pit=30/31/38 shell=4BCB bshell=4BCB if1=1884
+ROW EGCF R8_04AAF port=04AA
+R EGCF R8_04AAF unit=io n=1024 nop=0 rep=5 art=2104/2111/2137 pit=16822/16868/17071 ctl_art=6/6/7 ctl_pit=30/31/38 shell=4BCB bshell=4BCB if1=2146
+ROW EGCF R8_04ACF port=04AC
+R EGCF R8_04ACF unit=io n=1024 nop=0 rep=5 art=1878/1879/1880 pit=15010/15011/15017 ctl_art=6/6/7 ctl_pit=30/33/38 shell=4BCB bshell=4BCB if1=1879
+ROW EGCF R8_04AEF port=04AE
+R EGCF R8_04AEF unit=io n=1024 nop=0 rep=5 art=1894/1898/1915 pit=15126/15169/15301 ctl_art=5/6/7 ctl_pit=30/32/40 shell=4BCB bshell=4BCB if1=1892
+ROW EGCF W8_005FF port=005F
+R EGCF W8_005FF unit=io n=1024 nop=0 rep=5 art=550/551/551 pit=4387/4387/4391 ctl_art=5/6/6 ctl_pit=28/30/37 shell=4BCB bshell=4BCB if1=550
+STATE EGCF state=G q04=00 q07=00 q08=00
+ROW EGCF R8_04A0G port=04A0
+R EGCF R8_04A0G unit=io n=1024 nop=0 rep=5 art=1955/1967/2003 pit=15625/15716/16004 ctl_art=5/6/8 ctl_pit=30/30/42 shell=4BCB bshell=4BCB if1=1988
+ROW EGCF R8_04A2G port=04A2
+R EGCF R8_04A2G unit=io n=1024 nop=0 rep=5 art=2117/2182/2217 pit=16919/17433/17725 ctl_art=6/7/7 ctl_pit=31/31/40 shell=4BCB bshell=4BCB if1=2200
+ROW EGCF R8_04A4G port=04A4
+R EGCF R8_04A4G unit=io n=1024 nop=0 rep=5 art=1887/1895/1904 pit=15082/15149/15216 ctl_art=5/7/7 ctl_pit=30/32/38 shell=4BCB bshell=4BCB if1=1890
+ROW EGCF R8_04A6G port=04A6
+R EGCF R8_04A6G unit=io n=1024 nop=0 rep=5 art=2021/2050/2071 pit=16149/16387/16551 ctl_art=5/7/7 ctl_pit=30/33/38 shell=4BCB bshell=4BCB if1=2040
+ROW EGCF R8_04A8G port=04A8
+R EGCF R8_04A8G unit=io n=1024 nop=0 rep=5 art=1878/1878/1882 pit=15010/15013/15037 ctl_art=5/6/7 ctl_pit=30/30/41 shell=4BCB bshell=4BCB if1=1879
+ROW EGCF R8_04AAG port=04AA
+R EGCF R8_04AAG unit=io n=1024 nop=0 rep=5 art=2097/2120/2137 pit=16760/16937/17071 ctl_art=5/7/8 ctl_pit=30/32/41 shell=4BCB bshell=4BCB if1=2138
+ROW EGCF R8_04ACG port=04AC
+R EGCF R8_04ACG unit=io n=1024 nop=0 rep=5 art=1878/1879/1879 pit=15011/15012/15016 ctl_art=6/7/7 ctl_pit=30/31/42 shell=4BCB bshell=4BCB if1=1883
+ROW EGCF R8_04AEG port=04AE
+R EGCF R8_04AEG unit=io n=1024 nop=0 rep=5 art=1901/2110/2136 pit=15193/16867/17070 ctl_art=5/6/8 ctl_pit=30/30/40 shell=4BCB bshell=4BCB if1=2133
+ROW EGCF W8_005FG port=005F
+R EGCF W8_005FG unit=io n=1024 nop=0 rep=5 art=550/551/551 pit=4387/4387/4391 ctl_art=5/6/7 ctl_pit=27/28/37 shell=4BCB bshell=4BCB if1=550
+ROW EGCF KOOB_3
+R EGCF KOOB_3 unit=io n=1024 nop=0 rep=5 art=224/224/225 pit=1772/1774/1779 ctl_art=5/6/7 ctl_pit=28/28/37 shell=0FDE bshell=0FDE if1=223
+ROW EGCF KCGSEL
+R EGCF KCGSEL unit=sel n=1024 nop=0 rep=5 art=223/224/225 pit=1772/1774/1781 ctl_art=6/6/6 ctl_pit=28/28/35 shell=23CD bshell=23CD if1=223
+ROW EGCF W32_0000G port=0000
+R EGCF W32_0000G unit=io n=1024 nop=0 rep=5 art=473/473/473 pit=3766/3768/3772 ctl_art=6/6/6 ctl_pit=27/28/38 shell=9D83 bshell=9D83 if1=473
+ROW EGCF W32_005CG port=005C
+R EGCF W32_005CG unit=io n=1024 nop=0 rep=5 art=473/473/474 pit=3766/3767/3770 ctl_art=5/6/8 ctl_pit=28/28/39 shell=9D83 bshell=9D83 if1=478
+RESTORE EGCF EGC_REGS was=- now=F0 kind=default OK
+RESTORE EGCF EGC_GRCG_PAGE_OFF was=- now=00 kind=default OK
+RESTORE EGCF P6A_ANALOGUE was=- now=00 kind=default OK
+RESTORE EGCF PA1 was=2F now=2F kind=readback OK
+RESTORE EGCF PA3 was=57 now=57 kind=readback OK
+RESTORE EGCF PA4_PAGE was=- now=00 kind=default OK
+RESTORE EGCF IMR_M was=7D now=7D kind=readback OK
+END:EGCF rows=67 sum=CEF3
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=20BE
+XE10T DONE sections=4 sum=5C3FDD01

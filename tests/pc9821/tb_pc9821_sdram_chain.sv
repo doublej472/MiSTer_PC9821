@@ -33,7 +33,7 @@ module tb_pc9821_sdram_chain_rig #(
   wire [31:0] do0, do1, do3;
   wire busy;
   wire [15:0] dq; wire [12:0] sa; wire [1:0] sba, sdqm; wire nwe, nras, ncas, ncs, cke;
-  split_sdram_backend #(.FREQ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be_i (
+  split_sdram_backend #(.SYS_CLOCK_HZ(FREQ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be_i (
     .clk(clk), .reset(reset), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(busy),
     .mem0_valid(v0), .mem0_ready(r0), .mem0_write(w0), .mem0_addr(a0), .mem0_din(d0), .mem0_din_hi(h0),
     .mem0_gath(1'b0), .mem0_gath_extra(441'd0), .mem0_dout(do0), .mem0_resp_valid(rs0), .mem0_be(be0), .mem0_burstcount(bc0),

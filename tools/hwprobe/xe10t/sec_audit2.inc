@@ -1,10 +1,10 @@
 /* sec_audit2.inc - /AUDIT2 (opt-in, XE10U.COM only): what XE10T /AUDIT left open
- * (todo/capture-pending/irq15-line-masked.md and todo/reverification/word-io-byte-ports.md). Raw
+ * (closed items irq15-line-masked and word-io-byte-ports). Raw
  * values; xe10t_decode.py classifies them. Every row behind a flushed ROW line. Uses /AUDIT's
  * helpers (sec_audit.inc: au_x, au_mktag, au_mark, au_words_l, the au_* counters), so XE10U carries
  * both sections.
  *
- * 1. CALIRR (todo/capture-pending/irq15-line-masked.md): the calendar's interval request line,
+ * 1. CALIRR (closed item irq15-line-masked): the calendar's interval request line,
  *    IRQ15, as the slave PIC's IRR bit 7 sees it with IR7 MASKED (slave IMR bit 7 set) and IF=0,
  *    sampled for 100 ms (AU_SAMP), as /AUDIT's IRQ0WD rows sample IRQ0. For 0x128 as found (cfg=FF)
  *    and 0x128 <- 81 (32 Hz), 80 (64 Hz), 83 (16 Hz) (the rates /AUDIT's CAL rows measured on the
@@ -22,7 +22,7 @@
  *    CALW (after each cfg's N and R rows): the width. The same masked IRR bit, mode N, sampled
  *    131072 times by a loop with no call between samples, the ARTIC read around the loop:
  *    each low run's length in samples, x art / samples = its width.
- * 2. Word OUT (todo/reverification/word-io-byte-ports.md (a)); each under cli, everything written
+ * 2. Word OUT (closed item word-io-byte-ports (a)); each under cli, everything written
  *    put back at once: WO0009 (NP2kai word_term: the write is dropped): DMA channel 2 masked (0x15
  *      <- 06), its address loaded with C33C, the flip-flop cleared, the slave IMR (0x0A) read (i0),
  *      then `out 09h,ax` with AX = FF5A; the slave IMR read (i1: FF = the high byte reached 0x0A),
@@ -34,11 +34,11 @@
  *    WO006C (NP2kai minus_term: the low byte only): 0x6C and 0x6D read (b0 b1), `out 6Ch,ax`
  *      with AL = 70 and AH = the 0x6D byte just read, 0x6C/0x6D read again (a0 a1); 0x6C <-
  *      b0. On the Xe10 0x6C latches bits 7-4 (docs/probes/KIT1-XE10-CFGWR.TXT `w70->70`).
- * 3. Word IN shapes (todo/reverification/word-io-byte-ports.md (b), (d)): /AUDIT's W rows (b0 b1 w1
+ * 3. Word IN shapes (closed item word-io-byte-ports (b), (d)): /AUDIT's W rows (b0 b1 w1
  *    w2 d b2) for the ports its capture did not take: 0x24 0x26 0x34 0x36 0x44 0x46 0x72 0x74 0x76
  *    0xA2 0x75 0x79 0xAF, and above 0x3FF (NP2kai terminates only `!(port & 0x0c00)`): 0x0C24 and
  *    0x0422.
- * 4. T<port> (todo/reverification/word-io-byte-ports.md (c)): 1024 `in al,dx` (b) against 1024
+ * 4. T<port> (closed item word-io-byte-ports (c)): 1024 `in al,dx` (b) against 1024
  *    `in ax,dx` (w), PIT counts, best of 3, under cli, at 0x7C, 0x20, 0x22, 0x0A and 0x60. The rows
  *    do not answer whether a word IN fetches P + 1: 0x0A is "split" only in NP2kai's port table,
  *    and the Xe10 reads w = b at every port, the 0x0A control included

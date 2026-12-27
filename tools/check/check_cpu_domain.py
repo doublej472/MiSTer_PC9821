@@ -108,7 +108,7 @@ def split_top(s: str) -> list[str]:
 def instances(text: str):
     out = []
     pos = 0
-    head = re.compile(r"(?m)^([A-Za-z_]\w*)\b[ \t]*(#)?")
+    head = re.compile(r"(?m)^  ([A-Za-z_]\w*)\b[ \t]*(#)?")
     while True:
         m = head.search(text, pos)
         if not m:
@@ -349,9 +349,9 @@ def selftest() -> int:
              raw_sys.replace(".dma_mem_ready(dma_mem_ack),", ".dma_mem_ready(dma_mem_ready),"),
              True, "is the ungated accept")
     run_case("extra-domain-instance",
-             raw_sys.replace("pc9821_kbd #(.SYS_CLOCK_HZ(SYS_FREQ)) keyboard (",
+             raw_sys.replace("pc9821_kbd #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) keyboard (",
                              "pc9821_watchdog rogue (.clk(cpu_clk), .reset(reset));\n"
-                             "pc9821_kbd #(.SYS_CLOCK_HZ(SYS_FREQ)) keyboard ("),
+                             "pc9821_kbd #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) keyboard ("),
              True, "runs in the gated CPU clock domain")
     run_case("nmi-driven",
              raw_sys.replace(".intr(z_intr), .nmi(1'b0), .inta(zc_inta),",

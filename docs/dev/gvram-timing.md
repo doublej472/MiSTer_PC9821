@@ -11,7 +11,7 @@ in `docs/probes/`.
 
 ## Fast timing: the three periods (GVRAM_PERIODS)
 
-With OSD I/O timing = Fast the core charges three floors:
+With OSD CPU IO port timing = Fast the core charges three floors:
 
 | constant | access | ns | source |
 |---|---|---|---|
@@ -20,8 +20,9 @@ With OSD I/O timing = Fast the core charges three floors:
 | `GVRAM_GR_HOLD` | GRCG RMW store | 104 | `GFX2.TXT` (4614 - 2952) / 16 = 103.9, net of control |
 
 **The read is derived, not measured.** GFX2's read-plus-write loops average 310.2 ns per access, and
-2 x 310.2 - 142 = 478.4. The store in those loops may be partly hidden
-(`todo/video/xe10-table-packed.md`).
+2 x 310.2 - 142 = 478.4. The store in those loops may be partly hidden, so 478 ns is a lower figure than
+the measured plain read: 623.9 ns net off a graphics line and 697.0 on one
+(`docs/probes/XE10X-XE10-RDLAT1.TXT`, GRW).
 
 **The GRCG figure is a floor under the machine's period.** XE10T times the same back-to-back store
 gross at 255.6 ns (`docs/probes/XE10T-XE10.TXT:123`). The Xe10 timing below charges that kind of row.
@@ -45,7 +46,7 @@ EGC-specific period (`docs/dev/trade-candidates.md` T101).
 
 ## Xe10 timing: the class table
 
-With OSD I/O timing = Xe10 every CPU access is priced from a generated table. The source is
+With OSD CPU IO port timing = Xe10 every CPU access is priced from a generated table. The source is
 `tools/gen/xe10_classes.csv`, where every row cites its capture. `tools/check/check_xe10_table.py`
 re-derives it and `pc9821_xe10_timing_pkg` holds it.
 
@@ -72,6 +73,9 @@ or two), the raster phase and the display mode.
 Two columns are not measured and the CSV marks them: 31 kHz with 256 colours carries the 31 kHz rows,
 and the 31 kHz two-word columns carry the 24 kHz rows.
 
+The packed-pixel (PEGC) rows were all measured with the 256-colour display on, those in the 24 kHz and
+31 kHz columns included.
+
 **Two GVRAM words.** A 16-bit word at dword offset 1 costs what the dword costs (`XE10V` `/MISAL`,
 `XE10W` `/MISAL2`). A word at offset 3 crosses a dword boundary, is two CPU accesses and costs two
 words: `docs/probes/XE10V-XE10-MISAL1.TXT:47` `RMW_W3_O ... pit=1286/1301/1310`, 517.0 ns.
@@ -86,3 +90,13 @@ question is `todo/video/gvram-store-period.md`.
 It is a measurement of this core, not of the machine: an unpaced read costs 14 clk_sys at 90 MHz, of
 which 6 are the port's (`docs/probes/core/XE10X-CORE-h6-85942c3c-s3-FAST-RDLAT1.TXT:34`
 `GRW_24O ... nop=64`).
+
+## Line reads: code fetched from the planes
+
+The CPU caches no code from the VGA window, `E0000-E7FFF` or the PEGC linear window (trade T59), so it reads a 16-byte line on each fetch
+there. The arbiter serves the line plainly, whatever the GRCG and EGC modes, and charges it one period at
+its first byte: `GVRAM_LINE_HOLD`, four plain reads, with Fast timing; `XE10_CODE_LINE_NS` = 2910 ns with
+Xe10. That is the K7 run, 33 lines, from A800 net of the same run from RAM:
+`docs/probes/XAUTO2-XE10-IOK.TXT:165` `K7_RAM trials=5 art=5/5/8 pit=24/25/47` and `docs/probes/XAUTO2-XE10-IOK.TXT:167`
+`K7_A8 trials=5 art=34/35/36 pit=260/263/275`, (260 - 24) / 2.4576 / 33 us. `run_vram_code.sh` checks
+that K7 and K7L from A800:0000 take no longer than on the Xe10.

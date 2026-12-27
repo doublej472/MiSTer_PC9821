@@ -4,7 +4,6 @@
 // The PC-9821 serial port is NOT modelled, and at the RS-232C register addresses the real Xe10's port sweep captured the core answers what the machine answers: docs/probes/PORTS.TXT (transcribed in tb_pc9821_ports_sweep.sv) reads 0x30 = 0xFF, 0x32 = 0x45, 0x130 = 0xFF, 0x132 = 0xFF and 0x134 = 0x0F, and this core returns those bytes (0x30 and the FIFO ports are neither device ports nor system ports, so the I/O bus never strobes a device and the open bus 0xFF reaches the CPU; 0x32 and 0x134 read fixed system straps), with 0x136/0x138/0x13A, which the capture does not cover, reading open bus 0xFF too. NP2kai io/serial.c's 8251 answers its own reset register state instead (0x30 = 0xFF data register, 0x32 = 0x85 status) and the FIFO registers their reset values (0x132 = 0x83, 0x134 = 0xF0, 0x136 = 0x41, 0x138 = 0x00, 0x13A = 0x00): a recorded divergence, every case printed by value as a WAIVED line, because the capture outranks the software reference (the machine may have run the sweep with its port disabled, so NP2kai's values stay on record for whenever the port is implemented). It is a GAP, not a correctness bug -- pc9821_system.sv's PIT channel-2 comment already says "no serial port is modelled" and leaves the PIT channel-2 baud clock unconnected.
 
 module tb_pc9821_serial;
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -14,7 +13,7 @@ module tb_pc9821_serial;
   wire [1:0]  beep_vol;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg [31:0] cpu_addr = 0, cpu_din = 0;
   reg [3:0] cpu_be = 0;
@@ -84,6 +83,11 @@ module tb_pc9821_serial;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -111,7 +115,7 @@ module tb_pc9821_serial;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   // ==== CHECKS ====

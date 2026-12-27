@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// A user-CG window store (the window responder's one-cycle byte_we, as a DMA write into 0xA4000-0xA4FFF raises it) that lands in the same clk_sys as an OUT 0xA9 store to the same writable gaiji code is not lost: both bytes reach the user-CG RAM, because the window and port 0xA9 write the same pattern store as separate bus cycles (NP2kai cgwindow writes and cgrom_oa9, io/cgrom.c, both store into the one font[] the other reads; qemu-pc98 pc98-vga.c cgwindow_pattern_write and the 0xA9 handler likewise). Code 0x2056 (writable), the window byte at row 3 of the high page gets 0x5A while OUT 0xA9 writes 0xC3 to row 0 in the same clock; reading the code back through 0xA9 at rows 0 and 3 returns 0xC3 and 0x5A (and row 7, where the window address moves next, keeps 0x00), and a window store on its own and a port store on its own still land. FAIL-FIRST: with the window store gated off whenever 0xA9 is written in its cycle (the pre-fix pc9821_cg), row 3 keeps its old byte.
+// A user-CG window store (the window responder's one-cycle byte_we, as a DMA write into 0xA4000-0xA4FFF raises it) that lands in the same clk_sys as an OUT 0xA9 store to the same writable gaiji code is not lost: both bytes reach the user-CG RAM, because the window and port 0xA9 write the same pattern store as separate bus cycles (NP2kai cgwindow writes and cgrom_oa9, io/cgrom.c, both store into the one font[] the other reads; qemu-pc98 pc98-vga.c cgwindow_pattern_write and the 0xA9 handler likewise). Code 0x2056 (writable), the window byte at row 3 of the high page gets 0x5A while OUT 0xA9 writes 0xC3 to row 0 in the same clock; reading the code back through 0xA9 at rows 0 and 3 returns 0xC3 and 0x5A (and row 7, where the window address moves next, keeps 0x00), and a window store on its own and a port store on its own still land. FAIL-FIRST: with the window store gated off whenever 0xA9 is written in its cycle (the pre-fix pc9821_cg), row 3 keeps its old byte. An IN 0xA9 of row 0 that meets a window read of row 3, in every phase, gets its own byte, and so does the window (FAIL-FIRST: the port got the window's).
 
 module tb_pc9821_cg_win_collide;
   reg clk_sys = 0;
@@ -10,7 +10,7 @@ module tb_pc9821_cg_win_collide;
   reg io_wr = 0, io_rd = 0;
   reg [7:0] io_addr = 0, io_din = 0;
   wire [7:0] io_dout;
-  reg  [4:0] cg_win_byte_sel = 0;
+  reg  [5:0] cg_win_byte_sel = 0;
   reg        cg_win_rd = 0, cg_win_we = 0;
   reg  [7:0] cg_win_din = 0;
   wire [7:0] cg_win_dout;
@@ -21,6 +21,7 @@ module tb_pc9821_cg_win_collide;
   wire [7:0]  cg_ram_vid_q;
   wire [13:0] wk_tr_addr;
   integer errors = 0;
+  logic rd_held = 0;
 
   // ==== DUT ====
   pc9821_cg dut (
@@ -32,7 +33,7 @@ module tb_pc9821_cg_win_collide;
       .font_req_addr(font_req_addr), .font_req(font_req),
       .font_word_valid(1'b0), .font_word_data(32'd0), .cg_rd_hold(cg_rd_hold),
       .font_ld_addr(18'd0), .font_ld_data(16'd0), .font_ld_we(1'b0),
-      .cg_record_restore(1'b0), .setup_cfg(24'h763EF3), .bios_set(4'd0),
+      .cg_record_restore(1'b0), .setup_cfg(24'h763EF3),
       .cfg_ram_mib(7'd0), .cfg_seed_en(1'b0), .cfg_seed_reload(1'b0),
       .ank_rd_addr(11'd0), .jc_rd_bank(2'd0), .jc_rd_cell(7'd0), .jc_rd_word(2'd0),
       .cg_ram_vid_addr(13'd0), .tram_vid_q(8'h00), .v_pitch(8'd80), .v_col40(1'b0),
@@ -64,7 +65,7 @@ module tb_pc9821_cg_win_collide;
   endtask
   task automatic win_store(input [3:0] row, input [7:0] d);
     begin
-      @(negedge clk_sys); cg_win_byte_sel = {1'b1, row}; cg_win_din = d; cg_win_we = 1;
+      @(negedge clk_sys); cg_win_byte_sel = {1'b0, 1'b1, row}; cg_win_din = d; cg_win_we = 1;
       @(negedge clk_sys); cg_win_we = 0;
       repeat (3) @(negedge clk_sys);
     end
@@ -93,14 +94,36 @@ module tb_pc9821_cg_win_collide;
     win_store(4'd7, 8'h00);
     @(negedge clk_sys);
     io_addr = 8'hA9; io_din = 8'hC3; io_wr = 1;
-    cg_win_byte_sel = {1'b1, 4'd3}; cg_win_din = 8'h5A; cg_win_we = 1;
+    cg_win_byte_sel = {1'b0, 1'b1, 4'd3}; cg_win_din = 8'h5A; cg_win_we = 1;
     @(negedge clk_sys);
     io_wr = 0; cg_win_we = 0;
-    cg_win_byte_sel = {1'b1, 4'd7};   // the window address moves on once the store is answered
+    cg_win_byte_sel = {1'b0, 1'b1, 4'd7};   // the window address moves on once the store is answered
     repeat (4) @(negedge clk_sys);
     read_row(4'd0, v); if (v !== 8'hC3) fail($sformatf("collision: the 0xA9 byte, row 0 reads %02x, want C3", v));
     read_row(4'd3, v); if (v !== 8'h5A) fail($sformatf("collision: the window byte, row 3 reads %02x, want 5A", v));
     read_row(4'd7, v); if (v !== 8'h00) fail($sformatf("collision: row 7 (the window's next address) reads %02x, want 00", v));
+
+    // IN 0xA9 of row 0 with a window read of row 3 in every phase around it: each gets its own byte.
+    write_io(8'hA5, 8'h00);
+    for (int ph = 0; ph < 5; ph++) begin
+      logic [7:0] got_p, got_w;
+      got_p = 8'hXX; got_w = 8'hXX;
+      repeat (6) @(negedge clk_sys);
+      for (int t = 0; t < 8; t++) begin
+        io_addr = 8'hA9;
+        io_rd = (t == 3) || (t == 4 && io_rd && rd_held);
+        cg_win_rd = (t == ph + 1);
+        if (t == ph + 1) cg_win_byte_sel = {1'b0, 1'b1, 4'd3};
+        #1;
+        if (t == ph + 2) got_w = cg_win_dout;
+        rd_held = io_rd && cg_rd_hold;
+        if (io_rd && !cg_rd_hold) got_p = io_dout;
+        @(negedge clk_sys);
+      end
+      io_rd = 0; cg_win_rd = 0; rd_held = 0;
+      if (got_p !== 8'hC3) fail($sformatf("window read phase %0d: IN 0xA9 of row 0 reads %02x, want C3", ph, got_p));
+      if (got_w !== 8'h5A) fail($sformatf("window read phase %0d: the window's row 3 reads %02x, want 5A", ph, got_w));
+    end
 
     // ==== VERDICT ====
     if (errors == 0) begin

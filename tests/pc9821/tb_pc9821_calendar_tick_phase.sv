@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_CALENDAR_TICK_PHASE: a 0x128 write does not restart the calendar's interval tick (IRQ15), as kit 2's /AUDIT2 CALIRR rows show (docs/probes/KIT2-XE10-AUDIT2.TXT:31-41: the first fall after 0x128 <- 81, 80 or 83 lands inside one period, at 5311 and 8013 of 9600 ARTIC ticks, 609 and 3366 of 4800, 14994 and 17858 of 19200): on a 1 MHz instance, with the tick running at 0x81, rewriting 0x81 half a period after a tick brings the next fall half a period later (not a whole period), and switching to 0x80 or 0x83 mid-period brings the first fall sooner than the new rate's period; and a write that lands on the cycle of a tick is merged with it (docs/dev/single-cycle-event-discipline.md R4): the tick is judged by the rate and enable written, so 0x80 written there still falls and sets the tick flag (0x90 read back) and 0x82 written there neither falls nor sets it.
+// TB_PC9821_CALENDAR_TICK_PHASE: a 0x128 write does not restart the calendar's interval tick (IRQ15), as kit 2's /AUDIT2 CALIRR rows show (docs/probes/KIT2-XE10-AUDIT2.TXT:31-41: the first fall after 0x128 <- 81, 80 or 83 lands inside one period, at 5311 and 8013 of 9600 ARTIC ticks, 609 and 3366 of 4800, 14994 and 17858 of 19200): on a 1 MHz instance, with the tick running at 0x81, rewriting 0x81 half a period after a tick brings the next fall half a period later (not a whole period), and switching to 0x80 or 0x83 mid-period brings the first fall sooner than the new rate's period; and a write that lands on the cycle of a tick is merged with it (docs/dev/single-cycle-event-discipline.md R4): the tick is judged by the rate and enable written, so 0x80 written there still falls and sets the tick flag (0x90 read back) and 0x82 written there neither falls nor sets it, and the line stays high with the tick off (docs/probes/KIT14-XE10-CALC.TXT, cfg=82 l0=1 nr=0 nf=0). And a clear of bit 7 and its rewrite, back to back, lose no fall: XE10M /IRQS CALPH rows d = 1..15 ms for 80, 81 and 83, one write and clear-then-write, match docs/probes/XAUTO2-XE10-IRQS.TXT:50-60 within 8 ARTIC ticks (FAIL-FIRST: the old RTL put every clear-then-write row a period late). And the k=D clear and rewrite 0 to 7.5 ms after a 0x80 fall (XE15C /CALC2) brings the first fall on the running chain: 31 of the Xe10's 32 cfg-81 and cfg-83 trials within 8 ARTIC ticks (docs/probes/KIT15-XE10-CALC2.TXT:27, :29); the first cfg-83 trial, which follows the cfg-81 row at another phase, is not replayed.
 // WHERE THE EXPECTED VALUES COME FROM: kit 2's /AUDIT2 run on the Xe10, docs/probes/KIT2-XE10-AUDIT2.TXT,
 // the CALIRR rows. Each row writes its 0x128 value, reads 0x128, takes its time origin from the ARTIC
 // counter, then samples the line for 100 ms (tools/hwprobe/xe10t/sec_audit2.inc a2_calirr);
@@ -24,7 +24,7 @@ module tb_pc9821_calendar_tick_phase;
   wire [7:0] mode_dout, tick_dout;
   wire       cdat, irq;
 
-  pc9821_calendar #(.SYS_CLOCK_HZ(HZ)) dut (
+  pc9821_calendar #(.SYS_CLOCK_HZ(HZ)) /* time-scaled instance */ dut (
       .clk(clk), .rst_n(rst_n),
       .rtc_bcd(56'd0), .rtc_load(1'b0),
       .cmd_we(1'b0), .cmd_din(8'h00),
@@ -64,6 +64,118 @@ module tb_pc9821_calendar_tick_phase;
         if (prev && !irq) disable cycles_to_fall;
         if (n > limit) begin n = -1; disable cycles_to_fall; end
         prev = irq;
+      end
+    end
+  endtask
+
+  // ==== XE10M /IRQS CALPH ====
+  // docs/probes/XAUTO2-XE10-IRQS.TXT:50-60: with 0x80 running, d = 1..15 ms after a fall, 0x128 <- cfg (W) or cfg & 7F
+  // then cfg (D); ARTIC ticks (307.2 kHz) from the last write to the next fall. Rows 80 W, 80 D, 81 W, 81 D, 83 W, 83 D.
+  localparam integer CHZ  = 1_228_800;   // 4 clocks per ARTIC tick
+  localparam integer CPER = 4800 * 4;    // 1/64 s
+  localparam integer XE10_W2F [0:5][1:15] = '{
+    '{4492, 4185, 3878, 3572, 3264, 2958, 2650, 2343, 2036, 1729, 1422, 1115, 808, 501, 196},
+    '{4493, 4185, 3879, 3571, 3264, 2956, 2650, 2343, 2036, 1729, 1423, 1115, 808, 500, 193},
+    '{4492, 4185, 3878, 3572, 3265, 2957, 2650, 2343, 2037, 1731, 1423, 1115, 808, 501, 194},
+    '{4491, 4186, 3878, 3571, 3264, 2957, 2651, 2342, 2035, 1729, 1421, 1115, 808, 501, 194},
+    '{14094, 13787, 13481, 13173, 12868, 12560, 12253, 11944, 11638, 11331, 11024, 10718, 10410, 10103, 9798},
+    '{14096, 13787, 13479, 13174, 12866, 12561, 12252, 11946, 11640, 11331, 11025, 10718, 10410, 10103, 9796}};
+  reg        c_rst_n = 0, c_we = 0;
+  reg  [7:0] c_din = 0;
+  wire       c_irq;
+  pc9821_calendar #(.SYS_CLOCK_HZ(CHZ)) /* time-scaled instance */ calph (
+      .clk(clk), .rst_n(c_rst_n),
+      .rtc_bcd(56'd0), .rtc_load(1'b0),
+      .cmd_we(1'b0), .cmd_din(8'h00),
+      .mode_we(1'b0), .mode_din(8'h00), .mode_dout(),
+      .tick_we(c_we), .tick_rd(1'b0), .tick_din(c_din), .tick_dout(),
+      .cdat(), .irq(c_irq));
+  task automatic c_write(input [7:0] d);
+    begin
+      @(negedge clk); c_din = d; c_we = 1;
+      @(negedge clk); c_we = 0;
+    end
+  endtask
+  task automatic c_fall(input integer limit, output integer n);
+    reg prev;
+    begin
+      n = 0;
+      prev = c_irq;
+      forever begin
+        @(posedge clk); #1;
+        n = n + 1;
+        if (prev && !c_irq) disable c_fall;
+        if (n > limit) begin n = -1; disable c_fall; end
+        prev = c_irq;
+      end
+    end
+  endtask
+  task automatic calph_rows;
+    integer r, d, w2f, f2f, per;
+    reg [7:0] cfg;
+    begin
+      c_rst_n = 1;
+      for (r = 0; r < 6; r = r + 1) begin
+        cfg = (r < 2) ? 8'h80 : (r < 4) ? 8'h81 : 8'h83;
+        per = (r < 2) ? 4800 : (r < 4) ? 9600 : 19200;
+        for (d = 1; d <= 15; d = d + 1) begin
+          // The rows' phase: the 0x80 fall before them is one step past a 1/16 s fall.
+          c_write(8'h83);
+          repeat (2) c_fall(9 * CPER, w2f);
+          repeat (100) @(posedge clk);
+          c_write(8'h80);
+          c_fall(2 * CPER, w2f);
+          if (w2f < 0) fail("CALPH: no 0x80 fall to start from");
+          repeat (d * CHZ / 1000) @(posedge clk);
+          if (r % 2 == 1) c_write(cfg & 8'h7F);
+          c_write(cfg);
+          c_fall(9 * CPER, w2f);
+          c_fall(9 * CPER, f2f);
+          w2f = w2f / 4;
+          f2f = (f2f + 2) / 4;
+          if (w2f < XE10_W2F[r][d] - 8 || w2f > XE10_W2F[r][d] + 8)
+            fail($sformatf("CALPH cfg=%02x k=%s d=%0d: first fall %0d ticks after the write, the Xe10 %0d",
+                           cfg, (r % 2 == 1) ? "D" : "W", d, w2f, XE10_W2F[r][d]));
+          if (f2f < per - 2 || f2f > per + 2)
+            fail($sformatf("CALPH cfg=%02x d=%0d: %0d ticks between falls, not %0d", cfg, d, f2f, per));
+        end
+      end
+    end
+  endtask
+
+  // ==== XE15C /CALC2 ====
+  // docs/probes/KIT15-XE10-CALC2.TXT:27 (cfg 81) and :29 (cfg 83): IR7 masked, 0x128 <- 80, a fall, then at fall + off
+  // ARTIC ticks 0x128 <- cfg & 7F, cfg (k=D) and w2f to the next fall: 32 trials each, off 0 to 7.5 ms in 0.5 ms steps,
+  // twice. Each trial follows the previous one's cfg falls. The first cfg-83 trial follows the cfg-81 row and the
+  // console line after it, at another phase of the running chain (w2f 19201), so it is not replayed.
+  localparam integer C2_OFF [0:1][0:31] = '{'{4, 156, 310, 464, 618, 772, 927, 1080, 1234, 1387, 1542, 1696, 1850, 2004, 2158, 2311, 3, 155, 310, 464, 618, 771, 926, 1080, 1233, 1387, 1542, 1696, 1850, 2004, 2158, 2312},
+                                            '{3, 156, 310, 464, 618, 773, 927, 1080, 1234, 1389, 1542, 1696, 1851, 2004, 2158, 2312, 4, 155, 311, 464, 618, 772, 926, 1080, 1234, 1387, 1541, 1696, 1849, 2003, 2158, 2312}};
+  localparam integer C2_W2F [0:1][0:31] = '{'{4797, 4645, 4491, 4337, 4183, 4029, 3875, 3721, 3567, 3414, 3259, 3105, 2951, 2797, 2643, 2490, 4798, 4646, 4491, 4338, 4183, 4030, 3874, 3721, 3569, 3414, 3259, 3105, 2952, 2798, 2643, 2489},
+                                            '{19201, 14247, 14093, 13940, 13785, 13630, 13476, 13323, 13170, 13014, 12861, 12707, 12553, 12400, 12246, 12091, 14400, 14248, 14093, 13938, 13785, 13630, 13478, 13323, 13170, 13016, 12863, 12707, 12554, 12400, 12245, 12092}};
+  task automatic calc2_rows;
+    integer r, t, w2f;
+    reg [7:0] cfg;
+    begin
+      c_rst_n = 1;
+      for (r = 0; r < 2; r = r + 1) begin
+        cfg = (r == 0) ? 8'h81 : 8'h83;
+        for (t = 0; t < 32; t = t + 1) begin
+          if (!(r == 1 && t == 0)) begin
+            c_write(cfg);
+            repeat (2) c_fall(9 * CPER, w2f);
+            c_write(8'h80);
+            c_fall(2 * CPER, w2f);
+            if (w2f < 0) fail("CALC2: no 0x80 fall to start from");
+            repeat (C2_OFF[r][t] * 4) @(posedge clk);
+            c_write(cfg & 8'h7F);
+            c_write(cfg);
+            c_fall(9 * CPER, w2f);
+            w2f = w2f / 4;
+            if (w2f < C2_W2F[r][t] - 8 || w2f > C2_W2F[r][t] + 8)
+              fail($sformatf("CALC2 cfg=%02x off=%0d: first fall %0d ticks after the write, the Xe10 %0d",
+                             cfg, C2_OFF[r][t], w2f, C2_W2F[r][t]));
+          end
+        end
       end
     end
   endtask
@@ -130,10 +242,14 @@ module tb_pc9821_calendar_tick_phase;
     @(negedge clk); tick_we = 0;
     read_128(v);
     if (v !== 8'h82) fail($sformatf("0x82 written on a tick's cycle: 0x128 read %02x, not 0x82", v));
+    // docs/probes/KIT14-XE10-CALC.TXT:39 `X CALC C cfg=82 d=0 to=1 l0=1 nr=0 nf=0 e= w2f=0`
     for (k = 0; k < 3 * P64; k = k + 1) begin
       @(posedge clk);
-      if (irq !== 1'b0) begin fail("0x82: the line rose with the tick off"); k = 3 * P64; end
+      if (irq !== 1'b1) begin fail("0x82: the line fell with the tick off"); k = 3 * P64; end
     end
+
+    calph_rows();
+    calc2_rows();
 
     // ==== VERDICT ====
     if (errors == 0) begin
@@ -144,7 +260,7 @@ module tb_pc9821_calendar_tick_phase;
   end
 
   initial begin
-    #100_000_000;
+    #2_000_000_000;
     $fatal(1, "TB_PC9821_CALENDAR_TICK_PHASE: TIMEOUT");
   end
 

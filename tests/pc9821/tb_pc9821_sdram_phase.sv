@@ -25,7 +25,7 @@ module tb_pc9821_sdram_phase;
   reg        phase_done = 1'b1;
 
   // ==== DUT ====
-  pc9821_sdram_phase_ctl #(.CLOCK_RATE_HZ(CLOCK_RATE_HZ), .WDOG_MS(WDOG_MS)) ctl (
+  pc9821_sdram_phase_ctl #(.SYS_CLOCK_HZ(CLOCK_RATE_HZ), .WDOG_MS(WDOG_MS)) /* time-scaled instance */ ctl (
     .clk(clk), .reset(reset), .cs(cs), .addr(addr), .wr(wr), .din(din), .dout(dout),
     .step_req(step_req), .step_up(step_up), .step_ack_async(step_ack), .fault_async(fault));
   pc9821_sdram_dps #(.TIMEOUT(255)) dps (

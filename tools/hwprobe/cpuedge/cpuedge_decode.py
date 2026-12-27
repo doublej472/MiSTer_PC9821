@@ -13,7 +13,7 @@ taken, what was pushed or written), with the PSP-dependent values (segments, the
 addresses) taken out, so two runs or two machines compare directly. Groups H-O are trial tables:
 each trial's inputs are read from cpuedge.asm itself (its TE tables, TROW rows and FLAGS lists), and
 its answer is "--" and EAX EBX ECX EDX FLAGS, or the vector taken and EAX EBX ECX EDX at the handler
-and the pushed IP. z486's answers are the core's capture docs/probes/core/CPUEDGE-CORE-r6-c3ef0e7b-s5.TXT
+and the pushed IP. z486's answers are the core's capture docs/probes/core/CPUEDGE-CORE-8b39fce8e-s1.TXT
 (z486 fork e6a6ae3; the vendored z486 answers A, K, M, R-DB-FRAME, I-DAA and I-DAS
 as the Xe10 does, and a core capture of it replaces this one,
 todo/capture-pending/cpuedge-core-recapture.md); for groups A-G and P-R they are also written out in
@@ -28,7 +28,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
-CORE_CAPTURE = os.path.join(REPO, "docs", "probes", "core", "CPUEDGE-CORE-r6-c3ef0e7b-s5.TXT")
+CORE_CAPTURE = os.path.join(REPO, "docs", "probes", "core", "CPUEDGE-CORE-8b39fce8e-s1.TXT")
 EXPECT_FILE = os.path.join(REPO, "docs", "probes", "core", "CPUEDGE-Z486-EXPECT.txt")
 ASM = os.path.join(HERE, "cpuedge.asm")
 
@@ -40,23 +40,23 @@ NAMES = {0x00: "#DE", 0x06: "#UD", 0x08: "#DF", 0x0A: "#TS", 0x0B: "#NP", 0x0C: 
          0x0D: "#GP", 0x0E: "#PF"}
 R_NAMES = {**NAMES, 0x01: "#DB", 0x30: "INT 30h"}
 
-# what z486 (fork e6a6ae3, the core capture's) answers in groups A-G and P-R: the core capture decoded
+# what z486 (fork cf1ada8, the core capture's) answers in groups A-G and P-R: the core capture decoded
 # (the selftest proves it)
 Z486 = {
-    "A-RM-JMPN": "#GP at the fetch (pushed IP = the target), pushed 0",
-    "A-RM-CALLN": "#GP at the fetch (pushed IP = the target), pushed 4",
-    "A-RM-JMPF": "#GP at the fetch (pushed IP = the target), pushed 0",
-    "A-RM-CALLF": "#GP at the fetch (pushed IP = the target), pushed 8",
-    "A-V86-JMPN": "#GP(0000) at the fetch (pushed IP = the target), pushed 0",
-    "A-V86-CALLN": "#GP(0000) at the fetch (pushed IP = the target), pushed 4",
-    "A-V86-JMPF": "#GP(0000) at the fetch (pushed IP = the target), pushed 0",
-    "A-V86-CALLF": "#GP(0000) at the fetch (pushed IP = the target), pushed 8",
-    "E-RM-DS-SP2": "no fault, SP=FFFE, [SP..SP+3]=2143EEEE",
-    "E-RM-FS-SP2": "no fault, SP=FFFE, [SP..SP+3]=6587EEEE",
+    "A-RM-JMPN": "#GP at the transfer, pushed 0",
+    "A-RM-CALLN": "#GP at the transfer, pushed 0",
+    "A-RM-JMPF": "#GP at the transfer, pushed 0",
+    "A-RM-CALLF": "#GP at the transfer, pushed 0",
+    "A-V86-JMPN": "#GP(0000) at the transfer, pushed 0",
+    "A-V86-CALLN": "#GP(0000) at the transfer, pushed 0",
+    "A-V86-JMPF": "#GP(0000) at the transfer, pushed 0",
+    "A-V86-CALLF": "#GP(0000) at the transfer, pushed 0",
+    "E-RM-DS-SP2": "#SS at the push",
+    "E-RM-FS-SP2": "#SS at the push",
     "E-RM-EAX-SP2": "#SS at the push",
     "E-RM-DS-SP4": "no fault, SP=0000, [SP..SP+3]=21430000",
-    "E-V86-DS-SP2": "no fault, SP=FFFE, [SP..SP+3]=2143EEEE",
-    "E-V86-FS-SP2": "no fault, SP=FFFE, [SP..SP+3]=6587EEEE",
+    "E-V86-DS-SP2": "#SS(0000) at the push, [FFFE..0001]=EEEEEEEE",
+    "E-V86-FS-SP2": "#SS(0000) at the push, [FFFE..0001]=EEEEEEEE",
     "E-V86-EAX-SP2": "#SS(0000) at the push, [FFFE..0001]=EEEEEEEE",
     "E-V86-DS-SP4": "no fault, SP=0000, [SP..SP+3]=21430000",
     "F-286-U1357": "upper halves KEPT (EAX ECX EDX EBX EBP ESI EDI = 1357, ESP = 0000), EFLAGS 00000002",
@@ -65,30 +65,25 @@ Z486 = {
     "G-REPNE-SCASW-DF1": "#PF, FLAGS = the instruction's start, 1 element done",
     "G-REPE-CMPSB": "#PF, FLAGS = the instruction's start, 1 element done",
     "G-REPNE-CMPSB": "#PF, FLAGS = the instruction's start, 1 element done",
-    "B-JMP-TSS-OK": "switched (TR 0038), the old TSS stored (selectors as dwords)",
-    "B-JMP-TSS": "#TS(0040) at the instruction, the old TSS untouched,"
-        " the target TSS left available, pushed RF=1",
-    "B-JMP-GATE": "#TS(0040) at the instruction, the old TSS untouched,"
-        " the target TSS left available, pushed RF=1",
-    "B-CALL-TSS": "#TS(0040) at the instruction, the old TSS untouched,"
-        " the target TSS left available, pushed RF=1",
-    "B-CALL-GATE": "#TS(0040) at the instruction, the old TSS untouched,"
-        " the target TSS left available, pushed RF=1",
-    "B-INT-GATE": "#TS(0040) at the instruction, the old TSS untouched,"
-        " the target TSS left available, pushed RF=1",
-    "B-IRET-NT": "#TS(0048) at the instruction,"
-        " the old TSS stored (selectors as dwords), pushed RF=1",
-    "B-IRET-NT-OK": "switched (TR 0038), the old TSS stored (selectors as dwords)",
-    "B-JMP-TSS286": "#TS(0060) at the instruction, the old TSS untouched,"
-        " the target TSS left available, pushed RF=1",
-    "B-JMP-GATE286": "#TS(0060) at the instruction, the old TSS untouched,"
-        " the target TSS left available, pushed RF=1",
-    "B-INT-GATE286": "#TS(0060) at the instruction, the old TSS untouched,"
-        " the target TSS left available, pushed RF=1",
-    "D-INT40-L0FF": "#GP(0202) at the instruction",
-    "D-PF-L06F": "#DF(0000) at the instruction",
-    "D-INT20-L103": "#GP(0102) at the instruction",
-    "D-INT40-L007": "RESET (shutdown)",
+    "B-JMP-TSS-OK": "switched (TR 0038), the old TSS stored (selectors as words)",
+    "B-JMP-TSS": "#TS(0040) at the instruction, the old TSS untouched, the target TSS left available, "
+        "pushed RF=1",
+    "B-JMP-GATE": "#TS(0040) at the instruction, the old TSS untouched, the target TSS left available, "
+        "pushed RF=1",
+    "B-CALL-TSS": "#TS(0040) at the instruction, the old TSS untouched, the target TSS left available, "
+        "pushed RF=1",
+    "B-CALL-GATE": "#TS(0040) at the instruction, the old TSS untouched, the target TSS left available, "
+        "pushed RF=1",
+    "B-INT-GATE": "#TS(0040) at the instruction, the old TSS untouched, the target TSS left available, "
+        "pushed RF=1",
+    "B-IRET-NT": "#TS(0048) at the instruction, the old TSS untouched, pushed RF=1",
+    "B-IRET-NT-OK": "switched (TR 0038), the old TSS stored (selectors as words)",
+    "B-JMP-TSS286": "#TS(0060) at the instruction, the old TSS untouched, the target TSS left available, "
+        "pushed RF=1",
+    "B-JMP-GATE286": "#TS(0060) at the instruction, the old TSS untouched, the target TSS left available, "
+        "pushed RF=1",
+    "B-INT-GATE286": "#TS(0060) at the instruction, the old TSS untouched, the target TSS left available, "
+        "pushed RF=1",
     "Q-DE-NP": "#DF(0000) at the instruction",
     "Q-DE-GP": "#DF(0000) at the instruction",
     "Q-GP-NP": "#DF(0000) at the instruction",
@@ -96,8 +91,14 @@ Z486 = {
     "R-UD-FRAME": "#DB before the #UD handler's first instruction (DR6=FFFF0FF1)",
     "R-GP-FRAME": "#DB before the #GP handler's first instruction (DR6=FFFF0FF1)",
     "R-INT-FRAME": "#DB before the INT 30h handler's first instruction (DR6=FFFF0FF1)",
-    "R-DB-FRAME": "#DB before the #DB handler's first instruction (DR6=FFFF0FF3)",
+    "R-DB-FRAME": "#DB before the #DB handler's first instruction (DR6=FFFF0FF1)",
     "R-UD-CTL": "no #DB: the #UD handler ran (DR6=FFFF0FF0)",
+    "R-DR6-STALE": "#DB after the MOV, the stale B2-B3 cleared (B1 alone: replaced) (DR6=FFFF0FF2)",
+    "R-DB-TWO": "#DB after the MOV, B0 and B1 both set (DR6=FFFF0FF3)",
+    "D-INT40-L0FF": "#GP(0202) at the instruction",
+    "D-PF-L06F": "#DF(0000) at the instruction",
+    "D-INT20-L103": "#GP(0102) at the instruction",
+    "D-INT40-L007": "RESET (shutdown)",
     "P-GP-CTL": "#GP(07F8) at the instruction",
     "P-PF-IDTPF": "#DF(0000) at the instruction, CR2 = the access (N0)",
 }
@@ -559,8 +560,8 @@ def compare(a: dict, b: dict) -> int:
 
 
 def expect_text() -> str:
-    out = ["CPUEDGE: what z486 (fork e6a6ae3) answers per case: the core's capture",
-           "CPUEDGE-CORE-r6-c3ef0e7b-s5.TXT decoded by tools/hwprobe/cpuedge/cpuedge_decode.py --expect",
+    out = ["CPUEDGE: what z486 (fork cf1ada8) answers per case: the core's capture",
+           "CPUEDGE-CORE-8b39fce8e-s1.TXT decoded by tools/hwprobe/cpuedge/cpuedge_decode.py --expect",
            "(groups A-G and P-R also equal the decoder's own Z486 table). Trial rows (H-O): one line per",
            "trial, snippet(EAX,EBX,ECX,EDX in) and FLAGS in, then EAX EBX ECX EDX and FLAGS out, or",
            "the vector, the registers at the handler and the pushed IP. Each group ends with the",

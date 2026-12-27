@@ -21,7 +21,7 @@ module tb_pc9821_video_pool;
   initial begin repeat (8) @(posedge clk_sys); reset = 1'b0; end
 
   wire ce;
-  pc9821_dot_ce #(.SYS_FREQ(SYS_HZ)) dot_ce (.clk(clk_sys), .reset(reset), .c31(1'b0), .ce(ce));
+  pc9821_dot_ce #(.SYS_CLOCK_HZ(SYS_HZ)) dot_ce (.clk(clk_sys), .reset(reset), .c31(1'b0), .ce(ce));
 
   // gdcmastersync[1] 10 4E 07 25 07 07 90 65: 848 x 440, HFP 80 / HS 64, VFP 7 / VS 8; the VSYNC
   // edges on the HSYNC leading edge (MAME upd7220.cpp update_vsync_timer).
@@ -128,7 +128,7 @@ module tb_pc9821_video_pool;
     .clk_vid(clk_vid), .vclk_31(vclk_31), .vclk_15(vclk_15), .vid_rst(busy),
     .clk_video(), .ce_out(d_ce),
     .r_out(d_r), .g_out(d_g), .b_out(d_b), .hs_out(d_hs), .vs_out(d_vs), .de_out(d_de),
-    .dbl_active(d_dbl), .il_active(d_il), .il_field(d_f), .vmode_31(d_v31), .fifo_ev(d_ev)
+    .dbl_active(d_dbl), .il_active(d_il), .scaler_f1(), .il_field(d_f), .vmode_31(d_v31), .fifo_ev(d_ev)
   );
   wire       e_ce, e_hs, e_vs, e_de, e_dbl, e_il, e_f, e_ev, e_v31;
   wire [7:0] e_r, e_g, e_b;
@@ -139,7 +139,7 @@ module tb_pc9821_video_pool;
     .clk_vid(clk_vid), .vclk_31(vclk_31), .vclk_15(vclk_15), .vid_rst(busy),
     .clk_video(), .ce_out(e_ce),
     .r_out(e_r), .g_out(e_g), .b_out(e_b), .hs_out(e_hs), .vs_out(e_vs), .de_out(e_de),
-    .dbl_active(e_dbl), .il_active(e_il), .il_field(e_f), .vmode_31(e_v31), .fifo_ev(e_ev)
+    .dbl_active(e_dbl), .il_active(e_il), .scaler_f1(), .il_field(e_f), .vmode_31(e_v31), .fifo_ev(e_ev)
   );
   wire [35:0] d_all = {d_ce, d_r, d_g, d_b, d_hs, d_vs, d_de, d_dbl, d_il, d_f, d_ev, d_v31};
   wire [35:0] e_all = {e_ce, e_r, e_g, e_b, e_hs, e_vs, e_de, e_dbl, e_il, e_f, e_ev, e_v31};

@@ -7,7 +7,7 @@
 module tb_pc9821_kbd_resp_race;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -16,7 +16,7 @@ module tb_pc9821_kbd_resp_race;
   reg [10:0] ps2_key = 0;
 
   // ==== DUT ====
-  pc9821_kbd dut (
+  pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk(clk),
       .rst_n(rst_n),
       .cs(cs),
@@ -109,8 +109,8 @@ module tb_pc9821_kbd_resp_race;
       $display("FAIL: resp_count = %0d want 3: the same-cycle command response was lost", dut.resp_count);
       errors = errors + 1;
     end
-    if (dut.resp_shift[23:16] !== 8'h83) begin
-      $display("FAIL: resp_shift top = %02x want 83: the new response was clobbered by the deliver", dut.resp_shift[23:16]);
+    if (dut.resp_id !== dut.RS_ID83) begin
+      $display("FAIL: resp_id = %0d want the FA A0 83 sequence: the new response was clobbered by the deliver", dut.resp_id);
       errors = errors + 1;
     end
 

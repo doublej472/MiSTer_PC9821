@@ -1,9 +1,8 @@
-// Display-programming log on the debug UART (--dbg-gdc, DBG_GDC_EN); record table: docs/dev/debug-instruments.md.
-// A GDC command is logged only when its parameters reach the display (NP2kai gdc_cmd.tbl).
+// Logs display programming to the debug UART (--dbg-gdc); records: docs/dev/debug-instruments.md.
 `default_nettype none
 /* verilator lint_off PROCASSINIT */
 module pc9821_gdc_log #(
-    parameter integer LOG_CLK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -18,7 +17,7 @@ module pc9821_gdc_log #(
     output wire        log_we,
     input  wire        log_accept
 );
-  localparam integer MS_DIV = LOG_CLK_HZ / 1000;
+  localparam integer MS_DIV = SYS_CLOCK_HZ / 1000;
   reg [31:0] ms_div = 32'd0;
   reg [15:0] ms = 16'd0;
   always @(posedge clk) begin

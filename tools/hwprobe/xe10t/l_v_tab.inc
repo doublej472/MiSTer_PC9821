@@ -1,5 +1,6 @@
 /* l_v_tab.inc - XE10L.COM (l_tab.inc): ALL_MASK, the section table and keywords (bits from 2),
- * and the section files. */
+ * and the section files. XE10H.COM is XE10L with LGH defined as well (kit 13): /GVST adds the
+ * PPRS_* split rows and G11B, /GDCM the TCR modes C0 C1 CE D0 E0 40 8D 8B 87. */
     .equ ALL_MASK, 0x0000007C
     .macro SECTAB_L
     .word   nm_gdcm,   sec_gdcm,   tc_gdcm,   tl_gdcm,   2

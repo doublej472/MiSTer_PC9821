@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_FDD_FORMAT_D88: FORMAT TRACK on a D88 floppy image rebuilds the track in place end to end through the real pc9821_fdc, pc9821_fdd_media, pc9821_block_share and pc9821_block_io: the controller takes each sector's four ID bytes (C, H, R, N) over DMA with the MSR reading CB alone through the data phase (no busy bit: the Xe10's FMT74H0 msr=10, docs/probes/XAUTO2-XE10-FDW.TXT; FAIL-FIRST against 0x12), the image's track becomes SC records of NP2kai's 16-byte _D88SEC (the ID's C/H/R/N, sectors = the count written, MFM, not deleted, status 0, rpm 0 on a 2HD image with no minor type, size = 128 << the command's N) each followed by 128 << N bytes of the fill byte D, the old track's bytes past the new track and every byte of the D88 header and of every other track are unchanged, the track then reads back through READ DATA and READ ID, the result is the Xe10's (ST0 hd<<2|us, ST1 and ST2 0, C = the cylinder, H = R = SC, N = the command's N), and a FORMAT the image cannot hold in place (a track whose extent, up to the lowest track pointer above it, is too short, a track with no pointer, or a track whose data another track pointer shares) or with SC = 0 (which NP2kai would leave a one-sector track) answers IC0|NW with nothing written to the host.
+// TB_PC9821_FDD_FORMAT_D88: FORMAT TRACK on a D88 floppy image rebuilds the track in place end to end through the real pc9821_fdc, pc9821_fdd_media, pc9821_block_share and pc9821_block_io: the controller takes each sector's four ID bytes (C, H, R, N) over DMA with the MSR reading CB alone through the data phase (no busy bit: the Xe10's FMT74H0 msr=10, docs/probes/XAUTO2-XE10-FDW.TXT; FAIL-FIRST against 0x12), the image's track becomes SC records of NP2kai's 16-byte _D88SEC (the ID's C/H/R/N, sectors = the count written, MFM, not deleted, status 0, rpm 0 on a 2HD image with no minor type, size = 128 << the command's N) each followed by 128 << N bytes of the fill byte D, the old track's bytes past the new track and every byte of the D88 header and of every other track are unchanged, the track then reads back through READ DATA and READ ID, the result is the Xe10's (ST0 hd<<2|us, ST1 and ST2 0, C = the cylinder, H = 1 << N, R = SC, N = the command's N: docs/probes/XE10FD-XE10-FDW.TXT FMT9, BCFMT74H1, FMFMT74H1), and a FORMAT the image cannot hold in place (a track whose extent, up to the lowest track pointer above it, is too short, a track with no pointer, or a track whose data another track pointer shares) or with SC = 0 (which NP2kai would leave a one-sector track) answers IC0|NW with nothing written to the host. A track with room after its sectors (the 10560-byte extent tools/images/fdconv.py gives every track) changes layout in place, 8 x 1024 to 26 x 256 and back, and takes the largest track a FORMAT writes (20 x 512, 10560 bytes), while a track without room refuses the larger layout. A FORMAT in a mode other than the D88's density (2DD on a 2HD image, the 1.44 MB rate on type 0x20, 360 rpm on type 0x21) answers IC0|NW with nothing written (FAIL-FIRST: written before the check); on type 0x21 a 300 rpm FORMAT writes rpm_flg 1.
 // THE EXPECTED VALUES:
 //   the rebuilt track:  NP2kai fdd_formating_d88 (diskimage/fd/fdd_d88.c:693-736: ZeroMemory of the _D88SEC,
 //                       c/h/r/n = ID[0..3], size = 128 << fdc.N, FillMemory(fdc.d)) and endoftrack (:603-675:
@@ -10,26 +10,39 @@
 //   the ID transfer:    NP2kai FDC_WriteID FDCEVENT_BUFRECV (io/fdc.c:781-800, four bytes per sector); the Xe10
 //                       takes the whole 32-byte list for SC 8 (docs/probes/XAUTO2-XE10-FDW.TXT FMT74H0 dmacnt=FFFF).
 //   the result bytes:   docs/probes/XAUTO2-XE10-FDW.TXT FMT74H0 `st0=00 st1=00 st2=00 c=4A h=08 r=08 n=03`,
-//                       FMT74H1 `st0=04 ... c=4A h=08 r=08 n=03`, XFMT72 `c=48 h=08 r=08 n=03`.
+//                       FMT74H1 `st0=04 ... c=4A h=08 r=08 n=03`, XFMT72 `c=48 h=08 r=08 n=03`; H is 1 << N, R is SC:
+//                       docs/probes/XE10FD-XE10-FDW.TXT `FMT9 ... h=08 r=09 n=03`, `FMFMT74H1 ... h=01 r=1A n=00`.
 //   the refusal:        NP2kai grows the file instead (fileappend); here a format that does not fit its track's
 //                       extent is refused before any byte is written, so no other track can be overwritten.
 //                       SC = 0 (Windows 95's full format, tb_pc9821_fdd_write W15c) is refused too: NP2kai
 //                       ends the track after its first ID (fdd_d88.c:726-731).
+//   the room:           the largest track NP2kai's format writes, records added while `(formatpos +
+//                       sizeof(_D88SEC) + size) < D88TRACKMAX` (fdd_d88.c:709, D88TRACKMAX 10600): 20 x (16 + 512).
+//   the density:        the owner's rule (docs/dev/floppy-formats.md): a saved disk's density does not change.
+//                       NP2kai formats in any mode (FDC_WriteID checks only ready and protect, io/fdc.c:175-190)
+//                       and then refuses the disk in the other mode (fdd_d88.c fdd_diskaccess_d88 :352-366).
 // ==== DUT ====
 module tb_pc9821_fdd_format_d88;
+  // the controller-medium seam: READ DIAGNOSTIC order, the written mark, the ID's C/H, ST2 WC/BC
+  wire        fx_ord, fx_del;
+  wire [7:0]  fx_hc, fx_hh;
+  wire [1:0]  fx_swc;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
   // ==== the image ====
-  // D88 2HD (fd_type 0x20). Tracks in file order T0, T3, T2, T1, so T2's extent ends at T1's pointer, not T3's.
-  // T5's pointer is T3's: the two tracks share their data.
+  // D88 2HD (fd_type 0x20). Tracks in file order T0, T3, T2, T6, T7, T1, so T2's extent ends at T6's pointer, not
+  // T3's. T5's pointer is T3's: the two tracks share their data. T6 (C3 H0) holds 8 x 1024 in a 10560-byte extent,
+  // the room fdconv.py gives a track; T7 (C3 H1) holds 26 x 256 with no room.
   localparam integer D_T0  = 688;
   localparam integer D_T3  = D_T0 + 2 * 272;
   localparam integer D_T2  = D_T3 + 2 * 272;
-  localparam integer D_T1  = D_T2 + 8 * 1040;
+  localparam integer D_T6  = D_T2 + 8 * 1040;
+  localparam integer D_T7  = D_T6 + 10560;
+  localparam integer D_T1  = D_T7 + 26 * 272;
   localparam integer D_END = D_T1 + 2 * 272;
-  localparam integer D_SPAN = 12288;
+  localparam integer D_SPAN = 28672;
 
   reg [7:0] imgD [0:D_SPAN-1];
   reg [7:0] expD [0:D_SPAN-1];
@@ -64,6 +77,11 @@ module tb_pc9821_fdd_format_d88;
       imgD[8'h1C] = D_END[7:0];   imgD[8'h1D] = D_END[15:8];
       put_ptr(0, D_T0); put_ptr(1, D_T1); put_ptr(2, D_T2); put_ptr(3, D_T3);
       put_ptr(5, D_T3);
+      put_ptr(6, D_T6); put_ptr(7, D_T7);
+      for (i = 0; i < 8; i = i + 1)
+        put_hdr(D_T6 + i * 1040, 8'h03, 8'h00, i + 1, 8'h03, 8, 1024);
+      for (i = 0; i < 26; i = i + 1)
+        put_hdr(D_T7 + i * 272, 8'h03, 8'h01, i + 1, 8'h01, 26, 256);
       put_hdr(D_T0,       8'h00, 8'h00, 8'h01, 8'h01, 2, 256);
       put_hdr(D_T0 + 272, 8'h00, 8'h00, 8'h02, 8'h01, 2, 256);
       put_hdr(D_T3,       8'h01, 8'h01, 8'h01, 8'h01, 2, 256);
@@ -121,7 +139,7 @@ module tb_pc9821_fdd_format_d88;
   reg  [7:0]  dma_din = 0;
   wire [7:0]  dma_dout;
 
-  pc9821_fdc fdc (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq), .res_done(),
@@ -133,6 +151,7 @@ module tb_pc9821_fdd_format_d88;
       .media_ready(fdd_ready), .media_rdy(fdd_rdy), .media_hdrv(fdd_hdrv),
       .media_err(fdd_err), .media_dout(fdd_dout),
       .media_hr(fdd_hr), .media_hn(fdd_hn), .media_hs(fdd_hs),
+      .media_ord(fx_ord), .media_del(fx_del), .media_hc(fx_hc), .media_hh(fx_hh), .media_swc(fx_swc),
       .media_adv(fdd_adv),
       .dma_drq(dma_drq), .dma_dack(dma_dack), .dma_stb(dma_stb), .dma_tc(dma_tc),
       .dma_dout(dma_dout), .dma_we(dma_we), .dma_din(dma_din),
@@ -156,7 +175,8 @@ module tb_pc9821_fdd_format_d88;
       .req(fdd_req), .req_hdr(fdd_req_hdr), .req_wr(fdd_req_wr), .unit(fdd_unit),
       .req_c(fdd_c), .req_h(fdd_h), .req_tc(fdd_tc), .req_hd(fdd_hd), .req_mf(fdd_mf), .req_2hd(fdd_2hd), .req_rpm(fdd_rpm), .req_r(fdd_r), .req_n(fdd_n), .req_idx(fdd_idx),
       .ready(fdd_ready), .rdy(fdd_rdy), .hdrv(fdd_hdrv), .err(fdd_err),
-      .dout(fdd_dout), .adv(fdd_adv), .din(fdd_din), .abort(fdd_abort),
+      .dout(fdd_dout), .req_ord(fx_ord), .req_del(fx_del), .hdr_c(fx_hc), .hdr_h(fx_hh), .sec_wc(fx_swc),
+      .adv(fdd_adv), .din(fdd_din), .abort(fdd_abort),
       .hdr_r(fdd_hr), .hdr_n(fdd_hn), .hdr_sects(fdd_hs)
   );
 
@@ -387,7 +407,7 @@ module tb_pc9821_fdd_format_d88;
   endtask
 
   task automatic seek_to(input [1:0] u, input [7:0] c);
-  // NP2kai reads on physical track (treg << 1) + hd and matches only C against the header (fdd_d88.c searchsector_d88; io/fdc.c fdc_lasttreg), so a data command for another cylinder follows a SEEK, as the BIOS does.
+  // NP2kai reads on physical track (treg << 1) + hd and matches only C against the header (fdd_d88.c searchsector_d88), and a data command does not move the head (docs/probes/XE10FD-XE10-F2A.TXT RCCSEL_A), so a data command for another cylinder follows a SEEK, as the BIOS does.
     begin
       if (fdd_present[u[0]] && (u[1] == 1'b0) && (fdc.treg[u] != c)) begin
         wr8(3'd1, 8'h0F); wr8(3'd1, {6'd0, u}); wr8(3'd1, c);
@@ -469,6 +489,57 @@ module tb_pc9821_fdd_format_d88;
 
   integer hwd0;
 
+  // FORMAT T6 (C3 H0) with IDs C3 H0 R1..SC N and fill D; the expected track, rpm_flg RPMF in every header
+  task automatic fmt_t6(input [7:0] nn, input integer sc, input [7:0] d, input [7:0] rpmf,
+                        input [7:0] st0, input [8*60-1:0] what);
+    integer k;
+    begin
+      for (k = 0; k < sc; k = k + 1) begin
+        dm_src[4*k] = 8'h03; dm_src[4*k+1] = 8'h00; dm_src[4*k+2] = k + 1; dm_src[4*k+3] = nn;
+      end
+      arm_ids(4 * sc);
+      format_cmd(8'h01, nn, sc[7:0], d);
+      wait_irq(4_000_000, what);
+      expect_result(8'h01, 8'h00, 8'h03, 8'd1 << nn[2:0], sc[7:0], nn, what);
+      for (k = 0; k < sc; k = k + 1) begin
+        exp_rec(D_T6, k, 8'h03, 8'h00, k + 1, nn, sc, 128 << nn, d);
+        expD[D_T6 + k * (16 + (128 << nn)) + 13] = rpmf;
+      end
+      cmp_d88(what);
+      expecti(hw_out, 0, {what, ": no host write past the image"});
+    end
+  endtask
+  task automatic fmt_refused(input [7:0] ushd, input [7:0] nn, input integer sc, input [7:0] st0,
+                             input [8*60-1:0] what);
+    begin
+      hwd0 = hw_d;
+      arm_ids(4 * sc);
+      format_cmd(ushd, nn, sc[7:0], 8'hE5);
+      wait_irq(4_000_000, what);
+      get_result;
+      expect8(g_rs[0], st0, {what, ": ST0 = IC0"});
+      expect8(g_rs[1], 8'h02, {what, ": ST1 = NW"});
+      expecti(hw_d - hwd0, 0, {what, ": nothing written to the host"});
+      dm_run = 0;
+      cmp_d88(what);
+    end
+  endtask
+  // READ DATA C3 H0 R N on drive 1: every byte is D
+  task automatic read_fill(input [7:0] r, input [7:0] nn, input integer len, input [7:0] d,
+                           input [8*60-1:0] what);
+    integer k;
+    begin
+      arm_dma_in(len);
+      data_cmd(8'h46, 8'h01, 8'h03, 8'h00, r, nn, r);
+      wait_irq(800000, what);
+      get_result;
+      expect8(g_rs[0], 8'h01, {what, ": ST0"});
+      n = 0;
+      for (k = 0; k < len; k = k + 1) if (dm_bytes[k] !== d) n = n + 1;
+      expecti(n, 0, {what, ": the fill byte"});
+    end
+  endtask
+
   // ==== STIMULUS ====
   initial begin
     build_d88;
@@ -513,7 +584,7 @@ module tb_pc9821_fdd_format_d88;
     arm_ids(60);
     format_cmd(8'h01, 8'h02, 8'h0F, 8'h4E);
     wait_irq(4_000_000, "F2 FORMAT");
-    expect_result(8'h01, 8'h00, 8'h01, 8'h0F, 8'h0F, 8'h02, "F2 FORMAT N2 SC15 C1 H0");
+    expect_result(8'h01, 8'h00, 8'h01, 8'h04, 8'h0F, 8'h02, "F2 FORMAT N2 SC15 C1 H0");
     expecti(dm_n, 60, "F2 the 60-byte ID list was taken");
     for (i = 0; i < 15; i = i + 1) exp_rec(D_T2, i, 8'h01, 8'h01, 2 * i + 1, 8'h02, 15, 512, 8'h4E);
     cmp_d88("F2 the track rebuilt from the list, its old tail and every other track unchanged");
@@ -606,7 +677,7 @@ module tb_pc9821_fdd_format_d88;
     arm_ids(120);
     format_cmd(8'h01, 8'h01, 8'h1E, 8'h6D);
     wait_irq(4_000_000, "F8 FORMAT");
-    expect_result(8'h01, 8'h00, 8'h01, 8'h1E, 8'h1E, 8'h01, "F8 FORMAT N1 SC30 C1 H0");
+    expect_result(8'h01, 8'h00, 8'h01, 8'h02, 8'h1E, 8'h01, "F8 FORMAT N1 SC30 C1 H0");
     expecti(dm_n, 120, "F8 the 120-byte ID list was taken");
     expecti((D_T2 + 16 * 272 + 15) % 512, 511, "F8 setup: record 16's header ends a block");
     for (i = 0; i < 30; i = i + 1) exp_rec(D_T2, i, 8'h01, 8'h00, i + 1, 8'h01, 30, 256, 8'h6D);
@@ -634,6 +705,42 @@ module tb_pc9821_fdd_format_d88;
     expecti(hw_d - hwd0, 0, "F9 nothing written to the host");
     dm_run = 0;
     cmp_d88("F9 the image is unchanged");
+
+    // ---------------- F10: T6 (8 x 1024 with room) formatted N1 SC26: fits its extent ----------------
+    seek_to(2'd1, 8'h03);
+    fmt_t6(8'h01, 26, 8'h26, 8'h00, 8'h41, "F10 T6 8x1024 -> 26x256");
+    read_fill(8'h1A, 8'h01, 256, 8'h26, "F10 READ R26");
+    // ---------------- F11: back to N3 SC8, larger than the track's sectors, within its extent ----------------
+    fmt_t6(8'h03, 8, 8'h83, 8'h00, 8'h41, "F11 T6 26x256 -> 8x1024");
+    read_fill(8'h08, 8'h03, 1024, 8'h83, "F11 READ R8");
+    // ---------------- F12: N2 SC20, the largest track a FORMAT writes (10560 bytes), fills the extent ---------
+    fmt_t6(8'h02, 20, 8'h20, 8'h00, 8'h41, "F12 T6 -> 20x512");
+    read_fill(8'h14, 8'h02, 512, 8'h20, "F12 READ R20");
+
+    // ---------------- F13: T7 (26 x 256, no room) formatted N3 SC8: refused ----------------
+    for (i = 0; i < 8; i = i + 1) begin
+      dm_src[4*i] = 8'h03; dm_src[4*i+1] = 8'h01; dm_src[4*i+2] = i + 1; dm_src[4*i+3] = 8'h03;
+    end
+    fmt_refused(8'h05, 8'h03, 8, 8'h45, "F13 T7 without room, 26x256 -> 8x1024");
+
+    // ---------------- F14: 2DD mode (port 0xBE bit 1 clear) on the 2HD image: refused ----------------
+    wr8(3'd4, 8'h01);
+    fmt_refused(8'h01, 8'h02, 8, 8'h41, "F14 a 2DD format on a 2HD D88");
+    wr8(3'd4, 8'h03);
+    // ---------------- F15: the 1.44 MB rate (port 0x4BE unit 1 = 1) on a type 0x20 image: refused -----------
+    wr8(3'd3, 8'h31);
+    fmt_refused(8'h01, 8'h02, 18, 8'h41, "F15 a 1.44 MB format on a 1.2 MB D88");
+    wr8(3'd3, 8'h30);
+
+    // ---------------- F16: type 0x21 (1.44 MB): 360 rpm refused, 300 rpm formats with rpm_flg 1 ----------------
+    imgD[8'h1B] = 8'h21; expD[8'h1B] = 8'h21;
+    mount1(D_END, 1'b0);
+    seek_to(2'd1, 8'h03);
+    fmt_refused(8'h01, 8'h03, 8, 8'h41, "F16 a 1.2 MB format on a 1.44 MB D88");
+    wr8(3'd3, 8'h31);
+    fmt_t6(8'h02, 18, 8'h18, 8'h01, 8'h41, "F16 T6 -> 18x512 at 300 rpm");
+    read_fill(8'h12, 8'h02, 512, 8'h18, "F16 READ R18");
+    wr8(3'd3, 8'h30);
 
     // ==== VERDICT ====
     if (fails == 0) begin

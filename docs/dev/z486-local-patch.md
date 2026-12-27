@@ -7,7 +7,7 @@ Xe10's CPU or keeps its own behaviour.
 upstream's six-stage core at `f150aef`, then a series of single-purpose commits. Each commit gives its
 reason in the fork's log.
 
-**Vendored commit:** the fork's `514cf42`, branch `port/pc98-edmode`.
+**Vendored commit:** the fork's `877574e`; its `main` is at `514cf42` until a hardware run.
 
 ## The fork-first rule
 
@@ -30,9 +30,9 @@ explanation:
 
 | check | required result |
 |---|---|
-| `bash tests/pc9821/run_z486_suite.sh` | every program passes, 368/368; the runner fails below 368 |
+| `bash tests/pc9821/run_z486_suite.sh` | every program passes, 375/375; the runner fails below 375 |
 | `make -C src/z486/tests dhrystone JOBS=4` | `201346 cy / 121837 instr / CPI 1.653`, exactly ([`dhrystone-numbers.md`](dhrystone-numbers.md)) |
-| `bash tests/pc9821/run_boot.sh` | `CYCLES used=1706055` |
+| `bash tests/pc9821/run_boot.sh` | `CYCLES used=1722164` |
 
 A change that costs the guest cycles is raised in [`trade-candidates.md`](trade-candidates.md).
 
@@ -49,10 +49,12 @@ A change that costs the guest cycles is raised in [`trade-candidates.md`](trade-
    ```
 
    The result must hold every path in `git -C <fork> ls-tree -r --name-only <sha>`.
-3. Check the map against a fork checkout at that commit:
-   `python3 tools/check/check_z486_patch_diff.py --upstream <fork checkout>`, or set `$Z486_UPSTREAM`.
-   Without a checkout it prints SKIP and exits 2. That is never a pass.
-4. Update the vendored commit above.
+3. Update the vendored commit above.
+4. Check the map against the vendored commit:
+   `python3 tools/check/check_z486_patch_diff.py --upstream <fork clone>`, or set `$Z486_UPSTREAM`.
+   The check reads the vendored commit from this page and compares at that commit, whatever the clone's
+   HEAD is. Without a clone, or with one that lacks the commit, it prints SKIP and exits 2. That is never a
+   pass.
 5. Run the gates in [`gates.md`](gates.md) and report any number that moved, with its explanation.
 
 **Never relax the map** to make the checker pass. Its `--selftest` proves it can still fail, and needs
@@ -62,7 +64,9 @@ no checkout.
 
 - **PC-98 memory map** (`z486_memmap.svh`, `z486_cache_map_pkg.sv`, `z486_pc98_preset.svh`): compile-time
   classes for device windows, no-allocate windows and cacheable RAM up to `ram_cache_top`.
-  `win0_unmapped` opens window 0 at run time.
+  `win0_unmapped` opens window 0 at run time. The PC-98 preset keeps the VGA window, the device window
+  0xE0000-0xE7FFF and the PEGC linear window 0xF00000-0xF7FFFF out of both L1 caches (NO_ALLOC), so code there
+  runs the bytes the window holds now.
 - **Cache control**: INVD, WBINVD and the `cache_flush` port drain the stores and clear both L1 caches.
   CR0.CD, CR0.NW and page-level PCD reach both caches.
 - **Test registers** TR3-TR7, for the TLB and cache (`ENABLE_TLB_TEST`).
@@ -85,7 +89,7 @@ programs as CPUSUITE (`docs/probes/CPUSUITE-XE10-run1.TXT` to `run5.TXT`,
 follows it in the rows below. Each has a test program that failed before the change.
 
 A CPUSUITE behaviour beyond the first three rows is taken only where an independent source supports the
-capture. Two CPUEDGE rows, marked "capture alone", have no such source.
+capture. Three CPUEDGE rows, marked "capture alone", have no such source.
 
 | behaviour | evidence beside the capture | test program |
 |---|---|---|
@@ -102,6 +106,8 @@ capture. Two CPUEDGE rows, marked "capture alone", have no such source.
 | A data-breakpoint #DB replaces DR6.B0-B3 with its own matches | capture alone; the SDM permits it | `debug_frame_dr6` |
 | Of F2 and F3 on one string instruction, the first wins | capture alone | `rep_prefix_first` |
 | DAA and DAS set OF to the signed overflow of the correction | undefined in the manuals | `daa_das_of` |
+| Opcode F1 traps through vector 1 with DR6 unchanged | Intel SDM vol. 2, INT1 | `icebp_db` |
+| A page fault met while a page fault is delivered leaves CR2 at the first address | capture alone, for the #PF whose IDT gate is on a not-present page (`CPUEDGE-XE10-2.TXT` P-PF-IDTPF); a fault in the stack pushes, the new SS:ESP or a task gate's TSS is not captured and the core holds CR2 there too | `pf_pf_df_cr2` |
 
 **The IDIV rule.** The quotient is negative and just out of range: |dividend| = 2^(2n-2) +
 2^(n-1)*|divisor| + r, with 0 <= r < |divisor| and n = 8, 16 or 32. The part then returns quotient 2^(n-1)
@@ -112,8 +118,9 @@ because the upper half is reserved. `nw_lock` accepts the part's 11 beside z486'
 how much code runs untranslated after MOV CR0 sets PG. The 386EX SingleStepTests disagree on the repeated
 CMPS/SCAS flags; the fork's runner expects the 486 result.
 
-Eight differences are not adopted. Each stays open until an Intel 486 data point:
-`todo/owner-decisions/cpusuite-silicon.md`.
+Eight CPUSUITE results of the Xe10's part are not followed yet. Under the Xe10-matching policy
+([`policies.md`](policies.md#behaviour)) rows 1, 2, 3 and 5 are to be adopted in the fork, and rows 4, 6, 7 and 8 stay
+unmodelled ([`known-differences.md`](known-differences.md)): `todo/cpu/cpusuite-silicon.md`.
 
 ## Differences from the i486 the fork keeps
 

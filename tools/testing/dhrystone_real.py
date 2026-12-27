@@ -24,7 +24,7 @@ CORE = ROOT / "src/z486"
 OUT = ROOT / ".build/dhrystone_real"
 HEX = DHRY / "build/dhrystone.hex"
 FREQ = 90_000_000
-PINNED = 235211
+PINNED = 235346
 
 INSERT_BEFORE = ("""`ifdef DHRY_INTERNAL_CPU_CACHE
     assign cpu_din = bus_din;
@@ -70,7 +70,7 @@ REPLACE = [
     wire [31:0] rs_ctl_dout; wire rs_ctl_resp, rs_ctl_ready;
     wire [15:0] rs_dq; wire [12:0] rs_a; wire [1:0] rs_ba, rs_dqm; wire rs_nwe, rs_nras, rs_ncas, rs_ncs, rs_cke;
     wire [31:0] rs_addr_w = {read_addr, 2'b00};
-    split_sdram_backend #(.FREQ(%(freq)d), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) rs_be (
+    split_sdram_backend #(.SYS_CLOCK_HZ(%(freq)d), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) rs_be (
         .clk(clk), .reset(!reset_n), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(rs_busy),
         .mem0_valid(rs_mem_op), .mem0_ready(rs_ctl_ready), .mem0_write(cpu_write),
         .mem0_addr(rs_addr_w), .mem0_din(read_data), .mem0_din_hi(32'd0),

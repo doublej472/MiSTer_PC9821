@@ -15,8 +15,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 IOBUS = "src/pc9821/core/pc9821_iobus.sv"
 PKG = "src/pc9821/core/pc9821_ports_pkg.sv"
 
-SAT_SCRIPT = ("read_verilog -sv -formal -noblackbox iobus.sv; hierarchy -top pc9821_iobus; proc; "
-              "chformal -lower; flatten; memory; opt_clean; setundef -undriven -anyseq; "
+SAT_SCRIPT = ("read_verilog -sv -formal -noblackbox iobus.sv; hierarchy -top pc9821_iobus "
+              "-chparam SYS_CLOCK_HZ 50000000; proc; chformal -lower; flatten; memory; opt_clean; setundef -undriven -anyseq; "
               "opt -fast; sat -tempinduct -prove-asserts -set-init-undef -set-def-inputs "
               "-set-def-formal -seq 1 -set-at 1 reset 1 -maxsteps 4 -verify")
 

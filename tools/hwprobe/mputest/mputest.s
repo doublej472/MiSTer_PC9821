@@ -14,12 +14,19 @@
  * capture of another build. tests/pc9821/tb_pc9821_mpu_probe.sv runs the same /BYTES script
  * through the core's pc9821_system.
  *
- * USAGE: MPUTEST [/BYTES] [/RAW[:n]] [/NOPLAY] [/NOIRQ] [/P:hhhh] [/O:file]
+ * USAGE: MPUTEST [/BYTES] [/RAW[:n]] [/NOPLAY] [/NOIRQ] [/IRQU] [/P:hhhh] [/O:file]
  *   (default)  DETECT, RESET (+ the IRQ check), UART (BUSY-paced stream), PLAY, EXIT
  *   /BYTES     DETECT, then only the /BYTES table (nothing else reaches the MIDI line)
  *   /RAW[:n]   adds RAW: an n-byte (default 200, 4..4000) SysEx written BLIND, no BUSY poll -
  *              shows loss; the wire capture says how many bytes survived
  *   /NOPLAY    skips the music; /NOIRQ skips the IRQ check
+ *   /IRQU      adds the IRQ check's second pass with IR6 unmasked (IRQU, after the IRQ check):
+ *              master IMR BF, slave FF, IF=0; IRR before, the 0x94 written and DSR waited for
+ *              (pend), the ACK read, the IRR at once (after) and 100 us later (after2); a
+ *              request still in the IRR is then taken by a stub on INT 0Eh (EOI 20h, a 1 ms STI
+ *              window: stub= entries) and the IRR read again (end); vector and IMRs put back.
+ *              NP2kai cbus/mpu98ii.c:1101-1106 clears the IRR bit when nothing is queued
+ *              (after bit 6 = 0); MAME mpu_pc98.cpp:33-36 forwards the line level only
  *   /P:hhhh    the card's base (data port; status/command is base+2); default: the scan's pick
  *   /O:file    the capture file (default MPUTEST.TXT); everything also goes to the screen
  *   ESC during a WAIT stops the current script (an ABORT row) and goes to the closing reset.
@@ -100,8 +107,13 @@ m_np:
     call    puts
 m_nr:
     cmp     byte ptr [f_noirq], 0
-    je      m_flow2
+    je      m_ni
     mov     dx, offset s_noirqf
+    call    puts
+m_ni:
+    cmp     byte ptr [f_irqu], 0
+    je      m_flow2
+    mov     dx, offset s_irquf
     call    puts
 m_flow2:
     mov     dx, offset msg_raweq
@@ -131,6 +143,10 @@ m_full:
     jne     m_noirq
     call    irq_check
 m_noirq:
+    cmp     byte ptr [f_irqu], 0
+    je      m_noirqu
+    call    irq_check_u
+m_noirqu:
     call    section_close
     mov     si, offset ops_uart
     mov     bx, offset nm_uart
@@ -783,6 +799,147 @@ ic_a2:
     call    putnl
     ret
 
+/* ==================================================================
+ * IRQU: the IRQ check with IR6 unmasked (todo/audio/mpu-ir6-withdraw.md). IF=0 throughout
+ * except the stub's 1 ms window. Prints `IRQU imr= before= pend= after= after2= end= ack= stub=`
+ * ({slave,master} words; ack -- when none came).
+ * ================================================================== */
+irq_check_u:
+    cli
+    in      al, 0x02
+    mov     [imr_m], al
+    in      al, 0x0A
+    mov     [imr_s], al
+    mov     al, 0xFF
+    out     0x0A, al
+    out     0x5F, al
+    mov     al, 0xBF
+    out     0x02, al
+    out     0x5F, al
+    call    irr_word
+    mov     [irr_b], ax
+    call    wait_ready
+    call    artic_read
+    mov     [t_ref], eax
+    mov     al, 0x94
+    mov     dx, [base]
+    add     dx, 2
+    out     dx, al
+    mov     word ptr [ack], 0xFFFF
+    mov     byte ptr [u_stub], 0
+    call    wait_dsr
+    pushf
+    call    irr_word
+    mov     [irr_p], ax
+    popf
+    jc      1f
+    mov     dx, [base]
+    in      al, dx
+    xor     ah, ah
+    mov     [ack], ax
+1:  call    irr_word
+    mov     [irr_a], ax
+    call    artic_read
+    mov     [t_ref], eax
+2:  call    artic_read
+    sub     eax, [t_ref]
+    and     eax, 0x00FFFFFF
+    cmp     eax, 31                     /* 100 us */
+    jb      2b
+    call    irr_word
+    mov     [irr_a2], ax
+    mov     cx, 32
+3:  call    status
+    test    al, ST_DSR
+    jnz     4f
+    mov     dx, [base]
+    in      al, dx
+    loop    3b
+4:  call    irr_word
+    test    al, 0x40
+    jz      6f
+    /* the request is held: a stub on INT 0Eh takes it (EOI 20h) in a 1 ms STI window */
+    push    es
+    xor     ax, ax
+    mov     es, ax
+    mov     eax, es:[0x0E*4]
+    mov     [v0e], eax
+    mov     word ptr es:[0x0E*4], offset u_stub_h
+    mov     es:[0x0E*4+2], cs
+    pop     es
+    call    artic_read
+    mov     [t_ref], eax
+    sti
+5:  call    artic_read
+    sub     eax, [t_ref]
+    and     eax, 0x00FFFFFF
+    cmp     eax, 307
+    jb      5b
+    cli
+    push    es
+    xor     ax, ax
+    mov     es, ax
+    mov     eax, [v0e]
+    mov     es:[0x0E*4], eax
+    pop     es
+6:  call    irr_word
+    mov     [irr_e], ax
+    mov     al, [imr_s]
+    out     0x0A, al
+    out     0x5F, al
+    mov     al, [imr_m]
+    out     0x02, al
+    out     0x5F, al
+    sti
+    mov     dx, offset msg_irqu
+    call    puts
+    mov     ah, [imr_s]
+    mov     al, [imr_m]
+    call    ph16
+    mov     dx, offset msg_ibefore
+    call    puts
+    mov     ax, [irr_b]
+    call    ph16
+    mov     dx, offset msg_ipend
+    call    puts
+    mov     ax, [irr_p]
+    call    ph16
+    mov     dx, offset msg_iafter
+    call    puts
+    mov     ax, [irr_a]
+    call    ph16
+    mov     dx, offset msg_iafter2
+    call    puts
+    mov     ax, [irr_a2]
+    call    ph16
+    mov     dx, offset msg_iend
+    call    puts
+    mov     ax, [irr_e]
+    call    ph16
+    mov     dx, offset msg_ack
+    call    puts
+    cmp     word ptr [ack], 0xFFFF
+    jne     7f
+    mov     dx, offset msg_dashes
+    call    puts
+    jmp     8f
+7:  mov     al, [ack]
+    call    ph8
+8:  mov     dx, offset msg_stub
+    call    puts
+    mov     al, [u_stub]
+    call    ph8
+    call    putnl
+    ret
+
+u_stub_h:
+    push    ax
+    inc     byte ptr cs:[u_stub]
+    mov     al, 0x20
+    out     0x00, al
+    pop     ax
+    iret
+
 /* irr_word: AX = {slave IRR, master IRR} (OCW3 0x0A = read IRR). */
 irr_word:
     mov     al, 0x0A
@@ -904,11 +1061,16 @@ pa_next:
     je      pa_p
     cmp     al, 'O'
     je      pa_o
+    cmp     al, 'I'
+    je      pa_i
     cmp     al, '?'
     je      pa_help
     jmp     pa_next
 pa_b:
     mov     byte ptr [f_bytes], 1
+    jmp     pa_next
+pa_i:
+    mov     byte ptr [f_irqu], 1
     jmp     pa_next
 pa_r:
     mov     byte ptr [f_raw], 1
@@ -1240,6 +1402,11 @@ s_default:    .ascii "DEFAULT$"
 s_noplay:     .ascii ",NOPLAY$"
 s_rawf:       .ascii ",RAW$"
 s_noirqf:     .ascii ",NOIRQ$"
+s_irquf:      .ascii ",IRQU$"
+msg_irqu:     .ascii "IRQU imr=$"
+msg_iafter2:  .ascii " after2=$"
+msg_iend:     .ascii " end=$"
+msg_stub:     .ascii " stub=$"
 msg_raweq:    .ascii " raw=$"
 msg_notes:
     .ascii "NOTE MPUTEST (tools/hwprobe/mputest): MPU-401-family MIDI card probe. Decode with\r\n"
@@ -1288,7 +1455,7 @@ msg_iafter:   .ascii " after=$"
 msg_done:     .ascii "MPUTEST DONE$"
 msg_nofile:   .ascii "MPUTEST: cannot create the capture file; screen only\r\n$"
 msg_usage:
-    .ascii "MPUTEST [/BYTES] [/RAW[:n]] [/NOPLAY] [/NOIRQ] [/P:hhhh] [/O:file]\r\n"
+    .ascii "MPUTEST [/BYTES] [/RAW[:n]] [/NOPLAY] [/NOIRQ] [/IRQU] [/P:hhhh] [/O:file]\r\n"
     .ascii "  MIDI card probe (MPU-PC98/MPU-PC98II). Default capture MPUTEST.TXT.\r\n$"
 nm_detect:    .ascii "DETECT$"
 nm_reset:     .ascii "RESET$"
@@ -1325,6 +1492,9 @@ cursec:       .word 0
 irr_b:        .word 0
 irr_p:        .word 0
 irr_a:        .word 0
+irr_a2:       .word 0
+irr_e:        .word 0
+v0e:          .long 0
 fh:           .word 0
 lb_n:         .word 0
 scan_st:      .byte 0
@@ -1339,6 +1509,8 @@ f_bytes:      .byte 0
 f_raw:        .byte 0
 f_noplay:     .byte 0
 f_noirq:      .byte 0
+f_irqu:       .byte 0
+u_stub:       .byte 0
 fname:        .ascii "MPUTEST.TXT"
               .fill 53, 1, 0
 fifost:       .fill FIFOST_N, 1, 0

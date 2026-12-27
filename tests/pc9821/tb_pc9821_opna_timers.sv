@@ -27,7 +27,7 @@
 //   * Phi M for this board is 7.9872 MHz: NP2kai sound/opngen.h:13 has
 //     OPNA_CLOCK = 3993600 and sound/opna.c:123 doubles it for the FM engine,
 //     and the glue's clock enable runs at that doubled rate
-//     (pc9821_opna.sv:128 `CEN_STEP = 2**32 * 7.9872e6 / SYS_CLOCK_HZ`).
+//     (pc9821_opna.sv:124 `CEN_STEP = 2**32 * 7.9872e6 / SYS_CLOCK_HZ`).
 //   * Which bit does what is NP2kai sound/opntimer.c:172-231 (opna_settimer),
 //     cross-checked against sound/opntimer.c:104-145 (fmport_a/fmport_b):
 //     0x27 bit0 starts Timer A, bit1 starts Timer B, bit2 enables A's IRQ,
@@ -48,7 +48,7 @@
 //
 
 module tb_pc9821_opna_timers;
-  // 50 MHz, the core's own SYS_FREQ (pc9821_system.sv:223 `parameter SYS_FREQ = 50_000_000;`), so the glue's
+  // 50 MHz, the rate the pc9821_system benches pass, so the glue's
   // clock-enable divider runs at the ratio it runs at on hardware.
   localparam integer SYS_CLOCK_HZ  = 50_000_000;
   localparam real    CLK_NS        = 1_000_000_000.0 / SYS_CLOCK_HZ;

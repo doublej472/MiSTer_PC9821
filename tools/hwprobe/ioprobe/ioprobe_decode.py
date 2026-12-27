@@ -132,7 +132,7 @@ def xe10_class(port: int, mode: str) -> str:
 
 
 def expected_class(mode_sel: str, port: int, mode: str) -> str:
-    """The constant name that must price a census entry in I/O timing mode `mode_sel`."""
+    """The constant name that must price a census entry in CPU IO port timing mode `mode_sel`."""
     if mode_sel == "fast":
         return EXPECTED_RTL["fast"]["above_floor"].get((port, mode), "IO_MIN_HOLD")
     return xe10_class(port, mode)
@@ -377,13 +377,17 @@ def _parse_branch(branch: str, env: dict[str, int]
     return arms, default_arm
 
 
+# The clock EXPECTED_RTL's cycle counts are written at.
+REF_CLOCK_HZ = 50_000_000
+
+
 def parse_io_access_cycles(path: Path = IOBUS_SV, mode: str = "fast",
-                           sys_clock_hz: int | None = None) -> RtlTable:
+                           sys_clock_hz: int = REF_CLOCK_HZ) -> RtlTable:
     """io_access_cycles()'s arms and constants, read from the RTL source.
 
-    Parsed: SYS_CLOCK_HZ's default (or `sys_clock_hz` when given), every modeled localparam (the two firmware
+    Parsed at `sys_clock_hz`: every modeled localparam (the two firmware
     floors, the Xe10 IO_NS_* class times and its CPU share), and the block arm and
-    case arms of the branch I/O timing `mode` selects ("fast": `if (!xe10)`,
+    case arms of the branch CPU IO port timing `mode` selects ("fast": `if (!xe10)`,
     "xe10": its else) - each arm's trailing comment as its label and its READ/WRITE
     price.  Raises RtlParseError on anything unexpected: a stale RTL column
     would be worse than no column.
@@ -392,12 +396,7 @@ def parse_io_access_cycles(path: Path = IOBUS_SV, mode: str = "fast",
         raise RtlParseError(f"{path} not found")
     text = path.read_text()
 
-    env: dict[str, int] = {}
-    m = re.search(r"parameter\s*(?:\[[^\]]*\]\s*)?SYS_CLOCK_HZ\s*=\s*([^,;)\n]+)", text)
-    if not m:
-        raise RtlParseError("SYS_CLOCK_HZ's default not found")
-    env["SYS_CLOCK_HZ"] = (sys_clock_hz if sys_clock_hz is not None
-                           else _const_expr(m.group(1), env))
+    env: dict[str, int] = {"SYS_CLOCK_HZ": sys_clock_hz}
 
     consts: dict[str, str] = {
         n: e for n, e in re.findall(
@@ -428,7 +427,7 @@ def parse_io_access_cycles(path: Path = IOBUS_SV, mode: str = "fast",
     body = body.group(1)
 
     if mode not in MODES:
-        raise RtlParseError(f"unknown I/O timing mode {mode!r}")
+        raise RtlParseError(f"unknown CPU IO port timing mode {mode!r}")
     split = re.search(r"if\s*\(\s*!\s*xe10\s*\)\s*begin(.*?)\belse\s*begin(.*?)\Z",
                       body, re.S)
     if not split:
@@ -471,7 +470,7 @@ def rtl_drift(table: RtlTable | None) -> list[str]:
     drift: list[str] = []
     prof = EXPECTED_RTL.get(table.mode)
     if prof is None:
-        return [f"I/O timing mode {table.mode!r} is not pinned in EXPECTED_RTL"]
+        return [f"CPU IO port timing mode {table.mode!r} is not pinned in EXPECTED_RTL"]
     for name, value in sorted(prof["constants"].items()):
         got = table.constants.get(name)
         if got != value:
@@ -695,7 +694,7 @@ def print_table(rows: list[dict], scale: int) -> None:
         f"  clk30/ns600 scale the ratio to the WAIT5F row so 0x005F = {WAIT_CLK} (the"
         " DOCUMENTED\n  600 ns at 50 MHz); they are ratios, not clk_sys at the build clock.\n"
         f"  RTL and RTL_ns are what src/pc9821/core/pc9821_iobus.sv io_access_cycles()\n"
-        f"  prices TODAY in the {RTL.mode if RTL else 'fast'} I/O timing table (--io-timing),"
+        f"  prices TODAY in the {RTL.mode if RTL else 'fast'} CPU IO port timing table (--io-timing),"
         f" its localparams\n  evaluated at the build clock, {clock / 1e6:.0f} MHz;"
         " xRTL = abs_ns / RTL_ns.\n"
         "  val is the byte the port answered (read rows; -- where the row has none).\n"
@@ -705,7 +704,7 @@ def print_table(rows: list[dict], scale: int) -> None:
         "  (the class's excess over its own paired control as a ratio to the WAIT5F anchor; the\n"
         "  run's own scale cancels) - \"quote only xBASE\" means this column, not the ns ones.\n"
         "  xRTL 10x on a Fast floor row is EXPECTED, not a decoder bug: Fast drops every class but\n"
-        "  the 8253 write to IO_MIN_HOLD deliberately (the OSD's I/O timing field, todo/capture-pending/xe10-io-timing-egc.md;\n"
+        "  the 8253 write to IO_MIN_HOLD deliberately (the OSD's CPU IO port timing field, todo/capture-pending/xe10-io-timing-egc.md;\n"
         "  Xe10 is the measured table).  What the column is for is making sure the RTL\n"
         "  figure you read is the one the FSM actually carries."
     )
@@ -827,8 +826,8 @@ def decode(text: str) -> list[str]:
         print("  Do not read any RTL figure below as what the core prices.")
     else:
         clock = RTL.top_clock_hz or RTL.clock_hz
-        print(f"  clock {clock / 1e6:.0f} MHz (z486_mister.sv CLOCK_RATE_HZ; the iobus"
-              f" default is {RTL.clock_hz / 1e6:.0f} MHz; I/O timing {RTL.mode})")
+        print(f"  clock {clock / 1e6:.0f} MHz (z486_mister.sv CLOCK_RATE_HZ; the"
+              f" reference clock is {RTL.clock_hz / 1e6:.0f} MHz; CPU IO port timing {RTL.mode})")
         for name in ("IO_MIN_HOLD", "IO_PIT_HOLD", "IO_XE10_CPU_CYC"):
             c = RTL.constants[name]
             print(f"  {name:12} = {c:>3} clk = {RTL.ns(c, clock):>5.0f} ns")
@@ -914,7 +913,7 @@ def main() -> int:
                     help="read io_access_cycles() from PATH instead of the tree's"
                          " pc9821_iobus.sv (for checking a proposed RTL change)")
     ap.add_argument("--io-timing", choices=MODES, default="fast",
-                    help="which I/O timing table (the OSD's I/O timing field) the RTL"
+                    help="which CPU IO port timing table (the OSD's CPU IO port timing field) the RTL"
                          " column prices: fast (the default) or xe10")
     args = ap.parse_args()
     rtl_path = args.rtl or IOBUS_SV
@@ -935,7 +934,7 @@ def main() -> int:
             drift = rtl_drift(table)
             clock = table.top_clock_hz or table.clock_hz
             print(f"  parsed {rtl_path} at {clock / 1e6:.0f} MHz "
-                  f"(I/O timing {mode}): {len(table.arms)} named arm(s) + the default, "
+                  f"(CPU IO port timing {mode}): {len(table.arms)} named arm(s) + the default, "
                   f"constants {table.constants}")
             if drift:
                 print_rtl_drift(drift)
@@ -949,7 +948,7 @@ def main() -> int:
         if failed:
             print(f"\nFAIL ({failed} drift item(s))")
             return 1
-        print("\nPASS (io_access_cycles() matches EXPECTED_RTL in both I/O timing modes)")
+        print("\nPASS (io_access_cycles() matches EXPECTED_RTL in both CPU IO port timing modes)")
         return 0
     if not args.captures:
         ap.error("a capture file is required (or pass --check-rtl)")

@@ -11,9 +11,13 @@ Usage:
   tools/images/fdconv.py SRC [OUT.hdm | OUT.d88] [--lossy] [--force]
   tools/images/fdconv.py --info SRC [SRC...]       # the format, medium, layout, what would be dropped
   tools/images/fdconv.py --batch DIR [--lossy]     # every convertible image under DIR
-  tools/images/fdconv.py --new {2hd,2dd,1.44} OUT.d88|OUT.hdm [--force]
+  tools/images/fdconv.py --new {2hd,2dd,1.44} OUT.d88|OUT.hdm [--tight] [--force]
                                             # a blank disk with every track formatted, so a
-                                            # program can format it again in place
+                                            # program can format it again in place; each D88
+                                            # track has room for any layout (--tight: none)
+  tools/images/fdconv.py --repad IN.d88 OUT.d88 [--writable] [--force]
+                                            # the same D88 with that room after every track
+                                            # (--writable: clear its write-protect flag)
   tools/images/fdconv.py --selftest                # synthetic images of each format round-trip
 """
 
@@ -218,8 +222,27 @@ def read_nfd0(buf):
     return disk
 
 
+# The ST1/ST2 the core answers for a sector of each D88 status (pc9821_fdc, after MAME upd765.cpp
+# read_data_continue and read_track_continue); a deleted mark adds CM (0x40) when the command reaches the data
+# mark. The dumps in the library record the same pairs.
+D88_ST12 = {0x00: (0x00, 0x00), 0x10: (0x00, 0x40), 0xA0: (0x20, 0x00), 0xB0: (0x20, 0x20),
+            0xC0: (0x04, 0x00), 0xE0: (0x01, 0x00), 0xF0: (0x01, 0x01)}
+
+
+def st_regenerated(st, ddam, st1, st2, cmd=0x06):
+    """True if the core gives these ST1/ST2 to command CMD for a D88 sector of status ST and this mark.
+    CM marks a deleted sector under READ DATA or READ DIAGNOSTIC, a normal one under READ DELETED DATA
+    (MAME upd765.cpp READ_DATA_BLOCK_HEADER). Only a command that reaches the data mark sets it: none after a
+    missing ID, data or mark, and after an ID CRC only READ DIAGNOSTIC (read_track_continue SCAN_ID)."""
+    want = D88_ST12.get(st)
+    deleted = ddam or st == 0x10
+    mark = st in (0x00, 0x10, 0xB0) or (st == 0xA0 and cmd == 0x02)
+    cm = mark and deleted != (cmd == 0x0C)
+    return want is not None and (st1, st2) == (want[0], (want[1] & ~0x40) | (0x40 if cm else 0))
+
+
 def _nfd_losses(disk, sec, t, r, st, sts, pda, media, rpm):
-    if st and any(sts):
+    if st and any(sts) and not st_regenerated(st, sec.ddam, sts[1], sts[2]):
         disk.losses.append("track %d R%d: status 0x%02X is kept, its ST0/ST1/ST2 %02X %02X %02X "
                            "are dropped" % ((t, r, st) + tuple(sts)))
     other = PDA_MEDIA.get(pda)
@@ -276,13 +299,37 @@ def read_nfd1(buf):
                 disk.losses.append("track %d R%d: %d retry copies that differ from the first "
                                    "are dropped (only the first copy is kept)" % (t, r, retry))
             _nfd_losses(disk, sec, t, r, st, (st0, st1, st2), pda, media, rpm)
+        # A special read of a sector the track holds, with its status and data, says nothing more. One
+        # of an ID the track lacks (a hidden sector) becomes a sector with that status, unless it is a
+        # READ DIAGNOSTIC that found no such ID (ST1 ND), its copies differ, or the core would not answer
+        # its command with its ST1/ST2.
+        known = {(s.c, s.h, s.r, s.n): s for s in disk.tracks.get(t, [])}
+        mfm = all(s.mfm for s in disk.tracks.get(t, []))
         for (cmd, c, h, r, n, st, st0, st1, st2, retry, dlen, pda) in diags:
             if not dlen or dlen > 0x8000:
                 raise FormatError("NFD r1 track %d: special-read length %d" % (t, dlen))
-            _need(buf, off, dlen * (retry + 1), "NFD r1 special read on track %d" % t)
+            data = _need(buf, off, dlen * (retry + 1), "NFD r1 special read on track %d" % t)
             off += dlen * (retry + 1)
+            first = data[:dlen]
+            same = all(data[k * dlen:(k + 1) * dlen] == first for k in range(1, retry + 1))
+            sec = known.get((c, h, r, n))
+            if sec is not None:
+                if same and sec.stat == st and len(sec.data) >= dlen and sec.data[:dlen] == first:
+                    continue
+            elif cmd in (0x02, 0x06, 0x0C) and not (cmd == 0x02 and st1 & 0x04) and same:
+                # No mark is recorded (NFD_DIAG_ID1): it is the one the command reads, or the other
+                # when ST2 CM is set. A status 0x10 that only reports that CM is not a deleted mark.
+                ddam = (cmd == 0x0C) != bool(st2 & 0x40)
+                st_d88 = 0x00 if (st == 0x10 and not ddam) else st
+                if st_regenerated(st_d88, ddam, st1, st2, cmd):
+                    sec = Sector(c, h, r, n, first, mfm, ddam, st_d88)
+                    disk.add(t, sec)
+                    known[(c, h, r, n)] = sec
+                    _nfd_losses(disk, sec, t, r, 0, (0, 0, 0), pda, media, rpm)
+                    continue
             disk.losses.append("track %d: special-read entry (command 0x%02X, C%d H%d R%d N%d, "
-                               "%d bytes) is dropped" % (t, cmd, c, h, r, n, dlen))
+                               "%d bytes) is dropped%s" % (t, cmd, c, h, r, n, dlen,
+                                                          "" if same else ": its copies differ"))
     if off != len(buf):
         disk.notes.append("%d bytes after the last data are ignored" % (len(buf) - off))
     return disk
@@ -606,32 +653,161 @@ def new_disk(layout):
     return disk
 
 
-def new_bytes(layout, kind):
-    """(output bytes, disk) of a blank LAYOUT disk as KIND 'd88' or 'hdm', read back and compared."""
+def new_bytes(layout, kind, tight=False):
+    """(output bytes, disk) of a blank LAYOUT disk as KIND 'd88' or 'hdm', read back and compared.
+    A D88's tracks get FORMAT_ROOM bytes each unless TIGHT."""
     disk = new_disk(layout)
     if kind == "hdm":
         out = write_raw(disk)
         back = read_raw(out)
     else:
         out = write_d88(disk, b"BLANK")
+        if not tight:
+            out = repad_bytes(out)[0]
         back = read_d88(out)
     if not same_sectors(disk, back):
         raise FormatError("internal error: the output does not read back as written")
     return out, disk
 
 
-def new_file(layout, dst, force=False, log=print):
+def new_file(layout, dst, force=False, log=print, tight=False):
     kind = kind_of(dst)
     if os.path.isdir(dst):
         raise FormatError("%s is a directory" % dst)
     if os.path.exists(dst) and not force:
         raise FormatError("%s exists (--force to overwrite)" % dst)
-    out, disk = new_bytes(layout, kind)
+    out, disk = new_bytes(layout, kind, tight)
     write_atomic(out, dst)
     cyls, spt, n, media, rpm = NEW_LAYOUTS[layout]
-    log("wrote %s: blank %s %s%s, %d tracks of %d x %d-byte sectors, every track formatted"
+    log("wrote %s: blank %s %s%s, %d tracks of %d x %d-byte sectors, every track formatted%s"
         % (dst, kind.upper(), media, " 1.44 MB" if rpm else "", len(disk.tracks), spt,
-           secsize(n)))
+           secsize(n), ", each with room for a %d-byte track" % FORMAT_ROOM
+           if kind == "d88" and not tight else ""))
+    return dst
+
+
+# The track a FORMAT writes into a D88: SC records of a 16-byte header and 128 << N bytes, while
+# the track stays under D88TRACKMAX (NP2kai fdd_d88.c:10 `#define D88TRACKMAX 10600`, :709
+# `if ((formatpos + sizeof(_D88SEC) + size) < D88TRACKMAX) {`); the same bound on every medium.
+D88_TRACKMAX = 10600
+
+
+def format_track_bytes(spt, n):
+    return spt * (16 + secsize(n))
+
+
+def _format_max(n):
+    """The most records of 128 << N bytes a FORMAT writes into one D88 track."""
+    return (D88_TRACKMAX - 1) // (16 + secsize(n))
+
+
+FORMAT_ROOM = max(format_track_bytes(_format_max(n), n) for n in range(9))
+
+# Layouts a guest formats, as (sectors, N): the reserve holds each, and a reduced one is reported
+# as the largest of these it holds.
+FORMAT_LAYOUTS = {
+    "2HD": [(8, 3), (9, 3), (10, 3), (15, 2), (18, 2), (20, 2), (26, 1)],
+    "2DD": [(8, 2), (9, 2), (10, 2), (16, 1), (5, 3)],
+}
+
+
+def _layout_name(spt, n):
+    return "%dx%d" % (spt, secsize(n))
+
+
+def largest_layout(room):
+    """The largest FORMAT_LAYOUTS entry of at most ROOM bytes, as text, or None."""
+    fits = sorted((format_track_bytes(spt, n), _layout_name(spt, n))
+                  for v in FORMAT_LAYOUTS.values() for spt, n in v
+                  if format_track_bytes(spt, n) <= room)
+    return fits[-1][1] if fits else None
+
+
+def _d88_walk(buf, pos, t):
+    """The bytes the sector records of the track at POS take (the walk of read_d88)."""
+    count, k, end = None, 0, pos
+    while count is None or k < count:
+        hdr = _need(buf, end, 16, "D88 track %d" % t)
+        count = struct.unpack_from("<H", hdr, 4)[0] if count is None else count
+        end += 16 + struct.unpack_from("<H", hdr, 14)[0]
+        k += 1
+    return end - pos
+
+
+def repad_bytes(buf, room=FORMAT_ROOM, writable=False):
+    """(output bytes, room used, notes): the D88 BUF with every track's extent (the distance to
+    the next track pointer, or to fd_size for the last) at least ROOM bytes. Each track's old
+    extent is copied as it is and zeros follow; the header keeps every byte but fd_size and the
+    track table, and the write-protect bit when WRITABLE. ROOM is lowered when the result would
+    pass D88_MAX_EXTENT."""
+    disk = read_d88(buf)
+    if len(buf) > D88_MAX_EXTENT:
+        raise FormatError("the D88 is %d bytes; the core reads a D88 of at most %d"
+                          % (len(buf), D88_MAX_EXTENT))
+    table = list(struct.unpack_from("<164I", buf, 0x20))
+    starts = sorted(set(p for p in table if p))
+    if not starts:
+        raise FormatError("the D88 has no tracks")
+    if starts[0] < D88_HEADER:
+        raise FormatError("a track starts at 0x%X, inside the %d-byte track table"
+                          % (starts[0], D88_HEADER))
+    ext = {p: (starts[i + 1] if i + 1 < len(starts) else len(buf)) - p
+           for i, p in enumerate(starts)}
+    for t, p in enumerate(table):
+        if p and _d88_walk(buf, p, t) > ext[p]:
+            raise FormatError("track %d's sectors run past the next track (%d bytes in a "
+                              "%d-byte extent)" % (t, _d88_walk(buf, p, t), ext[p]))
+    notes = []
+    lead = starts[0]
+
+    def total(r):
+        return lead + sum(max(e, r) for e in ext.values())
+    if total(room) > D88_MAX_EXTENT:
+        lo, hi = 0, room
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            lo, hi = (mid, hi) if total(mid) <= D88_MAX_EXTENT else (lo, mid - 1)
+        notes.append("room lowered from %d to %d bytes a track to stay under %d bytes; the "
+                     "largest layout it holds is %s" % (room, lo, D88_MAX_EXTENT,
+                                                       largest_layout(lo) or "none"))
+        room = lo
+    out = bytearray(buf[:lead])
+    moved = {}
+    for p in starts:
+        moved[p] = len(out)
+        out += buf[p:p + ext[p]] + bytes(max(0, room - ext[p]))
+    struct.pack_into("<I", out, 0x1C, len(out))
+    struct.pack_into("<164I", out, 0x20, *[moved[p] if p else 0 for p in table])
+    if writable:
+        out[0x1A] &= ~0x10 & 0xFF
+    out = bytes(out)
+    back = read_d88(out)
+    if any([s.key() for s in disk.tracks[t]] != [s.key() for s in back.tracks.get(t, [])]
+           for t in disk.tracks) or sorted(back.tracks) != sorted(disk.tracks) or \
+            out[:0x1A] != buf[:0x1A] or out[0x1B] != buf[0x1B] or out[0x20 + 4 * D88_TRACKS:lead] != buf[0x20 + 4 * D88_TRACKS:lead]:
+        raise FormatError("internal error: the output does not read back as the source")
+    return out, room, notes
+
+
+def repad_file(src, dst, force=False, log=print, writable=False):
+    if kind_of(dst) != "d88":
+        raise FormatError("%s: --repad writes a .d88" % dst)
+    if same_file(src, dst) or os.path.abspath(src) == os.path.abspath(dst):
+        raise FormatError("%s is the input file: refusing (even with --force)" % dst)
+    if os.path.isdir(dst):
+        raise FormatError("%s is a directory" % dst)
+    if os.path.exists(dst) and not force:
+        raise FormatError("%s exists (--force to overwrite)" % dst)
+    with open(src, "rb") as f:
+        buf = f.read()
+    out, room, notes = repad_bytes(buf, writable=writable)
+    write_atomic(out, dst)
+    if writable and buf[0x1A] & 0x10:
+        notes.append("the write-protect flag is cleared")
+    for x in notes:
+        log("note: " + x)
+    log("wrote %s: every track has room for a %d-byte track; %d -> %d bytes, every sector "
+        "unchanged (verified)" % (dst, room, len(buf), len(out)))
     return dst
 
 
@@ -746,10 +922,10 @@ def make_vfdd(cyls, spt, n, hd=True, filled=()):
     return bytes(head + data)
 
 
-def make_nfd0(tracks, pda=0x90, pdas=None, protect=0):
+def make_nfd0(tracks, pda=0x90, pdas=None, protect=0, sts=None):
     """tracks: {t: [(c, h, r, n, mfm, ddam, status)]}; data is _pattern(t, r, size); PDAS
-    {(t, r): pda} overrides PDA for a sector."""
-    pdas = pdas or {}
+    {(t, r): pda} overrides PDA for a sector, STS {(t, r): (st0, st1, st2)} its ST bytes."""
+    pdas, sts = pdas or {}, sts or {}
     head = bytearray(NFD_HEAD0)
     head[0x114] = protect
     head[0:15] = NFD_R0
@@ -760,15 +936,16 @@ def make_nfd0(tracks, pda=0x90, pdas=None, protect=0):
     data = bytearray()
     for t in sorted(tracks):
         for i, (c, h, r, n, mfm, ddam, st) in enumerate(tracks[t]):
+            st012 = sts.get((t, r), (0x40 if st else 0, 0x20 if st else 0, 0))
             struct.pack_into("<11B", head, 0x120 + 16 * (t * NFD_SEC + i),
-                             c, h, r, n, mfm, ddam, st, 0x40 if st else 0, 0x20 if st else 0,
-                             0, pdas.get((t, r), pda))
+                             c, h, r, n, mfm, ddam, st, *st012, pdas.get((t, r), pda))
             data += _pattern(t, r, 128 << n)
     return bytes(head + data)
 
 
 def make_nfd1(tracks, pda=0x90, retries=None, diags=None):
-    """retries {(t, r): copies-1}: the extra copies differ; diags {t: [dlen]}."""
+    """retries {(t, r): copies-1}: the extra copies differ; diags {t: [dlen, or (cmd, r, n, st, st1,
+    st2, [copy, ...])]}: a bare dlen is a READ DATA of R1 N3 with zero data."""
     retries, diags = retries or {}, diags or {}
     info = bytearray()
     heads = [0] * NFD_TRK1
@@ -780,8 +957,13 @@ def make_nfd1(tracks, pda=0x90, retries=None, diags=None):
         for (c, h, r, n, mfm, ddam, st) in secs:
             info += struct.pack("<12B4x", c, h, r, n, mfm, ddam, st, 0, 0, 0,
                                 retries.get((t, r), 0), pda)
-        for k, dlen in enumerate(dg):
-            info += struct.pack("<10BIBx", 0x06, t // 2, t % 2, 1, 3, 0, 0, 0, 0, 0, dlen, pda)
+        for d in dg:
+            if isinstance(d, int):
+                info += struct.pack("<10BIBx", 0x06, t // 2, t % 2, 1, 3, 0, 0, 0, 0, 0, d, pda)
+            else:
+                cmd, r, n, st, st1, st2, copies = d
+                info += struct.pack("<10BIBx", cmd, t // 2, t % 2, r, n, st, 0, st1, st2,
+                                    len(copies) - 1, len(copies[0]), pda)
     hsize = NFD_HEAD1 + len(info)
     head = bytearray(NFD_HEAD1)
     head[0:15] = NFD_R1
@@ -793,8 +975,8 @@ def make_nfd1(tracks, pda=0x90, retries=None, diags=None):
         for (c, h, r, n, mfm, ddam, st) in tracks.get(t, []):
             for k in range(retries.get((t, r), 0) + 1):
                 data += _pattern(t, r, 128 << n, salt=k)
-        for dlen in diags.get(t, []):
-            data += bytes(dlen)
+        for d in diags.get(t, []):
+            data += bytes(d) if isinstance(d, int) else b"".join(d[6])
     return bytes(head + info + data)
 
 
@@ -924,6 +1106,48 @@ def selftest():
     out, disk, kind = convert_bytes(r1, None, lossy=True)
     check(kind == "d88" and write_raw(read_d88(out)) == raw_ref(77, 8, 3),
           "--lossy keeps the first copy of each sector, the rest of the disk intact")
+    bad = bytes(range(16)) + b"\x4e" * 240
+    hid = {4: [(0x06, 245, 3, 0xB0, 0x20, 0x20, [bad]), (0x02, 246, 3, 0x00, 0x00, 0x00, [bad]),
+               (0x06, 245, 3, 0xB0, 0x20, 0x20, [bad]), (0x06, 1, 3, 0x00, 0x00, 0x00,
+                                                          [_pattern(4, 1, 1024)])]}
+    out, disk, kind = convert_bytes(make_nfd1(tr, diags=hid), None)
+    t4 = read_d88(out).tracks[4]
+    check([(s.r, s.n, s.stat, s.data) for s in t4[8:]] == [(245, 3, 0xB0, bad), (246, 3, 0, bad)],
+          "hidden special reads become sectors with their status and data, without --lossy")
+    # A special read carries no flDDAM (fdd_head_nfd.h NFD_DIAG_ID1): the mark is the one its command
+    # reads (fdd_nfd.c nfd_mark_match: 0x0C takes flDDAM != 0, 0x06 flDDAM == 0), unless ST2 CM says the
+    # other (MAME upd765.cpp READ_DATA_BLOCK_HEADER: CM for 0xF8 under 0x06/0x02, 0xFB under 0x0C).
+    for dg, want in (((0x0C, 245, 3, 0x10, 0x00, 0x40, [bad]), (False, 0x00)),
+                     ((0x0C, 245, 3, 0x00, 0x00, 0x00, [bad]), (True, 0x00)),
+                     ((0x06, 245, 3, 0x10, 0x00, 0x40, [bad]), (True, 0x10)),
+                     ((0x02, 245, 3, 0x10, 0x00, 0x40, [bad]), (True, 0x10))):
+        try:
+            got = [(s.ddam or s.stat == 0x10, s.stat) for s in
+                   read_d88(convert_bytes(make_nfd1(tr, diags={4: [dg]}), None)[0]).tracks[4][8:]]
+        except FormatError as e:
+            got = str(e)
+        check(got == [want], "a hidden special read 0x%02X with ST2 %02X: deleted %s, status 0x%02X "
+              "(got %s)" % (dg[0], dg[5], want[0], want[1], got))
+    # An ID CRC stops READ DATA before the data mark, so no CM; READ DIAGNOSTIC reads on and sets it.
+    for args, want in (((0xA0, True, 0x20, 0x00, 0x06), True), ((0xA0, True, 0x20, 0x40, 0x06), False),
+                       ((0xA0, False, 0x20, 0x00, 0x0C), True), ((0xA0, True, 0x20, 0x40, 0x02), True),
+                       ((0xF0, True, 0x01, 0x01, 0x06), True), ((0xB0, True, 0x20, 0x60, 0x06), True)):
+        check(st_regenerated(*args) == want, "st_regenerated%s is %s" % (args, want))
+    for label, dg in (("a READ DIAGNOSTIC that found no ID", (0x02, 1, 4, 0, 0x24, 0x20, [bad])),
+                      ("copies that differ", (0x06, 245, 3, 0xB0, 0x20, 0x20, [bad, bad[::-1]])),
+                      ("an ST pair the core does not give", (0x06, 245, 3, 0xB0, 0x20, 0x00, [bad])),
+                      ("a read of a listed sector that differs", (0x06, 1, 3, 0, 0, 0, [bad]))):
+        try:
+            convert_bytes(make_nfd1(tr, diags={4: [dg]}), None)
+            check(False, "a special read with %s must need --lossy" % label)
+        except FormatError as e:
+            check("special-read" in str(e), "the refusal of %s names the special read" % label)
+    tr0 = plain_tracks(77, 8, 3)
+    tr0[6] = [(3, 0, r, 3, 1, 1 if r == 2 else 0, 0xB0 if r in (1, 2) else 0) for r in range(1, 9)]
+    out, disk, kind = convert_bytes(make_nfd0(tr0, sts={(6, 1): (0x40, 0x20, 0x20),
+                                                        (6, 2): (0x40, 0x20, 0x60)}), None)
+    check([(s.stat, s.ddam) for s in read_d88(out).tracks[6][:2]] == [(0xB0, False), (0xB0, True)],
+          "an error sector whose ST bytes the core gives converts without --lossy")
     plain = make_nfd1(tr)
     hdr = bytearray(plain)
     check(convert_bytes(bytes(hdr), None)[0] == raw_ref(77, 8, 3), "NFD r1 plain")
@@ -960,9 +1184,135 @@ def selftest():
               % layout)
         check(d88[0x1B] == {"2HD": 0x20, "2DD": 0x10}[media] | rpm and d88[0x1A] == 0,
               "--new %s: fd_type and not write-protected" % layout)
+        check(all(bounds[i + 1] - bounds[i] >= FORMAT_ROOM for i in range(len(table))),
+              "--new %s: every track has room for a %d-byte track" % (layout, FORMAT_ROOM))
+        tight, _ = new_bytes(layout, "d88", tight=True)
+        ttab = sorted(x for x in struct.unpack_from("<164I", tight, 0x20) if x) + [len(tight)]
+        check(all(ttab[i + 1] - ttab[i] == need for i in range(len(ttab) - 1))
+              and same_sectors(read_d88(tight), back),
+              "--new %s --tight: each track's extent is its own layout" % layout)
+    fails += _selftest_repad()
     fails += _selftest_files(images)
     print("fdconv selftest:", "PASS" if not fails else "FAIL (%d)" % len(fails))
     return 0 if not fails else 1
+
+
+def _d88_image(tracks, fd_type=0x20, protect=False, name=b"REPAD", lead=0, slack=None,
+               order=None, share=None):
+    """A D88 from TRACKS {t: [(c, h, r, n, nsec, mfm, del, stat, rpm, data)]}: LEAD bytes after the
+    table, SLACK {t: bytes} after a track's sectors, tracks in file ORDER, SHARE {t: t2} pointers."""
+    body = bytearray(bytes((i * 13 + 5) & 0xFF for i in range(lead)))
+    table = [0] * D88_TRACKS
+    for t in order or sorted(tracks):
+        table[t] = D88_HEADER + len(body)
+        for c, h, r, n, nsec, mfm, dl, st, rpm, data in tracks[t]:
+            body += struct.pack("<4BH3B5BH", c, h, r, n, nsec, mfm, dl, st, 0, 0, 0, 0, rpm,
+                                len(data)) + data
+        body += (slack or {}).get(t, b"")
+    for t, t2 in (share or {}).items():
+        table[t] = table[t2]
+    head = bytearray(D88_HEADER)
+    head[0:17] = (name[:16] + b"\0" * 17)[:17]
+    head[0x11:0x1A] = bytes(range(1, 10))
+    head[0x1A] = 0x10 if protect else 0
+    head[0x1B] = fd_type
+    struct.pack_into("<I", head, 0x1C, D88_HEADER + len(body))
+    struct.pack_into("<164I", head, 0x20, *table)
+    return bytes(head + body)
+
+
+def _selftest_repad():
+    """--repad keeps every sector and header byte, gives each track FORMAT_ROOM, lowers the room
+    to stay under D88_MAX_EXTENT, and refuses what it cannot copy."""
+    fails = []
+
+    def check(cond, what):
+        if not cond:
+            fails.append(what)
+            print("SELFTEST FAIL (repad):", what)
+
+    def ptrs(buf):
+        return list(struct.unpack_from("<164I", buf, 0x20))
+
+    def extents(buf):
+        st = sorted(set(p for p in ptrs(buf) if p)) + [len(buf)]
+        return {st[i]: st[i + 1] - st[i] for i in range(len(st) - 1)}
+
+    check(FORMAT_ROOM == 20 * (16 + 512), "the room is 20 x 512 (%d)" % FORMAT_ROOM)
+    check(all(format_track_bytes(spt, n) <= FORMAT_ROOM for v in FORMAT_LAYOUTS.values()
+              for spt, n in v), "every listed layout fits the room")
+    check(D88_HEADER + D88_TRACKS * FORMAT_ROOM <= D88_MAX_EXTENT,
+          "164 tracks with room fit D88_MAX_EXTENT (%d)" % (D88_HEADER + D88_TRACKS * FORMAT_ROOM))
+    # Every per-sector field the D88 carries, a type 0x21 disk, write-protect, a name, tracks out
+    # of file order, slack, a shared pointer, an absent track and bytes before the first track.
+    secs = {
+        0: [(0, 0, r, 3, 8, 0, 0, 0, 0, _pattern(0, r, 1024)) for r in range(1, 9)],
+        1: [(0, 1, 1, 2, 3, 0x40, 0x10, 0, 1, _pattern(1, 1, 512)),
+            (7, 9, 0xF5, 2, 3, 0, 0, 0xB0, 0, _pattern(1, 2, 512)),
+            (0, 1, 3, 6, 3, 0, 0, 0xE0, 1, _pattern(1, 3, 300))],
+        3: [(1, 1, r, 1, 26, 0, 0, 0, 1, _pattern(3, r, 256)) for r in range(1, 27)],
+        4: [(2, 0, 1, 7, 1, 0, 0, 0, 1, _pattern(4, 1, 11000))],
+    }
+    src = _d88_image(secs, fd_type=0x21, protect=True, lead=37, slack={3: b"\x55" * 99},
+                     order=[3, 0, 4, 1], share={5: 1})
+    out, room, notes = repad_bytes(src)
+    a, b = read_d88(src), read_d88(out)
+    check(room == FORMAT_ROOM and not notes, "repad: the full room, no note")
+    check(sorted(a.tracks) == sorted(b.tracks)
+          and all([s.key() for s in a.tracks[t]] == [s.key() for s in b.tracks[t]]
+                  for t in a.tracks), "repad: every sector identical, in order")
+    po, pn = ptrs(src), ptrs(out)
+    check(all(src[p:p + _d88_walk(src, p, t)] == out[q:q + _d88_walk(src, p, t)]
+              for t, (p, q) in enumerate(zip(po, pn)) if p),
+          "repad: every track's records byte-identical")
+    check(out[:0x1C] == src[:0x1C] and out[0x1A] == 0x10 and out[0x1B] == 0x21,
+          "repad: name, reserved bytes, write-protect and type kept")
+    check(struct.unpack_from("<I", out, 0x1C)[0] == len(out), "repad: fd_size is the new size")
+    check([t for t in range(D88_TRACKS) if not pn[t]] == [t for t in range(D88_TRACKS) if not po[t]]
+          and pn[5] == pn[1], "repad: absent tracks stay absent, the shared pointer stays shared")
+    check(out[D88_HEADER:D88_HEADER + 37] == src[D88_HEADER:D88_HEADER + 37],
+          "repad: bytes before the first track kept")
+    ex, eo = extents(out), extents(src)
+    check(all(ex[pn[t]] == max(FORMAT_ROOM, eo[po[t]]) for t in range(D88_TRACKS) if po[t]),
+          "repad: each extent is the room, or the old extent when larger (track 4)")
+    check(out[pn[3] + _d88_walk(src, po[3], 3):][:99] == b"\x55" * 99,
+          "repad: a track's old slack is kept")
+    check(repad_bytes(out)[0] == out, "repad: a repadded disk is unchanged by a second run")
+    w = repad_bytes(src, writable=True)[0]
+    check(w[0x1A] == 0x00 and w[:0x1A] + w[0x1B:] == out[:0x1A] + out[0x1B:],
+          "repad --writable: only the write-protect flag differs")
+    # Lowered room: large tracks leave less than FORMAT_ROOM for the rest.
+    big = {t: [(t // 2, t % 2, 1, 6, 2, 0, 0, 0, 0, _pattern(t, 1, 8192)),
+               (t // 2, t % 2, 2, 4, 2, 0, 0, 0, 0, _pattern(t, 2, 4176))] for t in range(155)}
+    big.update({t: [(t // 2, t % 2, 1, 1, 1, 0, 0, 0, 0, _pattern(t, 1, 256))]
+                for t in range(155, 164)})
+    src = _d88_image(big)
+    out, room, notes = repad_bytes(src)
+    want = (D88_MAX_EXTENT - D88_HEADER - 155 * (32 + 8192 + 4176)) // 9
+    check(room == want and len(out) <= D88_MAX_EXTENT and len(out) + 9 > D88_MAX_EXTENT,
+          "repad: the room lowered to the most that fits (%d, want %d; %d bytes)"
+          % (room, want, len(out)))
+    check(len(notes) == 1 and "8x1024" in notes[0], "repad: the lowered room names 8x1024: %s"
+          % notes)
+    check(same_sectors(read_d88(src), read_d88(out)), "repad (lowered): every sector identical")
+    # Refusals.
+    for what, buf in (
+            ("not a D88", b"\0" * 4000),
+            ("over D88_MAX_EXTENT", _d88_image({t: [(0, 0, 1, 6, 1, 0, 0, 0, 0, bytes(12300))]
+                                                for t in range(164)})),
+            ("sectors past the next track",
+             _d88_image({0: [(0, 0, 1, 1, 2, 0, 0, 0, 0, bytes(256))],
+                         1: [(0, 1, 1, 1, 1, 0, 0, 0, 0, bytes(256))]})),
+            ("a track inside the table", bytearray(_d88_image(secs)))):
+        if what == "a track inside the table":
+            struct.pack_into("<I", buf, 0x20 + 4 * 9, 0x100)
+            buf = bytes(buf)
+        try:
+            repad_bytes(buf)
+            check(False, "repad must refuse: " + what)
+        except FormatError:
+            pass
+    return fails
 
 
 def _selftest_files(images):
@@ -1014,6 +1364,21 @@ def _selftest_files(images):
                   "CLI --new refuses another extension")
             check(main(["--new", "1.44", os.path.join(d, "u144.hdm")]) == 0, "CLI --new 1.44 .hdm")
         check(open(blank, "rb").read() == new_bytes("2hd", "d88")[0], "the CLI's blank D88")
+        tight = os.path.join(d, "tight.d88")
+        padded = os.path.join(d, "padded.d88")
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            check(main(["--new", "2hd", tight, "--tight"]) == 0, "CLI --new --tight")
+            check(main(["--repad", tight, padded]) == 0, "CLI --repad")
+            check(main(["--repad", tight, padded]) == 1, "CLI --repad keeps an existing output")
+            check(main(["--repad", tight, tight, "--force"]) == 1, "CLI --repad refuses OUT == IN")
+            check(main(["--repad", tight, os.path.join(d, "p.hdm")]) == 1,
+                  "CLI --repad refuses a .hdm output")
+        check(open(padded, "rb").read() == open(blank, "rb").read(),
+              "--repad of a --tight blank is the default blank")
+        check(open(tight, "rb").read() == new_bytes("2hd", "d88", tight=True)[0],
+              "--repad leaves its input unchanged")
+        os.unlink(tight)
+        os.unlink(padded)
         check(os.path.getsize(os.path.join(d, "u144.hdm")) == 1474560, "the CLI's blank 1.44 MB HDM")
         os.unlink(blank)
         os.unlink(os.path.join(d, "u144.hdm"))
@@ -1066,10 +1431,19 @@ def main(argv=None):
     ap.add_argument("--new", choices=sorted(NEW_LAYOUTS), metavar="{2hd,2dd,1.44}",
                     help="write a blank disk to SRC (OUT.d88 or OUT.hdm) with every track "
                          "formatted: 2hd 77x2x8x1024, 2dd 80x2x8x512, 1.44 80x2x18x512")
+    ap.add_argument("--tight", action="store_true",
+                    help="with --new: no room past each D88 track's own layout")
+    ap.add_argument("--repad", nargs=2, metavar=("IN.d88", "OUT.d88"),
+                    help="copy a D88 with room after every track for any layout a FORMAT "
+                         "writes; every sector and header field is kept")
+    ap.add_argument("--writable", action="store_true",
+                    help="with --repad: clear the D88's write-protect flag")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    if a.tight and not a.new or a.writable and not a.repad:
+        ap.error("--tight goes with --new, --writable with --repad")
     if a.batch:
         return 1 if batch(a.batch, a.lossy, log=lambda m: print(m, flush=True)) else 0
     try:
@@ -1081,7 +1455,12 @@ def main(argv=None):
         if a.new:
             if not a.src or a.dst:
                 ap.error("--new takes one output name (OUT.d88 or OUT.hdm)")
-            new_file(a.new, a.src, a.force)
+            new_file(a.new, a.src, a.force, tight=a.tight)
+            return 0
+        if a.repad:
+            if a.src:
+                ap.error("--repad takes IN.d88 OUT.d88")
+            repad_file(a.repad[0], a.repad[1], a.force, writable=a.writable)
             return 0
         if not a.src:
             ap.error("SRC is required (or --info/--batch/--new/--selftest)")

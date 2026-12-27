@@ -373,14 +373,15 @@ module pc9821_fdd_media_ref (
       rq_idx       <= 8'h00;
       for (i = 0; i < 16;  i = i + 1) hb[i] <= 8'h00;
     end else begin
-      if (wbwant && !rbusy && !blk_req_rd) begin
+      // SYNC: do not launch a pending writeback or read on an abort_now / walk_en cycle.
+      if (!abort_now && !walk_en && wbwant && !rbusy && !blk_req_rd) begin
         blk_req_lba <= wb_lba;
         blk_req_wr  <= 1'b1;
         blk_slot    <= req_u;
         blk_req_rd  <= 1'b1;
         rbusy       <= 1'b1;
         wbwant      <= 1'b0;
-      end else if (bwant && !rbusy && !blk_req_rd) begin
+      end else if (!abort_now && !walk_en && bwant && !rbusy && !blk_req_rd) begin
         blk_req_lba <= blk_lba;
         blk_req_wr  <= 1'b0;
         blk_slot    <= (st == ST_MNT) ? mnt_u : req_u;

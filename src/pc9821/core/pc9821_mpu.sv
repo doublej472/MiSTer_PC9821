@@ -1,11 +1,12 @@
-// Roland MPU-PC98II at 0xE0D0 (data) / 0xE0D2 (status, command), register-level.
-// Base and +0/+2 attach: NP2kai cbus/mpu98ii.c:1179, 1200-1205; pccore.c:893 (default 0xE0D0). MAME pc9821.cpp:766-781 lists the windows as `<undefined>`.
-// MMD.COM polls status bit 7 at CS:0x01C6 (response empty: NP2kai mpu98ii.c:1129-1131; MAME mpu401.cpp:58) and bit 6 (BUSY), and needs an ACK (0xFE, NP2kai mpu98ii.c:1054) per command plus an H.CLK byte (0xFD).
-// Intelligent-mode playback (eight tracks and the conductor) follows NP2kai's midiint/tr_nextsearch/sendmpudata/sendmpucond (cbus/mpu98ii.c:274-376, :875-1016), one search phase per clock.
+// The Roland MPU-PC98II MIDI interface: UART mode and the intelligent-mode sequencer, after NP2kai cbus/mpu98ii.c.
+// Rn are the rules of docs/dev/single-cycle-event-discipline.md. Data at 0xE0D0, status and command at 0xE0D2
+// (mpu98ii.c:1179 `mpu98.port = 0xc0d0 |`; pccore.c:893 `np2cfg.mpuopt = 0x82; /* E0D0, INT2 */`).
+// Status bit 7 = response empty (mpu98ii.c:1130 `ret |= MIDIIN_AVAIL`; MAME mpu401.cpp:58 `STAT_RX_EMPTY (0x80)`),
+// bit 6 = BUSY. Every command is answered 0xFE (mpu98ii.c:1054 `setrecvdata(MPUMSG_ACK)`); a clock to the host is 0xFD.
 `default_nettype none
 
 module pc9821_mpu #(
-    parameter integer SYS_CLOCK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input  wire        clk,
     input  wire        reset,
@@ -18,19 +19,29 @@ module pc9821_mpu #(
     output wire  [7:0] dout,
 
     output wire        uart_tx,
-    // IRQ raised per enqueue and per data read leaving a byte: NP2kai mpu98ii.c:1101-1106; default IRQ6: mpu98ii.c:98, pccore.c:893.
+    // Pulsed per queued byte and per read that leaves one (mpu98ii.c:1101 `if ((mpu98.r.cnt) || (mpu98.intreq))`);
+    // IRQ6 by default (mpu98ii.c:98 `mpuirqnum[4] = {3, 5, 6, 12}`).
     output wire        irq
 );
 
-  wire cmd_wr = cs && wr && (addr == 16'hE0D2);
-  wire dat_wr = cs && wr && (addr == 16'hE0D0);
-  wire dat_rd = cs && rd && (addr == 16'hE0D0);
+  // uart_tx_V2's TX_CLK_MAX = SYS_CLOCK_HZ / 31250 - 1 must be at least 1.
+  localparam integer SYS_CLOCK_MIN_HZ = 62_500;
+  localparam [15:0] PORT_DATA = 16'hE0D0, PORT_CMD = 16'hE0D2;
+  // The timebase is set only by 0xC2-0xC8 (mpu98ii.c:603 `mpu98.inttimebase = cmd & 0x0f`), reset 5
+  // (mpu98ii.c:186 `mpu98.inttimebase = 120 / 24`).
+  localparam [3:0] TIMEBASE_MIN = 4'd2, TIMEBASE_MAX = 4'd8;
 
-  // The response queue is NP2kai's: 128 bytes (cbus/mpu98ii.h:6 `MPU98_RECVBUFS = (1 << 7)`), a byte dropped when full (mpu98ii.c:203 `if (r->cnt < MPU98_RECVBUFS)`).
+  wire cmd_wr = cs && wr && (addr == PORT_CMD);
+  wire dat_wr = cs && wr && (addr == PORT_DATA);
+  wire dat_rd = cs && rd && (addr == PORT_DATA);
+
+  // 128 bytes; a byte is dropped when it is full (mpu98ii.h:6 `(1 << 7)`, mpu98ii.c:203
+  // `if (r->cnt < MPU98_RECVBUFS)`).
   localparam integer RQ_DEPTH = 128;
   localparam integer RQ_AW    = $clog2(RQ_DEPTH);
   localparam integer TX_DEPTH = 32;
-  // The internal clock: NP2kai makeintclock mpu98ii.c:135-153, stepclock = realclock * 5 / l (5 ms at the reset tempo; the Xe10 card measures about 4.96 ms against the ARTIC, docs/probes/XE10Z-XE10.TXT:223 d=05F3).
+  // 5 ms at the reset tempo (mpu98ii.c:152 `mpu98.stepclock = (pccore.realclock * 5 / l)`); the Xe10's card
+  // measures 4.96 (docs/probes/XE10Z-XE10.TXT:223 `d=05F3`).
   localparam [39:0] TICK_K = 40'(SYS_CLOCK_HZ) * 40'd5;
   localparam integer TICK_W = $clog2(SYS_CLOCK_HZ * 5 + 16384) + 1;
 
@@ -47,7 +58,8 @@ module pc9821_mpu #(
   reg         tx_go;
   reg  [7:0]  tx_byte;
 
-  // An empty DATA read returns the last byte: NP2kai mpu98ii_i0 :1084-1110; reset sets it to ACK :1178. MMD's presence probe ANDs 0xE0D0 and 0xE0D2 (CS:0x15AC).
+  // An empty read returns the last byte (mpu98ii.c:1110 `return(mpu98.data)`), ACK after reset (mpu98ii.c:1178
+  // `mpu98.data = MPUMSG_ACK`). MMD.COM's presence probe relies on it.
   reg  [7:0]  dat_latch;
 
   localparam [1:0] PH_IDLE   = 2'd0,
@@ -60,7 +72,7 @@ module pc9821_mpu #(
   reg  [7:0]  msg_status;
   reg  [1:0]  msg_pos;
   reg  [1:0]  msg_len;
-  reg  [7:0]  msg_buf [0:2];
+  reg  [7:0]  msg_buf [0:1];
   reg  [7:0]  snd_buf [0:2];
   reg  [1:0]  snd_pos;
   reg  [1:0]  snd_len;
@@ -90,7 +102,7 @@ module pc9821_mpu #(
   reg         rqd_pend;
   reg  [7:0]  rqd_byte;
 
-  // Sequencer state (NP2kai _MPU98II, cbus/mpu98ii.h:37-80): flag1 PLAY/CONDUCTOR, acttr, remainstep, intphase, intreq, recvevent, tr[8], cond.
+  // Sequencer state: _MPU98II (mpu98ii.h:80 `} _MPU98II, *MPU98II;`).
   reg         play;
   reg         cond_on;
   reg  [7:0]  acttr;
@@ -109,7 +121,7 @@ module pc9821_mpu #(
   reg  [7:0]  tfc;
   reg  [7:0]  trs_ok;
   reg  [7:0]  tfin;
-  // Per track: slot 0 the running status, slots 1-2 the message's data bytes (a mark byte in slot 1).
+  // Per track: the running status, then the message's two data bytes (a mark byte in the first).
   (* ramstyle = "MLAB, no_rw_check" *) reg [7:0] trm [0:31];
   reg  [7:0]  cond_step;
   reg         c_step, c_cmd, c_follow, c_short, c_long;
@@ -149,13 +161,14 @@ module pc9821_mpu #(
     end
   endfunction
 
-  // ---- data-byte routing: NP2kai sendmpudata :932-1016 (the command's phase first, then the track being asked, then the conductor) ----
+  // Who takes a data byte: the command's phase, then the track being asked, then the conductor (mpu98ii.c:934
+  // `if (mpu98.cmd.phase)`, :940 `if (mpu98.recvevent & MIDIE_STEP)`).
   localparam [1:0] RX_NONE = 2'd0, RX_STEP = 2'd1, RX_EVENT = 2'd2, RX_DATA = 2'd3;
   wire       host_exec = cmd_wr && !uart_mode;
   wire       dat_im    = dat_wr && !uart_mode;
   wire       dat_host  = dat_im && (phase != PH_IDLE);
   wire       dat_seq   = dat_im && (phase == PH_IDLE);
-  // R7: a held byte is taken the first cycle no search runs and no command is written; a byte written meanwhile is held behind it.
+  // R7: a byte that cannot be taken yet is held.
   wire       seq_idle  = !run && !pend_valid && !snd_on;
   wire       take_hold = hold_v && seq_idle && !cmd_wr && !dat_wr;
   wire       take_dir  = dat_seq && seq_idle && !hold_v;
@@ -171,7 +184,8 @@ module pc9821_mpu #(
   wire       c_fol     = s_cond && !(c_short || c_long) && !c_step && !c_cmd && c_follow;
   wire       cond_exec = c_cmdb && (sb < 8'hF0);
 
-  // ---- one command, from the host (ACKed) or from the conductor (not): NP2kai mpu98ii_o2 :1042-1076, sendmpucond :895-918, mpucmds :636-715 ----
+  // A command from the host, or from the conductor, which gets no ACK (mpu98ii.c:1053 `phase = (*mpucmds[dat])(dat)`,
+  // :900 `phase = (*mpucmds[data])(data)`).
   wire       ex_v   = host_exec || cond_exec;
   wire [7:0] ex_c   = host_exec ? din : sb;
   wire       ex_md  = ex_v && (ex_c[7:6] == 2'b00) && (ex_c[5:4] != 2'b11) && (ex_c[1:0] != 2'b00) && (ex_c[3:2] != 2'b11);
@@ -185,23 +199,22 @@ module pc9821_mpu #(
                          ((ex_c[3:2] == 2'b11) || (ex_c[3:0] == 4'h0) || (ex_c[3:0] == 4'h1) || (ex_c[3:0] == 4'h2) ||
                           (ex_c[3:0] == 4'h4) || (ex_c[3:0] == 4'h6) || (ex_c[3:0] == 4'h7));
 
-  // ---- the shared message framer, for the host's 0xD0-0xD7/0xDF and the conductor's ----
+  // The message framer, for the host's 0xD0-0xD7/0xDF and the conductor's messages.
   wire       asm_host = dat_host && ((phase == PH_SHORT) || (phase == PH_LONG));
   wire       asm_v    = asm_host || c_asm;
   wire       asm_long = asm_host ? (phase == PH_LONG) : c_long;
   wire [7:0] ad       = asm_host ? din : sb;
   wire [7:0] a_rstat  = asm_host ? msg_status : cond_rstat;
-  // Running status: NP2kai sendmpumsg mpu98ii.c:797-822.
+  // Running status (mpu98ii.c:803 `cmd->data[0] = cmd->rstat`).
   wire       d_is_status = ad[7];
   wire [1:0] d_idx = (msg_pos == 2'd0) ? (d_is_status ? 2'd0 : 2'd1) : msg_pos;
   wire [1:0] d_len = (msg_pos == 2'd0)
                      ? short_len(d_is_status ? ad[7:4] : a_rstat[7:4]) : msg_len;
   wire       d_done = (d_len != 2'd0) && ((d_idx + 2'd1) >= d_len);
   wire [7:0] mb0_next = (msg_pos == 2'd0) ? (d_is_status ? ad : a_rstat) : msg_buf[0];
-  wire [7:0] mb1_next = (msg_pos == 2'd0) ? (d_is_status ? 8'h00 : ad)
-                                          : ((msg_pos == 2'd1) ? ad : msg_buf[1]);
-  wire [7:0] mb2_next = (msg_pos == 2'd2) ? ad : msg_buf[2];
-  // System message framing: NP2kai sendmpumsg :823-854 (0xF0 closes only at 0xF7, 0xF2/0xF3 at the third byte; MPU98_EXCVBUFS bounds only the bytes NP2kai stores, :829-832).
+  wire [7:0] mb1_next = (msg_pos == 2'd2) ? msg_buf[1] : ad;
+  // System messages: 0xF0 ends only at 0xF7, 0xF2/0xF3 at the third byte (mpu98ii.c:835 `if (data == 0xf7)`,
+  // :843 `if (cmd->datapos >= 3)`).
   wire       long_end = long_first ? !((ad == 8'hF0) || (ad == 8'hF2) || (ad == 8'hF3)) :
                         (((long_head == 8'hF0) && (ad == 8'hF7)) ||
                          (((long_head == 8'hF2) || (long_head == 8'hF3)) &&
@@ -209,16 +222,16 @@ module pc9821_mpu #(
   wire       asm_end  = asm_long ? long_end : ((d_len == 2'd0) || d_done);
   wire       a_rs_set = asm_v && !asm_long && (msg_pos == 2'd0) && d_is_status && (ad[7:4] != 4'hF);
 
-  // ---- the follow byte of 0xE0-0xEF: NP2kai setmpucmdgroupe :750-795 ----
+  // The follow byte of 0xE0-0xEF (mpu98ii.c:921 `setmpucmdgroupe(cmd->cmd, data)`).
   wire       grp_host = dat_host && (phase == PH_FOLLOW);
   wire       grp_v    = grp_host || c_fol;
   wire [3:0] grp_c    = grp_host ? cmd_prev : cond_cmd;
   wire [7:0] grp_d    = grp_host ? din : sb;
 
-  // BUSY is DRR, status bit 6: Roland MPU-401 Technical Reference Manual v1.5. NP2kai's transient BUSY (midiwait :399-400, midicmdwait :410-411, sendmpudata :936) is not modelled.
-  // The 0xFF/0x3F burst holds no DRR: the Xe10's card takes the 0x94 after 0xFF with no BUSY poll (docs/probes/MPUTEST-XE10.TXT:36 busy=00000000); NP2kai's sendmpureset (:247-258) counts no output wait.
+  // BUSY is DRR (Roland MPU-401 Technical Reference Manual v1.5). A 0xFF/0x3F burst does not raise it on the Xe10's
+  // card (docs/probes/MPUTEST-XE10.TXT:36 `busy=00000000`).
   reg  [5:0] burst_end;
-  // A 0xFF/0x3F written while a burst is still going out queues its own burst behind it, as NP2kai sends both in full (sendmpureset :247-258 per command).
+  // A 0xFF/0x3F sends 0x7B to all 16 channels, a second one its own burst (mpu98ii.c:254 `sMessage[1] = 0x7b`).
   wire burst_last  = tx_push_burst && (burst_ch == 4'd15) && (burst_ph == 2'd2);
   wire burst_cmd   = ex_v && ((ex_c == 8'hFF) || (ex_c == 8'h3F));
   wire burst_next  = burst_last && (burst_more != 3'd0);
@@ -226,7 +239,6 @@ module pc9821_mpu #(
   wire [2:0] burst_more_next = burst_more + {2'd0, burst_queue && (burst_more != 3'd7)}
                                           - {2'd0, burst_next};
   wire [5:0] host_cnt = tx_cnt - burst_end;
-  // A sequencer data byte held while a search runs reads BUSY until it is taken (NP2kai handles each byte atomically: sendmpudata :932-1016).
   wire tx_busy_level = (host_cnt >= 6'd16) || pend_valid || (snd_on && !tx_push_snd) || hold_v;
   wire [7:0] seq_byte;
   wire [7:0] tx_push_byte  = tx_push_burst ?
@@ -234,7 +246,8 @@ module pc9821_mpu #(
                                 (burst_ph == 2'd1) ? 8'h7B : 8'h00) :
                              tx_push_snd ? snd_buf[snd_pos] : tx_push_seq ? seq_byte : pend_byte;
 
-  // 0xE7 follow byte: NP2kai sethclk :155-168, hclk_step1 :127-128, midiint :353-376. The four-phase dither is on the Xe10: docs/probes/XE10Z-XE10.TXT:224-230.
+  // Clock to host, with its four-phase dither (mpu98ii.c:165 `quarter + hclk_step1[data & 3][i]`, :127
+  // `hclk_step1[4][4]`; docs/probes/XE10Z-XE10.TXT:224-230).
   reg [6:0] hclk_step_eff;
   always @(*) begin
     case (hclk_dither)
@@ -245,18 +258,19 @@ module pc9821_mpu #(
     endcase
   end
 
-  // l = tempo * 2 * reltempo / 0x40, at least 10, times the 0xC2-0xC8 timebase unless 0x93 (FSK reso) is on: NP2kai makeintclock :140-151.
+  // At least 10, times the timebase unless 0x93 is on (mpu98ii.c:140 `l = mpu98.tempo * 2 * mpu98.reltempo / 0x40`,
+  // :150 `l *= mpu98.inttimebase`).
   wire [15:0] tempo_prod = tempo * reltempo;
   wire [10:0] tempo_lr   = 11'(tempo_prod >> 5);
   wire [10:0] tempo_l    = (tempo_lr < 11'd10) ? 11'd10 : tempo_lr;
   wire [13:0] tick_l_next = fskreso ? {3'd0, tempo_l} : (14'(tempo_l) * 14'(timebase));
-  // The clock runs while clock-to-host or play is on: NP2kai mpucmd_md :447-458, mpucmd_9x :546-557.
+  // The clock runs for clock-to-host or play (mpu98ii.c:447 `if (!(mpu98.flag2 & MPUFLAG2_CLKTOHOST))`,
+  // :547 `if (!(mpu98.flag1 & MPUFLAG1_PLAY))`).
   wire        tick_on  = hclk_on || play;
   wire [TICK_W-1:0] tick_sum = tick_acc + TICK_W'(tick_l);
   wire        tick     = tick_on && (40'(tick_sum) >= TICK_K);
 
-  // ---- the search, one phase per clock: NP2kai midiint :368-374, tr_step :274-291, tr_nextsearch :293-351 ----
-  // tr_step is folded into the scan: a phase's step counts down when the scan enters it, once per pass.
+  // The search, one phase a clock (mpu98ii.c:370 `tr_step();`, :372 `tr_nextsearch();`).
   wire [2:0] ft        = 3'(ip - 4'd2);
   wire       scan      = run && !st_out;
   wire       t_act     = acttr[ft];
@@ -277,7 +291,8 @@ module pc9821_mpu #(
   wire       req_after = out_last && !tfc[ft];
   wire       req_set   = req_cond || req_trk || req_after;
   wire [3:0] ip_adv    = (ip == 4'd9) ? 4'd0 : (ip + 4'd1);
-  // A track's data end queues 0xFC for the host and stops the search: NP2kai tr_nextsearch :321-326. Star Cruiser 2's NMD.COM stops its song on the first 0xFC with the conductor on (NP2kai trace: track 0's `00 FC`, then the host reads FC and sends 8E 05).
+  // A track's end sends 0xFC to the host and stops the search (mpu98ii.c:321 `if (tr->data[0] == MIDI_STOP)`).
+  // Star Cruiser 2's NMD.COM stops its song on the first one while the conductor is on.
   wire [7:0] fin_now   = tfin | (8'd1 << ft);
   wire       trk_end   = out_last && tfc[ft];
   wire       all_end   = trk_end;
@@ -285,12 +300,13 @@ module pc9821_mpu #(
   wire       start_pass = tickp && (remainstep == 8'd0);
   wire [7:0] rs_next   = remainstep + {7'd0, tickp} - {7'd0, ev_end};
 
-  // The sequencer's MIDI byte: a stored message, or a data end's 0xFC (NP2kai writes tr->data and MIDI_STOP to MIDI OUT: :321-331, :912-916).
+  // To MIDI OUT: a stored message, or a track end's 0xFC (mpu98ii.c:329 `cm_mpu98->write(cm_mpu98, tr->data[i])`,
+  // :913 `cm_mpu98->write(cm_mpu98, MIDI_STOP)`).
   wire [1:0] o_slot    = (out_k == 2'd0) ? (tmark[ft] ? 2'd1 : 2'd0) : out_k;
   wire [7:0] trm_rd    = trm[{ft, seq_out ? o_slot : 2'd0}];
   assign seq_byte      = ((o_slot == 2'd0) && !trs_ok[ft]) ? 8'h00 : trm_rd;
 
-  // ---- what a sequencer data byte does (sendmpudata :940-1016, sendmpucond :875-930) ----
+  // What a sequencer data byte does (mpu98ii.c:940 `if (mpu98.recvevent & MIDIE_STEP)`, :875 `sendmpucond`).
   wire       rt_rs_c0  = trs_ok[ft] && (trm_rd[7:5] == 3'b110);
   wire       tk_step   = s_trk && (rx == RX_STEP);
   wire       tk_event  = s_trk && (rx == RX_EVENT);
@@ -299,16 +315,16 @@ module pc9821_mpu #(
                          (tk_event && ((sb[7:4] == 4'hF) || (!sb[7] && rt_rs_c0))) ||
                          (tk_data && (rx_rem == 2'd1));
   wire       c_fc      = c_cmdb && (sb == 8'hFC);
-  // A conductor timing overflow (0xF8 as the step) goes on to the tracks, as the MPU-401 1.5A firmware does (MAME); NP2kai's sendmpucond returns without tr_nextsearch (:884-893).
+  // A conductor timing overflow goes on to the tracks, as MPU-401 firmware 1.5A does (MAME); NP2kai stops there
+  // (mpu98ii.c:891 `cmd->phase &= ~(MPUCMDP_STEP | MPUCMDP_CMD)`).
   wire       cd_cont   = (c_stp && (sb >= 8'hF0)) || (c_cmdb && !ex_follow) || c_fol;
   wire       cont      = tk_cont || cd_cont;
 
 
-  // ---- next states of the sequencer, one writer each (single-cycle event discipline R2) ----
-  // Exclusive by construction: a data byte is taken only with no search running (sproc), the scan and the output only while one runs, and the 0xFF/stop command clears every one of them (seq_clr wins).
+  // Next states, one writer each (R2). The setters exclude each other: a byte is taken only while no search runs.
   wire       pend_set      = (dat_wr && uart_mode) || (asm_v && asm_long) || c_fc;
   wire [7:0] pend_set_byte = (dat_wr && uart_mode) ? din : (asm_v && asm_long) ? ad : 8'hFC;
-  // R3: a track's or the conductor's 0xFC set while the previous one is queued stays pending.
+  // R3: a second 0xFC stays pending while the first is queued.
   wire       fc_pend_next  = (fc_pend && !(fc_go && !rq_full)) || all_end || c_fc;
   wire [7:0] rs_q          = (ex_start || ex_ff) ? 8'd0 : rs_next;
   wire [7:0] tbit          = 8'd1 << ft;
@@ -340,7 +356,7 @@ module pc9821_mpu #(
       tlen_n[q]  = tlen[q];
     end
 
-    // The search: the output's end, one scan phase, or a pass started or resumed (the clock's pass first: NP2kai midiint :368-374 restarts at the conductor).
+    // Each step restarts at the conductor (mpu98ii.c:371 `mpu98.intphase = 1`).
     if (out_last) begin
       st_out_n  = 1'b0;
       tlen_n[ft] = 2'd0;
@@ -366,7 +382,7 @@ module pc9821_mpu #(
     else if (ev_cond) begin
       cond_step_n = c_step_e;
       if (c_due) begin
-        // NP2kai :300-305: the conductor's request, its step and command to follow.
+        // mpu98ii.c:302 `mpu98.intreq = MPUMSG_REQCOND`
         c_step_n = 1'b1;
         c_cmd_n  = 1'b1;
         run_n    = 1'b0;
@@ -404,7 +420,7 @@ module pc9821_mpu #(
       run_n = 1'b1;
     end
 
-    // A track's answer: NP2kai sendmpudata :940-1003 (step, then the event, then its data bytes).
+    // A track's answer: step, event, data bytes (mpu98ii.c:942 `MIDIE_STEP`, :959 `MIDIE_EVENT`, :992 `MIDIE_DATA`).
     if (tk_step) begin
       tstep_n[ft] = (sb < 8'hF0) ? sb : 8'hF0;
       tlen_n[ft]  = 2'd0;
@@ -412,7 +428,8 @@ module pc9821_mpu #(
       rx_n        = (sb < 8'hF0) ? RX_EVENT : RX_NONE;
     end
     else if (tk_evt_f) begin
-      // F8 timing overflow, F9 measure end, FC data end: the one byte to send (remain 1, :983-985), in slot 1.
+      // F8 timing overflow, F9 measure end and FC track end are one byte long (mpu98ii.c:978 `case 0xf0:`,
+      // :979 `tr->remain = 1`).
       tmark_n    = tmark | tbit;
       tfc_n      = (sb == 8'hFC) ? (tfc | tbit) : (tfc & ~tbit);
       tlen_n[ft] = 2'd1;
@@ -426,7 +443,7 @@ module pc9821_mpu #(
       rx_n       = RX_DATA;
     end
     else if (tk_evt_rs) begin
-      // Running status: data[0] = rstat (:987-993).
+      // Running status (mpu98ii.c:983 `tr->data[0] = tr->rstat`).
       tmark_n    = tmark & ~tbit;
       tlen_n[ft] = 2'd2;
       rx_rem_n   = 2'd1;
@@ -438,7 +455,7 @@ module pc9821_mpu #(
       if (rx_rem == 2'd1) rx_n = RX_NONE;
     end
 
-    // A conductor byte: NP2kai sendmpucond :875-930 (message bytes, then the step, the command, its follow byte).
+    // A conductor byte: message bytes, or step, command and follow byte (mpu98ii.c:875 `sendmpucond`).
     if (c_asm) begin
       if (a_rs_set) cond_rstat_n = ad;
       if (asm_end) begin
@@ -462,11 +479,11 @@ module pc9821_mpu #(
       c_follow_n = 1'b0;
     end
 
-    // 0xB8 clear play counters: NP2kai mpucmd_b8 :590-599 (over a clock's count-down in the same cycle).
+    // 0xB8 clears the play counters (mpu98ii.c:595 `mpu98.tr[i].step = 0`).
     if (ex_b8)
       for (q = 0; q < 8; q = q + 1) tstep_n[q] = 8'd0;
 
-    // Stop play or 0xFF: NP2kai mpucmd_md :441-450, setdefaultcondition :172-179 (tracks, conductor, request and search cleared).
+    // Stop play or 0xFF (mpu98ii.c:441 `mpu98.flag1 &= ~MPUFLAG1_PLAY`, :172 `mpu98.recvevent = 0`).
     if (seq_clr) begin
       run_n = 1'b0; ip_n = 4'd0; ent_n = 1'b0; st_out_n = 1'b0;
       rx_n = RX_NONE;
@@ -480,47 +497,52 @@ module pc9821_mpu #(
     end
   end
 
-  // UART-mode 0xFF is not ACKed: MPU-401 Technical Reference Manual 4.1 and 5.3; DOSBox-X mpu401.cpp case 0xff; real MPU-PC98 docs/probes/MPUTEST-XE10.TXT, MPUTEST-XE10-BYTES.TXT. NP2kai ACKs it (mpu98ii_o2); this core does not (todo/audio/mpu-midi-wire.md).
+  // UART mode's 0xFF gets no ACK (MPU-401 manual 4.1 and 5.3; docs/probes/MPUTEST-XE10.TXT, MPUTEST-XE10-BYTES.TXT;
+  // DOSBox-X). NP2kai sends one (todo/audio/mpu-midi-wire.md).
   wire cmd_ack     = cmd_wr && !uart_mode;
   wire hclk_tick_now = hclk_on && tick && (hclk_tick + 7'd1 == hclk_step_eff);
   wire hclk_fire   = hclk_kick || hclk_tick_now || hclk_owed;
-  // R4: an ACK and a tick in one cycle each get a byte (NP2kai mpu98ii.c:364 and :1054 each queue one byte): the ACK now, the tick's 0xFD (hclk_owed) the next cycle.
-  // A 0x94 or 0xFF on a periodic tick owes no 0xFD: NP2kai's handler clears CLKTOHOST before the ACK is queued (mpucmd_9x :526-536, mpucmd_ff -> setdefaultcondition :184), so its order is FD,FE or FE, never FE,FD.
+  // R4: with an ACK and a tick in one cycle, the 0xFD follows the ACK (mpu98ii.c:364 `setrecvdata(MPUMSG_HCLK)`).
+  // 0x94 and 0xFF cancel it (mpu98ii.c:535 `mpu98.flag2 &= ~bit`, :184 `mpu98.flag2 = MPUFLAG2_RTAFF`).
   wire hclk_stop_cmd = (din == 8'h94) || (din == 8'hFF);
-  // The request commands queue a data byte after their ACK: NP2kai mpu98ii_o2 :1054-1063 (setrecvdata ACK, then reqmpucmdgroupd :718-748); A8-AA and AE are mpucmd_xx (:689-690), ACK only.
+  // The request commands answer a data byte after their ACK (mpu98ii.c:1063 `reqmpucmdgroupd(dat)`); A8-AA and AE
+  // only ACK (mpu98ii.c:718 `reqmpucmdgroupd` has no case for them).
   wire       cmd_req     = ex_v && (ex_c[7:4] == 4'hA) && (ex_c[3:0] != 4'h8) && (ex_c[3:0] != 4'h9) &&
                            (ex_c[3:0] != 4'hA) && (ex_c[3:0] != 4'hE);
-  // 0xAF answers curtempo = l / 2 at most 250 (makeintclock :144-148); 0xAC major version 1, 0xAD minor 0, 0xAB 0.
+  // 0xAF = l / 2, at most 250 (mpu98ii.c:146 `curtempo = 250`); 0xAC version 1, 0xAD and 0xAB 0 (mpu98ii.c:737
+  // `setrecvdata(1)`).
   wire [9:0] curtempo_w  = 10'(tempo_l >> 1);
   wire [7:0] curtempo    = (curtempo_w > 10'd250) ? 8'd250 : curtempo_w[7:0];
   wire [7:0] cmd_req_byte = (ex_c == 8'hAF) ? curtempo : (ex_c == 8'hAC) ? 8'h01 :
                             !ex_c[3] ? tstep[ex_c[2:0]] : 8'h00;
-  // One response byte per cycle, the ACK first, then a request's data byte, then a clock-to-host 0xFD, then a data end's 0xFC (each a pending event until queued).
+  // One response byte a cycle: ACK, request data, 0xFD, 0xFC.
   wire rq_blk_fd   = cmd_ack || rqd_pend;
   wire fc_go       = fc_pend && !rq_blk_fd && !hclk_fire;
   wire rq_push     = (cmd_ack || rqd_pend || hclk_fire || fc_pend) && !rq_full;
   wire [7:0] rq_push_byte = cmd_ack ? 8'hFE : rqd_pend ? rqd_byte : hclk_fire ? 8'hFD : 8'hFC;
 
-  // A track or conductor request (intreq) is read after the queue, one at a time: NP2kai mpu98ii_i0 :1084-1100, mpu98ii_i2 :1129-1131.
+  // A track's or the conductor's request is read after the queue (mpu98ii.c:1097 `else if (mpu98.intreq)`).
   wire [7:0] intreq_byte = {4'hF, intreq_b};
   wire       pend_now    = !rq_empty || intreq_v;
-  assign dout = (addr == 16'hE0D2) ? {!pend_now, tx_busy_level, 6'b000000}
+  assign dout = (addr == PORT_CMD) ? {!pend_now, tx_busy_level, 6'b000000}
                                    : (!rq_empty ? rq_head : intreq_v ? intreq_byte : dat_latch);
-  // NP2kai raises the IRQ on every enqueue (mpu98ii.c:1054-1059, :364-365), on every request (:304, :335) and after a read leaving a byte (:1101-1102); withdrawn while masked as on the Xe10: docs/probes/MPUTEST-XE10.TXT `pend=9841 after=9801`.
+  // Raised by an ACK, a 0xFD, a request and a read that leaves one (mpu98ii.c:1059, :365, :304, :335, :1102
+  // `mpu98ii_int();`). Withdrawn while masked (docs/probes/MPUTEST-XE10.TXT
+  // `pend=9841 after=9801`).
   wire       rq_pop      = dat_rd && !rq_empty;
   wire       req_take    = dat_rd && rq_empty && intreq_v;
   wire [RQ_AW:0] rq_cnt_next = rq_cnt + (RQ_AW+1)'(rq_push) - (RQ_AW+1)'(rq_pop);
   wire       seq_clr     = ex_ff || ex_stop;
-  // R3: a request set in the cycle it is read stays (set-wins); a stop or reset clears it (NP2kai mpucmd_md :444, setdefaultcondition :175).
+  // R3: a request set in the cycle it is read stays; a stop or reset clears it.
   wire       intreq_v_next = !seq_clr && (req_set || (intreq_v && !req_take));
   wire       pend_next   = (rq_cnt_next != '0) || intreq_v_next;
-  // A re-poke is one low cycle: NP2kai's second pic_setirq only sets the IRR bit again (io/pic.c:238 `pi[0].irr |= bit;`), so back-to-back events need one edge.
+  // One low cycle makes a new edge (NP2kai io/pic.c:238 `pi[0].irr |= bit`).
   assign irq  = pend_now && !rq_repoke;
 
   wire       line_tx;
   wire       line_busy;
   wire       line_wr = tx_go && !line_busy;
-  uart_tx_V2 #(.clk_freq(SYS_CLOCK_HZ), .uart_freq(31250)) line (
+  uart_tx_V2 #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ), .uart_freq(31250)) line (
       .clk(clk), .din(tx_byte), .wr_en(line_wr), .tx_busy(line_busy), .tx_p(line_tx)
   );
   assign uart_tx = line_tx;
@@ -555,10 +577,8 @@ module pc9821_mpu #(
         tstep[i] <= 8'd0;
         tlen[i]  <= 2'd0;
       end
-      for (i = 0; i < 3; i = i + 1) begin
-        msg_buf[i] <= 8'h00;
-        snd_buf[i] <= 8'h00;
-      end
+      for (i = 0; i < 2; i = i + 1) msg_buf[i] <= 8'h00;
+      for (i = 0; i < 3; i = i + 1) snd_buf[i] <= 8'h00;
     end
     else begin
       if (rq_pop) dat_latch <= rq_head;
@@ -584,15 +604,15 @@ module pc9821_mpu #(
 
       if (hclk_kick) hclk_kick <= 1'b0;
       hclk_owed <= rq_blk_fd && (hclk_owed || hclk_kick || (hclk_tick_now && !(cmd_ack && hclk_stop_cmd)));
-      // R3/R4: a request set by this cycle's command waits behind its own ACK; a pending one is queued the first cycle no ACK is.
+      // R3, R4: a request waits behind its own ACK.
       rqd_pend <= cmd_req || (rqd_pend && cmd_ack);
       if (cmd_req) rqd_byte <= cmd_req_byte;
-      // A tempo change takes effect from the next clock: NP2kai re-arms each clock with the stepclock in force when it fires (midiint :355).
+      // A tempo change takes effect at the next clock (mpu98ii.c:355 `NEVENT_RELATIVE`).
       if (!tick_on || tick) tick_l <= tick_l_next;
-      // The internal clock restarts when it is started, not when it is already running: NP2kai mpucmd_9x :552-556 (nevent_iswork).
+      // Starting a clock that already runs does not restart it (mpu98ii.c:553 `if (!nevent_iswork(NEVENT_MIDIINT))`).
       tick_acc <= !tick_on ? '0 : tick ? TICK_W'(40'(tick_sum) - TICK_K) : tick_sum;
       if (hclk_on) begin
-        // First tick one cycle after 0x95: MMD waits for 0xFD inside a 4000-iteration `out 0x5F` loop (CS:0x167E), 1621 ns per out (docs/probes/IO.TXT).
+        // The first tick comes at once: MMD.COM waits for 0xFD inside 4000 `out 0x5F` (CS:0x167E).
         if (hclk_tick_now) begin
           hclk_tick  <= 7'd0;
           hclk_phase <= hclk_phase + 2'd1;
@@ -606,7 +626,6 @@ module pc9821_mpu #(
       end
 
       burst_more <= burst_more_next;
-      // sendmpureset: NP2kai mpu98ii.c:247-258.
       if (burst_on && tx_push_burst) begin
         if (burst_ph == 2'd2) begin
           burst_ph <= 2'd0;
@@ -623,7 +642,7 @@ module pc9821_mpu #(
         snd_pos <= snd_pos + 2'd1;
       end
 
-      // R3: a byte queued in the cycle the previous one goes out stays (set-wins); the three setters are exclusive (UART-mode data, the framer, a conductor 0xFC).
+      // R3: a byte queued as the previous one leaves stays.
       pend_valid <= pend_set || (pend_valid && !tx_push_pend);
       if (pend_set) pend_byte <= pend_set_byte;
       if (tx_push_burst)                   burst_end <= tx_cnt + 6'd1 - {5'd0, tx_pop};
@@ -651,9 +670,9 @@ module pc9821_mpu #(
       endcase
       if (tx_go && !line_busy && !tx_pop) tx_go <= 1'b0;
 
-      // The host's command phase (NP2kai mpu98ii_o2 :1066-1070); its data bytes, below, before any sequencer use (sendmpudata :934-938).
+      // In UART mode only 0xFF is taken (mpu98ii.c:1068 `if (dat == 0xff)`).
       if (host_exec) begin
-        // Unknown commands are still ACKed: NP2kai mpucmd_xx :421-426, mpu98ii_o2 :1054; MMD's ACK wait (CS:0x01D3) has no timeout.
+        // Unknown commands are ACKed too (mpu98ii.c:421 `mpucmd_xx`): MMD.COM's wait for it has no timeout.
         cmd_prev <= din[3:0];
         phase    <= ex_long ? PH_LONG : ex_short ? PH_SHORT : ex_follow ? PH_FOLLOW : PH_IDLE;
       end
@@ -666,7 +685,6 @@ module pc9821_mpu #(
         end
       end
 
-      // A command from the host or the conductor: NP2kai mpucmds :636-715.
       if (ex_v) begin
         case (ex_c)
           8'hFF: begin
@@ -677,7 +695,8 @@ module pc9821_mpu #(
             msg_status <= 8'd0; msg_pos <= 2'd0; msg_len <= 2'd0;
             snd_on     <= 1'b0; snd_pos <= 2'd0;
             long_first <= 1'b1; long_pos <= 2'd0;
-            // setdefaultcondition: CLK-to-host off, timebase 120, tempo 100, sethclk(240), play and conductor off, no active track: NP2kai :170-196; hclk_cnt is zeroed only by mpu98ii_reset :1174.
+            // mpu98ii.c:170 `setdefaultcondition`; hclk_cnt only clears at reset (mpu98ii.c:1174
+            // `ZeroMemory(&mpu98, sizeof(mpu98))`).
             hclk_on    <= 1'b0; hclk_quarter <= 7'd60; hclk_dither <= 2'd0;
             tempo <= 8'd100; reltempo <= 8'h40; timebase <= 4'd5; fskreso <= 1'b0;
             cond_on <= 1'b0; acttr <= 8'h00;
@@ -694,26 +713,26 @@ module pc9821_mpu #(
             hclk_tick  <= 7'd0;
             hclk_kick  <= 1'b1;
           end
-          // 0xB1 clear relative tempo, 0x92/0x93 FSK resolution: NP2kai mpucmd_b1 :582-588, mpucmd_9x :530-536.
+          // 0xB1 clears the relative tempo (mpu98ii.c:584 `mpu98.reltempo = 0x40`), 0x92/0x93 set the FSK resolution
+          // (mpu98ii.c:530 `bit = 1 << ((cmd >> 1) & 7)`).
           8'hB1: reltempo <= 8'h40;
           8'h92, 8'h93: fskreso <= ex_c[0];
-          // 0xC2-0xC8 internal timebase (48-192 per quarter): NP2kai mpucmd_tb :601-607.
+          // 0xC2-0xC8: 48-192 clocks per quarter (mpu98ii.c:603 `mpu98.inttimebase = cmd & 0x0f`).
           8'hC2, 8'hC3, 8'hC4, 8'hC5, 8'hC6, 8'hC7, 8'hC8: timebase <= ex_c[3:0];
           8'h94: hclk_on <= 1'b0;
-          // 0x8E/0x8F conductor off/on: NP2kai mpucmd_8x :497-505 (flag1 bit 7).
+          // 0x8E/0x8F conductor off/on (mpu98ii.c:518 `8E: Conductor / off`).
           8'h8E, 8'h8F: cond_on <= ex_c[0];
           default: ;
         endcase
-        // D0-D7 short message, DF system message (D8-DE are mpucmd_xx: NP2kai mpucmds :702-705); the framer starts over (MPUCMDP_INIT, mpucmd_ws :609-619).
+        // D0-D7 short message, DF system message; D8-DE do nothing (mpu98ii.c:704 `mpucmd_xx`).
         if (ex_short || ex_long) begin
           msg_pos    <= 2'd0;
           long_first <= 1'b1;
           long_pos   <= 2'd0;
         end
-        // 0x0A/0x0B start play (remainstep 0), 0x05-0x07 stop: NP2kai mpucmd_md :428-469.
+        // 0x0A/0x0B start play, 0x05-0x07 stop (mpu98ii.c:439 `switch((cmd >> 2) & 3)`).
       end
 
-      // The shared message framer (NP2kai sendmpumsg :797-856).
       if (asm_v) begin
         if (asm_long) begin
           if (long_pos != 2'd3) long_pos <= long_pos + 2'd1;
@@ -731,19 +750,18 @@ module pc9821_mpu #(
             end
             msg_len <= d_len;
           end
-          else begin
-            msg_buf[msg_pos] <= ad;
+          else if (msg_pos == 2'd1) begin
+            msg_buf[1] <= ad;
           end
           if ((d_len != 2'd0) && d_done) begin
             snd_buf[0] <= mb0_next;
             snd_buf[1] <= mb1_next;
-            snd_buf[2] <= mb2_next;
+            snd_buf[2] <= ad;
             snd_len    <= d_len;
             snd_pos    <= 2'd0;
             snd_on     <= 1'b1;
           end
           else if (d_len != 2'd0) begin
-            // NP2kai mpu98ii.c:804, :816 (datapos).
             msg_pos <= d_idx + 2'd1;
           end
         end
@@ -751,10 +769,10 @@ module pc9821_mpu #(
       end
       if (a_rs_set && asm_host) msg_status <= ad;
 
-      // The follow byte of 0xE0-0xEF: NP2kai setmpucmdgroupe :750-795.
       if (grp_v) begin
         case (grp_c)
-          // 0xE0 tempo (relative tempo back to 0x40), 0xE1 relative tempo: NP2kai :753-762.
+          // 0xE0 tempo, which resets the relative one; 0xE1 relative tempo (mpu98ii.c:755 `mpu98.reltempo = 0x40`,
+          // :760 `mpu98.reltempo = data`).
           4'h0: begin
             tempo    <= grp_d;
             reltempo <= 8'h40;
@@ -764,15 +782,14 @@ module pc9821_mpu #(
             hclk_quarter <= (grp_d[7:2] == 6'd0) ? 7'd64 : {1'b0, grp_d[7:2]};
             hclk_dither  <= grp_d[1:0];
             hclk_tick    <= 7'd0;
-            // The dither phase runs across 0xE7, 0x95 and 0xFF (NP2kai sethclk :167); Xe10 rows start at different rotations: docs/probes/XE10Z-XE10.TXT:224-230 (todo/audio/mpu-midi-wire.md).
+            // The dither phase is not reset (mpu98ii.c:167 `mpu98.hclk_rem = 0`; docs/probes/XE10Z-XE10.TXT:224-230).
           end
-          // 0xEC active tracks: NP2kai :776-778.
+          // 0xEC active tracks (mpu98ii.c:780 `mpu98.acttr = data`).
           4'hC: acttr <= grp_d;
           default: ;
         endcase
       end
 
-      // ---- the sequencer (next states folded above) ----
       if (new_hold) begin
         hold_v <= 1'b1;
         hold_b <= din;
@@ -801,6 +818,26 @@ module pc9821_mpu #(
       if (trm_we) trm[trm_wa] <= sb;
     end
   end
+
+  // synthesis translate_off
+  always @(posedge clk) begin
+    if (SYS_CLOCK_HZ < SYS_CLOCK_MIN_HZ)
+      $fatal(1, "pc9821_mpu: SYS_CLOCK_HZ %0d below the declared %0d", SYS_CLOCK_HZ, SYS_CLOCK_MIN_HZ);
+    if (cs && wr && rd)
+      $fatal(1, "pc9821_mpu: a write and a read strobe in one cycle");
+    if (cs && (wr || rd) && (addr != PORT_DATA) && (addr != PORT_CMD))
+      $fatal(1, "pc9821_mpu: access at %h outside the E0D0/E0D2 window", addr);
+    if (!reset) begin
+      if (rq_cnt > RQ_DEPTH[RQ_AW:0]) $fatal(1, "pc9821_mpu: response queue count %0d over %0d", rq_cnt, RQ_DEPTH);
+      if (tx_cnt > TX_DEPTH[5:0])     $fatal(1, "pc9821_mpu: transmit queue count %0d over %0d", tx_cnt, TX_DEPTH);
+      if (burst_end > tx_cnt)         $fatal(1, "pc9821_mpu: burst_end %0d over the queue count %0d", burst_end, tx_cnt);
+      if (msg_pos > 2'd2)             $fatal(1, "pc9821_mpu: msg_pos %0d outside 0..2", msg_pos);
+      if (snd_on && snd_pos > 2'd2)   $fatal(1, "pc9821_mpu: snd_pos %0d outside 0..2 while sending", snd_pos);
+      if (timebase < TIMEBASE_MIN || timebase > TIMEBASE_MAX)
+        $fatal(1, "pc9821_mpu: timebase %0d outside %0d..%0d", timebase, TIMEBASE_MIN, TIMEBASE_MAX);
+    end
+  end
+  // synthesis translate_on
 
 endmodule
 

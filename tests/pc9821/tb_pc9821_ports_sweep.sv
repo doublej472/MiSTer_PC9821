@@ -1,10 +1,9 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_PORTS_SWEEP: every port the real PC-9821Xe10's own port sweep captured (docs/probes/PORTS.TXT BEGIN:PORTS, 218 ports: 0x0000-0x005B, 0x00F0-0x00FF, 0x0120-0x014B, 0x0180-0x018B, 0x01F0-0x01FF, 0x0431-0x043F, 0x053C-0x053F, 0x063D-0x0640, 0x0740-0x074B, 0x0F40-0x0F46 and the SDIP bytes 0x841E-0x931E and 0x8F1F) is read through the real pc9821_iobus straight out of reset, with no write first: the 194 ports the fabric answers itself read the machine's byte exactly, open-bus FF and fixed straps alike, 0x0033 reads it under a mask of its live calendar-data bit 0, the 18 device-bus ports (the 8259 pair, the calendar, the keyboard 8251, the OPNA, the IDE task file and its 0x074x mirror) are routed to the device bus rather than answered by the fabric (their bytes belong to those devices' benches), and the five rows whose captured byte is not a power-up value - 0x0025 (DOS's own uPD71071 programming), 0x00F2 (A20 opened by DOS), 0x0439 (the ITF's cold-start write), 0x053D (the firmware's writable-BIOS-copy bit) and 0x861E (the user's Floppy-mode SDIP setting, where the OSD default is 0xF7) - are named and printed, not asserted.
+// TB_PC9821_PORTS_SWEEP: every port the real PC-9821Xe10's own port sweep captured (docs/probes/PORTS.TXT BEGIN:PORTS, 218 ports: 0x0000-0x005B, 0x00F0-0x00FF, 0x0120-0x014B, 0x0180-0x018B, 0x01F0-0x01FF, 0x0431-0x043F, 0x053C-0x053F, 0x063D-0x0640, 0x0740-0x074B, 0x0F40-0x0F46 and the SDIP bytes 0x841E-0x931E and 0x8F1F) is read through the real pc9821_iobus straight out of reset, with no write first: the 193 ports the fabric answers itself read the machine's byte exactly, open-bus FF and fixed straps alike, 0x0033 reads it under a mask of its live calendar-data bit 0, the 18 device-bus ports (the 8259 pair, the calendar, the keyboard 8251, the OPNA, the IDE task file and its 0x074x mirror) are routed to the device bus rather than answered by the fabric (their bytes belong to those devices' benches), and the six rows whose captured byte is not a power-up value - 0x0011 (the BIOS's DMA command 40; command 00 out of reset reads the idle request lines as F0), 0x0025 (DOS's own uPD71071 programming), 0x00F2 (A20 opened by DOS), 0x0439 (the ITF's cold-start write), 0x053D (the firmware's writable-BIOS-copy bit) and 0x861E (the user's Floppy-mode SDIP setting, where the OSD default is 0xF7) - are named and printed, not asserted.
 
 module tb_pc9821_ports_sweep;
-  reg [3:0]  bios_set = 4'd0;      // OSD BIOS set: 0 = PC-9821Xe10 (the default strap)
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -14,7 +13,7 @@ module tb_pc9821_ports_sweep;
   wire [1:0]  beep_vol;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg [31:0] cpu_addr = 0, cpu_din = 0;
   reg [3:0] cpu_be = 0;
@@ -82,6 +81,11 @@ module tb_pc9821_ports_sweep;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -109,7 +113,7 @@ module tb_pc9821_ports_sweep;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   // ==== STIMULUS ====
@@ -169,7 +173,7 @@ module tb_pc9821_ports_sweep;
     {16'h0004, 8'hFF, "A"}, {16'h0005, 8'h00, "A"}, {16'h0006, 8'hFF, "A"}, {16'h0007, 8'h00, "A"},
     {16'h0008, 8'h00, "D"}, {16'h0009, 8'h00, "A"}, {16'h000A, 8'h75, "D"}, {16'h000B, 8'h00, "A"},
     {16'h000C, 8'hFF, "A"}, {16'h000D, 8'h00, "A"}, {16'h000E, 8'hFF, "A"}, {16'h000F, 8'h00, "A"},
-    {16'h0010, 8'hFF, "A"}, {16'h0011, 8'h00, "A"}, {16'h0012, 8'hFF, "A"}, {16'h0013, 8'hFF, "A"},
+    {16'h0010, 8'hFF, "A"}, {16'h0011, 8'h00, "S"}, {16'h0012, 8'hFF, "A"}, {16'h0013, 8'hFF, "A"},
     {16'h0014, 8'hFF, "A"}, {16'h0015, 8'hFF, "A"}, {16'h0016, 8'hFF, "A"}, {16'h0017, 8'hFF, "A"},
     {16'h0018, 8'hFF, "A"}, {16'h0019, 8'hFF, "A"}, {16'h001A, 8'hFF, "A"}, {16'h001B, 8'h00, "A"},
     {16'h001C, 8'hFF, "A"}, {16'h001D, 8'hFF, "A"}, {16'h001E, 8'hFF, "A"}, {16'h001F, 8'hFF, "A"},
@@ -224,6 +228,7 @@ module tb_pc9821_ports_sweep;
 
   function automatic [8*120-1:0] state_reason(input [15:0] port);
     case (port)
+      16'h0011: state_reason = "the BIOS's DMA command 40 (BANK4@0x420); command 00 out of reset reads F0 (LNX-XE10-DMAMC2.TXT:342)";
       16'h0025: state_reason = "DOS's own uPD71071 channel programming (R10.TXT's 0E); the chip resets 00 (tb_pc9821_system_integration)";
       16'h00F2: state_reason = "A20 opened by DOS; the core resets it masked (tb_pc9821_system_integration writes 0xF2 first)";
       16'h0439: state_reason = "the ITF's cold-branch write 0xB4 (BANK4@0x40EC); 00 out of reset (tb_pc9821_system_integration)";
@@ -285,8 +290,8 @@ module tb_pc9821_ports_sweep;
     end
 
     $display("PORTS-SWEEP rows=%0d asserted=%0d masked=%0d device=%0d state=%0d", NROW, n_a, n_m, n_d, n_s);
-    if (n_a != 194 || n_m != 1 || n_d != 18 || n_s != 5)
-      fail("the table's class counts are not the claim's 194 / 1 / 18 / 5");
+    if (n_a != 193 || n_m != 1 || n_d != 18 || n_s != 6)
+      fail("the table's class counts are not the claim's 193 / 1 / 18 / 6");
 
     // ==== VERDICT ====
     if (errors == 0) begin

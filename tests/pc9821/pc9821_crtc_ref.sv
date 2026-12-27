@@ -385,11 +385,10 @@ module pc9821_crtc_ref (
               gdc_snd_cnt <= 3'd5;
             end
             8'hC0: begin
-              // para[29..31]: no command writes the LPEN slots, so they hold
-              // gdc_reset's zeros whatever CSRFORM holds (io/gdc.c:1160).
-              gdc_snd[0] <= 8'h00;
-              gdc_snd[1] <= 8'h00;
-              gdc_snd[2] <= 8'h00;
+              // No pen fitted (docs/probes/XUNI-XE10-GDCM.TXT:26-40).
+              gdc_snd[0] <= 8'hFF;
+              gdc_snd[1] <= 8'hFF;
+              gdc_snd[2] <= 8'hFF;
               gdc_snd_cnt <= 3'd3;
             end
             default: gdc_snd_cnt <= 3'd0;
@@ -511,16 +510,20 @@ module pc9821_crtc_ref (
   end
 
   wire vsync_rise = vs_sync_ff[0] & ~vs_sync_ff[1];
+  wire vsync_fall = ~vs_sync_ff[0] & vs_sync_ff[1];
   reg vsync_irq_armed;
+  reg vsync_req;
+  wire vsync_req_set = vsync_fall & vsync_irq_armed;
   always @(posedge clk_sys) begin
     if (!rst_n_sys) begin
       vsync_irq_armed <= 1'b0;
+      vsync_req       <= 1'b0;
     end else begin
-      if (vsync_irq_arm) vsync_irq_armed <= 1'b1;
-      else if (vsync_rise && vsync_irq_armed) vsync_irq_armed <= 1'b0;
+      vsync_irq_armed <= vsync_irq_arm | (vsync_irq_armed & ~vsync_fall);
+      vsync_req       <= (vsync_req & ~vsync_irq_arm) | vsync_req_set;
     end
   end
-  assign vsync_irq = vsync_rise & vsync_irq_armed;
+  assign vsync_irq = vsync_req | vsync_req_set;
 
   wire [ 7:0] tram_vid_q;
   wire [13:0] tram_vid_addr;
@@ -992,7 +995,7 @@ module pc9821_crtc_ref (
       // with nothing pending (NP2kai gdc_i62, io/gdc.c:684). The pop is in the
       // sequential block; gdc_snd_q is the byte the pop returns.
       5'd1:  io_dout_r = gdc_snd_q;
-      5'd3:  io_dout_r = {1'b0, mode1[6:0]};
+      5'd3:  io_dout_r = {mode1[5], mode1[6], 1'b0, mode1[4:0]};
       5'd5:  io_dout_r = 8'hFF;
       5'd6:  io_dout_r = crtc_pl;
       5'd7:  io_dout_r = crtc_bl;

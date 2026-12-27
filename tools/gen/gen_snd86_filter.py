@@ -68,27 +68,27 @@ def dac_block() -> str:
     q = proto()
     rows = []
     for r in range(0, len(q), 10):
-        rows.append("        " + ", ".join(h18(v) for v in reversed(q[r:r + 10])))
+        rows.append("      " + ", ".join(h18(v) for v in reversed(q[r:r + 10])))
     body = ",\n".join(reversed(rows))
-    return ("    // BEGIN gen_snd86_filter.py interpolator\n"
-            "    // Branch j of output m = 8n + j: sum over k of PROTO[8k + j] * x[n - k], in units of 2^-16.\n"
-            f"    localparam [18*{len(q)}-1:0] PROTO = {{\n{body}\n    }};\n"
-            "    // END gen_snd86_filter.py interpolator\n")
+    return ("  // BEGIN gen_snd86_filter.py interpolator\n"
+            "  // Branch j of output m = 8n + j: sum over k of PROTO[8k + j] * x[n - k], in units of 2^-16.\n"
+            f"  localparam [18*{len(q)}-1:0] PROTO = {{\n{body}\n  }};\n"
+            "  // END gen_snd86_filter.py interpolator\n")
 
 
 def ana_block() -> str:
     c = iir()
-    lines = ["    // BEGIN gen_snd86_filter.py iir",
-             "    // y = G * (x0 + x1) / 2 - A1 * y1 (E), y = G * (x0 + 2 x1 + x2) / 4 - A1 * y1 - A2 * y2 (C), Q16."]
+    lines = ["  // BEGIN gen_snd86_filter.py iir",
+             "  // y = G * (x0 + x1) / 2 - A1 * y1 (E), y = G * (x0 + 2 x1 + x2) / 4 - A1 * y1 - A2 * y2 (C), Q16."]
     for n in ("E_G", "E_A1", "C_G", "C_A1", "C_A2"):
-        lines.append(f"    localparam signed [17:0] {n} = {'-' if c[n] < 0 else ''}18'sd{abs(c[n])};")
-    lines.append("    // END gen_snd86_filter.py iir")
+        lines.append(f"  localparam signed [17:0] {n} = {'-' if c[n] < 0 else ''}18'sd{abs(c[n])};")
+    lines.append("  // END gen_snd86_filter.py iir")
     return "\n".join(lines) + "\n"
 
 
 def splice(text: str, tag: str, block: str) -> str:
-    b = f"    // BEGIN gen_snd86_filter.py {tag}\n"
-    e = f"    // END gen_snd86_filter.py {tag}\n"
+    b = f"  // BEGIN gen_snd86_filter.py {tag}\n"
+    e = f"  // END gen_snd86_filter.py {tag}\n"
     head, rest = text.split(b, 1)
     return head + block + rest.split(e, 1)[1]
 

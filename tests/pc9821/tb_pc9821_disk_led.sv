@@ -6,7 +6,7 @@
 module tb_pc9821_disk_led;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   integer errors = 0;
 
@@ -56,7 +56,7 @@ module tb_pc9821_disk_led;
       .dbg_state(), .dbg_cmd(), .dbg_lba(), .dbg_sec()
   );
 
-  pc9821_atapi #(.AUDIO_EN(1'b0), .LOG_EN(1'b0)) cd (
+  pc9821_atapi #(.SYS_CLOCK_HZ(50_000_000), .AUDIO_EN(1'b0), .LOG_EN(1'b0)) cd (
       .clk(clk), .rst_n(rst_n),
       .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(cd_dout),
       .io_own(cd_own), .irq(cd_irq), .xfer(cd_xfer),
@@ -80,7 +80,7 @@ module tb_pc9821_disk_led;
   reg        dma_dack = 0, dma_stb = 0, dma_tc = 0;
   reg        m_xfer = 0;
   reg [15:0] m_ptr = 0;
-  pc9821_fdc fdc (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(!rst_n), .cs(f_cs), .addr({1'b0, f_addr}),
       .wr(f_wr), .rd(f_rd), .din(f_din), .dout(f_dout), .irq(f_irq), .res_done(),
       .win_2dd(1'b0), .strap_2hd(),
@@ -99,7 +99,8 @@ module tb_pc9821_disk_led;
 
   // ==== the lamps, wired as pc9821_system wires them ====
   wire led_disk, led_fdd;
-  pc9821_disk_led #(.CLK_HZ(CLK_HZ), .HOLD_MS(50)) dut (
+  pc9821_disk_led #(.SYS_CLOCK_HZ(CLK_HZ), .HOLD_MS(50))  // time-scaled instance
+      dut (
       .clk(clk), .reset(!rst_n),
       .ata_xfer(ata_xfer), .cd_xfer(cd_xfer),
       .fdc_x_st(fdc_dbg_state[2:0]),
@@ -453,7 +454,7 @@ module tb_pc9821_disk_led;
   end
 
   initial begin
-    #100_000_000;
+    #200_000_000;
     $fatal(1, "TB_PC9821_DISK_LED: TIMEOUT");
   end
 

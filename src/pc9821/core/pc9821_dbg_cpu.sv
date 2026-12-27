@@ -4,7 +4,7 @@
 /* verilator lint_off UNDRIVEN */
 /* verilator lint_off UNSIGNED */
 module pc9821_dbg_cpu #(
-    parameter integer LOG_CLK_HZ = 50_000_000,
+    parameter integer SYS_CLOCK_HZ = 0,
     parameter integer RING_AW    = 13,
     parameter integer SAMPLER_EN = 1,
     parameter integer SAMPLE_MS  = 10,
@@ -63,7 +63,7 @@ module pc9821_dbg_cpu #(
     output wire        log_we,
     input  wire        log_accept
 );
-  localparam integer MS_DIV = LOG_CLK_HZ / 1000;
+  localparam integer MS_DIV = SYS_CLOCK_HZ / 1000;
   localparam integer TRACE_N = 1 << TRACE_AW;
   localparam integer POST_W = (POST < 2) ? 1 : $clog2(POST + 1);
   localparam         HAS_TRACE = (TRIG_KIND != 0);

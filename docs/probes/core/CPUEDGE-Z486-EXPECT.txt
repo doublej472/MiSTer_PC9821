@@ -1,28 +1,28 @@
-CPUEDGE: what z486 (fork e6a6ae3) answers per case: the core's capture
-CPUEDGE-CORE-r6-c3ef0e7b-s5.TXT decoded by tools/hwprobe/cpuedge/cpuedge_decode.py --expect
+CPUEDGE: what z486 (fork cf1ada8) answers per case: the core's capture
+CPUEDGE-CORE-8b39fce8e-s1.TXT decoded by tools/hwprobe/cpuedge/cpuedge_decode.py --expect
 (groups A-G and P-R also equal the decoder's own Z486 table). Trial rows (H-O): one line per
 trial, snippet(EAX,EBX,ECX,EDX in) and FLAGS in, then EAX EBX ECX EDX and FLAGS out, or
 the vector, the registers at the handler and the pushed IP. Each group ends with the
 Intel manual's and the other models' answers.
 
 [A]
-  A-RM-JMPN          #GP at the fetch (pushed IP = the target), pushed 0
-  A-RM-CALLN         #GP at the fetch (pushed IP = the target), pushed 4
-  A-RM-JMPF          #GP at the fetch (pushed IP = the target), pushed 0
-  A-RM-CALLF         #GP at the fetch (pushed IP = the target), pushed 8
-  A-V86-JMPN         #GP(0000) at the fetch (pushed IP = the target), pushed 0
-  A-V86-CALLN        #GP(0000) at the fetch (pushed IP = the target), pushed 4
-  A-V86-JMPF         #GP(0000) at the fetch (pushed IP = the target), pushed 0
-  A-V86-CALLF        #GP(0000) at the fetch (pushed IP = the target), pushed 8
+  A-RM-JMPN          #GP at the transfer, pushed 0
+  A-RM-CALLN         #GP at the transfer, pushed 0
+  A-RM-JMPF          #GP at the transfer, pushed 0
+  A-RM-CALLF         #GP at the transfer, pushed 0
+  A-V86-JMPN         #GP(0000) at the transfer, pushed 0
+  A-V86-CALLN        #GP(0000) at the transfer, pushed 0
+  A-V86-JMPF         #GP(0000) at the transfer, pushed 0
+  A-V86-CALLF        #GP(0000) at the transfer, pushed 0
   refs: the Intel486 PRM states the transfer-time check (#GP(0) before any effect, CALL pushes nothing) for protected mode and is silent for real and V86 mode; the Intel SDM's JMP/CALL Operation checks tempEIP in every mode; 86Box faults at the transfer (lockstep dir/xferlim)
 
 [E]
-  E-RM-DS-SP2        no fault, SP=FFFE, [SP..SP+3]=2143EEEE
-  E-RM-FS-SP2        no fault, SP=FFFE, [SP..SP+3]=6587EEEE
+  E-RM-DS-SP2        #SS at the push
+  E-RM-FS-SP2        #SS at the push
   E-RM-EAX-SP2       #SS at the push
   E-RM-DS-SP4        no fault, SP=0000, [SP..SP+3]=21430000
-  E-V86-DS-SP2       no fault, SP=FFFE, [SP..SP+3]=2143EEEE
-  E-V86-FS-SP2       no fault, SP=FFFE, [SP..SP+3]=6587EEEE
+  E-V86-DS-SP2       #SS(0000) at the push, [FFFE..0001]=EEEEEEEE
+  E-V86-FS-SP2       #SS(0000) at the push, [FFFE..0001]=EEEEEEEE
   E-V86-EAX-SP2      #SS(0000) at the push, [FFFE..0001]=EEEEEEEE
   E-V86-DS-SP4       no fault, SP=0000, [SP..SP+3]=21430000
   refs: Intel486 PRM PUSH: #SS(0) when the new SP is outside the stack segment limit; 86Box: #SS (lockstep B8, dir/stkwrap2). The SP4 row shows what a 32-bit segment push writes in its upper half
@@ -40,14 +40,14 @@ Intel manual's and the other models' answers.
   refs: 86Box: the frame's FLAGS are the completed element's (lockstep B13); z486's rule matches the Xe10's tri_rep_flags capture for a segment-limit fault (docs/probes/CPUSUITE-XE10-triage.TXT)
 
 [B]
-  B-JMP-TSS-OK       switched (TR 0038), the old TSS stored (selectors as dwords)
+  B-JMP-TSS-OK       switched (TR 0038), the old TSS stored (selectors as words)
   B-JMP-TSS          #TS(0040) at the instruction, the old TSS untouched, the target TSS left available, pushed RF=1
   B-JMP-GATE         #TS(0040) at the instruction, the old TSS untouched, the target TSS left available, pushed RF=1
   B-CALL-TSS         #TS(0040) at the instruction, the old TSS untouched, the target TSS left available, pushed RF=1
   B-CALL-GATE        #TS(0040) at the instruction, the old TSS untouched, the target TSS left available, pushed RF=1
   B-INT-GATE         #TS(0040) at the instruction, the old TSS untouched, the target TSS left available, pushed RF=1
-  B-IRET-NT          #TS(0048) at the instruction, the old TSS stored (selectors as dwords), pushed RF=1
-  B-IRET-NT-OK       switched (TR 0038), the old TSS stored (selectors as dwords)
+  B-IRET-NT          #TS(0048) at the instruction, the old TSS untouched, pushed RF=1
+  B-IRET-NT-OK       switched (TR 0038), the old TSS stored (selectors as words)
   B-JMP-TSS286       #TS(0060) at the instruction, the old TSS untouched, the target TSS left available, pushed RF=1
   B-JMP-GATE286      #TS(0060) at the instruction, the old TSS untouched, the target TSS left available, pushed RF=1
   B-INT-GATE286      #TS(0060) at the instruction, the old TSS untouched, the target TSS left available, pushed RF=1
@@ -423,49 +423,49 @@ Intel manual's and the other models' answers.
     i_daa(F,0,0,0) fl=0003                 00000075 00000000 00000000 00000000 fl=0013
     i_daa(FA,0,0,0) fl=0003                00000060 00000000 00000000 00000000 fl=0017
     i_daa(0,0,0,0) fl=0003                 00000060 00000000 00000000 00000000 fl=0007
-    i_daa(79,0,0,0) fl=0003                000000D9 00000000 00000000 00000000 fl=0083
-    i_daa(3C,0,0,0) fl=0003                000000A2 00000000 00000000 00000000 fl=0093
+    i_daa(79,0,0,0) fl=0003                000000D9 00000000 00000000 00000000 fl=0883
+    i_daa(3C,0,0,0) fl=0003                000000A2 00000000 00000000 00000000 fl=0893
     i_daa(9A,0,0,0) fl=08D7                00000000 00000000 00000000 00000000 fl=0057
     i_daa(99,0,0,0) fl=08D7                000000FF 00000000 00000000 00000000 fl=0097
     i_daa(A0,0,0,0) fl=08D7                00000006 00000000 00000000 00000000 fl=0017
     i_daa(F,0,0,0) fl=08D7                 00000075 00000000 00000000 00000000 fl=0013
     i_daa(FA,0,0,0) fl=08D7                00000060 00000000 00000000 00000000 fl=0017
     i_daa(0,0,0,0) fl=08D7                 00000066 00000000 00000000 00000000 fl=0017
-    i_daa(79,0,0,0) fl=08D7                000000DF 00000000 00000000 00000000 fl=0093
-    i_daa(3C,0,0,0) fl=08D7                000000A2 00000000 00000000 00000000 fl=0093
+    i_daa(79,0,0,0) fl=08D7                000000DF 00000000 00000000 00000000 fl=0893
+    i_daa(3C,0,0,0) fl=08D7                000000A2 00000000 00000000 00000000 fl=0893
   I-DAS
     i_das(3,0,0,0) fl=0002                 00000003 00000000 00000000 00000000 fl=0006
     i_das(0,0,0,0) fl=0002                 00000000 00000000 00000000 00000000 fl=0046
-    i_das(9A,0,0,0) fl=0002                00000034 00000000 00000000 00000000 fl=0013
-    i_das(A0,0,0,0) fl=0002                00000040 00000000 00000000 00000000 fl=0003
+    i_das(9A,0,0,0) fl=0002                00000034 00000000 00000000 00000000 fl=0813
+    i_das(A0,0,0,0) fl=0002                00000040 00000000 00000000 00000000 fl=0803
     i_das(F,0,0,0) fl=0002                 00000009 00000000 00000000 00000000 fl=0016
     i_das(FA,0,0,0) fl=0002                00000094 00000000 00000000 00000000 fl=0093
     i_das(66,0,0,0) fl=0002                00000066 00000000 00000000 00000000 fl=0006
     i_das(99,0,0,0) fl=0002                00000099 00000000 00000000 00000000 fl=0086
     i_das(3,0,0,0) fl=0012                 000000FD 00000000 00000000 00000000 fl=0093
     i_das(0,0,0,0) fl=0012                 000000FA 00000000 00000000 00000000 fl=0097
-    i_das(9A,0,0,0) fl=0012                00000034 00000000 00000000 00000000 fl=0013
-    i_das(A0,0,0,0) fl=0012                0000003A 00000000 00000000 00000000 fl=0017
+    i_das(9A,0,0,0) fl=0012                00000034 00000000 00000000 00000000 fl=0813
+    i_das(A0,0,0,0) fl=0012                0000003A 00000000 00000000 00000000 fl=0817
     i_das(F,0,0,0) fl=0012                 00000009 00000000 00000000 00000000 fl=0016
     i_das(FA,0,0,0) fl=0012                00000094 00000000 00000000 00000000 fl=0093
     i_das(66,0,0,0) fl=0012                00000060 00000000 00000000 00000000 fl=0016
     i_das(99,0,0,0) fl=0012                00000093 00000000 00000000 00000000 fl=0096
     i_das(3,0,0,0) fl=0003                 000000A3 00000000 00000000 00000000 fl=0087
     i_das(0,0,0,0) fl=0003                 000000A0 00000000 00000000 00000000 fl=0087
-    i_das(9A,0,0,0) fl=0003                00000034 00000000 00000000 00000000 fl=0013
-    i_das(A0,0,0,0) fl=0003                00000040 00000000 00000000 00000000 fl=0003
+    i_das(9A,0,0,0) fl=0003                00000034 00000000 00000000 00000000 fl=0813
+    i_das(A0,0,0,0) fl=0003                00000040 00000000 00000000 00000000 fl=0803
     i_das(F,0,0,0) fl=0003                 000000A9 00000000 00000000 00000000 fl=0097
     i_das(FA,0,0,0) fl=0003                00000094 00000000 00000000 00000000 fl=0093
     i_das(66,0,0,0) fl=0003                00000006 00000000 00000000 00000000 fl=0007
-    i_das(99,0,0,0) fl=0003                00000039 00000000 00000000 00000000 fl=0007
+    i_das(99,0,0,0) fl=0003                00000039 00000000 00000000 00000000 fl=0807
     i_das(3,0,0,0) fl=08D7                 0000009D 00000000 00000000 00000000 fl=0093
     i_das(0,0,0,0) fl=08D7                 0000009A 00000000 00000000 00000000 fl=0097
-    i_das(9A,0,0,0) fl=08D7                00000034 00000000 00000000 00000000 fl=0013
-    i_das(A0,0,0,0) fl=08D7                0000003A 00000000 00000000 00000000 fl=0017
+    i_das(9A,0,0,0) fl=08D7                00000034 00000000 00000000 00000000 fl=0813
+    i_das(A0,0,0,0) fl=08D7                0000003A 00000000 00000000 00000000 fl=0817
     i_das(F,0,0,0) fl=08D7                 000000A9 00000000 00000000 00000000 fl=0097
     i_das(FA,0,0,0) fl=08D7                00000094 00000000 00000000 00000000 fl=0093
     i_das(66,0,0,0) fl=08D7                00000000 00000000 00000000 00000000 fl=0057
-    i_das(99,0,0,0) fl=08D7                00000033 00000000 00000000 00000000 fl=0017
+    i_das(99,0,0,0) fl=08D7                00000033 00000000 00000000 00000000 fl=0817
   refs: Intel486 PRM: the flags the MUL/IMUL, DIV/IDIV, AAM/AAD, AAA/AAS and DAA/DAS pages call undefined; the AAA/AAS/DAA/DAS Operation text also differs from the 80386 captures for some inputs (AAA AX=00FA, AAS AX=0103 AF=1, DAA AL=9A, DAS AL=03 AF=1)
 
 [J]
@@ -486,41 +486,98 @@ Intel manual's and the other models' answers.
     j_f7c8(6F0F,0,0,0) fl=0003             00006F0F 00000000 00000000 00000000 fl=0046
     j_salc(12345678,0,0,0) fl=0003         123456FF 00000000 00000000 00000000 fl=0003
   J-C6C7
-    j_c6_1(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=2792
-    j_c6_2(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=2798
-    j_c6_3(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=279E
-    j_c6_4(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27A4
-    j_c6_5(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27AA
-    j_c6_6(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27B0
-    j_c6_7(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27B6
-    j_c7_1(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27BC
-    j_c7_7(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27C2
+    j_c6_1(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27B0
+    j_c6_2(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27B6
+    j_c6_3(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27BC
+    j_c6_4(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27C2
+    j_c6_5(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27C8
+    j_c6_6(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27CE
+    j_c6_7(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27D4
+    j_c7_1(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27DA
+    j_c7_7(11111111,0,0,0) fl=0002         #UD 11111111 00000000 00000000 00000000 ip=27E0
   J-FE
-    j_fe_2(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=286A
-    j_fe_3(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=2870
-    j_fe_4(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=2876
-    j_fe_5(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=287C
-    j_fe_6(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=2882
-    j_fe_7(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=2888
+    j_fe_2(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=2888
+    j_fe_3(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=288E
+    j_fe_4(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=2894
+    j_fe_5(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=289A
+    j_fe_6(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=28A0
+    j_fe_7(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=28A6
   J-8C-SHIFT6
-    j_8c6(FFFFFFFF,0,0,0) fl=0002          #UD FFFFFFFF 00000000 00000000 00000000 ip=28FA
-    j_8c7(FFFFFFFF,0,0,0) fl=0002          #UD FFFFFFFF 00000000 00000000 00000000 ip=28FF
+    j_8c6(FFFFFFFF,0,0,0) fl=0002          #UD FFFFFFFF 00000000 00000000 00000000 ip=2918
+    j_8c7(FFFFFFFF,0,0,0) fl=0002          #UD FFFFFFFF 00000000 00000000 00000000 ip=291D
     j_d0_6(81,0,1,0) fl=0002               00000002 00000000 00000001 00000000 fl=0803
     j_d1_6(8001,0,1,0) fl=0002             00000002 00000000 00000001 00000000 fl=0803
     j_d2_6(81,0,1,0) fl=0002               00000002 00000000 00000001 00000000 fl=0803
     j_d3_6(8001,0,1,0) fl=0002             00000002 00000000 00000001 00000000 fl=0803
   J-ICEBP
-    j_icebp(0,0,0,0) fl=0002               v01 00000000 00000000 FFFF0FF0 00000000 ip=2989
+    j_icebp(0,0,0,0) fl=0002               v01 00000000 00000000 FFFF0FF0 00000000 ip=29A7
+  J-SHIFT4-6-AF
+    j_d0_4(81,0,0,0) fl=0002               00000002 00000000 00000000 00000000 fl=0803
+    j_d0_6(81,0,0,0) fl=0002               00000002 00000000 00000000 00000000 fl=0803
+    j_d0_4(8,0,0,0) fl=0002                00000010 00000000 00000000 00000000 fl=0002
+    j_d0_6(8,0,0,0) fl=0002                00000010 00000000 00000000 00000000 fl=0002
+    j_d0_4(4,0,0,0) fl=0002                00000008 00000000 00000000 00000000 fl=0002
+    j_d0_6(4,0,0,0) fl=0002                00000008 00000000 00000000 00000000 fl=0002
+    j_d0_4(80,0,0,0) fl=0002               00000000 00000000 00000000 00000000 fl=0847
+    j_d0_6(80,0,0,0) fl=0002               00000000 00000000 00000000 00000000 fl=0847
+    j_d0_4(88,0,0,0) fl=0002               00000010 00000000 00000000 00000000 fl=0803
+    j_d0_6(88,0,0,0) fl=0002               00000010 00000000 00000000 00000000 fl=0803
+    j_d1_4(8001,0,0,0) fl=0002             00000002 00000000 00000000 00000000 fl=0803
+    j_d1_6(8001,0,0,0) fl=0002             00000002 00000000 00000000 00000000 fl=0803
+    j_d1_4(8,0,0,0) fl=0002                00000010 00000000 00000000 00000000 fl=0002
+    j_d1_6(8,0,0,0) fl=0002                00000010 00000000 00000000 00000000 fl=0002
+    j_d2_4(81,0,0,0) fl=0002               00000081 00000000 00000000 00000000 fl=0002
+    j_d2_6(81,0,0,0) fl=0002               00000081 00000000 00000000 00000000 fl=0002
+    j_d2_4(81,0,3,0) fl=0002               00000008 00000000 00000003 00000000 fl=0002
+    j_d2_6(81,0,3,0) fl=0002               00000008 00000000 00000003 00000000 fl=0002
+    j_d2_4(11,0,4,0) fl=0002               00000010 00000000 00000004 00000000 fl=0003
+    j_d2_6(11,0,4,0) fl=0002               00000010 00000000 00000004 00000000 fl=0003
+    j_d2_4(FF,0,9,0) fl=0002               00000000 00000000 00000009 00000000 fl=0046
+    j_d2_6(FF,0,9,0) fl=0002               00000000 00000000 00000009 00000000 fl=0046
+    j_d3_4(8001,0,1,0) fl=0002             00000002 00000000 00000001 00000000 fl=0803
+    j_d3_6(8001,0,1,0) fl=0002             00000002 00000000 00000001 00000000 fl=0803
+    j_d3_4(808,0,4,0) fl=0002              00008080 00000000 00000004 00000000 fl=0082
+    j_d3_6(808,0,4,0) fl=0002              00008080 00000000 00000004 00000000 fl=0082
+    j_d3_4(1,0,0,0) fl=0002                00000001 00000000 00000000 00000000 fl=0002
+    j_d3_6(1,0,0,0) fl=0002                00000001 00000000 00000000 00000000 fl=0002
+    j_d0_4(81,0,0,0) fl=08D7               00000002 00000000 00000000 00000000 fl=0803
+    j_d0_6(81,0,0,0) fl=08D7               00000002 00000000 00000000 00000000 fl=0803
+    j_d0_4(8,0,0,0) fl=08D7                00000010 00000000 00000000 00000000 fl=0002
+    j_d0_6(8,0,0,0) fl=08D7                00000010 00000000 00000000 00000000 fl=0002
+    j_d0_4(4,0,0,0) fl=08D7                00000008 00000000 00000000 00000000 fl=0002
+    j_d0_6(4,0,0,0) fl=08D7                00000008 00000000 00000000 00000000 fl=0002
+    j_d0_4(80,0,0,0) fl=08D7               00000000 00000000 00000000 00000000 fl=0847
+    j_d0_6(80,0,0,0) fl=08D7               00000000 00000000 00000000 00000000 fl=0847
+    j_d0_4(88,0,0,0) fl=08D7               00000010 00000000 00000000 00000000 fl=0803
+    j_d0_6(88,0,0,0) fl=08D7               00000010 00000000 00000000 00000000 fl=0803
+    j_d1_4(8001,0,0,0) fl=08D7             00000002 00000000 00000000 00000000 fl=0803
+    j_d1_6(8001,0,0,0) fl=08D7             00000002 00000000 00000000 00000000 fl=0803
+    j_d1_4(8,0,0,0) fl=08D7                00000010 00000000 00000000 00000000 fl=0002
+    j_d1_6(8,0,0,0) fl=08D7                00000010 00000000 00000000 00000000 fl=0002
+    j_d2_4(81,0,0,0) fl=08D7               00000081 00000000 00000000 00000000 fl=08D7
+    j_d2_6(81,0,0,0) fl=08D7               00000081 00000000 00000000 00000000 fl=08D7
+    j_d2_4(81,0,3,0) fl=08D7               00000008 00000000 00000003 00000000 fl=0802
+    j_d2_6(81,0,3,0) fl=08D7               00000008 00000000 00000003 00000000 fl=0802
+    j_d2_4(11,0,4,0) fl=08D7               00000010 00000000 00000004 00000000 fl=0803
+    j_d2_6(11,0,4,0) fl=08D7               00000010 00000000 00000004 00000000 fl=0803
+    j_d2_4(FF,0,9,0) fl=08D7               00000000 00000000 00000009 00000000 fl=0846
+    j_d2_6(FF,0,9,0) fl=08D7               00000000 00000000 00000009 00000000 fl=0846
+    j_d3_4(8001,0,1,0) fl=08D7             00000002 00000000 00000001 00000000 fl=0803
+    j_d3_6(8001,0,1,0) fl=08D7             00000002 00000000 00000001 00000000 fl=0803
+    j_d3_4(808,0,4,0) fl=08D7              00008080 00000000 00000004 00000000 fl=0882
+    j_d3_6(808,0,4,0) fl=08D7              00008080 00000000 00000004 00000000 fl=0882
+    j_d3_4(1,0,0,0) fl=08D7                00000001 00000000 00000000 00000000 fl=08D7
+    j_d3_6(1,0,0,0) fl=08D7                00000001 00000000 00000000 00000000 fl=08D7
   refs: Intel486 PRM 9.9.6 Table 9-3: 82, D6, F1, 0F 07, 0F 10-13, F6/F7, C0/C1, D0-D3 xx are reserved and 'do not generate interrupt 6'; C6/C7 /1-7, FE /2-7, 8C /6-7 are not listed. J-ICEBP: ECX is DR6 after the trap. J-SHIFT4-6-AF: the same D0-D3 shifts as /4 (SHL) and /6 side by side (Intel SDM vol. 2 SAL/SAR/SHL/SHR: AF undefined for a non-zero count, the flags not affected for a count of 0)
 
 [K]
   K-REP-BOTH
-    k_f3f2_a6(41,0,4,0) fl=0002            00000041 00002A69 00000003 00002A71 fl=0046
-    k_f2f3_a6(41,0,4,0) fl=0002            00000041 00002A6C 00000000 00002A74 fl=0046
-    k_f3f2_ae(41,0,4,0) fl=0002            00000041 00002A68 00000003 00002A71 fl=0046
-    k_f2f3_ae(41,0,4,0) fl=0002            00000041 00002A68 00000000 00002A74 fl=0046
-    k_f3f2_ae(42,0,4,0) fl=0002            00000042 00002A68 00000000 00002A74 fl=0002
-    k_f2f3_ae(42,0,4,0) fl=0002            00000042 00002A68 00000003 00002A71 fl=0002
+    k_f3f2_a6(41,0,4,0) fl=0002            00000041 00002A8A 00000000 00002A92 fl=0046
+    k_f2f3_a6(41,0,4,0) fl=0002            00000041 00002A87 00000003 00002A8F fl=0046
+    k_f3f2_ae(41,0,4,0) fl=0002            00000041 00002A86 00000000 00002A92 fl=0046
+    k_f2f3_ae(41,0,4,0) fl=0002            00000041 00002A86 00000003 00002A8F fl=0046
+    k_f3f2_ae(42,0,4,0) fl=0002            00000042 00002A86 00000003 00002A8F fl=0002
+    k_f2f3_ae(42,0,4,0) fl=0002            00000042 00002A86 00000000 00002A92 fl=0002
   refs: the manuals do not say which of F2/F3 wins when both prefix one string instruction
 
 [L]
@@ -533,7 +590,7 @@ Intel manual's and the other models' answers.
     l_popa(0,FFFA,0,0) fl=0002             0000C008 0000000A 0000CFFA 00000000 fl=0046
     l_popa(0,FFFC,0,0) fl=0002             0000C00A 0000000C 0000CFFC 00000000 fl=0046
     l_popa(0,FFFE,0,0) fl=0002             0000C00C 0000000E 0000CFFE 00000000 fl=0046
-    l_popa(0,FFFF,0,0) fl=0002             #SS 0000C01E 0000FFFF 00000000 00000000 ip=2AB2
+    l_popa(0,FFFF,0,0) fl=0002             #SS 0000C01E 0000FFFF 00000000 00000000 ip=2AD0
   L-PUSH-POP-WRAP
     l_pusha(0,10,0,0) fl=0002              00000000 0000CFFE 0000D1D1 00000010 fl=0046
     l_pusha(0,8,0,0) fl=0002               0000FFF8 00000008 00000008 0000AAAA fl=0046
@@ -543,14 +600,14 @@ Intel manual's and the other models' answers.
   L-RETF-IRET-WRAP
     l_retf(0,FFFC,0,0) fl=0002             1A1A1A1A 00000000 00000000 00000000 fl=0046
     l_retf(0,FFFE,0,0) fl=0002             1A1A1A1A 00000002 00000000 00000000 fl=0046
-    l_retf(0,FFFF,0,0) fl=0002             #GP 0000C01E 0000FFFF 00000000 00000000 ip=2B89
+    l_retf(0,FFFF,0,0) fl=0002             #SS 00000002 0000FFFF 00000000 00000000 ip=2BC6
     l_iret(0,FFFA,0,0) fl=0002             1A1A1A1A 00000000 00000000 00000000 fl=0046
     l_iret(0,FFFC,0,0) fl=0002             1A1A1A1A 00000002 00000000 00000000 fl=0046
     l_iret(0,FFFE,0,0) fl=0002             1A1A1A1A 00000004 00000000 00000000 fl=0046
   L-PUSHA-SP9
-    l_pusha(0,9,0,0) fl=0002               #SS 0000AAAA 00000009 0000CCCC 0000DDDD ip=2AFB
+    l_pusha(0,9,0,0) fl=0002               #SS 0000AAAA 00000009 0000CCCC 0000DDDD ip=2B19
   L-POP-SPFFFF
-    l_pop(0,FFFF,0,0) fl=0002              #SS 0000C01E 0000FFFF 00000000 00000000 ip=2B38
+    l_pop(0,FFFF,0,0) fl=0002              #SS 0000C01E 0000FFFF 00000000 00000000 ip=2B56
   L-PUSH-SP1
     l_push(0,1,0,0) fl=0002                RESET (shutdown)
   L-PUSHA-SP1
@@ -563,18 +620,18 @@ Intel manual's and the other models' answers.
     m_sreg16(FFFFFFFF,0,0,0) fl=0002       FFFF1234 00000000 00000000 00000000 fl=0046
     m_sregm(FFFFFFFF,0,0,0) fl=0002        FFFFFFFF EEEE1234 00000000 00000000 fl=0002
     m_crc6(0,0,0,0) fl=0002                00000000 CR0 00000000 00000000 fl=0046
-    m_cr06(0,0,0,0) fl=0002                00000000 CR0 00000000 00000000 fl=0046
-    m_cr46(0,0,0,0) fl=0002                00000000 CR0 00000000 00000000 fl=0046
-    m_cr86(0,0,0,0) fl=0002                00000000 CR0 00000000 00000000 fl=0046
-    m_dr06(0,0,0,0) fl=0002                00000000 00000000 00000000 00000000 fl=0046
+    m_cr06(0,0,0,0) fl=0002                00000012 CR0 00000000 00000000 fl=0006
+    m_cr46(0,0,0,0) fl=0002                00000090 CR0 00000000 00000000 fl=0086
+    m_cr86(0,0,0,0) fl=0002                00000012 CR0 00000000 00000000 fl=0006
+    m_dr06(0,0,0,0) fl=0002                00000012 00000000 00000000 00000000 fl=0006
   refs: Intel486 PRM MOV: no rule for the upper half of MOV r32,Sreg; MOV CR/DR: 'the two bits in the mod field are always 11' (AL = 12h/90h means the bytes after a 3-byte form ran)
 
 [N]
   N-CR4-CPUID
     n_toggle(0,0,0,0) fl=0002              00040000 00000000 00000002 00000000 fl=0006
-    n_cr4(DEADBEEF,0,0,0) fl=0002          #UD DEADBEEF 00000000 00000000 00000000 ip=2EB5
-    n_cpuid(0,11111111,22222222,33333333) fl=0002 #UD 00000000 11111111 22222222 33333333 ip=2EB9
-    n_cpuid(1,11111111,22222222,33333333) fl=0002 #UD 00000001 11111111 22222222 33333333 ip=2EB9
+    n_cr4(DEADBEEF,0,0,0) fl=0002          #UD DEADBEEF 00000000 00000000 00000000 ip=2ED3
+    n_cpuid(0,11111111,22222222,33333333) fl=0002 #UD 00000000 11111111 22222222 33333333 ip=2ED7
+    n_cpuid(1,11111111,22222222,33333333) fl=0002 #UD 00000001 11111111 22222222 33333333 ip=2ED7
   refs: Intel486 PRM: CR0, CR2, CR3 only, no CPUID; later 486s have both, the Xe10's Am486DX4 neither (docs/probes/CPUEDGE-XE10.TXT). First trial: the EFLAGS bits that toggle (AC 40000h, ID 200000h)
 
 [O]
@@ -596,13 +653,15 @@ Intel manual's and the other models' answers.
   R-UD-FRAME         #DB before the #UD handler's first instruction (DR6=FFFF0FF1)
   R-GP-FRAME         #DB before the #GP handler's first instruction (DR6=FFFF0FF1)
   R-INT-FRAME        #DB before the INT 30h handler's first instruction (DR6=FFFF0FF1)
-  R-DB-FRAME         #DB before the #DB handler's first instruction (DR6=FFFF0FF3)
+  R-DB-FRAME         #DB before the #DB handler's first instruction (DR6=FFFF0FF1)
   R-UD-CTL           no #DB: the #UD handler ran (DR6=FFFF0FF0)
+  R-DR6-STALE        #DB after the MOV, the stale B2-B3 cleared (B1 alone: replaced) (DR6=FFFF0FF2)
+  R-DB-TWO           #DB after the MOV, B0 and B1 both set (DR6=FFFF0FF3)
   refs: Intel486 PRM 11.3.1.2 (p. 11-7): a data breakpoint is a trap taken after the instruction that accesses the location, and 9.4 Table 9-2 services a debug trap by transferring to the handler's first instruction; the PRM does not say whether the pushes of an exception or #DB delivery (not part of an instruction) can match DR0-3. The Intel SDM's DR6 text: 'Certain debug exceptions may clear bits 0-3' (R-DR6-STALE: does an ordinary data match; R-DB-TWO: two matches on one access)
 
 [J]
   J-0F07
-    j_0f07(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=299D
+    j_0f07(0,0,0,0) fl=0002                #UD 00000000 00000000 00000000 00000000 ip=29BB
   refs: Intel486 PRM 9.9.6 Table 9-3: 82, D6, F1, 0F 07, 0F 10-13, F6/F7, C0/C1, D0-D3 xx are reserved and 'do not generate interrupt 6'; C6/C7 /1-7, FE /2-7, 8C /6-7 are not listed. J-ICEBP: ECX is DR6 after the trap. J-SHIFT4-6-AF: the same D0-D3 shifts as /4 (SHL) and /6 side by side (Intel SDM vol. 2 SAL/SAR/SHL/SHR: AF undefined for a non-zero count, the flags not affected for a count of 0)
 
 [D]

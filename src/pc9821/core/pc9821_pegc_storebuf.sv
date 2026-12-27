@@ -45,6 +45,7 @@ module pc9821_pegc_storebuf #(
   reg  [31:0] ent_data [0:DEPTH-1];
   reg   [3:0] ent_be   [0:DEPTH-1];
   reg [AGE_W-1:0] ent_age [0:DEPTH-1];
+  reg   [DEPTH-1:0] ent_aged;          // ent_age has reached HOLD_CYCLES
   reg   [2:0] wp, rp;
   reg   [3:0] count;
   reg         pres_locked;
@@ -71,6 +72,9 @@ module pc9821_pegc_storebuf #(
   localparam integer NB   = 4;
   localparam integer NBL  = 2;
   generate
+    if (HOLD_CYCLES < 1) begin : gen_hold_check
+      initial $error("pc9821_pegc_storebuf: HOLD_CYCLES=%0d must be at least 1", HOLD_CYCLES);
+    end
     if (GATHER_K > NB) begin : gen_k_check
       initial $error("pc9821_pegc_storebuf: GATHER_K=%0d exceeds the %0d-entry head window (the controller's GATHER_K is 4)", GATHER_K, NB);
     end
@@ -126,7 +130,7 @@ module pc9821_pegc_storebuf #(
 
   wire pair_ok = (count >= 4'd2) && (win_be[0] == 4'hF) && (win_be[1] == 4'hF) && nx_adj[rp];
 
-  wire age_out = (ent_age[rp] >= AGE_W'(HOLD_CYCLES));
+  wire age_out = ent_aged[rp];
   wire grp_complete = pair_ok || (grp_run == 4'(GATHER_K)) || (count > grp_run) ||
                       age_out || hold_force_r;
   wire drain_ready = (count != 4'd0) && grp_complete;
@@ -204,6 +208,7 @@ module pc9821_pegc_storebuf #(
       pres_locked <= 1'b0; pres_pass <= 1'b0; pres_pair <= 1'b0; pres_n <= 4'd0;
       hold_force_r <= 1'b0;
       for (i = 0; i < DEPTH; i = i + 1) ent_age[i] <= {AGE_W{1'b0}};
+      ent_aged <= {DEPTH{1'b0}};
     end else begin
       hold_force_r <= block_now;
 
@@ -241,10 +246,13 @@ module pc9821_pegc_storebuf #(
       end
 
       for (i = 0; i < DEPTH; i = i + 1) begin
-        if (post_accept && (3'(i) == wp))
-          ent_age[i] <= {AGE_W{1'b0}};
-        else if (ent_age[i] != AGE_W'(HOLD_CYCLES))
-          ent_age[i] <= ent_age[i] + 1'b1;
+        if (post_accept && (3'(i) == wp)) begin
+          ent_age[i]  <= {AGE_W{1'b0}};
+          ent_aged[i] <= 1'b0;
+        end else if (!ent_aged[i]) begin
+          ent_age[i]  <= ent_age[i] + 1'b1;
+          ent_aged[i] <= (ent_age[i] == AGE_W'(HOLD_CYCLES - 1));
+        end
       end
 
       count <= alloc_now ? (cnt_base + 4'd1) : cnt_base;
@@ -269,7 +277,7 @@ module pc9821_pegc_storebuf #(
       $fatal(1, "pc9821_pegc_storebuf: a postable store at %08h is outside the 512 KiB window of the buffered stores (%02h)", in_addr, hi_r);
   end
   always @(posedge clk) begin
-    if (!reset && mem_accept && mem_write && pres_pass && (mem_burstcount == 8'd2))
+    if (!reset && mem_accept && mem_write && use_pass && (mem_burstcount == 8'd2))
       $fatal(1, "pc9821_pegc_storebuf: a passthrough write presented burstcount 2 -- only the pair drain may ask for the two-word write");
     if (!reset && drain_accept && pair_now &&
         ({1'b0, win_addr[1]} != ({1'b0, win_addr[0]} + 18'd1)))

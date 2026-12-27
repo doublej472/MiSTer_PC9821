@@ -35,6 +35,11 @@ module tb_pc9821_ata_integrity;
 
   wire        ata_block_read, ata_block_write;
   wire [31:0] ata_block_lba;
+  // pc9821_hdd_image sits between the drive and the share in pc9821_system and holds its out_lba from a request to
+  // its done, as pc9821_block_share's a_req_lba requires; this register stands in for it.
+  reg  [31:0] ata_lba_hold = 32'd0;
+  always @(posedge clk) if (ata_block_read || ata_block_write) ata_lba_hold <= ata_block_lba;
+  wire [31:0] share_a_lba = (ata_block_read || ata_block_write) ? ata_block_lba : ata_lba_hold;
   wire        ata_block_done, ata_block_error;
   wire        ata_buf_we;
   wire [7:0]  ata_buf_addr;
@@ -63,7 +68,7 @@ module tb_pc9821_ata_integrity;
       .clk(clk), .rst_n(rst_n),
       .a_img_mounted(img_mounted), .a_img_readonly(img_readonly), .a_img_size(img_size),
       .a_mounted(mounted), .a_readonly(readonly), .a_capacity(capacity),
-      .a_req_read(ata_block_read), .a_req_write(ata_block_write), .a_req_lba(ata_block_lba),
+      .a_req_read(ata_block_read), .a_req_write(ata_block_write), .a_req_lba(share_a_lba),
       .a_req_window(1'b1), .a_req_done(ata_block_done), .a_req_error(ata_block_error),
       .a_buf_we(ata_buf_we), .a_buf_addr(ata_buf_addr), .a_buf_data(ata_buf_data),
       .a_buf_rd_addr(ata_buf_rd_addr), .a_buf_rd_data(ata_buf_rd_data), .a_sd_lba(sd_lba),

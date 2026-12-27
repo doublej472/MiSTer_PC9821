@@ -49,6 +49,10 @@
  *   W2  0x0461=0x0A, 0x81000 (window page 0x0A); views: 81000 moved, A1000 (text RAM),
  *       81000 unmoved.
  *   W3  0x0461=0x10, 0x9F000 (-> 0x11F000); views: 9F000 moved, 9F000 unmoved (RAM).
+ *   B1  the DMA bank port 0x23 <- 10 with address 1000 (todo/capture-pending/dma-bank-ports.md step 2):
+ *       the CPU run stores at 0x101000 through the 0x0461=0x10 window; views: 81000 moved
+ *       (0x101000: an 8-bit bank store), 01000 (0x001000: a 4-bit one, DOS's own memory,
+ *       restored), 81000 unmoved. NP2kai io/dmac.c dmac_o21 keeps the whole byte.
  *   G1  the CG window 0xA4000 LEN=32 with user character 0x7621 (A1=21 A3=56 A5 bit5=0)
  *       selected: its odd bytes are glyph lines 0-15 (NP2kai mem/memtram.c memtram_wr8);
  *       views: the window's odd bytes A4001+2i, port 0xA9 lines 0-15, and the window's even
@@ -146,6 +150,7 @@
     .equ C_BB,      4
     .equ C_LEN,     5
     .equ C_NV,      6
+    .equ C_DBANK,   7           /* nonzero: the DMA bank written to 0x23 in place of address bits 23:16 */
     .equ C_SEG,     8
     .equ C_OFF,     10
     .equ C_VIEWS,   12
@@ -1868,7 +1873,13 @@ fdc_dma:
     add     eax, ebx
     mov     [dma_phys], eax
     mov     bx, [cur]
-    xor     cx, cx
+    cmp     byte ptr [bx+C_DBANK], 0
+    je      1f
+    movzx   eax, byte ptr [bx+C_DBANK]
+    shl     eax, 16
+    mov     ax, word ptr [dma_phys]
+    mov     [dma_phys], eax
+1:  xor     cx, cx
     mov     cl, [bx+C_LEN]
     dec     cx                      /* the 8237 moves count + 1 */
 
@@ -2380,9 +2391,9 @@ ph_out:
 /* ------------------------------------------------------------------ */
 /* case: name, state, bankA, bankB, LEN, nviews, pad, seg, off; then 4 views of
  *       state, bankA, bankB, kind, seg, off. */
-    .macro CASE name, st, ba, bb, len, nv, seg, off
+    .macro CASE name, st, ba, bb, len, nv, seg, off, dbank=0
     .word \name
-    .byte \st, \ba, \bb, \len, \nv, 0
+    .byte \st, \ba, \bb, \len, \nv, \dbank
     .word \seg, \off
     .endm
     .macro VIEW st, ba, bb, kind, seg, off
@@ -2452,6 +2463,11 @@ case_c0:
     VIEW    ST_CG,     0xFF, 0xFF, K_CGP, 0, 0
     VIEW    ST_CG,     0xFF, 0xFF, K_EVEN, 0xA400, 0x0000
     NOVIEW
+    CASE    nm_b1, ST_W10, 0xFF, 0xFF, 32, 3, 0x8000, 0x1000, 0x10
+    VIEW    ST_W10,    0xFF, 0xFF, K_MEM, 0x8000, 0x1000
+    VIEW    ST_NORMAL, 0xFF, 0xFF, K_MEM, 0x0100, 0x0000
+    VIEW    ST_NORMAL, 0xFF, 0xFF, K_MEM, 0x8000, 0x1000
+    NOVIEW
     .word   0                       /* end of the table */
 
 nm_c0:  .asciz "C0"
@@ -2465,6 +2481,7 @@ nm_w1:  .asciz "W1"
 nm_w2:  .asciz "W2"
 nm_w3:  .asciz "W3"
 nm_g1:  .asciz "G1"
+nm_b1:  .asciz "B1"
 
     .balign 2
 sname:  .word sn0, sn1, sn2, sn3, sn4, sn5, sn6

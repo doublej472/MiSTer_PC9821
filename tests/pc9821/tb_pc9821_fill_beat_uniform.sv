@@ -84,7 +84,7 @@ module tb_pc9821_fill_beat_uniform;
     end else tram_dout <= tram[tram_addr];
   end
 
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire       cg_win_rd;
   reg  [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;
@@ -140,6 +140,7 @@ module tb_pc9821_fill_beat_uniform;
   wire dbg_gr_owned, dbg_eg_owned;
   wire dbg_access_page, dbg_scan_page_q;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;

@@ -205,9 +205,8 @@ jt12_single_acc #(.win(20),.wout(20)) u_right(
     .snd        ( snd_r_wide     )
 );
 
-// ymfm's clamp16 on the complete FM+ADPCM sum (ymfm_opn.cpp:1410-1414): the
-// junction clamp restored from the known-good 8f8194e2. The sign-extended
-// 20-bit result keeps the mix downstream of this point wide.
+// LOCAL CHANGE (junction): ymfm's clamp16 on the complete FM+ADPCM sum (ymfm_opn.cpp:1410-1414).
+// The sign-extended 20-bit result keeps the mix downstream of this point wide.
 wire signed [15:0] left_c  = (snd_l_s >  20'sd32767)  ? 16'sh7FFF :
                              (snd_l_s < -20'sd32768) ? 16'sh8000 : snd_l_s[15:0];
 wire signed [15:0] right_c = (snd_r_s >  20'sd32767)  ? 16'sh7FFF :

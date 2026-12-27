@@ -1,14 +1,12 @@
-// OSD I/O timing = Xe10 on the PEGC packed bank: gates packed accesses to the Xe10 class table.
-// Machine: packed word load 600-790 ns, store 135-183 ns (docs/probes/XE10X-XE10-RDLAT1.TXT PKR/PKW rows,
-// docs/probes/XE10W-XE10-MIS2RUN1.TXT); stores rate-shaped (PKW hidden_frac 0.82-0.88), loads latency-shaped (PKR 0.03-0.08).
-// The 0xF00000 aperture is packed bank 0 on the Xe10 and costs the same:
-//   docs/probes/XE10Y-XE10-RUN3-APER2.TXT:40 `R CELLS PAR_2PA`
-//   docs/probes/XE10Y-XE10-RUN3-APER2.TXT:32 `R CELLS PAW_2PA`
+// Paces the PEGC packed bank as the Xe10 does when OSD CPU IO port timing is Xe10: a word load takes 600-790 ns and a store
+// 135-183 (docs/probes/XE10X-XE10-RDLAT1.TXT PKR/PKW rows, XE10W-XE10-MIS2RUN1.TXT). The 0xF00000 aperture costs the
+// same: docs/probes/XE10Y-XE10-RUN3-APER2.TXT:40 `R CELLS PAR_2PA`,
+// docs/probes/XE10Y-XE10-RUN3-APER2.TXT:32 `R CELLS PAW_2PA`.
 
 `default_nettype none
 
 module pc9821_pegc_xe10_pace #(
-    parameter integer SYS_CLOCK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input  wire       clk,
     input  wire       reset,
@@ -24,7 +22,8 @@ module pc9821_pegc_xe10_pace #(
 );
   import pc9821_xe10_timing_pkg::*;
 
-  // Core capture, Fast: docs/probes/core/XE10X-CORE-h6-85942c3c-s3-FAST-RDLAT1.TXT:114-120 PKR_24O, 17.3-18.3 clk_sys at 90 MHz.
+  // Measured on the core: docs/probes/core/XE10X-CORE-h6-85942c3c-s3-FAST-RDLAT1.TXT:114-120, PKR_24O, 17.3-18.3
+  // clocks.
   localparam integer XE10_PK_CPU_CYC = 18;
   localparam [63:0]  PK_MAX  = (64'(SYS_CLOCK_HZ) * 64'(XE10_PK_MAX_NS_X10) + 64'd5_000_000_000) /
                                64'd10_000_000_000;
@@ -72,7 +71,7 @@ module pc9821_pegc_xe10_pace #(
       rd_left       <= {PK_BITS{1'b0}};
       rd_armed      <= 1'b0;
     end else begin
-      // The option is taken between requests: a held request keeps its price, so out_valid never falls under it.
+      // A held request keeps its price.
       if (!in_valid || accept) timing_xe10_q <= timing_xe10;
       gfx_scan_q    <= gfx_scan_on;
       mode_q        <= xe10_mode;

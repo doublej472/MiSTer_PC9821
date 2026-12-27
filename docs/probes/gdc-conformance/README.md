@@ -58,6 +58,9 @@ of the comparison (`partial=0/0 explicit=0/0`).
 `tools/gen/gen_gdc_draw_vectors.py` turns the Xe10's `GDCDRAW`, `GDCGCHR` and `GDCROP` rows into the vectors that
 `tb_pc9821_gdc2_figure_xe10` replays.
 
+The suite's cases also run as Linux rows on the Xe10, with a bounded wait and a GDC recovery after a case that
+does not finish (`tools/xe10/rows/gdcconf.py`; [`docs/dev/xe10-linux.md`](../../dev/xe10-linux.md#the-conformance-suites)).
+
 ## The register protocol, decoded from the suite's own binary
 
 Recovered by disassembling `GDCCURS.EXE` (data segment at module offset `0x4660`). Offsets are into the module.

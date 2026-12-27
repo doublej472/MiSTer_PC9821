@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// Drives the real pc9821_pic with every 8259 register the machine can reach - ICW1-4, OCW1/OCW2/OCW3 - and checks each result against NP2kai io/pic.c, one named case per register semantics. OCW3 special mask mode (ESMM/SMM) and OCW2 priority rotation (R/SL/EOI) are implemented and asserted, so those cases pass. ICW1 keeping the in-service register is asserted against NP2kai's own contract (io/pic.c:326-337 leaves the isr clear disabled inside #if 0; FAIL-FIRST against the old clear). The five cases where NP2kai's model itself diverges from the datasheet (its RIS latches without RR, its ICW3 count ignores SNGL, its ICW4 ignores AEOI, its reset presets the IMR, its cascade scan has no SFNM flag) print a WAIVED line instead of asserting NP2kai: four of them assert the RTL against QEMU hw/intc/i8259.c instead (RIS gated on RR, SNGL ending the sequence after ICW2, AEOI setting no ISR bit, an IC4=0 ICW1 clearing SFNM), and the reset IMR (RTL 0xFF; QEMU and MAME 0x00) is not asserted because the ITF programs the IMR before enabling interrupts. The vector takes ICW2 bits 7:3 only (pic.c `(icw[1] & 0xf8) | num`), asserted both tracked and at the acknowledge edge. AEOI is implemented in full against that datasheet/QEMU/ao486 answer: no ISR bit is set in AEOI mode and an OCW2 with R=1, SL=0, EOI=0 arms rotate-on-auto-EOI, so each acknowledge advances the priority pointer and the second of two pending levels is serviced (asserted). The in-service block is asserted to follow that rotation base too: with pry=3 an IRQ4 already in service blocks IRQ0 and permits IRQ3. An ICW1 with IC4=0 zeroes the ICW4 functions (the 8259A data sheet's ICW1 sequence; QEMU pic_reset_common): after an ICW4 that set AEOI an acknowledge sets the ISR bit again, and after the ITF's SFNM ICW4 an in-service IR7 blocks a fresh IR7 (FAIL-FIRST: the old RTL kept both flags from the previous ICW4). OCW2 80h with a level in service leaves the priority pointer, the Xe10's answer (docs/probes/XAUTO-XE10-PICROT.TXT rows RB, IR0 still first after 80h and a specific EOI) where NP2kai rotates; that case's expected value is the capture's, not NP2kai's (FAIL-FIRST: the old RTL served IR2 first). The rotate-in-AEOI set and clear (OCW2 R/SL/EOI = 100 and 000) ignore the L bits, the data sheet's OCW2 table, QEMU `cmd = val >> 5` and MAME `data & 0xe0`: 87h arms the rotation and 07h disarms it (FAIL-FIRST: the old RTL acted only on 80h and 00h).
+// Drives the real pc9821_pic with every 8259 register the machine can reach - ICW1-4, OCW1/OCW2/OCW3 - and checks each result against NP2kai io/pic.c, one named case per register semantics. OCW3 special mask mode (ESMM/SMM) and OCW2 priority rotation (R/SL/EOI) are implemented and asserted, so those cases pass. The six cases where NP2kai's model diverges from the datasheet or the Xe10 (its RIS latches without RR, its ICW3 count ignores SNGL, its ICW4 ignores AEOI, its reset presets the IMR, its cascade scan has no SFNM flag, its ICW1 keeps the in-service register) print a WAIVED line instead of asserting NP2kai: five of them assert the RTL against QEMU hw/intc/i8259.c instead (RIS gated on RR, SNGL ending the sequence after ICW2, AEOI setting no ISR bit, an IC4=0 ICW1 clearing SFNM, an ICW1 clearing the ISR as the Xe10 does in docs/probes/D3-XE10-PIR1.TXT; FAIL-FIRST against the old keep), and the reset IMR (RTL 0xFF; QEMU and MAME 0x00) is not asserted because the ITF programs the IMR before enabling interrupts. The vector takes ICW2 bits 7:3 only (pic.c `(icw[1] & 0xf8) | num`), asserted both tracked and at the acknowledge edge. AEOI is implemented in full against that datasheet/QEMU/ao486 answer: no ISR bit is set in AEOI mode and an OCW2 with R=1, SL=0, EOI=0 arms rotate-on-auto-EOI, so each acknowledge advances the priority pointer and the second of two pending levels is serviced (asserted). The in-service block is asserted to follow that rotation base too: with pry=3 an IRQ4 already in service blocks IRQ0 and permits IRQ3. An ICW1 with IC4=0 zeroes the ICW4 functions (the 8259A data sheet's ICW1 sequence; QEMU pic_reset_common): after an ICW4 that set AEOI an acknowledge sets the ISR bit again, and after the ITF's SFNM ICW4 an in-service IR7 blocks a fresh IR7 (FAIL-FIRST: the old RTL kept both flags from the previous ICW4). OCW2 80h with a level in service leaves the priority pointer, the Xe10's answer (docs/probes/XAUTO-XE10-PICROT.TXT rows RB, IR0 still first after 80h and a specific EOI) where NP2kai rotates; that case's expected value is the capture's, not NP2kai's (FAIL-FIRST: the old RTL served IR2 first). The rotate-in-AEOI set and clear (OCW2 R/SL/EOI = 100 and 000) ignore the L bits, the data sheet's OCW2 table, QEMU `cmd = val >> 5` and MAME `data & 0xe0`: 87h arms the rotation and 07h disarms it (FAIL-FIRST: the old RTL acted only on 80h and 00h). Under SFNM with the priority rotated, a slave in service still blocks the master levels ranked below it and admits another slave request (NP2kai io/pic.c, MAME irq_timer_tick; FAIL-FIRST: the old RTL let the lower levels nest).
 
 `default_nettype none
 
@@ -260,7 +260,8 @@ module tb_pc9821_pic_ref;
     read_dat(rv);
     waive("reset_imr", rv, 8'h7D);
 
-    // ICW1 keeps the ISR: NP2kai io/pic.c:326-337 (`#if 0`); QEMU clears it (pic_reset_common).
+    // ICW1 and the ISR: NP2kai keeps it (io/pic.c:326-337, the clear under `#if 0`); QEMU pic_reset_common and the Xe10
+    // clear it (docs/probes/D3-XE10-PIR1.TXT:8 `ROW IC  tr=01 irr0=-- b=-- irr=00 isr=00 pre=01`).
     reset_pic();
     init_itf(8'h00);
     ir_in = 8'h04;
@@ -268,7 +269,7 @@ module tb_pc9821_pic_ref;
     ack();
     write_cmd(8'h11);
     write_cmd(8'h0B); read_cmd(rv);
-    check("icw1_keeps_isr", rv, 8'h04);
+    waive_qemu("icw1_clears_isr", rv, 8'h04, 8'h00);
 
     // NP2kai latches RIS without RR (pic.c:315-318, :378).
     reset_pic();
@@ -416,6 +417,28 @@ module tb_pc9821_pic_ref;
     ir_in = 8'h80;
     repeat (8) @(negedge clk);
     waive_qemu("icw1_ic4_0_clears_sfnm", {15'b0, int_out}, 16'h0001, 16'h0000);
+
+    // SFNM after a rotate: the slave in service still blocks the master levels ranked below it (NP2kai io/pic.c:169-173;
+    // MAME pic8259.cpp irq_timer_tick `if sfnm and in-service don't continue`), and not itself.
+    reset_pic();
+    init_itf(8'h00);
+    write_cmd(8'hC1);
+    ir_in = 8'h80;
+    repeat (6) @(negedge clk);
+    check("sfnm_rot_cascade_vec", int_vec, 8'h0F);
+    ack();
+    ir_in = 8'h02;
+    repeat (8) @(negedge clk);
+    check("sfnm_rot_blocks_lower", {15'b0, int_out}, 16'h0000);
+    ir_in = 8'h82;
+    repeat (8) @(negedge clk);
+    check("sfnm_rot_cascade_again", {15'b0, int_out}, 16'h0001);
+    check("sfnm_rot_cascade_again_vec", int_vec, 8'h0F);
+    ack();
+    write_cmd(8'h67);
+    repeat (8) @(negedge clk);
+    check("sfnm_rot_lower_after_eoi_vec", int_vec, 8'h09);
+    check("sfnm_rot_lower_after_eoi", {15'b0, int_out}, 16'h0001);
 
     // ==== VERDICT ====
     $display("NOTE pic_ref: %0d cases, %0d mismatched, %0d waived", cases, errors, waivers);

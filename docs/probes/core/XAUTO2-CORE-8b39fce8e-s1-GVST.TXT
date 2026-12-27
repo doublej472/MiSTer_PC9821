@@ -1,0 +1,467 @@
+XE10T v1 sha=85cdd487454c60bf crc=23693C5C imgcrc=23693C5C size=27728 build=gas-xe10l args= /GVST /O GVST.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0030 cr0=00000030 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=00 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=00 bda0595=00
+I ID dos=6.20 bufseg=1840 bufparas=4000 sel=00000020 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=0AFC
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6148 pit=49184
+P CAL PITWIN i=1 art=6144 pit=49153
+P CAL PITWIN i=2 art=6147 pit=49176
+P CAL PITWIN i=3 art=6147 pit=49175
+P CAL PITWIN i=4 art=6144 pit=49151
+P CAL PITWIN i=5 art=6146 pit=49161
+P CAL PITWIN i=6 art=6144 pit=49152
+P CAL PITWIN i=7 art=6147 pit=49176
+P CAL PITEDGE edges=19 art=155648 vmax=65534 vmin=1
+P CAL VSYNC edges=60 art=326674 pit=2581968 tsc=-
+I CAL pit_mod=65536 ratio_x1000=7999 vsync_x10=54445 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=32FE
+BEGIN:GVST
+STATE GVST as_found q04=00 q07=00 al=09 bh=01 p9a8=00 q0A=00 bda054C=4F bda054D=50
+ROW GVST EGCPAT port=04A0
+X GVST PAT cfg=AF1 p0=000102030000060708090A0B0C0D0E0F p1=404142430000464748494A4B4C4D4E4F p2=808182830000868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=G00A p0=000102030000060708090A0B0C0D0E0F p1=404142430000464748494A4B4C4D4E4F p2=808182830000868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PW8 p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PWC p0=000102030C0D060708090A0B0C0D0E0F p1=404142434C4D464748494A4B4C4D4E4F p2=808182838C8D868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PWB p0=000102030A0B060708090A0F0C0D0E0F p1=404142434A4B464748494A0F4C4D4E4F p2=808182838A8B868788898A0F8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PRC p0=000102030A0B060708090A0B0C0D0E0F p1=404142434A4B464748494A4B4C4D4E4F p2=808182838A8B868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PRB p0=000102030A0B060708090A0B0C0D0E0F p1=404142434A4B464748494A4B4C4D4E4F p2=808182838A8B868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PRN1 p0=000102030809060708090A0B0C0D0E0F p1=404142434C4D464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PR00 p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PW11 p0=000102030809060708090A0B08090E0F p1=404142434849464748494A4B48494E4F p2=808182838889868788898A8B88898E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PR11 p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PEM p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=P6A p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=P7C p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PFG0 p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PBG0 p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PWM p0=000102030C0D060708090A0B0C0D0E0F p1=404142434C4D464748494A4B4C4D4E4F p2=808182838C8D868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PFG1 p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PBG1 p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PFG2 p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PMK p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PAC p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=PPRS p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST PAT cfg=AF2 p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+I GVST pat_asfound=0000/0000/0000 pseed=0
+ROW GVST EGCX port=04A0
+X GVST EGC R_W4 k=0 p0=000102030FF0060708090A0B0C0D0E0F p1=404142430FF0464748494A4B4C4D4E4F p2=808182830FF0868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC R_W5 k=1 p0=00010203040FF00708090A0B0C0D0E0F p1=40414243440FF04748494A4B4C4D4E4F p2=80818283840FF08788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC R_D4 k=2 p0=000102030FF0F00F08090A0B0C0D0E0F p1=404142430FF0F00F48494A4B4C4D4E4F p2=808182830FF0F00F88898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC R_D5 k=3 p0=00010203040FF0F00F090A0B0C0D0E0F p1=40414243440FF0F00F494A4B4C4D4E4F p2=80818283840FF0F00F898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC R_D6 k=4 p0=0001020304050FF0F00F0A0B0C0D0E0F p1=4041424344450FF0F00F4A4B4C4D4E4F p2=8081828384850FF0F00F8A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC R_D7 k=5 p0=000102030405060FF0F00F0B0C0D0E0F p1=404142434445460FF0F00F4B4C4D4E4F p2=808182838485860FF0F00F8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC R_B5 k=6 p0=00010203043C060708090A0B0C0D0E0F p1=40414243443C464748494A4B4C4D4E4F p2=80818283843C868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC DSC_W4 k=0 p0=000102030FF0060708090A0B0C0D0E0F p1=404142430FF0464748494A4B4C4D4E4F p2=808182830FF0868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC DSC_W5 k=1 p0=00010203040FF00708090A0B0C0D0E0F p1=40414243440FF04748494A4B4C4D4E4F p2=80818283840FF08788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC G00 k=0 p0=000102030809060708090A0B0C0D0E0F p1=404142434849464748494A4B4C4D4E4F p2=808182838889868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC G01 k=0 p0=000102030000060708090A0B0C0D0E0F p1=40414243FFFF464748494A4B4C4D4E4F p2=80818283FFFF868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC G10 k=0 p0=00010203FFFF060708090A0B0C0D0E0F p1=404142430000464748494A4B4C4D4E4F p2=808182830000868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC G11 k=0 p0=00010203FFFF060708090A0B0C0D0E0F p1=404142430000464748494A4B4C4D4E4F p2=808182830000868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC G11M k=0 p0=000102030000060708090A0B0C0D0E0F p1=404142430000464748494A4B4C4D4E4F p2=80818283FFFF868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+X GVST EGC G00F k=0 p0=00010203FFFF060708090A0B0C0D0E0F p1=404142430000464748494A4B4C4D4E4F p2=808182830000868788898A8B8C8D8E8F p3=FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+ROW GVST GRW_24A
+R GVST GRW_24A unit=w n=512 nop=0 rep=5 art=115/116/116 pit=909/909/914 ctl_art=7/8/8 ctl_pit=45/45/52 shell=9C5B bshell=9C5B if1=116
+ROW GVST GW_24A
+R GVST GW_24A unit=w n=512 nop=0 rep=5 art=29/30/30 pit=220/220/223 ctl_art=7/8/9 ctl_pit=45/46/51 shell=9C5B bshell=9C5B if1=30
+R GVST GW_24A unit=w n=512 nop=2 rep=5 art=29/30/30 pit=220/221/222 ctl_art=11/11/12 ctl_pit=73/74/79 shell=0D4D bshell=0D4D if1=30
+R GVST GW_24A unit=w n=512 nop=4 rep=5 art=29/30/30 pit=220/220/223 ctl_art=14/14/16 ctl_pit=101/101/107 shell=9604 bshell=9604 if1=29
+R GVST GW_24A unit=w n=512 nop=8 rep=5 art=30/31/31 pit=227/228/232 ctl_art=21/22/22 ctl_pit=158/158/163 shell=90A8 bshell=90A8 if1=30
+R GVST GW_24A unit=w n=512 nop=16 rep=5 art=44/45/46 pit=339/340/344 ctl_art=35/35/36 ctl_pit=269/270/276 shell=72AD bshell=72AD if1=45
+R GVST GW_24A unit=w n=512 nop=32 rep=5 art=72/73/73 pit=563/564/569 ctl_art=63/64/65 ctl_pit=493/493/500 shell=FA5B bshell=FA5B if1=72
+ROW GVST GD_24A
+R GVST GD_24A unit=d n=512 nop=0 rep=5 art=53/54/54 pit=415/415/417 ctl_art=7/7/8 ctl_pit=46/46/52 shell=9C5B bshell=9C5B if1=53
+R GVST GD_24A unit=d n=512 nop=2 rep=5 art=53/54/54 pit=415/416/416 ctl_art=11/11/12 ctl_pit=73/74/78 shell=0D4D bshell=0D4D if1=54
+R GVST GD_24A unit=d n=512 nop=4 rep=5 art=54/54/54 pit=415/415/416 ctl_art=14/14/15 ctl_pit=101/102/106 shell=9604 bshell=9604 if1=54
+R GVST GD_24A unit=d n=512 nop=8 rep=5 art=54/54/55 pit=415/416/416 ctl_art=21/21/23 ctl_pit=157/158/164 shell=90A8 bshell=90A8 if1=54
+R GVST GD_24A unit=d n=512 nop=16 rep=5 art=54/54/54 pit=415/416/419 ctl_art=35/35/37 ctl_pit=269/269/275 shell=72AD bshell=72AD if1=54
+R GVST GD_24A unit=d n=512 nop=32 rep=5 art=74/75/75 pit=577/577/583 ctl_art=63/63/65 ctl_pit=493/493/500 shell=FA5B bshell=FA5B if1=75
+ROW GVST GW3_24A
+R GVST GW3_24A unit=w n=512 nop=0 rep=5 art=55/56/56 pit=429/430/433 ctl_art=7/8/8 ctl_pit=45/46/51 shell=8FA9 bshell=8FA9 if1=56
+R GVST GW3_24A unit=w n=512 nop=2 rep=5 art=55/55/56 pit=429/430/431 ctl_art=11/11/12 ctl_pit=73/74/78 shell=2656 bshell=2656 if1=55
+R GVST GW3_24A unit=w n=512 nop=4 rep=5 art=55/55/56 pit=430/430/431 ctl_art=14/15/15 ctl_pit=101/102/106 shell=A332 bshell=A332 if1=56
+R GVST GW3_24A unit=w n=512 nop=8 rep=5 art=56/56/56 pit=430/430/432 ctl_art=21/22/23 ctl_pit=157/158/164 shell=5184 bshell=5184 if1=55
+R GVST GW3_24A unit=w n=512 nop=16 rep=5 art=56/57/57 pit=434/434/437 ctl_art=35/36/37 ctl_pit=269/269/275 shell=4550 bshell=4550 if1=56
+R GVST GW3_24A unit=w n=512 nop=32 rep=5 art=81/82/82 pit=633/633/638 ctl_art=63/63/64 ctl_pit=493/493/500 shell=E13E bshell=E13E if1=82
+ROW GVST SWD2_24A
+R GVST SWD2_24A unit=w n=512 nop=0 rep=5 art=29/30/30 pit=220/220/223 ctl_art=7/7/9 ctl_pit=45/46/51 shell=6CA1 bshell=6CA1 if1=29
+ROW GVST SDR_24A
+R GVST SDR_24A unit=d n=512 nop=0 rep=5 art=166/167/167 pit=1316/1316/1319 ctl_art=115/115/117 ctl_pit=909/909/915 shell=20F9 bshell=20F9 if1=167
+ROW GVST SDI_24A
+R GVST SDI_24A unit=d n=512 nop=0 rep=5 art=88/88/89 pit=689/689/694 ctl_art=75/76/77 ctl_pit=591/591/597 shell=801B bshell=801B if1=88
+ROW GVST SDM_24A
+R GVST SDM_24A unit=d n=512 nop=0 rep=5 art=53/54/55 pit=415/415/417 ctl_art=9/10/10 ctl_pit=59/60/68 shell=0E3C bshell=0E3C if1=53
+ROW GVST SDP1_24A
+R GVST SDP1_24A unit=d n=512 nop=0 rep=5 art=53/54/54 pit=415/415/418 ctl_art=9/10/10 ctl_pit=60/60/65 shell=01ED bshell=01ED if1=53
+ROW GVST SDP2_24A
+R GVST SDP2_24A unit=d n=512 nop=0 rep=5 art=54/54/55 pit=415/416/419 ctl_art=11/12/13 ctl_pit=73/74/80 shell=0D4D bshell=0D4D if1=54
+ROW GVST SDP3_24A
+R GVST SDP3_24A unit=d n=512 nop=0 rep=5 art=54/54/55 pit=415/416/418 ctl_art=13/13/14 ctl_pit=87/87/94 shell=9705 bshell=9705 if1=53
+ROW GVST SDD8_24A
+R GVST SDD8_24A unit=d n=512 nop=0 rep=5 art=53/54/55 pit=415/415/418 ctl_art=8/8/8 ctl_pit=45/45/51 shell=6D8E bshell=6D8E if1=54
+ROW GVST SDD80_24A
+R GVST SDD80_24A unit=d n=512 nop=0 rep=5 art=53/53/55 pit=415/415/418 ctl_art=7/8/8 ctl_pit=45/46/51 shell=358F bshell=358F if1=53
+ROW GVST TCRW_24A
+R GVST TCRW_24A unit=w n=512 nop=0 rep=5 art=125/125/125 pit=979/979/984 ctl_art=7/7/8 ctl_pit=45/46/52 shell=9C5B bshell=9C5B if1=124
+ROW GVST TDE2_24A
+R GVST TDE2_24A unit=w n=512 nop=0 rep=5 art=34/35/36 pit=261/262/264 ctl_art=7/8/9 ctl_pit=45/46/52 shell=6CA1 bshell=6CA1 if1=35
+R GVST TDE2_24A unit=w n=512 nop=2 rep=5 art=34/34/36 pit=261/262/264 ctl_art=11/12/12 ctl_pit=73/74/78 shell=A427 bshell=A427 if1=35
+R GVST TDE2_24A unit=w n=512 nop=4 rep=5 art=34/35/36 pit=262/262/264 ctl_art=14/14/16 ctl_pit=101/102/107 shell=539D bshell=539D if1=34
+R GVST TDE2_24A unit=w n=512 nop=8 rep=5 art=34/35/35 pit=262/263/265 ctl_art=21/22/22 ctl_pit=158/158/163 shell=40B7 bshell=40B7 if1=34
+R GVST TDE2_24A unit=w n=512 nop=16 rep=5 art=44/45/45 pit=339/340/345 ctl_art=35/35/36 ctl_pit=269/270/275 shell=5711 bshell=5711 if1=45
+R GVST TDE2_24A unit=w n=512 nop=32 rep=5 art=72/73/73 pit=563/563/568 ctl_art=63/64/64 ctl_pit=493/493/501 shell=4D85 bshell=4D85 if1=73
+ROW GVST TDO2_24A
+R GVST TDO2_24A unit=w n=512 nop=0 rep=5 art=53/54/54 pit=415/416/418 ctl_art=7/8/9 ctl_pit=45/46/52 shell=6014 bshell=6014 if1=54
+R GVST TDO2_24A unit=w n=512 nop=2 rep=5 art=54/54/54 pit=415/415/417 ctl_art=11/11/12 ctl_pit=73/74/78 shell=87B2 bshell=87B2 if1=54
+R GVST TDO2_24A unit=w n=512 nop=4 rep=5 art=54/54/54 pit=415/416/417 ctl_art=14/15/15 ctl_pit=101/101/106 shell=D212 bshell=D212 if1=54
+R GVST TDO2_24A unit=w n=512 nop=8 rep=5 art=53/54/55 pit=415/416/417 ctl_art=21/22/23 ctl_pit=157/158/163 shell=D8CC bshell=D8CC if1=54
+R GVST TDO2_24A unit=w n=512 nop=16 rep=5 art=54/54/55 pit=416/416/420 ctl_art=35/35/37 ctl_pit=269/269/275 shell=21C0 bshell=21C0 if1=54
+R GVST TDO2_24A unit=w n=512 nop=32 rep=5 art=76/76/77 pit=597/598/603 ctl_art=63/64/64 ctl_pit=493/493/500 shell=C084 bshell=C084 if1=76
+ROW GVST TDO4_24A
+R GVST TDO4_24A unit=w n=512 nop=0 rep=5 art=41/42/42 pit=317/317/320 ctl_art=7/8/8 ctl_pit=45/46/51 shell=90EE bshell=90EE if1=41
+R GVST TDO4_24A unit=w n=512 nop=2 rep=5 art=41/41/42 pit=317/318/319 ctl_art=11/11/12 ctl_pit=73/74/78 shell=2ED8 bshell=2ED8 if1=42
+R GVST TDO4_24A unit=w n=512 nop=4 rep=5 art=41/42/42 pit=318/318/319 ctl_art=14/15/15 ctl_pit=101/102/106 shell=178B bshell=178B if1=41
+R GVST TDO4_24A unit=w n=512 nop=8 rep=5 art=42/42/43 pit=318/318/321 ctl_art=21/21/22 ctl_pit=157/158/163 shell=08D3 bshell=08D3 if1=41
+R GVST TDO4_24A unit=w n=512 nop=16 rep=5 art=44/45/45 pit=339/339/345 ctl_art=35/36/36 ctl_pit=269/270/275 shell=047C bshell=047C if1=45
+R GVST TDO4_24A unit=w n=512 nop=32 rep=5 art=72/73/74 pit=563/563/568 ctl_art=63/63/64 ctl_pit=493/493/500 shell=775A bshell=775A if1=72
+ROW GVST EGCW_24A
+R GVST EGCW_24A unit=w n=512 nop=0 rep=5 art=22/22/24 pit=164/165/168 ctl_art=7/8/8 ctl_pit=46/46/51 shell=6CA1 bshell=6CA1 if1=23
+R GVST EGCW_24A unit=w n=512 nop=2 rep=5 art=23/23/24 pit=168/168/171 ctl_art=11/12/12 ctl_pit=73/74/78 shell=A427 bshell=A427 if1=23
+R GVST EGCW_24A unit=w n=512 nop=4 rep=5 art=23/24/24 pit=171/172/175 ctl_art=14/15/15 ctl_pit=101/102/107 shell=539D bshell=539D if1=23
+R GVST EGCW_24A unit=w n=512 nop=8 rep=5 art=30/31/31 pit=227/228/231 ctl_art=21/22/22 ctl_pit=157/158/163 shell=40B7 bshell=40B7 if1=30
+R GVST EGCW_24A unit=w n=512 nop=16 rep=5 art=44/45/46 pit=339/340/344 ctl_art=35/35/36 ctl_pit=269/270/275 shell=5711 bshell=5711 if1=45
+R GVST EGCW_24A unit=w n=512 nop=32 rep=5 art=72/72/73 pit=563/563/568 ctl_art=63/64/65 ctl_pit=493/493/499 shell=4D85 bshell=4D85 if1=72
+ROW GVST EGCD_24A
+R GVST EGCD_24A unit=d n=512 nop=0 rep=5 art=38/38/39 pit=290/290/293 ctl_art=7/8/8 ctl_pit=45/46/52 shell=9C5B bshell=9C5B if1=38
+R GVST EGCD_24A unit=d n=512 nop=2 rep=5 art=38/38/39 pit=290/290/292 ctl_art=11/11/12 ctl_pit=73/73/79 shell=0D4D bshell=0D4D if1=39
+R GVST EGCD_24A unit=d n=512 nop=4 rep=5 art=38/38/39 pit=290/290/293 ctl_art=14/15/15 ctl_pit=101/102/105 shell=9604 bshell=9604 if1=39
+R GVST EGCD_24A unit=d n=512 nop=8 rep=5 art=38/39/39 pit=290/291/294 ctl_art=21/22/22 ctl_pit=157/158/163 shell=90A8 bshell=90A8 if1=38
+R GVST EGCD_24A unit=d n=512 nop=16 rep=5 art=46/47/47 pit=353/353/358 ctl_art=35/36/37 ctl_pit=269/270/275 shell=72AD bshell=72AD if1=46
+R GVST EGCD_24A unit=d n=512 nop=32 rep=5 art=74/75/75 pit=577/577/583 ctl_art=63/64/64 ctl_pit=493/493/500 shell=FA5B bshell=FA5B if1=74
+ROW GVST EGCWB_24A
+R GVST EGCWB_24A unit=w n=512 nop=0 rep=5 art=22/23/24 pit=164/165/170 ctl_art=7/8/8 ctl_pit=45/45/52 shell=6CA1 bshell=6CA1 if1=23
+R GVST EGCWB_24A unit=w n=512 nop=2 rep=5 art=23/24/24 pit=168/168/171 ctl_art=11/11/12 ctl_pit=73/74/79 shell=A427 bshell=A427 if1=23
+R GVST EGCWB_24A unit=w n=512 nop=4 rep=5 art=23/24/24 pit=171/172/175 ctl_art=15/15/15 ctl_pit=101/102/106 shell=539D bshell=539D if1=23
+R GVST EGCWB_24A unit=w n=512 nop=8 rep=5 art=30/31/31 pit=227/228/232 ctl_art=21/22/23 ctl_pit=157/158/163 shell=40B7 bshell=40B7 if1=30
+R GVST EGCWB_24A unit=w n=512 nop=16 rep=5 art=44/45/45 pit=339/340/344 ctl_art=35/35/36 ctl_pit=269/270/275 shell=5711 bshell=5711 if1=44
+R GVST EGCWB_24A unit=w n=512 nop=32 rep=5 art=72/72/73 pit=563/563/568 ctl_art=63/63/64 ctl_pit=493/493/500 shell=4D85 bshell=4D85 if1=72
+ROW GVST EGCRW_24A
+R GVST EGCRW_24A unit=pair n=512 nop=0 rep=5 art=52/52/53 pit=402/403/407 ctl_art=7/8/9 ctl_pit=45/46/52 shell=6CA1 bshell=6CA1 if1=52
+ROW GVST EGCCP_24A
+R GVST EGCCP_24A unit=pair n=512 nop=0 rep=5 art=52/52/53 pit=402/402/407 ctl_art=7/8/8 ctl_pit=45/46/51 shell=6CA1 bshell=6CA1 if1=53
+ROW GVST EGCCS_24A
+R GVST EGCCS_24A unit=pair n=512 nop=0 rep=5 art=52/52/52 pit=402/403/407 ctl_art=7/7/8 ctl_pit=45/46/51 shell=6CA1 bshell=6CA1 if1=52
+ROW GVST GRW_24V
+R GVST GRW_24V unit=w n=512 nop=0 rep=5 art=103/104/104 pit=813/813/817 ctl_art=8/8/9 ctl_pit=47/47/52 shell=9C5B bshell=9C5B if1=104
+ROW GVST GW_24V
+R GVST GW_24V unit=w n=512 nop=0 rep=5 art=26/26/27 pit=193/194/197 ctl_art=7/8/8 ctl_pit=47/47/52 shell=9C5B bshell=9C5B if1=27
+R GVST GW_24V unit=w n=512 nop=2 rep=5 art=26/26/27 pit=194/194/195 ctl_art=11/11/12 ctl_pit=74/75/79 shell=0D4D bshell=0D4D if1=27
+R GVST GW_24V unit=w n=512 nop=4 rep=5 art=26/27/27 pit=193/193/197 ctl_art=14/15/16 ctl_pit=103/103/107 shell=9604 bshell=9604 if1=26
+R GVST GW_24V unit=w n=512 nop=8 rep=5 art=30/31/31 pit=229/229/233 ctl_art=21/22/22 ctl_pit=159/159/164 shell=90A8 bshell=90A8 if1=30
+R GVST GW_24V unit=w n=512 nop=16 rep=5 art=44/44/46 pit=341/341/345 ctl_art=36/36/37 ctl_pit=270/271/275 shell=72AD bshell=72AD if1=45
+R GVST GW_24V unit=w n=512 nop=32 rep=5 art=72/72/73 pit=564/564/570 ctl_art=63/63/65 ctl_pit=494/495/501 shell=FA5B bshell=FA5B if1=72
+ROW GVST GD_24V
+R GVST GD_24V unit=d n=512 nop=0 rep=5 art=47/48/48 pit=360/360/363 ctl_art=7/7/8 ctl_pit=46/47/52 shell=9C5B bshell=9C5B if1=47
+R GVST GD_24V unit=d n=512 nop=2 rep=5 art=47/47/48 pit=360/361/362 ctl_art=11/11/12 ctl_pit=75/75/78 shell=0D4D bshell=0D4D if1=47
+R GVST GD_24V unit=d n=512 nop=4 rep=5 art=47/48/48 pit=360/361/362 ctl_art=14/15/15 ctl_pit=103/103/106 shell=9604 bshell=9604 if1=47
+R GVST GD_24V unit=d n=512 nop=8 rep=5 art=47/47/48 pit=360/361/362 ctl_art=21/22/22 ctl_pit=158/159/164 shell=90A8 bshell=90A8 if1=47
+R GVST GD_24V unit=d n=512 nop=16 rep=5 art=47/48/48 pit=361/361/365 ctl_art=35/36/37 ctl_pit=271/271/276 shell=72AD bshell=72AD if1=47
+R GVST GD_24V unit=d n=512 nop=32 rep=5 art=74/75/75 pit=578/578/584 ctl_art=63/64/65 ctl_pit=494/495/501 shell=FA5B bshell=FA5B if1=75
+ROW GVST GW3_24V
+R GVST GW3_24V unit=w n=512 nop=0 rep=5 art=49/49/50 pit=375/375/378 ctl_art=7/8/9 ctl_pit=46/47/52 shell=8FA9 bshell=8FA9 if1=49
+R GVST GW3_24V unit=w n=512 nop=2 rep=5 art=48/49/49 pit=375/376/376 ctl_art=11/12/12 ctl_pit=74/75/79 shell=2656 bshell=2656 if1=49
+R GVST GW3_24V unit=w n=512 nop=4 rep=5 art=49/49/50 pit=375/375/377 ctl_art=14/14/15 ctl_pit=103/103/108 shell=A332 bshell=A332 if1=48
+R GVST GW3_24V unit=w n=512 nop=8 rep=5 art=48/49/49 pit=375/375/378 ctl_art=21/22/22 ctl_pit=159/159/163 shell=5184 bshell=5184 if1=49
+R GVST GW3_24V unit=w n=512 nop=16 rep=5 art=53/54/54 pit=410/410/415 ctl_art=35/35/36 ctl_pit=270/271/276 shell=4550 bshell=4550 if1=54
+R GVST GW3_24V unit=w n=512 nop=32 rep=5 art=81/82/82 pit=634/634/639 ctl_art=63/64/64 ctl_pit=494/494/500 shell=E13E bshell=E13E if1=82
+ROW GVST SWD2_24V
+R GVST SWD2_24V unit=w n=512 nop=0 rep=5 art=26/27/27 pit=193/193/196 ctl_art=7/8/8 ctl_pit=47/47/53 shell=6CA1 bshell=6CA1 if1=26
+ROW GVST SDR_24V
+R GVST SDR_24V unit=d n=512 nop=0 rep=5 art=147/148/148 pit=1163/1164/1166 ctl_art=103/104/105 ctl_pit=812/812/818 shell=20F9 bshell=20F9 if1=147
+ROW GVST SDI_24V
+R GVST SDI_24V unit=d n=512 nop=0 rep=5 art=88/89/89 pit=690/690/695 ctl_art=76/76/76 ctl_pit=592/592/598 shell=801B bshell=801B if1=89
+ROW GVST SDM_24V
+R GVST SDM_24V unit=d n=512 nop=0 rep=5 art=47/47/48 pit=360/361/364 ctl_art=9/10/11 ctl_pit=60/61/69 shell=0E3C bshell=0E3C if1=47
+ROW GVST SDP1_24V
+R GVST SDP1_24V unit=d n=512 nop=0 rep=5 art=47/47/48 pit=360/361/363 ctl_art=9/10/10 ctl_pit=61/61/67 shell=01ED bshell=01ED if1=48
+ROW GVST SDP2_24V
+R GVST SDP2_24V unit=d n=512 nop=0 rep=5 art=47/48/48 pit=360/361/364 ctl_art=11/11/13 ctl_pit=75/75/80 shell=0D4D bshell=0D4D if1=48
+ROW GVST SDP3_24V
+R GVST SDP3_24V unit=d n=512 nop=0 rep=5 art=47/47/48 pit=360/361/362 ctl_art=13/14/14 ctl_pit=89/89/95 shell=9705 bshell=9705 if1=47
+ROW GVST SDD8_24V
+R GVST SDD8_24V unit=d n=512 nop=0 rep=5 art=47/47/48 pit=361/361/363 ctl_art=7/8/9 ctl_pit=47/47/52 shell=6D8E bshell=6D8E if1=48
+ROW GVST SDD80_24V
+R GVST SDD80_24V unit=d n=512 nop=0 rep=5 art=47/47/48 pit=361/361/363 ctl_art=8/8/9 ctl_pit=47/47/52 shell=358F bshell=358F if1=48
+ROW GVST TCRW_24V
+R GVST TCRW_24V unit=w n=512 nop=0 rep=5 art=112/112/113 pit=882/882/886 ctl_art=7/7/9 ctl_pit=47/47/52 shell=9C5B bshell=9C5B if1=113
+ROW GVST TDE2_24V
+R GVST TDE2_24V unit=w n=512 nop=0 rep=5 art=29/30/30 pit=221/221/224 ctl_art=7/8/9 ctl_pit=46/47/52 shell=6CA1 bshell=6CA1 if1=30
+R GVST TDE2_24V unit=w n=512 nop=2 rep=5 art=29/30/30 pit=221/221/223 ctl_art=11/12/12 ctl_pit=75/75/78 shell=A427 bshell=A427 if1=30
+R GVST TDE2_24V unit=w n=512 nop=4 rep=5 art=29/30/31 pit=221/221/224 ctl_art=15/15/16 ctl_pit=103/103/107 shell=539D bshell=539D if1=30
+R GVST TDE2_24V unit=w n=512 nop=8 rep=5 art=31/31/32 pit=229/229/233 ctl_art=21/22/22 ctl_pit=158/159/164 shell=40B7 bshell=40B7 if1=31
+R GVST TDE2_24V unit=w n=512 nop=16 rep=5 art=44/44/46 pit=340/341/346 ctl_art=35/36/37 ctl_pit=271/271/276 shell=5711 bshell=5711 if1=44
+R GVST TDE2_24V unit=w n=512 nop=32 rep=5 art=72/73/74 pit=564/564/570 ctl_art=63/63/64 ctl_pit=494/494/501 shell=4D85 bshell=4D85 if1=72
+ROW GVST TDO2_24V
+R GVST TDO2_24V unit=w n=512 nop=0 rep=5 art=46/46/47 pit=354/354/357 ctl_art=7/8/8 ctl_pit=46/47/52 shell=6014 bshell=6014 if1=47
+R GVST TDO2_24V unit=w n=512 nop=2 rep=5 art=46/47/47 pit=354/354/356 ctl_art=11/11/12 ctl_pit=74/75/78 shell=87B2 bshell=87B2 if1=47
+R GVST TDO2_24V unit=w n=512 nop=4 rep=5 art=46/47/47 pit=354/354/356 ctl_art=15/15/15 ctl_pit=103/103/108 shell=D212 bshell=D212 if1=47
+R GVST TDO2_24V unit=w n=512 nop=8 rep=5 art=46/46/47 pit=354/354/357 ctl_art=21/22/23 ctl_pit=158/159/164 shell=D8CC bshell=D8CC if1=46
+R GVST TDO2_24V unit=w n=512 nop=16 rep=5 art=48/49/49 pit=376/376/380 ctl_art=35/36/37 ctl_pit=270/271/276 shell=21C0 bshell=21C0 if1=49
+R GVST TDO2_24V unit=w n=512 nop=32 rep=5 art=76/77/77 pit=599/599/604 ctl_art=63/64/64 ctl_pit=494/494/501 shell=C084 bshell=C084 if1=77
+ROW GVST TDO4_24V
+R GVST TDO4_24V unit=w n=512 nop=0 rep=5 art=36/36/37 pit=277/277/279 ctl_art=8/8/9 ctl_pit=46/47/52 shell=90EE bshell=90EE if1=37
+R GVST TDO4_24V unit=w n=512 nop=2 rep=5 art=36/37/37 pit=277/277/278 ctl_art=11/12/12 ctl_pit=74/74/79 shell=2ED8 bshell=2ED8 if1=36
+R GVST TDO4_24V unit=w n=512 nop=4 rep=5 art=36/36/37 pit=277/277/279 ctl_art=14/15/15 ctl_pit=103/103/107 shell=178B bshell=178B if1=37
+R GVST TDO4_24V unit=w n=512 nop=8 rep=5 art=36/37/37 pit=277/277/280 ctl_art=21/22/22 ctl_pit=159/159/164 shell=08D3 bshell=08D3 if1=37
+R GVST TDO4_24V unit=w n=512 nop=16 rep=5 art=44/45/45 pit=340/341/346 ctl_art=35/36/36 ctl_pit=270/271/275 shell=047C bshell=047C if1=45
+R GVST TDO4_24V unit=w n=512 nop=32 rep=5 art=72/73/73 pit=564/564/569 ctl_art=63/64/64 ctl_pit=494/494/500 shell=775A bshell=775A if1=72
+ROW GVST EGCW_24V
+R GVST EGCW_24V unit=w n=512 nop=0 rep=5 art=22/23/23 pit=165/166/170 ctl_art=8/8/9 ctl_pit=46/47/52 shell=6CA1 bshell=6CA1 if1=23
+R GVST EGCW_24V unit=w n=512 nop=2 rep=5 art=23/24/24 pit=169/169/173 ctl_art=11/11/12 ctl_pit=74/75/79 shell=A427 bshell=A427 if1=24
+R GVST EGCW_24V unit=w n=512 nop=4 rep=5 art=23/24/24 pit=173/173/176 ctl_art=14/15/16 ctl_pit=102/103/108 shell=539D bshell=539D if1=24
+R GVST EGCW_24V unit=w n=512 nop=8 rep=5 art=30/30/31 pit=229/229/233 ctl_art=21/22/22 ctl_pit=158/159/164 shell=40B7 bshell=40B7 if1=30
+R GVST EGCW_24V unit=w n=512 nop=16 rep=5 art=44/45/46 pit=340/341/346 ctl_art=35/36/37 ctl_pit=270/271/276 shell=5711 bshell=5711 if1=44
+R GVST EGCW_24V unit=w n=512 nop=32 rep=5 art=72/73/73 pit=564/564/569 ctl_art=63/64/65 ctl_pit=494/494/501 shell=4D85 bshell=4D85 if1=73
+ROW GVST EGCD_24V
+R GVST EGCD_24V unit=d n=512 nop=0 rep=5 art=38/39/39 pit=291/291/294 ctl_art=7/8/8 ctl_pit=47/47/52 shell=9C5B bshell=9C5B if1=38
+R GVST EGCD_24V unit=d n=512 nop=2 rep=5 art=38/39/39 pit=291/292/294 ctl_art=11/11/12 ctl_pit=75/75/79 shell=0D4D bshell=0D4D if1=38
+R GVST EGCD_24V unit=d n=512 nop=4 rep=5 art=38/38/39 pit=291/291/294 ctl_art=14/15/16 ctl_pit=102/102/107 shell=9604 bshell=9604 if1=38
+R GVST EGCD_24V unit=d n=512 nop=8 rep=5 art=38/39/39 pit=291/292/295 ctl_art=21/22/23 ctl_pit=158/159/164 shell=90A8 bshell=90A8 if1=38
+R GVST EGCD_24V unit=d n=512 nop=16 rep=5 art=47/47/47 pit=354/355/359 ctl_art=35/36/36 ctl_pit=270/271/276 shell=72AD bshell=72AD if1=46
+R GVST EGCD_24V unit=d n=512 nop=32 rep=5 art=74/75/75 pit=578/578/584 ctl_art=63/64/65 ctl_pit=494/494/501 shell=FA5B bshell=FA5B if1=74
+ROW GVST EGCWB_24V
+R GVST EGCWB_24V unit=w n=512 nop=0 rep=5 art=22/23/24 pit=166/166/171 ctl_art=7/8/8 ctl_pit=47/47/52 shell=6CA1 bshell=6CA1 if1=22
+R GVST EGCWB_24V unit=w n=512 nop=2 rep=5 art=23/23/24 pit=169/169/172 ctl_art=11/12/12 ctl_pit=74/75/79 shell=A427 bshell=A427 if1=23
+R GVST EGCWB_24V unit=w n=512 nop=4 rep=5 art=23/23/24 pit=172/173/177 ctl_art=14/14/15 ctl_pit=103/103/107 shell=539D bshell=539D if1=23
+R GVST EGCWB_24V unit=w n=512 nop=8 rep=5 art=30/31/32 pit=229/229/233 ctl_art=21/22/22 ctl_pit=158/159/163 shell=40B7 bshell=40B7 if1=30
+R GVST EGCWB_24V unit=w n=512 nop=16 rep=5 art=44/45/45 pit=340/341/345 ctl_art=35/36/36 ctl_pit=270/271/276 shell=5711 bshell=5711 if1=45
+R GVST EGCWB_24V unit=w n=512 nop=32 rep=5 art=72/72/73 pit=564/564/570 ctl_art=63/64/65 ctl_pit=494/495/500 shell=4D85 bshell=4D85 if1=73
+ROW GVST EGCRW_24V
+R GVST EGCRW_24V unit=pair n=512 nop=0 rep=5 art=52/53/54 pit=403/403/408 ctl_art=7/8/9 ctl_pit=46/47/53 shell=6CA1 bshell=6CA1 if1=52
+ROW GVST EGCCP_24V
+R GVST EGCCP_24V unit=pair n=512 nop=0 rep=5 art=52/53/53 pit=403/404/408 ctl_art=7/8/8 ctl_pit=47/47/52 shell=6CA1 bshell=6CA1 if1=53
+ROW GVST EGCCS_24V
+R GVST EGCCS_24V unit=pair n=512 nop=0 rep=5 art=52/53/53 pit=403/404/408 ctl_art=7/8/9 ctl_pit=46/47/53 shell=6CA1 bshell=6CA1 if1=52
+STATE GVST mode=31 ah30=05 al=0C bh=21 p9a8=01 q0A=00 bda054C=EF bda054D=58
+ROW GVST GRW_31A
+R GVST GRW_31A unit=w n=512 nop=0 rep=5 art=106/107/107 pit=839/840/844 ctl_art=7/8/8 ctl_pit=46/46/51 shell=9C5B bshell=9C5B if1=107
+ROW GVST GW_31A
+R GVST GW_31A unit=w n=512 nop=0 rep=5 art=29/29/30 pit=220/221/224 ctl_art=8/8/8 ctl_pit=46/46/51 shell=9C5B bshell=9C5B if1=29
+R GVST GW_31A unit=w n=512 nop=2 rep=5 art=29/30/30 pit=220/220/222 ctl_art=11/12/12 ctl_pit=74/74/78 shell=0D4D bshell=0D4D if1=29
+R GVST GW_31A unit=w n=512 nop=4 rep=5 art=29/29/30 pit=220/221/223 ctl_art=14/15/16 ctl_pit=102/102/106 shell=9604 bshell=9604 if1=29
+R GVST GW_31A unit=w n=512 nop=8 rep=5 art=30/31/31 pit=227/228/232 ctl_art=21/21/23 ctl_pit=157/157/163 shell=90A8 bshell=90A8 if1=30
+R GVST GW_31A unit=w n=512 nop=16 rep=5 art=44/45/45 pit=339/340/344 ctl_art=35/35/37 ctl_pit=270/270/275 shell=72AD bshell=72AD if1=45
+R GVST GW_31A unit=w n=512 nop=32 rep=5 art=72/72/73 pit=563/563/569 ctl_art=63/64/64 ctl_pit=493/494/499 shell=FA5B bshell=FA5B if1=72
+ROW GVST GD_31A
+R GVST GD_31A unit=d n=512 nop=0 rep=5 art=53/54/54 pit=415/415/417 ctl_art=7/8/9 ctl_pit=45/46/51 shell=9C5B bshell=9C5B if1=53
+R GVST GD_31A unit=d n=512 nop=2 rep=5 art=53/54/54 pit=415/415/416 ctl_art=11/12/12 ctl_pit=73/73/79 shell=0D4D bshell=0D4D if1=54
+R GVST GD_31A unit=d n=512 nop=4 rep=5 art=53/53/54 pit=415/415/416 ctl_art=14/14/15 ctl_pit=102/102/107 shell=9604 bshell=9604 if1=54
+R GVST GD_31A unit=d n=512 nop=8 rep=5 art=53/54/54 pit=415/416/417 ctl_art=21/21/22 ctl_pit=157/158/163 shell=90A8 bshell=90A8 if1=54
+R GVST GD_31A unit=d n=512 nop=16 rep=5 art=54/54/55 pit=416/416/419 ctl_art=35/36/36 ctl_pit=269/269/275 shell=72AD bshell=72AD if1=53
+R GVST GD_31A unit=d n=512 nop=32 rep=5 art=74/75/75 pit=577/577/583 ctl_art=63/64/64 ctl_pit=493/493/500 shell=FA5B bshell=FA5B if1=75
+ROW GVST GW3_31A
+R GVST GW3_31A unit=w n=512 nop=0 rep=5 art=55/56/56 pit=430/430/432 ctl_art=7/8/8 ctl_pit=45/46/51 shell=8FA9 bshell=8FA9 if1=56
+R GVST GW3_31A unit=w n=512 nop=2 rep=5 art=55/56/56 pit=429/430/431 ctl_art=11/11/12 ctl_pit=73/73/78 shell=2656 bshell=2656 if1=55
+R GVST GW3_31A unit=w n=512 nop=4 rep=5 art=55/56/56 pit=430/430/431 ctl_art=14/15/15 ctl_pit=102/102/106 shell=A332 bshell=A332 if1=56
+R GVST GW3_31A unit=w n=512 nop=8 rep=5 art=55/56/56 pit=430/430/431 ctl_art=21/22/22 ctl_pit=157/158/163 shell=5184 bshell=5184 if1=56
+R GVST GW3_31A unit=w n=512 nop=16 rep=5 art=57/57/57 pit=433/434/438 ctl_art=35/35/36 ctl_pit=269/269/275 shell=4550 bshell=4550 if1=57
+R GVST GW3_31A unit=w n=512 nop=32 rep=5 art=81/82/82 pit=633/633/638 ctl_art=63/63/65 ctl_pit=493/493/499 shell=E13E bshell=E13E if1=81
+ROW GVST SWD2_31A
+R GVST SWD2_31A unit=w n=512 nop=0 rep=5 art=29/29/30 pit=220/220/223 ctl_art=7/8/9 ctl_pit=45/46/51 shell=6CA1 bshell=6CA1 if1=30
+ROW GVST SDR_31A
+R GVST SDR_31A unit=d n=512 nop=0 rep=5 art=157/157/159 pit=1246/1247/1248 ctl_art=106/107/108 ctl_pit=839/839/845 shell=20F9 bshell=20F9 if1=158
+ROW GVST SDI_31A
+R GVST SDI_31A unit=d n=512 nop=0 rep=5 art=88/88/89 pit=689/689/694 ctl_art=75/76/77 ctl_pit=591/591/597 shell=801B bshell=801B if1=89
+ROW GVST SDM_31A
+R GVST SDM_31A unit=d n=512 nop=0 rep=5 art=53/54/55 pit=415/415/418 ctl_art=9/10/11 ctl_pit=59/60/69 shell=0E3C bshell=0E3C if1=53
+ROW GVST SDP1_31A
+R GVST SDP1_31A unit=d n=512 nop=0 rep=5 art=54/54/55 pit=415/415/417 ctl_art=9/10/10 ctl_pit=59/60/65 shell=01ED bshell=01ED if1=53
+ROW GVST SDP2_31A
+R GVST SDP2_31A unit=d n=512 nop=0 rep=5 art=54/54/54 pit=415/415/418 ctl_art=11/12/12 ctl_pit=73/74/80 shell=0D4D bshell=0D4D if1=54
+ROW GVST SDP3_31A
+R GVST SDP3_31A unit=d n=512 nop=0 rep=5 art=54/54/54 pit=415/415/417 ctl_art=12/13/14 ctl_pit=87/88/94 shell=9705 bshell=9705 if1=54
+ROW GVST SDD8_31A
+R GVST SDD8_31A unit=d n=512 nop=0 rep=5 art=53/54/54 pit=415/415/418 ctl_art=7/8/8 ctl_pit=45/46/52 shell=6D8E bshell=6D8E if1=54
+ROW GVST SDD80_31A
+R GVST SDD80_31A unit=d n=512 nop=0 rep=5 art=53/54/54 pit=415/415/417 ctl_art=7/7/8 ctl_pit=45/46/51 shell=358F bshell=358F if1=53
+ROW GVST TCRW_31A
+R GVST TCRW_31A unit=w n=512 nop=0 rep=5 art=114/114/115 pit=895/895/900 ctl_art=7/7/9 ctl_pit=45/45/52 shell=9C5B bshell=9C5B if1=113
+ROW GVST TDE2_31A
+R GVST TDE2_31A unit=w n=512 nop=0 rep=5 art=34/34/35 pit=261/262/264 ctl_art=7/8/8 ctl_pit=45/46/51 shell=6CA1 bshell=6CA1 if1=34
+R GVST TDE2_31A unit=w n=512 nop=2 rep=5 art=34/35/35 pit=262/262/264 ctl_art=11/11/12 ctl_pit=73/74/78 shell=A427 bshell=A427 if1=34
+R GVST TDE2_31A unit=w n=512 nop=4 rep=5 art=34/35/35 pit=262/262/264 ctl_art=14/15/15 ctl_pit=101/101/107 shell=539D bshell=539D if1=35
+R GVST TDE2_31A unit=w n=512 nop=8 rep=5 art=34/35/36 pit=262/262/265 ctl_art=21/22/22 ctl_pit=157/157/163 shell=40B7 bshell=40B7 if1=34
+R GVST TDE2_31A unit=w n=512 nop=16 rep=5 art=44/45/46 pit=339/339/344 ctl_art=35/35/36 ctl_pit=269/269/275 shell=5711 bshell=5711 if1=44
+R GVST TDE2_31A unit=w n=512 nop=32 rep=5 art=72/73/73 pit=563/563/568 ctl_art=63/64/65 ctl_pit=493/493/500 shell=4D85 bshell=4D85 if1=73
+ROW GVST TDO2_31A
+R GVST TDO2_31A unit=w n=512 nop=0 rep=5 art=52/53/53 pit=401/401/404 ctl_art=8/8/9 ctl_pit=46/46/51 shell=6014 bshell=6014 if1=53
+R GVST TDO2_31A unit=w n=512 nop=2 rep=5 art=52/52/53 pit=401/402/403 ctl_art=11/11/12 ctl_pit=73/74/78 shell=87B2 bshell=87B2 if1=53
+R GVST TDO2_31A unit=w n=512 nop=4 rep=5 art=52/52/52 pit=401/401/404 ctl_art=14/15/16 ctl_pit=101/101/106 shell=D212 bshell=D212 if1=52
+R GVST TDO2_31A unit=w n=512 nop=8 rep=5 art=52/53/53 pit=401/402/404 ctl_art=21/22/22 ctl_pit=157/158/163 shell=D8CC bshell=D8CC if1=53
+R GVST TDO2_31A unit=w n=512 nop=16 rep=5 art=52/53/53 pit=402/402/407 ctl_art=35/36/36 ctl_pit=269/269/275 shell=21C0 bshell=21C0 if1=53
+R GVST TDO2_31A unit=w n=512 nop=32 rep=5 art=76/77/78 pit=598/598/604 ctl_art=63/64/65 ctl_pit=493/493/499 shell=C084 bshell=C084 if1=76
+ROW GVST TDO4_31A
+R GVST TDO4_31A unit=w n=512 nop=0 rep=5 art=38/38/39 pit=289/290/292 ctl_art=7/8/8 ctl_pit=46/46/51 shell=90EE bshell=90EE if1=38
+R GVST TDO4_31A unit=w n=512 nop=2 rep=5 art=38/39/39 pit=289/290/291 ctl_art=11/12/12 ctl_pit=73/74/78 shell=2ED8 bshell=2ED8 if1=39
+R GVST TDO4_31A unit=w n=512 nop=4 rep=5 art=38/38/39 pit=289/290/292 ctl_art=14/14/16 ctl_pit=101/102/106 shell=178B bshell=178B if1=39
+R GVST TDO4_31A unit=w n=512 nop=8 rep=5 art=38/39/39 pit=289/290/293 ctl_art=21/21/23 ctl_pit=157/157/163 shell=08D3 bshell=08D3 if1=38
+R GVST TDO4_31A unit=w n=512 nop=16 rep=5 art=44/44/45 pit=339/339/344 ctl_art=35/35/36 ctl_pit=269/269/276 shell=047C bshell=047C if1=45
+R GVST TDO4_31A unit=w n=512 nop=32 rep=5 art=72/73/73 pit=562/563/568 ctl_art=63/64/65 ctl_pit=493/493/500 shell=775A bshell=775A if1=73
+ROW GVST EGCW_31A
+R GVST EGCW_31A unit=w n=512 nop=0 rep=5 art=22/23/23 pit=164/165/169 ctl_art=7/7/9 ctl_pit=45/46/51 shell=6CA1 bshell=6CA1 if1=23
+R GVST EGCW_31A unit=w n=512 nop=2 rep=5 art=23/24/24 pit=168/169/172 ctl_art=11/11/12 ctl_pit=73/74/78 shell=A427 bshell=A427 if1=23
+R GVST EGCW_31A unit=w n=512 nop=4 rep=5 art=23/23/24 pit=171/172/176 ctl_art=14/15/15 ctl_pit=101/102/106 shell=539D bshell=539D if1=24
+R GVST EGCW_31A unit=w n=512 nop=8 rep=5 art=30/31/31 pit=227/228/232 ctl_art=21/22/23 ctl_pit=157/158/163 shell=40B7 bshell=40B7 if1=30
+R GVST EGCW_31A unit=w n=512 nop=16 rep=5 art=44/45/45 pit=339/340/344 ctl_art=35/35/37 ctl_pit=269/269/275 shell=5711 bshell=5711 if1=44
+R GVST EGCW_31A unit=w n=512 nop=32 rep=5 art=72/72/74 pit=563/563/569 ctl_art=63/64/65 ctl_pit=493/493/500 shell=4D85 bshell=4D85 if1=72
+ROW GVST EGCD_31A
+R GVST EGCD_31A unit=d n=512 nop=0 rep=5 art=38/38/39 pit=290/290/293 ctl_art=8/8/8 ctl_pit=45/45/51 shell=9C5B bshell=9C5B if1=38
+R GVST EGCD_31A unit=d n=512 nop=2 rep=5 art=38/39/39 pit=290/291/293 ctl_art=11/12/12 ctl_pit=74/74/78 shell=0D4D bshell=0D4D if1=39
+R GVST EGCD_31A unit=d n=512 nop=4 rep=5 art=38/39/39 pit=290/290/293 ctl_art=14/14/16 ctl_pit=101/102/107 shell=9604 bshell=9604 if1=38
+R GVST EGCD_31A unit=d n=512 nop=8 rep=5 art=38/38/39 pit=290/291/294 ctl_art=21/22/23 ctl_pit=157/157/163 shell=90A8 bshell=90A8 if1=38
+R GVST EGCD_31A unit=d n=512 nop=16 rep=5 art=46/47/47 pit=353/354/358 ctl_art=35/36/37 ctl_pit=269/270/276 shell=72AD bshell=72AD if1=47
+R GVST EGCD_31A unit=d n=512 nop=32 rep=5 art=74/74/75 pit=577/578/583 ctl_art=63/63/64 ctl_pit=492/493/500 shell=FA5B bshell=FA5B if1=74
+ROW GVST EGCWB_31A
+R GVST EGCWB_31A unit=w n=512 nop=0 rep=5 art=23/23/23 pit=164/165/170 ctl_art=7/8/8 ctl_pit=46/46/51 shell=6CA1 bshell=6CA1 if1=22
+R GVST EGCWB_31A unit=w n=512 nop=2 rep=5 art=23/23/23 pit=168/168/171 ctl_art=12/12/12 ctl_pit=73/74/78 shell=A427 bshell=A427 if1=23
+R GVST EGCWB_31A unit=w n=512 nop=4 rep=5 art=23/24/24 pit=171/172/176 ctl_art=14/15/16 ctl_pit=102/102/107 shell=539D bshell=539D if1=24
+R GVST EGCWB_31A unit=w n=512 nop=8 rep=5 art=30/31/31 pit=228/228/232 ctl_art=21/21/23 ctl_pit=157/157/163 shell=40B7 bshell=40B7 if1=30
+R GVST EGCWB_31A unit=w n=512 nop=16 rep=5 art=44/44/45 pit=339/340/344 ctl_art=35/36/37 ctl_pit=269/270/275 shell=5711 bshell=5711 if1=45
+R GVST EGCWB_31A unit=w n=512 nop=32 rep=5 art=72/73/73 pit=563/563/569 ctl_art=64/64/64 ctl_pit=493/493/500 shell=4D85 bshell=4D85 if1=73
+ROW GVST EGCRW_31A
+R GVST EGCRW_31A unit=pair n=512 nop=0 rep=5 art=52/52/53 pit=402/402/407 ctl_art=7/7/9 ctl_pit=45/45/51 shell=6CA1 bshell=6CA1 if1=52
+ROW GVST EGCCP_31A
+R GVST EGCCP_31A unit=pair n=512 nop=0 rep=5 art=52/53/53 pit=402/403/408 ctl_art=7/8/9 ctl_pit=46/46/52 shell=6CA1 bshell=6CA1 if1=52
+ROW GVST EGCCS_31A
+R GVST EGCCS_31A unit=pair n=512 nop=0 rep=5 art=52/53/53 pit=402/403/407 ctl_art=7/8/8 ctl_pit=45/46/51 shell=6CA1 bshell=6CA1 if1=53
+ROW GVST GRW_31V
+R GVST GRW_31V unit=w n=512 nop=0 rep=5 art=94/95/95 pit=742/743/748 ctl_art=8/8/9 ctl_pit=47/47/52 shell=9C5B bshell=9C5B if1=95
+ROW GVST GW_31V
+R GVST GW_31V unit=w n=512 nop=0 rep=5 art=26/26/27 pit=193/193/197 ctl_art=7/8/9 ctl_pit=46/47/52 shell=9C5B bshell=9C5B if1=27
+R GVST GW_31V unit=w n=512 nop=2 rep=5 art=26/27/27 pit=193/194/195 ctl_art=11/11/11 ctl_pit=74/75/79 shell=0D4D bshell=0D4D if1=27
+R GVST GW_31V unit=w n=512 nop=4 rep=5 art=27/27/27 pit=193/193/197 ctl_art=15/15/16 ctl_pit=102/103/107 shell=9604 bshell=9604 if1=26
+R GVST GW_31V unit=w n=512 nop=8 rep=5 art=30/30/31 pit=229/229/232 ctl_art=21/22/23 ctl_pit=159/159/164 shell=90A8 bshell=90A8 if1=31
+R GVST GW_31V unit=w n=512 nop=16 rep=5 art=44/44/45 pit=340/341/345 ctl_art=35/35/37 ctl_pit=270/271/276 shell=72AD bshell=72AD if1=45
+R GVST GW_31V unit=w n=512 nop=32 rep=5 art=72/73/74 pit=564/564/570 ctl_art=63/64/64 ctl_pit=494/494/501 shell=FA5B bshell=FA5B if1=72
+ROW GVST GD_31V
+R GVST GD_31V unit=d n=512 nop=0 rep=5 art=47/47/48 pit=360/361/362 ctl_art=8/8/9 ctl_pit=47/47/52 shell=9C5B bshell=9C5B if1=47
+R GVST GD_31V unit=d n=512 nop=2 rep=5 art=47/47/48 pit=360/361/362 ctl_art=11/11/12 ctl_pit=75/75/79 shell=0D4D bshell=0D4D if1=48
+R GVST GD_31V unit=d n=512 nop=4 rep=5 art=47/47/48 pit=361/361/362 ctl_art=14/14/15 ctl_pit=102/103/107 shell=9604 bshell=9604 if1=47
+R GVST GD_31V unit=d n=512 nop=8 rep=5 art=47/48/48 pit=361/361/363 ctl_art=21/22/23 ctl_pit=158/159/164 shell=90A8 bshell=90A8 if1=47
+R GVST GD_31V unit=d n=512 nop=16 rep=5 art=47/47/48 pit=360/361/365 ctl_art=36/36/37 ctl_pit=270/271/276 shell=72AD bshell=72AD if1=48
+R GVST GD_31V unit=d n=512 nop=32 rep=5 art=74/74/75 pit=578/579/583 ctl_art=63/64/65 ctl_pit=494/494/501 shell=FA5B bshell=FA5B if1=75
+ROW GVST GW3_31V
+R GVST GW3_31V unit=w n=512 nop=0 rep=5 art=49/49/50 pit=375/375/378 ctl_art=7/8/9 ctl_pit=47/47/53 shell=8FA9 bshell=8FA9 if1=49
+R GVST GW3_31V unit=w n=512 nop=2 rep=5 art=48/49/50 pit=375/375/377 ctl_art=11/11/12 ctl_pit=74/75/79 shell=2656 bshell=2656 if1=48
+R GVST GW3_31V unit=w n=512 nop=4 rep=5 art=48/49/49 pit=375/375/377 ctl_art=15/15/16 ctl_pit=102/103/107 shell=A332 bshell=A332 if1=49
+R GVST GW3_31V unit=w n=512 nop=8 rep=5 art=49/49/50 pit=375/376/379 ctl_art=21/21/23 ctl_pit=158/158/164 shell=5184 bshell=5184 if1=49
+R GVST GW3_31V unit=w n=512 nop=16 rep=5 art=53/54/54 pit=410/411/414 ctl_art=35/36/37 ctl_pit=270/271/276 shell=4550 bshell=4550 if1=53
+R GVST GW3_31V unit=w n=512 nop=32 rep=5 art=81/81/82 pit=634/634/639 ctl_art=64/64/65 ctl_pit=494/494/500 shell=E13E bshell=E13E if1=81
+ROW GVST SWD2_31V
+R GVST SWD2_31V unit=w n=512 nop=0 rep=5 art=26/27/27 pit=193/194/197 ctl_art=7/8/9 ctl_pit=46/47/52 shell=6CA1 bshell=6CA1 if1=27
+ROW GVST SDR_31V
+R GVST SDR_31V unit=d n=512 nop=0 rep=5 art=138/139/139 pit=1093/1094/1096 ctl_art=94/95/95 ctl_pit=742/743/748 shell=20F9 bshell=20F9 if1=139
+ROW GVST SDI_31V
+R GVST SDI_31V unit=d n=512 nop=0 rep=5 art=88/89/89 pit=690/690/695 ctl_art=76/76/77 ctl_pit=592/592/597 shell=801B bshell=801B if1=89
+ROW GVST SDM_31V
+R GVST SDM_31V unit=d n=512 nop=0 rep=5 art=47/47/48 pit=360/361/363 ctl_art=9/10/11 ctl_pit=61/61/70 shell=0E3C bshell=0E3C if1=47
+ROW GVST SDP1_31V
+R GVST SDP1_31V unit=d n=512 nop=0 rep=5 art=47/48/48 pit=360/361/364 ctl_art=9/9/10 ctl_pit=60/61/66 shell=01ED bshell=01ED if1=50
+ROW GVST SDP2_31V
+R GVST SDP2_31V unit=d n=512 nop=0 rep=5 art=47/48/48 pit=360/361/363 ctl_art=11/12/13 ctl_pit=74/75/81 shell=0D4D bshell=0D4D if1=47
+ROW GVST SDP3_31V
+R GVST SDP3_31V unit=d n=512 nop=0 rep=5 art=47/47/48 pit=360/361/363 ctl_art=13/14/14 ctl_pit=88/89/94 shell=9705 bshell=9705 if1=47
+ROW GVST SDD8_31V
+R GVST SDD8_31V unit=d n=512 nop=0 rep=5 art=47/47/48 pit=360/361/363 ctl_art=8/8/8 ctl_pit=47/47/53 shell=6D8E bshell=6D8E if1=47
+ROW GVST SDD80_31V
+R GVST SDD80_31V unit=d n=512 nop=0 rep=5 art=47/47/48 pit=360/360/363 ctl_art=7/7/8 ctl_pit=47/47/52 shell=358F bshell=358F if1=47
+ROW GVST TCRW_31V
+R GVST TCRW_31V unit=w n=512 nop=0 rep=5 art=103/104/105 pit=812/812/817 ctl_art=7/8/9 ctl_pit=47/47/52 shell=9C5B bshell=9C5B if1=104
+ROW GVST TDE2_31V
+R GVST TDE2_31V unit=w n=512 nop=0 rep=5 art=29/29/30 pit=221/221/224 ctl_art=7/8/9 ctl_pit=46/47/53 shell=6CA1 bshell=6CA1 if1=29
+R GVST TDE2_31V unit=w n=512 nop=2 rep=5 art=29/30/30 pit=221/221/224 ctl_art=11/12/12 ctl_pit=75/75/79 shell=A427 bshell=A427 if1=30
+R GVST TDE2_31V unit=w n=512 nop=4 rep=5 art=29/30/30 pit=221/222/224 ctl_art=14/15/15 ctl_pit=103/103/107 shell=539D bshell=539D if1=29
+R GVST TDE2_31V unit=w n=512 nop=8 rep=5 art=30/30/31 pit=229/229/233 ctl_art=21/22/23 ctl_pit=158/159/164 shell=40B7 bshell=40B7 if1=30
+R GVST TDE2_31V unit=w n=512 nop=16 rep=5 art=44/44/45 pit=340/341/346 ctl_art=35/36/36 ctl_pit=271/271/276 shell=5711 bshell=5711 if1=45
+R GVST TDE2_31V unit=w n=512 nop=32 rep=5 art=72/73/73 pit=564/564/569 ctl_art=63/63/65 ctl_pit=494/494/500 shell=4D85 bshell=4D85 if1=72
+ROW GVST TDO2_31V
+R GVST TDO2_31V unit=w n=512 nop=0 rep=5 art=43/44/44 pit=333/333/336 ctl_art=7/8/8 ctl_pit=47/47/52 shell=6014 bshell=6014 if1=44
+R GVST TDO2_31V unit=w n=512 nop=2 rep=5 art=43/43/43 pit=333/333/335 ctl_art=11/12/12 ctl_pit=74/75/78 shell=87B2 bshell=87B2 if1=44
+R GVST TDO2_31V unit=w n=512 nop=4 rep=5 art=43/43/44 pit=333/333/335 ctl_art=14/15/15 ctl_pit=103/103/107 shell=D212 bshell=D212 if1=44
+R GVST TDO2_31V unit=w n=512 nop=8 rep=5 art=43/44/44 pit=333/333/336 ctl_art=21/22/23 ctl_pit=158/159/164 shell=D8CC bshell=D8CC if1=43
+R GVST TDO2_31V unit=w n=512 nop=16 rep=5 art=49/49/49 pit=375/375/380 ctl_art=35/36/36 ctl_pit=270/270/276 shell=21C0 bshell=21C0 if1=49
+R GVST TDO2_31V unit=w n=512 nop=32 rep=5 art=76/77/77 pit=599/599/604 ctl_art=63/64/65 ctl_pit=494/494/501 shell=C084 bshell=C084 if1=77
+ROW GVST TDO4_31V
+R GVST TDO4_31V unit=w n=512 nop=0 rep=5 art=31/32/32 pit=235/235/238 ctl_art=7/7/8 ctl_pit=46/47/52 shell=90EE bshell=90EE if1=32
+R GVST TDO4_31V unit=w n=512 nop=2 rep=5 art=31/32/32 pit=235/235/237 ctl_art=11/12/12 ctl_pit=75/75/79 shell=2ED8 bshell=2ED8 if1=32
+R GVST TDO4_31V unit=w n=512 nop=4 rep=5 art=31/31/32 pit=235/235/238 ctl_art=15/15/16 ctl_pit=103/103/107 shell=178B bshell=178B if1=32
+R GVST TDO4_31V unit=w n=512 nop=8 rep=5 art=31/31/32 pit=235/235/239 ctl_art=21/21/23 ctl_pit=159/159/164 shell=08D3 bshell=08D3 if1=32
+R GVST TDO4_31V unit=w n=512 nop=16 rep=5 art=45/45/45 pit=340/340/346 ctl_art=35/35/36 ctl_pit=270/271/276 shell=047C bshell=047C if1=44
+R GVST TDO4_31V unit=w n=512 nop=32 rep=5 art=73/73/74 pit=564/564/570 ctl_art=63/63/65 ctl_pit=494/494/500 shell=775A bshell=775A if1=72
+ROW GVST EGCW_31V
+R GVST EGCW_31V unit=w n=512 nop=0 rep=5 art=22/22/24 pit=165/166/169 ctl_art=8/8/9 ctl_pit=47/47/52 shell=6CA1 bshell=6CA1 if1=22
+R GVST EGCW_31V unit=w n=512 nop=2 rep=5 art=23/24/24 pit=169/169/172 ctl_art=11/12/12 ctl_pit=74/75/79 shell=A427 bshell=A427 if1=23
+R GVST EGCW_31V unit=w n=512 nop=4 rep=5 art=23/24/24 pit=173/173/176 ctl_art=14/14/15 ctl_pit=102/103/106 shell=539D bshell=539D if1=23
+R GVST EGCW_31V unit=w n=512 nop=8 rep=5 art=30/30/32 pit=228/229/233 ctl_art=21/22/23 ctl_pit=159/159/164 shell=40B7 bshell=40B7 if1=31
+R GVST EGCW_31V unit=w n=512 nop=16 rep=5 art=44/45/45 pit=340/340/345 ctl_art=35/36/37 ctl_pit=271/271/276 shell=5711 bshell=5711 if1=44
+R GVST EGCW_31V unit=w n=512 nop=32 rep=5 art=72/73/74 pit=564/564/569 ctl_art=63/63/65 ctl_pit=494/495/501 shell=4D85 bshell=4D85 if1=73
+ROW GVST EGCD_31V
+R GVST EGCD_31V unit=d n=512 nop=0 rep=5 art=38/39/39 pit=291/292/294 ctl_art=7/8/8 ctl_pit=47/47/52 shell=9C5B bshell=9C5B if1=38
+R GVST EGCD_31V unit=d n=512 nop=2 rep=5 art=38/38/39 pit=291/291/293 ctl_art=12/12/12 ctl_pit=75/75/79 shell=0D4D bshell=0D4D if1=39
+R GVST EGCD_31V unit=d n=512 nop=4 rep=5 art=38/38/39 pit=291/292/294 ctl_art=14/15/16 ctl_pit=102/103/108 shell=9604 bshell=9604 if1=39
+R GVST EGCD_31V unit=d n=512 nop=8 rep=5 art=38/38/39 pit=292/292/296 ctl_art=21/21/23 ctl_pit=159/159/163 shell=90A8 bshell=90A8 if1=38
+R GVST EGCD_31V unit=d n=512 nop=16 rep=5 art=46/47/47 pit=354/355/359 ctl_art=35/35/36 ctl_pit=270/271/275 shell=72AD bshell=72AD if1=47
+R GVST EGCD_31V unit=d n=512 nop=32 rep=5 art=74/74/75 pit=578/578/584 ctl_art=63/64/65 ctl_pit=494/495/500 shell=FA5B bshell=FA5B if1=75
+ROW GVST EGCWB_31V
+R GVST EGCWB_31V unit=w n=512 nop=0 rep=5 art=22/23/23 pit=166/166/170 ctl_art=7/8/8 ctl_pit=47/47/53 shell=6CA1 bshell=6CA1 if1=23
+R GVST EGCWB_31V unit=w n=512 nop=2 rep=5 art=23/24/24 pit=169/170/172 ctl_art=11/12/12 ctl_pit=74/75/79 shell=A427 bshell=A427 if1=23
+R GVST EGCWB_31V unit=w n=512 nop=4 rep=5 art=23/24/24 pit=173/173/176 ctl_art=14/15/15 ctl_pit=102/103/107 shell=539D bshell=539D if1=24
+R GVST EGCWB_31V unit=w n=512 nop=8 rep=5 art=30/31/32 pit=229/229/233 ctl_art=21/21/23 ctl_pit=158/159/164 shell=40B7 bshell=40B7 if1=30
+R GVST EGCWB_31V unit=w n=512 nop=16 rep=5 art=44/45/46 pit=340/341/345 ctl_art=35/36/37 ctl_pit=271/271/275 shell=5711 bshell=5711 if1=44
+R GVST EGCWB_31V unit=w n=512 nop=32 rep=5 art=72/73/74 pit=564/564/569 ctl_art=63/64/65 ctl_pit=494/494/501 shell=4D85 bshell=4D85 if1=73
+ROW GVST EGCRW_31V
+R GVST EGCRW_31V unit=pair n=512 nop=0 rep=5 art=52/53/53 pit=403/404/408 ctl_art=7/8/9 ctl_pit=47/47/52 shell=6CA1 bshell=6CA1 if1=52
+ROW GVST EGCCP_31V
+R GVST EGCCP_31V unit=pair n=512 nop=0 rep=5 art=52/53/53 pit=403/403/409 ctl_art=7/8/9 ctl_pit=46/47/52 shell=6CA1 bshell=6CA1 if1=52
+ROW GVST EGCCS_31V
+R GVST EGCCS_31V unit=pair n=512 nop=0 rep=5 art=52/53/53 pit=403/403/408 ctl_art=7/8/8 ctl_pit=47/47/52 shell=6CA1 bshell=6CA1 if1=52
+RESTORE GVST EGC_PAT0 was=0000 now=0000 kind=readback OK
+RESTORE GVST EGC_PAT1 was=0000 now=0000 kind=readback OK
+RESTORE GVST EGC_PAT2 was=0000 now=0000 kind=readback OK
+RESTORE GVST EGC_REGS was=- now=00 kind=default OK
+RESTORE GVST P7C_GRCG was=- now=00 kind=default OK
+RESTORE GVST P7E_TILE was=- now=00 kind=default OK
+RESTORE GVST Q9A07_EGC was=00 now=00 kind=readback OK
+RESTORE GVST AH31_AL was=09 now=09 kind=readback OK
+RESTORE GVST AH31_BH was=01 now=01 kind=readback OK
+RESTORE GVST P9A8_BIT0 was=00 now=00 kind=readback OK
+RESTORE GVST BDA054C_BIT7 was=00 now=00 kind=readback OK
+RESTORE GVST BDA054D_BIT2 was=00 now=00 kind=readback OK
+RESTORE GVST GVRAM_0000_0FFF was=0000 now=0000 kind=self OK
+I GVST sync_to=0
+END:GVST rows=311 sum=A59C
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD802369 now=FD802369 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=3E7D
+XE10T DONE sections=4 sum=71448FFB

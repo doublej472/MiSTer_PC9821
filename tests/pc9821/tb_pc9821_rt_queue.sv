@@ -56,7 +56,7 @@ module tb_pc9821_rt_queue;
   reg [7:0] tram [0:16383];
   // CG window (0xA4000-0xA4FFF) is exercised by its own bench; here the port is
   // simply held idle so the wildcard instantiation remains complete.
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire cg_win_rd;
   reg [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;
@@ -117,6 +117,7 @@ module tb_pc9821_rt_queue;
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;

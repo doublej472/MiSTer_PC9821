@@ -22,7 +22,7 @@ module tb_pc9821_mpu_system;
   reg        valid_off = 1'b0, valid_on = 1'b0;
   reg        present_on = 1'b1;
 
-  pc9821_system #(.SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
+  pc9821_system #(.SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .MPU_EN(1'b0)) dut_off (
       .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0), .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
@@ -36,10 +36,10 @@ module tb_pc9821_mpu_system;
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
       .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
-      .ram_size(3'd5), .ram_size_max(3'd7), .bios_set(4'd0),
+      .ram_size(3'd5), .ram_size_max(3'd7),
       .mpu_present(1'b1));
 
-  pc9821_system #(.SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
+  pc9821_system #(.SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .MPU_EN(1'b1)) dut_on (
       .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0), .software_reset(),
       .joystick_dis(2'd0), .joystick_dig_1(14'd0), .joystick_dig_2(14'd0),
@@ -53,7 +53,7 @@ module tb_pc9821_mpu_system;
       .img_buff_din(16'd0), .img_buff_wr(1'b0),
       .ps2_kbclk_in(1'b1), .ps2_kbdat_in(1'b1), .ps2_key(11'd0),
       .dbg_uart_byte(), .dbg_uart_we(), .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
-      .ram_size(3'd5), .ram_size_max(3'd7), .bios_set(4'd0),
+      .ram_size(3'd5), .ram_size_max(3'd7),
       .mpu_present(present_on));
 
   // ==== THE CPU SIDE ====
@@ -179,6 +179,22 @@ module tb_pc9821_mpu_system;
     wr(1, 16'hE0D2, 8'h94);
     expect8(1, 16'hE0D2, 8'h00, "(e) back: a command is ACKed (intelligent mode, not UART mode)");
     expect8(1, 16'hE0D0, 8'hFE, "(e) back: that ACK");
+
+    // (f) Firmware-pack reload drops cpu_run without asserting rst_q[R_MPU]: MPU must still reset.
+    wr(1, 16'hE0D2, 8'h95);
+    expect8(1, 16'hE0D0, 8'hFE, "(f) 0x95 ACK before cpu_run drop");
+    if (irq6_on !== 1'b1) fail("(f) setup: IRQ6 not up before cpu_run drop");
+    wr(1, 16'hE0D2, 8'h3F); // enter UART mode
+    @(negedge clk_sys);
+    force dut_on.cpu_run = 1'b0;
+    repeat (8) @(negedge clk_sys);
+    release dut_on.cpu_run;
+    repeat (200) @(negedge clk_sys);
+    if (irq6_on !== 1'b0) fail("(f) cpu_run drop did not clear MPU IRQ6 / queue");
+    expect8(1, 16'hE0D2, 8'h80, "(f) after cpu_run reload: idle status 0x80");
+    wr(1, 16'hE0D2, 8'h94);
+    expect8(1, 16'hE0D2, 8'h00, "(f) after cpu_run reload: command ACKed (intelligent mode, not UART)");
+    expect8(1, 16'hE0D0, 8'hFE, "(f) after cpu_run reload: ACK byte 0xFE");
 
     // ==== VERDICT ====
     if (errors != 0) $fatal(1, "TB_PC9821_MPU_SYSTEM: FAIL - %0d check(s) failed", errors);

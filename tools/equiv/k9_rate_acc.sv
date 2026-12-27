@@ -1,11 +1,12 @@
 // SPAN: src/pc9821/video/pc9821_dot_ce.sv | wire [W-1:0] sum = acc + (c31 | assign ce = !dif[W];
 // SPAN: src/pc9821/video/pc9821_gdc2.sv | wire [W-1:0] sum = acc + W'(NUM); | wire [W-1:0] acc_n
-// SPAN: src/pc9821/timers/pc9821_pit.sv | wire [PHASE_W:0] pit_sum | wire [PHASE_W-1:0] pit_phase_n
+// SPAN: src/pc9821/timers/pc9821_pit.sv | localparam [PHASE_W-1:0] PHASE_LAST | wire [PHASE_W-1:0] pit_phase_n
 // PLANT: wire [W:0]   dif = {1'b0, sum} - {1'b0, W'(DEN)}; => wire [W:0]   dif = {1'b0, sum} - {1'b0, W'(DEN - 1)};
 // PLANT: assign ce = !restart && !dif[W]; => assign ce = !restart && !dif[W-1];
-// PLANT: !pit_diff[PHASE_W]; => !pit_diff[PHASE_W-1];
-// PLANT: wire pit_tick = !pit_diff => wire pit_tick = !pit_sum
-// Equivalence: dot_ce, gdc2_pace and pit rate accumulators, `sum >= MOD` from the wrap subtract's borrow.
+// PLANT: (pit_phase >= PHASE_LAST); => (pit_phase > PHASE_LAST);
+// PLANT: PHASE_W'(INC_VAL - MOD_VAL); => PHASE_W'(INC_VAL - MOD_VAL + 1);
+// Equivalence: dot_ce and gdc2_pace take `sum >= MOD` from the wrap subtract's borrow; pit compares the phase, which
+// is always below MOD, with MOD - INC.
 module dce #(parameter longint DEN = 64'd1, parameter longint NUM31 = 64'd1,
              parameter longint NUM24 = 64'd1) (input c31, input [63:0] acc_in, output mismatch);
   localparam integer W = $clog2(DEN + NUM31 + 1);
@@ -33,10 +34,11 @@ module pitp #(parameter integer INC_VAL = 1, parameter integer MOD_VAL = 2)
   localparam integer PHASE_W = $clog2(MOD_VAL + 1);
   wire [PHASE_W-1:0] pit_phase = ph_in[PHASE_W-1:0];
   // SPAN-HERE
+  wire [PHASE_W:0] pit_sum = {1'b0, pit_phase} + INC_VAL[PHASE_W-1:0];
   wire [PHASE_W:0] o_pit_diff = pit_sum - MOD_VAL[PHASE_W:0];
   wire o_pit_tick = (pit_sum >= MOD_VAL[PHASE_W:0]);
   wire [PHASE_W-1:0] o_pit_phase_n = o_pit_tick ? o_pit_diff[PHASE_W-1:0] : pit_sum[PHASE_W-1:0];
-  assign mismatch = {pit_tick, pit_phase_n} != {o_pit_tick, o_pit_phase_n};
+  assign mismatch = (pit_phase < PHASE_W'(MOD_VAL)) && {pit_tick, pit_phase_n} != {o_pit_tick, o_pit_phase_n};
 endmodule
 module m(input c31, restart, input [63:0] a, output mismatch);
   wire [7:0] mm;

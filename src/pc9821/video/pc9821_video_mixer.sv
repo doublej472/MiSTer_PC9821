@@ -1,5 +1,4 @@
-// PC-9821 video mixer: text plane over graphics plane -> the RGB the framework sees.
-// The text-over-graphics priority is a selectable rule because NP2kai's p_2 rule is a model, not a measurement.
+// Lays the text plane over the graphics plane and expands the result to RGB.
 
 `default_nettype none
 
@@ -27,8 +26,7 @@ module pc9821_video_mixer (
     input  wire [1:0]  pal_wr_chan,
     input  wire [3:0]  pal_wr_data,
 
-    // 256-colour: the references do not interleave packed display (qemu pc98-vga.c:4422-4438 is a straight 640x400
-    // copy; MAME pc9821.cpp:100-123 walks rows directly).
+    // The packed display is not interleaved (qemu pc98-vga.c:4422-4438, MAME pc9821.cpp:100-123).
     input  wire        pegc_256,
     input  wire        fold_bypass,
     input  wire [7:0]  packed_idx,
@@ -40,9 +38,10 @@ module pc9821_video_mixer (
 
     input  wire [1:0]  comp_rule,
     input  wire        grph_disp,
-    // Interleave odd line: NP2kai p_2i paints text only (vram/sdraw.mcr:199-243; selected on gdc.mode1 & 0x10,
-    // vram/scrndraw.c:227).
+    // The interleave's odd line shows text only (NP2kai vram/sdraw.mcr:199-243, vram/scrndraw.c:227).
     input  wire        gfx_odd_line,
+    // The odd line shows the graphics of the line above it (NP2kai p_2ie with skiplight 255, vram/sdraw.mcr:297-353).
+    input  wire        line_double,
 
     output wire [7:0]  r_out,
     output wire [7:0]  g_out,
@@ -87,12 +86,12 @@ module pc9821_video_mixer (
   wire        text_cell_m   = pegc_256 ? text_cell_d   : text_cell;
   wire [11:0] text_colour_m = pegc_256 ? text_colour_d : text_colour;
 
-  // Rule 00 = NP2kai p_2, 01 = cell-opaque, 10 = text-only. On the odd interleave line a transparent text dot is black
-  // (NP2kai p_2i; NP2PAL_TEXT entry 0 is TEXT2 entry 0, vram/palettes.c:485, which is degpal1[0], :348-353).
+  // Rule 00 = NP2kai p_2, which is a model and not a measurement; 01 = opaque text cells; 10 = text only. A
+  // transparent text dot on the odd line is black (NP2kai p_2i, vram/palettes.c:485).
   wire       text_wins  = comp_rule[0] ? text_cell_m : text_opaque_m;
   wire       grph_shown = grph_disp && line_ready && !comp_rule[1] &&
-                          !(gfx_odd_line && !pegc_256);
-  // Nibble replication {n,n}, not a linear scale: NP2kai pal_makeskiptable.
+                          !(gfx_odd_line && !pegc_256 && !line_double);
+  // {n,n}, not a linear scale (NP2kai pal_makeskiptable).
   wire [23:0] grph_rgb = pegc_256 ? grph_colour256 :
                          {grph_colour[11:8], grph_colour[11:8],
                           grph_colour[7:4],  grph_colour[7:4],

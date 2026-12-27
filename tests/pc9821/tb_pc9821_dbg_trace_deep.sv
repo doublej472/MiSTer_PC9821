@@ -30,10 +30,10 @@ module tb_pc9821_dbg_trace_deep;
         .m_valid(1'b0), .m_ready(1'b0), .m_write(1'b0), .m_addr(32'h0), .m_be(4'h0), .m_burst(8'h0), \
         .m_line(1'b0), .m_wdata(32'h0), .m_resp_valid(1'b0), .m_rdata(32'h0), \
         .log_byte(lb[n]), .log_we(lw[n]), .log_accept(acc[n]))
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(1),
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(1),
       .TRIG_CS(16'hFD80), .TRIG_ADDR(32'h0000_1A82), .ARM_S(0), .POST(4095), .TRACE_AW(12),
       .LAST_MS(1000)) uj `DTD_PORTS(0);
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(1),
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(11), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(1),
       .TRIG_CS(16'hFD80), .TRIG_ADDR(32'h0000_1A82), .ARM_S(0), .POST(2), .TRACE_AW(4)) uk `DTD_PORTS(1);
   `undef DTD_PORTS
 

@@ -32,10 +32,9 @@ reg r;
 // FALLING edge of clk from rst:
 //     always @(negedge clk) if( rst ) {rst_n, r} <= 2'b00; else { rst_n, r } <= { r, 1'b1 };
 // so rst_n, the ADPCM-A/B blocks' reset net (asynchronous in most of them, synchronous in
-// jt08_adpcm_drvB and jt08_adpcmb_interpol), had half a clk period to reach its loads: +0.55 ns
-// and +0.60 ns of setup slack on two of six seeds of the base build at 90 MHz, the narrowest
-// half-cycle path left in the chip. A rising-edge reader sees, at each rising edge, what the
-// last falling edge loaded: rst_n = !rst(this cycle) && !rst(the cycle before). Here both
+// jt08_adpcm_drvB and jt08_adpcmb_interpol), had half a clk period to reach its loads.
+// A rising-edge reader sees, at each rising edge, what the last falling edge loaded:
+// rst_n = !rst(this cycle) && !rst(the cycle before). Here both
 // stages load on the RISING edge from rst_nx, the value rst takes at that edge (pc9821_opna's
 // op_rst next state), so each loads one edge earlier with the value upstream's falling edge
 // latched and every rising-edge reader sees what it saw before; rst_n is now a full-cycle path.

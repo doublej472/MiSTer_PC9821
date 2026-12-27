@@ -107,7 +107,7 @@ UCONDS = {
     "UCOND_T0_BIT0":   24,
     "UCOND_PROT_ALT":  25,
     "UCOND_PROT_ALT2": 26,
-    "UCOND_REP_F3":    27,
+    "UCOND_REP_MORE":  27,
     "UCOND_REP_CONT":  28,
     "UCOND_REP_STOP":  29,
     "UCOND_IRQ_PEND":  30,

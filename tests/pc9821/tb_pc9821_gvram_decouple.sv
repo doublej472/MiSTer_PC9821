@@ -309,11 +309,15 @@ module tb_pc9821_gvram_decouple;
     plain_store(PLANE, BASE, 32'h0000_0000);
     store_then_read(PLANE, BASE, 32'hA5A5_A5A5, 4'h1, PLANE, bv, hold);
     if (bv !== 8'hA5) fail("coherency: plain store then immediate read returned stale");
-    plain_store(PLANE, BASE, 32'h0000_0000);
+    plain_store(2'd0, BASE, 32'h0000_0000); plain_store(2'd1, BASE, 32'h0000_0000);
+    plain_store(2'd2, BASE, 32'h0000_0000); plain_store(2'd3, BASE, 32'h0000_0000);
     port_w(8'h7C, 8'hC0); put_tiles(8'h3C, 8'h5A, 8'hC3, 8'h7E);
     store_then_read(PLANE, BASE, 32'h5A5A_5A5A, 4'h1, 2'd0, bv, hold);
     port_w(8'h7C, 8'h00);
-    if (bv !== ((8'h00 & ~8'h5A) | (8'h3C & 8'h5A))) fail("coherency: GRCG RMW then immediate read returned stale");
+    // Under 0x7C = C0 the read is the tile compare (docs/probes/KIT13-XE10-GDCMH.TXT:49 `X GDCM TCR m=C0 b=60`):
+    // each plane is (0 & ~5A) | (tile & 5A), so it differs from its tile in bits A5 only, and the four tiles OR to FF:
+    // the merged planes read 5A, the stale zero planes 00.
+    if (bv !== 8'h5A) fail("coherency: GRCG RMW then immediate read returned stale");
 
     for (i = 0; i < 16; i = i + 1)
       plain_store_be(PLANE, 15'h1000 + i[14:0],

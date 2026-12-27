@@ -61,7 +61,7 @@ module tb_pc9821_tram_attr_pack;
       .cpu_addr(tram_addr), .cpu_din(tram_din), .cpu_we(tram_we), .cpu_dout(tram_dout),
       .pixel_ce(vid_ce), .vid_addr(vid_addr), .vid_q(vid_q),
       .mode1_bit6(mode1_bit6), .cfg_fdd_mode(3'd0));
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire cg_win_rd;
   reg [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;
@@ -121,6 +121,7 @@ module tb_pc9821_tram_attr_pack;
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
   reg  [31:0] dma_addr = 32'd0;
   wire [31:0] dma_snoop_addr;
   wire [31:0] dma_addr_nx = dma_addr;

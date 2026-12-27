@@ -1,22 +1,20 @@
-// 86-PCM block. Port behaviour: NP2kai cbus/pcm86io.c, sound/pcm86c.c, sound/pcm86g.c; qemu-pc98 hw/audio/pc98-opna.c.
-// Samples are signed, 16-bit stored high byte first, 8-bit left-justified; 0xA468 bits 2:0 index 8x the
-// sample rate. Index 6 is 44100/8 Hz on the Xe10 (docs/probes/XAUTO2-XE10-PCMK.TXT DRAIN idx=6 art=114153,
-// idx=0 art=14271), not NP2kai's 44010/8.
-// Past full and the 0xA466/0xA468 flags: docs/probes/XAUTO2-XE10-PCMOVF.TXT (PCMOVF v2).
+// The PC-9801-86's PCM: FIFO, sample clock and interrupt. Follows NP2kai cbus/pcm86io.c and sound/pcm86c.c. 16-bit
+// samples are stored high byte first. Rate index 6 is 44100/8 Hz (docs/probes/XAUTO2-XE10-PCMK.TXT DRAIN idx=6
+// art=114153, idx=0 art=14271), not NP2kai's 44010/8.
 
 `default_nettype none
 
 module pc9821_pcm86 #(
-    parameter integer SYS_CLOCK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input  wire        clk,
     input  wire        reset,
 
-  /* verilator lint_off UNUSEDSIGNAL */
+    /* verilator lint_off UNUSEDSIGNAL */
     input  wire [15:0] io_addr,
     input  wire        io_wr,
-  input  wire        io_rd,
-  /* verilator lint_on UNUSEDSIGNAL */
+    input  wire        io_rd,
+    /* verilator lint_on UNUSEDSIGNAL */
     input  wire  [7:0] io_din,
     output reg   [7:0] io_dout,
     output wire        io_rd_wait,
@@ -26,7 +24,7 @@ module pc9821_pcm86 #(
     output wire signed [15:0] snd_r,
     output wire        [3:0]  snd_att,
     output wire        [3:0]  snd_att_opna,
-    // The sample clock's phase (fraction of a sample period, top bits) for pc9821_pcm86_dac.
+    // Fraction of a sample period.
     output wire        [14:0] snd_phase,
 
     output wire        irq,
@@ -58,7 +56,7 @@ module pc9821_pcm86 #(
   wire wr_dac  = io_wr && (io_addr[3:1] == P_DAC[3:1]);
   wire wr_data = io_wr && (io_addr[3:1] == P_DATA[3:1]);
 
-  // 0xA468 bit 3 0->1 edge: NP2kai cbus/pcm86io.c:65-69 (`xchgbit = g_pcm86.fifo ^ val;` ... `if (val & 8)`).
+  // A rising bit 3 resets the buffer (NP2kai cbus/pcm86io.c:65 `xchgbit = g_pcm86.fifo ^ val`, :69 `if (val & 8)`).
   wire buf_rst = wr_fifo && io_din[3] && !fifo[3];
 
   assign io_rd_wait = 1'b0;
@@ -83,20 +81,17 @@ module pc9821_pcm86 #(
   reg [7:0]  fifo;
   /* verilator lint_on UNUSEDSIGNAL */
   reg [6:0]  dactrl;
-  reg [7:0]  fs_n;
+  reg [7:0]  fs_h;
   reg        fs_ceil;
-  wire [14:0] fifosize = {fs_n, fs_ceil ? 7'h7C : 7'h00};
   reg [3:0]  att;
   reg [3:0]  att_opna;
 
   reg        irq_pending;
   reg        ovf_seen;
 
-  // 0xA466 bits 7:5 lag a 0xA46C write by a time that depends on the flag and the format
-  // (docs/probes/XUNI-XE10-PCMST.TXT LATG, 8 trials per delay g, a read after the write's OUT plus g):
-  // full, E0 n=32768, and bit 5, E0 n=32769, stale at g=0, settled from 180 ns; not-empty, E0 n=1,
-  // stale through 180 ns, settled from 420 ns; full, B0 n=32768, stale through 420 ns, settled from
-  // 600 ns. Each lag is its window's midpoint; the 2-byte formats are unmeasured and take 300 ns.
+  // 0xA466 bits 7:5 lag a 0xA46C write (docs/probes/XUNI-XE10-PCMST.TXT LATG): full, 16-bit stereo, up to 180 ns;
+  // not-empty, 180-420 ns; full, B0, 420-600 ns. Each lag is its window's midpoint. The 2-byte formats are unmeasured
+  // and take 300 ns.
   localparam integer LAG_F1  = ((SYS_CLOCK_HZ / 1000) *  90 + 500_000) / 1_000_000;
   localparam integer LAG_F2  = ((SYS_CLOCK_HZ / 1000) * 300 + 500_000) / 1_000_000;
   localparam integer LAG_F4  = ((SYS_CLOCK_HZ / 1000) * 510 + 500_000) / 1_000_000;
@@ -145,12 +140,17 @@ module pc9821_pcm86 #(
   wire [2:0] nbytes  = frame_bytes(fmt_sel);
   wire [7:0] lag_full = (nbytes == 3'd1) ? 8'(LAG_F1) : (nbytes == 3'd4) ? 8'(LAG_F4) : 8'(LAG_F2);
 
-  // The count wraps modulo 65536 over the 32 KiB RAM, a byte past full overwriting the oldest unplayed
-  // byte; bit 7 reads 1 at exactly 32768 and bit 5 from the first byte past it until a FIFO reset
-  // (XAUTO2-XE10-PCMOVF.TXT DEEP d=32768 empty=3 st0=60, d=40960 tl=32769:60 32770:20; THR n=32768 a466=81,
+  // The count wraps at 65536 over 32 KiB, so a byte past full overwrites the oldest. Bit 7 reads 1 at exactly 32768,
+  // bit 5 from the next byte until a FIFO reset (docs/probes/XAUTO2-XE10-PCMOVF.TXT DEEP, THR n=32768 a466=81,
   // n=32769 a466=20).
-  wire buf_full  = (count == 16'h8000);
-  wire buf_empty = (count < {13'd0, nbytes});
+  // Bits 7:5 count sample words, not bytes: in 16-bit stereo the 32769th byte leaves bit 7 set and bit 5 clear, the
+  // 32770th sets bit 5 (docs/probes/LNX-XE10-SND-PCMODD-decode.txt FULLD_D1 `status 80 80 81 80`, FULLD_D2 `80 81
+  // 21 20`). Bit 6 clears at the 2nd byte in a 16-bit format and at the 1st in an 8-bit one, stereo or not
+  // (docs/probes/LNX-XE10-SND-PCMST-decode.txt FILLF first_not_empty_n).
+  wire        word16    = !fmt_sel[2];
+  wire [15:0] wcount    = {count[15:1], count[0] && !word16};
+  wire        buf_full  = (wcount == 16'h8000);
+  wire        buf_empty = (count < (fmt_sel[2] ? 16'd1 : 16'd2));
 
   localparam [1:0] D_IDLE = 2'd0, D_REQ = 2'd1, D_WAIT = 2'd2, D_DONE = 2'd3;
 
@@ -164,13 +164,13 @@ module pc9821_pcm86 #(
   assign dbg_count = count;
 
   pc9821_pcm86_buf u_buf (
-    .clk(clk), .reset(reset), .buf_base(buf_base),
-    .wr_en(wr_data), .wr_addr(wrptr), .wr_data(io_din), .wr_wait(buf_wr_wait),
-    .rd_req(rd_req), .rd_addr(rd_addr), .rd_data(rd_q), .rd_valid(rd_valid),
-    .sdram_valid(sdram_valid), .sdram_ready(sdram_ready), .sdram_write(sdram_write),
-    .sdram_addr(sdram_addr), .sdram_din(sdram_din), .sdram_dout(sdram_dout),
-    .sdram_resp_valid(sdram_resp_valid), .sdram_be(sdram_be),
-    .sdram_burstcount(sdram_burstcount)
+      .clk(clk), .reset(reset), .buf_base(buf_base),
+      .wr_en(wr_data), .wr_addr(wrptr), .wr_data(io_din), .wr_wait(buf_wr_wait),
+      .rd_req(rd_req), .rd_addr(rd_addr), .rd_data(rd_q), .rd_valid(rd_valid),
+      .sdram_valid(sdram_valid), .sdram_ready(sdram_ready), .sdram_write(sdram_write),
+      .sdram_addr(sdram_addr), .sdram_din(sdram_din), .sdram_dout(sdram_dout),
+      .sdram_resp_valid(sdram_resp_valid), .sdram_be(sdram_be),
+      .sdram_burstcount(sdram_burstcount)
   );
 
   reg [1:0]  bidx;
@@ -192,8 +192,7 @@ module pc9821_pcm86 #(
     endcase
   end
 
-  // 0xA46A bit 0 mutes both channels while the buffer drains as usual (docs/probes/XAUTO2-XE10-AUDFMT.TXT
-  // F10 rb=90 against F11 rb=91, the same wr=; XAUTO2-XE10-AUDFMT-decode.txt, 48/48 bit-0-set rows silent).
+  // Bit 0 mutes; the buffer still drains (docs/probes/XAUTO2-XE10-AUDFMT.TXT F10 rb=90, F11 rb=91).
   wire   dac_on  = fifo[7] && !dactrl[0];
   assign snd_l   = dac_on ? hold_l : 16'sd0;
   assign snd_r   = dac_on ? hold_r : 16'sd0;
@@ -203,19 +202,24 @@ module pc9821_pcm86 #(
 
   wire        drain_done = (dstate == D_DONE) && !buf_rst;
   wire        wr_take    = wr_data && !buf_rst;
-  wire [15:0] cnt_base   = drain_done ? count - {13'd0, nbyte_rg} : count;
+  // A partial 16-bit stereo frame (2 or 3 bytes) plays as a whole frame from the ring and empties the FIFO
+  // (docs/probes/LNX-XE10-SND-PCMODD.TXT ODD_B0_K7, K11, FULLD_D2, D3 reach empty). Of the ring models the core's,
+  // every byte stored (RING32K+X), ties for the best fit at d = 2 only; at d = 1, 3 and 5 a trailing odd byte left
+  // unstored (RING32K-PAIR+X) fits best (XAUTO2-XE10-PCMAUD-ring.txt `case 3 d=3 RING32K-PAIR+X=3.31 ...
+  // RING32K+X=4.91`; todo/audio/pcm86-status.md (b)).
+  wire        part_rg    = (count < {13'd0, nbyte_rg});
+  wire [15:0] cnt_base   = drain_done ? (part_rg ? 16'd0 : count - {13'd0, nbyte_rg}) : count;
 
-  // 0xA468 bit 4 is a latch set while playing when a drained frame or a 0xA46C write brings count[14:0] onto
-  // threshold-1 or a frame carries it past, or when playback starts on it; cleared only by a bit-4-0 write
-  // (XAUTO2-XE10-PCMOVF.TXT IRQX S n=4096 irq=-, n=8191/8192 irq=3-9, n=8193 irq=11-15; IRQX L c0=A0 w10ms=A0
-  // r0=B0; IRQX T irq=-; THR raw=20; DEEP d=16384 irq=57085; XAUTO2-XE10-PCMK.TXT THR t=00 art=894-901, ACK v=201020102010).
-  // At 44.1 kHz the n=8191/8192 rows (XAUTO2-XE10-PCMOVF.TXT:146-151) do not separate a set at the start write from one at the first drain step out of threshold-1: the n=0 empty bit lags the start by the same 3-4 ticks (:140-141).
-  wire [14:0] thr_m1     = fifosize - 15'd1;
+  // 0xA468 bit 4 latches while playing, when the count reaches or passes threshold-1 or playback starts on it; only a
+  // bit-4-0 write clears it (docs/probes/XAUTO2-XE10-PCMOVF.TXT IRQX and THR rows, XAUTO2-XE10-PCMK.TXT THR and ACK).
+  // The n=8191/8192 rows (XAUTO2-XE10-PCMOVF.TXT:146 `IRQX S n=8191 tr=1`) do not separate a set at the start write
+  // from one at the first drain step.
+  wire [14:0] thr_m1     = {fs_h, 4'b1111, !fs_ceil, 2'b11};
   wire [14:0] drain_dist = count[14:0] - thr_m1;
   wire [14:0] wr_dist    = thr_m1 - cnt_base[14:0];
   wire        drain_hit  = drain_done && (drain_dist != 15'd0) && (drain_dist <= {12'd0, nbyte_rg});
   wire        wr_hit     = wr_take && (wr_dist == 15'd1);
-  wire        start_hit  = wr_fifo && io_din[7] && io_din[5] && !fifo[7] && (count[14:0] == thr_m1);
+  wire        start_hit  = wr_fifo && !buf_rst && io_din[7] && io_din[5] && !fifo[7] && (cnt_base[14:0] == thr_m1);
   wire        irq_set    = (fifo[7] && fifo[5] && (drain_hit || wr_hit)) || start_hit;
 
   wire irq_query = irq_pending && fifo[5];
@@ -226,14 +230,12 @@ module pc9821_pcm86 #(
 
   always @* begin
     case (io_addr[3:1])
-      // 0xA466 read: NP2kai pcm86_ia466's layout, with bit 5 as the Xe10 reads it (above).
       P_VOLUME[3:1]: io_dout = {stat_q, 4'b0000, phase_bit};
-      // 0xA468 read: bit 4 the flag, gated by the enable as NP2kai's pcm86_ia468 reads it.
+      // Gated by the enable (NP2kai pcm86_ia468).
       P_FIFO[3:1]:   io_dout = {fifo[7:5], irq_query, fifo[3:0]};
-      // 0xA46A read: bit 7 reads 1 and bit 3 reads 0 (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB, v..v+3F
-      // read (v | 80) & F7); dactrl[3] holds 0.
+      // Bit 7 reads 1, bit 3 reads 0 (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB).
       P_DAC[3:1]:    io_dout = {1'b1, dactrl};
-      // Xe10 reads: docs/probes/XE10T-XE10-AUDIT.TXT (BA462/BA464/BA46E FF, BA46C EE); NP2kai returns 00 for 0xA46C.
+      // docs/probes/XE10T-XE10-AUDIT.TXT; 0xA46C reads EE there, 00 in NP2kai.
       P_SPARE0[3:1], P_SPARE1[3:1], P_SPARE2[3:1]: io_dout = 8'hFF;
       P_DATA[3:1]:   io_dout = 8'hEE;
       default:       io_dout = 8'hFF;
@@ -242,17 +244,14 @@ module pc9821_pcm86 #(
 
   always @(posedge clk) begin
     if (reset) begin
-      // The Xe10 reads 0xA468 = 08 and 0xA46A = B0 cold and after the 0xF0 software reset, before the
-      // BIOS touches the board (docs/probes/XUNI-XE10-BOOTC.TXT, XUNI-XE10-BOOTW.TXT); NP2kai resets
-      // 00 and 0x32. Threshold 0x80 as NP2kai.
+      // 0xA468 = 08, 0xA46A = B0 cold and after a 0xF0 reset (docs/probes/XUNI-XE10-BOOTC.TXT, XUNI-XE10-BOOTW.TXT);
+      // NP2kai has 00 and 0x32.
       fifo        <= 8'h08;
       dactrl      <= 7'h30;
-      fs_n        <= 8'd1;
+      fs_h        <= 8'd0;
       fs_ceil     <= 1'b0;
-      att         <= 4'hF;  // the Xe10 at power-on: docs/probes/XAUD-XE10-decode.txt FRESH1 PAF db=-89.855
-      // Select 000 as found on the Xe10 equals attenuation 0 (docs/probes/PCMVOL-steps-XE10.txt FM
-      // reference before any select-000 write, -18.21/-18.50 dBFS; PCMVOL2-steps-XE10-B1.txt after
-      // 0xA466 <- 00, -18.22/-18.51).
+      att         <= 4'hF;  // docs/probes/XAUD-XE10-decode.txt FRESH1 PAF db=-89.855
+      // docs/probes/PCMVOL-steps-XE10.txt FM reference, PCMVOL2-steps-XE10-B1.txt after 0xA466 <- 00
       att_opna    <= 4'h0;
       irq_pending <= 1'b0;
       ovf_seen    <= 1'b0;
@@ -275,12 +274,11 @@ module pc9821_pcm86 #(
       irq_bubble <= irq_set && irq_line_q;
       phase <= phase_sum[31:0];
 
-      // Select 101 (NP2kai pcm86_oa466; MAME pc9801_86.cpp m_vol[data >> 5]); bit 4 has no
-      // effect on the Xe10 (docs/probes/PCMVOL-steps-XE10.txt, B0/B8).
+      // Bit 4 has no effect (docs/probes/PCMVOL-steps-XE10.txt, B0/B8).
       if (wr_vol && (io_din[7:5] == 3'b101))
         att <= io_din[3:0];
-      // Select 000 attenuates the YM2608 output, FM and SSG alike, on select 101's law; selects
-      // 001-100, 110, 111 change no source (docs/probes/PCMVOL2-steps-XE10-B1.txt, -B2.txt).
+      // Select 000 attenuates the YM2608, FM and SSG alike; 001-100, 110 and 111 nothing
+      // (docs/probes/PCMVOL2-steps-XE10-B1.txt, -B2.txt).
       if (wr_vol && (io_din[7:5] == 3'b000))
         att_opna <= io_din[3:0];
 
@@ -298,16 +296,14 @@ module pc9821_pcm86 #(
 
       if (wr_dac) begin
         if (fifo[5]) begin
-          fs_n    <= (io_din == 8'hFF) ? 8'hFF : io_din + 8'd1;
+          fs_h    <= io_din;
           fs_ceil <= (io_din == 8'hFF);
-        // The Xe10 takes a write whose low nibble is F (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB: 0F
-        // reads 87, 4F reads C7), which NP2kai pcm86_oa46a drops (cbus/pcm86io.c:138-142).
-        // While playing, bit 0 (the mute) is not taken: 0xA46A <- 31 with 0xA468 bit 7 set reads back B0
-        // and does not mute (docs/probes/XUNI-XE10-PSTOP.TXT PDCMU rb=B0, XUNI-XE10-decode.txt PSTOP);
-        // written while stopped it is (XAUTO2-XE10-AUDFMT.TXT F11 rb=91). No capture changes the other
-        // bits while playing.
-        end else begin
-          dactrl <= {io_din[6:4], 1'b0, io_din[2:1], fifo[7] ? dactrl[0] : io_din[0]};
+        // A low nibble of F is taken (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB: 0F reads 87); NP2kai drops it
+        // (cbus/pcm86io.c:139 `if ((val & 0xf) == 0xf)`). A write while playing is not taken at all
+        // (docs/probes/XUNI-XE10-PSTOP.TXT PDCMU rb=B0; docs/probes/LNX-XE10-SND-PCMUND-decode.txt, formats
+        // and bits 2:1 read back and heard unchanged).
+        end else if (!fifo[7]) begin
+          dactrl <= {io_din[6:4], 1'b0, io_din[2:1], io_din[0]};
         end
       end
 
@@ -317,7 +313,7 @@ module pc9821_pcm86 #(
       if (drain_done || wr_take)
         count <= cnt_base + (wr_take ? 16'd1 : 16'd0);
 
-      ovf_seen <= !buf_rst && (ovf_seen || (wr_take && cnt_base[15]));
+      ovf_seen <= !buf_rst && (ovf_seen || (wr_take && cnt_base[15] && !(word16 && cnt_base[14:0] == 15'd0)));
 
       if (wr_take) begin
         stat_age <= 8'd0;
@@ -337,15 +333,14 @@ module pc9821_pcm86 #(
 
       if (!buf_rst) case (dstate)
         D_IDLE: if (sample_tick && fifo[7]) begin
-          if (count >= {13'd0, nbytes}) begin
+          if (count >= {13'd0, nbytes} || (nbytes == 3'd4 && count >= 16'd2)) begin
             bidx     <= 2'd0;
             nbyte_rg <= nbytes;
             acc      <= 32'd0;
             rd_addr  <= rdptr;
             dstate   <= D_REQ;
           end
-          // An under-run holds the last frame: the Xe10's line out shows no step when the FIFO
-          // empties (docs/probes/XUNI-XE10-decode.txt PSTOP PDCUN); NP2kai and qemu output 0.
+          // An under-run holds the last frame (docs/probes/XUNI-XE10-decode.txt PSTOP PDCUN); NP2kai outputs 0.
         end
         D_REQ: dstate <= D_WAIT;
         D_WAIT: if (rd_valid) begin

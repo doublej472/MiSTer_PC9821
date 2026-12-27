@@ -25,7 +25,7 @@ module tb_pc9821_crtc_pal_equiv;
   reg [15:0] font_ld_data = 0;
   reg font_ld_we = 0;
 
-  reg [4:0] cg_win_byte_sel = 0;
+  reg [5:0] cg_win_byte_sel = 0;
   reg cg_win_rd = 0;
   wire [7:0] cg_win_dout;
   reg [7:0] cg_win_din = 0;
@@ -39,7 +39,6 @@ module tb_pc9821_crtc_pal_equiv;
   wire cg_rd_hold;
 
   reg cg_record_restore = 0;
-  reg [3:0] bios_set = 4'd0;
   wire vsync_active, vsync_irq, vsync_edge;
   reg vsync_irq_arm = 0;
   wire disp_on, gfx_access_page, gfx_disp, gfx_egc_gate;
@@ -173,6 +172,14 @@ module tb_pc9821_crtc_pal_equiv;
     repeat (4) @(negedge clk_sys);
     rst_n_sys = 1;
     repeat (4) @(negedge clk_sys);
+    // 8 colours: the digital palette ports pack as {A8, AA, AC, AE} (NP2kai io/gdc.c gdc_oaa
+    // "gdc_setdegpalpack(1, dat);", gdc_oac (2), gdc_oae (0)); LINE200's AA <- 26, AC <- 15.
+    wr1(8'hA8, 8'h37); wr1(8'hAA, 8'h26); wr1(8'hAC, 8'h15); wr1(8'hAE, 8'h04);
+    repeat (2) @(negedge clk_sys);
+    if (gfx_dig !== 32'h37261504) begin
+      $display("FAIL digital ports pack %08x, expected 37261504", gfx_dig);
+      errors = errors + 1;
+    end
     wr1(8'h6A, 8'h01);
     wr1(8'hA8, 8'h05);
     repeat (2) @(negedge clk_sys);

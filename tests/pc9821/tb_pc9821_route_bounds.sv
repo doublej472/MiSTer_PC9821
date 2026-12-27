@@ -5,7 +5,7 @@
 
 module tb_pc9821_route_bounds;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
   reg  [13:0] tb_addr = 0;
@@ -30,13 +30,13 @@ module tb_pc9821_route_bounds;
   wire [31:0]  cg_line_dout;
   reg  [127:0] cg_line_cap;
   wire         cg_ready, cg_resp, cg_line_resp;
-  wire [4:0]  cg_byte_sel;
+  wire [5:0]  cg_byte_sel;
   wire        cg_byte_rd;
   wire [7:0]  cg_byte_dout;
   wire [7:0]  cg_byte_din;
   wire        cg_byte_we;
 
-  wire [4:0]  tram_byte_sel;
+  wire [5:0]  tram_byte_sel;
   wire        tram_byte_rd, tram_byte_we;
   wire [7:0]  tram_byte_din;
   wire [13:0] cgw_tram_addr;
@@ -47,7 +47,7 @@ module tb_pc9821_route_bounds;
 
   wire       tram_dma_ready, tram_dma_resp, cgw_dma_ready, cgw_dma_resp;
   wire [7:0] tram_dma_dout, cgw_dma_dout;
-  pc9821_window_responder tram (
+  pc9821_window_responder #(.SYS_CLOCK_HZ(50_000_000)) tram (
       .clk(clk), .reset(reset), .route_cg(1'b0), .timing_xe10(1'b0), .gfx_scan_on(1'b0),
       .cpu_addr(tb_addr), .cpu_din(tb_din), .cpu_be(tb_be),
       .cpu_line_read(tb_line), .cpu_valid(tb_valid), .cpu_write(tb_write),
@@ -60,7 +60,7 @@ module tb_pc9821_route_bounds;
       .byte_dout(8'h00), .byte_hold(1'b0),
       .byte_din(tram_byte_din), .byte_we(tram_byte_we));
 
-  pc9821_window_responder cgw (
+  pc9821_window_responder #(.SYS_CLOCK_HZ(50_000_000)) cgw (
       .clk(clk), .reset(reset), .route_cg(1'b1), .timing_xe10(1'b0), .gfx_scan_on(1'b0),
       .cpu_addr({2'b0, cg_addr}), .cpu_din(cg_din), .cpu_be(cg_be),
       .cpu_line_read(cg_line), .cpu_valid(cg_valid), .cpu_write(cg_write),
@@ -92,8 +92,8 @@ module tb_pc9821_route_bounds;
   reg [7:0] cg_store [0:31];
   reg [7:0] cg_byte_q = 8'h00;
   always @(posedge clk) begin
-    if (cg_byte_we) cg_store[cg_byte_sel] <= cg_byte_din;
-    else if (cg_byte_rd) cg_byte_q <= cg_store[cg_byte_sel];
+    if (cg_byte_we) cg_store[cg_byte_sel[4:0]] <= cg_byte_din;
+    else if (cg_byte_rd) cg_byte_q <= cg_store[cg_byte_sel[4:0]];
   end
   assign cg_byte_dout = cg_byte_q;
 

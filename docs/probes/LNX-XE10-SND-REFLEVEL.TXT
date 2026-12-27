@@ -1,0 +1,321 @@
+LNX-XE10-SND v1 row=REFLEVEL script=tools/xe10/snd86/scripts/reflevel.py script_sha=50a170d82616e477 module_sha=b1f12ef148bbcb97 tool_sha=e76d602c0ae9ef1c runner_sha=ef6bbdf2bffac93c host=xe10 date=2026-12-21T08:09Z
+I title level ratios: FM, SSG, the six drums, PCM and ADPCM-B against one FM channel
+I audio wav=captures/xe10/wav/LNX-XE10-SND-REFLEVEL-20261221-030916.wav sha256=e9d5a53c05f287eaa862258f3aaedb0d2cae98d24ccb34bb9b47ec9b0d953131 bytes=26032764 rate=192000 seconds=33.9 files=1 rec=rec/snd86/REFLEVEL-20261221-030916 (not committed)
+BEGIN:SCRIPT n=257
+S 0001 title level ratios: FM, SSG, the six drums, PCM and ADPCM-B against one FM channel
+S 0002 markcfg 6 -18
+S 0003 out 0xA460 0x01
+S 0004 opn 0x29 0x80
+S 0005 opn 0x27 0x30
+S 0006 opn 0x28 0x00
+S 0007 opn 0x28 0x01
+S 0008 opn 0x28 0x02
+S 0009 opn 0x28 0x04
+S 0010 opn 0x28 0x05
+S 0011 opn 0x28 0x06
+S 0012 opn 0x08 0x00
+S 0013 opn 0x09 0x00
+S 0014 opn 0x0A 0x00
+S 0015 opn 0x07 0x3F
+S 0016 opn 0x10 0xBF
+S 0017 mark 1
+S 0018 note case 1 REF1
+S 0019 opn 0x30 0x01
+S 0020 opn 0x40 0x00
+S 0021 opn 0x50 0x1F
+S 0022 opn 0x60 0x00
+S 0023 opn 0x70 0x00
+S 0024 opn 0x80 0x0F
+S 0025 opn 0x90 0x00
+S 0026 opn 0x38 0x01
+S 0027 opn 0x48 0x7F
+S 0028 opn 0x58 0x1F
+S 0029 opn 0x68 0x00
+S 0030 opn 0x78 0x00
+S 0031 opn 0x88 0x0F
+S 0032 opn 0x98 0x00
+S 0033 opn 0x34 0x01
+S 0034 opn 0x44 0x7F
+S 0035 opn 0x54 0x1F
+S 0036 opn 0x64 0x00
+S 0037 opn 0x74 0x00
+S 0038 opn 0x84 0x0F
+S 0039 opn 0x94 0x00
+S 0040 opn 0x3C 0x01
+S 0041 opn 0x4C 0x7F
+S 0042 opn 0x5C 0x1F
+S 0043 opn 0x6C 0x00
+S 0044 opn 0x7C 0x00
+S 0045 opn 0x8C 0x0F
+S 0046 opn 0x9C 0x00
+S 0047 opn 0xB0 0x07
+S 0048 opn 0xB4 0xC0
+S 0049 opn 0xA4 0x24
+S 0050 opn 0xA0 0x10
+S 0051 opn 0x28 0x10
+S 0052 delay 20000
+S 0053 note row REF1
+S 0054 delay 1500000
+S 0055 note end REF1
+S 0056 opn 0x28 0x00
+S 0057 delay 100000
+S 0058 mark 2
+S 0059 note case 2 SSG15
+S 0060 opn 0x00 0x1C
+S 0061 opn 0x01 0x01
+S 0062 opn 0x08 0x0F
+S 0063 opn 0x07 0x3E
+S 0064 note row SSG15
+S 0065 delay 1500000
+S 0066 note end SSG15
+S 0067 opn 0x08 0x00
+S 0068 opn 0x09 0x00
+S 0069 opn 0x0A 0x00
+S 0070 opn 0x07 0x3F
+S 0071 mark 3
+S 0072 note case 3 RHY_BD
+S 0073 note row RHY_BD
+S 0074 opn 0x11 0x3F
+S 0075 opn 0x18 0xDF
+S 0076 delay 30
+S 0077 opn 0x10 0x01
+S 0078 delay 1500000
+S 0079 note end RHY_BD
+S 0080 opn 0x10 0xBF
+S 0081 mark 4
+S 0082 note case 4 RHY_SD
+S 0083 note row RHY_SD
+S 0084 opn 0x11 0x3F
+S 0085 opn 0x19 0xDF
+S 0086 delay 30
+S 0087 opn 0x10 0x02
+S 0088 delay 1500000
+S 0089 note end RHY_SD
+S 0090 opn 0x10 0xBF
+S 0091 mark 5
+S 0092 note case 5 RHY_TOP
+S 0093 note row RHY_TOP
+S 0094 opn 0x11 0x3F
+S 0095 opn 0x1A 0xDF
+S 0096 delay 30
+S 0097 opn 0x10 0x04
+S 0098 delay 1500000
+S 0099 note end RHY_TOP
+S 0100 opn 0x10 0xBF
+S 0101 mark 6
+S 0102 note case 6 RHY_HH
+S 0103 note row RHY_HH
+S 0104 opn 0x11 0x3F
+S 0105 opn 0x1B 0xDF
+S 0106 delay 30
+S 0107 opn 0x10 0x08
+S 0108 delay 1500000
+S 0109 note end RHY_HH
+S 0110 opn 0x10 0xBF
+S 0111 mark 7
+S 0112 note case 7 RHY_TOM
+S 0113 note row RHY_TOM
+S 0114 opn 0x11 0x3F
+S 0115 opn 0x1C 0xDF
+S 0116 delay 30
+S 0117 opn 0x10 0x10
+S 0118 delay 1500000
+S 0119 note end RHY_TOM
+S 0120 opn 0x10 0xBF
+S 0121 mark 8
+S 0122 note case 8 RHY_RIM
+S 0123 note row RHY_RIM
+S 0124 opn 0x11 0x3F
+S 0125 opn 0x1D 0xDF
+S 0126 delay 30
+S 0127 opn 0x10 0x20
+S 0128 delay 1500000
+S 0129 note end RHY_RIM
+S 0130 opn 0x10 0xBF
+S 0131 mark 9
+S 0132 note case 9 REF2
+S 0133 opn 0x30 0x01
+S 0134 opn 0x40 0x00
+S 0135 opn 0x50 0x1F
+S 0136 opn 0x60 0x00
+S 0137 opn 0x70 0x00
+S 0138 opn 0x80 0x0F
+S 0139 opn 0x90 0x00
+S 0140 opn 0x38 0x01
+S 0141 opn 0x48 0x7F
+S 0142 opn 0x58 0x1F
+S 0143 opn 0x68 0x00
+S 0144 opn 0x78 0x00
+S 0145 opn 0x88 0x0F
+S 0146 opn 0x98 0x00
+S 0147 opn 0x34 0x01
+S 0148 opn 0x44 0x7F
+S 0149 opn 0x54 0x1F
+S 0150 opn 0x64 0x00
+S 0151 opn 0x74 0x00
+S 0152 opn 0x84 0x0F
+S 0153 opn 0x94 0x00
+S 0154 opn 0x3C 0x01
+S 0155 opn 0x4C 0x7F
+S 0156 opn 0x5C 0x1F
+S 0157 opn 0x6C 0x00
+S 0158 opn 0x7C 0x00
+S 0159 opn 0x8C 0x0F
+S 0160 opn 0x9C 0x00
+S 0161 opn 0xB0 0x07
+S 0162 opn 0xB4 0xC0
+S 0163 opn 0xA4 0x24
+S 0164 opn 0xA0 0x10
+S 0165 opn 0x28 0x10
+S 0166 delay 20000
+S 0167 note row REF2
+S 0168 delay 1500000
+S 0169 note end REF2
+S 0170 opn 0x28 0x00
+S 0171 delay 100000
+S 0172 mark 10
+S 0173 note case 10 PCM
+S 0174 out 0xA468 0x00
+S 0175 out 0xA468 0x08
+S 0176 out 0xA468 0x00
+S 0177 out 0xA46A 0xB0
+S 0178 out 0xA466 0xA0
+S 0179 pcmsrc sine 1000 -12 1500 0xB0 0
+S 0180 pcmfill
+S 0181 note row PCM
+S 0182 out 0xA468 0x80
+S 0183 pcmdrain 3500000
+S 0184 note end PCM
+S 0185 out 0xA468 0x00
+S 0186 out 0xA468 0x08
+S 0187 out 0xA468 0x00
+S 0188 pcmsrc none
+S 0189 mark 11
+S 0190 note case 11 ADPB
+S 0191 opx 0x00 0x01
+S 0192 opx 0x00 0x00
+S 0193 opx 0x10 0x80
+S 0194 opx 0x10 0x00
+S 0195 opx 0x01 0xC0
+S 0196 opx 0x02 0x00
+S 0197 opx 0x03 0x00
+S 0198 opx 0x04 0xFF
+S 0199 opx 0x05 0xFF
+S 0200 opx 0x0C 0xFF
+S 0201 opx 0x0D 0xFF
+S 0202 opx 0x09 0x00
+S 0203 opx 0x0A 0x40
+S 0204 opx 0x0B 0xFF
+S 0205 opx 0x08 0x08
+S 0206 adpsrc 24000 0x77 0x77 0x77 0x77 0xFF 0xFF 0xFF 0xFF
+S 0207 opx 0x00 0x80
+S 0208 adpfeed 200000
+S 0209 note row ADPB
+S 0210 adpfeed 1700000
+S 0211 note end ADPB
+S 0212 opx 0x00 0x01
+S 0213 opx 0x00 0x00
+S 0214 opx 0x10 0x80
+S 0215 opx 0x10 0x00
+S 0216 adpsrc 0 0x00
+S 0217 mark 12
+S 0218 note case 12 REF3
+S 0219 opn 0x30 0x01
+S 0220 opn 0x40 0x00
+S 0221 opn 0x50 0x1F
+S 0222 opn 0x60 0x00
+S 0223 opn 0x70 0x00
+S 0224 opn 0x80 0x0F
+S 0225 opn 0x90 0x00
+S 0226 opn 0x38 0x01
+S 0227 opn 0x48 0x7F
+S 0228 opn 0x58 0x1F
+S 0229 opn 0x68 0x00
+S 0230 opn 0x78 0x00
+S 0231 opn 0x88 0x0F
+S 0232 opn 0x98 0x00
+S 0233 opn 0x34 0x01
+S 0234 opn 0x44 0x7F
+S 0235 opn 0x54 0x1F
+S 0236 opn 0x64 0x00
+S 0237 opn 0x74 0x00
+S 0238 opn 0x84 0x0F
+S 0239 opn 0x94 0x00
+S 0240 opn 0x3C 0x01
+S 0241 opn 0x4C 0x7F
+S 0242 opn 0x5C 0x1F
+S 0243 opn 0x6C 0x00
+S 0244 opn 0x7C 0x00
+S 0245 opn 0x8C 0x0F
+S 0246 opn 0x9C 0x00
+S 0247 opn 0xB0 0x07
+S 0248 opn 0xB4 0xC0
+S 0249 opn 0xA4 0x24
+S 0250 opn 0xA0 0x10
+S 0251 opn 0x28 0x10
+S 0252 delay 20000
+S 0253 note row REF3
+S 0254 delay 1500000
+S 0255 note end REF3
+S 0256 opn 0x28 0x00
+S 0257 delay 100000
+END:SCRIPT
+BEGIN:RUN
+H snd86 v1 script_fnv=fd360dd0da930328 ops=257 dry=0 first=0 min_att=0 rt=0
+H found imr_s=FF a460=40 a466=40 a468=08 a46a=B0 st188=00 ssg=0000000000000000000000000000
+L 0001 8865 2703 title level ratios: FM, SSG, the six drums, PCM and ADPCM-B against one FM channel
+L 0017 139742 42897 mark 1 bytes=29104 wrote=29104 start_art=42897,42935 empty_us=330136
+L 0018 470342 144468 note case 1 REF1
+L 0053 495396 152165 note row REF1
+L 0055 1995854 613106 note end REF1
+L 0058 2225436 683623 mark 2 bytes=29104 wrote=29104 start_art=683623,683658 empty_us=1073374
+L 0059 3299275 1013516 note case 2 SSG15
+L 0064 3300083 1013765 note row SSG15
+L 0066 4800511 1474696 note end SSG15
+L 0071 4935053 1516017 mark 3 bytes=29104 wrote=29104 start_art=1516017,1516052 empty_us=330143
+L 0072 5265663 1617591 note case 3 RHY_BD
+L 0073 5265994 1617692 note row RHY_BD
+L 0079 6766868 2078761 note end RHY_BD
+L 0081 6896227 2118490 mark 4 bytes=29104 wrote=29104 start_art=2118490,2118525 empty_us=1816548
+L 0082 8713245 2676688 note case 4 RHY_SD
+L 0083 8713577 2676790 note row RHY_SD
+L 0089 10214449 3137858 note end RHY_SD
+L 0091 10348301 3178967 mark 5 bytes=29104 wrote=29104 start_art=3178967,3179004 empty_us=330129
+L 0092 10678902 3280538 note case 5 RHY_TOP
+L 0093 10679238 3280641 note row RHY_TOP
+L 0099 12180153 3741722 note end RHY_TOP
+L 0101 12314285 3782918 mark 6 bytes=29104 wrote=29104 start_art=3782918,3782952 empty_us=1073374
+L 0102 13388127 4112812 note case 6 RHY_HH
+L 0103 13388461 4112914 note row RHY_HH
+L 0109 14889350 4573988 note end RHY_HH
+L 0111 15027798 4616509 mark 7 bytes=29104 wrote=29104 start_art=4616509,4616544 empty_us=330144
+L 0112 15358411 4718083 note case 7 RHY_TOM
+L 0113 15358741 4718185 note row RHY_TOM
+L 0119 16859625 5179256 note end RHY_TOM
+L 0121 16988962 5218978 mark 8 bytes=29104 wrote=29104 start_art=5218978,5219014 empty_us=330137
+L 0122 17319568 5320551 note case 8 RHY_RIM
+L 0123 17319907 5320655 note row RHY_RIM
+L 0129 18820801 5781729 note end RHY_RIM
+L 0131 18955024 5822953 mark 9 bytes=29104 wrote=29104 start_art=5822953,5822987 empty_us=330127
+L 0132 19285624 5924523 note case 9 REF2
+L 0167 19309930 5931990 note row REF2
+L 0169 20810382 6392929 note end REF2
+L 0172 21044690 6464899 mark 10 bytes=29104 wrote=29104 start_art=6464899,6464933 empty_us=330118
+L 0173 21375276 6566464 note case 10 PCM
+L 0180 21376008 6602207 pcmfill bytes=32768 done=32768/264600 us=115522 st=80
+L 0181 21492644 6602520 note row PCM
+L 0183 22993387 7063562 pcmdrain ok src_end=22807625 empty=22993387 done=264600/264600 v=41
+L 0184 22993887 7063702 note end PCM
+L 0189 23131814 7106061 mark 11 bytes=29104 wrote=29104 start_art=7106061,7106100 empty_us=1073373
+L 0190 24205656 7435957 note case 11 ADPB
+L 0208 24408043 7498131 adpfeed time bytes=1051 us=200074
+L 0209 24408452 7498256 note row ADPB
+L 0210 26108991 8020662 adpfeed time bytes=8837 us=1700184
+L 0211 26109400 8020787 note end ADPB
+L 0217 26243906 8062098 mark 12 bytes=29104 wrote=29104 start_art=8062098,8062131 empty_us=330152
+L 0218 26574530 8163675 note case 12 REF3
+L 0253 26598835 8171141 note row REF3
+L 0255 28099289 8632081 note end REF3
+C restored a460=40 a468=08 a46a=B0 ssg=0-13 presc=- a66e=- busy_tmo=0 imr_s=FF
+E rc=0 ok t=28205985
+END:RUN rc=0

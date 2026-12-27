@@ -8,7 +8,7 @@ module tb_pc9821_fdc_dbg;
 
 // ==== DUT ====
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
 
@@ -35,7 +35,7 @@ module tb_pc9821_fdc_dbg;
   wire [31:0] fdc_dbg_result;
   wire [31:0] fdc_dbg_chrn;
 
-  pc9821_fdc fdc (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(strap_2hd),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),

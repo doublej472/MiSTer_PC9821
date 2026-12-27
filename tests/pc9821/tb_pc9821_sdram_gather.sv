@@ -35,7 +35,7 @@ module tb_pc9821_sdram_gather;
   wire        busy;
 
   sdram_sync_bridge #(
-      .FREQ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0), .GATHER_K(GK)
+      .SYS_CLOCK_HZ(`TB_SDRAM_FREQ), .FAST_GRADE(1'b0), .GATHER_K(GK)
   ) backend (
       .clk(clk_sys), .resetn(resetn),
       .refresh_allowed(1'b1), .busy(busy), .sdram_size(2'd2),
@@ -240,6 +240,15 @@ module tb_pc9821_sdram_gather;
              pack_extras(A1, 32'h0000_0022, 4'h1, 27'd0, 32'd0, 4'h0, 27'd0, 32'd0, 4'h0));
     expect_dword(A0, 32'hDEAD_BE11, "check E first entry (read behind the gather)");
     expect_dword(A1, 32'h0000_B222, "check E second entry (read behind the gather)");
+
+    // Check F: an ADQM = 0 gather session with all byte enables clear must still close its row
+    // (auto-precharge) and leave memory untouched.
+    gath_req(2, A0, 32'hAAAA_5555, 4'h0,
+             pack_extras(A1, 32'h5555_AAAA, 4'h0, 27'd0, 32'd0, 4'h0, 27'd0, 32'd0, 4'h0));
+    repeat (40) @(posedge clk_sys);
+    expect_dword(A0 + 27'h000_0800, 32'h0000_0000, "check F next row in bank 0 after all-zero gather");
+    expect_dword(A0, 32'hDEAD_BE11, "check F entry 0 unchanged");
+    expect_dword(A1, 32'h0000_B222, "check F entry 1 unchanged");
 
     // ==== VERDICT ====
     if (errors == 0) begin

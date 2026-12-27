@@ -1,11 +1,11 @@
-// PC-9821 native z486 memory subsystem: firmware loader + map + arbitration.
+// Connects the CPU and the DMA controller to guest RAM, the pack, GVRAM, text RAM, the CG window and PEGC VRAM.
 
 `default_nettype none
 
 module pc9821_memory_subsystem #(
     parameter [15:0] IOCTL_INDEX = 16'd0,
     parameter [26:0] PACK_BYTES = 27'h010_0000,
-    parameter integer SYS_CLOCK_HZ = 50_000_000,
+    parameter integer SYS_CLOCK_HZ = 0,
     parameter integer GATHER_K = 4
 ) (
     input wire clk,
@@ -86,6 +86,7 @@ module pc9821_memory_subsystem #(
     input  wire [14:0] scan_line_base,
     input  wire        scan_walk_page,
     input  wire        gfx_odd_line,
+    input  wire        gfx_line_double,
     input  wire [6:0]  line_rd_addr,
     input  wire        line_rd_sel,
     output wire [31:0] line_data,
@@ -115,7 +116,7 @@ module pc9821_memory_subsystem #(
     output wire        tram_we,
     input  wire  [7:0] tram_dout,
 
-    output wire  [4:0] cg_win_byte_sel,
+    output wire  [5:0] cg_win_byte_sel,
     output wire        cg_win_rd,
     input  wire  [7:0] cg_win_dout,
     output wire  [7:0] cg_win_din,
@@ -222,21 +223,21 @@ module pc9821_memory_subsystem #(
   wire [31:0] map_addr, map_din, map_cpu_dout;
   wire [3:0] map_be;
   wire [7:0] map_burstcount;
-  // Xe10 display-mode column of the CPU access price: docs/probes/XE10X-XE10-RDLAT1.TXT (:376, :418, :535, :577), docs/probes/XE10Y-XE10-CELLS.TXT:31.
+  // The Xe10 table's display mode (docs/dev/gvram-timing.md).
   wire [1:0] xe10_mode = !gvram_crt31k ? (pegc_256 ? 2'd3 : 2'd0) : (pegc_256 ? 2'd2 : 2'd1);
   wire map_valid, map_write, map_ready;
   wire map_cpu_ready, map_cpu_resp_valid;
 
-  // The 15-16 MiB system window is on while port 0x043B bit 2 is clear (docs/probes/KIT2-XE10-RISKY-43B.TXT:3); 0xFA0000-0xFFFFFF aliases 0xA0000-0xFFFFF:
-  // NP2kai i386c/cpumem.c memsys_rd8/wr8; qemu hw/i386/pc98-mem.c sys16m_mirror + mem_apply_sys16m. 0xF00000-0xF7FFFF is the PEGC extended VRAM.
+  // While 0x043B bit 2 is clear (docs/probes/KIT2-XE10-RISKY-43B.TXT:3), 0xFA0000-0xFFFFFF mirrors 0xA0000-0xFFFFF
+  // (NP2kai i386c/cpumem.c memsys_rd8; qemu sys16m_mirror).
   wire sys16m_mirror = sys16m_en &&
                        !(|cpu_addr[31:24]) && (cpu_addr[23:16] >= 8'hFA);
   wire sys16m_hole   = sys16m_en &&
                        !(|cpu_addr[31:24]) && ((cpu_addr[23:16] & 8'hFE) == 8'hF8);
-  // PEGC 512 KiB extended VRAM at 0xF00000: qemu pegc_post (PEGC_POST_SIZE = 0x80000), NP2kai memvgaf. High alias at 0xFFF00000: qemu pegc_high,
-  // NP2kai memp_read8 (i386c/cpumem.c:805, no 0x043B term), MAME pc9821.cpp:684-691.
+  // PEGC VRAM: 512 KiB at 0xF00000 (NP2kai memvgaf) and at 0xFFF00000, there whatever 0x043B holds (NP2kai
+  // i386c/cpumem.c:805, MAME pc9821.cpp:684-691).
   wire peg_high = (&cpu_addr[31:24]) && (cpu_addr[23:20] == 4'hF) && !cpu_addr[19];
-  // BIOS alias at 0xFFFE8000 and 0xFFEE8000: MAME pc9821.cpp:686-687; the Xe10's A20 gate clears physical bit 20 only (docs/probes/A20MAP-XE10.TXT: BIT20-ONLY).
+  // BIOS alias at 0xFFFE8000, and at 0xFFEE8000 (MAME pc9821.cpp:686-687) because A20 masks bit 20 alone.
   wire bios_top  = (&cpu_addr[31:21]) && (cpu_addr[19:15] >= 5'b11101);
   wire [31:0] eff_addr = sys16m_mirror ? {12'd0, cpu_addr[19:0]} :
                          peg_high       ? {8'd0,  cpu_addr[23:0]} :
@@ -251,7 +252,7 @@ module pc9821_memory_subsystem #(
   wire peg_window    = (sys16m_en || peg_high) &&
                        !(|route_addr[31:24]) && (route_addr[23:20] == 4'hF) &&
                        !route_addr[19];
-  // Window 0 = 0x0A does not reach the text RAM: docs/probes/DMAROUTE-XE10.TXT cases W1/W2; QEMU's 32 KiB tvram overlay differs.
+  // Window 0 at page 0x0A does not reach text RAM (docs/probes/DMAROUTE-XE10.TXT cases W1/W2).
   wire tram_window = !win0_moved && !(|route_addr[31:20]) && (route_addr[19:16] == 4'hA) && !route_addr[15];
   wire tram_select = tram_window && !route_addr[14];
   wire map_gvram_window;
@@ -271,11 +272,12 @@ module pc9821_memory_subsystem #(
   wire pegc_plane_mode, pegc_vram_en;
   wire [3:0] pegc_bank_a, pegc_bank_b;
 
-  // CG window 0xA4000-0xA4FFF: 32-byte repeating glyph view sharing the user-CG store with port 0xA9; the ITF switch-image verify needs it (BANK4@0xFC681).
+  // The CG window, 0xA4000-0xA4FFF: a glyph repeated every 32 or 64 bytes (docs/dev/cg.md); the ITF writes and
+  // checks through it (BANK4@0xFC681).
   wire cg_win_select = !win0_moved && tram_window && route_addr[14] &&
                        !route_addr[13] && !route_addr[12];
-  // 0xA5000-0xA7FFF reads FF and drops stores: docs/probes/VRAM.TXT:141-142, docs/probes/VRAM2.TXT:153-154; NP2kai mem/memtram.c:73-100.
-  // Window 0 page 0x0A is RAM there: docs/probes/WIN.TXT `0461=0A ... a=5AA5`.
+  // 0xA5000-0xA7FFF is open bus as its one captured cell, 0xA6000, is (docs/probes/VRAM.TXT:141-142 `A600wrote=`;
+  // todo/capture-pending/tram-gap-a5000.md), but RAM through window 0 page 0x0A (WIN.TXT `0461=0A ... a=5AA5`).
   wire tram_gap = tram_window && !tram_select && !cg_win_select;
   wire map_absent_area;
   wire map_ems_open_bus;
@@ -291,8 +293,8 @@ module pc9821_memory_subsystem #(
   reg fw_shadow_dirty;
   wire fw_shadow_store;
 
-  // 0xE0102 VRAM-enable gate on the aperture: NP2kai mem/memvga.c memvgaf_rd8/wr8 (`mio2[PEGC_REG_VRAM_ENABLE] & 1`), MAME pegc_mmio_map 0x102;
-  // qemu also gates on 256-colour mode (pegc_post_readb), not followed. The ITF sets [0xE0102]=1 at BANK4@0x1434-0x144C.
+  // 0xE0102 bit 0 opens the aperture (NP2kai mem/memvga.c memvgaf_rd8). qemu also wants 256-colour mode; not
+  // followed.
   wire peg_aperture_open = peg_window && !pegc_vram_en;
   wire open_select = !cg_win_select && !peg_window &&
                      (map_absent_area || map_pegc_nc || map_e_plane_nc || map_ems_open_bus || sys16m_hole ||
@@ -314,7 +316,7 @@ module pc9821_memory_subsystem #(
   wire rt_full;
   wire rt_empty;
 
-  // Main_MiSTer sends boot0.rom with status[0] set (release 20261010, commit 738cb7a: user_io.cpp:1613, :1684, :1774; the OSD load menu.cpp:2752).
+  // Main_MiSTer sends boot0.rom with status[0] set (release 20261010: user_io.cpp:1613, :1684, :1774; menu.cpp:2752).
   /* verilator lint_off PROCASSINIT */
   reg pack_load_hold_r = 1'b0;
   /* verilator lint_on PROCASSINIT */
@@ -340,8 +342,8 @@ module pc9821_memory_subsystem #(
       .saw_download(saw_download), .cpu_run(cpu_run)
   );
 
-  // A DMA byte at 0xA0000 or above goes through the CPU's handler table: NP2kai memp_write8 (memtram_wr8).
-  // A DMA byte into the CG window lands in the selected glyph: docs/probes/DMAROUTE-XE10.TXT case G1.
+  // A DMA byte at 0xA0000 or above takes the CPU's path (NP2kai memp_write8), and lands in the selected glyph
+  // (docs/probes/DMAROUTE-XE10.TXT case G1).
   wire        dma_tvram;
   wire        dma_cgw;
   wire        dma_valid_tv  = dma_valid && (dma_tvram || dma_cgw);
@@ -369,8 +371,7 @@ module pc9821_memory_subsystem #(
       .byte_hold(cg_win_byte_hold)
   );
 
-  // A DMA byte goes where a CPU byte at its address goes: NP2kai mem/dmax86.c MEMP_WRITE8/MEMP_READ8 through the i386c/cpumem.c handler tables;
-  // MAME pc9801.cpp dma_write_byte; qemu hw/dma/pc98-dma.c with window 0 at hw/i386/pc98-mem.c mem_apply_window.
+  // NP2kai mem/dmax86.c through i386c/cpumem.c; MAME pc9801.cpp dma_write_byte.
   wire        dma_mirror = sys16m_en && !(|dma_addr_nx[31:24]) && (dma_addr_nx[23:16] >= 8'hFA);
   wire [31:0] dma_eff    = dma_mirror ? {12'd0, dma_addr_nx[19:0]} : dma_addr_nx;
   wire [31:0] dma_d;
@@ -395,7 +396,7 @@ module pc9821_memory_subsystem #(
       /* verilator lint_off PINCONNECTEMPTY */
       .pegc_packed(),
       .pegc_reg_win(dma_map_pegc_reg), .pegc_nc(dma_map_pegc_nc),
-      // DMA E plane: NP2kai memm_vram makes the slot memnc while VOPBIT_ANALOG is clear (i386c/cpumem.c).
+      // NP2kai memm_vram: the E plane is open bus in digital mode.
       .mode2_16color(mode2_16color), .e_plane_nc(dma_map_e_nc),
       .gvram_window(dma_map_gvram), .gvram_win_plane(dma_map_plane), .gvram_win_offset(),
       .cpu_addr(dma_eff), .cpu_din(dma_din),
@@ -466,7 +467,7 @@ module pc9821_memory_subsystem #(
       $fatal(1, "PC9821 DMA route registered for %08x but the request is at %08x", dma_addr_ld, dma_addr);
 `endif
 
-  // Unmapped DMA read answers 0xFF: NP2kai memnc_rd8.
+  // Open bus.
   wire dma_nl_ready = dma_valid_nl;
   reg  dma_nl_resp_q;
   always @(posedge clk) begin
@@ -633,7 +634,7 @@ module pc9821_memory_subsystem #(
       .b_addr(gmb_addr), .b_en(gmb_en), .b_dout(gmb_dout)
   );
 
-  // egc_enable is NP2kai's VOPBIT_EGC && VOPBIT_GRCG (pc9821_system gdc_egc_mem_gate).
+  // NP2kai's VOPBIT_EGC && VOPBIT_GRCG.
   reg  vis_lock_q, vis_dma_q;
   wire vis_pick_dma = vis_lock_q ? vis_dma_q : dma_valid_gv;
   wire        vis_valid      = vis_pick_dma ? dma_valid_gv : gdc_mem_valid;
@@ -788,7 +789,7 @@ module pc9821_memory_subsystem #(
       .clk(clk), .reset(rst_q[M_GSCAN] || !cpu_run),
       .scan_enable(scan_enable), .scan_line_tick(scan_line_tick),
       .scan_page(scan_page), .scan_line_base(scan_line_base),
-      .gfx_odd_line(gfx_odd_line),
+      .gfx_odd_line(gfx_odd_line), .line_double(gfx_line_double),
       .line_rd_addr(line_rd_addr), .line_rd_sel(line_rd_sel),
       .line_data(line_data), .line_sel(line_sel), .line_ready(line_ready),
       .scan_page_q(dbg_scan_page_q),
@@ -914,9 +915,12 @@ module pc9821_memory_subsystem #(
                      peg_cpu_resp_valid ? peg_cpu_dout : open_cpu_dout) :
                     map_cpu_dout;
 
-  wire load_ank_word = (load_addr[31:20] == pack_base[31:20]) && (load_addr[19:12] == 8'h30);
+  // The pack's 8x16 ANK window at 0x30000 and FONT.ROM's 8x8 font at 0x80000 (tools/images/pack_layout.py).
+  wire load_ank8 = load_addr[19];
+  wire load_ank_word = (load_addr[31:20] == pack_base[31:20]) &&
+                       ((load_addr[19:12] == 8'h30) || (load_addr[19:11] == 9'h100));
   wire load_upper_half = |load_be[3:2];
-  wire [17:0] load_font_word_off = {7'd0, load_addr[11:1]};
+  wire [17:0] load_font_word_off = {6'd0, load_ank8, load_addr[11:1]};
   assign font_addr = load_font_word_off + {17'd0, load_upper_half};
   assign font_data = load_upper_half ? load_din[31:16] : load_din[15:0];
   assign font_we = load_valid && load_ready && load_write && load_ank_word;
@@ -962,7 +966,7 @@ module pc9821_memory_subsystem #(
   wire map_peg_route  = peg_window || map_pegc_packed;
   wire map_peg_store  = map_peg_route && map_write && (map_burstcount[7:1] == 7'd0);
 
-  // Xe10 packed-aperture pricing: docs/probes/XE10Y-XE10-RUN3-APER2.TXT.
+  // docs/probes/XE10Y-XE10-RUN3-APER2.TXT
   wire map_sb_valid, map_sb_ready;
   wire map_pace_packed = map_pegc_packed || (peg_window && pegc_vram_en);
   pc9821_pegc_xe10_pace #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) u_pegc_pace (
@@ -991,7 +995,7 @@ module pc9821_memory_subsystem #(
       .mem_ready(map_slot_ready),
       /* verilator lint_off PINCONNECTEMPTY */
       .busy()
-      /* verilator lint_on PINCONNECTEMPTY */
+    /* verilator lint_on PINCONNECTEMPTY */
   );
   wire map_slot_accept = map_slot_ready && buf_mem_valid;
 
@@ -1006,6 +1010,12 @@ module pc9821_memory_subsystem #(
       $error("pc9821_memory_subsystem: backend accepted a request no route was ready for");
   end
 `endif
+  // The response-route queue counts a read's beats in 3 bits (rt_owed): z486's line fill is 4 dwords,
+  // every other backend read is 1 (the loader, the DMA byte, the font reader's 8 rides fmem_*).
+  localparam [7:0] MEM_RD_BURST_MAX = 8'd4;
+  // A backend write is one dword (burstcount 0 or 1), the PEGC store buffer's two-dword pair drain
+  // (src/memory/sdram.v: a count of 2 is port 0's pair) or a gather of 1..GATHER_K entries (mem_gath).
+  localparam [7:0] MEM_WR_BURST_MAX = 8'd2;
   wire resp_beat      = mem_resp_valid;
   wire [2:0] rt_owed  = (mem_burstcount == 8'd0) ? 3'd1 : mem_burstcount[2:0];
   assign rt_empty     = (rt_wr == rt_rd);
@@ -1046,7 +1056,7 @@ module pc9821_memory_subsystem #(
     end
   end
 
-  // The soft reboot empties the shadow: qemu pc98_mem_reset restores f8e90_value (`s->f8e90_reset`) on the armed 0x534 reset.
+  // A soft reboot empties the shadow (qemu pc98_mem_reset).
   wire fw_shadow_set = (fw_shadow_store && map_valid && map_ready) ||
                        (dma_fw_store && dma_owns && backend_accept);
   always @(posedge clk) begin
@@ -1083,7 +1093,7 @@ module pc9821_memory_subsystem #(
       $fatal(1, "PC9821 memory route overlap");
     if (read_accept && rt_full)
       $fatal(1, "PC9821 response-route queue overflow");
-    if (read_accept && (mem_burstcount > 8'd4))
+    if (read_accept && (mem_burstcount > MEM_RD_BURST_MAX))
       $fatal(1, "PC9821 backend read of more than four dwords");
     if (head_cpu_r != (!rt_empty && !rt_head_dma))
       $fatal(1, "PC9821 registered response-route head tag disagrees with the queue");
@@ -1148,6 +1158,17 @@ module pc9821_memory_subsystem #(
       $fatal(1, "PC9821 backend request without active CPU request");
   end
 `endif
+
+  // synthesis translate_off
+  always @(posedge clk) if (!rst_q[M_ROUTE]) begin
+    if (mem_valid && mem_write && !mem_gath && (mem_burstcount > MEM_WR_BURST_MAX))
+      $fatal(1, "pc9821_memory_subsystem: a backend write of burstcount %0d (accepted up to %0d)", mem_burstcount, MEM_WR_BURST_MAX);
+    if (mem_valid && mem_gath && (!mem_write || mem_burstcount == 8'd0 || mem_burstcount > 8'(GATHER_K)))
+      $fatal(1, "pc9821_memory_subsystem: a gather request write=%b burstcount %0d (a write of 1..%0d entries)", mem_write, mem_burstcount, GATHER_K);
+    if (cpu_valid && (cpu_burstcount > MEM_RD_BURST_MAX))
+      $fatal(1, "pc9821_memory_subsystem: cpu_burstcount %0d beyond the 4-dword line fill", cpu_burstcount);
+  end
+  // synthesis translate_on
 
   wire _unused_ok = saw_download;
 

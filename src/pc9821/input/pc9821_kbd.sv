@@ -1,15 +1,17 @@
-// uPD8251A keyboard controller at 0x41/0x43: NP2kai io/serial.c; key translation after qemu-pc98 hw/input/pc98-kbd.c at_set1_to_pc98.
+// The uPD8251A keyboard port at 0x41/0x43 (NP2kai io/serial.c) and the PS/2 key translation.
 
 `default_nettype none
 
 module pc9821_kbd #(
-    parameter integer SYS_CLOCK_HZ = 50_000_000,
-    // Typematic defaults: NP2kai keystat.c (500 ms delay, 50 ms interval).
+    parameter integer SYS_CLOCK_HZ = 0,
+    // NP2kai keystat.c: 500 ms delay, 50 ms interval.
     parameter [25:0] REPEAT_DELAY    = 26'(SYS_CLOCK_HZ / 2),
     parameter [25:0] REPEAT_INTERVAL = 26'(SYS_CLOCK_HZ / 20),
-    // Re-poke tick: NP2kai io/serial.c keyboard_callback, xferclock = realclock / 1920 (keyboard_changeclock), 2,457,600 / 1920 = 1,280 bytes/s.
-    // The real link is 19200 bps, 11-bit frames (undoc98vol2 io_kb.txt), about 1,745 bytes/s.
-    parameter [25:0] XFER_TICK_CYCLES = 26'(SYS_CLOCK_HZ / 1280)
+    // NP2kai's byte tick, 2,457,600 / 1920 = 1,280 bytes/s (io/serial.c keyboard_callback). The real link is 19200
+    // bps with 11-bit frames, about 1,745 bytes/s (undoc98vol2 io_kb.txt).
+    parameter [25:0] XFER_TICK_CYCLES = 26'(SYS_CLOCK_HZ / 1280),
+    // TxRDY returns 80 to 158 counts of 2.4576 MHz after a 0x41 write (docs/probes/XAUTO2-XE10-KBDK.TXT:28-64).
+    parameter [15:0] TX_BUSY_CYCLES = 16'(SYS_CLOCK_HZ / 29600)
 ) (
     input wire clk,
     input wire rst_n,
@@ -23,7 +25,29 @@ module pc9821_kbd #(
 
     output wire irq,
     input wire [10:0] ps2_key,
-    input wire        layout_jis,
+    // Configurable mode-shift chord (default RCtrl + /) and Layer 0/1 LUT load/restore.
+    input wire        chord_cfg_we,
+    input wire  [9:0] chord_mod_in,
+    input wire  [8:0] chord_key_in,
+    input wire        layer_set_we,
+    input wire        layer_set_val,
+    input wire        aux_layer_tog,
+    input wire        aux_layer_hold,
+    input wire        lut_clear,
+    input wire        lut_we,
+    input wire  [9:0] lut_waddr,
+    input wire  [7:0] lut_wdata,
+    input wire        lut_restore,
+    input wire        aux_valid,
+    input wire        aux_pressed,
+    input wire  [6:0] aux_code,
+    output wire       aux_ready,
+    output wire       virt_valid,
+    output wire       virt_pressed,
+    output wire [6:0] virt_code,
+    output wire       layer_active_out,
+    output wire       layer_toast_stb,
+    output wire       layer_toast_val,
     output wire [2:0] led_status,
 
     output reg  [7:0] dbg_events,
@@ -46,9 +70,8 @@ module pc9821_kbd #(
   localparam [3:0] LOCK_CAPS = 4'h4;
   localparam [3:0] LOCK_KANA = 4'h8;
 
-  // Keys map by position: NP2kai sdl/kbtrans.c sdlcnv106, qemu-pc98 pc98-kbd.c at_set1_to_pc98; Shift gives the BIOS table's legend (BANK7@0x632B).
-  // US layout gives the caps' symbols: NP2kai windows/winkbd.cpp key106[], wx/kbtrans.cpp ascii_to_pc98_106 (sdlcnv101 maps by position instead).
-  function automatic [7:0] translate(input jis, input extended, input [7:0] set2);
+  // Default US PC-98 translation (NP2kai windows/winkbd.cpp key106[], wx/kbtrans.cpp ascii_to_pc98_106).
+  function automatic [7:0] translate(input extended, input [7:0] set2);
     begin
       if (extended) begin
         case (set2)
@@ -56,7 +79,8 @@ module pc9821_kbd #(
           8'h14:   translate = 8'h73;
           8'h1F:   translate = 8'h77;
           8'h27:   translate = 8'h78;
-          // Right Alt -> XFER, right Ctrl -> GRPH, left Alt -> NFER: NP2kai kbtrans.c. Menu -> KANA 0x72; NP2kai uses APP 0x79.
+          // Right Alt is XFER, right Ctrl GRPH, left Alt NFER (NP2kai kbtrans.c). Menu is KANA; NP2kai makes it APP,
+          // 0x79.
           8'h2F:   translate = 8'h72;
           8'h4A:   translate = 8'h41;
           8'h5A:   translate = 8'h1C;
@@ -102,10 +126,10 @@ module pc9821_kbd #(
           8'h43: translate = 8'h17;
           8'h44: translate = 8'h18;
           8'h4D: translate = 8'h19;
-          8'h0E: translate = jis ? 8'hFF : 8'h1A;
-          8'h54: translate = jis ? 8'h1A : 8'h1B;
-          8'h5B: translate = jis ? 8'h1B : 8'h28;
-          8'h5D: translate = jis ? 8'h28 : 8'h0D;
+          8'h0E: translate = 8'h1A;
+          8'h54: translate = 8'h1B;
+          8'h5B: translate = 8'h28;
+          8'h5D: translate = 8'h0D;
           8'h5A: translate = 8'h1C;
           8'h1C: translate = 8'h1D;
           8'h1B: translate = 8'h1E;
@@ -128,16 +152,16 @@ module pc9821_kbd #(
           8'h41: translate = 8'h30;
           8'h49: translate = 8'h31;
           8'h4A: translate = 8'h32;
-          // RO 0x33: NP2kai sdlcnv106 INTERNATIONAL1; windows/winkbd.cpp key106[0xE2] VK_OEM_102.
+          // RO: NP2kai sdlcnv106 INTERNATIONAL1, key106[0xE2] VK_OEM_102.
           8'h51: translate = 8'h33;
           8'h61: translate = 8'h33;
           8'h29: translate = 8'h34;
           8'h14: translate = 8'h74;
           8'h11: translate = 8'h51;
           8'h12, 8'h59: translate = 8'h70;
-          // NP2kai keystat.c keystat_down folds RSHIFT 0x7D onto 0x70; the BIOS shift byte (0x53A bit 0) is written only for keys 0x70-0x74.
+          // NP2kai keystat_down makes this 0x70; the BIOS counts only 0x70-0x74 as shift keys.
           8'h58: translate = 8'h71;
-          // JIS conversion keys: qemu-pc98 at_set1_to_pc98 (0x7B/0x79), NP2kai x/gtk2/gtk_keyboard.c xkeyconv_misc.
+          // qemu-pc98 at_set1_to_pc98 (0x7B/0x79), NP2kai x/gtk2/gtk_keyboard.c xkeyconv_misc.
           8'h67: translate = 8'h51;
           8'h64: translate = 8'h35;
           8'h13: translate = 8'h72;
@@ -151,10 +175,10 @@ module pc9821_kbd #(
           8'h0A: translate = 8'h69;
           8'h01: translate = 8'h6A;
           8'h09: translate = 8'h6B;
-          // F11/F12 -> VF1/VF2: NP2kai keystat.tbl 0x52/0x53.
+          // VF1, VF2: NP2kai keystat.tbl 0x52/0x53.
           8'h78: translate = 8'h52;
           8'h07: translate = 8'h53;
-          // NumLock/ScrollLock -> keypad =/,: NP2kai keystat.tbl 0x4d/0x4f; kbdmng.c kbdmng_f12keys.
+          // Keypad = and comma: NP2kai keystat.tbl 0x4d/0x4f.
           8'h77: translate = 8'h4D;
           8'h7E: translate = 8'h4F;
           8'h7B: translate = 8'h40;
@@ -177,20 +201,7 @@ module pc9821_kbd #(
     end
   endfunction
 
-  function automatic [2:0] remap_slot(input extended, input [7:0] set2);
-    begin
-      if (extended) remap_slot = 3'b000;
-      else case (set2)
-        8'h0E:   remap_slot = 3'b100;
-        8'h54:   remap_slot = 3'b101;
-        8'h5B:   remap_slot = 3'b110;
-        8'h5D:   remap_slot = 3'b111;
-        default: remap_slot = 3'b000;
-      endcase
-    end
-  endfunction
-
-  // Non-repeating keys: NP2kai keystat.tbl:146-230 kbexflag KBEX_NONREP; 0x77 (left Win) repeats.
+  // NP2kai keystat.tbl:146-230, KBEX_NONREP; 0x77 (left Win) repeats.
   function automatic nonrep(input [7:0] code);
     begin
       nonrep = ((code >= 8'h52) && (code <= 8'h56)) ||
@@ -200,52 +211,110 @@ module pc9821_kbd #(
     end
   endfunction
 
-  (* ramstyle = "M10K" *) reg [7:0] kbd_lut [0:1023];
+  // Built-in Layer 1 (Shift) default: US PC-98 with right-hand embedded numpad on 17 keys
+  // (7 8 9 0 - = -> KP7..KP9 KP/ KP- KP=, U I O P -> KP4..KP6 KP*, J K L ; -> KP1..KP3 KP+, M , . -> KP0 KP, KP.).
+  function automatic [7:0] translate_shift(input extended, input [7:0] set2);
+    begin
+      if (extended) begin
+        translate_shift = translate(1'b1, set2);
+      end else begin
+        case (set2)
+          8'h3D:   translate_shift = 8'h42;  // 7 -> KP7
+          8'h3E:   translate_shift = 8'h43;  // 8 -> KP8
+          8'h46:   translate_shift = 8'h44;  // 9 -> KP9
+          8'h45:   translate_shift = 8'h41;  // 0 -> KP/
+          8'h4E:   translate_shift = 8'h40;  // - -> KP-
+          8'h55:   translate_shift = 8'h4D;  // = -> KP=
+          8'h3C:   translate_shift = 8'h46;  // U -> KP4
+          8'h43:   translate_shift = 8'h47;  // I -> KP5
+          8'h44:   translate_shift = 8'h48;  // O -> KP6
+          8'h4D:   translate_shift = 8'h45;  // P -> KP*
+          8'h3B:   translate_shift = 8'h4A;  // J -> KP1
+          8'h42:   translate_shift = 8'h4B;  // K -> KP2
+          8'h4B:   translate_shift = 8'h4C;  // L -> KP3
+          8'h4C:   translate_shift = 8'h49;  // ; -> KP+
+          8'h3A:   translate_shift = 8'h4E;  // M -> KP0
+          8'h41:   translate_shift = 8'h4F;  // , -> KP,
+          8'h49:   translate_shift = 8'h50;  // . -> KP.
+          default: translate_shift = translate(1'b0, set2);
+        endcase
+      end
+    end
+  endfunction
+
+  (* ramstyle = "M10K, no_rw_check" *) reg [1:0][7:0] kbd_lut   [0:511];
+  (* ramstyle = "M10K" *)              reg      [7:0] ps2_state [0:511];
   integer lut_i;
   initial begin
-    for (lut_i = 0; lut_i < 1024; lut_i = lut_i + 1) begin
-      kbd_lut[lut_i] = translate(lut_i[9], lut_i[8], lut_i[7:0]);
+    for (lut_i = 0; lut_i < 512; lut_i = lut_i + 1) begin
+      kbd_lut[lut_i][0] = translate(lut_i[8], lut_i[7:0]);
+      kbd_lut[lut_i][1] = translate_shift(lut_i[8], lut_i[7:0]);
+      ps2_state[lut_i]  = 8'd0;
     end
   end
   reg [7:0] status_reg;
   reg rts, rx_enabled, tx_enabled;
+  // Carry-out timer: carries TX_BUSY_CYCLES clocks after a write.
+  localparam integer TXB_W = (TX_BUSY_CYCLES > 16'd0) ? $clog2(TX_BUSY_CYCLES + 1) : 1;
+  localparam [TXB_W-1:0] TXB_START = TXB_W'((1 << TXB_W) - TX_BUSY_CYCLES);
+  reg [TXB_W-1:0] tx_busy;
+  reg        tx_ready;
+  wire       tx_load = cs && wr && !a0 && tx_enabled;
+  wire [TXB_W:0] tx_next = {1'b0, tx_load ? TXB_START : tx_busy} + {{TXB_W{1'b0}}, !tx_load};
   reg [7:0] ctrl_writes;
   reg [7:0] rx_latch;
-  // A command response replaces a pending unread one: NP2kai keyboard_ctrl() clears keybrd.ctrls.
+  // A command response replaces an unread one (NP2kai keyboard_ctrl).
   reg       rx_is_resp;
   reg       cmd_bit3;
 
-  // Presentation pace: NP2kai io/serial.c keyboard_callback moves one byte per xferclock tick (realclock / 1920).
+  // One byte per tick (NP2kai keyboard_callback).
   localparam integer XFER_W = (XFER_TICK_CYCLES > 26'd1) ? $clog2(XFER_TICK_CYCLES) : 1;
-  localparam [XFER_W-1:0] XFER_ONE  = 1;
-  localparam [25:0]       XFER_LAST26 = XFER_TICK_CYCLES - 26'd1;
-  localparam [XFER_W-1:0] XFER_LAST = XFER_LAST26[XFER_W-1:0];
+  localparam [XFER_W-1:0] XFER_START = XFER_W'((1 << XFER_W) - 32'(XFER_TICK_CYCLES - 26'd1));
   reg [XFER_W-1:0] pace_div;
-  wire       pace_ready = (pace_div == '0);
+  reg        pace_ready;
+  wire       deliver_key;
+  wire [XFER_W:0] pace_next = {1'b0, deliver_key ? XFER_START : pace_div} + {{XFER_W{1'b0}}, !deliver_key};
 
-  // Control responses outrank key traffic: NP2kai.
+  // Responses go before keys (NP2kai).
   reg [7:0] fifo[0:15];
   reg [3:0] fifo_head, fifo_tail;
   reg [4:0] fifo_cnt;
-  reg [23:0] resp_shift;
+  localparam [2:0] RS_FA = 3'd0, RS_FC = 3'd1, RS_LOCK = 3'd2, RS_FB = 3'd3, RS_ID83 = 3'd4, RS_ID80 = 3'd5;
+  reg [2:0] resp_id;
+  reg [1:0] resp_lock;
   reg [1:0] resp_count;
+  wire [7:0] resp_last = (resp_id == RS_FC)   ? 8'hFC :
+                         (resp_id == RS_LOCK) ? {4'd0, resp_lock, 2'b00} :
+                         (resp_id == RS_FB)   ? 8'hFB :
+                         (resp_id == RS_ID83) ? 8'h83 :
+                         (resp_id == RS_ID80) ? 8'h80 : 8'hFA;
+  wire [7:0] resp_byte = (resp_count == 2'd1) ? resp_last :
+                         ((resp_count == 2'd2) && resp_id[2]) ? 8'hA0 : 8'hFA;
 
   reg cmd_pending;
   reg [7:0] cmd_opcode;
   reg [3:0] lock_flags;
-  // 0x9C parameter: NP2kai keystat.c keystat_ctrlsend case 0x9c stores keyrep and keystat_down suppresses repeats at 0x70.
-  // undoc98vol2 io_kb.txt (9Ch) and MAME pc98_kbd.cpp define bits 6,5 as delay and 4-0 as speed (0x70 a 1000 ms delay); the TMK PC-9801 converter wiki calls 9C 70 "inhibit key repeating"; no capture decides.
+  // 0x9C 0x70 stops the repeat in NP2kai (keystat_ctrlsend, keystat_down) and the TMK PC-9801 converter wiki.
+  // undoc98vol2 io_kb.txt and MAME pc98_kbd.cpp read it as a 1000 ms delay; no capture decides.
   reg repeat_inhibit;
-  // 0x95 parameter: undoc98vol2 io_kb.txt (95h, 03h = Windows keys and APP enabled); NP2kai keystat.c kbdtype starts at 1 and keystat_down skips keycodes >= 0x75 below 3;
-  // keystat_ctrlreset leaves it.
+  // 0x95 0x03 enables the Windows and APP keys (undoc98vol2 io_kb.txt); below 3 NP2kai skips codes from 0x75 up. A
+  // keyboard reset leaves it.
   reg winkeys_en;
   (* ramstyle = "M10K" *) reg [7:0] key_state [0:127];
   reg [7:0]  rep_key;
   reg [1:0]  rep_pend;
+  // Carry-out timer: REPEAT_DELAY clocks from the make, then REPEAT_INTERVAL.
   reg [25:0] rep_timer;
+  wire       rep_load, rep_count;
+  wire [26:0] rep_next = {1'b0, rep_load ? ~REPEAT_DELAY : (rep_pend != 2'd0) ? ~REPEAT_INTERVAL : rep_timer} +
+                         {26'd0, rep_count};
   reg [1:0]  tap_brk;
   reg [7:0]  brk_owed;
+  // Carry-out timer.
   reg [XFER_W-1:0] xfer_div;
+  reg        xfer_gap;
+  wire       xfer_load;
+  wire [XFER_W:0] xfer_next = {1'b0, xfer_load ? XFER_START : xfer_div} + {{XFER_W{1'b0}}, !xfer_load};
   integer k;
   initial begin
     for (k = 0; k < 128; k = k + 1) key_state[k] = 8'b0;
@@ -255,41 +324,183 @@ module pc9821_kbd #(
   reg rst_n_prev   = 1'b0;
   /* verilator lint_on PROCASSINIT */
 
-  reg [7:0]  rom_q;
+  reg [1:0][7:0] rom_q;
+  reg [7:0]      ps2_st_q;
   /* verilator lint_off PROCASSINIT */
   reg [1:0]  ps2_key_q = 2'b00;
   reg        rom_valid = 1'b0;
-  reg [3:0]  held     = 4'b0000;
-  reg [3:0]  held_jis = 4'b0000;
+  reg [5:0]  ps2_epoch = 6'd0;
+  reg [8:0]  ps2_sw_cnt = 9'd0;
+  reg [8:0]  ps2_sw_addr_q = 9'd0;
+  reg        ps2_sw_rd = 1'b0;
+  reg        ps2_wq_we = 1'b0;
+  reg [8:0]  ps2_wq_addr = 9'd0;
+  reg        ps2_wq_held = 1'b0;
+  reg        ps2_wq_layer = 1'b0;
   /* verilator lint_on PROCASSINIT */
-  reg  [2:0] slot_q;
-  reg        lut_jis_q;
-  wire ps_event = (ps2_key_q[1] != ps2_key_prev);
-  wire [2:0] key_slot  = remap_slot(ps2_key[8], ps2_key[7:0]);
-  wire       rec_byp   = ps_event && (slot_q == key_slot);
-  wire       rec_held  = rst_n && (rec_byp ? ps2_key_q[0] : held[key_slot[1:0]]);
-  wire       rec_jis   = rec_byp ? lut_jis_q    : held_jis[key_slot[1:0]];
-  wire       lut_jis   = (key_slot[2] && rec_held) ? rec_jis : layout_jis;
-  always @(posedge clk) begin
-    rom_q     <= kbd_lut[{lut_jis, ps2_key[8], ps2_key[7:0]}];
-    rom_valid <= 1'b1;
-    ps2_key_q <= ps2_key[10:9];
-    slot_q    <= key_slot;
-    lut_jis_q <= lut_jis;
+
+  // Unified mode-shift state (Layer 0 Base / Layer 1 Shift): persists across guest reset.
+  reg        layer_toggle;
+  reg  [3:0] kbd_hold_cnt;
+  reg        chord_en_r;
+  reg  [8:0] chord_mod_r;
+  reg  [8:0] chord_key_r;
+  reg  [8:0] ps2_id_q;
+  reg        cmod_held;
+  reg        ckey_held;
+  reg        ckey_swallowed;
+  reg        layer_toast_stb_r;
+  reg        layer_toast_val_r;
+  initial begin
+    layer_toggle      = 1'b0;
+    kbd_hold_cnt      = 4'd0;
+    chord_en_r        = 1'b1;
+    chord_mod_r       = 9'h114;  // Right Ctrl
+    chord_key_r       = 9'h04A;  // /
+    ps2_id_q          = 9'd0;
+    cmod_held         = 1'b0;
+    ckey_held         = 1'b0;
+    ckey_swallowed    = 1'b0;
+    layer_toast_stb_r = 1'b0;
+    layer_toast_val_r = 1'b0;
   end
-  wire [7:0] event_code = rom_valid ? rom_q : 8'hFF;
+
+  wire       ps_event       = (ps2_key_q[1] != ps2_key_prev);
+  wire       ps_incoming    = (ps2_key[10] != ps2_key_q[1]);
+  wire       ps2_sw_owns    = !ps_incoming;
+  wire [8:0] ps2_raddr      = ps2_sw_owns ? ps2_sw_cnt : {ps2_key[8], ps2_key[7:0]};
+  wire       ps2_was_held   = (ps2_wq_we && (ps2_wq_addr == ps2_id_q)) ? ps2_wq_held :
+                              (ps2_st_q[1] && (ps2_st_q[7:2] == ps2_epoch));
+  wire       ps2_was_layer  = (ps2_wq_we && (ps2_wq_addr == ps2_id_q)) ? ps2_wq_layer : ps2_st_q[0];
+
+  wire       layer_active   = layer_toggle ^ ((kbd_hold_cnt != 4'd0) || aux_layer_hold);
+  wire       use_layer      = ps2_was_held ? ps2_was_layer : layer_active;
+  wire [7:0] event_code     = rom_valid ? (use_layer ? rom_q[1] : rom_q[0]) : 8'hFF;
+
+  wire       is_chord_mod   = chord_en_r && (ps2_id_q == chord_mod_r);
+  wire       is_chord_key   = chord_en_r && (ps2_id_q == chord_key_r);
+  wire       chord_make     = chord_en_r && ps_event && is_chord_key &&
+                              ps2_key_q[0] && cmod_held && !ckey_held && !ckey_swallowed;
+  wire       chord_brk      = ps_event && is_chord_key && !ps2_key_q[0] && ckey_swallowed;
+  wire       chord_swallow  = chord_make || chord_brk ||
+                              (ps_event && is_chord_key && ps2_key_q[0] && ckey_swallowed);
+  wire       ps_ev_pass     = ps_event && !chord_swallow;
+
+  wire       is_fn_toggle   = ps_ev_pass && (event_code == 8'hA0);
+  wire       is_fn_hold     = ps_ev_pass && (event_code == 8'hA1);
+  wire       fn_tog_make    = is_fn_toggle && ps2_key_q[0] && !ps2_was_held;
+  wire       kbd_hold_inc   = is_fn_hold &&  ps2_key_q[0] && !ps2_was_held;
+  wire       kbd_hold_dec   = is_fn_hold && !ps2_key_q[0] &&  ps2_was_held;
+
+  wire       layer_clr      = !rst_n || lut_restore || lut_clear;
+  wire       ps2_epoch_bump = (rst_n && !rst_n_prev) || lut_restore || lut_clear;
+  wire       layer_tog_ev   = rst_n && !lut_restore && !layer_set_we &&
+                              (fn_tog_make || chord_make || aux_layer_tog);
+  wire       layer_toggle_n = lut_restore  ? 1'b0 :
+                              layer_set_we ? layer_set_val :
+                              layer_tog_ev ? ~layer_toggle : layer_toggle;
+  wire [3:0] kbd_hold_cnt_n = layer_clr ? 4'd0 :
+                              (kbd_hold_inc && (kbd_hold_cnt != 4'd15)) ? (kbd_hold_cnt + 4'd1) :
+                              (kbd_hold_dec && (kbd_hold_cnt != 4'd0))  ? (kbd_hold_cnt - 4'd1) :
+                              kbd_hold_cnt;
+
+  assign layer_active_out = layer_active;
+  assign layer_toast_stb  = layer_toast_stb_r;
+  assign layer_toast_val  = layer_toast_val_r;
+
+  reg        lut_restoring;
+  reg  [8:0] lut_rest_addr;
+  initial begin
+    lut_restoring = 1'b0;
+    lut_rest_addr = 9'd0;
+  end
+  wire       lut0_wr_en   = (lut_we && !lut_waddr[9]) || lut_restoring;
+  wire       lut1_wr_en   = (lut_we &&  lut_waddr[9]) || lut_restoring;
+  wire [8:0] lut_wr_addr  = lut_we ? lut_waddr[8:0] : lut_rest_addr;
+  wire [7:0] lut0_wr_data = lut_we ? lut_wdata : translate(lut_rest_addr[8], lut_rest_addr[7:0]);
+  wire [7:0] lut1_wr_data = lut_we ? lut_wdata : translate_shift(lut_rest_addr[8], lut_rest_addr[7:0]);
+
   always @(posedge clk) begin
-    if (!rst_n) begin
-      held     <= 4'b0000;
-      held_jis <= 4'b0000;
-    end else if (ps_event && slot_q[2]) begin
-      held[slot_q[1:0]] <= ps2_key_q[0];
-      if (ps2_key_q[0]) held_jis[slot_q[1:0]] <= lut_jis_q;
+    if (lut_we) begin
+      lut_restoring <= 1'b0;
+    end else if (lut_restore) begin
+      lut_restoring <= 1'b1;
+      lut_rest_addr <= 9'd0;
+    end else if (lut_restoring) begin
+      if (lut_rest_addr == 9'd511) lut_restoring <= 1'b0;
+      else                         lut_rest_addr <= lut_rest_addr + 9'd1;
     end
   end
-  wire event_mapped = (event_code != 8'hFF);
-  wire event_lock = (event_code == 8'h71) || (event_code == 8'h72);
-  wire event_pressed = ps2_key_q[0];
+
+  wire       ps2_st_we    = rst_n && !ps2_epoch_bump && ps_ev_pass && (ps2_key_q[0] ? !ps2_was_held : ps2_was_held);
+  wire       ps2_st_held  = ps2_key_q[0];
+  wire       ps2_st_layer = ps2_key_q[0] ? layer_active : 1'b0;
+  wire       ps2_sw_clear = !ps2_epoch_bump && ps2_sw_rd && (ps2_st_q[7:2] != ps2_epoch) &&
+                            !(ps2_wq_we && (ps2_wq_addr == ps2_sw_addr_q)) &&
+                            !(ps2_st_we && (ps2_id_q == ps2_sw_addr_q));
+
+  always @(posedge clk) begin
+    if (lut0_wr_en) kbd_lut[lut_wr_addr][0] <= lut0_wr_data;
+    if (lut1_wr_en) kbd_lut[lut_wr_addr][1] <= lut1_wr_data;
+    rom_q     <= kbd_lut[{ps2_key[8], ps2_key[7:0]}];
+    ps2_st_q  <= ps2_state[ps2_raddr];
+    if (ps2_st_we)         ps2_state[ps2_id_q]      <= {ps2_epoch, ps2_st_held, ps2_st_layer};
+    else if (ps2_sw_clear) ps2_state[ps2_sw_addr_q] <= {ps2_epoch, 2'b00};
+    if (ps2_epoch_bump) begin
+      ps2_epoch <= ps2_epoch + 6'd1;
+      ps2_wq_we <= 1'b0;
+    end else begin
+      ps2_wq_we    <= ps2_st_we;
+      ps2_wq_addr  <= ps2_id_q;
+      ps2_wq_held  <= ps2_st_held;
+      ps2_wq_layer <= ps2_st_layer;
+    end
+    ps2_sw_rd <= ps2_sw_owns;
+    if (ps2_sw_owns) begin
+      ps2_sw_addr_q <= ps2_sw_cnt;
+      ps2_sw_cnt    <= ps2_sw_cnt + 9'd1;
+    end
+    rom_valid <= 1'b1;
+    ps2_key_q <= ps2_key[10:9];
+    ps2_id_q  <= {ps2_key[8], ps2_key[7:0]};
+  end
+
+  always @(posedge clk) begin
+    layer_toggle      <= layer_toggle_n;
+    layer_toast_stb_r <= layer_tog_ev;
+    layer_toast_val_r <= layer_toggle_n;
+    if (lut_restore) begin
+      chord_en_r  <= 1'b1;
+      chord_mod_r <= 9'h114;
+      chord_key_r <= 9'h04A;
+    end else if (chord_cfg_we) begin
+      chord_en_r  <= chord_mod_in[9];
+      chord_mod_r <= chord_mod_in[8:0];
+      chord_key_r <= chord_key_in;
+    end
+    kbd_hold_cnt <= kbd_hold_cnt_n;
+    if (!rst_n || lut_restore || chord_cfg_we) begin
+      cmod_held      <= 1'b0;
+      ckey_held      <= 1'b0;
+      ckey_swallowed <= 1'b0;
+    end else begin
+      if (chord_make)     ckey_swallowed <= 1'b1;
+      else if (chord_brk) ckey_swallowed <= 1'b0;
+      if (ps_event && is_chord_mod) cmod_held <= ps2_key_q[0];
+      if (ps_event && is_chord_key) ckey_held <= ps2_key_q[0];
+    end
+  end
+  wire event_mapped = !event_code[7];
+  assign aux_ready    = !ps_event;
+  wire   aux_take     = aux_valid && aux_ready;
+  assign virt_valid   = ps_ev_pass && event_code[7] && (event_code < 8'hA0);
+  assign virt_pressed = ps2_key_q[0];
+  assign virt_code    = event_code[6:0];
+
+  wire       kbd_ev_valid   = (ps_ev_pass && event_mapped) || aux_take;
+  wire [7:0] kbd_ev_code    = ps_event ? event_code : {1'b0, aux_code};
+  wire       kbd_ev_lock    = (kbd_ev_code == 8'h71) || (kbd_ev_code == 8'h72);
+  wire       kbd_ev_pressed = ps_event ? ps2_key_q[0] : aux_pressed;
 
   reg [7:0] key_q;
   /* verilator lint_off PROCASSINIT */
@@ -303,10 +514,10 @@ module pc9821_kbd #(
   reg       wq_down;
   reg       wq_we;
   always @(posedge clk) begin
-    ev2_code    <= event_code;
-    ev2_lock    <= event_lock;
-    ev2_pressed <= event_pressed;
-    ev2_valid   <= ps_event && event_mapped;
+    ev2_code    <= kbd_ev_code;
+    ev2_lock    <= kbd_ev_lock;
+    ev2_pressed <= kbd_ev_pressed;
+    ev2_valid   <= kbd_ev_valid;
   end
 
   wire key_down_now = wq_we && (wq_addr == ev2_code[6:0]) ? wq_down :
@@ -323,23 +534,23 @@ module pc9821_kbd #(
        (lock_flags[3] ? (ev2_code | 8'h80) : ev2_code)) :
       (ev2_pressed ? ev2_code : (ev2_code | 8'h80));
 
-  // Delivery gates only on the previous byte being read (`status & 2`): NP2kai io/serial.c keyboard_callback.
+  // NP2kai keyboard_callback `status & 2`.
   wire can_deliver = !status_reg[1];
   wire deliver_resp = can_deliver && (resp_count != 2'd0);
-  wire deliver_key = can_deliver && (resp_count == 2'd0) && (fifo_cnt != 5'd0) && pace_ready;
+  assign deliver_key = can_deliver && (resp_count == 2'd0) && (fifo_cnt != 5'd0) && pace_ready;
   wire st_read    = cs && rd && !a0;
   wire st_errclr  = cs && wr && a0 && !din[6] && din[4];
   wire st_overrun = !kbd_reset_now && event_valid && !enqueue_key;
   wire st_deliver = !kbd_reset_now && (deliver_resp || deliver_key);
   wire fifo_can_enqueue = (fifo_cnt < 5'd16) || deliver_key;
-  // OE does not occur while the keyboard handshake is kept: undoc98vol2 io_kb.txt (port 0043h status bit 4); NP2kai keyboard_send drops the newest byte and sets OE.
+  // OE does not occur while the handshake is kept (undoc98vol2 io_kb.txt, port 0x43 bit 4).
   wire [8:0] fifo_owed = {4'd0, fifo_cnt} + {1'b0, brk_owed} + {7'd0, tap_brk};
   wire       room_1    = (fifo_owed < 9'd16) || (deliver_key && (fifo_owed == 9'd16));
   wire       room_2    = (fifo_owed < 9'd15) || (deliver_key && (fifo_owed == 9'd15));
   wire event_enqueue = event_valid && (normal_break ? fifo_can_enqueue :
                                        normal_make  ? room_2 : room_1);
-  // Pause: Main_MiSTer user_io.cpp send_keycode sends the make sequence at release, sys/hps_io.sv:340 `if(ps2_key_raw == 'hF014F077) ps2_key[9:0] <= 'h377;` normalizes it to one token.
-  // NP2kai sdl/kbtrans.c:22 `{RETROK_PAUSE, 0x60}` makes Pause STOP; STOP's kbexflag is 0, repeatable (keystat.tbl:173-174, row 60h `0,   0,0x80`): the one token above carries no release to hold it by.
+  // Pause is STOP (NP2kai sdl/kbtrans.c:22 `{RETROK_PAUSE, 0x60}`). hps_io gives it no release:
+  // sys/hps_io.sv:340 `if(ps2_key_raw == 'hF014F077) ps2_key[9:0] <= 'h377;`
   wire tap_event = (ev2_code == 8'h60);
   wire tap_brk_set = normal_make && tap_event && event_enqueue;
   wire tap_enqueue = (tap_brk != 2'd0) && fifo_can_enqueue && !event_valid;
@@ -350,31 +561,32 @@ module pc9821_kbd #(
   wire [7:0] enqueue_data = event_enqueue ? event_data :
                             (tap_enqueue ? (8'h60 | 8'h80) : repeat_push_data);
 
-  // The 8251 bit-3 reset clears keybrd.status, ctrls and buffers: NP2kai keyboard_resetsignal().
+  // NP2kai keyboard_resetsignal()
   wire kbd_reset_now = cs && wr && a0 && !din[3] && cmd_bit3;
-  // An unrecognized 0x9D parameter gets no response: NP2kai keystat.c keystat_ctrlsend case 0x9d; qemu hw/input/pc98-kbd.c.
+  // An unknown 0x9D parameter gets no answer (NP2kai keystat_ctrlsend, qemu pc98-kbd.c).
   wire cmd_9d_no_reply = cs && wr && !a0 && tx_enabled && cmd_pending &&
                          (cmd_opcode == 8'h9D) &&
                          (din != 8'h60) && (din[7:4] != 4'h7);
   wire resp_load = cs && wr && !a0 && tx_enabled && !cmd_9d_no_reply;
-  // 0x9C 0x70 stops auto repeat: NP2kai keystat.c:283-284.
+  // NP2kai keystat.c:283-284
   wire inhibit_wr = cs && wr && !a0 && tx_enabled && cmd_pending &&
                     (cmd_opcode == 8'h9C) && (din == 8'h70);
-  // A command response clears keybrd.ctrls (NP2kai keyboard_ctrl(), io/serial.c); the ITF's 0x00, 0x9F identity probe (BANK4@0x1988/0x1992) needs the stale byte gone.
+  // The ITF's 0x00, 0x9F identity probe needs the stale byte gone (BANK4@0x1988/0x1992; NP2kai keyboard_ctrl).
   wire st_resp_clear = resp_load && rx_is_resp;
 
-  // The bit-3 reset keeps held keys: NP2kai keyboard_resetsignal (io/serial.c) keeps keystat.ref; keystat_resendstat is not modelled.
-  wire       ev2_kwe   = rst_n && !kbd_reset_now && ev2_valid &&
-                         (!ev2_pressed || event_enqueue);
-  wire [7:0] ev2_kdata = {key_epoch, ev2_pressed && event_enqueue && !tap_event};
+  // A keyboard reset keeps held keys (NP2kai keyboard_resetsignal); a release landing on the
+  // reset cycle still retires the held state and its brk_owed reservation.
+  wire       ev2_kwe   = rst_n && ev2_valid && (!ev2_pressed || (!kbd_reset_now && event_enqueue));
+  wire       ev2_kdown = !kbd_reset_now && ev2_pressed && event_enqueue && !tap_event;
+  wire [7:0] ev2_kdata = {key_epoch, ev2_kdown};
   wire [6:0] ev2_kaddr = ev2_code[6:0];
   /* verilator lint_off PROCASSINIT */
   reg [6:0] sw_cnt = 7'd0;
   reg [6:0] sw_addr_q = 7'd0;
   reg       sw_rd = 1'b0;
   /* verilator lint_on PROCASSINIT */
-  wire       sw_owns  = !ps_event;
-  wire [6:0] k_raddr  = sw_owns ? sw_cnt : event_code[6:0];
+  wire       sw_owns  = !ps_event && !aux_take;
+  wire [6:0] k_raddr  = sw_owns ? sw_cnt : (ps_event ? event_code[6:0] : aux_code);
   wire       sw_clear = sw_rd && (key_q[7:1] != key_epoch) &&
                         !(wq_we && (wq_addr == sw_addr_q)) &&
                         !(ev2_kwe && (ev2_kaddr == sw_addr_q));
@@ -383,7 +595,7 @@ module pc9821_kbd #(
     if (ev2_kwe)       key_state[ev2_kaddr] <= ev2_kdata;
     else if (sw_clear) key_state[sw_addr_q] <= {key_epoch, 1'b0};
     wq_addr <= ev2_kaddr;
-    wq_down <= ev2_pressed && event_enqueue && !tap_event;
+    wq_down <= ev2_kdown;
     wq_we   <= ev2_kwe;
     sw_rd <= sw_owns;
     if (sw_owns) begin
@@ -392,12 +604,24 @@ module pc9821_kbd #(
     end
   end
 
+  assign rep_load  = ev2_valid && !ev2_lock && ev2_pressed && event_enqueue && !tap_event && !nonrep(ev2_code);
+  assign rep_count = !rep_load && (rep_pend == 2'd0) && !repeat_inhibit && !inhibit_wr;
+  always @(posedge clk) rep_timer <= rep_next[25:0];
+
+  always @(posedge clk) tx_busy <= tx_next[TXB_W-1:0];
+
+  always @(posedge clk) pace_div <= pace_next[XFER_W-1:0];
+
+  assign xfer_load = st_deliver || xfer_gap;
+  always @(posedge clk) xfer_div <= xfer_next[XFER_W-1:0];
+
   always @(posedge clk) begin
     ps2_key_prev <= ps2_key_q[1];
     rst_n_prev   <= rst_n;
     if (rst_n && !rst_n_prev) key_epoch <= key_epoch + 7'd1;
     if (!rst_n) begin
       status_reg   <= 8'd0;
+      tx_ready     <= 1'b1;
       rts          <= 1'b1;
       rx_enabled   <= 1'b0;
       tx_enabled   <= 1'b0;
@@ -407,18 +631,18 @@ module pc9821_kbd #(
       fifo_head    <= 4'd0;
       fifo_tail    <= 4'd0;
       fifo_cnt     <= 5'd0;
-      resp_shift   <= 24'd0;
+      resp_id      <= RS_FA;
+      resp_lock    <= 2'd0;
       resp_count   <= 2'd0;
       cmd_pending  <= 1'b0;
       cmd_opcode   <= 8'd0;
       lock_flags   <= 4'd0;
       repeat_inhibit <= 1'b0;
       winkeys_en   <= 1'b0;
-      xfer_div     <= '0;
-      pace_div     <= '0;
+      xfer_gap     <= 1'b1;
+      pace_ready   <= 1'b1;
       rep_key      <= 8'hFF;
       rep_pend     <= 2'd0;
-      rep_timer    <= 26'd0;
       tap_brk      <= 2'd0;
       brk_owed     <= 8'd0;
       ctrl_writes  <= 8'd0;
@@ -435,7 +659,7 @@ module pc9821_kbd #(
         if (ctrl_writes == 8'd0)      dbg_ctrl0 <= din;
         else if (ctrl_writes == 8'd1) dbg_ctrl1 <= din;
         if (ctrl_writes != 8'hFF) ctrl_writes <= ctrl_writes + 8'd1;
-        // NP2kai keyboard_o43 stores every write (io/serial.c:55-66); the mode register path is a 0x41 write while TxEN is clear (serial.c:45).
+        // NP2kai io/serial.c:45, :55-66
         if (din[6]) begin
           rts        <= 1'b1;
           rx_enabled <= 1'b0;
@@ -446,53 +670,53 @@ module pc9821_kbd #(
           tx_enabled <= din[0];
         end
 
-        // Bit 3 1-to-0 is a keyboard reset: NP2kai keyboard_o43 calls keyboard_resetsignal() (io/serial.c); the ITF writes 0x3A then 0x32 (BANK4@0x04BEA/0x04BF6, BANK4@0x04BDF/0x06709, BANK7@0x067B5).
-        // NP2kai assigns keybrd.cmd = dat after the reset.
+        // Bit 3 falling is a keyboard reset (NP2kai keyboard_o43); the ITF does it with 0x3A, 0x32
+        // (BANK4@0x04BEA/0x04BF6).
         if (kbd_reset_now) begin
-          resp_shift <= 24'd0;
           resp_count <= 2'd0;
           rx_is_resp <= 1'b0;
           fifo_head  <= 4'd0;
           fifo_tail  <= 4'd0;
           fifo_cnt   <= 5'd0;
-          // keystat_ctrlreset sets `keyctrl.reqparam = 0`: NP2kai keyboard_resetsignal().
+          // NP2kai `keyctrl.reqparam = 0`.
           cmd_pending <= 1'b0;
           cmd_opcode  <= 8'd0;
           rep_key   <= 8'hFF;
           rep_pend  <= 2'd0;
-          rep_timer <= 26'd0;
         end
         cmd_bit3 <= din[3];
       end
 
-      // 0x99 answers FA FB on the Xe10 (docs/probes/XAUTO2-XE10-KBDK.TXT:46) and in qemu hw/input/pc98-kbd.c.
+      // 0x99 answers FA FB (docs/probes/XAUTO2-XE10-KBDK.TXT:46).
       if (cs && wr && !a0 && tx_enabled) begin
         if (cmd_pending) begin
           cmd_pending <= 1'b0;
           case (cmd_opcode)
             8'h95: begin
               winkeys_en <= (din >= 8'h03);
-              resp_shift <= {16'd0, 8'hFA};
+              resp_id    <= RS_FA;
               resp_count <= 2'd1;
             end
             8'h9C: begin
               repeat_inhibit <= (din == 8'h70);
-              resp_shift <= {16'd0, 8'hFA};
+              resp_id    <= RS_FA;
               resp_count <= 2'd1;
             end
             8'h9D: begin
-              if (din == 8'h60) begin  // the Xe10 answers FA 04, high nibble 0 (docs/probes/XAUTO2-XE10-KBDK.TXT:50)
-                resp_shift <= {8'd0, {4'd0, lock_flags}, 8'hFA};
+              // CAPS and KANA only: docs/probes/KIT13-XE10-KLAMP.TXT:36 `b=FA00 s=8787` after 9D 71.
+              if (din == 8'h60) begin
+                resp_id    <= RS_LOCK;
+                resp_lock  <= lock_flags[3:2];
                 resp_count <= 2'd2;
               end else if (din[7:4] == 4'h7) begin
                 lock_flags <= din[3:0] & (LOCK_NUM | LOCK_CAPS | LOCK_KANA);
-                resp_shift <= {16'd0, 8'hFA};
+                resp_id    <= RS_FA;
                 resp_count <= 2'd1;
               end else begin
               end
             end
             default: begin
-              resp_shift <= {16'd0, 8'hFC};
+              resp_id    <= RS_FC;
               resp_count <= 2'd1;
             end
           endcase
@@ -501,60 +725,54 @@ module pc9821_kbd #(
             8'h95, 8'h9C, 8'h9D: begin
               cmd_opcode  <= din;
               cmd_pending <= 1'b1;
-              resp_shift  <= {16'd0, 8'hFA};
+              resp_id     <= RS_FA;
               resp_count  <= 2'd1;
             end
             8'h96: begin
-              // Keyboard ID: NP2kai keystat_ctrlsend answers FA A0 83 (qemu answers 0x85).
-              resp_shift <= {8'h83, 8'hA0, 8'hFA};
+              // The keyboard's ID: NP2kai FA A0 83; qemu's last byte is 85.
+              resp_id    <= RS_ID83;
               resp_count <= 2'd3;
             end
             8'h99: begin
-              resp_shift <= {8'd0, 8'hFB, 8'hFA};
+              resp_id    <= RS_FB;
               resp_count <= 2'd2;
             end
             8'h9F: begin
-              resp_shift <= {8'h80, 8'hA0, 8'hFA};
+              resp_id    <= RS_ID80;
               resp_count <= 2'd3;
             end
             default: begin
-              resp_shift <= {16'd0, 8'hFC};
+              resp_id    <= RS_FC;
               resp_count <= 2'd1;
             end
           endcase
         end
       end
 
-      // Typematic: NP2kai keystat.c keyrepeat_proc; two keyboard_send() calls give break then make.
-      // The inhibit write and a typematic event in one cycle: no new pair starts; a pair already due is sent whole (keyrepeat_proc sends break and make together).
+      // NP2kai keystat.c keyrepeat_proc: a break and a make, always both.
       if (!kbd_reset_now && rep_key != 8'hFF) begin
         if (rep_pend == 2'd0) begin
           if (!repeat_inhibit && !inhibit_wr) begin
-            if (rep_timer != 26'd0) rep_timer <= rep_timer - 26'd1;
-            else begin
-              rep_pend  <= 2'd2;
-              rep_timer <= REPEAT_INTERVAL;
-            end
+            if (rep_next[26]) rep_pend <= 2'd2;
           end
         end else if (repeat_push) begin
           rep_pend <= rep_pend - 2'd1;
         end
       end
 
-        // Lock keys send one byte per physical press: NP2kai keystat.c.
-        if (!kbd_reset_now && ev2_valid) begin
-          if (ev2_lock) begin
-            if (ev2_pressed) begin
-              if (event_enqueue) begin
-                if (ev2_code == 8'h71) lock_flags <= lock_flags ^ LOCK_CAPS;
-                else lock_flags <= lock_flags ^ LOCK_KANA;
-              end
+      // Lock keys send one byte per press (NP2kai keystat.c).
+      if (!kbd_reset_now && ev2_valid) begin
+        if (ev2_lock) begin
+          if (ev2_pressed) begin
+            if (event_enqueue) begin
+              if (ev2_code == 8'h71) lock_flags <= lock_flags ^ LOCK_CAPS;
+              else lock_flags <= lock_flags ^ LOCK_KANA;
             end
-          end else begin
+          end
+        end else begin
           if (ev2_pressed && event_enqueue && !tap_event) begin
             if (!nonrep(ev2_code)) begin
               rep_key   <= ev2_code;
-              rep_timer <= REPEAT_DELAY;
               rep_pend  <= 2'd0;
             end
           end else if (!ev2_pressed) begin
@@ -588,7 +806,7 @@ module pc9821_kbd #(
 
       if (!kbd_reset_now && normal_make && event_enqueue && !tap_event)
         brk_owed <= brk_owed + 8'd1;
-      else if (!kbd_reset_now && normal_break && event_enqueue)
+      else if (normal_break && (kbd_reset_now || event_enqueue))
         brk_owed <= brk_owed - 8'd1;
 
       if (!kbd_reset_now && ev2_valid)                               dbg_events    <= dbg_events + 8'd1;
@@ -596,16 +814,14 @@ module pc9821_kbd #(
       if (cs && rd && !a0)                         dbg_rd_data   <= dbg_rd_data + 8'd1;
       if (cs && wr && a0)                          dbg_wr_ctrl   <= dbg_wr_ctrl + 8'd1;
 
-      // Control responses outrank key traffic: NP2kai.
       if (!kbd_reset_now && st_resp_clear) begin
         rx_latch   <= 8'hFF;
         rx_is_resp <= 1'b0;
       end else if (!kbd_reset_now && deliver_resp) begin
-        dbg_last_del <= resp_shift[7:0];
-        rx_latch   <= resp_shift[7:0];
+        dbg_last_del <= resp_byte;
+        rx_latch   <= resp_byte;
         rx_is_resp <= 1'b1;
         if (!resp_load) begin
-          resp_shift <= {8'd0, resp_shift[23:8]};
           resp_count <= resp_count - 2'd1;
         end
       end else if (!kbd_reset_now && deliver_key) begin
@@ -623,23 +839,32 @@ module pc9821_kbd #(
                      | (st_overrun ? KST_OVERRUN : 8'h00)
                      | (st_deliver ? KST_RXRDY : 8'h00));
 
-      xfer_div <= st_deliver ? XFER_ONE :
-                  (xfer_div == XFER_LAST) ? '0 : xfer_div + XFER_ONE;
+      xfer_gap <= (XFER_TICK_CYCLES < 26'd2) ? !st_deliver : xfer_next[XFER_W];
 
-      // Presentation pace: NP2kai io/serial.c keyboard_callback moves one byte per xferclock tick (realclock / 1920).
-      pace_div <= kbd_reset_now ? '0 :
-                  deliver_key    ? XFER_LAST :
-                  (pace_div != '0) ? pace_div - XFER_ONE : '0;
+      if (cs && wr && a0 && din[6]) tx_ready <= 1'b1;
+      else if (tx_load)             tx_ready <= (TX_BUSY_CYCLES == 16'd0);
+      else if (tx_next[TXB_W])      tx_ready <= 1'b1;
+
+      if (kbd_reset_now)          pace_ready <= 1'b1;
+      else if (deliver_key)       pace_ready <= (XFER_TICK_CYCLES < 26'd2);
+      else if (pace_next[XFER_W]) pace_ready <= 1'b1;
     end
   end
 
-  // IRQ1 holds with RXRDY (qemu pc98-kbd.c:470) and is re-poked once per transfer tick: NP2kai io/serial.c keyboard_callback pic_setirq(1); a 0x41 read clears it (keyboard_i41).
-  assign irq = status_reg[1] && !st_read && (xfer_div != '0);
-  assign dout     = a0 ? (status_reg | 8'h85) : rx_latch;
+  // IRQ1 holds with RXRDY (qemu pc98-kbd.c:470) and pulses again each tick (NP2kai keyboard_callback).
+  assign irq = status_reg[1] && !st_read && !xfer_gap;
+  assign dout     = a0 ? (status_reg | {5'b10000, tx_ready, 1'b0, tx_ready}) : rx_latch;
   assign dbg_rts  = rts;
   assign dbg_rx_en = rx_enabled;
-  // LEDs: NP2kai reloadled().
-  assign led_status = {lock_flags[3], lock_flags[0], lock_flags[2]};
+  // NP2kai reloadled(); Num Lock LED also indicates active Shift / embedded numpad layer.
+  assign led_status = {lock_flags[3], (lock_flags[0] | layer_active), lock_flags[2]};
+
+`ifdef VERILATOR
+  always @(posedge clk) begin
+    if (rst_n && ps_event && aux_take)
+      $error("pc9821_kbd: ps_event and aux_take coincided in the same cycle");
+  end
+`endif
 
 endmodule
 

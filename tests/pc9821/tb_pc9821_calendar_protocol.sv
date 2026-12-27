@@ -5,7 +5,7 @@
 module tb_pc9821_calendar_protocol;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
 
   reg  [55:0] rtc_bcd = 56'h05_26_09_12_12_34_56;
@@ -18,7 +18,7 @@ module tb_pc9821_calendar_protocol;
   integer     errors = 0;
 
   // ==== DUT ====
-  pc9821_calendar dut (
+  pc9821_calendar #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk(clk), .rst_n(rst_n),
       .rtc_bcd(rtc_bcd), .rtc_load(rtc_load),
       .cmd_we(cmd_we), .cmd_din(cmd_din),

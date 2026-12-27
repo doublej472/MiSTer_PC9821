@@ -38,7 +38,7 @@ module tb_pc9821_throttle;
 
   // ==== DUT ====
   pc9821_system #(
-      .SYS_FREQ(SYS_HZ), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
+      .SYS_CLOCK_HZ(SYS_HZ), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .CDROM_EN(1'b1), .CDROM_AUDIO_EN(1'b1)
   ) dut (
       .clk_sys(clk_sys), .reset(reset), .hps_apply_reset(1'b0), .rtc(rtc), .rtc_upd(1'b0),
@@ -51,7 +51,7 @@ module tb_pc9821_throttle;
       .ioctl_download(ioctl_download), .ioctl_index(ioctl_index),
       .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr),
       .ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait),
-      .ps2_key(11'd0), .ram_size(ram_size), .bios_set(4'd0), .ram_size_max(ram_size_max),
+      .ps2_key(11'd0), .ram_size(ram_size), .ram_size_max(ram_size_max),
       .cpu_speed_sel(cpu_speed_sel),
       .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0), .trace_trig(),
       .debug_post_code(debug_post_code), .debug_post_write(debug_post_write),

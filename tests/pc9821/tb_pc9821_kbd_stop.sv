@@ -9,7 +9,7 @@
 module tb_pc9821_kbd_stop;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -19,7 +19,7 @@ module tb_pc9821_kbd_stop;
 
   // ==== DUT ====
   pc9821_kbd #(
-      .XFER_TICK_CYCLES(26'd8),
+      .SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'd8),
       .REPEAT_DELAY(26'd30),
       .REPEAT_INTERVAL(26'd20)
   ) dut (

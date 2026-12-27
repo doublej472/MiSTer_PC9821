@@ -68,6 +68,7 @@ module cache_unit
     output logic icache_req_complete,
     output logic [127:0] icache_rdata,
     output logic icache_resp_uncached,  // the completing line was not installed
+    output logic icache_resp_no_alloc,  // ... and its window is NO_ALLOC
 
     // Bus interface unit: request routing and D-cache CPU response
     input  logic x87_req_selected,
@@ -164,13 +165,17 @@ initial begin
                NO_ALLOC_BOUND, 33'd1 << `Z486_L1_PHYS_ADDR_BITS, `Z486_L1_PHYS_ADDR_BITS);
     if (VGA_BASE[11:0] !== 12'h000 || VGA_TOP[11:0] !== 12'hfff)
         $fatal(1, "z486 VGA window %h-%h is not page-aligned", VGA_BASE, VGA_TOP);
+    if (DEVWIN_ENABLE && (DEVWIN_BASE[11:0] !== 12'h000 || DEVWIN_TOP[11:0] !== 12'hfff))
+        $fatal(1, "z486 device window %h-%h is not page-aligned", DEVWIN_BASE, DEVWIN_TOP);
+    if (DEVWIN1_ENABLE && (DEVWIN1_BASE[11:0] !== 12'h000 || DEVWIN1_TOP[11:0] !== 12'hfff))
+        $fatal(1, "z486 device window 1 %h-%h is not page-aligned", DEVWIN1_BASE, DEVWIN1_TOP);
 end
 // synthesis translate_on
 
 // Memory-map classification. Without template windows every class is
 // CACHEABLE and the routing below is upstream's VGA-only verdict.
-localparam bit TEMPLATE = VGA_ENABLE | APERTURE_ENABLE | ALIAS_ENABLE |
-                          WIN0_ENABLE | NO_ALLOC_ENABLE;
+localparam bit TEMPLATE = VGA_ENABLE | APERTURE_ENABLE | DEVWIN_ENABLE | DEVWIN1_ENABLE |
+                          ALIAS_ENABLE | WIN0_ENABLE | NO_ALLOC_ENABLE;
 
 wire [31:0] no_alloc_bound_eff = (RAM_BOUND_ENABLE && (ram_cache_top < NO_ALLOC_BOUND))
                                ? ram_cache_top : NO_ALLOC_BOUND;
@@ -180,6 +185,8 @@ function automatic logic [1:0] map_class(input logic [31:0] raw, input logic [31
     map_class = z486_classify_phys(raw, post, VGA_PRE_WRAP ? raw : post,
         VGA_ENABLE, VGA_CLASS, VGA_BASE, VGA_TOP,
         APERTURE_ENABLE, APERTURE_CLASS, APERTURE_BASE, APERTURE_TOP,
+        DEVWIN_ENABLE, DEVWIN_CLASS, DEVWIN_BASE, DEVWIN_TOP,
+        DEVWIN1_ENABLE, DEVWIN1_BASE, DEVWIN1_TOP,
         ALIAS_ENABLE, ALIAS_CLASS,
         ALIAS0_BASE, ALIAS0_TOP, ALIAS1_BASE, ALIAS1_TOP, ALIAS2_BASE, ALIAS2_TOP,
         WIN0_ENABLE && win0_on, WIN0_CLASS, WIN0_BASE, WIN0_TOP,
@@ -542,6 +549,7 @@ l1_icache #(
     .cpu_ready(icache_cpu_ready),
     .cpu_resp_valid(icache_cpu_resp_valid),
     .cpu_resp_uncached(icache_resp_uncached),
+    .cpu_resp_no_alloc(icache_resp_no_alloc),
     .mem_addr(icache_mem_addr),
     .mem_dout(din),
     .mem_line_dout(line_din),

@@ -3,13 +3,15 @@
 which model the machine (or the core) follows.
 
     xe10z_decode.py CAPTURE [CAPTURE2]     one capture, or two side by side (core, machine)
+    xe10z_decode.py --compare CORE MACHINE the rows where the two differ; exit 1 if any
     xe10z_decode.py --selftest             the classifiers on captures planted from each model
 
-THE MODELS each section is judged against (what they are, not which is right). "The core" below
-is the STEP-Z0 core, the build that took docs/probes/core/XE10Z-CORE-rs-8b71a248-s6.TXT; the
-machine's capture (docs/probes/XE10Z-XE10.TXT) then moved the core on D29, SDIP, NMX, MPU and
-CAL to the machine's model (PACKED, STORED, ABORT, 4-phase, the chip's fold), so a capture of
-the current core reads "DIFFERS" from the step-Z0 model on those rows:
+--compare exits 1 on any difference beyond what two runs of one machine may show: the SDIP stores' as-found
+and put-back values, the NMX capacity and ID, the length of one MPU clock, and the calendar's live time.
+
+THE MODELS each section is judged against (what they are, not which is right). "The step-Z0 core" took
+docs/probes/core/XE10Z-CORE-rs-8b71a248-s6.TXT; the core has since moved to the machine's model
+(docs/probes/XE10Z-XE10.TXT).
   SAL   per row (one form, operand and FLAGS image): SAME-AS-SHL when /6's result and its
         OF/SF/ZF/PF/CF equal /4's (AF is undefined for a shift and masked; OF is compared only for a
         count of 1, the count it is defined for, and FLAGS for a count of 0 must be unchanged),
@@ -25,13 +27,13 @@ the current core reads "DIFFERS" from the step-Z0 model on those rows:
               the core since, pc9821_dmac.sv bound_rd). The final read follows the restore: a
               binary that writes back the as-found bounds reads the as-found byte there; the
               earlier binary wrote 00/01/06/07 and reads 50.
-  SDIP  per round trip: STORED (got == wrote), WITHHELD (got == was), OTHER. The core withholds
-        bit 1 of 0x841E in BOTH banks (the step-Z0 core's sdip_data_mask); NP2kai is
+  SDIP  per round trip: STORED (got == wrote), WITHHELD (got == was), OTHER. The step-Z0 core
+        withheld bit 1 of 0x841E in both banks; NP2kai is
         bankless and withholds bits 1:0 of 0x841E (io/dipsw.c `set = value & 0xfc;`); qemu-pc98
         stores every bit of both banks (pc98-sys.c pc98_sdip_write).
   NMX   ABORT (ERR, error ABRT: a device without the Host Protected Area feature, word 82 bit
         10 = 0, per the ATA spec), COUNT (the address read is the capacity: NP2kai ideio.c
-        `drv->sn = sxsi->totals & 0xff;`, the core), MAXLBA (capacity - 1: the ATA spec's maximum
+        `drv->sn = sxsi->totals & 0xff;`, the step-Z0 core), MAXLBA (capacity - 1: the ATA spec's maximum
         address, qemu ide_set_sector(s, s->nb_sectors - 1)). A row sent with LBA=0 (dh bit 6
         clear) answers in CHS (cylinder CL/CH, head DH[3:0], sector SN, per the ATA spec): it is
         printed as C/H/S with no address verdict.
@@ -39,14 +41,13 @@ the current core reads "DIFFERS" from the step-Z0 model on those rows:
         NMX F8 2, MPU 8, CAL 14); a line that starts like a row but does not parse is UNPARSED.
   MPU   the FD interval sequence per E7 data byte v = 4q + f, in internal clocks (the v=04 row's
         median interval is one clock): NP2kai cbus/mpu98ii.c hclk_step1 {0000, 1000, 1010,
-        1110} indexed by a counter that wraps at 4 (`hclk_cnt & 3`), mean q + f/4; the core
-        (pc9821_mpu.sv, a 3-bit hclk_phase) extras in phases 0..f-1 of an EIGHT-phase cycle, mean
+        1110} indexed by a counter that wraps at 4 (`hclk_cnt & 3`), mean q + f/4 (the machine
+        too); the step-Z0 core extras in phases 0..f-1 of an EIGHT-phase cycle, mean
         q + f/8, phase reset at the E7 write.
   CAL   per pattern: LOADED (the read at once equals the pattern), REFUSED (equals the BASE set
-        just before it, seconds 00/01), OTHER (the chip normalised it). The core refuses a set
-        whose byte compares fail (pc9821_calendar.sv CMD_TIMESET: sec/min <= 0x59, hour <= 0x23,
-        day 0x01..0x31, month nibble 1..C); NP2kai's TIMESET does nothing (io/upd4990.c
-        `case 0x02: uPD4990.regsft = 0;`); the uPD4990A datasheet describes a plain load.
+        just before it, seconds 00/01), OTHER (the chip normalised it, as the machine does). The
+        step-Z0 core refused a set with an invalid BCD byte; NP2kai's TIMESET does nothing
+        (io/upd4990.c `case 0x02: uPD4990.regsft = 0;`); the uPD4990A datasheet describes a plain load.
 """
 from __future__ import annotations
 
@@ -266,11 +267,9 @@ def sdip_verdicts(rows):
         was, wrote, got, back = (int(r[k], 16) for k in ("was", "wrote", "got", "back"))
         mask = was ^ wrote
         cls = "STORED" if got == wrote else "WITHHELD" if got == was else "OTHER"
-        key = (r["bank"], r["port"], mask)
-        core = SDIP_CORE.get(key, "?")
-        out.append("bank %s %s bit %02X: %-8s (core %s%s)%s" % (
-            "A" if r["bank"] == "80" else "B", r["port"], mask, cls, core,
-            "" if core == cls else ", DIFFERS", "" if back == was else "  RESTORE FAILED back=%02X" % back))
+        out.append("bank %s %s bit %02X: %-8s%s" % (
+            "A" if r["bank"] == "80" else "B", r["port"], mask, cls,
+            "" if back == was else "  RESTORE FAILED back=%02X" % back))
     return out
 
 
@@ -295,7 +294,7 @@ def nmx_verdicts(cap):
                 r["dh"], r["st"], ch << 8 | cl, dh & 0x0F, sn))
             continue
         lba = ((dh & 0x0F) << 24) | (ch << 16) | (cl << 8) | sn
-        v = "COUNT (NP2kai, the core)" if lba == cap_n else "MAXLBA (ATA spec, qemu)" if lba == cap_n - 1 else "OTHER"
+        v = "COUNT (NP2kai, the step-Z0 core)" if lba == cap_n else "MAXLBA (ATA spec, qemu)" if lba == cap_n - 1 else "OTHER"
         out.append("F8 dh=%02X: st=%02X address %d = %s" % (r["dh"], r["st"], lba, v))
     return out
 
@@ -325,9 +324,9 @@ def mpu_verdicts(rows):
         rot_np2 = any(t == [q + STEP1[f][(i + s) & 3] for i in range(len(t))] for s in range(4))
         is_core = any(t == [q + (1 if ((i + s) & 7) < f else 0) for i in range(len(t))] for s in range(8))
         mean = sum(k) / len(k)
-        out.append("v=%02X: mean %.3f clocks (NP2kai q+f/4 = %.3f, core q+f/8 = %.3f) seq %s -> %s" % (
+        out.append("v=%02X: mean %.3f clocks (NP2kai q+f/4 = %.3f, step-Z0 q+f/8 = %.3f) seq %s -> %s" % (
             r["v"], mean, q + f / 4, q + f / 8, "".join(str(x - q) if 0 <= x - q <= 9 else "?" for x in k[:16]),
-            "NP2KAI (4-phase)" if rot_np2 and not is_core else "CORE (8-phase)" if is_core and not rot_np2
+            "NP2KAI (4-phase)" if rot_np2 and not is_core else "STEP-Z0 (8-phase)" if is_core and not rot_np2
             else "BOTH" if is_core else "OTHER"))
     return out
 
@@ -349,10 +348,9 @@ def cal_verdicts(cap):
             cls = "REFUSED"
         else:
             cls = "OTHER"
-        core = "LOADED" if core_cal_valid(p) else "REFUSED"
         tick = "counts" if r1 != r0 else "held"
-        out.append("%-26s %-7s (core %s%s); r0 %s r1 %s r2 %s (%s)" % (
-            name, cls, core, "" if cls == core else ", DIFFERS", r0.hex().upper(), r1.hex().upper(),
+        out.append("%-26s %-7s r0 %s r1 %s r2 %s (%s)" % (
+            name, cls, r0.hex().upper(), r1.hex().upper(),
             r2.hex().upper(), tick))
     if cap["cal_rs"]:
         out.append(cap["cal_rs"])
@@ -388,6 +386,56 @@ def report(cap) -> list[str]:
     lines += ["[MPU]  " + x for x in mpu_verdicts(cap["mpu"])]
     lines += ["[CAL]  " + x for x in cal_verdicts(cap)]
     return lines
+
+
+def mpu_steps(rows) -> dict:
+    """{v: the extra clock of each interval after the first}, in the capture's own clock; {} without a v=04 row."""
+    base = next((r for r in rows if r["v"] == 4 and len(r["d"]) >= 4), None)
+    if not base:
+        return {}
+    unit = statistics.median(base["d"])
+    return {r["v"]: tuple(round(x / unit) - (r["v"] >> 2 or 64) for x in r["d"][1:]) for r in rows}
+
+
+def compare(core, mach) -> list[str]:
+    """Every row where the two captures differ (the docstring lists what may)."""
+    out = ["%s: %s" % (n, x) for n, c in (("core", core), ("machine", mach)) for x in row_checks(c)
+           + ([] if c["done"] else ["no XE10Z DONE row"])]
+    out += ["%s: no section %s" % (n, x) for n, c, o in (("core", core, mach), ("machine", mach, core))
+            for x in o["begins"] if x not in c["begins"]]
+
+    def rows(sec, key, val):
+        a, b = ({key(r): val(r) for r in c} for c in sec)
+        return [(k, a.get(k), b.get(k)) for k in sorted(set(a) | set(b), key=str) if a.get(k) != b.get(k)]
+    for k, a, b in rows((core["sal"], mach["sal"]), lambda r: (r["form"], r["v"], r["i"]),
+                        lambda r: "%08X %04X %08X %04X" % (r["r6"], r["f6"], r["r4"], r["f4"])):
+        out.append("SAL %s v=%08X i=%04X: core %s, machine %s" % (*k, a, b))
+    if core["d29"] != mach["d29"]:
+        out.append("D29 reads: core %s, machine %s" % (core["d29"], mach["d29"]))
+    cls = {True: "STORED", False: "not stored"}
+    for k, a, b in rows((core["sdip"], mach["sdip"]),
+                        lambda r: (r["bank"], r["port"], int(r["was"], 16) ^ int(r["wrote"], 16)),
+                        lambda r: "%s%s" % (cls[r["got"] == r["wrote"]], "" if r["back"] == r["was"] else ", not put back")):
+        out.append("SDIP bank %s %s bit %02X: core %s, machine %s" % (*k, a, b))
+    for c in (core, mach):                  # an LBA answer as its offset from that drive's capacity
+        n = c["nmx_id"] and (int(c["nmx_id"]["w61"], 16) << 16) | int(c["nmx_id"]["w60"], 16)
+        for r in c["nmx"]:
+            _sc, sn, cl, ch, dh = r["tf"]
+            lba = (dh & 0x0F) << 24 | ch << 16 | cl << 8 | sn
+            r["addr"] = "" if r["err"] or r["tmo"] or not r["dh"] & 0x40 else " capacity%+d" % (lba - n)
+    for k, a, b in rows((core["nmx"], mach["nmx"]), lambda r: r["dh"],
+                        lambda r: "tmo=%d st=%02X err=%02X%s" % (r["tmo"], r["st"], r["err"], r["addr"])):
+        out.append("NMX F8 dh=%02X: core %s, machine %s" % (k, a, b))
+    a, b = mpu_steps(core["mpu"]), mpu_steps(mach["mpu"])
+    for v in sorted(set(a) | set(b)):
+        x, y = a.get(v), b.get(v)
+        # the phase at the first FD is free: equal up to a rotation by 0 to 3
+        if not (x and y and any(x[i:i + 24] == y[:24] for i in range(4))):
+            out.append("MPU v=%02X: core %s, machine %s" % (v, x, y))
+    for k, a, b in rows((core["cal"], mach["cal"]), lambda r: r[0].hex().upper(),
+                        lambda r: " ".join(x.hex().upper() for x in r[1:])):
+        out.append("CAL %s: core %s, machine %s" % (k, a, b))
+    return out
 
 
 def plant(model: str) -> str:
@@ -454,8 +502,8 @@ def selftest() -> int:
         ("core D29", any("CH0 (the step-Z0 core)" in x for x in c)),
         ("alt D29", any("LAST" in x for x in a)),
         ("machine D29 PACKED", "PACKED" in d29_verdict(bytes([0x00, 0x0C, 0x0C, 0x8C, 0x8E, 0x86, 0x86, 0x50]))),
-        ("core SDIP all agree", not any("DIFFERS" in x for x in c if x.startswith("[SDIP]"))),
-        ("alt SDIP bank B 841E differs", any("bank B 841E bit 02: STORED" in x and "DIFFERS" in x for x in a)),
+        ("step-Z0 SDIP bank B 841E withheld", any("bank B 841E bit 02: WITHHELD" in x for x in c)),
+        ("alt SDIP bank B 841E stored", any("bank B 841E bit 02: STORED" in x for x in a)),
         ("core NMX COUNT", sum("COUNT" in x for x in c) == 1),
         ("alt NMX MAXLBA", sum("MAXLBA" in x for x in a) == 1),
         ("NMX LBA=0 row read as CHS", all(any("CHS cylinder 850 head 15 sector 63" in x for x in z) for z in (c, a))),
@@ -468,11 +516,22 @@ def selftest() -> int:
             re.sub(r"SAL D1r16c1 v=A5A54000 i=02D7[^\r]*\r\n", "", plant("alt"), count=1))))),
         ("a torn CAL row is UNPARSED", any(x.startswith("UNPARSED: CAL set=") for x in report(parse(
             re.sub(r"(CAL set=\w{12}) r0=", r"\1 r0", plant("alt"), count=1))))),
-        ("core MPU 8-phase", sum("CORE (8-phase)" in x for x in c) == 6),
+        ("core MPU 8-phase", sum("STEP-Z0 (8-phase)" in x for x in c) == 6),
         ("alt MPU 4-phase", sum("NP2KAI (4-phase)" in x for x in a) == 6),
-        ("core CAL agrees", not any("DIFFERS" in x for x in c if x.startswith("[CAL]"))),
-        ("alt CAL differs on P1", any(x.startswith("[CAL]  P1 ") and "DIFFERS" in x for x in a)),
+        ("step-Z0 CAL refuses P1", any(x.startswith("[CAL]  P1 ") and "REFUSED" in x for x in c)),
+        ("alt CAL loads P1", any(x.startswith("[CAL]  P1 ") and "LOADED" in x for x in a)),
         ("no hang flagged", not any("HUNG" in x for x in c + a)),
+    ]
+    alt = parse(plant("alt"))
+    secs = {x.split()[0] for x in compare(parse(plant("core")), alt)}
+    checks += [
+        ("a capture equals itself", compare(alt, parse(plant("alt"))) == []),
+        ("the step-Z0 core differs in every section", secs == {"SAL", "D29", "SDIP", "NMX", "MPU", "CAL"}),
+        ("one changed row is one difference", len(compare(parse(bad_sal), alt)) == 1),
+        ("a section missing from one side", any("no section CAL" in x for x in compare(parse(
+            re.sub(r"BEGIN:CAL.*END:CAL\r\n", "", plant("alt"), flags=re.S)), alt))),
+        ("an NMX answer against an abort", any(x.startswith("NMX F8 dh=E0") for x in compare(alt, parse(
+            plant("alt").replace("err=00", "err=04").replace("st=50\r\nNMX", "st=51\r\nNMX"))))),
     ]
     for name, ok in checks:
         print("%s %s" % ("ok  " if ok else "FAIL", name))
@@ -484,6 +543,10 @@ def selftest() -> int:
 def main(argv) -> int:
     if len(argv) == 2 and argv[1] == "--selftest":
         return selftest()
+    if len(argv) == 4 and argv[1] == "--compare":
+        d = compare(*(parse(open(p, "rb").read().decode("ascii", "replace")) for p in argv[2:]))
+        print("\n".join(d + ["%d difference(s)" % len(d)]))
+        return 1 if d else 0
     if len(argv) not in (2, 3):
         print(__doc__)
         return 2

@@ -3,12 +3,12 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PIT:
-// The PIT's tick rate and zero-divisor behaviour, instantiated at the base preset's clk_sys (90 MHz) with the divider derived from the verified 2.4576 MHz input strap, so the counts here are the ones the hardware produces. The read side is pinned against the real 8253/8254 counting element too: a mode-3 read spans 0..N - the full divisor, down by 2 per source clock, QEMU hw/timer/i8254-pc98.c:100-103 `counter = count - ((2*d) % count)` - never the 0..N/2 half-count model; read-back STATUS bit 6 is the LIVE NULL COUNT (set by a control word, cleared by the count byte that COMPLETES the load, 8254 / NP2kai io/pit.c:244-254,307); and mode 0 keeps counting past terminal count, wrapping to 0xFFFF, instead of freezing at 0. A mode-3 count of 1 acts as 65536 on all three channels (MAME src/devices/machine/pit8253.cpp load_count: `if (mode == 3) newcount = 0;`, its count-of-1 behaviour `determined experimentally`; NP2kai io/pit.c setsystimerevent, setbeepevent and setrs232cevent: `cnt = pccore.multiple << 16;`), written LSB only or as two bytes, to a fresh or a running channel, while counts 2 and up keep their own halves.
+// The PIT's tick rate and zero-divisor behaviour, instantiated at the base preset's clk_sys (90 MHz) with the divider derived from the verified 2.4576 MHz input strap, so the counts here are the ones the hardware produces. The read side is pinned against the real 8253/8254 counting element too: a mode-3 read spans 0..N - the full divisor, down by 2 per source clock, QEMU hw/timer/i8254-pc98.c:100-103 `counter = count - ((2*d) % count)` - never the 0..N/2 half-count model; read-back STATUS bit 6 is the LIVE NULL COUNT (set by a control word, cleared by the count byte that COMPLETES the load, 8254 / NP2kai io/pit.c:244-254,307); and mode 0 keeps counting past terminal count, wrapping to 0xFFFF, instead of freezing at 0. A mode-3 count of 1 counts as 65536, read down by 2, while OUT goes low at the count write and stays low, written LSB only or as two bytes, as the Xe10 does on channels 0 and 2 (docs/probes/KIT14-XE10-PITY.TXT PM3C1, PM3L1; MAME pit8253.cpp and NP2kai io/pit.c toggle OUT every 32768 clocks instead), while counts 2 and up keep their own halves; a mode-2 count of 1 alternates 1 with OUT high and 0 with OUT low (PM2C1). FAIL-FIRST: OUT toggled every 32768 clocks at mode 3 and the mode-2 count stood at 1 with OUT low. In BCD (8254 data sheet: a BCD count of 0 is 10^4) a count of 0 runs as 10000, halves of 5000 (MAME pit8253.cpp counts a BCD 0 as 10000), and an odd count's high half is the longer (BCD 1001: 501 then 500).
 
 module tb_pc9821_pit;
 
   reg clk = 0;
-  always #10 clk = ~clk;
+  always #5.5556 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, wr = 0, rd = 0;
   reg  [1:0] addr = 0;
@@ -37,7 +37,8 @@ module tb_pc9821_pit;
   // The same writes into a second PIT with one source clock per two clk, for the 65536-clock periods.
   wire [7:0] f_dout;
   wire [2:0] f_out;
-  pc9821_pit #(.SYS_CLOCK_HZ(2 * 2457600)) fast (
+  pc9821_pit #(.SYS_CLOCK_HZ(2 * 2457600))  // time-scaled instance
+      fast (
       .clk(clk),
       .rst_n(rst_n),
       .cs(cs),
@@ -154,13 +155,19 @@ module tb_pc9821_pit;
     end
   endtask
 
-  task f_rewrite(input string name, input [5:0] ctl, input integer gap);
+  // Two full 65536-clock periods with no OUT edge and OUT low.
+  task f_held_low(input string name, input [5:0] ctl);
     begin
       f_control(ctl);
-      f_count(ctl, 16'h0006);
-      f_wait(gap);
       f_count(ctl, 16'h0001);
-      f_halves(name, 32768, 32768);
+      f_wait(2 * 65536 + 8);
+      for (c = 0; c < 3; c = c + 1) begin
+        if (f_edges[c] != 0 || f_out[c] !== 1'b0) begin
+          $display("FAIL: %s channel %0d: %0d OUT edges, OUT=%b; want none and OUT low", name, c, f_edges[c],
+                   f_out[c]);
+          errors = errors + 1;
+        end
+      end
     end
   endtask
   // ==== CHECKS ====
@@ -276,7 +283,7 @@ module tb_pc9821_pit;
     end
 
     write_pit(2'd3, 8'hC0);
-    if (dut.reload[0] !== 16'h0005 || dut.mode[0] !== 3'd3) begin
+    if (dut.reload[0] !== 16'h0002 || !dut.m3_odd[0] || dut.mode[0] !== 3'd3) begin
       $display("FAIL: read-back command disturbed channel 0");
       errors = errors + 1;
     end
@@ -393,15 +400,15 @@ module tb_pc9821_pit;
       errors = errors + 1;
     end
 
-    // A mode-3 count of 1: MAME pit8253.cpp load_count and NP2kai io/pit.c, both 65536.
-    f_fresh("count 1, LSB only", 6'h16, 16'h0001, 32768, 32768);
-    f_fresh("count 1, two bytes", 6'h36, 16'h0001, 32768, 32768);
-    f_fresh("count 1, two bytes, mode 7", 6'h3E, 16'h0001, 32768, 32768);
-    f_rewrite("count 1 over a running 6, two bytes", 6'h36, 20);
-    f_rewrite("count 1 over a running 6, LSB only", 6'h16, 23);
-    // BCD: the references agree only that 1 acts as 0 (MAME 10000 clocks, NP2kai 65536).
-    f_fresh("BCD count 0", 6'h37, 16'h0000, 32768, 32768);
-    f_fresh("BCD count 1", 6'h37, 16'h0001, 32768, 32768);
+    // A mode-3 count of 1 takes OUT low and holds it there on channels 0 and 2, two bytes or LSB only:
+    // docs/probes/KIT14-XE10-PITY.TXT:28 `X PITY PM3C1_0 sc=F6 sl=F6 sm=36 cnt=FFEC,FFDA,FFCA`
+    // docs/probes/KIT14-XE10-PITY.TXT:30 `X PITY PM3L1_0 sc=D6 sl=16 sm=EE`
+    f_held_low("count 1, LSB only", 6'h16);
+    f_held_low("count 1, two bytes", 6'h36);
+    f_held_low("count 1, two bytes, mode 7", 6'h3E);
+    // BCD counts down from 9999 (8254 data sheet): docs/probes/KIT13-XE10-PITX.TXT:34 `X PITX PBCD cnt=0989,0979`
+    f_fresh("BCD count 0", 6'h37, 16'h0000, 5000, 5000);
+    f_fresh("BCD count 1001", 6'h37, 16'h1001, 501, 500);
 
     // Its read-back runs 65536 down by 2: even in both halves (QEMU hw/timer/i8254-pc98.c:100-103).
     f_control(6'h36);
@@ -436,6 +443,39 @@ module tb_pc9821_pit;
         $display("FAIL: mode-2 count 1 then mode 3 channel %0d: %0d OUT edges in 30000 clocks", c, f_edges[c]);
         errors = errors + 1;
       end
+    end
+
+    // Mode 2 with a count of 1: the count reads 1 with OUT high and 0 with OUT low, a period of two clocks:
+    // docs/probes/KIT14-XE10-PITY.TXT:32 `X PITY PM2C1_0 n00=120 n01=2 n10=3 n11=131 nx=0`
+    f_control(6'h34);
+    f_count(6'h34, 16'h0001);
+    f_wait(64);
+    for (c = 0; c < 3; c = c + 1) begin
+      if (f_edges[c] < 60 || f_width[c][1] != 1 || f_width[c][2] != 1 || f_width[c][3] != 1) begin
+        $display("FAIL: mode-2 count 1 channel %0d: %0d OUT edges in 64 clocks, widths %0d,%0d,%0d; want one per clock",
+                 c, f_edges[c], f_width[c][1], f_width[c][2], f_width[c][3]);
+        errors = errors + 1;
+      end
+    end
+    v1 = 0;
+    v2 = 0;
+    for (k = 0; k < 64; k = k + 1) begin
+      write_pit(2'd3, 8'hC2);
+      read_pit(2'd0, st);
+      read_pit(2'd0, lo);
+      read_pit(2'd0, hi);
+      if ({hi, lo} == 16'd1 && st[7]) v1 = v1 + 1;
+      else if ({hi, lo} == 16'd0 && !st[7]) v2 = v2 + 1;
+      else begin
+        $display("FAIL: mode-2 count 1 read-back pair %0d: status %02x count %04x; want B4:0001 or 34:0000", k, st,
+                 {hi, lo});
+        errors = errors + 1;
+      end
+      repeat (k % 7) @(posedge clk);
+    end
+    if (v1 == 0 || v2 == 0) begin
+      $display("FAIL: mode-2 count 1 read-back: %0d pairs at 1, %0d at 0; want both", v1, v2);
+      errors = errors + 1;
     end
 
     f_fresh("count 2", 6'h36, 16'h0002, 1, 1);

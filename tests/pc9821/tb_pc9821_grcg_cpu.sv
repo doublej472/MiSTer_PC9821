@@ -61,7 +61,7 @@ module tb_pc9821_grcg_cpu;
       .ide_ram_gate(1'b1),
       .bios_ram_gate(1'b0), .win0_sel(8'h08), .win0_sel_moved(1'b0),
       .ems_state(2'd0), .ems_page_base(32'd0),
-      .pack_base(PACK_BASE), .guest_ram_bytes(PACK_BASE),
+      .pack_base(PACK_BASE), .guest_ram_bytes(32'h0200_0000),
       .peg_window(1'b0), .peg_base(32'd0),
       .gvram_window(gvram_window), .gvram_win_plane(gvram_win_plane),
       .gvram_win_offset(gvram_win_offset),
@@ -107,7 +107,7 @@ module tb_pc9821_grcg_cpu;
       .scan_line_base(15'd0), .line_rd_addr(7'd0), .line_rd_sel(1'b0),
       .line_data(), .line_sel(), .line_ready());
 
-  // iobus port_addr: pc9821_iobus.sv:428 `wire [15:0] port_addr = {base_addr[15:2], lane};`.
+  // iobus port_addr: pc9821_iobus.sv:377 `wire [15:0] port_addr = {base_addr[15:2], lane};`.
   reg  [1:0] io_lane;
   always_comb begin
     if      (z_be[0]) io_lane = 2'd0;

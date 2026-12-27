@@ -1,7 +1,7 @@
 `default_nettype none
 
-// pc9821_static_stage: DEPTH free-running registers on an input that is static at its consumer;
-// in simulation, d must have held for the DEPTH cycles before each chk_en strobe.
+// DEPTH free-running registers on an input that is static at its consumer. In simulation, d must have held for the
+// DEPTH cycles before each chk_en strobe.
 module pc9821_static_stage #(
     parameter integer W     = 1,
     parameter integer DEPTH = 1
@@ -11,7 +11,7 @@ module pc9821_static_stage #(
     output wire [W-1:0] q,
     /* verilator lint_off UNUSEDSIGNAL */
     input  wire         chk_en
-    /* verilator lint_on UNUSEDSIGNAL */
+  /* verilator lint_on UNUSEDSIGNAL */
 );
 
   wire [W-1:0] tap [0:DEPTH];

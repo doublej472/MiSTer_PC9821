@@ -1,29 +1,24 @@
 # Branches kept for a look.
 
-- Status: **DECISION (OWNER)**
+- Status: **WORK**
 - Theme: reverification
 
-Development branches that hold work neither merged nor tracked elsewhere (`docs/dev/lanes.md`, "Clean up
-old lanes regularly"). All are far behind and would conflict in `pc9821_system.sv`,
-`pc9821_iobus.sv` and the todo and trade files.
+**Settled, row by row; no owner decision is left.** `lane/egc-maskstep`: refused, recorded as a refused trade
+row and the branch deleted: over six seeds it frees no ALMs in the whole design and puts one seed below the
+`pll_hdmi` floor. `lane/disk-mech`: T117, the seek time matched to the Xe10 erring faster, is taken after
+this release, under a device-timing option to be added (`todo/owner-decisions/trade-rows-raised.md`), and the
+branch is a starting point for `todo/storage/disk-mechanics.md`. `lane/exittrim`: deleted, since its
+reason is refuted.
+
+Development branches with work that is neither merged nor tracked elsewhere (`docs/dev/lanes.md`, "Clean up
+old lanes regularly"). All are far behind and would conflict in `pc9821_system.sv`, `pc9821_iobus.sv` and the
+trade file.
 
 | branch | what it holds | proposal |
 |---|---|---|
-| `lane/th05-audio` | pcm86/opna state machines that never wait forever on a lost event; iobus lanes one step ahead with registered chip selects; a registered YM2608 clock enable (a LOCAL PATCH in `src/opna/`) | a todo item |
-| `lane/timing-hygiene` | th05-audio's commits plus registered mount/eject, the HDI capacity behind two register stages, an `img_size` false path, a `jt12_div` enable patch | the non-reverted five, with th05-audio |
-| `lane/sdram-perf` | SDRAM options, off (WRITE_CHAIN, REFRESH_TRIM, REFRESH_PAIR, PREACT_BANK, SDRAM_STATS), and fixes (DQM high through power-up, registered resp_valid strobes, an ADQM=0 gather with no byte enabled closes its row) | the fixes as a todo item, the options as trade rows |
-| `lane/tv480i-revive` | interlaced TV output (VIDEO_TVI_EN, OSD "TV interlaced") | a trade row, or drop |
-| `lane/egc-maskstep` | the two EGC produce steps share one `mask_step`, proved value-identical | a trade row |
-| `lane/grcg-timing` | compile-time `--vram-machine-timing` / `--grcg-rmw-ns`, a diagnostic; overlaps trade T28 | a todo item, or drop |
-| `lane/hdmi-native` | a patch of `sys/sys_top.v` plus `sys/vga_dbl.v`; breaks the frozen-`sys/` rule | upstream in Template_MiSTer, or drop |
+| `lane/egc-maskstep` | the two EGC produce steps share one `mask_step`, proved value-identical (`egc_mask_step`). Seeds 2-7: EGC about 58 ALMs fewer, total ALMs flat, `pll_hdmi` one seed of six below the -0.35 ns floor (base: none) | a trade row |
 | `lane/disk-mech` | the floppy mechanism model (deferred for its area) | stays as its record |
-| `lane/z486-6stage-tlb8x4` | the 8x4 PLRU TLB on the six-stage core, an evaluation | a trade row, or drop |
-| `lane/z486-revendor` | an M10K-saving re-vendor of an earlier CPU (trade T96) | drop: the CPU it patches is replaced |
 | `lane/exittrim` | the SDRAM write exit trim held off; `docs/probes/GALF-SPEED.md`, "Build changes move the window", refutes its reason | drop |
-| `lane/plat-dsp-cones` | registered ATAPI MSF products (superseded, trade T95) and HDI geometry products | drop after one look at the HDI half |
-| `lane/cdda-msf` | the first MSF walk, superseded by the merged one (trade T95) | drop |
+| `lane/z486-readports` | the fork's scratch `readports` branch vendored (cadf5a1, 9f4ccf397): the MMU request takes its segment from its requester, and the string-store reuse reads ES's base. Seeds 2-13 against base (seed 11 of the change did not finish; `rp-base-20261221-192836`, `rp-base2-20261221-210014`, `rp-change-20261221-192858`, `rp-change2-20261221-210038`): `clk_sys` unchanged, too little area freed to be worth merging | not merged; drop with the fork branch |
 
-The branches `lane/contracts-all` and `lane/sim-snapshot` are tracked by
-`todo/tooling/interface-range-contracts.md` and `todo/tooling/system-tier-snapshots.md`.
-
-**Done when:** each branch above is merged, tracked by a named todo item or trade row, or deleted.
+**Done when:** each branch is merged, tracked by a named todo item or trade row, or deleted.

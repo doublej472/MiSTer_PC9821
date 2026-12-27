@@ -4,7 +4,6 @@
 // TB_PC9821_XPORT_CFG: the Xe10 chipset configuration ports answer as the machine's XPORT captures read them: 0x0411 reads back the index written and 0x0413 at index 00 reads 13, 53, 93, D3 on successive reads and then the same again (docs/probes/XPORT-XE10-XPMB.TXT `X XPMB I00 v=13,53,93,D3,13,53,93,D3`), and any 0x0411 write restarts that sequence, the same index rewritten included (docs/probes/XUNI-XE10-XPMBPH.TXT: every K<k>A<t> and K<k>S<t> row `post=13,53,93,D3`; FAIL-FIRST: the core continued where it stopped), each XPMB index row reads its captured pair with the index read back, the sweep of indexes 01-FF reads XPORT-XE10-XPMBS.TXT S01-SF0 byte for byte and its POST row after it; 0x0B00 is a word index that reads back the word written, and 0x0B02 reads the XPCB rows, XPORT-XE10-XPCBS.TXT S00-SF0 (0000/005C/00A0 = FC, 0069 = FD, 00F1 = BF) and its POST row; 0x0411 and 0x0B00 read 63 and 0069 as found (the AF rows); 0x045F reads 6F four times (XPORT-XE10-XP45F.TXT) and 0x063E FE (XPORT-XE10-XP63E.TXT); 0x00F0 reads 89 before and after 0x00F1 writes with an HDD on unit 0 and a unit-2 device (XPORT-XE10-XPIDE.TXT COLD, FF, FF4, FFEND). FAIL-FIRST: before the model the core did not decode 0x0411/0x0413, 0x0B00-0x0B02 or 0x045F and read FF at each.
 
 module tb_pc9821_xport_cfg;
-  reg [3:0]  bios_set = 4'd0;      // OSD BIOS set: 0 = PC-9821Xe10 (the default strap)
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -17,7 +16,7 @@ module tb_pc9821_xport_cfg;
   wire [1:0]  beep_vol;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
 
   reg reset = 1;
   reg triple_fault_reset = 0;
@@ -84,6 +83,11 @@ module tb_pc9821_xport_cfg;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -114,7 +118,7 @@ module tb_pc9821_xport_cfg;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
   // The XPIDE capture's machine: an IDE HDD on unit 0 (bit 5 clear) and a unit-2 device (bit 6
   // clear), which the shipped CD-ROM build gives (pc9821_system `ide_unit2_present ... : CDROM_EN`).
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b1), .ide_unit2_present(1'b1),.*);
 
 

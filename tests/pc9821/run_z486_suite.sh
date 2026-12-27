@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 SUITE=src/z486/tests
 LOG=${Z486_SUITE_LOG:-.build/z486-suite/protected_mode.log}
 mkdir -p "$(dirname "$LOG")"
-MIN_TESTS=${Z486_SUITE_MIN:-368}
+MIN_TESTS=${Z486_SUITE_MIN:-375}
 
 command -v nasm >/dev/null || {
   echo "nasm is not installed: z486's suite assembles its own test programs" >&2
@@ -35,7 +35,7 @@ sed -e 's/\x1b\[[0-9;]*m//g' "$LOG" > "$PLAIN"
 # lock_ltr_busy_ctl, lock_rmw, lock_rmw_forms, lock_run_ctl, lock_tss_busy, lock_tss_busy_ctl,
 # lock_tss_busy_rmw, lock_walker_ad, lock_walker_ad_ctl, lock_walker_ad_rmw and the PC-98-map
 # lock_window are not run. Nor is a program for the code that runs untranslated after MOV CR0
-# sets PG: it waits on the Xe10 capture todo/owner-decisions/cpusuite-silicon.md (row 6) names.
+# sets PG: it waits on the Xe10 capture todo/cpu/cpusuite-silicon.md (row 6) names.
 REQUIRED=(
   seg_limit_dcache_miss sreg_absent_gdt_load gp_double_fault_deliver div_cyrix_probe
   spec_fetch_cpl_leak wb_order_same_dst
@@ -97,7 +97,7 @@ echo "Z486 PROTECTED-MODE SUITE: PASS ($passed/$total, incl. ${named//,/, })"
 # that size in the fork's four modes (src/z486/tests/Makefile test-pc98-map). The bench's default is
 # not the shipped size, and the instruction cache's size is not a bench parameter (owed to the fork).
 [ "${Z486_SUITE_PROD:-1}" = 1 ] || exit 0
-PROD_DSB=$(sed -n 's/^localparam DCACHE_SET_BITS = \([0-9]*\);.*/\1/p' z486_mister.sv)
+PROD_DSB=$(sed -n 's/^  localparam DCACHE_SET_BITS = \([0-9]*\);.*/\1/p' z486_mister.sv)
 [ -n "$PROD_DSB" ] || { echo "FAIL: no DCACHE_SET_BITS localparam in z486_mister.sv" >&2; exit 1; }
 PMK=$(pwd)/tests/pc9821/z486_prod.mk
 make -C "$SUITE" -f Makefile -f "$PMK" JOBS="${JOBS:-4}" PROD_DSB="$PROD_DSB" obj_dir_prod/Vtb_protected_mode obj_dir_prod98/Vtb_protected_mode

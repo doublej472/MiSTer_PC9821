@@ -16,7 +16,7 @@
 
 module tb_pc9821_pcm_phase;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
 
   reg         reset = 1;
   reg  [15:0] io_addr = 16'hFFFF;

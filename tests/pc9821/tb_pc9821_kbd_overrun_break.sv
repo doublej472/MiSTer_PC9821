@@ -11,7 +11,7 @@
 module tb_pc9821_kbd_overrun_break;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -20,7 +20,7 @@ module tb_pc9821_kbd_overrun_break;
   reg [10:0] ps2_key = 0;
 
   // ==== DUT ====
-  pc9821_kbd #(.XFER_TICK_CYCLES(26'd8), .REPEAT_DELAY(26'd100), .REPEAT_INTERVAL(26'd40)) dut (
+  pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'd8), .REPEAT_DELAY(26'd100), .REPEAT_INTERVAL(26'd40)) dut (
       .clk(clk), .rst_n(rst_n), .cs(cs), .a0(a0), .wr(wr), .rd(rd), .din(din), .dout(dout),
       .irq(irq), .ps2_key(ps2_key)
   );

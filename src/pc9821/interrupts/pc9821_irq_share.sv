@@ -1,6 +1,6 @@
-// Two device lines on one 8259 input: the PC-9801-86 INT5 strap (IRQ12), OPNA timer and 86-PCM buffer interrupts.
-// Each event is its own request: NP2kai sound/opntimer.c fmport_a/fmport_b and sound/pcm86c.c pcm86_cb call pic_setirq.
-// Real Xe10 runs Riql then Metajo SP: docs/probes/KIT2-XE10-RUNLOG.TXT steps 06-07.
+// Puts the -86's two interrupts, OPNA timer and PCM buffer, on one 8259 input (INT5, IRQ12). Each event is its own
+// request (NP2kai sound/opntimer.c fmport_a/fmport_b, sound/pcm86c.c pcm86_cb). On the Xe10, Riql then Metajo SP run
+// so (docs/probes/KIT2-XE10-RUNLOG.TXT steps 06-07).
 `default_nettype none
 
 module pc9821_irq_share (
@@ -26,7 +26,7 @@ module pc9821_irq_share (
     end else begin
       a_q    <= irq_a;
       b_q    <= irq_b;
-      bubble <= hidden;
+      bubble <= hidden & ~bubble;
     end
   end
 

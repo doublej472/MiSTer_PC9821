@@ -1,5 +1,5 @@
-// Qualifies hps_io's shared sd_buff_wr/addr/dout by each group's own sd_ack
-// (sys/hps_io.sv:362 `sd_ack <= disk[VD:0];`), so one slot's words never reach another group. Groups: disk (hdd, fdd0, fdd1) and CD.
+// Gives each image group (disks, CD) only the buffer words of its own acknowledge
+// (sys/hps_io.sv:362 `sd_ack <= disk[VD:0];`).
 
 `default_nettype none
 
@@ -27,6 +27,13 @@ module pc9821_hps_slot_demux #(
   assign cd_buff_addr   = ZERO_DATA ? (sd_buff_addr & {13{cd_ack}})   : sd_buff_addr;
   assign disk_buff_dout = ZERO_DATA ? (sd_buff_dout & {16{disk_ack}}) : sd_buff_dout;
   assign cd_buff_dout   = ZERO_DATA ? (sd_buff_dout & {16{cd_ack}})   : sd_buff_dout;
+
+  // synthesis translate_off
+  // hps_io acknowledges one slot at a time (sys/hps_io.sv:362 `sd_ack <= disk[VD:0];`, one-hot), so the groups' acks are never both high.
+  always @(disk_ack or cd_ack)
+    if (disk_ack === 1'b1 && cd_ack === 1'b1)
+      $fatal(1, "pc9821_hps_slot_demux %m: disk_ack and cd_ack both high");
+  // synthesis translate_on
 
 endmodule
 

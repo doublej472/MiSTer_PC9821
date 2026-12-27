@@ -61,7 +61,7 @@ module tb_pc9821_calendar_reset_keep;
 
   // ==== DUT ====
   pc9821_system #(
-      .SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
+      .SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4), .ENABLE_X87(1'b0),
       .CDROM_EN(1'b1), .CDROM_AUDIO_EN(1'b0), .MPU_EN(1'b1), .SDRAM_PHASE_DYN(1'b1),
       .PERF_LOG_EN(1'b1)
   ) dut (
@@ -94,8 +94,7 @@ module tb_pc9821_calendar_reset_keep;
       .mpu_present(1'b1),
       .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0),
       .trace_trig(),
-      .ram_size(3'd0), .ram_size_max(3'd0),
-      .bios_set(4'd0)
+      .ram_size(3'd0), .ram_size_max(3'd0)
   );
 
   // ==== CHECKS ====
@@ -112,14 +111,14 @@ module tb_pc9821_calendar_reset_keep;
     begin
       @(negedge clk_sys);
       mark_cyc = cyc;
-      mark_div = dut.calendar.hz_div;
+      mark_div = dut.calendar.hz_cnt * dut.calendar.HZ_PRE_N + dut.calendar.hz_pre;
     end
   endtask
   task automatic expect_kept(input string what);
     integer d;
     begin
       @(negedge clk_sys);
-      d = dut.calendar.hz_div;
+      d = dut.calendar.hz_cnt * dut.calendar.HZ_PRE_N + dut.calendar.hz_pre;
       if (cal_time !== want_time) begin
         $display("  %0s: time %014x, want %014x", what, cal_time, want_time);
         fail({what, ": the calendar's date and time changed"});

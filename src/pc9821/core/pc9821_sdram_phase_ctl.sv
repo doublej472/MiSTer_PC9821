@@ -1,12 +1,11 @@
-// Run-time SDRAM_CLK phase shift, a measurement instrument for --dbg-sdram-phase builds only (docs/dev/sdram-margin.md).
-// PLL DPS protocol: Intel Cyclone V Device Handbook, "Dynamic Phase Shift"; one PHASEEN pulse is one VCO/8 step.
-// Ports 0x5FF0/0x5FF2 are named by neither NP2kai's nor MAME's PC-9821 port map.
+// Shifts the SDRAM_CLK phase at run time, for --dbg-sdram-phase builds only (docs/dev/sdram-margin.md). One PHASEEN
+// pulse is one VCO/8 step (Cyclone V Device Handbook, "Dynamic Phase Shift").
 
 `default_nettype none
 
 /* verilator lint_off PROCASSINIT */
 module pc9821_sdram_phase_ctl #(
-    parameter integer CLOCK_RATE_HZ = 50_000_000,
+    parameter integer SYS_CLOCK_HZ = 0,
     parameter integer WDOG_MS = 100
 ) (
     input  wire        clk,
@@ -21,7 +20,7 @@ module pc9821_sdram_phase_ctl #(
     input  wire        step_ack_async,
     input  wire        fault_async
 );
-  localparam integer TICK_DIV = (CLOCK_RATE_HZ + 999) / 1000;
+  localparam integer TICK_DIV = (SYS_CLOCK_HZ + 999) / 1000;
   localparam integer TICK_W = $clog2(TICK_DIV + 1);
   localparam integer MS_W = $clog2(WDOG_MS + 1);
 

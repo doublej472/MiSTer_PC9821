@@ -1,5 +1,5 @@
-// One HPS block engine shared by the hard disks and both floppy drives (docs/dev/trade-candidates.md T9).
-// The real machine overlaps FDC and IDE transfers: NP2kai io/fdc.c:88 and :56-58, cbus/ideio.c:306-321; qemu hw/ide/core.c:705, hw/block/fdc.c:1647. Neither reference models a shared medium adapter.
+// One HPS block engine shared by the hard disks and both floppy drives (docs/dev/trade-candidates.md T9). The real
+// machine overlaps FDC and IDE transfers (NP2kai io/fdc.c:88, cbus/ideio.c:306-321).
 
 `default_nettype none
 
@@ -16,6 +16,7 @@ module pc9821_block_share (
 
     input  wire        a_req_read,
     input  wire        a_req_write,
+    // a_req_lba and a_req_unit hold from a request until its a_req_done (checked below).
     input  wire [31:0] a_req_lba,
     input  wire        a_req_window,
     input  wire        a_req_unit,
@@ -157,12 +158,10 @@ module pc9821_block_share (
 
   wire [1:0] eng_sel   = {eng_owner, eng_slot};
   wire [1:0] owner_sel = (arb == ARB_META) ? {owner, owner_slot} : eng_sel;
-  wire [1:0] grant_sel = grant_b_now ? {1'b1, b_pend_slot} : {1'b0, a_pend_unit};
+  wire [1:0] grant_sel = grant_b_now ? {1'b1, b_pend_slot} : {1'b0, a_req_unit};
 
   reg        a_pend;
   reg        a_pend_write;
-  reg        a_pend_unit;
-  reg [31:0] a_pend_lba;
   reg        b_pend;
   reg        b_pend_write;
   reg [15:0] b_pend_lba;
@@ -175,7 +174,6 @@ module pc9821_block_share (
   reg        a_kill;
   reg        a_kill_done;
   wire       a_mnt_take  = a_req_unit  ? d_img_mounted : a_img_mounted;
-  wire       a_mnt_pend  = a_pend_unit ? d_img_mounted : a_img_mounted;
 
   reg [31:0] grant_lba;
   reg        grant_write;
@@ -218,9 +216,9 @@ module pc9821_block_share (
                         win_unit_change;
 
   assign bio_img_mounted  = md_inplace;
-  wire [31:0] md_cap_now  = owner_sel[1] ? {15'd0, (owner_sel[0] ? c_cap_d : b_cap_d)}
-                                         : ((|md_size[63:41]) ? 32'hFFFFFFFF : md_size[40:9]);
-  assign bio_img_size     = {23'd0, md_cap_now, 9'd0};
+  wire        md_cap_zero = owner_sel[1] ? (owner_sel[0] ? (c_cap_d == 17'd0) : (b_cap_d == 17'd0))
+                                         : (md_size[63:9] == 55'd0);
+  assign bio_img_size     = md_cap_zero ? 64'd0 : 64'd512;
   assign bio_img_readonly = md_readonly;
 
   wire b_mnt_grant = owner_slot ? c_img_mounted : b_img_mounted;
@@ -244,13 +242,14 @@ module pc9821_block_share (
   wire        bio_sd_wr;
   wire [15:0] bio_sd_buff_din;
 
-  // hps_io reads a write's 'h18 words from the slot it acknowledges (sys/hps_io.sv:362 `'h0X18: begin sd_ack <= disk[VD:0]; sdn_ack <= io_din[11:8]; end`),
-  // which a reset of this module does not end.
+  // hps_io reads a write's words from the slot it acknowledges
+  // (sys/hps_io.sv:362 `'h0X18: begin sd_ack <= disk[VD:0]; sdn_ack <= io_din[11:8]; end`), which a reset here does
+  // not end.
   wire fdd_rd_sel = b_sd_ack | c_sd_ack;
 
   pc9821_block_io #(.SERIAL_REQ(1), .EXT_MEDIA(1)) engine (
       .clk(clk), .rst_n(rst_n),
-      .ext_mounted(|md_capacity), .ext_readonly(md_latch_ro), .ext_capacity(md_capacity),
+      .ext_mounted(1'b1), .ext_readonly(md_latch_ro), .ext_capacity(md_capacity),
       .img_mounted(bio_img_mounted), .img_readonly(bio_img_readonly), .img_size(bio_img_size),
       /* verilator lint_off PINCONNECTEMPTY */
       .mounted(), .readonly(), .capacity(),
@@ -267,7 +266,7 @@ module pc9821_block_share (
       .busy(bio_busy), .dbg_hps_cycles(dbg_hps_cycles)
   );
 
-  // tools/equiv/block_share_blk_cnt.sv proves the ungated blk_cnt/lba samples equal the gated form under a live request.
+  // Not gated by a live request: tools/equiv/block_share_blk_cnt.sv proves no sampled value differs.
   assign a_sd_lba     = bio_sd_lba;
   assign a_sd_blk_cnt = bio_sd_blk_cnt;
   assign a_sd_rd      = (!eng_owner && !eng_slot) ? bio_sd_rd      : 1'b0;
@@ -319,8 +318,6 @@ module pc9821_block_share (
       eng_loaded   <= 1'b0;
       a_pend       <= 1'b0;
       a_pend_write <= 1'b0;
-      a_pend_lba   <= 32'd0;
-      a_pend_unit  <= 1'b0;
       win_unit     <= 1'b0;
       b_pend       <= 1'b0;
       b_pend_write <= 1'b0;
@@ -336,8 +333,6 @@ module pc9821_block_share (
       if ((a_req_read || a_req_write) && !a_pend) begin
         a_pend       <= 1'b1;
         a_pend_write <= a_req_write;
-        a_pend_lba   <= a_req_lba;
-        a_pend_unit  <= a_req_unit;
       end
       if (b_req_read && !b_pend) begin
         b_pend       <= 1'b1;
@@ -356,16 +351,16 @@ module pc9821_block_share (
       if (a_kill_now)
         a_kill <= 1'b0;
       else if ((a_req_write && !a_pend && a_mnt_take) ||
-               (a_pend && a_pend_write && a_mnt_pend) ||
+               (a_pend && a_pend_write && a_mnt_take) ||
                (!owner && grant_write && (arb == ARB_META) && a_mnt_grant))
         a_kill <= 1'b1;
 
       case (arb)
         ARB_IDLE: if (a_want || b_want) begin
           owner       <= grant_b_now;
-          owner_slot  <= grant_b_now ? b_pend_slot : a_pend_unit;
+          owner_slot  <= grant_b_now ? b_pend_slot : a_req_unit;
           last_owner  <= grant_b_now;
-          grant_lba   <= grant_b_now ? {16'd0, b_pend_lba} : a_pend_lba;
+          grant_lba   <= grant_b_now ? {16'd0, b_pend_lba} : a_req_lba;
           grant_write <= grant_b_now ? b_pend_write : a_pend_write;
           arb <= (eng_loaded && (grant_sel == eng_sel)) ? ARB_REQ : ARB_META;
         end
@@ -387,6 +382,15 @@ module pc9821_block_share (
       if (grant_b) b_pend <= 1'b0;
     end
   end
+
+`ifdef VERILATOR
+  reg [32:0] a_hold_q;
+  always @(posedge clk) begin
+    if (rst_n && a_pend && ({a_req_unit, a_req_lba} != a_hold_q))
+      $error("pc9821_block_share: a_req_lba/a_req_unit moved while a request was pending");
+    if ((a_req_read || a_req_write) && !a_pend) a_hold_q <= {a_req_unit, a_req_lba};
+  end
+`endif
 
 endmodule
 

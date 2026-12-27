@@ -15,7 +15,6 @@ module tb_pc9821_crt31k;
   reg clk = 1'b0;
   always #6.25 clk = ~clk;
 
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -90,6 +89,11 @@ module tb_pc9821_crt31k;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -128,7 +132,7 @@ module tb_pc9821_crt31k;
   wire       pixel_ce;
   wire       hs_out, vs_out, de_out, stat_vsync;
   /* verilator lint_off PINCONNECTEMPTY */
-  pc9821_dot_ce #(.SYS_FREQ(SYS_HZ)) dot_ce (.clk(clk), .reset(reset), .c31(crt31k), .ce(pixel_ce));
+  pc9821_dot_ce #(.SYS_CLOCK_HZ(SYS_HZ)) dot_ce (.clk(clk), .reset(reset), .c31(crt31k), .ce(pixel_ce));
   pc9821_crtc crtc (
       .clk_sys(clk), .rst_n_sys(!reset), .rst_n_vid(!reset), .pixel_ce(pixel_ce),
       .crt31k(crt31k), .gfx_win_on(1'b0),

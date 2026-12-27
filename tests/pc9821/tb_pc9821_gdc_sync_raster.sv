@@ -22,7 +22,7 @@ module tb_pc9821_gdc_sync_raster;
   reg [15:0] font_ld_data = 16'd0;
   reg        font_ld_we   = 1'b0;
   wire [7:0]  cg_win_dout;
-  wire  [4:0] cg_win_byte_sel = 5'd0;
+  wire  [5:0] cg_win_byte_sel = 6'd0;
   wire        cg_win_rd = 1'b0;
   wire        cg_win_we = 1'b0;
   wire  [7:0] cg_win_din = 8'h00;
@@ -52,6 +52,9 @@ module tb_pc9821_gdc_sync_raster;
   reg         vsync_irq_arm = 1'b0;
   reg         vsync_irq_seen = 1'b0;
   always @(posedge clk_sys) if (vsync_irq) vsync_irq_seen <= 1'b1;
+  reg         vsync_irq_q = 1'b0;
+  always @(posedge clk_sys) vsync_irq_q <= vsync_irq;
+  wire        vsync_irq_rise = vsync_irq & ~vsync_irq_q;
 
   // ==== DUT ====
   pc9821_gdc_text_dut dut (
@@ -209,7 +212,7 @@ module tb_pc9821_gdc_sync_raster;
   always @(posedge clk_sys) begin
     if (meas) begin
       n_cyc <= n_cyc + 1;
-      if (vsync_irq) n_irq <= n_irq + 1;
+      if (vsync_irq_rise) n_irq <= n_irq + 1;
       if (in_hs) n_hsdots <= n_hsdots + 1;
       if (in_hs && !hs_q) begin
         n_hs <= n_hs + 1;

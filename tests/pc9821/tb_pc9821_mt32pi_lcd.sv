@@ -54,7 +54,7 @@ module tb_pc9821_mt32pi_lcd;
   wire        info_req;
   wire  [3:0] info;
   /* verilator lint_off PINCONNECTEMPTY */
-  pc9821_mt32pi_link #(.CLK_SYS_HZ(SYS_HZ)) dut (
+  pc9821_mt32pi_link #(.SYS_CLOCK_HZ(SYS_HZ)) dut (
     .clk_sys(clk_sys), .clk_audio(clk_audio),
     .clk_vid(clk_vid), .vid_ce(vid_ce), .vid_vs(vs), .vid_de(de),
     .rgb_in(rgb), .rgb_out(rgb_out),

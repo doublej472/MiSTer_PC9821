@@ -21,7 +21,7 @@ module tb_pc9821_gdc_text;
   reg [7:0] tram_cpu_din = 0;
   reg tram_cpu_we = 0;
   wire [7:0] tram_cpu_dout;
-  reg  [4:0] cg_win_byte_sel = 0;
+  reg  [5:0] cg_win_byte_sel = 0;
   reg  cg_win_rd = 0;
   wire [7:0] cg_win_dout;
   reg  [7:0] cg_win_din = 0;
@@ -56,20 +56,22 @@ module tb_pc9821_gdc_text;
   wire hs_out, vs_out, de_out;
 
   reg cg_record_restore = 0;
-  reg [3:0] bios_set = 4'd0;
   wire gfx_egc_gate;
 
   integer irq_pulses = 0;
   reg [23:0] rgb_rd = 24'h0;
   reg [9:0] pulse_vline = 10'd0, irq_vline = 10'd0;
   reg       in_vsync_d = 1'b0;
+  reg       vsync_irq_q = 1'b0;
+  wire      vsync_irq_rise = vsync_irq & ~vsync_irq_q;
   always @(posedge clk_sys) begin
     in_vsync_d <= dut.u_crtc.in_vsync;
+    vsync_irq_q <= vsync_irq;
     if (dut.u_crtc.in_vsync && !in_vsync_d) pulse_vline <= dut.u_crtc.vline;
-    if (vsync_irq) irq_vline <= dut.u_crtc.vline;
+    if (vsync_irq_rise) irq_vline <= dut.u_crtc.vline;
   end
   always @(posedge clk_sys) begin
-    if (vsync_irq) irq_pulses = irq_pulses + 1;
+    if (vsync_irq_rise) irq_pulses = irq_pulses + 1;
   end
 
   assign vsync_irq_arm = io_wr && (io_addr == 8'h64);
@@ -353,6 +355,22 @@ module tb_pc9821_gdc_text;
       $display("FAIL GDC mode read %02x", io_dout);
       errors = errors + 1;
     end
+    // KAC (0x68 <- 0B) reads at bit 7, bit 5 stays clear: docs/probes/KIT14-XE10-FF1C.TXT:33 `W0B p68=98`, :35
+    // `W0A p68=18`.
+    write_io(8'h68, 8'h0B);
+    io_addr = 8'h68;
+    #1;
+    if (io_dout !== 8'h98) begin
+      $display("FAIL GDC mode read after 0B %02x, want 98", io_dout);
+      errors = errors + 1;
+    end
+    write_io(8'h68, 8'h0A);
+    io_addr = 8'h68;
+    #1;
+    if (io_dout !== 8'h18) begin
+      $display("FAIL GDC mode read after 0A %02x, want 18", io_dout);
+      errors = errors + 1;
+    end
 
     // ReC98/master.lib palette_show():
     write_io(8'h6A, 8'h01);
@@ -437,15 +455,16 @@ module tb_pc9821_gdc_text;
       errors = errors + 1;
     end
 
-    // MAME upd7220.cpp:347-358 raises VSYNC at y = vbp + al + vfp, pc9801.cpp:1895 takes IRQ2 from that
-    // edge; the pulse is `vs` = 8 lines of 440 (docs/probes/GDC.TXT 2M-sample histogram, 1.735 %). That
-    // refutes NP2kai's 40-line blank-wide status.
-    if (pulse_vline !== 10'd407 || irq_vline < 10'd407 || irq_vline > 10'd408) begin
-      $display("FAIL VSYNC phase: pulse rose on vline %0d (want 407), IRQ on vline %0d (want 407-408)",
+    // MAME upd7220.cpp:347-358 raises VSYNC at y = vbp + al + vfp; the pulse is `vs` = 8 lines of 440
+    // (docs/probes/GDC.TXT 2M-sample histogram, 1.735 %). That refutes NP2kai's 40-line blank-wide status. IRQ2
+    // rises at the pulse's end, about 100 ARTIC ticks (8 lines) after it starts:
+    // docs/probes/KIT14-XE10-VSYNC3.TXT:33 `X VSYNC3 VH d=0 pre=000000 n=010101 del=5443,5443,5443 r1=5342,5343,5344`
+    if (pulse_vline !== 10'd407 || irq_vline < 10'd415 || irq_vline > 10'd416) begin
+      $display("FAIL VSYNC phase: pulse rose on vline %0d (want 407), IRQ on vline %0d (want 415-416)",
                pulse_vline, irq_vline);
       errors = errors + 1;
     end else
-      $display("  vsync phase: pulse vline=%0d, armed IRQ vline=%0d (the sync pulse's rising edge)",
+      $display("  vsync phase: pulse vline=%0d, armed IRQ vline=%0d (the sync pulse's end)",
                pulse_vline, irq_vline);
 
     // NP2kai drives one display flag per chip from one command space: io/gdc.c:268 picks

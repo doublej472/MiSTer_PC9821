@@ -1,11 +1,11 @@
 `timescale 1ps/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_HDMI_CE: the framework's HDMI scaler sees the 640 x 400 picture once, in order, in both converted analog modes, while the analog port's stream is untouched: with clk_sys at 80 MHz, the core's dot enable (pc9821_dot_ce) driving the BIOS 24 kHz raster (848 x 440, 640 x 400 active: NP2kai bios/bios18.c gdcmastersync[1]) into pc9821_video_out, pc9821_video_cleaner and pc9821_hdmi_ce as z486_mister.sv wires them, with the real pc9821_vpll_ctl and a PLL model, and the scaler's view taken as sys/ascal.vhd takes it (R/G/B/HS/VS/DE/F1 sampled only on CE_PIXEL), in "Doubled 49kHz" the analog stream keeps 800 DE lines a frame while the scaler sees 400 lines of 640 pixels, source lines 0..399 in order, every pixel the source's own from one source frame, each on a line sys/scanlines.v leaves undarkened (its counter cleared at the falling VSYNC edge and toggled at each falling HSYNC edge); in "Interlaced 15kHz" the analog stream keeps 240 DE lines a field while the scaler sees 200 lines of 640 pixels a field, source lines 0, 2, .., 398 in the field flagged by VGA_F1 and 1, 3, .., 399 in the other (ascal weaves the flagged field onto the upper line: 400 lines), and every DE pixel it does not see is black; pc9821_aspect fed the scaler's enable and pc9821_hdmi_ce's vs_frame gives Original 640:400 in both modes; and in "Native 24kHz" the enable is the analog one unchanged; the framework's own video_freak (sys/video_freak.sv), fed that enable and pc9821_hdmi_ce's vs_frame as z486_mister.sv wires it, counts the 400 lines ascal shows in every mode: vs_frame is the analog VSYNC in Native and Doubled, and in Interlaced rises on every second VSYNC rise and never rises or falls apart from VSYNC, so Original with V-Integer, Narrower and Wider HV-Integer gives 1280x800 at 1920x1080 and 640x400 at 1280x720 in all three modes (ascal weaves two 200-line fields into 400 lines, sys/ascal.vhd:1328 `i_vsize<=2*i_vmaxmin;`, so the factor is floor(H/400) of 640x400 square dots); the doubler switched on and off at source line 200, and the guest's switch to 31 kHz 640 x 480 (800 x 525) and back at source line 200 while Doubled, give the scaler no pixel on a line sys/scanlines.v darkens, the switch frames included (its counter XORs VGA_SL at each falling HSYNC edge, sys/scanlines.v:27 `else scanline <= scanline ^ scanlines;`, and z486_mister.sv holds VGA_SL at 0 unless dbl_active), and then 400 lines a frame, or at 31 kHz 480 lines with CE_PIXEL the analog enable; and in Interlaced, 1300 DE lines with no falling VSYNC (more than the line counter holds) keep every line past the picture masked, and the next field is masked as usual. FAIL-FIRST: with CE_PIXEL the analog enable (the top level before pc9821_hdmi_ce), the scaler sees 800 lines a frame in Doubled and 240 a field in Interlaced, and Original is 640:800 / 640:480; with video_freak given the analog VSYNC (the top level before vs_frame), Interlaced V-Integer is 1600x1000 at 1920x1080 and 960x600 at 1280x720; with the copy parity toggled at every falling HSYNC edge (before it followed VGA_SL), the scaler takes 199 darkened lines in the frame where doubling is switched on and 197 in the frame back from 31 kHz.
+// TB_PC9821_HDMI_CE: the framework's HDMI scaler sees the 640 x 400 picture once, in order, in both converted analog modes, while the analog port's stream is untouched: with clk_sys at 80 MHz, the core's dot enable (pc9821_dot_ce) driving the BIOS 24 kHz raster (848 x 440, 640 x 400 active: NP2kai bios/bios18.c gdcmastersync[1]) into pc9821_video_out, pc9821_video_cleaner and pc9821_hdmi_ce as z486_mister.sv wires them, with the real pc9821_vpll_ctl and a PLL model, and the scaler's view taken as sys/ascal.vhd takes it (R/G/B/HS/VS/DE/F1 sampled only on CE_PIXEL), in "Doubled 49kHz" the analog stream keeps 800 DE lines a frame while the scaler sees 400 lines of 640 pixels, source lines 0..399 in order, every pixel the source's own from one source frame, each on a line sys/scanlines.v leaves undarkened (its counter cleared at the falling VSYNC edge and toggled at each falling HSYNC edge); in "Interlaced 15kHz" the analog stream keeps 240 DE lines a field while the scaler sees 200 lines of 640 pixels a field, and ascal, which places a field by the flag of the one before it, weaves them into source lines 0..399 in order, and every DE pixel it does not see is black; pc9821_aspect fed the scaler's enable and pc9821_hdmi_ce's vs_frame gives Original 640:400 in both modes; and in "Native 24kHz" the enable is the analog one unchanged; the framework's own video_freak (sys/video_freak.sv), fed that enable and pc9821_hdmi_ce's vs_frame as z486_mister.sv wires it, counts the 400 lines ascal shows in every mode: vs_frame is the analog VSYNC in Native and Doubled, and in Interlaced rises on every second VSYNC rise and never rises or falls apart from VSYNC, so Original with V-Integer, Narrower and Wider HV-Integer gives 1280x800 at 1920x1080 and 640x400 at 1280x720 in all three modes (ascal weaves two 200-line fields into 400 lines, sys/ascal.vhd:1328 `i_vsize<=2*i_vmaxmin;`, so the factor is floor(H/400) of 640x400 square dots); the doubler switched on and off at source line 200, and the guest's switch to 31 kHz 640 x 480 (800 x 525) and back at source line 200 while Doubled, give the scaler no pixel on a line sys/scanlines.v darkens, the switch frames included (its counter XORs VGA_SL at each falling HSYNC edge, sys/scanlines.v:27 `else scanline <= scanline ^ scanlines;`, and z486_mister.sv holds VGA_SL at 0 unless dbl_active), and then 400 lines a frame, or at 31 kHz 480 lines with CE_PIXEL the analog enable; and in Interlaced, 1300 DE lines with no falling VSYNC (more than the line counter holds) keep every line past the picture masked, and the next field is masked as usual. FAIL-FIRST: with CE_PIXEL the analog enable (the top level before pc9821_hdmi_ce), the scaler sees 800 lines a frame in Doubled and 240 a field in Interlaced, and Original is 640:800 / 640:480; with video_freak given the analog VSYNC (the top level before vs_frame), Interlaced V-Integer is 1600x1000 at 1920x1080 and 960x600 at 1280x720; with the copy parity toggled at every falling HSYNC edge (before it followed VGA_SL), the scaler takes 199 darkened lines in the frame where doubling is switched on and 197 in the frame back from 31 kHz; with VGA_F1 high in the field of the even lines, every pair of scaler lines is swapped. In "Progressive 15kHz" the scaler sees 200 lines of 640 pixels a frame, source lines 0, 2, .., 398, with no field flag, and the Original shape and the integer sizes are those of the other modes.
 //
 // THE EXPECTED VALUES: the picture is the source raster the bench generates (640 x 400, NP2kai's
-// defsyncm24); the line order and field placement are the 15 kHz output's (F1 carries source lines
-// 2k: tb_pc9821_tv15k_video), the line ascal keeps is the one its CE says exists (sys/ascal.vhd
+// defsyncm24); a field's lines land where sys/ascal.vhd writes
+// them, and each must be the source line of that number, the line ascal keeps is the one its CE says exists (sys/ascal.vhd
 // `IF i_pce='1' THEN`), the darkened line is sys/scanlines.v's rule. The integer sizes are
 // video_freak's arithmetic worked by hand: V-Integer's height is floor(H/N) * N for the N lines ascal
 // scales, N = 400 in every mode because ascal weaves the Interlaced fields when the output holds two
@@ -29,7 +29,7 @@ module tb_pc9821_hdmi_ce;
 
   wire ce;
   reg c31 = 1'b0;
-  pc9821_dot_ce #(.SYS_FREQ(SYS_HZ)) dot_ce (.clk(clk_sys), .reset(reset), .c31(c31), .ce(ce));
+  pc9821_dot_ce #(.SYS_CLOCK_HZ(SYS_HZ)) dot_ce (.clk(clk_sys), .reset(reset), .c31(c31), .ce(ce));
 
   reg [9:0] HT = 10'd848, HA = 10'd640, HFP = 10'd80, HSW = 10'd64;
   reg [9:0] VT = 10'd440, VA = 10'd400, VFP = 10'd7, VSW = 10'd8;
@@ -117,6 +117,7 @@ module tb_pc9821_hdmi_ce;
   end
 
   reg  want15 = 1'b0, want31 = 1'b0;
+  reg prog = 1'b0;
   reg  dbl_on = 1'b0;
   wire vclk_31, vclk_15, busy;
   pc9821_vpll_ctl #(.SETTLE(256), .STABLE(0)) vpll_ctl (
@@ -127,16 +128,16 @@ module tb_pc9821_hdmi_ce;
 
   // ==== DUT ====
   // z486_mister.sv's chain, gamma_fast left out.
-  wire       clk_video, ce_v, hs_v, vs_v, de_v, dbl_active, il_active, il_field, fifo_ev;
+  wire       clk_video, ce_v, hs_v, vs_v, de_v, dbl_active, il_active, il_field, scaler_f1, fifo_ev;
   wire [7:0] r_v, g_v, b_v;
   pc9821_video_out #(.DBL_EN(1'b1), .TV_EN(1'b1)) video_out (
     .clk_sys(clk_sys), .ce(ce),
     .r_in(r_r), .g_in(r_g), .b_in(r_b), .hs_in(r_hs), .vs_in(r_vs), .de_in(r_de),
-    .dbl_on(dbl_on),
+    .dbl_on(dbl_on), .prog_on(prog),
     .clk_vid(clk_vid), .vclk_31(vclk_31), .vclk_15(vclk_15), .vid_rst(busy),
     .clk_video(clk_video), .ce_out(ce_v),
     .r_out(r_v), .g_out(g_v), .b_out(b_v), .hs_out(hs_v), .vs_out(vs_v), .de_out(de_v),
-    .dbl_active(dbl_active), .il_active(il_active), .il_field(il_field), .vmode_31(), .fifo_ev(fifo_ev)
+    .dbl_active(dbl_active), .il_active(il_active), .scaler_f1(scaler_f1), .il_field(il_field), .vmode_31(), .fifo_ev(fifo_ev)
   );
   wire [7:0] r_o, g_o, b_o;
   wire       hs_o, vs_o, de_o;
@@ -176,16 +177,17 @@ module tb_pc9821_hdmi_ce;
   reg      s_vs = 1'b0, s_de = 1'b0;                         // ascal's samples (on CE only)
   reg      sc_de = 1'b0;                                     // the analog stream's DE, every pixel
   integer  n_frames, a_lines, a_px, a_lines_lo, a_lines_hi, px_bad, px_ok, dark_bad, hid_bad, frm_bad;
-  integer  an_lines, an_lo, an_hi, ce_native_bad, cur_fr, cur_f1, f1_n, f0_n;
+  integer  an_lines, an_lo, an_hi, ce_native_bad, cur_fr, f1_n, f0_n;
   integer  vf_glitch, vf_rises, vs_rises, vf_differ;
   reg      vf_q = 1'b0, vo_q = 1'b0;
   reg [3:0] fr_line;
+  reg       m_flm = 1'b0, m_sof = 1'b0, m_lower = 1'b0;      // sys/ascal.vhd i_flm, i_sof, i_line
 
   task automatic clear;
     begin
       n_frames = 0; a_lines = 0; a_px = 0; a_lines_lo = 1 << 30; a_lines_hi = -1; px_bad = 0; px_ok = 0;
       dark_bad = 0; hid_bad = 0; frm_bad = 0; an_lines = 0; an_lo = 1 << 30; an_hi = -1;
-      ce_native_bad = 0; cur_fr = -1; cur_f1 = 0; f1_n = 0; f0_n = 0;
+      ce_native_bad = 0; cur_fr = -1; f1_n = 0; f0_n = 0;
       vf_glitch = 0; vf_rises = 0; vs_rises = 0; vf_differ = 0;
     end
   endtask
@@ -228,14 +230,21 @@ module tb_pc9821_hdmi_ce;
           a_lines = 0;
           an_lines = 0;
           cur_fr = -1;
-          cur_f1 = il_field;
-          if (il_field) f1_n++; else f0_n++;
+          if (scaler_f1) f1_n++; else f0_n++;
+          m_sof = 1'b1;
         end
+        // sys/ascal.vhd:1232 `IF i_pde='1' AND i_de_pre='0' THEN` loads i_flm on the clock that places the field
+        // by the old one, sys/ascal.vhd:1239 `IF i_inter='1' AND i_flm='0' AND i_half='0' AND INTER THEN`
+        if (de_o && m_sof) begin
+          m_lower = !m_flm;
+          m_sof = 1'b0;
+        end
+        if (de_o && !s_de) m_flm = scaler_f1;
         if (de_o) begin
           integer y;
           reg [11:0] w;
           reg [3:0]  f;
-          y = il_active ? (2 * a_lines + (cur_f1 ? 0 : 1)) : a_lines;
+          y = il_active ? (2 * a_lines + ((m_lower && !prog) ? 1 : 0)) : a_lines;
           // the source frame from the first pixel (x = 0): fr ^ {00, y[9:8]}
           if (a_px == 0) begin
             f = b_o[3:0] ^ {2'b00, 2'(y >> 8)};
@@ -400,12 +409,23 @@ module tb_pc9821_hdmi_ce;
     check(n_frames >= 6 && f1_n >= 3 && f0_n >= 3 && a_lines_lo == 200 && a_lines_hi == 200,
           $sformatf("Interlaced: the scaler sees 200 lines a field (%0d..%0d over %0d fields, %0d flagged)", a_lines_lo, a_lines_hi, n_frames, f1_n));
     check(px_bad == 0 && px_ok >= 5 * 200 * 640 && frm_bad == 0,
-          $sformatf("Interlaced: source lines 2k in the flagged field and 2k+1 in the other, 640 source pixels each (%0d ok, %0d bad, %0d frame mixes)", px_ok, px_bad, frm_bad));
+          $sformatf("Interlaced: every source line on the scaler's line of the same number, 640 source pixels each (%0d ok, %0d bad, %0d frame mixes)", px_ok, px_bad, frm_bad));
     check(hid_bad == 0, $sformatf("Interlaced: every DE pixel the scaler does not see is black (%0d not)", hid_bad));
     check(arx == 12'd640 && ary == 12'd400, $sformatf("Interlaced: Original is 640:400 (%0d:%0d)", arx, ary));
     check(vf_glitch == 0 && vs_rises >= 6 && (2 * vf_rises == vs_rises || 2 * vf_rises == vs_rises + 1 || 2 * vf_rises == vs_rises - 1),
           $sformatf("Interlaced: video_freak's VSYNC rises on every second VSYNC rise (%0d of %0d) with no edge of its own (%0d)", vf_rises, vs_rises, vf_glitch));
     integer_sizes("Interlaced");
+
+    prog = 1'b1;
+    wait_frames(3);
+    run(7);
+    check(an_lo == 240 && an_hi == 240 && n_frames >= 6 && f1_n == 0 && a_lines_lo == 200 && a_lines_hi == 200,
+          $sformatf("Progressive: 240 analog DE lines a frame (%0d..%0d), 200 of them for the scaler (%0d..%0d), none flagged (%0d)", an_lo, an_hi, a_lines_lo, a_lines_hi, f1_n));
+    check(px_bad == 0 && px_ok >= 5 * 200 * 640 && frm_bad == 0 && hid_bad == 0,
+          $sformatf("Progressive: source lines 2k in every frame, 640 source pixels each, the hidden lines black (%0d ok, %0d bad, %0d frame mixes, %0d not black)", px_ok, px_bad, frm_bad, hid_bad));
+    check(arx == 12'd640 && ary == 12'd400, $sformatf("Progressive: Original is 640:400 (%0d:%0d)", arx, ary));
+    integer_sizes("Progressive");
+    prog = 1'b0;
 
     // ==== MODE SWITCHES ====
     want15 = 1'b0;

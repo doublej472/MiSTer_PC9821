@@ -114,7 +114,7 @@ module tb_pc9821_memmap_ref;
   wire  [7:0] tram_din;
   wire        tram_we;
   reg   [7:0] tram_dout = 8'h00;
-  wire  [4:0] cg_win_byte_sel;
+  wire  [5:0] cg_win_byte_sel;
   wire        cg_win_rd;
   wire  [7:0] cg_win_din;
   wire        cg_win_we;
@@ -165,6 +165,7 @@ module tb_pc9821_memmap_ref;
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
 /* verilator lint_off UNUSEDSIGNAL */
   wire        dma_addr_unused = 1'b0;
   wire [31:0] dma_addr = 32'd0;
@@ -506,20 +507,20 @@ module tb_pc9821_memmap_ref;
              "DFFFF work area tail", "MEAS SHADOW.TXT REGION DA000..DFFFF ffblocks=000C / QEMU rom_empty");
 
     map_case(32'h000C_0000, 32'h000C_0000, 1'b0, 0, 2'd0, 15'd0, 1'b1,
-             "C0000 absent area", "MEAS SHADOW.TXT REGION C0000..D7FFF reads 0xFF");
+             "C0000 absent area", "MEAS KIT13-XE10-SHADOW.TXT REGION C0000..D7FFF reads 0xFF");
     map_case(32'h000C_BFFF, 32'h000C_BFFF, 1'b0, 0, 2'd0, 15'd0, 1'b1,
-             "CBFFF absent before SOUND.ROM", "MEAS SHADOW.TXT ffblocks=0028 of blocks=0030");
-    // docs/probes/SHADOW.TXT:150-199 +C000..+F800 rows match bios/xe10/SOUND.ROM.
+             "CBFFF absent before SOUND.ROM", "MEAS KIT13-XE10-SHADOW.TXT ffblocks=0028 of blocks=0030");
+    // docs/probes/KIT13-XE10-SHADOW.TXT:176-183 CC000..CF800 rows match bios/xe10/SOUND.ROM; :184-200 D0000..D7800 read FF, `ffblocks=0028`.
     map_case(32'h000C_C000, pack_base + 32'h000C_6800, 1'b1, 0, 2'd0, 15'd0, 1'b0,
-             "CC000 SOUND.ROM window start", "MEAS SHADOW.TXT:150 +C000 / SOUND.ROM");
+             "CC000 SOUND.ROM window start", "MEAS KIT13-XE10-SHADOW.TXT:176 CC000 / SOUND.ROM");
     map_case(32'h000C_FFFF, pack_base + 32'h000C_A7FF, 1'b1, 0, 2'd0, 15'd0, 1'b0,
              "CFFFF SOUND.ROM window end (16 KiB)", "SOUND.ROM[0x3FFF]; the 16 KiB window");
     map_case(32'h000D_0000, 32'h000D_0000, 1'b0, 0, 2'd0, 15'd0, 1'b1,
-             "D0000 absent after SOUND.ROM", "MEAS SHADOW.TXT ffblocks=0028 of blocks=0030");
+             "D0000 absent after SOUND.ROM", "MEAS KIT13-XE10-SHADOW.TXT D0000..D7800 FF, ffblocks=0028 of blocks=0030");
     map_case(32'h000D_7FFF, 32'h000D_7FFF, 1'b0, 0, 2'd0, 15'd0, 1'b1,
-             "D7FFF absent area end", "MEAS SHADOW.TXT REGION C0000..D7FFF");
-    map_case(32'h000D_8000, 32'h000D_8000, 1'b1, 0, 2'd0, 15'd0, 1'b0,
-             "D8000 is not absent", "the option-ROM window overlays it; gate-off shape capture-pending");
+             "D7FFF absent area end", "MEAS KIT13-XE10-SHADOW.TXT REGION C0000..D7FFF");
+    map_case(32'h000D_8000, 32'h000D_8000, 1'b0, 0, 2'd0, 15'd0, 1'b1,
+             "D8000 absent with 0x053D bit 4 clear", "MEAS LNX-XE10-D8RAM.TXT GATE_OFF: FF, no store");
 
     // docs/probes/EMS.TXT; BANK4@0xF82C7.
     ems_state = 2'd1;
@@ -602,7 +603,7 @@ module tb_pc9821_memmap_ref;
     route_note(1'b0, 32'hFFFA_0000, R_TRAM, "0xFFFA0000 top mirror",
                "QEMU top_mirror at 0xFFFA0000 / NP2 has no such decode (returns 0xFF)");
     route_case(1'b0, 32'h00FC_0000, R_OPEN, 32'h0, "0xFC0000 mirror = 0xC0000 (absent area)",
-               "NP2 memsys / QEMU sys16m_mirror -> 0xC0000; MEAS SHADOW.TXT REGION C0000..D7FFF reads 0xFF");
+               "NP2 memsys / QEMU sys16m_mirror -> 0xC0000; MEAS KIT13-XE10-SHADOW.TXT REGION C0000..D7FFF reads 0xFF");
     sys16m_en = 1'b0;
     route_case(1'b1, 32'h00F0_0000, R_BACKEND, 32'h00F0_0000, "0xF00000 with 0x043B off",
                "QEMU ram_f00000 is enabled when sys16m is clear");

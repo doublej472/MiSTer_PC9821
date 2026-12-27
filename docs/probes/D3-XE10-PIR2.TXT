@@ -1,0 +1,12 @@
+# PC-9821Xe10, 2026-12-21, batch D3b (RUNTEST.BAT under MS-DOS 6.20, dosrun): `PICROT2 /R2`.
+# PICROT2.COM md5 9c17bd7a4a92006ce9b3d73cb63e5f9d
+# Drive state: CF on IDE bank 0; Sony CDU76E-NE ATAPI on bank 1 device 0, an audio CD in it, no CD driver loaded. WDOG paused (WDOG P) for this row. A second boot after D3.
+# Below is the probe output as fetched, unedited.
+PICROT2 v1: the master 8259's poll, special mask, AEOI, ICW1 ISR and LTIM rows
+MODE rows=IC,AE0,AE,LT0,LT (ICW1-ICW4; the firmware's 11 08 80 1D written back)
+STATE imr=7D isr=00 irr=00 pit0st=36 periodic=01
+ROW AE0 tr=01 irr0=-- b=-- irr=00 isr=01 pre=-- n0=01 n2=-- i0=01 i2=-- storm=00 eoi=00 tmo=00
+ROW AE0 tr=02 irr0=-- b=-- irr=00 isr=01 pre=-- n0=01 n2=-- i0=01 i2=-- storm=00 eoi=00 tmo=00
+ROW AE0 tr=03 irr0=-- b=-- irr=00 isr=01 pre=-- n0=01 n2=-- i0=01 i2=-- storm=00 eoi=00 tmo=00
+RESTORE IMR was=7D now=7D isr=00 simr was=75 now=75 vectors OK
+PICROT2 DONE

@@ -111,7 +111,8 @@ module tb_pc9821_audio_snr;
       got = got + 1;
       if (got == SETTLE + NFIT) begin
         snr_l = snr_db(0);
-        if (snr_l < SNR_MIN) begin
+        // negated, so that a silent channel's NaN fails
+        if (!(snr_l >= SNR_MIN)) begin
           $display("FAIL: the -86 bus's 9973 Hz tone reads %0.2f dB SNR, below %0.1f dB", snr_l, SNR_MIN);
           errors = errors + 1;
         end

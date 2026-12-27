@@ -12,27 +12,27 @@ module pc9821_cpu_reset_gate #(
     output wire cpu_reset_n
 );
 
-reg sdram_ready;
-always @(posedge clk) begin
+  reg sdram_ready;
+  always @(posedge clk) begin
     if (reset) sdram_ready <= 1'b0;
     else if (!mem_busy) sdram_ready <= 1'b1;
-end
+  end
 
-reg [3:0] hold;
-always @(posedge clk) begin
+  reg [3:0] hold;
+  always @(posedge clk) begin
     if (reset || hps_apply_reset || !cpu_run || !sdram_ready) hold <= HOLD_CYCLES;
     else if (cpu_reset_req) hold <= HOLD_CYCLES;
     else if (hold != 4'd0) hold <= hold - 4'd1;
-end
+  end
 
-wire release_ok = !reset && cpu_run && !hps_apply_reset && (hold == 4'd0) && sdram_ready;
-/* verilator lint_off SYNCASYNCNET */
-reg [1:0] release_sync;
-always @(posedge clk or negedge release_ok) begin
+  wire release_ok = !reset && cpu_run && !hps_apply_reset && (hold == 4'd0) && sdram_ready;
+  /* verilator lint_off SYNCASYNCNET */
+  reg [1:0] release_sync;
+  always @(posedge clk or negedge release_ok) begin
     if (!release_ok) release_sync <= 2'b00;
     else          release_sync <= {release_sync[0], 1'b1};
-end
-assign cpu_reset_n = release_sync[1];
+  end
+  assign cpu_reset_n = release_sync[1];
 /* verilator lint_on SYNCASYNCNET */
 
 endmodule

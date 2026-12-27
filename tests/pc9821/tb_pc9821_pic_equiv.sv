@@ -53,16 +53,18 @@ module tb_pc9821_pic_equiv;
       a0 <= x[4];
       case (x[8:5])
         // ICW1 IC4=0 zeroes AEOI and SFNM (8259A data sheet), unlike the reference copy, so it is sent as IC4=1 while either flag is set.
+        // LTIM (docs/probes/D3-XE10-PIR5.TXT) came after the copy, so ICW1 goes out with LTIM = 0.
         4'd0: begin
           a0 <= 1'b0;
-          din <= {3'b000, 1'b1, y[3], y[2:1], y[0] | icw4_set};
-          if (y[7:4] == 0) din <= 8'h1F;
+          din <= {3'b000, 1'b1, 1'b0, y[2:1], y[0] | icw4_set};
+          if (y[7:4] == 0) din <= 8'h17;
         end
         // OCW2 80h with a level in service leaves the pointer (the Xe10, docs/probes/XAUTO-XE10-PICROT.TXT rows RB), unlike the reference copy, so it is sent only with both ISRs empty.
         // The rotate-in-AEOI set/clear ignores L (8259A data sheet OCW2 table), unlike the reference copy, so 00h/80h go out with L = 0.
         4'd1, 4'd2, 4'd3, 4'd4, 4'd5, 4'd6: begin a0 <= 1'b0; din <= {y[7:5], 2'b00, (y[6:5] == 2'b00) ? 3'd0 : y[2:0]}; eois = eois + 1; if (y[7]) rots = rots + 1;
           if (y[7:5] == 3'b100 && (mr_disr | sr_disr) != 8'h00) din <= 8'h00; end
-        4'd7, 4'd8: begin a0 <= 1'b0; din <= {1'b0, y[6:5], 2'b01, y[2:0]}; end
+        // The poll command (docs/probes/D3-XE10-PICP.TXT) came after the copy, so OCW3 goes out with P = 0.
+        4'd7, 4'd8: begin a0 <= 1'b0; din <= {1'b0, y[6:5], 2'b01, 1'b0, y[1:0]}; end
         default: begin a0 <= 1'b1; din <= (x[12:9] < 4'd5) ? 8'h00 : y[7:0]; end
       endcase
     end

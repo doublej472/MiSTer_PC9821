@@ -1,0 +1,113 @@
+XE10T v1 sha=3b4b520469b4d10a crc=91DE678F imgcrc=91DE678F size=33132 build=gas-xe15c args= /IRACE6 /O IRACE6.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0032 cr0=00000032 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00000100 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=CF4A
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6144 pit=49157
+P CAL PITWIN i=1 art=6146 pit=49168
+P CAL PITWIN i=2 art=6145 pit=49154
+P CAL PITWIN i=3 art=6146 pit=49161
+P CAL PITWIN i=4 art=6146 pit=49162
+P CAL PITWIN i=5 art=6144 pit=49157
+P CAL PITWIN i=6 art=6147 pit=49185
+P CAL PITWIN i=7 art=6145 pit=49160
+P CAL PITEDGE edges=19 art=155646 vmax=65534 vmin=0
+P CAL VSYNC edges=60 art=326701 pit=2585048 tsc=-
+I CAL pit_mod=65536 ratio_x1000=8000 vsync_x10=54450 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=776F
+BEGIN:IRACE6
+STATE IRACE6 imr_m=7D imr_s=75 bank432=00 p64c_b0=A4
+ROW IRACE6 WDV_K port=0041
+X IRACE6 WDV_K0 n=64 ev=64 own=9 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=4148 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:9 ipl=- ips=-
+ROW IRACE6 WDV_K port=0041
+X IRACE6 WDV_K1 n=64 ev=64 own=17 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=4192 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:17 ipl=- ips=-
+ROW IRACE6 WDV_K port=0041
+X IRACE6 WDV_K2 n=64 ev=64 own=26 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=4192 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:26 ipl=- ips=-
+ROW IRACE6 WDV_K port=0041
+X IRACE6 WDV_K4 n=64 ev=64 own=13 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=4426 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:10,4:2,5:1 ipl=- ips=-
+ROW IRACE6 WDV_K port=0041
+X IRACE6 WDV_K8 n=64 ev=64 own=19 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=4827 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:11,4:3,5:3,8:1,10:1 ipl=- ips=-
+ROW IRACE6 WDV_K port=0041
+X IRACE6 WDV_K16 n=64 ev=64 own=27 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=5684 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:11,4:1,5:4,7:3,8:1,11:1,14:2,16:1,17:3 ipl=- ips=-
+ROW IRACE6 WDV_K port=0041
+X IRACE6 WDV_K32 n=64 ev=64 own=38 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=7577 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:10,4:1,5:2,7:1,8:2,10:2,11:1,14:4,17:2,19:1,20:1,23:1,25:2,26:2,28:2,29:1,31:1,32:2 ipl=- ips=-
+ROW IRACE6 WDV_K port=0041
+X IRACE6 WDV_K64 n=64 ev=64 own=45 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=10597 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:6,4:3,7:2,11:2,14:1,16:2,17:1,22:1,25:2,26:1,28:2,29:1,32:1,35:1,37:2,40:1,43:2,44:2,46:1,49:1,50:2,53:1,55:2,61:2,62:3 ipl=- ips=-
+ROW IRACE6 CTV_K port=0041
+X IRACE6 CTV_K0 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=17531 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:3,2:61 ipl=- ips=-
+ROW IRACE6 CTV_K port=0041
+X IRACE6 CTV_K1 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=17533 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:2,2:62 ipl=- ips=-
+ROW IRACE6 CTV_K port=0041
+X IRACE6 CTV_K2 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=17532 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:2,2:62 ipl=- ips=-
+ROW IRACE6 CTV_K port=0041
+X IRACE6 CTV_K4 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=17530 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:3,2:59,4:1,5:1 ipl=- ips=-
+ROW IRACE6 CTV_K port=0041
+X IRACE6 CTV_K8 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=17530 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:3,2:59,8:1,10:1 ipl=- ips=-
+ROW IRACE6 CTV_K port=0041
+X IRACE6 CTV_K16 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=17531 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:2,2:58,8:3,17:1 ipl=- ips=-
+ROW IRACE6 CTV_K port=0041
+X IRACE6 CTV_K32 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=17533 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:1,2:52,8:3,10:1,17:1,19:1,26:4,28:1 ipl=- ips=-
+ROW IRACE6 CTV_K port=0041
+X IRACE6 CTV_K64 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=17649 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=0:4,2:37,7:1,10:1,11:1,13:1,16:2,17:1,23:1,28:1,29:1,34:3,35:1,41:1,46:1,50:1,52:3,56:1,59:1,64:1 ipl=- ips=-
+ROW IRACE6 MKV_K port=0041
+X IRACE6 MKV_K0 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=18329 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=127:64 ipl=- ips=-
+ROW IRACE6 MKV_K port=0041
+X IRACE6 MKV_K1 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=18131 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=6:64 ipl=- ips=-
+ROW IRACE6 MKV_K port=0041
+X IRACE6 MKV_K2 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=18330 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=5:60,7:4 ipl=- ips=-
+ROW IRACE6 MKV_K port=0041
+X IRACE6 MKV_K4 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=18371 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=5:57,6:7 ipl=- ips=-
+ROW IRACE6 MKV_K port=0041
+X IRACE6 MKV_K8 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=18938 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=5:60,6:4 ipl=- ips=-
+ROW IRACE6 MKV_K port=0041
+X IRACE6 MKV_K16 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=19858 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=5:61,6:3 ipl=- ips=-
+ROW IRACE6 MKV_K port=0041
+X IRACE6 MKV_K32 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=21354 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=5:59,6:5 ipl=- ips=-
+ROW IRACE6 MKV_K port=0041
+X IRACE6 MKV_K64 n=64 ev=64 own=64 late=0 s0f=0 s17=0 f0f=0 f17=0 oth=0 multi=0 to=0 left=0 pre=0 bad=0 early=0 storm=0 tp=24436 ti=4096 nt=0 ovec=00 kdead=0 fl=- fs=- ipo=5:61,6:3 ipl=- ips=-
+RESTORE IRACE6 VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE IRACE6 VEC09 was=FD800E47 now=FD800E47 kind=readback OK
+RESTORE IRACE6 VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE IRACE6 VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE IRACE6 VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE IRACE6 VEC0D was=FD800937 now=FD800937 kind=readback OK
+RESTORE IRACE6 VEC0E was=FD800937 now=FD800937 kind=readback OK
+RESTORE IRACE6 VEC0F was=FD800937 now=FD800937 kind=readback OK
+RESTORE IRACE6 VEC10 was=FD800936 now=FD800936 kind=readback OK
+RESTORE IRACE6 VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE IRACE6 VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE IRACE6 VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE IRACE6 VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE IRACE6 VEC15 was=FD800937 now=FD800937 kind=readback OK
+RESTORE IRACE6 VEC16 was=FD800937 now=FD800937 kind=readback OK
+RESTORE IRACE6 VEC17 was=F660000C now=F660000C kind=readback OK
+RESTORE IRACE6 IMR_M was=7D now=7D kind=readback OK
+RESTORE IRACE6 IMR_S was=75 now=75 kind=readback OK
+RESTORE IRACE6 OCW3_IRR was=- now=0A kind=default OK
+END:IRACE6 rows=24 sum=F5A9
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=20BE
+XE10T DONE sections=4 sum=80D6896F

@@ -47,7 +47,6 @@ module tb_pc9821_gdc2_scroll_fifo;
   wire hs_out, vs_out, de_out;
   reg cg_record_restore = 0;
 
-  reg [3:0] bios_set = 4'd0;
   assign vsync_irq_arm = io_wr && (io_addr == 8'h64);
   reg vsync_seen = 0;
   always @(posedge clk_sys) if (vsync_irq) vsync_seen <= 1;
@@ -57,7 +56,7 @@ module tb_pc9821_gdc2_scroll_fifo;
   wire        dbg_col40, dbg_disp;
   wire [15:0] dbg_wk_skips;
 
-  wire  [4:0]  cg_win_byte_sel = 5'd0;
+  wire  [5:0]  cg_win_byte_sel = 6'd0;
   wire         cg_win_rd       = 1'b0;
   wire         cg_win_we       = 1'b0;
   wire  [7:0]  cg_win_din      = 8'h00;

@@ -1,4 +1,5 @@
-// PC-9821 text/graphics raster: master GDC SYNC geometry, text line sequencer, GDC and CRTC register ports, palette ports.
+// The text and raster side of the display: the master GDC, the CRTC registers, the palette ports, the raster counters
+// and the text renderer. References and captures: docs/dev/gdc.md.
 
 `default_nettype none
 
@@ -7,17 +8,18 @@ module pc9821_crtc (
     input wire rst_n_sys,
     input wire rst_n_vid,
     input wire pixel_ce,
-    // Picture height is the taller of the two GDC windows: NP2kai dispsync_renewalvertical `scrnymax = MAX(grphymax, textymax)`. BIOS 640x480 programs master 475 / slave 480 lines (NP2kai bios/bios18.c gdcmastersync[4], gdcslavesync[1]; Xe10 BANK3@0x1F8E, 0x1E2D).
+    // The picture is as tall as the taller GDC window (NP2kai dispsync_renewalvertical). BIOS 640x480 programs master
+    // 475 and slave 480 lines (Xe10 BANK3@0x1F8E, 0x1E2D).
     input wire gfx_win_on,
     input wire crt31k,
 
     input  wire       io_wr,
-    // One byte pops per read of 0x62: NP2kai gdc_i62, io/gdc.c:684.
+    // Each read of 0x62 takes one byte (NP2kai gdc_i62, io/gdc.c:684).
     input  wire       io_rd,
     input  wire [7:0] io_addr,
     input  wire [7:0] io_din,
     output wire [7:0] io_dout,
-    // 0x9A0 query bits: NP2kai gdc_i9a0, io/gdc.c:969-1030.
+    // The 0x9A0 query bits (NP2kai gdc_i9a0, io/gdc.c:969-1030).
     output wire [10:0] gdc_ff2_state,
 
     input  wire [13:0] tram_cpu_addr,
@@ -25,7 +27,7 @@ module pc9821_crtc (
     input  wire        tram_cpu_we,
     output wire [ 7:0] tram_cpu_dout,
 
-    // Base memory (0xA3FEA bits 2:0) is the measured 640 KB code: the Xe10 SETUP has no item for it.
+    // 0xA3FEA bits 2:0, the 640 KB code: the Xe10's SETUP has no item for it.
     input  wire [2:0] cfg_fdd_mode,
 
     input  wire        wk_tr_read,
@@ -43,6 +45,9 @@ module pc9821_crtc (
 
     output wire [7:0]  o_v_pitch,
     output wire        o_v_col40,
+    // MODE FF1 bit 3 clear: the 8x8 font, as taken per frame and as written.
+    output wire        o_v_font8,
+    output wire        o_font8,
     output wire [15:0] o_v_sad,
     output wire        o_v_row0_stale,
     output wire        o_wk_go,
@@ -53,7 +58,7 @@ module pc9821_crtc (
     output wire [9:0]  o_htotal,
     output wire [9:0]  o_htot_m1,
     output wire [9:0]  o_vtotal,
-    // Slave window placement: NP2kai dispsync_renewalvertical text_vbp.
+    // NP2kai dispsync_renewalvertical text_vbp.
     output wire [5:0]  o_vbp,
 
     output wire o_frame_end,
@@ -86,6 +91,8 @@ module pc9821_crtc (
     output wire        pix_h_active,
     output wire        pix_v_active,
     output wire        gfx_odd_line,
+    // MODE FF1 bit 4 as the current frame uses it: graphics on the even lines only.
+    output wire        gfx_200,
 
     output wire        gfx_mode16,
     output wire [31:0] gfx_dig,
@@ -93,14 +100,14 @@ module pc9821_crtc (
     output wire [3:0]  pal_wr_idx,
     output wire [1:0]  pal_wr_chan,
     output wire [3:0]  pal_wr_data,
-    // NP2kai gdc_oaa/oac/oae write `anareg[(16*3) + palnum*4 + c] = dat` under GDCANALOG_256, checked first (io/gdc.c:852-904).
+    // In 256-colour mode 0xAA/0xAC/0xAE write the 256-entry palette (NP2kai io/gdc.c:852-904).
     output wire        pal256_wr_en,
     output wire [7:0]  pal256_wr_idx,
     output wire [1:0]  pal256_wr_chan,
     output wire [7:0]  pal256_wr_data,
     input  wire [23:0] pal256_rd_q,
 
-    // PEGC select: NP2kai gdc_analogext sets GDCANALOG_256 + VOPBIT_VGA on 0x6A 0x21; MAME pc9821_video_ff_w selects m_pegc_mmio_view; mode2_256e per MAME pc9821.cpp:98.
+    // 0x6A dat 0x21 selects the PEGC (NP2kai gdc_analogext; MAME pc9821_video_ff_w, mode2_256e pc9821.cpp:98).
     output wire        gfx_pegc_256,
     output wire        gfx_pegc_256e,
 
@@ -109,17 +116,17 @@ module pc9821_crtc (
     output wire       de_out
 );
 
-  // SYNC block to raster: arithmetic from NP2kai gdc_updateclock (io/gdc.c:370-444, io/gdc_cmd.tbl:24-25), porch order from MAME upd7220.cpp:347-358, :428-429.
-  // Clamp range gdcclk[1] (io/gdc.c:35), 31 kHz gdcclk[2] (io/gdc.c:36, :402-404); the x floor is 90, not 100: docs/probes/KIT2-XE10-TXTMODE.TXT:36 (AW 64 runs as a 720-dot line).
-  // NP2kai also rescales cr/lf at the clamp (io/gdc.c:419-430); not modelled.
-  // Default block NP2kai defsyncm24 (io/gdc.c:47, :1080-1086); VSYNC rises on vline 407 (docs/probes/FLIP.TXT) and lasts vs = 8 lines (docs/probes/GDC.TXT, MAME upd7220.cpp:1244). Field map: docs/dev/gdc.md.
+  // SYNC block to raster: NP2kai gdc_updateclock (io/gdc.c:370-444), porch order from MAME upd7220.cpp:347-358,
+  // :428-429. Line-length clamps gdcclk[1] and [2] (io/gdc.c:35-36), but the floor is 90, not 100
+  // (docs/probes/KIT2-XE10-TXTMODE.TXT:36). NP2kai's rescaling at the clamp is not modelled. Field map:
+  // docs/dev/gdc.md.
   localparam [9:0] CLK_MINX = 10'd90, CLK_MAXX = 10'd112;
   localparam [9:0] CLK_MINY = 10'd400, CLK_MAXY = 10'd575;
   localparam [9:0] CLK31_MINX = 10'd92, CLK31_MAXX = 10'd108;
   localparam [8:0] HBP_CH   = 9'd3;
   localparam [9:0] HSYNC_MIN = 10'd8, VSYNC_MIN = 10'd1;
 
-  // NP2kai recomputes the geometry once per frame: drawscreen() -> gdc_updateclock(), pccore.c:1492, :1511.
+  // The geometry changes once per frame, as NP2kai's (pccore.c:1492, :1511).
   reg [7:0] sync_live[0:7];
   reg [7:0] v_sync[0:7];
 
@@ -199,7 +206,7 @@ module pc9821_crtc (
     reg [9:0] htotal, vtotal, hblank, hfp8, hs8, hfp, hsync_w;
     reg [9:0] vblank, vfp10, vfp, vs10, vs_room, vsync_w, wk_slot;
     begin
-      // Horizontal porch split per MAME upd7220.cpp:1243-1246 (m_hs, m_hfp, m_hbp); NP2kai only sums them into the line total.
+      // Porch split: MAME upd7220.cpp:1243-1246.
       hs_f    = {1'b0, b2[4:0]} + 6'd1;
       hfp_f   = {1'b0, b3[7:2]} + 7'd1;
       vs_f    = {b3[1:0], b2[7:5]};
@@ -219,8 +226,7 @@ module pc9821_crtc (
       vs_room = vblank - vfp;
       vsync_w = (vs10 == 10'd0) ? VSYNC_MIN
               : (vs10 > vs_room) ? vs_room : vs10;
-      // The row-0 re-walk (80 cells, 16 dots or more each) runs 8 lines before the frame ends, inside
-      // the vertical blank, so it is done before line 0's row prefetch (8 lines in the 440-line frame).
+      // The row-0 re-walk needs up to 8 lines before the frame ends.
       wk_slot = ((vtotal - 10'd8) > vactive) ? (vtotal - 10'd8) : vactive;
       crtc_d = {hblank, vsync_w, vfp, wk_slot - 10'd1, wk_slot,
                 vactive + vfp + vsync_w, vactive + vfp, vactive - 10'd1,
@@ -263,7 +269,7 @@ module pc9821_crtc (
   reg [9:0] vline = 10'd0;
   /* verilator lint_on PROCASSINIT */
   wire in_hsync = (hdot >= HS_ON) && (hdot < HS_OFF);
-  // VSYNC placement per MAME update_vsync_timer (upd7220.cpp:347-358, :428-429).
+  // MAME update_vsync_timer (upd7220.cpp:347-358, :428-429).
   wire in_vsync = (vline >= VS_ON) && (vline < VS_OFF);
   wire h_active = (hdot < HACTIVE);
   wire v_active = (vline < VACTIVE);
@@ -319,11 +325,9 @@ module pc9821_crtc (
   end
 
   reg [7:0] mode1;
-  // 0x6E is WRITE-ONLY on this machine: the probe captures (docs/probes/) record it
-  // reading back 0xFF, and the read path below answers 0xFF rather than a latch.
   reg [7:0] crtc_pl, crtc_bl, crtc_cl, crtc_ssl, crtc_sur, crtc_sdr;
   reg [7:0] pitch;
-  // Display partitions: NP2kai GDC_SCROLL + GDC_TEXTW (io/gdc_cmd.h:35-36, io/gdc_cmd.tbl:129-144); maketext reads partition i at offset 4i (vram/maketext.c:416-418). The PRAM has no read port.
+  // Display partitions (NP2kai io/gdc_cmd.h:35-36, vram/maketext.c:416-418). The PRAM has no read port.
   reg [7:0]  pram_scr[0:1];
   reg [9:0]  pram_len0;
   reg [11:0] pram_sad1, pram_sad2, pram_sad3;
@@ -331,7 +335,7 @@ module pc9821_crtc (
   reg [3:0]  pram_ptr;
   reg        pram_act;
   reg [7:0] csr_ead[0:1];
-  // CSRR answers the third CSRW byte masked to 2 bits (NP2kai gdc_work, io/gdc.c:327-337), then FF FF.
+  // CSRR's third byte is masked to 2 bits, then FF FF (NP2kai io/gdc.c:327-337).
   reg [7:0] csr_ead2;
   reg [7:0] csr_form[0:2];
   reg cmd_active;
@@ -341,21 +345,21 @@ module pc9821_crtc (
   reg [2:0] sync_cnt;
   reg gdc_start;
 
-  // NP2kai toggles these unconditionally (gdc_o6a, io/gdc.c:501-603) and reads them via the 0x9A0 query.
+  // These toggles have no write guard (NP2kai gdc_o6a, io/gdc.c:501-603); the 0x9A0 query reads them.
   reg mode2_256e;
   reg [1:0] gdc_clock;
 
-  // Read-back queue: NP2kai gdc_work `item->snd = gdc_cmd[data].indatas` (gdc_cmd.tbl rows 0xC0 LPEN, 0xE0 CSRR); LPEN answers para[29..31], zero since gdc_reset (io/gdc.c:1160; gdc_cmd.h:34,38).
+  // Read-back queue: CSRR, or LPEN, whose bytes are zero (NP2kai io/gdc.c:1160).
   reg [2:0] gdc_snd_cnt;
   reg [2:0] gdc_snd_ptr;
   wire [7:0] gdc_snd_head;
-  assign gdc_snd_head = (cur_k != 3'd4)        ? 8'h00 :
+  // LPEN reads FF, no pen fitted (docs/probes/XUNI-XE10-GDCM.TXT:26-40).
+  assign gdc_snd_head = (cur_k != 3'd4)        ? 8'hFF :
                         (gdc_snd_ptr == 3'd0) ? csr_ead[0] :
                         (gdc_snd_ptr == 3'd1) ? csr_ead[1] :
                         (gdc_snd_ptr == 3'd2) ? (csr_ead2 & 8'h03) :
-                        // CSRR's last two bytes read FF on the Xe10's master GDC
-                        // (docs/probes/XUNI-XE10-GDCM.TXT `X GDCM CSRR d=24 03 00 FF FF`,
-                        // XAUTO2-XE10-RAST2.TXT `CSRR_RAW ... d=75 03 00 FF FF FF FF FF`).
+                        // docs/probes/XUNI-XE10-GDCM.TXT `X GDCM CSRR d=24 03 00 FF FF`; XAUTO2-XE10-RAST2.TXT
+                        // `CSRR_RAW`.
                         8'hFF;
   reg [7:0] gdc_snd_q;
 
@@ -370,17 +374,17 @@ module pc9821_crtc (
   reg       mode2_wren;
   reg       mode2_256col;
   reg       mode2_textshift;
-  // 0xA8: pal_sel the 256-colour index, pal16_sel the 16-colour one (docs/probes/XAUTO2-XE10-GDCM.TXT:53-55); the DAC takes palnum & 15 in NP2kai (gdc_setanalogpal, io/gdc.c:862).
+  // 0xA8 has a 256-colour index and a 16-colour one (docs/probes/XAUTO2-XE10-GDCM.TXT:53-55).
   reg [7:0] pal_sel;
   reg [3:0] pal16_sel;
-  // Analogue read mirror keeps the low nibble: docs/probes/PEGCRD-XE10.TXT `ENTRY=01 WROTE_R=12 G=34 B=56 READ_R=02 G=04 B=06`; NP2kai gdc_iaa/iac/iae answers the whole byte, the capture outranks it.
+  // The 16-colour read-back keeps the low nibble (docs/probes/PEGCRD-XE10.TXT:3-8); NP2kai returns the whole byte.
   (* ramstyle = "M10K" *) reg [2:0][7:0] pal[0:15];
-  /* verilator lint_off UNUSEDSIGNAL */  // each colour is a byte lane of the byte-enabled M10K word; its high nibble is written 0 and never read
+  /* verilator lint_off UNUSEDSIGNAL */  // the high nibbles are written 0 and never read
   reg [23:0] pal_q;
   /* verilator lint_on UNUSEDSIGNAL */
   wire [11:0] pal_rd_q = {pal_q[19:16], pal_q[11:8], pal_q[3:0]};
 
-  // Parameter counts: NP2kai gdc_cmd.tbl `outdatas`.
+  // NP2kai gdc_cmd.tbl `outdatas`.
   function [3:0] cmd_params(input [7:0] c);
     case (c)
       8'h06:                      cmd_params = 4'd1;
@@ -423,6 +427,8 @@ module pc9821_crtc (
   wire mode2_egc_nx = (!rst_n_sys) ? 1'b0 : ((mode2_egc_wr && mode2_wren) ? io_din[0] : mode2_egc);
   assign gfx_egc_gate_nx = mode2_egc_nx;
 
+  wire rst_cmd_w = (io_din == 8'h00) || (io_din == 8'h01) || (io_din == 8'h09);
+
   integer i;
   always @(posedge clk_sys) begin
     if (!rst_n_sys) begin
@@ -449,7 +455,7 @@ module pc9821_crtc (
       mode2_256col <= 1'b0;
       mode2_textshift <= 1'b0;
       mode2_256e <= 1'b0;
-      gdc_clock <= 2'b00;   // NP2kai gdc_biosreset: gdc.clock = 0 (io/gdc.c:1105)
+      gdc_clock <= 2'b00;   // NP2kai gdc_biosreset (io/gdc.c:1105)
       pal_sel <= 8'd0;
       pal16_sel <= 4'd0;
       display_page <= 1'b0;
@@ -458,12 +464,12 @@ module pc9821_crtc (
       csr_ead[1] <= 8'h00;
       csr_ead2 <= 8'h00;
       csr_form[0] <= 8'h0F;
-      csr_form[1] <= 8'hC0;  // NP2kai's power-on CSRFORM[1] (io/gdc.c:1084)
+      csr_form[1] <= 8'hC0;  // NP2kai's power-on value (io/gdc.c:1084)
       csr_form[2] <= 8'h7B;
       gdc_snd_cnt <= 3'd0;
       gdc_snd_ptr <= 3'd0;
       gdc_snd_q   <= 8'hFF;
-      // Power-on SYNC block: NP2kai defsyncm24 (io/gdc.c:47, :1080-1086); the Xe10 BANK0-7 never issue SYNC.
+      // NP2kai defsyncm24 (io/gdc.c:47, :1080-1086); the Xe10 firmware never issues SYNC.
       sync_live[0] <= 8'h10; sync_live[1] <= 8'h4e;
       sync_live[2] <= 8'h07; sync_live[3] <= 8'h25;
       sync_live[4] <= 8'h07; sync_live[5] <= 8'h07;
@@ -475,7 +481,6 @@ module pc9821_crtc (
       pram_ptr  <= 4'd0;
       pram_act  <= 1'b0;
     end else begin
-      // NP2kai gdc_i62, io/gdc.c:684-692.
       if (io_rd && (pc == 5'd1)) begin
         if (gdc_snd_cnt != 3'd0) begin
           gdc_snd_q   <= gdc_snd_head;
@@ -483,155 +488,161 @@ module pc9821_crtc (
           gdc_snd_cnt <= gdc_snd_cnt - 3'd1;
         end else gdc_snd_q <= 8'hFF;
       end
-    if (io_wr) begin
-      case (pc)
-        5'd0: begin
-          if (sync_pending) begin
-            // NP2kai gdc_work para[ptr++], io/gdc.c:341-345.
-            sync_live[sync_cnt] <= io_din;
-            // The SYNC C/R byte (0x0F and 0x0E) also loads the text pitch on the Xe10 and a later PITCH overrides it (docs/probes/KIT2-XE10-TXTMODE.TXT); MAME (upd7220.cpp) sets pitch = AW, NP2kai leaves it. Odd bit dropped as NP2kai maketext.c:194.
-            if (sync_cnt == 3'd1) pitch <= {io_din[7:1], 1'b0};
-            if (sync_cnt == 3'd7) begin
-              sync_pending <= 1'b0;
-              sync_cnt <= 3'd0;
-            end else sync_cnt <= sync_cnt + 3'd1;
-          end else if (pram_act) begin
-            // NP2kai gdc_work para[ptr++], io/gdc.c:340-345.
-            case (pram_ptr)
-              4'd0:  pram_scr[0]       <= io_din;
-              4'd1:  pram_scr[1]       <= io_din;
-              4'd2:  pram_len0[3:0]    <= io_din[7:4];
-              4'd3:  pram_len0[9:4]    <= io_din[5:0];
-              4'd4:  pram_sad1[7:0]    <= io_din;
-              4'd5:  pram_sad1[11:8]   <= io_din[3:0];
-              4'd6:  pram_len1[3:0]    <= io_din[7:4];
-              4'd7:  pram_len1[9:4]    <= io_din[5:0];
-              4'd8:  pram_sad2[7:0]    <= io_din;
-              4'd9:  pram_sad2[11:8]   <= io_din[3:0];
-              4'd10: pram_len2[3:0]    <= io_din[7:4];
-              4'd11: pram_len2[9:4]    <= io_din[5:0];
-              4'd12: pram_sad3[7:0]    <= io_din;
-              4'd13: pram_sad3[11:8]   <= io_din[3:0];
-              4'd14: pram_len3[3:0]    <= io_din[7:4];
-              default: pram_len3[9:4]  <= io_din[5:0];
-            endcase
-            pram_ptr <= pram_ptr + 4'd1;
-            if (pram_ptr == 4'd15) pram_act <= 1'b0;
-          end else if (cmd_active) begin
-            // Per-byte application as NP2kai gdc_work and QEMU gdc_cmd_csrw/gdc_cmd_csrform; the BIOS sends two CSRW bytes and one CSRFORM byte (BANK6@0x49cf, BANK7@0x6a45).
-            if ((cur_k == 3'd1) && (param_cnt[1:0] < 2'd2)) begin
-              csr_ead[param_cnt[0]] <= io_din;
-            end
-            if ((cur_k == 3'd1) && (param_cnt[1:0] == 2'd2)) begin
-              csr_ead2 <= io_din;
-            end
-            if (cur_k == 3'd2) begin
-              case (param_cnt[1:0])
-                2'd0:    csr_form[0] <= io_din;
-                2'd1:    csr_form[1] <= io_din;
-                default: csr_form[2] <= io_din;
+      if (io_wr) begin
+        case (pc)
+          5'd0: begin
+            if (sync_pending) begin
+              sync_live[sync_cnt] <= io_din;
+              // The SYNC C/R byte also loads the text pitch, until a PITCH command
+              // (docs/probes/KIT2-XE10-TXTMODE.TXT; MAME pitch = AW). NP2kai leaves it. The odd bit is dropped
+              // (NP2kai maketext.c:194).
+              if (sync_cnt == 3'd1) pitch <= {io_din[7:1], 1'b0};
+              if (sync_cnt == 3'd7) begin
+                sync_pending <= 1'b0;
+                sync_cnt <= 3'd0;
+              end else sync_cnt <= sync_cnt + 3'd1;
+            end else if (pram_act) begin
+              case (pram_ptr)
+                4'd0:  pram_scr[0]       <= io_din;
+                4'd1:  pram_scr[1]       <= io_din;
+                4'd2:  pram_len0[3:0]    <= io_din[7:4];
+                4'd3:  pram_len0[9:4]    <= io_din[5:0];
+                4'd4:  pram_sad1[7:0]    <= io_din;
+                4'd5:  pram_sad1[11:8]   <= io_din[3:0];
+                4'd6:  pram_len1[3:0]    <= io_din[7:4];
+                4'd7:  pram_len1[9:4]    <= io_din[5:0];
+                4'd8:  pram_sad2[7:0]    <= io_din;
+                4'd9:  pram_sad2[11:8]   <= io_din[3:0];
+                4'd10: pram_len2[3:0]    <= io_din[7:4];
+                4'd11: pram_len2[9:4]    <= io_din[5:0];
+                4'd12: pram_sad3[7:0]    <= io_din;
+                4'd13: pram_sad3[11:8]   <= io_din[3:0];
+                4'd14: pram_len3[3:0]    <= io_din[7:4];
+                default: pram_len3[9:4]  <= io_din[5:0];
               endcase
+              pram_ptr <= pram_ptr + 4'd1;
+              if (pram_ptr == 4'd15) pram_act <= 1'b0;
+            end else if (cmd_active) begin
+              // Each byte takes effect as it arrives (NP2kai gdc_work, QEMU gdc_cmd_csrw): the BIOS sends two CSRW
+              // bytes and one CSRFORM byte (BANK6@0x49cf, BANK7@0x6a45).
+              if ((cur_k == 3'd1) && (param_cnt[1:0] < 2'd2)) begin
+                csr_ead[param_cnt[0]] <= io_din;
+              end
+              if ((cur_k == 3'd1) && (param_cnt[1:0] == 2'd2)) begin
+                csr_ead2 <= io_din;
+              end
+              if (cur_k == 3'd2) begin
+                case (param_cnt[1:0])
+                  2'd0:    csr_form[0] <= io_din;
+                  2'd1:    csr_form[1] <= io_din;
+                  default: csr_form[2] <= io_din;
+                endcase
+              end
+              if (param_cnt + 3'd1 == ((cur_k == 3'd1 || cur_k == 3'd2) ? 3'd3 : 3'd1)) begin
+                cmd_active <= 1'b0;
+                param_cnt  <= 3'd0;
+                if (cur_k == 3'd0) pitch <= {io_din[7:1], 1'b0};  // odd bit dropped (NP2kai maketext.c:194)
+              end else param_cnt <= param_cnt + 3'd1;
             end
-            if (param_cnt + 3'd1 == ((cur_k == 3'd1 || cur_k == 3'd2) ? 3'd3 : 3'd1)) begin
+          end
+          5'd1: begin
+            cur_k <= (io_din == 8'h47) ? 3'd0 : (io_din == 8'h49) ? 3'd1 : (io_din == 8'h4B) ? 3'd2 :
+                     (io_din == 8'h06) ? 3'd3 : (io_din == 8'hE0) ? 3'd4 : 3'd5;
+            // Every command reloads the queue (NP2kai io/gdc.c:327-337).
+            gdc_snd_ptr <= 3'd0;
+            case (io_din)
+              8'hE0: begin
+                gdc_snd_cnt <= 3'd5;
+              end
+              8'hC0: begin
+                gdc_snd_cnt <= 3'd3;
+              end
+              default: gdc_snd_cnt <= 3'd0;
+            endcase
+            sync_pending <= (io_din == 8'h0E) || (io_din == 8'h0F) || rst_cmd_w;
+            sync_cnt     <= 3'd0;
+            pram_act     <= (io_din[7:4] == 4'h7);
+            pram_ptr     <= io_din[3:0];
+            if (io_din == 8'h0E || io_din == 8'h0F) begin
+              cmd_active   <= 1'b0;
+              gdc_start    <= io_din[0];
+            end else if (io_din == 8'h0D || io_din == 8'h6B) begin
+              gdc_start  <= 1'b1;
               cmd_active <= 1'b0;
+            end else if (io_din == 8'h0C || io_din == 8'h05) begin
+              gdc_start  <= 1'b0;
+              cmd_active <= 1'b0;
+            end else if (rst_cmd_w) begin
+              // 00 and 01 blank the display, and SYNC bytes may follow (MAME upd7220.cpp:1214-1262). EAD is kept, as
+              // the Xe10's graphics GDC, the same uPD7220, keeps it (docs/probes/KIT14-XE10-GRST.TXT `R09_IDLE`).
+              cmd_active <= 1'b0;
+              if (io_din != 8'h09) gdc_start <= 1'b0;
+            end else if (cmd_params(io_din) != 4'd0) begin
+              cmd_active <= 1'b1;
               param_cnt  <= 3'd0;
-              if (cur_k == 3'd0) pitch <= {io_din[7:1], 1'b0};  // odd bit dropped (NP2kai maketext.c:194)
-            end else param_cnt <= param_cnt + 3'd1;
-          end
-        end
-        5'd1: begin
-          cur_k <= (io_din == 8'h47) ? 3'd0 : (io_din == 8'h49) ? 3'd1 : (io_din == 8'h4B) ? 3'd2 :
-                   (io_din == 8'h06) ? 3'd3 : (io_din == 8'hE0) ? 3'd4 : 3'd5;
-          // NP2kai gdc_work reloads the queue per command: io/gdc.c:327-337, gdc_cmd.tbl:214 (LPEN).
-          gdc_snd_ptr <= 3'd0;
-          case (io_din)
-            8'hE0: begin
-              gdc_snd_cnt <= 3'd5;
+            end else begin
+              cmd_active <= 1'b0;
             end
-            8'hC0: begin
-              gdc_snd_cnt <= 3'd3;
+          end
+          5'd3: begin
+            // A write with bits 4-7 set is dropped (NP2kai io/gdc.c:485).
+            if (io_din[7:4] == 4'h0) begin
+              if (io_din[0]) mode1 <= mode1 | (8'h01 << io_din[3:1]);
+              else mode1 <= mode1 & ~(8'h01 << io_din[3:1]);
             end
-            default: gdc_snd_cnt <= 3'd0;
-          endcase
-          // NP2kai gdc_work reloads ptr/rcv from each command's gdc_cmd.tbl row (io/gdc.c).
-          sync_pending <= (io_din == 8'h0E) || (io_din == 8'h0F);
-          sync_cnt     <= 3'd0;
-          // NP2kai gdc_work `item->ptr = gdc_cmd[data].pos;`, io/gdc.c:325.
-          pram_act     <= (io_din[7:4] == 4'h7);
-          pram_ptr     <= io_din[3:0];
-          if (io_din == 8'h0E || io_din == 8'h0F) begin
-            cmd_active   <= 1'b0;
-            gdc_start    <= io_din[0];
-          end else if (io_din == 8'h0D || io_din == 8'h6B) begin
-            gdc_start  <= 1'b1;
-            cmd_active <= 1'b0;
-          end else if (io_din == 8'h0C || io_din == 8'h05) begin
-            gdc_start  <= 1'b0;
-            cmd_active <= 1'b0;
-          end else if (io_din == 8'h00) begin
-            // RESET: the uPD7220 datasheet clears the FIFO and blanks the display; not modelled.
-            cmd_active <= 1'b0;
-          end else if (cmd_params(io_din) != 4'd0) begin
-            cmd_active <= 1'b1;
-            param_cnt  <= 3'd0;
-          end else begin
-            cmd_active <= 1'b0;
           end
-        end
-        5'd3: begin
-          // NP2kai drops a write with bits 4-7 set: io/gdc.c:485.
-          if (io_din[7:4] == 4'h0) begin
-            if (io_din[0]) mode1 <= mode1 | (8'h01 << io_din[3:1]);
-            else mode1 <= mode1 & ~(8'h01 << io_din[3:1]);
+          5'd4: begin
+            case ((io_din >> 1) & 8'h7F)
+              8'h00: mode2_16color <= io_din[0];
+              // num 3 write-enables the mode bits below: firmware brackets them with it (master.lib EGC_ON;
+              // BANK6@0xFFD4F-0xFFD87).
+              8'h03: mode2_wren <= io_din[0];
+              // The EGC also needs the GRCG's 0x7C bit 7 (ReC98 egc.hpp:58-64, QEMU pc98-vga.c:2465, NP2kai
+              // io/gdc.c:534-541).
+              8'h02: mode2_egc <= mode2_egc_nx;
+              // num 0x10/0x20: written by BANK4@0xFD6D8-0xFD6E2 and BANK6@0xFFD4F-0xFFD87 (NP2kai gdc_analogext,
+              // io/gdc.c:572-581).
+              8'h10: if (mode2_wren) mode2_256col <= io_din[0];
+              8'h20, 8'h40: mode2_textshift <= io_din[0];
+              // NP2kai gdc_o6a, io/gdc.c:563-603, 996-1013.
+              8'h34: mode2_256e <= io_din[0];
+              8'h41: gdc_clock[0] <= io_din[0];
+              8'h42: gdc_clock[1] <= io_din[0];
+              default: ;
+            endcase
           end
-        end
-        5'd4: begin
-          case ((io_din >> 1) & 8'h7F)
-            8'h00: mode2_16color <= io_din[0];
-            // num 3: firmware brackets the EGC/PEGC bits with it (master.lib EGC_ON; BANK6@0xFFD4F-0xFFD87); QEMU takes num 2 only while it is set.
-            8'h03: mode2_wren <= io_din[0];
-            // The EGC gate is this bit AND GRCG CG mode 0x7C bit 7: ReC98 egc.hpp:58-64, QEMU pc98-vga.c:2465/2559, NP2kai io/gdc.c:534-541.
-            8'h02: mode2_egc <= mode2_egc_nx;
-            // num 0x10/0x20 firmware traffic: BANK4@0xFD6D8-0xFD6E2, BANK6@0xFFD4F-0xFFD87. NP2kai gdc_analogext GDCANALOG_256; dat 0x40/0x41/0x80/0x81 move GDCDISP_PLAZMA unguarded (io/gdc.c:572-581); MAME pc9821_video_ff_w guards dat 4/5 only.
-            8'h10: if (mode2_wren) mode2_256col <= io_din[0];
-            8'h20, 8'h40: mode2_textshift <= io_din[0];
-            // dat 0x68/0x69, 0x82-0x85: NP2kai gdc_o6a, io/gdc.c:563-603, 996-1013.
-            8'h34: mode2_256e <= io_din[0];
-            8'h41: gdc_clock[0] <= io_din[0];
-            8'h42: gdc_clock[1] <= io_din[0];
-            default: ;
-          endcase
-        end
-        // NP2kai crtc_o70 stores 5 bits: io/crtc.c:10-17.
-        5'd6:    crtc_pl  <= io_din & 8'h1F;
-        5'd7:    crtc_bl  <= io_din & 8'h1F;
-        5'd8:    crtc_cl  <= io_din & 8'h1F;
-        5'd9:    crtc_ssl <= io_din & 8'h1F;
-        5'd10:   crtc_sur <= io_din & 8'h1F;
-        5'd11:   crtc_sdr <= io_din & 8'h1F;
-        5'd17:   display_page <= io_din[0];
-        5'd19:   access_page  <= io_din[0];
-        // 16- and 256-colour indices are separate registers, the 16-colour one 4 bits: docs/probes/XAUTO2-XE10-GDCM.TXT:53-55 `A16 was=0F a8=0B`, `A256 was=FF a8=AB`, `A16_AFTER was=0B` (0xAB written in each); NP2kai keeps one gdc.palnum (io/gdc.c:841).
-        5'd20:   if (mode2_256col) pal_sel <= io_din;
-                 else if (mode2_16color) pal16_sel <= io_din[3:0];
-                 else dig_a8 <= io_din;
-        // Palette order A8=index, AA=green, AC=red, AE=blue (master.lib/rec98, NP2kai, QEMU).
-        5'd22:   if (!mode2_16color && !mode2_256col) dig_aa <= io_din;
-        5'd23:   if (!mode2_16color && !mode2_256col) dig_ac <= io_din;
-        5'd24:   if (!mode2_16color && !mode2_256col) dig_ae <= io_din;   // 0xAE, B
-        default: ;
-      endcase
+          // 5 bits are stored (NP2kai io/crtc.c:10-17).
+          5'd6:    crtc_pl  <= io_din & 8'h1F;
+          5'd7:    crtc_bl  <= io_din & 8'h1F;
+          5'd8:    crtc_cl  <= io_din & 8'h1F;
+          5'd9:    crtc_ssl <= io_din & 8'h1F;
+          5'd10:   crtc_sur <= io_din & 8'h1F;
+          5'd11:   crtc_sdr <= io_din & 8'h1F;
+          5'd17:   display_page <= io_din[0];
+          5'd19:   access_page  <= io_din[0];
+          // docs/probes/XAUTO2-XE10-GDCM.TXT:53-55 `A16 was=0F a8=0B`, `A256 was=FF a8=AB`, `A16_AFTER was=0B`;
+          // NP2kai has one index.
+          5'd20:   if (mode2_256col) pal_sel <= io_din;
+          else if (mode2_16color) pal16_sel <= io_din[3:0];
+          else dig_a8 <= io_din;
+          // 0xA8 = index, 0xAA = green, 0xAC = red, 0xAE = blue.
+          5'd22:   if (!mode2_16color && !mode2_256col) dig_aa <= io_din;
+          5'd23:   if (!mode2_16color && !mode2_256col) dig_ac <= io_din;
+          5'd24:   if (!mode2_16color && !mode2_256col) dig_ae <= io_din;   // blue
+          default: ;
+        endcase
       end
     end
   end
 
-  // Status bit duties measured on the Xe10: docs/probes/GDC.TXT (2M-sample histogram of port 0060: bit 5 ~1.7%, bit 6 ~23.4%, bit 0 ~50%); NP2kai gdc_i60 raises bit 6 for ~75% of each line, which the capture refutes.
-  // Bit 6 rises at the VSYNC fall and stays ~0.24 line: docs/probes/XE10Y-XE10-K3M.TXT:38-39. Bit 0 toggles once per CPU read of 0x60 on the Xe10, whatever the spacing, and not on 0x62, 0xA0 or 0x02 reads between: docs/probes/XAUTO2-XE10-RAST2.TXT `DRS cfg=N00 ... tr=4095`, `cfg=D00 ... tr=0`, `CSRR_RAW st=04 05 04 05`. NP2kai ties it to the parameter queue (gdc_i60 `if (gdc.m.snd) ret |= 0x01`); the capture outranks it.
-    /* verilator lint_off PROCASSINIT */
-    reg [1:0] vs_sync_ff = 2'b00;
-    reg [1:0] de_ff = 2'b00;
-    reg       stat_dr = 1'b0;
-    /* verilator lint_on PROCASSINIT */
+  // Bit duties: docs/probes/GDC.TXT. Bit 6 rises as VSYNC falls and stays about 0.24 line (XE10Y-XE10-K3M.TXT:38-39).
+  // Bit 0 toggles on every read of 0x60 and of no other port (XAUTO2-XE10-RAST2.TXT `DRS cfg=N00 ... tr=4095`,
+  // `cfg=D00 ... tr=0`). NP2kai differs on both; docs/dev/gdc.md.
+  /* verilator lint_off PROCASSINIT */
+  reg [1:0] vs_sync_ff = 2'b00;
+  reg [1:0] de_ff = 2'b00;
+  reg       stat_dr = 1'b0;
+  /* verilator lint_on PROCASSINIT */
   always @(posedge clk_sys) begin
     if (!rst_n_sys) begin
       vs_sync_ff <= 2'b00;
@@ -673,18 +684,28 @@ module pc9821_crtc (
     end
   end
 
-  // ReC98 vsync.cpp: Touhou's INT 0Ah handler rearms 0x64 after the PIC EOI.
+  // Touhou's INT 0Ah handler re-arms 0x64 after its EOI (ReC98 vsync.cpp).
+  // The request is a level that the 0x64 write lowers: docs/probes/KIT13-XE10-VSYNC.TXT:154
+  // `VD drop  edges=3 irr_eoi=85/81 irqs_pre_eoi=0 irqs_post_eoi=0 irqs_next_edge=1`.
+  // It rises at the end of the VSYNC pulse, about 100 ARTIC ticks after 0xA0 bit 5 rises; an arm inside the pulse
+  // fires at its end: docs/probes/KIT14-XE10-VSYNC3.TXT:31 `X VSYNC3 VH d=-1 pre=010000 n=010101 del=67,67,67
+  // r1=5411,5413,5412` docs/probes/KIT14-XE10-VSYNC3.TXT:33 `X VSYNC3 VH d=0 pre=000000 n=010101 del=5443,5443,5443
+  // r1=5342,5343,5344`
   wire vsync_rise = vs_sync_ff[0] & ~vs_sync_ff[1];
+  wire vsync_fall = ~vs_sync_ff[0] & vs_sync_ff[1];
   reg vsync_irq_armed;
+  reg vsync_req;
+  wire vsync_req_set = vsync_fall & vsync_irq_armed;
   always @(posedge clk_sys) begin
     if (!rst_n_sys) begin
       vsync_irq_armed <= 1'b0;
+      vsync_req       <= 1'b0;
     end else begin
-      if (vsync_irq_arm) vsync_irq_armed <= 1'b1;
-      else if (vsync_rise && vsync_irq_armed) vsync_irq_armed <= 1'b0;
+      vsync_irq_armed <= vsync_irq_arm | (vsync_irq_armed & ~vsync_fall);
+      vsync_req       <= (vsync_req & ~vsync_irq_arm) | vsync_req_set;
     end
   end
-  assign vsync_irq = vsync_rise & vsync_irq_armed;
+  assign vsync_irq = vsync_req | vsync_req_set;
 
   wire [ 7:0] tram_vid_q;
   wire [13:0] tram_vid_addr;
@@ -705,6 +726,7 @@ module pc9821_crtc (
 
   reg v_disp, v_col40, v_mode16;
   reg v_mode1_sg;
+  reg v_font8;
   reg [7:0] v_pitch;
   reg [7:0] v_sad_lo, v_sad_hi;
   reg v_row0_stale;
@@ -719,12 +741,13 @@ module pc9821_crtc (
       v_disp <= 1'b0;
       v_col40 <= 1'b0;
       v_mode1_sg <= 1'b0;
+      v_font8 <= 1'b0;
       v_mode16 <= 1'b0;
       v_pitch <= 8'd80;
       v_sad_lo <= 8'h00;
       v_sad_hi <= 8'h00;
       v_csrform[0] <= 8'h0F;
-      v_csrform[1] <= 8'hC0;   // NP2kai's power-on CSRFORM[1] (io/gdc.c:1084)
+      v_csrform[1] <= 8'hC0;   // NP2kai's power-on value (io/gdc.c:1084)
       v_csrform[2] <= 8'h7B;
       v_csread[0] <= 8'h00;
       v_csread[1] <= 8'h00;
@@ -745,6 +768,7 @@ module pc9821_crtc (
         v_disp <= mode1[7] && gdc_start;
         v_col40 <= mode1[2];
         v_mode1_sg <= mode1[0];
+        v_font8 <= !mode1[3];
         v_mode16 <= mode2_16color;
         v_pitch <= pitch;
         v_sad_lo <= pram_scr[0];
@@ -775,11 +799,12 @@ module pc9821_crtc (
   assign o_vtotal       = VTOTAL;
   assign o_vbp          = VBP;
 
-  // Per-line transcription of NP2kai maketext() (vram/maketext.c:162-435). CRTC defaults: docs/probes/RDBACK.TXT:82-87. NP2kai samples the registers once per frame, this reads them live (todo/video/txtmode-residuals.md).
+  // NP2kai maketext(), vram/maketext.c:162-435, line by line. CRTC defaults: docs/probes/RDBACK.TXT:82-87. The
+  // registers are read live, where NP2kai samples them once per frame (todo/video/txtmode-residuals.md).
   wire [4:0] t_lr   = csr_form[0][4:0];
   wire [6:0] t_top  = {{2{crtc_pl[4]}}, crtc_pl[4:0]};
   wire [4:0] t_lnm1 = crtc_pl[4] ? crtc_bl[4:0] : (crtc_bl[4:0] - crtc_pl[4:0]);
-  wire [4:0] t_cl   = crtc_cl[4] ? 5'd16 : crtc_cl[4:0];         // TEXT_CL (CL > 16 -> 16)
+  wire [4:0] t_cl   = crtc_cl[4] ? 5'd16 : crtc_cl[4:0];         // at most 16
   wire [4:0] t_ssl  = crtc_ssl[4:0];
   wire       t_sur0 = (crtc_sur[4:0] == 5'd0);
   wire [4:0] t_surn = 5'd0 - crtc_sur[4:0];
@@ -884,7 +909,7 @@ module pc9821_crtc (
       n_k <= 10'd0; n_rp <= 2'd0; n_now <= 7'd1; n_ord <= 2'd0; n_new <= 1'b0;
       pr_k <= 10'd1; pr_p <= 2'd0; pr_bank <= 2'd1;
     end else if (e_start) begin
-      // Loop locals re-initialised as maketext.c:183-206.
+      // The frame's start state (NP2kai maketext.c:183 `nowline = topline`).
       e_busy <= 1'b1;
       e_r0   <= e_frame;
       if (e_frame) begin
@@ -946,9 +971,9 @@ module pc9821_crtc (
   wire f_at_d = v_col40 ? (adot[3:0] == 4'd13) : (adot[2:0] == 3'd5);
   wire f_fo_d = v_col40 ? (adot[3:0] == 4'd14) : (adot[2:0] == 3'd6);
   wire cell_end = v_col40 ? (adot[3:0] == 4'd15) : (adot[2:0] == 3'd7);
-  wire last_cell = v_col40 ? (adot[9:4] == s_lc40_r) : (adot[9:3] == s_lc80_r);
-  // Cell 0 of line 0 is fetched again in the frame's last line, so a vertical-blank write to it is
-  // drawn on line 0 too (NP2kai vram/maketext.c renders every row from the text RAM of that frame).
+  wire [6:0] cell_i = v_col40 ? {1'b0, adot[9:4]} : adot[9:3];
+  wire last_cell = (cell_i == (v_col40 ? {1'b0, s_lc40_r} : s_lc80_r));
+  // Cell 0 of line 0 is fetched again in the frame's last line, so a write in the vertical blank shows there.
   wire txt_pre  = h_active && (vline == VTOT_M1) && last_cell;
   wire txt_fetch = txt_on || txt_pre;
   wire fetch_lo = txt_fetch && f_lo_d;
@@ -957,18 +982,20 @@ module pc9821_crtc (
   wire fetch_fo = txt_fetch && f_fo_d;
   wire cell_done = txt_fetch && cell_end;
 
-  wire [5:0] f_c40 = last_cell ? 6'd0 : (adot[9:4] + 6'd1);
-  wire [6:0] f_c80 = last_cell ? 7'd0 : (adot[9:3] + 7'd1);
-  // NP2kai steps the row address with no row limit: maketext.c:321.
+  wire [6:0] cell_n = cell_i + 7'd1;
+  wire [6:0] f_c    = last_cell ? 7'd0 : {cell_n[6] && !v_col40, cell_n[5:0]};
+  // The row address has no row limit (maketext.c:321).
   wire [9:0] f_k      = last_cell ? n_k   : c_k;
   wire [1:0] f_rp     = last_cell ? n_rp  : c_rp;
   wire [6:0] f_now    = last_cell ? n_now : c_now;
   wire [1:0] f_ord    = last_cell ? n_ord : c_ord;
   wire [3:0] f_raster = f_now[3:0];
+  // With the 8x8 font the text plane has 200 lines: a glyph line covers two, so a 16-line glyph shows its upper half
+  // (UNDOC98 port 0x68 FONT SEL; NP2kai vram/maketext.c:162, :354-356).
+  wire [3:0] f_line   = v_font8 ? {1'b0, f_raster[3:1]} : f_raster;
 
-  // Fetch address is LOW12: maketext.c:196/:416.
-  // The re-fetch of cell 0 takes a start address the frame end is about to load, so line 0 is drawn from one
-  // register set (NP2kai vram/maketext.c:196 reads gdc.m.para + GDC_SCROLL once per frame it draws).
+  // Low 12 bits only (maketext.c:196, :416). The re-fetch of cell 0 uses the start address the frame end is about to
+  // load.
   wire        pre_next = txt_pre && cfg_dirty_sync[1];
   wire [15:0] f_sad0   = pre_next ? {pram_scr[1], pram_scr[0]} : {v_sad_hi, v_sad_lo};
   wire [15:0] f_sad = sad_of(f_rp, f_sad0, pram_sad1, pram_sad2, pram_sad3);
@@ -978,51 +1005,50 @@ module pc9821_crtc (
     else if (pixel_ce) f_rowbase_r <= {6'd0, f_k} * {8'd0, v_pitch};
   end
   /* verilator lint_off UNUSEDSIGNAL */
-  wire [15:0] f_wordidx = v_col40
-	? (f_rowbase_r + {9'd0, f_c40, 1'b0} + f_sad)
-	: (f_rowbase_r + {9'd0, f_c80}        + f_sad);
+  wire [15:0] f_wordidx = f_rowbase_r + (v_col40 ? {9'd0, f_c[5:0], 1'b0} : {9'd0, f_c}) + f_sad;
   /* verilator lint_on UNUSEDSIGNAL */
 
-  // Both planes use LOW12 word indices: vram/maketext.c:247, :279, :315, :321.
+  // Both planes use 12-bit word indices (maketext.c:247, :279, :315, :321).
   assign tram_vid_addr =
-	  wk_tr_read ? wk_tr_addr
-	: fetch_lo ?  {1'b0, f_wordidx[11:0], 1'b0}
-	: fetch_hi ?  {1'b0, f_wordidx[11:0], 1'b1}
-	: fetch_at ?  {2'b10, f_wordidx[11:0]}
-	: 14'h0000;
+      wk_tr_read ? wk_tr_addr
+    : fetch_lo ?  {1'b0, f_wordidx[11:0], 1'b0}
+    : fetch_hi ?  {1'b0, f_wordidx[11:0], 1'b1}
+    : fetch_at ?  {2'b10, f_wordidx[11:0]}
+    : 14'h0000;
 
   reg [7:0] code_lo_r, code_hi_r, attr_r;
   reg r_valid;
 
-  // Gaiji halves are positional, not 0xA5 bit 5: QEMU pc98-vga.c:4315-4320, NP2kai vram/maketext.c:283-294.
   wire        f_two_byte = |code_hi_r;
   wire        f_gaiji    = f_two_byte &&
                            (((code_lo_r & 8'h7F) == 8'h56) ||
                             ((code_lo_r & 8'h7F) == 8'h57));
-  // The render's ver0.78 test is the MASKED low byte, exactly maketext.c:281 (`kc &= 0x7f`).
+  // maketext.c:281 masks the byte first (`kc &= 0x7f`).
   wire        f_ver078   = (code_lo_r[6:0] >= 7'h09) && (code_lo_r[6:0] < 7'h0c);
-  // NP2kai maketext.c:278-296; ver0.78 rows 0x09-0x0B draw the left half alone (:292-294).
+  // maketext.c:278-296: rows 0x09-0x0B draw the left half alone.
   wire        f_jis      = f_two_byte && !f_gaiji && !f_ver078;
   wire        f_jis_any  = f_two_byte && !f_gaiji;
-  // The gaiji half is POSITIONAL, not code bit 7: on the Xe10, KTDEMO's lone [0xD6,'A'] then
-  // [0x56,'B'][0xD6,'B'] draws A-left, B-right, B-left (docs/probes/KTDEMO-XE10.jpg).
+  // Which half a gaiji cell draws depends on its position, not code bit 7 (docs/probes/KTDEMO-XE10.jpg: [0xD6,'A']
+  // [0x56,'B'] [0xD6,'B'] draws A-left, B-right, B-left; QEMU pc98-vga.c:4315-4320, NP2kai maketext.c:283-294).
   reg         f_half;
   reg         f_jis2nd;
   reg         f_jis_ok;
 
   /* verilator lint_off WIDTHEXPAND */
   wire [7:0]  f_ku_i  = {1'b0, code_lo_r[6:0]} - 8'h01;
-  // A column below 0x20 draws blank: NP2kai font/fontv98.c v98knjcpy `for (j=0x20; j<0x80; j++)`, QEMU pc98-vga.c kanji_copy.
+  // A column below 0x20 is blank (NP2kai font/fontv98.c v98knjcpy; QEMU pc98-vga.c kanji_copy).
   wire        f_row_in = (f_ku_i < 92) && (code_hi_r[6:0] >= 7'h20);
-  // The right half ignores its own code (NP2kai kanji2nd arm); both references reset the pair per line (NP2kai maketext.c, QEMU pc98-vga.c).
+  // The right half ignores its own code; a pair does not cross a line (maketext.c, QEMU pc98-vga.c).
   wire        f_pair2nd = f_jis2nd && !last_cell;
-  // NP2kai resets gaiji1st per line: maketext.c:240.
+  // Reset per line (maketext.c:240).
   wire        f_half_here = f_half && !last_cell;
   wire        f_jis_here = f_pair2nd ? f_jis_ok : (f_row_in && f_jis_any);
   reg         f_jis_here_r;
   reg         f_pair2nd_r;
 
-  assign ank_rd_addr = fetch_fo ? {code_lo_r, f_raster[3:1]} : {11{1'b0}};
+  assign o_v_font8 = v_font8;
+  assign o_font8   = !mode1[3];
+  assign ank_rd_addr = fetch_fo ? {code_lo_r, f_line[3:1]} : {11{1'b0}};
   /* verilator lint_on WIDTHEXPAND */
 
   always @(posedge clk_sys) begin
@@ -1033,7 +1059,7 @@ module pc9821_crtc (
     end else if (pixel_ce && fetch_fo) begin
       f_jis_here_r <= f_jis_here;
       f_pair2nd_r  <= f_pair2nd;
-      // A code outside the grid still consumes its right cell: NP2kai maketext.c:291-294, QEMU pc98-vga.c `if (lo2 < 0x09 || lo2 >= 0x0c) kanji2nd = 1`; the pair draws blank.
+      // A code outside the grid still takes its right cell, and the pair is blank (maketext.c:291-294).
       if (f_jis && !f_pair2nd) begin
         f_jis2nd <= 1'b1;
         f_jis_ok  <= f_row_in;
@@ -1045,8 +1071,8 @@ module pc9821_crtc (
   end
 
   assign jc_rd_bank = f_ord;
-  assign jc_rd_cell = v_col40 ? {1'b0, f_c40} : f_c80;
-  assign jc_rd_word = f_raster[3:2];
+  assign jc_rd_cell = f_c;
+  assign jc_rd_word = f_line[3:2];
 
   reg [1:0] font_byte_sel_r;
   reg       font_jis_cls_r;
@@ -1055,21 +1081,21 @@ module pc9821_crtc (
     if (!rst_n_sys) begin
       font_lsb_r <= 1'b0; font_byte_sel_r <= 2'd0; font_jis_cls_r <= 1'b0;
     end else if (pixel_ce && fetch_fo) begin
-      font_lsb_r      <= f_raster[0];
-      font_byte_sel_r <= f_raster[1:0];
+      font_lsb_r      <= f_line[0];
+      font_byte_sel_r <= f_line[1:0];
       font_jis_cls_r  <= f_jis_here;
     end
   end
   wire [7:0] jis_vid_byte = jc_rd_q[{font_byte_sel_r, 3'b000} +: 8];
   wire [7:0] ank_vid_byte = font_lsb_r ? ank_word[15:8] : ank_word[7:0];
   wire [7:0] font_vid_q   = font_jis_cls_r ? jis_vid_byte : ank_vid_byte;
-  // Simple graphics (MODE FF1 bit 0): NP2kai maketext.c ANK arm `bitmap[x] += 0x1000`, font/font.c:39 font_setchargraph; the two-byte SG arm (`bitmap += 8`) is not modelled.
+  // Simple graphics, MODE FF1 bit 0 (maketext.c ANK arm, font/font.c:39). Two-byte codes there are not modelled.
   wire [1:0] f_sg_q    = f_raster[3:2];
   wire [7:0] f_sg_byte = ((code_lo_r == 8'hF2) && (f_raster[3:1] == 3'd0)) ? 8'h00 :
                          {{4{code_lo_r[{1'b0, f_sg_q}]}}, {4{code_lo_r[{1'b1, f_sg_q}]}}};
   wire       f_sg      = v_mode1_sg && attr_r[4] && (code_hi_r == 8'h00) && !f_pair2nd_r;
 
-  assign cg_ram_vid_addr = {code_hi_r[6:0], code_lo_r[0], f_half_here, f_raster};
+  assign cg_ram_vid_addr = {code_hi_r[6:0], code_lo_r[0], f_half_here, f_line};
 
   /* verilator lint_off UNUSEDSIGNAL */
   reg [15:0] r_wordidx;
@@ -1085,7 +1111,7 @@ module pc9821_crtc (
   reg        r_jis_ok;
   reg        r_jis_2nd;
   reg        r_gaiji_2nd;
-  // NP2kai maketext.c:284-289.
+  // The gaiji pair's halves (NP2kai maketext.c:289 `gaiji1st ^= 0x800`).
   reg        p_gaiji;
   reg [7:0]  p_code_lo;
   reg [7:0]  p_code_hi;
@@ -1118,7 +1144,7 @@ module pc9821_crtc (
         r_font    <= f_gaiji ? cg_ram_vid_q : f_sg ? f_sg_byte : font_vid_q;
         r_jis_ok  <= f_jis_here_r;
         r_jis_2nd <= f_pair2nd_r;
-        // Cursor propagation to a gaiji pair with the same code: NP2kai maketext.c:256-257, :284-289.
+        // The cursor covers both halves of a gaiji pair (maketext.c:256-257, :284-289).
         r_gaiji_2nd <= f_gaiji && f_half_here && p_gaiji &&
                        ((code_lo_r & 8'h7F) == (p_code_lo & 8'h7F)) &&
                        ((code_hi_r & 8'h7F) == (p_code_hi & 8'h7F));
@@ -1145,19 +1171,19 @@ module pc9821_crtc (
   wire       gaiji_ok = (|r_code_hi) &&
                         (((r_code_lo & 8'h7F) == 8'h56) ||
                          ((r_code_lo & 8'h7F) == 8'h57));
-  // The ITF's TEXTDISP.X86 leaves the pair's right cell at 0x0020; NP2kai/QEMU ignore it (maketext.c:253-255).
+  // The right cell's own code is ignored: the ITF leaves 0x0020 there (maketext.c:253-255).
   wire       jis_ok   = (|r_code_hi) && !gaiji_ok && r_jis_ok;
   wire       r_blank_2nd = r_jis_2nd && !r_jis_ok;
   wire       glyph_on = (ank_ok || gaiji_ok || jis_ok) && glyph_bit && !r_blank_2nd;
 
-  // Attribute decode: ReC98, QEMU ATTR_COL, ReactOS sdk pc98/video.h.
+  // Attribute bits: ReC98, QEMU ATTR_COL, ReactOS sdk pc98/video.h.
   wire [2:0] colour_idx = r_attr[7:5];
   wire       reverse = r_attr[2];
   wire       blink = r_attr[1];
   wire       underline = r_attr[3];
   wire       vl_attr = r_attr[4];
 
-  // Blink divider: NP2kai pccore.c:1498-1507, vram/maketext.c:92, :114, :308-312; the power-on CSRFORM (io/gdc.c:1084) gives a 30-frame count at 56.42 Hz.
+  // Blink: NP2kai pccore.c:1498-1507, maketext.c:92, :114, :308-312.
   wire [4:0] csr_blink_field = {v_csrform[2][2:0], v_csrform[1][7:6]};
   wire [6:0] cur_timing = |csr_blink_field ? {1'b0, csr_blink_field, 1'b0} : 7'd64;
   reg  [6:0] cur_div;
@@ -1177,37 +1203,37 @@ module pc9821_crtc (
     end
   wire blink_off = blink && (frame_cnt[5:4] == 2'b00);
 
-  // cs[1] bit 5 = non-blink: NP2kai maketext.c:96-97, QEMU pc98-vga.c:1353.
+  // CSRFORM byte 1 bit 5 = no blink (maketext.c:96-97, QEMU pc98-vga.c:1353).
   wire csr_enable = v_csrform[0][7];
   wire csr_blink = v_csrform[1][5] || !cur_phase;
   wire [4:0] csr_top = v_csrform[1][4:0];
   wire [4:0] csr_bot = v_csrform[2][7:3];
   wire [15:0] csr_word = {v_csread[1], v_csread[0]};
-  // The cursor line test is on nowline: NP2kai maketext.c:334-335.
+  // The cursor's lines, CSRFORM top to bottom (NP2kai maketext.c:334 `(gdc.m.para[GDC_CSRFORM+1] & 0x1f)`).
   wire [6:0]  r_now      = {r_nowh, r_raster};
   wire        csr_row_ok = !r_now[6] &&
                            (r_now[5:0] >= {1'b0, csr_top}) &&
                            (r_now[5:0] <= {1'b0, csr_bot});
-  // NP2kai edi is LOW12: vram/maketext.c:244, :315.
   wire        csr_own  = csr_enable && csr_blink &&
                          ({4'b0, r_wordidx[11:0]} == csr_word) && csr_row_ok;
-  // The cursor propagates to the right cell: NP2kai maketext.c:337-338, :256-257, :284-289.
+  // The cursor extends to the right cell (maketext.c:337-338).
   wire [11:0] csr_prev = r_wordidx[11:0] - (v_col40 ? 12'd2 : 12'd1);
   wire        csr_pair = csr_enable && csr_blink && (r_jis_2nd || r_gaiji_2nd) &&
                          ({4'b0, csr_prev} == csr_word) && csr_row_ok;
   wire        csr_here = csr_own || csr_pair;
 
-  // Underline on the last row line: NP2kai maketext.c:375-376.
+  // Underline on the row's last line (maketext.c:375-376).
   wire ul_on = underline && (r_now == {2'b00, t_lnm1});
-  // NP2kai maketext.c:348-374.
+  // The glyph covers the lines below CL (NP2kai maketext.c:348 `(nowline >= 0) && (nowline < TEXT_CL)`).
   wire glyph_line = !r_now[6] && (r_now[5:0] < {1'b0, t_cl});
-  // Underline and vertical line are overlays outside the visible test (NP2kai maketext.c:306, :375, :395); the vertical line is at pixel 4: NP2kai maketext40, QEMU pc98-vga.c:4349.
+  // Underline and vertical line ignore the blanking bits (maketext.c:306, :375, :395); the vertical line is at pixel
+  // 4 (QEMU pc98-vga.c:4349).
   wire vl_on = vl_attr && !v_mode1_sg && (px80 == 3'd4);
-  // NP2kai maketext.c:306-313: ST and blink blank the data; :250-251, :336-338: reverse and cursor toggle the cell video.
+  // ST and blink blank the glyph (maketext.c:306-313); reverse and the cursor invert the cell (:250-251, :336-338).
   wire glyph_data = glyph_on && r_attr[0] && !blink_off && glyph_line;
   wire pix_on = (glyph_data ^ reverse ^ csr_here) || ul_on || vl_on;
 
-  // Text colour is a fixed 8-entry table, not the graphics palette: QEMU pc98-vga.c:4214-4218, NP2kai vram/palettes.c:93-108.
+  // Text colours are fixed, not from the palette (QEMU pc98-vga.c:4214-4218, NP2kai vram/palettes.c:93-108).
   wire [11:0] colour = {colour_idx[1] ? 4'hF : 4'h0,
                         colour_idx[2] ? 4'hF : 4'h0,
                         colour_idx[0] ? 4'hF : 4'h0};
@@ -1216,7 +1242,7 @@ module pc9821_crtc (
   assign text_opaque = render_on && pix_on;
   assign text_cell   = render_on && r_attr[0];
 
-  // MODE FF1 bit 4 interleave: NP2kai vram/makegrph.c:155, :176-180, vram/sdraw.mcr:199-243, vram/scrndraw.c:227.
+  // MODE FF1 bit 4, the 200-line interleave (NP2kai vram/makegrph.c:155, :176-180, vram/scrndraw.c:227).
   reg v_mode1_200;
   always @(posedge clk_sys) begin
     if (!rst_n_sys) v_mode1_200 <= 1'b1;
@@ -1226,23 +1252,24 @@ module pc9821_crtc (
   assign pix_dot      = adot;
   assign pix_h_active = h_active;
   assign pix_v_active = v_disp_any;
-  // Parity follows the display line: NP2kai vram/makegrph.c:155, vram/sdraw.mcr:199-243 p_2i.
+  // Parity follows the display line (vram/makegrph.c:155).
   wire feed_odd = vline[0] ^ ((vline + 10'd2 >= VTOTAL) && VTOTAL[0]);
   wire at_line_tick = (hdot == HTOT_M1);
   assign gfx_odd_line = v_mode1_200 && (at_line_tick ? feed_odd : vline[0]);
+  assign gfx_200      = v_mode1_200;
   assign gfx_mode16   = v_mode16;
-  // Digital palette bytes take effect live on the Xe10: docs/probes/XE10T-XE10-RASTER.TXT:28 `P RASTER DTOGGLE frames=283 to=0 target=1800`; NP2kai vram/scrndraw.c and MAME pc9801_v.cpp draw them per frame, the machine outranks them.
+  // The digital palette takes effect at once (docs/probes/XE10T-XE10-RASTER.TXT:28 `P RASTER DTOGGLE frames=283 to=0
+  // target=1800`); NP2kai and MAME draw it per frame.
   assign gfx_dig      = {dig_a8, dig_aa, dig_ac, dig_ae};
-  // NP2kai checks GDCANALOG_256 first in gdc_oaa/oac/oae.
   assign pal_wr_en   = io_wr && mode2_16color && !mode2_256col &&
                        (pc == 5'd22 || pc == 5'd23 || pc == 5'd24);
-  // NP2kai gdc_setanalogpal(gdc.palnum & 15), io/gdc.c:862.
   assign pal_wr_idx  = pal16_sel;
   assign pal_wr_chan = (pc == 5'd22) ? 2'd0 : (pc == 5'd23) ? 2'd1 : 2'd2;
   assign pal_wr_data = io_din[3:0];
   assign gfx_pegc_256  = mode2_256col;
   assign gfx_pegc_256e = mode2_256e;
-  // PEGC palette is NP2kai's anareg[16*3 + palnum*4 + c] (gdc_iaa/iac/iae, io/gdc.c:922-954); MAME reads 0 there (pc9821_a0_r `256 color mode [xx] R`); not measured on the machine.
+  // The 256-colour palette reads back whole bytes (docs/probes/PEGCRD-XE10.TXT:13-18 `256 ENTRY=01 WROTE_R=12 G=34
+  // B=56 READ_R=12 G=34 B=56`; NP2kai io/gdc.c:922-954). MAME reads 0.
   assign pal256_wr_en   = io_wr && mode2_256col &&
                           (pc == 5'd22 || pc == 5'd23 || pc == 5'd24);
   assign pal256_wr_idx  = pal_sel;
@@ -1286,7 +1313,6 @@ module pc9821_crtc (
   endfunction
   integer pal_i;
   reg [11:0] po;
-  // NP2kai's 256-entry anareg mirror (io/gdc.c:860/:928) is not modelled.
   initial begin
     for (pal_i = 0; pal_i < 16; pal_i = pal_i + 1) begin
       po = pal_power_on(pal_i[3:0]);
@@ -1309,14 +1335,14 @@ module pc9821_crtc (
   assign dbg_disp  = v_disp;
 
   assign hs_out = ~in_hsync;
-  // The VSYNC pin changes on the HSYNC leading edge: MAME upd7220.cpp update_hsync_timer / update_vsync_timer.
+  // VSYNC changes on HSYNC's leading edge (MAME upd7220.cpp update_hsync_timer).
   wire [9:0] vline_hs = (hdot < HS_ON) ? vline : (vline == VTOT_M1) ? 10'd0 : vline + 10'd1;
   wire in_vsync_pin = (vline_hs >= VS_ON) && (vline_hs < VS_OFF);
   assign vs_out = ~in_vsync_pin;
   assign de_out = h_active && v_disp_any;
   assign vsync_active = vs_sync_ff[1];
   assign vsync_edge = vsync_rise;
-  // Graphics scanout enable is DISP alone: NP2kai vram/scrndraw.c:188-200, QEMU pc98-vga.c:4495.
+  // Graphics shows on DISP alone (NP2kai vram/scrndraw.c:188-200, QEMU pc98-vga.c:4495).
   assign disp_on = mode1[7];
   assign gfx_access_page = access_page;
   assign gfx_egc_gate = mode2_egc;
@@ -1325,10 +1351,10 @@ module pc9821_crtc (
   always @(*) begin
     case (pc)
       5'd0:  io_dout_r = {1'b0, ~de_ff[1], vs_sync_ff[1], 2'b00, 1'b1, 1'b0, stat_dr};
-      // NP2kai gdc_i62, io/gdc.c:684.
       5'd1:  io_dout_r = gdc_snd_q;
-      // 0x68 reads bit 7 (DISP) as 0 on the Xe10: docs/probes/XE10CFG-XE10-CFGWR.TXT `MODE68 before/after-0C 18 18`, KIT1-XE10-CFGWR.TXT:11 (display off); FF6 reads as written (XE10CFG-XE10-P6INIT.TXT). NP2kai gdc_i68 returns the whole byte; the captures overrule it.
-      5'd3:  io_dout_r = {1'b0, mode1[6:0]};
+      // 0x68 reads KAC at bit 7 and bit 5 as 0 (docs/probes/KIT14-XE10-FF1C.TXT:33 `W0B p68=98`); the display
+      // flag does not read (docs/probes/XE10CFG-XE10-CFGWR.TXT `MODE68 before/after-0C 18 18`). NP2kai returns all 8.
+      5'd3:  io_dout_r = {mode1[5], mode1[6], 1'b0, mode1[4:0]};
       5'd5:  io_dout_r = 8'hFF;
       5'd6:  io_dout_r = crtc_pl;
       5'd7:  io_dout_r = crtc_bl;
@@ -1336,13 +1362,14 @@ module pc9821_crtc (
       5'd9:  io_dout_r = crtc_ssl;
       5'd10: io_dout_r = crtc_sur;
       5'd11: io_dout_r = crtc_sdr;
-      // 0x7C reads open bus 0xFF: docs/probes/RDBACK.TXT:152 `port=007C before=FF wrote=5A after=FF back=FF`, XE10T-XE10-AUDIT.TXT W007C `w1=FFFF`; NP2kai reads live grcg.modereg (io/crtc.c:46-50).
+      // 0x7C is open bus (docs/probes/RDBACK.TXT:152 `port=007C before=FF wrote=5A after=FF back=FF`); NP2kai reads
+      // the GRCG mode.
       5'd12: io_dout_r = 8'hFF;
-      // 0x6A reads 00 in 16- and 256-colour state: docs/probes/KIT1-XE10-PEGCRD.TXT:3, :14, PEGCRD-XE10.TXT; NP2kai gdc_i6a returns gdc.mode2 (io/gdc.c:703).
+      // 0x6A reads 00 (docs/probes/KIT1-XE10-PEGCRD.TXT:3, :14); NP2kai returns gdc.mode2.
       5'd4:  io_dout_r = 8'h00;
-      // 0xA8 reads the mode's own index (docs/probes/XAUTO2-XE10-GDCM.TXT:53-55, above); NP2kai gdc_ia8 answers gdc.palnum whole (io/gdc.c:913-919), MAME pal_entry & 0xf in 16-colour mode and 0 in 256 (pc9821.cpp:188-208); digital bytes read back masked 0x77: docs/probes/RDBACK.TXT:148-151 `port=00A8 before=37 wrote=AB after=23`.
+      // docs/probes/XAUTO2-XE10-GDCM.TXT:53-55. The digital bytes read masked with 0x77
+      // (docs/probes/RDBACK.TXT:148-151 `port=00A8 before=37 wrote=AB after=23`).
       5'd20: io_dout_r = mode2_256col ? pal_sel : mode2_16color ? {4'h0, pal16_sel} : (dig_a8 & 8'h77);
-      // 16-colour analogue reads the low nibble only (docs/probes/PEGCRD-XE10.TXT); NP2kai returns the full byte, MAME returns 0 in 256-colour mode.
       5'd22: io_dout_r = mode2_256col ? pal256_rd_q[7:0]  :
                          mode2_16color ? {4'b0, pal_rd_q[3:0]}   : (dig_aa & 8'h77);
       5'd23: io_dout_r = mode2_256col ? pal256_rd_q[15:8] :
@@ -1351,7 +1378,7 @@ module pc9821_crtc (
                          mode2_16color ? {4'b0, pal_rd_q[11:8]} : (dig_ae & 8'h77);
       5'd17: io_dout_r = {7'b0, display_page};
       5'd19: io_dout_r = {7'b0, access_page};
-      // 0x64 is unobserved: the firmware writes it once (BANK7 0x6267) and never reads it.
+      // docs/probes/RDBACK.TXT:78 `0064=1F`
       5'd2:  io_dout_r = 8'h1F;
       default: io_dout_r = 8'hFF;
     endcase
@@ -1361,6 +1388,18 @@ module pc9821_crtc (
   assign gdc_ff2_state = {mode2_256e, mode2_256col, gdc_clock[1], gdc_clock[0],
                           mode2_textshift, mode2_wren, mode2_egc, mode2_16color,
                           mode1[7], mode1[4], mode1[1]};
+
+
+  // synthesis translate_off
+  /* verilator lint_off PROCASSINIT */
+  reg rst_seen = 1'b0;
+  /* verilator lint_on PROCASSINIT */
+  always @(posedge clk_sys) begin
+    if (!rst_n_sys) rst_seen <= 1'b1;
+    else if (rst_seen && rst_n_vid && (hdot > HTOT_M1 || vline > VTOT_M1))
+      $fatal(1, "pc9821_crtc: raster counter hdot %0d vline %0d past HTOT_M1 %0d VTOT_M1 %0d", hdot, vline, HTOT_M1, VTOT_M1);
+  end
+  // synthesis translate_on
 
 endmodule
 

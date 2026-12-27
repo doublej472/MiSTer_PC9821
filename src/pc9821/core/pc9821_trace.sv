@@ -238,7 +238,7 @@ module pc9821_trace #(
           S_FOOT: begin
             if (hdr_idx == 5'd12) begin
               state <= S_DONE;
-              // Only the stall dump is one-shot: a triggered dump leaves the stall detector armed.
+              // A triggered dump leaves the stall detector armed.
               if (stall_dump) dumped <= 1'b1;
               dumping <= 1'b0;
             end else begin

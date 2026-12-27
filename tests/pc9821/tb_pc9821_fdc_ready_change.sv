@@ -18,7 +18,7 @@
 // ==== DUT ====
 module tb_pc9821_fdc_ready_change;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg cs = 0, wr = 0, rd = 0;
   reg [2:0] addr = 0;
@@ -29,7 +29,7 @@ module tb_pc9821_fdc_ready_change;
   reg  [1:0] chg = 2'b00;
   reg        tick = 1'b0;
 
-  pc9821_fdc dut (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
@@ -120,6 +120,7 @@ module tb_pc9821_fdc_ready_change;
     end
   endtask
 
+  // An empty unit 1 answers 59, WP set (docs/probes/XE10T-XE10-FDC2A.TXT:32).
   task automatic st3_is(input [1:0] u, input [7:0] want, input [8*64-1:0] what);
     begin
       wr8(3'd1, 8'h04); wr8(3'd1, {6'd0, u});
@@ -159,10 +160,10 @@ module tb_pc9821_fdc_ready_change;
     repeat (20) @(negedge clk); present[1] = 1'b1;
     check_irq(1'b1, "R2 insert raises the interrupt");
     sense_is(8'hC9, "R2 insert: AI|NR|drv first (diskdrv.c:264)");
-    st3_is(2'd1, 8'h19, "R2 drive 1 NOT ready during the insert delay");
+    st3_is(2'd1, 8'h59, "R2 drive 1 NOT ready during the insert delay");
     frames(19);
     check_irq(1'b0, "R2 no ready interrupt before the 20th frame");
-    st3_is(2'd1, 8'h19, "R2 drive 1 still not ready after 19 frames");
+    st3_is(2'd1, 8'h59, "R2 drive 1 still not ready after 19 frames");
     frames(1);
     repeat (3) @(negedge clk);
     check_irq(1'b1, "R2 the ready interrupt at the 20th frame");
@@ -216,7 +217,7 @@ module tb_pc9821_fdc_ready_change;
     frames(30);
     repeat (3) @(negedge clk);
     check_irq(1'b0, "R6 no ready interrupt while the medium has not parsed");
-    st3_is(2'd1, 8'h19, "R6 not ready before the parse");
+    st3_is(2'd1, 8'h59, "R6 not ready before the parse");
     present[1] = 1'b1;
     repeat (3) @(negedge clk);
     check_irq(1'b1, "R6 ready interrupt on the late parse");

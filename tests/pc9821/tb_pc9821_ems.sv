@@ -8,7 +8,7 @@
 module tb_pc9821_ems;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
 
@@ -50,16 +50,16 @@ module tb_pc9821_ems;
   wire [3:0]  fdd_chg = 4'd0;
   wire        fdd_frame_tick = 1'b0;
 
-  pc9821_iobus bus (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000)) bus (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),
       .clk(clk), .reset(reset),
-      .bios_set(4'h0), .gdc_clock_5m(1'b0), .triple_fault_reset(1'b0),
+      .gdc_clock_5m(1'b0), .triple_fault_reset(1'b0),
       .cpu_addr(io_cpu_addr), .cpu_din(io_cpu_din), .cpu_be(io_cpu_be),
       .cpu_valid(io_cpu_valid), .cpu_write(io_cpu_write),
       .cpu_dout(io_cpu_dout), .cpu_ready(io_cpu_ready),
       .cpu_resp_valid(io_cpu_resp_valid),
       .debug_status(8'h00), .cal_cdat(1'b0),
-      .cfg_ram_mib(7'h0), .cfg_seed_en(1'b0),
+      .cfg_ram_mib(7'h0),
       .device_io_dout(8'h00), .device_rd_wait(1'b0), .device_rd_hold(1'b0),
       .device_wr_wait(1'b0),
       .fdd_present(4'h0), .fdd_ready(1'b1), .fdd_rdy(1'b0), .fdd_hdrv(1'b0),

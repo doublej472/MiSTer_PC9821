@@ -40,7 +40,7 @@ module tb_pc9821_gdc_blink;
       .tram_cpu_addr(tram_cpu_addr), .tram_cpu_din(tram_cpu_din), .tram_cpu_we(tram_cpu_we),
       .tram_cpu_dout(tram_cpu_dout),
       .font_ld_addr(font_ld_addr), .font_ld_data(font_ld_data), .font_ld_we(font_ld_we),
-      .cg_win_byte_sel(5'd0), .cg_win_rd(1'b0), .cg_win_din(8'h00), .cg_win_we(1'b0),
+      .cg_win_byte_sel(6'd0), .cg_win_rd(1'b0), .cg_win_din(8'h00), .cg_win_we(1'b0),
       .font_word_valid(font_word_valid), .font_word_data(font_word_data),
       .cg_record_restore(1'b0),
       .cfg_seed_reload(1'b0),

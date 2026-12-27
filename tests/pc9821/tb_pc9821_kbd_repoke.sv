@@ -8,7 +8,7 @@
 module tb_pc9821_kbd_repoke;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -19,7 +19,7 @@ module tb_pc9821_kbd_repoke;
   // ==== DUT ====
   localparam integer XFER = 32;
   pc9821_kbd #(
-      .XFER_TICK_CYCLES(26'(XFER))
+      .SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'(XFER))
   ) dut (
       .clk(clk),
       .rst_n(rst_n),

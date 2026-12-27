@@ -15,6 +15,7 @@ are never pushed there.
    speed at CPU Speed 33, 25 and 16 MHz). The run exits 0 with no requested item skipped.
 4. **A sample of the game list, checked by eye:** hard-disk, CD and floppy titles, mouse-driven and CD-audio
    ones, and Windows 95. Keep screenshots for every title ([game sets](mister-testing.md#game-test-sets)).
+   On a release candidate, `tools/mister/gallery_diff.py` finds gallery titles whose picture changed between runs.
 
 ## Before the push
 

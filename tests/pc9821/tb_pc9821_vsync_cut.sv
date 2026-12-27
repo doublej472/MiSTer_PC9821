@@ -54,7 +54,7 @@ module tb_pc9821_vsync_cut;
     .clk_vid(clk_vid), .vclk_31(1'b0), .vclk_15(1'b0), .vid_rst(vid_rst),
     .clk_video(clk_video), .ce_out(ce_out),
     .r_out(r_out), .g_out(g_out), .b_out(b_out), .hs_out(hs_out), .vs_out(vs_out), .de_out(de_out),
-    .dbl_active(dbl_active), .il_active(), .il_field(), .vmode_31(), .fifo_ev(fifo_ev)
+    .dbl_active(dbl_active), .il_active(), .scaler_f1(), .il_field(), .vmode_31(), .fifo_ev(fifo_ev)
   );
   // z486_mister.sv's cleaner: VSYNC re-timed to the HSYNC leading edge, the stream the monitor gets.
   wire       c_hs, c_vs, c_de;

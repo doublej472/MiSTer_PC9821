@@ -53,7 +53,7 @@ module tb_pc9821_pegvram;
   wire [31:0] line_data;
   wire        line_sel, line_ready;
   wire [13:0] tram_addr;  wire [7:0] tram_din;  wire tram_we;
-  wire [4:0]  cg_win_byte_sel;  wire cg_win_rd;  wire [7:0] cg_win_din;
+  wire [5:0]  cg_win_byte_sel;  wire cg_win_rd;  wire [7:0] cg_win_din;
   wire [17:0] font_addr;  wire [15:0] font_data;  wire font_we;
   reg  [18:0] font_req_addr = 0;  reg font_req = 0;
   wire        font_word_valid;  wire [31:0] font_word_data;

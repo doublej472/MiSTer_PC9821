@@ -220,6 +220,49 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(CLK_HZ)) dut (
       end
     end
 
+    // #63: 0xA468 write combining buf_rst (bit 3) + play (bit 7) + irq_en (bit 5) + irq_ack (bit 4=0)
+    // when pre-reset count == thr_m1 must clear count to 0 and MUST NOT latch a spurious IRQ12.
+    begin : start_hit_cases
+      wr(16'h0A468, 8'h00);
+      wr(16'h0A468, 8'h08);
+      wr(16'h0A468, 8'h00);
+      wr(16'h0A46A, 8'h20);   // 2-byte format; default threshold = 0x80 (thr_m1 = 127)
+      fill_bp(127);
+      if (dbg_count !== 16'd127)
+        fail("start_hit C1 setup: expected count 127");
+      wr(16'h0A468, 8'hA8);   // buf_rst + play + irq_en + ack
+      repeat (2) @(negedge clk);
+      if (dbg_count !== 16'd0 || irq !== 1'b0) begin
+        $display("  NOTE C1 buf_rst+start at thr_m1: count=%0d irq=%0b (want 0, 0)", dbg_count, irq);
+        fail("buf_rst + start at pre-reset count==thr_m1 fired a spurious IRQ12");
+      end
+
+      // #63 part 2: start write (!buf_rst) on exact D_DONE cycle retiring count 129->127 (==thr_m1)
+      // must compare post-drain cnt_base (127) and raise IRQ12.
+      wr(16'h0A468, 8'h00);
+      wr(16'h0A468, 8'h08);
+      wr(16'h0A468, 8'h00);
+      wr(16'h0A46A, 8'h20);
+      fill_bp(129);
+      wr(16'h0A468, 8'h80);   // start playing (irq disabled)
+      @(negedge clk);
+      while (dut.dstate !== 2'd1) @(negedge clk);  // D_REQ started
+      // Stop playback while frame is in flight to SDRAM, then restart on exact D_DONE cycle.
+      io_addr = 16'h0A468; io_din = 8'h00; io_wr = 1'b1;
+      @(posedge clk);
+      #1 io_wr = 1'b0;
+      @(negedge clk);
+      while (dut.dstate !== 2'd3) @(negedge clk);  // D_DONE with !fifo[7]
+      io_addr = 16'h0A468; io_din = 8'hA0; io_wr = 1'b1; // play + irq_en, !buf_rst
+      @(posedge clk);
+      #1 io_wr = 1'b0;
+      @(negedge clk);
+      if (dbg_count !== 16'd127 || irq !== 1'b1) begin
+        $display("  NOTE C2 D_DONE+start 129->127: count=%0d irq=%0b (want 127, 1)", dbg_count, irq);
+        fail("start coinciding with D_DONE retiring to thr_m1 missed IRQ12");
+      end
+    end
+
     if (checked_reset < 100)
       fail("the reset sweep evaluated too few phases to be a check");
     if (checked_write < PERIOD)

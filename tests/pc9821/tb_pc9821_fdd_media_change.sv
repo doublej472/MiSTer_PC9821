@@ -10,9 +10,13 @@
 `define IMGMAX 1310720
 
 module tb_pc9821_fdd_media_change;
+  // the controller-medium seam: READ DIAGNOSTIC order, the written mark, the ID's C/H, ST2 WC/BC
+  wire        fx_ord, fx_del;
+  wire [7:0]  fx_hc, fx_hh;
+  wire [1:0]  fx_swc;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
   localparam integer A_T0 = 688;
@@ -182,7 +186,7 @@ module tb_pc9821_fdd_media_change;
   reg         dma_dack = 0, dma_stb = 0, dma_tc = 0;
   wire [7:0]  dma_dout;
 
-  pc9821_fdc fdc (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
       .media_present({2'b00, fdd_present}), .writeprotect({2'b00, fdd_wp}),
@@ -193,6 +197,7 @@ module tb_pc9821_fdd_media_change;
       .media_ready(fdd_ready), .media_rdy(fdd_rdy), .media_hdrv(fdd_hdrv),
       .media_err(fdd_err), .media_dout(fdd_dout),
       .media_hr(fdd_hr), .media_hn(fdd_hn), .media_hs(fdd_hs),
+      .media_ord(fx_ord), .media_del(fx_del), .media_hc(fx_hc), .media_hh(fx_hh), .media_swc(fx_swc),
       .media_adv(fdd_adv),
       .dma_drq(dma_drq), .dma_dack(dma_dack), .dma_stb(dma_stb), .dma_tc(dma_tc),
       .dma_dout(dma_dout)
@@ -213,7 +218,8 @@ module tb_pc9821_fdd_media_change;
       .req(fdd_req), .req_hdr(fdd_req_hdr), .unit(fdd_unit),
       .req_c(fdd_c), .req_h(fdd_h), .req_tc(fdd_tc), .req_hd(fdd_hd), .req_mf(fdd_mf), .req_2hd(fdd_2hd), .req_rpm(fdd_rpm), .req_r(fdd_r), .req_n(fdd_n), .req_idx(fdd_idx),
       .ready(fdd_ready), .rdy(fdd_rdy), .hdrv(fdd_hdrv), .err(fdd_err),
-      .dout(fdd_dout), .adv(fdd_adv),
+      .dout(fdd_dout), .req_ord(fx_ord), .req_del(fx_del), .hdr_c(fx_hc), .hdr_h(fx_hh), .sec_wc(fx_swc),
+      .adv(fdd_adv),
       .hdr_r(fdd_hr), .hdr_n(fdd_hn), .hdr_sects(fdd_hs)
   );
 
@@ -547,6 +553,7 @@ module tb_pc9821_fdd_media_change;
 
   // SENSE DRIVE STATUS for unit `u` against `want` (NP2kai FDC_SenseDeviceStatus, io/fdc.c:354-392,
   // as tb_pc9821_fdd_two_units pins it: empty = TS|T0|us, with media = RDY|WP|TS|T0|us).
+  // An empty unit 1 answers 59, WP set (docs/probes/XE10T-XE10-FDC2A.TXT:32).
   task automatic st3_is(input [1:0] u, input [7:0] want, input [8*64-1:0] what);
     begin
       wr8(3'd1, 8'h04); wr8(3'd1, {6'd0, u});
@@ -586,7 +593,7 @@ module tb_pc9821_fdd_media_change;
     reset = 0; repeat (4) @(negedge clk);
 
     $display("PHASE M0 at %0t", $time);
-    st3_is(2'd1, 8'h19, "M0 unit 1 empty before any insert");
+    st3_is(2'd1, 8'h59, "M0 unit 1 empty before any insert");
     mount0(A_BYTES);
     mount1(B_BYTES);
     expecti(fdd_present, 2'b11, "M0 both drives present after a runtime insert");
@@ -619,7 +626,7 @@ module tb_pc9821_fdd_media_change;
           nbad = nbad + 1;
           fails = fails + 1;
         end
-      st3_is(2'd1, 8'h19, "M1 ST3 unit 1 not ready after the eject");
+      st3_is(2'd1, 8'h59, "M1 ST3 unit 1 not ready after the eject");
       read_one(2'd0, 1'b0, 8'h00, 8'h00, 8'h02, "M1 drive 0 reads across drive 1's eject");
       check_sector(0, 8'h02, 8'h00, 1024, 1024);
       mount1(B_BYTES);

@@ -1,10 +1,9 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The PC-9801-86's 86-PCM block through the real I/O bus: 0xA460 answering the board sound ID 0x40 with the extension latch in bit 0, bit 1 stored and read back (docs/probes/XAUD-XE10-A460.TXT A460W rb=42,43,40), and the ID nibble read-only, 0xA468 reading back what was written and 0xA46A multiplexed between the IRQ threshold and the DAC control, the DAC control taking every value written (a low nibble of F included) and reading back (v | 80) & F7 as the Xe10 does (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB), the reset values 0x08 and 0x30 (read 08 and B0, docs/probes/XUNI-XE10-BOOTC.TXT), the mute bit (0xA46A bit 0) of a write while playing not taken (docs/probes/XUNI-XE10-PSTOP.TXT PDCMU rb=B0) and taken while stopped, 0xA466 full/empty/phase status whose full bit only a real 32 KiB buffer can set (and that reads 1 at exactly 32768 bytes, a byte past full counting on with bit 5 set in its place, docs/probes/XAUTO2-XE10-PCMOVF.TXT LAT/DEEP), the drain stopping while playback is disabled and then consuming one sample frame per sample period at the selected rate, the 16-bit big-endian (mono and the reset format's stereo, left word first) and 8-bit left-justified sample decode as the exact DAC word, the 0xA466 attenuation nibble presented on snd_att for a select-101 write (bit 4 ignored, the DAC word unchanged by it) with a 0xA466 write whose top bits are not 101 ignored, and the buffer-low interrupt at 0xA468 bit 4 as a LATCH, gated by the IRQ enable (bit 5), that sets while playing when the draining count passes threshold-1 (not at the threshold itself) and that a bit-4-clear write clears even with the buffer still below the threshold (docs/probes/XAUTO2-XE10-PCMOVF.TXT IRQX L c0=A0, THR). It does NOT cover DMA, which neither reference models, and it does not assert the analogue output.
+// The PC-9801-86's 86-PCM block through the real I/O bus: 0xA460 answering the board sound ID 0x40 with the extension latch in bit 0, bit 1 stored and read back (docs/probes/XAUD-XE10-A460.TXT A460W rb=42,43,40), and the ID nibble read-only, 0xA468 reading back what was written and 0xA46A multiplexed between the IRQ threshold and the DAC control, the DAC control taking every value written (a low nibble of F included) and reading back (v | 80) & F7 as the Xe10 does (docs/probes/XAUTO2-XE10-PCMK.TXT DACRB), the reset values 0x08 and 0x30 (read 08 and B0, docs/probes/XUNI-XE10-BOOTC.TXT), a DAC-control write while playing not taken at all, mute bit, format and bits 2:1 alike (docs/probes/XUNI-XE10-PSTOP.TXT PDCMU rb=B0; docs/probes/LNX-XE10-SND-PCMUND-decode.txt) and taken while stopped, 0xA466 full/empty/phase status whose full bit only a real 32 KiB buffer can set (and that reads 1 at exactly 32768 bytes, a byte past full counting on with bit 5 set in its place, docs/probes/XAUTO2-XE10-PCMOVF.TXT LAT/DEEP) and whose empty bit clears at the first whole sample word, the 2nd byte in every 16-bit format and the 1st in every 8-bit one (docs/probes/LNX-XE10-SND-PCMST-decode.txt FILLF), the drain stopping while playback is disabled and then consuming one sample frame per sample period at the selected rate, the 16-bit big-endian (mono and the reset format's stereo, left word first) and 8-bit left-justified sample decode as the exact DAC word, the 0xA466 attenuation nibble presented on snd_att for a select-101 write (bit 4 ignored, the DAC word unchanged by it) with a 0xA466 write whose top bits are not 101 ignored, and the buffer-low interrupt at 0xA468 bit 4 as a LATCH, gated by the IRQ enable (bit 5), that sets while playing when the draining count passes threshold-1 (not at the threshold itself) and that a bit-4-clear write clears even with the buffer still below the threshold (docs/probes/XAUTO2-XE10-PCMOVF.TXT IRQX L c0=A0, THR). It does NOT cover DMA, which neither reference models, and it does not assert the analogue output.
 
 module tb_pc9821_pcm86;
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -82,6 +81,11 @@ module tb_pc9821_pcm86;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -109,7 +113,7 @@ module tb_pc9821_pcm86;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire [7:0] pcm_io_dout;
@@ -286,9 +290,50 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
     write_byte(16'h0A468, 8'h80);
     write_byte(16'h0A46A, 8'h31);
     read_byte(16'h0A46A, 8'hB0, "0xA46A <- 31 while playing: the mute bit is not taken (PSTOP PDCMU rb=B0)");
+    // Nor is any other bit: the Xe10 reads back the playing value, and plays on unchanged, after A0, 90, F0
+    // and B6 over B0, and after B0 over A0 (docs/probes/LNX-XE10-SND-PCMUND-decode.txt U_B0_A0 .. U_A0_B0
+    // a46a_readback, each phase's tone); a write while stopped is taken (STOPPED_B0_A0 a46a_readback=A0).
+    write_byte(16'h0A46A, 8'hA0);
+    read_byte(16'h0A46A, 8'hB0, "0xA46A <- A0 while playing is not taken (PCMUND U_B0_A0)");
+    write_byte(16'h0A46A, 8'h90);
+    read_byte(16'h0A46A, 8'hB0, "0xA46A <- 90 while playing is not taken (PCMUND U_B0_90)");
+    write_byte(16'h0A46A, 8'hF0);
+    read_byte(16'h0A46A, 8'hB0, "0xA46A <- F0 while playing is not taken (PCMUND U_B0_F0)");
+    if (pcm86.fmt_sel !== 3'd3)
+      fail("a 0xA46A write while playing changed the playing format (PCMUND: 16-bit stereo plays on)");
+    write_byte(16'h0A46A, 8'hB6);
+    read_byte(16'h0A46A, 8'hB0, "0xA46A <- B6 while playing is not taken (PCMUND U_B0_B6)");
+    write_byte(16'h0A468, 8'h00);
+    write_byte(16'h0A46A, 8'hA0);
+    write_byte(16'h0A468, 8'h80);
+    write_byte(16'h0A46A, 8'hB0);
+    read_byte(16'h0A46A, 8'hA0, "0xA46A <- B0 while playing A0 is not taken (PCMUND U_A0_B0)");
     write_byte(16'h0A468, 8'h00);
     write_byte(16'h0A46A, 8'h31);
     read_byte(16'h0A46A, 8'hB1, "0xA46A <- 31 while stopped is taken");
+    // The empty flag counts sample words, not frames: stopped and reset, 0xA466 bit 6 clears at the 2nd byte in
+    // the 16-bit formats (bits 6:4 = 0-3) and at the 1st in the 8-bit ones (4-7), stereo or not
+    // (docs/probes/LNX-XE10-SND-PCMST-decode.txt FILLF a46a=00..F0 first_not_empty_n, 3 trials each).
+    for (k = 0; k < 16; k = k + 1) begin
+      write_byte(16'h0A468, 8'h08);
+      write_byte(16'h0A468, 8'h00);
+      write_byte(16'h0A46A, {k[3:0], 4'h0});
+      write_byte(16'h0A46C, 8'h00);
+      read_raw(16'h0A466, v);
+      if (v[6] !== (k[2] ? 1'b0 : 1'b1)) begin
+        $display("FAIL FILLF 0xA46A=%02x: after 1 byte 0xA466 bit 6 = %0d, the Xe10's %0d", {k[3:0], 4'h0},
+                 v[6], k[2] ? 0 : 1);
+        errors = errors + 1;
+      end
+      write_byte(16'h0A46C, 8'h00);
+      read_raw(16'h0A466, v);
+      if (v[6] !== 1'b0) begin
+        $display("FAIL FILLF 0xA46A=%02x: after 2 bytes 0xA466 bit 6 = 1, the Xe10's 0", {k[3:0], 4'h0});
+        errors = errors + 1;
+      end
+    end
+    write_byte(16'h0A468, 8'h08);
+    write_byte(16'h0A468, 8'h00);
     write_byte(16'h0A46A, 8'h60);
     read_byte(16'h0A46A, 8'hE0, "0xA46A dactrl read-back");
 
@@ -350,8 +395,9 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
       fail("0xA466 does not report empty with an empty buffer");
 
     // 16-bit samples are signed, high byte first: NP2kai PCM86GET16, qemu opna_pcm_pop_16.
-    write_byte(16'h0A468, 8'h88);
+    write_byte(16'h0A468, 8'h08);
     write_byte(16'h0A46A, 8'h70);
+    write_byte(16'h0A468, 8'h88);
     write_byte(16'h0A46C, 8'h40);
     write_byte(16'h0A46C, 8'hC0);
     seen = 1'b0;
@@ -372,8 +418,9 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
         errors = errors + 1;
       end
     end
-    write_byte(16'h0A468, 8'h88);
+    write_byte(16'h0A468, 8'h08);
     write_byte(16'h0A46A, 8'h20);
+    write_byte(16'h0A468, 8'h88);
     if (count !== 16'd0)
       fail("the buffer is not empty before the 16-bit frame");
     write_byte(16'h0A46C, 8'h12);
@@ -422,8 +469,9 @@ pc9821_pcm86 #(.SYS_CLOCK_HZ(100_000_000)) pcm86 (
       write_byte(16'h0A466, 8'hA0);
     end
     // 16-bit stereo: left word then right word, each high byte first: NP2kai pcm86stereo16 (sound/pcm86g.c:127-133).
-    write_byte(16'h0A468, 8'h88);
+    write_byte(16'h0A468, 8'h08);
     write_byte(16'h0A46A, 8'h30);
+    write_byte(16'h0A468, 8'h88);
     if (count !== 16'd0)
       fail("the buffer is not empty before the 16-bit stereo frame");
     write_byte(16'h0A46C, 8'h12);

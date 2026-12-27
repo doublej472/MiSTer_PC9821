@@ -1,0 +1,101 @@
+XE10T v2 sha=134fdaa74288de03 crc=20CCDA6A imgcrc=20CCDA6A size=46392 build=gas-xe10k args= /CPU /O KCPU.TXT tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0032 cr0=00000032 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=70 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=10 bda0595=00
+I ID dos=6.20 bufseg=26D7 bufparas=4000 sel=00000004 rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=9D72
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6146 pit=49162
+P CAL PITWIN i=1 art=6145 pit=49160
+P CAL PITWIN i=2 art=6144 pit=49159
+P CAL PITWIN i=3 art=6145 pit=49162
+P CAL PITWIN i=4 art=6148 pit=49183
+P CAL PITWIN i=5 art=6144 pit=49157
+P CAL PITWIN i=6 art=6144 pit=49158
+P CAL PITWIN i=7 art=6145 pit=49168
+P CAL PITEDGE edges=19 art=155648 vmax=65534 vmin=0
+P CAL VSYNC edges=60 art=326700 pit=2613600 tsc=-
+ROW CAL WINDOW
+R CAL WINDOW unit=- n=1 nop=0 rep=5 art=3/4/4 pit=9/9/14 ctl_art=4/4/5 ctl_pit=9/11/18 shell=6F1B bshell=6F1B if1=3
+I CAL pit_mod=65536 ratio_x1000=8000 vsync_x10=54450 tsc_khz=- verdict=OK why=-
+END:CAL rows=11 sum=A0FE
+BEGIN:CPU
+STATE CPU cli=1 int=F5
+ROW CPU ALU4D
+R CPU ALU4D unit=4ins n=65536 nop=0 rep=5 art=2822/2823/2823 pit=22564/22564/22569 ctl_art=1211/1211/1214 ctl_pit=9677/9678/9686 shell=A1E6 bshell=A1E6 if1=2824
+ROW CPU ALU4I
+R CPU ALU4I unit=4ins n=65536 nop=0 rep=5 art=2018/2018/2018 pit=16120/16121/16125 ctl_art=1212/1212/1213 ctl_pit=9677/9677/9683 shell=A1E6 bshell=A1E6 if1=2019
+ROW CPU IMUL16
+R CPU IMUL16 unit=ins n=16384 nop=0 rep=5 art=721/721/722 pit=5751/5753/5755 ctl_art=79/80/80 ctl_pit=615/616/623 shell=E187 bshell=E187 if1=721
+ROW CPU IMUL32
+R CPU IMUL32 unit=ins n=16384 nop=0 rep=5 art=733/734/734 pit=5851/5852/5856 ctl_art=79/80/80 ctl_pit=615/619/623 shell=E187 bshell=E187 if1=733
+ROW CPU IDIV16
+R CPU IDIV16 unit=ins n=8192 nop=0 rep=5 art=771/772/772 pit=6153/6153/6158 ctl_art=91/92/93 ctl_pit=716/716/724 shell=469B bshell=469B if1=772
+ROW CPU IDIV32
+R CPU IDIV32 unit=ins n=8192 nop=0 rep=5 art=1224/1225/1225 pit=9778/9779/9782 ctl_art=142/143/144 ctl_pit=1119/1121/1130 shell=FE19 bshell=FE19 if1=1224
+ROW CPU RCL
+R CPU RCL unit=ins n=32768 nop=0 rep=5 art=381/382/382 pit=3031/3032/3036 ctl_art=79/79/81 ctl_pit=615/615/626 shell=43FB bshell=43FB if1=382
+ROW CPU RCR
+R CPU RCR unit=ins n=32768 nop=0 rep=5 art=381/381/382 pit=3032/3035/3036 ctl_art=79/79/81 ctl_pit=615/617/621 shell=43FB bshell=43FB if1=381
+ROW CPU LOAD32
+R CPU LOAD32 unit=ins n=32768 nop=0 rep=5 art=280/281/281 pit=2226/2227/2235 ctl_art=79/79/81 ctl_pit=615/616/622 shell=DA7D bshell=DA7D if1=281
+ROW CPU STORE32
+R CPU STORE32 unit=ins n=32768 nop=0 rep=5 art=979/979/980 pit=7814/7817/7821 ctl_art=78/79/81 ctl_pit=615/616/625 shell=DA7D bshell=DA7D if1=979
+ROW CPU SEGLD
+R CPU SEGLD unit=ins n=32768 nop=0 rep=5 art=369/369/369 pit=2931/2931/2936 ctl_art=79/79/80 ctl_pit=616/616/622 shell=9139 bshell=9139 if1=369
+ROW CPU PUSHPOP
+R CPU PUSHPOP unit=pair n=16384 nop=0 rep=5 art=491/491/493 pit=3913/3914/3921 ctl_art=41/42/43 ctl_pit=313/313/319 shell=406B bshell=406B if1=491
+ROW CPU CALLN
+R CPU CALLN unit=call n=16384 nop=0 rep=5 art=652/653/653 pit=5204/5208/5215 ctl_art=78/79/81 ctl_pit=616/617/625 shell=43FB bshell=43FB if1=653
+ROW CPU CALLF
+R CPU CALLF unit=call n=8192 nop=0 rep=5 art=937/937/939 pit=7480/7481/7489 ctl_art=41/41/43 ctl_pit=313/314/322 shell=406B bshell=406B if1=937
+ROW CPU LOOP
+R CPU LOOP unit=ins n=32768 nop=0 rep=5 art=898/898/898 pit=7161/7161/7168 ctl_art=180/180/182 ctl_pit=1421/1421/1430 shell=731F bshell=731F if1=897
+ROW CPU DECJNZ
+R CPU DECJNZ unit=pair n=32768 nop=0 rep=5 art=620/621/621 pit=4944/4945/4951 ctl_art=179/180/181 ctl_pit=1421/1422/1429 shell=731F bshell=731F if1=620
+ROW CPU INTIRET
+R CPU INTIRET unit=int n=4096 nop=0 rep=5 art=604/605/606 pit=4821/4821/4831 ctl_art=22/23/24 ctl_pit=162/164/169 shell=41A3 bshell=41A3 if1=604
+ROW CPU PUSHFPOPF
+R CPU PUSHFPOPF unit=pair n=16384 nop=0 rep=5 art=706/706/707 pit=5629/5629/5637 ctl_art=41/41/42 ctl_pit=313/314/320 shell=406B bshell=406B if1=706
+ROW CPU CLI
+R CPU CLI unit=ins n=32768 nop=0 rep=5 art=569/570/570 pit=4542/4542/4545 ctl_art=79/80/81 ctl_pit=615/616/622 shell=43FB bshell=43FB if1=571
+ROW CPU STICLI
+R CPU STICLI unit=pair n=32768 nop=0 rep=5 art=1073/1074/1074 pit=8569/8570/8572 ctl_art=78/79/81 ctl_pit=615/616/622 shell=43FB bshell=43FB if1=1074
+ROW CPU MIX
+R CPU MIX unit=grp n=16384 nop=0 rep=5 art=725/725/726 pit=5783/5785/5794 ctl_art=78/80/80 ctl_pit=615/616/624 shell=4ED7 bshell=4ED7 if1=725
+ROW CPU CHASE64
+R CPU CHASE64 unit=load n=16384 nop=0 rep=5 art=1657/1657/1658 pit=13235/13240/13243 ctl_art=41/41/42 ctl_pit=314/317/321 shell=AB97 bshell=AB97 if1=1658
+ROW CPU STOSD4K
+R CPU STOSD4K unit=4KiB n=16 nop=0 rep=5 art=494/494/494 pit=3928/3931/3936 ctl_art=3/4/6 ctl_pit=14/15/25 shell=7FAB bshell=7FAB if1=494
+ROW CPU MOVSD4K
+R CPU MOVSD4K unit=4KiB n=16 nop=0 rep=5 art=493/494/547 pit=3929/3931/4353 ctl_art=4/5/5 ctl_pit=15/16/24 shell=B148 bshell=B148 if1=493
+ROW CPU MOVSD32K
+R CPU MOVSD32K unit=32KiB n=4 nop=0 rep=5 art=2653/2653/2654 pit=21199/21199/21202 ctl_art=4/5/6 ctl_pit=18/19/21 shell=A2AD bshell=A2AD if1=2653
+ROW CPU STOSD256K
+R CPU STOSD256K unit=64KiB n=4 nop=0 rep=5 art=1960/1960/1961 pit=15665/15665/15675 ctl_art=3/4/6 ctl_pit=12/14/23 shell=8934 bshell=8934 if1=1961
+RESTORE CPU VECF5 was=00603673 now=00603673 kind=self OK
+END:CPU rows=26 sum=717E
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=20BE
+XE10T DONE sections=4 sum=2908A91B

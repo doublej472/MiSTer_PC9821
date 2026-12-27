@@ -1,4 +1,4 @@
-# OSD I/O timing = Xe10: the class table. ONE row per class; tools/gen/gen_xe10_table.py renders it into
+# OSD CPU IO port timing = Xe10: the class table. ONE row per class; tools/gen/gen_xe10_table.py renders it into
 # src/pc9821/core/pc9821_xe10_timing_pkg.sv and tools/check/check_xe10_table.py re-derives every `ns` from
 # its `source`:`line` with tools/hwprobe/xe10t/xe10t_decode.py's arithmetic.
 #   device   gvram (pc9821_gvram_arb), tram (pc9821_window_responder), pegc (pc9821_pegc_xe10_pace)

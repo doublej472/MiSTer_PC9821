@@ -3,6 +3,8 @@
 - Status: **WORK**
 - Theme: storage
 
-**WORK** (a feature; its INT 1Bh answers **CAPTURE-PENDING** on a real SCSI card). The design
-is `docs/dev/scsi-bios-card.md`; its plan, the capture and the done-criterion are that document's
-section 7, "Roadmap".
+A feature: a hard disk the BIOS boots through a card's own ROM, so that a second disk image (a game library)
+can sit beside the IDE disk. The design, the plan, the INT 1Bh capture it needs from a real SCSI card and the
+closing conditions are in `docs/dev/scsi-bios-card.md`, section 7, "Roadmap".
+
+**Done when:** that section's closing conditions are met.

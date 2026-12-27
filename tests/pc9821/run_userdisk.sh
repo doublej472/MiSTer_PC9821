@@ -27,8 +27,8 @@ USERDISK_IMG_FILE=${USERDISK_IMG_FILE:-0}
 
 LATE_MOUNT=${USERDISK_LATE_MOUNT:-0}
 
-# The I/O timing variant (USERDISK_IO=xe10): the same source built with -DIO_XE10, which
-# ties the tier's pc9821_system io_timing_xe10 input high - the OSD's I/O timing field at
+# The CPU IO port timing variant (USERDISK_IO=xe10): the same source built with -DIO_XE10, which
+# ties the tier's pc9821_system io_timing_xe10 input high - the OSD's CPU IO port timing field at
 # Xe10, the machine's measured access TIMES (docs/probes/XE10T-XE10.TXT /IO).
 IO_VARIANT=${USERDISK_IO:-fast}
 IO_DEFINE=()

@@ -34,7 +34,7 @@ module tb_pc9821_gdc_raster;
       .tram_cpu_addr(14'd0), .tram_cpu_din(8'h00), .tram_cpu_we(1'b0),
       .tram_cpu_dout(tram_cpu_dout),
       .font_ld_addr(11'd0), .font_ld_data(16'd0), .font_ld_we(1'b0),
-      .cg_win_byte_sel(5'd0), .cg_win_rd(1'b0),
+      .cg_win_byte_sel(6'd0), .cg_win_rd(1'b0),
       .cg_win_dout(cg_win_dout), .cg_win_din(8'h00), .cg_win_we(1'b0),
       .font_req_addr(font_req_addr), .font_req(font_req),
       .font_word_valid(1'b0), .font_word_data(32'hFFFF_FFFF),

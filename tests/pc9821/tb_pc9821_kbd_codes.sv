@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// Every Set-2 key the controller maps reaches the guest as the right make and break byte, the modifier keys (SHIFT/CTRL/GRPH/KANA/NFER/XFER) pass through in the order pressed, a re-sent make of an already-held key emits no second byte (the locking keys included: one toggle per physical press), the 0x9D LED query answers what the Xe10 answers (docs/probes/XAUTO2-XE10-KBDK.TXT:50 `b=FA04`: the LED bits with no 0x70 base, where NP2kai answers 0x70 + LED state) and the 0x43 status reports what NP2kai reports. The remaps (LAlt->NFER, RAlt->XFER, RCtrl->GRPH) and the RO/Yen/PrintScreen/Win/Menu keys are asserted and the 0x96 ID byte is 0x83; both Shift keys reach NEC 0x70; KANA (NEC 0x72) is bound to the Menu/Application key and its toggle is driven alongside CAPS; read in the JIS layout (NP2kai sdlcnv106 is a JIS 106-key map), the JIS ] key (set-2 0x5D) reaches the PC-98 ] key 0x28, and the per-key count (99 agree, 1 wrong value, 9 controller-only, 2 unmapped, 2 mapped by neither) is pinned.
+// Every Set-2 key the controller maps reaches the guest as the right make and break byte, the modifier keys (SHIFT/CTRL/GRPH/KANA/NFER/XFER) pass through in the order pressed, a re-sent make of an already-held key emits no second byte (the locking keys included: one toggle per physical press), the 0x9D LED query answers what the Xe10 answers (docs/probes/XAUTO2-XE10-KBDK.TXT:50 `b=FA04`: the LED bits with no 0x70 base, where NP2kai answers 0x70 + LED state) and the 0x43 status reports what NP2kai reports. The remaps (LAlt->NFER, RAlt->XFER, RCtrl->GRPH) and the RO/Yen/PrintScreen/Win/Menu keys are asserted and the 0x96 ID byte is 0x83; both Shift keys reach NEC 0x70; KANA (NEC 0x72) is bound to the Menu/Application key and its toggle is driven alongside CAPS; in the built-in US layout (0x0E->0x1A, 0x54->0x1B, 0x5B->0x28, 0x5D->0x0D YEN), the per-key count against NP2kai's JIS sdlcnv106 (96 agree, 4 wrong value, 10 controller-only, 2 unmapped, 1 mapped by neither) is pinned.
 // Expected bytes: NP2kai sdl/kbtrans.c sdlcnv106 and keystat.tbl; qemu-pc98 hw/input/pc98-kbd.c at_set1_to_pc98;
 // BIOS BANK7@0x632B ([0x0D] = 0x5C '\\', [0x28] = 0x5D ']').
 
@@ -10,7 +10,7 @@
 module tb_pc9821_kbd_codes;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
   reg cs = 0, a0 = 0, wr = 0, rd = 0;
   reg [7:0] din = 0;
@@ -19,7 +19,7 @@ module tb_pc9821_kbd_codes;
   reg [10:0] ps2_key = 0;
 
   // ==== DUT ====
-  pc9821_kbd #(.XFER_TICK_CYCLES(26'd8)) dut (
+  pc9821_kbd #(.SYS_CLOCK_HZ(50_000_000), .XFER_TICK_CYCLES(26'd8)) dut (
       .clk(clk),
       .rst_n(rst_n),
       .cs(cs),
@@ -29,9 +29,7 @@ module tb_pc9821_kbd_codes;
       .din(din),
       .dout(dout),
       .irq(irq),
-      .ps2_key(ps2_key),
-      // JIS layout: NP2kai sdlcnv106; US layout: tb_pc9821_kbd_layout.
-      .layout_jis(1'b1)
+      .ps2_key(ps2_key)
   );
 
   integer errors = 0;
@@ -184,14 +182,14 @@ module tb_pc9821_kbd_codes;
     case_set2[54] = 8'h4d; case_ext[54] = 1'b0; case_nec[54] = 8'h19; case_np2[54] = 8'h19;
     case_set2[55] = 8'h4e; case_ext[55] = 1'b0; case_nec[55] = 8'h0b; case_np2[55] = 8'h0b;
     case_set2[56] = 8'h52; case_ext[56] = 1'b0; case_nec[56] = 8'h27; case_np2[56] = 8'h27;
-    case_set2[57] = 8'h54; case_ext[57] = 1'b0; case_nec[57] = 8'h1a; case_np2[57] = 8'h1a;
+    case_set2[57] = 8'h54; case_ext[57] = 1'b0; case_nec[57] = 8'h1b; case_np2[57] = 8'h1a;
     case_set2[58] = 8'h55; case_ext[58] = 1'b0; case_nec[58] = 8'h0c; case_np2[58] = 8'h0c;
     case_set2[59] = 8'h58; case_ext[59] = 1'b0; case_nec[59] = 8'h71; case_np2[59] = 8'h71;
     case_set2[60] = 8'h59; case_ext[60] = 1'b0; case_nec[60] = 8'h70; case_np2[60] = 8'h70;
     // RShift: NP2kai kbtrans.c yields 0x7D; keystat_down folds it onto 0x70 for kbdtype < 2.
     case_set2[61] = 8'h5a; case_ext[61] = 1'b0; case_nec[61] = 8'h1c; case_np2[61] = 8'h1c;
-    case_set2[62] = 8'h5b; case_ext[62] = 1'b0; case_nec[62] = 8'h1b; case_np2[62] = 8'h1b;
-    case_set2[63] = 8'h5d; case_ext[63] = 1'b0; case_nec[63] = 8'h28; case_np2[63] = 8'h28;
+    case_set2[62] = 8'h5b; case_ext[62] = 1'b0; case_nec[62] = 8'h28; case_np2[62] = 8'h1b;
+    case_set2[63] = 8'h5d; case_ext[63] = 1'b0; case_nec[63] = 8'h0d; case_np2[63] = 8'h28;
     case_set2[64] = 8'h61; case_ext[64] = 1'b0; case_nec[64] = 8'h33; case_np2[64] = 8'hff;
     case_set2[65] = 8'h66; case_ext[65] = 1'b0; case_nec[65] = 8'h0e; case_np2[65] = 8'h0e;
     case_set2[66] = 8'h69; case_ext[66] = 1'b0; case_nec[66] = 8'h4a; case_np2[66] = 8'h4a;
@@ -235,8 +233,8 @@ module tb_pc9821_kbd_codes;
     case_set2[102] = 8'h1f; case_ext[102] = 1'b1; case_nec[102] = 8'h77; case_np2[102] = 8'h77;
     case_set2[103] = 8'h27; case_ext[103] = 1'b1; case_nec[103] = 8'h78; case_np2[103] = 8'h78;
     case_set2[104] = 8'h2f; case_ext[104] = 1'b1; case_nec[104] = 8'h72; case_np2[104] = 8'h79;
-    // NP2kai sdlcnv106 has no GRAVE row (Main KEY_GRAVE/KEY_ZENKAKU -> 0x0e).
-    case_set2[105] = 8'h0e; case_ext[105] = 1'b0; case_nec[105] = 8'hff; case_np2[105] = 8'hff;
+    // US GRAVE (0x0E) -> PC-98 '@' (0x1A); NP2kai JIS sdlcnv106 has no GRAVE row.
+    case_set2[105] = 8'h0e; case_ext[105] = 1'b0; case_nec[105] = 8'h1a; case_np2[105] = 8'hff;
     // Main KEY_KATAKANA/HENKAN/MUHENKAN -> 0x13/0x64/0x67; NP2kai x/gtk2/gtk_keyboard.c xkeyconv_misc maps them to KANA/XFER/NFER.
     case_set2[106] = 8'h13; case_ext[106] = 1'b0; case_nec[106] = 8'h72; case_np2[106] = 8'hff;
     case_set2[107] = 8'h64; case_ext[107] = 1'b0; case_nec[107] = 8'h35; case_np2[107] = 8'hff;
@@ -319,27 +317,27 @@ module tb_pc9821_kbd_codes;
       ref_missing = ref_missing + 1;
     end
 
-    if (ref_match !== 99) begin
-      $display("FAIL: expected 99 NP2kai agreements, got %0d", ref_match);
+    if (ref_match !== 96) begin
+      $display("FAIL: expected 96 NP2kai agreements, got %0d", ref_match);
       errors = errors + 1;
     end
-    if (ref_div !== 1) begin
-      $display("FAIL: expected 1 NP2kai value divergence (Menu -> KANA), got %0d", ref_div);
+    if (ref_div !== 4) begin
+      $display("FAIL: expected 4 NP2kai value divergences (Menu->KANA + US 54/5B/5D), got %0d", ref_div);
       errors = errors + 1;
     end
-    if (ref_extra !== 9) begin
-      $display("FAIL: expected 9 controller-only keys, got %0d", ref_extra);
+    if (ref_extra !== 10) begin
+      $display("FAIL: expected 10 controller-only keys, got %0d", ref_extra);
       errors = errors + 1;
     end
-    if (ref_none !== 2) begin
-      $display("FAIL: expected 2 keys mapped by neither side (0x7F, JIS 0x0E), got %0d", ref_none);
+    if (ref_none !== 1) begin
+      $display("FAIL: expected 1 key mapped by neither side (0x7F), got %0d", ref_none);
       errors = errors + 1;
     end
     if (ref_missing !== MISSING) begin
       $display("FAIL: expected %0d unmapped NP2kai keys, got %0d", MISSING, ref_missing);
       errors = errors + 1;
     end
-    $display("KBD_REF: 99 agree, 1 wrong value, %0d controller-only, %0d unmapped by controller, %0d mapped by neither",
+    $display("KBD_REF: 96 agree, 4 wrong value, %0d controller-only, %0d unmapped by controller, %0d mapped by neither",
              ref_extra, ref_missing, ref_none);
 
     // LAlt (0x11) -> NFER 0x51 as NP2kai maps it.
@@ -411,9 +409,10 @@ module tb_pc9821_kbd_codes;
     // 0x9F: NP2kai and QEMU answer FA A0 80.
     write_port(1'b0, 8'h9f);  read_byte(8'hfa); read_byte(8'ha0); read_byte(8'h80);
     a0 = 1;
+    repeat (64 * 50) @(negedge clk);   // TxRDY is back within 64 us (docs/probes/XAUTO2-XE10-KBDK.TXT:28-64)
     #1; value = dout;
     if (value !== 8'h85) begin
-      $display("FAIL: 0x43 status is %02x, NP2kai returns status|0x85", value);
+      $display("FAIL: 0x43 status at rest is %02x, want 85", value);
       errors = errors + 1;
     end
 

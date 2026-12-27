@@ -1,0 +1,680 @@
+# CDPROBE on the Xe10, 2026-12-21: tools/hwprobe/cdprobe/cdprobe.s, CDPROBE.COM sha256 0ef7e760e413ed11...
+# run with dosrun from the Xe10's Linux (docs/dev/xe10-linux.md), no CD driver loaded, an audio CD in the drive;
+# below is the dosres output as fetched, unedited.
+request=0
+seq=5
+last_seq=5
+last_result=1 (chained)
+=== cdprobe.log
+[0.000] CDPROBE 1 - direct ATAPI probe, PC-98 IDE (0432 bank, 0640-064E, 074C)
+[0.001] args: log=A:\DOSRUN\OUT\CDPROBE.LOG
+[0.002] as found: 0432=00 0430=40 00F0=89 (bit5/bit6 low = an IDE drive present) imr_s=75
+
+[0.024] == bank 00
+[0.024] 0432<-00 reads 00 064C as found=A4
+[0.025] -- bank 00 dev 00: 064C<-A0 err=00 sc=00 sn=07 cl=54 ch=15 dh=A0 ast=50 [DRDY DSC ]
+[0.026]    -> DRDY set, no ATAPI signature: ATA disk (the CF?), SKIPPED - no command sent
+[0.028] -- bank 00 dev 01: 064C<-B0 err=0E sc=0E sn=0E cl=0E ch=0E dh=0E ast=00 []
+[0.029]    -> no device (floating bus)
+
+[0.046] == bank 01
+[0.046] 0432<-01 reads 01 064C as found=A0
+[0.047] -- bank 01 dev 00: 064C<-A0 err=00 sc=03 sn=01 cl=02 ch=00 dh=A0 ast=50 [DRDY DSC ]
+[0.055]    -> DRDY set, no ATAPI signature, not bank 0 device 0: sending DEVICE RESET (08h) (an ATA disk aborts it)
+[0.063]   > DEVICE RESET 064E<-08
+[0.066]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[0.295]     ast=80 at +229 ms [BSY ]
+[0.299]     ast=00 at +233 ms []
+[0.302]   < err=01 sc=01 sn=01 cl=14 ch=EB dh=00 ast=00 []
+[0.306]   signature cl/ch=EB14 (EB14 = ATAPI)
+[0.310]    -> signature EB14 after DEVICE RESET: ATAPI
+[0.314] -- bank 01 dev 01: 064C<-B0 err=0E sc=0E sn=0E cl=0E ch=0E dh=0E ast=0F [DRQ CORR IDX ERR ]
+[0.322]    -> no device (floating bus)
+
+[0.347] ==== ATAPI candidate: bank 01 dev 00
+[0.351]   > DEVICE RESET 064E<-08
+[0.355]     ast=80 at +0 ms [BSY ]
+[0.583]     ast=00 at +229 ms []
+[0.587]   < err=01 sc=01 sn=01 cl=14 ch=EB dh=00 ast=00 []
+[0.591]   signature cl/ch=EB14 (EB14 = ATAPI)
+
+[0.614] CMD IDENTIFY PACKET DEVICE
+[0.618]     ast=00 at +0 ms []
+[0.621]     064E<-A1
+[0.624]     ast=80 at +0 ms [BSY ]
+[2.697]     ast=08 at +2073 ms [DRQ ]
+[2.701]     ast=80 at +0 ms [BSY ]
+[2.705]     ast=50 at +3 ms [DRDY DSC ]
+[2.708]   < st=50 512 bytes
+[2.727]   model    "CD-ROM CDU76E-NE"
+[2.730]   firmware "1.1d"
+[2.734]   serial   ""
+[2.737]   w0=85C0 (ATAPI, type 05=CD-ROM, removable, DRQ 50us, packet 12 bytes)
+[2.741]   w49=0B00 (DMA LBA IORDY ) w53=0000 w62=0707 w63=0101 w64(PIO)=0000 w80(ver)=0000 w82=0000 w88=0000
+[2.749]   raw words:
+[2.753]    00: 85C0 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.760]    10: 0000 0000 0000 0000 0000 0000 0000 312E 3164 2020 2020 4344 2D52 4F4D 2043 4455
+[2.768]    20: 3736 452D 4E45 2020 2020 2020 2020 2020 2020 2020 2020 2020 2020 2020 2020 0000
+[2.775]    30: 0000 0B00 0000 0200 0200 0000 0000 0000 0000 0000 0000 0000 0000 0000 0707 0101
+[2.783]    40: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.790]    50: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.798]    60: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.805]    70: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.813]    80: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.820]    90: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.828]    A0: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.835]    B0: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.843]    C0: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.850]    D0: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.858]    E0: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+[2.865]    F0: 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000
+
+[2.897] TEST UNIT READY loop (up to 30 s)
+
+[2.904] CMD TEST UNIT READY
+[2.907]   > packet 00 00 00 00 00 00 00 00 00 00 00 00
+[2.911]     ast=50 at +0 ms [DRDY DSC ]
+[2.915]     064E<-A0 (PACKET), byte count limit 0800
+[2.919]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[2.923]     packet phase ir(0644)=01 (01 = CoD)
+[2.926]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[3.226]     ast=D1 at +300 ms [BSY DRDY DSC ERR ]
+[3.230]     ast=51 at +304 ms [DRDY DSC ERR ]
+[3.234]   < st=51 err=64 ir=03 bytes=0 CHECK CONDITION, sense key 06
+[3.238]   REQUEST SENSE
+[3.241]   > packet 03 00 00 00 12 00 00 00 00 00 00 00
+[3.245]     ast=51 at +0 ms [DRDY DSC ERR ]
+[3.249]     064E<-A0 (PACKET), byte count limit 0800
+[3.253]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[3.257]     packet phase ir(0644)=01 (01 = CoD)
+[3.261]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[5.197]     ast=58 at +1936 ms [DRDY DSC DRQ ]
+[5.201]     DRQ ir=02 bytes=0012
+[5.204]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[5.208]     ast=50 at +4 ms [DRDY DSC ]
+[5.212]   < st=50 err=00 ir=03 bytes=18 good
+[5.215]   sense data 70 00 06 00 00 00 00 0A 00 00 00 00 29 00 00 00 00 00
+[5.220]   SENSE SK/ASC/ASCQ=06/29/00 UNIT ATTENTION: power on or reset
+[5.242] TUR #1 not ready: UNIT ATTENTION: power on or reset
+
+[5.750] CMD TEST UNIT READY
+[5.753]   > packet 00 00 00 00 00 00 00 00 00 00 00 00
+[5.757]     ast=50 at +0 ms [DRDY DSC ]
+[5.761]     064E<-A0 (PACKET), byte count limit 0800
+[5.764]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[5.768]     packet phase ir(0644)=01 (01 = CoD)
+[5.772]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[5.835]     ast=D1 at +63 ms [BSY DRDY DSC ERR ]
+[5.839]     ast=51 at +67 ms [DRDY DSC ERR ]
+[5.843]   < st=51 err=64 ir=03 bytes=0 CHECK CONDITION, sense key 06
+[5.847]   REQUEST SENSE
+[5.850]   > packet 03 00 00 00 12 00 00 00 00 00 00 00
+[5.854]     ast=51 at +0 ms [DRDY DSC ERR ]
+[5.858]     064E<-A0 (PACKET), byte count limit 0800
+[5.862]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[5.866]     packet phase ir(0644)=01 (01 = CoD)
+[5.869]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[5.918]     ast=58 at +49 ms [DRDY DSC DRQ ]
+[5.922]     DRQ ir=02 bytes=0012
+[5.926]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[5.930]     ast=50 at +4 ms [DRDY DSC ]
+[5.933]   < st=50 err=00 ir=03 bytes=18 good
+[5.937]   sense data 70 00 06 00 00 00 00 0A 00 00 00 00 28 00 00 00 00 00
+[5.941]   SENSE SK/ASC/ASCQ=06/28/00 UNIT ATTENTION: medium changed
+[5.964] TUR #2 not ready: UNIT ATTENTION: medium changed
+
+[6.471] CMD TEST UNIT READY
+[6.475]   > packet 00 00 00 00 00 00 00 00 00 00 00 00
+[6.479]     ast=50 at +0 ms [DRDY DSC ]
+[6.482]     064E<-A0 (PACKET), byte count limit 0800
+[6.486]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[6.490]     packet phase ir(0644)=01 (01 = CoD)
+[6.494]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[6.554]     ast=D1 at +60 ms [BSY DRDY DSC ERR ]
+[6.558]     ast=51 at +64 ms [DRDY DSC ERR ]
+[6.561]   < st=51 err=24 ir=03 bytes=0 CHECK CONDITION, sense key 02
+[6.565]   REQUEST SENSE
+[6.569]   > packet 03 00 00 00 12 00 00 00 00 00 00 00
+[6.573]     ast=51 at +0 ms [DRDY DSC ERR ]
+[6.576]     064E<-A0 (PACKET), byte count limit 0800
+[6.580]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[6.584]     packet phase ir(0644)=01 (01 = CoD)
+[6.588]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[6.604]     ast=58 at +17 ms [DRDY DSC DRQ ]
+[6.608]     DRQ ir=02 bytes=0012
+[6.612]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[6.616]     ast=50 at +4 ms [DRDY DSC ]
+[6.619]   < st=50 err=00 ir=03 bytes=18 good
+[6.623]   sense data 70 00 02 00 00 00 00 0A 00 00 00 00 04 01 00 00 00 00
+[6.627]   SENSE SK/ASC/ASCQ=02/04/01 NOT READY: becoming ready
+[6.651] TUR #3 not ready: NOT READY: becoming ready
+
+[7.158] CMD TEST UNIT READY
+[7.162]   > packet 00 00 00 00 00 00 00 00 00 00 00 00
+[7.166]     ast=50 at +0 ms [DRDY DSC ]
+[7.169]     064E<-A0 (PACKET), byte count limit 0800
+[7.173]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[7.177]     packet phase ir(0644)=01 (01 = CoD)
+[7.181]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[7.587]     ast=50 at +406 ms [DRDY DSC ]
+[7.591]   < st=50 err=00 ir=03 bytes=0 good
+[7.609] TUR #4 READY after 4708 ms
+
+[7.631] CMD INQUIRY
+[7.634]   > packet 12 00 00 00 24 00 00 00 00 00 00 00
+[7.638]     ast=50 at +0 ms [DRDY DSC ]
+[7.642]     064E<-A0 (PACKET), byte count limit 0800
+[7.646]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[7.649]     packet phase ir(0644)=01 (01 = CoD)
+[7.653]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[7.657]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[7.661]     DRQ ir=02 bytes=0024
+[7.664]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[7.668]     ast=50 at +4 ms [DRDY DSC ]
+[7.671]   < st=50 err=00 ir=03 bytes=36 good
+[7.693]    0000: 05 80 00 01 5C 00 00 00 53 4F 4E 59 20 20 20 20  ....\...SONY    
+[7.700]    0010: 43 44 2D 52 4F 4D 20 43 44 55 37 36 45 2D 4E 45  CD-ROM CDU76E-NE
+[7.708]    0020: 31 2E 31 64  1.1d
+[7.711]   type=05 rmb=01 version=00 format=01 vendor "SONY    " product "CD-ROM CDU76E-NE" rev "1.1d"
+
+[7.737] CMD READ CAPACITY
+[7.740]   > packet 25 00 00 00 00 00 00 00 00 00 00 00
+[7.744]     ast=50 at +0 ms [DRDY DSC ]
+[7.748]     064E<-A0 (PACKET), byte count limit 0800
+[7.751]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[7.755]     packet phase ir(0644)=01 (01 = CoD)
+[7.759]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[7.763]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[7.766]     DRQ ir=02 bytes=0008
+[7.770]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[7.774]     ast=50 at +4 ms [DRDY DSC ]
+[7.777]   < st=50 err=00 ir=03 bytes=8 good
+[7.796]    0000: 00 02 F6 F9 00 00 08 00  ........
+[7.800]   last LBA=194297 block=2048 -> 2590 s at 75 blocks/s
+
+[7.824] CMD READ TOC (format 0, MSF)
+[7.828]   > packet 43 02 00 00 00 00 00 03 24 00 00 00
+[7.832]     ast=50 at +0 ms [DRDY DSC ]
+[7.836]     064E<-A0 (PACKET), byte count limit 0800
+[7.839]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[7.843]     packet phase ir(0644)=01 (01 = CoD)
+[7.847]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[7.851]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[7.854]     DRQ ir=02 bytes=0064
+[7.858]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[7.862]     ast=50 at +4 ms [DRDY DSC ]
+[7.865]   < st=50 err=00 ir=03 bytes=100 good
+[7.884]    0000: 00 62 01 0B 00 10 01 00 00 00 02 00 00 10 02 00  .b..............
+[7.891]    0010: 00 05 17 00 00 10 03 00 00 0A 1B 00 00 10 04 00  ................
+[7.899]    0020: 00 0E 23 35 00 10 05 00 00 12 22 1F 00 10 06 00  ..#5......".....
+[7.906]    0030: 00 16 29 1F 00 10 07 00 00 1A 00 10 00 10 08 00  ..).............
+[7.913]    0040: 00 1D 27 27 00 10 09 00 00 20 29 20 00 10 0A 00  ..''..... ) ....
+[7.921]    0050: 00 24 17 46 00 10 0B 00 00 28 1D 46 00 10 AA 00  .$.F.....(.F....
+[7.928]    0060: 00 2B 0C 30  .+.0
+[7.932]   first track 01 last track 0B
+[7.935]   track 01 adr/ctl=10 start 00:02:00 AUDIO
+[7.939]   track 02 adr/ctl=10 start 05:23:00 AUDIO
+[7.943]   track 03 adr/ctl=10 start 10:27:00 AUDIO
+[7.947]   track 04 adr/ctl=10 start 14:35:53 AUDIO
+[7.951]   track 05 adr/ctl=10 start 18:34:31 AUDIO
+[7.954]   track 06 adr/ctl=10 start 22:41:31 AUDIO
+[7.958]   track 07 adr/ctl=10 start 26:00:16 AUDIO
+[7.962]   track 08 adr/ctl=10 start 29:39:39 AUDIO
+[7.966]   track 09 adr/ctl=10 start 32:41:32 AUDIO
+[7.970]   track 0A adr/ctl=10 start 36:23:70 AUDIO
+[7.973]   track 0B adr/ctl=10 start 40:29:70 AUDIO
+[7.977]   track AA adr/ctl=10 start 43:12:48 lead-out
+
+[8.002] CMD READ(10) LBA 16
+[8.005]   > packet 28 00 00 00 00 10 00 00 01 00 00 00
+[8.009]     ast=50 at +0 ms [DRDY DSC ]
+[8.013]     064E<-A0 (PACKET), byte count limit 0800
+[8.017]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[8.020]     packet phase ir(0644)=01 (01 = CoD)
+[8.024]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[8.028]     ast=51 at +4 ms [DRDY DSC ERR ]
+[8.032]   < st=51 err=54 ir=03 bytes=0 CHECK CONDITION, sense key 05
+[8.036]   REQUEST SENSE
+[8.039]   > packet 03 00 00 00 12 00 00 00 00 00 00 00
+[8.043]     ast=51 at +0 ms [DRDY DSC ERR ]
+[8.047]     064E<-A0 (PACKET), byte count limit 0800
+[8.051]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[8.054]     packet phase ir(0644)=01 (01 = CoD)
+[8.058]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[8.062]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[8.066]     DRQ ir=02 bytes=0012
+[8.069]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[8.073]     ast=50 at +4 ms [DRDY DSC ]
+[8.077]   < st=50 err=00 ir=03 bytes=18 good
+[8.080]   sense data 70 00 05 00 00 00 00 0A 00 00 00 00 64 00 00 00 00 00
+[8.085]   SENSE SK/ASC/ASCQ=05/64/00 ILLEGAL REQUEST: illegal mode for this track
+
+[8.112] CMD READ(10) LBA 17
+[8.116]   > packet 28 00 00 00 00 11 00 00 01 00 00 00
+[8.120]     ast=50 at +0 ms [DRDY DSC ]
+[8.124]     064E<-A0 (PACKET), byte count limit 0800
+[8.127]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[8.131]     packet phase ir(0644)=01 (01 = CoD)
+[8.135]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[8.139]     ast=51 at +4 ms [DRDY DSC ERR ]
+[8.142]   < st=51 err=54 ir=03 bytes=0 CHECK CONDITION, sense key 05
+[8.146]   REQUEST SENSE
+[8.150]   > packet 03 00 00 00 12 00 00 00 00 00 00 00
+[8.154]     ast=51 at +0 ms [DRDY DSC ERR ]
+[8.158]     064E<-A0 (PACKET), byte count limit 0800
+[8.161]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[8.165]     packet phase ir(0644)=01 (01 = CoD)
+[8.169]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[8.173]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[8.176]     DRQ ir=02 bytes=0012
+[8.180]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[8.184]     ast=50 at +4 ms [DRDY DSC ]
+[8.187]   < st=50 err=00 ir=03 bytes=18 good
+[8.191]   sense data 70 00 05 00 00 00 00 0A 00 00 00 00 64 00 00 00 00 00
+[8.195]   SENSE SK/ASC/ASCQ=05/64/00 ILLEGAL REQUEST: illegal mode for this track
+
+[8.226] PLAY track 01
+
+[8.233] CMD PLAY AUDIO MSF
+[8.236]   > packet 47 00 00 00 02 00 00 16 00 00 00 00
+[8.240]     ast=50 at +0 ms [DRDY DSC ]
+[8.244]     064E<-A0 (PACKET), byte count limit 0800
+[8.248]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[8.252]     packet phase ir(0644)=01 (01 = CoD)
+[8.255]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[9.308]     ast=C0 at +1052 ms [BSY DRDY ]
+[9.312]     ast=40 at +1056 ms [DRDY ]
+[9.315]   < st=40 err=00 ir=03 bytes=0 good
+
+[9.337] CMD READ SUB-CHANNEL (current position, MSF)
+[9.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[9.345]     ast=40 at +0 ms [DRDY ]
+[9.348]     064E<-A0 (PACKET), byte count limit 0800
+[9.352]     ast=48 at +0 ms [DRDY DRQ ]
+[9.356]     packet phase ir(0644)=01 (01 = CoD)
+[9.360]     ast=C0 at +0 ms [BSY DRDY ]
+[9.364]     ast=48 at +4 ms [DRDY DRQ ]
+[9.367]     DRQ ir=02 bytes=0010
+[9.371]     ast=C0 at +0 ms [BSY DRDY ]
+[9.374]     ast=50 at +4 ms [DRDY DSC ]
+[9.378]   < st=50 err=00 ir=03 bytes=16 good
+[9.398]   audio status 11 playing track 01 index 01 abs 00:02:03 rel 00:00:03
+
+[10.337] CMD READ SUB-CHANNEL (current position, MSF)
+[10.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[10.345]     ast=50 at +0 ms [DRDY DSC ]
+[10.349]     064E<-A0 (PACKET), byte count limit 0800
+[10.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[10.356]     packet phase ir(0644)=01 (01 = CoD)
+[10.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[10.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[10.367]     DRQ ir=02 bytes=0010
+[10.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[10.375]     ast=50 at +4 ms [DRDY DSC ]
+[10.379]   < st=50 err=00 ir=03 bytes=16 good
+[10.397]   audio status 11 playing track 01 index 01 abs 00:03:03 rel 00:01:03
+
+[11.337] CMD READ SUB-CHANNEL (current position, MSF)
+[11.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[11.345]     ast=50 at +0 ms [DRDY DSC ]
+[11.349]     064E<-A0 (PACKET), byte count limit 0800
+[11.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[11.356]     packet phase ir(0644)=01 (01 = CoD)
+[11.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[11.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[11.368]     DRQ ir=02 bytes=0010
+[11.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[11.375]     ast=50 at +4 ms [DRDY DSC ]
+[11.378]   < st=50 err=00 ir=03 bytes=16 good
+[11.401]   audio status 11 playing track 01 index 01 abs 00:04:03 rel 00:02:03
+
+[12.337] CMD READ SUB-CHANNEL (current position, MSF)
+[12.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[12.345]     ast=50 at +0 ms [DRDY DSC ]
+[12.349]     064E<-A0 (PACKET), byte count limit 0800
+[12.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[12.356]     packet phase ir(0644)=01 (01 = CoD)
+[12.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[12.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[12.367]     DRQ ir=02 bytes=0010
+[12.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[12.375]     ast=50 at +4 ms [DRDY DSC ]
+[12.378]   < st=50 err=00 ir=03 bytes=16 good
+[12.397]   audio status 11 playing track 01 index 01 abs 00:05:03 rel 00:03:03
+
+[13.337] CMD READ SUB-CHANNEL (current position, MSF)
+[13.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[13.345]     ast=50 at +0 ms [DRDY DSC ]
+[13.349]     064E<-A0 (PACKET), byte count limit 0800
+[13.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[13.356]     packet phase ir(0644)=01 (01 = CoD)
+[13.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[13.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[13.367]     DRQ ir=02 bytes=0010
+[13.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[13.375]     ast=50 at +4 ms [DRDY DSC ]
+[13.378]   < st=50 err=00 ir=03 bytes=16 good
+[13.407]   audio status 11 playing track 01 index 01 abs 00:06:03 rel 00:04:03
+
+[14.337] CMD READ SUB-CHANNEL (current position, MSF)
+[14.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[14.345]     ast=50 at +0 ms [DRDY DSC ]
+[14.349]     064E<-A0 (PACKET), byte count limit 0800
+[14.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[14.356]     packet phase ir(0644)=01 (01 = CoD)
+[14.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[14.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[14.368]     DRQ ir=02 bytes=0010
+[14.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[14.375]     ast=50 at +4 ms [DRDY DSC ]
+[14.379]   < st=50 err=00 ir=03 bytes=16 good
+[14.401]   audio status 11 playing track 01 index 01 abs 00:07:03 rel 00:05:03
+
+[15.337] CMD READ SUB-CHANNEL (current position, MSF)
+[15.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[15.345]     ast=50 at +0 ms [DRDY DSC ]
+[15.349]     064E<-A0 (PACKET), byte count limit 0800
+[15.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[15.356]     packet phase ir(0644)=01 (01 = CoD)
+[15.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[15.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[15.368]     DRQ ir=02 bytes=0010
+[15.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[15.375]     ast=50 at +4 ms [DRDY DSC ]
+[15.379]   < st=50 err=00 ir=03 bytes=16 good
+[15.399]   audio status 11 playing track 01 index 01 abs 00:08:03 rel 00:06:03
+
+[16.337] CMD READ SUB-CHANNEL (current position, MSF)
+[16.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[16.345]     ast=50 at +0 ms [DRDY DSC ]
+[16.349]     064E<-A0 (PACKET), byte count limit 0800
+[16.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[16.356]     packet phase ir(0644)=01 (01 = CoD)
+[16.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[16.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[16.368]     DRQ ir=02 bytes=0010
+[16.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[16.375]     ast=50 at +4 ms [DRDY DSC ]
+[16.379]   < st=50 err=00 ir=03 bytes=16 good
+[16.401]   audio status 11 playing track 01 index 01 abs 00:09:03 rel 00:07:03
+
+[17.337] CMD READ SUB-CHANNEL (current position, MSF)
+[17.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[17.345]     ast=50 at +0 ms [DRDY DSC ]
+[17.349]     064E<-A0 (PACKET), byte count limit 0800
+[17.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[17.356]     packet phase ir(0644)=01 (01 = CoD)
+[17.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[17.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[17.368]     DRQ ir=02 bytes=0010
+[17.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[17.375]     ast=50 at +4 ms [DRDY DSC ]
+[17.379]   < st=50 err=00 ir=03 bytes=16 good
+[17.401]   audio status 11 playing track 01 index 01 abs 00:10:03 rel 00:08:03
+
+[18.337] CMD READ SUB-CHANNEL (current position, MSF)
+[18.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[18.345]     ast=50 at +0 ms [DRDY DSC ]
+[18.349]     064E<-A0 (PACKET), byte count limit 0800
+[18.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[18.356]     packet phase ir(0644)=01 (01 = CoD)
+[18.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[18.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[18.367]     DRQ ir=02 bytes=0010
+[18.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[18.375]     ast=50 at +4 ms [DRDY DSC ]
+[18.379]   < st=50 err=00 ir=03 bytes=16 good
+[18.397]   audio status 11 playing track 01 index 01 abs 00:11:03 rel 00:09:03
+
+[19.337] CMD READ SUB-CHANNEL (current position, MSF)
+[19.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[19.345]     ast=50 at +0 ms [DRDY DSC ]
+[19.349]     064E<-A0 (PACKET), byte count limit 0800
+[19.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[19.356]     packet phase ir(0644)=01 (01 = CoD)
+[19.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[19.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[19.368]     DRQ ir=02 bytes=0010
+[19.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[19.375]     ast=50 at +4 ms [DRDY DSC ]
+[19.379]   < st=50 err=00 ir=03 bytes=16 good
+[19.401]   audio status 11 playing track 01 index 01 abs 00:12:03 rel 00:10:03
+
+[20.337] CMD READ SUB-CHANNEL (current position, MSF)
+[20.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[20.345]     ast=50 at +0 ms [DRDY DSC ]
+[20.349]     064E<-A0 (PACKET), byte count limit 0800
+[20.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[20.356]     packet phase ir(0644)=01 (01 = CoD)
+[20.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[20.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[20.367]     DRQ ir=02 bytes=0010
+[20.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[20.375]     ast=50 at +4 ms [DRDY DSC ]
+[20.379]   < st=50 err=00 ir=03 bytes=16 good
+[20.398]   audio status 11 playing track 01 index 01 abs 00:13:03 rel 00:11:03
+
+[21.337] CMD READ SUB-CHANNEL (current position, MSF)
+[21.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[21.345]     ast=50 at +0 ms [DRDY DSC ]
+[21.349]     064E<-A0 (PACKET), byte count limit 0800
+[21.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[21.356]     packet phase ir(0644)=01 (01 = CoD)
+[21.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[21.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[21.368]     DRQ ir=02 bytes=0010
+[21.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[21.375]     ast=50 at +4 ms [DRDY DSC ]
+[21.379]   < st=50 err=00 ir=03 bytes=16 good
+[21.397]   audio status 11 playing track 01 index 01 abs 00:14:03 rel 00:12:03
+
+[22.337] CMD READ SUB-CHANNEL (current position, MSF)
+[22.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[22.345]     ast=50 at +0 ms [DRDY DSC ]
+[22.349]     064E<-A0 (PACKET), byte count limit 0800
+[22.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[22.356]     packet phase ir(0644)=01 (01 = CoD)
+[22.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[22.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[22.368]     DRQ ir=02 bytes=0010
+[22.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[22.375]     ast=50 at +4 ms [DRDY DSC ]
+[22.379]   < st=50 err=00 ir=03 bytes=16 good
+[22.401]   audio status 11 playing track 01 index 01 abs 00:15:03 rel 00:13:03
+
+[23.337] CMD READ SUB-CHANNEL (current position, MSF)
+[23.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[23.345]     ast=50 at +0 ms [DRDY DSC ]
+[23.349]     064E<-A0 (PACKET), byte count limit 0800
+[23.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[23.356]     packet phase ir(0644)=01 (01 = CoD)
+[23.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[23.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[23.367]     DRQ ir=02 bytes=0010
+[23.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[23.375]     ast=50 at +4 ms [DRDY DSC ]
+[23.379]   < st=50 err=00 ir=03 bytes=16 good
+[23.398]   audio status 11 playing track 01 index 01 abs 00:16:03 rel 00:14:03
+
+[24.337] CMD READ SUB-CHANNEL (current position, MSF)
+[24.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[24.345]     ast=50 at +0 ms [DRDY DSC ]
+[24.349]     064E<-A0 (PACKET), byte count limit 0800
+[24.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[24.356]     packet phase ir(0644)=01 (01 = CoD)
+[24.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[24.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[24.367]     DRQ ir=02 bytes=0010
+[24.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[24.375]     ast=50 at +4 ms [DRDY DSC ]
+[24.379]   < st=50 err=00 ir=03 bytes=16 good
+[24.400]   audio status 11 playing track 01 index 01 abs 00:17:03 rel 00:15:03
+
+[25.337] CMD READ SUB-CHANNEL (current position, MSF)
+[25.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[25.345]     ast=50 at +0 ms [DRDY DSC ]
+[25.349]     064E<-A0 (PACKET), byte count limit 0800
+[25.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[25.356]     packet phase ir(0644)=01 (01 = CoD)
+[25.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[25.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[25.368]     DRQ ir=02 bytes=0010
+[25.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[25.375]     ast=50 at +4 ms [DRDY DSC ]
+[25.379]   < st=50 err=00 ir=03 bytes=16 good
+[25.400]   audio status 11 playing track 01 index 01 abs 00:18:03 rel 00:16:03
+
+[26.337] CMD READ SUB-CHANNEL (current position, MSF)
+[26.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[26.345]     ast=50 at +0 ms [DRDY DSC ]
+[26.349]     064E<-A0 (PACKET), byte count limit 0800
+[26.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[26.356]     packet phase ir(0644)=01 (01 = CoD)
+[26.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[26.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[26.368]     DRQ ir=02 bytes=0010
+[26.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[26.375]     ast=50 at +4 ms [DRDY DSC ]
+[26.379]   < st=50 err=00 ir=03 bytes=16 good
+[26.397]   audio status 11 playing track 01 index 01 abs 00:19:03 rel 00:17:03
+
+[27.337] CMD READ SUB-CHANNEL (current position, MSF)
+[27.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[27.345]     ast=50 at +0 ms [DRDY DSC ]
+[27.349]     064E<-A0 (PACKET), byte count limit 0800
+[27.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[27.356]     packet phase ir(0644)=01 (01 = CoD)
+[27.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[27.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[27.367]     DRQ ir=02 bytes=0010
+[27.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[27.375]     ast=50 at +4 ms [DRDY DSC ]
+[27.379]   < st=50 err=00 ir=03 bytes=16 good
+[27.400]   audio status 11 playing track 01 index 01 abs 00:20:03 rel 00:18:03
+
+[28.337] CMD READ SUB-CHANNEL (current position, MSF)
+[28.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[28.345]     ast=50 at +0 ms [DRDY DSC ]
+[28.349]     064E<-A0 (PACKET), byte count limit 0800
+[28.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[28.356]     packet phase ir(0644)=01 (01 = CoD)
+[28.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[28.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[28.367]     DRQ ir=02 bytes=0010
+[28.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[28.375]     ast=50 at +4 ms [DRDY DSC ]
+[28.379]   < st=50 err=00 ir=03 bytes=16 good
+[28.400]   audio status 11 playing track 01 index 01 abs 00:21:03 rel 00:19:03
+
+[29.337] CMD READ SUB-CHANNEL (current position, MSF)
+[29.341]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[29.345]     ast=50 at +0 ms [DRDY DSC ]
+[29.349]     064E<-A0 (PACKET), byte count limit 0800
+[29.352]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[29.356]     packet phase ir(0644)=01 (01 = CoD)
+[29.360]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.364]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[29.368]     DRQ ir=02 bytes=0010
+[29.371]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.375]     ast=50 at +4 ms [DRDY DSC ]
+[29.379]   < st=50 err=00 ir=03 bytes=16 good
+[29.397]   audio status 13 completed track 01 index 01 abs 00:22:03 rel 00:20:03
+
+[29.420] CMD PAUSE
+[29.423]   > packet 4B 00 00 00 00 00 00 00 00 00 00 00
+[29.427]     ast=50 at +0 ms [DRDY DSC ]
+[29.431]     064E<-A0 (PACKET), byte count limit 0800
+[29.434]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[29.438]     packet phase ir(0644)=01 (01 = CoD)
+[29.442]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.446]     ast=51 at +4 ms [DRDY DSC ERR ]
+[29.449]   < st=51 err=B4 ir=03 bytes=0 CHECK CONDITION, sense key 0B
+[29.454]   REQUEST SENSE
+[29.457]   > packet 03 00 00 00 12 00 00 00 00 00 00 00
+[29.461]     ast=51 at +0 ms [DRDY DSC ERR ]
+[29.465]     064E<-A0 (PACKET), byte count limit 0800
+[29.469]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[29.472]     packet phase ir(0644)=01 (01 = CoD)
+[29.476]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.480]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[29.484]     DRQ ir=02 bytes=0012
+[29.487]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.491]     ast=50 at +4 ms [DRDY DSC ]
+[29.495]   < st=50 err=00 ir=03 bytes=18 good
+[29.498]   sense data 70 00 0B 00 00 00 00 0A 00 00 00 00 B9 00 00 00 00 00
+[29.503]   SENSE SK/ASC/ASCQ=0B/B9/00 ABORTED COMMAND
+
+[29.527] CMD READ SUB-CHANNEL (current position, MSF)
+[29.531]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[29.535]     ast=50 at +0 ms [DRDY DSC ]
+[29.539]     064E<-A0 (PACKET), byte count limit 0800
+[29.543]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[29.546]     packet phase ir(0644)=01 (01 = CoD)
+[29.550]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.554]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[29.558]     DRQ ir=02 bytes=0010
+[29.561]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.565]     ast=50 at +4 ms [DRDY DSC ]
+[29.569]   < st=50 err=00 ir=03 bytes=16 good
+[29.591]   audio status 15 no status track 01 index 01 abs 00:22:00 rel 00:20:00
+
+[29.613] CMD STOP PLAY/SCAN
+[29.617]   > packet 4E 00 00 00 00 00 00 00 00 00 00 00
+[29.621]     ast=50 at +0 ms [DRDY DSC ]
+[29.625]     064E<-A0 (PACKET), byte count limit 0800
+[29.628]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[29.632]     packet phase ir(0644)=01 (01 = CoD)
+[29.636]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.640]     ast=51 at +4 ms [DRDY DSC ERR ]
+[29.643]   < st=51 err=B4 ir=03 bytes=0 CHECK CONDITION, sense key 0B
+[29.647]   REQUEST SENSE
+[29.651]   > packet 03 00 00 00 12 00 00 00 00 00 00 00
+[29.655]     ast=51 at +0 ms [DRDY DSC ERR ]
+[29.659]     064E<-A0 (PACKET), byte count limit 0800
+[29.662]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[29.666]     packet phase ir(0644)=01 (01 = CoD)
+[29.670]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.674]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[29.677]     DRQ ir=02 bytes=0012
+[29.681]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.685]     ast=50 at +4 ms [DRDY DSC ]
+[29.689]   < st=50 err=00 ir=03 bytes=18 good
+[29.692]   sense data 70 00 0B 00 00 00 00 0A 00 00 00 00 B9 00 00 00 00 00
+[29.696]   SENSE SK/ASC/ASCQ=0B/B9/00 ABORTED COMMAND
+
+[29.722] CMD START STOP UNIT (stop)
+[29.726]   > packet 1B 00 00 00 00 00 00 00 00 00 00 00
+[29.730]     ast=50 at +0 ms [DRDY DSC ]
+[29.733]     064E<-A0 (PACKET), byte count limit 0800
+[29.737]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[29.741]     packet phase ir(0644)=01 (01 = CoD)
+[29.745]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.876]     ast=50 at +131 ms [DRDY DSC ]
+[29.879]   < st=50 err=00 ir=03 bytes=0 good
+
+[29.901] CMD READ SUB-CHANNEL (current position, MSF)
+[29.905]   > packet 42 02 40 01 00 00 00 00 10 00 00 00
+[29.909]     ast=50 at +0 ms [DRDY DSC ]
+[29.913]     064E<-A0 (PACKET), byte count limit 0800
+[29.917]     ast=58 at +0 ms [DRDY DSC DRQ ]
+[29.920]     packet phase ir(0644)=01 (01 = CoD)
+[29.924]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.928]     ast=58 at +4 ms [DRDY DSC DRQ ]
+[29.932]     DRQ ir=02 bytes=0010
+[29.935]     ast=D0 at +0 ms [BSY DRDY DSC ]
+[29.939]     ast=50 at +4 ms [DRDY DSC ]
+[29.943]   < st=50 err=00 ir=03 bytes=16 good
+[29.965]   audio status 15 no status track 01 index 01 abs 00:21:73 rel 00:19:73
+[29.985] restore: (074C<-00 and 064C were put back after each command) 0432<-00 imr_s<-75
+[29.992] restore: 0432 reads 00 imr_s reads 75
+
+[29.999] SUMMARY
+[30.002]   bank 00 dev 00: ATA (skipped, no command)
+[30.006]   bank 00 dev 01: no device
+[30.010]   bank 01 dev 00: ATAPI, probed
+[30.013]   bank 01 dev 01: no device
+[30.017] CDPROBE done
+=== status.txt
+STARTED
+FINISHED
+dosres: FINISHED

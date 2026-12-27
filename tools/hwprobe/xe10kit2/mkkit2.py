@@ -127,7 +127,7 @@ STEPS = [
      'RISKY /989 /O R989.TXT\n' + check('END:RISKY', 'R989.TXT'), POWER, 'unknown ports written'),
     ('RISKY 2: the 0x0461 window page 0 (todo/capture-pending/port-0461-window.md)', 'PLN',
      'RISKY /461 /O R461.TXT\n' + check('END:RISKY', 'R461.TXT'), POWER, 'moves a memory window under DOS'),
-    ('RISKY 3: 0x043B bit 2, the 15-16 MiB space (todo/reverification/port-043b-bit3.md)', 'PLN',
+    ('RISKY 3: 0x043B bit 2, the 15-16 MiB space (todo/capture-pending/port-043b-bit3.md)', 'PLN',
      'RISKY /43B /O R43B.TXT\n' + check('END:RISKY', 'R43B.TXT'), POWER, 'moves memory above 1 MiB'),
     ('RISKY 4: 0x043F write/read sweep (todo/capture-pending/port-043f-readback.md)', 'PLN',
      'RISKY /43F /O R43F.TXT\n' + check('END:RISKY 43F', 'R43F.TXT'), POWER, 'moves the EMS page register, 256 values'),

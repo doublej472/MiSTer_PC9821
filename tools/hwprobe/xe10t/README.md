@@ -48,7 +48,7 @@ compares only two captures of one binary).
 | Command | What |
 |---|---|
 | `XE10U /OPNA4 /O OPNA4.TXT` | `todo/audio/opna-busy-write-loss.md`: a timer A / timer B 1-count start written straight after 0, 8, 32, 64 and 128 BUSY-polled FM data writes (silent registers, no key-on), 8 trials each; then the opna-xe10 lane's rows: the 0x18A read map of 0x00-0xFF with the extension closed and open, 0x29 read around its writes (open), and STATUS3 with timer A; silent, about 6 s; plain DOS, no sound driver; reboot after (0x29 left at 1F) |
-| `XE10U /AUDIT2 /O AUDIT2.TXT` | `todo/capture-pending/irq15-line-masked.md` and `todo/reverification/word-io-byte-ports.md`: the calendar's IRQ15 line sampled masked for 100 ms per 0x128 setting with and without a 0x128 read at each rise; word `OUT` to 0x09 (word_term), 0x0A (no term) and 0x6C (minus_term) read back on P and P+1; word `IN` shapes of the ports `/AUDIT` did not take; `in ax,P` against `in al,P` timing (does a word read fetch P + 1); about 3 s; press no key |
+| `XE10U /AUDIT2 /O AUDIT2.TXT` | the closed items `irq15-line-masked` and `word-io-byte-ports`: the calendar's IRQ15 line sampled masked for 100 ms per 0x128 setting with and without a 0x128 read at each rise; word `OUT` to 0x09 (word_term), 0x0A (no term) and 0x6C (minus_term) read back on P and P+1; word `IN` shapes of the ports `/AUDIT` did not take; `in ax,P` against `in al,P` timing (does a word read fetch P + 1); about 3 s; press no key |
 
 Reboot after each (both restore what they write; the kit reboots between steps anyway).
 
@@ -194,7 +194,7 @@ while `/PKAB`'s drain pass runs (lib.inc, `[k3_rowst]`, `[k3_drain]`).
 |---|---|
 | `XE10Y /PKAB /O PKAB.TXT` | the PEGC store A/B (the same store reads 182.8 ns in XE10X `/RDLAT` and 145.4 ns in XE10W `/MISAL2`): three rounds, each `/MISAL2`'s phase sequence (tags `_M<r>`), `/RDLAT`'s 24 kHz sequence (`_R<r>`), factor rows (`_FA<r>`, `_FV<r>`: PKW straight after the 256-colour mode is turned on, after a PKR row, 60 frames later, at DI = 1, at DI = 0x4000, the dword), the cache as found (`_C<r>`), the L1 cache off (`_N<r>`: CR0.CD/NW and WBINVD, put back) and a drain read before every window (`_D<r>`: it cannot test the write buffer, which time_call's ARTIC and PIT reads already empty); a STATE line before every row (none with `/NOSTATE`, XE10K v2) (the 0x9A0 queries, BDA, 0x09A8, CR0, the PEGC registers, ticks since the 256-colour mode went on, the row's destination as its own setup leaves it); about 3 minutes |
 | `XE10Y /CELLS /O CELLS.TXT` | `todo/video/gvram-store-period.md`'s cells by the `/RDLAT` method: the 31 kHz two-word rows (TCRWM TCRD GWM GD TDWM TDD RMWM RMD XCRM XCWM), 24 kHz with the 256-colour mode on (`2P`: text, PEGC and the 0xB8000 rows), 31 kHz 640x400 with it on (`3P`), 640x480 (`48`), and the 0xF00000 aperture (PAW PAR PAD in `2P` and `48`, with `X APER` proving the window); about 4 minutes |
-| `XE10Y /K3M /O K3M.TXT` | PIT one-byte count writes, IDIV B0F8h/1Eh (`todo/owner-decisions/cpusuite-silicon.md`), 0xE0000 in the 16-colour mode (`todo/capture-pending/e0000-dma-write.md`), the GDC blank's place in the line (`todo/video/gdc-sync-raster.md`), IDENTIFY DEVICE / PACKET task-file read-back (the review's IDE finding); a few seconds |
+| `XE10Y /K3M /O K3M.TXT` | PIT one-byte count writes, IDIV B0F8h/1Eh (`todo/cpu/cpusuite-silicon.md`), 0xE0000 in the 16-colour mode (`todo/capture-pending/e0000-dma-write.md`), the GDC blank's place in the line (`todo/video/gdc-sync-raster.md`), IDENTIFY DEVICE / PACKET task-file read-back (the review's IDE finding); a few seconds |
 | `XE10Y /MISAL2 /RDLAT /REP 2 /O REP.TXT` | `/REP n` (1-9): every selected section n times in one boot, in table order each pass. The decoder analyses the first pass as before and prints every R row's spread across the passes (`REP-SPREAD` past 3 %) |
 
 ### The XE10L family: the unattended kit's sections
@@ -216,6 +216,19 @@ for byte as before.
 | `XE10E.COM` (`LGE`, the second line-out session) | XE10B's sections (XE10B.COM builds byte for byte as before) plus `/ONSET`, `/PSTOP`, `/VSTEP`, `/HF1`, `/LF` (`sec_aude.inc`); the run sheet is "The unified session (XUNI)" below |
 | `XE10F.COM` (`LGF`, the unified session's silent and attended rows) | `/XPBANK` (0x0430/0x0435 against the IDE bank select 0x0432, written 00 01 00 01 and put back), `/BOOTRD` (the boot-sector probe's stash, `tools/hwprobe/bootprb/`), `/IDEKI` (XE10N's rows plus `DG`, EXECUTE DEVICE DIAGNOSTIC on device 0, and a geometry guard), `/KBDR` (0x9C typematic parameters with a person holding a key; not in `/ALL`), `/XPMBPH` (0x0413's index-00 sequence across 0x0411 writes; not in `/ALL`) (`sec_xuni.inc`, `sec_kbdr.inc`, `sec_mbph.inc`) |
 | `XE10G.COM` (`LGF` and `LGG`, the XUNI follow-up) | XE10F's sections (XE10F.COM builds byte for byte as before) with `/KBDR` paced: every 0x41 read waits 16 ARTIC ticks (52 us) after RxRDY (the keyboard's 37 us minimum from RxRDY to the read) and a 0x9C or parameter answered FC or not at all is sent again, 3 sends at most (`try=` on the row); plus `/M640` (`sec_m640.inc`, not in `/ALL`): in SETUP's 640K floppy mode, the reset through 0xCC (98, 18) and SPECIFY, then for 0xCC <- 18, 10, 08, 00 and units 0 and 1, SENSE INTERRUPT STATUS drained and SENSE DRIVE STATUS through 0xC8/0xCA with 0xCC read straight after and over 20 ms, IR10 and IR11 masked throughout; a failed command names the byte it stopped at (`stage=`) and the MSR there. The run sheet is "XUNI2" below |
+| `XE10R.COM` (`LGR`, the interrupt race) | `/IRACE`: a request withdrawn by a poll, or masked, as the CPU takes it, with IF = 1 (`sec_irace.inc`); no keys, about 1 minute; the run sheet is "IRACE" below |
+| `XE10S.COM` (`LGS`, kit 13's new rows) | `sec_k13.inc`, one section per boot in kit 13: `/EGCF` (the even EGC file read cost in seven 0x6A/0x7C/0xA6 states, the IOOB_3 and CGSEL byte-write pairs, two dword writes), `/P43B` (0x043B read 65536 times, then by VSYNC and PIT phase; read-only), `/PITX` (PIT channel 0 at count 1 and 2, BCD, a count rewritten while running, two latches, a control word with IRQ0 pending), `/PECHO` (0x0149, 0x0436, 0xA4/0xA6, 0x70-0x7A read back after writes; the 8255 mode word), `/KLAMP` (the 0x9D 60 answer after each lamp setting); every write put back with RESTORE lines; the run sheet is `tools/hwprobe/xe10kit13/README.md` |
+| `XE10J.COM` (`LGJ`, code run from the graphics windows) | `sec_vcode.inc`: `/VCODE`, a routine in A800, B000, E000 or a PEGC bank called again after an access-page write, a GDC draw, a GRCG fan-out store or a bank change (`a=`, `b=`); a GRCG compare read-compare-write loop's results; K7 and loops of 4, 20 and 52 bytes timed in RAM, A800, B000, B800, E000 and a PEGC bank; REP MOVSW and REPE CMPSW on plane B; every byte and register put back with RESTORE lines; the closed item `vram-code` |
+| `XE10H.COM` (`LGV` and `LGH`) | XE10L's sections (XE10L.COM builds byte for byte as before) with `/GVST` adding the PPRS split rows (`PPRS_FB`, `PPRS_OPE`, `PPRS_FG0`, `PPRS_BG0`, `PPRS_OFG0`, `PPRS_OBG0`, `PPRS_SFT`) and `G11B` (BG written under fgbg 14:13 = 11), and `/GDCM` the TCR modes C0 C1 CE D0 E0 40 8D 8B 87 |
+| `XE10C.COM` (`LGC`, kit 14's interrupt and timer rows) | `sec_k14c.inc`: `/IRACE5` (`/IRACE`'s MKS, WDM, CTM, MKM and NIL families, the watchdog restarted per variant), `/PITY` (PIT count 1 on channels 0 and 2 with read-back status, PM2C1 by read-back C2), `/CALC` (IRQ15 with 0x128 bit 7 clear), `/VSYNC3` (IR2 masked: phases VE, VG and the arm time), `/MPU3` (the MPU's start delay and idle sweep); the run sheet is `tools/hwprobe/xe10kit14/README.md` |
+| `XE10I.COM` (`LGI`, kit 14's I/O, storage, calendar and CPU rows) | `sec_k14i.inc`: `/CALS2` (TIME SET folds from a fixed valid time), `/WIO` (word I/O at byte ports), `/DMABK` (the DMA bank read-back), `/PEGCB` (PEGC bank bits), `/IDEDG` (EXECUTE DEVICE DIAGNOSTIC on device 1 and the ATAPI bank), `/TFREP` (TF across REP), `/DMAMS` (0xF4 and 0x7FDB, read-only) |
+| `XE10D.COM` (`LGD`, kit 14's EGC rows) | `sec_k14d.inc`: `/PCLR`, `/PPRSB`, `/SHRA`, `/EROUT`, `/PWD`, `/ESHFT` (each read back through VRAM with the EGC off; no EGC-file read), `/PLNORD` (`/W1ONLY`, `/D0ONLY`), `/W2M` (a two-minute wait); `sec_egch.inc`: `/EGCH`, the 0x04A2 hang isolate (64 committed chunks per row, a text-VRAM counter, an NMI count, bounded ARTIC reads) |
+| `XE10O.COM` (`LGO`, kit 14's GDC, GRCG and text rows) | `sec_k14g.inc`: `/GGRCG`, `/CSRWG`, `/FIGST`, `/RDAT`, `/GRST`, `/VECTE`; `sec_k14r.inc`: `/PLNE`, `/TILES`, `/RMWT`, `/TCRC0`, `/Q9A0`, `/FF1C` (CRC-32s of the CG reads, no glyph bytes) |
+| `XE15C.COM`, `XE15D.COM`, `XE15I.COM`, `XE15O.COM` (`LGC`, `LGD`, `LGI`, `LGO` with `K15`, kit 15) | XE10C/D/I/O's sections (those binaries build byte for byte as before) plus kit 15's, none in `/ALL`: `sec_k15c.inc` `/VSYNC4` `/IRACE6` `/LATEW` `/CALC2` `/MPU4`; `sec_k15i.inc` `/CALS3` `/IDEDG2` `/IOPRB2` `/DMAMS2`; `sec_k15d.inc` `/PPRS3` `/PPRSF` `/SHRA2` `/EBYTE` `/BS11` `/PLNTOG`; `sec_k15v.inc` `/VECTI`, `sec_k15o.inc` `/GGRCG2` `/CSRWG2`, and the attended `sec_k15t.inc` `/KAC` `/GSCR` `/GBLANK` `/MOUSEK` (each state held until a key and logged). Under `K15` every INT 18h waits for the graphics GDC to be idle, resetting it once, and is skipped when it stays busy (`sec_k15g.inc`); every EGC row commits its tag before it runs; every flush also commits the directory (INT 21h AH=0Dh). The run sheet is `tools/hwprobe/xe10kit15/README.md` |
+| `XE10FD.COM` (`LGZ`, the floppy controller's rows) | `/FDC2`, `/FDW`, `/FDC`, `/FDPORT` (none in `/ALL`); `/FDC2` and `/FDW` add the rows under `.ifdef LGZ` in `sec_fdc2.inc` and `sec_fdw.inc` (each file's LGZ header lists them; XE10T.COM and XE10N.COM build byte for byte as before), the SCAN rows' STP and the FM rows' DTL come from `nx_dtl` (`sec_ncom.inc`). `/FDW`'s writes go to cylinders 72, 74 and 76 of the `mkscratch.py` disk; the run sheet is the dosrun batch `RUNTEST.BAT` (scratch disk in drive 1, drive 2 empty, then a 26 x 256 disk in drive 2 for `/FDC2 DA91` and `/FDC DA91`) |
+| `XE16P.COM` (`LGK` with `K15` and `K16`, batch D3) | `sec_k16p.inc`, none in `/ALL`: `/MOUSEI` (IRQ13: the slave IRR per 0xBFDB rate, and a 0x7FD9 read with a request pending), `/KBDI` (eight unread 0x9F answers and the 8251's OE; an unread byte with IR1 opened and the interrupts counted), `/CALH` (port 0x33 bit 0 in REGISTER HOLD after a TIME SET, in `/CALS2`'s frame), `/LATEK` `/LATEI` `/LATEA` `/LATEO` (`/IRACE`'s engine: `/LATEW` at large K, the IRR after the withdraw with no INTA, the ATAPI drive with a command probe that picks a fast command, OPNA timer A on IRQ12). Batch D3 ran md5 b7ad124f; the LATEA rework (batch D3c) is md5 f3cee862. `K16` adds the 0x188 own test and the `hi=` counter to `sec_irace.inc` and the CALH branch to `sec_k14i.inc`; every other binary builds byte for byte as before. Each section's header in `sec_k16p.inc` names its rows |
+| `XE17S.COM` (`LGK` with `K15`, `K16` and `K17`, batch D4) | XE16P's sections plus `sec_k17s.inc`'s, none in `/ALL`: `/LATEX` (`/LATEO` at K up to 2048 nops, one straight nop chain entered at its K), `/LATEY` (the same withdraw with no INTA: the slave IRR bit 4, the master IRR bit 7 and 0x188 bit 0 after K nops), `/LATEP` (the 86-PCM FIFO interrupt on IR4, withdrawn by the 0xA468 acknowledge: `/LATEX`'s and `/LATEY`'s rows); each section starts with a `cal` line timing the chain. `K17` adds the 0xA468 own test, the word K table and its row label to `sec_irace.inc`; every other binary builds byte for byte as before. The section header in `sec_k17s.inc` names its rows |
+| `XE15Y.COM` (XE10Y with `APERC`) | `/CELLS` with the rows `PARS` and `PKRS` in its 0xF00000 aperture phase |
 
 ### XE10B.COM: the line-out session (run sheet)
 
@@ -367,12 +380,12 @@ boot-sector probe.
 | 13 IDEKI | `XE10F /IDEKI` | XE10N's rows plus `DG`: EXECUTE DEVICE DIAGNOSTIC on device 0, INTRQ, status and error; `GEO`: IDENTIFY words 54-56 before and after (INITIALIZE DEVICE PARAMETERS sent back only if they moved) | `todo/capture-pending/ata-execute-diagnostic.md` (INTRQ after EXECUTE DEVICE DIAGNOSTIC: the ATA text against the earlier capture) |
 | 14 MEMRW | `PROBE2 /MEMRW` | 0x0531 at the 23 indexes, read-only, 0x0530 put back | `todo/capture-pending/memsw-0x79-ram-size.md` (the per-socket base/limit table); 0x0530 bits 6-4 read-back |
 | 15 R461 | `RISKY /461` | the 0x0461 window write and read-back | `todo/capture-pending/port-0461-window.md` (reads value or 1 against value and FE) |
-| 16 GDCM | `XE10L /GDCM` | GRCG TCR plane subsets, LPEN, 0xA8 read-back, command timing | `todo/capture-pending/grcg-tcr-read.md` (the GRCG read-modify-write compare, F0) |
+| 16 GDCM | `XE10L /GDCM` | GRCG TCR plane subsets, LPEN, 0xA8 read-back, command timing | the GRCG read-modify-write compare (F0; C0-CE in `docs/probes/KIT13-XE10-GDCMH.TXT`) |
 | 17-18 PCMOVF1/2 | `PCMOVF` | the FIFO past full; IRQX, the IRQ re-edge without ack and the first tick after a FIFO reset; twice | more empty-start trials |
 | 19 PCMST | `PCMOVF /S` | `LATG`: the n-th byte (n = 1, 32767, 32768, 32769 in E0; 32768 in B0 and at rate index 6), then a delay g = 0-4.0 us in 0.2 us steps (a loop calibrated against ARTIC) and ONE 0xA466 read, 8 trials each, with the settled read 1 ms later; `B5`: 32770 bytes, then one of NONE, STOP, START, FLAGCLR, FMT, FMTB0, VOL, A460 and 0xA466 at 1 and 100 ms; a 34000-byte drain with every change of bits 7:5 timed | `todo/audio/pcm86-status.md` (a), the status read lag's length (the core's 1.2 us `STAT_LAG` is chosen), and (d), what clears bit 5 |
 | 20-21 OPT640, FDC2M | `XE10T /FDC2 /M640` | optional: port 0xCC bit 4 with the motor on and off in SETUP's 640K floppy mode | `todo/capture-pending/port-0cc-rdy.md` |
 
-Not in XUNI: GDC SCROLL with an all-zero length (`todo/capture-pending/gdc-scroll-partitions.md`:
+Not in XUNI: GDC SCROLL with an all-zero length (`closed item gdc-scroll-partitions`:
 the GDC reads back no partition and no line count, so only the screen shows the result and it
 needs a photographed program), and `todo/audio/pcm86-status.md`'s `FILLF`, `ODD` and `ES`. A second
 `/MEMRW` run at another RAM size is the owner's choice (it needs a SIMM changed).
@@ -397,6 +410,47 @@ PCMOVF1/2 and PCMST;
 re-measured rows are compared against the earlier captures they repeat. Commit the transcripts
 unmodified as `docs/probes/XUNI-XE10-<STEP>.TXT` and the core's as
 `docs/probes/core/XUNI-CORE-<build>-<STEP>.TXT`.
+
+### IRACE: a request that goes away as the CPU takes it (run sheet)
+
+Every earlier row on this question ran with IF = 0 (`XE10T-XE10-AUDIT.TXT` CASC, CASC_DEV;
+`IRQWD.TXT`). `XE10R /IRACE` (`sec_irace.inc`, whose header gives every loop's layout) runs, per
+family and K = 0 1 2 4 8 16 32 64 nops in the loop, device events against a poll loop with
+interrupts on and every vector 0x08-0x17 on a counting handler:
+
+| Family | Event | Loop | Settles |
+|---|---|---|---|
+| `WDS` | IDENTIFY DEVICE's INTRQ (slave IRQ9), 512 trials | `in al,dx` at 0x064E until BSY clears | a slave request withdrawn by the poll |
+| `WDM` | keyboard answers to 0x9F and 0x96 (master IR1), 240 bytes | `in al,dx` at 0x41 until the byte changes | a master request withdrawn by the poll |
+| `MKS`, `MKM` | the same events | `out 0Ah,FD / out 0Ah,FF` and `out 02h,FD / out 02h,FF` | a request rising as its line is masked |
+| `CTS`, `CTM` | the same events | 0x074C, and 0x43 until RxRDY: nothing withdrawn | control: every event at its own vector |
+| `NIL_*` | none, 100 ms | the WDS, MKS, WDM and MKM loops | control: no entry |
+
+Row: `X IRACE <F>_K<k> n= ev= own= late= s0f= s17= f0f= f17= oth= multi= to= left= pre= bad= early= storm=
+tp= ti= nt= ovec= kdead= fl= fs= ipo= ipl= ips=`. `own`: the line's own vector with the request
+still there; `late`: the own vector after the poll took it (double handling); `s0f`/`s17`: 0x0F
+with master ISR7 clear, 0x17 with slave ISR7 clear (the 8259A's spurious IR7); `ipo`/`ipl`/`ips`:
+where in the loop each was taken (`off:count`, 127 outside the loop). The poll alone ended
+`ev - own - late - s0f - s17` events. `tp`/`ti`: PIT counts over loop iterations. The decoder
+prints the race window, race events / events x the loop period, and per line:
+
+| `IRACE.verdict.<F>` | Meaning for `pc9821_pic` (`todo/interrupts/intr-fall-delay.md`) |
+|---|---|
+| `OWN-VECTOR` | the 8259A answers the withdrawn line: `late_oh` stays |
+| `SPURIOUS` | 0x0F / 0x17 with no ISR bit: `late_oh` goes, the INTA answers level 7 |
+| `NO-RACE` | INTR falls before the boundary: neither answer is seen, INTR must fall with the request |
+| `MIXED` | both seen: the window per answer decides |
+| `CONTROL-FAILED` | a CT or NIL row is not clean: the harness, not the 8259A, is in question |
+
+`IRACE.control.CTS`, `.CTM`, `.NIL` must read `OK`; `kdead=1` or `bad=` on WDM means the keyboard did
+not answer as in `docs/probes/XAUTO2-XE10-KBDK.TXT`.
+
+**Build.** `make -C tools/hwprobe xe10t/xe10r.com`; the image: `python3 tools/hwprobe/xe10auto/mkauto.py
+--irace --base <an earlier kit image> --out <irace.img>` (NEC's DOS: never committed). Boot it from
+power-off, press no key; two steps, one boot each, about three minutes; results in `A:\IRACE\IRACE1.TXT`
+and `IRACE2.TXT`. On the core: `--folder <dir>` puts the same `IRACE` folder beside a DOS, or the image
+itself is loaded as the core's IDE disk. **Decode.** `xe10t_decode.py` on each file; commit them as
+`docs/probes/IRACE-XE10-RUN<n>.TXT` and the core's as `docs/probes/core/IRACE-CORE-<build>-RUN<n>.TXT`.
 
 ### XUNI2: the XUNI follow-up (run sheet)
 
@@ -435,7 +489,8 @@ an empty case whose window is the harness's fixed part O (the decoder's window O
 VSYNC PIT sum (every binary without HV2, XE10N's `v2` header included, prints the sum's high word with the address of the string `P ` in its
 low word: the decoder flags `VSYNC-PIT-INVALID`); `/CPU` runs CHASE64 before the rows that write
 the buffer (v1 zeroes the chain first, so its CHASE64 reads one L1-resident word: the decoder
-flags `CHAIN-OVERWRITTEN`) and skips STOSD256K on the 128 KiB fallback buffer; `/FROM <SEC>` clears
+flags `CHAIN-OVERWRITTEN`; the v2 row, `docs/probes/KIT13-XE10-KCPU.TXT:71` `R CPU CHASE64`, chases
+64 KiB at 321.1 ns a load) and skips STOSD256K on the 128 KiB fallback buffer; `/FROM <SEC>` clears
 the sections before it in the section table's order (v1 clears the lower bits, which misses
 K1C, bit 17, after K1I/K1S); `/RDLAT` prints `STATE RDLAT pk` (queries 0A and 04) once the
 256-colour mode is on for its 24 and 31 kHz PEGC rows; `/PKAB /NOSTATE` runs `/PKAB` without
@@ -477,7 +532,8 @@ Boot plain DOS (no EMM386, no sound driver: the probe refuses V86 mode unless `/
 
 Flags: any section name (`/CPU /GVRAM /GRCG /EGC /PEGC /TEXT /IO /PAL /IRQ /OPNA /PCM86 /IDE
 /FDC /CD /OPNA2 /BIOS /RASTER /OPNA3 /AUDIT /FDC2`; `/OPNA4 /AUDIT2` in XE10U to XE10X, `/MISAL`, `/MISAL2`, `/RDLAT` in the binaries above, `/PKAB /CELLS /K3M` and `/REP n` in XE10Y), `/M640` (`/FDC2`'s 640K rows), `/LISTEN` (`/OPNA3`'s audible phases), `/SWEEP` (`/OPNA3`'s gap sweep; it selects `/OPNA3`), `/NOBUSY` (with `/SWEEP`: the sweep without the BUSY wait), `/STEP n` and `/TO n` (the sweep's first and last step, 1-20), `/REPS=n` (3-15, default 5), `/QUICK` (3 repeats, for the core), `/TAG=text`
-(the build ID of a core run, e.g. its OSD build string), `/O=file` (default `XE10T.TXT`),
+(the build ID of a core run, e.g. its OSD build string), `/O=file` (default `XE10T.TXT`; a `/O` or `/TAG` value longer
+than 79 characters is refused with exit code 2),
 `DA=xx`, `/FORCE`, `/SKIP <SEC>` (leave a section out; repeatable) and `/FROM <SEC>` (leave
 out every section before it in table order, to resume past one that hung: `XE10T /ALL /FROM
 IRQ`; v1 binaries clear the sections with a lower bit, which is the table order except in XE10K,
@@ -559,7 +615,7 @@ binary changed. Captures go to `docs/probes/` unmodified (`XE10T-XE10.TXT`), wit
 |---|---|---|
 | `/ID` | CPUID (if EFLAGS.ID toggles), MSW/CR0 and V86, F000:FFF0-FFFF and the BIOS date, port 0xF0 (read only), BDA bytes, DOS version, as-found IMRs and mode bits | - |
 | `/CAL` | the trust gate above | - |
-| `/CPU` | dependent/independent ALU (WIPE W1's body), imul/idiv 16/32, rcl/rcr, load/store, segment load, push/pop, near/far call, loop vs dec/jnz, int/iret, pushf/popf, cli, sti+cli, a mixed group, main-RAM `rep stosd`/`movsd` 4 KiB, 32 KiB, 256 KiB, a stride-64 pointer chase over 64 KiB (v2; in v1 the earlier rows zero the chain and CHASE64 reads one word, an L1 hit) | IVT 0xF5 (hooked to an IRET) |
+| `/CPU` | dependent/independent ALU (WIPE W1's body), imul/idiv 16/32, rcl/rcr, load/store, segment load, push/pop, near/far call, loop vs dec/jnz, int/iret, pushf/popf, cli, sti+cli, a mixed group, main-RAM `rep stosd`/`movsd` 4 KiB, 32 KiB, 256 KiB, a stride-64 pointer chase over 64 KiB (v2, `docs/probes/KIT13-XE10-KCPU.TXT:71` `R CPU CHASE64`; in v1 the earlier rows zero the chain and CHASE64 reads one word, an L1 hit) | IVT 0xF5 (hooked to an IRET) |
 | `/GVRAM` | plane-B word/byte/dword/odd/stride-80/three-plane writes (swept), word/byte/dword reads, write-read and read-write pairs (swept), `rep lodsw/lodsd/stosw/stosd/stosb`, `rep movsw` RAM->VRAM, VRAM->RAM, within a plane and across planes | GVRAM (scribbled) |
 | `/GRCG` | RMW and TDW 8/16/32-bit stores (swept), `rep stosw/stosd`, TCR reads, the four-`out 7Eh`-plus-store tile reload | 0x7C, 0x7E |
 | `/EGC` | the write shape at 1-4 planes (swept), the copy shape's read and read+write (swept), `out A6h` alone and before a read or a write, register-file write and even read | 0x6A, 0x7C, 0x4A0-0x4AE, 0xA6 |

@@ -1,17 +1,18 @@
-// PC-98 bus mouse: uPD8255 at 0x7FD9-0x7FDF, IRQ13 (slave IR5). Reference: NP2kai io/mouseif.c; qemu-pc98 hw/input/pc98-mouse.c, MAME pc9801.cpp.
-// Registers: mouseif_o7fd9..o7fdf, i7fd9..i7fdd (mouseif.c:179-307), direction bits lsidef.h:9-17; 0xBFDB timing field dat & 3 (mouseif.c:309-312).
-// Port C bit 7 0->1 latches x/y clamped to signed 8 bits and clears them (mouseif.c:144-163); bit 6 selects Y (:250-252), bit 5 the high nibble (:267-271).
-// Buttons L bit 7, R bit 5, active low (mousemng.h:2-5); middle on bit 6 from MAME pc9801.cpp:1545-1552, NP2kai forces bit 6 high (mouseif.c:235).
-// A four-read clamp guard follows each latch (mouseif.c:253-266); slowmous and the calc_mousexy pacing (mouseif.c:64-129) are not modelled.
-// Period (realclock / 120) << timing (mouseif.c:344-348), MAME pc9801.cpp:1663-1668; INT# is Port C bit 4, active low (pc9801.cpp:1558-1560).
-// Strap nibble: mouseif_i7fdd (mouseif.c:296-303) derives it from pccore.dipsw[] (io/dipsw.c:105-111); power-up image docs/probes/PORTS.TXT:258 gives 0xF8; qemu pc98-mouse.c:274-291 agrees on 0x08; the Xe10 reads 0x7FDD = 18 as found (docs/probes/KIT1-XE10-CFG0.TXT:23 `PORT 7FDD=18 18`).
-// Port B read with B as input answers 0x40: mouseif_i7fdb (mouseif.c:279-287), the ITF's BANK4@0xF824E test.
-// A mode write resets the Port C latch to 0: mouseif_o7fdf (mouseif.c:197-216), qemu pc98_mouse_ctrl_write.
+// The bus mouse: an 8255 at 0x7FD9-0x7FDF and IRQ13, after NP2kai io/mouseif.c. Port C bit 7 rising latches and
+// clears x/y, clamped to 8 bits (mouseif.c:144 `if ((value & 0x80) && (!(mouseif.upd8255.portc & 0x80)))`); bit 6
+// selects Y (mouseif.c:250 `if (portc & 0x40)`), bit 5 the high nibble; bit 4 low enables the interrupt (MAME
+// pc9801.cpp:1558-1560). Buttons are active low: L bit 7, R bit 5, middle bit 6 (MAME pc9801.cpp:1545-1552; NP2kai
+// has no middle button). A four-read clamp follows each latch (mouseif.c:253 `if (mouseif_limitcounter > 0)`).
+// 0xBFDB sets the period, (1/120 s) << timing (mouseif.c:311 `mouseif.timing = dat & 3`, :346
+// `mouseif.intrclock = pccore.realclock / 120`). Not modelled: slowmous and calc_mousexy's pacing. The Xe10 reads
+// 0x7FDD = 18 as found (docs/probes/KIT1-XE10-CFG0.TXT:23 `PORT 7FDD=18 18`; mouseif.c:301 `ret |= 0x08`, qemu
+// pc98-mouse.c:274-291). Port B as an input reads FF (docs/probes/KIT15-XE10-DMAMS2.TXT:32 `m92=FF m82=FF m9b=FF`), where NP2kai
+// returns 0x40 (mouseif.c:282 `return (0x40)`). A mode write clears Port C (mouseif.c:197 `mouseif_o7fdf`, qemu pc98_mouse_ctrl_write).
 
 `default_nettype none
 
 module pc9821_mouse #(
-    parameter [31:0] SYS_CLOCK_HZ = 32'd50_000_000
+    parameter [31:0] SYS_CLOCK_HZ = 32'd0
 ) (
     input  wire        clk,
     input  wire        reset,
@@ -25,7 +26,7 @@ module pc9821_mouse #(
 
     input  wire [2:0]  dip_strap,
 
-    // hps_io ps2_mouse packet: sys/hps_io.sv:135 `output reg [24:0] ps2_mouse = 0,`, sys/hps_io.sv:412-414 `1: ps2_mouse[7:0]   <= io_din[7:0];`. NP2kai feeds the down-positive yrel to mouseif.y (sdl/mousemng.c:229-234).
+    // sys/hps_io.sv:135 `output reg [24:0] ps2_mouse = 0,`. NP2kai's y is positive down (sdl/mousemng.c:229-234).
     /* verilator lint_off UNUSEDSIGNAL */
     input  wire [24:0] ps2_mouse,
     /* verilator lint_on UNUSEDSIGNAL */
@@ -63,11 +64,12 @@ module pc9821_mouse #(
 
   reg        ps2_tog;
   wire       pkt = ps2_mouse[24] != ps2_tog;
-  // 9-bit PS/2 delta, sign in byte 0 bits 4/5: Main_MiSTer user_io.cpp user_io_mouse.
+  // The sign is in byte 0 bits 4/5 (Main_MiSTer user_io.cpp user_io_mouse).
   wire signed [15:0] x_ext = {{8{ps2_mouse[4]}}, ps2_mouse[15:8]};
   wire signed [15:0] y_ext = {{8{ps2_mouse[5]}}, ps2_mouse[23:16]};
-  wire signed [15:0] dx = x_ext;
-  wire signed [15:0] dy = -y_ext;
+  // One adder per axis: a latch clears the count, a packet adds dx or subtracts y.
+  wire signed [15:0] cnt_x_n = (latch_edge ? 16'sd0 : cnt_x) + (pkt ? x_ext : 16'sd0);
+  wire signed [15:0] cnt_y_n = (latch_edge ? 16'sd0 : cnt_y) + (pkt ? ~y_ext : 16'sd0) + {15'd0, pkt};
 
   wire [7:0] bsr_portc = din[0] ? (portc |  (8'h01 << din[3:1]))
                                 : (portc & ~(8'h01 << din[3:1]));
@@ -75,13 +77,14 @@ module pc9821_mouse #(
   wire [7:0] portc_in = (addr == 3'd2) ? din : (din[7] ? 8'h00 : bsr_portc);
   wire latch_edge = portc_we && portc_in[7] && ~portc[7];
 
+  function automatic [7:0] clamp8(input [15:0] v);
+    clamp8 = ((&v[15:7]) || !(|v[15:7])) ? v[7:0] : {v[15], {7{!v[15]}}};
+  endfunction
+
   wire rd_a_data = rd && (addr == 3'd0) && mode[4];
   wire signed [15:0] sel_axis = portc[6] ? (portc[7] ? {{8{latch_y[7]}}, latch_y} : cnt_y)
                                          : (portc[7] ? {{8{latch_x[7]}}, latch_x} : cnt_x);
-  wire [7:0] sel_byte = (limitcounter != 3'd0)
-                      ? ((sel_axis > 16'sd127) ? 8'h7F :
-                         (sel_axis < -16'sd128) ? 8'h80 : sel_axis[7:0])
-                      : sel_axis[7:0];
+  wire [7:0] sel_byte = (limitcounter != 3'd0) ? clamp8(sel_axis) : sel_axis[7:0];
   wire [3:0] data_nibble = portc[5] ? sel_byte[7:4] : sel_byte[3:0];
 
   wire [7:0] pc_masked = mode[3] ? (portc & 8'h1F) : portc;
@@ -90,14 +93,16 @@ module pc9821_mouse #(
 
   assign dout = !cs     ? 8'hFF                                            :
                 (addr == 3'd0) ? (mode[4] ? {buttons, data_nibble} : porta) :
-                (addr == 3'd1) ? (mode[1] ? 8'h40 : portb)                 :
+                (addr == 3'd1) ? (mode[1] ? 8'hFF : portb)                 :
                 (addr == 3'd2) ? portc_read                                 :
                 8'hFF;
 
   assign irq = irq_r;
 
-  wire tick_fire = tick_armed && (tick_ctr == {MOUSE_TICK_W{1'b0}}) && int_en;
-  wire tick_die  = tick_armed && (tick_ctr == {MOUSE_TICK_W{1'b0}}) && ~int_en;
+  wire tick_zero = (tick_ctr == {MOUSE_TICK_W{1'b0}});
+  wire tick_load = (~tick_armed && int_en) || tick_zero;
+  wire tick_fire = tick_armed && tick_zero && int_en;
+  wire tick_die  = tick_armed && tick_zero && ~int_en;
   wire tick_arm  = ~tick_armed && int_en;
 
   always @(posedge clk) begin
@@ -109,7 +114,7 @@ module pc9821_mouse #(
       cnt_x <= 16'sd0; cnt_y <= 16'sd0;
       limitcounter <= 3'd0;
       buttons <= 4'b1110;
-      // hps_io flips ps2_mouse[24] only on a new packet and is not reset with the core (sys/hps_io.sv).
+      // hps_io flips bit 24 on each packet and is not reset with the core.
       ps2_tog <= ps2_mouse[24];
       tick_armed <= 1'b0; tick_ctr <= {MOUSE_TICK_W{1'b0}}; irq_r <= 1'b0;
     end else begin
@@ -122,13 +127,13 @@ module pc9821_mouse #(
       if (wr && (addr == 3'd4)) timing <= din[1:0];
 
       if (latch_edge) begin
-        latch_x <= (cnt_x > 16'sd127) ? 8'h7F : (cnt_x < -16'sd128) ? 8'h80 : cnt_x[7:0];
-        latch_y <= (cnt_y > 16'sd127) ? 8'h7F : (cnt_y < -16'sd128) ? 8'h80 : cnt_y[7:0];
+        latch_x <= clamp8(cnt_x);
+        latch_y <= clamp8(cnt_y);
       end
 
-      // The newest packet stays out of the just-taken latch: NP2kai mouseif_sync leaves it in rx (mouseif.c:20-25).
-      cnt_x <= latch_edge ? (pkt ? dx : 16'sd0) : (pkt ? (cnt_x + dx) : cnt_x);
-      cnt_y <= latch_edge ? (pkt ? dy : 16'sd0) : (pkt ? (cnt_y + dy) : cnt_y);
+      // A packet arriving with the latch waits for the next one (mouseif.c:21 `mouseif.x += mouseif.rx`).
+      cnt_x <= cnt_x_n;
+      cnt_y <= cnt_y_n;
 
       limitcounter <= latch_edge ? 3'd4
                     : (rd_a_data && (limitcounter != 3'd0)) ? (limitcounter - 3'd1)
@@ -136,8 +141,7 @@ module pc9821_mouse #(
 
       if (pkt) buttons <= {~ps2_mouse[0], ~ps2_mouse[2], ~ps2_mouse[1], 1'b0};
 
-      tick_ctr <= (tick_fire || tick_arm || (tick_ctr == {MOUSE_TICK_W{1'b0}})) ? period_m1
-                : (tick_ctr - 1'b1);
+      tick_ctr <= (tick_load ? period_m1 : tick_ctr) + {MOUSE_TICK_W{!tick_load}};
       tick_armed <= tick_arm ? 1'b1 : (tick_die ? 1'b0 : tick_armed);
       irq_r <= tick_fire;
     end

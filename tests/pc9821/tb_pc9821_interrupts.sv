@@ -1,11 +1,11 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The interrupt path from the device pins to the CPU-facing ports: master ICW4 programming, slave IRQ9 reaching the vector, the cascade acknowledge, the special fully nested mode the authentic disk ISR relies on, and the atomic acknowledge (a higher-priority request arriving between the vector being published and the acknowledge edge must not leave the master's ISR bit naming a different IRQ than the vector). No CPU is instantiated, so 'end to end' means to this module's ports. A further section pins the SPURIOUS-vector selection: after a prior cascade ack, a master-level spurious INTA (the request withdrawn by an IMR write before the handshake) must answer the MASTER's icw2_vec|7 = 0x0F, never the slave's parked 0x17 - the ack event decides the source, not the stale int_acked_irq (FAIL-FIRST: the old mux answers 0x17). And the acknowledge is the 8259A's 8086-mode one (8259A data sheet: ISR set and IRR reset on the first INTA, the vector on the second; MAME pic8259.cpp:98-115): IR0 from the PIT's terminal count, withdrawn by the PIT's mode-0 control word between the two INTAs, still answers 0x08 with master ISR bit 0 set (FAIL-FIRST: the bridge acknowledged on the second INTA and answered the spurious 0x0F with no ISR bit), while IR0 withdrawn before the first INTA answers the spurious 0x0F and sets no ISR bit. A sweep holds the same rule at every offset between the two INTAs with 1, 8, 32 and 128 clk of INTA low between them: IR1 withdrawn there still answers 0x09 with ISR bit 1, IR1 replaced by IR3 answers 0x09 with ISR bit 1, and IR1 arriving over an acknowledged IR3 (overtaking it in priority) answers 0x0B with ISR bit 3, one ready per INTA each time (FAIL-FIRST: the second-INTA acknowledge answers 0x0F, 0x0B and 0x09).
+// The interrupt path from the device pins to the CPU-facing ports: master ICW4 programming, slave IRQ9 reaching the vector, the cascade acknowledge, the special fully nested mode the authentic disk ISR relies on, and the atomic acknowledge (a higher-priority request arriving between the vector being published and the acknowledge edge must not leave the master's ISR bit naming a different IRQ than the vector). No CPU is instantiated, so 'end to end' means to this module's ports. A further section pins the SPURIOUS-vector selection: after a prior cascade ack, a master-level spurious INTA (the request withdrawn by an IMR write before the handshake) must answer the MASTER's icw2_vec|7 = 0x0F, never the slave's parked 0x17 - the ack event decides the source, not the stale int_acked_irq (FAIL-FIRST: the old mux answers 0x17). And the acknowledge is the 8259A's 8086-mode one (8259A data sheet: ISR set and IRR reset on the first INTA, the vector on the second; MAME pic8259.cpp:98-115): IR0 from the PIT's terminal count, withdrawn by the PIT's mode-0 control word between the two INTAs, still answers 0x08 with master ISR bit 0 set (FAIL-FIRST: the bridge acknowledged on the second INTA and answered the spurious 0x0F with no ISR bit), while IR0 withdrawn more than 63 clk before the first INTA (pc9821_pic's late acknowledge, tb_pc9821_irq_poll_race) answers the spurious 0x0F and sets no ISR bit. A sweep holds the same rule at every offset between the two INTAs with 1, 8, 32 and 128 clk of INTA low between them: IR1 withdrawn there still answers 0x09 with ISR bit 1, IR1 replaced by IR3 answers 0x09 with ISR bit 1, and IR1 arriving over an acknowledged IR3 (overtaking it in priority) answers 0x0B with ISR bit 3, one ready per INTA each time (FAIL-FIRST: the second-INTA acknowledge answers 0x0F, 0x0B and 0x09).
 
 module tb_pc9821_interrupts;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset_n = 0;
   reg io_wr = 0, io_rd = 0;
   reg [15:0] io_addr = 0;
@@ -390,7 +390,7 @@ module tb_pc9821_interrupts;
       errors = errors + 1;
     end
     write_port(16'h0077, 8'h30);
-    repeat (4) @(posedge clk);
+    repeat (80) @(posedge clk);
     inta_cycle();
     inta_cycle();
     if (cpu_inta_din[7:0] !== 8'h0F || dbg_isr !== 8'h00) begin

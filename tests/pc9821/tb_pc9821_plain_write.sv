@@ -269,6 +269,8 @@ module tb_pc9821_plain_write;
     grcg_w(8'h7E, 8'hAA);
     mode = 2; n = 0;
     run_window("C GRCG RMW 16-bit store", 40000);
+    // The read-back is plain only with 0x7C bit 7 clear (docs/probes/KIT13-XE10-GDCMH.TXT:49 `X GDCM TCR m=C0 b=60`).
+    grcg_w(8'h7C, 8'h00);
     for (k = 0; k < 128; k = k + 1) begin
       for (p = 0; p < 4; p = p + 1) begin
         get_byte(p[1:0], 15'(16'h3000 + 4*k), got);
@@ -284,7 +286,6 @@ module tb_pc9821_plain_write;
       end
     end
     $display("NOTE plain_write: C read back 1024 plane bytes of the GRCG RMW block");
-    grcg_w(8'h7C, 8'h00);
 
     // ==== VERDICT ====
     if (errors == 0) begin

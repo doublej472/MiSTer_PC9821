@@ -11,9 +11,11 @@ The contract (docs/dev/z486-local-patch.md, `### Verified diff map`):
     map's "only in tree" row (this platform's PC-98 test/infrastructure set),
   * and the map was taken against the pin the document names.
 
-The baseline is a checkout of the z486 fork at the vendored commit, supplied via
-`--upstream` or `$Z486_UPSTREAM`. With neither supplied the script prints a loud SKIP
-(exit 2) rather than checking anything - never a pass. `--selftest` proves it can
+The baseline is the z486 fork at the vendored commit (the document's `**Vendored commit:**`
+line), from a fork clone supplied via `--upstream` or `$Z486_UPSTREAM`. A clone whose HEAD is
+another commit (the fork's `main`, say) is compared at the vendored commit through `git archive`.
+With no clone, or a clone without that commit, the script prints a loud SKIP (exit 2) rather than
+checking anything - never a pass. `--selftest` proves it can
 still fail (it plants a delta and a removed map row in temp copies).
 
 It is the only thing holding the map and the tree together now that `src/z486/` may
@@ -38,6 +40,7 @@ import tempfile
 from pathlib import Path
 
 PIN_RE = re.compile(r"^Pinned baseline: `?([0-9a-f]{40})`?\s*$", re.M)
+VENDORED_RE = re.compile(r"^\*\*Vendored commit:\*\* the fork's `([0-9a-f]{7,40})`", re.M)
 MAP_HEADER = "Verified diff map"
 MARKER_RE = re.compile(r"LOCAL PATCH|LOCAL CHANGE|LOCAL FIX|LOCAL ADD|PORT CONTRACT \(entry")
 SKIP_DIRS = {".git", "__pycache__"}
@@ -316,7 +319,24 @@ def main() -> int:
     if args.selftest:
         return selftest(upstream, tree, rows, upstream_only, tree_only)
 
-    problems = compare(upstream, tree, rows, upstream_only, tree_only)
+    vm = VENDORED_RE.search(doc.read_text(encoding="utf-8"))
+    vendored = vm.group(1) if vm else None
+    if vendored is None:
+        print(f"FAIL: {doc} names no '**Vendored commit:** the fork's `<sha>`' line")
+        return 1
+    with tempfile.TemporaryDirectory() as tmp:
+        if not head.startswith(vendored):
+            full = subprocess.run(["git", "-C", str(upstream), "rev-parse", "--verify", "-q",
+                                   f"{vendored}^{{commit}}"], capture_output=True, text=True).stdout.strip()
+            if not full:
+                print(f"SKIP: {upstream} does not hold the vendored commit {vendored} "
+                      f"(its HEAD is {head[:12]}). Fetch it into the clone. This is NOT a pass.")
+                return 2
+            arch = subprocess.run(["git", "-C", str(upstream), "archive", full], capture_output=True, check=True)
+            subprocess.run(["tar", "-x", "-C", tmp], input=arch.stdout, check=True)
+            print(f"comparing against the vendored commit {vendored} (the clone's HEAD is {head[:12]})")
+            upstream, head = Path(tmp), full
+        problems = compare(upstream, tree, rows, upstream_only, tree_only)
     if problems:
         print(f"FAIL: {len(problems)} problem(s) between {doc} and {tree}")
         for p in problems:

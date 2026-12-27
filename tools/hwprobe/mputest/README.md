@@ -26,7 +26,7 @@ refuses to run if an include is stale.
 ## Usage
 
 ```
-MPUTEST [/BYTES] [/RAW[:n]] [/NOPLAY] [/NOIRQ] [/P:hhhh] [/O:file]
+MPUTEST [/BYTES] [/RAW[:n]] [/NOPLAY] [/NOIRQ] [/IRQU] [/P:hhhh] [/O:file]
 ```
 
 | option | sections run |
@@ -35,6 +35,7 @@ MPUTEST [/BYTES] [/RAW[:n]] [/NOPLAY] [/NOIRQ] [/P:hhhh] [/O:file]
 | `/BYTES` | DETECT, then only the `/BYTES` table; nothing else reaches the MIDI line |
 | `/RAW[:n]` | adds RAW: an n-byte SysEx (default 200, range 4..4000) written blind, with no BUSY poll, after UART mode has settled for 100 ms. This is labelled loss behaviour, so compare the wire capture |
 | `/NOPLAY`, `/NOIRQ` | skip the music, or skip the IRQ check |
+| `/IRQU` | after the IRQ check, the same check with IR6 unmasked (row `IRQU`) |
 | `/P:hhhh` | the card's base (the data port; status and command are at base+2). Without it, the scan picks E0D0, or the only window that answers |
 | `/O:file` | the capture file (default `MPUTEST.TXT`). Everything also goes to the screen |
 
@@ -64,6 +65,11 @@ END. `MPUTEST DONE` is always the last line.
   another device's request in the same window (on the Xe10, `MPUTEST-XE10.TXT:37`, IRQ11 and
   IRQ15 rose and stayed during a 0x94 ACK that took about 23 ms). When no line was withdrawn,
   every line that rose is listed. The as-found masks are restored.
+- **IRQU** - `IRQU imr= before= pend= after= after2= end= ack= stub=`. The IRQ check with the
+  master IMR at 0xBF (IR6 open), the slave at 0xFF and IF = 0; `after2` is the IRR 31 ticks
+  (about 100 us) after `after`. When master IRR bit 6 is still set, a stub on vector 0Eh that
+  sends EOI 20 takes it during a 1 ms STI (`stub=` its entries) and `end` is the IRR after.
+  `after` bit 6 clear: the ACK read withdraws the request; set: the card holds it.
 - **FIFO** - 200 bytes of a non-commercial (ID 7D) SysEx, written in UART mode with BUSY polled.
   The row records `first_busy` (the index of the first write that met BUSY), the total BUSY
   polls, the time (320 us per byte is the 31250-baud

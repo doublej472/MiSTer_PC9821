@@ -52,6 +52,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_disk_chang
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_mount_eject.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/core/pc9821_disk_led.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/input/pc9821_kbd.sv
+set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/input/pc9821_input_remap.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/input/pc9821_mouse.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/interrupts/pc9821_pic.sv
 set_global_assignment -name SYSTEMVERILOG_FILE src/pc9821/timers/pc9821_pit.sv

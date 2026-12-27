@@ -14,14 +14,20 @@ In these tables the default value comes first.
 | **IDE bank 1** | `CD-ROM`, `HDD2` | Connects the CD-ROM drive or a [second hard disk](images.md#a-second-hard-disk). |
 | **RAM Size** | `16M`, `32M`, `64M`, `96M`, `1M`, `2M`, `4M`, `8M` | Memory, up to [your SDRAM board's limit](setup.md#what-you-need). Applies at reset. |
 | **CPU Speed** | `Full`, `33 MHz` to `0.5 MHz` | Slows the CPU for software that runs too fast. Speeds are approximate. |
-| **I/O timing** | `Fast`, `Xe10` | `Xe10` uses the real machine's port and graphics-memory speed. Try it if software still runs too fast. |
-| **Keyboard** | `US`, `JIS` | Your [keyboard's layout](input.md#keyboard). |
+| **CPU IO port timing** | `Fast`, `Xe10` | `Xe10` uses the real machine's port and graphics-memory speed. Try it if software still runs too fast. |
+| **Controller** | `Joypad`, `Keypad`, `Arrows`, `Mouse`, `Remapped` | Maps Controller 1 to the [PC-98 joypad, keypad, arrows, or mouse](input.md#joypad-and-controller-only-play); `Remapped` applies loaded `.kmp` bindings for Controllers 1–4. |
+| **Load Keymap** | | Loads a 1,280-byte 2-layer [`.kmp` keymap](input.md#custom-keymaps-kmp) for keyboard, controller (1–4), and mouse remapping. |
+| **Reset keymap** | | Restores the built-in US keyboard, default `Right Ctrl + /` numpad Shift layer, and default mouse/controller bindings. |
 | **DIP Switch** | | Opens the [DIP Switch page](#dip-switch-page). |
 | **Audio** | | Opens the [Audio page](#audio-page). |
 | **Aspect ratio** | `Original`, `Full Screen`, MiSTer's custom ratios | HDMI picture shape. `Original` has square dots, as on NEC's monitors: 640x400 is 16:10 and 640x480 is 4:3. |
 | **Scale** | `Normal`, `V-Integer`, `Narrower HV-Integer`, `Wider HV-Integer` | HDMI scaling. The integer settings need **Aspect ratio** at `Original`. |
-| **Analog video** | `Native 24kHz`, `Doubled 49kHz`, `Interlaced 15kHz` | The VGA port's signal: see [Analog video](#analog-video). |
-| **Scanlines (doubled)** | `None`, `25%`, `50%`, `75%` | Darkens every other line of the `Doubled 49kHz` picture. HDMI is not affected. |
+| **Analog video** | `Native 24kHz`, `Doubled 49kHz`, `15kHz`, `15kHz (240p)` | The VGA port's signal: see [Analog video](#analog-video). |
+| **VGA 49kHz scanlines** | `None`, `25%`, `50%`, `75%` | Darkens every other line of the `Doubled 49kHz` VGA picture. Shown only while `Doubled 49kHz` is active (or `Native 24kHz` with `forced_scandoubler=1`); HDMI is not affected (use MiSTer's video filters for HDMI scanlines). |
+| **15kHz deflicker** | `Off`, `Low`, `High` | Vertical deflicker filter for 480i (`Low`: 2-tap `[1,1]/2`, `High`: 3-tap `[1,2,1]/4`). Reduces 28 Hz interline flicker on 2×2 and 3×3 pixel dithering and thin horizontal strokes; auto-bypassed in 240p. Shown only while **Analog video** is `15kHz`. |
+| **15kHz H-offset** | `0`, `-12` to `+16` | Shifts the 15 kHz picture horizontally in 2-pixel steps (`+` moves right, `-` moves left) without affecting NTSC colourburst or HSYNC. Shown while **Analog video** is `15kHz` or `15kHz (240p)`. |
+| **15kHz V-offset** | `0`, `-8` to `+7` | Shifts the 15 kHz picture vertically in field-line steps (`+` moves down, `-` moves up) without affecting HDMI framing. Shown while **Analog video** is `15kHz` or `15kHz (240p)`. |
+| **200-line mode** | `Black lines`, `Doubled` | Older games draw 200-line graphics. The machine shows each of their lines followed by a black line. `Doubled` shows each line twice instead. Text is not affected. Applies to HDMI and the 24/49 kHz VGA modes; hidden when **Analog video** is `15kHz` or `15kHz (240p)`. |
 | **Reset**, **Reset and close OSD** | | Restarts the machine. |
 
 ### Analog video
@@ -32,8 +38,9 @@ Choose the setting that matches your screen:
 |---|---|
 | multisync monitor that accepts 24 kHz | `Native 24kHz`, the machine's own signal (24.8 kHz, 56.4 Hz) |
 | ordinary VGA monitor | `Doubled 49kHz`, each line sent twice (49.7 kHz) |
-| 15 kHz RGB monitor or TV | `Interlaced 15kHz` |
-| TV with S-Video or composite, through the MiSTer YC board | `Interlaced 15kHz` |
+| 15 kHz RGB monitor or TV | `15kHz` |
+| TV with S-Video or composite, through the MiSTer YC board | `15kHz` |
+| either of these, to keep 240p for every picture | `15kHz (240p)` |
 | monitor that accepts none of these | set `vga_scaler=1` in `MiSTer.ini` |
 
 `forced_scandoubler=1` in `MiSTer.ini` also selects the doubled picture.
@@ -54,13 +61,17 @@ For a cable or set that takes composite sync, such as many SCART cables, set `co
 
 What to expect:
 
-- The picture is interlaced (480i) with black bands above and below.
-- It runs at 15.71 kHz and 56.4 Hz, not a TV's usual 59.94 Hz. Some sets may not hold it.
+- `15kHz` sends 240p while a program shows 200-line graphics and 480i otherwise. It switches at the start of
+  a frame, so the set keeps its sync.
+- 480i shows the whole 400-line picture.
+- 240p is steady and shows every line of 200-line graphics. Text over those graphics loses every other line.
+- `15kHz (240p)` sends 240p for every picture: 400-line pictures and most text lose every other line.
+- Both have black bands above and below.
+- They run at about 15.7 kHz and 56.4 Hz, not a TV's usual 59.94 Hz. Some sets may not hold it.
 - A 15 kHz set cannot show the 31 kHz mode. Programs that set up their own 24 kHz timing may not
   display correctly.
 - 256-colour pictures are reduced to 4096 possible colours. The 8- and 16-colour modes are exact.
-- The machine's 200-line modes flicker.
-- On HDMI, moving objects show combing: alternate lines are a frame apart. Still pictures are exact.
+- On HDMI, 480i shows combing on moving objects: alternate lines are a frame apart. Still pictures are exact.
 
 ### Smooth scrolling over HDMI
 
@@ -83,7 +94,6 @@ These replace the machine's switches and its BIOS SETUP menu, which the core doe
 
 | option | values | what it does |
 |---|---|---|
-| **Machine** | `Xe10` | Leave it on `Xe10`. |
 | **GDC Clock** | `2.5 MHz`, `5 MHz` | Graphics clock. Some games refuse to run, or scroll differently, at the wrong setting. |
 | **Text lines** | `25`, `20` | Lines on the BIOS screens. DOS keeps its own 25 lines. |
 | **Memory switch** | `Initialise`, `Keep` | Clears the settings made with DOS `SWITCH` at every start, or keeps them. |

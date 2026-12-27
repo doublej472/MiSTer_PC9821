@@ -2,9 +2,12 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PIC_CMD:
-// The 8259A's COMMAND and REQUEST-LATCH semantics, which the init-sequence bench does not reach: an ICW1 clears the mask and the latched requests but deliberately keeps the in-service register (NP2kai io/pic.c:326-337 leaves the isr clear disabled inside #if 0; FAIL-FIRST against the old clear); OCW3 selects whether a command-port read returns the IRR or the ISR and only when RR is set; a masked request is latched but not forwarded; a non-specific EOI clears the highest-priority in-service level and only that one; a specific EOI clears exactly the level it names; a spurious acknowledge (nothing pending) is answered with the ICW2|7 vector, both while idle and through the acknowledge and the hold window after it (QEMU hw/intc/i8259.c:197-199); and after an acknowledge a still-held line does not re-request while a fresh rising edge does, which is the edge-triggered behaviour the authentic ITF selects.
+// The 8259A's COMMAND and REQUEST-LATCH semantics, which the init-sequence bench does not reach: an ICW1 clears the mask, the latched requests and the in-service register (docs/probes/D3-XE10-PIR1.TXT:8 isr=00 after the ICWs with IR0 in service; FAIL-FIRST against the old keep); the OCW3 poll command answers the next command-port read as an acknowledge, 80|level or 07 with nothing pending, and an OCW3 without P cancels it (docs/probes/D3-XE10-PICP.TXT rows PL1-PL3; FAIL-FIRST); ICW1's LTIM makes the request follow the line, so a held line re-requests after its EOI (docs/probes/D3-XE10-PIR5.TXT:8 storm=01; FAIL-FIRST); OCW3 selects whether a command-port read returns the IRR or the ISR and only when RR is set; a masked request is latched but not forwarded; a non-specific EOI clears the highest-priority in-service level and only that one; a specific EOI clears exactly the level it names; a spurious acknowledge (nothing pending) is answered with the ICW2|7 vector, both while idle and through the acknowledge and the hold window after it (QEMU hw/intc/i8259.c:197-199); and after an acknowledge a still-held line does not re-request while a fresh rising edge does, which is the edge-triggered behaviour the authentic ITF selects.
 
-// ICW1 keeps the ISR: NP2kai io/pic.c:326-337 (`#if 0`); QEMU pic_reset_common clears it; the 8259A datasheet's ICW1 reset list does not name it.
+// ICW1 clears the ISR: docs/probes/D3-XE10-PIR1.TXT:8 `ROW IC  tr=01 irr0=-- b=-- irr=00 isr=00 pre=01`.
+// Poll: docs/probes/D3-XE10-PICP.TXT:8 `ROW PL1 tr=01 irr0=85 b=0785`, :11 `ROW PL2 tr=01 irr0=05 b=800401010782 irr=00 isr=00`,
+// :14 `ROW PL3 tr=01 irr0=05 b=0505`.
+// LTIM: docs/probes/D3-XE10-PIR5.TXT:8 `ROW LT  tr=01 irr0=-- b=-- irr=2D isr=00 pre=-- n0=40`.
 // OCW3 RIS counts only with RR: QEMU hw/intc/i8259.c:250; NP2kai pic_o00 folds the stored RIS in only when RR is set.
 // Edge latch persists: docs/probes/VSYNC.TXT in-service hold (`VC hold ... post_eoi=1`); docs/probes/PROBE.TXT:16 and T.TXT:16 `7d 00 00`.
 // Non-specific EOI clears the highest-priority level: QEMU hw/intc/i8259.c:97 get_priority().
@@ -73,6 +76,15 @@ module tb_pc9821_pic_cmd;
     end
   endtask
 
+  // The bus samples the read data in the read cycle itself (pc9821_iobus S_BYTE).
+  task automatic read_live(output [7:0] v);
+    begin
+      @(negedge clk); cs = 1; rd = 1; wr = 0; a0 = 0;
+      #1 v = dout;
+      @(negedge clk); cs = 0; rd = 0;
+    end
+  endtask
+
   task automatic ack;
     begin
       @(negedge clk); inta = 1;
@@ -110,14 +122,10 @@ module tb_pc9821_pic_cmd;
     repeat (4) @(negedge clk);
     write_cmd(8'h11);
     repeat (2) @(negedge clk);
-    check(dbg_isr == 8'h02,
-          "ICW1 cleared the in-service register: NP2kai keeps it (io/pic.c:331-334)");
+    check(dbg_isr == 8'h00,
+          "ICW1 kept the in-service register: the Xe10 clears it (D3-XE10-PIR1.TXT:8 isr=00)");
     check(dbg_imr == 8'h00, "ICW1 cleared the IMR to something other than 0");
     check(int_out == 1'b0,  "ICW1 left INT asserted");
-    write_cmd(8'h20);
-    repeat (2) @(negedge clk);
-    check(dbg_isr == 8'h00,
-          "a non-specific EOI did not clear the ICW1-surviving ISR bit");
 
     init_itf(8'h00);
     ir_in = 8'h10;
@@ -238,6 +246,87 @@ module tb_pc9821_pic_cmd;
       write_cmd(8'h20);
       repeat (4) @(negedge clk);
     end
+
+    // ---- the poll command, PICP rows PL1-PL3: IR0 and IR2 latched under IMR FF
+    ir_in = 8'h00;
+    write_cmd(8'h11);
+    repeat (2) @(negedge clk);
+    init_itf(8'hFF);
+    ir_in = 8'h05;
+    repeat (4) @(negedge clk);
+    ir_in = 8'h00;
+    repeat (4) @(negedge clk);
+    write_cmd(8'h0C);
+    read_live(rv);
+    check(rv == 8'h07, "PL1: a poll with every request masked did not read 07 (D3-XE10-PICP.TXT:8 b=07..)");
+    read_live(rv);
+    check(rv == 8'h05, "PL1: the read after the poll did not return the IRR (D3-XE10-PICP.TXT:8 b=..85)");
+    check(dbg_irr == 8'h05 && dbg_isr == 8'h00, "PL1: a poll with nothing unmasked moved the IRR or ISR");
+    write_dat(8'hFA);
+    write_cmd(8'h0C);
+    read_live(rv);
+    check(rv == 8'h80, "PL2: the poll did not read 80 for IR0 (D3-XE10-PICP.TXT:11 b=80..)");
+    write_cmd(8'h0A);
+    read_live(rv);
+    check(rv == 8'h04, "PL2: the poll did not take IR0 from the IRR (b=..04..)");
+    write_cmd(8'h0B);
+    read_live(rv);
+    check(rv == 8'h01, "PL2: the poll did not put IR0 in service (b=..01..)");
+    read_live(rv);
+    check(rv == 8'h01, "PL2: a plain read after OCW3 0B did not return the ISR (b=..01..)");
+    write_cmd(8'h0C);
+    read_live(rv);
+    check(rv == 8'h07, "PL2: a poll with IR2 blocked by IR0 in service did not read 07 (b=..07..)");
+    write_cmd(8'h20);
+    write_cmd(8'h0C);
+    read_live(rv);
+    check(rv == 8'h82, "PL2: the poll after the EOI did not read 82 for IR2 (b=..82)");
+    write_cmd(8'h20);
+    check(dbg_irr == 8'h00 && dbg_isr == 8'h00, "PL2: the IRR or ISR is not 00 after the two EOIs (irr=00 isr=00)");
+    write_dat(8'hFF);
+    ir_in = 8'h05;
+    repeat (4) @(negedge clk);
+    ir_in = 8'h00;
+    repeat (4) @(negedge clk);
+    write_cmd(8'h0C);
+    write_cmd(8'h0A);
+    read_live(rv);
+    check(rv == 8'h05, "PL3: OCW3 0A did not cancel the poll (D3-XE10-PICP.TXT:14 b=05..)");
+    read_live(rv);
+    check(rv == 8'h05, "PL3: the second read is not the IRR (b=..05)");
+    check(dbg_isr == 8'h00, "PL3: a cancelled poll put a level in service");
+
+    // ---- LTIM, PIR5 row LT: IR0 held high, level-triggered
+    ir_in = 8'h00;
+    write_cmd(8'h19);
+    write_dat(8'h08);
+    write_dat(8'h80);
+    write_dat(8'h1D);
+    write_dat(8'hFE);
+    ir_in = 8'h01;
+    repeat (4) @(negedge clk);
+    check(int_out == 1'b1, "LTIM: a held line did not request");
+    ack();
+    repeat (4) @(negedge clk);
+    write_cmd(8'h20);
+    repeat (4) @(negedge clk);
+    check(int_out == 1'b1,
+          "LTIM: a line still high did not re-request after its EOI (D3-XE10-PIR5.TXT:8 n0=40 storm=01)");
+    ir_in = 8'h00;
+    repeat (4) @(negedge clk);
+    check(dbg_irr == 8'h00 && int_out == 1'b0, "LTIM: the request did not follow the line down");
+    ir_in = 8'h00;
+    write_cmd(8'h11);
+    repeat (2) @(negedge clk);
+    init_itf(8'hFE);
+    ir_in = 8'h01;
+    repeat (4) @(negedge clk);
+    ack();
+    repeat (4) @(negedge clk);
+    write_cmd(8'h20);
+    repeat (4) @(negedge clk);
+    check(int_out == 1'b0, "edge mode after LTIM: a held line re-requested");
+    ir_in = 8'h00;
 
     // ==== VERDICT ====
     if (errors == 0) begin

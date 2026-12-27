@@ -17,13 +17,11 @@ module tb_pc9821_osd_audio_levels;
   pc9821_osd #(.CD_AUDIO_EN(1'b1)) dut_on (
     .osd_ram_size    (3'd0),
     .osd_gdc_clock   (1'b0),
-    .osd_kbd_layout  (1'b0),
     .osd_snd86_level (sel86),
     .osd_beep_level  (selbp),
     .osd_cd_volume   (selcd),
     .ram_size_code   (),
     .gdc_clock_5m    (),
-    .kbd_layout_jis  (),
     .snd86_level_code(c86_on),
     .beep_level_code (cbp_on),
     .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code  (ccd_on)
@@ -32,13 +30,11 @@ module tb_pc9821_osd_audio_levels;
   pc9821_osd #(.CD_AUDIO_EN(1'b0)) dut_off (
     .osd_ram_size    (3'd0),
     .osd_gdc_clock   (1'b0),
-    .osd_kbd_layout  (1'b0),
     .osd_snd86_level (sel86),
     .osd_beep_level  (selbp),
     .osd_cd_volume   (selcd),
     .ram_size_code   (),
     .gdc_clock_5m    (),
-    .kbd_layout_jis  (),
     .snd86_level_code(c86_off),
     .beep_level_code (cbp_off),
     .osd_mt32_level(3'd0), .mt32_level_code(), .cd_volume_code  (ccd_off)

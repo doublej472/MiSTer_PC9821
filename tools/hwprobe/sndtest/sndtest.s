@@ -143,7 +143,7 @@
  * TIMING. Nothing is paced by a CPU loop: the segment clock is the ARTIC
  * free-running counter at 005C/005F, 307200 Hz (QEMU pc98-sys.c TIMESTAMP_HZ
  * and NP2kai io/artic.c agree; machine-confirmed by the VSYNC/raster counts of
- * the probe2 captures; our pc9821_iobus.sv:937 `localparam [31:0] ARTIC_HZ = 32'd307200;`
+ * the probe2 captures; our pc9821_iobus.sv:823 `localparam [31:0] ARTIC_HZ = 32'd307200;`
  * models it). Every wait is a bounded poll of that counter, so the run is
  * identical on the core and needs no clk_sys assumption. The ENDSEG `bio=`
  * field is the difference of the word at 0040:006C, the IBM-PC BIOS tick count;

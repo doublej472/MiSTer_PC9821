@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_BOOT:
-  // The diagnostic pack boots through the real CPU, memory and I/O path and reaches its own result marker. The cycle count is ASSERTED, not printed: the real backend must reach the marker at exactly 1706055 clk_sys (or 1706028 with the deliberately-selected +FAST_MEM stub), so a timing regression fails the tier instead of moving a line nothing reads. REGRESSION PIN, NOT CONFORMANCE: the two counts are tripwires fitted to this tree's own runs - non-regression evidence, never correctness evidence - and a DELIBERATE timing change is blessed by re-running with +REBASE_CYCLES (which prints the new measured count instead of asserting the old one) and editing the two constants once in the same change, so a timing change cannot be laundered through by re-measuring silently (review benches N9).
+  // The diagnostic pack boots through the real CPU, memory and I/O path and reaches its own result marker. The cycle count is ASSERTED, not printed: the real backend must reach the marker at exactly 1722164 clk_sys (or 1722142 with the deliberately-selected +FAST_MEM stub), so a timing regression fails the tier instead of moving a line nothing reads. REGRESSION PIN, NOT CONFORMANCE: the two counts are tripwires fitted to this tree's own runs - non-regression evidence, never correctness evidence - and a DELIBERATE timing change is blessed by re-running with +REBASE_CYCLES (which prints the new measured count instead of asserting the old one) and editing the two constants once in the same change, so a timing change cannot be laundered through by re-measuring silently (review benches N9).
 
 module tb_pc9821_boot;
   reg clk_sys = 0;
@@ -17,12 +17,12 @@ module tb_pc9821_boot;
       $display("CPU_RUN released at %0d (the frame-end wait %0d clk_sys)", tb_cycles, run_at - run_ld_at);
     end
   end
-    localparam integer BOOT_CYCLES_REAL = 1706055;
-    localparam integer BOOT_CYCLES_FAST = 1706028;
+    localparam integer BOOT_CYCLES_REAL = 1722164;
+    localparam integer BOOT_CYCLES_FAST = 1722142;
     // The REAL-CONTROLLER variant (`BOOT_REAL_SDRAM, tests/pc9821/run_boot_real.sh): the same boot with the
     // core's SDRAM backend (split_sdram_backend over sdram_sync_bridge over sdram.v, ADQM=1, FAST_GRADE=0, at
     // this tier's 50 MHz clk_sys) and sdram_chip_model with every protocol, -7 AC and tREFI check on.
-    localparam integer BOOT_CYCLES_REAL_SDRAM = 1706068;
+    localparam integer BOOT_CYCLES_REAL_SDRAM = 1722180;
     reg rebase_cycles = 1'b0;
   reg reset = 1;
   reg hps_apply_reset = 0;
@@ -104,10 +104,9 @@ module tb_pc9821_boot;
   reg [2:0] ram_size_max = 3'd5;
   reg [31:0] pack_base_after_load;
 
-  reg [3:0] bios_set = 4'd0;
 
   pc9821_system #(
-      .SYS_FREQ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4),
+      .SYS_CLOCK_HZ(50_000_000), .DCACHE_SET_BITS(4), .ICACHE_SET_BITS(4),
       .ENABLE_X87(1'b0),
       .CDROM_EN(1'b1), .CDROM_AUDIO_EN(1'b1)
   // ==== DUT ====
@@ -126,7 +125,6 @@ module tb_pc9821_boot;
       .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr),
       .ioctl_dout(ioctl_dout), .ioctl_wait(ioctl_wait),
       .ps2_key(11'd0), .ram_size(ram_size),
-      .bios_set(bios_set),
       .ram_size_max(ram_size_max),
       .dbg_uart_accept(1'b1), .sdph_step_req(), .sdph_step_up(), .sdph_step_ack(1'b0), .sdph_fault(1'b0),
       .trace_trig(),
@@ -139,8 +137,8 @@ module tb_pc9821_boot;
   );
 
   // ==== BACKEND ====
-  // src/memory/sdram.v accepts ONE request at a time and only in IDLE (sdram.v:1189,
-  // `IDLE: if (~nce) begin`), and answers a single-word read several cycles later:
+  // src/memory/sdram.v accepts ONE request at a time and only in IDLE (sdram.v:918 `IDLE: if (~nce) begin`),
+  // and answers a single-word read several cycles later:
   // tb_pc9821_sdram_sync measures valid->data at 9 clk (8 after the accept) at the shipping 90 MHz.
   wire         fast_ready, fast_resp_valid;
   wire [31:0]  fast_dout;
@@ -166,7 +164,7 @@ module tb_pc9821_boot;
 `ifdef BOOT_REAL_SDRAM
   wire [15:0] rs_dq; wire [12:0] rs_a; wire [1:0] rs_ba, rs_dqm;
   wire rs_nwe, rs_nras, rs_ncas, rs_ncs, rs_cke, rs_busy;
-  split_sdram_backend #(.FREQ(50_000_000), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) u_mem_real (
+  split_sdram_backend #(.SYS_CLOCK_HZ(50_000_000), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) u_mem_real (
       .clk(clk_sys), .reset(reset), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(rs_busy),
       .mem0_valid(ext_mem0_valid), .mem0_ready(slow_ready), .mem0_write(ext_mem0_write),
       .mem0_addr(ext_mem0_addr), .mem0_din(ext_mem0_din), .mem0_din_hi(32'd0),

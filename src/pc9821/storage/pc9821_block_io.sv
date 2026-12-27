@@ -1,4 +1,4 @@
-// MiSTer hps_io block adapter for pc9821_ata. hps_io carries up to 32 blocks per sd_rd handshake (sd_blk_cnt).
+// Moves whole blocks between pc9821_ata and MiSTer's hps_io, up to 32 per handshake.
 
 `default_nettype none
 
@@ -52,9 +52,9 @@ module pc9821_block_io #(
 );
 
   generate
-    if (BURST_SECTORS > 8) begin : gen_burst_width_check
+    if (BURST_SECTORS > 8 || BURST_SECTORS < 1) begin : gen_burst_width_check
       initial
-        $error("pc9821_block_io: BURST_SECTORS=%0d > 8 -- the slot decode is three bits (sd_buff_addr[10:8]), so a wider window would alias slot k-8 onto slot k and replay ANOTHER sector's data to the guest",
+        $error("pc9821_block_io: BURST_SECTORS=%0d outside 1..8 -- the slot decode is three bits (sd_buff_addr[10:8]), so a window over 8 would alias slot k-8 onto slot k and replay ANOTHER sector's data to the guest",
                BURST_SECTORS);
     end
   endgenerate
@@ -126,7 +126,7 @@ module pc9821_block_io #(
   end
 
   wire [12:0] fetch_span = {fetch_total, 8'd00};
-  // R6: a request owns hps_io's acknowledge only after seeing it low, so one still high from a transfer a reset abandoned is not taken as this request's.
+  // An acknowledge counts only after it was seen low: one can still be high from a transfer a reset abandoned.
   reg  ack_armed;
   wire own_ack = hs_ack && ack_armed;
   wire stream_word = fetch_active && own_ack && !fetch_write && hs_wr;
@@ -168,6 +168,16 @@ module pc9821_block_io #(
       $error("pc9821_block_io: SERIAL_REQ engine got a request while busy (serve %0d, fetch %0d)",
              serve_st, fetch_st);
 `endif
+
+  // synthesis translate_off
+  always @(posedge clk)
+    if (rst_n) begin
+      if (req_read && req_write)
+        $fatal(1, "pc9821_block_io %m: req_read and req_write together");
+      if ((req_read || req_write) && req_owed && !eject)
+        $fatal(1, "pc9821_block_io %m: a request while one is owed (serve %0d): it would be dropped without a done", serve_st);
+    end
+  // synthesis translate_on
 
   /* verilator lint_off PROCASSINIT */
   reg readonly_r = 1'b1;
@@ -248,8 +258,8 @@ module pc9821_block_io #(
       ack_armed    <= 1'b0;
       fetch_write  <= 1'b0;
       fetch_total  <= 5'd1;
-      // sd_lba keeps its value: the host reads it after the op, in later words of one SPI command
-      // (sys/hps_io.sv:441 `2: io_dout <= sd_lba[sdn_r][15:0];`); cleared, it sends a taken write to sector 0.
+      // sd_lba keeps its value: the host reads it after the op
+      // (sys/hps_io.sv:441 `2: io_dout <= sd_lba[sdn_r][15:0];`). Cleared, a taken write would go to sector 0.
       sd_rd        <= 1'b0;
       sd_wr        <= 1'b0;
       sd_blk_cnt_r <= 6'd0;

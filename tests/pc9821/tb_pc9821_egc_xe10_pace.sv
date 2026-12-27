@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_EGC_XE10_PACE: the EGC through the REAL pc9821_gvram_arb, pc9821_gvram_share and pc9821_gvram_mem keeps every egcplane shape at or under the Xe10's own NET cost per access (docs/probes/EGCP.TXT, the egcplane probe on the real Xe10 decoded by tools/hwprobe/egcplane/egcplane_decode.py: EGC1400 and EGC0CF0 write rows 0.6-0.8 ns net, the probe's loop shell hiding the store; EGC3100SP and EGC28F0SP same-page read+write rows 676.9-677.5 ns net) at 90 MHz (base) AND at 50 MHz (the slowest clk_sys the build system offers a base-like build, `--custom --clk-sys-mhz 50`), driven by a CPU model that issues the probe's own loop (body_egc: one word read and/or one word write per row, 80-byte row stride, page 0) with the core's own measured loop-shell time between accesses, and the per-row time is IDENTICAL for 1, 2, 3 and 4 planes enabled through 0x4A0 (FFFE/FFFC/FFF8/FFF0) on every shape, as the machine's back-to-back stores are (docs/probes/XE10T-XE10.TXT:175/:182/:189/:196 EGCWP1-4 nop 0, pit 3372/3375/3369/3374; the read-and-write rows fetch all four planes whatever 0x4A0 says, so they are no plane test); and, issued back to back with no shell, at 90 MHz a word store (ope 1400), a word compare read (ope 3100), the read-and-store pair and a byte compare read each cost at or under XE10T's back-to-back rows net of their control loop (docs/probes/XE10T-XE10.TXT:175 EGCWP1 149.5 ns a store - the machine's CPU does wait on back-to-back EGC stores -, :203 EGCR 679.5 ns, :204 EGCRW 889.9 ns), the ope 1200 word and byte stores (no machine row) and the 50 MHz rig reported, not gated. It reports each shape's margin against the machine. FAIL-FIRST: an engine that spends 20 extra clk_sys per unit fails the write rows (the CPU starts waiting on posted writes).
+// TB_PC9821_EGC_XE10_PACE: the EGC through the REAL pc9821_gvram_arb, pc9821_gvram_share and pc9821_gvram_mem keeps every egcplane shape at or under the Xe10's own NET cost per access (docs/probes/EGCP.TXT, the egcplane probe on the real Xe10 decoded by tools/hwprobe/egcplane/egcplane_decode.py: EGC1400 and EGC0CF0 write rows 0.6-0.8 ns net, the probe's loop shell hiding the store; EGC3100SP and EGC28F0SP same-page read+write rows 676.9-677.5 ns net) at 90 MHz (base) AND at 50 MHz (the slowest clk_sys the build system offers a base-like build, `--custom --clk-sys-mhz 50`), driven by a CPU model that issues the probe's own loop (body_egc: one word read and/or one word write per row, 80-byte row stride, page 0) with the core's own measured loop-shell time between accesses, and the per-row time is IDENTICAL for 1, 2, 3 and 4 planes enabled through 0x4A0 (FFFE/FFFC/FFF8/FFF0) on every shape, as the machine's back-to-back stores are (docs/probes/XE10T-XE10.TXT:175/:182/:189/:196 EGCWP1-4 nop 0, pit 3372/3375/3369/3374; the read-and-write rows fetch all four planes whatever 0x4A0 says, so they are no plane test); and, issued back to back with no shell, at 90 MHz a word store (ope 1400), a word compare read (ope 3100), the read-and-store pair and a byte compare read each cost at or under XE10T's back-to-back rows net of their control loop (docs/probes/XE10T-XE10.TXT:175 EGCWP1 149.5 ns a store - the machine's CPU does wait on back-to-back EGC stores -, :203 EGCR 679.5 ns, :204 EGCRW 889.9 ns), and the ope 1200 word and byte stores at or under the machine's 244.8 ns each (docs/probes/KIT14-XE10-PWD.TXT:39 PWB12, :46 PWW12, the median pit less ctl_pit); the 50 MHz rig is reported, not gated. It reports each shape's margin against the machine. FAIL-FIRST: an engine that spends 20 extra clk_sys per unit fails the write rows (the CPU starts waiting on posted writes).
 //
 // Net costs: docs/probes/EGCP.TXT. The shell is the core's own capture (docs/probes/core/EGCP-core.TXT, taken at 80 MHz, in clk_sys: CTRLEW 307.2 ns/row, CTRLER 419.9 ns/row); the model spends G_W = 24 clk_sys after a write, G_RW1 = 8 after a read's data, G_RW2 = 24 after a write, each the floor of the capture's share. The GFX2 gross rows are not modelled.
 
@@ -189,9 +189,10 @@ module egc_pace_rig #(
   // through the G_RD_PATH load path first). Machine: XE10T /EGC, the nop=0 rows net of their
   // control loop (ctl_pit), PIT 2.4576 MHz, n=8192: EGCWP1-4 (ope 1400, word store) 149.5 ns,
   // EGCR (ope 3100, word read) 679.5 ns, EGCRW (the read and the store) 889.9 ns a pair
-  // (docs/probes/XE10T-XE10.TXT:175, :203, :204). The machine has no byte row and no row for a store
-  // that reads VRAM (ope 1200): the byte compare read is held to EGCR, the ope 1200 stores are reported
-  // against EGCWP and not gated. The gate applies at 90 MHz (base); the 50 MHz rig reports.
+  // (docs/probes/XE10T-XE10.TXT:175, :203, :204). The byte compare read is held to EGCR. XE10D /PWD times
+  // the ope 1200 stores, n=512, the median pit less the median ctl_pit: PWB12 (a byte at 0x0F0B) 331-23 and
+  // PWW12 (a word at 0x0F0A) 329-21, 244.8 ns each (docs/probes/KIT14-XE10-PWD.TXT:39, :46). The gate
+  // applies at 90 MHz (base); the 50 MHz rig reports.
   task automatic b2b(input [8*12-1:0] name, input [15:0] fgbg, input [15:0] ope, input [3:0] be,
                      input integer kind, input real bar, input gate);
     integer r, t0, tp, td;
@@ -242,8 +243,8 @@ module egc_pace_rig #(
     b2b("EGCR",        16'h00FF, 16'h3100, 4'b0011, 1, 679.5, 1'b1);
     b2b("EGCRW",       16'h00FF, 16'h3100, 4'b0011, 2, 889.9, 1'b1);
     b2b("PRB byte",    16'h00FF, 16'h3100, 4'b1000, 1, 679.5, 1'b1);
-    b2b("PWW 1200",    16'h00FF, 16'h1200, 4'b0011, 0, 149.5, 1'b0);
-    b2b("PWB byte",    16'h00FF, 16'h1200, 4'b1000, 0, 149.5, 1'b0);
+    b2b("PWW 1200",    16'h00FF, 16'h1200, 4'b0011, 0, 244.8, 1'b1);
+    b2b("PWB byte",    16'h00FF, 16'h1200, 4'b1000, 0, 244.8, 1'b1);
     done = 1'b1;
   end
 endmodule

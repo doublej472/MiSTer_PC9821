@@ -211,6 +211,12 @@ module tb_pc9821_ata;
 
     write_byte(16'h064E, 8'hEC);
     if (!irq || dut.status_reg !== 8'h58) fail("IDENTIFY did not raise DRQ/IRQ");
+    // A status read of the absent device 1 leaves device 0's request (NP2kai cbus/ideio.c ideio_i64e, getidedrv NULL;
+    // MAME atahle.cpp `if (device_selected())`).
+    write_byte(16'h064C, 8'hB0);
+    read_byte(16'h064E, value);
+    write_byte(16'h064C, 8'hA0);
+    if (!irq) fail("a status read with the absent device 1 selected cleared device 0's IRQ");
     read_byte(16'h064E, value);
     if (irq || value !== 8'h58) fail("status read did not acknowledge IDENTIFY IRQ");
     for (n = 0; n < 256; n = n + 1) begin

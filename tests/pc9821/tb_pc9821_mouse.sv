@@ -1,14 +1,13 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The PC-98 BUS MOUSE (pc9821_mouse behind pc9821_iobus's 0x7FD9-0x7FDF/0xBFDB decode) against NP2kai io/mouseif.c: the power-up read-back composes to 0xEF (buttons 0xE0 with the latch_x = -1 reset nibble, mouseif_reset:325-326), a 0x7FDF MODE WRITE resets the Port C latch to 0 (mouseif_o7fdf's setportc(0), :197-216 - unambiguous in NP2kai and identical in qemu-pc98's hw/input/pc98-mouse.c), PS/2 packets accumulate into the X/Y delta counters with Y NEGATED (PS/2 up-positive vs the PC-98 down-positive counter, sdl/mousemng.c:229-234) and portc bits 7/6/5 select latch-vs-live, axis and nibble (i7fd9:239-271), the Port C low nibble is 0x08 | three strap bits DERIVED from the live software-DIP store rather than a constant (mouseif.c:296-303 computes bit 2 from dipsw[2] bit 7 and bits 1:0 from ~dipsw[0] bits 5:4; over the measured power-up image 0x841E = 0x7C / 0x8E1E = 0x49 all three are 0, so the power-up 0x7FDD read is 0xF8 - the old hardcoded 0x03 strap answered 0xFB, a nibble no power-up bank yields), the buttons read as active-low L/M/R at bits 7/6/5 (mousemng.h + MAME's bit map; middle PRESSED is the one MAME-only behaviour and is NOTE'd, not silently claimed), the latch edge clamps to [-128,127] and arms the four-read overflow guard (setportc:142-163, i7fd9:253-266: +496 reads nibble F clamped for four reads and then nibble 0 wrapped - software ASSUMES the overflow), and IRQ13 pulses every (SYS_CLOCK_HZ/120) << timing clk with the 0xBFDB timing field (mouseint:131-140 + mouseif_obfdb:309-312; the 120 Hz base qemu and MAME agree on), silenced by INT# and re-armed by its falling edge (setportc:164-173). The R4 packet/latch coincidence merge is swept across the latch write with the same-cycle hit counted and asserted. FAIL-FIRST: the file connects no NEW port (pc9821_iobus by .*, ps2_mouse/mouse_irq joining the existing nets), so the same file builds against the pre-change pc9821_iobus.sv and every section fails there (0xE0 not 0xEF, no Port C reset, the strap nibble 0x0B where the store's bytes give 0x08, frozen deltas/buttons, no guard, mouse_irq never pulses). With Port C's upper half an input and the lower half an output, the 0x7FDD read is the latch masked to 0x1F (bit 4, INT#, survives). A reset while hps_io still holds a packet with bit 24 set comes out in mouseif_reset's state (0x7FD9 = 0xEF, the live X counter 0: no replay of the held packet, since hps_io flips bit 24 only on a new packet, sys/hps_io.sv) and the next new packet still counts.
+// The PC-98 BUS MOUSE (pc9821_mouse behind pc9821_iobus's 0x7FD9-0x7FDF/0xBFDB decode) against NP2kai io/mouseif.c: the power-up read-back composes to 0xEF (buttons 0xE0 with the latch_x = -1 reset nibble, mouseif_reset:325-326), a 0x7FDF MODE WRITE resets the Port C latch to 0 (mouseif_o7fdf's setportc(0), :197-216 - unambiguous in NP2kai and identical in qemu-pc98's hw/input/pc98-mouse.c), PS/2 packets accumulate into the X/Y delta counters with Y NEGATED (PS/2 up-positive vs the PC-98 down-positive counter, sdl/mousemng.c:229-234) and portc bits 7/6/5 select latch-vs-live, axis and nibble (i7fd9:239-271), the Port C low nibble is 0x08 | three strap bits DERIVED from the live software-DIP store rather than a constant (mouseif.c:296-303 computes bit 2 from dipsw[2] bit 7 and bits 1:0 from ~dipsw[0] bits 5:4; over the measured power-up image 0x841E = 0x7C / 0x8E1E = 0x49 all three are 0, so the power-up 0x7FDD read is 0xF8 - the old hardcoded 0x03 strap answered 0xFB, a nibble no power-up bank yields), the buttons read as active-low L/M/R at bits 7/6/5 (mousemng.h + MAME's bit map; middle PRESSED is the one MAME-only behaviour and is NOTE'd, not silently claimed), the latch edge clamps to [-128,127] and arms the four-read overflow guard (setportc:142-163, i7fd9:253-266: +496 reads nibble F clamped for four reads and then nibble 0 wrapped - software ASSUMES the overflow), and IRQ13 pulses every (SYS_CLOCK_HZ/120) << timing clk with the 0xBFDB timing field (mouseint:131-140 + mouseif_obfdb:309-312; the 120 Hz base qemu and MAME agree on), silenced by INT# and re-armed by its falling edge (setportc:164-173). The R4 packet/latch coincidence merge is swept across the latch write with the same-cycle hit counted and asserted. FAIL-FIRST: the file connects no NEW port (pc9821_iobus by .*, ps2_mouse/mouse_irq joining the existing nets), so the same file builds against the pre-change pc9821_iobus.sv and every section fails there (0xE0 not 0xEF, no Port C reset, the strap nibble 0x0B where the store's bytes give 0x08, frozen deltas/buttons, no guard, mouse_irq never pulses). With Port C's upper half an input and the lower half an output, the 0x7FDD read is the latch masked to 0x1F (bit 4, INT#, survives). A reset while hps_io still holds a packet with bit 24 set comes out in mouseif_reset's state (0x7FD9 = 0xEF, the live X counter 0: no replay of the held packet, since hps_io flips bit 24 only on a new packet, sys/hps_io.sv) and the next new packet still counts. Port B as an input reads 0xFF at power-up and after the mode words 92, 82 and 9B, as the Xe10 reads it (docs/probes/KIT15-XE10-DMAMS2.TXT:26, :32), not NP2kai's 0x40 (FAIL-FIRST: 0x40).
 
 module tb_pc9821_mouse;
-  localparam [31:0] CLK_HZ = 32'd12_000;
+  localparam [31:0] CLK_HZ = 32'd48_000_000;
   localparam integer BASE_PERIOD = CLK_HZ / 120;
   localparam integer T3_PERIOD   = BASE_PERIOD * 8;
 
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -18,7 +17,7 @@ module tb_pc9821_mouse;
   wire [1:0] beep_vol;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10.4167 clk = ~clk;
 
   reg reset = 1;
   reg triple_fault_reset = 0;
@@ -86,6 +85,11 @@ module tb_pc9821_mouse;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -196,7 +200,7 @@ module tb_pc9821_mouse;
     begin
       guard = 0;
       if (mouse_irq) @(negedge clk);
-      while (!mouse_irq && guard < 20_000) begin
+      while (!mouse_irq && guard < 4_000_000) begin
         @(negedge clk);
         guard = guard + 1;
       end
@@ -221,7 +225,9 @@ module tb_pc9821_mouse;
 
     // ==== 1. power-up read-back (mouseif_reset:317-330) ====================
     rd_is(16'h7FD9, 8'hEF, "power-up 7FD9 = buttons|nibble of latch -1");
-    rd_is(16'h7FDB, 8'h40, "power-up 7FDB = 0x40 (B is an input)");
+    // docs/probes/KIT15-XE10-DMAMS2.TXT:26 `7fdb=FF` with the BIOS's mode and :32 `m92=FF m82=FF m9b=FF`:
+    // with Port B an input the Xe10 reads FF, not NP2kai's 0x40 (mouseif.c:282).
+    rd_is(16'h7FDB, 8'hFF, "power-up 7FDB = 0xFF (B is an input)");
     rd_is(16'h7FDD, 8'hF8, "power-up 7FDD = masked latch | 0x08 | the power-up strap 0x00");
     rd_is(16'h7FDF, 8'hFF, "0x7FDF control word reads open bus");
 
@@ -230,6 +236,10 @@ module tb_pc9821_mouse;
     rd_is(16'h7FDD, 8'hB8, "7FDD round-trips the 0xB5 latch high nibble");
     wr(16'h7FDF, 8'h93);
     rd_is(16'h7FDD, 8'h08, "the mode write RESETS the Port C latch");
+    wr(16'h7FDF, 8'h92); rd_is(16'h7FDB, 8'hFF, "7FDB after mode 92 (KIT15 DMAMS2 m92=FF)");
+    wr(16'h7FDF, 8'h82); rd_is(16'h7FDB, 8'hFF, "7FDB after mode 82 (KIT15 DMAMS2 m82=FF)");
+    wr(16'h7FDF, 8'h9B); rd_is(16'h7FDB, 8'hFF, "7FDB after mode 9B (KIT15 DMAMS2 m9b=FF)");
+    wr(16'h7FDF, 8'h93);
     // With Port C's UPPER half an input (mode bit 3) and the lower half an output the read is the
     // latch masked to 0x1F - bit 4 (INT#) survives (mouseif_i7fdd, mouseif.c:296-303 as the
     // header of pc9821_mouse.sv reads it): mode 0x98, latch 0xB5 -> 0x15.
@@ -380,9 +390,11 @@ module tb_pc9821_mouse;
     wr(16'h8E1E, 8'h10);
     rd_is(16'h7FDD, 8'h0C, "a 0x8E1E write moves Port C bit 2 live");
     wr(16'h8F1F, 8'hC0);
-    rd_is(16'h7FDD, 8'h0B, "the strap follows the bank select (bank B gives 0x0B)");
+    // With bank B selected the strap stays bank A's: the Xe10 reads 0x7FDD = 18 under 0x8F1F = C0 while 0x871E
+    // reads bank B's 80 (docs/probes/LNX-XE10-BEEPSTRAP.TXT:80 `O 0x18`, :88 `O 0x80`).
+    rd_is(16'h7FDD, 8'h0C, "the strap does not follow the bank select: bank B keeps bank A's 0x0C");
     wr(16'h8F1F, 8'h80);
-    rd_is(16'h7FDD, 8'h0C, "back to bank A's stored bytes");
+    rd_is(16'h7FDD, 8'h0C, "and bank A again reads its stored bytes");
 
     // ==== 9. a reset with a stale packet held (mouseif_reset:317-330) =====
     if (ps2_mouse[24] == 1'b1) packet(8'h00, 8'h00, 3'b000);
@@ -408,7 +420,7 @@ module tb_pc9821_mouse;
   end
 
   initial begin
-    #4_000_000;
+    #400_000_000;
     $fatal(1, "TB_PC9821_MOUSE: TIMEOUT");
   end
 

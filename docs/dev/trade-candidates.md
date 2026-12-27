@@ -27,7 +27,7 @@ Standing precedents:
   milliseconds. The same values must still arrive in the same order.
 - **Storage latency** is malleable, because real drives are slow. Prefer a cost that a capture
   bounds. A stall on a device that waits on `rdy` loses no data.
-- **The I/O stall budget** is the user's choice in the OSD: I/O timing Fast (default) or Xe10.
+- **The I/O stall budget** is the user's choice in the OSD: CPU IO port timing Fast (default) or Xe10.
 - **Main-RAM latency** near a 486/33 with 60 ns FPM DRAM is fine.
 
 **How to price.** Whole-design area moves by about 30 LABs between seeds. Price a candidate
@@ -53,19 +53,22 @@ lists the limits of the captures some entries quote. "None" under Costs means no
 | T42 | PEGC age counters -> one shared counter | about 50 ALMs (est.) | a store may drain up to 1 us late |
 | T55 | Exact YM2608 clock-enable counter | about 20 ALMs (est.) | events drift by 0.19 ppb |
 | T56 | Capture CD audio without a handshake | about 20 ALMs (est.) | gives up a synchroniser |
-| T59 | No cache-line reads from on-chip windows | small, unmeasured | slower code fetch from VRAM |
 | T61 | Pack registers harder in the fit | 53 LABs mean | 0.24 ns of clk_sys |
 | T63 | Assemble text-window lines by shifting | 9 ALMs alone, 45 in fits | none; Quartus failed on it |
 | T68 | One GRCG presentation register in the arbiter | 279 ALMs | +1 clk_sys on 32-bit GRCG stores |
 | T73 | One-hot CPU response mux | unmeasured | none |
 | T76 | Give the second hard disk its own engine | overlapped IDE banks | about 674 ALMs and a window |
-| T80 | Smaller HDI geometry probe | 197 ALMs | none |
 | T83 | Hold CPU prefetch behind some stores | fidelity | possibly CPU speed |
 | T90 | Keep the SDRAM row open for follow-on stores | Dhrystone 9-12 % faster | 0.9-1.4 ns of clk_sys |
 | T98 | Pace the graphics GDC at the Xe10's rate | fidelity | slower GDC drawing |
 | T101 | Pace EGC reads at the Xe10's rate | fidelity | EGC reads about 2.6x slower |
 | T104 | L1 fill prefers an invalid way | fewer refills (est.) | some area (est.) |
 | T107 (2) | Share multipliers in two audio filters | 2 DSP blocks | 0.8-0.9 us per stage |
+| T112 | Charge an I/O after a non-I/O instruction as the Xe10 does | fidelity | +16-22 ns on such I/O in Xe10 timing |
+| T113 | Physical synthesis at `Normal` effort without combinational resynthesis | 1,590 ALMs, no LABs | 0.4 ns `clk_sys`, 0.25 ns `pll_hdmi` (6 seeds) |
+| T117 | Time floppy SEEK and RECALIBRATE at the drive's step rate | fidelity | about 3-6 ms per cylinder stepped |
+| T118 | Four SDRAM controller timing options | fewer SDRAM busy clocks (unmeasured) | none known; needs a fit |
+| T119 | The Intel486 TLB shape: 8 sets x 4 ways, pseudo-LRU | fidelity | half the entries; area unmeasured |
 
 ### T10: no read-ahead in `pc9821_ata`
 
@@ -97,11 +100,70 @@ The core answers 0x28, as NP2kai does. The Xe10 and qemu answer 0x68.
 - 0x28 can make the boot pay about 150 one-second waits if its settle loop is calibrated short.
 - The Xe10 marks FDD unit 0 present in `DISK_EQUIP` (0x55C), which needs an answer of the 0x28 kind
   (`docs/probes/itf-paired-7287bed6/*/D2*.TXT`).
-- Re-measure first with I/O timing at Xe10 (T1), where 0x28 may cost nothing.
+- Re-measure first with CPU IO port timing at Xe10 (T1), where 0x28 may cost nothing.
 - A decision for 0x68 ships with a RECALIBRATE check in `tb_pc9821_fdc_conform`. Its expected value,
   0x68 plus the unit number, comes from `docs/probes/XE10T-XE10-FDC2B.TXT`, UNIT rows.
 
 The drive's other status bytes are [`fdc-empty-drive.md`](../../todo/storage/fdc-empty-drive.md).
+
+### T117: floppy seek time
+
+The core finishes a SEEK or RECALIBRATE in `RECAL_CYCLES` (20 us) whatever the distance. On the Xe10 the interrupt
+comes after about (16 - SRT) x 1.03 ms per cylinder plus about 1 ms (`docs/probes/XE10FD-XE10-FDW.TXT` SEEK rows:
+SPECIFY C1 gives 1568, 12845 and 50632 ARTIC ticks for 1, 10 and 40 cylinders; AF gives 2214, 19153, 75819; DF 1253,
+9688, 38034). During the move MSR reads CB alone, then RQM|CB with the drive's busy bit, then RQM with the busy bit
+until the interrupt (`docs/probes/XE10FD-XE10-F2A.TXT` `MSRSK40 ... msr0=10 log=091@6,081@13,181@50426`); the core
+shows CB alone, then the interrupt with RQM and the busy bit.
+
+- Taking it adds the machine's seek time to every head move, read from SRT, as a count of ARTIC-rate ticks.
+- Software that times a seek, or issues commands to the other drive during one, would then see the machine's
+  answer. None is known.
+
+T117 is taken as work after this release, under a device-timing option to be added, as T98 is
+(`todo/storage/disk-mechanics.md`). Until then the seek keeps its current time in both modes.
+
+### T118: SDRAM controller timing options
+
+Four compile-time options for `sdram.v` (commits 215dcbc3c and
+eb64d75b5). Each was off by default, and with all four off the controller was
+pin-identical to the one without them (`check_sdram_pin_equiv`, five configurations). Each one moves
+guest-visible timing. Judge them with the real-controller lines ([`testing.md`](testing.md#real-controller-measurements))
+and a fit.
+
+| option | change | the rule it rests on |
+|---|---|---|
+| `REFRESH_TRIM` | REFRESH leaves for IDLE as soon as the next ACT lands tRC after the last AUTO REFRESH, 2 clocks earlier than today | tRC from the last refresh |
+| `REFRESH_PAIR` | on a 128 MB module, chip 1's AUTO REFRESH goes the clock after chip 0's, not tRC later | tRFC is per device; the other chip sees a deselect |
+| `PREACT_BANK` | a read's pre-ACT to another bank or chip waits only for the DQM rule, not tRC and tRP | DQM is A[12:11] on both chips, and read data is masked by DQM two clocks earlier (AS4C32M16SB Rev 1.4, Read command) |
+| `WRITE_CHAIN` | `ADQM = 1` only: a single-dword store to the running store's chip, bank and row is accepted during its low half; the running store's high half goes without auto-precharge and the next store's halves follow on the next two clocks; a pending refresh ends the chain | the row is open; the last store precharges as a lone store does |
+
+- `REFRESH_TRIM` and `REFRESH_PAIR` move chip 1's refresh and the exits to new cycle constants:
+  `REF1_AT = REFRESH_PAIR ? 1 : T_RC`, and with `REFRESH_TRIM` an exit at `T_RC - 2` for one chip and
+  `REF1_AT + T_RC - 2` for two. A decision at cycle X puts the next ACT on the pins at X + 3.
+- `PREACT_BANK` applies only when the pick's `{chip, bank}` differs from the running read's and the read is not a
+  split second segment. The ACT may then go once `cycle >= rd_cas0 + total halves + CAS - 3`.
+- `tb_pc9821_sdram_wchain`: 8 same-row stores take 1 ACT and 17 clocks with `WRITE_CHAIN`, and 8 ACTs and 51
+  clocks without. Every byte read back, and both chips' protocol, -7 AC and tREFI checks held through a
+  3000-store stream. `WRITE_CHAIN` does the same job as T90, without its live row compare, so price the two
+  against each other.
+- `tb_pc9821_sdram`'s ACT and REFRESH spacing check ignores the chip select, so `REFRESH_PAIR` fails it by
+  design. Taking that option means making the check per chip.
+- The branch also had `SDRAM_STATS`, a simulation-only census (`+define+SDRAM_STATS`). It counted accepts by
+  kind, refreshes, busy and queued cycles, and an open-page verdict for each accept (hit, conflict, or empty
+  bank, with every AUTO REFRESH clearing the open rows). It also binned same-row accepts by the IDLE clocks since
+  the previous transaction. It prices T90 and `WRITE_CHAIN` before a fit.
+
+### T119: the Intel486 TLB shape in z486
+
+`paging_tlb` is 32 sets x 2 ways (64 entries) with one LRU bit per set. The Intel486's TLB is 8 sets x 4 ways
+(32 entries) with pseudo-LRU, and TR6/TR7 address its entries by set and way (Intel486 PRM 10.3). The fork keeps
+the 8 x 4 version at commit `2a0aca7`, on the six-stage core. It changes `paging_tlb.sv`, with
+`reg [2:0] plru [7:0]`, and the test program `real_far_tail.asm`. It halves the entries, so more page walks.
+
+The one 6-seed sweep did not finish, so it gives no area figure. Seeds 3 and 4 failed to fit on their first
+attempt, needing 4198 and 4202 LABs of 4191. The six-stage base at the same seeds measured 4197 and 4206 LABs,
+the same within the 30-LAB seed spread. Price it with `tools/fit/res_exp_map.py` and a Dhrystone run first.
+It can only come in through the fork.
 
 ### T26: registered SDRAM command word
 
@@ -147,17 +209,6 @@ The samples change about 139 `CLK_AUDIO` cycles before the capture edge, so a di
 stable. It would need a false path in the SDC. The question is whether a stability argument may
 replace the synchroniser every other audio crossing uses.
 
-### T59: no line reads from on-chip windows
-
-Set z486's `VGA_CLASS`, `APERTURE_CLASS` and `ALIAS_CLASS` to NO_ALLOC and drop the line-read logic of
-these routes: the text and character generator window, the plane window, the PEGC registers and open
-bus. Data accesses do not change. An instruction fetch becomes one word per access instead of a line
-fill. The saving is less than the 72 ALMs and 138 registers a wider line form measured.
-
-Evidence: on the Xe10, code in GVRAM runs about 10x (K7) and 31x (K7L) slower than code in RAM, by the
-PIT columns of `docs/probes/XAUTO2-XE10-IOK.TXT`. No core run of that binary is committed. Measure
-before deciding.
-
 ### T61: `ALM_REGISTER_PACKING_EFFORT HIGH`
 
 Over six same-seed pairs: 3 to 76 fewer LABs, and clk_sys between 1.11 ns worse and 0.26 ns better.
@@ -199,12 +250,6 @@ question is whether to build the second engine and window instead.
 - The Xe10's IDE ROM and Linux/98 use one bank at a time. NP2kai completes a command on whichever bank
   is selected. Overlapped use by a protected-mode driver is unmeasured.
 
-### T80: smaller HDI geometry probe
-
-`pc9821_hdd_image` falls from 500 to 303 ALMs and from 699 to 343 registers, value-identical (tag
-`archive/area-hunt3`). Twelve seeds showed no whole-design LAB win. Take it when LABs bind again. The
-`plat-dsp-cones` branch changes the same module: merge one, then rebase the other.
-
 ### T83: prefetch hold behind a store with displacement and immediate
 
 On the Xe10, code up to 32 bytes past such a store still runs its old bytes, and up to 16 bytes past
@@ -239,7 +284,9 @@ wipe, the wipe took 0.33 s unpaced and 0.35 s with both paces.
 
 Both paces are build options, 0 in every preset: `--gdc-write-pace N` and `--gdc-fig-pace N`, in ns.
 `tb_pc9821_gdc2_pace` checks a paced build: 1400 ns matches the rows up to 513 words, 1401 ns all of
-them. Unpaced stays the default until a title needs otherwise.
+them. T98 is taken as work after this release, under a device-timing option to be added
+([`policies.md`](policies.md#behaviour); question 3 of `todo/owner-decisions/trade-rows-raised.md`). The CPU IO
+port timing option does not select it, and until then every preset is unpaced in both modes.
 
 ### T101: EGC read pacing in the Xe10 I/O timing
 
@@ -249,6 +296,14 @@ requests ([`gvram-timing.md`](gvram-timing.md)), and `tb_pc9821_egc_xe10_pace` b
 above only. Taking this means a class-table row for 677 ns and a fail-first bench. The area is not
 priced. The core's own capture is still due
 ([`xe10t-core-run.md`](../../todo/capture-pending/xe10t-core-run.md)).
+
+### T112: I/O after a non-I/O instruction
+
+`docs/probes/KIT13-XE10-MISAL2.TXT` `IOOB_3` and `IOIB_3` (an `out` or `in` pair with `inc dx` and `dec dx`
+between) exceed two back-to-back accesses by 57.2 and 70.0 ns on the Xe10, and by about 25 ns on the core
+(`docs/probes/core/KIT13-CORE-9511e55a0-s3-MISAL2.TXT`, the same binary). Matching it adds 16-22 ns to each such
+I/O in the Xe10 setting. Fast is unchanged. Not built; it needs a fail-first case in
+`tb_pc9821_io_latency_profile`.
 
 ### T104: L1 fill into an invalid way first
 
@@ -272,13 +327,35 @@ Four independent parts, with different states:
    33 ALMs and 102 registers. A word that changes mid-frame reaches the mix at the next frame, at most
    0.0027 dB at 20 kHz. Bench: `tb_pc9821_audio_volume_once`.
 
+### T113: physical synthesis effort
+
+The fitter adds about 1,600 ALMs to synthesis's estimate on the base profile, most of it physical synthesis
+at `Extra` effort with combinational resynthesis on. The option is a build_profile override, off by default:
+`--qsf-set PHYSICAL_SYNTHESIS_EFFORT=NORMAL --qsf-set PHYSICAL_SYNTHESIS_COMBO_LOGIC=OFF`. Six seeds per side
+on `7b12ec351` (`area-7b12ec351-base-20261219-164038`, `area-7b12ec351-t113-20261219-164048`):
+
+| | current settings | T113 |
+|---|---|---|
+| deployable seeds | 3 of 6 (1, 2, 5) | 2 of 6 (1, 5) |
+| ALMs needed | 41,367-41,498 (mean 41,433) | 39,789-39,899 (mean 39,843) |
+| LABs | 4,189-4,191 of 4,191 | 4,181-4,191 of 4,191 |
+| `clk_sys` setup slack | -5.04 to -6.00 ns (mean -5.38) | -5.39 to -6.08 ns (mean -5.77) |
+| `pll_hdmi` `other_setup` | mean -0.216 ns, 1 of 6 at or above 0 | mean -0.464 ns, none at or above 0 |
+| `pll_hdmi` TNS below -5 ns | 1 seed | 3 seeds |
+| best seed | 5: `clk_sys` -5.041, `pll_hdmi` -0.118, TNS -1.4 | 5: `clk_sys` -5.809, `pll_hdmi` -0.337, TNS -2.8 |
+
+T113 frees about 1,590 ALMs, but the fitter still fills every LAB, `clk_sys` loses about 0.4 ns and
+`pll_hdmi` about 0.25 ns. A full LAB count is the fitter spreading logic, not the limit: both sides placed 6 of 6.
+**Disposition (owner, 2026-12-19):** held in reserve, not default. Take it when a sweep's seeds fail placement
+(error 170012), with a six-seed sweep per side to confirm.
+
 ## Taken
 
 "None" means no guest-visible cost. Entries with a link have more below.
 
 | ID | What ships | Accepted cost |
 |---|---|---|
-| T1 | OSD I/O timing Xe10 charges each port class its captured time | 290 ALMs; see [T1](#t1-io-timing) |
+| T1 | OSD CPU IO port timing Xe10 charges each port class its captured time | 290 ALMs; see [T1](#t1-io-timing) |
 | T2 | Software DIP store in block memory | an OSD "Reset DIPs" may skip one byte the guest writes in that cycle |
 | T6 | Keyboard key-state table in memory | one cycle per key event |
 | T7 | Floppy served one block per HPS handshake | 92 us per block |
@@ -299,8 +376,10 @@ Four independent parts, with different states:
 | T50 | 16-colour palette in MLAB with a write bypass (`pc9821_gfx_palette`) | none; proof `tools/equiv/gfx_palette_mlab.sv` |
 | T57 | Audio area pass | none; see [T57](#t57-audio-area-pass) |
 | T58 | SDRAM CAS latency 3 at 100 MHz and up | one clock per read there; see [T58](#t58-cas-latency-at-100-mhz) |
+| T59 | The CPU caches no code from the graphics windows | code there is read again on each run; see [T59](#t59-graphics-windows-not-cached) |
 | T60 | PEGC buffer entries share one copy of address bits 26:19 | none; see [T60](#t60-shared-pegc-address-bits) |
 | T77 | OPNA status reads wait behind ADPCM-B flag writes | the CPU can stall; see [T77](#t77-opna-status-read-hold) |
+| T80 | Smaller HDI geometry probe in `pc9821_hdd_image` | none; value-identical |
 | T81 | OSD Audio page (PC-9801-86, Beeper, CD levels) | 26 ALMs; no added latency |
 | T82 | Every machine reset clears the ITF's saved port table | full POST; see [T82](#t82-cleared-port-table-on-reset) |
 | T84 | Registered byte and abort handoff to the floppy medium | at most one clk_sys per byte; see [T84](#t84-floppy-handoff-cycle-counts) |
@@ -324,6 +403,9 @@ Four independent parts, with different states:
 | T109 | Audio accumulators inside the DSP blocks | none; see [T109](#t109-audio-accumulators-in-dsp-blocks) |
 | T110 | Six-stage CPU core | slower real-mode far calls; see [T110](#t110-six-stage-cpu) |
 | T111 | The CPU gets a free edge after five snooped ones | DMA 1.2x slower at 12 MHz and below; see [T111](#t87-and-t111-dma-snoops) |
+| T114 | The interlacer's upper pool in M10K rows of 2048 x 5 | 1 more M10K; see [T114](#t114-interlacer-upper-pool-by-2048-words) |
+| T115 | The IDENTIFY page's constant words from an M10K ROM | 1 more M10K; see [T115](#t115-identify-constants-in-an-m10k-rom) |
+| T116 | Area review: 25 cuts with no behaviour change | none; see [T116](#t116-area-review) |
 
 Benches that hold the rows without a section:
 
@@ -358,7 +440,7 @@ capture. `cl_cap` is constant 0 and `cl_arm` starts the period. Below 80 MHz thi
 - A 32-bit read-modify-write takes 10 clk_sys instead of 9 at 80 and 90 MHz (125.0 and 111.1 ns). It is
   unchanged at 100 MHz.
 - A 32-bit tile burst takes one more clk_sys at every clock (150.0, 144.4 and 140.0 ns).
-- The EGC and the Xe10 I/O timing do not change.
+- The EGC and CPU IO port timing `Xe10` do not change.
 
 **The condition:** it is compiled in only where every shape stays under its Xe10 capture.
 Store latency in ns therefore depends slightly on clk_sys, and that is allowed.
@@ -424,8 +506,43 @@ the accumulator width. Two interface rules follow:
   4 of 6; the other two failed on an internal path, not the SDRAM. 95 MHz CL2 passed the full
   regression on both.
 - A single dword read goes from 50 to 60 ns, and a 16-byte line fill from 110 to 120 ns.
-- `tb_pc9821_sdram_sync` pins the cutover. It rests on the hardware evidence, because the -7 part's CL2
-  minimum clock period is not cited in this tree ([`sdram.md`](sdram.md)).
+- `tb_pc9821_sdram_sync` pins the cutover. It rests on the hardware evidence. 10 ns is also the
+  AS4C32M16SB's shortest CL2 clock period ([`sdram.md`](sdram.md#timing-rules)).
+
+### T59: graphics windows not cached
+
+The z486 preset classes the VGA window (0xA0000-0xBFFFF), the device window (0xE0000-0xE7FFF) and the PEGC
+linear window (0xF00000-0xF7FFFF) NO_ALLOC. An instruction fetch there reads a 16-byte line and keeps none, so
+code runs the bytes the window holds now after an access-page write, a GDC draw, a GRCG store, a PEGC bank
+change, a store through the packed bank to the VRAM 0xF00000 shows, or a write to 0xE0102 bit 0. That write
+needs no cache flush, because no line of the window exists. NP2kai has no code cache and fetches through the
+window functions (`i386c/cpumem.c` `memp_read8_codefetch`). The rest of the aperture, the ROMs and
+0xC0000-0xDFFFF, and 0xF80000-0xFFFFFF stay DIRECT, and their code is cached. Data loads in every one of these
+windows go to the bus each time.
+
+The GVRAM arbiter charges a line read one period, at its first byte: four plain reads with CPU IO port timing Fast,
+2910 ns with Xe10 (the K7 run from A800 net of the same run from RAM, `docs/probes/XAUTO2-XE10-IOK.TXT`).
+The prefetcher asks for the next line of such a window only when half the last one is used, so a loop
+inside one line runs from the queue. `run_vram_code.sh` times the IOK binaries, worst of three trials, in us:
+
+| CPU | K7 Fast | K7 Xe10 | K7L Fast | K7L Xe10 |
+|---|---|---|---|---|
+| Full | 62.5 | 95.2 | 15.3 | 17.0 |
+| 33 MHz | 63.4 | 96.1 | 35.7 | 37.4 |
+| 25 MHz | 63.8 | 96.6 | 46.0 | 47.7 |
+| 16 MHz | 64.9 | 97.6 | 69.9 | 71.6 |
+| Xe10 | 100.1 | 100.1 | 801.6 | 801.6 |
+
+Word loads at 0xF00100 and at A800:0100 cost the same, 578 and 571 ns each at Full with CPU IO port timing Xe10 (155
+and 147 ns with Fast), against the Xe10's 721 ns (PAR_2PA) and 733 ns (PKRS), net of their control rows.
+
+A line fetch under a GRCG compare read (0x7C = 8x) or with the EGC on reads the planes plainly, where
+NP2kai fetches compare bytes. No program is known to run code in that state.
+
+Kit 14's /VCODE (`docs/probes/KIT14-XE10-VCODE.TXT`) shows the Xe10 running the new bytes after every change,
+as the core does, and fetching a window's code again on every pass: a loop of 48 bytes in A800 takes 7853 PIT
+counts against 362 from RAM (`:64`, `:56`). No window runs code slower on the core (A800 7368, a PEGC bank 1872
+against 5854: `docs/probes/core/KIT14-CORE-beca58581-s1-VCODE.TXT:64`, `:44`).
 
 ### T60: shared PEGC address bits
 
@@ -476,9 +593,11 @@ clk_sys. "Shipped" also includes one clk_sys per host block handshake and one pe
 | H2: DMA WRITE, 8 sectors | 67,644 | 75,891 | 39 | 8,192 |
 | H3: PIO READ, 2 x 1024 bytes | 9,520 | 9,526 | 5 | 0 |
 | H5: DMA WRITE, 300 bytes + 724 of padding | 4,609 | 5,638 | 4 | 300 |
-| H11: raw FORMAT, 8 x 1024 | 26,700 | 34,931 | 39 | 0 |
+| H11: raw FORMAT, 8 x 1024 and 32 ID bytes | 26,884 | 35,147 | 39 | 32 |
 
 In H3 the program polls MSR every other cycle, so the five handshakes move it by 0, 2, 2, 1 and 1.
+H11's unregistered count is derived, not measured: the filler alone (26,700) plus the 184 clk_sys the 32 ID
+bytes take on the shipped design less T89's one per DMA byte.
 
 ### T85: media-command wait
 
@@ -540,10 +659,10 @@ A frame of odd length, or a relocked video clock, makes the MiSTer reprogram its
 loses sync for seconds.
 
 - **T91.** A reset request waits for the raster's last dot (`pc9821_reset_align`). It starts at most
-  17.72 ms later on the 24 kHz raster and 14.27 ms on the 31 kHz one. Bench: `tb_pc9821_reset_align`.
+  17.72 ms later on the 24 kHz raster and 14.27 ms on the 31 kHz one. Bench: `tb_pc9821_raster_hold`.
 - **T92.** The ITF toggles 0x09A8 bit 0 in a 256-edge burst at every POST. `pc9821_vpll_ctl` ignores a
   change until it has held for 1.5 ms (`STABLE`, 75,000 clocks of 50 MHz). That is 20.8 % more than the
-  burst's longest run, 1242.0 us at CPU Speed 0.5 MHz with Xe10 I/O timing. The raster itself switches at
+  burst's longest run, 1242.0 us at CPU Speed 0.5 MHz with CPU IO port timing Xe10. The raster itself switches at
   once, so the guest sees no change. Bench: `tb_pc9821_vpll_burst`.
 - **T93.** The raster keeps running while a reset is held and while a pack loads
   (`pc9821_raster_reseed`). The CPU starts at the first frame end after the pack lands, at most 17.72 ms
@@ -601,13 +720,62 @@ fixed delay can match only one. Figure draws (FIGD) and WRITE commands start at 
 `tb_pc9821_gdc2_grcg_off`, checks 5-6. Open questions:
 [`gdc-figure-start.md`](../../todo/video/gdc-figure-start.md).
 
+### T114: interlacer upper pool by 2048 words
+
+`pc9821_interlacer`'s `mem_up` (21,376 x 10) is built as 11 rows of two 2048 x 5 M10K (22 blocks) with an
+11:1 read mux, where 1024-word rows take 21 blocks and a 21:1 mux. The array and its ports are unchanged, so
+the picture is identical. Synthesis: 48 ALMs fewer (`mem_up`'s RAM block 104 -> 54 ALUTs), one more
+M10K.
+
+### T115: IDENTIFY constants in an M10K ROM
+
+`pc9821_ata` reads the IDENTIFY page's constant words from a 256 x 16 ROM at `pio_byte[8:1]`; the
+geometry and capacity words (1, 54-58, 60, 61) stay in logic. The ROM answers one clock after the word
+pointer moves. Through `pc9821_iobus`, the next data-lane sample comes at least 5 clocks after a move
+(`tb_pc9821_ata_ident_window`: REP INSW, INSB pairs and a restarted page, every word against
+`docs/probes/IDE.TXT`); a planted lag of 6 clocks fails it. ATA/ATAPI-6 PIO mode 4's cycle time is 120 ns,
+six 50 MHz clocks. Synthesis: 46 ALMs fewer, one more M10K.
+
+### T116: area review
+
+Each cut is proven by a `tools/formal/check_seq_equiv.py` PROOFS entry with planted errors, or by the
+micro-equivalence named. Synthesis on the base profile: `map_alms` 39,664 -> 39,432, registers 38,190 ->
+37,829, block memory unchanged. Module rows are ALUTs / registers.
+
+| Module | Cut | ALUTs / registers | Proof |
+|---|---|---|---|
+| `pc9821_gdc2` | WRITE job reads the parser's registers at load; CSRR/LPEN read live; `d_left` 14 bits | -35 / -112 | `gdc2_pend_live`, `gdc2_snd_live`, `gdc2_dleft14` |
+| `pc9821_crtc` | one cell index and incrementer for the text fetch | -20 / 0 | `crtc_cell_index` |
+| `pc9821_iobus` | MEMSW seeds in the M10K's initial content; hold lanes in pairs; constant 0x0534 strap | -58 / -59 | `iobus_msw_seed`, `iobus_hold_pairs`, `iobus_trims` |
+| `pc9821_kbd` | response as a sequence id, count and lock bits | -3 / -10 | `kbd_resp_id` |
+| `pc9821_mpu` | no `msg_buf[2]` | -3 / -8 | `mpu_msg_buf2` |
+| `pc9821_fdd_media` | header bytes land in `hdr_*`; track-pointer and status flags; one scan counter | -22 / -96 | `fdd_hdr_direct`, `fdd_tp0_flag`, `fdd_status_flags`, `fdd_scan_counter` |
+| `pc9821_block_share` | grant from the held `a_req_lba`; engine's `ext_mounted` tied high | -15 / -33 | `share_req_hold`, `share_ext_mounted` |
+| `pc9821_ata` | block size as a mask; 12-bit stride, PIO index in words | -21 / -5 | `ata_block_mask`, `ata_stride12` |
+| `pc9821_atapi` | BCD converters over 0-59 and 0-74 | -14 / -3 | `atapi_bcd_narrow` |
+| `pc9821_pegc_storebuf` | a registered aged flag per entry | -19 / +8 | `storebuf_aged` |
+| `sdram_sync_bridge` | `dout0` is the controller's word; no hold between responses | -64 / -32 | `bridge_dout0` |
+| `sdram` | power-up counter as a 15-bit LFSR | -20 / 0 (module alone) | `sdram_rst_lfsr` |
+| `pc9821_snd86_analog` | one rounding adder; one easing step for both gains | -57 / +5 | `snd86_round_share` (micro), `snd86_gain_rotate` |
+| `pc9821_pcm86` | threshold stored as written | -25 / 0 | `pcm86_thr` |
+| `pc9821_audio_volume` | accumulators sized from `PEAK` | -25 / -15 | `audio_volume_acc_width` |
+
+Contracts the cuts rest on, each with a simulation assertion: `pc9821_block_share` needs `a_req_lba` and
+`a_req_unit` held from request to done (`pc9821_hdd_image` holds them); `sdram_sync_bridge`'s `dout0` is
+defined only with `resp_valid0`, and every reader samples it only then. `pc9821_fdd_media`'s `hdr_*` are
+defined where `pc9821_fdc` reads them: a READ ID's `hdrv` and the ordered-read compare. A machine reset in the one clock of a 0x0531 write
+drops that MEMSW byte, where the M10K took it before (`iobus_msw_seed` excludes that clock).
+
+Two `pc9821_egc` cuts with recorded proofs, `egc_mask_step` and `egc_feed_lo`, are not in the tree: they wait
+until the cause of a Brah - Choushinden sprite-edge regression is known.
+
 ### T105: shared video line RAM
 
 With both converters built, the line doubler uses six banks of the 15 kHz interlacer's ring
 (`pc9821_video_out`, `POOL_EN`). The two never run together. This saves 6 M10K. After the user switches
 the analog setting, doubling starts up to 17.7 ms late, or the 15 kHz picture is black for up to about
 22.5 ms. The steady picture is identical (`tb_pc9821_video_pool`). See
-[`video-clock.md`](video-clock.md#the-15-khz-interlaced-output).
+[`video-clock.md`](video-clock.md#the-15-khz-output).
 
 ### T109: audio accumulators in DSP blocks
 
@@ -671,7 +839,9 @@ cones in [`timing.md`](timing.md#the-cones).
 
 Others:
 
-- **T4** (EGC operand buffers as simple dual-port memory) is impossible: they need two read ports.
+- **T4** (EGC operand buffers as simple dual-port memory): the plane-serial EGC's
+  `S_FEED -> S_STEP_LO -> S_STEP_HI` pipeline reads three consecutive ring slots across two cycles, so
+  `u_ebuf_e`/`u_ebuf_o` run as 32x32 simple dual-port M10Ks (-2 M10Ks, zero latency cost).
 - **T11** (drop the `identify_cylinders` clamp in `pc9821_ata`) costs nothing and saves at most 4 ALMs.
   Do it when the file is next touched.
 - **T38** (drop the unused HPS image slot 3) is obsolete: slot 3 carries the second hard disk.

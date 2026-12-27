@@ -7,7 +7,7 @@
 
 module tb_pc9821_dma_flush_coherency;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
 
   // ==== the CPU-side port interface (the iobus's, as tb_pc9821_fdc_2dd_bank drives it) ====
@@ -28,7 +28,6 @@ module tb_pc9821_dma_flush_coherency;
   reg         device_wr_wait = 1'b0;
 
   // ==== the strap inputs and system-port outputs (.* needs every name) ====
-  reg  [3:0]  bios_set = 4'd0;
   reg         gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -90,6 +89,11 @@ module tb_pc9821_dma_flush_coherency;
   wire        fdd_rpm;
   wire        fdd_ready, fdd_rdy, fdd_hdrv, fdd_err;
   wire  [7:0] fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
 
   // ==== the uPD71071's bus-master memory port, taken at its accept below ====
   wire [31:0] dma_mem_addr, dma_mem_din;
@@ -125,7 +129,7 @@ module tb_pc9821_dma_flush_coherency;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   // ==== DUT ====
@@ -370,6 +374,7 @@ module tb_pc9821_dma_flush_coherency;
   task automatic dmac_arm(input [1:0] ch, input [23:0] addr, input [15:0] count);
     begin
       port_wr(P_DMA_MASTER, 8'h00);
+      port_wr(16'h0011, 8'h40);   // the BIOS's DMA command, active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`)
       port_wr(P_DMA_CLRFF,  8'h00);
       port_wr(16'h0001 + {12'd0, ch, 2'b00}, addr[7:0]);
       port_wr(16'h0001 + {12'd0, ch, 2'b00}, addr[15:8]);

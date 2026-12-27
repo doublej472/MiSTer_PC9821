@@ -4,17 +4,17 @@
 // PLANT: 13'h0497: cfg_seed_dec = {1'b1, 5'd0}; => 13'h0498: cfg_seed_dec = {1'b1, 5'd0};
 // Equivalence: pc9821_cg configuration-image seed decode, range-and-offset against per-address priority.
 module m(input [12:0] rd_addr, input [12:0] wr_addr, input seed_en, input [19:0] written,
-         input model_xe, input [6:0] cfg_ram_mib_eff, input [7:0] ram_q, output mismatch);
+         input [6:0] cfg_ram_mib_eff, input [7:0] ram_q, output mismatch);
   localparam [12:0] CG_RECORD_ADDR = 13'h810;
   localparam [4:0] CFG_SEED_LEN = 5'd20;
   wire [7:0] cfg_mib8 = {1'b0, cfg_ram_mib_eff};
-  function automatic [7:0] cg_record_row(input [3:0] idx, input model_xe);
+  function automatic [7:0] cg_record_row(input [3:0] idx);
     begin
       case (idx)
         4'd0:  cg_record_row = 8'h04;
         4'd1:  cg_record_row = 8'hC1;
         4'd2:  cg_record_row = 8'h8C;
-        4'd3:  cg_record_row = model_xe ? 8'h80 : 8'h81;
+        4'd3:  cg_record_row = 8'h81;
         4'd4:  cg_record_row = 8'hCD;
         4'd5:  cg_record_row = 8'hFF;
         4'd6:  cg_record_row = 8'h00;
@@ -22,7 +22,7 @@ module m(input [12:0] rd_addr, input [12:0] wr_addr, input seed_en, input [19:0]
         4'd8:  cg_record_row = 8'hAA;   
         4'd9:  cg_record_row = 8'h55;   
         4'd11: cg_record_row = 8'h86;
-        4'd12: cg_record_row = model_xe ? 8'h82 : 8'h8A;
+        4'd12: cg_record_row = 8'h8A;
         4'd13: cg_record_row = 8'hFF;
         default: cg_record_row = 8'h00; 
       endcase
@@ -30,19 +30,11 @@ module m(input [12:0] rd_addr, input [12:0] wr_addr, input seed_en, input [19:0]
   endfunction
 
   
-  function automatic [7:0] cg_record_cksum(input model_xe);
-    reg [8:0] s;
-    integer i;
-    begin
-      s = 9'd0;
-      for (i = 1; i <= 9; i = i + 1) s = s + {1'b0, cg_record_row(i[3:0], model_xe)};
-      cg_record_cksum = 8'd0 - s[7:0];
-    end
-  endfunction
+  localparam [7:0] CG_RECORD_CKSUM = 8'h67;   // BANK4@0x4924, row 0xA
 
-  function automatic [7:0] cg_record_byte(input [3:0] idx, input model_xe);
-    cg_record_byte = (idx == 4'd10) ? cg_record_cksum(model_xe)
-                                    : cg_record_row(idx, model_xe);
+  function automatic [7:0] cg_record_byte(input [3:0] idx);
+    cg_record_byte = (idx == 4'd10) ? CG_RECORD_CKSUM
+                                    : cg_record_row(idx);
   endfunction
 
   
@@ -86,7 +78,7 @@ module m(input [12:0] rd_addr, input [12:0] wr_addr, input seed_en, input [19:0]
         
         default: begin
           rec_idx = idx[3:0] - 4'd6;
-          cfg_seed_byte = cg_record_byte(rec_idx, model_xe);
+          cfg_seed_byte = cg_record_byte(rec_idx);
         end
       endcase
     end

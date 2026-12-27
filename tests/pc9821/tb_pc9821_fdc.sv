@@ -2,13 +2,13 @@
 
 module tb_pc9821_fdc;
   // ==== WHAT THIS PROVES ====
-// The FDC model dispatches its command on the LOW FIVE BITS of the opcode byte, as the uPD765 and NP2kai both do (FDC_Ope[fdc.cmd & 0x1f]), so READ DATA with MF=1 (0x46) completes exactly like READ DATA with MF=0 (0x06) -- eight parameters, the running state, and an interrupt at the end -- and READ ID with MF=1 (0x4A) completes like 0x0A. An opcode the model does not implement still answers its one-byte 'invalid' result WITH NO INTERRUPT. Decoding the WHOLE opcode byte instead sent 0x46 to that invalid arm, raised no interrupt, and left the BIOS's FDC interrupt wait (BANK7 0x7D0A, polling DS:0x55E for a bit only the FDC ISR writes) spinning forever -- which is the reported Rusty freeze. This bench pins both halves, so a whole-byte decode fails it. It also pins the 0x04BE 1.44M/RPM register against NP2kai io/fdc.c:1205-1222: the write stores reg144 and, with bit 4 set, one RPM bit of the drive reg144[6:5] names, and the read answers rpm[reg144[6:5]] in bit 0 over 0xEE with bit 4 following the 0x00BE strap's bit 0 (the machine: 04BE=EE with 00BE=F4/F0, FE with 00BE=FB, docs/probes/FDMODE-XE10-FDMF0/FDMF1/FDMF3.TXT:8, where NP2kai answers | 0xFE); this bench runs at the reset strap, where that is 0xFE.
+// The FDC model dispatches its command on the LOW FIVE BITS of the opcode byte, as the uPD765 and NP2kai both do (FDC_Ope[fdc.cmd & 0x1f]), so READ DATA with MF=1 (0x46) completes exactly like READ DATA with MF=0 (0x06) -- eight parameters, the running state, and an interrupt at the end -- and READ ID with MF=1 (0x4A) completes like 0x0A. An opcode the model does not implement still answers its one-byte 'invalid' result WITH NO INTERRUPT. Decoding the WHOLE opcode byte instead sent 0x46 to that invalid arm, raised no interrupt, and left the BIOS's FDC interrupt wait (BANK7 0x7D0A, polling DS:0x55E for a bit only the FDC ISR writes) spinning forever -- which is the reported Rusty freeze. This bench pins both halves, so a whole-byte decode fails it. It also pins the 0x04BE 1.44M/RPM register against NP2kai io/fdc.c:1205-1222: the write stores reg144 and, with bit 4 set, one RPM bit of the drive reg144[6:5] names, and the read answers rpm[reg144[6:5]] in bit 0 over 0xEE with bit 4 following the 0x00BE strap's bit 0 (the machine: 04BE=EE with 00BE=F4/F0, FE with 00BE=FB, docs/probes/FDMODE-XE10-FDMF0.TXT:8, where NP2kai answers | 0xFE); this bench runs at the reset strap, where that is 0xFE.
 //
   // The FDC model dispatches its command on the LOW FIVE BITS of the opcode byte, as the uPD765 and NP2kai both do (FDC_Ope[fdc.cmd & 0x1f]), so READ DATA with MF=1 (0x46) completes exactly like READ DATA with MF=0 (0x06) -- eight parameters, the running state, and an interrupt at the end -- and READ ID with MF=1 (0x4A) completes like 0x0A. An opcode the model does not implement still answers its one-byte 'invalid' result WITH NO INTERRUPT. Decoding the WHOLE opcode byte instead sent 0x46 to that invalid arm, raised no interrupt, and left the BIOS's FDC interrupt wait (BANK7 0x7D0A, polling DS:0x55E for a bit only the FDC ISR writes) spinning forever -- which is the reported Rusty freeze. This bench pins both halves, so a whole-byte decode fails it. It also pins the 0x04BE 1.44M/RPM register against NP2kai io/fdc.c:1205-1222 (review iobus-tram F4): the write stores reg144 and, with bit 4 set, one RPM bit, and the read answers rpm[reg144[6:5]] over 0xEE with bit 4 the 0x00BE strap's bit 0 (FDMF0/FDMF1/FDMF3), 0xFE at the reset strap.
 
   // ==== DUT ====
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg cs = 0, wr = 0, rd = 0;
   reg [1:0] addr = 0;
@@ -17,7 +17,7 @@ module tb_pc9821_fdc;
   wire irq;
   wire       strap_2hd;
 
-  pc9821_fdc dut (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
 
       .win_2dd(1'b0), .strap_2hd(strap_2hd),

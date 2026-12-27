@@ -65,6 +65,7 @@ class BenchSpec:
     setup: str = ''               # one-time 32-bit setup before warmup
     pass_reset: str = ''          # reset at start of each 1x/2x call (cancels in 2N-N!)
     paged: bool = False           # enable CR0.PG=1 4 KB identity paging
+    real: bool = False            # CR0.PE=0 with the same flat 32-bit segments
     loop_lo: int = 0              # >0 => loop benchmark measuring (loop_hi - loop_lo) iters
     loop_hi: int = 0
     init_mem_kind: str = ''       # '', 'ptr_chase', 'fp_consts', 'doom'
@@ -283,6 +284,54 @@ BENCHMARKS: list[BenchSpec] = [
         ops_per_repeat=1, unroll=12, paged=True,
         setup='mov esi, 0x25000\nmov eax, 1',
         notes='Paged store->load forward 32->32 + ADD',
+    ),
+    # REP string loops. The i486 column is the PRM's per-element figure, which a real Am486DX4-class part
+    # repeats (7.03 and 5.03 clocks a byte at a count of 256).
+    BenchSpec(
+        'rep_cmpsb', 'mem', 'tp', 7.0, None,
+        ('mov ecx, 64', 'sub esi, 64', 'sub edi, 64', 'repe cmpsb'), ops_per_repeat=64, unroll=4,
+        setup='mov esi, 0x25040\nmov edi, 0x25140\ncld',
+        notes='REPE CMPSB, equal bytes, per byte',
+    ),
+    BenchSpec(
+        'rep_scasb', 'mem', 'tp', 5.0, None,
+        ('mov ecx, 64', 'sub edi, 64', 'repne scasb'), ops_per_repeat=64, unroll=4,
+        setup='mov al, 0xA5\nmov edi, 0x25140\ncld',
+        notes='REPNE SCASB, no match, per byte',
+    ),
+    BenchSpec(
+        'rep_insb', 'mem', 'tp', 8.0, None,
+        ('mov ecx, 64', 'sub edi, 64', 'rep insb'), ops_per_repeat=64, unroll=4,
+        setup='mov dx, 0x300\nmov edi, 0x25140\ncld',
+        notes='REP INSB from a port of the bench, per byte (its I/O wait included)',
+    ),
+    # Real mode: the i486 column is the Xe10's Am486DX4 (PC-9821 core docs/probes, K1LDS: 57.6 ns at 100 MHz).
+    BenchSpec(
+        'rm_les', 'mem', 'tp', 5.8, None,
+        ('les bx, [esi]',), ops_per_repeat=1, unroll=16, setup='mov esi, 0x25040', real=True,
+        notes='LES r16,m16:16 in real mode',
+    ),
+    BenchSpec(
+        'rm_les_use', 'mem', 'tp', 7.0, None,
+        ('les bx, [esi]', 'mov ax, [es:ebx]'), ops_per_repeat=1, unroll=16,
+        setup='mov esi, 0x25040\nxor ebx, ebx', real=True,
+        notes='LES r16,m16:16, then a load through it',
+    ),
+    BenchSpec(
+        'rm_bound', 'mem', 'tp', 9.8, None,
+        ('bound ax, [esi]',), ops_per_repeat=1, unroll=16,
+        setup='mov esi, 0x25040\nmov dword [esi], 0x7FFF8000\nxor eax, eax', real=True,
+        notes='BOUND r16,m16&16 in range, in real mode (the Xe10: 97.6 ns)',
+    ),
+    BenchSpec(
+        'rm_mov_es', 'mem', 'tp', 3.0, None,
+        ('mov es, ax',), ops_per_repeat=1, unroll=16, setup='xor eax, eax', real=True,
+        notes='MOV ES,AX in real mode',
+    ),
+    BenchSpec(
+        'in_al_dx', 'mem', 'tp', 8.0, None,
+        ('in al, dx',), ops_per_repeat=1, unroll=16, setup='mov dx, 0x300',
+        notes='IN AL,DX from the same port',
     ),
     BenchSpec(
         'mem_stlf_partial_16_32', 'mem', 'fwd', 3.0, 4.0,
@@ -801,7 +850,7 @@ def generate_asm(spec: BenchSpec) -> str:
     )
 
 
-def run_sim(sim_path: Path, raw_path: Path, cwd: Path, max_cycles: int = 400000) -> tuple[int | None, int | None, str]:
+def run_sim(sim_path: Path, raw_path: Path, cwd: Path, max_cycles: int = 400000, real: bool = False) -> tuple[int | None, int | None, str]:
     cmd = [
         str(sim_path),
         f'+raw_mem={raw_path}',
@@ -810,7 +859,7 @@ def run_sim(sim_path: Path, raw_path: Path, cwd: Path, max_cycles: int = 400000)
         '+cs_base=0', '+ds_base=0', '+ss_base=0', '+es_base=0', '+fs_base=0', '+gs_base=0',
         '+cs_flags=43488', '+ds_flags=10720', '+ss_flags=10720', '+es_flags=10720', '+fs_flags=10720', '+gs_flags=10720',
         '+eip=4096',
-        '+cr0=17',       # PE=1, ET=1 (EM=0, TS=0 -> native x87)
+        f'+cr0={16 if real else 17}',       # PE, ET=1 (EM=0, TS=0 -> native x87)
         '+init_esp=20000',
         f'+cycles={max_cycles}',
     ]
@@ -864,13 +913,13 @@ def run_one_bench(args: tuple[BenchSpec, str, str | None]) -> dict:
             spec.outer_k * spec.unroll * spec.ops_per_repeat
         )
 
-        x_cyc, x_uops, x_err = run_sim(Path(sim_path), raw_path, Path(sim_path).parents[1])
+        x_cyc, x_uops, x_err = run_sim(Path(sim_path), raw_path, Path(sim_path).parents[1], real=spec.real)
         if x_err:
             return {'name': spec.name, 'error': f'z486 {x_err}'}
 
         z_cyc_per_op = None
         if ref_sim:
-            z_cyc, _, z_err = run_sim(Path(ref_sim), raw_path, Path(ref_sim).parents[1])
+            z_cyc, _, z_err = run_sim(Path(ref_sim), raw_path, Path(ref_sim).parents[1], real=spec.real)
             if not z_err and z_cyc is not None:
                 z_cyc_per_op = round(z_cyc / ops, 2)
 

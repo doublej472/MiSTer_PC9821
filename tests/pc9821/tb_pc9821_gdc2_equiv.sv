@@ -1,13 +1,13 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The graphics GDC's area rewrite (the draw engine's unit count held as leng-1 in 16 bits, the cursor advance summed in one adder) is cycle-for-cycle identical to the pre-rewrite module (pc9821_gdc2_ref.sv, the module as of 3b134fe4, with the two changes the figure engine makes to what the WRITE slice shows mirrored into it: CSRW's third byte loads the mask with its dAD one-hot, and 0xA0 status bit 3 reads DRAWING; and the Xe10 GDCADDR/GDCWDAT/GDPIT WRITE-walk fixes mirrored too: the x step rotates the mask, the walk carries into the plane bits and on into EAD[18:16], the y step is the PITCH byte at 2.5 MHz and half of it under DGD, DC is 14 bits, and a WDAT re-arms for each further data word): over several hundred thousand clk_sys cycles of random well-formed and cut-short command streams on the 0xA0/0xA2 ports (SCROLL/TEXTW, SYNC, CSRW, CSRFORM, VECTW in all eight directions, MASK, every WRITE width and ROP, START/STOP, CSRR/LPEN read-back, and random command bytes except the figure engine's ZOOM/GCHRD/FIGD, which the pre-rewrite module never had) against a randomly-stalling GVRAM visit port, with a raster that wraps and snapshots, and one maximum-length draw (DC bytes FF FF: 16,384 units, the 14-bit DC's boundary, with DGD set), on streams that leave each WRITE job to finish before their next byte (the shipped module queues a byte written during a walk in its command FIFO, which the pre-rewrite module did not have; tb_pc9821_gdc2_write CHECK 8 pins that order), every output (io_dout, the scanout address and enables, the draw engine's visit port) matches on every cycle.
+// The graphics GDC's area rewrite (the draw engine's unit count held as leng-1 in 16 bits, the cursor advance summed in one adder) is cycle-for-cycle identical to the pre-rewrite module (pc9821_gdc2_ref.sv, the module as of 3b134fe4, with the two changes the figure engine makes to what the WRITE slice shows mirrored into it: CSRW's third byte loads the mask with its dAD one-hot, and 0xA0 status bit 3 reads DRAWING; and the Xe10 GDCADDR/GDCWDAT/GDPIT WRITE-walk fixes mirrored too: the x step rotates the mask, the walk carries into the plane bits and on into EAD[18:16], the y step is the PITCH byte and half of it under DGD, at either GDC clock, DC is 14 bits, and a WDAT re-arms for each further data word; and kit 14's WG, which only CSRW sets, and its RESET, which keeps EAD and MASK; and the Xe10's byte WDAT, which writes under the whole MASK and keeps it, painting bit 0 of the data word without WG; and the Xe10's RESET, whose C/R parameter byte loads the draw's pitch (SYNC's too)): over several hundred thousand clk_sys cycles of random well-formed and cut-short command streams on the 0xA0/0xA2 ports (SCROLL/TEXTW, SYNC, CSRW, CSRFORM, VECTW in all eight directions, MASK, every WRITE width and ROP, START/STOP, CSRR/LPEN read-back, and random command bytes except the figure engine's ZOOM/GCHRD/FIGD and RDAT, which the pre-rewrite module never had; RDAT is pinned by tb_pc9821_xe10_lnx_core) against a randomly-stalling GVRAM visit port, with a raster that wraps and snapshots, and one maximum-length draw (DC bytes FF FF: 16,384 units, the 14-bit DC's boundary, with DGD set), on streams that leave each WRITE job to finish before their next byte (the shipped module queues a byte written during a walk in its command FIFO, which the pre-rewrite module did not have; tb_pc9821_gdc2_write CHECK 8 pins that order), every output (io_dout, the scanout address and enables, the draw engine's visit port) matches on every cycle.
 
 // ==== DUT ====
 
 module tb_pc9821_gdc2_equiv;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
 
   reg        io_wr = 0, io_rd = 0;
@@ -16,6 +16,7 @@ module tb_pc9821_gdc2_equiv;
   reg        frame_end = 0, cfg_snap = 0, cfg_pending = 0;
   reg  [9:0] vline = 0;
   reg  [9:0] vtotal = 10'd440;
+  reg  [9:0] vtotal_next = 10'd440;
   reg  [5:0] m_vbp = 6'd25;
   reg        display_page = 0, pegc_256 = 0, stat_blank = 0, stat_vsync = 0, gdc_5m = 0;
   reg        egc_mem_gate = 0, grcg_cg_gate = 0, access_page = 0;
@@ -29,7 +30,7 @@ module tb_pc9821_gdc2_equiv;
   `OUTS(d)
   `OUTS(r)
 
-  pc9821_gdc2 dut (
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(50_000_000)) dut (
     .clk_sys(clk), .rst_n_sys(rst_n), .pixel_ce(pixel_ce),
     .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din), .io_dout(d_io_dout),
     .frame_end(frame_end), .cfg_snap(cfg_snap), .cfg_pending(cfg_pending), .vline(vline),
@@ -95,6 +96,7 @@ module tb_pc9821_gdc2_equiv;
         4'd14: begin
           k = r8(0);
           if ((k == 8'h46) || (k == 8'h68) || (k == 8'h6C)) k = k ^ 1;
+          if (((k & 8'hE4) == 8'hA0)) k = k ^ 8'h80;
           push(1, k[7:0]); push(0, r8(0));
         end
         default: begin push(0, r8(0)); end
@@ -129,6 +131,8 @@ module tb_pc9821_gdc2_equiv;
       if (h == 40) begin
         h = 0;
         vline <= (vline == vtotal - 1) ? 10'd0 : vline + 10'd1;
+        // pc9821_crtc loads its vertical total only at frame_end (crtc s_y_r).
+        if (vline == vtotal - 1) vtotal <= vtotal_next;
         if (vline == vtotal - 2) begin
           frame_end <= 1; cfg_snap <= cfg_pending;
         end
@@ -136,7 +140,7 @@ module tb_pc9821_gdc2_equiv;
     end
     if (cycles % 20000 == 0) begin
       cfg_pending <= rnd[0]; pegc_256 <= rnd[1]; display_page <= rnd[2]; gdc_5m <= rnd[3];
-      m_vbp <= 6'd20 + rnd[8:5]; vtotal <= 10'd400 + {1'b0, rnd[17:9]} % 10'd100;
+      m_vbp <= 6'd20 + rnd[8:5]; vtotal_next <= 10'd400 + {1'b0, rnd[17:9]} % 10'd100;
       stat_blank <= rnd[18]; stat_vsync <= rnd[19];
     end
     egc_mem_gate <= (rnd[13:11] == 0);

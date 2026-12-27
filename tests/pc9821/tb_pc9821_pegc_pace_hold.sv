@@ -1,13 +1,13 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_PEGC_PACE_HOLD: the PEGC packed-bank pacer never withdraws a request it has presented: with a packed read (and, separately, a packed store) held because the store buffer cannot take it, switching the OSD I/O timing option to Xe10 (and back and forth) keeps out_valid up until the request is accepted, which happens exactly once, so the store buffer's locked presentation (pc9821_pegc_storebuf pres_locked) always belongs to a request the CPU side is still offering - FAIL-FIRST, the option's change priced the held read at once, out_valid fell while the store buffer kept presenting the read, and the read was issued and answered twice.
+// TB_PC9821_PEGC_PACE_HOLD: the PEGC packed-bank pacer never withdraws a request it has presented: with a packed read (and, separately, a packed store) held because the store buffer cannot take it, switching the OSD CPU IO port timing option to Xe10 (and back and forth) keeps out_valid up until the request is accepted, which happens exactly once, so the store buffer's locked presentation (pc9821_pegc_storebuf pres_locked) always belongs to a request the CPU side is still offering - FAIL-FIRST, the option's change priced the held read at once, out_valid fell while the store buffer kept presenting the read, and the read was issued and answered twice.
 
 module tb_pc9821_pegc_pace_hold;
 
   // ==== DUT ====
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #5.5556 clk = ~clk;
   reg reset = 1;
   reg timing_xe10 = 0;
   reg in_valid = 0, in_write = 0, in_packed = 1;

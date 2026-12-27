@@ -769,6 +769,10 @@ nx_fdrun:
     mov     al, byte ptr [si+NXR_GPL]
     mov     byte ptr [fd_cmdb+7], al
     mov     byte ptr [fd_cmdb+8], 0xFF
+    .ifdef LGZ
+    mov     al, byte ptr [nx_dtl]       /* DTL, or STP for a SCAN (uPD765A data sheet) */
+    mov     byte ptr [fd_cmdb+8], al
+    .endif
     mov     cx, 9
 4:  mov     word ptr [nx_ncmd], cx
     mov     word ptr [nx_dcnt], 0xFFFF
@@ -977,6 +981,9 @@ nx_fl:      .byte 0
 nx_irr0:    .byte 0
 nx_low:     .byte 0
 nx_end:     .byte 0
+    .ifdef LGZ
+nx_dtl:     .byte 0xFF
+    .endif
     ENDVARS
 
 /* a far return first: the BIOS takes a return from a floppy IPL as "boot the next device"

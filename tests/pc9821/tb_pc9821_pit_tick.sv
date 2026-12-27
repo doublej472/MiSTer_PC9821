@@ -2,7 +2,7 @@
 
 // ==== WHAT THIS PROVES ====
 // TB_PC9821_PIT_TICK:
-// TB_PC9821_PIT_TICK: The 8253 arm of the I/O class table is DERIVED from the profile clock, so the ITF's POST self-test floor holds at every clock the tree can be built for: with the iobus parameterised at 25 MHz (build_profile.py CLK_SYS_MIN_HZ), 90 MHz (the base preset), 100 and 120 MHz (mediumoc, heavyoc) and 133 MHz (CLK_SYS_MAX_HZ), an 8253 WRITE outlasts one 2.4576 MHz PIT tick at each. The floor is asserted on the WRITE because that is the direction it exists for -- the ITF's self-test programs a count into the counter and reads it back, while the machine READS 8253 count registers at the default class (its PITD0/PITD1 rows in docs/probes/IO.TXT), so the read carries no floor at all. The bench asserts the property -- the delivered write, converted at SYS_CLOCK_HZ, covers one tick -- on every 8253 port, 0x0071/0x0073/0x0075/0x0077 and the 0x3FD9/0x3FDB/0x3FDD/0x3FDF aliases, and that the arm still fits the bus's 12-bit hold field.
+// TB_PC9821_PIT_TICK: The 8253 arm of the I/O class table is DERIVED from the profile clock, so the ITF's POST self-test floor holds at every clock the tree can be built for: with the iobus parameterised at 48 MHz (just above the Xe10 hold floor, pc9821_iobus SYS_CLOCK_MIN_HZ 47.06 MHz), 90 MHz (the base preset), 100 and 120 MHz (mediumoc, heavyoc) and 133 MHz (CLK_SYS_MAX_HZ), an 8253 WRITE outlasts one 2.4576 MHz PIT tick at each. The floor is asserted on the WRITE because that is the direction it exists for -- the ITF's self-test programs a count into the counter and reads it back, while the machine READS 8253 count registers at the default class (its PITD0/PITD1 rows in docs/probes/IO.TXT), so the read carries no floor at all. The bench asserts the property -- the delivered write, converted at SYS_CLOCK_HZ, covers one tick -- on every 8253 port, 0x0071/0x0073/0x0075/0x0077 and the 0x3FD9/0x3FDB/0x3FDD/0x3FDF aliases, and that the arm still fits the bus's 12-bit hold field.
 
 `default_nettype none
 
@@ -74,7 +74,6 @@ module tb_pit_tick_at #(parameter integer CLK_HZ = 90_000_000) (
 
   // ==== DUT ====
   reg device_rd_hold = 1'b0;
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -91,6 +90,11 @@ module tb_pit_tick_at #(parameter integer CLK_HZ = 90_000_000) (
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -202,10 +206,10 @@ module tb_pit_tick_at #(parameter integer CLK_HZ = 90_000_000) (
 endmodule
 
 module tb_pc9821_pit_tick;
-  // build_profile.py: CLK_SYS_MIN_HZ 25 MHz, the base preset's 90 MHz, mediumoc 100 MHz, heavyoc 120 MHz, CLK_SYS_MAX_HZ 133 MHz.
+  // pc9821_iobus SYS_CLOCK_MIN_HZ 47.06 MHz (48 MHz run), the base preset's 90 MHz, mediumoc 100 MHz, heavyoc 120 MHz, CLK_SYS_MAX_HZ 133 MHz.
   wire [4:0] done;
   wire [31:0] nerr [0:4];
-  tb_pit_tick_at #(.CLK_HZ(25_000_000))  at25  (.done(done[0]), .nerr(nerr[0]));
+  tb_pit_tick_at #(.CLK_HZ(48_000_000))  at48  (.done(done[0]), .nerr(nerr[0]));
   tb_pit_tick_at #(.CLK_HZ(90_000_000))  at90  (.done(done[1]), .nerr(nerr[1]));
   tb_pit_tick_at #(.CLK_HZ(100_000_000)) at100 (.done(done[2]), .nerr(nerr[2]));
   tb_pit_tick_at #(.CLK_HZ(120_000_000)) at120 (.done(done[3]), .nerr(nerr[3]));

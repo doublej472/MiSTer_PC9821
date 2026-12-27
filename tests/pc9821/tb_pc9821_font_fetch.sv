@@ -58,7 +58,7 @@ module tb_pc9821_font_fetch;
   wire  [7:0] tram_din, tram_dout;
   wire        tram_we;
 
-  wire  [4:0] cg_win_byte_sel;
+  wire  [5:0] cg_win_byte_sel;
   wire        cg_win_rd;
   wire  [7:0] cg_win_dout, cg_win_din;
   wire        cg_win_we;
@@ -99,7 +99,7 @@ module tb_pc9821_font_fetch;
 
   // ==== DUT ====
   reg        mode2_16color = 1'b0;
-  pc9821_memory_subsystem dut_mem (
+  pc9821_memory_subsystem #(.SYS_CLOCK_HZ(50_000_000)) dut_mem (
       .mode2_16color(mode2_16color),
       .scan_dot_ce(1'b0), .scan_dot_act(1'b1),
       .clk(clk_sys), .reset(reset),

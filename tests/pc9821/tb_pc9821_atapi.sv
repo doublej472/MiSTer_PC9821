@@ -2,7 +2,7 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_ATAPI: The CD-ROM answers as bank 1's ATAPI MASTER with the REAL pc9821_ata's one disk on bank 0, every expected value taken from NP2kai (cbus/ideio.c, cbus/atapicmd.c), from the Xe10's own IDE ROM or from the image the host model serves, never from the RTL: the IDE ROM's probe of bank 1's master (BANK3@0x0A0A) passes step by step - the pre-reset presence test (STATUS 0x00, the 0xEB/0x14 signature marking the unit ATAPI, ERROR 0x01), IDENTIFY DEVICE ending ERR+ABRT, the ready poll with its SRST-and-retry, and a PACKET INQUIRY whose byte 0 is 5 - so the ROM records a CD-ROM; device 0 on bank 1 reads the signature 0x01/0x01/0x14/0xEB with STATUS 0x00 after DEVICE RESET (ERROR 0x01, an interrupt) and 0x51/ERROR 0x01 after an SRST pulse, device 1 on bank 1 is an absent slave (0x0640, STATUS and drive/head read 0x0E and 0x0641 reads 0xFF as the Xe10 IDE640 row `IDE bank=01 dh=B0 r640=0E r641=FF FF r64E=0E r64C=0E`, FAIL-FIRST against the echoed drive/head byte and the ATA-3 STATUS 0x00, ALTERNATE STATUS reads 0x00, a command for it is not executed, and device 0 selected again reads drive/head 0xA0), and bank 0's master is the hard disk; IDENTIFY DEVICE aborts with the signature and IDENTIFY PACKET DEVICE returns word 0 = 0x8580 and the model "NEC CD-ROM DRIVE:98"; a PACKET command shows the CoD phase (0x644 = 0x01, DRQ, no interrupt), INQUIRY returns NP2kai's 36 bytes ("NEC     CD-ROM DRIVE:98 1.0 ", type 5, removable) in a data phase whose 0x644/0x648/0x64A say IO and the byte count, then completes with 0x50 and 0x644 = 0x03; TEST UNIT READY with no medium and the first one after a mount answer CHECK with NOT READY / 0x3A in REQUEST SENSE (0x28 once NEC mode is on via MODE SENSE page 0x0F), the next one GOOD; READ CAPACITY returns the sector count and 2048; READ(10) streams each 2048-byte sector of an ISO and of a PCD (from the raw sector's MODE1 user data) through the slot's block handshake in one data phase per sector whose byte count reads 2048 and which raises its own interrupt (one more at the completion, none under nIEN: NP2kai atapi_dataread / cmddone), and a read past the end answers ILLEGAL REQUEST / 0x21; READ TOC format 0 returns the descriptors (LBA, MSF and NEC BCD forms) of a one-track ISO and of a three-track PCD header, lead-out 0xAA; MODE SENSE page 0x2A returns NP2kai's page with medium type 0x03 for a data+audio disc; PLAY AUDIO MSF streams the audio sectors' {R,L} samples into the CD-DA port and READ SUB-CHANNEL reports playing/paused/completed with the current position, which wanders by NP2kai's rand() & 7 frames while paused or completed; and PATACD.SYS's unit probe (bank 0/1, master/slave, IDENTIFY PACKET with the 0xEC fallback, word 0 bits 15:14 = 10, INQUIRY type 5, polled with nIEN, NOP after the packet command) finds the CD at bank 1's master, skips the absent slave at either bank, whose drive/head reads 0x0E (docs/probes/XAUTO2-XE10-IDE640.TXT:4, :7), and finds nothing at the other three units; and the OSD's Eject CD-ROM (pc9821_mount_eject's size-0 event on slot 4, status[11] as the --cdrom top wires it) leaves no medium - TEST UNIT READY answers NOT READY / 0x3A every time and MODE SENSE reports medium type 0x70 - and a re-mount answers NOT READY / 0x28 once (NEC mode), then GOOD, and reads again; and a READ(10) whose block request waits while hps_io streams ANOTHER slot's words takes none of them; and a PLAY AUDIO MSF issued while the previous play's audio sector is still being fetched streams its own first sector whole and completes at its own end (NP2kai's synchronous playaudio: the superseded fetch's completion does not advance the new play); and with nIEN set a drive RELEASES INTRQ (ATA-3 Device Control: high impedance) so an unacknowledged CD request cannot hide the disk's next IRQ9 edge on the ORed line (MAME pc9801.cpp ideirq INPUT_MERGER_ANY_HIGH), while the request itself follows NP2kai's ideio.c - a completion under nIEN neither raises nor clears it and a status read under nIEN does not acknowledge it. 0x0433 reads 00 at bank 1 with nothing pending (the Xe10's `433=00`, not NP2kai ideio_i433's connected-device 0x02), and the CD's pending interrupt is its bit 1 at either bank selection until the status read (qemu-pc98 irq_levels); that bit 1 is ORed in by the bench's own copy of pc9821_system's 0x0433 glue (src/pc9821/core/pc9821_system.sv:840 `cd_irq && (device_io_addr == 16'h0433)`), not by the system decode itself. The MSF converter is pinned at its 4500-frame boundary: a mount of N sectors makes the converter's frame count N + 150 (atapicmd.c's 150-frame lead-in), so media of 4349/4350/4351 and 4424/4425/4426 sectors put the minute compare one frame below, exactly on and one frame above its edge and the seconds step's 74/75/76-frame tail there, and READ TOC MSF/BCD must answer 00:59:74, 01:00:00, 01:00:01, 01:00:74, 01:01:00 and 01:01:01; an ISO past 99 minutes answers NP2kai storemsf's FF:59:74 in the BCD form (449849 sectors 99:59:74, 449850 and 1048575 sectors FF:59:74) and its own 233:03:00 in the binary form at 1048575 sectors. The CD-DA player reads ahead: behind a host that takes 20 ms per slot-4 request (longer than the 13.3 ms one sector lasts) an 800 ms play reaches the real src/soc/cdda.v ring's output whole, every sample in order and equal to the disc with no silent sample inside it; READ SUB-CHANNEL reports NP2kai's dacurpos, the next sector its mixer loads - one past the sector being heard, exactly lba0 + ceil(k / 588) after k samples have reached the speakers (ideio.c playdevaudio increments dacurpos as it loads a sector, before mixing it) - and reports completed only once every sample has left the ring; PAUSE and STOP silence the output at once, a paused drive reports that same position plus NP2kai's rand() & 7, and RESUME continues from the start of the sector that was being heard with no gap. A sector finishing in the very cycle of a PAUSE is merged into the held position (one past it: READ SUB-CHANNEL answers 0x12 there, and 0x11 after RESUME) and one finishing in a STOP's cycle is discarded with the play (0x13 at position 0, NP2kai stop_daplay). Another disc mounted over a playing one stops the play at once as NP2kai's mixer does when the medium goes away (ideio.c playdevaudio: daflag 0x14): no sample of the old disc reaches the speakers after the mount, no sector of the new disc is fetched, READ SUB-CHANNEL answers 0x14 at NP2kai's position, and the TEST UNIT READY that reports the new disc stops the player (0x13, position 0). A core reset in the middle of a play stops it as NP2kai's ideio_reset does on every machine reset (cbus/cbuscore.c resetfn[]; devinit daflag 0x15): the speakers go silent at once, no audio sector is fetched, the disc stays mounted and READ SUB-CHANNEL answers 0x15 with no position. A play's first sector completing in the very cycle of a PAUSE, or of another disc's mount over the playing one, counts as loaded, as NP2kai's dacurpos counts a sector the moment its mixer reads it (ideio.c playdevaudio): READ SUB-CHANNEL then reports one past it - 0x12 at lba0 + 1 + rand() & 7 with the lowest report (within the jitter's 255-report period) exactly lba0 + 1, and 0x14 at exactly lba0 + 1 - never lba0. A PAUSED play survives an eject and a different disc as it does in NP2kai (ideio_notify touches only the media flags; atapi_cmd_pauseresume tests only daflag 0x12): READ SUB-CHANNEL still answers 0x12 at the same position after the remount, a RESUME before any TEST UNIT READY answers GOOD and 0x11 and streams the NEW disc's samples from the paused sector, and the TEST UNIT READY that reports the new disc then stops the player (0x13, position 0). With NO disc in the drive (an eject clears NP2kai's READY flag) a RESUME of that pause, or a PLAY, answers GOOD with NO SENSE (atapi_cmd_pauseresume / playaudio_sub cmddone) and the play stops with 0x14, not 0x13, as NP2kai's playdevaudio stops it when the device is not READY: READ SUB-CHANNEL answers CHECK with the sense untouched while no disc is in, no sample is streamed, and after a remount it answers 0x14 at exactly the paused dacurpos (or the PLAY's start) with no rand(), a further RESUME changes nothing, and the TEST UNIT READY that reports the disc stops the player (0x13, position 0). A single-track image of raw 2352-byte sectors with no PCD header - the ECMA-130 sync at its start and a size that is a whole number of sectors, NP2kai's openiso/issec2352 image - mounts as one data track of size / 2352 sectors: READ CAPACITY answers that count and 2048, READ TOC one data track (0x14) with the lead-out at it, and READ(10) returns each sector's user bytes 16 bytes in (sec2352_read), or 24 in for MODE2 form 1 (after the CD-ROM XA subheader); the expected bytes are the image's own user data by construction of the ECMA-130 layout; a file that starts with the sync but is not a whole number of 2352-byte sectors reads as an ISO (size / 2048 sectors). A disc change in the middle of a READ(10) fails it as NP2kai's synchronous read does once the old disc is ejected (atapicmd.c atapi_dataread: sxsi_read fails, `drv->asc = 0x21; senderror(drv);`): a change during a data phase lets the buffered sector of the old disc drain whole and then answers CHECK, ILLEGAL REQUEST / 0x21 with no sector of the new disc, and a change while a sector's fetch is at the host presents no data phase and answers the same. A PCD header declaring 255 tracks reads as NP2kai's 99 (diskimage/cd/cdd_cue.c trk[99]): READ TOC answers tracks 1..99 and the lead-out with data length 802, a start track of 100 answers the lead-out alone and 101 answers CHECK.
+// TB_PC9821_ATAPI: The CD-ROM answers as bank 1's ATAPI MASTER with the REAL pc9821_ata's one disk on bank 0, every expected value taken from NP2kai (cbus/ideio.c, cbus/atapicmd.c), from the Xe10's own IDE ROM or from the image the host model serves, never from the RTL: the IDE ROM's probe of bank 1's master (BANK3@0x0A0A) passes step by step - the pre-reset presence test (STATUS 0x00, the 0xEB/0x14 signature marking the unit ATAPI, ERROR 0x01), IDENTIFY DEVICE ending ERR+ABRT, the ready poll with its SRST-and-retry, and a PACKET INQUIRY whose byte 0 is 5 - so the ROM records a CD-ROM; device 0 on bank 1 reads the signature 0x01/0x01/0x14/0xEB with STATUS 0x00 after DEVICE RESET (ERROR 0x01, an interrupt) and 0x51/ERROR 0x01 after an SRST pulse, device 1 on bank 1 is an absent slave (0x0640, STATUS and drive/head read 0x0E and 0x0641 reads 0xFF as the Xe10 IDE640 row `IDE bank=01 dh=B0 r640=0E r641=FF FF r64E=0E r64C=0E`, FAIL-FIRST against the echoed drive/head byte and the ATA-3 STATUS 0x00, the other task-file registers read 0x0E and ALTERNATE STATUS and 0x074E 0x0F as the Xe10 IDETF row (docs/probes/KIT13-XE10-IDE6402.TXT:22), a command for it is not executed, and device 0 selected again reads drive/head 0xA0 and, with BSY and DRQ clear, 0x0641 0xFF as the row `IDE bank=01 dh=A0 r640=A0 r641=FF FF`, FAIL-FIRST against NP2kai's 0), and bank 0's master is the hard disk; IDENTIFY DEVICE aborts with the signature and IDENTIFY PACKET DEVICE returns word 0 = 0x8580 and the model "NEC CD-ROM DRIVE:98"; a PACKET command shows the CoD phase (0x644 = 0x01, DRQ, no interrupt), INQUIRY returns NP2kai's 36 bytes ("NEC     CD-ROM DRIVE:98 1.0 ", type 5, removable) in a data phase whose 0x644/0x648/0x64A say IO and the byte count, then completes with 0x50 and 0x644 = 0x03; TEST UNIT READY with no medium and the first one after a mount answer CHECK with NOT READY / 0x3A in REQUEST SENSE (0x28 once NEC mode is on via MODE SENSE page 0x0F), the next one GOOD; READ CAPACITY returns the sector count and 2048; READ(10) streams each 2048-byte sector of an ISO and of a PCD (from the raw sector's MODE1 user data) through the slot's block handshake in one data phase per sector whose byte count reads 2048 and which raises its own interrupt (one more at the completion, none under nIEN: NP2kai atapi_dataread / cmddone), and a read past the end answers ILLEGAL REQUEST / 0x21; READ TOC format 0 returns the descriptors (LBA, MSF and NEC BCD forms) of a one-track ISO and of a three-track PCD header, lead-out 0xAA; MODE SENSE page 0x2A returns NP2kai's page with medium type 0x03 for a data+audio disc; PLAY AUDIO MSF streams the audio sectors' {R,L} samples into the CD-DA port and READ SUB-CHANNEL reports playing/paused/completed with the current position, which wanders by NP2kai's rand() & 7 frames while paused or completed; and PATACD.SYS's unit probe (bank 0/1, master/slave, IDENTIFY PACKET with the 0xEC fallback, word 0 bits 15:14 = 10, INQUIRY type 5, polled with nIEN, NOP after the packet command) finds the CD at bank 1's master, skips the absent slave at either bank, whose drive/head reads 0x0E (docs/probes/XAUTO2-XE10-IDE640.TXT:4, :7), and finds nothing at the other three units; and the OSD's Eject CD-ROM (pc9821_mount_eject's size-0 event on slot 4, status[11] as the --cdrom top wires it) leaves no medium - TEST UNIT READY answers NOT READY / 0x3A every time and MODE SENSE reports medium type 0x70 - and a re-mount answers NOT READY / 0x28 once (NEC mode), then GOOD, and reads again; and a READ(10) whose block request waits while hps_io streams ANOTHER slot's words takes none of them; and a PLAY AUDIO MSF issued while the previous play's audio sector is still being fetched streams its own first sector whole and completes at its own end (NP2kai's synchronous playaudio: the superseded fetch's completion does not advance the new play); and with nIEN set a drive RELEASES INTRQ (ATA-3 Device Control: high impedance) so an unacknowledged CD request cannot hide the disk's next IRQ9 edge on the ORed line (MAME pc9801.cpp ideirq INPUT_MERGER_ANY_HIGH), while the request itself follows NP2kai's ideio.c - a completion under nIEN neither raises nor clears it and a status read under nIEN does not acknowledge it. 0x0433 reads 00 at bank 1 with nothing pending (the Xe10's `433=00`, not NP2kai ideio_i433's connected-device 0x02), and the CD's pending interrupt is its bit 1 at either bank selection until the status read (qemu-pc98 irq_levels); that bit 1 is ORed in by the bench's own copy of pc9821_system's 0x0433 glue (src/pc9821/core/pc9821_system.sv:851 `cd_irq && (device_io_addr == 16'h0433)`), not by the system decode itself. The MSF converter is pinned at its 4500-frame boundary: a mount of N sectors makes the converter's frame count N + 150 (atapicmd.c's 150-frame lead-in), so media of 4349/4350/4351 and 4424/4425/4426 sectors put the minute compare one frame below, exactly on and one frame above its edge and the seconds step's 74/75/76-frame tail there, and READ TOC MSF/BCD must answer 00:59:74, 01:00:00, 01:00:01, 01:00:74, 01:01:00 and 01:01:01; an ISO past 99 minutes answers NP2kai storemsf's FF:59:74 in the BCD form (449849 sectors 99:59:74, 449850 and 1048575 sectors FF:59:74) and its own 233:03:00 in the binary form at 1048575 sectors. The CD-DA player reads ahead: behind a host that takes 20 ms per slot-4 request (longer than the 13.3 ms one sector lasts) an 800 ms play reaches the real src/soc/cdda.v ring's output whole, every sample in order and equal to the disc with no silent sample inside it; READ SUB-CHANNEL reports NP2kai's dacurpos, the next sector its mixer loads - one past the sector being heard, exactly lba0 + ceil(k / 588) after k samples have reached the speakers (ideio.c playdevaudio increments dacurpos as it loads a sector, before mixing it) - and reports completed only once every sample has left the ring; PAUSE and STOP silence the output at once, a paused drive reports that same position plus NP2kai's rand() & 7, and RESUME continues from the start of the sector that was being heard with no gap. A sector finishing in the very cycle of a PAUSE is merged into the held position (one past it: READ SUB-CHANNEL answers 0x12 there, and 0x11 after RESUME) and one finishing in a STOP's cycle is discarded with the play (0x13 at position 0, NP2kai stop_daplay). Another disc mounted over a playing one stops the play at once as NP2kai's mixer does when the medium goes away (ideio.c playdevaudio: daflag 0x14): no sample of the old disc reaches the speakers after the mount, no sector of the new disc is fetched, READ SUB-CHANNEL answers 0x14 at NP2kai's position, and the TEST UNIT READY that reports the new disc stops the player (0x13, position 0). A core reset in the middle of a play stops it as NP2kai's ideio_reset does on every machine reset (cbus/cbuscore.c resetfn[]; devinit daflag 0x15): the speakers go silent at once, no audio sector is fetched, the disc stays mounted and READ SUB-CHANNEL answers 0x15 with no position. A play's first sector completing in the very cycle of a PAUSE, or of another disc's mount over the playing one, counts as loaded, as NP2kai's dacurpos counts a sector the moment its mixer reads it (ideio.c playdevaudio): READ SUB-CHANNEL then reports one past it - 0x12 at lba0 + 1 + rand() & 7 with the lowest report (within the jitter's 255-report period) exactly lba0 + 1, and 0x14 at exactly lba0 + 1 - never lba0. A PAUSED play survives an eject and a different disc as it does in NP2kai (ideio_notify touches only the media flags; atapi_cmd_pauseresume tests only daflag 0x12): READ SUB-CHANNEL still answers 0x12 at the same position after the remount, a RESUME before any TEST UNIT READY answers GOOD and 0x11 and streams the NEW disc's samples from the paused sector, and the TEST UNIT READY that reports the new disc then stops the player (0x13, position 0). With NO disc in the drive (an eject clears NP2kai's READY flag) a RESUME of that pause, or a PLAY, answers GOOD with NO SENSE (atapi_cmd_pauseresume / playaudio_sub cmddone) and the play stops with 0x14, not 0x13, as NP2kai's playdevaudio stops it when the device is not READY: READ SUB-CHANNEL answers CHECK with the sense untouched while no disc is in, no sample is streamed, and after a remount it answers 0x14 at exactly the paused dacurpos (or the PLAY's start) with no rand(), a further RESUME changes nothing, and the TEST UNIT READY that reports the disc stops the player (0x13, position 0). A single-track image of raw 2352-byte sectors with no PCD header - the ECMA-130 sync at its start and a size that is a whole number of sectors, NP2kai's openiso/issec2352 image - mounts as one data track of size / 2352 sectors: READ CAPACITY answers that count and 2048, READ TOC one data track (0x14) with the lead-out at it, and READ(10) returns each sector's user bytes 16 bytes in (sec2352_read), or 24 in for MODE2 form 1 (after the CD-ROM XA subheader); the expected bytes are the image's own user data by construction of the ECMA-130 layout; a file that starts with the sync but is not a whole number of 2352-byte sectors reads as an ISO (size / 2048 sectors). A disc change in the middle of a READ(10) fails it as NP2kai's synchronous read does once the old disc is ejected (atapicmd.c atapi_dataread: sxsi_read fails, `drv->asc = 0x21; senderror(drv);`): a change during a data phase lets the buffered sector of the old disc drain whole and then answers CHECK, ILLEGAL REQUEST / 0x21 with no sector of the new disc, and a change while a sector's fetch is at the host presents no data phase and answers the same. A PCD header declaring 255 tracks reads as NP2kai's 99 (diskimage/cd/cdd_cue.c trk[99]): READ TOC answers tracks 1..99 and the lead-out with data length 802, a start track of 100 answers the lead-out alone and 101 answers CHECK. EXECUTE DEVICE DIAGNOSTIC raises INTRQ with nIEN clear and none with nIEN set, and DEVICE RESET, SRST and the diagnostic leave drive/head 0x00 with the signature 01 01 14 EB and ERROR 01, as the Xe10's ATAPI drive does (docs/probes/KIT15-XE10-IDEDG2.TXT:36, :40, :44; FAIL-FIRST: no interrupt and drive/head A0).
 
 // ==== DUT ====
 
@@ -66,7 +66,7 @@ module tb_pc9821_atapi;
   reg  c23_quiet = 0;
   wire cdda_req4_mux   = use_real_cdda ? real_cdda_req4 : (cdda_req && !c23_quiet);
   reg  [7:0] c23_op = 8'h00;
-  wire c23_hit = (c23_op != 8'h00) && cd.exec_go && cd.cmd == 8'hA0 && cd.cdb[0] == c23_op;
+  wire c23_hit = (c23_op != 8'h00) && cd.exec_go && cd.cmd_is_pkt && cd.cdb[0] == c23_op;
   wire cdda_played_mux = use_real_cdda ? real_cdda_played : ((pm_played && !c23_quiet) || c23_hit);
   /* verilator lint_off PINMISSING */
   cdda #(24576000) real_cdda (
@@ -93,7 +93,7 @@ module tb_pc9821_atapi;
   wire        log_we;
   integer subq_k = 0;
 `ifndef NO_CD
-  always @(posedge clk) if (cd.exec_go && cd.cmd == 8'hA0 && cd.cdb[0] == 8'h42) subq_k <= c13_k;
+  always @(posedge clk) if (cd.exec_go && cd.cmd_is_pkt && cd.cdb[0] == 8'h42) subq_k <= c13_k;
 `endif
   // dacurpos is the next sector NP2kai's mixer loads (ideio.c playdevaudio): after k samples lba0 + ceil(k / 588).
   function automatic integer np2_pos_lo(input integer lba0, input integer k);
@@ -119,7 +119,7 @@ module tb_pc9821_atapi;
   /* verilator lint_on PINCONNECTEMPTY */
 
 `ifndef NO_CD
-  pc9821_atapi #(.AUDIO_EN(1'b1), .LOG_EN(1'b1), .LOG_CLK_HZ(100_000)) cd (
+  pc9821_atapi #(.AUDIO_EN(1'b1), .LOG_EN(1'b1), .SYS_CLOCK_HZ(100_000)) /* time-scaled instance */ cd (
       .clk(clk), .rst_n(rst_n),
       .io_rd(io_rd), .io_wr(io_wr), .io_addr(io_addr), .io_din(io_din), .io_dout(cd_dout),
       .io_own(cd_own), .irq(cd_irq),
@@ -259,7 +259,7 @@ module tb_pc9821_atapi;
   end
   bit c26_pause_hit = 0, c26_mount_hit = 0;
   always @(posedge clk) begin
-    if (cd.e_done && cd.e_kind == 2'd2 && cd.exec_go && cd.cmd == 8'hA0 && cd.cdb[0] == 8'h4B)
+    if (cd.e_done && cd.e_kind == 2'd2 && cd.exec_go && cd.cmd_is_pkt && cd.cdb[0] == 8'h4B)
       c26_pause_hit = 1;
     if (cd.e_done && cd.e_kind == 2'd2 && cd.mount_edge) c26_mount_hit = 1;
   end
@@ -294,7 +294,7 @@ module tb_pc9821_atapi;
         #1;
         while (host_hold && !(hold_op != 8'h00 && io_wr && io_addr == 16'h0641 &&
                               cd.st == 3'd1 /* S_PKT */ && cd.pkt_words == 3'd5 &&
-                              cd.cmd == 8'hA0 && cd.cdb[0] == hold_op) && n < 20000000) begin
+                              cd.cmd_is_pkt && cd.cdb[0] == hold_op) && n < 20000000) begin
           @(negedge clk); #1; n++;
         end
         if (n >= 20000000) $fatal(1, "TB_PC9821_ATAPI: FAIL - C26: the held fetch's event never came");
@@ -642,6 +642,14 @@ module tb_pc9821_atapi;
     // ==== C1: the signature on bank 1's master; DEV 1 is an absent slave; the disk on bank 0 ====
     wr(16'h064E, 8'h08); rd(16'h064E, b);
     sel_cd;
+    // SRST negates a pending INTRQ (MAME atahle.cpp:863-868 `set_irq(CLEAR_LINE)`).
+    wr(16'h064E, 8'h08);
+    repeat (200) @(negedge clk);
+    if (!cd_irq) begin errors++; $display("FAIL: C1 DEVICE RESET left no interrupt for the SRST check"); end
+    wr(16'h074C, 8'h04); repeat (4) @(negedge clk);
+    if (cd_irq) begin errors++; $display("FAIL: C1 SRST left the CD's interrupt pending"); end
+    wr(16'h074C, 8'h00); wr(16'h064E, 8'h08);
+    repeat (200) @(negedge clk);
     expect8(16'h064E, 8'h00, "C1 STATUS after DEVICE RESET");
     expect8(16'h0644, 8'h01, "C1 sector count");
     expect8(16'h0646, 8'h01, "C1 sector number");
@@ -655,11 +663,29 @@ module tb_pc9821_atapi;
     expect8(16'h0641, 8'hFF, "C1 bank 1 device 1 is absent: 0x0641 0xFF again");
     expect8(16'h064E, 8'h0E, "C1 bank 1 device 1 is absent: STATUS 0x0E");
     expect8(16'h064C, 8'h0E, "C1 bank 1 device 1 is absent: drive/head 0x0E");
-    expect8(16'h074C, 8'h00, "C1 bank 1 device 1 is absent: ALTERNATE STATUS 0x00");
+    // docs/probes/KIT13-XE10-IDE6402.TXT:22 `IDETF bank=01 dh=B0 tf=0E 0E 0E 0E 0E 0E 0E a74C=0F a74E=0F`.
+    expect8(16'h0642, 8'h0E, "C1 bank 1 device 1 is absent: 0x0642 0x0E");
+    expect8(16'h0644, 8'h0E, "C1 bank 1 device 1 is absent: 0x0644 0x0E");
+    expect8(16'h0646, 8'h0E, "C1 bank 1 device 1 is absent: 0x0646 0x0E");
+    expect8(16'h0648, 8'h0E, "C1 bank 1 device 1 is absent: 0x0648 0x0E");
+    expect8(16'h064A, 8'h0E, "C1 bank 1 device 1 is absent: 0x064A 0x0E");
+    expect8(16'h074C, 8'h0F, "C1 bank 1 device 1 is absent: ALTERNATE STATUS 0x0F");
+    expect8(16'h074E, 8'h0F, "C1 bank 1 device 1 is absent: 0x074E 0x0F");
     wr(16'h064E, 8'hA1);
-    expect8(16'h074C, 8'h00, "C1 a command for the absent slave is not executed");
     wr(16'h064C, 8'hA0);
+    expect8(16'h074C, 8'h00, "C1 a command for the absent slave is not executed");
     expect8(16'h064C, 8'hA0, "C1 device 0 selected again: drive/head 0xA0");
+    // docs/probes/KIT13-XE10-IDE6402.TXT:23 `IDETF bank=01 dh=A0 tf=00 03 5A 02 00 A0 50 a74C=50 a74E=02`, after
+    // 0x0644 <- 3C (tools/hwprobe/ide640/ide640.s:209 `mov     al, 0x3C`): 0x0644 keeps its read value and 0x074E reads 02.
+    begin : c1_ir
+      reg [7:0] ir0;
+      rd(16'h0644, ir0);
+      wr(16'h0644, 8'h3C);
+      expect8(16'h0644, ir0, "C1 bank 1 device 0: a 0x0644 write leaves the interrupt reason");
+    end
+    expect8(16'h074E, 8'h02, "C1 bank 1 device 0: 0x074E 0x02");
+    expect8(16'h0641, 8'hFF, "C1 bank 1 device 0, BSY and DRQ clear: 0x0641 0xFF");
+    expect8(16'h0641, 8'hFF, "C1 bank 1 device 0, BSY and DRQ clear: 0x0641 0xFF again");
     wr(16'h0432, 8'h00); wr(16'h064C, 8'hA0);
     expect8(16'h064E, 8'h50, "C1 bank 0's master is the hard disk");
     expect8(16'h0648, 8'h00, "C1 the disk's cylinder low");
@@ -688,6 +714,39 @@ module tb_pc9821_atapi;
     expect8(16'h0642, 8'h01, "C2 ERROR after SRST");
     expect8(16'h0648, 8'h14, "C2 signature low after SRST");
     expect8(16'h064A, 8'hEB, "C2 signature high after SRST");
+
+    // ==== C2b: EXECUTE DEVICE DIAGNOSTIC; drive/head after a reset (Xe10 kit 15 IDEDG2) ====
+    // docs/probes/KIT15-XE10-IDEDG2.TXT:45 `sig=EB14 dh=00 st=00` (SRST), :36 `ph=R pre=01.01.01.14.EB.00.00`
+    // (DEVICE RESET, no 0x064C write between): drive/head reads 00. :36 `p1=02 err=01 sc=01 sn=01 sig=EB14 dh=00 st=00`
+    // with nIEN 0 (mode M) and :40 `p1=00` with nIEN 1 (mode S): the diagnostic interrupts with nIEN clear.
+    sel_cd;
+    wr(16'h074C, 8'h04); wr(16'h074C, 8'h00);
+    expect8(16'h064C, 8'h00, "C2b drive/head after SRST");
+    sel_cd;
+    wr(16'h064E, 8'h08);
+    repeat (200) @(negedge clk);
+    expect8(16'h064C, 8'h00, "C2b drive/head after DEVICE RESET");
+    expect8(16'h064E, 8'h00, "C2b STATUS after DEVICE RESET");
+    sel_cd;
+    wr(16'h064E, 8'h90);
+    repeat (200) @(negedge clk);
+    if (!cd_irq) fail("C2b EXECUTE DEVICE DIAGNOSTIC with nIEN clear raised no interrupt (IDEDG2 DG_1A0MR p1=02)");
+    expect8(16'h0642, 8'h01, "C2b ERROR after the diagnostic");
+    expect8(16'h0644, 8'h01, "C2b sector count after the diagnostic");
+    expect8(16'h0646, 8'h01, "C2b sector number after the diagnostic");
+    expect8(16'h0648, 8'h14, "C2b signature low after the diagnostic");
+    expect8(16'h064A, 8'hEB, "C2b signature high after the diagnostic");
+    expect8(16'h064C, 8'h00, "C2b drive/head after the diagnostic");
+    expect8(16'h064E, 8'h00, "C2b STATUS after the diagnostic");
+    if (cd_irq) fail("C2b the STATUS read did not lower the diagnostic's interrupt");
+    sel_cd;
+    wr(16'h074C, 8'h02);
+    wr(16'h064E, 8'h90);
+    repeat (200) @(negedge clk);
+    wr(16'h074C, 8'h00);
+    if (cd_irq) fail("C2b EXECUTE DEVICE DIAGNOSTIC with nIEN set left an interrupt (IDEDG2 DG_1A0SR p1=00)");
+    expect8(16'h064E, 8'h00, "C2b STATUS after the diagnostic under nIEN");
+    sel_cd;
 
     // ==== C3: IDENTIFY DEVICE aborts; IDENTIFY PACKET DEVICE ====
     wr(16'h0648, 8'h00); wr(16'h064A, 8'h00);

@@ -1,0 +1,58 @@
+KIT 15 on the PC-9821Xe10: the owner's photographs of the attended screen tests
+==============================================================================
+
+13 photographs (Nikon, 8256x5504), taken 2026-12-19 20:45-20:47 in this order. The files are
+not in the repository; the archive copy is captures/xe10/xe10-kit15/photos/. The
+logs are KIT15-XE10-ATT-KAC.TXT, KIT15-XE10-ATT-GSCR.TXT and KIT15-XE10-ATT-GBLANK.TXT (keys
+59 = Y, 4E = N). The probe is tools/hwprobe/xe10t/sec_k15t.inc. RUNKAC and RUNGSCR ran twice
+(KIT15-XE10-ATT-ATTLOG.TXT); the TXT files hold the second runs, which these photographs show.
+The owner reports that the GSCR questions were unclear, so the GSCR keys are not evidence; the
+GSCR result below comes from the pictures alone.
+
+Graphics frame of GSCR and GBLANK: plane B line L holds the byte L mod 7 + 1 (blue vertical
+stripes), plane R a one-dot bar at x = L mod 64 (red diagonals, one every 64 lines).
+
+file          test    state   what the photograph shows
+------------  ------  ------  ---------------------------------------------------------------
+DSC_7993.JPG  KAC     PLAIN   Text rows 18-23: ANK 20-7E and A1-DF, the simple-graphics codes
+                              80-9F and E0-FF, kanji JIS 3441 3B7A 2422 2522 and the JIS
+                              codes 2921-2925, all in the
+                              normal 8x16 font. Readable. Key Y.
+DSC_7994.JPG  KAC     F06     After 0x68 <- 06 the whole text screen changes font: every ANK
+                              cell is an 8x8 glyph with each line doubled; every kanji and
+                              JIS cell shows the upper half (rows 0-7) of its 16x16 glyph, each
+                              line doubled (3441 shows its top strokes and the top of its box,
+                              3B7A its roof and one bar, 2921 only its upper bar). The simple-graphics
+                              codes keep their shapes. Key Y.
+DSC_7995.JPG  KAC     F0B     After 0x68 <- 07 then 0B (KAC set) the text is as in PLAIN: kanji
+                              still kanji, no cell drawn as two ANK halves. Key Y.
+DSC_7996.JPG  GSCR    S0      The BIOS's 400 lines: stripes over the whole screen, the red bar
+                              in one continuous diagonal every 64 lines.
+DSC_7997.JPG  GSCR    S1      Four 50-line partitions, start words 0 4000 8000 12000 (lines 0,
+                              100, 200, 300). The bar breaks every 50 lines. Its phase against
+                              S0, by 50-line band from the top (from the photograph, +-2
+                              lines): 0, 50, 27, 13, 55, 41, 19, 4. Partitions 1 then 2 then 1
+                              then 2 ... give 0, 50, 28, 14, 56, 42, 20, 6; a 1-2-3-4 walk would
+                              give 0, 50, 36, 22. The screen shows partitions 1 and 2 in turn to
+                              the bottom; partitions 3 and 4 never show.
+DSC_7998.JPG  GSCR    S2      Four 100-line partitions: lines 0-199 as S0 (partitions 1 and 2
+                              continue each other), lines 200-399 with the bar's phase moved by
+                              56 (partition 1 again, from line 0), not 0 (partition 3).
+DSC_7999.JPG  GSCR    S3      SCROLL with 8 bytes (partitions 1 and 2, 50 lines each): the same
+                              picture as S1, band for band.
+DSC_8000.JPG  GSCR    S4      Every length 0: the same picture as S0 (partition 1 fills the
+                              screen).
+DSC_8001.JPG  GBLANK  S0      The pattern on the whole graphics screen. Key Y.
+DSC_8002.JPG  GBLANK  R00     After RESET 00 and the eight SYNC bytes, no START: no graphics at
+                              all, the text alone. Key Y (blank).
+DSC_8003.JPG  GBLANK  S00     After START: the pattern back, the same size and place as S0.
+                              Key Y.
+DSC_8004.JPG  GBLANK  R09     After RESET 09 and the same SYNC bytes, no START: graphics shown,
+                              not blank (key N), but changed: the stripes end about 82 % of the
+                              way across (the right sixth is black), the picture starts about
+                              two lines higher with only a row of single dots on top, and the
+                              red bar shows as scattered dots, not diagonals. The text and the
+                              function-key bar look pale green in this photograph only.
+DSC_8005.JPG  GBLANK  S09     After START: the same narrow picture as R09. Key Y.
+
+The KAC and GBLANK keys agree with the photographs.

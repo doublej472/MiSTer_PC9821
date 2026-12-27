@@ -131,7 +131,7 @@ ROM treats bit 5 as the hard-disk switch (`BANK3@0x2F5`); if it is clear, the RO
 |---|---|---|---|
 | Floppy disk mode (フロッピィディスクモード) * | 0 640K, 1 auto (640K), **2 1M**, 3 auto (1M) | 1:0 | OSD **Floppy mode** |
 | Floppy motor control (フロッピィモータ制御) | 0 off, **1 on** | 3, inverted in the port | no effect: no motor |
-| DMA clock (ＤＭＡクロック) | 0 fast, **1 compatible** | 4 | no effect: port 0xF4 is read-only |
+| DMA clock (ＤＭＡクロック) | 0 fast, **1 compatible** | 4 | no effect: port 0xF4 bit 0 reads back the last write (`KIT15-XE10-DMAMS2.TXT:30`), the transfer rate is not modelled |
 | CPU mode (ＣＰＵモード) | **0 High**, 2 Low | record row 0x14 bits 7/2; 0x8E1E bit 4; 0x8F1E bit 2 | no effect: 0x063F is latched only; use the OSD's CPU Speed |
 
 **Floppy disk mode.** Port 0x00BE bits 3:2 read the two bits back, so the choice survives power-on and
@@ -167,7 +167,7 @@ These have no title and are never drawn. Their setters refuse or keep the stored
 | record row 0x13 bits 6, 7 | SETUP writes chip register 0x41 bits 1/2 through 0xAC6C/0xAC6E; the core does not decode them |
 | 0x841E bits 0, 1, 6 | bit 1 is the sound BIOS detach; bit 6 is fixed at 1 |
 | 0x851E bits 0, 2, 6 | - |
-| 0x861E bits 2, 5, 6 | bit 5 is the mouse interface mode (`BANK4@0x4AA4`, port 0x7FDB bit 6), which the core ignores; bit 6 is fixed at 1 |
+| 0x861E bits 2, 5, 6 | bit 5 is the mouse interface mode (`BANK4@0x4AA4`, port 0x7FDB bit 6), which the core ignores; 0x7FDB reads FF in every mode word (`KIT15-XE10-DMAMS2.TXT:32`); bit 6 is fixed at 1 |
 | record row 5 bits 3:0; 0x8B1E bits 5:2 | 16 values |
 | record row 4 bits 2/4 with 0x8F1E bits 6/1; row 6 bit 2; row 0 bit 2; code 0x3056 row 0 bit 5 | 2 values each |
 

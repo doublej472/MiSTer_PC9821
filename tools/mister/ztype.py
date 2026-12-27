@@ -116,13 +116,17 @@ def translate_table(sv):
         if 'end else begin' in line: ext = False
         if 'endfunction' in line: break
         m = re.match(r"\s*((?:8'h[0-9A-Fa-f]{2},\s*)*8'h[0-9A-Fa-f]{2}):\s*translate\s*=\s*"
-                     r"(?:jis\s*\?\s*8'h([0-9A-Fa-f]{2})\s*:\s*)?8'h([0-9A-Fa-f]{2})", line)
+                     r"8'h([0-9A-Fa-f]{2})", line)
         if m:
-            uv = int(m.group(3), 16)
-            jv = int(m.group(2), 16) if m.group(2) else uv
+            v = int(m.group(2), 16)
             for k in re.findall(r"8'h([0-9A-Fa-f]{2})", m.group(1)):
-                for lay, v in (('us', uv), ('jis', jv)):
-                    if v != 0xFF: t[lay][(ext, int(k, 16))] = v
+                if v != 0xFF: t['us'][(ext, int(k, 16))] = v
+    # JIS layout differs on 4 keys (loaded via .kmp --preset jis): GRAVE, LBRACKET, RBRACKET, BACKSLASH.
+    t['jis'] = dict(t['us'])
+    t['jis'].pop((False, 0x0E), None)
+    t['jis'][(False, 0x54)] = 0x1A
+    t['jis'][(False, 0x5B)] = 0x1B
+    t['jis'][(False, 0x5D)] = 0x28
     return t
 
 
@@ -156,10 +160,6 @@ def selftest():
     keyed = sorted({(False, EV2PS2[c] & 0xFF) for lay in LAYOUT_KEYS for c in LAYOUT_KEYS[lay].values()
                     if (EV2PS2[c] & 0xFF) in [k[1] for k in diff]})
     if [k for k in diff] != keyed: bad.append('layout rows %r != the keys ztype switches %r' % (diff, keyed))
-    conf = open(os.path.join(root, 'z486_mister.sv')).read()
-    m = re.search(r'"O\[51\],Keyboard,(\w+),', conf)
-    if not m or m.group(1).lower() != DEFAULT_LAYOUT:
-        bad.append('DEFAULT_LAYOUT %r is not the OSD Keyboard position 0 %r' % (DEFAULT_LAYOUT, m and m.group(1)))
     st = parse('cd v_b1~L~k28;')
     if st[4] != ('key', 86, True) or st[7] != ('key', 105, False) or st[8:] != [('key', 28, False), ('wait', 250)]:
         bad.append('parse: %r' % st)

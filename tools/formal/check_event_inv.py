@@ -60,7 +60,8 @@ FDC_PROPS = r"""
   wire       g_fin_rd  = cs && (st == ST_RESULT) && rd && (addr == A_DATA) &&
                          (res_idx + 3'd1 >= res_len);
   wire [3:0] g_ev      = {2'b00, chg_ev | rdy_ai};
-  wire [3:0] g_done    = int_done ? (4'd1 << drv) : 4'd0;
+  wire [3:0] g_done    = int_done ? (4'd1 << mv_drv) : 4'd0;
+  wire [3:0] g_new     = g_ev | g_done;
   wire       g_ctl_rst = cs && wr && (addr == A_DOR) &&
                          (|((ctrlreg ^ din) & 8'h10) || (|((ctrlreg ^ din) & 8'h80) && din[7]));
   wire       reset_w   = reset;
@@ -68,31 +69,33 @@ FDC_PROPS = r"""
   reg  [3:0] g_newer;
   reg        g_v;
   reg  [3:0] q_pend, q_ok, q_raise;
-  reg        q_intq, q_def, q_rdy, q_acc, q_rst;
+  reg        q_intq, q_def, q_rdy, q_done, q_done_def, q_acc, q_rst;
   integer gk;
   always @(posedge clk) begin
     g_v <= !reset;
     for (gk = 0; gk < 4; gk = gk + 1) begin
       if (reset) g_newer[gk] <= 1'b0;
-      else if (g_sis_acc && (pend_drv == gk[1:0])) g_newer[gk] <= g_ev[gk];
-      else g_newer[gk] <= g_newer[gk] | g_ev[gk];
-      q_ok[gk] <= g_fin_rd && res_pop && (res_drv == gk[1:0]) && !g_newer[gk] && !g_ev[gk];
+      else if (g_sis_acc && (pend_drv == gk[1:0])) g_newer[gk] <= g_new[gk];
+      else g_newer[gk] <= g_newer[gk] | g_new[gk];
+      q_ok[gk] <= g_fin_rd && res_pop && (res_drv == gk[1:0]) && !g_newer[gk] && !g_new[gk];
     end
-    q_pend  <= pend;
-    q_raise <= g_ev | g_done;
-    q_intq  <= int_q;
-    q_def   <= int_def;
-    q_rdy   <= int_rdy;
-    q_acc   <= int_acc;
-    q_rst   <= int_rst;
+    q_pend     <= pend;
+    q_raise    <= g_ev | g_done;
+    q_intq     <= int_q;
+    q_def      <= int_def;
+    q_rdy      <= int_rdy;
+    q_done     <= int_done;
+    q_done_def <= done_def;
+    q_acc      <= int_acc;
+    q_rst      <= int_rst;
   end
   wire a_e1 = ((q_raise & ~pend) == 4'd0);
   wire a_e2 = ((q_pend & ~pend & ~q_ok) == 4'd0);
   wire a_e3 = !(q_intq && !int_q) || q_acc || q_rst;
-  wire a_e4 = !q_rdy || int_q || int_def;
+  wire a_e4 = !(q_rdy || q_done) || int_q || int_def;
   wire a_e5 = !(q_def && !int_def) || int_q || q_rst;
+  wire a_e6 = !q_done_def || int_def;
   wire a_s1 = !((st == ST_RESULT) && res_pop) || (res_renewed == g_newer[res_drv]);
-  wire a_s2 = (g_newer[3:2] == 2'b00);
   wire a_s3 = (x_st == X_IDLE) || (st == ST_IDLE);
   wire a_s4 = !((st == ST_EXEC) && exec_res && res_pop);
   always @* begin
@@ -103,15 +106,16 @@ FDC_PROPS = r"""
       assert (a_e2);
       // E3: the INT flag falls only by a data-port access or a controller reset.
       assert (a_e3);
-      // E4: a ready event is presented or deferred the next cycle (set-wins over the reset).
+      // E4: every ready or completion event is presented or deferred the next cycle (set-wins over the reset).
       assert (a_e4);
-      // E5: a deferred ready interrupt falls only when it is presented or the controller resets.
+      // E5: a deferred interrupt falls only when it is presented or the controller resets.
       assert (a_e5);
+      // E6: a head-move completion during an active command/result defers so later result reads cannot drop IRQ.
+      assert (a_e6);
     end
     if (!reset) begin
       // Strengthening: a SIS result phase holds whether its drive was renewed.
       assert (a_s1);
-      assert (a_s2);
       assert (a_s3);
       assert (a_s4);
     end
@@ -120,7 +124,8 @@ FDC_PROPS = r"""
 
 FDC_PLANTS = [
     # an event in the SIS accept cycle is not carried into the result phase.
-    (FDC, "res_renewed <= !pend_drv[1] && fdd_ev[pend_drv[0]];", "res_renewed <= 1'b0;"),
+    (FDC, "res_renewed <= (!pend_drv[1] && fdd_ev[pend_drv[0]]) || (cb_tail_end && (mv_drv == pend_drv));",
+     "res_renewed <= 1'b0;"),
     # an event during the result phase no longer renews the status
     (FDC, "if ((chg_ev[k] || rdy_ai[k]) && (st == ST_RESULT) && res_pop && (res_drv == k[1:0]))",
      "if (chg_ev[k] && (st == ST_RESULT) && res_pop && (res_drv == k[1:0]))"),
@@ -128,8 +133,11 @@ FDC_PLANTS = [
     (FDC, "int_q   <= (int_q & ~(int_acc | int_rst)) | int_set;",
      "int_q   <= int_set ? !(int_acc | int_rst) : (int_q & ~(int_acc | int_rst));"),
     # the deferred ready interrupt dropped by the controller reset in its own cycle
-    (FDC, "int_def <= (int_def & ~(poll_idle | int_rst)) | (int_rdy & ~poll_idle);",
-     "int_def <= (int_def & ~(poll_idle | int_rst)) | (int_rdy & ~poll_idle & ~int_rst);"),
+    (FDC, "int_def <= (int_def & ~(poll_idle | int_rst)) | ((int_rdy & ~poll_idle) | done_def);",
+     "int_def <= (int_def & ~(poll_idle | int_rst)) | (((int_rdy & ~poll_idle) | done_def) & ~int_rst);"),
+    # head-move completion during a command/result is not deferred, so result reads drop its IRQ
+    (FDC, "int_def <= (int_def & ~(poll_idle | int_rst)) | ((int_rdy & ~poll_idle) | done_def);",
+     "int_def <= (int_def & ~(poll_idle | int_rst)) | (int_rdy & ~poll_idle);"),
     # the result read clears the drive's cause even when renewed
     (FDC, "if (res_pop && !res_renewed) pend[res_drv] <= 1'b0;", "if (res_pop) pend[res_drv] <= 1'b0;"),
 ]
@@ -171,10 +179,14 @@ PIT_CH = r"""
   reg        owe_GC, owe_val_GC;
   reg        q_out_GC, q_mode0_GC, q_stp_GC, q_rl_GC, q_pl_GC, q_cw_GC, q_cwl_GC, q_rd_GC, q_tc_GC, q_tc0_GC, q_rlat_GC;
   reg [15:0] q_pv_GC;
-  reg        q_cwv_GC, q_m01_GC;
-  // The write OUT events by the 8254 datasheet: a control word sets OUT high, low for mode 0;
-  // a count write that loads in mode 0 or 1 sets OUT low (the cycle after the write, aligned with g_*).
-  wire       sw_ev_GC  = q_cw_GC || (g_wl && (g_wl_ch == GC) && q_m01_GC);
+  reg        q_cwv_GC, q_m01_GC, q_m3_GC, q_bcd_GC, q_lsb_GC;
+  // A two-byte count's first byte in mode 0 (8254 datasheet: it disables counting and sets OUT low).
+  wire       lsb_ev_GC = cs && wr && (addr == GC) && (rw_mode[GC] == 2'd3) && !lsb_written[GC] && (mode[GC] == 3'd0);
+  // The write OUT events by the 8254 datasheet: a control word sets OUT high, low for mode 0; a mode-0
+  // count's first byte sets OUT low; a count write that loads in mode 0 or 1, or a mode-3 count of 1
+  // (docs/probes/KIT14-XE10-PITY.TXT PM3L1_0), sets OUT low (the cycle after the write, aligned with g_*).
+  wire       sw_ev_GC  = q_cw_GC || q_lsb_GC ||
+                         (g_wl && (g_wl_ch == GC) && (q_m01_GC || (q_m3_GC && (g_wl_val == 16'd1))));
   wire       sw_val_GC = q_cw_GC && q_cwv_GC;
   always @(posedge clk) begin
     if (!rst_n || !g_v) owe_GC <= 1'b0;
@@ -185,17 +197,20 @@ PIT_CH = r"""
     q_out_GC   <= output_ff[GC];
     q_mode0_GC <= running[GC] && (mode[GC] == 3'd0);
     q_tc0_GC   <= pit_tick && running[GC] && (mode[GC] == 3'd0) && (count[GC] == 16'd1) && !output_ff[GC];
-    q_tc_GC    <= pit_tick && running[GC] && (mode[GC] == 3'd2) && (count[GC] == 16'd1);
+    q_tc_GC    <= pit_tick && running[GC] && (mode[GC] == 3'd2) && m2_term[GC];
     q_stp_GC   <= read_stat_pend[GC];
     q_rl_GC    <= read_latched[GC];
     q_rlat_GC  <= read_latched[GC] || read_latch_2nd[GC];
     q_pl_GC    <= pend_load[GC];
-    q_pv_GC    <= pend_val[GC];
+    q_pv_GC    <= reload[GC];
     q_cw_GC    <= cw_mode_GC;
     q_cwl_GC   <= cw_latch_GC;
     q_rd_GC    <= rd_ch_GC;
     q_cwv_GC   <= (din[3:1] != 3'd0);
     q_m01_GC   <= (mode[GC] == 3'd0) || (mode[GC] == 3'd1);
+    q_m3_GC    <= (mode[GC] == 3'd3);
+    q_bcd_GC   <= bcd[GC];
+    q_lsb_GC   <= lsb_ev_GC;
   end
   // T1: a terminal-count OUT event drives OUT the next cycle, whatever coincides with it.
   wire a_t1_GC = !g_tev[GC] || (output_ff[GC] == g_tval[GC]);
@@ -214,9 +229,10 @@ PIT_CH = r"""
   // P3: a pending mode-2 count falls only by its terminal count, which loads it, or a mode set.
   wire a_p3_GC = !(q_pl_GC && !pend_load[GC]) || q_cw_GC || (q_tc_GC && (reload[GC] == q_pv_GC));
   // P4: every count write is taken: loaded, or pending (a later write in a pending period replaces it).
+  wire [15:0] p4_exp_GC = q_m3_GC ? mode3_hlo(g_wl_val, q_bcd_GC) : g_wl_val;
   wire a_p4_GC = !(g_wl && (g_wl_ch == GC)) ||
-              (loaded[GC] && (reload[GC] == g_wl_val) && !pend_load[GC]) ||
-              (pend_load[GC] && (pend_val[GC] == g_wl_val));
+              (loaded[GC] && (reload[GC] == p4_exp_GC) && !pend_load[GC]) ||
+              (pend_load[GC] && (reload[GC] == g_wl_val));
   // Strengthening: a pending count only in mode 2 on a loaded running channel.
   wire a_s1_GC = !pend_load[GC] || ((mode[GC] == 3'd2) && loaded[GC] && running[GC]);
   always @* begin
@@ -239,14 +255,15 @@ PIT_PLANTS = [
     (PIT, "        if (t_out_ev[ch]) begin\n          output_ff[ch] <= t_out_val[ch];",
      "        if (t_out_ev[ch] && !w_out_ev[ch]) begin\n          output_ff[ch] <= t_out_val[ch];"),
     # a mode-0 count write in a terminal-count cycle loses its OUT low (suppressed, not merged: R5)
-    (PIT, "            if ((mode[ch] == 3'd0) || (mode[ch] == 3'd1)) begin",
-     "            if (((mode[ch] == 3'd0) || (mode[ch] == 3'd1)) && !t_out_ev[ch]) begin"),
+    (PIT, "            if ((mode[ch] == 3'd0) || (mode[ch] == 3'd1) || ((mode[ch] == 3'd3) && (write_val == 16'd1))) begin",
+     "            if (((mode[ch] == 3'd0) || (mode[ch] == 3'd1) || ((mode[ch] == 3'd3) && (write_val == 16'd1))) &&\n"
+     "                !t_out_ev[ch]) begin"),
     # the status latch cleared by a free-running event (R7: only its consumer clears it)
     (PIT, "      if (cs && rd && addr != 2'd3) begin",
      "      if (pit_tick) read_stat_pend[0] <= 1'b0;\n      if (cs && rd && addr != 2'd3) begin"),
     # the terminal count's pending load drops a count written in the same cycle
     (PIT, "          if (write_load && (mode[ch] == 3'd2) && running[ch] && loaded[ch]) begin",
-     "          if (write_load && (mode[ch] == 3'd2) && running[ch] && loaded[ch] && !(pit_tick && count[ch] == 16'd1)) begin"),
+     "          if (write_load && (mode[ch] == 3'd2) && running[ch] && loaded[ch] && !(pit_tick && m2_term[ch])) begin"),
 ]
 
 KBD_PROPS = r"""
@@ -257,7 +274,7 @@ KBD_PROPS = r"""
   wire g_cancel = kbd_reset_now ||
                   (ev2_valid && !ev2_lock && ev2_pressed && event_enqueue && !tap_event && !nonrep(ev2_code)) ||
                   (ev2_valid && !ev2_lock && !ev2_pressed && (ev2_code == rep_key));
-  wire [7:0] g_del_byte = deliver_resp ? resp_shift[7:0] : fifo[fifo_tail];
+  wire [7:0] g_del_byte = deliver_resp ? resp_byte : fifo[fifo_tail];
   reg        g_v;
   reg  [4:0] q_cnt;
   reg        q_enq, q_deq, q_krst, q_ovr, q_cancel, q_push, q_inh, q_inh_wr;
@@ -326,9 +343,9 @@ KBD_PROPS = r"""
 # only which code an event carries and whether it is a make or a break, so a free read raises every
 # event pattern the real tables can (and more); the FIFO (16 x 8) is kept.
 KBD_EDITS = [
-    (KBD, "    rom_q     <= kbd_lut[{lut_jis, ps2_key[8], ps2_key[7:0]}];\n",
-     "    rom_q     <= g_any_code;\n"),
-    (KBD, "  reg [7:0]  rom_q;\n", "  reg [7:0]  rom_q;\n  wire [7:0] g_any_code;  // free (stub)\n"),
+    (KBD, "    rom_q     <= kbd_lut[{ps2_key[8], ps2_key[7:0]}];\n",
+     "    rom_q     <= {g_any_code, g_any_code};\n"),
+    (KBD, "  reg [1:0][7:0] rom_q;\n", "  reg [1:0][7:0] rom_q;\n  wire [7:0] g_any_code;  // free (stub)\n"),
     (KBD, "    key_q <= key_state[k_raddr];\n", "    key_q <= g_any_key;\n"),
     (KBD, "  reg [7:0] key_q;\n", "  reg [7:0] key_q;\n  wire [7:0] g_any_key;  // free (stub)\n"),
 ]
@@ -337,7 +354,10 @@ KBD_PLANTS = [
     # the inhibit write clears the pending count, a typematic update in its cycle re-arms it
     (KBD, "              repeat_inhibit <= (din == 8'h70);\n",
      "              repeat_inhibit <= (din == 8'h70);\n              if (din == 8'h70) rep_pend <= 2'd0;\n"),
-    (KBD, "          if (!repeat_inhibit && !inhibit_wr) begin", "          if (!repeat_inhibit) begin"),
+    # the inhibit write's cycle not excluded: the repeat counter carries and a pair starts in it
+    (KBD, "  assign rep_count = !rep_load && (rep_pend == 2'd0) && !repeat_inhibit && !inhibit_wr;",
+     "  assign rep_count = !rep_load && (rep_pend == 2'd0) && !repeat_inhibit;",
+     "          if (!repeat_inhibit && !inhibit_wr) begin", "          if (!repeat_inhibit) begin"),
     # enqueue + deliver in one cycle counted as an enqueue only (R4)
     (KBD, "          2'b10:   fifo_cnt <= fifo_cnt + 5'd1;", "          2'b10, 2'b11: fifo_cnt <= fifo_cnt + 5'd1;"),
     # a break pushed into a full FIFO (the delivery beside it not required)
@@ -346,9 +366,9 @@ KBD_PLANTS = [
     # the read clears RXRDY over a delivery in the same cycle (clear-wins, R3)
     (KBD, "                     | (st_deliver ? KST_RXRDY : 8'h00));",
      "                     | ((st_deliver && !st_read) ? KST_RXRDY : 8'h00));"),
-    # a response byte delivered under a command write is not shifted out (delivered twice / count kept)
-    (KBD, "        if (!resp_load) begin\n          resp_shift <= {8'd0, resp_shift[23:8]};",
-     "        if (!cs) begin\n          resp_shift <= {8'd0, resp_shift[23:8]};"),
+    # a response byte delivered beside any other port access is not counted down (delivered twice)
+    (KBD, "        if (!resp_load) begin\n          resp_count <= resp_count - 2'd1;",
+     "        if (!cs) begin\n          resp_count <= resp_count - 2'd1;"),
 ]
 
 MPU_PROPS = r"""
@@ -486,7 +506,7 @@ MPU_REQ_PROPS = MPU_DEFS + MPU_PROVEN + """
 MPU_FC_PROPS = MPU_DEFS + MPU_PROVEN + """
   always @* if (!reset && g_v) assert (a_q4);
 """
-MPU_UART_STUB = ("module uart_tx_V2 #(parameter clk_freq = 1, parameter uart_freq = 1) "
+MPU_UART_STUB = ("module uart_tx_V2 #(parameter SYS_CLOCK_HZ = 1, parameter uart_freq = 1) "
                  "(input wire clk, input wire [7:0] din, input wire wr_en, output wire tx_busy, "
                  "output wire tx_p);\nendmodule\n")
 
@@ -510,10 +530,12 @@ MPU_PLANTS = [
 
 PROOFS = {
     "fdc": dict(files=[FDC], top="pc9821_fdc", target=FDC, props=FDC_PROPS,
-                reset="-set-at 1 reset 1", plants=FDC_PLANTS, steps=4, bmc=8,
+                reset="-set-at 1 reset 1", plants=FDC_PLANTS, steps=4, bmc=10,
                 chparam={"SYS_CLOCK_HZ": 90_000_000},
+                bmc_chparam={"SYS_CLOCK_HZ": 100_000, "RECAL_CYCLES": 1},
                 reach=["(st == ST_RESULT) && res_pop && res_renewed && g_fin_rd && (pend != 4'd0)",
-                       "int_rdy && int_rst && !poll_idle"]),
+                       "int_rdy && int_rst && !poll_idle",
+                       "done_def"]),
     "pit": dict(files=[PIT], top="pc9821_pit", target=PIT, props=PIT_PROPS,
                 reset="-set-at 1 rst_n 0", plants=PIT_PLANTS, steps=4, bmc=10,
                 chparam={"SYS_CLOCK_HZ": 90_000_000},
@@ -545,10 +567,12 @@ PROOFS = {
 def build_texts(spec, plant):
     texts = {rel: open(os.path.join(REPO, rel)).read() for rel in spec["files"]}
     if plant:
-        rel, a, b = plant
-        if texts[rel].count(a) != 1:
-            sys.exit("plant anchor must occur exactly once in %s: %r" % (rel, a))
-        texts[rel] = texts[rel].replace(a, b)
+        # (file, anchor, replacement[, anchor, replacement ...]): one bug may take several edits.
+        rel = plant[0]
+        for a, b in zip(plant[1::2], plant[2::2]):
+            if texts[rel].count(a) != 1:
+                sys.exit("plant anchor must occur exactly once in %s: %r" % (rel, a))
+            texts[rel] = texts[rel].replace(a, b)
     for rel, a, b in spec.get("edits", []):
         if texts[rel].count(a) != 1:
             sys.exit("edit anchor must occur exactly once in %s: %r" % (rel, a))

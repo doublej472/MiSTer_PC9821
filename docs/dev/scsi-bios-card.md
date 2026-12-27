@@ -197,7 +197,7 @@ only our own software would use. Several IDs, one image each, multiply the total
 |---|---|---|
 | 0xC0000-0xCBFFF | reads FF | absent area |
 | 0xCC000-0xCFFFF | the 86 board's SOUND.ROM | from the pack (or the Speak Board's ROM) |
-| 0xD0000-0xD7FFF | reads FF (`docs/probes/SHADOW.TXT:199` `ffblocks=0028`) | absent area |
+| 0xD0000-0xD7FFF | reads FF (`docs/probes/KIT13-XE10-SHADOW.TXT:200` `ffblocks=0028`) | absent area |
 | 0xD8000-0xD9FFF | IDE option ROM, banked by 0x063C | the same |
 | 0xDA000-0xDBFFF | the IDE ROM's work RAM, gated by 0x1E8E | the same |
 | 0xDC000-0xDFFFF | reads FF | reads FF |

@@ -106,6 +106,11 @@ out_flush:
     .ifdef XE10Y
     mov     ah, 0x0D                    /* and every DOS buffer: the FAT and the directory */
     int     0x21
+    .else
+    .ifdef K15
+    mov     ah, 0x0D                    /* kit 15 as XE10Y: the FAT and the directory too */
+    int     0x21
+    .endif
     .endif
 1:  pop     bx
     pop     ax

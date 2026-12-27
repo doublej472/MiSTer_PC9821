@@ -8,7 +8,7 @@
 module tb_pc9821_mpu_reset_busy;
 
   // ==== DUT ====
-  localparam integer SYS_HZ     = 50_000_000;   // pc9821_system SYS_FREQ default
+  localparam integer SYS_HZ     = 50_000_000;
   localparam integer BIT_CYCLES = SYS_HZ / 31250;
   // One status poll per microsecond: docs/probes/IO.TXT reads take 825 ns back to back (PICM row).
   localparam integer POLL_CYCLES = SYS_HZ / 1_000_000;

@@ -1,13 +1,12 @@
-// CPU byte-window responder for text RAM (0xA0000-0xA3FFF) and the CG byte window (0xA4000-0xA4FFF).
-// Attribute half is even-only: NP2kai memtram_wr8/wr16 (mem/memtram.c:82-99, 130-161); docs/probes/VRAM.TXT row `A2000`
-// wrote `00 FF 55 AA`, read back `00 FF 55 FF`, which outranks NP2kai's memtram_rd8 (:13-17).
-// CG window position {offset[0], offset[4:1]}, 32-byte repeat: qemu cgwindow_set_addr/readb/writeb, NP2kai memtram.c:23-29;
-// docs/probes/VRAM.TXT A4000..A400F reads 8F 00 8F 00.
+// Answers CPU byte accesses to text RAM (0xA0000-0xA3FFF) and the CG window (0xA4000-0xA4FFF). Only even attribute
+// bytes exist (NP2kai mem/memtram.c:82-99, :130-161; docs/probes/VRAM.TXT row `A2000`). The CG window repeats every
+// 32 bytes for a two-byte code (NP2kai memtram.c:25 `((address >> 1) & 0x0f)`, qemu cgwindow_readb;
+// docs/probes/VRAM.TXT A4000..A400F) and every 64 for a one-byte code (docs/dev/cg.md).
 
 `default_nettype none
 
 module pc9821_window_responder #(
-    parameter integer SYS_CLOCK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input wire clk,
     input wire reset,
@@ -31,8 +30,8 @@ module pc9821_window_responder #(
     output reg         cpu_resp_valid,
     output reg         cpu_line_word_valid,
 
-    // DMA bytes enter through the CPU's handler table: NP2kai mem/dmax86.c MEMP_WRITE8 -> memtram_wr8 (mem/memtram.c),
-    // MAME pc9801.cpp dma_write_byte; the CG window takes DMA as the CPU does (docs/probes/DMAROUTE-XE10.TXT case G1).
+    // DMA takes the CPU's path (NP2kai mem/dmax86.c MEMP_WRITE8, MAME pc9801.cpp dma_write_byte;
+    // docs/probes/DMAROUTE-XE10.TXT case G1).
     input  wire        dma_route_cg,
     input  wire        dma_valid,
     input  wire        dma_write,
@@ -47,7 +46,7 @@ module pc9821_window_responder #(
     output reg         tram_we,
     input  wire  [7:0] tram_dout,
 
-    output wire  [4:0] byte_sel,
+    output wire  [5:0] byte_sel,
     output reg         byte_rd,
     input  wire  [7:0] byte_dout,
     input  wire        byte_hold,
@@ -79,7 +78,7 @@ module pc9821_window_responder #(
   wire [13:0] indexed_addr = {base_addr[13:4], base_addr[3:2] | byte_index[3:2], byte_index[1:0]};
 
   wire attr_half_byte = (indexed_addr >= 14'h2000) && indexed_addr[0];
-  assign byte_sel = {indexed_addr[0], indexed_addr[4:1]};
+  assign byte_sel = {indexed_addr[5], indexed_addr[0], indexed_addr[4:1]};
 
   wire current_write_enabled = write_be[byte_index[1:0]] &&
                                (walk_cg ? 1'b1 : !attr_half_byte);
@@ -89,9 +88,8 @@ module pc9821_window_responder #(
   wire dma_attr_odd = dma_addr[13] && dma_addr[0];
   reg  dma_rd_odd;
 
-  // Xe10 pricing: reads are latency-shaped, stores rate-shaped (docs/probes/XE10X-XE10-RDLAT1.TXT:274-280);
-  // unpaced core text read 232.1-233.6 ns (docs/probes/core/XE10X-CORE-h6-85942c3c-s3-FAST-RDLAT1.TXT:72-78);
-  // XCW_1_V 198.7 vs XAW_1_V 282.9 (docs/probes/XE10W-XE10-MIS2RUN1.TXT:386).
+  // Xe10: docs/probes/XE10X-XE10-RDLAT1.TXT:274-280, XE10W-XE10-MIS2RUN1.TXT:386. Core, unpaced:
+  // docs/probes/core/XE10X-CORE-h6-85942c3c-s3-FAST-RDLAT1.TXT:72-78.
   localparam integer XE10_MEM_CPU_CYC = 8;
   localparam integer XE10_RD_PORT_TX = 2;
   localparam [63:0]  TX_MAX  = (64'(SYS_CLOCK_HZ) * 64'(XE10_TX_MAX_NS_X10) + 64'd5_000_000_000) /
@@ -298,7 +296,10 @@ module pc9821_window_responder #(
   // synthesis translate_off
   always @(posedge clk)
     if (!reset && cpu_valid && cpu_line_read && (cpu_be != 4'hF))
-      $error("pc9821_window_responder: a line read with byte enables %b (z486 presents 1111)", cpu_be);
+      $fatal(1, "pc9821_window_responder: a line read with byte enables %b (z486 presents 1111)", cpu_be);
+  always @(posedge clk)
+    if (!reset && cpu_valid && cpu_line_read && cpu_write)
+      $fatal(1, "pc9821_window_responder: a line read presented as a write");
   // synthesis translate_on
 
 endmodule

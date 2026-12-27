@@ -53,10 +53,10 @@ Z486_INC = "src/z486"
 
 # pc9821_system's wiring the proof's environment rests on (checked textually).
 SYSTEM_ANCHORS = [
-    "`Z486_PC98_MAP_PARAMS,\n    .RAM_BOUND_ENABLE(1),",
+    "`Z486_PC98_MAP_PARAMS,\n      .RAM_BOUND_ENABLE(1),",
     ".ram_cache_top(guest_ram_bytes), .win0_unmapped(win0_unmapped),",
     "wire win0_unmapped = win0_sel_moved;",
-    ".cpu_addr({z_addr, 2'b00}), .cpu_din(z_dout),\n    .cpu_dout(mem_cpu_dout),",
+    ".cpu_addr({z_addr, 2'b00}), .cpu_din(z_dout),\n      .cpu_dout(mem_cpu_dout),",
     ".addr(z_addr), .be(z_be),",
     "wire [31:0] guest_ram_bytes = size_code_bytes(ram_size_sel);",
     "wire [31:0] pack_base       = size_code_bytes(pack_size_sel);",
@@ -197,6 +197,8 @@ SPEC = r"""
           else ex = E_OPEN;
         end
         else if (ide_rom_enable) begin ex = E_ROM; ex_addr = pack_base + 32'h@B3@ + (lv - 32'h000D_8000); end
+        // 0x053D bit 4 clear: FF, no store (docs/probes/LNX-XE10-D8RAM.TXT).
+        else ex = E_OPEN;
       end
       // 0xDC000-0xDFFFF: docs/probes/SHADOW.TXT, XE10CFG-XE10-CFGWR.TXT.
       else if (lv < 32'h000E_0000) ex = E_OPEN;
@@ -379,7 +381,7 @@ def check_system():
 
 
 SCRIPT = ("read_verilog -sv -formal pkg.sv; read_verilog -sv -formal -I{inc} top.sv; "
-          "hierarchy -top pc9821_memory_subsystem; proc -norom; chformal -lower; flatten; memory; "
+          "hierarchy -top pc9821_memory_subsystem -chparam SYS_CLOCK_HZ 50000000; proc -norom; chformal -lower; flatten; memory; "
           "opt_clean; setundef -undriven -expose; opt -fast; async2sync; "
           "sat -seq 1 -prove-asserts -set-assumes -verify -show cpu_addr,cpu_write,fv_raw,fv_a20,"
           "sys16m_en,win0_sel,ems_state,top_bank,d8_bank,ide_rom_enable,ide_ram_gate,"

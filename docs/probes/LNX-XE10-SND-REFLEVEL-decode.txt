@@ -1,0 +1,15 @@
+# snd86_audio.py docs/probes/LNX-XE10-SND-REFLEVEL.TXT wav sha256=e9d5a53c05f287ea... (not committed)
+ALIGN markers=12/12 drift_ppm=-209.8 first_s=3.9800 resid_ms_max=0.09 id_mismatch=none marker_dbfs=-31.89
+REFLEVEL REF1 L=-19.10 R=-19.38 peak=-19.03
+REFLEVEL REF2 L=-19.10 R=-19.39 peak=-19.03
+REFLEVEL REF3 L=-19.10 R=-19.39 peak=-19.03
+REFLEVEL REF mean=-19.24 spread=0.00
+REFLEVEL SSG15 fund_L=-28.82 fund_R=-29.08 re_ref=-9.71 peak=-29.09
+REFLEVEL RHY_BD peak=-7.45 peak_re_ref=+11.79 energy_db=-30.22 dur_40db_s=0.065 L_R_db=+0.29
+REFLEVEL RHY_SD peak=-7.88 peak_re_ref=+11.37 energy_db=-35.18 dur_40db_s=0.069 L_R_db=+0.29
+REFLEVEL RHY_TOP peak=-7.56 peak_re_ref=+11.69 energy_db=-36.38 dur_40db_s=0.643 L_R_db=+0.34
+REFLEVEL RHY_HH peak=-8.72 peak_re_ref=+10.52 energy_db=-36.02 dur_40db_s=0.107 L_R_db=+0.38
+REFLEVEL RHY_TOM peak=-8.08 peak_re_ref=+11.16 energy_db=-31.06 dur_40db_s=0.146 L_R_db=+0.28
+REFLEVEL RHY_RIM peak=-9.23 peak_re_ref=+10.01 energy_db=-39.19 dur_40db_s=0.027 L_R_db=+0.26
+REFLEVEL PCM_m12 L=-15.72 R=-16.12 fs_re_ref=+15.32 (line out: +15.30)
+REFLEVEL ADPB f=751.62 fund=-17.41 re_ref=+1.83 peak=-4.91 rails=0

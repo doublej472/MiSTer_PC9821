@@ -189,11 +189,11 @@ module tb_pc9821_grcg;
   task automatic cpu_load(input [31:0] addr, output [31:0] data);
     reg [7:0] saved;
     begin
-      // A plane read-back must be PLAIN. With the GRCG armed for TDW (0x7C bit 7 set, bit 6
-      // clear) the SAME plane-window read is NP2kai's memtcr tile-compare, so disarm
-      // for the read and put the bench's mode back afterwards for a store that follows.
+      // A plane read-back must be PLAIN. With the GRCG armed (0x7C bit 7 set) the SAME plane-window read is the
+      // tile compare (docs/probes/KIT13-XE10-GDCMH.TXT:49 `X GDCM TCR m=C0 b=60`), so disarm for the read and put
+      // the bench's mode back afterwards for a store that follows.
       saved = grcg_mode_sh;
-      if (saved[7] && !saved[6]) port_w(8'h7C, 8'h00);
+      if (saved[7]) port_w(8'h7C, 8'h00);
       @(negedge clk);
       cpu_addr  = addr;
       cpu_write = 0;
@@ -222,7 +222,7 @@ module tb_pc9821_grcg;
       end
       data = cpu_dout;
       @(negedge clk);
-      if (saved[7] && !saved[6]) port_w(8'h7C, saved);
+      if (saved[7]) port_w(8'h7C, saved);
       repeat (4) @(posedge clk);
     end
   endtask

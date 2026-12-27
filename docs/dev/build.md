@@ -132,7 +132,7 @@ preset.
 | field (opt-out) | builds | output |
 |---|---|---|
 | `vga_dbl_en` (`--no-vga-dbl`) | `pc9821_line_doubler` | each 24 kHz line twice, 49.7 kHz, for VGA monitors |
-| `vga_tv_en` (`--no-vga-tv`) | `pc9821_interlacer` | the 24 kHz 640x400 picture as 480i at 15.71 kHz, for 15 kHz monitors and TVs |
+| `vga_tv_en` (`--no-vga-tv`) | `pc9821_interlacer` | the 24 kHz 640x400 picture as 480i at 15.71 kHz, or its even lines as 240p, for 15 kHz monitors and TVs |
 | `yc_en` (`--no-yc`) | the framework's `sys/yc_out.sv` | S-Video or composite through the MiSTer YC board |
 
 `forced_scandoubler=1` turns the doubler on from Native. A 31 kHz raster always leaves at 31 kHz, neither
@@ -159,7 +159,7 @@ time, and retries when a write or a relock has not completed in 5 ms:
 The settings live in `src/pc9821/video/pc9821_vclk_pkg.sv` and must agree with `VCLK_SETTINGS` in
 `tools/fit/profile_gen.py` (`build_profile.py --check`). The SDC times the video domain at the fastest, 31 kHz.
 Benches: `tb_pc9821_video_clk`, `tb_pc9821_crt31k_video`, `tb_pc9821_tv15k_video`, `tb_pc9821_vpll_ctl`. The
-interlacer's timing is in [`video-clock.md`](video-clock.md#the-15-khz-interlaced-output).
+interlacer's timing is in [`video-clock.md`](video-clock.md#the-15-khz-output).
 
 ### S-Video and composite
 

@@ -12,7 +12,6 @@ module tb_pc9821_gameport;
   reg reset = 1;
 
   // ==== DUT ====
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -81,6 +80,11 @@ module tb_pc9821_gameport;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -106,7 +110,7 @@ module tb_pc9821_gameport;
 
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(0), .GAMEPORT_118(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(0), .GAMEPORT_118(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire pic_master_cs, pic_slave_cs, pit_cs, interrupt_cs, cal_cs, kbd_cs,
@@ -364,6 +368,27 @@ module tb_pc9821_gameport;
     repeat (4) @(posedge clk);
     want_cycles = 1022 * 55;
     measure_clear(8'h01, 8'h00, "the D-pad again once the analog stick is centred");
+
+    // Stick 2's axes are bits 2 and 3, with the same formula: ao486 joystick.v.
+    dig_1 = 14'd0; dig_2 = 14'b0000_0000_0000_0010;
+    repeat (4) @(posedge clk);
+    want_cycles = 22 * 55;
+    measure_clear(8'h04, 8'h0B, "stick 2 X at the near end");
+    dig_2 = 14'b0000_0000_0000_0100;
+    repeat (4) @(posedge clk);
+    want_cycles = 1022 * 55;
+    measure_clear(8'h08, 8'h00, "stick 2 Y at the far end");
+    dig_2 = 14'd0; ana_2 = {8'hC0, 8'h40};
+    repeat (4) @(posedge clk);
+    want_cycles = 273 * 55;
+    measure_clear(8'h08, 8'h07, "stick 2 Y from the analog stick at -64");
+    want_cycles = 775 * 55;
+    measure_clear(8'h04, 8'h00, "stick 2 X from the analog stick at +64");
+    ana_2 = 16'd0; dig_2 = 14'b0000_0000_0000_0010;
+    repeat (4) @(posedge clk);
+    want_cycles = 22 * 55;
+    measure_clear(8'h04, 8'h0B, "stick 2's D-pad again once its analog stick is centred");
+    dig_2 = 14'd0;
 
     timed = 2'd2;
     dig_1 = 14'd0; ana_1 = 16'd0;

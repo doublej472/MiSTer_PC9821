@@ -1,0 +1,536 @@
+XE10T v1 sha=bb80c006ddfe967e crc=CEDE7589 imgcrc=CEDE7589 size=25982 build=gas-xe10t args= /ALL tag=-
+BEGIN:ID
+I ID cpuid=0
+I ID msw=0030 cr0=00000030 v86=0
+I ID bios_fff0=EA000080FD000000000000000000B451 bios_date=........
+I ID port_f0=89 bda0401=00 bda0458=02 bda045C=40 bda0480=DB bda0481=62 bda0500=03 bda0501=24 bda053C=80 bda054C=4F bda054D=50 bda0594=00 bda0595=00
+I ID dos=6.20 bufseg=1841 bufparas=4000 sel=00003FFC rep=5 da=00 unknown_args=0
+STATE ID imr_m=7D imr_s=75 p6a=00 q04=00 q07=00 q08=00 q0A=00
+END:ID rows=0 sum=F58C
+BEGIN:CAL
+I CAL pit_order=0 strap0501=24
+P CAL PITWIN i=0 art=6146 pit=49168
+P CAL PITWIN i=1 art=6146 pit=49169
+P CAL PITWIN i=2 art=6146 pit=49161
+P CAL PITWIN i=3 art=6144 pit=49159
+P CAL PITWIN i=4 art=6146 pit=49168
+P CAL PITWIN i=5 art=6146 pit=49161
+P CAL PITWIN i=6 art=6146 pit=49168
+P CAL PITWIN i=7 art=6146 pit=49168
+P CAL PITEDGE edges=19 art=155647 vmax=65535 vmin=1
+P CAL VSYNC edges=60 art=326675 pit=2579821 tsc=-
+I CAL pit_mod=65536 ratio_x1000=7999 vsync_x10=54445 tsc_khz=- verdict=OK why=-
+END:CAL rows=10 sum=8E97
+BEGIN:CPU
+STATE CPU cli=1 int=F5
+R CPU ALU4D unit=4ins n=65536 nop=0 rep=5 art=1793/1794/1794 pit=14328/14329/14331 ctl_art=898/899/899 ctl_pit=7170/7170/7174 shell=A1E6 bshell=A1E6 if1=1795
+R CPU ALU4I unit=4ins n=65536 nop=0 rep=5 art=1793/1793/1794 pit=14328/14329/14329 ctl_art=898/899/899 ctl_pit=7170/7170/7172 shell=A1E6 bshell=A1E6 if1=1793
+R CPU IMUL16 unit=ins n=16384 nop=0 rep=5 art=143/143/144 pit=1130/1130/1132 ctl_art=60/60/60 ctl_pit=459/460/463 shell=E187 bshell=E187 if1=144
+R CPU IMUL32 unit=ins n=16384 nop=0 rep=5 art=199/200/200 pit=1578/1578/1579 ctl_art=59/59/60 ctl_pit=459/460/462 shell=E187 bshell=E187 if1=200
+R CPU IDIV16 unit=ins n=8192 nop=0 rep=5 art=758/759/759 pit=6051/6052/6053 ctl_art=87/88/88 ctl_pit=683/683/687 shell=469B bshell=469B if1=759
+R CPU IDIV32 unit=ins n=8192 nop=0 rep=5 art=1205/1206/1206 pit=9631/9631/9632 ctl_art=87/87/88 ctl_pit=683/684/688 shell=FE19 bshell=FE19 if1=1205
+R CPU RCL unit=ins n=32768 nop=0 rep=5 art=171/171/172 pit=1354/1354/1356 ctl_art=59/59/60 ctl_pit=459/460/461 shell=43FB bshell=43FB if1=171
+R CPU RCR unit=ins n=32768 nop=0 rep=5 art=171/172/172 pit=1354/1354/1356 ctl_art=59/59/60 ctl_pit=459/459/461 shell=43FB bshell=43FB if1=172
+R CPU LOAD32 unit=ins n=32768 nop=0 rep=5 art=171/172/172 pit=1353/1354/1356 ctl_art=59/60/60 ctl_pit=459/459/462 shell=6F85 bshell=6F85 if1=171
+R CPU STORE32 unit=ins n=32768 nop=0 rep=5 art=171/172/172 pit=1353/1354/1357 ctl_art=59/60/60 ctl_pit=459/459/462 shell=6F85 bshell=6F85 if1=171
+R CPU SEGLD unit=ins n=32768 nop=0 rep=5 art=381/381/382 pit=3031/3032/3033 ctl_art=59/60/60 ctl_pit=459/459/462 shell=9139 bshell=9139 if1=381
+R CPU PUSHPOP unit=pair n=16384 nop=0 rep=5 art=144/144/144 pit=1130/1130/1133 ctl_art=31/31/32 ctl_pit=235/236/238 shell=406B bshell=406B if1=143
+R CPU CALLN unit=call n=16384 nop=0 rep=5 art=506/507/507 pit=4038/4038/4041 ctl_art=59/59/60 ctl_pit=459/459/461 shell=43FB bshell=43FB if1=506
+R CPU CALLF unit=call n=8192 nop=0 rep=5 art=1457/1457/1458 pit=11643/11644/11646 ctl_art=31/31/32 ctl_pit=235/235/237 shell=406B bshell=406B if1=1458
+R CPU LOOP unit=ins n=32768 nop=0 rep=5 art=479/479/479 pit=3815/3815/3819 ctl_art=171/171/172 ctl_pit=1354/1354/1357 shell=731F bshell=731F if1=478
+R CPU DECJNZ unit=pair n=32768 nop=0 rep=5 art=451/451/452 pit=3591/3591/3596 ctl_art=171/172/172 ctl_pit=1354/1354/1357 shell=731F bshell=731F if1=451
+R CPU INTIRET unit=int n=4096 nop=0 rep=5 art=828/829/829 pit=6611/6611/6613 ctl_art=17/17/18 ctl_pit=123/123/126 shell=41A3 bshell=41A3 if1=829
+R CPU PUSHFPOPF unit=pair n=16384 nop=0 rep=5 art=975/975/976 pit=7785/7785/7786 ctl_art=31/32/32 ctl_pit=235/236/237 shell=406B bshell=406B if1=975
+R CPU CLI unit=ins n=32768 nop=0 rep=5 art=381/381/381 pit=3031/3032/3033 ctl_art=59/60/60 ctl_pit=459/459/461 shell=43FB bshell=43FB if1=381
+R CPU STICLI unit=pair n=32768 nop=0 rep=5 art=716/717/717 pit=5716/5716/5716 ctl_art=59/59/60 ctl_pit=459/459/461 shell=43FB bshell=43FB if1=717
+R CPU MIX unit=grp n=16384 nop=0 rep=5 art=507/507/508 pit=4039/4039/4044 ctl_art=59/60/60 ctl_pit=459/459/462 shell=FB2F bshell=FB2F if1=507
+R CPU STOSD4K unit=4KiB n=16 nop=0 rep=5 art=404/405/405 pit=3220/3220/3222 ctl_art=4/4/5 ctl_pit=14/15/17 shell=0768 bshell=0768 if1=404
+R CPU MOVSD4K unit=4KiB n=16 nop=0 rep=5 art=407/408/421 pit=3241/3241/3346 ctl_art=4/4/5 ctl_pit=16/16/19 shell=0959 bshell=0959 if1=407
+R CPU MOVSD32K unit=32KiB n=4 nop=0 rep=5 art=1288/1291/1291 pit=10289/10304/10308 ctl_art=3/3/4 ctl_pit=13/14/16 shell=1ABC bshell=1ABC if1=1291
+R CPU STOSD256K unit=64KiB n=4 nop=0 rep=5 art=1607/1608/1609 pit=12846/12850/12853 ctl_art=3/3/4 ctl_pit=12/13/16 shell=B78D bshell=B78D if1=1608
+R CPU CHASE64 unit=load n=16384 nop=0 rep=5 art=136/136/137 pit=1074/1075/1076 ctl_art=31/32/32 ctl_pit=235/236/237 shell=FCDE bshell=FCDE if1=137
+RESTORE CPU VECF5 was=00603673 now=00603673 kind=self OK
+END:CPU rows=26 sum=50F2
+BEGIN:GVRAM
+STATE GVRAM egc=off grcg=off a6=0 q07=00 q04=00 q0A=00
+R GVRAM W16 unit=w n=8192 nop=0 rep=5 art=366/367/368 pit=2919/2920/2923 ctl_art=45/46/47 ctl_pit=347/348/352 shell=DA53 bshell=DA53 if1=367
+R GVRAM W16 unit=w n=8192 nop=2 rep=5 art=367/367/367 pit=2920/2920/2921 ctl_art=101/101/102 ctl_pit=795/795/798 shell=A109 bshell=A109 if1=367
+R GVRAM W16 unit=w n=8192 nop=4 rep=5 art=367/367/368 pit=2920/2920/2923 ctl_art=157/158/158 ctl_pit=1242/1242/1246 shell=5C97 bshell=5C97 if1=367
+R GVRAM W16 unit=w n=8192 nop=8 rep=5 art=409/409/410 pit=3256/3256/3260 ctl_art=269/270/270 ctl_pit=2137/2137/2141 shell=DD13 bshell=DD13 if1=409
+R GVRAM W16 unit=w n=8192 nop=16 rep=5 art=632/632/633 pit=5045/5045/5049 ctl_art=492/493/493 ctl_pit=3926/3927/3932 shell=BB25 bshell=BB25 if1=632
+R GVRAM W16 unit=w n=8192 nop=32 rep=5 art=1080/1080/1081 pit=8624/8625/8629 ctl_art=940/940/941 ctl_pit=7506/7506/7510 shell=0AEA bshell=0AEA if1=1080
+R GVRAM W8 unit=b n=8192 nop=0 rep=5 art=367/367/368 pit=2920/2920/2921 ctl_art=46/46/46 ctl_pit=348/348/350 shell=E826 bshell=E826 if1=371
+R GVRAM W8 unit=b n=8192 nop=2 rep=5 art=367/367/367 pit=2920/2920/2921 ctl_art=101/102/102 ctl_pit=794/795/799 shell=2B75 bshell=2B75 if1=367
+R GVRAM W8 unit=b n=8192 nop=4 rep=5 art=367/367/367 pit=2919/2920/2922 ctl_art=157/157/158 ctl_pit=1242/1242/1246 shell=D843 bshell=D843 if1=367
+R GVRAM W8 unit=b n=8192 nop=8 rep=5 art=408/409/410 pit=3256/3256/3259 ctl_art=269/270/270 ctl_pit=2137/2138/2140 shell=2C0F bshell=2C0F if1=409
+R GVRAM W8 unit=b n=8192 nop=16 rep=5 art=632/633/633 pit=5045/5045/5049 ctl_art=492/493/494 ctl_pit=3926/3927/3930 shell=F554 bshell=F554 if1=632
+R GVRAM W8 unit=b n=8192 nop=32 rep=5 art=1080/1081/1081 pit=8624/8624/8629 ctl_art=940/940/941 ctl_pit=7505/7506/7511 shell=9F43 bshell=9F43 if1=1080
+R GVRAM W32 unit=d n=4096 nop=0 rep=5 art=352/353/353 pit=2807/2807/2808 ctl_art=24/25/25 ctl_pit=179/180/184 shell=AEBE bshell=AEBE if1=353
+R GVRAM W32 unit=d n=4096 nop=2 rep=5 art=352/353/353 pit=2807/2807/2808 ctl_art=52/52/53 ctl_pit=403/404/407 shell=DC27 bshell=DC27 if1=353
+R GVRAM W32 unit=d n=4096 nop=4 rep=5 art=353/353/354 pit=2807/2808/2809 ctl_art=80/81/81 ctl_pit=627/627/631 shell=A6AB bshell=A6AB if1=352
+R GVRAM W32 unit=d n=4096 nop=8 rep=5 art=353/353/353 pit=2807/2808/2810 ctl_art=136/137/137 ctl_pit=1075/1075/1077 shell=E603 bshell=E603 if1=354
+R GVRAM W32 unit=d n=4096 nop=16 rep=5 art=353/353/354 pit=2807/2808/2811 ctl_art=248/249/249 ctl_pit=1969/1970/1974 shell=0B30 bshell=0B30 if1=353
+R GVRAM W32 unit=d n=4096 nop=32 rep=5 art=555/555/556 pit=4430/4430/4435 ctl_art=471/471/472 ctl_pit=3758/3759/3764 shell=9501 bshell=9501 if1=555
+R GVRAM W16ODD unit=w n=8192 nop=0 rep=5 art=716/716/717 pit=5715/5716/5717 ctl_art=45/45/46 ctl_pit=348/348/351 shell=959B bshell=959B if1=716
+R GVRAM W16ODD unit=w n=8192 nop=2 rep=5 art=716/716/717 pit=5716/5716/5717 ctl_art=101/101/102 ctl_pit=795/795/799 shell=0D65 bshell=0D65 if1=717
+R GVRAM W16ODD unit=w n=8192 nop=4 rep=5 art=716/717/717 pit=5716/5716/5717 ctl_art=157/158/158 ctl_pit=1242/1243/1246 shell=884F bshell=884F if1=717
+R GVRAM W16ODD unit=w n=8192 nop=8 rep=5 art=716/716/717 pit=5716/5716/5718 ctl_art=269/269/270 ctl_pit=2137/2137/2141 shell=E9C0 bshell=E9C0 if1=717
+R GVRAM W16ODD unit=w n=8192 nop=16 rep=5 art=727/727/727 pit=5800/5800/5804 ctl_art=492/492/493 ctl_pit=3927/3927/3932 shell=64D1 bshell=64D1 if1=727
+R GVRAM W16ODD unit=w n=8192 nop=32 rep=5 art=1149/1150/1151 pit=9183/9183/9189 ctl_art=941/941/941 ctl_pit=7506/7506/7511 shell=677E bshell=677E if1=1150
+R GVRAM W16S80 unit=w n=8192 nop=0 rep=5 art=367/367/368 pit=2919/2920/2921 ctl_art=73/73/74 ctl_pit=571/572/575 shell=649A bshell=649A if1=367
+R GVRAM W16S80 unit=w n=8192 nop=2 rep=5 art=367/367/367 pit=2920/2920/2922 ctl_art=130/130/130 ctl_pit=1018/1019/1023 shell=1879 bshell=1879 if1=367
+R GVRAM W16S80 unit=w n=8192 nop=4 rep=5 art=367/367/368 pit=2919/2920/2923 ctl_art=185/186/186 ctl_pit=1466/1466/1472 shell=045A bshell=045A if1=367
+R GVRAM W16S80 unit=w n=8192 nop=8 rep=5 art=437/437/438 pit=3479/3479/3483 ctl_art=297/298/298 ctl_pit=2361/2361/2366 shell=6C2C bshell=6C2C if1=437
+R GVRAM W16S80 unit=w n=8192 nop=16 rep=5 art=660/660/662 pit=5268/5269/5273 ctl_art=520/521/522 ctl_pit=4150/4151/4156 shell=BD31 bshell=BD31 if1=660
+R GVRAM W16S80 unit=w n=8192 nop=32 rep=5 art=1108/1108/1109 pit=8848/8848/8854 ctl_art=968/968/969 ctl_pit=7729/7729/7736 shell=BF0F bshell=BF0F if1=1108
+R GVRAM W16P3 unit=3w n=4096 nop=0 rep=5 art=548/548/549 pit=4374/4374/4375 ctl_art=24/25/25 ctl_pit=179/180/183 shell=8405 bshell=8405 if1=549
+R GVRAM W16P3 unit=3w n=4096 nop=2 rep=5 art=548/549/549 pit=4373/4374/4374 ctl_art=52/53/53 ctl_pit=403/404/407 shell=6DFD bshell=6DFD if1=549
+R GVRAM W16P3 unit=3w n=4096 nop=4 rep=5 art=548/549/549 pit=4373/4374/4376 ctl_art=80/81/81 ctl_pit=627/627/630 shell=7FAE bshell=7FAE if1=549
+R GVRAM W16P3 unit=3w n=4096 nop=8 rep=5 art=548/548/549 pit=4373/4374/4376 ctl_art=136/137/137 ctl_pit=1074/1074/1079 shell=B43F bshell=B43F if1=548
+R GVRAM W16P3 unit=3w n=4096 nop=16 rep=5 art=555/556/557 pit=4429/4430/4434 ctl_art=248/249/249 ctl_pit=1969/1970/1974 shell=C3DD bshell=C3DD if1=556
+R GVRAM W16P3 unit=3w n=4096 nop=32 rep=5 art=779/779/781 pit=6219/6220/6226 ctl_art=471/472/472 ctl_pit=3758/3759/3764 shell=2459 bshell=2459 if1=780
+R GVRAM R16 unit=w n=8192 nop=0 rep=5 art=1569/1569/1570 pit=12539/12539/12541 ctl_art=45/45/46 ctl_pit=347/348/351 shell=DA53 bshell=DA53 if1=1570
+R GVRAM R8 unit=b n=8192 nop=0 rep=5 art=1569/1569/1570 pit=12539/12539/12542 ctl_art=45/46/46 ctl_pit=347/348/351 shell=E826 bshell=E826 if1=1570
+R GVRAM R32 unit=d n=4096 nop=0 rep=5 art=1038/1039/1039 pit=8289/8289/8292 ctl_art=24/24/25 ctl_pit=179/180/183 shell=AEBE bshell=AEBE if1=1039
+R GVRAM PAIRWR unit=pair n=4096 nop=0 rep=5 art=968/969/969 pit=7730/7730/7731 ctl_art=24/25/25 ctl_pit=179/180/183 shell=AEBE bshell=AEBE if1=971
+R GVRAM PAIRWR unit=pair n=4096 nop=2 rep=5 art=975/975/976 pit=7785/7785/7788 ctl_art=52/53/53 ctl_pit=403/404/407 shell=DC27 bshell=DC27 if1=976
+R GVRAM PAIRWR unit=pair n=4096 nop=4 rep=5 art=1003/1003/1004 pit=8008/8009/8012 ctl_art=80/81/81 ctl_pit=627/627/631 shell=A6AB bshell=A6AB if1=1004
+R GVRAM PAIRWR unit=pair n=4096 nop=8 rep=5 art=1059/1059/1060 pit=8456/8457/8460 ctl_art=136/136/137 ctl_pit=1075/1075/1078 shell=E603 bshell=E603 if1=1060
+R GVRAM PAIRWR unit=pair n=4096 nop=16 rep=5 art=1170/1171/1171 pit=9351/9351/9356 ctl_art=248/249/249 ctl_pit=1969/1969/1973 shell=0B30 bshell=0B30 if1=1174
+R GVRAM PAIRWR unit=pair n=4096 nop=32 rep=5 art=1394/1395/1395 pit=11141/11141/11147 ctl_art=471/472/472 ctl_pit=3759/3759/3764 shell=9501 bshell=9501 if1=1395
+R GVRAM PAIRRW unit=pair n=8192 nop=0 rep=5 art=1849/1849/1850 pit=14776/14776/14777 ctl_art=45/45/46 ctl_pit=347/348/351 shell=DA53 bshell=DA53 if1=1849
+R GVRAM PAIRRW unit=pair n=8192 nop=2 rep=5 art=1849/1849/1849 pit=14776/14776/14779 ctl_art=101/101/102 ctl_pit=794/795/798 shell=A109 bshell=A109 if1=1849
+R GVRAM PAIRRW unit=pair n=8192 nop=4 rep=5 art=1852/1852/1853 pit=14804/14804/14807 ctl_art=157/157/158 ctl_pit=1242/1242/1245 shell=5C97 bshell=5C97 if1=1855
+R GVRAM PAIRRW unit=pair n=8192 nop=8 rep=5 art=1891/1891/1891 pit=15111/15112/15117 ctl_art=269/270/270 ctl_pit=2137/2137/2140 shell=DD13 bshell=DD13 if1=1891
+R GVRAM PAIRRW unit=pair n=8192 nop=16 rep=5 art=2114/2114/2116 pit=16901/16901/16906 ctl_art=492/493/494 ctl_pit=3927/3927/3932 shell=BB25 bshell=BB25 if1=2117
+R GVRAM PAIRRW unit=pair n=8192 nop=32 rep=5 art=2562/2562/2563 pit=20480/20481/20486 ctl_art=940/941/941 ctl_pit=7506/7506/7511 shell=0AEA bshell=0AEA if1=2565
+R GVRAM LODSW unit=w n=16384 nop=0 rep=5 art=3023/3024/3024 pit=24172/24172/24173 ctl_art=3/3/4 ctl_pit=12/13/15 shell=2E9D bshell=2E9D if1=3023
+R GVRAM LODSD unit=d n=8192 nop=0 rep=5 art=2016/2017/2017 pit=16118/16119/16120 ctl_art=3/4/4 ctl_pit=12/12/15 shell=48B0 bshell=48B0 if1=2016
+R GVRAM STOSW unit=w n=16384 nop=0 rep=5 art=730/731/731 pit=5827/5828/5830 ctl_art=3/4/4 ctl_pit=12/12/15 shell=03D1 bshell=03D1 if1=730
+R GVRAM STOSD unit=d n=8192 nop=0 rep=5 art=702/703/703 pit=5603/5603/5604 ctl_art=3/3/3 ctl_pit=11/12/14 shell=BC26 bshell=BC26 if1=703
+R GVRAM STOSB unit=b n=32768 nop=0 rep=5 art=1457/1458/1458 pit=11643/11644/11645 ctl_art=3/3/4 ctl_pit=11/12/14 shell=6C1E bshell=6C1E if1=1458
+R GVRAM MOVSWR2V unit=w n=8192 nop=0 rep=5 art=379/379/379 pit=3015/3016/3018 ctl_art=3/4/4 ctl_pit=13/13/14 shell=DCAE bshell=DCAE if1=380
+R GVRAM MOVSWV2R unit=w n=8192 nop=0 rep=5 art=1632/1633/1633 pit=13046/13046/13047 ctl_art=3/3/4 ctl_pit=12/12/15 shell=F381 bshell=F381 if1=1633
+R GVRAM MOVSWV2V unit=w n=8192 nop=0 rep=5 art=1877/1877/1878 pit=15000/15000/15002 ctl_art=3/4/4 ctl_pit=12/12/15 shell=0165 bshell=0165 if1=1877
+R GVRAM MOVSWV2X unit=w n=8192 nop=0 rep=5 art=1877/1877/1878 pit=15000/15000/15001 ctl_art=3/4/4 ctl_pit=12/12/15 shell=D97A bshell=D97A if1=1878
+RESTORE GVRAM P7C_GRCG was=- now=00 kind=default OK
+RESTORE GVRAM PA6_PAGE was=- now=00 kind=default OK
+RESTORE GVRAM Q9A07_EGC was=00 now=00 kind=readback OK
+END:GVRAM rows=60 sum=F7B2
+BEGIN:GRCG
+STATE GRCG egc=off grcg=off a6=0 q07=00 q04=00 q0A=00
+STATE GRCG grcg=C0 tile=FF,00,FF,00
+R GRCG RMW16 unit=w n=8192 nop=0 rep=5 art=646/646/647 pit=5156/5156/5158 ctl_art=45/45/47 ctl_pit=348/348/352 shell=DA53 bshell=DA53 if1=647
+R GRCG RMW16 unit=w n=8192 nop=2 rep=5 art=646/646/647 pit=5156/5156/5158 ctl_art=101/101/102 ctl_pit=795/795/799 shell=A109 bshell=A109 if1=647
+R GRCG RMW16 unit=w n=8192 nop=4 rep=5 art=646/647/647 pit=5156/5156/5157 ctl_art=157/157/158 ctl_pit=1242/1243/1246 shell=5C97 bshell=5C97 if1=647
+R GRCG RMW16 unit=w n=8192 nop=8 rep=5 art=646/646/647 pit=5156/5157/5158 ctl_art=269/269/270 ctl_pit=2137/2137/2141 shell=DD13 bshell=DD13 if1=647
+R GRCG RMW16 unit=w n=8192 nop=16 rep=5 art=646/646/647 pit=5156/5157/5160 ctl_art=492/493/493 ctl_pit=3926/3927/3932 shell=BB25 bshell=BB25 if1=649
+R GRCG RMW16 unit=w n=8192 nop=32 rep=5 art=1080/1081/1081 pit=8624/8624/8629 ctl_art=940/941/941 ctl_pit=7505/7506/7512 shell=0AEA bshell=0AEA if1=1081
+R GRCG RMW8 unit=b n=8192 nop=0 rep=5 art=646/647/647 pit=5156/5156/5157 ctl_art=45/45/46 ctl_pit=347/348/351 shell=E826 bshell=E826 if1=647
+R GRCG RMW8 unit=b n=8192 nop=2 rep=5 art=646/646/646 pit=5156/5156/5157 ctl_art=101/101/102 ctl_pit=795/795/798 shell=2B75 bshell=2B75 if1=647
+R GRCG RMW8 unit=b n=8192 nop=4 rep=5 art=646/647/647 pit=5156/5156/5157 ctl_art=157/158/158 ctl_pit=1242/1243/1245 shell=D843 bshell=D843 if1=647
+R GRCG RMW8 unit=b n=8192 nop=8 rep=5 art=646/647/647 pit=5156/5156/5158 ctl_art=269/269/270 ctl_pit=2137/2138/2140 shell=2C0F bshell=2C0F if1=647
+R GRCG RMW8 unit=b n=8192 nop=16 rep=5 art=646/646/647 pit=5156/5156/5159 ctl_art=492/493/494 ctl_pit=3927/3927/3931 shell=F554 bshell=F554 if1=647
+R GRCG RMW8 unit=b n=8192 nop=32 rep=5 art=1080/1080/1081 pit=8624/8625/8629 ctl_art=940/940/940 ctl_pit=7506/7506/7511 shell=9F43 bshell=9F43 if1=1080
+R GRCG RMW32 unit=d n=4096 nop=0 rep=5 art=632/633/633 pit=5043/5043/5045 ctl_art=24/24/26 ctl_pit=179/180/183 shell=AEBE bshell=AEBE if1=632
+R GRCG RMW32 unit=d n=4096 nop=2 rep=5 art=632/632/633 pit=5043/5043/5045 ctl_art=52/52/53 ctl_pit=403/404/407 shell=DC27 bshell=DC27 if1=633
+R GRCG RMW32 unit=d n=4096 nop=4 rep=5 art=632/632/633 pit=5043/5043/5044 ctl_art=80/80/81 ctl_pit=627/627/630 shell=A6AB bshell=A6AB if1=633
+R GRCG RMW32 unit=d n=4096 nop=8 rep=5 art=632/633/633 pit=5043/5043/5045 ctl_art=136/136/137 ctl_pit=1074/1075/1078 shell=E603 bshell=E603 if1=633
+R GRCG RMW32 unit=d n=4096 nop=16 rep=5 art=632/632/633 pit=5043/5043/5045 ctl_art=248/248/249 ctl_pit=1969/1970/1973 shell=0B30 bshell=0B30 if1=632
+R GRCG RMW32 unit=d n=4096 nop=32 rep=5 art=632/632/633 pit=5044/5044/5048 ctl_art=471/472/472 ctl_pit=3758/3759/3764 shell=9501 bshell=9501 if1=633
+R GRCG RMWSTOSW unit=w n=16384 nop=0 rep=5 art=1289/1290/1290 pit=10301/10301/10303 ctl_art=3/3/4 ctl_pit=12/12/14 shell=03D1 bshell=03D1 if1=1289
+R GRCG RMWSTOSD unit=d n=8192 nop=0 rep=5 art=1261/1262/1262 pit=10076/10077/10078 ctl_art=3/3/4 ctl_pit=11/12/14 shell=BC26 bshell=BC26 if1=1263
+R GRCG TILE4W unit=grp n=4096 nop=0 rep=5 art=1744/1745/1745 pit=13937/13937/13940 ctl_art=31/32/32 ctl_pit=235/236/239 shell=01DD bshell=01DD if1=1745
+STATE GRCG grcg=80 tile=FF,00,FF,00
+R GRCG TDW16 unit=w n=8192 nop=0 rep=5 art=422/423/423 pit=3367/3367/3368 ctl_art=45/46/46 ctl_pit=347/348/351 shell=DA53 bshell=DA53 if1=422
+R GRCG TDW16 unit=w n=8192 nop=2 rep=5 art=423/423/424 pit=3366/3367/3368 ctl_art=101/101/102 ctl_pit=795/795/798 shell=A109 bshell=A109 if1=423
+R GRCG TDW16 unit=w n=8192 nop=4 rep=5 art=422/423/424 pit=3366/3367/3369 ctl_art=157/157/158 ctl_pit=1242/1242/1246 shell=5C97 bshell=5C97 if1=422
+R GRCG TDW16 unit=w n=8192 nop=8 rep=5 art=423/423/423 pit=3367/3368/3370 ctl_art=269/270/270 ctl_pit=2137/2137/2141 shell=DD13 bshell=DD13 if1=423
+R GRCG TDW16 unit=w n=8192 nop=16 rep=5 art=632/632/634 pit=5045/5045/5051 ctl_art=492/493/493 ctl_pit=3927/3927/3931 shell=BB25 bshell=BB25 if1=632
+R GRCG TDW16 unit=w n=8192 nop=32 rep=5 art=1080/1081/1081 pit=8624/8624/8629 ctl_art=940/940/941 ctl_pit=7506/7506/7511 shell=0AEA bshell=0AEA if1=1080
+R GRCG TDW8 unit=b n=8192 nop=0 rep=5 art=422/423/423 pit=3367/3367/3368 ctl_art=45/46/46 ctl_pit=347/348/351 shell=E826 bshell=E826 if1=423
+R GRCG TDW8 unit=b n=8192 nop=2 rep=5 art=422/422/423 pit=3367/3367/3368 ctl_art=101/101/102 ctl_pit=794/795/797 shell=2B75 bshell=2B75 if1=422
+R GRCG TDW8 unit=b n=8192 nop=4 rep=5 art=423/423/424 pit=3367/3367/3369 ctl_art=157/158/158 ctl_pit=1242/1242/1245 shell=D843 bshell=D843 if1=422
+R GRCG TDW8 unit=b n=8192 nop=8 rep=5 art=423/423/424 pit=3367/3367/3369 ctl_art=269/269/270 ctl_pit=2137/2137/2140 shell=2C0F bshell=2C0F if1=423
+R GRCG TDW8 unit=b n=8192 nop=16 rep=5 art=632/632/633 pit=5045/5045/5049 ctl_art=492/493/494 ctl_pit=3926/3927/3931 shell=F554 bshell=F554 if1=633
+R GRCG TDW8 unit=b n=8192 nop=32 rep=5 art=1080/1080/1081 pit=8624/8624/8629 ctl_art=940/941/941 ctl_pit=7505/7506/7511 shell=9F43 bshell=9F43 if1=1081
+R GRCG TDW32 unit=d n=4096 nop=0 rep=5 art=269/270/270 pit=2136/2136/2137 ctl_art=24/25/25 ctl_pit=180/180/183 shell=AEBE bshell=AEBE if1=270
+R GRCG TDW32 unit=d n=4096 nop=2 rep=5 art=269/270/270 pit=2136/2137/2138 ctl_art=52/53/53 ctl_pit=403/404/407 shell=DC27 bshell=DC27 if1=272
+R GRCG TDW32 unit=d n=4096 nop=4 rep=5 art=269/269/270 pit=2136/2137/2138 ctl_art=80/81/81 ctl_pit=627/627/631 shell=A6AB bshell=A6AB if1=269
+R GRCG TDW32 unit=d n=4096 nop=8 rep=5 art=269/270/270 pit=2136/2137/2140 ctl_art=136/137/137 ctl_pit=1074/1074/1077 shell=E603 bshell=E603 if1=269
+R GRCG TDW32 unit=d n=4096 nop=16 rep=5 art=332/332/333 pit=2640/2640/2645 ctl_art=248/249/249 ctl_pit=1970/1970/1975 shell=0B30 bshell=0B30 if1=333
+R GRCG TDW32 unit=d n=4096 nop=32 rep=5 art=555/555/557 pit=4430/4430/4435 ctl_art=471/472/473 ctl_pit=3759/3759/3765 shell=9501 bshell=9501 if1=556
+R GRCG TDWSTOSW unit=w n=16384 nop=0 rep=5 art=842/842/843 pit=6722/6723/6725 ctl_art=3/3/4 ctl_pit=11/11/14 shell=03D1 bshell=03D1 if1=842
+R GRCG TDWSTOSD unit=d n=8192 nop=0 rep=5 art=534/535/535 pit=4261/4262/4263 ctl_art=3/4/4 ctl_pit=11/12/15 shell=BC26 bshell=BC26 if1=535
+R GRCG TCR16 unit=w n=8192 nop=0 rep=5 art=1709/1710/1710 pit=13657/13657/13660 ctl_art=45/45/46 ctl_pit=347/348/352 shell=DA53 bshell=DA53 if1=1709
+R GRCG TCR8 unit=b n=8192 nop=0 rep=5 art=1709/1710/1710 pit=13657/13658/13659 ctl_art=45/45/46 ctl_pit=347/348/351 shell=E826 bshell=E826 if1=1710
+RESTORE GRCG P7E_TILE was=- now=00 kind=default OK
+RESTORE GRCG P7C_GRCG was=- now=00 kind=default OK
+RESTORE GRCG PA6_PAGE was=- now=00 kind=default OK
+RESTORE GRCG Q9A07_EGC was=00 now=00 kind=readback OK
+END:GRCG rows=43 sum=089E
+BEGIN:EGC
+STATE EGC egc=off grcg=off a6=0 q07=00 q04=00 q0A=00
+STATE EGC egc=on ope=1400 fgbg=40FF access=FFFE
+R EGC EGCWP1 unit=w n=8192 nop=0 rep=5 art=422/423/423 pit=3365/3366/3369 ctl_art=45/45/46 ctl_pit=346/346/351 shell=DA53 bshell=DA53 if1=423
+R EGC EGCWP1 unit=w n=8192 nop=2 rep=5 art=423/423/423 pit=3366/3366/3368 ctl_art=101/101/102 ctl_pit=793/794/798 shell=A109 bshell=A109 if1=423
+R EGC EGCWP1 unit=w n=8192 nop=4 rep=5 art=422/422/423 pit=3366/3367/3369 ctl_art=157/158/158 ctl_pit=1241/1241/1245 shell=5C97 bshell=5C97 if1=423
+R EGC EGCWP1 unit=w n=8192 nop=8 rep=5 art=433/433/434 pit=3450/3451/3455 ctl_art=269/269/270 ctl_pit=2136/2136/2140 shell=DD13 bshell=DD13 if1=434
+R EGC EGCWP1 unit=w n=8192 nop=16 rep=5 art=632/633/633 pit=5044/5044/5048 ctl_art=492/492/494 ctl_pit=3925/3926/3930 shell=BB25 bshell=BB25 if1=632
+R EGC EGCWP1 unit=w n=8192 nop=32 rep=5 art=1080/1080/1081 pit=8623/8623/8628 ctl_art=940/940/941 ctl_pit=7504/7505/7510 shell=0AEA bshell=0AEA if1=1079
+STATE EGC egc=on ope=1400 fgbg=40FF access=FFFC
+R EGC EGCWP2 unit=w n=8192 nop=0 rep=5 art=422/422/423 pit=3366/3366/3368 ctl_art=45/46/46 ctl_pit=346/346/351 shell=DA53 bshell=DA53 if1=423
+R EGC EGCWP2 unit=w n=8192 nop=2 rep=5 art=422/423/423 pit=3366/3367/3368 ctl_art=101/102/102 ctl_pit=793/794/798 shell=A109 bshell=A109 if1=423
+R EGC EGCWP2 unit=w n=8192 nop=4 rep=5 art=422/423/423 pit=3366/3366/3368 ctl_art=157/158/158 ctl_pit=1241/1241/1245 shell=5C97 bshell=5C97 if1=423
+R EGC EGCWP2 unit=w n=8192 nop=8 rep=5 art=433/434/434 pit=3450/3450/3453 ctl_art=269/269/270 ctl_pit=2135/2136/2140 shell=DD13 bshell=DD13 if1=433
+R EGC EGCWP2 unit=w n=8192 nop=16 rep=5 art=632/633/634 pit=5044/5044/5048 ctl_art=492/493/494 ctl_pit=3926/3926/3931 shell=BB25 bshell=BB25 if1=632
+R EGC EGCWP2 unit=w n=8192 nop=32 rep=5 art=1080/1080/1080 pit=8623/8623/8629 ctl_art=940/941/941 ctl_pit=7504/7504/7510 shell=0AEA bshell=0AEA if1=1080
+STATE EGC egc=on ope=1400 fgbg=40FF access=FFF8
+R EGC EGCWP3 unit=w n=8192 nop=0 rep=5 art=422/423/423 pit=3366/3366/3367 ctl_art=45/45/46 ctl_pit=346/346/351 shell=DA53 bshell=DA53 if1=423
+R EGC EGCWP3 unit=w n=8192 nop=2 rep=5 art=423/423/423 pit=3366/3366/3368 ctl_art=101/102/102 ctl_pit=794/794/798 shell=A109 bshell=A109 if1=423
+R EGC EGCWP3 unit=w n=8192 nop=4 rep=5 art=422/423/423 pit=3366/3366/3369 ctl_art=157/158/158 ctl_pit=1241/1241/1245 shell=5C97 bshell=5C97 if1=423
+R EGC EGCWP3 unit=w n=8192 nop=8 rep=5 art=433/433/434 pit=3450/3450/3453 ctl_art=269/269/269 ctl_pit=2135/2136/2139 shell=DD13 bshell=DD13 if1=433
+R EGC EGCWP3 unit=w n=8192 nop=16 rep=5 art=632/632/634 pit=5044/5044/5048 ctl_art=492/493/494 ctl_pit=3925/3926/3930 shell=BB25 bshell=BB25 if1=632
+R EGC EGCWP3 unit=w n=8192 nop=32 rep=5 art=1080/1080/1080 pit=8623/8623/8628 ctl_art=940/940/941 ctl_pit=7504/7505/7510 shell=0AEA bshell=0AEA if1=1083
+STATE EGC egc=on ope=1400 fgbg=40FF access=FFF0
+R EGC EGCWP4 unit=w n=8192 nop=0 rep=5 art=310/311/312 pit=2471/2472/2473 ctl_art=45/45/46 ctl_pit=346/347/351 shell=DA53 bshell=DA53 if1=311
+R EGC EGCWP4 unit=w n=8192 nop=2 rep=5 art=314/314/315 pit=2499/2500/2502 ctl_art=101/102/102 ctl_pit=793/794/797 shell=A109 bshell=A109 if1=314
+R EGC EGCWP4 unit=w n=8192 nop=4 rep=5 art=321/322/322 pit=2555/2556/2558 ctl_art=157/158/158 ctl_pit=1241/1241/1245 shell=5C97 bshell=5C97 if1=322
+R EGC EGCWP4 unit=w n=8192 nop=8 rep=5 art=408/409/410 pit=3254/3255/3258 ctl_art=269/269/269 ctl_pit=2135/2136/2139 shell=DD13 bshell=DD13 if1=408
+R EGC EGCWP4 unit=w n=8192 nop=16 rep=5 art=632/633/634 pit=5044/5044/5050 ctl_art=492/493/493 ctl_pit=3925/3926/3930 shell=BB25 bshell=BB25 if1=633
+R EGC EGCWP4 unit=w n=8192 nop=32 rep=5 art=1079/1080/1081 pit=8623/8624/8628 ctl_art=940/941/941 ctl_pit=7504/7505/7511 shell=0AEA bshell=0AEA if1=1080
+STATE EGC egc=on ope=3100 fgbg=00FF access=FFF0
+R EGC EGCR unit=w n=8192 nop=0 rep=5 art=562/563/563 pit=4486/4486/4489 ctl_art=45/46/46 ctl_pit=348/348/351 shell=DA53 bshell=DA53 if1=562
+R EGC EGCRW unit=pair n=8192 nop=0 rep=5 art=786/786/787 pit=6275/6276/6279 ctl_art=45/45/46 ctl_pit=347/348/351 shell=DA53 bshell=DA53 if1=787
+R EGC EGCRW unit=pair n=8192 nop=2 rep=5 art=790/790/791 pit=6303/6304/6307 ctl_art=101/101/102 ctl_pit=795/795/798 shell=A109 bshell=A109 if1=790
+R EGC EGCRW unit=pair n=8192 nop=4 rep=5 art=796/797/798 pit=6359/6360/6363 ctl_art=157/158/158 ctl_pit=1242/1242/1246 shell=5C97 bshell=5C97 if1=800
+R EGC EGCRW unit=pair n=8192 nop=8 rep=5 art=884/885/885 pit=7058/7059/7064 ctl_art=270/270/270 ctl_pit=2137/2137/2141 shell=DD13 bshell=DD13 if1=884
+R EGC EGCRW unit=pair n=8192 nop=16 rep=5 art=1108/1108/1109 pit=8847/8848/8854 ctl_art=492/493/494 ctl_pit=3926/3927/3931 shell=BB25 bshell=BB25 if1=1108
+R EGC EGCRW unit=pair n=8192 nop=32 rep=5 art=1555/1556/1557 pit=12427/12427/12434 ctl_art=940/940/941 ctl_pit=7505/7506/7511 shell=0AEA bshell=0AEA if1=1556
+R EGC EGCA6 unit=io n=2048 nop=0 rep=5 art=208/209/209 pit=1654/1655/1656 ctl_art=7/7/7 ctl_pit=40/40/43 shell=9719 bshell=9719 if1=209
+R EGC EGCA6R unit=grp n=4096 nop=0 rep=5 art=678/679/679 pit=5408/5409/5411 ctl_art=24/24/25 ctl_pit=179/180/183 shell=B1E8 bshell=B1E8 if1=679
+R EGC EGCA6W unit=grp n=4096 nop=0 rep=5 art=510/510/511 pit=4067/4067/4069 ctl_art=24/25/25 ctl_pit=180/180/183 shell=B1E8 bshell=B1E8 if1=510
+R EGC EGCREGW unit=io n=1024 nop=0 rep=5 art=109/109/110 pit=861/861/862 ctl_art=6/6/6 ctl_pit=25/26/28 shell=00EF bshell=00EF if1=110
+R EGC EGCREGR unit=io n=256 nop=0 rep=5 art=476/477/477 pit=3796/3796/3798 ctl_art=4/4/5 ctl_pit=15/16/17 shell=A1D0 bshell=A1D0 if1=476
+RESTORE EGC P4A0_ACCESS was=- now=FFF0 kind=default OK
+RESTORE EGC P7C_GRCG was=- now=00 kind=default OK
+RESTORE EGC PA6_PAGE was=- now=00 kind=default OK
+RESTORE EGC Q9A07_EGC was=00 now=00 kind=readback OK
+END:EGC rows=36 sum=7C73
+BEGIN:PEGC
+STATE PEGC egc=off grcg=off a6=0 q07=00 q04=00 q0A=00
+STATE PEGC pegc=256 packed bank0=0 q0A=01
+R PEGC PKW8 unit=b n=8192 nop=0 rep=5 art=367/367/368 pit=2920/2921/2922 ctl_art=45/46/46 ctl_pit=347/348/351 shell=E826 bshell=E826 if1=368
+R PEGC PKW8 unit=b n=8192 nop=2 rep=5 art=367/368/368 pit=2920/2922/2924 ctl_art=101/101/103 ctl_pit=795/796/807 shell=2B75 bshell=2B75 if1=368
+R PEGC PKW8 unit=b n=8192 nop=4 rep=5 art=367/367/368 pit=2920/2920/2923 ctl_art=157/158/158 ctl_pit=1242/1243/1245 shell=D843 bshell=D843 if1=367
+R PEGC PKW8 unit=b n=8192 nop=8 rep=5 art=381/381/382 pit=3032/3032/3039 ctl_art=269/269/270 ctl_pit=2137/2137/2141 shell=2C0F bshell=2C0F if1=381
+R PEGC PKW8 unit=b n=8192 nop=16 rep=5 art=605/605/605 pit=4821/4824/4826 ctl_art=492/494/494 ctl_pit=3927/3927/3931 shell=F554 bshell=F554 if1=604
+R PEGC PKW8 unit=b n=8192 nop=32 rep=5 art=1052/1053/1054 pit=8400/8402/8415 ctl_art=940/941/941 ctl_pit=7506/7506/7511 shell=9F43 bshell=9F43 if1=1052
+R PEGC PKW16 unit=w n=8192 nop=0 rep=5 art=367/368/368 pit=2920/2922/2923 ctl_art=45/45/46 ctl_pit=347/349/351 shell=DA53 bshell=DA53 if1=368
+R PEGC PKW16 unit=w n=8192 nop=2 rep=5 art=367/368/368 pit=2922/2923/2928 ctl_art=101/101/102 ctl_pit=795/795/799 shell=A109 bshell=A109 if1=368
+R PEGC PKW16 unit=w n=8192 nop=4 rep=5 art=367/367/368 pit=2920/2921/2922 ctl_art=157/157/158 ctl_pit=1242/1243/1246 shell=5C97 bshell=5C97 if1=367
+R PEGC PKW16 unit=w n=8192 nop=8 rep=5 art=381/381/382 pit=3032/3033/3035 ctl_art=269/270/270 ctl_pit=2137/2138/2140 shell=DD13 bshell=DD13 if1=381
+R PEGC PKW16 unit=w n=8192 nop=16 rep=5 art=604/605/606 pit=4822/4826/4829 ctl_art=493/493/494 ctl_pit=3926/3927/3932 shell=BB25 bshell=BB25 if1=605
+R PEGC PKW16 unit=w n=8192 nop=32 rep=5 art=1052/1053/1053 pit=8400/8403/8406 ctl_art=941/941/942 ctl_pit=7506/7506/7519 shell=0AEA bshell=0AEA if1=1056
+R PEGC PKW32 unit=d n=4096 nop=0 rep=5 art=189/189/191 pit=1502/1503/1505 ctl_art=24/25/25 ctl_pit=179/180/184 shell=AEBE bshell=AEBE if1=190
+R PEGC PKW32 unit=d n=4096 nop=2 rep=5 art=189/190/191 pit=1502/1505/1509 ctl_art=52/53/53 ctl_pit=403/404/409 shell=DC27 bshell=DC27 if1=190
+R PEGC PKW32 unit=d n=4096 nop=4 rep=5 art=191/191/192 pit=1516/1518/1521 ctl_art=80/80/81 ctl_pit=627/628/631 shell=A6AB bshell=A6AB if1=192
+R PEGC PKW32 unit=d n=4096 nop=8 rep=5 art=208/208/209 pit=1647/1648/1654 ctl_art=136/137/137 ctl_pit=1074/1075/1078 shell=E603 bshell=E603 if1=208
+R PEGC PKW32 unit=d n=4096 nop=16 rep=5 art=318/319/319 pit=2528/2529/2534 ctl_art=248/249/249 ctl_pit=1969/1970/1974 shell=0B30 bshell=0B30 if1=319
+R PEGC PKW32 unit=d n=4096 nop=32 rep=5 art=541/542/543 pit=4318/4318/4334 ctl_art=471/472/472 ctl_pit=3759/3759/3764 shell=9501 bshell=9501 if1=542
+R PEGC PKR8 unit=b n=8192 nop=0 rep=5 art=1565/1567/1567 pit=12511/12513/12518 ctl_art=46/46/46 ctl_pit=348/348/352 shell=E826 bshell=E826 if1=1566
+R PEGC PKR16 unit=w n=8192 nop=0 rep=5 art=1566/1567/1567 pit=12511/12515/12518 ctl_art=45/46/46 ctl_pit=347/350/351 shell=DA53 bshell=DA53 if1=1565
+R PEGC PKSTOSD unit=d n=8192 nop=0 rep=5 art=376/376/377 pit=2993/2994/3000 ctl_art=3/4/5 ctl_pit=12/12/16 shell=BC26 bshell=BC26 if1=376
+R PEGC PKMOVSD unit=d n=8192 nop=0 rep=5 art=500/501/502 pit=3984/3988/3996 ctl_art=3/4/5 ctl_pit=13/13/15 shell=915F bshell=915F if1=501
+RESTORE PEGC E0004_BANK was=- now=00 kind=default OK
+RESTORE PEGC Q9A0A_256 was=00 now=00 kind=readback OK
+RESTORE PEGC Q9A04_16C was=00 now=00 kind=readback OK
+RESTORE PEGC P7C_GRCG was=- now=00 kind=default OK
+RESTORE PEGC PA6_PAGE was=- now=00 kind=default OK
+RESTORE PEGC Q9A07_EGC was=00 now=00 kind=readback OK
+END:PEGC rows=22 sum=2A76
+BEGIN:TEXT
+STATE TEXT egc=off grcg=off a6=0 q07=00 q04=00 q0A=00
+R TEXT TCW16 unit=w n=2048 nop=0 rep=5 art=94/95/95 pit=738/739/742 ctl_art=14/14/15 ctl_pit=96/96/100 shell=A271 bshell=A271 if1=94
+R TEXT TCW16 unit=w n=2048 nop=2 rep=5 art=94/94/95 pit=739/739/741 ctl_art=28/28/28 ctl_pit=207/208/211 shell=8977 bshell=8977 if1=94
+R TEXT TCW16 unit=w n=2048 nop=4 rep=5 art=95/96/96 pit=745/746/750 ctl_art=42/42/43 ctl_pit=319/320/324 shell=03BF bshell=03BF if1=95
+R TEXT TCW16 unit=w n=2048 nop=8 rep=5 art=104/105/105 pit=823/823/826 ctl_art=70/70/71 ctl_pit=543/544/548 shell=B8DC bshell=B8DC if1=104
+R TEXT TCW16 unit=w n=2048 nop=16 rep=5 art=160/160/162 pit=1270/1270/1274 ctl_art=125/126/127 ctl_pit=991/991/995 shell=A3CB bshell=A3CB if1=161
+R TEXT TCW16 unit=w n=2048 nop=32 rep=5 art=272/273/273 pit=2165/2165/2170 ctl_art=237/238/239 ctl_pit=1885/1886/1891 shell=6F97 bshell=6F97 if1=272
+R TEXT TCW8 unit=b n=4096 nop=0 rep=5 art=185/186/186 pit=1466/1466/1467 ctl_art=24/24/25 ctl_pit=180/180/183 shell=762D bshell=762D if1=185
+R TEXT TCW8 unit=b n=4096 nop=2 rep=5 art=185/186/186 pit=1466/1467/1468 ctl_art=52/53/53 ctl_pit=403/404/407 shell=1550 bshell=1550 if1=185
+R TEXT TCW8 unit=b n=4096 nop=4 rep=5 art=187/187/188 pit=1480/1480/1482 ctl_art=80/80/81 ctl_pit=627/627/630 shell=C439 bshell=C439 if1=187
+R TEXT TCW8 unit=b n=4096 nop=8 rep=5 art=206/207/207 pit=1633/1634/1636 ctl_art=136/137/137 ctl_pit=1075/1075/1078 shell=70D7 bshell=70D7 if1=206
+R TEXT TCW8 unit=b n=4096 nop=16 rep=5 art=318/319/319 pit=2528/2529/2532 ctl_art=248/249/249 ctl_pit=1969/1970/1973 shell=A83C bshell=A83C if1=319
+R TEXT TCW8 unit=b n=4096 nop=32 rep=5 art=541/542/542 pit=4318/4319/4323 ctl_art=472/472/472 ctl_pit=3759/3759/3764 shell=B4D9 bshell=B4D9 if1=542
+R TEXT TCR16 unit=w n=2048 nop=0 rep=5 art=395/396/396 pit=3143/3144/3146 ctl_art=14/14/15 ctl_pit=96/96/100 shell=A271 bshell=A271 if1=395
+R TEXT TAW16 unit=w n=2048 nop=0 rep=5 art=94/94/95 pit=739/739/742 ctl_art=14/14/15 ctl_pit=95/96/99 shell=E7AD bshell=E7AD if1=95
+R TEXT TAW16 unit=w n=2048 nop=2 rep=5 art=94/94/95 pit=739/739/740 ctl_art=28/28/29 ctl_pit=207/208/212 shell=A1CF bshell=A1CF if1=94
+R TEXT TAW16 unit=w n=2048 nop=4 rep=5 art=95/95/96 pit=746/746/748 ctl_art=42/42/43 ctl_pit=320/320/323 shell=F4E7 bshell=F4E7 if1=96
+R TEXT TAW16 unit=w n=2048 nop=8 rep=5 art=105/105/105 pit=823/823/826 ctl_art=70/70/70 ctl_pit=543/544/547 shell=D2CD bshell=D2CD if1=105
+R TEXT TAW16 unit=w n=2048 nop=16 rep=5 art=160/161/161 pit=1270/1271/1274 ctl_art=125/126/126 ctl_pit=991/991/996 shell=1A2B bshell=1A2B if1=161
+R TEXT TAW16 unit=w n=2048 nop=32 rep=5 art=272/273/273 pit=2165/2165/2170 ctl_art=237/238/239 ctl_pit=1885/1886/1891 shell=7B58 bshell=7B58 if1=272
+R TEXT TAR16 unit=w n=2048 nop=0 rep=5 art=395/395/396 pit=3144/3144/3147 ctl_art=14/15/15 ctl_pit=96/96/99 shell=E7AD bshell=E7AD if1=397
+R TEXT CGWINR8 unit=b n=2048 nop=0 rep=5 art=159/159/160 pit=1256/1256/1258 ctl_art=21/21/22 ctl_pit=151/152/155 shell=2F70 bshell=2F70 if1=159
+R TEXT CGROW unit=row n=2048 nop=0 rep=5 art=741/741/742 pit=5911/5912/5914 ctl_art=28/28/29 ctl_pit=207/208/210 shell=3899 bshell=3899 if1=741
+R TEXT CGSEL unit=sel n=1024 nop=0 rep=5 art=375/376/376 pit=2986/2987/2988 ctl_art=5/5/6 ctl_pit=26/26/28 shell=23CD bshell=23CD if1=376
+RESTORE TEXT TRAM_0000_3FFF was=0000 now=0000 kind=self OK
+RESTORE TEXT PA1A3_CGCODE was=- now=00 kind=default OK
+RESTORE TEXT P7C_GRCG was=- now=00 kind=default OK
+RESTORE TEXT PA6_PAGE was=- now=00 kind=default OK
+RESTORE TEXT Q9A07_EGC was=00 now=00 kind=readback OK
+END:TEXT rows=23 sum=1AAE
+BEGIN:IO
+STATE IO egc=off grcg=off a6=0 n=1024/row
+ROW IO R8_005F port=005F
+R IO R8_005F unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=257
+ROW IO R8_005C port=005C
+R IO R8_005C unit=io n=1024 nop=0 rep=5 art=256/256/256 pit=2035/2035/2038 ctl_art=6/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=257
+ROW IO R8_0000 port=0000
+R IO R8_0000 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=26/26/30 shell=97AF bshell=97AF if1=257
+ROW IO R8_0002 port=0002
+R IO R8_0002 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2035/2038 ctl_art=5/5/5 ctl_pit=26/26/30 shell=97AF bshell=97AF if1=256
+ROW IO R8_0008 port=0008
+R IO R8_0008 unit=io n=1024 nop=0 rep=5 art=256/256/257 pit=2035/2036/2038 ctl_art=5/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=256
+ROW IO R8_000A port=000A
+R IO R8_000A unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2036/2039 ctl_art=5/5/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=257
+ROW IO R8_0071 port=0071
+R IO R8_0071 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2036/2037 ctl_art=5/5/6 ctl_pit=26/26/30 shell=97AF bshell=97AF if1=256
+ROW IO R8_0073 port=0073
+R IO R8_0073 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=257
+ROW IO R8_0020 port=0020
+R IO R8_0020 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2036/2036/2037 ctl_art=5/5/6 ctl_pit=26/26/30 shell=97AF bshell=97AF if1=257
+ROW IO R8_0022 port=0022
+R IO R8_0022 unit=io n=1024 nop=0 rep=5 art=256/256/257 pit=2035/2036/2037 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=256
+ROW IO R8_0043 port=0043
+R IO R8_0043 unit=io n=1024 nop=0 rep=5 art=256/256/257 pit=2036/2036/2038 ctl_art=5/5/6 ctl_pit=25/25/29 shell=97AF bshell=97AF if1=257
+ROW IO R8_0060 port=0060
+R IO R8_0060 unit=io n=1024 nop=0 rep=5 art=141/142/142 pit=1112/1113/1116 ctl_art=5/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=141
+ROW IO R8_0062 port=0062
+R IO R8_0062 unit=io n=1024 nop=0 rep=5 art=141/142/142 pit=1113/1113/1116 ctl_art=5/6/6 ctl_pit=25/25/29 shell=97AF bshell=97AF if1=142
+ROW IO R8_00A0 port=00A0
+R IO R8_00A0 unit=io n=1024 nop=0 rep=5 art=211/211/212 pit=1672/1672/1675 ctl_art=5/6/6 ctl_pit=26/26/30 shell=97AF bshell=97AF if1=211
+ROW IO R8_00A2 port=00A2
+R IO R8_00A2 unit=io n=1024 nop=0 rep=5 art=211/211/211 pit=1672/1672/1675 ctl_art=5/5/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=211
+ROW IO R8_006A port=006A
+R IO R8_006A unit=io n=1024 nop=0 rep=5 art=120/120/121 pit=945/945/948 ctl_art=5/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=120
+ROW IO R8_007C port=007C
+R IO R8_007C unit=io n=1024 nop=0 rep=5 art=260/260/261 pit=2063/2064/2066 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=260
+ROW IO R8_00A6 port=00A6
+R IO R8_00A6 unit=io n=1024 nop=0 rep=5 art=120/120/121 pit=945/945/947 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=120
+ROW IO R8_04A0 port=04A0
+R IO R8_04A0 unit=io n=1024 nop=0 rep=5 art=1892/1892/1893 pit=15121/15122/15124 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=1892
+ROW IO R8_04A1 port=04A1
+R IO R8_04A1 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2036/2036/2038 ctl_art=5/5/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=257
+ROW IO R8_04A2 port=04A2
+R IO R8_04A2 unit=io n=1024 nop=0 rep=5 art=1892/1892/1893 pit=15122/15122/15124 ctl_art=5/5/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=1893
+ROW IO R8_0188 port=0188
+R IO R8_0188 unit=io n=1024 nop=0 rep=5 art=260/260/261 pit=2063/2064/2066 ctl_art=5/5/6 ctl_pit=26/26/29 shell=97AF bshell=97AF if1=260
+ROW IO R8_018A port=018A
+R IO R8_018A unit=io n=1024 nop=0 rep=5 art=259/260/260 pit=2064/2064/2066 ctl_art=5/5/6 ctl_pit=26/26/29 shell=97AF bshell=97AF if1=260
+ROW IO R8_018C port=018C
+R IO R8_018C unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2036/2038 ctl_art=5/6/6 ctl_pit=25/25/29 shell=97AF bshell=97AF if1=256
+ROW IO R8_018E port=018E
+R IO R8_018E unit=io n=1024 nop=0 rep=5 art=256/256/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=257
+ROW IO R8_A460 port=A460
+R IO R8_A460 unit=io n=1024 nop=0 rep=5 art=257/257/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=257
+ROW IO R8_0430 port=0430
+R IO R8_0430 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=256
+ROW IO R8_0432 port=0432
+R IO R8_0432 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2036/2036/2039 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=256
+ROW IO R8_0433 port=0433
+R IO R8_0433 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2036/2036/2038 ctl_art=5/5/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=257
+ROW IO R8_0435 port=0435
+R IO R8_0435 unit=io n=1024 nop=0 rep=5 art=256/256/257 pit=2035/2036/2037 ctl_art=5/5/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=257
+ROW IO R8_0642 port=0642
+R IO R8_0642 unit=io n=1024 nop=0 rep=5 art=256/256/256 pit=2035/2035/2037 ctl_art=5/6/6 ctl_pit=26/26/29 shell=97AF bshell=97AF if1=256
+ROW IO R8_064C port=064C
+R IO R8_064C unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2035/2038 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=256
+ROW IO R8_064E port=064E
+R IO R8_064E unit=io n=1024 nop=0 rep=5 art=257/257/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=26/26/29 shell=97AF bshell=97AF if1=256
+ROW IO R8_074C port=074C
+R IO R8_074C unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2036/2036/2038 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=256
+ROW IO R8_074E port=074E
+R IO R8_074E unit=io n=1024 nop=0 rep=5 art=257/257/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=257
+ROW IO R8_0090 port=0090
+R IO R8_0090 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2036/2036/2039 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=257
+ROW IO R8_0094 port=0094
+R IO R8_0094 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=26/26/30 shell=97AF bshell=97AF if1=257
+ROW IO R8_00BE port=00BE
+R IO R8_00BE unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2036/2036/2039 ctl_art=5/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=256
+ROW IO R8_0021 port=0021
+R IO R8_0021 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2035/2038 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=257
+ROW IO R8_043B port=043B
+R IO R8_043B unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2036/2036/2038 ctl_art=5/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=256
+ROW IO R8_043F port=043F
+R IO R8_043F unit=io n=1024 nop=0 rep=5 art=256/256/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=25/25/29 shell=97AF bshell=97AF if1=257
+ROW IO R8_0461 port=0461
+R IO R8_0461 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=256
+ROW IO R8_0463 port=0463
+R IO R8_0463 unit=io n=1024 nop=0 rep=5 art=256/257/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=25/25/29 shell=97AF bshell=97AF if1=257
+ROW IO R8_09A0 port=09A0
+R IO R8_09A0 unit=io n=1024 nop=0 rep=5 art=116/117/117 pit=917/918/920 ctl_art=6/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=116
+ROW IO R8_09A8 port=09A8
+R IO R8_09A8 unit=io n=1024 nop=0 rep=5 art=116/117/117 pit=917/917/920 ctl_art=5/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=117
+ROW IO R8_0FAA port=0FAA
+R IO R8_0FAA unit=io n=1024 nop=0 rep=5 art=85/85/86 pit=665/665/668 ctl_art=5/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=85
+ROW IO R16_005C port=005C
+R IO R16_005C unit=io n=1024 nop=0 rep=5 art=260/260/261 pit=2063/2064/2066 ctl_art=5/5/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=260
+ROW IO R16_0188 port=0188
+R IO R16_0188 unit=io n=1024 nop=0 rep=5 art=263/264/264 pit=2091/2091/2093 ctl_art=5/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=264
+ROW IO W8_005F port=005F
+R IO W8_005F unit=io n=1024 nop=0 rep=5 art=551/551/552 pit=4398/4398/4400 ctl_art=5/6/6 ctl_pit=26/26/29 shell=97AF bshell=97AF if1=553
+R IO W8_005F unit=io n=1024 nop=2 rep=5 art=551/552/552 pit=4398/4398/4399 ctl_art=12/12/13 ctl_pit=81/82/84 shell=0683 bshell=0683 if1=551
+R IO W8_005F unit=io n=1024 nop=4 rep=5 art=552/552/552 pit=4398/4398/4399 ctl_art=19/20/20 ctl_pit=137/138/140 shell=A43F bshell=A43F if1=552
+R IO W8_005F unit=io n=1024 nop=8 rep=5 art=551/551/552 pit=4398/4398/4399 ctl_art=33/34/34 ctl_pit=249/249/252 shell=5DA0 bshell=5DA0 if1=552
+R IO W8_005F unit=io n=1024 nop=16 rep=5 art=551/551/552 pit=4398/4398/4399 ctl_art=61/61/62 ctl_pit=473/473/477 shell=E11A bshell=E11A if1=551
+R IO W8_005F unit=io n=1024 nop=32 rep=5 art=551/552/552 pit=4399/4399/4399 ctl_art=117/117/118 ctl_pit=920/921/925 shell=6FE0 bshell=6FE0 if1=552
+ROW IO W8_007E port=007E
+R IO W8_007E unit=io n=1024 nop=0 rep=5 art=106/106/107 pit=833/833/836 ctl_art=5/5/6 ctl_pit=25/25/30 shell=97AF bshell=97AF if1=107
+R IO W8_007E unit=io n=1024 nop=2 rep=5 art=113/113/114 pit=892/893/894 ctl_art=12/13/13 ctl_pit=81/82/83 shell=0683 bshell=0683 if1=113
+R IO W8_007E unit=io n=1024 nop=4 rep=5 art=120/120/121 pit=949/949/950 ctl_art=19/20/20 ctl_pit=137/138/140 shell=A43F bshell=A43F if1=121
+R IO W8_007E unit=io n=1024 nop=8 rep=5 art=134/135/135 pit=1060/1060/1063 ctl_art=33/34/34 ctl_pit=249/250/252 shell=5DA0 bshell=5DA0 if1=134
+R IO W8_007E unit=io n=1024 nop=16 rep=5 art=162/162/163 pit=1284/1284/1287 ctl_art=61/62/62 ctl_pit=473/473/477 shell=E11A bshell=E11A if1=166
+R IO W8_007E unit=io n=1024 nop=32 rep=5 art=218/219/219 pit=1731/1732/1736 ctl_art=117/117/118 ctl_pit=920/920/924 shell=6FE0 bshell=6FE0 if1=219
+ROW IO W8_007C port=007C
+R IO W8_007C unit=io n=1024 nop=0 rep=5 art=106/107/107 pit=833/834/836 ctl_art=5/5/6 ctl_pit=26/26/30 shell=97AF bshell=97AF if1=106
+ROW IO W8_00A4 port=00A4
+R IO W8_00A4 unit=io n=1024 nop=0 rep=5 art=106/107/107 pit=833/833/836 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=106
+ROW IO W8_00A6 port=00A6
+R IO W8_00A6 unit=io n=1024 nop=0 rep=5 art=106/106/107 pit=833/833/836 ctl_art=5/5/6 ctl_pit=25/25/30 shell=97AF bshell=97AF if1=106
+ROW IO W8_0000 port=0000
+R IO W8_0000 unit=io n=1024 nop=0 rep=5 art=267/267/268 pit=2119/2119/2122 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=267
+ROW IO W8_0008 port=0008
+R IO W8_0008 unit=io n=1024 nop=0 rep=5 art=267/267/268 pit=2119/2120/2122 ctl_art=6/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=267
+ROW IO W8_0064 port=0064
+R IO W8_0064 unit=io n=1024 nop=0 rep=5 art=106/107/107 pit=833/833/835 ctl_art=5/5/6 ctl_pit=25/25/29 shell=97AF bshell=97AF if1=107
+ROW IO W8_006A port=006A
+R IO W8_006A unit=io n=1024 nop=0 rep=5 art=106/106/107 pit=833/833/836 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=106
+ROW IO W8_0188 port=0188
+R IO W8_0188 unit=io n=1024 nop=0 rep=5 art=267/267/268 pit=2120/2120/2121 ctl_art=5/6/6 ctl_pit=25/26/30 shell=97AF bshell=97AF if1=267
+ROW IO W16_04A8 port=04A8
+R IO W16_04A8 unit=io n=1024 nop=0 rep=5 art=109/110/110 pit=861/861/864 ctl_art=5/6/6 ctl_pit=25/26/29 shell=97AF bshell=97AF if1=110
+ROW IO GDCWMASK_A0
+R IO GDCWMASK_A0 unit=cmd3 n=256 nop=0 rep=5 art=213/213/214 pit=1687/1688/1694 ctl_art=59/59/60 ctl_pit=457/458/464 shell=45E0 bshell=45E0 if1=213 to=0
+ROW IO GDCWMASK_60
+R IO GDCWMASK_60 unit=cmd3 n=256 nop=0 rep=5 art=143/143/144 pit=1129/1129/1133 ctl_art=41/41/43 ctl_pit=317/318/324 shell=8DDB bshell=8DDB if1=143 to=0
+RESTORE IO IOW_DEFAULTS was=- now=00 kind=default OK
+RESTORE IO GDC_MASK was=- now=FF kind=default OK
+RESTORE IO P7C_GRCG was=- now=00 kind=default OK
+RESTORE IO PA6_PAGE was=- now=00 kind=default OK
+RESTORE IO Q9A07_EGC was=00 now=00 kind=readback OK
+END:IO rows=71 sum=6D61
+BEGIN:IRQ
+ROW IRQ IRQ0_ENTRY+INT08_SOFT+UNMASK_ENTRY port=0071
+STATE IRQ pit0=mode0 count=1024 imr_m=7D
+T IRQ IRQ0_ENTRY trials=48 lat_pit=3/3/3
+T IRQ INT08_SOFT trials=48 swint_pit=7/8/8
+T IRQ UNMASK_ENTRY trials=48 unmask_pit=7/8/8
+RESTORE IRQ VEC08 was=FD80060C now=FD80060C kind=self OK
+RESTORE IRQ IMR_M was=7D now=7D kind=readback OK
+RESTORE IRQ PIT_CH0_MODE0 was=- now=00 kind=default OK
+END:IRQ rows=3 sum=305D
+BEGIN:OPNA
+STATE OPNA opna_status=0F imr_s=75 vec60=00603673
+ROW OPNA BUSY_ADDR port=0188
+T OPNA BUSY_ADDR trials=32 busy_pit=11/11/13 polls=1/1/1
+ROW OPNA BUSY_FM30 port=0188
+T OPNA BUSY_FM30 trials=32 busy_pit=11/11/13 polls=1/1/1
+ROW OPNA BUSY_FM40 port=0188
+T OPNA BUSY_FM40 trials=32 busy_pit=11/11/13 polls=1/1/1
+ROW OPNA BUSY_FMA0 port=0188
+T OPNA BUSY_FMA0 trials=32 busy_pit=11/11/13 polls=1/1/1
+ROW OPNA BUSY_FMB0 port=0188
+T OPNA BUSY_FMB0 trials=32 busy_pit=11/11/14 polls=1/1/1
+ROW OPNA BUSY_SSG08 port=0188
+T OPNA BUSY_SSG08 trials=32 busy_pit=11/11/13 polls=1/1/1
+ROW OPNA BUSY_RHY11 port=0188
+T OPNA BUSY_RHY11 trials=32 busy_pit=11/11/14 polls=1/1/1
+ROW OPNA BUSY_ADPCMB00 port=018C
+T OPNA BUSY_ADPCMB00 trials=32 busy_pit=11/11/13 polls=1/1/1
+RESTORE OPNA OPNA_REGS was=- now=00 kind=default OK
+END:OPNA rows=8 sum=7D1A
+BEGIN:PCM86
+ROW PCM86 PRECHECK port=A468
+STATE PCM86 a468=08 a466=41
+ROW PCM86 FIFOW
+R PCM86 FIFOW unit=io n=1024 nop=0 rep=5 art=266/267/267 pit=2119/2120/2122 ctl_art=5/6/6 ctl_pit=25/26/30 shell=A7B5 bshell=A7B5 if1=267
+ROW PCM86 STATR
+R PCM86 STATR unit=io n=1024 nop=0 rep=5 art=256/256/257 pit=2035/2036/2038 ctl_art=5/5/6 ctl_pit=25/26/29 shell=77FA bshell=77FA if1=256
+ROW PCM86 CTLR
+R PCM86 CTLR unit=io n=1024 nop=0 rep=5 art=256/256/257 pit=2036/2036/2038 ctl_art=5/6/6 ctl_pit=25/26/29 shell=77E9 bshell=77E9 if1=256
+ROW PCM86 FIFOFILL port=A46C
+X PCM86 FIFOFILL i=0 bytes=32768 art=18356 a466=81
+RESTORE PCM86 PA468 was=08 now=08 kind=readback OK
+END:PCM86 rows=4 sum=3973
+BEGIN:IDE
+STATE IDE bank432=00 imr_s=75
+ROW IDE SCAN_B1 port=0432
+X IDE PROBE bank=01 st=50 sig=0200 ata=0
+ROW IDE SCAN_B0 port=0432
+X IDE PROBE bank=00 st=50 sig=0300 ata=1
+I IDE using bank=00 dev=A0 cmd=20 chs=0/0/1
+ROW IDE READ_SECTORS port=0640
+X IDE R1 i=0 st=58 fst=50 got=1 ck=BC57 drq_art=1079 drq_pit=8632 xfer_art=71 xfer_pit=570
+X IDE R1 i=1 st=58 fst=50 got=1 ck=BC57 drq_art=5 drq_pit=32 xfer_art=70 xfer_pit=565
+X IDE R1 i=2 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=32 xfer_art=71 xfer_pit=565
+X IDE R1 i=3 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=32 xfer_art=71 xfer_pit=565
+X IDE R1 i=4 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=33 xfer_art=70 xfer_pit=565
+X IDE R1 i=5 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=32 xfer_art=71 xfer_pit=565
+X IDE R1 i=6 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=33 xfer_art=70 xfer_pit=565
+X IDE R1 i=7 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=32 xfer_art=71 xfer_pit=565
+X IDE R1 i=8 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=32 xfer_art=71 xfer_pit=565
+X IDE R1 i=9 st=58 fst=50 got=1 ck=BC57 drq_art=3 drq_pit=32 xfer_art=71 xfer_pit=564
+X IDE R1 i=10 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=32 xfer_art=71 xfer_pit=564
+X IDE R1 i=11 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=32 xfer_art=71 xfer_pit=565
+X IDE R1 i=12 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=32 xfer_art=71 xfer_pit=565
+X IDE R1 i=13 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=33 xfer_art=70 xfer_pit=565
+X IDE R1 i=14 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=33 xfer_art=71 xfer_pit=564
+X IDE R1 i=15 st=58 fst=50 got=1 ck=BC57 drq_art=4 drq_pit=32 xfer_art=70 xfer_pit=565
+T IDE R1 trials=16 drq_art=3/4/1079 drq_pit=32/32/8632 xfer_art=70/71/71 xfer_pit=564/565/570
+X IDE R8 total st=58 fst=50 got=8 ck=E484 drq_art=4 drq_pit=32 xfer_art=563 xfer_pit=4514
+X IDE R8 k=0 drq_art=4 drq_pit=32 xfer_art=70 xfer_pit=565
+X IDE R8 k=1 drq_art=4 drq_pit=31 xfer_art=71 xfer_pit=565
+X IDE R8 k=2 drq_art=4 drq_pit=32 xfer_art=70 xfer_pit=564
+X IDE R8 k=3 drq_art=113 drq_pit=898 xfer_art=70 xfer_pit=564
+X IDE R8 k=4 drq_art=4 drq_pit=32 xfer_art=70 xfer_pit=564
+X IDE R8 k=5 drq_art=4 drq_pit=31 xfer_art=71 xfer_pit=564
+X IDE R8 k=6 drq_art=4 drq_pit=31 xfer_art=70 xfer_pit=564
+X IDE R8 k=7 drq_art=4 drq_pit=32 xfer_art=71 xfer_pit=564
+T IDE R8NEXT trials=7 drq_art=4/4/113 drq_pit=31/32/898 xfer_art=70/70/71 xfer_pit=564/564/565
+RESTORE IDE P432_BANK was=00 now=00 kind=readback OK
+RESTORE IDE IMR_S was=75 now=75 kind=readback OK
+END:IDE rows=29 sum=06F4
+BEGIN:BIOS
+STATE BIOS if=1 (BIOS rows run with interrupts on)
+ROW BIOS INT18_01
+R BIOS INT18_01 unit=call n=256 nop=0 rep=5 art=203/203/203 pit=1602/1603/1610 ctl_art=7/8/8 ctl_pit=39/40/43 shell=4135 bshell=4135 if1=202
+ROW BIOS INT18_02
+R BIOS INT18_02 unit=call n=256 nop=0 rep=5 art=210/210/210 pit=1659/1663/1664 ctl_art=7/7/8 ctl_pit=39/40/43 shell=4135 bshell=4135 if1=209
+ROW BIOS INT18_0C
+R BIOS INT18_0C unit=call n=64 nop=0 rep=5 art=344992/348442/348442 pit=7404/35001/35006 ctl_art=4/4/5 ctl_pit=18/19/22 shell=7070 bshell=7070 if1=348449
+ROW BIOS INT1B_04
+R BIOS INT1B_04 unit=call n=16 nop=0 rep=5 art=62/62/65 pit=478/479/505 ctl_art=3/4/5 ctl_pit=13/14/17 shell=8159 bshell=8159 if1=62
+ROW BIOS INT21_30
+R BIOS INT21_30 unit=call n=256 nop=0 rep=5 art=495/496/499 pit=3948/3949/3969 ctl_art=7/7/7 ctl_pit=39/40/43 shell=4135 bshell=4135 if1=496
+END:BIOS rows=5 sum=0F5D
+BEGIN:RESTORE
+RESTORE RESTORE P7C_GRCG was=- now=00 kind=default OK
+RESTORE RESTORE PA6_PAGE was=- now=00 kind=default OK
+RESTORE RESTORE VEC08 was=FD80060C now=FD80060C kind=readback OK
+RESTORE RESTORE VEC0A was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0B was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC0C was=FD801833 now=FD801833 kind=readback OK
+RESTORE RESTORE VEC11 was=D80019BC now=D80019BC kind=readback OK
+RESTORE RESTORE VEC12 was=FD802369 now=FD802369 kind=readback OK
+RESTORE RESTORE VEC13 was=FD8022F7 now=FD8022F7 kind=readback OK
+RESTORE RESTORE VEC14 was=FD800937 now=FD800937 kind=readback OK
+RESTORE RESTORE VEC1C was=FD800500 now=FD800500 kind=readback OK
+RESTORE RESTORE IMR_M was=7D now=7D kind=readback OK
+RESTORE RESTORE IMR_S was=75 now=75 kind=readback OK
+RESTORE RESTORE Q9A04 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A07 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A08 was=00 now=00 kind=readback OK
+RESTORE RESTORE Q9A0A was=00 now=00 kind=readback OK
+END:RESTORE rows=0 sum=3E7D
+XE10T DONE sections=15 sum=EB8FE298

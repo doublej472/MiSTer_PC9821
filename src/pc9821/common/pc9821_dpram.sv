@@ -36,13 +36,13 @@ module pc9821_dpram #(
       for (init_i = 0; init_i < INIT_LEN; init_i = init_i + 1)
         /* verilator lint_off WIDTHEXPAND */
         ram[INIT_OFFSET + init_i] = INIT_BYTES[init_i*8 +: 8];
-        /* verilator lint_on WIDTHEXPAND */
+      /* verilator lint_on WIDTHEXPAND */
     end
     if (INIT2_EN) begin
       for (init_i = 0; init_i < INIT2_LEN; init_i = init_i + 1)
         /* verilator lint_off WIDTHEXPAND */
         ram[INIT2_OFFSET + init_i] = INIT2_BYTES[init_i*8 +: 8];
-        /* verilator lint_on WIDTHEXPAND */
+      /* verilator lint_on WIDTHEXPAND */
     end
   end
 

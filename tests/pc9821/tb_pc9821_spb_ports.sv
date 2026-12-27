@@ -4,7 +4,7 @@
 // TB_PC9821_SPB_PORTS: with the Speak Board fitted instead of the PC-9801-86 (pc9821_iobus sound_spb) the -86-only ports are absent: 0xA460 reads 0xFF and a write of bit 0 leaves the extension latch closed, and 0xA462-0xA46E read 0xFF and reach no device in either direction (NP2kai cbus/boardspb.c binds no 0xA460 handler and no pcm86io ports; an unattached port reads io/iocore.c definp8 `return(0xff);`); with the -86 the same ports keep their decode (0xA460 reads the board ID 0x40 with bit 0 the latch, docs/probes/KIT1-XE10-CFG0.TXT `PORT A460=40 40`, and 0xA462-0xA46E reach the device bus), and the OPNA's 0x0188-0x018E reach the device bus with either board.
 module tb_pc9821_spb_ports;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg [31:0] cpu_addr = 0, cpu_din = 0;
   reg [3:0] cpu_be = 0;
@@ -19,7 +19,6 @@ module tb_pc9821_spb_ports;
   reg       device_rd_wait = 1'b0;
   wire [3:0] top_bank;
   wire sound_extend;
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -81,6 +80,11 @@ module tb_pc9821_spb_ports;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -107,7 +111,7 @@ module tb_pc9821_spb_ports;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   reg  sound_spb = 1'b0;
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   integer errors = 0;

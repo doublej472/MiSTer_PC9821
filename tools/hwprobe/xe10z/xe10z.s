@@ -31,11 +31,8 @@
  *         time read at the section's start plus the seconds elapsed since (sec/min/hour
  *         carried; a run across midnight is off by a day: set DATE).
  *
- * EXPECTED ON THE CORE (step Z0; the machine's capture decides each question):
- *   SAL   DIFF on OF only, count 1 only (the vendored z486 predates the fork's /6 OF fix);
- *         every other row SAME-AS-SHL
- *   D29   CH0;  SDIP  bank A/B 841E bit 1 WITHHELD, every other row STORED;  NMX  COUNT, COUNT;
- *   MPU   CORE (8-phase);  CAL  LOADED for P0 P2 P7 P8 P9 P12 P13, REFUSED for the rest
+ * EXPECTED ON THE CORE: the machine's rows (docs/probes/XE10Z-XE10.TXT); `xe10z_decode.py --compare CORE
+ * MACHINE` lists every difference.
  *
  * TIMING. The ARTIC free-running counter (0x5C/0x5F, 307200 Hz), the reader of crt31k.s.
  * Every wait is bounded by an ARTIC deadline.

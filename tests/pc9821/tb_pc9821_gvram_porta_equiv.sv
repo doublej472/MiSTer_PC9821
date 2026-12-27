@@ -63,7 +63,7 @@ module tb_pc9821_gvram_porta_equiv;
   wire [7:0] tram_din;
   wire tram_we;
   reg [7:0] tram_dout = 0;
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire cg_win_rd;
   reg [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;
@@ -121,6 +121,7 @@ module tb_pc9821_gvram_porta_equiv;
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
   // ==== DUT ====
   reg        mode2_16color = 1'b1;
   `ifdef VERILATOR

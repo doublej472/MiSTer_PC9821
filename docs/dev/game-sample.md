@@ -24,7 +24,7 @@ Categories:
 | Touhou 5 (Mystic Square) | hdd | Sound select, then the title and demo; byte-comparable across releases |
 | Rance 4.1 | hdd, 256-colour | |
 | Taikou Risshiden II | hdd, mouse | Display selector and settings box take mouse clicks |
-| SimCity 2000 DX | hdd, mouse, 256-colour | The vendor boot floppy, with no memory manager and no mouse driver; 640x480 |
+| SimCity 2000 DX | hdd, mouse, 256-colour | Run from the hard disk without VEM486, with a mouse driver loaded; 640x480 |
 | Wolfenstein 3D | hdd | No memory manager, as the image ships |
 | Brandish 2 - The Planet Buster | hdd, mouse | Reads the bus mouse itself; click Game Start |
 | Winning Post 2 Plus | hdd, change | EMS: VEM486 + VEMEMM.SYS enabled |

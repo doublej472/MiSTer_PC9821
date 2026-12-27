@@ -8,7 +8,7 @@
 
 module tb_pc9821_io_trace;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg [31:0] cpu_addr = 0, cpu_din = 0;
   reg [3:0] cpu_be = 0;
@@ -45,7 +45,6 @@ module tb_pc9821_io_trace;
   wire        dbg_last_io_wr;
   reg        cal_cdat = 0;
   reg        triple_fault_reset = 1'b0;
-  reg [3:0]  bios_set = 4'd0;
   reg        egc_gate = 1'b0;
   wire [15:0] egc_access, egc_fgbg, egc_ope, egc_fg, egc_mask, egc_bg,
               egc_sft, egc_leng;
@@ -64,10 +63,9 @@ module tb_pc9821_io_trace;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1), .DBG_STATUS_PORT(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1), .DBG_STATUS_PORT(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),
     .clk(clk), .reset(reset), .triple_fault_reset(triple_fault_reset),
-    .bios_set(bios_set),
     .cpu_addr(cpu_addr), .cpu_din(cpu_din), .cpu_be(cpu_be),
     .cpu_valid(cpu_valid), .cpu_write(cpu_write),
     .cpu_dout(cpu_dout), .cpu_ready(cpu_ready), .cpu_resp_valid(cpu_resp_valid),

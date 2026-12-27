@@ -87,6 +87,7 @@ NP2KAI = {
     "W2": ["D", "P1", "D"],
     "W3": ["D", "D"],
     "G1": ["D", "D"],
+    "B1": ["D", "P1", "P2"],          # io/dmac.c dmac_o21 keeps the whole bank byte
 }
 
 CASE_TEXT = {
@@ -101,6 +102,7 @@ CASE_TEXT = {
     "W2": "0x0461=0x0A: 0x81000 (window RAM)",
     "W3": "0x0461=0x10: 0x9F000 -> 0x11F000",
     "G1": "CG window A4000, user glyph 0x7621",
+    "B1": "bank 0x23=10, address 1000 (0x101000?)",
 }
 
 RE_SECTOR = re.compile(r"^SECTOR ([0-9A-F]+)\s*$")

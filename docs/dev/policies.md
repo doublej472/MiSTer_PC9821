@@ -42,6 +42,16 @@ units of one board measured with the same probe on the same machine, is analog c
 
 ### Behaviour
 
+- **Match the Xe10.** Where a capture shows what the Xe10 does, the core does the same, unless the
+  behaviour is a quirk that would break games: for example a stale prefetch that self-modifying code would
+  run. Such a quirk, and any unpredictable behaviour no capture can reduce to a rule, stays unmodelled and
+  is listed in [`known-differences.md`](known-differences.md). Timing may be faster than the Xe10 only
+  under CPU IO port timing `Fast`; `Xe10` matches the Xe10's measured timing as closely as it can and,
+  where it cannot be exact, errs faster, never slower. The option sets only the cost of a CPU access. Device
+  timing (a device's own rate: GDC drawing, floppy seek, disk mechanics, the keyboard's answer pace) has no
+  mode yet: a device-timing option is planned after this release, and until then each device keeps its
+  current timing in both modes. A pacing feature that costs real area is still a trade, built for `Xe10` by
+  default.
 - **Fail-first benches.** Every behavioural fix ships with a bench that fails before the fix and passes
   after, with expected values from the reference, never from our RTL.
 - **The Single-Cycle Event Discipline is mandatory** for every pulse, strobe and one-shot event. Read
@@ -52,6 +62,10 @@ units of one board measured with the same probe on the same machine, is analog c
   frequency: the device's own clock or a guest-programmed register. Changing `clk_sys` must not change
   it (`tb_pc9821_sysclk_invariance` checks this at two clocks). The raster comes from the GDC's own
   SYNC parameters, not from constants.
+- **The `clk_sys` rate is the parameter `SYS_CLOCK_HZ`, with default 0.** Every instance sets it;
+  `tools/check/check_clock_param.py` fails one that does not.
+- **A register that holds state has a reset or an initial value.** `tools/check/check_reset_coverage.py` fails
+  one that has neither, unless it lists the reason.
 - **One clamp at the authentic junction.** Audio saturates only where the hardware does:
   - The FM+ADPCM sum clamps once, at +-32768, where the die does (`jt08_acc`). The six-drum bus is
     the die's 16-bit wrap, not a wide sum or a saturation.
@@ -81,13 +95,15 @@ units of one board measured with the same probe on the same machine, is analog c
 
   A bench drives a module inside its declared range. A bench that needs a wider one changes the
   declaration and its proof, never the assertion. The audio chain
-  [meets this](pc9821-port-status.md#audio-interface-ranges); the rest is
-  `todo/tooling/interface-range-contracts.md`.
+  [meets this](pc9821-port-status.md#audio-interface-ranges), and the other families have their
+  `check_*_contracts.py` proofs ([testing](testing.md#proofs-of-one-fact-each)).
 - **A knob that changes constants is a compile-time parameter, not a runtime mux.** `build_profile.py`
   writes the value into `z486_mister.sv`, it travels down as a `parameter`, and the unselected branch
   folds away at no cost. A bench asserts the non-default value, so a dropped connection cannot silently
   fall back to the default. Two OSD options are exceptions:
-  - **I/O timing** chooses `Fast` (as fast as timing allows, no cost table) or the measured `Xe10` costs.
+  - **CPU IO port timing** chooses `Fast` (as fast as timing allows, no cost table; the only setting that may be
+    faster than the Xe10) or `Xe10`, which recreates the measured costs as closely as it can, erring faster.
+    It sets only the cost of a CPU access, never a device's own rate.
     In `Xe10`, every CPU access to the GVRAM, the text RAM and the PEGC packed bank is priced from one
     generated table (`tools/gen/xe10_classes.csv` -> `pc9821_xe10_timing_pkg.sv`) by mode, width, raster
     state and display mode. A store takes the machine's sustained period; a read is held to the
@@ -110,6 +126,8 @@ units of one board measured with the same probe on the same machine, is analog c
 
 ### Comments and citations
 
+- **RTL indents with spaces, two per nesting level** (module bodies too) **and four inside a parenthesised list**; aligned
+  continuations keep their alignment, and compiler directives stay at column 0.
 - **Comments only carry what the code cannot say: facts from outside this repository** (a capture, a
   reference emulator, a datasheet), each cited next to the claim, in as few lines as it needs. Names,
   structure and assertions say the rest. No narration of the next line, no rationale or history, no
@@ -129,9 +147,11 @@ units of one board measured with the same probe on the same machine, is analog c
 
 ### Gates and generated files
 
-- **The boot golden is a canary, not a constant.** `CYCLES used=1706055` moves only with a reported,
-  attributed reason and the maintainer's approval. It is never re-pinned silently. It includes the wait
-  for the power-on raster's first frame end before the CPU starts (775563 clk_sys, trade T93). It cannot
+- **The boot golden is a canary, not a constant.** `CYCLES used=1722164` moves only with a reported,
+  attributed reason, and is never re-pinned silently. A move of a few cycles needs no more than that; a
+  larger one, or a slower boot, needs the maintainer's approval. It includes the wait
+  for the power-on raster's first frame end before the CPU starts (775563 clk_sys, trade T93). It ends on a
+  VSYNC interrupt, which rises at the end of the sync pulse (`docs/probes/KIT14-XE10-VSYNC3.TXT`). It cannot
   see:
   - I/O exposure, because its endpoint is locked to VSYNC;
   - anything that needs paging, which is off;
@@ -177,10 +197,10 @@ units of one board measured with the same probe on the same machine, is analog c
   in `docs/probes/`. The boot golden alone is blind to I/O latency. Exception: the storage paths (IDE,
   CD-ROM, FDD) are variable and slow on the real machine, so they may take a small measured, reported
   increase without a trade.
-- **I/O timing `Fast` may be lengthened to help routing.** A guest I/O access may take extra `clk_sys`
+- **CPU IO port timing `Fast` may be lengthened to help routing.** A guest I/O access may take extra `clk_sys`
   cycles there when that frees the fitter for latency-critical paths, as long as no access becomes
   slower than the same access in `Xe10`. Each such change needs a seed sweep before and after that shows
-  it helps, and the I/O timing benches updated with the new cost.
+  it helps, and the CPU IO port timing benches updated with the new cost.
 - **Main RAM only needs the ballpark of a 486/33 with 60 ns FPM DRAM**: about 150-180 ns for a single
   miss, 270-330 ns for a 16-byte line fill. Faster is fine, and no main-RAM capture is needed. Device
   timings pinned by captures are not covered by this.

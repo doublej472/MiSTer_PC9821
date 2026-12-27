@@ -38,7 +38,7 @@ module tb_pc9821_sdram_act;
   wire        nWE, nRAS, nCAS, nCS, CKE;
 
   sdram #(
-      .FREQ(FREQ),
+      .SYS_CLOCK_HZ(FREQ),
       .FAST_GRADE(1'b1)
   ) dut (
       .clk(clk), .resetn(resetn), .nce(1'b0), .refresh_allowed(1'b1),
@@ -166,7 +166,7 @@ module tb_pc9821_sdram_act;
       addr0  = a ^ 27'h0000_1000;
       addr1  = a ^ 27'h0100_0000; valid1 = 1; wr1 = 0; be1 = 4'hF; burst_cnt1 = 4'd1;
       addr2  = a ^ 27'h0000_2000; valid2 = 1; wr2 = 0; be2 = 4'hF; burst_cnt2 = 4'd1;
-      addr3  = a ^ 27'h0200_0000; valid3 = 1; wr3 = 0; be3 = 4'hF; burst_cnt3 = 4'd1;
+      addr3  = a ^ ((sdram_size == 2'd1) ? 27'h0080_0000 : 27'h0200_0000); valid3 = 1; wr3 = 0; be3 = 4'hF; burst_cnt3 = 4'd1;
       repeat (3) @(posedge clk);
       valid1 = 0; valid2 = 0; valid3 = 0;
       while (busy) @(posedge clk);

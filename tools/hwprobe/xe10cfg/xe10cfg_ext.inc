@@ -586,7 +586,11 @@ cg_mode:
     call    putnl
     inc     bx
     jmp     22b
-23: call    cg_regs_line
+23:
+    .ifdef CG4
+    call    cg4_raw
+    .endif
+    call    cg_regs_line
     ret
 
 /* load_code_h: BX -> {A1, A3, A5} table entry -> c_a1/c_a3/c_h */
@@ -1923,7 +1927,79 @@ xku:        .byte 0x01, 0x10, 0x22, 0x5C, 0x09, 0x0C, 0x58, 0xFF  /* ku 0x21, 0x
 /* XE10CG3.COM (--defsym CG3=1, kit 3): the kit-3 CGX rows as well - A3 = 0x0A 0x0B 0x0D 0x0E 0x0F
  * 0x59 0x5A 0x5B 0x5D 0x5E 0x5F after kit 2's seven; 18 x 48 x 12 = 10368 bytes of XBUF (0x4000-0x687F,
  * below CGBUF) */
+    .ifndef CG4
 xku:        .byte 0x01, 0x10, 0x22, 0x5C, 0x09, 0x0C, 0x58, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x59, 0x5A, 0x5B, 0x5D, 0x5E, 0x5F, 0xFF
+    .else
+/* XE10CG4.COM (--defsym CG3=1 --defsym CG4=1, kit 13): kit 3's rows, A3 = 0x00 as well
+ * (the row-byte-00 question, docs/dev/cg.md "Row byte 0x00": A1 0x00..0x2F with A3 = 0x00, so A1 = 0x21 is a row;
+ * 19 x 48 x 12 = 10944 bytes of XBUF, 0x4000-0x6ABF) and the CGRAW dump (cg4_raw) */
+xku:        .byte 0x01, 0x10, 0x22, 0x5C, 0x09, 0x0C, 0x58, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x59, 0x5A, 0x5B, 0x5D, 0x5E, 0x5F, 0x00, 0xFF
+    .endif
+    .endif
+    .ifdef CG4
+/* cg4_raw (XE10CG4.COM, todo/probe-corrections/xauto-split-steps.md (a)): the whole 4 KiB CG
+ * window, byte by byte, of ANK codes 0x0041 and 0x0042, JIS 0x3021 (A1 = 0x21, A3 = 0x10, the
+ * control that repeats, docs/probes/XAUTO2-XE10-CG3A-USERCG.TXT) and A1 = 0x21, A3 = 0x00
+ * (cg-row-byte-00), each with A5 = 0x00 and 0x20 (A5 bit 5 picks the half). Read under cli into
+ * RAWBUF, 0xA1/0xA3/0xA5 put back before sti; printed as 64 lines per code and half:
+ *   CGRAW aaaa hh ooo <128 hex>   offset ooo (0x000..0xFC0), 64 bytes */
+    .equ RAWBUF, 0xE000
+cg4_raw:
+    mov     bx, offset cg4tab
+1:  cmp     word ptr [bx], 0xFFFF
+    je      9f
+    push    bx
+    call    cg_save_regs
+    push    es
+    mov     ax, WINSEG
+    mov     es, ax
+    cli
+    mov     al, [bx]
+    mov     ah, [bx + 1]
+    push    bx
+    mov     bl, [bx + 2]
+    call    cg_sel
+    pop     bx
+    xor     si, si
+    mov     di, RAWBUF
+    mov     cx, 0x1000
+2:  mov     al, es:[si]
+    mov     [di], al
+    inc     si
+    inc     di
+    loop    2b
+    call    cg_put_regs
+    sti
+    pop     es
+    pop     bx
+    call    load_code_h
+    xor     bp, bp
+3:  mov     dx, offset s_cgraw
+    call    puts
+    call    put_code_h
+    mov     ax, bp
+    mov     al, ah
+    call    puthexdig
+    mov     ax, bp
+    call    puthex8
+    call    putsp
+    lea     si, [bp + RAWBUF]
+    mov     cx, 64
+    call    print_hexrun
+    call    putnl
+    add     bp, 64
+    cmp     bp, 0x1000
+    jb      3b
+    add     bx, 3
+    jmp     1b
+9:  ret
+cg4tab:
+    .byte 0x00, 0x41, 0x00,  0x00, 0x41, 0x20
+    .byte 0x00, 0x42, 0x00,  0x00, 0x42, 0x20
+    .byte 0x21, 0x10, 0x00,  0x21, 0x10, 0x20
+    .byte 0x21, 0x00, 0x00,  0x21, 0x00, 0x20
+    .word 0xFFFF
+s_cgraw:    .ascii "CGRAW $"
     .endif
 xrawlist:   .byte 0x00, 0x01, 0x1F, 0x20, 0x21, 0xFF
 c_a1:       .byte 0

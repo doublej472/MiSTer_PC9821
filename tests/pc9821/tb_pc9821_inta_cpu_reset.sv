@@ -18,7 +18,7 @@
 `default_nettype none
 module tb_pc9821_inta_cpu_reset;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset_n = 0;
   reg cpu_reset_n = 0;
   reg io_wr = 0, io_rd = 0;

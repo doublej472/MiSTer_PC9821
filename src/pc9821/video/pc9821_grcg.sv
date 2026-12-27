@@ -1,19 +1,16 @@
-// PC-9821 GRCG (Graphic Charger): the four-plane GVRAM fill/compare engine. 0x7C = mode, 0x7E = the next
-// of four tile bytes B,R,G,E. TCR reads use mode 0x80 (NP2kai vacctbl sends them to memtcr0/1_rd*).
-// An access through any of the four plane windows aliases to all four planes at the same offset
-// (master.lib graph_clear arms TDW and rep stosw's through BLUE).
+// The GRCG: tile fills and compares on all four GVRAM planes at once. 0x7C = mode, 0x7E = the next of four tile bytes
+// B, R, G, E. An access through any plane window reaches all four planes (master.lib graph_clear).
 
 `default_nettype none
 
 module pc9821_grcg #(
-    parameter integer SYS_CLOCK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input wire clk,
     input wire reset,
 
-    // The 0x7C read is open bus 0xFF: the port is write-only (docs/probes/RDBACK.TXT:152; NP2kai crtc_i7c
-    // returns grcg.modereg, io/crtc.c:46-50, the weaker source). A word read at 0x7C is 0xFFFF
-    // (docs/probes/XE10T-XE10-AUDIT.TXT W007C `w1=FFFF`; NP2kai minus_term gives 0x00FF, io/iocore16.tbl).
+    // 0x7C reads open bus (docs/probes/RDBACK.TXT:152, XE10T-XE10-AUDIT.TXT W007C `w1=FFFF`); NP2kai returns the
+    // mode.
     input wire       port_we,
     input wire [7:0] port_addr,
     input wire [7:0] port_din,
@@ -21,11 +18,9 @@ module pc9821_grcg #(
     output wire expand_gate,
     output wire expand_gate_nx,
 
-    // NP2kai sends a read in mode 0x80 to memtcr0/1_rd* and one in 0xC0 (RMW) to the plain path; the rule is at the assign.
     output wire tcr_gate,
 
-    // The GRCG route the share presents with the access: mode[7] for a CPU access, the route a GDC
-    // draw latched at its start for a GDC visit (NP2kai gdcpset_prepare, io/gdc_pset.c:130-137).
+    // mode[7] for a CPU access; for a GDC draw, what it latched at its start (NP2kai io/gdc_pset.c:130-137).
     input  wire route_gate,
 
     input  wire        cpu_valid,
@@ -84,10 +79,8 @@ module pc9821_grcg #(
   /* verilator lint_off UNUSEDSIGNAL */
   reg [7:0] mode;
   /* verilator lint_on UNUSEDSIGNAL */
-  // mode[6:0] of the last 0x7C write that armed the GRCG: a GDC draw keeps the TDW/RMW function it
-  // started with after the GRCG is turned off (NP2kai picks withtdw/withrmw once per draw from
-  // grcg.gdcwithgrcg, io/gdc_pset.c:130-137); while mode[7] is set it equals mode[6:0].
-  /* verilator lint_off UNUSEDSIGNAL */   // bits 5:4 carry no function, kept so the register mirrors mode[6:0]
+  // A GDC draw keeps its TDW/RMW function after the GRCG is turned off (NP2kai io/gdc_pset.c:130-137).
+  /* verilator lint_off UNUSEDSIGNAL */   // bits 5:4 have no function
   reg [6:0] dmode;
   /* verilator lint_on UNUSEDSIGNAL */
   reg [7:0] tile [0:3];
@@ -96,9 +89,9 @@ module pc9821_grcg #(
   assign expand_gate = mode[7];
   assign expand_gate_nx = reset ? 1'b0
                         : ((port_we && (port_addr == 8'h7C)) ? port_din[7] : mode[7]);
-  // A read under 0x7C = F0 compares on the Xe10: docs/probes/XAUTO2-XE10-GDCM.TXT:45 `X GDCM TCR m=F0 b=60`
-  // (m=80 reads 60, :40); NP2kai sends a 0xC0 read to the plain path (i386c/cpumem.c:495), and no capture has C0.
-  assign tcr_gate    = mode[7] & (~mode[6] | mode[5] | mode[4]);
+  // Bit 7 alone gates the compare on the Xe10 (docs/probes/KIT13-XE10-GDCMH.TXT:49 `X GDCM TCR m=C0 b=60`, :54 `m=40
+  // b=F0`), where NP2kai reads plainly under C0 (i386c/cpumem.c:495).
+  assign tcr_gate    = mode[7];
 
   localparam [3:0] G_IDLE  = 4'd0,
                    G_STW   = 4'd2,
@@ -133,10 +126,8 @@ module pc9821_grcg #(
 
   integer i;
 
-  // Per-plane tile: {E,G,R,B} = tile[3..0].
   wire [31:0] tile_w = {tile[3], tile[2], tile[1], tile[0]};
-  // The walk's tile is the tile in effect at the capture: Viper CTR (SGS386 0040:0298) issues `stosb`
-  // then four `out 0x7E` tile loads, and NP2kai memtdw/memrmw write grcg.tile at the store
+  // The tile at the store counts, not a later one: Viper CTR (SGS386 0040:0298) stores, then loads four tiles at once
   // (tb_pc9821_grcg_tile_order).
 
   wire [1:0] tcr_first = be_q[0] ? 2'd0 : be_q[1] ? 2'd1 : be_q[2] ? 2'd2 : 2'd3;
@@ -152,7 +143,7 @@ module pc9821_grcg #(
   wire pair_both = (be_seen == 4'b1111) && pair0_ok && pair1_ok;
   wire tdw_burst = cpu_write && (dmode[3:0] == 4'h0) && (pair_low || pair_high || pair_both);
 
-  // TCR: a disabled plane contributes nothing to the OR (NP2kai TCRRD `if (!(modereg & bit))`), the result is inverted.
+  // A disabled plane adds nothing to the compare (NP2kai TCRRD).
   wire [7:0]  tcr_byte = ~( (mode[0] ? 8'h00 : (cl_rdata[7:0]   ^ tile[0]))
                           | (mode[1] ? 8'h00 : (cl_rdata[15:8]  ^ tile[1]))
                           | (mode[2] ? 8'h00 : (cl_rdata[23:16] ^ tile[2]))
@@ -166,7 +157,7 @@ module pc9821_grcg #(
   wire   resp_held      = rd_hold && !wr_q;
   assign cpu_ready      = store_ready_q || ((gstate == G_RESP) && !resp_held);
 
-  // docs/dev/trade-candidates.md T28: at a clk_sys of 80 MHz or more a store is presented from its latched form.
+  // docs/dev/trade-candidates.md T28
   localparam integer PRESENT_REG = (SYS_CLOCK_HZ >= 80_000_000) ? 1 : 0;
   wire cap_store = (PRESENT_REG == 0) && store_accept;
   assign cl_arm  = store_accept;

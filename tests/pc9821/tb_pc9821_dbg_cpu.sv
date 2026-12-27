@@ -33,9 +33,9 @@ module tb_pc9821_dbg_cpu;
   reg  [NI-1:0] en = 6'b110111;
   wire [NI-1:0] acc = lw & en;
 
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(100_000), .RING_AW(11), .SAMPLER_EN(1), .SAMPLE_MS(5), .SNOOP_EN(1),
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(100_000), .RING_AW(11), .SAMPLER_EN(1), .SAMPLE_MS(5), .SNOOP_EN(1),
       .SNOOP_LO(32'h0002_FA00), .SNOOP_HI(32'h0002_FC00), .TRIG_KIND(3), .TRIG_ADDR(32'h0002_FB20),
-      .TRIG2_LO(32'h0003_D900), .TRIG2_HI(32'h0003_DA00), .ARM_S(0), .POST(32), .TRACE_AW(4))
+      .TRIG2_LO(32'h0003_D900), .TRIG2_HI(32'h0003_DA00), .ARM_S(0), .POST(32), .TRACE_AW(4)) /* time-scaled instance */
     ua (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
@@ -44,8 +44,8 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[0]), .log_we(lw[0]), .log_accept(acc[0]));
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(9), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(1),
-      .TRIG_CS(16'h1234), .TRIG_ADDR(32'h0000_5678), .ARM_S(0), .POST(100), .TRACE_AW(3))
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(9), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(1),
+      .TRIG_CS(16'h1234), .TRIG_ADDR(32'h0000_5678), .ARM_S(0), .POST(100), .TRACE_AW(3)) /* time-scaled instance */
     ub (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
@@ -54,8 +54,8 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[1]), .log_we(lw[1]), .log_accept(acc[1]));
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(9), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(2),
-      .TRIG_ADDR(32'h0000_1002), .ARM_S(1), .POST(0), .TRACE_AW(3))
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(9), .SAMPLER_EN(0), .SNOOP_EN(0), .TRIG_KIND(2),
+      .TRIG_ADDR(32'h0000_1002), .ARM_S(1), .POST(0), .TRACE_AW(3)) /* time-scaled instance */
     uc (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
@@ -64,8 +64,8 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[2]), .log_we(lw[2]), .log_accept(acc[2]));
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(10_000), .RING_AW(7), .SAMPLER_EN(1), .SAMPLE_MS(1), .SNOOP_EN(1),
-      .SNOOP_LO(32'h0000_8000), .SNOOP_HI(32'h0000_9000), .TRIG_KIND(0))
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(10_000), .RING_AW(7), .SAMPLER_EN(1), .SAMPLE_MS(1), .SNOOP_EN(1),
+      .SNOOP_LO(32'h0000_8000), .SNOOP_HI(32'h0000_9000), .TRIG_KIND(0)) /* time-scaled instance */
     ud (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
@@ -74,7 +74,7 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[3]), .log_we(lw[3]), .log_accept(acc[3]));
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(100_000), .RING_AW(9), .SAMPLER_EN(1), .SAMPLE_MS(100), .SNOOP_EN(0), .TRIG_KIND(0))
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(100_000), .RING_AW(9), .SAMPLER_EN(1), .SAMPLE_MS(100), .SNOOP_EN(0), .TRIG_KIND(0)) /* time-scaled instance */
     ue (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),
@@ -83,7 +83,7 @@ module tb_pc9821_dbg_cpu;
         .lio_stb(1'b0), .lio_wr(1'b0), .lio_addr(16'h0000), .lio_data(8'h00), .m_valid(m_valid), .m_ready(m_ready), .m_write(m_write),
         .m_addr(m_addr), .m_be(m_be), .m_burst(m_burst), .m_line(m_line), .m_wdata(m_wdata),
         .m_resp_valid(m_resp_valid), .m_rdata(m_rdata), .log_byte(lb[4]), .log_we(lw[4]), .log_accept(acc[4]));
-  pc9821_dbg_cpu #(.LOG_CLK_HZ(6_000_000), .RING_AW(9), .SAMPLER_EN(1), .SAMPLE_MS(100), .SNOOP_EN(0), .TRIG_KIND(0))
+  pc9821_dbg_cpu #(.SYS_CLOCK_HZ(6_000_000), .RING_AW(9), .SAMPLER_EN(1), .SAMPLE_MS(100), .SNOOP_EN(0), .TRIG_KIND(0)) /* time-scaled instance */
     uf (.clk(clk), .cpu_cs(cpu_cs), .cpu_eip(cpu_eip), .cpu_pe(cpu_pe), .cpu_vm(cpu_vm), .cpu_if(cpu_if),
         .cpu_intr(cpu_intr), .cpu_sp(cpu_sp), .cpu_flags(cpu_flags), .inta_ready(inta_ready), .inta_vec(inta_vec),
         .vsync_irq(vsync_irq), .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .imr(imr), .irr(irr), .isr(isr),

@@ -26,17 +26,17 @@ order in [`policies.md`](policies.md#evidence-where-expected-values-come-from) d
 | device | implemented | follows | missing or different |
 |---|---|---|---|
 | [Text GDC](#text-and-the-gdcs) | 80 and 40 columns, kanji, user characters, attributes, guest-set raster | Xe10, NP2kai, MAME ([`gdc.md`](gdc.md)) | the 31 kHz text shift is stored only |
-| [Graphics GDC](#text-and-the-gdcs) | scroll, WRITE, figures, character and area fill | Xe10, MAME, NP2kai | draws faster than the Xe10 (T98) |
+| [Graphics GDC](#text-and-the-gdcs) | scroll, WRITE, figures, character and area fill | Xe10, MAME, NP2kai | draws faster than the Xe10; the pace (T98) comes after this release, under a device-timing option |
 | [Character generator](#character-generator) | port and window access | Xe10, NP2kai ([`cg.md`](cg.md)) | unstable reads of some rows are fixed bytes |
 | [GRCG, EGC](#graphics-planes-grcg-egc-pegc) | all four planes, tile and raster operations | Xe10, NP2kai | - |
 | [PEGC](#graphics-planes-grcg-egc-pegc) | packed 256 colours, 640x400 and 640x480 | NP2kai, MAME, Xe10 | no plane mode |
-| [Video output](#pixel-clock) | 24 and 31 kHz, doubled, 15 kHz interlaced | Xe10 ([`video-clock.md`](video-clock.md)) | - |
+| [Video output](#pixel-clock) | 24 and 31 kHz, doubled, 15 kHz 480i or 240p | Xe10 ([`video-clock.md`](video-clock.md)) | - |
 
 ### Sound
 
 | device | implemented | follows | missing or different |
 |---|---|---|---|
-| [PC-9801-86](#the-pc-9801-86) | YM2608 and PCM, with the board's analog filtering | Xe10, YM2608-LLE, ymfm, NP2kai | chip BUSY is not modelled; no ADPCM-B RAM, as on the board |
+| [PC-9801-86](#the-pc-9801-86) | YM2608 and PCM, with the board's analog filtering | Xe10, YM2608-LLE, ymfm, NP2kai | BUSY comes only from the write queue, and no write is lost; no ADPCM-B RAM, as on the board |
 | [Speak Board](#the-speak-board) | the same YM2608 with 256 KiB of ADPCM-B RAM | NP2kai, MAME, ymfm | factory jumpers only; never checked against a real board |
 | [MPU-PC98II](#midi-mpu-pc98ii-and-mt32-pi) | UART and intelligent mode | NP2kai, Roland MPU-401 firmware | record, metronome and three commands do nothing |
 | [MT32-Pi](#midi-mpu-pc98ii-and-mt32-pi) | MIDI out, audio in, display overlay | ao486_MiSTer | - |
@@ -50,10 +50,10 @@ order in [`policies.md`](policies.md#evidence-where-expected-values-come-from) d
 | [Hard disk](#hard-disk) | IDE, one or two disks, raw, HDI and fixed VHD images | NP2kai, Xe10 | no dynamic or differencing VHD |
 | [CD-ROM](#cd-rom) | ATAPI drive, ISO and PCD images, CD audio | NP2kai | no CD boot, no CUE images |
 | [Floppy](#floppy) | two drives, D88, raw and FDI, read, write, format | Xe10, NP2kai, MAME ([`fdc.md`](fdc.md)) | no 2HS; D88 tracks cannot grow; partial copy protection |
-| DMA (uPD71071) | four channels; the floppy controller uses it | NP2kai, Xe10 | no 16-bit, memory-to-memory or paced transfers |
+| DMA (uPD71071) | four channels with address bits 31:24 at `0x0E05`-`0x0E0B`, which read back with bits 6:4 set (`docs/probes/LNX-XE10-DMAHI.TXT`); the floppy controller uses it | NP2kai, Xe10 | no 16-bit, memory-to-memory or paced transfers |
 | [Interrupts](#interrupts-timers-input-rtc) | two 8259A | Xe10, NP2kai, QEMU | - |
 | [PIT](#interrupts-timers-input-rtc) | three channels and their mirror ports | Xe10, NP2kai, MAME | - |
-| [Calendar](#interrupts-timers-input-rtc) | uPD4990A with tick interrupt | Xe10, NP2kai ([`calendar.md`](calendar.md)) | bit order not checked on hardware |
+| [Calendar](#interrupts-timers-input-rtc) | uPD4990A with tick interrupt | Xe10, NP2kai ([`calendar.md`](calendar.md)) | serial opcodes 4-B do not change the tick |
 | [Keyboard, mouse, joypad](#interrupts-timers-input-rtc) | 8251 keyboard, bus mouse, OPNA joystick lines | NP2kai, qemu-pc98, Xe10 | - |
 | Serial port | no | - | the whole device |
 
@@ -83,7 +83,7 @@ and the BIOS to DOS, and runs PC-98 games on a real MiSTer.
 ## I/O access timing
 
 `io_access_cycles` in `pc9821_iobus.sv` charges each port access a time from one of two tables. The
-OSD's **I/O timing** field (`status[79]`) picks the table at run time. The measurement background is
+OSD's **CPU IO port timing** field (`status[79]`) picks the table at run time. The measurement background is
 in `todo/capture-pending/xe10-io-timing-egc.md`.
 
 - **Fast**, the default: the shortest access the bus allows, except two writes the firmware's own
@@ -93,7 +93,8 @@ in `todo/capture-pending/xe10-io-timing-egc.md`.
   - A PIT write takes one 2.4576 MHz tick.
 - **Xe10**: the machine's measured time per port class, from the /IO rows of
   `docs/probes/XE10T-XE10.TXT`. The table subtracts the 8 clk_sys the core's CPU itself spends.
-  - A 16-bit access pays one class. So does a word write at lanes 1-2 of a dword.
+  - A 16-bit access pays one class, with no extra cycle for the high lane (`docs/probes/KIT13-XE10-MISAL2.TXT`
+    `IOOW_4`, `IOIW_0`). So does a word write at lanes 1-2 of a dword.
   - A word read at lanes 1-2 pays two classes less 127 ns (`docs/probes/XE10W-XE10-MIS2RUN1.TXT`).
   - `docs/probes/IO.TXT` reads 3-5 % higher, and its EGC even read differs more. XE10T stays the
     table, because kit 2's SPEED run agrees with it.
@@ -107,7 +108,7 @@ Benches: `tb_pc9821_io_latency_profile`, `tb_pc9821_sysclk_invariance`.
 
 | CPU window | pack storage |
 |---|---|
-| `D8000-D9FFF` when enabled | `pack_base + 70000-71FFF`, banked by port `0x063C` |
+| `D8000-D9FFF` with `0x053D` bit 4 set | `pack_base + 70000-71FFF`, banked by port `0x063C` |
 | `E8000-F7FFF` | `pack_base + 10000-1FFFF` |
 | `F8000-FFFFF`, ITF bank | `pack_base + 00000-07FFF` |
 | `F8000-FFFFF`, BIOS bank | `pack_base + 20000-27FFF` |
@@ -140,16 +141,16 @@ board's 256 KiB, the EMS page, the BIOS-top shadow and 512 KiB of PEGC VRAM: 2 M
 ITF or the top BIOS bank chosen by port `0x043D`. The caches are flushed only when the state changes.
 
 Port `0x00F0` reads the machine ID, measured as `0xA9` (`docs/probes/PORTS.TXT`). Its bits 5 and 6
-follow the [drives](#ide-layout). The core supports the Xe10 only. The OSD's **Machine** option still has a
-second entry, an unsupported Xe strap (`tb_pc9821_bios_select`), which is due for removal
-(`todo/tooling/remove-xe-machine.md`).
+follow the [drives](#ide-layout). The core models the Xe10 only. OSD status bits 31:28 are unused: a saved
+configuration can hold an old value there, which the core ignores.
 
 ### Address-map details
 
 | range | this core, as on the machine |
 |---|---|
-| `A5000-A7FFF` | a hole |
+| `A5000-A7FFF` | a hole: reads FF, drops stores (`docs/probes/VRAM.TXT` `A600`; the rest of the range is [not captured](../../todo/capture-pending/tram-gap-a5000.md)) |
 | `C0000-D7FFF` | open bus; `CC000-CFFFF` holds the sound board's ROM |
+| `D8000-D9FFF` | the IDE option ROM while port `0x053D` bit 4 is set, else open bus (`docs/probes/LNX-XE10-D8RAM.TXT`) |
 | `DA000-DBFFF` | IDE work RAM while port `0x1E8E` enables it, else open bus |
 | `E0000-E7FFF` | the fourth graphics plane in 16-colour mode, the PEGC registers in 256-colour mode, else open bus |
 | `F00000-F7FFFF` | PEGC VRAM while `0x043B` bit 2 is clear |
@@ -162,7 +163,7 @@ Open bus reads `0xFF` and ignores writes. With `0x043B` bit 2 set, 15-16 MiB is 
 ### Cache contract
 
 The device windows `A0000-FFFFF`, their `FA0000-FFFFFF` mirror and the high aliases are uncached and
-ordered. `80000-9FFFF` is ordinary cacheable RAM. Every RAM read miss allocates a cache line, so
+ordered. The PEGC linear window `F00000-F7FFFF` is kept out of both caches as well ([`z486-local-patch.md`](z486-local-patch.md)). `80000-9FFFF` is ordinary cacheable RAM. Every RAM read miss allocates a cache line, so
 these rules keep the caches correct:
 
 - The data cache is write-through and does not allocate on a write.
@@ -189,15 +190,21 @@ the `0xA4` display page acts at once and can tear, as on the machine.
 
 **Graphics GDC.** It implements:
 
-- the four SCROLL partitions, display START and STOP, and CSRFORM line repeat, which doubles a
-  640x200 picture;
+- SCROLL partitions 1-4 in planar mode (1-2 in PEGC 256-colour packed mode; [`known-differences.md`](known-differences.md)),
+  display START and STOP, and CSRFORM line repeat, which doubles a 640x200 picture;
 - the WRITE commands, and figures: dot, line, arc, rectangle, character and area fill, with the four
   raster operations through the plain, GRCG or EGC path;
-- a 16-entry command FIFO, the DRAWING status bit and the five-byte cursor read-back.
+- a 16-entry command FIFO, the DRAWING status bit and the five-byte cursor read-back;
+- RESET (00, 01, 09), byte WDAT under the whole MASK, and RDAT from the planes ([`gdc.md`](gdc.md)).
 
 A character draw starts 2.24 us after its command, with DRAWING clear until then
 ([`trade-candidates.md`](trade-candidates.md) T103). `tb_pc9821_gdc2_figure_xe10` replays the Xe10's
-figure captures, and arcs match it dot for dot. Evidence is in [`gdc.md`](gdc.md).
+figure captures, and arcs match it dot for dot; `tb_pc9821_gdc2_raw_xe10` replays its figures from raw D, D1, D2 and
+DM. Evidence is in [`gdc.md`](gdc.md).
+
+**Port `0x09A0`** reads the graphics GDC state picked by the index last written, `01` before any write. Indexes
+00, 06, 0B, 0C, 0E and 0F read FF, and the GDC clock shows at bit 1 of index 09 only
+(`docs/probes/KIT14-XE10-Q9A0.TXT`, `docs/probes/KIT15-XE10-Q9A0R.TXT`, `docs/probes/RDBACK.TXT`).
 
 ### Character generator
 
@@ -206,21 +213,50 @@ window at `A4000-A4FFF` shares them. One-byte codes read the ANK font. Two-byte 
 low byte of `0x56` or `0x57` read the user characters. The rest read the kanji in `FONT.ROM`.
 A write needs the unmasked low byte to match; a read masks it to `0x7F`.
 
+**8x8 font.** With MODE FF1 bit 3 (port `0x68`) clear, one-byte codes draw the 8x8 font and every glyph
+line covers two raster lines, so a kanji shows its upper half (UNDOC98 port 0x68). The CG window and
+`0xA9` follow the bit: a one-byte code reads its 8x8 glyph in rows 0-7 and its simple-graphics blocks in rows
+8-15. Port `0x68` reads KAC at bit 7 and 0 at bit 5 (`docs/probes/KIT14-XE10-FF1C.TXT`, W0B).
+
 ### Graphics planes, GRCG, EGC, PEGC
 
 Port `0xA4` selects the displayed page and `0xA6` the page the CPU sees. The four planes sit behind
 one datapath, `pc9821_gvram`, at `A8000` blue, `B0000` red, `B8000` green and `E0000` intensity. The
 GRCG and the EGC are clients of it.
 
+**200-line graphics.** With MODE FF1 bit 4 (port `0x68`) set, graphics show on the even raster lines only and
+the odd ones carry text over black. Cleared, a 200-line mode's odd line repeats the one above, because its
+CSRFORM LR shows each row twice (undoc98 `io_disp.txt` 0068h). The odd line is not fetched while the bit is set.
+The OSD's `200-line mode` = `Doubled` then shows the line above on it, as NP2kai's skipline with skiplight
+255 does: `pc9821_gvram_scan` keeps the previous line's buffer. The Xe10 shows the same under CSRFORM LR 2
+and LR 1, and the graphics GDC's ZOOM display factor repeats no line (`docs/probes/LINE200-XE10.TXT`).
+
 - **Palette index** (`0xA8`): the 16-colour and 256-colour modes each keep their own index. The
   16-colour index reads back as four bits.
-- **GRCG**: a read in tile mode, or in read-modify-write mode with bit 5 or 4 set, is a tile
-  compare. A read with `0x7C` = `C0` is a plain read. Evidence: `docs/probes/XAUTO2-XE10-GDCM.TXT`.
+- **Palette levels**: a 4-bit analog palette step n gives 17n on 8 bits, and digital and text white equal analog
+  15 (`docs/probes/LNX-XE10-RGBDAC-decode.txt`, a capture code, not a voltage; `tb_pc9821_video_mixer`). The
+  256-colour palette's 8 bits a gun pass through; the Xe10's depth there is not measured.
+- **GRCG**: a read with `0x7C` bit 7 set is a tile compare, in tile and read-modify-write modes alike.
+  Evidence: `docs/probes/KIT13-XE10-GDCMH.TXT` (C0, C1, CE, 40), `docs/probes/XAUTO2-XE10-GDCM.TXT`.
 - **EGC**: one 16-bit datapath steps through the four planes, and commits a whole word at once
   (T41). It gives the same results as a parallel engine (`tb_pc9821_egc_serial_equiv`), with two
   exceptions that follow the Xe10 (`docs/probes/XAUTO2-XE10-GVST.TXT`):
-  - with the reserved colour selector 11, a word store takes the foreground colour;
+  - with the reserved colour selector 11, a word or byte store takes the foreground colour, as selector 10
+    (`docs/probes/KIT15-XE10-BS11.TXT`);
   - a byte access that loads the pattern register loads the whole word (T102).
+
+  Once a run has fed or produced a unit, only a write to `0x4AE` re-arms the shifter; a word write arms it with
+  all sixteen length bits. A write to `0x4AC` then changes the shift for the rest of the run, and `0x4AD` and
+  `0x4AF` change nothing (`docs/probes/KIT15-XE10-SHRA2.TXT`). A `0x4AC` write before the run's first unit
+  re-arms with the new shift. NP2kai re-arms on all four.
+  On the Xe10 a `0x4AA` write under selector 00 lands in the pattern register; the core drops it, as NP2kai
+  (`todo/probe-corrections/xauto-split-steps.md` (b)).
+
+  The EGC file `0x4A0`-`0x4AF` is write-only; a read returns FF (`docs/probes/PORTS.TXT`). The Xe10 froze once
+  in a run of byte reads at `0x4A2` (`docs/probes/KIT13-XE10-EGCF2.TXT:104`, `ROW EGCF R8_04A2E`). The
+  `XE10D /EGCH` rows did not bring it back: 1 048 576 reads a row at `0x4A2` in states A and E, `0x4A8` and a
+  word at `0x4A0`, in kit 14 step 43, kit 15 step 22 and three attended power-on boots, 21 million reads with
+  no stall and no NMI (`docs/probes/KIT15-XE10-ATT-EGCH1.TXT`-`EGCH3.TXT`). The core never stalls a read.
 
   It stays faster than the Xe10's EGC (`tb_pc9821_egc_xe10_pace`).
 - **PEGC**: the registers at `0xE0000`, the bank windows, the packed display and its 256-entry
@@ -263,10 +299,11 @@ The OSD's **Analog video** field picks the output. Both converters are built in 
 |---|---|---|
 | Native | 24 kHz, or 31 kHz when the guest selects it | - |
 | Doubled | each line twice, 49.7 kHz | `pc9821_line_doubler`, `--vga-dbl` |
-| Interlaced | 480i at 15.71 kHz | `pc9821_interlacer`, `--vga-tv` |
+| 15kHz | 240p while the guest shows 200-line graphics, 480i at 15.71 kHz otherwise | `pc9821_interlacer`, `--vga-tv` |
+| 15kHz (240p) | 240p at 15.69 kHz, the even lines only | the same |
 
 A 31 kHz picture is never doubled. `forced_scandoubler=1` in `MiSTer.ini` turns Native into Doubled.
-Composite and S-Video come from the framework's encoder, fed by the interlaced picture
+Composite and S-Video come from the framework's encoder, fed by the 15 kHz picture
 ([`build.md`](build.md)).
 
 ## Sound
@@ -298,17 +335,33 @@ the write.
 the interrupt up (`tb_pc9821_opna_opnirq`).
 
 **Status port `0x188`.** Bits 6:2 repeat those of the last byte the board returned from
-`0x18A`, `0x18C` or `0x18E` (`todo/audio/opna-busy-write-loss.md`).
+`0x18A`, `0x18C` or `0x18E`, and so does bit 6 of `0x18C`, which the chip leaves undriven. A
+closed `0x18A` read that the board answers FF leaves them (`tb_pc9821_opna_st188`). Bit 6 of `0x18C` does
+not always hold on the Xe10: one read of the captures dropped it
+([`opna-busy-write-loss`](../../todo/audio/opna-busy-write-loss.md) point 5).
+
+**BRDY at idle.** `0x110` masks EOS, BRDY and ZERO from reset. Once `0x110 <- 00` unmasks them,
+`0x18C` reads BRDY (08) while the ADPCM-B unit is idle (`docs/probes/LNX-XE10-SND-BUSYBITS-decode.txt`
+MSK).
 
 **Joystick.** Register `0x0E` answers the joystick lines only while `0x0F` bit 6 is clear.
 
 **ADPCM-B.** The board has no sample RAM. Writes through `0x108` still move the address and set the
-end flag, and a read after a write returns the byte written. Programs play samples by feeding bytes
+end flag, and a read after a write returns the byte written. Outside memory mode (`0x100` bit 5
+clear) every later read returns it too. Programs play samples by feeding bytes
 from the CPU (`0x100` = `80`). The chip takes the held byte at each byte slot. A program that
 resets the flag and then writes gets two bytes in per take, and garbles, as on the Xe10
 (`docs/probes/ADPCMB2-steps-XE10.txt`, `tb_pc9821_opna_adpcmb_cpu`).
 
-**PCM.** `src/pcm86/` is programmed I/O, not DMA.
+**DAC data `0x10E`/`0x10F`.** A write sets no flag in `0x18C`, with the flag mask set or clear
+(`docs/probes/LNX-XE10-SND-DACADC-decode.txt`).
+
+**PCM.** `src/pcm86/` is programmed I/O, not DMA. `0xA466` bits 7:5 count sample words: 2 bytes in the 16-bit
+formats, 1 in the 8-bit ones. In 16-bit stereo a lone byte past full leaves bit 7 set and bit 5 clear, and the
+next sets bit 5 (`docs/probes/LNX-XE10-SND-PCMST-decode.txt`, `LNX-XE10-SND-PCMODD-decode.txt` FULLD). A partial
+16-bit stereo frame of 2 or 3 bytes left at the end plays as one frame and empties the FIFO
+(`docs/probes/LNX-XE10-SND-PCMODD.TXT` ODD_B0; `tb_pc9821_pcm86_overflow_align`). A `0xA46A` write while playing
+is not taken (`docs/probes/LNX-XE10-SND-PCMUND-decode.txt`).
 
 ### OPNA BUSY, write loss and the timers
 
@@ -445,31 +498,43 @@ whose `PEAK` allows that fails elaboration (`tb_pc9821_audio_volume_range`).
 
 **Interrupts** (`pc9821_interrupts.sv`). A request latches on its edge even while masked. For most
 lines it is withdrawn when the device line falls; [`interrupts.md`](interrupts.md) has the rule per
-line and its evidence. VSYNC (IRQ2) is never withdrawn. An acknowledge with nothing pending returns
+line and its evidence. A 0x64 write withdraws a pending VSYNC (IRQ2) request. An acknowledge with nothing pending returns
 the spurious vector.
 
 **PIT** (`pc9821_pit.sv`), at `0x71`-`0x77` and mirrored at `0x3FD9`-`0x3FDF`:
 
 - A mode-3 read-back decrements by two per clock; games' calibration loops expect it.
-- A mode-3 count of 1 acts as 65536 (`todo/capture-pending/pit-mode3-count-1.md`).
+- A mode-3 count of 1 counts as 65536 with OUT held low. In mode 2 a count of 1 reads 1 and 0 in turn, OUT low
+  at 0. Evidence: `docs/probes/KIT14-XE10-PITY.TXT` (PM3C1, PM3L1, PM2C1).
 - Channel 0 never loads a count in modes 1 and 5. Channels 1 and 2 load it at the write.
 - A new count for a running mode-2 channel waits for the terminal count. Other modes load at the
-  write. Evidence: `docs/probes/XAUTO2-XE10-IRQS.TXT`.
+  write. Evidence: `docs/probes/XAUTO2-XE10-IRQS.TXT`, `docs/probes/KIT13-XE10-PITX.TXT` (PRL3).
+- In mode 0 the first byte of a two-byte count stops the count and takes OUT low (PRL0).
+- A counter latch command before the last latch is read is ignored (PLAT).
+- A control word with bit 0 set counts in BCD, down from 9999 (PBCD).
 
-**VSYNC interrupt.** Each write to port `0x64` arms one interrupt.
+**DMA** (`pc9821_dmac.sv`), at the odd ports `0x01`-`0x1F`. The request lines idle high, and command bit 6 selects active-low
+sense. After a master clear or reset the command is 00, so `0x11` bits 7:4 read F0 and an unmasked channel runs;
+with `0x11 <- 40`, as the BIOS writes, they read 0 and no channel runs (`docs/probes/LNX-XE10-DMAMC2.TXT`,
+`tb_pc9821_dma_regs`). The other command bits are not modelled.
+
+**VSYNC interrupt.** Each write to port `0x64` lowers the pending request and arms one interrupt at the end of the next VSYNC pulse.
 
 **Keyboard** (`pc9821_kbd.sv`), at `0x41`/`0x43`: HELP is on the End key. A key held through a boot
-gives no event, because the framework does not report keys that are already down.
+gives no event, because the framework does not report keys that are already down. The `0x9D 0x60` lamp query
+reports CAPS and KANA only, never NUM (`docs/probes/KIT13-XE10-KLAMP.TXT`).
 
-**Mouse**: the bus mouse at `0x7FD9`-`0x7FDF`, with its timer at `0xBFDB`.
+**Mouse**: the bus mouse at `0x7FD9`-`0x7FDF`, with its timer at `0xBFDB`. Port B set as an input reads FF
+(`docs/probes/KIT15-XE10-DMAMS2.TXT`). The strap at `0x7FDD` reads software-DIP bank A under either bank
+select (`docs/probes/LNX-XE10-BEEPSTRAP.TXT`, `tb_pc9821_mouse`).
 
 **Joypad**: OPNA register `0x0E` (`docs/probes/JOY.TXT`). The PC-9801-118 game port at
 `0x1480`-`0x1487` is a compile-time option, `GAMEPORT_118`. It is off, because the Xe10 has none.
 
 **Calendar** (`pc9821_calendar.sv`), at ports `0x20`, `0x22` and `0x128`, with data on `0x33` bit 0
-and IRQ15. It counts from MiSTer's clock. A TIME SET loads any value and folds digits out of range,
-as the Xe10's chip does. The bit order follows the firmware and two references; the measured
-machine's backup battery is dead, so hardware has not confirmed it. Tick and fold rules are in
+and IRQ15. It counts from MiSTer's clock. A TIME SET of any length loads the shift register, DATA passing
+the 4-bit command register first, and folds digits out of range, as the Xe10's chip does
+(`docs/probes/LNX-XE10-CAL40.TXT`, `docs/probes/KIT14-XE10-CALS2.TXT`). Tick and fold rules are in
 [`calendar.md`](calendar.md).
 
 **CPU Speed.** The OSD field, Full or 33 to 0.5 MHz, gates the CPU's clock. Devices keep real time.
@@ -530,19 +595,25 @@ flat within 0.06 dB to 20 kHz and adds about 9 samples of delay, 204 us for a CD
 
 ### Floppy
 
-`pc9821_fdc.sv` and `pc9821_fdd_media.sv` implement two drives, with reads, writes, READ ID and
-FORMAT over DMA. Which images mount directly is in [`floppy-formats.md`](floppy-formats.md);
+`pc9821_fdc.sv` and `pc9821_fdd_media.sv` implement two drives, with READ DATA, READ DELETED DATA, READ
+DIAGNOSTIC, the SCAN commands, WRITE DATA, WRITE DELETED DATA, READ ID and FORMAT over DMA. Which images mount directly is in [`floppy-formats.md`](floppy-formats.md);
 `tools/images/fdconv.py` converts the rest.
 
 - The interrupt is a level. A data-port access or a reset lowers it; a completion or ready change
   raises it.
 - 1.024 ms after a controller reset, the drive-poll interrupt arrives. Windows 95's driver waits for
   it.
-- READ ID answers one sector period after the command (`docs/probes/XE10T-XE10-FDC.TXT`).
+- READ ID answers one sector period after the command (`docs/probes/XE10T-XE10-FDC.TXT`), and the first
+  header after the index one index gap later, 12.1 ms of a 360 rpm turn (`docs/probes/XE10FD-XE10-F2A.TXT` and
+  `-F2B.TXT`, rows `RIDRUN`).
+- SEEK and RECALIBRATE show CB alone in the status register while they run, then RQM|CB|busy (`91` for unit 0)
+  for 6 ARTIC ticks before the interrupt (`docs/probes/XE10FD-XE10-F2A.TXT`). Opcodes 43, 48, 87 and 8F answer
+  the one byte 80. In DMA mode a CPU read of the data port takes no byte (`docs/probes/XE10FD-XE10-F2A.TXT`).
 - A terminal count in the middle of a written sector pads it with zeros. A write that reaches the last
   sector without one ends with the EN error (`docs/probes/XAUTO2-XE10-FDW.TXT`).
 - A disk must match the controller's 2HD or 2DD mode and the unit's speed bit, as in NP2kai.
-- FORMAT writes a D88 track only inside the space the track already has in the file.
+- FORMAT writes a D88 track only inside the space the track already has in the file, and only in the disk's
+  own density ([`floppy-formats.md`](floppy-formats.md)).
 
 ### Image swaps and resets
 
@@ -597,7 +668,11 @@ The target is the PC-9821Xe10, a mid-range 486 machine.
   IDE path.
 - **Word reads of 8-bit ports** are two byte reads with their side effects. At some even ports the
   odd port is not read. The high byte is then `0xFF` (`0x30`-`0x36`, `0x40`-`0x46`, `0x7C`) or `0x00`
-  (`0x20`-`0x26`, `0x60`-`0x7A`, `0xA0`-`0xAC`). Evidence: `docs/probes/XE10T-XE10-AUDIT.TXT`.
+  (`0x26`, `0x60`-`0x7A`, `0xA0`-`0xAC`). `0x20`, `0x22` and `0x24` split. Evidence:
+  `docs/probes/XE10T-XE10-AUDIT.TXT`, `docs/probes/KIT14-XE10-WIO.TXT` (WS0020).
+  Bit 10 of the port number keeps both bytes, and so does bit 11 (`KIT14-XE10-WIO.TXT` W0860, W0870).
+- **`0xD0`** reads `0xFF`, as on the Xe10 after a software reboot (`KIT14-XE10-WIO.TXT:25`). One cold-boot
+  capture read `0x21` (`XE10T-XE10-AUDIT.TXT:67`); no device is known there, and that value is unexplained.
 - **Software DIP switches** (`0x841E`-`0x8F1E`, control `0x8F1F`) are 24 bytes with parity, in two
   banks. The ITF writes them back
   and verifies them. The store, its CG mirror and the configuration record are seeded from the OSD

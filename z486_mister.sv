@@ -1,1634 +1,1721 @@
 `timescale 1ns / 1ns
 
-// MiSTer requires the top-level module to be named `emu`; the framework loads the RBF by filename.
+// MiSTer needs the top-level module to be named `emu`.
 /* verilator lint_off DECLFILENAME */
-// Unused pins are the framework's fixed pin-out: sys/emu_ports.vh.
+// The framework's fixed pin-out: sys/emu_ports.vh.
 /* verilator lint_off UNUSEDSIGNAL */
 module emu
 (
-	input         CLK_50M,
-	input         RESET,
-	/* verilator lint_off UNOPTFLAT */
-	/* verilator lint_off SYNCASYNCNET */
-	inout  [45:0] HPS_BUS,
-	/* verilator lint_on SYNCASYNCNET */
-	/* verilator lint_on UNOPTFLAT */
+    input         CLK_50M,
+    input         RESET,
+    /* verilator lint_off UNOPTFLAT */
+    /* verilator lint_off SYNCASYNCNET */
+    inout  [45:0] HPS_BUS,
+    /* verilator lint_on SYNCASYNCNET */
+    /* verilator lint_on UNOPTFLAT */
 
-	output        CLK_VIDEO,
-	output        CE_PIXEL,
-	output [12:0] VIDEO_ARX,
-	output [12:0] VIDEO_ARY,
+    output        CLK_VIDEO,
+    output        CE_PIXEL,
+    output [12:0] VIDEO_ARX,
+    output [12:0] VIDEO_ARY,
 
-	output  [7:0] VGA_R,
-	output  [7:0] VGA_G,
-	output  [7:0] VGA_B,
-	output        VGA_HS,
-	output        VGA_VS,
-	output        VGA_DE,
-	output        VGA_F1,
-	output  [1:0] VGA_SL,
-	output        VGA_SCALER,
-	output        VGA_DISABLE,
+    output  [7:0] VGA_R,
+    output  [7:0] VGA_G,
+    output  [7:0] VGA_B,
+    output        VGA_HS,
+    output        VGA_VS,
+    output        VGA_DE,
+    output        VGA_F1,
+    output  [1:0] VGA_SL,
+    output        VGA_SCALER,
+    output        VGA_DISABLE,
 
-	input  [11:0] HDMI_WIDTH,
-	input  [11:0] HDMI_HEIGHT,
-	output        HDMI_FREEZE,
-	output        HDMI_BLACKOUT,
-	output        HDMI_BOB_DEINT,
+    input  [11:0] HDMI_WIDTH,
+    input  [11:0] HDMI_HEIGHT,
+    output        HDMI_FREEZE,
+    output        HDMI_BLACKOUT,
+    output        HDMI_BOB_DEINT,
 
-	input   [5:0] LFB_FMT,
-	input  [31:0] LFB_BASE,
-	input  [11:0] LFB_WIDTH,
-	input  [11:0] LFB_HEIGHT,
-	input  [13:0] LFB_STRIDE,
+    input   [5:0] LFB_FMT,
+    input  [31:0] LFB_BASE,
+    input  [11:0] LFB_WIDTH,
+    input  [11:0] LFB_HEIGHT,
+    input  [13:0] LFB_STRIDE,
 
 `ifdef MISTER_FB
-	output        FB_EN,
-	output  [4:0] FB_FORMAT,
-	output [11:0] FB_WIDTH,
-	output [11:0] FB_HEIGHT,
-	output [31:0] FB_BASE,
-	output [13:0] FB_STRIDE,
-	input         FB_VBL,
-	input         FB_LL,
-	output        FB_FORCE_BLANK,
+    output        FB_EN,
+    output  [4:0] FB_FORMAT,
+    output [11:0] FB_WIDTH,
+    output [11:0] FB_HEIGHT,
+    output [31:0] FB_BASE,
+    output [13:0] FB_STRIDE,
+    input         FB_VBL,
+    input         FB_LL,
+    output        FB_FORCE_BLANK,
 `ifdef MISTER_FB_PALETTE
-	output        FB_PAL_CLK,
-	output  [7:0] FB_PAL_ADDR,
-	output [23:0] FB_PAL_DOUT,
-	input  [23:0] FB_PAL_DIN,
-	output        FB_PAL_WR,
+    output        FB_PAL_CLK,
+    output  [7:0] FB_PAL_ADDR,
+    output [23:0] FB_PAL_DOUT,
+    input  [23:0] FB_PAL_DIN,
+    output        FB_PAL_WR,
 `endif
 `endif
 
-	output        LED_USER,
-	output  [1:0] LED_POWER,
-	output  [1:0] LED_DISK,
-	output  [1:0] BUTTONS,
+    output        LED_USER,
+    output  [1:0] LED_POWER,
+    output  [1:0] LED_DISK,
+    output  [1:0] BUTTONS,
 
-	input         CLK_AUDIO,
-	output [15:0] AUDIO_L,
-	output [15:0] AUDIO_R,
-	output        AUDIO_S,
-	output  [1:0] AUDIO_MIX,
+    input         CLK_AUDIO,
+    output [15:0] AUDIO_L,
+    output [15:0] AUDIO_R,
+    output        AUDIO_S,
+    output  [1:0] AUDIO_MIX,
 
-	inout   [3:0] ADC_BUS,
+    inout   [3:0] ADC_BUS,
 
-	output        SD_SCK,
-	output        SD_MOSI,
-	input         SD_MISO,
-	output        SD_CS,
-	input         SD_CD,
+    output        SD_SCK,
+    output        SD_MOSI,
+    input         SD_MISO,
+    output        SD_CS,
+    input         SD_CD,
 
-	output        DDRAM_CLK,
-	input         DDRAM_BUSY,
-	output  [7:0] DDRAM_BURSTCNT,
-	output [28:0] DDRAM_ADDR,
-	input  [63:0] DDRAM_DOUT,
-	input         DDRAM_DOUT_READY,
-	output        DDRAM_RD,
-	output [63:0] DDRAM_DIN,
-	output  [7:0] DDRAM_BE,
-	output        DDRAM_WE,
+    output        DDRAM_CLK,
+    input         DDRAM_BUSY,
+    output  [7:0] DDRAM_BURSTCNT,
+    output [28:0] DDRAM_ADDR,
+    input  [63:0] DDRAM_DOUT,
+    input         DDRAM_DOUT_READY,
+    output        DDRAM_RD,
+    output [63:0] DDRAM_DIN,
+    output  [7:0] DDRAM_BE,
+    output        DDRAM_WE,
 
-	output        SDRAM_CLK,
-	output        SDRAM_CKE,
-	output [12:0] SDRAM_A,
-	output  [1:0] SDRAM_BA,
-	inout  [15:0] SDRAM_DQ,
-	output        SDRAM_DQML,
-	output        SDRAM_DQMH,
-	output        SDRAM_nCS,
-	output        SDRAM_nCAS,
-	output        SDRAM_nRAS,
-	output        SDRAM_nWE,
+    output        SDRAM_CLK,
+    output        SDRAM_CKE,
+    output [12:0] SDRAM_A,
+    output  [1:0] SDRAM_BA,
+    inout  [15:0] SDRAM_DQ,
+    output        SDRAM_DQML,
+    output        SDRAM_DQMH,
+    output        SDRAM_nCS,
+    output        SDRAM_nCAS,
+    output        SDRAM_nRAS,
+    output        SDRAM_nWE,
 
-	input         UART_CTS,
-	output        UART_RTS,
-	input         UART_RXD,
-	output        UART_TXD,
-	output        UART_DTR,
-	input         UART_DSR,
+    input         UART_CTS,
+    output        UART_RTS,
+    input         UART_RXD,
+    output        UART_TXD,
+    output        UART_DTR,
+    input         UART_DSR,
 
-	input   [6:0] USER_IN,
-	output  [6:0] USER_OUT,
+    input   [6:0] USER_IN,
+    output  [6:0] USER_OUT,
 
-	input         OSD_STATUS
+    input         OSD_STATUS
 );
-/* verilator lint_on UNUSEDSIGNAL */
-/* verilator lint_on DECLFILENAME */
+  /* verilator lint_on UNUSEDSIGNAL */
+  /* verilator lint_on DECLFILENAME */
 
-localparam CLOCK_RATE_HZ = 90_000_000;
+  localparam CLOCK_RATE_HZ = 90_000_000;
 
-localparam TRACE_EN = 1'b0;
-localparam PERF_LOG_EN = 1'b0;
-localparam MPU_EN = 1'b1;
-localparam SDRAM_CLK_DDIO = 1'b0;
-localparam SDRAM_PHASE_DYN = 1'b0;
-localparam integer SDRAM_DBG_CL = 0;
-localparam integer SDRAM_DBG_TRCD_TRP = 0;
-localparam integer GDC_WRITE_PACE_NS = 0;
-localparam integer GDC_FIG_PACE_NS = 0;
-localparam SDRAM_DQ_DDIO = 1'b1;
-localparam SDRAM_OUT_DDIO = 1'b1;
-localparam CDROM_EN = 1'b1;
-localparam CDROM_AUDIO_EN = 1'b1;
-localparam CDROM_LOG_EN = 1'b0;
-localparam DBG_GDC_EN = 1'b0;
-localparam DBG_FDC_EN = 1'b0;
-localparam DBG_CPU_EN = 1'b0;
-localparam DBG_SAMPLE_MS = 10;
-localparam DBG_SNOOP_EN = 1'b0;
-localparam [31:0] DBG_SNOOP_LO = 32'h00000000;
-localparam [31:0] DBG_SNOOP_HI = 32'h00000000;
-localparam DBG_TRIG_KIND = 0;
-localparam [31:0] DBG_TRIG_ADDR = 32'h00000000;
-localparam [15:0] DBG_TRIG_CS = 16'h0000;
-localparam [31:0] DBG_TRIG2_LO = 32'h00000000;
-localparam [31:0] DBG_TRIG2_HI = 32'h00000000;
-localparam DBG_ARM_S = 0;
-localparam DBG_POST = 32;
-localparam DBG_LAST_MS = 0;
-localparam DBG_TRACE_AW = 9;
-localparam DBG_UART_EN = CDROM_LOG_EN || DBG_GDC_EN || DBG_FDC_EN || DBG_CPU_EN || DBG_SNOOP_EN || (DBG_TRIG_KIND != 0);
-localparam VIDEO_DBL_EN = 1'b1;
-localparam VIDEO_TV_EN = 1'b1;
-localparam CONF_STR_VIDEO = "O[81:80],Analog video,Native 24kHz,Doubled 49kHz,Interlaced 15kHz;O[83:82],Scanlines (doubled),None,25%,50%,75%;-;";
-localparam CONF_STR_CD = "S3,IMGHDIVHD,Mount HDD2;S4,ISOPCDBIN,Mount CD-ROM;";
-localparam CONF_STR_BANK1 = "-;O[67],IDE bank 1,CD-ROM,HDD2;";
-localparam CONF_STR_CD_VOL = "P2O[66:64],CD audio,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;-;";
-localparam HPS_VDNUM = 5;
-localparam GATHER_K = 4;
-// OSD header element 1 declares the core name and the UART/MIDI pages: Main_MiSTer user_io.cpp:754-820 (every Main_MiSTer file:NNN here is at commit 13f1de9).
-localparam CONF_STR_HEADER = "PC9821;UART115200(Turbo 115200),MIDI;";
-localparam DCACHE_SET_BITS = 6;
-localparam ICACHE_SET_BITS = 6;
-localparam ENABLE_X87 = 1'b0;
-// ao486's hps_ext EXT-command client is not used: Main_MiSTer serves it only for x86 core names.
-localparam CDDA_EN = CDROM_AUDIO_EN;
+  localparam TRACE_EN = 1'b0;
+  localparam PERF_LOG_EN = 1'b0;
+  localparam MPU_EN = 1'b1;
+  localparam SDRAM_CLK_DDIO = 1'b0;
+  localparam SDRAM_PHASE_DYN = 1'b0;
+  localparam integer SDRAM_DBG_CL = 0;
+  localparam integer SDRAM_DBG_TRCD_TRP = 0;
+  localparam integer GDC_WRITE_PACE_NS = 0;
+  localparam integer GDC_FIG_PACE_NS = 0;
+  localparam SDRAM_DQ_DDIO = 1'b1;
+  localparam SDRAM_OUT_DDIO = 1'b1;
+  localparam CDROM_EN = 1'b1;
+  localparam CDROM_AUDIO_EN = 1'b1;
+  localparam CDROM_LOG_EN = 1'b0;
+  localparam DBG_GDC_EN = 1'b0;
+  localparam DBG_FDC_EN = 1'b0;
+  localparam DBG_CPU_EN = 1'b0;
+  localparam DBG_SAMPLE_MS = 10;
+  localparam DBG_SNOOP_EN = 1'b0;
+  localparam [31:0] DBG_SNOOP_LO = 32'h00000000;
+  localparam [31:0] DBG_SNOOP_HI = 32'h00000000;
+  localparam DBG_TRIG_KIND = 0;
+  localparam [31:0] DBG_TRIG_ADDR = 32'h00000000;
+  localparam [15:0] DBG_TRIG_CS = 16'h0000;
+  localparam [31:0] DBG_TRIG2_LO = 32'h00000000;
+  localparam [31:0] DBG_TRIG2_HI = 32'h00000000;
+  localparam DBG_ARM_S = 0;
+  localparam DBG_POST = 32;
+  localparam DBG_LAST_MS = 0;
+  localparam DBG_TRACE_AW = 9;
+  localparam DBG_UART_EN = CDROM_LOG_EN || DBG_GDC_EN || DBG_FDC_EN || DBG_CPU_EN || DBG_SNOOP_EN || (DBG_TRIG_KIND != 0);
+  localparam VIDEO_DBL_EN = 1'b1;
+  localparam VIDEO_TV_EN = 1'b1;
+  localparam CONF_STR_VIDEO = "O[81:80],Analog video,Native 24kHz,Doubled 49kHz,15kHz,15kHz (240p);h1O[83:82],VGA 49kHz scanlines,None,25%,50%,75%;h3O[105:104],15kHz deflicker,Off,Low,High;h4O[109:106],15kHz H-offset,0,+2,+4,+6,+8,+10,+12,+14,+16,-12,-10,-8,-6,-4,-2;h4O[113:110],15kHz V-offset,0,+1,+2,+3,+4,+5,+6,+7,-8,-7,-6,-5,-4,-3,-2,-1;h2O[52],200-line mode,Black lines,Doubled;-;";
+  localparam CONF_STR_CD = "S3,IMGHDIVHD,Mount HDD2;S4,ISOPCDBIN,Mount CD-ROM;";
+  localparam CONF_STR_BANK1 = "-;O[67],IDE bank 1,CD-ROM,HDD2;";
+  localparam CONF_STR_CD_VOL = "P2O[66:64],CD audio,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;-;";
+  localparam HPS_VDNUM = 5;
+  localparam GATHER_K = 4;
+  // The core name and the UART/MIDI pages (Main_MiSTer user_io.cpp:754-820; Main_MiSTer lines here are at commit
+  // 13f1de9).
+  localparam CONF_STR_HEADER = "PC9821;UART115200(Turbo 115200),MIDI;";
+  localparam DCACHE_SET_BITS = 6;
+  localparam ICACHE_SET_BITS = 6;
+  localparam ENABLE_X87 = 1'b0;
+  // Main_MiSTer serves ao486's hps_ext commands only to x86 core names.
+  localparam CDDA_EN = CDROM_AUDIO_EN;
 
-// info_req's code n names the n-th `I` string (ao486_MiSTer ao486.sv `"I,"`, `mt32_info_disp`).
-localparam CONF_STR_MT32_INFO = "I,MT32-pi: SoundFont #0,MT32-pi: SoundFont #1,MT32-pi: SoundFont #2,MT32-pi: SoundFont #3,MT32-pi: SoundFont #4,MT32-pi: SoundFont #5,MT32-pi: SoundFont #6,MT32-pi: SoundFont #7,MT32-pi: MT-32 v1,MT32-pi: MT-32 v2,MT32-pi: CM-32L,MT32-pi: Unknown mode;";
+  // info_req code n shows the n-th `I` string (ao486_MiSTer ao486.sv): 1..12 MT32-pi, 13..18 input remapper toasts.
+  localparam CONF_STR_INFO = "I,MT32-pi: SoundFont #0,MT32-pi: SoundFont #1,MT32-pi: SoundFont #2,MT32-pi: SoundFont #3,MT32-pi: SoundFont #4,MT32-pi: SoundFont #5,MT32-pi: SoundFont #6,MT32-pi: SoundFont #7,MT32-pi: MT-32 v1,MT32-pi: MT-32 v2,MT32-pi: CM-32L,MT32-pi: Unknown mode,Numpad: On,Numpad: Off,Shift layer: On,Shift layer: Off,Keymap loaded,Keymap reset;";
 
-localparam CONF_STR = {
-	CONF_STR_HEADER,
-	"-;",
-	// F0's digit is the load's ioctl_index (Main_MiSTer menu.cpp:2425); an MGL finds it by type and index (menu.cpp:2030).
-	"F0,BIN,Load BIOS ROM;",
-	"-;",
-	// An MGL `<file type="s" index="N">` resolves only against entries visible on the current page (Main_MiSTer 13f1de9 menu.cpp:1987).
-	// A slot is named by the digit of its S{n} entry (menu.cpp:2462, user_io.cpp:2363, sys/hps_io.sv:518 `img_mounted  <= io_din[VD:0] ? io_din[VD:0] : 1'b1;`).
-	"S0,IMGHDIVHD,Mount HDD;",
-	CONF_STR_CD,
-	// Main_MiSTer copies at most four 3-character patterns into `static char fs_pFileExt[13]` (menu.cpp), and a `?` matches any one
-	// character (file_io.cpp ScanDirectory `if (e[i] == '?' && fext[i]) continue;`): D?8 ?8D ?D? XDF list .d88 .d98 .88d .98d .hdm .fdd .fdi .xdf, and ?D? also .hdi .hdd.
-	"S1,D?8?8D?D?XDF,Mount FDD1;",
-	"S2,D?8?8D?D?XDF,Mount FDD2;",
-	CONF_STR_BANK1,
-	// MiSTer passes option index 0 for every field when a core has no stored config, and CONF_STR has no default syntax.
-	"O[63:61],RAM Size,16M,32M,64M,96M,1M,2M,4M,8M;",
-	"O[17:14],CPU Speed,Full,33 MHz,25 MHz,16 MHz,12 MHz,8 MHz,6 MHz,4 MHz,3 MHz,2 MHz,1.5 MHz,1 MHz,0.75 MHz,0.5 MHz;",
-	// Xe10 timing: docs/probes/IO.TXT (`in al,dx` 802 ns at 0x02, 651 ns at 0xA0); GVRAM store 299.5 ns on a graphics line: docs/probes/RWIPE-XE10.TXT.
-	"O[79],I/O timing,Fast,Xe10;",
-	"O[51],Keyboard,US,JIS;",
-	"-;",
-	// `P1,Title` groups entries tagged `P1` before the option letter (Template_MiSTer Template.sv).
-	// The page title is the side stripe, at most 111 condensed pixels on a 16-row OSD (Main_MiSTer osd.cpp OsdSetTitle, menu.cpp MenuWrite); the note is a `P1-,text` row (menu.cpp "delimiter, text").
-	"P1,DIP Switch;",
-	"P1-,Takes effect at next reset;",
-	"P1-;",
-	// Port 0xF0 strap: the Xe10 answers its measured 0xA9; the Xe 0x89 is derived (bit 5 clear, the byte BANK4@0xF81DF needs) and unmeasured on a real Xe.
-	"P1O[31:28],Machine,Xe10,Xe (not working);",
-	// GDC clock is port 0x31 bit 7 (measured Xe10 answers 0xF3, bit 7 set = 2.5 MHz); the BIOS reads it at POST (BIOS.ROM@0xFD93C -> 0x54D bit 5).
-	"P1O[32],GDC Clock,2.5 MHz,5 MHz;",
-	// SETUP items and where SETUP stores them: docs/dev/bios-setup.md.
-	// Text lines: port 0x31 bit 3; POST takes 20 lines from it (BANK7@0x5952-0x5968, NP2kai bios/bios.c bios_screeninit).
-	"P1O[68],Text lines,25,20;",
-	// Memory switch: port 0x31 bit 4 and software-DIP 0x871E bit 5; the ITF rewrites the cells at POST (BANK4@0x5B9A-0x5BD7).
-	"P1O[69],Memory switch,Initialise,Keep;",
-	// Floppy mode bytes F7/76/75/F4: docs/probes/XE10CFG-XE10-CFGF3/CFG0/CFGF1/CFGF0.TXT; 640K interface and equip bytes: docs/probes/FDMODE-XE10-FDMF1/FDMF0.TXT.
-	// The fixed modes leave the other interface unset at POST (BANK7@0x7CAE): FDMODE-XE10.TXT `SENSE DA=70 AH=40 CF=1`.
-	"P1O[72:71],Floppy mode,Auto (1M),1M,Auto (640K),640K;",
-	// Memory-switch cells at 0xA3FE2 + i*4 (NP2kai bios/biosmem.h MEMB_MSW1..8). 0xA3FF2[7:4] is read as the FDD class (BANK7@0x5991-0x59A9; NP2kai bios.c:254)
-	// and as the boot device (BANK7@0x7F7B-0x7FBA; NP2kai bios1b.c:883-926: 0x20 640 KB FDD, 0x40 1.2 MB FDD, 0x60 MO, 0xa0 SASI 1, 0xb0 SASI 2, 0xc0 SCSI).
-	// FDD boot BIOS.ROM@0xF700C-0xF7046 takes 2 = 640 KB, 1/4 = 1 MB; the IDE ROM boot entry BANK3@0x07E5-0x0841 takes 0x0A/0x0B/0x06 (ATAPI); nothing answers 0x0C.
-	// 0xA3FEA[2:0] is the base memory size: BANK4@0x5C3C; NP2kai generic/np2info.c:113-120. The ITF's memory-switch init (BANK4@0x5B9A-0x5BD7, MSW5 = 0x01) runs only while port 0x31 bit 4 is set.
-	"P1O[42:40],Boot order,Auto,640K,1M,MO,SASI1,SASI2,SCSI;",
-	// MidiLink's software synths return through the framework's ALSA path, added after the core's output (sys/audio_out.sv; aud_mix_top).
-	"P2,Audio;",
-	// Speak Board: NP2kai cbus/boardspb.c; MAME bus/pc98_cbus/speakboard.cpp. Applied by pc9821_system at reset.
-	"P2O[84],Sound board,PC-9801-86,Speak Board;",
-	"P2-,Takes effect at next reset;",
-	"P2-;",
-	"P2O[98:97],Output level,0 dB,-6 dB,-12 dB;",
-	"P2O[75:73],Board level,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;",
-	"P2O[78:76],Beeper,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;",
-	CONF_STR_CD_VOL,
-	// MT32-pi entries: ao486_MiSTer ao486.sv ("Use MT32-pi", "Synth", "Munt ROM", "SoundFont"); `h0` hides an entry while menu-mask bit 0 is clear (Main_MiSTer menu.cpp:1960 `if (p[0] == 'h') h |= (flg ^ 1);`).
-	"h0P2O[85],MT32-pi,On,Off;",
-	"h0P2O[88:86],MT32-pi level,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;",
-	"h0P2O[89],MT32-pi synth,Munt,FluidSynth;",
-	"h0P2O[91:90],MT32-pi ROM,MT-32 v1,MT-32 v2,CM-32L;",
-	"h0P2O[94:92],MT32-pi SoundFont,0,1,2,3,4,5,6,7;",
-	"h0P2O[96:95],MT32-pi info,No,Yes,LCD on,LCD auto;",
-	"h0P2-;",
-	// A bracketed option range is parsed as written; the +32 offset applies only to the un-bracketed form.
-	"O[23:22],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
-	"O[46:45],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
-	CONF_STR_VIDEO,
-	"T[0],Reset;",
-	"R[0],Reset and close OSD;",
-	// The pad has two buttons; bits 4/5 are the buttons and 6/7 their rapid-fire copies (NP2kai cbus/board118.c:315-341, sdl/joymng.c:137, sdl/np2.c:69).
-	// Without a `J` entry the framework prompts for four SNES buttons; `J` (not `J1`) keeps the keyboard out of joystick mode.
-	"J,Button 1,Button 2;",
-	CONF_STR_MT32_INFO,
-	"V,v"
-};
+  localparam CONF_STR = {
+      CONF_STR_HEADER,
+      "-;",
+      // F0's digit is the ioctl_index (Main_MiSTer menu.cpp:2425); an MGL file finds it by type and index
+      // (menu.cpp:2030).
+      "F0,BIN,Load BIOS ROM;",
+      "-;",
+      // An MGL finds a slot by its S{n} digit, and only among entries visible on the current page (Main_MiSTer
+      // menu.cpp:1987, :2462).
+      "S0,IMGHDIVHD,Mount HDD;",
+      CONF_STR_CD,
+      // Main_MiSTer takes at most four 3-character patterns (menu.cpp `static char fs_pFileExt[13]`); `?` matches any
+      // character (file_io.cpp ScanDirectory). ?D? also lists .hdi and .hdd.
+      "S1,D?8?8D?D?XDF,Mount FDD1;",
+      "S2,D?8?8D?D?XDF,Mount FDD2;",
+      CONF_STR_BANK1,
+      // MiSTer passes 0 for every field when a core has no stored config, so position 0 is the default.
+      "O[63:61],RAM Size,16M,32M,64M,96M,1M,2M,4M,8M;",
+      "O[17:14],CPU Speed,Full,33 MHz,25 MHz,16 MHz,12 MHz,8 MHz,6 MHz,4 MHz,3 MHz,2 MHz,1.5 MHz,1 MHz,0.75 MHz,0.5 MHz;",
+      // Xe10: `in al,dx` 802 ns at 0x02, 651 ns at 0xA0 (docs/probes/IO.TXT); a GVRAM store 299.5 ns
+      // (RWIPE-XE10.TXT).
+      "O[79],CPU IO port timing,Fast,Xe10;",
+      "O[102:100],Controller,Joypad,Keypad,Arrows,Mouse,Remapped;",
+      "F1,KMP,Load Keymap;",
+      "T[103],Reset keymap;",
+      "-;",
+      // A page title holds at most 111 condensed pixels (Main_MiSTer osd.cpp OsdSetTitle).
+      "P1,DIP Switch;",
+      "P1-,Takes effect at next reset;",
+      "P1-;",
+      // Port 0x31 bit 7, set = 2.5 MHz as on the Xe10 (0xF3); the BIOS reads it at POST (BIOS.ROM@0xFD93C).
+      "P1O[32],GDC Clock,2.5 MHz,5 MHz;",
+      // What SETUP stores where: docs/dev/bios-setup.md. Port 0x31 bit 3; POST reads it at BANK7@0x5952-0x5968.
+      "P1O[68],Text lines,25,20;",
+      // Port 0x31 bit 4 and 0x871E bit 5; the ITF rewrites the switches at POST (BANK4@0x5B9A-0x5BD7).
+      "P1O[69],Memory switch,Initialise,Keep;",
+      // Mode bytes F7/76/75/F4: docs/probes/XE10CFG-XE10-CFGF3/CFG0/CFGF1/CFGF0.TXT, FDMODE-XE10-FDMF1/FDMF0.TXT. A
+      // fixed mode leaves the other interface unset (BANK7@0x7CAE; FDMODE-XE10.TXT `SENSE DA=70 AH=40 CF=1`).
+      "P1O[72:71],Floppy mode,Auto (1M),1M,Auto (640K),640K;",
+      // The boot device in 0xA3FF2[7:4] (BANK7@0x7F7B-0x7FBA; NP2kai bios1b.c:883-926: 0x20 640 KB FDD, 0x40 1.2 MB
+      // FDD, 0x60 MO, 0xa0 SASI 1, 0xb0 SASI 2, 0xc0 SCSI). The IDE ROM boots 0x0A, 0x0B and 0x06, ATAPI
+      // (BANK3@0x07E5-0x0841); nothing answers 0x0C.
+      "P1O[42:40],Boot order,Auto,640K,1M,MO,SASI1,SASI2,SCSI;",
+      // MidiLink's software synths are added after the core's output (sys/audio_out.sv aud_mix_top).
+      "P2,Audio;",
+      // Taken at reset by pc9821_system.
+      "P2O[84],Sound board,PC-9801-86,Speak Board;",
+      "P2-,Takes effect at next reset;",
+      "P2-;",
+      "P2O[98:97],Output level,0 dB,-6 dB,-12 dB;",
+      "P2O[75:73],Board level,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;",
+      "P2O[78:76],Beeper,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;",
+      CONF_STR_CD_VOL,
+      // As ao486_MiSTer ao486.sv. `h0` hides an entry while menu-mask bit 0 is clear (Main_MiSTer menu.cpp:1960).
+      "h0P2O[85],MT32-pi,On,Off;",
+      "h0P2O[88:86],MT32-pi level,0 dB,-2 dB,-4 dB,-6 dB,-8 dB,-10 dB,-12 dB,Off;",
+      "h0P2O[89],MT32-pi synth,Munt,FluidSynth;",
+      "h0P2O[91:90],MT32-pi ROM,MT-32 v1,MT-32 v2,CM-32L;",
+      "h0P2O[94:92],MT32-pi SoundFont,0,1,2,3,4,5,6,7;",
+      "h0P2O[96:95],MT32-pi info,No,Yes,LCD on,LCD auto;",
+      "h0P2-;",
+      // The +32 offset applies only to the form without brackets.
+      "O[23:22],Aspect ratio,Original,Full Screen,[ARC1],[ARC2];",
+      "O[46:45],Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
+      // Analog video, VGA 49kHz scanlines (h1) and 200-line mode (h2, undoc98 io_disp.txt 0068h): conditional entries
+      // follow Analog video so toggling it does not shift the OSD cursor.
+      CONF_STR_VIDEO,
+      "T[0],Reset;",
+      "R[0],Reset and close OSD;",
+      // Two joypad buttons on bits 4-5, plus optional keyboard/mouse bindings on bits 6-13. `J`, not `J1`, keeps the
+      // keyboard out of joystick mode.
+      "J,Button 1,Button 2,Return,Space,Esc,Shift,Z,X,Mouse L,Mouse R;",
+      CONF_STR_INFO,
+      "V,v"
+  };
 
-wire        clk_sys;
-/* verilator lint_off UNUSEDSIGNAL */
-wire        clk_sdram_pin;
-/* verilator lint_on UNUSEDSIGNAL */
-wire        pll_locked;
-wire        reset_async = RESET | ~pll_locked;
-wire        reset_req = buttons[1] | status[0] | disk_change_reset;
-/* verilator lint_off PROCASSINIT */
-reg  [2:0]  reset_sync_r = 3'b111;
-/* verilator lint_on PROCASSINIT */
+  wire        clk_sys;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        clk_sdram_pin;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire        pll_locked;
+  wire        reset_async = RESET | ~pll_locked;
+  wire        reset_req = buttons[1] | status[0] | disk_change_reset;
+  /* verilator lint_off PROCASSINIT */
+  reg  [2:0]  reset_sync_r = 3'b111;
+  /* verilator lint_on PROCASSINIT */
 
-// ps2_mouse (sys/hps_io.sv:135 `output reg [24:0] ps2_mouse = 0,`): [24] toggles once per packet, [23:16] Y, [15:8] X, [2:0] {middle, right, left}.
-/* verilator lint_off UNUSEDSIGNAL */
-wire [127:0] status;
-/* verilator lint_off SIMILARNAME */
-wire  [1:0] buttons;
-/* verilator lint_on SIMILARNAME */
-wire [10:0] ps2_key;
-wire [24:0] ps2_mouse;
-wire [15:0] ps2_mouse_ext;
-/* verilator lint_on UNUSEDSIGNAL */
-wire        ps2_kbd_clk_out;
-wire        ps2_kbd_data_out;
-wire        ps2_kbd_clk_in;
-wire        ps2_kbd_data_in;
-/* verilator lint_off UNUSEDSIGNAL */
-wire        ps2_mouse_clk_out;
-wire        ps2_mouse_data_out;
-/* verilator lint_on UNUSEDSIGNAL */
-wire        ps2_mouse_clk_in  = 1'b1;
-wire        ps2_mouse_data_in = 1'b1;
+  // [24] toggles per packet, [23:16] Y, [15:8] X, [2:0] {middle, right, left}.
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire [127:0] status;
+  /* verilator lint_off SIMILARNAME */
+  wire  [1:0] buttons;
+  /* verilator lint_on SIMILARNAME */
+  wire [10:0] ps2_key;
+  wire [24:0] ps2_mouse;
+  wire [15:0] ps2_mouse_ext;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire        ps2_kbd_clk_out;
+  wire        ps2_kbd_data_out;
+  wire        ps2_kbd_clk_in;
+  wire        ps2_kbd_data_in;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        ps2_mouse_clk_out;
+  wire        ps2_mouse_data_out;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire        ps2_mouse_clk_in  = 1'b1;
+  wire        ps2_mouse_data_in = 1'b1;
 
-wire        core_ce_pixel;
-wire        core_frame_end;
-wire        core_31k;
-wire        vid_vmode;
-wire        clk_vid;
-localparam integer VIDEO_CLK_HZ = 50_336_075;
-wire        vid_ce;
-wire  [7:0] vid_r, vid_g, vid_b;
-wire        vid_hs, vid_vs, vid_de;
-wire  [7:0] clean_r, clean_g, clean_b;
-wire        clean_hs, clean_vs, clean_de;
-wire  [7:0] gamma_r, gamma_g, gamma_b;
-wire        gamma_hs, gamma_vs, gamma_de;
-wire [23:0] mt32_rgb;
-wire  [7:0] core_r;
-wire  [7:0] core_g;
-wire  [7:0] core_b;
-wire        core_hs;
-wire        core_vs;
-wire        core_de;
-wire [15:0] core_audio_l;
-wire [15:0] core_audio_r;
-wire        core_bios_loaded;
-wire        core_led_disk;
-wire        core_led_fdd;
-wire  [7:0] core_dbg_uart_byte;
-/* verilator lint_off UNUSEDSIGNAL */
-wire        core_trace_trig;
-/* verilator lint_on UNUSEDSIGNAL */
-wire        core_dbg_uart_we;
-/* verilator lint_off UNUSEDSIGNAL */
-wire        core_dbg_gate_read;
-wire [31:0] core_dbg_gate_addr;
-wire  [2:0] core_dbg_pf_code;
-wire [31:0] core_dbg_pf_addr;
-wire [31:0] core_dbg_eflags;
-wire        core_dbg_page_fault;
-wire [31:0] core_dbg_walk_pde;
-wire [31:0] core_dbg_walk_pte;
-wire [31:0] core_dbg_cr3;
-wire [15:0] core_dbg_SP;
-wire        core_dbg_issue;
-wire [31:0] core_dbg_issue_eip;
-/* verilator lint_on UNUSEDSIGNAL */
-/* verilator lint_off UNUSEDSIGNAL */
-wire [15:0] cpu_cs;
-wire [31:0] cpu_eip;
-wire [31:0] trace_ctx_addr;
-wire        trace_ctx_valid, trace_ctx_ready, trace_ctx_write, trace_ctx_resp_valid;
-/* verilator lint_on UNUSEDSIGNAL */
-wire  [7:0] trace_byte;
-wire        trace_we;
-wire [19:0] sample_86_l;
-wire [19:0] sample_86_r;
-wire        speaker_out;
-wire        speaker_out_audio;
-wire        beep_on;
-wire        beep_on_audio;
-wire  [1:0] beep_vol;
-wire  [4:0] vol_voice_l;
-wire  [4:0] vol_voice_r;
-wire  [4:0] vol_cd_l;
-wire  [4:0] vol_cd_r;
-/* verilator lint_off UNUSEDSIGNAL */
-wire  [4:0] vol_line_l;
-wire  [4:0] vol_line_r;
-/* verilator lint_on UNUSEDSIGNAL */
-wire  [1:0] vol_spk;
-/* verilator lint_off UNUSEDSIGNAL */
-wire  [4:0] vol_en;
-/* verilator lint_on UNUSEDSIGNAL */
-/* verilator lint_off UNUSEDSIGNAL */
-wire        dummy_sd_clk;
-/* verilator lint_on UNUSEDSIGNAL */
-wire [35:0] ext_bus;
-// hps_io drives gamma bus [20:0] (sys/hps_io.sv:281 `assign     gamma_bus[20:0] = {clk_sys,`), bit 20 being the clock gamma_fast reads (sys/gamma_corr.sv:89 `wire       clk_sys = gamma_bus[20];`).
-/* verilator lint_off SYNCASYNCNET */
-wire [21:0] gamma_bus;
-/* verilator lint_on SYNCASYNCNET */
-wire [12:0] arx;
-wire [12:0] ary;
-wire        mt32_present;
-wire        mt32_mpu_present;
-wire        mt32_uart_tx;
-wire  [4:0] mt32_vol_code;
-wire [15:0] mt32_l;
-wire [15:0] mt32_r;
-wire        mt32_stb;
-wire [15:0] status_menumask = {15'd0, mt32_present};
-wire [127:0] status_in = 128'd0;
-wire        status_set = 1'b0;
-// info bus: sys/hps_io.sv:153-154 `input             info_req,` takes both as inputs, sys/hps_io.sv:324 `if(~old_info & info_req) info_n <= info;` latches a byte on the rising edge of info_req.
-wire        info_req;
-wire  [3:0] mt32_info;
-wire [7:0]  info     = {4'd0, mt32_info};
-wire [2:0]  ps2_kbd_led_status;
-wire [2:0]  ps2_kbd_led_use = 3'b111;
-wire        video_rotated = 1'b0;
+  wire        core_ce_pixel;
+  wire        core_frame_end;
+  wire        core_31k;
+  wire        core_200;
+  wire        vid_vmode;
+  wire        clk_vid;
+  localparam integer VIDEO_CLK_HZ = 50_336_075;
+  wire        vid_ce;
+  wire  [7:0] vid_r, vid_g, vid_b;
+  wire        vid_hs, vid_vs, vid_de;
+  wire  [7:0] clean_r, clean_g, clean_b;
+  wire        clean_hs, clean_vs, clean_de;
+  wire  [7:0] gamma_r, gamma_g, gamma_b;
+  wire        gamma_hs, gamma_vs, gamma_de;
+  wire [23:0] mt32_rgb;
+  wire  [7:0] core_r;
+  wire  [7:0] core_g;
+  wire  [7:0] core_b;
+  wire        core_hs;
+  wire        core_vs;
+  wire        core_de;
+  wire [15:0] core_audio_l;
+  wire [15:0] core_audio_r;
+  wire        core_bios_loaded;
+  wire        core_led_disk;
+  wire        core_led_fdd;
+  /* verilator lint_off UNUSEDSIGNAL */ // used when DBG_FIFO_EN == 1
+  wire  [7:0] core_dbg_uart_byte;
+  wire        core_trace_trig;
+  wire        core_dbg_uart_we;
+  /* verilator lint_on UNUSEDSIGNAL */
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        core_dbg_gate_read;
+  wire [31:0] core_dbg_gate_addr;
+  wire  [2:0] core_dbg_pf_code;
+  wire [31:0] core_dbg_pf_addr;
+  wire [31:0] core_dbg_eflags;
+  wire        core_dbg_page_fault;
+  wire [31:0] core_dbg_walk_pde;
+  wire [31:0] core_dbg_walk_pte;
+  wire [31:0] core_dbg_cr3;
+  wire [15:0] core_dbg_SP;
+  wire        core_dbg_issue;
+  wire [31:0] core_dbg_issue_eip;
+  /* verilator lint_on UNUSEDSIGNAL */
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire [15:0] cpu_cs;
+  wire [31:0] cpu_eip;
+  wire [31:0] trace_ctx_addr;
+  wire        trace_ctx_valid, trace_ctx_ready, trace_ctx_write, trace_ctx_resp_valid;
+  /* verilator lint_on UNUSEDSIGNAL */
+  /* verilator lint_off UNUSEDSIGNAL */ // used when TRACE_EN == 1 (DBG_FIFO_EN == 1)
+  wire  [7:0] trace_byte;
+  wire        trace_we;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire [19:0] sample_86_l;
+  wire [19:0] sample_86_r;
+  wire        speaker_out;
+  wire        speaker_out_audio;
+  wire        beep_on;
+  wire        beep_on_audio;
+  wire  [1:0] beep_vol;
+  wire  [4:0] vol_voice_l;
+  wire  [4:0] vol_voice_r;
+  wire  [4:0] vol_cd_l;
+  wire  [4:0] vol_cd_r;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire  [4:0] vol_line_l;
+  wire  [4:0] vol_line_r;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire  [1:0] vol_spk;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire  [4:0] vol_en;
+  /* verilator lint_on UNUSEDSIGNAL */
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        dummy_sd_clk;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire [35:0] ext_bus;
+  // Bit 20 is gamma_fast's clock: sys/hps_io.sv:281 `assign     gamma_bus[20:0] = {clk_sys,`
+  /* verilator lint_off SYNCASYNCNET */
+  wire [21:0] gamma_bus;
+  /* verilator lint_on SYNCASYNCNET */
+  wire [12:0] arx;
+  wire [12:0] ary;
+  wire        mt32_present;
+  wire        mt32_mpu_present;
+  wire        mt32_uart_tx;
+  wire  [4:0] mt32_vol_code;
+  wire [15:0] mt32_l;
+  wire [15:0] mt32_r;
+  wire        mt32_stb;
+  wire [15:0] status_menumask;
+  wire [127:0] status_in = 128'd0;
+  wire        status_set = 1'b0;
+  // hps_io takes info on a rising info_req: sys/hps_io.sv:324 `if(~old_info & info_req) info_n <= info;`
+  wire        mt32_info_req;
+  wire  [3:0] mt32_info;
+  wire        input_info_req;
+  wire  [4:0] input_info_code;
+  /* verilator lint_off PROCASSINIT */
+  reg         info_req_r  = 1'b0;
+  reg   [7:0] info_r      = 8'd0;
+  reg         mt32_pend   = 1'b0;
+  reg   [3:0] mt32_pend_v = 4'd0;
+  reg         in_pend     = 1'b0;
+  reg   [4:0] in_pend_v   = 5'd0;
+  /* verilator lint_on PROCASSINIT */
+  always @(posedge clk_sys) begin
+    if (info_req_r) begin
+      info_req_r <= 1'b0;
+      if (mt32_info_req)  begin mt32_pend <= 1'b1; mt32_pend_v <= mt32_info;       end
+      if (input_info_req) begin in_pend   <= 1'b1; in_pend_v   <= input_info_code; end
+    end else if (mt32_pend) begin
+      info_req_r <= 1'b1;
+      info_r     <= {4'd0, mt32_pend_v};
+      mt32_pend  <= mt32_info_req;
+      if (mt32_info_req)  mt32_pend_v <= mt32_info;
+      if (input_info_req) begin in_pend <= 1'b1; in_pend_v <= input_info_code; end
+    end else if (in_pend) begin
+      info_req_r <= 1'b1;
+      info_r     <= {3'd0, in_pend_v};
+      in_pend    <= input_info_req;
+      if (input_info_req) in_pend_v <= input_info_code;
+      if (mt32_info_req)  begin mt32_pend <= 1'b1; mt32_pend_v <= mt32_info; end
+    end else if (mt32_info_req) begin
+      info_req_r <= 1'b1;
+      info_r     <= {4'd0, mt32_info};
+      if (input_info_req) begin in_pend <= 1'b1; in_pend_v <= input_info_code; end
+    end else if (input_info_req) begin
+      info_req_r <= 1'b1;
+      info_r     <= {3'd0, input_info_code};
+    end
+  end
+  wire        info_req = info_req_r;
+  wire  [7:0] info     = info_r;
+  wire [2:0]  ps2_kbd_led_status;
+  wire [2:0]  ps2_kbd_led_use = 3'b111;
+  wire        video_rotated = 1'b0;
 
-wire [2:0]  selected_ram_size;
-wire        gdc_clock_5m;
-wire        text_lines_20;
-wire        msw_keep;
-wire  [1:0] floppy_mode;
-wire        kbd_layout_jis;
-wire  [4:0] snd86_level_code;
-wire  [4:0] beep_level_code;
-wire  [4:0] cd_volume_code;
-wire  [4:0] mt32_level_code;
-wire        sound_spb;
-pc9821_osd #(.CD_AUDIO_EN(CDROM_AUDIO_EN)) u_osd (
-  .osd_ram_size (status[63:61]),
-  .osd_gdc_clock(status[32]),
-  .osd_text_lines(status[68]),
-  .osd_msw_keep (status[69]),
-  .osd_floppy_mode(status[72:71]),
-  .osd_kbd_layout(status[51]),
-  .osd_snd86_level(status[75:73]),
-  .osd_beep_level(status[78:76]),
-  .osd_cd_volume(status[66:64]),
-  .osd_sound_board(status[84]),
-  .osd_mt32_level(status[88:86]),
-  .ram_size_code(selected_ram_size),
-  .gdc_clock_5m (gdc_clock_5m),
-  .text_lines_20(text_lines_20),
-  .msw_keep     (msw_keep),
-  .floppy_mode  (floppy_mode),
-  .kbd_layout_jis(kbd_layout_jis),
-  .snd86_level_code(snd86_level_code),
-  .beep_level_code(beep_level_code),
-  .cd_volume_code(cd_volume_code),
-  .mt32_level_code(mt32_level_code),
-  .sound_spb(sound_spb)
-);
-/* verilator lint_off UNUSEDSIGNAL */
-wire [31:0] joystick_0;
-wire [31:0] joystick_1;
-wire [31:0] joystick_2;
-wire [31:0] joystick_3;
-wire [31:0] joystick_4;
-wire [31:0] joystick_5;
-wire [15:0] joystick_l_analog_0;
-wire [15:0] joystick_l_analog_1;
-wire [15:0] joystick_l_analog_2;
-wire [15:0] joystick_l_analog_3;
-wire [15:0] joystick_l_analog_4;
-wire [15:0] joystick_l_analog_5;
-wire [15:0] joystick_r_analog_0;
-wire [15:0] joystick_r_analog_1;
-wire [15:0] joystick_r_analog_2;
-wire [15:0] joystick_r_analog_3;
-wire [15:0] joystick_r_analog_4;
-wire [15:0] joystick_r_analog_5;
-wire [7:0]  joystick_lt_analog_0;
-wire [7:0]  joystick_lt_analog_1;
-wire [7:0]  joystick_lt_analog_2;
-wire [7:0]  joystick_lt_analog_3;
-wire [7:0]  joystick_lt_analog_4;
-wire [7:0]  joystick_lt_analog_5;
-wire [7:0]  joystick_rt_analog_0;
-wire [7:0]  joystick_rt_analog_1;
-wire [7:0]  joystick_rt_analog_2;
-wire [7:0]  joystick_rt_analog_3;
-wire [7:0]  joystick_rt_analog_4;
-wire [7:0]  joystick_rt_analog_5;
-wire [7:0]  paddle_0;
-wire [7:0]  paddle_1;
-wire [7:0]  paddle_2;
-wire [7:0]  paddle_3;
-wire [7:0]  paddle_4;
-wire [7:0]  paddle_5;
-wire [8:0]  spinner_0;
-wire [8:0]  spinner_1;
-wire [8:0]  spinner_2;
-wire [8:0]  spinner_3;
-wire [8:0]  spinner_4;
-wire [8:0]  spinner_5;
-/* verilator lint_on UNUSEDSIGNAL */
+  wire [2:0]  selected_ram_size;
+  wire        gdc_clock_5m;
+  wire        text_lines_20;
+  wire        msw_keep;
+  wire  [1:0] floppy_mode;
+  wire  [4:0] snd86_level_code;
+  wire  [4:0] beep_level_code;
+  wire  [4:0] cd_volume_code;
+  wire  [4:0] mt32_level_code;
+  wire        sound_spb;
+  pc9821_osd #(.CD_AUDIO_EN(CDROM_AUDIO_EN)) u_osd (
+      .osd_ram_size (status[63:61]),
+      .osd_gdc_clock(status[32]),
+      .osd_text_lines(status[68]),
+      .osd_msw_keep (status[69]),
+      .osd_floppy_mode(status[72:71]),
+      .osd_snd86_level(status[75:73]),
+      .osd_beep_level(status[78:76]),
+      .osd_cd_volume(status[66:64]),
+      .osd_sound_board(status[84]),
+      .osd_mt32_level(status[88:86]),
+      .ram_size_code(selected_ram_size),
+      .gdc_clock_5m (gdc_clock_5m),
+      .text_lines_20(text_lines_20),
+      .msw_keep     (msw_keep),
+      .floppy_mode  (floppy_mode),
+      .snd86_level_code(snd86_level_code),
+      .beep_level_code(beep_level_code),
+      .cd_volume_code(cd_volume_code),
+      .mt32_level_code(mt32_level_code),
+      .sound_spb(sound_spb)
+  );
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire [31:0] joystick_0;
+  wire [31:0] joystick_1;
+  wire [31:0] joystick_2;
+  wire [31:0] joystick_3;
+  wire [31:0] joystick_4;
+  wire [31:0] joystick_5;
+  wire [15:0] joystick_l_analog_0;
+  wire [15:0] joystick_l_analog_1;
+  wire [15:0] joystick_l_analog_2;
+  wire [15:0] joystick_l_analog_3;
+  wire [15:0] joystick_l_analog_4;
+  wire [15:0] joystick_l_analog_5;
+  wire [15:0] joystick_r_analog_0;
+  wire [15:0] joystick_r_analog_1;
+  wire [15:0] joystick_r_analog_2;
+  wire [15:0] joystick_r_analog_3;
+  wire [15:0] joystick_r_analog_4;
+  wire [15:0] joystick_r_analog_5;
+  wire [7:0]  joystick_lt_analog_0;
+  wire [7:0]  joystick_lt_analog_1;
+  wire [7:0]  joystick_lt_analog_2;
+  wire [7:0]  joystick_lt_analog_3;
+  wire [7:0]  joystick_lt_analog_4;
+  wire [7:0]  joystick_lt_analog_5;
+  wire [7:0]  joystick_rt_analog_0;
+  wire [7:0]  joystick_rt_analog_1;
+  wire [7:0]  joystick_rt_analog_2;
+  wire [7:0]  joystick_rt_analog_3;
+  wire [7:0]  joystick_rt_analog_4;
+  wire [7:0]  joystick_rt_analog_5;
+  wire [7:0]  paddle_0;
+  wire [7:0]  paddle_1;
+  wire [7:0]  paddle_2;
+  wire [7:0]  paddle_3;
+  wire [7:0]  paddle_4;
+  wire [7:0]  paddle_5;
+  wire [8:0]  spinner_0;
+  wire [8:0]  spinner_1;
+  wire [8:0]  spinner_2;
+  wire [8:0]  spinner_3;
+  wire [8:0]  spinner_4;
+  wire [8:0]  spinner_5;
+  /* verilator lint_on UNUSEDSIGNAL */
 
-wire [1:0]  joystick_dis   = 2'b00;
-wire [13:0] joystick_dig_1 = joystick_0[13:0];
-wire [13:0] joystick_dig_2 = joystick_1[13:0];
-wire [15:0] joystick_ana_1 = joystick_l_analog_0;
-wire [15:0] joystick_ana_2 = joystick_l_analog_1;
-wire [1:0]  joystick_mode  = 2'd0;
-wire [1:0]  joystick_timed = 2'd0;
+  wire [1:0]  joystick_dis   = 2'b00;
+  wire [13:0] joystick_dig_1 = joystick_0[13:0];
+  wire [13:0] joystick_dig_2 = joystick_1[13:0];
+  wire [13:0] joystick_dig_3 = joystick_2[13:0];
+  wire [13:0] joystick_dig_4 = joystick_3[13:0];
+  wire [15:0] joystick_ana_1 = joystick_l_analog_0;
+  wire [15:0] joystick_ana_2 = joystick_l_analog_1;
+  wire [15:0] joystick_ana_3 = joystick_l_analog_2;
+  wire [15:0] joystick_ana_4 = joystick_l_analog_3;
+  wire [1:0]  joystick_mode  = 2'd0;
+  wire [1:0]  joystick_timed = 2'd0;
 
-/* verilator lint_off UNUSEDSIGNAL */
-wire        forced_scandoubler;
-wire        direct_video;
-/* verilator lint_on UNUSEDSIGNAL */
-wire        ioctl_download;
-wire [15:0] ioctl_index;
-wire        ioctl_wr;
-wire [26:0] ioctl_addr;
-wire [15:0] ioctl_dout;
-wire        ioctl_wait;
-wire        pack_load_hold;
-wire [HPS_VDNUM-1:0] hps_img_mounted;
-wire        hps_img_readonly;
-wire [63:0] hps_img_size;
-wire [HPS_VDNUM-1:0] img_mounted;
-wire        img_readonly;
-wire [63:0] img_size;
-wire ide_bank1_hdd = CDROM_EN ? status[67] : 1'b1;
-pc9821_mount_eject #(.N(HPS_VDNUM)) mount_eject (
-	.clk         (clk_sys),
-	.hps_mounted (hps_img_mounted),
-	.hps_size    (hps_img_size),
-	.hps_readonly(hps_img_readonly),
-	// Main_MiSTer unmounts a slot itself and sends the size-0 event (menu.cpp `"    Unmounting the image"`); it draws a slot's
-	// name from its own record (user_io.cpp get_image_name), which no core trigger changes.
-	.eject_req   ({HPS_VDNUM{1'b0}}),
-	.img_mounted (img_mounted),
-	.img_size    (img_size),
-	.img_readonly(img_readonly)
-);
-wire        disk_change_reset;
-wire  [1:0] hdd_quiet;
-wire        reset_go, reset_waiting;
-pc9821_disk_change_reset disk_change_reset_gate (
-	.clk         (clk_sys),
-	.reset_async (reset_async),
-	.img_mounted (img_mounted[1:0]),
-	.pack_loaded (core_bios_loaded),
-	.hdd1_mounted(img_mounted[3]),
-	.ide_bank1_hdd(ide_bank1_hdd),
-	.reset_go    (reset_go),
-	.reset_out   (reset_sync_r[2]),
-	.reset_req   (disk_change_reset),
-	.hdd_quiet   (hdd_quiet)
-);
-wire [31:0] sd_lba [HPS_VDNUM];
-wire [5:0]  sd_blk_cnt [HPS_VDNUM];
-wire [HPS_VDNUM-1:0] sd_rd, sd_wr, sd_ack;
-wire [12:0] sd_buff_addr;
-wire [15:0] sd_buff_dout;
-wire [15:0] sd_buff_din [HPS_VDNUM];
-wire        cd_mounted, cd_ack, cd_rd;
-wire [31:0] cd_lba;
-wire [5:0]  cd_blk_cnt;
-generate if (HPS_VDNUM > 4) begin : cd_slot
-	assign cd_mounted     = img_mounted[4];
-	assign cd_ack         = sd_ack[4];
-	assign sd_lba[4]      = cd_lba;
-	assign sd_blk_cnt[4]  = cd_blk_cnt;
-	assign sd_rd[4]       = cd_rd;
-	assign sd_wr[4]       = 1'b0;
-	assign sd_buff_din[4] = 16'd0;
-end else begin : no_cd_slot
-	assign cd_mounted = 1'b0;
-	assign cd_ack     = 1'b0;
-	/* verilator lint_off UNUSEDSIGNAL */
-	wire cd_req_unused = cd_rd | (|cd_lba) | (|cd_blk_cnt);
-	/* verilator lint_on UNUSEDSIGNAL */
-end endgenerate
-wire        sd_buff_wr;
-/* verilator lint_off UNUSEDSIGNAL */
-wire        ioctl_upload;
-wire        ioctl_rd;
-wire [31:0] ioctl_file_ext;
-wire [15:0] sdram_sz;
-/* verilator lint_on UNUSEDSIGNAL */
-wire [1:0] detected_ram_size = |sdram_sz[1:0] ? sdram_sz[1:0] : 2'd1;
-wire [2:0] ram_size_max = detected_ram_size == 2'd1 ? 3'd4 :
-                          detected_ram_size == 2'd2 ? 3'd5 : 3'd7;
-wire [2:0] configured_ram_size = (selected_ram_size > ram_size_max)
-                                ? ram_size_max : selected_ram_size;
-/* verilator lint_off UNUSEDSIGNAL */
-wire [64:0] rtc;
-wire [32:0] timestamp;
-wire [7:0]  uart_mode;
-// UART mode as sent by Main_MiSTer: user_io.cpp SetUARTMode `spi_w((mode == 4 || mode == 5) ? 1 : mode);`, menu.cpp config_uart_msg[] = None, PPP, Console, MIDI, Modem.
-wire uart_midi_mode = (uart_mode == 8'd3);
-wire [31:0] uart_speed;
-/* verilator lint_on UNUSEDSIGNAL */
-wire        debug_uart_tx;
-wire        debug_uart_busy;
-wire        mpu_uart_tx;
-reg   [7:0] debug_uart_data;
-reg         debug_uart_wr;
-reg   [7:0] debug_uart_fifo [0:511];
-reg   [8:0] debug_uart_fifo_wr;
-reg   [8:0] debug_uart_fifo_rd;
-reg   [9:0] debug_uart_fifo_count;
-reg         debug_uart_enqueue;
-reg         debug_uart_dequeue;
-reg         debug_uart_banner_active;
-reg   [4:0] debug_uart_banner_index;
-reg         debug_uart_reset_d;
-localparam DBG_FIFO_EN = TRACE_EN || PERF_LOG_EN || DBG_UART_EN;
-wire debug_uart_fifo_full  = DBG_FIFO_EN && (debug_uart_fifo_count == 10'd512);
-wire debug_uart_fifo_empty = DBG_FIFO_EN ? (debug_uart_fifo_count == 10'd0)
-                                         : (debug_uart_banner_index == debug_uart_fifo_rd[4:0]);
-wire debug_uart_wdg_accept = core_dbg_uart_we && !debug_uart_banner_active && !trace_we &&
-                             !debug_uart_fifo_full;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        forced_scandoubler;
+  wire        direct_video;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire        ioctl_download;
+  wire [15:0] ioctl_index;
+  wire        ioctl_wr;
+  wire [26:0] ioctl_addr;
+  wire [15:0] ioctl_dout;
+  wire        ioctl_wait;
+  wire        pack_load_hold;
+  wire [HPS_VDNUM-1:0] hps_img_mounted;
+  wire        hps_img_readonly;
+  wire [63:0] hps_img_size;
+  wire [HPS_VDNUM-1:0] img_mounted;
+  wire        img_readonly;
+  wire [63:0] img_size;
+  wire ide_bank1_hdd = CDROM_EN ? status[67] : 1'b1;
+  pc9821_mount_eject #(.N(HPS_VDNUM)) mount_eject (
+      .clk         (clk_sys),
+      .hps_mounted (hps_img_mounted),
+      .hps_size    (hps_img_size),
+      .hps_readonly(hps_img_readonly),
+      // Main_MiSTer unmounts a slot itself; its menu keeps the name whatever the core does (user_io.cpp
+      // get_image_name).
+      .eject_req   ({HPS_VDNUM{1'b0}}),
+      .img_mounted (img_mounted),
+      .img_size    (img_size),
+      .img_readonly(img_readonly)
+  );
+  wire        disk_change_reset;
+  wire  [1:0] hdd_quiet;
+  wire        reset_go, reset_waiting;
+  pc9821_disk_change_reset disk_change_reset_gate (
+      .clk         (clk_sys),
+      .reset_async (reset_async),
+      .img_mounted (img_mounted[1:0]),
+      .pack_loaded (core_bios_loaded),
+      .hdd1_mounted(img_mounted[3]),
+      .ide_bank1_hdd(ide_bank1_hdd),
+      .reset_go    (reset_go),
+      .reset_out   (reset_sync_r[2]),
+      .reset_req   (disk_change_reset),
+      .hdd_quiet   (hdd_quiet)
+  );
+  wire [31:0] sd_lba [HPS_VDNUM];
+  wire [5:0]  sd_blk_cnt [HPS_VDNUM];
+  wire [HPS_VDNUM-1:0] sd_rd, sd_wr, sd_ack;
+  wire [12:0] sd_buff_addr;
+  wire [15:0] sd_buff_dout;
+  wire [15:0] sd_buff_din [HPS_VDNUM];
+  wire        cd_mounted, cd_ack, cd_rd;
+  wire [31:0] cd_lba;
+  wire [5:0]  cd_blk_cnt;
+  generate if (HPS_VDNUM > 4) begin : cd_slot
+    assign cd_mounted     = img_mounted[4];
+    assign cd_ack         = sd_ack[4];
+    assign sd_lba[4]      = cd_lba;
+    assign sd_blk_cnt[4]  = cd_blk_cnt;
+    assign sd_rd[4]       = cd_rd;
+    assign sd_wr[4]       = 1'b0;
+    assign sd_buff_din[4] = 16'd0;
+  end else begin : no_cd_slot
+    assign cd_mounted = 1'b0;
+    assign cd_ack     = 1'b0;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire cd_req_unused = cd_rd | (|cd_lba) | (|cd_blk_cnt);
+    /* verilator lint_on UNUSEDSIGNAL */
+  end endgenerate
+  wire        sd_buff_wr;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        ioctl_upload;
+  wire        ioctl_rd;
+  wire [31:0] ioctl_file_ext;
+  wire [15:0] sdram_sz;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire [1:0] detected_ram_size = |sdram_sz[1:0] ? sdram_sz[1:0] : 2'd1;
+  wire [2:0] ram_size_max = detected_ram_size == 2'd1 ? 3'd4 :
+                            detected_ram_size == 2'd2 ? 3'd5 : 3'd7;
+  wire [2:0] configured_ram_size = (selected_ram_size > ram_size_max)
+                                  ? ram_size_max : selected_ram_size;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire [64:0] rtc;
+  wire [32:0] timestamp;
+  wire [7:0]  uart_mode;
+  // Mode 3 is MIDI (Main_MiSTer user_io.cpp SetUARTMode, menu.cpp config_uart_msg[]).
+  wire uart_midi_mode = (uart_mode == 8'd3);
+  wire [31:0] uart_speed;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire        debug_uart_tx;
+  wire        mpu_uart_tx;
+  localparam DBG_FIFO_EN = TRACE_EN || PERF_LOG_EN || DBG_UART_EN;
+  wire        debug_uart_wdg_accept;
+  /* verilator lint_off UNUSEDSIGNAL */ // used when TRACE_EN == 1
+  wire        debug_uart_trace_ready;
+  /* verilator lint_on UNUSEDSIGNAL */
 
-function [7:0] debug_banner_char;
-	input [4:0] index;
-	begin
-		case(index)
-			5'd0:  debug_banner_char = "Z";
-			5'd1:  debug_banner_char = "3";
-			5'd2:  debug_banner_char = "8";
-			5'd3:  debug_banner_char = "6";
-			5'd4:  debug_banner_char = " ";
-			5'd5:  debug_banner_char = "s";
-			5'd6:  debug_banner_char = "t";
-			5'd7:  debug_banner_char = "a";
-			5'd8:  debug_banner_char = "r";
-			5'd9:  debug_banner_char = "t";
-			5'd10: debug_banner_char = 8'h0D;
-			default: debug_banner_char = 8'h0A;
-		endcase
-	end
-endfunction
+  assign gamma_bus = 'z;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        sdph_step_req, sdph_step_up, sdph_phase_done;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire        sdph_step_ack, sdph_fault;
+  wire        sdph_phase_en, sdph_updn;
+  wire  [4:0] sdph_cntsel;
+  pll pll
+  (
+      .refclk     (CLK_50M),
+      .rst        (1'b0),
+      .outclk_0   (clk_sys),
+      .outclk_1   (clk_sdram_pin),
+      .locked     (pll_locked),
+      .phase_en   (sdph_phase_en),
+      .scanclk    (CLK_50M),
+      .updn       (sdph_updn),
+      .cntsel     (sdph_cntsel),
+      .phase_done (sdph_phase_done)
+  );
+  generate if (SDRAM_PHASE_DYN) begin : g_sdph_dps
+    pc9821_sdram_dps sdph_dps (
+        .clk(CLK_50M), .step_req_async(sdph_step_req), .step_up_async(sdph_step_up),
+        .phase_done_async(sdph_phase_done), .phase_en(sdph_phase_en), .updn(sdph_updn),
+        .cntsel(sdph_cntsel), .step_ack(sdph_step_ack), .fault(sdph_fault)
+    );
+  end else begin : g_no_sdph_dps
+    assign sdph_phase_en = 1'b0;
+    assign sdph_updn     = 1'b0;
+    assign sdph_cntsel   = 5'd0;
+    assign sdph_step_ack = 1'b0;
+    assign sdph_fault    = 1'b0;
+  end endgenerate
 
-assign gamma_bus = 'z;
-/* verilator lint_off UNUSEDSIGNAL */
-wire        sdph_step_req, sdph_step_up, sdph_phase_done;
-/* verilator lint_on UNUSEDSIGNAL */
-wire        sdph_step_ack, sdph_fault;
-wire        sdph_phase_en, sdph_updn;
-wire  [4:0] sdph_cntsel;
-pll pll
-(
-	.refclk     (CLK_50M),
-	.rst        (1'b0),
-	.outclk_0   (clk_sys),
-	.outclk_1   (clk_sdram_pin),
-	.locked     (pll_locked),
-	.phase_en   (sdph_phase_en),
-	.scanclk    (CLK_50M),
-	.updn       (sdph_updn),
-	.cntsel     (sdph_cntsel),
-	.phase_done (sdph_phase_done)
-);
-generate if (SDRAM_PHASE_DYN) begin : g_sdph_dps
-	pc9821_sdram_dps sdph_dps (
-		.clk(CLK_50M), .step_req_async(sdph_step_req), .step_up_async(sdph_step_up),
-		.phase_done_async(sdph_phase_done), .phase_en(sdph_phase_en), .updn(sdph_updn),
-		.cntsel(sdph_cntsel), .step_ack(sdph_step_ack), .fault(sdph_fault)
-	);
-end else begin : g_no_sdph_dps
-	assign sdph_phase_en = 1'b0;
-	assign sdph_updn     = 1'b0;
-	assign sdph_cntsel   = 5'd0;
-	assign sdph_step_ack = 1'b0;
-	assign sdph_fault    = 1'b0;
-end endgenerate
+  pc9821_reset_align reset_align (
+      .clk(clk_sys), .req(reset_req), .wrap(core_frame_end), .active(reset_sync_r[1]),
+      .go(reset_go), .waiting(reset_waiting)
+  );
+  always @(posedge clk_sys or posedge reset_async) begin
+    if (reset_async)
+      reset_sync_r <= 3'b111;
+    else if (reset_go)
+      reset_sync_r <= 3'b111;
+    else
+      reset_sync_r <= {reset_sync_r[1:0], 1'b0};
+  end
 
-pc9821_reset_align reset_align (
-	.clk(clk_sys), .req(reset_req), .wrap(core_frame_end), .active(reset_sync_r[1]),
-	.go(reset_go), .waiting(reset_waiting)
-);
-always @(posedge clk_sys or posedge reset_async) begin
-	if (reset_async)
-		reset_sync_r <= 3'b111;
-	else if (reset_go)
-		reset_sync_r <= 3'b111;
-	else
-		reset_sync_r <= {reset_sync_r[1:0], 1'b0};
-end
+  localparam int T_SDRAM = 0;
+  localparam int T_TRACE = 1;
+  localparam int T_UART  = 2;
+  localparam int T_N     = 3;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire [T_N-1:0] rst_top;
+  /* verilator lint_on UNUSEDSIGNAL */
+  // RESET and the platform's own resets leave the PLL running; the SDRAM needs its power-up sequence only when the
+  // clock was lost.
+  /* verilator lint_off PROCASSINIT */
+  reg  [2:0]  clk_lost_r = 3'b111;
+  /* verilator lint_on PROCASSINIT */
+  always @(posedge clk_sys or negedge pll_locked) begin
+    if (!pll_locked)
+      clk_lost_r <= 3'b111;
+    else
+      clk_lost_r <= {clk_lost_r[1:0], 1'b0};
+  end
 
-localparam int T_SDRAM = 0;
-localparam int T_TRACE = 1;
-localparam int T_UART  = 2;
-localparam int T_N     = 3;
-/* verilator lint_off UNUSEDSIGNAL */
-wire [T_N-1:0] rst_top;
-/* verilator lint_on UNUSEDSIGNAL */
-pc9821_reset_tree #(.N(T_N)) u_reset_tree (.clk(clk_sys), .reset(reset_sync_r[2]), .q(rst_top));
+  pc9821_reset_tree #(.N(T_N)) u_reset_tree (.clk(clk_sys), .reset(reset_sync_r[2]), .q(rst_top));
 
-hps_io #(
-	.CONF_STR(CONF_STR),
-	.CONF_STR_BRAM(1),
-	.VDNUM(HPS_VDNUM),
-	.PS2DIV(0),
-	.PS2WE(1),
-	.WIDE(1)
-) hps_io
-(
-	.clk_sys           (clk_sys),
-	.HPS_BUS           (HPS_BUS),
-	.joystick_0        (joystick_0),
-	.joystick_1        (joystick_1),
-	.joystick_2        (joystick_2),
-	.joystick_3        (joystick_3),
-	.joystick_4        (joystick_4),
-	.joystick_5        (joystick_5),
-	.joystick_l_analog_0(joystick_l_analog_0),
-	.joystick_l_analog_1(joystick_l_analog_1),
-	.joystick_l_analog_2(joystick_l_analog_2),
-	.joystick_l_analog_3(joystick_l_analog_3),
-	.joystick_l_analog_4(joystick_l_analog_4),
-	.joystick_l_analog_5(joystick_l_analog_5),
-	.joystick_r_analog_0(joystick_r_analog_0),
-	.joystick_r_analog_1(joystick_r_analog_1),
-	.joystick_r_analog_2(joystick_r_analog_2),
-	.joystick_r_analog_3(joystick_r_analog_3),
-	.joystick_r_analog_4(joystick_r_analog_4),
-	.joystick_r_analog_5(joystick_r_analog_5),
-	.joystick_lt_analog_0(joystick_lt_analog_0),
-	.joystick_lt_analog_1(joystick_lt_analog_1),
-	.joystick_lt_analog_2(joystick_lt_analog_2),
-	.joystick_lt_analog_3(joystick_lt_analog_3),
-	.joystick_lt_analog_4(joystick_lt_analog_4),
-	.joystick_lt_analog_5(joystick_lt_analog_5),
-	.joystick_rt_analog_0(joystick_rt_analog_0),
-	.joystick_rt_analog_1(joystick_rt_analog_1),
-	.joystick_rt_analog_2(joystick_rt_analog_2),
-	.joystick_rt_analog_3(joystick_rt_analog_3),
-	.joystick_rt_analog_4(joystick_rt_analog_4),
-	.joystick_rt_analog_5(joystick_rt_analog_5),
-	.joystick_0_rumble (16'd0),
-	.joystick_1_rumble (16'd0),
-	.joystick_2_rumble (16'd0),
-	.joystick_3_rumble (16'd0),
-	.joystick_4_rumble (16'd0),
-	.joystick_5_rumble (16'd0),
-	.joystick_0_ffb    (56'd0),
-	.joystick_1_ffb    (56'd0),
-	.joystick_2_ffb    (56'd0),
-	.joystick_3_ffb    (56'd0),
-	.joystick_4_ffb    (56'd0),
-	.joystick_5_ffb    (56'd0),
-	.paddle_0          (paddle_0),
-	.paddle_1          (paddle_1),
-	.paddle_2          (paddle_2),
-	.paddle_3          (paddle_3),
-	.paddle_4          (paddle_4),
-	.paddle_5          (paddle_5),
-	.spinner_0         (spinner_0),
-	.spinner_1         (spinner_1),
-	.spinner_2         (spinner_2),
-	.spinner_3         (spinner_3),
-	.spinner_4         (spinner_4),
-	.spinner_5         (spinner_5),
-	.status            (status),
-	.buttons           (buttons),
-	.ps2_key           (ps2_key),
-	.ps2_kbd_clk_out   (ps2_kbd_clk_out),
-	.ps2_kbd_data_out  (ps2_kbd_data_out),
-	.ps2_kbd_clk_in    (ps2_kbd_clk_in),
-	.ps2_kbd_data_in   (ps2_kbd_data_in),
-	.ps2_kbd_led_status(ps2_kbd_led_status),
-	.ps2_kbd_led_use   (ps2_kbd_led_use),
-	.ps2_mouse_clk_out (ps2_mouse_clk_out),
-	.ps2_mouse_data_out(ps2_mouse_data_out),
-	.ps2_mouse_clk_in  (ps2_mouse_clk_in),
-	.ps2_mouse_data_in (ps2_mouse_data_in),
-	.ps2_mouse         (ps2_mouse),
-	.ps2_mouse_ext     (ps2_mouse_ext),
-	.forced_scandoubler(forced_scandoubler),
-	.direct_video      (direct_video),
-	.video_rotated     (video_rotated),
-	// new_vmode toggles to notify of a video mode change: sys/hps_io.sv:144 `input             new_vmode,`, compared at sys/hps_io.sv:1014 `old_vmode != new_vmode`.
-	.new_vmode         (vid_vmode),
-	.gamma_bus         (gamma_bus),
-	.status_in         (status_in),
-	.status_set        (status_set),
-	.status_menumask   (status_menumask),
-	.info_req          (info_req),
-	.info              (info),
-	.img_mounted       (hps_img_mounted),
-	.img_readonly      (hps_img_readonly),
-	.img_size          (hps_img_size),
-	.sd_lba            (sd_lba),
-	.sd_blk_cnt        (sd_blk_cnt),
-	.sd_rd             (sd_rd),
-	.sd_wr             (sd_wr),
-	.sd_ack            (sd_ack),
-	.sd_buff_addr      (sd_buff_addr),
-	.sd_buff_dout      (sd_buff_dout),
-	.sd_buff_din       (sd_buff_din),
-	.sd_buff_wr        (sd_buff_wr),
-	.ioctl_download    (ioctl_download),
-	.ioctl_index       (ioctl_index),
-	.ioctl_wr          (ioctl_wr),
-	.ioctl_addr        (ioctl_addr),
-	.ioctl_dout        (ioctl_dout),
-	.ioctl_upload      (ioctl_upload),
-	.ioctl_upload_req  (1'b0),
-	.ioctl_upload_index(8'd0),
-	.ioctl_din         (16'd0),
-	.ioctl_rd          (ioctl_rd),
-	.ioctl_file_ext    (ioctl_file_ext),
-	.ioctl_wait        (ioctl_wait),
-	.sdram_sz          (sdram_sz),
-	.RTC               (rtc),
-	.TIMESTAMP         (timestamp),
-	.uart_mode         (uart_mode),
-	.uart_speed        (uart_speed),
-	.EXT_BUS           (ext_bus)
-);
+  hps_io #(
+      .CONF_STR(CONF_STR),
+      .CONF_STR_BRAM(1),
+      .VDNUM(HPS_VDNUM),
+      .PS2DIV(0),
+      .PS2WE(1),
+      .WIDE(1)
+  ) hps_io
+  (
+      .clk_sys           (clk_sys),
+      .HPS_BUS           (HPS_BUS),
+      .joystick_0        (joystick_0),
+      .joystick_1        (joystick_1),
+      .joystick_2        (joystick_2),
+      .joystick_3        (joystick_3),
+      .joystick_4        (joystick_4),
+      .joystick_5        (joystick_5),
+      .joystick_l_analog_0(joystick_l_analog_0),
+      .joystick_l_analog_1(joystick_l_analog_1),
+      .joystick_l_analog_2(joystick_l_analog_2),
+      .joystick_l_analog_3(joystick_l_analog_3),
+      .joystick_l_analog_4(joystick_l_analog_4),
+      .joystick_l_analog_5(joystick_l_analog_5),
+      .joystick_r_analog_0(joystick_r_analog_0),
+      .joystick_r_analog_1(joystick_r_analog_1),
+      .joystick_r_analog_2(joystick_r_analog_2),
+      .joystick_r_analog_3(joystick_r_analog_3),
+      .joystick_r_analog_4(joystick_r_analog_4),
+      .joystick_r_analog_5(joystick_r_analog_5),
+      .joystick_lt_analog_0(joystick_lt_analog_0),
+      .joystick_lt_analog_1(joystick_lt_analog_1),
+      .joystick_lt_analog_2(joystick_lt_analog_2),
+      .joystick_lt_analog_3(joystick_lt_analog_3),
+      .joystick_lt_analog_4(joystick_lt_analog_4),
+      .joystick_lt_analog_5(joystick_lt_analog_5),
+      .joystick_rt_analog_0(joystick_rt_analog_0),
+      .joystick_rt_analog_1(joystick_rt_analog_1),
+      .joystick_rt_analog_2(joystick_rt_analog_2),
+      .joystick_rt_analog_3(joystick_rt_analog_3),
+      .joystick_rt_analog_4(joystick_rt_analog_4),
+      .joystick_rt_analog_5(joystick_rt_analog_5),
+      .joystick_0_rumble (16'd0),
+      .joystick_1_rumble (16'd0),
+      .joystick_2_rumble (16'd0),
+      .joystick_3_rumble (16'd0),
+      .joystick_4_rumble (16'd0),
+      .joystick_5_rumble (16'd0),
+      .joystick_0_ffb    (56'd0),
+      .joystick_1_ffb    (56'd0),
+      .joystick_2_ffb    (56'd0),
+      .joystick_3_ffb    (56'd0),
+      .joystick_4_ffb    (56'd0),
+      .joystick_5_ffb    (56'd0),
+      .paddle_0          (paddle_0),
+      .paddle_1          (paddle_1),
+      .paddle_2          (paddle_2),
+      .paddle_3          (paddle_3),
+      .paddle_4          (paddle_4),
+      .paddle_5          (paddle_5),
+      .spinner_0         (spinner_0),
+      .spinner_1         (spinner_1),
+      .spinner_2         (spinner_2),
+      .spinner_3         (spinner_3),
+      .spinner_4         (spinner_4),
+      .spinner_5         (spinner_5),
+      .status            (status),
+      .buttons           (buttons),
+      .ps2_key           (ps2_key),
+      .ps2_kbd_clk_out   (ps2_kbd_clk_out),
+      .ps2_kbd_data_out  (ps2_kbd_data_out),
+      .ps2_kbd_clk_in    (ps2_kbd_clk_in),
+      .ps2_kbd_data_in   (ps2_kbd_data_in),
+      .ps2_kbd_led_status(ps2_kbd_led_status),
+      .ps2_kbd_led_use   (ps2_kbd_led_use),
+      .ps2_mouse_clk_out (ps2_mouse_clk_out),
+      .ps2_mouse_data_out(ps2_mouse_data_out),
+      .ps2_mouse_clk_in  (ps2_mouse_clk_in),
+      .ps2_mouse_data_in (ps2_mouse_data_in),
+      .ps2_mouse         (ps2_mouse),
+      .ps2_mouse_ext     (ps2_mouse_ext),
+      .forced_scandoubler(forced_scandoubler),
+      .direct_video      (direct_video),
+      .video_rotated     (video_rotated),
+      // A toggle: sys/hps_io.sv:1014 `old_vmode != new_vmode`
+      .new_vmode         (vid_vmode),
+      .gamma_bus         (gamma_bus),
+      .status_in         (status_in),
+      .status_set        (status_set),
+      .status_menumask   (status_menumask),
+      .info_req          (info_req),
+      .info              (info),
+      .img_mounted       (hps_img_mounted),
+      .img_readonly      (hps_img_readonly),
+      .img_size          (hps_img_size),
+      .sd_lba            (sd_lba),
+      .sd_blk_cnt        (sd_blk_cnt),
+      .sd_rd             (sd_rd),
+      .sd_wr             (sd_wr),
+      .sd_ack            (sd_ack),
+      .sd_buff_addr      (sd_buff_addr),
+      .sd_buff_dout      (sd_buff_dout),
+      .sd_buff_din       (sd_buff_din),
+      .sd_buff_wr        (sd_buff_wr),
+      .ioctl_download    (ioctl_download),
+      .ioctl_index       (ioctl_index),
+      .ioctl_wr          (ioctl_wr),
+      .ioctl_addr        (ioctl_addr),
+      .ioctl_dout        (ioctl_dout),
+      .ioctl_upload      (ioctl_upload),
+      .ioctl_upload_req  (1'b0),
+      .ioctl_upload_index(8'd0),
+      .ioctl_din         (16'd0),
+      .ioctl_rd          (ioctl_rd),
+      .ioctl_file_ext    (ioctl_file_ext),
+      .ioctl_wait        (ioctl_wait),
+      .sdram_sz          (sdram_sz),
+      .RTC               (rtc),
+      .TIMESTAMP         (timestamp),
+      .uart_mode         (uart_mode),
+      .uart_speed        (uart_speed),
+      .EXT_BUS           (ext_bus)
+  );
 
-/* verilator lint_off UNUSEDSIGNAL */
-wire        cdda_req;
-wire        cdda_req4;
-wire        cdda_played;
-wire        cdda_flush;
-wire        cdda_wr;
-wire [31:0] cdda_dout;
-/* verilator lint_on UNUSEDSIGNAL */
-wire [15:0] cdda_l;
-wire [15:0] cdda_r;
-wire        cdda_ce;
-wire        cdda_tog;
-wire [15:0] cdda_cnt;
+  /* verilator lint_off UNUSEDSIGNAL */
+  wire        cdda_req;
+  wire        cdda_req4;
+  wire        cdda_played;
+  wire        cdda_flush;
+  wire        cdda_wr;
+  wire [31:0] cdda_dout;
+  /* verilator lint_on UNUSEDSIGNAL */
+  wire [15:0] cdda_l;
+  wire [15:0] cdda_r;
+  wire        cdda_ce;
+  wire        cdda_tog;
+  wire [15:0] cdda_cnt;
 
-// An idle hps_ext drives dout_en (EXT_BUS[32]) low, so hps_io answers from its own io_dout (sys/hps_io.sv).
-assign ext_bus[15:0] = 16'd0;
-assign ext_bus[32]   = 1'b0;
+  // With EXT_BUS[32] low hps_io answers itself.
+  assign ext_bus[15:0] = 16'd0;
+  assign ext_bus[32]   = 1'b0;
 
-wire guest_mem_busy;
-wire [31:0] guest_mem0_addr;
-wire [31:0] guest_mem0_din;
-wire [31:0] guest_mem0_din_hi;
-wire        guest_mem0_gath;
-wire [440:0] guest_mem0_gath_extra;
-wire [31:0] guest_mem0_dout;
-wire        guest_mem0_resp_valid;
-wire  [3:0] guest_mem0_be;
-wire  [7:0] guest_mem0_burstcount;
-wire        guest_mem0_ready;
-wire        guest_mem0_valid;
-wire        guest_mem0_write;
-wire [31:0] guest_mem1_addr;
-wire [31:0] guest_mem1_din;
-wire [31:0] guest_mem1_dout;
-wire        guest_mem1_resp_valid;
-wire  [3:0] guest_mem1_be;
-wire  [7:0] guest_mem1_burstcount;
-wire        guest_mem1_ready;
-wire        guest_mem1_valid;
-wire        guest_mem1_write;
-wire [31:0] guest_mem3_addr;
-wire [31:0] guest_mem3_din;
-wire [31:0] guest_mem3_dout;
-wire        guest_mem3_resp_valid;
-wire  [3:0] guest_mem3_be;
-wire  [7:0] guest_mem3_burstcount;
-wire        guest_mem3_ready;
-wire        guest_mem3_valid;
-wire        guest_mem3_write;
-wire [31:0] guest_mem2_addr;
-wire [31:0] guest_mem2_din;
-wire [31:0] guest_mem2_dout;
-wire        guest_mem2_resp_valid;
-wire  [3:0] guest_mem2_be;
-wire  [7:0] guest_mem2_burstcount;
-wire        guest_mem2_ready;
-wire        guest_mem2_valid;
-wire        guest_mem2_write;
+  wire guest_mem_busy;
+  wire [31:0] guest_mem0_addr;
+  wire [31:0] guest_mem0_din;
+  wire [31:0] guest_mem0_din_hi;
+  wire        guest_mem0_gath;
+  wire [440:0] guest_mem0_gath_extra;
+  wire [31:0] guest_mem0_dout;
+  wire        guest_mem0_resp_valid;
+  wire  [3:0] guest_mem0_be;
+  wire  [7:0] guest_mem0_burstcount;
+  wire        guest_mem0_ready;
+  wire        guest_mem0_valid;
+  wire        guest_mem0_write;
+  wire [31:0] guest_mem1_addr;
+  wire [31:0] guest_mem1_din;
+  wire [31:0] guest_mem1_dout;
+  wire        guest_mem1_resp_valid;
+  wire  [3:0] guest_mem1_be;
+  wire  [7:0] guest_mem1_burstcount;
+  wire        guest_mem1_ready;
+  wire        guest_mem1_valid;
+  wire        guest_mem1_write;
+  wire [31:0] guest_mem3_addr;
+  wire [31:0] guest_mem3_din;
+  wire [31:0] guest_mem3_dout;
+  wire        guest_mem3_resp_valid;
+  wire  [3:0] guest_mem3_be;
+  wire  [7:0] guest_mem3_burstcount;
+  wire        guest_mem3_ready;
+  wire        guest_mem3_valid;
+  wire        guest_mem3_write;
+  wire [31:0] guest_mem2_addr;
+  wire [31:0] guest_mem2_din;
+  wire [31:0] guest_mem2_dout;
+  wire        guest_mem2_resp_valid;
+  wire  [3:0] guest_mem2_be;
+  wire  [7:0] guest_mem2_burstcount;
+  wire        guest_mem2_ready;
+  wire        guest_mem2_valid;
+  wire        guest_mem2_write;
 
-assign trace_ctx_addr       = guest_mem0_addr;
-assign trace_ctx_valid      = guest_mem0_valid;
-assign trace_ctx_write      = guest_mem0_write;
-assign trace_ctx_ready      = guest_mem0_ready;
-assign trace_ctx_resp_valid = guest_mem0_resp_valid;
+  assign trace_ctx_addr       = guest_mem0_addr;
+  assign trace_ctx_valid      = guest_mem0_valid;
+  assign trace_ctx_write      = guest_mem0_write;
+  assign trace_ctx_ready      = guest_mem0_ready;
+  assign trace_ctx_resp_valid = guest_mem0_resp_valid;
 
-split_sdram_backend #(
-	.FREQ(CLOCK_RATE_HZ),
-	.ADQM(1'b1),
-	.GATHER_K(GATHER_K),
-	.DQ_IN_DDIO(SDRAM_DQ_DDIO),
-	.OUT_DDIO(SDRAM_OUT_DDIO),
-	.DBG_CL(SDRAM_DBG_CL),
-	.DBG_TRCD_TRP(SDRAM_DBG_TRCD_TRP),
-	.FAST_GRADE(1'b0)
-) de10_guest_memory (
-	.clk(clk_sys),
-	.reset(rst_top[T_SDRAM] && !pack_load_hold),
-	.refresh_allowed(1'b1),
-	.sdram_size(sdram_sz[1:0]),
-	.busy(guest_mem_busy),
-	.mem0_valid(guest_mem0_valid),
-	.mem0_ready(guest_mem0_ready),
-	.mem0_write(guest_mem0_write),
-	.mem0_addr(guest_mem0_addr),
-	.mem0_din(guest_mem0_din),
-	.mem0_din_hi(guest_mem0_din_hi),
-	.mem0_gath(guest_mem0_gath),
-	.mem0_gath_extra(guest_mem0_gath_extra),
-	.mem0_dout(guest_mem0_dout),
-	.mem0_resp_valid(guest_mem0_resp_valid),
-	.mem0_be(guest_mem0_be),
-	.mem0_burstcount(guest_mem0_burstcount),
-	.mem1_valid(guest_mem1_valid),
-	.mem1_ready(guest_mem1_ready),
-	.mem1_write(guest_mem1_write),
-	.mem1_addr(guest_mem1_addr),
-	.mem1_din(guest_mem1_din),
-	.mem1_dout(guest_mem1_dout),
-	.mem1_resp_valid(guest_mem1_resp_valid),
-	.mem1_be(guest_mem1_be),
-	.mem1_burstcount(guest_mem1_burstcount),
-	.mem2_valid(guest_mem2_valid),
-	.mem2_ready(guest_mem2_ready),
-	.mem2_write(guest_mem2_write),
-	.mem2_addr(guest_mem2_addr),
-	.mem2_din(guest_mem2_din),
-	.mem2_dout(guest_mem2_dout),
-	.mem2_resp_valid(guest_mem2_resp_valid),
-	.mem2_be(guest_mem2_be),
-	.mem2_burstcount(guest_mem2_burstcount),
-	.mem3_valid(guest_mem3_valid),
-	.mem3_ready(guest_mem3_ready),
-	.mem3_write(guest_mem3_write),
-	.mem3_addr(guest_mem3_addr),
-	.mem3_din(guest_mem3_din),
-	.mem3_dout(guest_mem3_dout),
-	.mem3_resp_valid(guest_mem3_resp_valid),
-	.mem3_be(guest_mem3_be),
-	.mem3_burstcount(guest_mem3_burstcount),
-	.sdram_dq(SDRAM_DQ),
-	.sdram_a(SDRAM_A),
-	.sdram_ba(SDRAM_BA),
-	.sdram_dqm({SDRAM_DQMH, SDRAM_DQML}),
-	.sdram_nwe(SDRAM_nWE),
-	.sdram_nras(SDRAM_nRAS),
-	.sdram_ncas(SDRAM_nCAS),
-	.sdram_ncs(SDRAM_nCS),
-	.sdram_cke(SDRAM_CKE)
-);
+  split_sdram_backend #(
+      .SYS_CLOCK_HZ(CLOCK_RATE_HZ),
+      .ADQM(1'b1),
+      .GATHER_K(GATHER_K),
+      .DQ_IN_DDIO(SDRAM_DQ_DDIO),
+      .OUT_DDIO(SDRAM_OUT_DDIO),
+      .DBG_CL(SDRAM_DBG_CL),
+      .DBG_TRCD_TRP(SDRAM_DBG_TRCD_TRP),
+      .FAST_GRADE(1'b0)
+  ) de10_guest_memory (
+      .clk(clk_sys),
+      .reset(clk_lost_r[2]),
+      .warm_reset(rst_top[T_SDRAM] && !pack_load_hold),
+      .refresh_allowed(1'b1),
+      .sdram_size(sdram_sz[1:0]),
+      .busy(guest_mem_busy),
+      .mem0_valid(guest_mem0_valid),
+      .mem0_ready(guest_mem0_ready),
+      .mem0_write(guest_mem0_write),
+      .mem0_addr(guest_mem0_addr),
+      .mem0_din(guest_mem0_din),
+      .mem0_din_hi(guest_mem0_din_hi),
+      .mem0_gath(guest_mem0_gath),
+      .mem0_gath_extra(guest_mem0_gath_extra),
+      .mem0_dout(guest_mem0_dout),
+      .mem0_resp_valid(guest_mem0_resp_valid),
+      .mem0_be(guest_mem0_be),
+      .mem0_burstcount(guest_mem0_burstcount),
+      .mem1_valid(guest_mem1_valid),
+      .mem1_ready(guest_mem1_ready),
+      .mem1_write(guest_mem1_write),
+      .mem1_addr(guest_mem1_addr),
+      .mem1_din(guest_mem1_din),
+      .mem1_dout(guest_mem1_dout),
+      .mem1_resp_valid(guest_mem1_resp_valid),
+      .mem1_be(guest_mem1_be),
+      .mem1_burstcount(guest_mem1_burstcount),
+      .mem2_valid(guest_mem2_valid),
+      .mem2_ready(guest_mem2_ready),
+      .mem2_write(guest_mem2_write),
+      .mem2_addr(guest_mem2_addr),
+      .mem2_din(guest_mem2_din),
+      .mem2_dout(guest_mem2_dout),
+      .mem2_resp_valid(guest_mem2_resp_valid),
+      .mem2_be(guest_mem2_be),
+      .mem2_burstcount(guest_mem2_burstcount),
+      .mem3_valid(guest_mem3_valid),
+      .mem3_ready(guest_mem3_ready),
+      .mem3_write(guest_mem3_write),
+      .mem3_addr(guest_mem3_addr),
+      .mem3_din(guest_mem3_din),
+      .mem3_dout(guest_mem3_dout),
+      .mem3_resp_valid(guest_mem3_resp_valid),
+      .mem3_be(guest_mem3_be),
+      .mem3_burstcount(guest_mem3_burstcount),
+      .sdram_dq(SDRAM_DQ),
+      .sdram_a(SDRAM_A),
+      .sdram_ba(SDRAM_BA),
+      .sdram_dqm({SDRAM_DQMH, SDRAM_DQML}),
+      .sdram_nwe(SDRAM_nWE),
+      .sdram_nras(SDRAM_nRAS),
+      .sdram_ncas(SDRAM_nCAS),
+      .sdram_ncs(SDRAM_nCS),
+      .sdram_cke(SDRAM_CKE)
+  );
 
-pc9821_system #(
-	.SYS_FREQ(CLOCK_RATE_HZ),
-	.GATHER_K(GATHER_K),
-	.DCACHE_SET_BITS(DCACHE_SET_BITS),
-	.ICACHE_SET_BITS(ICACHE_SET_BITS),
-	.ENABLE_X87(ENABLE_X87),
-	.PERF_LOG_EN(PERF_LOG_EN),
-	.MPU_EN(MPU_EN),
-	.SDRAM_PHASE_DYN(SDRAM_PHASE_DYN),
-	.CDROM_EN(CDROM_EN),
-	.CDROM_AUDIO_EN(CDROM_AUDIO_EN),
-	.CDROM_LOG_EN(CDROM_LOG_EN),
-	.GDC_WRITE_PACE_NS(GDC_WRITE_PACE_NS),
-	.GDC_FIG_PACE_NS(GDC_FIG_PACE_NS),
-	.DBG_GDC_EN(DBG_GDC_EN),
-	.DBG_FDC_EN(DBG_FDC_EN),
-	.DBG_CPU_EN(DBG_CPU_EN),
-	.DBG_SAMPLE_MS(DBG_SAMPLE_MS),
-	.DBG_SNOOP_EN(DBG_SNOOP_EN),
-	.DBG_SNOOP_LO(DBG_SNOOP_LO),
-	.DBG_SNOOP_HI(DBG_SNOOP_HI),
-	.DBG_TRIG_KIND(DBG_TRIG_KIND),
-	.DBG_TRIG_ADDR(DBG_TRIG_ADDR),
-	.DBG_TRIG_CS(DBG_TRIG_CS),
-	.DBG_TRIG2_LO(DBG_TRIG2_LO),
-	.DBG_TRIG2_HI(DBG_TRIG2_HI),
-	.DBG_ARM_S(DBG_ARM_S),
-	.DBG_POST(DBG_POST),
-	.DBG_LAST_MS(DBG_LAST_MS),
-	.DBG_TRACE_AW(DBG_TRACE_AW)
-/* verilator lint_off PINMISSING */
-/* verilator lint_off PINCONNECTEMPTY */
-) core (
-	.clk_sys             (clk_sys),
-	.reset               (reset_sync_r[2]),
-	.hps_apply_reset     (status[0] | reset_waiting),
-	.rtc                 (rtc[55:0]),
-	.rtc_upd             (rtc[64]),
-	.joystick_dis        (joystick_dis),
-	.joystick_dig_1      (joystick_dig_1),
-	.joystick_dig_2      (joystick_dig_2),
-	.joystick_ana_1      (joystick_ana_1),
-	.joystick_ana_2      (joystick_ana_2),
-	.joystick_mode       (joystick_mode),
-	.joystick_timed      (joystick_timed),
+  pc9821_system #(
+      .SYS_CLOCK_HZ(CLOCK_RATE_HZ),
+      .GATHER_K(GATHER_K),
+      .DCACHE_SET_BITS(DCACHE_SET_BITS),
+      .ICACHE_SET_BITS(ICACHE_SET_BITS),
+      .ENABLE_X87(ENABLE_X87),
+      .PERF_LOG_EN(PERF_LOG_EN),
+      .MPU_EN(MPU_EN),
+      .SDRAM_PHASE_DYN(SDRAM_PHASE_DYN),
+      .CDROM_EN(CDROM_EN),
+      .CDROM_AUDIO_EN(CDROM_AUDIO_EN),
+      .CDROM_LOG_EN(CDROM_LOG_EN),
+      .GDC_WRITE_PACE_NS(GDC_WRITE_PACE_NS),
+      .GDC_FIG_PACE_NS(GDC_FIG_PACE_NS),
+      .DBG_GDC_EN(DBG_GDC_EN),
+      .DBG_FDC_EN(DBG_FDC_EN),
+      .DBG_CPU_EN(DBG_CPU_EN),
+      .DBG_SAMPLE_MS(DBG_SAMPLE_MS),
+      .DBG_SNOOP_EN(DBG_SNOOP_EN),
+      .DBG_SNOOP_LO(DBG_SNOOP_LO),
+      .DBG_SNOOP_HI(DBG_SNOOP_HI),
+      .DBG_TRIG_KIND(DBG_TRIG_KIND),
+      .DBG_TRIG_ADDR(DBG_TRIG_ADDR),
+      .DBG_TRIG_CS(DBG_TRIG_CS),
+      .DBG_TRIG2_LO(DBG_TRIG2_LO),
+      .DBG_TRIG2_HI(DBG_TRIG2_HI),
+      .DBG_ARM_S(DBG_ARM_S),
+      .DBG_POST(DBG_POST),
+      .DBG_LAST_MS(DBG_LAST_MS),
+      .DBG_TRACE_AW(DBG_TRACE_AW)
+  /* verilator lint_off PINMISSING */
+  /* verilator lint_off PINCONNECTEMPTY */
+  ) core (
+      .clk_sys             (clk_sys),
+      .reset               (reset_sync_r[2]),
+      .hps_apply_reset     (status[0] | reset_waiting),
+      .rtc                 (rtc[55:0]),
+      .rtc_upd             (rtc[64]),
+      .joystick_dis        (joystick_dis),
+      .joystick_dig_1      (joystick_dig_1),
+      .joystick_dig_2      (joystick_dig_2),
+      .joystick_dig_3      (joystick_dig_3),
+      .joystick_dig_4      (joystick_dig_4),
+      .joystick_ana_1      (joystick_ana_1),
+      .joystick_ana_2      (joystick_ana_2),
+      .joystick_ana_3      (joystick_ana_3),
+      .joystick_ana_4      (joystick_ana_4),
+      .joystick_mode       (joystick_mode),
+      .joystick_timed      (joystick_timed),
 
-	.ext_mem_busy        (guest_mem_busy),
-	.sdram_size          (sdram_sz[1:0]),
-	.ext_mem0_addr       (guest_mem0_addr),
-	.ext_mem0_din        (guest_mem0_din),
-	.ext_mem0_din_hi     (guest_mem0_din_hi),
-	.ext_mem0_gath       (guest_mem0_gath),
-	.ext_mem0_gath_extra (guest_mem0_gath_extra),
-	.ext_mem0_dout       (guest_mem0_dout),
-	.ext_mem0_resp_valid (guest_mem0_resp_valid),
-	.ext_mem0_be         (guest_mem0_be),
-	.ext_mem0_burstcount (guest_mem0_burstcount),
-	.ext_mem0_ready      (guest_mem0_ready),
-	.ext_mem0_valid      (guest_mem0_valid),
-	.ext_mem0_write      (guest_mem0_write),
-	.ext_mem1_addr       (guest_mem1_addr),
-	.ext_mem1_din        (guest_mem1_din),
-	.ext_mem1_dout       (guest_mem1_dout),
-	.ext_mem1_resp_valid (guest_mem1_resp_valid),
-	.ext_mem1_be         (guest_mem1_be),
-	.ext_mem1_burstcount (guest_mem1_burstcount),
-	.ext_mem1_ready      (guest_mem1_ready),
-	.ext_mem1_valid      (guest_mem1_valid),
-	.ext_mem1_write      (guest_mem1_write),
-	.ext_mem2_addr       (guest_mem2_addr),
-	.ext_mem2_din        (guest_mem2_din),
-	.ext_mem2_dout       (guest_mem2_dout),
-	.ext_mem2_resp_valid (guest_mem2_resp_valid),
-	.ext_mem2_be         (guest_mem2_be),
-	.ext_mem2_burstcount (guest_mem2_burstcount),
-	.ext_mem2_ready      (guest_mem2_ready),
-	.ext_mem2_valid      (guest_mem2_valid),
-	.ext_mem2_write      (guest_mem2_write),
-	.ext_mem3_addr       (guest_mem3_addr),
-	.ext_mem3_din        (guest_mem3_din),
-	.ext_mem3_dout       (guest_mem3_dout),
-	.ext_mem3_resp_valid (guest_mem3_resp_valid),
-	.ext_mem3_be         (guest_mem3_be),
-	.ext_mem3_burstcount (guest_mem3_burstcount),
-	.ext_mem3_ready      (guest_mem3_ready),
-	.ext_mem3_valid      (guest_mem3_valid),
-	.ext_mem3_write      (guest_mem3_write),
+      .ext_mem_busy        (guest_mem_busy),
+      .sdram_size          (sdram_sz[1:0]),
+      .ext_mem0_addr       (guest_mem0_addr),
+      .ext_mem0_din        (guest_mem0_din),
+      .ext_mem0_din_hi     (guest_mem0_din_hi),
+      .ext_mem0_gath       (guest_mem0_gath),
+      .ext_mem0_gath_extra (guest_mem0_gath_extra),
+      .ext_mem0_dout       (guest_mem0_dout),
+      .ext_mem0_resp_valid (guest_mem0_resp_valid),
+      .ext_mem0_be         (guest_mem0_be),
+      .ext_mem0_burstcount (guest_mem0_burstcount),
+      .ext_mem0_ready      (guest_mem0_ready),
+      .ext_mem0_valid      (guest_mem0_valid),
+      .ext_mem0_write      (guest_mem0_write),
+      .ext_mem1_addr       (guest_mem1_addr),
+      .ext_mem1_din        (guest_mem1_din),
+      .ext_mem1_dout       (guest_mem1_dout),
+      .ext_mem1_resp_valid (guest_mem1_resp_valid),
+      .ext_mem1_be         (guest_mem1_be),
+      .ext_mem1_burstcount (guest_mem1_burstcount),
+      .ext_mem1_ready      (guest_mem1_ready),
+      .ext_mem1_valid      (guest_mem1_valid),
+      .ext_mem1_write      (guest_mem1_write),
+      .ext_mem2_addr       (guest_mem2_addr),
+      .ext_mem2_din        (guest_mem2_din),
+      .ext_mem2_dout       (guest_mem2_dout),
+      .ext_mem2_resp_valid (guest_mem2_resp_valid),
+      .ext_mem2_be         (guest_mem2_be),
+      .ext_mem2_burstcount (guest_mem2_burstcount),
+      .ext_mem2_ready      (guest_mem2_ready),
+      .ext_mem2_valid      (guest_mem2_valid),
+      .ext_mem2_write      (guest_mem2_write),
+      .ext_mem3_addr       (guest_mem3_addr),
+      .ext_mem3_din        (guest_mem3_din),
+      .ext_mem3_dout       (guest_mem3_dout),
+      .ext_mem3_resp_valid (guest_mem3_resp_valid),
+      .ext_mem3_be         (guest_mem3_be),
+      .ext_mem3_burstcount (guest_mem3_burstcount),
+      .ext_mem3_ready      (guest_mem3_ready),
+      .ext_mem3_valid      (guest_mem3_valid),
+      .ext_mem3_write      (guest_mem3_write),
 
-	.ioctl_download      (ioctl_download),
-	.ioctl_index         (ioctl_index),
-	.ioctl_wr            (ioctl_wr),
-	.ioctl_addr          (ioctl_addr),
-	.ioctl_dout          (ioctl_dout),
-	.ioctl_wait          (ioctl_wait),
-	.pack_load_hold      (pack_load_hold),
-	.img_mounted         (img_mounted[0]),
-	.fdd_mounted         (img_mounted[1]),
-	.fdd_size            (img_size),
-	.fdd_lba             (sd_lba[1]),
-	.fdd_blk_cnt         (sd_blk_cnt[1]),
-	.fdd_rd              (sd_rd[1]),
-	.fdd_wr              (sd_wr[1]),
-	.fdd_ack             (sd_ack[1]),
-	.fdd_buff_din        (sd_buff_din[1]),
-	.fdd1_mounted        (img_mounted[2]),
-	.fdd1_size           (img_size),
-	.fdd1_lba            (sd_lba[2]),
-	.fdd1_blk_cnt        (sd_blk_cnt[2]),
-	.fdd1_rd             (sd_rd[2]),
-	.fdd1_wr             (sd_wr[2]),
-	.fdd1_ack            (sd_ack[2]),
-	.fdd1_buff_din       (sd_buff_din[2]),
-	.hdd1_mounted        (img_mounted[3]),
-	.hdd_quiet           (hdd_quiet),
-	.hdd1_size           (img_size),
-	.hdd1_lba            (sd_lba[3]),
-	.hdd1_blk_cnt        (sd_blk_cnt[3]),
-	.hdd1_rd             (sd_rd[3]),
-	.hdd1_wr             (sd_wr[3]),
-	.hdd1_ack            (sd_ack[3]),
-	.hdd1_buff_din       (sd_buff_din[3]),
-	.cd_mounted          (cd_mounted),
-	.cd_size             (img_size),
-	.cd_lba              (cd_lba),
-	.cd_blk_cnt          (cd_blk_cnt),
-	.cd_rd               (cd_rd),
-	.cd_ack              (cd_ack),
-	.cdda_req            (cdda_req),
-	.cdda_req4           (cdda_req4),
-	.cdda_played         (cdda_played),
-	.cdda_flush          (cdda_flush),
-	.cdda_wr             (cdda_wr),
-	.cdda_data           (cdda_dout),
-	.img_readonly        (img_readonly),
-	.img_size            (img_size),
-	.img_lba             (sd_lba[0]),
-	.img_blk_cnt         (sd_blk_cnt[0]),
-	.img_rd              (sd_rd[0]),
-	.img_wr              (sd_wr[0]),
-	.img_ack             (sd_ack[0]),
-	.img_buff_addr       (sd_buff_addr),
-	.img_buff_din        (sd_buff_dout),
-	.img_buff_dout       (sd_buff_din[0]),
-	.img_buff_wr         (sd_buff_wr),
+      .ioctl_download      (ioctl_download),
+      .ioctl_index         (ioctl_index),
+      .ioctl_wr            (ioctl_wr),
+      .ioctl_addr          (ioctl_addr),
+      .ioctl_dout          (ioctl_dout),
+      .ioctl_wait          (ioctl_wait),
+      .pack_load_hold      (pack_load_hold),
+      .img_mounted         (img_mounted[0]),
+      .fdd_mounted         (img_mounted[1]),
+      .fdd_size            (img_size),
+      .fdd_lba             (sd_lba[1]),
+      .fdd_blk_cnt         (sd_blk_cnt[1]),
+      .fdd_rd              (sd_rd[1]),
+      .fdd_wr              (sd_wr[1]),
+      .fdd_ack             (sd_ack[1]),
+      .fdd_buff_din        (sd_buff_din[1]),
+      .fdd1_mounted        (img_mounted[2]),
+      .fdd1_size           (img_size),
+      .fdd1_lba            (sd_lba[2]),
+      .fdd1_blk_cnt        (sd_blk_cnt[2]),
+      .fdd1_rd             (sd_rd[2]),
+      .fdd1_wr             (sd_wr[2]),
+      .fdd1_ack            (sd_ack[2]),
+      .fdd1_buff_din       (sd_buff_din[2]),
+      .hdd1_mounted        (img_mounted[3]),
+      .hdd_quiet           (hdd_quiet),
+      .hdd1_size           (img_size),
+      .hdd1_lba            (sd_lba[3]),
+      .hdd1_blk_cnt        (sd_blk_cnt[3]),
+      .hdd1_rd             (sd_rd[3]),
+      .hdd1_wr             (sd_wr[3]),
+      .hdd1_ack            (sd_ack[3]),
+      .hdd1_buff_din       (sd_buff_din[3]),
+      .cd_mounted          (cd_mounted),
+      .cd_size             (img_size),
+      .cd_lba              (cd_lba),
+      .cd_blk_cnt          (cd_blk_cnt),
+      .cd_rd               (cd_rd),
+      .cd_ack              (cd_ack),
+      .cdda_req            (cdda_req),
+      .cdda_req4           (cdda_req4),
+      .cdda_played         (cdda_played),
+      .cdda_flush          (cdda_flush),
+      .cdda_wr             (cdda_wr),
+      .cdda_data           (cdda_dout),
+      .img_readonly        (img_readonly),
+      .img_size            (img_size),
+      .img_lba             (sd_lba[0]),
+      .img_blk_cnt         (sd_blk_cnt[0]),
+      .img_rd              (sd_rd[0]),
+      .img_wr              (sd_wr[0]),
+      .img_ack             (sd_ack[0]),
+      .img_buff_addr       (sd_buff_addr),
+      .img_buff_din        (sd_buff_dout),
+      .img_buff_dout       (sd_buff_din[0]),
+      .img_buff_wr         (sd_buff_wr),
 
-	.ps2_kbclk_in        (ps2_kbd_clk_out),
-	.ps2_kbdat_in        (ps2_kbd_data_out),
-	.ps2_key             (ps2_key),
-	.ps2_mouse           (ps2_mouse),
-	.ps2_kbclk_out       (ps2_kbd_clk_in),
-	.ps2_kbdat_out       (ps2_kbd_data_in),
-	.kbd_led_status      (ps2_kbd_led_status),
+      .ps2_kbclk_in        (ps2_kbd_clk_out),
+      .ps2_kbdat_in        (ps2_kbd_data_out),
+      .ps2_key             (ps2_key),
+      .ps2_mouse           (ps2_mouse),
+      .ps2_mouse_ext       (ps2_mouse_ext),
+      .ps2_kbclk_out       (ps2_kbd_clk_in),
+      .ps2_kbdat_out       (ps2_kbd_data_in),
+      .kbd_led_status      (ps2_kbd_led_status),
 
-	.dbg_uart_byte       (core_dbg_uart_byte),
-	.dbg_uart_we         (core_dbg_uart_we),
-	.trace_trig          (core_trace_trig),
-	.cpu_dbg_gate_read   (core_dbg_gate_read),
-	.cpu_dbg_gate_addr   (core_dbg_gate_addr),
-	.cpu_dbg_pf_code     (core_dbg_pf_code),
-	.cpu_dbg_pf_addr     (core_dbg_pf_addr),
-	.cpu_dbg_eflags      (core_dbg_eflags),
-	.cpu_dbg_page_fault  (core_dbg_page_fault),
-	.cpu_dbg_walk_pde    (core_dbg_walk_pde),
-	.cpu_dbg_walk_pte    (core_dbg_walk_pte),
-	.cpu_dbg_cr3         (core_dbg_cr3),
-	.cpu_dbg_SP          (core_dbg_SP),
-	.cpu_dbg_issue       (core_dbg_issue),
-	.cpu_dbg_issue_eip   (core_dbg_issue_eip),
-	.dbg_uart_accept     (debug_uart_wdg_accept),
-	.sdph_step_req       (sdph_step_req),
-	.sdph_step_up        (sdph_step_up),
-	.sdph_step_ack       (sdph_step_ack),
-	.sdph_fault          (sdph_fault),
-   .mpu_uart_tx         (mpu_uart_tx),
-	.mpu_present         (mt32_mpu_present),
-	.ram_size            (configured_ram_size),
-	.ram_size_max        (ram_size_max),
-	.kbd_layout_jis      (kbd_layout_jis),
-	.bios_set            (status[31:28]),
-	.gdc_clock_5m        (gdc_clock_5m),
-	.text_lines_20       (text_lines_20),
-	.msw_keep            (msw_keep),
-	.floppy_mode         (floppy_mode),
-	.ide_bank1_hdd       (ide_bank1_hdd),
-	.cd_volume_code      (cd_volume_code),
-	.cfg_fdd_mode        (status[42:40]),
-	.cpu_speed_sel       (status[17:14]),
-	.io_timing_xe10      (status[79]),
-	.sound_board_spb     (sound_spb),
+      .dbg_uart_byte       (core_dbg_uart_byte),
+      .dbg_uart_we         (core_dbg_uart_we),
+      .trace_trig          (core_trace_trig),
+      .cpu_dbg_gate_read   (core_dbg_gate_read),
+      .cpu_dbg_gate_addr   (core_dbg_gate_addr),
+      .cpu_dbg_pf_code     (core_dbg_pf_code),
+      .cpu_dbg_pf_addr     (core_dbg_pf_addr),
+      .cpu_dbg_eflags      (core_dbg_eflags),
+      .cpu_dbg_page_fault  (core_dbg_page_fault),
+      .cpu_dbg_walk_pde    (core_dbg_walk_pde),
+      .cpu_dbg_walk_pte    (core_dbg_walk_pte),
+      .cpu_dbg_cr3         (core_dbg_cr3),
+      .cpu_dbg_SP          (core_dbg_SP),
+      .cpu_dbg_issue       (core_dbg_issue),
+      .cpu_dbg_issue_eip   (core_dbg_issue_eip),
+      .dbg_uart_accept     (debug_uart_wdg_accept),
+      .sdph_step_req       (sdph_step_req),
+      .sdph_step_up        (sdph_step_up),
+      .sdph_step_ack       (sdph_step_ack),
+      .sdph_fault          (sdph_fault),
+      .mpu_uart_tx         (mpu_uart_tx),
+      .mpu_present         (mt32_mpu_present),
+      .ram_size            (configured_ram_size),
+      .ram_size_max        (ram_size_max),
+      .input_ctrl_mode     (status[102:100]),
+      .input_kmp_reset     (status[103]),
+      .input_info_req      (input_info_req),
+      .input_info_code     (input_info_code),
+      .gdc_clock_5m        (gdc_clock_5m),
+      .text_lines_20       (text_lines_20),
+      .msw_keep            (msw_keep),
+      .floppy_mode         (floppy_mode),
+      .ide_bank1_hdd       (ide_bank1_hdd),
+      .cd_volume_code      (cd_volume_code),
+      .cfg_fdd_mode        (status[42:40]),
+      .cpu_speed_sel       (status[17:14]),
+      .io_timing_xe10      (status[79]),
+      .sound_board_spb     (sound_spb),
+      .gfx_line_double     (status[52]),
 
-	.video_ce            (core_ce_pixel),
-	.video_31k           (core_31k),
-	.video_frame_end     (core_frame_end),
-	.video_blank_n       (core_de),
-	.video_hsync         (core_hs),
-	.video_vsync         (core_vs),
-	.video_r             (core_r),
-	.video_g             (core_g),
-	.video_b             (core_b),
+      .video_ce            (core_ce_pixel),
+      .video_31k           (core_31k),
+      .video_200           (core_200),
+      .video_frame_end     (core_frame_end),
+      .video_blank_n       (core_de),
+      .video_hsync         (core_hs),
+      .video_vsync         (core_vs),
+      .video_r             (core_r),
+      .video_g             (core_g),
+      .video_b             (core_b),
 
-	.sample_86_l        (sample_86_l),
-	.sample_86_r        (sample_86_r),
-	.speaker_out         (speaker_out),
-	.beep_on             (beep_on),
-	.vol_voice_l         (vol_voice_l),
-	.vol_voice_r         (vol_voice_r),
-	.vol_cd_l            (vol_cd_l),
-	.vol_cd_r            (vol_cd_r),
-	.vol_line_l          (vol_line_l),
-	.vol_line_r          (vol_line_r),
-	.vol_spk             (vol_spk),
-	.beep_vol            (beep_vol),
-	.vol_en              (vol_en),
+      .sample_86_l        (sample_86_l),
+      .sample_86_r        (sample_86_r),
+      .speaker_out         (speaker_out),
+      .beep_on             (beep_on),
+      .vol_voice_l         (vol_voice_l),
+      .vol_voice_r         (vol_voice_r),
+      .vol_cd_l            (vol_cd_l),
+      .vol_cd_r            (vol_cd_r),
+      .vol_line_l          (vol_line_l),
+      .vol_line_r          (vol_line_r),
+      .vol_spk             (vol_spk),
+      .beep_vol            (beep_vol),
+      .vol_en              (vol_en),
 
-	.debug_boot_stage    (),
-	.debug_sd_error      (),
-	.debug_bios_loaded   (core_bios_loaded),
-	.debug_first_instruction(),
-	.led_disk            (core_led_disk),
-	.led_fdd             (core_led_fdd),
-	.debug_post_code     (),
-	.debug_post_write    (),
+      .debug_boot_stage    (),
+      .debug_sd_error      (),
+      .debug_bios_loaded   (core_bios_loaded),
+      .debug_first_instruction(),
+      .led_disk            (core_led_disk),
+      .led_fdd             (core_led_fdd),
+      .debug_post_code     (),
+      .debug_post_write    (),
 
-	.cpu_pe              (),
-	.cpu_vm              (),
-	.cpu_cs              (cpu_cs),
-	.cpu_eip             (cpu_eip),
-	.cpu_cs_base         ()
-	);
-/* verilator lint_on PINCONNECTEMPTY */
-/* verilator lint_on PINMISSING */
+      .cpu_pe              (),
+      .cpu_vm              (),
+      .cpu_cs              (cpu_cs),
+      .cpu_eip             (cpu_eip),
+      .cpu_cs_base         ()
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
+  /* verilator lint_on PINMISSING */
 
-wire [19:0] sample_86_l_audio;
-wire [19:0] sample_86_r_audio;
+  wire [19:0] sample_86_l_audio;
+  wire [19:0] sample_86_r_audio;
 
-pc9821_sample_cdc #(.DATA_WIDTH(20*2)) sample_86_cdc (
-	.clk_in   (clk_sys),
-	.clk_out  (CLK_AUDIO),
-	.data_in  ({sample_86_l, sample_86_r}),
-	.data_out ({sample_86_l_audio, sample_86_r_audio})
-);
+  pc9821_sample_cdc #(.DATA_WIDTH(20*2)) sample_86_cdc (
+      .clk_in   (clk_sys),
+      .clk_out  (CLK_AUDIO),
+      .data_in  ({sample_86_l, sample_86_r}),
+      .data_out ({sample_86_l_audio, sample_86_r_audio})
+  );
 
-synchronizer speaker_out_sync (
-	.clk(CLK_AUDIO),
-	.in(speaker_out),
-	.out(speaker_out_audio)
-);
+  synchronizer speaker_out_sync (
+      .clk(CLK_AUDIO),
+      .in(speaker_out),
+      .out(speaker_out_audio)
+  );
 
-synchronizer beep_on_sync (
-	.clk(CLK_AUDIO),
-	.in(beep_on),
-	.out(beep_on_audio)
-);
+  synchronizer beep_on_sync (
+      .clk(CLK_AUDIO),
+      .in(beep_on),
+      .out(beep_on_audio)
+  );
 
-generate
-if (CDDA_EN) begin : g_cdda
-/* verilator lint_off PINMISSING */
-cdda #(24576000) cdda_inst
-(
-	.CLK       (clk_sys),
-	.CDDA_REQ  (cdda_req),
-	.CDDA_REQ4 (cdda_req4),
-	.CDDA_PLAYED(cdda_played),
-	.CDDA_FLUSH(cdda_flush),
-	.CDDA_WR   (cdda_wr),
-	.CDDA_DATA (cdda_dout),
-	.VOLUME_L  (4'b1111),
-	.VOLUME_R  (4'b1111),
-	.CLK_AUDIO (CLK_AUDIO),
-	.AUDIO_CE  (cdda_ce),
-	.AUDIO_L   (cdda_l),
-	.AUDIO_R   (cdda_r),
-	.DIV_TOG   (cdda_tog),
-	.DIV_CNT   (cdda_cnt)
-);
-/* verilator lint_on PINMISSING */
-end else begin : g_no_cdda
-	assign cdda_req    = 1'b0;
-	assign cdda_req4   = 1'b0;
-	assign cdda_played = 1'b0;
-	/* verilator lint_off UNUSEDSIGNAL */
-	wire cdda_flush_unused = cdda_flush;
-	/* verilator lint_on UNUSEDSIGNAL */
-	assign cdda_l   = 16'd0;
-	assign cdda_r   = 16'd0;
-	assign cdda_ce  = 1'b0;
-	assign cdda_tog = 1'b0;
-	assign cdda_cnt = 16'd0;
-end
-endgenerate
+  generate
+    if (CDDA_EN) begin : g_cdda
+      /* verilator lint_off PINMISSING */
+      cdda #(24576000) cdda_inst
+      (
+          .CLK       (clk_sys),
+          .CDDA_REQ  (cdda_req),
+          .CDDA_REQ4 (cdda_req4),
+          .CDDA_PLAYED(cdda_played),
+          .CDDA_FLUSH(cdda_flush),
+          .CDDA_WR   (cdda_wr),
+          .CDDA_DATA (cdda_dout),
+          .VOLUME_L  (4'b1111),
+          .VOLUME_R  (4'b1111),
+          .CLK_AUDIO (CLK_AUDIO),
+          .AUDIO_CE  (cdda_ce),
+          .AUDIO_L   (cdda_l),
+          .AUDIO_R   (cdda_r),
+          .DIV_TOG   (cdda_tog),
+          .DIV_CNT   (cdda_cnt)
+      );
+    /* verilator lint_on PINMISSING */
+    end else begin : g_no_cdda
+      assign cdda_req    = 1'b0;
+      assign cdda_req4   = 1'b0;
+      assign cdda_played = 1'b0;
+      /* verilator lint_off UNUSEDSIGNAL */
+      wire cdda_flush_unused = cdda_flush;
+      /* verilator lint_on UNUSEDSIGNAL */
+      assign cdda_l   = 16'd0;
+      assign cdda_r   = 16'd0;
+      assign cdda_ce  = 1'b0;
+      assign cdda_tog = 1'b0;
+      assign cdda_cnt = 16'd0;
+    end
+  endgenerate
 
-wire signed [17:0] cd_y_l, cd_y_r, mt32_y_l, mt32_y_r;
-pc9821_audio_interp u_audio_interp (
-	.clk    (CLK_AUDIO),
-	.cd_ce  (cdda_ce),
-	.cd_tog (cdda_tog),
-	.cd_cnt (cdda_cnt),
-	.cd_l   (cdda_l),
-	.cd_r   (cdda_r),
-	.mt_stb (mt32_stb),
-	.mt_l   (mt32_l),
-	.mt_r   (mt32_r),
-	.y_cd_l (cd_y_l),
-	.y_cd_r (cd_y_r),
-	.y_mt_l (mt32_y_l),
-	.y_mt_r (mt32_y_r)
-);
+  wire signed [17:0] cd_y_l, cd_y_r, mt32_y_l, mt32_y_r;
+  pc9821_audio_interp u_audio_interp (
+      .clk    (CLK_AUDIO),
+      .cd_ce  (cdda_ce),
+      .cd_tog (cdda_tog),
+      .cd_cnt (cdda_cnt),
+      .cd_l   (cdda_l),
+      .cd_r   (cdda_r),
+      .mt_stb (mt32_stb),
+      .mt_l   (mt32_l),
+      .mt_r   (mt32_r),
+      .y_cd_l (cd_y_l),
+      .y_cd_r (cd_y_r),
+      .y_mt_l (mt32_y_l),
+      .y_mt_r (mt32_y_r)
+  );
 
-wire [19:0] mix_pre_l;
-wire [19:0] mix_pre_r;
-wire        audio_volume_valid;
-pc9821_audio_mix u_audio_mix (
-	.clk_sys     (clk_sys),
-	.clk_audio   (CLK_AUDIO),
-	.out_level   (status[98:97]),
-	.snd86_level (snd86_level_code),
-	.beep_level  (beep_level_code),
-	.vol_cd_l    (vol_cd_l),
-	.vol_cd_r    (vol_cd_r),
-	.vol_mt32    (mt32_vol_code),
-	.vol_voice_l (vol_voice_l),
-	.vol_voice_r (vol_voice_r),
-	.vol_spk     (vol_spk),
-	.vol_en_cd   (vol_en[2:1]),
-	.sample_86_l (sample_86_l_audio),
-	.sample_86_r (sample_86_r_audio),
-	.cdda_l      ({{2{cd_y_l[17]}}, cd_y_l}),
-	.cdda_r      ({{2{cd_y_r[17]}}, cd_y_r}),
-	.mt32_in_l   ({{2{mt32_y_l[17]}}, mt32_y_l}),
-	.mt32_in_r   ({{2{mt32_y_r[17]}}, mt32_y_r}),
-	.beep_on     (beep_on_audio),
-	.speaker     (speaker_out_audio),
-	.beep_vol    (beep_vol),
-	.mix_dry_l   (mix_pre_l),
-	.mix_dry_r   (mix_pre_r),
-	.valid       (audio_volume_valid)
-);
+  wire [19:0] mix_pre_l;
+  wire [19:0] mix_pre_r;
+  wire        audio_volume_valid;
+  pc9821_audio_mix u_audio_mix (
+      .clk_sys     (clk_sys),
+      .clk_audio   (CLK_AUDIO),
+      .out_level   (status[98:97]),
+      .snd86_level (snd86_level_code),
+      .beep_level  (beep_level_code),
+      .vol_cd_l    (vol_cd_l),
+      .vol_cd_r    (vol_cd_r),
+      .vol_mt32    (mt32_vol_code),
+      .vol_voice_l (vol_voice_l),
+      .vol_voice_r (vol_voice_r),
+      .vol_spk     (vol_spk),
+      .vol_en_cd   (vol_en[2:1]),
+      .sample_86_l (sample_86_l_audio),
+      .sample_86_r (sample_86_r_audio),
+      .cdda_l      ({{2{cd_y_l[17]}}, cd_y_l}),
+      .cdda_r      ({{2{cd_y_r[17]}}, cd_y_r}),
+      .mt32_in_l   ({{2{mt32_y_l[17]}}, mt32_y_l}),
+      .mt32_in_r   ({{2{mt32_y_r[17]}}, mt32_y_r}),
+      .beep_on     (beep_on_audio),
+      .speaker     (speaker_out_audio),
+      .beep_vol    (beep_vol),
+      .mix_dry_l   (mix_pre_l),
+      .mix_dry_r   (mix_pre_r),
+      .valid       (audio_volume_valid)
+  );
 
-// sys/audio_out.sv samples core_l/r once per 48 kHz sample_ce; its default IIR then reads -0.59 dB at 10 kHz and -7.2 dB at 20 kHz on the held word (docs/dev/pc9821-port-status.md, "The -86's output").
-pc9821_audio_out u_audio_out (
-	.clk    (CLK_AUDIO),
-	.valid  (audio_volume_valid),
-	.in_l   (mix_pre_l),
-	.in_r   (mix_pre_r),
-	.out_l  (core_audio_l),
-	.out_r  (core_audio_r)
-);
+  // sys/audio_out.sv's default IIR reads -0.59 dB at 10 kHz and -7.2 dB at 20 kHz (docs/dev/pc9821-port-status.md,
+  // "The -86's output").
+  pc9821_audio_out u_audio_out (
+      .clk    (CLK_AUDIO),
+      .valid  (audio_volume_valid),
+      .in_l   (mix_pre_l),
+      .in_r   (mix_pre_r),
+      .out_l  (core_audio_l),
+      .out_r  (core_audio_r)
+  );
 
-generate
-if (TRACE_EN) begin : g_trace
-	pc9821_trace #(
-		.AW(13),
-		.STALL_CYCLES(CLOCK_RATE_HZ / 5),
-		.ARM_RECORDS(64)
-	) u_trace (
-		.clk(clk_sys), .reset(rst_top[T_TRACE]),
-		.cs(cpu_cs), .eip(cpu_eip),
-		.ctx_addr(trace_ctx_addr), .ctx_write(trace_ctx_write),
-		.ctx_valid(trace_ctx_valid), .ctx_ready(trace_ctx_ready),
-		.ctx_resp_valid(trace_ctx_resp_valid),
-		.ctx_fmem_valid(guest_mem1_valid),
-		.trig(core_trace_trig),
-		.out_ready(debug_uart_fifo_count != 10'd512 && !debug_uart_banner_active),
-		.out_byte(trace_byte), .out_we(trace_we)
-	);
-end else begin : g_no_trace
-	assign trace_byte = 8'd0;
-	assign trace_we   = 1'b0;
-end
-endgenerate
+  generate
+    if (TRACE_EN) begin : g_trace
+      pc9821_trace #(
+          .AW(13),
+          .STALL_CYCLES(CLOCK_RATE_HZ / 5),
+          .ARM_RECORDS(64)
+      ) u_trace (
+          .clk(clk_sys), .reset(rst_top[T_TRACE]),
+          .cs(cpu_cs), .eip(cpu_eip),
+          .ctx_addr(trace_ctx_addr), .ctx_write(trace_ctx_write),
+          .ctx_valid(trace_ctx_valid), .ctx_ready(trace_ctx_ready),
+          .ctx_resp_valid(trace_ctx_resp_valid),
+          .ctx_fmem_valid(guest_mem1_valid),
+          .trig(core_trace_trig),
+          .out_ready(debug_uart_trace_ready),
+          .out_byte(trace_byte), .out_we(trace_we)
+      );
+    end else begin : g_no_trace
+      assign trace_byte = 8'd0;
+      assign trace_we   = 1'b0;
+    end
+  endgenerate
 
-always @(*) begin
-	debug_uart_enqueue = 1'b0;
-	debug_uart_dequeue = 1'b0;
+  generate if (DBG_FIFO_EN) begin : g_dbg_uart
+    wire        debug_uart_busy;
+    reg   [7:0] debug_uart_data;
+    reg         debug_uart_wr;
+    reg   [7:0] debug_uart_fifo [0:511];
+    reg   [8:0] debug_uart_fifo_wr;
+    reg   [8:0] debug_uart_fifo_rd;
+    reg   [9:0] debug_uart_fifo_count;
+    reg         debug_uart_enqueue;
+    reg         debug_uart_dequeue;
+    reg         debug_uart_banner_active;
+    reg   [4:0] debug_uart_banner_index;
+    reg         debug_uart_reset_d;
+    wire debug_uart_fifo_full  = (debug_uart_fifo_count == 10'd512);
+    wire debug_uart_fifo_empty = (debug_uart_fifo_count == 10'd0);
+    assign debug_uart_wdg_accept  = core_dbg_uart_we && !debug_uart_banner_active && !trace_we &&
+                                    !debug_uart_fifo_full;
+    assign debug_uart_trace_ready = !debug_uart_fifo_full && !debug_uart_banner_active;
 
-	if (debug_uart_banner_active && !debug_uart_fifo_full)
-		debug_uart_enqueue = 1'b1;
-	else if (trace_we && !debug_uart_fifo_full)
-		debug_uart_enqueue = 1'b1;
-	else if (core_dbg_uart_we && !debug_uart_fifo_full)
-		debug_uart_enqueue = 1'b1;
+    function [7:0] debug_banner_char;
+      input [4:0] index;
+      begin
+        case(index)
+          5'd0:  debug_banner_char = "Z";
+          5'd1:  debug_banner_char = "3";
+          5'd2:  debug_banner_char = "8";
+          5'd3:  debug_banner_char = "6";
+          5'd4:  debug_banner_char = " ";
+          5'd5:  debug_banner_char = "s";
+          5'd6:  debug_banner_char = "t";
+          5'd7:  debug_banner_char = "a";
+          5'd8:  debug_banner_char = "r";
+          5'd9:  debug_banner_char = "t";
+          5'd10: debug_banner_char = 8'h0D;
+          default: debug_banner_char = 8'h0A;
+        endcase
+      end
+    endfunction
 
-	if (!debug_uart_busy && !debug_uart_wr && !debug_uart_fifo_empty)
-		debug_uart_dequeue = 1'b1;
-end
+    always @(*) begin
+      debug_uart_enqueue = 1'b0;
+      debug_uart_dequeue = 1'b0;
 
-always @(posedge clk_sys) begin
-	if (rst_top[T_UART]) begin
-		debug_uart_data <= 8'd0;
-		debug_uart_wr <= 1'b0;
-		debug_uart_fifo_wr <= 9'd0;
-		debug_uart_fifo_rd <= 9'd0;
-		debug_uart_fifo_count <= 10'd0;
-		debug_uart_banner_active <= 1'b0;
-		debug_uart_banner_index <= 5'd0;
-		debug_uart_reset_d <= 1'b1;
-	end else begin
-		debug_uart_wr <= 1'b0;
-		debug_uart_reset_d <= 1'b0;
+      if (debug_uart_banner_active && !debug_uart_fifo_full)
+        debug_uart_enqueue = 1'b1;
+      else if (trace_we && !debug_uart_fifo_full)
+        debug_uart_enqueue = 1'b1;
+      else if (core_dbg_uart_we && !debug_uart_fifo_full)
+        debug_uart_enqueue = 1'b1;
 
-		if (debug_uart_reset_d) begin
-			debug_uart_banner_active <= 1'b1;
-			debug_uart_banner_index <= 5'd0;
-		end
+      if (!debug_uart_busy && !debug_uart_wr && !debug_uart_fifo_empty)
+        debug_uart_dequeue = 1'b1;
+    end
 
-		if (debug_uart_dequeue) begin
-			debug_uart_data <= DBG_FIFO_EN ? debug_uart_fifo[debug_uart_fifo_rd]
-			                                             : debug_banner_char(debug_uart_fifo_rd[4:0]);
-			debug_uart_fifo_rd <= debug_uart_fifo_rd + 9'd1;
-			debug_uart_wr <= 1'b1;
-		end
+    always @(posedge clk_sys) begin
+      if (rst_top[T_UART]) begin
+        debug_uart_data <= 8'd0;
+        debug_uart_wr <= 1'b0;
+        debug_uart_fifo_wr <= 9'd0;
+        debug_uart_fifo_rd <= 9'd0;
+        debug_uart_fifo_count <= 10'd0;
+        debug_uart_banner_active <= 1'b0;
+        debug_uart_banner_index <= 5'd0;
+        debug_uart_reset_d <= 1'b1;
+      end else begin
+        debug_uart_wr <= 1'b0;
+        debug_uart_reset_d <= 1'b0;
 
-		if (debug_uart_enqueue) begin
-			debug_uart_fifo[debug_uart_fifo_wr] <= debug_uart_banner_active ? debug_banner_char(debug_uart_banner_index) :
-			                                       trace_we ? trace_byte : core_dbg_uart_byte;
-			debug_uart_fifo_wr <= debug_uart_fifo_wr + 9'd1;
-			if (debug_uart_banner_active) begin
-				if (debug_uart_banner_index == 5'd11)
-					debug_uart_banner_active <= 1'b0;
-				debug_uart_banner_index <= debug_uart_banner_index + 5'd1;
-			end
-		end
+        if (debug_uart_reset_d) begin
+          debug_uart_banner_active <= 1'b1;
+          debug_uart_banner_index <= 5'd0;
+        end
 
-		case ({debug_uart_enqueue, debug_uart_dequeue})
-			2'b10: debug_uart_fifo_count <= debug_uart_fifo_count + 9'd1;
-			2'b01: debug_uart_fifo_count <= debug_uart_fifo_count - 9'd1;
-			default: debug_uart_fifo_count <= debug_uart_fifo_count;
-		endcase
-	end
-end
+        if (debug_uart_dequeue) begin
+          debug_uart_data <= debug_uart_fifo[debug_uart_fifo_rd];
+          debug_uart_fifo_rd <= debug_uart_fifo_rd + 9'd1;
+          debug_uart_wr <= 1'b1;
+        end
 
-uart_tx_V2 debug_uart_tx_i
-(
-	.clk                (clk_sys),
-	.din                (debug_uart_data),
-	.wr_en              (debug_uart_wr),
-	.tx_busy            (debug_uart_busy),
-	.tx_p               (debug_uart_tx)
-);
-/* verilator lint_off DEFPARAM */
-defparam debug_uart_tx_i.clk_freq = CLOCK_RATE_HZ;
-defparam debug_uart_tx_i.uart_freq = 115200;
-/* verilator lint_on DEFPARAM */
+        if (debug_uart_enqueue) begin
+          debug_uart_fifo[debug_uart_fifo_wr] <= debug_uart_banner_active ? debug_banner_char(debug_uart_banner_index) :
+                                                 trace_we ? trace_byte : core_dbg_uart_byte;
+          debug_uart_fifo_wr <= debug_uart_fifo_wr + 9'd1;
+          if (debug_uart_banner_active) begin
+            if (debug_uart_banner_index == 5'd11)
+              debug_uart_banner_active <= 1'b0;
+            debug_uart_banner_index <= debug_uart_banner_index + 5'd1;
+          end
+        end
 
-// Video clock must exceed 40 MHz and CE_PIXEL derive from CLK_VIDEO: MkDocs_MiSTer developer/emu.md.
-localparam [1:0] VIDEO_SEL_DBL = 2'd1;
-localparam [1:0] VIDEO_SEL_TV  = VIDEO_DBL_EN ? 2'd2 : 2'd1;
-wire [1:0] video_sel = status[81:80];
-/* verilator lint_off UNUSEDSIGNAL */
-wire       video_dbl_on = VIDEO_DBL_EN && (video_sel == VIDEO_SEL_DBL || (video_sel == 2'd0 && forced_scandoubler));
-wire       video_tv_on  = VIDEO_TV_EN && video_sel == VIDEO_SEL_TV;
-/* verilator lint_on UNUSEDSIGNAL */
-wire       vpll_locked;
-wire       vclk_31;
-wire       vclk_15;
-wire       vclk_busy;
-wire       vpll_rst;
-wire [63:0] vpll_to_pll, vpll_from_pll;
-wire        vcfg_waitrequest, vcfg_write;
-wire  [5:0] vcfg_address;
-wire [31:0] vcfg_writedata;
-vpll vpll (
-	.refclk(CLK_50M), .rst(vpll_rst), .outclk_0(clk_vid), .locked(vpll_locked),
-	.reconfig_to_pll(vpll_to_pll), .reconfig_from_pll(vpll_from_pll)
-);
-pll_cfg_hdmi vpll_cfg (
-	.mgmt_clk(CLK_50M), .mgmt_reset(vpll_rst),
-	.mgmt_waitrequest(vcfg_waitrequest),
-	.mgmt_write(vcfg_write), .mgmt_address(vcfg_address), .mgmt_writedata(vcfg_writedata),
-	.reconfig_to_pll(vpll_to_pll), .reconfig_from_pll(vpll_from_pll)
-);
-pc9821_vpll_ctl vpll_ctl (
-	.clk(CLK_50M), .want_31k(core_31k), .want_15k(video_tv_on), .pll_locked(vpll_locked),
-	.mgmt_waitrequest(vcfg_waitrequest), .mgmt_write(vcfg_write),
-	.mgmt_address(vcfg_address), .mgmt_writedata(vcfg_writedata),
-	.pll_rst(vpll_rst), .vclk_31(vclk_31), .vclk_15(vclk_15), .busy(vclk_busy)
-);
+        case ({debug_uart_enqueue, debug_uart_dequeue})
+          2'b10: debug_uart_fifo_count <= debug_uart_fifo_count + 9'd1;
+          2'b01: debug_uart_fifo_count <= debug_uart_fifo_count - 9'd1;
+          default: debug_uart_fifo_count <= debug_uart_fifo_count;
+        endcase
+      end
+    end
 
-wire       dbl_active;
-wire       il_active, il_field;
-wire       vid_fifo_ev;
-/* verilator lint_off PINCONNECTEMPTY */
-pc9821_video_out #(.DBL_EN(VIDEO_DBL_EN), .TV_EN(VIDEO_TV_EN)) video_out (
-	.clk_sys(clk_sys), .ce(core_ce_pixel),
-	.r_in(core_r), .g_in(core_g), .b_in(core_b), .hs_in(core_hs), .vs_in(core_vs), .de_in(core_de),
-	.dbl_on(video_dbl_on),
-	.clk_vid(clk_vid), .vclk_31(vclk_31), .vclk_15(vclk_15), .vid_rst(vclk_busy),
-	.clk_video(),
-	.ce_out(vid_ce), .r_out(vid_r), .g_out(vid_g), .b_out(vid_b), .hs_out(vid_hs), .vs_out(vid_vs), .de_out(vid_de),
-	.dbl_active(dbl_active), .il_active(il_active), .il_field(il_field), .vmode_31(vid_vmode), .fifo_ev(vid_fifo_ev)
-);
-/* verilator lint_on PINCONNECTEMPTY */
+    uart_tx_V2 #(.SYS_CLOCK_HZ(CLOCK_RATE_HZ), .uart_freq(115200)) debug_uart_tx_i (
+        .clk                (clk_sys),
+        .din                (debug_uart_data),
+        .wr_en              (debug_uart_wr),
+        .tx_busy            (debug_uart_busy),
+        .tx_p               (debug_uart_tx)
+    );
+  end else begin : g_no_dbg_uart
+    assign debug_uart_tx          = 1'b1;
+    assign debug_uart_wdg_accept  = 1'b0;
+    assign debug_uart_trace_ready = 1'b0;
+  end endgenerate
 
-localparam VIDEO_MON_EN = 1'b0;
-wire       video_mon_tx;
-generate if (VIDEO_MON_EN) begin : g_video_mon
-	pc9821_video_mon #(.VCLK_HZ(VIDEO_CLK_HZ), .SYS_HZ(CLOCK_RATE_HZ)) video_mon (
-		.clk_vid(clk_vid), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .fifo_ev(vid_fifo_ev),
-		.clk_sys(clk_sys), .tx(video_mon_tx)
-	);
-end else begin : g_no_video_mon
-	assign video_mon_tx = 1'b1;
-	/* verilator lint_off UNUSEDSIGNAL */
-	wire unused_mon = vid_fifo_ev;
-	/* verilator lint_on UNUSEDSIGNAL */
-end endgenerate
+  // CLK_VIDEO must exceed 40 MHz and CE_PIXEL come from it (MkDocs_MiSTer developer/emu.md).
+  localparam [1:0] VIDEO_SEL_DBL = 2'd1;
+  localparam [1:0] VIDEO_SEL_TV  = VIDEO_DBL_EN ? 2'd2 : 2'd1;
+  localparam [1:0] VIDEO_SEL_TVP = VIDEO_SEL_TV + 2'd1;
+  wire [1:0] video_sel = status[81:80];
+  /* verilator lint_off UNUSEDSIGNAL */
+  // CDC: CLK_50M and clk_vid sample these, so each is a clk_sys register.
+  reg        video_dbl_on, video_tv_on, video_tv_il_on, video_prog_on;
+  reg  [1:0] video_df;
+  reg  [3:0] video_hoff, video_voff;
+  always @(posedge clk_sys)
+    video_dbl_on <= VIDEO_DBL_EN && (video_sel == VIDEO_SEL_DBL || (video_sel == 2'd0 && forced_scandoubler));
+  always @(posedge clk_sys) video_tv_on <= VIDEO_TV_EN && (video_sel == VIDEO_SEL_TV || video_sel == VIDEO_SEL_TVP);
+  always @(posedge clk_sys) video_tv_il_on <= VIDEO_TV_EN && (video_sel == VIDEO_SEL_TV);
+  always @(posedge clk_sys) video_df <= VIDEO_TV_EN ? status[105:104] : 2'd0;
+  always @(posedge clk_sys) video_hoff <= VIDEO_TV_EN ? status[109:106] : 4'd0;
+  always @(posedge clk_sys) video_voff <= VIDEO_TV_EN ? status[113:110] : 4'd0;
+  // 15kHz: 240p for a 200-line picture, whose graphics are on the even lines only; 480i otherwise.
+  always @(posedge clk_sys)
+    video_prog_on <= VIDEO_TV_EN && (video_sel == VIDEO_SEL_TVP || (video_sel == VIDEO_SEL_TV && core_200));
+  /* verilator lint_on UNUSEDSIGNAL */
+  // Main_MiSTer menu.cpp:1960: `hN` hides an entry while status_menumask[N] is clear.
+  assign status_menumask = {11'd0, video_tv_on, video_tv_il_on, ~video_tv_on, video_dbl_on, mt32_present};
+  wire       vpll_locked;
+  wire       vclk_31;
+  wire       vclk_15;
+  wire       vclk_busy;
+  wire       vpll_rst;
+  wire [63:0] vpll_to_pll, vpll_from_pll;
+  wire        vcfg_waitrequest, vcfg_write;
+  wire  [5:0] vcfg_address;
+  wire [31:0] vcfg_writedata;
+  vpll vpll (
+      .refclk(CLK_50M), .rst(vpll_rst), .outclk_0(clk_vid), .locked(vpll_locked),
+      .reconfig_to_pll(vpll_to_pll), .reconfig_from_pll(vpll_from_pll)
+  );
+  pll_cfg_hdmi vpll_cfg (
+      .mgmt_clk(CLK_50M), .mgmt_reset(vpll_rst),
+      .mgmt_waitrequest(vcfg_waitrequest),
+      .mgmt_write(vcfg_write), .mgmt_address(vcfg_address), .mgmt_writedata(vcfg_writedata),
+      .reconfig_to_pll(vpll_to_pll), .reconfig_from_pll(vpll_from_pll)
+  );
+  pc9821_vpll_ctl vpll_ctl (
+      .clk(CLK_50M), .want_31k(core_31k), .want_15k(video_tv_on), .pll_locked(vpll_locked),
+      .mgmt_waitrequest(vcfg_waitrequest), .mgmt_write(vcfg_write),
+      .mgmt_address(vcfg_address), .mgmt_writedata(vcfg_writedata),
+      .pll_rst(vpll_rst), .vclk_31(vclk_31), .vclk_15(vclk_15), .busy(vclk_busy)
+  );
 
-pc9821_video_cleaner video_cleaner
-(
-	.clk_vid            (clk_vid),
-	.ce_pix             (vid_ce),
-	.R                  (vid_r),
-	.G                  (vid_g),
-	.B                  (vid_b),
-	.HSync              (vid_hs),
-	.VSync              (vid_vs),
-	.DE_in              (vid_de),
-	.interlace          (il_active),
-	.f1                 (il_field),
-	.VGA_R              (clean_r),
-	.VGA_G              (clean_g),
-	.VGA_B              (clean_b),
-	.VGA_VS             (clean_vs),
-	.VGA_HS             (clean_hs),
-	.DE_out             (clean_de)
-);
+  wire       dbl_active;
+  wire       il_active, il_field, scaler_f1;
+  wire       vid_fifo_ev;
+  /* verilator lint_off PINCONNECTEMPTY */
+  pc9821_video_out #(.DBL_EN(VIDEO_DBL_EN), .TV_EN(VIDEO_TV_EN)) video_out (
+      .clk_sys(clk_sys), .ce(core_ce_pixel),
+      .r_in(core_r), .g_in(core_g), .b_in(core_b), .hs_in(core_hs), .vs_in(core_vs), .de_in(core_de),
+      .dbl_on(video_dbl_on), .prog_on(video_prog_on), .deflicker(video_df), .h_off(video_hoff), .v_off(video_voff),
+      .clk_vid(clk_vid), .vclk_31(vclk_31), .vclk_15(vclk_15), .vid_rst(vclk_busy),
+      .clk_video(),
+      .ce_out(vid_ce), .r_out(vid_r), .g_out(vid_g), .b_out(vid_b), .hs_out(vid_hs), .vs_out(vid_vs), .de_out(vid_de),
+      .dbl_active(dbl_active), .il_active(il_active), .il_field(il_field), .scaler_f1(scaler_f1),
+      .vmode_31(vid_vmode), .fifo_ev(vid_fifo_ev)
+  );
+  /* verilator lint_on PINCONNECTEMPTY */
 
-/* verilator lint_off PINMISSING */
-// ao486_MiSTer ao486.sv mixes the MT32-pi display at gamma_fast's RGB_in and gives mt32pi the gamma outputs' VS/DE (VGA_VS, VGA_DE).
-gamma_fast gamma
-(
-	.clk_vid            (clk_vid),
-	.ce_pix             (vid_ce),
+  localparam VIDEO_MON_EN = 1'b0;
+  wire       video_mon_tx;
+  generate if (VIDEO_MON_EN) begin : g_video_mon
+    pc9821_video_mon #(.VCLK_HZ(VIDEO_CLK_HZ), .SYS_CLOCK_HZ(CLOCK_RATE_HZ)) video_mon (
+        .clk_vid(clk_vid), .ce(vid_ce), .hs(vid_hs), .vs(vid_vs), .de(vid_de), .fifo_ev(vid_fifo_ev),
+        .clk_sys(clk_sys), .tx(video_mon_tx)
+    );
+  end else begin : g_no_video_mon
+    assign video_mon_tx = 1'b1;
+    /* verilator lint_off UNUSEDSIGNAL */
+    wire unused_mon = vid_fifo_ev;
+    /* verilator lint_on UNUSEDSIGNAL */
+  end endgenerate
 
-	.gamma_bus          (gamma_bus),
+  pc9821_video_cleaner video_cleaner
+  (
+      .clk_vid            (clk_vid),
+      .ce_pix             (vid_ce),
+      .R                  (vid_r),
+      .G                  (vid_g),
+      .B                  (vid_b),
+      .HSync              (vid_hs),
+      .VSync              (vid_vs),
+      .DE_in              (vid_de),
+      .interlace          (il_active),
+      .f1                 (il_field),
+      .VGA_R              (clean_r),
+      .VGA_G              (clean_g),
+      .VGA_B              (clean_b),
+      .VGA_VS             (clean_vs),
+      .VGA_HS             (clean_hs),
+      .DE_out             (clean_de)
+  );
 
-	.HSync              (clean_hs),
-	.VSync              (clean_vs),
-	.DE                 (clean_de),
-	.HBlank             (1'b0),
-	.VBlank             (1'b0),
-	.RGB_in             (mt32_rgb),
+  /* verilator lint_off PINMISSING */
+  // The MT32-pi display enters at RGB_in, as in ao486_MiSTer ao486.sv.
+  gamma_fast gamma
+  (
+      .clk_vid            (clk_vid),
+      .ce_pix             (vid_ce),
 
-	.HSync_out          (gamma_hs),
-	.VSync_out          (gamma_vs),
-	.DE_out             (gamma_de),
-	.RGB_out            ({gamma_r, gamma_g, gamma_b})
-);
-/* verilator lint_on PINMISSING */
+      .gamma_bus          (gamma_bus),
 
-// Full screen is 3:0, not 0:0: video_freak passes through only x:0 encodings (guard `!SCALE || (!ary_i && arx_i)`), and sys_top maps ARY==0 with ARX other than 1/2 to 0:0 (`FREESCALE || !arx || !ary`).
-// Original is the NEC monitor's shape, square dots: pc9821_aspect.sv quotes NEC's display sheets.
-reg  [2:0] ar;
-reg  [2:0] scale;
-wire [11:0] arx_i;
-wire [11:0] ary_i;
-/* verilator lint_off WIDTHEXPAND */
-always @(posedge clk_vid) begin
-	ar    <= status[23:22];
-	scale <= status[46:45];
-end
-/* verilator lint_on WIDTHEXPAND */
-wire hdmi_ce, hdmi_vs;
-pc9821_hdmi_ce hdmi_ce_mask (
-	.clk(clk_vid), .ce(vid_ce), .hs(gamma_hs), .vs(gamma_vs), .de(gamma_de),
-	.dbl(dbl_active), .il(il_active), .ce_out(hdmi_ce), .vs_frame(hdmi_vs)
-);
+      .HSync              (clean_hs),
+      .VSync              (clean_vs),
+      .DE                 (clean_de),
+      .HBlank             (1'b0),
+      .VBlank             (1'b0),
+      .RGB_in             (mt32_rgb),
 
-pc9821_aspect aspect (
-	.clk(clk_vid), .ce(hdmi_ce), .vs(hdmi_vs), .de(gamma_de),
-	.ar(ar), .arx(arx_i), .ary(ary_i)
-);
+      .HSync_out          (gamma_hs),
+      .VSync_out          (gamma_vs),
+      .DE_out             (gamma_de),
+      .RGB_out            ({gamma_r, gamma_g, gamma_b})
+  );
+  /* verilator lint_on PINMISSING */
 
-video_freak video_freak
-(
-	.CLK_VIDEO          (clk_vid),
-	.CE_PIXEL           (hdmi_ce),
-	.VGA_VS             (hdmi_vs),
-	.HDMI_WIDTH         (HDMI_WIDTH),
-	.HDMI_HEIGHT        (HDMI_HEIGHT),
-	/* verilator lint_off PINCONNECTEMPTY */
-	.VGA_DE             (),
-	/* verilator lint_on PINCONNECTEMPTY */
-	.VIDEO_ARX          (arx),
-	.VIDEO_ARY          (ary),
-	.VGA_DE_IN          (gamma_de),
-	.ARX                (arx_i),
-	.ARY                (ary_i),
-	.CROP_SIZE          (12'd0),
-	.CROP_OFF           (5'd0),
-	.SCALE              (scale)
-);
+  // Full screen is 3:0, not 0:0: video_freak passes only x:0 (`!SCALE || (!ary_i && arx_i)`) and sys_top makes 0:0 of
+  // it. Original is NEC's monitor shape (pc9821_aspect.sv).
+  reg  [2:0] ar;
+  reg  [2:0] scale;
+  wire [11:0] arx_i;
+  wire [11:0] ary_i;
+  /* verilator lint_off WIDTHEXPAND */
+  always @(posedge clk_vid) begin
+    ar    <= status[23:22];
+    scale <= status[46:45];
+  end
+  /* verilator lint_on WIDTHEXPAND */
+  wire hdmi_ce, hdmi_vs;
+  pc9821_hdmi_ce hdmi_ce_mask (
+      .clk(clk_vid), .ce(vid_ce), .hs(gamma_hs), .vs(gamma_vs), .de(gamma_de),
+      .dbl(dbl_active), .il(il_active), .ce_out(hdmi_ce), .vs_frame(hdmi_vs)
+  );
 
-assign CLK_VIDEO     = clk_vid;
-assign CE_PIXEL      = hdmi_ce;
-assign VIDEO_ARX     = arx;
-assign VIDEO_ARY     = ary;
-assign VGA_R         = gamma_r;
-assign VGA_G         = gamma_g;
-assign VGA_B         = gamma_b;
-assign VGA_HS        = gamma_hs;
-assign VGA_VS        = gamma_vs;
-assign VGA_DE        = gamma_de;
-assign VGA_F1        = il_field;
-assign VGA_SL        = (VIDEO_DBL_EN && dbl_active) ? status[83:82] : 2'b00;
-// VGA_SCALER stays 0 as in the upstream template (sys_top: `vga_scaler = cfg[2] | vga_force_scaler`).
-assign VGA_SCALER    = 1'b0;
-assign VGA_DISABLE   = 1'b0;
-assign HDMI_FREEZE   = 1'b0;
-assign HDMI_BLACKOUT = 1'b0;
-assign HDMI_BOB_DEINT = 1'b0;
+  pc9821_aspect aspect (
+      .clk(clk_vid), .ce(hdmi_ce), .vs(hdmi_vs), .de(gamma_de),
+      .ar(ar), .arx(arx_i), .ary(ary_i)
+  );
+
+  video_freak video_freak
+  (
+      .CLK_VIDEO          (clk_vid),
+      .CE_PIXEL           (hdmi_ce),
+      .VGA_VS             (hdmi_vs),
+      .HDMI_WIDTH         (HDMI_WIDTH),
+      .HDMI_HEIGHT        (HDMI_HEIGHT),
+      /* verilator lint_off PINCONNECTEMPTY */
+      .VGA_DE             (),
+      /* verilator lint_on PINCONNECTEMPTY */
+      .VIDEO_ARX          (arx),
+      .VIDEO_ARY          (ary),
+      .VGA_DE_IN          (gamma_de),
+      .ARX                (arx_i),
+      .ARY                (ary_i),
+      .CROP_SIZE          (12'd0),
+      .CROP_OFF           (5'd0),
+      .SCALE              (scale)
+  );
+
+  assign CLK_VIDEO     = clk_vid;
+  assign CE_PIXEL      = hdmi_ce;
+  assign VIDEO_ARX     = arx;
+  assign VIDEO_ARY     = ary;
+  assign VGA_R         = gamma_r;
+  assign VGA_G         = gamma_g;
+  assign VGA_B         = gamma_b;
+  assign VGA_HS        = gamma_hs;
+  assign VGA_VS        = gamma_vs;
+  assign VGA_DE        = gamma_de;
+  assign VGA_F1        = scaler_f1;
+  assign VGA_SL        = (VIDEO_DBL_EN && dbl_active) ? status[83:82] : 2'b00;
+  // 0 as in Template_MiSTer.
+  assign VGA_SCALER    = 1'b0;
+  assign VGA_DISABLE   = 1'b0;
+  assign HDMI_FREEZE   = 1'b0;
+  assign HDMI_BLACKOUT = 1'b0;
+  assign HDMI_BOB_DEINT = 1'b0;
 `ifdef MISTER_FB
-assign FB_EN          = 1'b0;
-assign FB_FORMAT      = 5'd0;
-assign FB_WIDTH       = 12'd0;
-assign FB_HEIGHT      = 12'd0;
-assign FB_BASE        = 32'd0;
-assign FB_STRIDE      = 14'd0;
-assign FB_FORCE_BLANK = 1'b0;
+  assign FB_EN          = 1'b0;
+  assign FB_FORMAT      = 5'd0;
+  assign FB_WIDTH       = 12'd0;
+  assign FB_HEIGHT      = 12'd0;
+  assign FB_BASE        = 32'd0;
+  assign FB_STRIDE      = 14'd0;
+  assign FB_FORCE_BLANK = 1'b0;
 `ifdef MISTER_FB_PALETTE
-assign FB_PAL_CLK    = clk_sys;
-assign FB_PAL_ADDR   = 8'd0;
-assign FB_PAL_DOUT   = 24'd0;
-assign FB_PAL_WR     = 1'b0;
+  assign FB_PAL_CLK    = clk_sys;
+  assign FB_PAL_ADDR   = 8'd0;
+  assign FB_PAL_DOUT   = 24'd0;
+  assign FB_PAL_WR     = 1'b0;
 `endif
 `endif
 
-// LED_DISK bit 1 set gives the core the LED alone (sys_top.v `led_disk[1] ? ~led_disk[0] : ...`).
-assign LED_USER      = core_led_fdd;
-assign LED_POWER     = {1'b1, core_bios_loaded};
-assign LED_DISK      = {1'b1, core_led_disk};
-// BUTTONS simulates I/O-board presses (b[1] user, b[0] osd): MkDocs_MiSTer emu.md.
-assign BUTTONS       = 2'b00;
+  // Bit 1 set gives the core the LED alone (sys_top.v `led_disk[1] ? ~led_disk[0] : ...`).
+  assign LED_USER      = core_led_fdd;
+  assign LED_POWER     = {1'b1, core_bios_loaded};
+  assign LED_DISK      = {1'b1, core_led_disk};
+  // Simulated I/O-board buttons (MkDocs_MiSTer emu.md).
+  assign BUTTONS       = 2'b00;
 
-// AUDIO_S is signedness (sys/emu_ports.vh:91 `output        AUDIO_S,`; sys/audio_out.sv:217 `.input_l({~is_signed ^ cl[15], cl[14:0]}),`); the framework latches core_l/r when two consecutive CLK_AUDIO edges agree (sys/audio_out.sv:166-171 `if(cl2 == cl1) cl <= cl2;`).
-// sys/sys_top.sdc false-paths AUDIO_L/R (sys/sys_top.sdc:30-31 `set_false_path -to   [get_ports {AUDIO_L}]`), so the crossing into CLK_AUDIO is the core's.
-assign AUDIO_L       = core_audio_l;
-assign AUDIO_R       = core_audio_r;
-assign AUDIO_S       = 1'b1;
-// AUDIO_MIX is the stereo->mono crossfeed depth (0 none, 1 25%, 2 50%, 3 mono): sys/emu_ports.vh:92 `output  [1:0] AUDIO_MIX,`, sys/audio_out.sv:330-340 `0: a3 <= a2;`.
-assign AUDIO_MIX     = 2'd0;
+  // Signed. The framework samples the word safely (sys/audio_out.sv:166-171 `if(cl2 == cl1) cl <= cl2;`), but
+  // sys/sys_top.sdc constrains only the pins, so the crossing into CLK_AUDIO is the core's.
+  assign AUDIO_L       = core_audio_l;
+  assign AUDIO_R       = core_audio_r;
+  assign AUDIO_S       = 1'b1;
+  // No stereo crossfeed: sys/emu_ports.vh:92 `output  [1:0] AUDIO_MIX,`
+  assign AUDIO_MIX     = 2'd0;
 
-assign ADC_BUS       = 4'bzzzz;
+  assign ADC_BUS       = 4'bzzzz;
 
-assign SD_SCK        = 1'bz;
-assign SD_MOSI       = 1'bz;
-assign SD_CS         = 1'bz;
+  assign SD_SCK        = 1'bz;
+  assign SD_MOSI       = 1'bz;
+  assign SD_CS         = 1'bz;
 
-assign DDRAM_CLK     = clk_sys;
-assign DDRAM_BURSTCNT = 8'd0;
-assign DDRAM_ADDR    = 29'd0;
-assign DDRAM_RD      = 1'b0;
-assign DDRAM_DIN     = 64'd0;
-assign DDRAM_BE      = 8'd0;
-assign DDRAM_WE      = 1'b0;
-generate if (SDRAM_CLK_DDIO) begin : sdram_clk_ddio
-// SDRAM_CLK is inverted clk_sys through an output DDIO, as Template_MiSTer sys_top.v drives HDMI_TX_CLK.
-altddio_out
-#(
-	.extend_oe_disable("OFF"),
-	.intended_device_family("Cyclone V"),
-	.invert_output("OFF"),
-	.lpm_hint("UNUSED"),
-	.lpm_type("altddio_out"),
-	.oe_reg("UNREGISTERED"),
-	.power_up_high("OFF"),
-	.width(1)
-)
-sdram_clk_ddr
-(
-	.datain_h(1'b0),
-	.datain_l(1'b1),
-	.outclock(clk_sys),
-	.dataout(SDRAM_CLK),
-	.aclr(1'b0),
-	.aset(1'b0),
-	.oe(1'b1),
-	.outclocken(1'b1),
-	.sclr(1'b0),
-	.sset(1'b0)
-);
-end else begin : sdram_clk_pll
-assign SDRAM_CLK     = clk_sdram_pin;
-end endgenerate
+  assign DDRAM_CLK     = clk_sys;
+  assign DDRAM_BURSTCNT = 8'd0;
+  assign DDRAM_ADDR    = 29'd0;
+  assign DDRAM_RD      = 1'b0;
+  assign DDRAM_DIN     = 64'd0;
+  assign DDRAM_BE      = 8'd0;
+  assign DDRAM_WE      = 1'b0;
+  generate if (SDRAM_CLK_DDIO) begin : sdram_clk_ddio
+    // Inverted clk_sys through a DDIO, as Template_MiSTer sys_top.v drives HDMI_TX_CLK.
+    altddio_out
+    #(
+        .extend_oe_disable("OFF"),
+        .intended_device_family("Cyclone V"),
+        .invert_output("OFF"),
+        .lpm_hint("UNUSED"),
+        .lpm_type("altddio_out"),
+        .oe_reg("UNREGISTERED"),
+        .power_up_high("OFF"),
+        .width(1)
+    )
+        sdram_clk_ddr
+    (
+        .datain_h(1'b0),
+        .datain_l(1'b1),
+        .outclock(clk_sys),
+        .dataout(SDRAM_CLK),
+        .aclr(1'b0),
+        .aset(1'b0),
+        .oe(1'b1),
+        .outclocken(1'b1),
+        .sclr(1'b0),
+        .sset(1'b0)
+    );
+  end else begin : sdram_clk_pll
+    assign SDRAM_CLK     = clk_sdram_pin;
+  end endgenerate
 
-assign UART_RTS      = 1'b0;
-// UART line by OSD mode: user_io.cpp SetUARTMode `spi_w((mode == 4 || mode == 5) ? 1 : mode);`, menu.cpp config_uart_msg[] = None, PPP, Console, MIDI, Modem.
-wire uart_debug_mode = (uart_mode == 8'd0);
-assign UART_TXD      = VIDEO_MON_EN ? video_mon_tx :
-                       uart_midi_mode ? mt32_uart_tx :
-                       uart_debug_mode ? debug_uart_tx : 1'b1;
-assign UART_DTR      = 1'b0;
+  assign UART_RTS      = 1'b0;
+  // Mode 0 is None.
+  wire uart_debug_mode = (uart_mode == 8'd0);
+  assign UART_TXD      = VIDEO_MON_EN ? video_mon_tx :
+                         uart_midi_mode ? mt32_uart_tx :
+                         uart_debug_mode ? debug_uart_tx : 1'b1;
+  assign UART_DTR      = 1'b0;
 
-// USER_OUT is open drain: sys_top.v:1670 `!user_out[0] ? 1'b0 : 1'bZ`; sys/emu_ports.vh:155 "Set USER_OUT to 1 to read from USER_IN"; sys/mt32pi.sv:57 `assign USER_OUT[6:2] = '1;` parks unused pins at '1.
-/* verilator lint_off PINCONNECTEMPTY */   // use_pi: tb_pc9821_mt32pi_link's observation point
-pc9821_mt32pi_link #(.CLK_SYS_HZ(CLOCK_RATE_HZ)) u_mt32pi (
-	.clk_sys       (clk_sys),
-	.clk_audio     (CLK_AUDIO),
-	.clk_vid       (clk_vid),
-	.vid_ce        (vid_ce),
-	.vid_vs        (gamma_vs),
-	.vid_de        (gamma_de),
-	.rgb_in        ({clean_r, clean_g, clean_b}),
-	.rgb_out       (mt32_rgb),
-	.osd_info      (status[96:95]),
-	.info_req      (info_req),
-	.info          (mt32_info),
-	.reset         (reset_sync_r[2]),
-	.osd_off       (status[85]),
-	.osd_fluidsynth(status[89]),
-	.osd_rom       (status[91:90]),
-	.osd_soundfont (status[94:92]),
-	.mpu_tx        (mpu_uart_tx),
-	.uart_midi     (uart_midi_mode),
-	.level_code    (mt32_level_code),
-	.user_in       (USER_IN),
-	.user_out      (USER_OUT),
-	.use_pi        (),
-	.mpu_present   (mt32_mpu_present),
-	.uart_tx       (mt32_uart_tx),
-	.present       (mt32_present),
-	.vol_code      (mt32_vol_code),
-	.pi_l          (mt32_l),
-	.pi_r          (mt32_r),
-	.pi_stb        (mt32_stb)
-);
+  // USER_OUT is open drain, 1 to read the pin: sys/mt32pi.sv:57 `assign USER_OUT[6:2] = '1;`
+  /* verilator lint_off PINCONNECTEMPTY */   // use_pi: tb_pc9821_mt32pi_link's observation point
+  pc9821_mt32pi_link #(.SYS_CLOCK_HZ(CLOCK_RATE_HZ)) u_mt32pi (
+      .clk_sys       (clk_sys),
+      .clk_audio     (CLK_AUDIO),
+      .clk_vid       (clk_vid),
+      .vid_ce        (vid_ce),
+      .vid_vs        (gamma_vs),
+      .vid_de        (gamma_de),
+      .rgb_in        ({clean_r, clean_g, clean_b}),
+      .rgb_out       (mt32_rgb),
+      .osd_info      (status[96:95]),
+      .info_req      (mt32_info_req),
+      .info          (mt32_info),
+      .reset         (reset_sync_r[2]),
+      .osd_off       (status[85]),
+      .osd_fluidsynth(status[89]),
+      .osd_rom       (status[91:90]),
+      .osd_soundfont (status[94:92]),
+      .mpu_tx        (mpu_uart_tx),
+      .uart_midi     (uart_midi_mode),
+      .level_code    (mt32_level_code),
+      .user_in       (USER_IN),
+      .user_out      (USER_OUT),
+      .use_pi        (),
+      .mpu_present   (mt32_mpu_present),
+      .uart_tx       (mt32_uart_tx),
+      .present       (mt32_present),
+      .vol_code      (mt32_vol_code),
+      .pi_l          (mt32_l),
+      .pi_r          (mt32_r),
+      .pi_stb        (mt32_stb)
+  );
 /* verilator lint_on PINCONNECTEMPTY */
 
 endmodule

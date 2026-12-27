@@ -44,9 +44,9 @@ the PFD in range, hence the fractional PLL.
   (`tools/hwprobe/crt31k/crt31k_decode.py`). The frame is 70.0616 Hz at 800 x 449. The capture
   resolves about 3 ppm. It outranks NP2kai's 25.26 MHz, which NP2kai marks as unknown.
 
-## The 15 kHz interlaced output
+## The 15 kHz output
 
-`pc9821_interlacer` turns the 24 kHz raster into 480i for a 15 kHz set. The input is 848 x 440 dots,
+`pc9821_interlacer` turns the 24 kHz raster into 480i or 240p for a 15 kHz set. The input is 848 x 440 dots,
 640 x 400 active, 56.42 Hz. One output field lasts one PC-98 frame, so guest timing is untouched and
 no frame is dropped or repeated.
 
@@ -54,8 +54,8 @@ no frame is dropped or repeated.
 
 - Only the 848 x 440 raster converts correctly. Any other 24 kHz raster gives a wrong picture.
 - The 31 kHz raster leaves at 31 kHz.
-- The 200-line modes draw on even lines only, so their graphics appear in field 1 alone and flicker
-  at 28 Hz.
+- In 480i the 200-line modes draw on even lines only, so their graphics appear in field 1 alone and flicker
+  at 28 Hz. `15kHz` sends 240p for them.
 - The two fields come from consecutive frames, so motion combs.
 
 **The clock.** An interlaced frame is 557 lines, which gives 15.714 kHz. 557 is prime, so no
@@ -70,8 +70,7 @@ power-of-two fraction of the 24 kHz setting divides the frame evenly. CLK_VIDEO 
   constant period.
 - The second field's VSYNC starts 1572 clocks after an HSYNC leading edge. Half a line is 1570.
 
-**The raster.** Lines count from the field's VSYNC. Field 1 is the one whose VSYNC starts mid-line;
-`VGA_F1` carries the field number.
+**The raster.** Lines count from the field's VSYNC. Field 1 is the one whose VSYNC starts mid-line.
 
 | part | size | source |
 |---|---|---|
@@ -84,9 +83,32 @@ power-of-two fraction of the 24 kHz setting divides the frame evenly. CLK_VIDEO 
 | vertical front porch | 20.5 lines, 21 in field 1 | the rest |
 
 Field 1 sits half a line above field 0 and carries source lines 0, 2, .., 398. Field 0 carries
-1, 3, .., 399. `sys/ascal.vhd` writes the `i_fl` = 1 field to the upper line of each pair.
-`sys/video_cleaner.sv` and `pc9821_video_cleaner` leave that field's VSYNC mid-line, which keeps the
-half-line offset.
+1, 3, .., 399. `sys/video_cleaner.sv` and `pc9821_video_cleaner` leave field 1's VSYNC mid-line, which keeps
+the half-line offset.
+
+`VGA_F1` (`scaler_f1`) is for the HDMI scaler only, and is the inverse of the field number. `sys/ascal.vhd` places a
+field on its first DE line by the flag of the field before it, so the flag must be high in the field of the odd lines.
+
+**The progressive frames (240p).** In a progressive frame every field is a whole-line frame of source lines 0, 2,
+.., 398, the only lines the 200-line modes draw. `15kHz (240p)` sends only these. `15kHz` sends them while
+`pc9821_system`'s `video_200` is high: MODE FF1 bit 4 set (OUT 68h,09h, the odd rasters black: undoc98
+`io_disp.txt` 0068h) with the graphics GDC started and the 256-colour mode off. Text is drawn on 400 lines, so
+240p drops the odd lines of any text over 200-line graphics; 480i would make those graphics flicker.
+
+- A frame is the same 874 500 clocks: 279 lines, 15.742 kHz mean. All 240 DE lines are 784 pixels
+  (15 734.09 Hz, 227.503 NTSC subcarrier cycles per line — half-cycle phase inversion per line for
+  clean S-Video / composite chroma), and the 39 vertical-blank lines are 33 of 781 and 6 of 782
+  (lines 273..278).
+- VSYNC starts on an HSYNC edge and `VGA_F1` stays low. DE and the picture keep field 0's line numbers.
+- The first DE of a source frame sets line 262, pixel 769, as in field 0. The last picture line is read
+  about 2515 clocks after its write, and its ring slot is rewritten about 387 clocks after that read
+  (480i keeps at least 383 clocks of margin in both fields).
+- The interlacer takes a new setting only at a source frame's first DE: progressive to interlaced at any,
+  interlaced to progressive at field 0's. The output is already at line 262, pixel 769 there in both, so
+  nothing moves. Only the current line changes length, by 4 pixels, and the frame by 328 pixels.
+  `tb_pc9821_tv15k_video` and the `switching` run of `check_interlacer_ring.py` check this.
+- The scaler gets 200 lines a frame. `vs_frame` still rises every second VSYNC, so the aspect ratio and the
+  integer scales count 400.
 
 **HDMI.** `pc9821_hdmi_ce` adapts the same stream for the scaler, which takes only the pixels
 CE_PIXEL marks. The analog picture does not depend on CE_PIXEL.
@@ -97,14 +119,18 @@ CE_PIXEL marks. The analog picture does not depend on CE_PIXEL.
 - In the doubled setting it drops the line copy that `sys/scanlines.v` darkens, so the scaler gets
   640x400 progressive without scanlines.
 
-**The buffer.** The interlacer keeps the current parity's lines in a ring of 43 lines of 640 pixels.
+**The buffer.** The interlacer keeps the current parity's lines in a ring of 43 lines of 640 pixels, plus
+two 640 x 12-bit source line buffers for the opt-in 480i vertical deflicker (`Low` causal `[1, 1]/2`,
+`High` causal `[1, 2, 1]/4`, auto-bypassed in 240p and latched per frame at `ev`, adding zero ring latency).
+Picture centring (`h_off` in `-12..+16` px step 2 on `ACT_PX0`, `v_off` in `-8..+7` field lines shifting
+`o_vs`/`o_f` modulo field length while keeping internal `vs_now` and `raddr` unshifted) latches at `ev`.
 
-- The first DE of each source frame places the output timing. The last picture line is then read
-  1640 clocks after the source writes it.
-- Each ring slot is rewritten 1640 clocks after it was read. 42 lines would leave no margin.
+- The first DE of each source frame places the output timing. The ring holds at least 319 clocks of
+  read-after-write and overwrite margin across both 480i fields, 240p, and every H/V offset (383 clocks at
+  `h_off = 0`). 42 lines would leave no margin.
 - On the 848 x 440 raster the re-placing moves nothing.
 
-**Colour depth.** The ring holds 12 bits a pixel in 34 M10K. The 8- and 16-colour palettes are 4 bits
+**Colour depth.** The ring holds 12 bits a pixel in 35 M10K. The 8- and 16-colour palettes are 4 bits
 a colour and pass unchanged. The 256-colour palette loses the low 4 bits of each colour. 18 bits
 would need 54 M10K, more than the fit has free.
 
@@ -132,7 +158,7 @@ F800:5395 then writes the final bit.
 
 The longest time bit 0 stays at the other value inside the burst, measured on the core:
 
-| CPU Speed / I/O timing | longest run |
+| CPU Speed / CPU IO port timing | longest run |
 |---|---|
 | Full / Fast | 31.5 us |
 | Full / Xe10 | 35.7 us |

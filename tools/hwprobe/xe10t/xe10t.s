@@ -93,6 +93,7 @@
     .equ VERSION,       1
     .endif
     .endif
+    .equ NAME_MAX,      79              /* /O and /TAG value length; a longer one is refused */
     .equ BSS_BASE,      0xC000          /* the image must end below this */
     .equ OUTBUF,        0xC000          /* 4 KiB output buffer */
     .equ OUTBUF_FLUSH,  0x0F00
@@ -221,7 +222,13 @@ _start:
     mov     word ptr [buf_paras], bx
 2:
     call    parse_args
-    call    open_out
+    cmp     byte ptr [name_long], 0     /* a cut /O or /TAG name would lose or mislabel a capture */
+    je      1f
+    mov     si, offset con_long
+    call    con_s
+    mov     ax, 0x4C02
+    int     0x21
+1:  call    open_out
     call    header
 
     /* the as-found state every section may disturb, for the final RESTORE */
@@ -667,7 +674,7 @@ pa_skipdelim_noslash:
     jmp     1b
 
 /* value handlers: SI = value text in args_up; advance [val_ptr] past the value */
-pa_valcopy:                             /* DI = dest (max 15 chars) from the RAW tail */
+pa_valcopy:                             /* DI = dest (NAME_MAX chars) from the RAW tail; longer sets name_long */
     push    si
     push    cx
     mov     ax, si
@@ -680,9 +687,11 @@ pa_valcopy:                             /* DI = dest (max 15 chars) from the RAW
     jz      2f
     call    pa_isdelim
     je      2f
-    cmp     cx, 15
-    jae     11f
-    mov     al, byte ptr [bx]
+    cmp     cx, NAME_MAX
+    jb      12f
+    mov     byte ptr [name_long], 1
+    jmp     11f
+12: mov     al, byte ptr [bx]
     mov     byte ptr [di], al
     inc     di
     inc     cx
@@ -888,7 +897,11 @@ header:
     call    out_d
     .ifdef XE10L
     .ifdef LGV
+    .ifdef LGH
+    PS      " build=gas-xe10h args="
+    .else
     PS      " build=gas-xe10l args="
+    .endif
     .endif
     .ifdef LGM
     PS      " build=gas-xe10m args="
@@ -910,6 +923,53 @@ header:
     .endif
     .ifdef LGE
     PS      " build=gas-xe10e args="
+    .endif
+    .ifdef LGR
+    PS      " build=gas-xe10r args="
+    .endif
+    .ifdef LGS
+    PS      " build=gas-xe10s args="
+    .endif
+    .ifdef LGJ
+    PS      " build=gas-xe10j args="
+    .endif
+    .ifdef LGC
+    .ifdef K15
+    PS      " build=gas-xe15c args="
+    .else
+    PS      " build=gas-xe10c args="
+    .endif
+    .endif
+    .ifdef LGD
+    .ifdef K15
+    PS      " build=gas-xe15d args="
+    .else
+    PS      " build=gas-xe10d args="
+    .endif
+    .endif
+    .ifdef LGI
+    .ifdef K15
+    PS      " build=gas-xe15i args="
+    .else
+    PS      " build=gas-xe10i args="
+    .endif
+    .endif
+    .ifdef LGO
+    .ifdef K15
+    PS      " build=gas-xe15o args="
+    .else
+    PS      " build=gas-xe10o args="
+    .endif
+    .endif
+    .ifdef LGZ
+    PS      " build=gas-xe10fd args="
+    .endif
+    .ifdef LGK
+    .ifdef K17
+    PS      " build=gas-xe17s args="
+    .else
+    PS      " build=gas-xe16p args="
+    .endif
     .endif
     .ifdef LGF
     .ifdef LGG
@@ -935,7 +995,11 @@ header:
     PS      " build=gas-xe10x args="
     .else
     .ifndef XE10K
+    .ifdef APERC
+    PS      " build=gas-xe15y args="
+    .else
     PS      " build=gas-xe10y args="
+    .endif
     .else
     PS      " build=gas-xe10k args="
     .endif
@@ -1912,7 +1976,11 @@ w_vsync:    .asciz "vsync"
 dash:       .asciz "-"
     .ifdef XE10L
     .ifdef LGV
+    .ifdef LGH
+def_out:    .asciz "XE10H.TXT"
+    .else
 def_out:    .asciz "XE10L.TXT"
+    .endif
     .endif
     .ifdef LGM
 def_out:    .asciz "XE10M.TXT"
@@ -1934,6 +2002,53 @@ def_out:    .asciz "XE10P.TXT"
     .endif
     .ifdef LGE
 def_out:    .asciz "XE10E.TXT"
+    .endif
+    .ifdef LGR
+def_out:    .asciz "XE10R.TXT"
+    .endif
+    .ifdef LGS
+def_out:    .asciz "XE10S.TXT"
+    .endif
+    .ifdef LGJ
+def_out:    .asciz "XE10J.TXT"
+    .endif
+    .ifdef LGC
+    .ifdef K15
+def_out:    .asciz "XE15C.TXT"
+    .else
+def_out:    .asciz "XE10C.TXT"
+    .endif
+    .endif
+    .ifdef LGD
+    .ifdef K15
+def_out:    .asciz "XE15D.TXT"
+    .else
+def_out:    .asciz "XE10D.TXT"
+    .endif
+    .endif
+    .ifdef LGI
+    .ifdef K15
+def_out:    .asciz "XE15I.TXT"
+    .else
+def_out:    .asciz "XE10I.TXT"
+    .endif
+    .endif
+    .ifdef LGO
+    .ifdef K15
+def_out:    .asciz "XE15O.TXT"
+    .else
+def_out:    .asciz "XE10O.TXT"
+    .endif
+    .endif
+    .ifdef LGZ
+def_out:    .asciz "XE10FD.TXT"
+    .endif
+    .ifdef LGK
+    .ifdef K17
+def_out:    .asciz "XE17S.TXT"
+    .else
+def_out:    .asciz "XE16P.TXT"
+    .endif
     .endif
     .ifdef LGF
     .ifdef LGG
@@ -1959,7 +2074,11 @@ def_out:    .asciz "XE10W.TXT"
 def_out:    .asciz "XE10X.TXT"
     .else
     .ifndef XE10K
+    .ifdef APERC
+def_out:    .asciz "XE15Y.TXT"
+    .else
 def_out:    .asciz "XE10Y.TXT"
+    .endif
     .else
 def_out:    .asciz "XE10K.TXT"
     .endif
@@ -1985,6 +2104,7 @@ n_imrs:     .asciz "IMR_S"
 con_dot:    .asciz "\r\n"
 con_sp:     .asciz " "
 con_done:   .asciz "\r\nXE10T done.\r\n"
+con_long:   .asciz "XE10T: /O or /TAG value longer than 79 characters, refused.\r\n"
 con_usage:  .asciz "XE10T: no section given (try /ALL, /SELFTEST or /DRY)\r\n"
 
 /* ---- variables (initialised, in the image, after const_end) ---- */
@@ -2084,6 +2204,7 @@ m_nobusy:   .byte 0
     .endif
 m_dummy:    .byte 0
 bad_arg:    .byte 0
+name_long:  .byte 0
 val_tok:    .byte 0
 da_arg:     .byte 0
 from_bit:   .byte 0
@@ -2091,8 +2212,8 @@ fl_hold:    .byte 0
 rm_on:      .byte 0
     .p2align 1
 rm_port:    .word 0xFFFF
-out_name:   .space 16
-tag_txt:    .space 16
+out_name:   .space NAME_MAX + 1
+tag_txt:    .space NAME_MAX + 1
 tok:        .space 16
 tok2:       .space 16
 args_raw:   .space 128

@@ -2,7 +2,7 @@
 
 module tb_pc9821_artic_layout;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg [31:0] cpu_addr = 0, cpu_din = 0;
   reg [3:0] cpu_be = 0;
@@ -52,7 +52,7 @@ module tb_pc9821_artic_layout;
   wire [7:0] fdd_din;
   wire       fdd_abort;
 
-  pc9821_iobus dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),
     .clk(clk), .reset(reset), .triple_fault_reset(triple_fault_reset),
     .cpu_addr(cpu_addr), .cpu_din(cpu_din), .cpu_be(cpu_be),

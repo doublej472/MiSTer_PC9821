@@ -227,6 +227,27 @@ gs_q_pac:  GPL8
 gs_q_prs:  GPL8
            GOP 1, gs_prs
            GDUMP
+    .ifdef LGH
+/* XE10H (todo/probe-corrections/xauto-split-steps.md (b)): PPRS split, FG 0009 and BG 0006 set
+ * before the pattern load, then one write group, then the dump */
+gs_kfb: .word 0x4A2, 0x40FF, 0x4A6, 0x0009, 0x4A2, 0x20FF, 0x4AA, 0x0006, 0x4A2, 0x00FF, 0
+gs_kf1: .word 0x4A2, 0x0000, 0x4A8, 0xFFFF, 0x4A2, 0x00FF, 0
+gs_kf2: .word 0x4A4, 0x0000, 0
+gs_kf3: .word 0x4A4, 0x1200, 0x4A6, 0x0000, 0
+gs_kf4: .word 0x4A4, 0x1200, 0x4AA, 0x0000, 0
+gs_kf5: .word 0x4A4, 0x0000, 0x4A6, 0x0000, 0
+gs_kf6: .word 0x4A4, 0x0000, 0x4AA, 0x0000, 0
+gs_kf7: .word 0x4AC, 0x0000, 0x4AE, 0x000F, 0
+    .irp n, 1, 2, 3, 4, 5, 6, 7
+gs_q_kf\n: GOP 1, gs_kfb
+           GPL8
+           GOP 1, gs_kf\n
+           GDUMP
+    .endr
+/* G11B: BG 6, then BG 3 written under 14:13 = 11, a BG-fed store; the Xe10 takes BG 3
+ * (docs/probes/KIT13-XE10-GVSTH.TXT:75 `G11B k=0 p0=00010203FFFF`) */
+gs_xgb: .word 0x4A0, 0xFFF0, 0x4A2, 0x0000, 0x4A8, 0xFFFF, 0x4A2, 0x20FF, 0x4AA, 0x0006, 0x4A2, 0x60FF, 0x4AA, 0x0003, 0x4A2, 0x20FF, 0x4A4, 0x1000, 0x4AC, 0x0000, 0x4AE, 0x000F, 0
+    .endif
 gs_q_pl8:  GPL8
            GOP 0
 gs_q_rest: GPL8
@@ -262,6 +283,15 @@ gs_ptab:
     GSP "PMK", gs_q_pmk
     GSP "PAC", gs_q_pac
     GSP "PPRS", gs_q_prs
+    .ifdef LGH
+    GSP "PPRS_FB", gs_q_kf1
+    GSP "PPRS_OPE", gs_q_kf2
+    GSP "PPRS_FG0", gs_q_kf3
+    GSP "PPRS_BG0", gs_q_kf4
+    GSP "PPRS_OFG0", gs_q_kf5
+    GSP "PPRS_OBG0", gs_q_kf6
+    GSP "PPRS_SFT", gs_q_kf7
+    .endif
     GSP "AF2", gs_q_af1
     .word   0
 gs_seed:    .word 0x5AA5, 0x3CC3, 0x9669
@@ -288,6 +318,9 @@ gs_xtab:
     GSX "G11", gs_xg3, 0
     GSX "G11M", gs_xgm, 0
     GSX "G00F", gs_xgf, 0
+    .ifdef LGH
+    GSX "G11B", gs_xgb, 0
+    .endif
     .word   0
 
 gs_segs:    .word 0xA800, 0xB000, 0xB800, 0xE000

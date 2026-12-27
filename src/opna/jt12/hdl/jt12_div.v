@@ -85,11 +85,8 @@ reg [1:0] div2=2'b0;
 // registered on the RISING edge from the next cycle's values, instead of on the FALLING edge.
 // WHY. Upstream samples `cen & cen_int` on negedge clk: the whole chip's enable (`cen`, which
 // Quartus implements as one direct clock-enable net, IMPLEMENT_AS_CLOCK_ENABLE, ~1000 loads)
-// reaches these six flip-flops in HALF a clk_sys period (5.55 ns at 90 MHz). That half-cycle
-// path was negative on 2 of 6 seeds of the timing-hygiene lane's base sweep
-// (thbase-62d0897b: seed 2, 2 endpoints at -0.21 ns; seed 4, 4 at -0.81 ns, u_div|clk_en*),
-// as on the th05 release+fixes sweep's seed 4 (-1.64 ns), and a missed enable desynchronises
-// the whole YM2608 at once.
+// reaches these six flip-flops in HALF a clk_sys period (5.55 ns at 90 MHz), which fails setup
+// on some fit seeds, and a missed enable desynchronises the whole YM2608 at once.
 // WHAT. Every reader of these outputs is a posedge register, so only the value present at each
 // rising edge matters. Upstream's negedge in cycle t latches cen(t) & (cnt(t-1) == 0) (cen_int
 // was latched from the counter one negedge earlier) and the rising edge t+1 reads it. Here the

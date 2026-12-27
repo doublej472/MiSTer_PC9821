@@ -1,11 +1,11 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_IOBUS_WORD_TERM: a 16- or 32-bit IN at a byte port answers as the real Xe10 does (docs/probes/XE10T-XE10-AUDIT.TXT, the W/P/D rows of XE10T /AUDIT), through the real pc9821_iobus: at an even port of the terminated set (0x30-0x36/0x40-0x46 even and 0x7C with high byte 0xFF; 0x20, 0x22, 0x26, 0x60, 0x62, 0x64, 0x68, 0x6A, 0x6C, 0x70-0x76 even, 0x7A and 0xA0-0xA8 even and 0xAC with high byte 0x00 - every one of them asserted against its capture row's high byte, with P+1 never strobed - while 0x24 splits: docs/probes/KIT2-XE10-AUDIT2.TXT W0024 `b0=FF b1=0E w1=0EFF`) port P is read and P+1 is never fetched (`in ax,40h` does not read the keyboard's 0x41, `in ax,70h` leaves the PIT's 0x71 alone, `in ax,7Ch` answers 0xFF:P, `in ax,20h` answers 0x00:P, `in eax,70h` is two terminated words); every other word read is two byte reads P and P+1 with their side effects (`in ax,01h` and `in ax,00h` each toggle the DMAC byte flip-flop, `in ax,71h` reads 0x71 and 0x72, `in ax,0F6h`, `in ax,0D0h` and `in ax,0ADh` answer their two bytes), and the capture's split even ports (W0090, W00F0, W00F2, W00F6, W00D0, W0188, W018A, AUDIT2 W0024) answer P+1's own byte; the set applies only when port bits 11:10 are clear, which is NP2kai's decode (`in ax,1070h` is terminated, `in ax,0470h` byte-splits) and which the machine's WA460 row supports (low byte 0x60, bit 10 set, `w1=FF40`: not the 0x00 term); and byte reads are never terminated.
+// TB_PC9821_IOBUS_WORD_TERM: a 16- or 32-bit IN at a byte port answers as the real Xe10 does (docs/probes/XE10T-XE10-AUDIT.TXT, the W/P/D rows of XE10T /AUDIT), through the real pc9821_iobus: at an even port of the terminated set (0x30-0x36/0x40-0x46 even and 0x7C with high byte 0xFF; 0x26, 0x60, 0x62, 0x64, 0x68, 0x6A, 0x6C, 0x70-0x76 even, 0x7A and 0xA0-0xA8 even and 0xAC with high byte 0x00 - every one of them asserted against its capture row's high byte, with P+1 never strobed - while 0x24 splits: docs/probes/KIT2-XE10-AUDIT2.TXT W0024 `b0=FF b1=0E w1=0EFF`) port P is read and P+1 is never fetched (`in ax,40h` does not read the keyboard's 0x41, `in ax,70h` leaves the PIT's 0x71 alone, `in ax,7Ch` answers 0xFF:P, `in ax,0A4h` answers 0x00:P, `in eax,70h` is two terminated words); every other word read is two byte reads P and P+1 with their side effects (`in ax,01h` and `in ax,00h` each toggle the DMAC byte flip-flop, `in ax,71h` reads 0x71 and 0x72, `in ax,0F6h`, `in ax,0D0h` and `in ax,0ADh` answer their two bytes), and the capture's split even ports (W0090, W00F0, W00F2, W00F6, W00D0, W0188, W018A, AUDIT2 W0024, and kit 14's WS0020 rows for 0x20 and 0x22 with the DMA bank latches 0x21/0x23 at 05: docs/probes/KIT14-XE10-WIO.TXT `w20=05FF w22=05EF d20=05EF05FF`) answer P+1's own byte (FAIL-FIRST: 0x20 and 0x22 were terminated, 00FF/00EF); the set applies only when port bits 11:10 are clear, which is NP2kai's decode (`in ax,1070h` is terminated, `in ax,0470h` byte-splits) and which the machine's WA460 row supports (low byte 0x60, bit 10 set, `w1=FF40`: not the 0x00 term), as do kit 14's W0860, W0870 (bit 11 alone) and W0C60 rows (`w=FFFF`); and byte reads are never terminated.
 
 module tb_pc9821_iobus_word_term;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg [31:0] cpu_addr = 0, cpu_din = 0;
   reg [3:0] cpu_be = 0;
@@ -20,7 +20,6 @@ module tb_pc9821_iobus_word_term;
   reg       device_rd_wait = 1'b0;
   wire [3:0] top_bank;
   wire sound_extend;
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -83,6 +82,11 @@ module tb_pc9821_iobus_word_term;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -109,7 +113,7 @@ module tb_pc9821_iobus_word_term;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   reg  gate_cpu_run = 1'b1, gate_hps_apply_reset = 1'b0, gate_mem_busy = 1'b0;
@@ -473,9 +477,6 @@ module tb_pc9821_iobus_word_term;
     chk(dev_rd_n == n0 + 2 && dev_rd_log[n0] == 16'h0070 && dev_rd_log[n0 + 1] == 16'h0072,
         "in eax,70h did not read exactly 0x70 and 0x72");
     n0 = dev_rd_n;
-    read_word(16'h0020, 16'h00C3);
-    chk(dev_rd_n == n0 + 1 && dev_rd_log[n0] == 16'h0020, "in ax,20h did not read exactly 0x20");
-    n0 = dev_rd_n;
     read_word(16'h00A4, 16'h00C3);
     chk(dev_rd_n == n0 + 1 && dev_rd_log[n0] == 16'h00A4, "in ax,0A4h did not read exactly 0xA4");
 
@@ -497,7 +498,6 @@ module tb_pc9821_iobus_word_term;
     term_case(16'h0040, 8'hFF, "W0040");  term_case(16'h0042, 8'hFF, "W0042");
     term_case(16'h0044, 8'hFF, "AUDIT2 W0044");  term_case(16'h0046, 8'hFF, "AUDIT2 W0046");
     term_case(16'h007C, 8'hFF, "W007C");
-    term_case(16'h0020, 8'h00, "W0020");  term_case(16'h0022, 8'h00, "W0022");
     term_case(16'h0026, 8'h00, "AUDIT2 W0026");
     term_case(16'h0060, 8'h00, "W0060");  term_case(16'h0062, 8'h00, "W0060 d (0x62)");
     term_case(16'h0064, 8'h00, "W0064");  term_case(16'h0068, 8'h00, "W0068");
@@ -512,6 +512,20 @@ module tb_pc9821_iobus_word_term;
     split_case(16'h00F6, "W00F6");  split_case(16'h00D0, "W00D0");  split_case(16'h0188, "W0188");
     split_case(16'h018A, "W018A");  split_case(16'h0024, "AUDIT2 W0024");
     split_case(16'hA460, "WA460");
+    // Kit 14 WS0020 (docs/probes/KIT14-XE10-WIO.TXT:27 `X WIO WS0020 af21=00 af23=00 b20_23=FF05EF05 w20=05FF
+    // w22=05EF d20=05EF05FF`): with the DMA bank latches 0x21 and 0x23 at 05, 0x20 and 0x22 split.
+    write_byte(16'h0021, 8'h05);
+    write_byte(16'h0023, 8'h05);
+    split_case(16'h0020, "K14 WS0020 w20");  split_case(16'h0022, "K14 WS0020 w22");
+    // Bit 11 alone or with bit 10 lifts the 0x00 term: docs/probes/KIT14-XE10-WIO.TXT:31 `X WIO W0860 b0=FF b1=FF
+    // w=FFFF d=FFFFFFFF` docs/probes/KIT14-XE10-WIO.TXT:35 `X WIO W0C60 b0=FF b1=FF w=FFFF d=FFFFFFFF`
+    split_case(16'h0860, "K14 W0860");  split_case(16'h0870, "K14 W0870");  split_case(16'h0C60, "K14 W0C60");
+    begin : ws20dword
+      reg [7:0] g0, g1, g2, g3;
+      read_raw(16'h0020, g0); read_raw(16'h0021, g1); read_raw(16'h0022, g2); read_raw(16'h0023, g3);
+      chk(g1 == 8'h05 && g3 == 8'h05, "0x21 / 0x23 do not read back the 05 written to them");
+      read_dword(16'h0020, {g3, g2, g1, g0});
+    end
     $display("  word terms: %0d terminated rows tell a split apart here, %0d split rows tell a term apart",
              term_disc, split_disc);
 

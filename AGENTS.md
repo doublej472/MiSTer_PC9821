@@ -21,6 +21,10 @@ MAME / ymfm, ReC98. Our own RTL and benches are never evidence
 
 The full text is in [`docs/dev/policies.md`](docs/dev/policies.md).
 
+- **Match the Xe10** unless the behaviour is a quirk that would break games; timing may be faster only under
+  CPU IO port timing `Fast`; `Xe10` matches, erring faster. Device timing has no mode yet: devices keep their
+  current timing in both modes until a device-timing option after this release
+  ([details](docs/dev/policies.md#behaviour)).
 - **Fail-first benches.** A behavioural fix ships with a bench that fails before it and passes after, with
   expected values from the reference.
 - **Pulses, strobes and one-shot events** follow
@@ -34,7 +38,7 @@ The full text is in [`docs/dev/policies.md`](docs/dev/policies.md).
 - **A power-up value lives on an internal register**, never on an output-port initializer.
 - **Comments carry only external facts**, cited and short. A `file:NNN` citation quotes its target.
 - **Never reduce performance or add guest-visible latency** to meet timing. Raise the trade with the maintainer.
-- **The boot golden is a canary** (`CYCLES used=1706055`): explain any change to it.
+- **The boot golden is a canary** (`CYCLES used=1722164`): explain any change to it.
 - **Generated files:** fix the generator, then regenerate.
 - **OSD defaults run the most software.** Fixed design decisions are not reopened by a change.
 - **SDRAM timings meet the slowest supported module** ([`docs/dev/sdram.md`](docs/dev/sdram.md)).
@@ -81,10 +85,14 @@ While working: `python3 tools/bench.py <name>`, or `--changed pc9821` for every 
 small merge: those benches, `python3 tools/check/check_lint.py`, `python3 tools/gen/gen_bench_sources.py --check` and
 the static checks. Before a release, and after a large batch of merges: everything in
 [`docs/dev/gates.md`](docs/dev/gates.md). Run heavy gates one at a time, each inside
-`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0`.
+`systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0`. A run that needs a booted machine can start from a
+boot snapshot, `tests/pc9821/run_boot_snap.sh` ([`docs/dev/testing.md`](docs/dev/testing.md#snapshots-of-a-system-tier)).
 
 A change the guest can see also passes `tools/mister/mister_regress.py --go` on a real MiSTer, on copies of disk
-images, with the screenshots checked by eye ([`docs/dev/mister-testing.md`](docs/dev/mister-testing.md)).
+images, with the screenshots checked by eye ([`docs/dev/mister-testing.md`](docs/dev/mister-testing.md)). On a
+release candidate, `tools/mister/gallery_diff.py` finds the gallery titles whose picture changed. Before a title's
+failure is called a core bug, run it on the Xe10 from a `tools/hwprobe/keyscr/mkgamekit.py --tree` kit
+([`docs/dev/xe10-linux.md`](docs/dev/xe10-linux.md)).
 
 ## Working with several agents (worktrees)
 

@@ -29,7 +29,7 @@ CDDA_SPANS = [
     ("reg         clk_44100 = 0;", "reg  [CNT_W-1:0] clk_44100_cnt = 0;"),
     ("wire [CNT_W-1:0] clk_44100_cnt_next", "wire [CNT_W-1:0] clk_44100_cnt_next"),
 ]
-CDDA_ALWAYS = ("\tclk_44100_cnt <= clk_44100_cnt_next;", "\t\tclk_44100_cnt <= clk_44100_cnt_next - DIV_WRAP_V;")
+CDDA_ALWAYS = ("    clk_44100_cnt <= clk_44100_cnt_next;", "      clk_44100_cnt <= clk_44100_cnt_next - DIV_WRAP_V;")
 INTERP_SPAN = ("localparam [16:0] CD_WRAP", "wire [33:0] cd_mul")
 
 
@@ -60,7 +60,7 @@ endmodule
 
 def comb_harness(interp):
     # cd_mul reads cd_acc_q, the register cd_acc loads every cycle: here cd_acc_q is cd_acc itself.
-    if "        cd_acc_q <= cd_acc;\n" not in interp:
+    if "    cd_acc_q <= cd_acc;\n" not in interp:
         sys.exit("check_cd_phase_range: pc9821_audio_interp no longer loads cd_acc_q <= cd_acc")
     text = span(interp, *INTERP_SPAN)
     reg = "reg  [16:0] cd_acc_q = 17'd0;"

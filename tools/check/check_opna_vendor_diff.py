@@ -31,12 +31,11 @@ from pathlib import Path
 
 LOCAL_FILES = frozenset({
     "jtopna.v",
-    "jt12/hdl/jt08.v",  # LOCAL CHANGE: prescaler (mask_div 0), rhythm gain, SSG law, flag-reset seam; LOCAL PATCH: cen_nx, rst_nx
-    "jt12/hdl/jt12_top.v",  # LOCAL CHANGE: rhythm gain, flag-reset seam (0x29 IRQ enables at the write too), ADPCM-B RAM ready, 0x27 enable and the IRQ line (XAUTO2 OPNIRQ); LOCAL PATCH: cen_nx, rst_nx
+    "jt12/hdl/jt08.v",  # LOCAL CHANGE: prescaler (mask_div 0), 20-bit junction, SSG law, flag-reset seam; LOCAL PATCH: cen_nx, rst_nx
+    "jt12/hdl/jt12_top.v",  # LOCAL CHANGE: 20-bit junction, flag-reset seam (0x29 IRQ enables at the write too), ADPCM-B RAM ready, 0x27 enable and the IRQ line (XAUTO2 OPNIRQ); LOCAL PATCH: cen_nx, rst_nx
     "jt12/hdl/jt08_acc.v",  # LOCAL CHANGE: 20-bit junction, ADPCM terms one cen after their slot (prescaler)
     "jt12/hdl/adpcm/jt08_adpcm_drvA.v",
     "jt12/hdl/adpcm/jt08_adpcm_acc.v",
-    "jt12/hdl/adpcm/jt08_adpcm_cnt.v",
     "jt12/hdl/jt12_timers.v",
     "jt12/hdl/jt12_mmr.v",  # LOCAL FIX: SSG strobe, ADPCM-B limit reset, CH3 F-number latch; LOCAL CHANGE: flag-reset seam, SCH, prescaler stop; LOCAL PATCH: cen_nx
     "jt12/hdl/jt12_div.v",  # LOCAL PATCH: rising-edge enables; LOCAL CHANGE: prescaler stop (select 1)

@@ -1,12 +1,12 @@
 `timescale 1ns / 1ps
 
 // ==== WHAT THIS PROVES ====
-// IRQ9 is WITHDRAWN when the 0x064E status read lowers the IDE line and IRQ1 likewise on the keyboard line's falling edge (the machine measured post-ack IRR bit clear on both, docs/probes/IRQWD.TXT), IRQ15 (the calendar) is withdrawn while masked when its line falls - at a tick's short low pulse, latched again at the pulse's end, and not at a 0x128 read (docs/probes/KIT2-XE10-AUDIT2.TXT CALIRR) - and delivers one INT 17h per tick with 0x128 never read (docs/probes/XE10T-XE10-AUDIT.TXT, the CAL and CASC rows); the unmask after a withdrawn poll delivers nothing and after a surviving one exactly one INT/INTA. FAIL-FIRST: the old pure edge latch delivered a phantom IRQ9 here. IRQ1 is ALSO withdrawn while UNMASKED when the 0x41 read lowers the line, so a byte the guest polled while the request was latched is not dispatched a second time (the guest would read the stale data register and queue a duplicate key); the positive control still delivers it once while the line is high at the acknowledge. IRQ11 (the 1 MB FDC, the real pc9821_fdc) is WITHDRAWN while masked when its line falls: the real Xe10's XE10T /FDC run (IR11 masked throughout; RECALIBRATE, SEEKs and SENSE INTERRUPT STATUS, READ ID, READ DATA, a final SENSE INTERRUPT STATUS drain) takes NO interrupt when the slave IMR is restored (docs/probes/XE10T-XE10-FDC.TXT `I FDC irq11_taken=0`), so a RECALIBRATE completion drained by SENSE INTERRUPT STATUS while masked delivers nothing at the unmask, while one left pending delivers exactly one INT 13h. FAIL-FIRST: the pure edge latch held the drained completion and delivered a phantom INT 13h (the core's own capture read irq11_taken=1). And the cascade follows the Xe10's XE10T /AUDIT CASC rows: the master's IR7 is withdrawn when the slave's request goes away (IRQ12 masked at the slave, or its line lowered with IRQ12 open, which withdraws the slave's own unmasked IRQ12 request too), and STI then delivers nothing; FAIL-FIRST, the master held IR7 and delivered a spurious interrupt. And the master's IR6 (INT2, the MPU-PC98's line) is withdrawn while masked when its line falls, as the Xe10 with an MPU-PC98 shows (docs/probes/MPUTEST-XE10.TXT `IRQ imr=757D before=1001 pend=9841 after=9801`: the masked IR6 set by the card's ACK clears when the ACK is read), so the unmask delivers nothing while an unread request delivers one INT 0Eh; FAIL-FIRST, the master held the latch and delivered it.
+// IRQ9 is WITHDRAWN when the 0x064E status read lowers the IDE line and IRQ1 likewise on the keyboard line's falling edge (the machine measured post-ack IRR bit clear on both, docs/probes/IRQWD.TXT), IRQ15 (the calendar) is withdrawn while masked when its line falls - at a tick's short low pulse, latched again at the pulse's end, and not at a 0x128 read (docs/probes/KIT2-XE10-AUDIT2.TXT CALIRR) nor at a rate-off write, which leaves the line high (docs/probes/KIT14-XE10-CALC.TXT, cfg=82 l0=1), so the unmask then delivers the request once - and delivers one INT 17h per tick with 0x128 never read (docs/probes/XE10T-XE10-AUDIT.TXT, the CAL and CASC rows); the unmask after a withdrawn poll delivers nothing and after a surviving one exactly one INT/INTA. FAIL-FIRST: the old pure edge latch delivered a phantom IRQ9 here. The same read withdraws an UNMASKED IRQ9 the CPU has not taken (IRQWD's IRQ9 row ran with the slave IMR at FD), so STI then delivers nothing; FAIL-FIRST, the slave held it. IRQ1 is ALSO withdrawn while UNMASKED when the 0x41 read lowers the line, so a byte the guest polled while the request was latched is not dispatched a second time (the guest would read the stale data register and queue a duplicate key); the positive control still delivers it once while the line is high at the acknowledge. IRQ11 (the 1 MB FDC, the real pc9821_fdc) is WITHDRAWN while masked when its line falls: the real Xe10's XE10T /FDC run (IR11 masked throughout; RECALIBRATE, SEEKs and SENSE INTERRUPT STATUS, READ ID, READ DATA, a final SENSE INTERRUPT STATUS drain) takes NO interrupt when the slave IMR is restored (docs/probes/XE10T-XE10-FDC.TXT `I FDC irq11_taken=0`), so a RECALIBRATE completion drained by SENSE INTERRUPT STATUS while masked delivers nothing at the unmask, while one left pending delivers exactly one INT 13h. FAIL-FIRST: the pure edge latch held the drained completion and delivered a phantom INT 13h (the core's own capture read irq11_taken=1). And the cascade follows the Xe10's XE10T /AUDIT CASC rows: the master's IR7 is withdrawn when the slave's request goes away (IRQ12 masked at the slave, or its line lowered with IRQ12 open, which withdraws the slave's own unmasked IRQ12 request too), and STI then delivers nothing; FAIL-FIRST, the master held IR7 and delivered a spurious interrupt. And the master's IR6 (INT2, the MPU-PC98's line) is withdrawn while masked when its line falls, as the Xe10 with an MPU-PC98 shows (docs/probes/MPUTEST-XE10.TXT `IRQ imr=757D before=1001 pend=9841 after=9801`: the masked IR6 set by the card's ACK clears when the ACK is read), so the unmask delivers nothing while an unread request delivers one INT 0Eh; FAIL-FIRST, the master held the latch and delivered it.
 
 module tb_pc9821_irq_withdraw;
 
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg rst_n = 0;
 
   reg io_wr = 0, io_rd = 0;
@@ -83,7 +83,8 @@ module tb_pc9821_irq_withdraw;
       .dbg_lba(ata_dbg_lba), .dbg_sec(ata_dbg_sec)
   );
 
-  pc9821_calendar #(.SYS_CLOCK_HZ(1600)) cal (
+  pc9821_calendar #(.SYS_CLOCK_HZ(1600))  // time-scaled instance
+      cal (
       .clk(clk), .rst_n(rst_n),
       .rtc_bcd(56'd0), .rtc_load(1'b0),
       .cmd_we(cmd_we), .cmd_din(cmd_din),
@@ -96,7 +97,7 @@ module tb_pc9821_irq_withdraw;
   wire       fdc_cs = (io_addr == 16'h0090) || (io_addr == 16'h0092) || (io_addr == 16'h0094);
   wire [2:0] fdc_a  = (io_addr == 16'h0090) ? 3'd0 : (io_addr == 16'h0092) ? 3'd1 : 3'd2;
   wire [7:0] fdc_dout;
-  pc9821_fdc fdc (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) fdc (
       .clk(clk), .reset(!rst_n),
       .cs(fdc_cs), .addr(fdc_a), .wr(io_wr), .rd(io_rd), .din(io_din), .dout(fdc_dout),
       .irq(fdc_irq), .res_done(), .win_2dd(1'b0), .strap_2hd(),
@@ -282,6 +283,23 @@ module tb_pc9821_irq_withdraw;
     eoi_both;
     read_port(16'h064E);
 
+    // IRQ9 open at the slave (IMR FD), the CPU not taking it: docs/probes/IRQWD.TXT `IRQ9 ... latch_irr=12 postack_irr=10`.
+    ack_enable = 0;
+    write_port(16'h000A, 8'hFD);
+    ata_raise_via_abort;
+    repeat (8) @(posedge clk);
+    if (!irqblk.slave.ir_latch[1]) fail("the open IRQ9 request did not latch (latch_irr 12)");
+    read_port(16'h064E);
+    repeat (8) @(posedge clk);
+    if (irqblk.slave.ir_latch[1]) fail("the slave held the unmasked IRQ9 request after the 0x064E read (the Xe10 postack_irr=10)");
+    if (dbg_irr[7]) fail("the master held IR7 after the 0x064E read withdrew IRQ9");
+    base_count = inta_count;
+    open_window;
+    ack_enable = 1;
+    repeat (200) @(posedge clk);
+    if (intr_seen || inta_count != base_count)
+      fail("an IRQ9 request withdrawn while unmasked delivered an interrupt");
+
     // docs/probes/XE10T-XE10-AUDIT.TXT CASC_CTL `s_irr=90 ... s_irr1=00`; docs/probes/KIT2-XE10-AUDIT2.TXT:27-41 `cfg=81 mode=R ... ones=97790`.
     write_port(16'h000A, 8'h82);
     write_tick(8'h83);
@@ -299,16 +317,18 @@ module tb_pc9821_irq_withdraw;
     repeat (4) @(posedge clk);
     if (!irqblk.slave.ir_latch[7])
       fail("the masked IRQ15 request was not latched again at the next pulse's end");
+    // docs/probes/KIT14-XE10-CALC.TXT:39 `X CALC C cfg=82 d=0 to=1 l0=1 nr=0 nf=0 e= w2f=0`
     write_tick(8'h82);
     repeat (4) @(posedge clk);
-    if (irqblk.slave.ir_latch[7])
-      fail("the masked IRQ15 request survived its line's fall at the rate-off write");
+    if (!cal_irq || !irqblk.slave.ir_latch[7])
+      fail("the rate-off write lowered the calendar line or withdrew the masked IRQ15 request");
     base_count = inta_count;
     open_window;
     write_port(16'h000A, 8'h02);
     repeat (200) @(posedge clk);
-    if (intr_seen || inta_count != base_count)
-      fail("a withdrawn IRQ15 request delivered at the unmask");
+    if (inta_count != base_count + 1)
+      fail("the IRQ15 request kept through the rate-off write did not deliver once at the unmask");
+    eoi_both;
     write_port(16'h000A, 8'h82);
 
     // docs/probes/XE10T-XE10-AUDIT.TXT `X AUDIT CAL cfg=81 mode=N n=16`, `cfg=83 mode=N n=8`.
@@ -500,7 +520,7 @@ module tb_pc9821_irq_withdraw;
   end
 
   initial begin
-    #20_000_000;
+    #40_000_000;
     $fatal(1, "TB_PC9821_IRQ_WITHDRAW: TIMEOUT");
   end
 

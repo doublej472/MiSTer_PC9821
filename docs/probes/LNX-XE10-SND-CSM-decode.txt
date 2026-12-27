@@ -1,0 +1,32 @@
+# snd86_audio.py docs/probes/LNX-XE10-SND-CSM.TXT wav sha256=02f5a78a19e9c08f... (not committed)
+ALIGN markers=12/12 drift_ppm=-210.5 first_s=4.0348 resid_ms_max=0.05 id_mismatch=none marker_dbfs=-31.89
+CSM CNT000_0 0188 ok n=3073 us=18463 ticks=5672 v=01 OVF1
+CSM CNT000_1 0188 ok n=3073 us=18464 ticks=5672 v=01 OVF1
+CSM CNT000_2 0188 ok n=3048 us=18421 ticks=5658 v=01 OVF1
+CSM CNT200_0 0188 ok n=1521 us=9187 ticks=2821 v=01 OVF1
+CSM CNT200_1 0188 ok n=1537 us=9261 ticks=2845 v=01 OVF1
+CSM CNT200_2 0188 ok n=1545 us=9214 ticks=2829 v=01 OVF1
+CSM TLF00 0188 ok n=3073 us=18460 ticks=5671 v=01 OVF1
+CSM TLF10 0188 ok n=3081 us=18454 ticks=5668 v=01 OVF1
+CSM TLF20 0188 ok n=3073 us=18465 ticks=5672 v=01 OVF1
+CSM CNT000_0 pulses=8 (die 9, core 8) onsets_ms_from_load=-2.4,16.1,34.5,53.0,71.5,89.9,108.4,126.9,145.3
+CSM CNT000_1 pulses=8 (die 9, core 8) onsets_ms_from_load=-2.4,16.1,34.6,53.0,71.5,90.0,108.4,126.9,145.3
+CSM CNT000_2 pulses=8 (die 9, core 8) onsets_ms_from_load=-2.3,16.1,34.6,53.0,71.5,90.0,108.4,126.9,145.4
+CSM CNT200_0 pulses=8 (die 9, core 8) onsets_ms_from_load=-2.4,6.9,16.1,25.3,34.6,43.8,53.0,62.2,71.5
+CSM CNT200_1 pulses=8 (die 9, core 8) onsets_ms_from_load=-2.4,6.9,16.1,25.3,34.5,43.8,53.0,62.2,71.5
+CSM CNT200_2 pulses=8 (die 9, core 8) onsets_ms_from_load=-2.3,6.9,16.1,25.3,34.6,43.8,53.0,62.3,71.5
+CSM REL_RUN tone_dbfs=-19.28 (a held key: the level of _RUN; released: the floor)
+CSM REL_STOP tone_dbfs=-97.60 (a held key: the level of _RUN; released: the floor)
+CSM REL_NORM tone_dbfs=-95.56 (a held key: the level of _RUN; released: the floor)
+CSM REL00_RUN tone_dbfs=-19.28 (a held key: the level of _RUN; released: the floor)
+CSM REL00_STOP tone_dbfs=-95.01 (a held key: the level of _RUN; released: the floor)
+CSM REL00_NORM tone_dbfs=-95.92 (a held key: the level of _RUN; released: the floor)
+CSM RELF0_RUN tone_dbfs=-55.43 (a held key: the level of _RUN; released: the floor)
+CSM RELF0_STOP tone_dbfs=-103.36 (a held key: the level of _RUN; released: the floor)
+CSM RELF0_NORM tone_dbfs=-95.56 (a held key: the level of _RUN; released: the floor)
+CSM TLF00_CSM pulses=2 peaks_dbfs=-19.33,-58.80
+CSM TLF00_KEY pulses=2 peaks_dbfs=-19.23,-59.20
+CSM TLF10_CSM pulses=7 peaks_dbfs=-31.40,-69.60,-71.39,-71.37,-70.82,-70.01,-71.35
+CSM TLF10_KEY pulses=5 peaks_dbfs=-31.25,-71.18,-71.11,-68.78,-71.24
+CSM TLF20_CSM pulses=50 peaks_dbfs=-77.47,-77.98,-81.64,-77.45,-78.02,-43.48,-83.35,-83.33,-83.36,-75.35,-83.27,-83.41,-83.41,-83.41,-82.29,-75.67,-83.42,-83.42,-78.40,-77.66,-77.89,-83.40,-83.38,-78.02,-77.65,-76.71,-76.57,-80.06,-78.19,-76.51,-83.39,-80.43,-81.86,-77.20,-80.44,-83.38,-78.34,-83.47,-83.41,-80.85,-75.89,-83.48,-83.43,-78.18,-83.23,-81.44,-83.43,-81.63,-83.39,-77.62
+CSM TLF20_KEY pulses=37 peaks_dbfs=-76.70,-83.20,-82.34,-78.73,-81.96,-78.33,-82.88,-83.16,-82.73,-83.21,-83.21,-78.29,-83.26,-83.16,-78.37,-83.25,-83.25,-82.41,-76.81,-74.73,-77.09,-82.99,-83.27,-83.23,-83.24,-76.86,-78.14,-83.05,-80.55,-83.26,-83.26,-83.09,-78.99,-83.22,-81.64,-83.00,-83.03

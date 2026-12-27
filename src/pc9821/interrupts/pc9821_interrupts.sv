@@ -3,7 +3,7 @@
 `default_nettype none
 
 module pc9821_interrupts #(
-    parameter integer SYS_CLOCK_HZ = 50_000_000
+    parameter integer SYS_CLOCK_HZ = 0
 ) (
     input wire clk,
     input wire reset_n,
@@ -30,7 +30,7 @@ module pc9821_interrupts #(
     output wire [31:0] cpu_inta_din,
     output wire        cpu_inta_ready,
     output wire        pit_out0,
-    // Channel 1 is the beeper tone (ITF BANK4@0x4B2B; QEMU hw/i386/pc98.c; NP2kai sound/beepc.c): docs/dev/interrupts.md.
+    // The beeper (docs/dev/interrupts.md).
     output wire        pit_out1,
     output wire        pit_out2,
 
@@ -41,7 +41,7 @@ module pc9821_interrupts #(
     output wire [7:0] dbg_s_isr
 );
 
-  // PIT also at 0x3FD9..0x3FDF: QEMU i8254-pc98.c:472, NP2kai pit.c:539-545 (docs/dev/interrupts.md).
+  // Also at 0x3FD9-0x3FDF (docs/dev/interrupts.md).
   wire [1:0] pit_addr = io_addr[2:1];
 
   wire [7:0] master_dout, slave_dout, pit_dout;
@@ -52,7 +52,7 @@ module pc9821_interrupts #(
   wire master_acked_valid, slave_acked_valid;
   wire [7:0] slave_dbg_imr, slave_dbg_irr, slave_dbg_isr;
   wire pic_ack;
-  wire master_hi7, slave_hi7;
+  wire master_hi7, slave_hi7, slave_any;
   wire cascade_ack = pic_ack && master_hi7;
   wire [7:0] selected_vector = (master_acked_valid && (master_acked_irq == 3'd7)) ? slave_vec :
                                                                   master_vec;
@@ -61,28 +61,29 @@ module pc9821_interrupts #(
                    slave_cs  ? slave_dout  :
                    pit_cs    ? pit_dout    : 8'hFF;
 
-  // Withdraw lines and their probes: docs/dev/interrupts.md.
-  pc9821_pic #(.BASE_VEC(8'h08), .CASCADE_IRQ(7), .WD_MASK(8'hC3),
-               .WD_UNMASKED(8'hC3), .WD_FILTER(8'h42)) master (
-      .clk(clk), .rst_n(reset_n), .cs(master_cs), .wr(io_wr), .rd(io_rd),
-      .a0(io_addr[1]), .din(io_din), .dout(master_dout),
-      .ir_in({slave_int, master_aux_irq, vsync_irq, keyboard_irq, pit_out0}),
-      .int_out(master_int), .int_vec(master_vec), .int_irq(master_irq), .int_hi7(master_hi7),
-      .int_acked_irq(master_acked_irq), .int_acked_valid(master_acked_valid),
-      .inta(pic_ack),
-      .dbg_imr(dbg_imr), .dbg_irr(dbg_irr), .dbg_isr(dbg_isr)
-  );
+  // docs/dev/interrupts.md has the withdraw lines and their probes.
+  /* verilator lint_off PINCONNECTEMPTY */  // only the slave's int_any is read
+  pc9821_pic #(.BASE_VEC(8'h08), .CASCADE_IRQ(7), .WD_MASK(8'hC7),
+               .WD_UNMASKED(8'hC7), .WD_FILTER(8'h42)) master (
+                   .clk(clk), .rst_n(reset_n), .cs(master_cs), .wr(io_wr), .rd(io_rd),
+                   .a0(io_addr[1]), .din(io_din), .dout(master_dout),
+                   .ir_in({slave_int, master_aux_irq, vsync_irq, keyboard_irq, pit_out0}),
+                   .int_out(master_int), .int_vec(master_vec), .int_irq(master_irq), .int_hi7(master_hi7), .int_any(), .late7_ok(slave_any),
+                   .int_acked_irq(master_acked_irq), .int_acked_valid(master_acked_valid),
+                   .inta(pic_ack),
+                   .dbg_imr(dbg_imr), .dbg_irr(dbg_irr), .dbg_isr(dbg_isr)
+               );
+  /* verilator lint_on PINCONNECTEMPTY */
 
-  // Withdraw lines and their probes: docs/dev/interrupts.md.
-  pc9821_pic #(.BASE_VEC(8'h10), .WD_MASK(8'h9A), .WD_UNMASKED(8'h10),
+  pc9821_pic #(.BASE_VEC(8'h10), .WD_MASK(8'h9A), .WD_UNMASKED(8'h12),
                .WD_FILTER(8'h10)) slave (
-      .clk(clk), .rst_n(reset_n), .cs(slave_cs), .wr(io_wr), .rd(io_rd),
-      .a0(io_addr[1]), .din(io_din), .dout(slave_dout), .ir_in(slave_irq),
-      .int_out(slave_int), .int_vec(slave_vec), .int_irq(slave_irq_num), .int_hi7(slave_hi7),
-      .int_acked_irq(slave_acked_irq), .int_acked_valid(slave_acked_valid),
-      .inta(cascade_ack),
-      .dbg_imr(slave_dbg_imr), .dbg_irr(slave_dbg_irr), .dbg_isr(slave_dbg_isr)
-  );
+                   .clk(clk), .rst_n(reset_n), .cs(slave_cs), .wr(io_wr), .rd(io_rd),
+                   .a0(io_addr[1]), .din(io_din), .dout(slave_dout), .ir_in(slave_irq),
+                   .int_out(slave_int), .int_vec(slave_vec), .int_irq(slave_irq_num), .int_hi7(slave_hi7), .int_any(slave_any), .late7_ok(1'b1),
+                   .int_acked_irq(slave_acked_irq), .int_acked_valid(slave_acked_valid),
+                   .inta(cascade_ack),
+                   .dbg_imr(slave_dbg_imr), .dbg_irr(slave_dbg_irr), .dbg_isr(slave_dbg_isr)
+               );
 
   pc9821_pit #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ)) pit (
       .clk(clk), .rst_n(reset_n), .cs(pit_cs), .addr(pit_addr),

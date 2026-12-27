@@ -72,7 +72,7 @@ module tb_pc9821_dma_rom_store;
       tram_dout <= tram_din;
     end else tram_dout <= tram[tram_addr];
   end
-  wire [4:0] cg_win_byte_sel;
+  wire [5:0] cg_win_byte_sel;
   wire cg_win_rd;
   reg [7:0] cg_win_dout = 0;
   wire [7:0] cg_win_din;
@@ -137,6 +137,7 @@ module tb_pc9821_dma_rom_store;
   wire dbg_access_page, dbg_scan_page_q;
   wire cg_win_byte_hold = 1'b0;
   wire gfx_odd_line = 1'b0;
+  wire gfx_line_double = 1'b0;
   reg         dsel = 1'b0, dwr = 1'b0;
   reg   [4:0] didx = 5'd0;
   reg   [7:0] ddin = 8'd0;

@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_PCM86_OVERFLOW_ALIGN: bytes written to the 86-PCM FIFO past full overwrite the OLDEST unplayed bytes of its 32 KiB ring and play FIRST, and again LAST once the ring wraps, as on the real PC-9821Xe10's line out (docs/probes/XAUTO2-XE10-PCMAUD-ring.txt: RING32K fits d = 2, 4, 8, 64 and 1024 at the d = 0 floor, both reps, every other model's head residual 20x or more above it): in 16-bit stereo (0xA46A = B0, 4134 Hz in the capture) 32768 bytes S then d bytes M play as M[0:d] + S[d:] + M[0:d], whole frames only: for d = 64 the 8208 frames are the 16 marker frames, frames 16..8191 of S and the 16 marker frames again, every left word from a frame's first two bytes and every right word from its last two; for d = 2 the first frame is the new left word with S's own right word and the next 8191 are S's frames 1..8191 (the 2 bytes left over never make a frame). FAIL-FIRST: NP2kai's 4-byte slip at full (cbus/pcm86io.c pcm86_oa46c) plays S[4 ceil(d/4):] + M (CORE-SLIP4) and fails both rows. Odd d is a known gap: the capture's RING32K-PAIR fit (d = 1, 3, 5) shows a trailing odd byte counted but not stored, which the core does not model.
+// TB_PC9821_PCM86_OVERFLOW_ALIGN: bytes written to the 86-PCM FIFO past full overwrite the OLDEST unplayed bytes of its 32 KiB ring and play FIRST, and again LAST once the ring wraps, as on the real PC-9821Xe10's line out (docs/probes/XAUTO2-XE10-PCMAUD-ring.txt: RING32K fits d = 2, 4, 8, 64 and 1024 at the d = 0 floor, both reps, every other model's head residual 20x or more above it): in 16-bit stereo (0xA46A = B0, 4134 Hz in the capture) 32768 bytes S then d bytes M play as M[0:d] + S[d:] + M[0:d], whole frames only: for d = 64 the 8208 frames are the 16 marker frames, frames 16..8191 of S and the 16 marker frames again, every left word from a frame's first two bytes and every right word from its last two; for d = 2 the first frame is the new left word with S's own right word, the next 8191 are S's frames 1..8191, and the 2 bytes left over play as one more frame completed by the ring's stale bytes (the capture's RING32K+X fit). In 16-bit stereo 0xA466 counts words: a lone byte past full keeps bit 7 and leaves bit 5 clear, the next sets bit 5 (LNX-XE10-SND-PCMODD FULLD), and 5, 7, 9 and 11 bytes all drain to empty (ODD_B0). FAIL-FIRST: NP2kai's 4-byte slip at full (cbus/pcm86io.c pcm86_oa46c) plays S[4 ceil(d/4):] + M (CORE-SLIP4) and fails both rows. Odd d is a known gap: the capture's RING32K-PAIR fit (d = 1, 3, 5) shows a trailing odd byte counted but not stored, which the core does not model.
 
 module tb_pc9821_pcm86_overflow_align;
 
@@ -83,7 +83,8 @@ module tb_pc9821_pcm86_overflow_align;
   localparam [15:0] P_DAC  = 16'h0A46A;
   localparam [15:0] P_DATA = 16'h0A46C;
 
-  integer n, f, nfr;
+  integer n, f, nfr, k;
+  reg [7:0] st8;
 
   task automatic wr_data(input [7:0] data);
     begin
@@ -182,12 +183,49 @@ module tb_pc9821_pcm86_overflow_align;
     fill_s();
     wr_data(8'hC0); wr_data(8'h00);
     play_all();
-    if (got_n != 8192) begin
-      $display("d=2: %0d frames played, the Xe10 plays 8192", got_n);
-      fail("OVERFLOW_ALIGN d=2: the frame count is not 8192");
+    if (got_n != 8193) begin
+      $display("d=2: %0d frames played, the Xe10 plays 8193", got_n);
+      fail("OVERFLOW_ALIGN d=2: the frame count is not 8192 + the leftover word's frame");
     end
     expect_frame(0, 16'hC000, 16'h4000);
     for (n = 1; n < 8192; n = n + 1) expect_frame(n, 16'h2000 | 16'(n), 16'h4000 | 16'(n));
+    // RING32K+X: ring positions 0..3, the new word and S's frame-0 right word.
+    expect_frame(8192, 16'hC000, 16'h4000);
+
+    // 0xA466 in 16-bit stereo counts words (docs/probes/LNX-XE10-SND-PCMODD-decode.txt FULLD_Dd `status`: the
+    // fill's, a read, the past-full write's, a read): d = 1 reads 81 or 80 (full, no bit 5), d = 2 reads 21 or 20.
+    wr(P_FIFO, 8'h00); wr(P_FIFO, 8'h08); wr(P_FIFO, 8'h00);
+    wr(P_DAC, 8'hB0);
+    fill_s();
+    wr_data(8'h40);
+    rd(16'h0A466, st8);
+    if (st8[7:5] !== 3'b100) begin
+      $display("FULLD d=1: 0xA466 = %02x, the Xe10 reads 80 or 81", st8);
+      fail("FULLD d=1: a lone byte past full changed bits 7:5");
+    end
+    wr_data(8'h40);
+    rd(16'h0A466, st8);
+    if (st8[7:5] !== 3'b001) begin
+      $display("FULLD d=2: 0xA466 = %02x, the Xe10 reads 20 or 21", st8);
+      fail("FULLD d=2: the second byte past full did not set bit 5 and clear bit 7");
+    end
+
+    // A partial frame drains (docs/probes/LNX-XE10-SND-PCMODD.TXT ODD_B0_K7, K11: 7 and 11 bytes in B0 reach
+    // empty, `wait A466 ok v=40`; K5, K9 likewise).
+    for (k = 5; k <= 11; k = k + 2) begin
+      wr(P_FIFO, 8'h00); wr(P_FIFO, 8'h08); wr(P_FIFO, 8'h00);
+      wr(P_DAC, 8'hB0);
+      for (n = 0; n < k; n = n + 1) wr_data(8'hC0);
+      wr(P_FIFO, 8'h80);
+      st8 = 8'h00;
+      n = 0;
+      while (!st8[6] && n < 2000) begin rd(16'h0A466, st8); n = n + 1; end
+      wr(P_FIFO, 8'h00);
+      if (st8[7:5] !== 3'b010) begin
+        $display("ODD_B0_K%0d: 0xA466 = %02x after %0d reads, the Xe10 reaches empty (40)", k, st8, n);
+        fail("ODD_B0: a partial 16-bit stereo frame never drained");
+      end
+    end
 
     // ==== VERDICT ====
     if (errors == 0) begin

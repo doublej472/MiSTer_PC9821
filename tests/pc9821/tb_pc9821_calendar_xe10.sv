@@ -1,9 +1,10 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_CALENDAR_XE10: the calendar's interval interrupt (0x128, IRQ15) answers the real Xe10's XE10T /AUDIT CAL rows through the real pc9821_calendar: with bit 7 set it raises ONE request per tick whether or not the handler reads 0x128 (0x81 = 32 Hz, 0x80 = 64 Hz, 0x83 = 16 Hz: 16, 32 and 8 rising edges in half a second, read or not), 0x82 stops the tick, bit 7 clear (0x00, 0x01) raises nothing while the tick still runs, and the read-back is the written enable and rate with bit 4 the tick flag a read clears (0x91/0x90/0x93 after unread ticks, 0x81/0x80/0x83 after each tick was read, 0x82 stopped, 0x10/0x11 with the interrupt disabled). And the line's shape answers kit 2's /AUDIT2 CALIRR rows (docs/probes/KIT2-XE10-AUDIT2.TXT:27-41) on a 1 MHz instance: after 0x128 <- 81, 80 or 83 and a 0x128 read the line is already high (`first=1`), and over 100 ms it stays high but for one low pulse of at most 7 us per tick (the machine's 1-2 ARTIC ticks), with as many rises as falls, whether nothing reads 0x128 (N) or a read follows every rise (R): the read leaves the line high.
+// TB_PC9821_CALENDAR_XE10: the calendar's interval interrupt (0x128, IRQ15) answers the real Xe10's XE10T /AUDIT CAL rows through the real pc9821_calendar: with bit 7 set it raises ONE request per tick whether or not the handler reads 0x128 (0x81 = 32 Hz, 0x80 = 64 Hz, 0x83 = 16 Hz: 16, 32 and 8 rising edges in half a second, read or not), 0x82 stops the tick, bit 7 clear (0x00, 0x01) raises nothing while the tick still runs, and the read-back is the written enable and rate with bit 4 the tick flag a read clears (0x91/0x90/0x93 after unread ticks, 0x81/0x80/0x83 after each tick was read, 0x82 stopped, 0x10/0x11 with the interrupt disabled). And the line's shape answers kit 2's /AUDIT2 CALIRR rows (docs/probes/KIT2-XE10-AUDIT2.TXT:27-41) on a 1 MHz instance: after 0x128 <- 81, 80 or 83 and a 0x128 read the line is already high (`first=1`), and over 100 ms it stays high but for one low pulse of at most 7 us per tick (the machine's 1-2 ARTIC ticks), with as many rises as falls, whether nothing reads 0x128 (N) or a read follows every rise (R): the read leaves the line high. And kit 13's /AUDIT2 CALW rows (docs/probes/KIT13-XE10-AUDIT2.TXT:31-49, every pulse two samples at 944.7 ns) pin the pulse at 1748-2031 ns on a 6.4 MHz instance (FAIL-FIRST: the 5 us pulse).
 // Expected values: docs/probes/XE10T-XE10-AUDIT.TXT, the `X AUDIT CAL cfg=.. mode=R|N n=.. win=153600 v=..` rows,
-// and the CALIRR rows of docs/probes/KIT2-XE10-AUDIT2.TXT (edges in ARTIC ticks, 3.26 us each).
+// the CALIRR rows of docs/probes/KIT2-XE10-AUDIT2.TXT (edges in ARTIC ticks, 3.26 us each) and the CALW rows of
+// docs/probes/KIT13-XE10-AUDIT2.TXT (the low pulse, 1748-2031 ns).
 
 `default_nettype none
 
@@ -20,7 +21,7 @@ module tb_pc9821_calendar_xe10;
   // ==== DUT ====
   localparam integer HZ  = 1600;
   localparam integer WIN = HZ / 2;
-  pc9821_calendar #(.SYS_CLOCK_HZ(HZ)) dut (
+  pc9821_calendar #(.SYS_CLOCK_HZ(HZ)) /* time-scaled instance */ dut (
       .clk(clk), .rst_n(rst_n),
       .rtc_bcd(56'd0), .rtc_load(1'b0),
       .cmd_we(cmd_we), .cmd_din(cmd_din),
@@ -33,13 +34,27 @@ module tb_pc9821_calendar_xe10;
   reg  [7:0] t2_din = 0;
   wire [7:0] t2_mode_dout, t2_dout;
   wire       t2_cdat, irq2;
-  pc9821_calendar #(.SYS_CLOCK_HZ(HZ2)) dut2 (
+  pc9821_calendar #(.SYS_CLOCK_HZ(HZ2)) /* time-scaled instance */ dut2 (
       .clk(clk), .rst_n(rst_n),
       .rtc_bcd(56'd0), .rtc_load(1'b0),
       .cmd_we(1'b0), .cmd_din(8'h00),
       .mode_we(1'b0), .mode_din(8'h00), .mode_dout(t2_mode_dout),
       .tick_we(t2_we), .tick_rd(t2_rd), .tick_din(t2_din), .tick_dout(t2_dout),
       .cdat(t2_cdat), .irq(irq2));
+
+  // CALW width instance: one cycle is 156.25 ns.
+  localparam integer HZ3 = 6_400_000;
+  reg        t3_we = 0;
+  reg  [7:0] t3_din = 0;
+  wire [7:0] t3_mode_dout, t3_dout;
+  wire       t3_cdat, irq3;
+  pc9821_calendar #(.SYS_CLOCK_HZ(HZ3)) /* time-scaled instance */ dut3 (
+      .clk(clk), .rst_n(rst_n),
+      .rtc_bcd(56'd0), .rtc_load(1'b0),
+      .cmd_we(1'b0), .cmd_din(8'h00),
+      .mode_we(1'b0), .mode_din(8'h00), .mode_dout(t3_mode_dout),
+      .tick_we(t3_we), .tick_rd(1'b0), .tick_din(t3_din), .tick_dout(t3_dout),
+      .cdat(t3_cdat), .irq(irq3));
 
   integer errors = 0;
 
@@ -185,6 +200,24 @@ module tb_pc9821_calendar_xe10;
     calirr_row(8'h80, 1'b1, 6);
     calirr_row(8'h83, 1'b0, 2);
     calirr_row(8'h83, 1'b1, 2);
+
+    // ---- CALW (kit 13): each low pulse is two samples at 944.7 ns, 18 of 18
+    // (docs/probes/KIT13-XE10-AUDIT2.TXT:31,37,43,49 `min=2 max=2`): 1748-2031 ns (docs/dev/calendar.md).
+    begin : calw
+      integer p, n, ns;
+      @(negedge clk); t3_din = 8'h80; t3_we = 1;
+      @(negedge clk); t3_we = 0;
+      while (!irq3) @(posedge clk);
+      for (p = 0; p < 3; p = p + 1) begin
+        while (irq3) @(posedge clk);
+        n = 0;
+        while (!irq3) begin @(posedge clk); n = n + 1; end
+        ns = (n * 10_000) / (HZ3 / 100_000);
+        $display("  CALW pulse %0d: %0d cycles low, %0d ns (Xe10 1748-2031 ns)", p, n, ns);
+        if (ns < 1748 || ns > 2031)
+          fail($sformatf("CALW: a low pulse of %0d ns, the Xe10's is two 944.7 ns samples (1748-2031 ns)", ns));
+      end
+    end
 
     // ==== VERDICT ====
     if (errors == 0) begin

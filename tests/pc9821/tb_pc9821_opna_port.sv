@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The PC-9801-86 board's DATA SHADOW through the real I/O bus: after a write to the low select port 0x188 alone, a read of the data port 0x18A answers the byte that write carried, and the extended data port 0x18E answers that shadow for every extended register except 0x08 and 0x0F, which are the only two NP2kai reads from the chip - and 0x0F IS answered from the chip (NP2kai s.reg[0x10F], 0x00 after reset), not the shadow; the 0x08 side (adpcm_readsample) is not asserted. Both expectations come from the board model itself (NP2kai cbus/board86.c opna_o188 assigns s.addrl AND s.data; opna_i18a returns s.data above 0x0F and below 0xFF; opna_o18e reads the chip only for addrh 0x08 and 0x0F), not from this RTL. It does NOT assert the 3ch/6ch stereo switch, which needs a vendored file, and it does not assert the chip's own register contents. It also pins the S1 same-cycle case: a queued write's drain fire meeting a host status read's S_BYTE must never corrupt the read - the fire holds the chip port to the host and retries - across a swept-phase stream of 0x188 reads whose bytes must all show the flags 0x00, never the data-port case.
+// The PC-9801-86 board's DATA SHADOW through the real I/O bus: after a write to the low select port 0x188 alone, a read of the data port 0x18A answers the byte that write carried, and the extended data port 0x18E answers that shadow for every extended register except 0x08 and 0x0F, which are the only two NP2kai reads from the chip - and 0x0F IS answered from the chip (NP2kai s.reg[0x10F], 0x00 after reset), not the shadow; the 0x08 side (adpcm_readsample) is not asserted. Both expectations come from the board model itself (NP2kai cbus/board86.c opna_o188 assigns s.addrl AND s.data; opna_i18a returns s.data above 0x0F and below 0xFF; opna_o18e reads the chip only for addrh 0x08 and 0x0F), not from this RTL. It does NOT assert the 3ch/6ch stereo switch, which needs a vendored file, and it does not assert the chip's own register contents. It also pins the S1 same-cycle case: a queued write's drain fire meeting a host status read's S_BYTE must never corrupt the read - the fire holds the chip port to the host and retries - across a swept-phase stream of 0x188 reads whose bytes must all show the flags 0x00, never the data-port case. The Xe10's own read-back after a select and a data write with no new select is pinned too (docs/probes/LNX-XE10-YM18AE.TXT): 0x18A answers the byte written twice for select 0x30, and FF for 0x22 and 0xB4 with 0xA460 bit 0 clear; with it set both data ports answer the byte last written on either bank.
 //
 // WHY THIS IS THE PORT MODEL AND NOT THE CHIP: a guest reaches the OPNA only
 // through the board's four ports. A shadow that answers the wrong byte is
@@ -74,10 +74,9 @@ module tb_pc9821_opna_port;
   wire        fdc_irq10;
 
   reg device_rd_hold = 1'b0;
-  reg [3:0]  bios_set = 4'd0;
   // The OSD GDC Clock field (port 0x31 bit 7: 0 = the measured 2.5 MHz strap, 1 = 5 MHz).
   // Static here: this bench is not about the strap and an UNDRIVEN input is 0, which is
-  // the machine's own state - tb_pc9821_bios_select and tb_pc9821_userdisk own the field.
+  // the machine's own state - tb_pc9821_dip_straps and tb_pc9821_userdisk own the field.
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;        // port 0x31 bit 4 at the measured machine's memory-switch init (0xF3)
   reg  text_lines_20 = 1'b0;   // port 0x31 bit 3 at the measured 25 lines (0xF3)
@@ -94,6 +93,11 @@ module tb_pc9821_opna_port;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -121,7 +125,7 @@ module tb_pc9821_opna_port;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(100_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   wire [7:0] opna_io_dout;
@@ -251,6 +255,28 @@ module tb_pc9821_opna_port;
     if (got !== 8'h5A)
       fail("an SSG register below 0x10 must keep its own shadow byte across a select change");
 
+    // A data read after select and data with no new select, extension closed (docs/probes/LNX-XE10-YM18AE.TXT
+    // E0B30_DAT, E0B22_DAT, E0BB4_DAT): 0x30 reads the byte written twice, 0x22 and 0xB4 read FF.
+    begin : ym18a_closed
+      reg [7:0] sel_v [0:2], dat_v [0:2], want_v [0:2];
+      integer k, n;
+      sel_v[0] = 8'h30; dat_v[0] = 8'h5A; want_v[0] = 8'h5A;
+      sel_v[1] = 8'h22; dat_v[1] = 8'h00; want_v[1] = 8'hFF;
+      sel_v[2] = 8'hB4; dat_v[2] = 8'hC0; want_v[2] = 8'hFF;
+      for (k = 0; k < 3; k = k + 1) begin
+        write_byte(16'h0188, sel_v[k]);
+        write_byte(16'h018A, dat_v[k]);
+        for (n = 0; n < 2; n = n + 1) begin
+          read_raw(16'h018A, got);
+          if (got !== want_v[k])
+            fail($sformatf("closed: select %02h, data %02h: 0x18A read %0d gave %02h, the Xe10 %02h (LNX-XE10-YM18AE.TXT)",
+                           sel_v[k], dat_v[k], n, got, want_v[k]));
+        end
+      end
+      write_byte(16'h0188, 8'h30);
+      write_byte(16'h018A, 8'h00);
+    end
+
     read_raw (16'h018C, got);
     if (got !== 8'hFF)
       fail("0x18C must read 0xFF before the extension is enabled (NP2kai opna_i18c)");
@@ -283,6 +309,46 @@ module tb_pc9821_opna_port;
     read_raw (16'h018E, got);
     if (got !== 8'h00)
       fail($sformatf("extended register 0x0F must be read from the chip (NP2kai opna_i18e -> s.reg[0x10F] = 00 after reset), got %02h", got));
+
+    // Extension open (docs/probes/LNX-XE10-YM18AE.TXT E1*_DAT and E1*_XRD): the data port reads the byte written
+    // on either bank, twice, and the other bank's data port reads it too.
+    begin : ym18a_open
+      reg [7:0] sel_v [0:2], dat_v [0:2];
+      reg [15:0] sp;
+      integer k, b, n;
+      sel_v[0] = 8'h30; dat_v[0] = 8'h5A;
+      sel_v[1] = 8'h22; dat_v[1] = 8'h00;
+      sel_v[2] = 8'hB4; dat_v[2] = 8'hC0;
+      // Neither bank's select at 0x08 or 0x0F, which 0x18E reads from the chip.
+      write_byte(16'h018C, 8'h30);
+      for (b = 0; b < 2; b = b + 1)
+        for (k = 0; k < 3; k = k + 1) begin
+          sp = b ? 16'h018C : 16'h0188;
+          write_byte(sp, sel_v[k]);
+          write_byte(sp + 16'd2, dat_v[k]);
+          for (n = 0; n < 2; n = n + 1) begin
+            read_raw(sp + 16'd2, got);
+            if (got !== dat_v[k])
+              fail($sformatf("open: %03h select %02h, data %02h: read %0d gave %02h (LNX-XE10-YM18AE.TXT)",
+                             sp, sel_v[k], dat_v[k], n, got));
+          end
+          write_byte(sp, sel_v[k]);
+          write_byte(sp + 16'd2, dat_v[k]);
+          read_raw(b ? 16'h018A : 16'h018E, got);
+          if (got !== dat_v[k])
+            fail($sformatf("open: %03h select %02h, data %02h: the other bank's data port gave %02h (LNX-XE10-YM18AE.TXT XRD)",
+                           sp, sel_v[k], dat_v[k], got));
+        end
+      write_byte(16'h0188, 8'h30);
+      write_byte(16'h018A, 8'h00);
+      write_byte(16'h018C, 8'h30);
+      write_byte(16'h018E, 8'h00);
+      read_raw(16'h018E, got);
+      n = 0;
+      while (((sound.wrq_cnt !== 0) || (sound.dr_state !== 2'd0)) && (n < 200000)) begin
+        @(negedge clk); n = n + 1;
+      end
+    end
 
     write_byte(16'h018C, 8'h20);
     write_byte(16'h018E, 8'h5A);

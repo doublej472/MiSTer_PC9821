@@ -9,7 +9,7 @@
 // ==== DUT ====
 module tb_pc9821_fdc_motor_ready;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg cs = 0, wr = 0, rd = 0;
   reg [2:0] addr = 0;
@@ -20,7 +20,7 @@ module tb_pc9821_fdc_motor_ready;
   reg  [1:0] chg = 2'b00;
   reg        tick = 1'b0;
 
-  pc9821_fdc dut (
+  pc9821_fdc #(.SYS_CLOCK_HZ(50_000_000)) dut (
       .clk(clk), .reset(reset), .cs(cs), .addr(addr),
       .win_2dd(1'b0), .strap_2hd(),
       .wr(wr), .rd(rd), .din(din), .dout(dout), .irq(irq),
@@ -39,7 +39,7 @@ module tb_pc9821_fdc_motor_ready;
   integer i, n, t;
 
   initial begin
-    #20_000_000;
+    #40_000_000;
     $fatal(1, "TB_PC9821_FDC_MOTOR_READY: watchdog timeout (no verdict reached)");
   end
 

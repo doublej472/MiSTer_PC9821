@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The graphics GDC's figure engine against a reference model transcribed into this bench (MAME upd7220.cpp's draw_line/draw_rectangle/draw_char/next_pixel - the step rules the Xe10 capture confirms row for row in tb_pc9821_gdc2_figure_xe10 - NP2kai's gdcsub_vectp single dot and gdcpset pattern rotation, and for the arc NP2kai gdcsub_vectc's circle evaluated exactly, s = round(r - sqrt(r^2 - i^2)) per step with r = D + 1, the datasheet's D = r - 1): arcs in all eight octants at radii 1..100 with and without a DM start and a rotating pattern; random lines in all eight octants (datasheet D/D1/D2), rectangles in all eight directions, characters with random PRAM rows, widths, zoom 1..4 and the slant, and single dots, under all four ROPs on random old GVRAM, compared word for word over all four planes of page 0 with the cursor and mask; a figure walking past the end of a plane carries into the next plane's words (and from 0xFFFF to 0x0000); the GRCG routes paint each dot as NP2kai's withtdw (the tile word to every plane) and withrmw (the tile bit at the dot) do; FIGD clears the FIGS block back to NP2kai's gdc_vectreset defaults, so a WRITE after it paints one unit; GCHRD without GC draws its FIGS figure with RA15 doubled as the pattern (NP2kai textdraw); CSRW's dAD reloads the mask after a MASK (the Xe10's MASK_THEN_CURS rows). The 16-entry command FIFO keeps order: a second figure's program written while the first draws (status bit 2 FIFO-empty clear, bit 1 FULL at 16 queued bytes, bit 3 DRAWING set) lands after it exactly as the model applies the two in turn. Every figure step takes 14 dot clocks, measured in pixel_ce enables at two different pixel_ce/clk_sys ratios with the same count, which is faster than both the Xe10's 2.5 MHz rate (GDCTIME: 3444 milli-ticks of the 2.4576 MHz PIT per dot, 29.5 dot clocks) and NP2kai's calc_gdcslavewait charge (0.72 us, 15.2 dot clocks).
+// The graphics GDC's figure engine against a reference model transcribed into this bench (MAME upd7220.cpp's draw_line/draw_rectangle/draw_char/next_pixel - the step rules the Xe10 capture confirms row for row in tb_pc9821_gdc2_figure_xe10 - NP2kai's gdcsub_vectp single dot and gdcpset pattern rotation, and for the arc NP2kai gdcsub_vectc's circle evaluated exactly, s = round(r - sqrt(r^2 - i^2)) per step with r = D + 1, the datasheet's D = r - 1): arcs in all eight octants at radii 1..100 with and without a DM start and a rotating pattern, and with NP2kai's INT 18h circle parameters (bios18.c: D2 = D >> 1, D1 = 3FFF), which draw the same circle (FAIL-FIRST: the core took the D2 sent and ran flat, then at 45 degrees); random lines in all eight octants (datasheet D/D1/D2), rectangles in all eight directions, characters with random PRAM rows, widths, zoom 1..4 and the slant, and single dots, under all four ROPs on random old GVRAM, compared word for word over all four planes of page 0 with the cursor and mask; a figure walking past the end of a plane carries into the next plane's words (and from 0xFFFF to 0x0000); the GRCG routes paint each dot as NP2kai's withtdw (the tile word to every plane) and withrmw (the tile bit at the dot) do, except that a CLEAR figure under RMW paints nothing, as the Xe10 leaves it (docs/probes/KIT14-XE10-GGRCG.TXT L_C0_CLR; FAIL-FIRST: the core painted the tile under every ROP); FIGD clears the FIGS block back to NP2kai's gdc_vectreset defaults, so a WRITE after it paints one unit; GCHRD without GC draws its FIGS figure with RA15 doubled as the pattern (NP2kai textdraw); CSRW's dAD reloads the mask after a MASK (the Xe10's MASK_THEN_CURS rows). The 16-entry command FIFO keeps order: a second figure's program written while the first draws (status bit 2 FIFO-empty clear, bit 1 FULL at 16 queued bytes, bit 3 DRAWING set) lands after it exactly as the model applies the two in turn. Every figure step takes 14 dot clocks, measured in pixel_ce enables at two different pixel_ce/clk_sys ratios with the same count, which is faster than both the Xe10's 2.5 MHz rate (GDCTIME: 3444 milli-ticks of the 2.4576 MHz PIT per dot, 29.5 dot clocks) and NP2kai's calc_gdcslavewait charge (0.72 us, 15.2 dot clocks).
 
 module tb_pc9821_gdc2_figure;
   reg clk_sys = 0;
@@ -48,7 +48,7 @@ module tb_pc9821_gdc2_figure;
   wire        gdc_mem_resp;
 
   // ==== DUT ====
-  pc9821_gdc2 dut_gdc2 (
+  pc9821_gdc2 #(.SYS_CLOCK_HZ(50_000_000)) dut_gdc2 (
       .clk_sys(clk_sys), .rst_n_sys(rst_n_sys), .pixel_ce(pixel_ce),
       .io_wr(io_wr), .io_rd(io_rd), .io_addr(io_addr), .io_din(io_din),
       .io_dout(io_dout),
@@ -247,6 +247,10 @@ module tb_pc9821_gdc2_figure;
           old = refm[{p[1:0], r_ead[13:0]}];
           if (r_route == 1)
             refm[{p[1:0], r_ead[13:0]}] = {r_tile[(p + 3) % 4], r_tile[(p + 3) % 4]};
+          // CLEAR leaves every plane under RMW (docs/probes/KIT14-XE10-GGRCG.TXT:41 `L_C0_CLR st=04 ip=65 to=0
+          // B=A55A.A55A.A55A.A55A R=A55A.A55A.A55A.A55A`); COMPLEMENT and SET paint the tile as REPLACE does (:39, :43).
+          else if (r_rop == 2'd2)
+            refm[{p[1:0], r_ead[13:0]}] = old;
           else
             refm[{p[1:0], r_ead[13:0]}] = (old & ~m) | (m & {r_tile[(p + 3) % 4], r_tile[(p + 3) % 4]});
         end
@@ -495,6 +499,20 @@ module tb_pc9821_gdc2_figure;
         end
       end
     end
+    // NP2kai's INT 18h circle (bios18.c: D = r - 1, D2 = D >> 1, D1 = 3FFF): a D2 other than 2D still draws the
+    // circle, which NP2kai's gdcsub_vectc evaluates from D alone.
+    for (k = 0; k < 8; k = k + 1) begin
+      foreach_bios_radius: begin
+        integer ri;
+        integer radii [0:3];
+        radii[0] = 7; radii[1] = 20; radii[2] = 41; radii[3] = 100;
+        for (ri = 0; ri < 4; ri = ri + 1) begin
+          n = $rtoi(radii[ri] / 1.41421356);
+          figure("arc BIOS D2", 2, k[2:0], n[13:0], radii[ri] - 1, 14'((radii[ri] - 1) >> 1), 14'h3FFF, 14'd0,
+                 16'h8000 + 16'd200 * 40 + 16'd20, 4'd8, 64'hFFFF_0000_0000_0000, 4'd0, 2'd1, 1'b0);
+        end
+      end
+    end
     figure("arc DM", 2, 3'd1, 14'd60, 14'd99, 14'd198, 14'h3FFF, 14'd25,
            16'h8000 + 16'd200 * 40 + 16'd20, 4'd3, 64'hA53C_0000_0000_0000, 4'd0, 2'd3, 1'b0);
     figure("arc DM oct 6", 2, 3'd6, 14'd30, 14'd49, 14'd98, 14'h3FFF, 14'd9,
@@ -514,9 +532,11 @@ module tb_pc9821_gdc2_figure;
           figure("line", 1, oct, dc, d, d2, d1, 14'h3FFF,
                  16'h4000 + 16'd200 * 40 + 16'd20 + (r[7:0]), r[11:8], ra, 4'd0, r[13:12], 1'b0);
         end
-        1: figure("rect", 3, r[2:0], 14'd3, 14'd1 + r[9:4], 14'd1 + r[15:10], 14'h3FFF, 14'd0,
+        // The datasheet's forms: a rectangle's DM = D, a character's D2 = D (the Xe10 runs D2 and DM as sent,
+        // docs/probes/LNX-XE10-GDCRAW.TXT RAW_RECT_01, LNX-XE10-GDCGC.TXT C_D0).
+        1: figure("rect", 3, r[2:0], 14'd3, 14'd1 + r[9:4], 14'd1 + r[15:10], 14'h3FFF, 14'd1 + r[9:4],
                   16'hC000 + 16'd200 * 40 + 16'd20, r[19:16], ra, 4'd0, r[21:20], 1'b0);
-        2: figure("char", 4, r[2:0], {11'd0, r[5:3]} + 14'd1, {10'd0, r[9:6]} + 14'd1, 14'd0,
+        2: figure("char", 4, r[2:0], {11'd0, r[5:3]} + 14'd1, {10'd0, r[9:6]} + 14'd1, {10'd0, r[9:6]} + 14'd1,
                   14'h3FFF, 14'h3FFF, 16'h8000 + 16'd200 * 40 + 16'd20, r[13:10], ra,
                   {2'd0, r[15:14]}, r[17:16], r[18]);
         default: figure("dot", 0, r[2:0], 14'd0, 14'd8, 14'd8, 14'h3FFF, 14'h3FFF,
@@ -552,6 +572,15 @@ module tb_pc9821_gdc2_figure;
     line_params(-29, 23, oct, dc, d, d1, d2);
     figure("GRCG RMW line", 1, oct, dc, d, d2, d1, 14'h3FFF, 16'h8000 + 16'd100 * 40 + 16'd17,
            4'd9, 64'h0FFF_0000_0000_0000, 4'd0, 2'd0, 1'b0);
+    line_params(31, -9, oct, dc, d, d1, d2);
+    figure("GRCG RMW line, CLEAR", 1, oct, dc, d, d2, d1, 14'h3FFF, 16'h8000 + 16'd120 * 40 + 16'd5,
+           4'd3, 64'h0FFF_0000_0000_0000, 4'd0, 2'd2, 1'b0);
+    line_params(-17, -26, oct, dc, d, d1, d2);
+    figure("GRCG RMW line, COMPLEMENT", 1, oct, dc, d, d2, d1, 14'h3FFF, 16'h8000 + 16'd140 * 40 + 16'd9,
+           4'd12, 64'h0FFF_0000_0000_0000, 4'd0, 2'd1, 1'b0);
+    line_params(23, 30, oct, dc, d, d1, d2);
+    figure("GRCG RMW line, SET", 1, oct, dc, d, d2, d1, 14'h3FFF, 16'h8000 + 16'd160 * 40 + 16'd11,
+           4'd1, 64'h0FFF_0000_0000_0000, 4'd0, 2'd3, 1'b0);
     grcg_wr(8'h7C, 8'h00);
     r_route = 0;
 

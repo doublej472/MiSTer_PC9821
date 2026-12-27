@@ -69,7 +69,7 @@ generated at the slower 24 kHz rate, so the template declares its output clock a
 |---|---|---|---|---|
 | V1 | `clk_sys` -> `clk_vid` | the 27-bit dot word | 16-entry dual-clock FIFO in M10K | none through the RAM; its ports are timed separately |
 | V2 | `clk_sys` -> `clk_vid` | FIFO write pointer `wgray` | Gray pointer through `wg_s1`, `wg_s2` | max-delay |
-| V3 | `CLK_50M`, `clk_sys` -> `clk_vid` | `vclk_15`, `vclk_31`, `vid_rst`; `dbl_on` | four independent levels, 2FF (`lv_s1`, `lv_s2`) | asynchronous group for the first three; max-delay for `dbl_on` |
+| V3 | `CLK_50M`, `clk_sys` -> `clk_vid` | `vclk_15`, `vclk_31`, `vid_rst`; `dbl_on`, `prog_on`, `deflicker[1:0]`, `h_off[3:0]`, `v_off[3:0]` | 15-bit 2FF (`lv_s1`, `lv_s2`) | asynchronous group for the first three; max-delay for the `clk_sys` signals |
 | V4 | `clk_sys` -> `clk_vid` | OSD `ar`, `scale`, `VGA_SL` | quasi-static; `ar` and `scale` take one register | max-delay |
 | V5 | `clk_vid` or `pll_hdmi` -> `clk_sys` | `HDMI_TX_VS` | `vs_d0` to `vs_d2` with a stability filter, and `vsd`, `vsd2` | max-delay; named false path for the `pll_hdmi` leg |
 | V6 | `clk_sys` <-> `clk_vid` | the FIFO's fill level | both sides run at the same rational dot rate | bench `tb_pc9821_video_clk` |
@@ -81,7 +81,9 @@ generated at the slower 24 kHz rate, so the template declares its output clock a
   re-centres 8 entries behind the writer (`PRIME`). `check_cdc_video_fifo.py` proves that every word taken
   is the next one written, with at most one write per `clk_vid` period.
 - **V3.** `vclk_15` and `vclk_31` change only while `vid_rst` is high, so the FIFO is flushed whenever the
-  read pattern changes between every other clock and 32 of 75.
+  read pattern changes between every other clock and 32 of 75. `deflicker`, `h_off`, and `v_off` are
+  software-paced OSD fields sampled once per frame at `ev`; every encoding is valid, so an edge-aligned
+  skew lasts at most one frame (17.7 ms).
 - **V4.** Every code of both fields is a valid setting. The worst case is one frame with a wrong aspect,
   scale or scanline setting while the user edits the OSD.
 - **V6.** The fill wobbles around `PRIME` but never drifts. A PLL switch flushes and refills.
@@ -97,7 +99,7 @@ table means that. The mechanism alone makes each crossing safe.
 
 | ID | From -> to | Signals | Mechanism | Guarded by |
 |---|---|---|---|---|
-| A1 | `clk_sys` -> `CLK_AUDIO` | PC-9801-86 samples, 40 bits | held word with toggle and acknowledge (`pc9821_sample_cdc`) | group; `tb_pc9821_pcm86_cdc` |
+| A1 | `clk_sys` -> `CLK_AUDIO` | PC-9801-86 samples, 40 bits | held word with toggle and acknowledge (`pc9821_sample_cdc`) | group; `tb_pc9821_pcm86_cdc`; `check_cdc_sample.py` |
 | A2 | `clk_sys` -> `CLK_AUDIO` | `speaker_out` | 2FF | group |
 | A2b | `clk_sys` -> `CLK_AUDIO` | `beep_on`, the beeper's gate | 2FF | group; `tb_pc9821_beeper` |
 | A3 | `clk_sys` -> `CLK_AUDIO` | `beep_vol[1:0]`, port 0x871E bits 3:2 | part of A7's word | group; `tb_pc9821_audio_level_cdc` |
@@ -115,7 +117,7 @@ table means that. The mechanism alone makes each crossing safe.
 | A15 | `CLK_AUDIO` -> `clk_vid`, framework | the Pi's display RAM, `lcd_sz`, `mt32_available` | dual-clock M10K; the two bits are raw | the template's asynchronous group |
 
 - **A1.** Each value arrives two to three `CLK_AUDIO` edges after its `clk_sys` edge. A value that changes
-  during the round trip waits for the acknowledge. `pc9821_sample_cdc` has a bench but no formal proof.
+  during the round trip waits for the acknowledge.
 - **A2b.** Skew against `speaker_out` can give the tone's first or last `CLK_AUDIO` cycle the wrong level,
   for 40 ns.
 - **A4.** This pair has no synchroniser attribute, and its first stage also feeds the agree compare. It is
@@ -141,7 +143,7 @@ table means that. The mechanism alone makes each crossing safe.
 | P3 | `CLK_50M` -> `vpll` | `reconfig_to_pll`, `reconfig_from_pll` | the vendor's reconfiguration interface | `tb_pc9821_pll_cfg_lockstep` |
 | P4 | PLL relock -> `clk_vid` | `vid_rst`, from `busy` | P1, P2 and V3 | `tb_pc9821_vpll_ctl`, `tb_pc9821_crt31k_video`, `tb_pc9821_video_reprogram` |
 
-**P1's limit.** The decode cannot glitch high for any step among the OSD field's three values. But if
+**P1's limit.** The 15 kHz request is a `clk_sys` register, so its decode cannot glitch. But if
 both requests change on the same `clk_sys` edge, they can resolve apart for one `CLK_50M` clock and name a
 third mode. The `STABLE` filter stops that from being programmed, unless the double change lands on the
 filter's last clock. `check_cdc_vpll_req.py` proves the single-change case and records this
@@ -217,7 +219,9 @@ These cross raw, by MiSTer convention, and none needs a synchroniser:
 
 These do **not** cross raw, because a mixed value would matter:
 
-- **The analog video field,** `status[81:80]`: synchronised as `dbl_on` (V3) and as the 15 kHz request (P1).
+- **The analog video field,** `status[81:80]`: synchronised as `dbl_on` and `prog_on` (V3) and as the 15 kHz request (P1).
+  `prog_on` also follows the guest's `video_200` (`z486_mister.sv`); the interlacer takes a change only at a source
+  frame's first DE ([`video-clock.md`](video-clock.md#the-15-khz-output)).
 - **The Audio page:** `status[75:73]` (PC-9801-86), `status[78:76]` (Beeper) and `status[66:64]` (CD audio)
   travel in A7's word, with at most 0.31 us of latency.
 - **`beep_vol`:** guest software can change it at any time, and codes 1 and 2 differ in both bits. See A3.

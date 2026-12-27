@@ -1,0 +1,157 @@
+LNX-XE10 v3 row=P63F rows=tools/xe10/rows/p63f.py rows_sha=419bad20a4f5c5f2 runner_sha=9644ad81670fbd8b script_sha=b084b035812c5360 date=2026-12-21T21:21Z
+I title 0x063F: each bit polled for a change from its 6C value, 65536 reads a bit, three passes
+BEGIN:STEPS n=59
+S 001 title 0x063F: each bit polled for a change from its 6C value, 65536 reads a bit, three passes
+S 002 echo PASS0
+S 003 inb 0x63F
+S 004 inb 0x63F
+S 005 echo BIT0
+S 006 poll 0x63F 0x01 0x01 65536
+S 007 echo BIT1
+S 008 poll 0x63F 0x02 0x02 65536
+S 009 echo BIT2
+S 010 poll 0x63F 0x04 0x00 65536
+S 011 echo BIT3
+S 012 poll 0x63F 0x08 0x00 65536
+S 013 echo BIT4
+S 014 poll 0x63F 0x10 0x10 65536
+S 015 echo BIT5
+S 016 poll 0x63F 0x20 0x00 65536
+S 017 echo BIT6
+S 018 poll 0x63F 0x40 0x00 65536
+S 019 echo BIT7
+S 020 poll 0x63F 0x80 0x80 65536
+S 021 echo PASS1
+S 022 inb 0x63F
+S 023 inb 0x63F
+S 024 echo BIT0
+S 025 poll 0x63F 0x01 0x01 65536
+S 026 echo BIT1
+S 027 poll 0x63F 0x02 0x02 65536
+S 028 echo BIT2
+S 029 poll 0x63F 0x04 0x00 65536
+S 030 echo BIT3
+S 031 poll 0x63F 0x08 0x00 65536
+S 032 echo BIT4
+S 033 poll 0x63F 0x10 0x10 65536
+S 034 echo BIT5
+S 035 poll 0x63F 0x20 0x00 65536
+S 036 echo BIT6
+S 037 poll 0x63F 0x40 0x00 65536
+S 038 echo BIT7
+S 039 poll 0x63F 0x80 0x80 65536
+S 040 echo PASS2
+S 041 inb 0x63F
+S 042 inb 0x63F
+S 043 echo BIT0
+S 044 poll 0x63F 0x01 0x01 65536
+S 045 echo BIT1
+S 046 poll 0x63F 0x02 0x02 65536
+S 047 echo BIT2
+S 048 poll 0x63F 0x04 0x00 65536
+S 049 echo BIT3
+S 050 poll 0x63F 0x08 0x00 65536
+S 051 echo BIT4
+S 052 poll 0x63F 0x10 0x10 65536
+S 053 echo BIT5
+S 054 poll 0x63F 0x20 0x00 65536
+S 055 echo BIT6
+S 056 poll 0x63F 0x40 0x00 65536
+S 057 echo BIT7
+S 058 poll 0x63F 0x80 0x80 65536
+S 059 inb 0x63F
+END:STEPS
+BEGIN:RUN
+I prov kernel=7.2.0 uptime_s=6615 boot=unknown gap_s=- prev=reboot
+I poll=pio us_per_max=2
+R 002 echo PASS0
+R 003 inb 0x63F
+O 0x6c
+R 004 inb 0x63F
+O 0x6c
+R 005 echo BIT0
+R 006 poll 0x63F 0x01 0x01 65536
+O TIMEOUT n=40512 v=0x6c us=131094
+R 007 echo BIT1
+R 008 poll 0x63F 0x02 0x02 65536
+O TIMEOUT n=40848 v=0x6c us=131090
+R 009 echo BIT2
+R 010 poll 0x63F 0x04 0x00 65536
+O TIMEOUT n=39248 v=0x6c us=131102
+R 011 echo BIT3
+R 012 poll 0x63F 0x08 0x00 65536
+O n=2 v=0x64 us=60
+R 013 echo BIT4
+R 014 poll 0x63F 0x10 0x10 65536
+O TIMEOUT n=41408 v=0x64 us=131089
+R 015 echo BIT5
+R 016 poll 0x63F 0x20 0x00 65536
+O TIMEOUT n=40752 v=0x6c us=131075
+R 017 echo BIT6
+R 018 poll 0x63F 0x40 0x00 65536
+O TIMEOUT n=41248 v=0x6c us=131075
+R 019 echo BIT7
+R 020 poll 0x63F 0x80 0x80 65536
+O TIMEOUT n=40272 v=0x6c us=131093
+R 021 echo PASS1
+R 022 inb 0x63F
+O 0x6c
+R 023 inb 0x63F
+O 0x6c
+R 024 echo BIT0
+R 025 poll 0x63F 0x01 0x01 65536
+O TIMEOUT n=40688 v=0x64 us=131118
+R 026 echo BIT1
+R 027 poll 0x63F 0x02 0x02 65536
+O TIMEOUT n=38640 v=0x6c us=131079
+R 028 echo BIT2
+R 029 poll 0x63F 0x04 0x00 65536
+O TIMEOUT n=41216 v=0x6c us=131077
+R 030 echo BIT3
+R 031 poll 0x63F 0x08 0x00 65536
+O n=2 v=0x64 us=58
+R 032 echo BIT4
+R 033 poll 0x63F 0x10 0x10 65536
+O TIMEOUT n=41408 v=0x6c us=131092
+R 034 echo BIT5
+R 035 poll 0x63F 0x20 0x00 65536
+O TIMEOUT n=38256 v=0x64 us=131085
+R 036 echo BIT6
+R 037 poll 0x63F 0x40 0x00 65536
+O TIMEOUT n=40976 v=0x6c us=131116
+R 038 echo BIT7
+R 039 poll 0x63F 0x80 0x80 65536
+O TIMEOUT n=39424 v=0x64 us=131105
+R 040 echo PASS2
+R 041 inb 0x63F
+O 0x6c
+R 042 inb 0x63F
+O 0x6c
+R 043 echo BIT0
+R 044 poll 0x63F 0x01 0x01 65536
+O TIMEOUT n=40256 v=0x64 us=131113
+R 045 echo BIT1
+R 046 poll 0x63F 0x02 0x02 65536
+O TIMEOUT n=39552 v=0x6c us=131102
+R 047 echo BIT2
+R 048 poll 0x63F 0x04 0x00 65536
+O TIMEOUT n=40512 v=0x6c us=131087
+R 049 echo BIT3
+R 050 poll 0x63F 0x08 0x00 65536
+O n=3 v=0x64 us=61
+R 051 echo BIT4
+R 052 poll 0x63F 0x10 0x10 65536
+O TIMEOUT n=40272 v=0x6c us=131089
+R 053 echo BIT5
+R 054 poll 0x63F 0x20 0x00 65536
+O TIMEOUT n=40928 v=0x6c us=131116
+R 055 echo BIT6
+R 056 poll 0x63F 0x40 0x00 65536
+O TIMEOUT n=40944 v=0x6c us=131731
+R 057 echo BIT7
+R 058 poll 0x63F 0x80 0x80 65536
+O TIMEOUT n=41040 v=0x6c us=131093
+R 059 inb 0x63F
+O 0x6c
+END
+END:RUN rc=0

@@ -136,7 +136,7 @@ def prove_grcg(plant=None):
     g = apply_plant(open(os.path.join(REPO, GRCG)).read(), plant, GRCG)
     k = g.rindex("endmodule")
     g = strip_initial(g[:k]) + GRCG_PROP + g[k:]
-    return yosys(g, INDUCT % ("pc9821_grcg", "reset", "1"))
+    return yosys(g, INDUCT % ("pc9821_grcg -chparam SYS_CLOCK_HZ 50000000", "reset", "1"))
 
 
 def prove_lemma(plant=None):
@@ -155,6 +155,7 @@ def prove_equiv(rel, plant=None):
     if old.returncode:
         sys.exit("git show failed: " + old.stderr)
     new = apply_plant(open(os.path.join(REPO, rel)).read(), plant, rel)
+    new = new.replace("SYS_CLOCK_HZ = 0", "SYS_CLOCK_HZ = 50_000_000", 1)   # BASE's default
     new = demote(new, "gfx_egc_gate_nx" if rel == CRTC else "expand_gate_nx")
     new = strip_initial(new)
     new = new.replace("module " + module_name(new), "module eqv_new", 1)

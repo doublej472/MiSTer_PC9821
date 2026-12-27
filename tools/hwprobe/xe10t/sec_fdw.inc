@@ -477,6 +477,9 @@ sec_fdw:
     call    out_c
 15: loop    14b
     call    out_nl
+    .ifdef LGZ
+    call    fwz_rows
+    .endif
     jmp     fdw_exit
 fw_skip:
     mov     si, word ptr [nx_why]
@@ -717,3 +720,287 @@ fw_to:      .byte 0
 fw_st3:     .byte 0
 fw_nrst:    .byte 0
     ENDVARS
+
+    .ifdef LGZ
+/* ======================================================================== XE10FD rows (LGZ)
+ * After XRIDS, on the scratch disk only (the marker and write-protect checks above), each row
+ * behind its own ROW line; writes go to cylinders 72, 74 and 76 (76: todo/capture-pending/fdc-no-id-status.md).
+ *   XFMT72H1    FORMAT C72 H1 N3 SC8 GPL 0x74 (the K6.6 track's other side, for XRTK_MT)
+ *   XRTK_R3     0x42 C72 H0 R3 EOT8, 8192 bytes     (READ DIAGNOSTIC; b= the first
+ *   XRTK_EOT12  0x42 R1 EOT 12, 12288 bytes
+ *   XRTK_SK     0x62 R1 EOT8, 8192 bytes              two bytes of each 1024 (512 for N2),
+ *   XRTK_N2     0x42 N2 R1 EOT8, 8192 bytes           a zero-filled buffer: 0000 = not moved;
+ *   XRTK_MT     0xC2 R1 EOT8, 16384 bytes             the written sectors start with their seed)
+ *   XRDSK_R5    0x6C C72 H0 R5 EOT6, 1024 bytes (SK under READ DELETED DATA)
+ *   WRTCMT0     0xC5 C74 H0 R7 EOT8, 2048 bytes
+ *   WRTCMT1     the same, 10240 bytes
+ *   WREOTMT     the same, 11264 bytes
+ *   WRPAST      0x45 C74 H0 R7 EOT6, 1024 bytes; RBPAST reads R7 back (cls= against WRPAST's
+ *               pattern: pat/00/E5/other)
+ *   FMT9        FORMAT C74 H0 N3 SC9 GPL 0x18, 36 ID bytes (R1-R9); FMT9IDS ten READ IDs
+ *   FMFMT74H1   FORMAT FM (0x0D) C74 H1 N0 SC 26 GPL 0x1B (NP2kai bios/fdfmt.h fdfmt2hd, FM
+ *               N=0: R/W EOT 1A GPL 07, FMT SC 1A GPL 1B), D E5, 104 ID bytes; then, DTL 0x80:
+ *   FMWDEL_R5   0x09 R5 EOT5;  FMW_R6  0x05 R6 EOT6 (128 bytes each)
+ *   FMR_R5 / FMRSK_R5   0x06 / 0x26 R5 EOT5;  FMRDEL_R5 / FMRDEL_R6  0x0C R5 / R6, EOT = R
+ *   FMRID       FM READ ID (0x0A) head 1
+ *   BCFMT74H1   FORMAT C74 H1 N3 SC2 GPL 0x74, IDs (C FF H1 R1) (C74 H1 R2) (ST2 BC)
+ *   BCRD_R9 / BCWR_R9   0x46 / 0x45 C74 H1 R9 EOT9 (R9 absent; the write moves nothing)
+ *   NOIDRID78 / NOIDRD78   SEEK 78 (past the 77 cylinders of a 1.2 MB format): READ ID, READ
+ *               DATA C78 H0 R1
+ *   NOIDRID76A  SEEK 76: READ ID as found
+ *   FMFMT76     FORMAT FM C76 H0 N0 SC 26 (no MFM address mark left on the track)
+ *   NOIDRID76 / NOIDRD76   MFM READ ID, READ DATA C76 H0 R1;  FMRID76 FM READ ID (control)
+ * then SEEK 0. */
+fwz_rows:
+    call    nx_wdre
+    mov     byte ptr [nx_dtl], 0xFF
+    mov     ax, 0x0100 + 72
+    mov     bx, FW_IDL
+    call    nx_idlist
+    mov     si, offset fwz_fmt72h1
+    call    fw_row1
+    call    out_nl
+    mov     si, offset fwz_tklist
+1:  lodsw
+    test    ax, ax
+    jz      2f
+    mov     dx, ax
+    lodsw
+    push    si
+    push    ax
+    mov     si, dx
+    call    fw_row1
+    pop     dx
+    mov     si, word ptr [nx_row]
+    mov     cx, word ptr [si+NXR_CNT]
+    mov     bx, FW_RB
+    call    fwz_b
+    call    out_nl
+    pop     si
+    jmp     1b
+2:  call    nx_wdre
+    mov     al, 74
+    call    nx_seek
+    mov     si, offset fwz_wlist
+3:  lodsw
+    test    ax, ax
+    jz      4f
+    push    si
+    mov     si, ax
+    call    fw_row1
+    test    byte ptr [nx_fl], NXF_DIN
+    jz      31f
+    mov     bx, FW_RB                   /* RBPAST */
+    mov     cx, 1024
+    mov     dx, 1024
+    call    fwz_b
+31: call    out_nl
+    pop     si
+    jmp     3b
+4:  /* FMT9 */
+    mov     ax, 74
+    mov     bx, FW_IDL
+    call    nx_idlist
+    mov     si, offset fwz_id9
+    mov     bx, FW_IDL + 32
+    mov     cx, 4
+    call    nx_cplist
+    mov     si, offset fwz_fmt9
+    call    fw_row1
+    call    out_nl
+    mov     si, offset fwz_t_ids9
+    call    fw_mark
+    mov     si, offset fwz_t_ids9
+    call    fw_x
+    PS      " ids="
+    mov     cx, 10
+5:  push    cx
+    call    fd_readid
+    mov     al, byte ptr [fd_res]
+    call    out_x2
+    mov     al, '/'
+    call    out_c
+    mov     al, byte ptr [fd_res+3]
+    call    out_x2
+    mov     al, byte ptr [fd_res+4]
+    call    out_x2
+    mov     al, byte ptr [fd_res+5]
+    call    out_x2
+    pop     cx
+    cmp     cx, 1
+    je      51f
+    mov     al, ','
+    call    out_c
+51: loop    5b
+    call    out_nl
+    call    nx_wdre
+    /* FM on C74 H1 */
+    mov     ax, 0x0100 + 74
+    call    fwz_fmids
+    mov     si, offset fwz_fmlist
+    call    fwz_run
+    /* BC on C74 H1 */
+    mov     si, offset fwz_bcids
+    mov     bx, FW_IDL
+    mov     cx, 8
+    call    nx_cplist
+    mov     si, offset fwz_bclist
+    call    fwz_run
+    call    nx_wdre
+    /* no ID: C78 as found, C76 after an FM format */
+    mov     al, 78
+    call    nx_seek
+    mov     si, offset fwz_n78list
+    call    fwz_run
+    mov     al, 76
+    call    nx_seek
+    mov     ax, 76
+    call    fwz_fmids
+    mov     si, offset fwz_n76list
+    call    fwz_run
+    mov     byte ptr [nx_dtl], 0xFF
+    mov     al, 0
+    jmp     nx_seek
+
+/* fwz_run: SI = list of descriptors (0-ended): fw_row1 each; a descriptor whose N is 0 runs
+ * with DTL 0x80, any other with 0xFF; a read prints cls= when NXF_CLS is set (nx_fdtail). */
+fwz_run:
+1:  lodsw
+    test    ax, ax
+    jz      3f
+    push    si
+    mov     si, ax
+    mov     byte ptr [nx_dtl], 0xFF
+    cmp     byte ptr [si+NXR_N], 0
+    jne     2f
+    mov     byte ptr [nx_dtl], 0x80
+2:  call    fw_row1
+    call    out_nl
+    pop     si
+    jmp     1b
+3:  mov     byte ptr [nx_dtl], 0xFF
+    ret
+
+/* fwz_fmids: the FM ID list of cylinder AL, head AH: R 1..26, N 0, at FW_IDL. */
+fwz_fmids:
+    pushad
+    push    es
+    push    ax
+    mov     bx, FW_IDL
+    call    nx_seg
+    mov     es, ax
+    pop     ax
+    and     bx, 15
+    mov     di, bx
+    mov     cx, 1
+1:  stosw
+    mov     al, cl
+    mov     ah, 0
+    stosw
+    mov     ax, word ptr es:[di-4]
+    inc     cx
+    cmp     cx, 26
+    jbe     1b
+    pop     es
+    popad
+    ret
+
+/* fwz_b: " b=" then the first two bytes of each DX-byte chunk of CX bytes at page offset BX. */
+fwz_b:
+    pusha
+    push    es
+    PS      " b="
+    push    bx
+    call    nx_seg
+    mov     es, ax
+    pop     bx
+    and     bx, 15
+1:  mov     al, byte ptr es:[bx]
+    call    out_x2
+    mov     al, byte ptr es:[bx+1]
+    call    out_x2
+    add     bx, dx
+    sub     cx, dx
+    jbe     2f
+    mov     al, ','
+    call    out_c
+    jmp     1b
+2:  pop     es
+    popa
+    ret
+
+fwz_fmt72h1: NXROW fwz_t_f72h1, 0x4D, 0, 0, 0xE5, 3, 8, 0x74, 1, NXF_DOUT | NXF_FMT, 0, 32, FW_IDL
+fwz_tk_r3:  NXROW fwz_t_tkr3, 0x42, 72, 0, 3, 3, 8, 0x35, 0, NXF_DIN | NXF_PRE, 0, 8192, FW_RB
+fwz_tk_e12: NXROW fwz_t_tke12, 0x42, 72, 0, 1, 3, 12, 0x35, 0, NXF_DIN | NXF_PRE, 0, 12288, FW_RB
+fwz_tk_sk:  NXROW fwz_t_tksk, 0x62, 72, 0, 1, 3, 8, 0x35, 0, NXF_DIN | NXF_PRE, 0, 8192, FW_RB
+fwz_tk_n2:  NXROW fwz_t_tkn2, 0x42, 72, 0, 1, 2, 8, 0x35, 0, NXF_DIN | NXF_PRE, 0, 8192, FW_RB
+fwz_tk_mt:  NXROW fwz_t_tkmt, 0xC2, 72, 0, 1, 3, 8, 0x35, 0, NXF_DIN | NXF_PRE, 0, 16384, FW_RB
+fwz_rdsk5:  NXROW fwz_t_rdsk5, 0x6C, 72, 0, 5, 3, 6, 0x35, 0, NXF_DIN | NXF_PRE, 0, 1024, FW_RB
+/* descriptor, chunk bytes */
+fwz_tklist: .word fwz_tk_r3, 1024, fwz_tk_e12, 1024, fwz_tk_sk, 1024, fwz_tk_n2, 512
+            .word fwz_tk_mt, 1024, fwz_rdsk5, 1024, 0
+fwz_wcmt0:  NXROW fwz_t_wcmt0, 0xC5, 74, 0, 7, 3, 8, 0x35, 0, NXF_DOUT, 0x41, 2048, 0x8000
+fwz_wcmt1:  NXROW fwz_t_wcmt1, 0xC5, 74, 0, 7, 3, 8, 0x35, 0, NXF_DOUT, 0x42, 10240, 0x8000
+fwz_weotmt: NXROW fwz_t_weotmt, 0xC5, 74, 0, 7, 3, 8, 0x35, 0, NXF_DOUT, 0x43, 11264, 0x8000
+fwz_wpast:  NXROW fwz_t_wpast, 0x45, 74, 0, 7, 3, 6, 0x35, 0, NXF_DOUT, 0x44, 1024, 0x8000
+fwz_rbpast: NXROW fwz_t_rbpast, 0x46, 74, 0, 7, 3, 8, 0x35, 0, NXF_DIN | NXF_PRE | NXF_CLS, 0x44, 1024, FW_RB
+fwz_wlist:  .word fwz_wcmt0, fwz_wcmt1, fwz_weotmt, fwz_wpast, fwz_rbpast, 0
+fwz_id9:    .byte 74, 0, 9, 3
+fwz_fmt9:   NXROW fwz_t_fmt9, 0x4D, 0, 0, 0xE5, 3, 9, 0x18, 0, NXF_DOUT | NXF_FMT, 0, 36, FW_IDL
+fwz_fmf74:  NXROW fwz_t_fmf74, 0x0D, 0, 0, 0xE5, 0, 26, 0x1B, 1, NXF_DOUT | NXF_FMT, 0, 104, FW_IDL
+fwz_fmwd5:  NXROW fwz_t_fmwd5, 0x09, 74, 1, 5, 0, 5, 0x07, 1, NXF_DOUT, 0x51, 128, 0x8000
+fwz_fmw6:   NXROW fwz_t_fmw6, 0x05, 74, 1, 6, 0, 6, 0x07, 1, NXF_DOUT, 0x52, 128, 0x8100
+fwz_fmr5:   NXROW fwz_t_fmr5, 0x06, 74, 1, 5, 0, 5, 0x07, 1, NXF_DIN | NXF_PRE | NXF_CLS, 0x51, 128, FW_RB
+fwz_fmrs5:  NXROW fwz_t_fmrs5, 0x26, 74, 1, 5, 0, 5, 0x07, 1, NXF_DIN | NXF_PRE | NXF_CLS, 0x51, 128, FW_RB
+fwz_fmrd5:  NXROW fwz_t_fmrd5, 0x0C, 74, 1, 5, 0, 5, 0x07, 1, NXF_DIN | NXF_PRE | NXF_CLS, 0x51, 128, FW_RB
+fwz_fmrd6:  NXROW fwz_t_fmrd6, 0x0C, 74, 1, 6, 0, 6, 0x07, 1, NXF_DIN | NXF_PRE | NXF_CLS, 0x52, 128, FW_RB
+fwz_fmrid:  NXROW fwz_t_fmrid, 0x0A, 74, 1, 0, 0, 0, 0, 1, NXF_RID, 0, 0, 0
+fwz_fmlist: .word fwz_fmf74, fwz_fmwd5, fwz_fmw6, fwz_fmr5, fwz_fmrs5, fwz_fmrd5, fwz_fmrd6
+            .word fwz_fmrid, 0
+fwz_bcids:  .byte 0xFF, 1, 1, 3,  74, 1, 2, 3
+fwz_bcfmt:  NXROW fwz_t_bcfmt, 0x4D, 0, 0, 0xE5, 3, 2, 0x74, 1, NXF_DOUT | NXF_FMT, 0, 8, FW_IDL
+fwz_bcrd:   NXROW fwz_t_bcrd, 0x46, 74, 1, 9, 3, 9, 0x35, 1, NXF_DIN | NXF_PRE, 0, 1024, FW_RB
+fwz_bcwr:   NXROW fwz_t_bcwr, 0x45, 74, 1, 9, 3, 9, 0x35, 1, NXF_DOUT, 0x61, 1024, 0x8000
+fwz_bclist: .word fwz_bcfmt, fwz_bcrd, fwz_bcwr, 0
+fwz_nrid78: NXROW fwz_t_nrid78, 0x4A, 78, 0, 0, 3, 0, 0, 0, NXF_RID, 0, 0, 0
+fwz_nrd78:  NXROW fwz_t_nrd78, 0x46, 78, 0, 1, 3, 1, 0x35, 0, NXF_DIN | NXF_PRE, 0, 1024, FW_RB
+fwz_n78list: .word fwz_nrid78, fwz_nrd78, 0
+fwz_nrid76a: NXROW fwz_t_nrid76a, 0x4A, 76, 0, 0, 3, 0, 0, 0, NXF_RID, 0, 0, 0
+fwz_fmf76:  NXROW fwz_t_fmf76, 0x0D, 0, 0, 0xE5, 0, 26, 0x1B, 0, NXF_DOUT | NXF_FMT, 0, 104, FW_IDL
+fwz_nrid76: NXROW fwz_t_nrid76, 0x4A, 76, 0, 0, 3, 0, 0, 0, NXF_RID, 0, 0, 0
+fwz_nrd76:  NXROW fwz_t_nrd76, 0x46, 76, 0, 1, 3, 1, 0x35, 0, NXF_DIN | NXF_PRE, 0, 1024, FW_RB
+fwz_fmrid76: NXROW fwz_t_fmrid76, 0x0A, 76, 0, 0, 0, 0, 0, 0, NXF_RID, 0, 0, 0
+fwz_n76list: .word fwz_nrid76a, fwz_fmf76, fwz_nrid76, fwz_nrd76, fwz_fmrid76, 0
+fwz_t_f72h1: .asciz "XFMT72H1"
+fwz_t_tkr3: .asciz "XRTK_R3"
+fwz_t_tke12: .asciz "XRTK_EOT12"
+fwz_t_tksk: .asciz "XRTK_SK"
+fwz_t_tkn2: .asciz "XRTK_N2"
+fwz_t_tkmt: .asciz "XRTK_MT"
+fwz_t_rdsk5: .asciz "XRDSK_R5"
+fwz_t_wcmt0: .asciz "WRTCMT0"
+fwz_t_wcmt1: .asciz "WRTCMT1"
+fwz_t_weotmt: .asciz "WREOTMT"
+fwz_t_wpast: .asciz "WRPAST"
+fwz_t_rbpast: .asciz "RBPAST"
+fwz_t_fmt9: .asciz "FMT9"
+fwz_t_ids9: .asciz "FMT9IDS"
+fwz_t_fmf74: .asciz "FMFMT74H1"
+fwz_t_fmwd5: .asciz "FMWDEL_R5"
+fwz_t_fmw6: .asciz "FMW_R6"
+fwz_t_fmr5: .asciz "FMR_R5"
+fwz_t_fmrs5: .asciz "FMRSK_R5"
+fwz_t_fmrd5: .asciz "FMRDEL_R5"
+fwz_t_fmrd6: .asciz "FMRDEL_R6"
+fwz_t_fmrid: .asciz "FMRID"
+fwz_t_bcfmt: .asciz "BCFMT74H1"
+fwz_t_bcrd: .asciz "BCRD_R9"
+fwz_t_bcwr: .asciz "BCWR_R9"
+fwz_t_nrid78: .asciz "NOIDRID78"
+fwz_t_nrd78: .asciz "NOIDRD78"
+fwz_t_nrid76a: .asciz "NOIDRID76A"
+fwz_t_fmf76: .asciz "FMFMT76"
+fwz_t_nrid76: .asciz "NOIDRID76"
+fwz_t_nrd76: .asciz "NOIDRD76"
+fwz_t_fmrid76: .asciz "FMRID76"
+    .endif

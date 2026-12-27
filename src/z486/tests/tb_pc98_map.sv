@@ -71,6 +71,27 @@ module tb_pc98_map;
     // the fixed logic, where the second store waits for the snoop to drop.
     localparam integer SNOOP_TRAIN_MAX = 400;
 
+    // Graphics-window code phase: one routine in the VGA window (A0000-BFFFF),
+    // one in the device window (E0000-E7FFF) and one in the PEGC linear window
+    // (F00000-F7FFFF, device window 1), all NO_ALLOC. The program calls each,
+    // writes IO_GFX_PATCH, and calls each again; on that write the bench
+    // changes the routines' immediates in the backing store, as a GDC draw, an
+    // access-page write, a bank write or a store through the packed window
+    // A8000 changes the bytes behind the CPU on the platform.
+    localparam [31:0] GFX_LINE_V  = 32'h000A_8000;
+    localparam [31:0] GFX_LINE_E  = 32'h000E_0000;
+    localparam [31:0] GFX_ENTRY_V = GFX_LINE_V + 2;
+    localparam [31:0] GFX_ENTRY_E = GFX_LINE_E + 2;
+    localparam [31:0] GFX_LINE_F  = 32'h00F0_1000;
+    localparam [31:0] GFX_ENTRY_F = GFX_LINE_F + 2;
+    localparam [31:0] GFX_MARK_F  = 32'h0000_1060;
+    localparam [31:0] GFX_COPY_F  = 32'h0000_1070;
+    localparam [31:0] GFX_MARK_V  = 32'h0000_1020;
+    localparam [31:0] GFX_MARK_E  = 32'h0000_1030;
+    localparam [31:0] GFX_COPY_V  = 32'h0000_1040;
+    localparam [31:0] GFX_COPY_E  = 32'h0000_1050;
+    localparam [31:0] IO_GFX_PATCH = 32'h0000_00E4;
+
     // Instruction-fetch targets and their backing-store offsets.
     localparam [31:0] IF_NA = 32'h0800_3000;
     localparam [31:0] IF_W0 = 32'h0008_2000;
@@ -221,6 +242,10 @@ module tb_pc98_map;
     // Snoop-train phase: aperture line fills for the two patched code lines.
     integer dwla_fill_n = 0, dwla_single_n = 0;
     integer dwlb_fill_n = 0, dwlb_single_n = 0;
+    // Graphics-window code phase: line fills of the three routines' lines.
+    integer gfxv_fill_n = 0, gfxv_single_n = 0;
+    integer gfxe_fill_n = 0, gfxe_single_n = 0;
+    integer gfxf_fill_n = 0, gfxf_single_n = 0;
 
     always @(posedge clk) begin
         if (reset_n && valid && ready) begin
@@ -286,6 +311,12 @@ module tb_pc98_map;
                                 else         dwla_single_n <= dwla_single_n + 1;
                     DWL_LINE_B: if (line_read) dwlb_fill_n <= dwlb_fill_n + 1;
                                 else         dwlb_single_n <= dwlb_single_n + 1;
+                    GFX_LINE_V: if (line_read) gfxv_fill_n <= gfxv_fill_n + 1;
+                                else         gfxv_single_n <= gfxv_single_n + 1;
+                    GFX_LINE_E: if (line_read) gfxe_fill_n <= gfxe_fill_n + 1;
+                                else         gfxe_single_n <= gfxe_single_n + 1;
+                    GFX_LINE_F: if (line_read) gfxf_fill_n <= gfxf_fill_n + 1;
+                                else         gfxf_single_n <= gfxf_single_n + 1;
                     default: ;
                 endcase
             end
@@ -355,6 +386,14 @@ module tb_pc98_map;
                 IO_A20_ON:  a20_enable <= 1'b1;
                 IO_WIN0_UM: win0_unmapped <= 1'b1;
                 IO_WIN0_M:  win0_unmapped <= 1'b0;
+                IO_GFX_PATCH: begin
+                    {mem[GFX_LINE_V + 11], mem[GFX_LINE_V + 10],
+                     mem[GFX_LINE_V + 9],  mem[GFX_LINE_V + 8]} <= 32'h5656_2222;
+                    {mem[GFX_LINE_E + 11], mem[GFX_LINE_E + 10],
+                     mem[GFX_LINE_E + 9],  mem[GFX_LINE_E + 8]} <= 32'hE0E0_2222;
+                    {mem[GFX_LINE_F + 11], mem[GFX_LINE_F + 10],
+                     mem[GFX_LINE_F + 9],  mem[GFX_LINE_F + 8]} <= 32'hF0F0_2222;
+                end
                 default: ;
             endcase
         end
@@ -568,6 +607,21 @@ module tb_pc98_map;
         end
     endtask
 
+    // call far 0008:target (9A <off32> <sel16>): the target is fetched after
+    // the call executes, so it is never read ahead of an older OUT.
+    task automatic emit_call_far(input [31:0] target);
+        begin
+            mem[prog_pc+0] = 8'h9A;
+            mem[prog_pc+1] = target[7:0];
+            mem[prog_pc+2] = target[15:8];
+            mem[prog_pc+3] = target[23:16];
+            mem[prog_pc+4] = target[31:24];
+            mem[prog_pc+5] = 8'h08;
+            mem[prog_pc+6] = 8'h00;
+            prog_pc = prog_pc + 7;
+        end
+    endtask
+
     // Have the running program write the 11-byte routine
     //   mov dword [SMC_MARK], imm   (C7 05 <mark> <imm>)
     //   ret                         (C3)
@@ -585,6 +639,7 @@ module tb_pc98_map;
     reg [31:0] smc_mark;
     reg [31:0] dwl_mark_a;
     reg [31:0] dwl_mark_b;
+    reg [31:0] gfx_word;
 
     // Reset entry: the CPU starts at the reset vector (Intel486 PRM Table 10-1:
     // CS base FFFF0000, EIP FFF0), which this 32 MiB model decodes at
@@ -678,6 +733,9 @@ module tb_pc98_map;
             ifhr_fill_n = 0; ifhr_single_n = 0;
             dwla_fill_n = 0; dwla_single_n = 0;
             dwlb_fill_n = 0; dwlb_single_n = 0;
+            gfxv_fill_n = 0; gfxv_single_n = 0;
+            gfxe_fill_n = 0; gfxe_single_n = 0;
+            gfxf_fill_n = 0; gfxf_single_n = 0;
             snoop_len = 0;
             snoop_a_in_train = 0;
             snoop_b_in_train = 0;
@@ -980,6 +1038,119 @@ module tb_pc98_map;
                   dwl_mark_a, 32'hAAAA_2222);
         check_int("second DIRECT line ran the patched bytes",
                   dwl_mark_b, 32'hBBBB_2222);
+
+        // Phase 10: code in the graphics windows changed behind the CPU.  The
+        // VGA window and both device windows are NO_ALLOC, so no I-cache line
+        // holds their bytes: the second call of each routine re-reads its line
+        // and runs the immediate the bench put there.
+        clear_counts();
+        win0_unmapped = 1'b1;
+        a20_enable = 1'b1;
+        load_dwl_routine(GFX_LINE_V, GFX_MARK_V, 32'h5656_1111);
+        load_dwl_routine(GFX_LINE_E, GFX_MARK_E, 32'hE0E0_1111);
+        load_dwl_routine(GFX_LINE_F, GFX_MARK_F, 32'hF0F0_1111);
+        mem[GFX_LINE_V + 12] = 8'hCB;   // retf
+        mem[GFX_LINE_E + 12] = 8'hCB;
+        mem[GFX_LINE_F + 12] = 8'hCB;
+        prog_pc = 0;
+        emit_call_far(GFX_ENTRY_V);
+        emit_call_far(GFX_ENTRY_E);
+        emit_call_far(GFX_ENTRY_F);
+        emit_load_eax(GFX_MARK_V);
+        emit_store_eax(GFX_COPY_V);
+        emit_load_eax(GFX_MARK_E);
+        emit_store_eax(GFX_COPY_E);
+        emit_load_eax(GFX_MARK_F);
+        emit_store_eax(GFX_COPY_F);
+        emit_out_al(IO_GFX_PATCH[7:0]);
+        emit_call_far(GFX_ENTRY_V);
+        emit_call_far(GFX_ENTRY_E);
+        emit_call_far(GFX_ENTRY_F);
+        emit_hlt();
+        core_reset(32'h0);
+        run_to_hlt("graphics-window code changed behind the CPU");
+        $display("graphics-window code: line fills VGA=%0d device=%0d PEGC linear=%0d",
+                 gfxv_fill_n, gfxe_fill_n, gfxf_fill_n);
+        gfx_word = {mem[GFX_COPY_V+3], mem[GFX_COPY_V+2], mem[GFX_COPY_V+1], mem[GFX_COPY_V+0]};
+        check_int("VGA-window routine, first call", gfx_word, 32'h5656_1111);
+        gfx_word = {mem[GFX_MARK_V+3], mem[GFX_MARK_V+2], mem[GFX_MARK_V+1], mem[GFX_MARK_V+0]};
+        check_int("VGA-window routine runs the bytes changed behind the CPU", gfx_word, 32'h5656_2222);
+        gfx_word = {mem[GFX_COPY_E+3], mem[GFX_COPY_E+2], mem[GFX_COPY_E+1], mem[GFX_COPY_E+0]};
+        check_int("device-window routine, first call", gfx_word, 32'hE0E0_1111);
+        gfx_word = {mem[GFX_MARK_E+3], mem[GFX_MARK_E+2], mem[GFX_MARK_E+1], mem[GFX_MARK_E+0]};
+        check_int("device-window routine runs the bytes changed behind the CPU", gfx_word, 32'hE0E0_2222);
+        check_ge("VGA-window code line is read on each call", gfxv_fill_n, 2);
+        check_ge("device-window code line is read on each call", gfxe_fill_n, 2);
+        gfx_word = {mem[GFX_COPY_F+3], mem[GFX_COPY_F+2], mem[GFX_COPY_F+1], mem[GFX_COPY_F+0]};
+        check_int("PEGC-linear-window routine, first call", gfx_word, 32'hF0F0_1111);
+        gfx_word = {mem[GFX_MARK_F+3], mem[GFX_MARK_F+2], mem[GFX_MARK_F+1], mem[GFX_MARK_F+0]};
+        check_int("PEGC-linear-window routine runs the bytes changed behind the CPU", gfx_word, 32'hF0F0_2222);
+        check_ge("PEGC-linear-window code line is read on each call", gfxf_fill_n, 2);
+
+        // Phase 11: long (10-11 byte) instructions starting at line offset 6-7
+        // in NO_ALLOC windows (initial fetch delivers q_cnt = 9-10 bytes, which
+        // is above the 8-byte NO_ALLOC prefetch throttle but below raw_need).
+        // Both 0-prefix (C7 05) and 1-prefix (3E C7 05) fast paths must fetch
+        // the next line instead of deadlocking.
+        clear_counts();
+        win0_unmapped = 1'b1;
+        a20_enable = 1'b1;
+        for (integer n = 0; n < 32; n = n + 1) begin
+            mem[GFX_LINE_V + 32'h40 + n] = 8'h00;
+            mem[GFX_LINE_E + 32'h40 + n] = 8'h00;
+            mem[GFX_LINE_F + 32'h40 + n] = 8'h00;
+        end
+        // VGA NO_ALLOC offset 7 (q_cnt = 9 < 10): 10B 0-prefix mov dword [GFX_MARK_V], 32'hA110_0001; retf
+        mem[GFX_LINE_V + 32'h40 + 7]  = 8'hC7;
+        mem[GFX_LINE_V + 32'h40 + 8]  = 8'h05;
+        mem[GFX_LINE_V + 32'h40 + 9]  = GFX_MARK_V[7:0];
+        mem[GFX_LINE_V + 32'h40 + 10] = GFX_MARK_V[15:8];
+        mem[GFX_LINE_V + 32'h40 + 11] = GFX_MARK_V[23:16];
+        mem[GFX_LINE_V + 32'h40 + 12] = GFX_MARK_V[31:24];
+        mem[GFX_LINE_V + 32'h40 + 13] = 8'h01;
+        mem[GFX_LINE_V + 32'h40 + 14] = 8'h00;
+        mem[GFX_LINE_V + 32'h40 + 15] = 8'h10;
+        mem[GFX_LINE_V + 32'h40 + 16] = 8'hA1;
+        mem[GFX_LINE_V + 32'h40 + 17] = 8'hCB;
+        // Device NO_ALLOC offset 7 (q_cnt = 9 < 11): 11B 1-prefix DS: mov dword [GFX_MARK_E], 32'hE110_0002; retf
+        mem[GFX_LINE_E + 32'h40 + 7]  = 8'h3E;
+        mem[GFX_LINE_E + 32'h40 + 8]  = 8'hC7;
+        mem[GFX_LINE_E + 32'h40 + 9]  = 8'h05;
+        mem[GFX_LINE_E + 32'h40 + 10] = GFX_MARK_E[7:0];
+        mem[GFX_LINE_E + 32'h40 + 11] = GFX_MARK_E[15:8];
+        mem[GFX_LINE_E + 32'h40 + 12] = GFX_MARK_E[23:16];
+        mem[GFX_LINE_E + 32'h40 + 13] = GFX_MARK_E[31:24];
+        mem[GFX_LINE_E + 32'h40 + 14] = 8'h02;
+        mem[GFX_LINE_E + 32'h40 + 15] = 8'h00;
+        mem[GFX_LINE_E + 32'h40 + 16] = 8'h10;
+        mem[GFX_LINE_E + 32'h40 + 17] = 8'hE1;
+        mem[GFX_LINE_E + 32'h40 + 18] = 8'hCB;
+        // PEGC linear NO_ALLOC offset 6 (q_cnt = 10 < 11): 11B 1-prefix DS: mov dword [GFX_MARK_F], 32'hF110_0003; retf
+        mem[GFX_LINE_F + 32'h40 + 6]  = 8'h3E;
+        mem[GFX_LINE_F + 32'h40 + 7]  = 8'hC7;
+        mem[GFX_LINE_F + 32'h40 + 8]  = 8'h05;
+        mem[GFX_LINE_F + 32'h40 + 9]  = GFX_MARK_F[7:0];
+        mem[GFX_LINE_F + 32'h40 + 10] = GFX_MARK_F[15:8];
+        mem[GFX_LINE_F + 32'h40 + 11] = GFX_MARK_F[23:16];
+        mem[GFX_LINE_F + 32'h40 + 12] = GFX_MARK_F[31:24];
+        mem[GFX_LINE_F + 32'h40 + 13] = 8'h03;
+        mem[GFX_LINE_F + 32'h40 + 14] = 8'h00;
+        mem[GFX_LINE_F + 32'h40 + 15] = 8'h10;
+        mem[GFX_LINE_F + 32'h40 + 16] = 8'hF1;
+        mem[GFX_LINE_F + 32'h40 + 17] = 8'hCB;
+        prog_pc = 0;
+        emit_call_far(GFX_LINE_V + 32'h40 + 7);
+        emit_call_far(GFX_LINE_E + 32'h40 + 7);
+        emit_call_far(GFX_LINE_F + 32'h40 + 6);
+        emit_hlt();
+        core_reset(32'h0);
+        run_to_hlt("NO_ALLOC long instructions straddling line at offset 6-7");
+        gfx_word = {mem[GFX_MARK_V+3], mem[GFX_MARK_V+2], mem[GFX_MARK_V+1], mem[GFX_MARK_V+0]};
+        check_int("NO_ALLOC VGA offset-7 10B 0-prefix instruction", gfx_word, 32'hA110_0001);
+        gfx_word = {mem[GFX_MARK_E+3], mem[GFX_MARK_E+2], mem[GFX_MARK_E+1], mem[GFX_MARK_E+0]};
+        check_int("NO_ALLOC device offset-7 11B 1-prefix instruction", gfx_word, 32'hE110_0002);
+        gfx_word = {mem[GFX_MARK_F+3], mem[GFX_MARK_F+2], mem[GFX_MARK_F+1], mem[GFX_MARK_F+0]};
+        check_int("NO_ALLOC PEGC-linear offset-6 11B 1-prefix instruction", gfx_word, 32'hF110_0003);
 
         if (errors == 0) begin
             $display("PC98 MAP TEST PASS");

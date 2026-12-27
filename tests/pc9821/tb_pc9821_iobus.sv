@@ -1,11 +1,11 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// The I/O bus: the A20 gate (masked at power-on, and moved only by 0xF0/0xF2/0xF6 -- the system PPI's port C is a plain latch and not a second control), the 0x534 soft reset (only bit 0 requests one, and it masks A20), the ARTIC timestamp counter, the flush-pulse log over a full sweep, POST writes, and open-bus behaviour. It also decodes 0x043F's 0x2 nibble into the machine's three measured EMS-window states: 0x20 the identity (the ordinary VRAM planes, which the BIOS's own mode-set stub writes and the ITF writes back after its test), 0x22 the 64 KiB RAM page, and anything else unmapped when written from the page, while written from the identity it keeps the planes with no flush (docs/probes/DMAROUTE-XE10.TXT cases E1/E2). Further cases pin: the FDC 1.44M/RPM register 0x04BE is decoded (rpm[reg144[6:5]] | 0xFE, NP2kai io/fdc.c:1117-1134) and stays out of the unmapped telemetry, and the 0xF2 read tracks the A20 state (0xFE released / 0xFF masked, NP2kai cpuio_if2) instead of the old constant 0xFE. The word-read cases pin: a 16-bit read at 0x7C answers 0xFF:the-byte and never fetches 0x7D (the Xe10's `in ax,7Ch`, docs/probes/XE10T-XE10-AUDIT.TXT W007C `w1=FFFF`), while 0x7E keeps the byte split with 0x7F's open-bus 0xFF high byte and byte reads at 0x7C/0x7D are untouched -- FAIL-FIRST on the 0x7C word read alone (0x00C3, NP2kai's minus_term, where the machine's shape answers 0xFFC3). The machine-reset seed: the software-DIP store is walked back to its power-up image by the machine-reset strobe (the same `reset || !cpu_run` this module's other configuration latches re-sample), instead of surviving as the previous run left it - otherwise a reset brings the ITF's SET THE SOFTWARE DIP-SWITCH message back - and the CPU is held in its reset class for the whole 24-byte walk (`cpu_reset_req`, turned into the CPU's reset_n by a real pc9821_cpu_reset_gate instance in this bench), so no read can land on a half-seeded bank. The walk starts at the reset ASSERTION, so a window longer than the walk - every real reset: a reload's seconds, an OSD reset's SDRAM calibration - finishes inside it and asks for no hold at all, which is what keeps the boot golden exact, and a reset pulse SHORTER than the walk is checked from the other side (the hold is requested and the walk is observable with the store still partly corrupt, so that hold check is not vacuous). FAIL-FIRST: before the change the corrupt byte survives a platform reset. And the 0x0530/0x0531 pair is twenty cells indexed by bits 7 and 3:0 (0x79 reads cell 0x09 and 0xF9 cell 0x89), each answering its power-up byte until the guest writes it and then the byte written for good: at 32 MiB the bytes of docs/probes/XUNI-XE10-MEMRW.TXT (0x79=10, 0xF9=1E, 0x00-0x09 = 10 10 20 20 20 20 7E 7E 10 10, 0x80-0x89 = 0E 1E 1E 1E 1E 1E 00 00 0E 1E, 0xFF=00), the size cell 0x89 answering the OSD RAM size as total MiB minus 2 (0x0E at the 16 MiB default and 0x1E at 32 MiB, the MEASURED point; FAIL-FIRST: the core answered 1E at 0x79 and 00 at every other index); FAIL-FIRST, because the pre-fix threshold answered 0x00 at every guest below 18 MiB. And the ITF's cold-start flag 0x439 reads 0x00 out of a machine reset (BANK4@0x40D6-0x40DF takes the cold branch only on 0x00; the measured 0xB4 is the ITF's own write, BANK4@0x40EC-0x40F5) and keeps a written 0xB4 through out 0xF0's CPU reset; FAIL-FIRST, because the core answered 0xB4 at reset, the ITF took its warm branch and the OSD's held HELP never reached SETUP. And a software REBOOT re-enters through the ITF: with the BIOS top mapped (a DOS prompt) and Windows 95 WIN.COM's reboot stub replayed byte for byte (port 0x37 0x92/0x07/0x0B/0x0F/0x08, so SHUT0 = SHUT1 = 1), its out 0xF0 requests a CPU reset and leaves the BIOS top mapped (NP2kai io/cpuio.c cpuio_of0 moves no bank), and the BIOS reset entry's 0x534 toggle (BANK7@0xFD81F, read 0x7E, write 0x7F) requests a reset AND maps the ITF (top_bank 8), which is where every reference lands next - the same entry's own trampoline `out 0x43D,0 / jmp FFFF:0000` (BANK7@0xFD826-0xFD83D) under NP2kai, which decodes no 0x534, and QEMU's machine reset (pc98_mem_reset: `s->top_bank = BANK_ITF`); FAIL-FIRST, because a reset that kept the BIOS top re-entered FD80:0000 with the SHUT bits still set and looped on 0x534 forever behind the blanked GDCs - the black screen after `exit` from Windows 95's MS-DOS mode. The same 0x534 reboot returns the rest of the memory-map latch set to its machine-reset values, as QEMU's pc98_mem_reset does on that reset: the 0xD8000 IDE ROM gate open and its select at the IDE ROM (0xFC), the BIOS RAM gate and the IDE work-RAM gate shut, window 0 at 0x08 and window 1 at 0x0A, the top-window shadow disabled, and ONE soft_reboot pulse (QEMU restores the stored drive-bitmap byte, `s->f8e90_value = s->f8e90_reset`), while out 0xF0 pulses none; FAIL-FIRST, because the latches kept the DOS session's values. 0x9892 and 0x9894 read F0 out of reset and each latches bit 3 from a write whose high nibble is 0 (docs/probes/KIT2-XE10-RISKY-989.TXT: `W989 9892 08 -> ... 9892=F8`, while 55, AA, FF and the put-back F0 leave the byte as it was, each port on its own) and a 00 write clears it (the POST's bit-3 branch, BANK4@0x4AF5-0x4AFE). And it pins 0x043B bit 2 as the INVERTED request for the 15-16 MiB system-space hole - set asks for RAM there, clear enables the hole, reset leaves the bit clear (the hole on: NP2kai's zeroed latch, qemu's power-up sys16m = 1) - which is the bit the ITF's stage-0x25 memory test writes 0x04 to.
+// The I/O bus: the A20 gate (masked at power-on, and moved only by 0xF0/0xF2/0xF6 -- the system PPI's port C is a plain latch and not a second control), the 0x534 soft reset (only bit 0 requests one, and it masks A20), the ARTIC timestamp counter, the flush-pulse log over a full sweep, POST writes, and open-bus behaviour. It also decodes 0x043F's 0x2 nibble into the machine's three measured EMS-window states: 0x20 the identity (the ordinary VRAM planes, which the BIOS's own mode-set stub writes and the ITF writes back after its test), 0x22 the 64 KiB RAM page, and anything else unmapped when written from the page, while written from the identity it keeps the planes with no flush (docs/probes/DMAROUTE-XE10.TXT cases E1/E2). Further cases pin: the FDC 1.44M/RPM register 0x04BE is decoded (rpm[reg144[6:5]] | 0xFE, NP2kai io/fdc.c:1117-1134) and stays out of the unmapped telemetry, and the 0xF2 read tracks the A20 state (0xFE released / 0xFF masked, NP2kai cpuio_if2) instead of the old constant 0xFE. The word-read cases pin: a 16-bit read at 0x7C answers 0xFF:the-byte and never fetches 0x7D (the Xe10's `in ax,7Ch`, docs/probes/XE10T-XE10-AUDIT.TXT W007C `w1=FFFF`), while 0x7E keeps the byte split with 0x7F's open-bus 0xFF high byte and byte reads at 0x7C/0x7D are untouched -- FAIL-FIRST on the 0x7C word read alone (0x00C3, NP2kai's minus_term, where the machine's shape answers 0xFFC3). The machine-reset seed: the software-DIP store is walked back to its power-up image by the machine-reset strobe (the same `reset || !cpu_run` this module's other configuration latches re-sample), instead of surviving as the previous run left it - otherwise a reset brings the ITF's SET THE SOFTWARE DIP-SWITCH message back - and the CPU is held in its reset class for the whole 24-byte walk (`cpu_reset_req`, turned into the CPU's reset_n by a real pc9821_cpu_reset_gate instance in this bench), so no read can land on a half-seeded bank. The walk starts at the reset ASSERTION, so a window longer than the walk - every real reset: a reload's seconds, an OSD reset's SDRAM calibration - finishes inside it and asks for no hold at all, which is what keeps the boot golden exact, and a reset pulse SHORTER than the walk is checked from the other side (the hold is requested and the walk is observable with the store still partly corrupt, so that hold check is not vacuous). FAIL-FIRST: before the change the corrupt byte survives a platform reset. And the 0x0530/0x0531 pair is twenty cells indexed by bits 7 and 3:0 (0x79 reads cell 0x09 and 0xF9 cell 0x89), each answering its power-up byte until the guest writes it and then the byte written for good: at 32 MiB the bytes of docs/probes/XUNI-XE10-MEMRW.TXT (0x79=10, 0xF9=1E, 0x00-0x09 = 10 10 20 20 20 20 7E 7E 10 10, 0x80-0x89 = 0E 1E 1E 1E 1E 1E 00 00 0E 1E, 0xFF=00), the size cell 0x89 answering the OSD RAM size as total MiB minus 2 (0x0E at the 16 MiB default and 0x1E at 32 MiB, the MEASURED point; FAIL-FIRST: the core answered 1E at 0x79 and 00 at every other index); FAIL-FIRST, because the pre-fix threshold answered 0x00 at every guest below 18 MiB. And the ITF's cold-start flag 0x439 reads 0x00 out of a machine reset (BANK4@0x40D6-0x40DF takes the cold branch only on 0x00; the measured 0xB4 is the ITF's own write, BANK4@0x40EC-0x40F5) and keeps a written 0xB4 through out 0xF0's CPU reset; FAIL-FIRST, because the core answered 0xB4 at reset, the ITF took its warm branch and the OSD's held HELP never reached SETUP. And a software REBOOT re-enters through the ITF: with the BIOS top mapped (a DOS prompt) and Windows 95 WIN.COM's reboot stub replayed byte for byte (port 0x37 0x92/0x07/0x0B/0x0F/0x08, so SHUT0 = SHUT1 = 1), its out 0xF0 requests a CPU reset and leaves the BIOS top mapped (NP2kai io/cpuio.c cpuio_of0 moves no bank), and the BIOS reset entry's 0x534 toggle (BANK7@0xFD81F, read 0x7E, write 0x7F) requests a reset AND maps the ITF (top_bank 8), which is where every reference lands next - the same entry's own trampoline `out 0x43D,0 / jmp FFFF:0000` (BANK7@0xFD826-0xFD83D) under NP2kai, which decodes no 0x534, and QEMU's machine reset (pc98_mem_reset: `s->top_bank = BANK_ITF`); FAIL-FIRST, because a reset that kept the BIOS top re-entered FD80:0000 with the SHUT bits still set and looped on 0x534 forever behind the blanked GDCs - the black screen after `exit` from Windows 95's MS-DOS mode. The same 0x534 reboot returns the rest of the memory-map latch set to its machine-reset values, as QEMU's pc98_mem_reset does on that reset: the 0xD8000 IDE ROM gate open and its select at the IDE ROM (0xFC), the BIOS RAM gate and the IDE work-RAM gate shut, window 0 at 0x08 and window 1 at 0x0A, the top-window shadow disabled, and ONE soft_reboot pulse (QEMU restores the stored drive-bitmap byte, `s->f8e90_value = s->f8e90_reset`), while out 0xF0 pulses none; FAIL-FIRST, because the latches kept the DOS session's values. 0x9892 and 0x9894 read F0 out of reset and each latches bit 3 from a write whose high nibble is 0 (docs/probes/KIT2-XE10-RISKY-989.TXT: `W989 9892 08 -> ... 9892=F8`, while 55, AA, FF and the put-back F0 leave the byte as it was, each port on its own) and a 00 write clears it (the POST's bit-3 branch, BANK4@0x4AF5-0x4AFE). And it pins 0x043B bit 2 as the INVERTED request for the 15-16 MiB system-space hole - set asks for RAM there, clear enables the hole, reset leaves the bit clear (the hole on: NP2kai's zeroed latch, qemu's power-up sys16m = 1) - which is the bit the ITF's stage-0x25 memory test writes 0x04 to. And an 8255 mode word written to 0x37 clears port C (docs/probes/KIT13-XE10-PECHO.TXT M37: as-found B8, 0x37 <- 92, port C reads 00 and the buzzer bit 3 drops; the eight bit set/reset writes put B8 back); FAIL-FIRST, the core ignored the mode word and read B8. Port 0xF4 reads back bit 0 of its last write, FD after 05 and FC after 04 (docs/probes/KIT15-XE10-DMAMS2.TXT:28, :30; FAIL-FIRST: FC after 05), and the bus mouse's Port B reads 0xFF.
 
 module tb_pc9821_iobus;
   reg clk = 0;
-  always #5 clk = ~clk;
+  always #10 clk = ~clk;
   reg reset = 1;
   reg [31:0] cpu_addr = 0, cpu_din = 0;
   reg [3:0] cpu_be = 0;
@@ -20,7 +20,6 @@ module tb_pc9821_iobus;
   reg       device_rd_wait = 1'b0;
   wire [3:0] top_bank;
   wire sound_extend;
-  reg [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -62,7 +61,6 @@ module tb_pc9821_iobus;
   wire [31:0] dbg_fdc_chrn;
   reg        cal_cdat = 0;
   reg [6:0] cfg_ram_mib = 7'd0;
-  reg       cfg_seed_en = 1'b0;
   wire       sdip_seed_pulse;
   reg        triple_fault_reset = 1'b0;
   reg        egc_gate = 1'b0;
@@ -86,6 +84,11 @@ module tb_pc9821_iobus;
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -112,7 +115,7 @@ module tb_pc9821_iobus;
        ata_cs, opna_cs, pcm_cs, gameport_cs, mpu_cs, sdph_cs, gdc_cs;
   wire io_timing_xe10 = 1'b0;
   wire sound_spb = 1'b0;   // the PC-9801-86 is the fitted sound board
-  pc9821_iobus #(.SDIP_WRITES_ENABLED(1)) dut (
+  pc9821_iobus #(.SYS_CLOCK_HZ(50_000_000), .SDIP_WRITES_ENABLED(1)) dut (
       .ide_unit0_present(1'b0), .ide_unit2_present(1'b1),.*);
 
   reg  gate_cpu_run = 1'b1, gate_hps_apply_reset = 1'b0, gate_mem_busy = 1'b0;
@@ -327,7 +330,7 @@ module tb_pc9821_iobus;
     // 0x063C resets to the IDE bank: the Xe10 reads FC (docs/probes/D8BANK-XE10.TXT), and
     // the authentic ITF copies the IDE option ROM out of 0xD8000 before it writes the port.
     if (d8_bank !== 2'd0) fail("0x063C does not reset to the IDE bank (bits 1-0 = 00)");
-    for (integer k = 0; k < 24; k = k + 1) sdip_powerup_shadow[k] = dut.sdip[k];
+    for (integer k = 0; k < 24; k = k + 1) sdip_powerup_shadow[k] = dut.iobus_mem[k];
 
     begin : io_access_time
       localparam integer IO_MIN_HOLD = 4;
@@ -373,8 +376,7 @@ module tb_pc9821_iobus;
     write_byte(16'h0530, 8'h80);
     read_byte(16'h0531, 8'h0F);
     write_byte(16'h0530, 8'h40);
-    read_byte(16'h0531, 8'h00);
-    cfg_seed_en = 1'b1;
+    read_byte(16'h0531, 8'h10);
     cfg_ram_mib = 7'd16;
     reset = 1; repeat (2) @(posedge clk); reset = 0;
     repeat (2) @(posedge clk);
@@ -403,7 +405,6 @@ module tb_pc9821_iobus;
     reset = 1; repeat (2) @(posedge clk); reset = 0;
     repeat (2) @(posedge clk);
     msw_is(8'h79, 8'h55); msw_is(8'h89, 8'h0E);
-    cfg_seed_en = 1'b0;
     cfg_ram_mib = 7'd0;
     read_byte(16'h0033, 8'hF8);
     cal_cdat = 1'b1;
@@ -417,8 +418,16 @@ module tb_pc9821_iobus;
     read_byte(16'h0035, 8'hA1);
     write_byte(16'h0037, 8'h05);
     read_byte(16'h0035, 8'hA5);
-    write_byte(16'h0037, 8'hF0);
-    read_byte(16'h0035, 8'hA5);
+    // docs/probes/KIT13-XE10-PECHO.TXT:56 `X PECHO M37 c0=B8 c1=00 c2=B8`: the mode word 92 clears port C, and the
+    // eight bit set/reset writes put it back.
+    write_byte(16'h0035, 8'hB8);
+    write_byte(16'h0037, 8'h92);
+    read_byte(16'h0035, 8'h00);
+    if (beep_mute) fail("the mode word 92 left port C bit 3 (the buzzer) set");
+    for (int b = 0; b < 8; b++) write_byte(16'h0037, 8'((b << 1) | ((8'hB8 >> b) & 1)));
+    read_byte(16'h0035, 8'hB8);
+    if (!beep_mute) fail("port C bit 3 set by 0x37 0x07 did not mute the buzzer");
+    write_byte(16'h0035, 8'hA5);
     write_byte(16'h0EE0, 8'h5A);
     if (post_writes != 1 || last_post_code != 8'h5A ||
         unmapped_writes != 0) begin
@@ -794,6 +803,11 @@ module tb_pc9821_iobus;
     read_byte(16'h0032, 8'h45);
     read_byte(16'h0044, 8'h81);
     read_byte(16'h00F4, 8'hFC);
+    // docs/probes/KIT15-XE10-DMAMS2.TXT:28 `F4W w=04 f4=FC`, :30 `F4W w=05 f4=FD`: bit 0 reads back what was written.
+    write_byte(16'h00F4, 8'h05);
+    read_byte(16'h00F4, 8'hFD);
+    write_byte(16'h00F4, 8'h04);
+    read_byte(16'h00F4, 8'hFC);
     read_byte(16'h0134, 8'h0F);
     read_byte(16'h0434, 8'hBE);
     read_byte(16'h053E, 8'hFC);
@@ -999,8 +1013,18 @@ module tb_pc9821_iobus;
       read_byte(16'h063D, 8'hEC);          // bit 6 set (do NOT use QEMU's 0x04)
       read_byte(16'h063E, 8'hFE);
       read_byte(16'h063F, 8'h6C);
-      write_byte(16'h063F, 8'h55);
-      read_byte(16'h063F, 8'h55);
+      // docs/probes/KIT13-XE10-CFGWR.TXT:13 `RT 063F was=6C wrote=93 got=DF`: bits 6, 3 and 2 read 1.
+      write_byte(16'h063F, 8'h93);
+      read_byte(16'h063F, 8'hDF);
+      // docs/probes/KIT13-XE10-PECHO.TXT:26 `X PECHO P0149 af=00 w00=00 w5A=52 wA5=01 wFF=53 back=00`.
+      write_byte(16'h0149, 8'h5A);
+      read_byte(16'h0149, 8'h52);
+      write_byte(16'h0149, 8'hA5);
+      read_byte(16'h0149, 8'h01);
+      write_byte(16'h0149, 8'hFF);
+      read_byte(16'h0149, 8'h53);
+      write_byte(16'h0149, 8'h00);
+      read_byte(16'h0149, 8'h00);
       read_byte(16'h0436, 8'h04);
       read_byte(16'h0439, 8'h00);
       write_byte(16'h0439, 8'hB4);
@@ -1043,7 +1067,7 @@ module tb_pc9821_iobus;
       reg       ide_gate_before, bios_gate_before, iram_before, shadow_before;
       bank_before = top_bank;
       read_raw(16'h0035, portc_before);
-      d8_before = dut.pci_d8_select;  win0_before = win0_sel;  win1_before = dut.win1_sel;
+      read_raw(16'h063C, d8_before);  win0_before = win0_sel;  read_raw(16'h0463, win1_before);
       ide_gate_before = ide_rom_enable;  bios_gate_before = bios_ram_gate;
       iram_before = ide_ram_gate;  shadow_before = top_shadow_en;
       write_byte(16'h053D, 8'h02);
@@ -1077,9 +1101,9 @@ module tb_pc9821_iobus;
       if (!ide_rom_enable) fail("the 0x534 reboot left the 0xD8000 IDE ROM gate shut");
       if (bios_ram_gate) fail("the 0x534 reboot left the BIOS RAM gate open");
       if (ide_ram_gate) fail("the 0x534 reboot left the IDE work-RAM gate open");
-      if (dut.pci_d8_select !== 8'hFC) fail("the 0x534 reboot left 0x063C off the IDE ROM select");
+      read_byte(16'h063C, 8'hFC);
       if (win0_sel !== 8'h08 || win0_sel_moved) fail("the 0x534 reboot left window 0 moved");
-      if (dut.win1_sel !== 8'h0A) fail("the 0x534 reboot left window 1 off 0x0A");
+      read_byte(16'h0463, 8'h0B);
       if (top_shadow_en) fail("the 0x534 reboot left the top-window shadow enabled");
       if (shadow_reset_pulses != 1)
         fail("the 0x534 reboot did not pulse soft_reboot exactly once");
@@ -1097,9 +1121,10 @@ module tb_pc9821_iobus;
       write_byte(16'h0463, win1_before);
       write_byte(16'h1E8E, {7'b1000000, iram_before});
       if (shadow_before) write_byte(16'h043F, 8'h80);
+      read_byte(16'h063C, d8_before);
+      read_byte(16'h0463, win1_before);
       if (ide_rom_enable !== ide_gate_before || bios_ram_gate !== bios_gate_before ||
-          dut.pci_d8_select !== d8_before || win0_sel !== win0_before ||
-          dut.win1_sel !== win1_before || ide_ram_gate !== iram_before ||
+          win0_sel !== win0_before || ide_ram_gate !== iram_before ||
           top_shadow_en !== shadow_before)
         fail("the reboot case could not restore the memory-map latches");
       end
@@ -1138,7 +1163,7 @@ module tb_pc9821_iobus;
       if (value === 8'hFF) fail("ARTIC 0x5D read open bus");
       read_raw(16'h005E, value);
 
-      read_byte(16'h7FDB, 8'h40);
+      read_byte(16'h7FDB, 8'hFF);   // docs/probes/KIT15-XE10-DMAMS2.TXT:26 `7fdb=FF`
       read_byte(16'h7FD9, 8'hEF);
       read_byte(16'h7FDD, 8'hF8);
       read_byte(16'h7FDF, 8'hFF);
@@ -1189,6 +1214,8 @@ module tb_pc9821_iobus;
       read_byte(16'h0040, 8'h00);
 
       // 0x21/0x23/0x27/0x29 read 0x00 while 0x24/0x26 read 0xFF (the probes/PORTS.TXT rows of those ports).
+      // The BIOS's DMA command, active-low DREQ sense (BANK4@0x420 `mov al,40h; out 11h`); command 00 reads F0.
+      write_byte(16'h0011, 8'h40);
       read_byte(16'h0011, 8'h00);
       read_byte(16'h001B, 8'h00);
       read_byte(16'h0021, 8'h00);
@@ -1347,9 +1374,10 @@ module tb_pc9821_iobus;
         $display("FAIL 0x4A8 latched while 0x4A2 selected a colour quad (%04x)", egc_mask);
         errors = errors + 1;
       end
-      // 0x4AC/0x4AE reload the shifter (NP2kai egcshift) and nothing else in the
-      // file has a side effect, so the pulse count is exact: one per byte lane
-      // written, and a 16-bit write is two lanes.
+      // Only a 0x4AE write re-arms the shifter; 0x4AC, 0x4AD and 0x4AF do not
+      // (docs/probes/KIT15-XE10-SHRA2.TXT:49 `cfg=W4AC5 c16=1 p0=000141270AD7935E`).
+      // Nothing else in the file has a side effect, so the pulse count is exact:
+      // the two word writes pulse once, on 0x4AE's lane.
       egc_shift_pulses = 0;
       write_word(16'h04AC, 16'h0300);
       write_word(16'h04AE, 16'h027F);
@@ -1357,8 +1385,8 @@ module tb_pc9821_iobus;
         $display("FAIL 0x4AC/0x4AE latched as %04x/%04x", egc_sft, egc_leng);
         errors = errors + 1;
       end
-      if (egc_shift_pulses != 4) begin
-        $display("FAIL the shifter reload pulsed %0d times, want 4", egc_shift_pulses);
+      if (egc_shift_pulses != 1) begin
+        $display("FAIL the shifter reload pulsed %0d times, want 1", egc_shift_pulses);
         errors = errors + 1;
       end
       egc_gate = 1'b0;
@@ -1373,7 +1401,7 @@ module tb_pc9821_iobus;
       write_byte(16'h881E, 8'h2A);
       write_byte(16'h891E, 8'h00);
       @(negedge clk);
-      if (dut.sdip[4] !== 8'h2A || dut.sdip[5] !== 8'h00)
+      if (dut.iobus_mem[4] !== 8'h2A || dut.iobus_mem[5] !== 8'h00)
         fail("the machine-reset seed check is vacuous: the guest writes never moved the store");
 
       gate_high_while_seeding = 1'b0;
@@ -1391,7 +1419,7 @@ module tb_pc9821_iobus;
         @(posedge clk);
         if (!cpu_reset_req)
           fail("the CPU-reset hold dropped while the seed walk was still running");
-        if (dut.sdip_seq_idx <= 5'd5 && dut.sdip[4] === 8'h2A) partial_seen = 1;
+        if (dut.sdip_seq_idx <= 5'd5 && dut.iobus_mem[4] === 8'h2A) partial_seen = 1;
       end
       if (!partial_seen)
         fail("the walk was never observed with the store still partly corrupt: the hold check is vacuous");
@@ -1401,7 +1429,7 @@ module tb_pc9821_iobus;
       @(negedge clk);
       wrong = 0;
       for (k = 0; k < 24; k = k + 1)
-        if (dut.sdip[k] !== sdip_powerup_shadow[k]) wrong = wrong + 1;
+        if (dut.iobus_mem[k] !== sdip_powerup_shadow[k]) wrong = wrong + 1;
       if (wrong != 0) begin
         $display("FAIL the machine-reset seed left %0d of 24 store bytes off the power-up image", wrong);
         errors = errors + 1;
@@ -1424,7 +1452,7 @@ module tb_pc9821_iobus;
         fail("a reset window longer than the walk still asked for a CPU-reset hold: the boot golden would move");
       wrong = 0;
       for (k = 0; k < 24; k = k + 1)
-        if (dut.sdip[k] !== sdip_powerup_shadow[k]) wrong = wrong + 1;
+        if (dut.iobus_mem[k] !== sdip_powerup_shadow[k]) wrong = wrong + 1;
       if (wrong != 0) begin
         $display("FAIL the long-window seed left %0d of 24 store bytes off the power-up image", wrong);
         errors = errors + 1;
@@ -1433,7 +1461,7 @@ module tb_pc9821_iobus;
       write_byte(16'h881E, 8'h2A);
       read_byte(16'h881E, 8'h2A);
       @(negedge clk);
-      if (dut.sdip[4] !== 8'h2A || dut.sdip_seq_active)
+      if (dut.iobus_mem[4] !== 8'h2A || dut.sdip_seq_active)
         fail("the machine-reset seed is still overwriting the store after it completed");
     end
 

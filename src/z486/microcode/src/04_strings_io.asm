@@ -175,37 +175,39 @@ ms_rep_lods_loop:
     U_JCC.ECX_Z(ms_rep_done)
     .goto ms_rep_yield_irq
 
+; TMPA runs ahead of ESI, which moves only once both operands are read.
 ms_rep_cmps:
-    U_JCC.ECX_NZ(ms_rep_cmps_loop)
-    [EOM] NOP()
-ms_rep_cmps_loop:
+    U_JCC.ECX_Z(ms_rep_done)
     TMPA := MOV.ASZ(ESI)
+ms_rep_cmps_loop:
     T0 := MOV.MAR([TMPA])
     CMP.MAR(T0, [ES:EDI], F_ARITH, SEC_DEC_ECX)
-    ESI := ADD.ASZ(ESI, M_STRIDE) -> JCC.REP_STOP(ms_rep_done)
-    U_JCC.IRQ_PEND(ms_rep_yield_irq)
-    .goto ms_rep_cmps_loop
+    TMPA := ADD.ASZ(TMPA, M_STRIDE)
+    ESI := ADD.ASZ(ESI, M_STRIDE) -> JCC.REP_MORE(ms_rep_cmps_loop)
+    U_JCC.REP_STOP(ms_rep_done)
+    .goto ms_rep_yield_irq
 
 ms_rep_scas:
     U_JCC.ECX_NZ(ms_rep_scas_loop)
     [EOM] NOP()
 ms_rep_scas_loop:
-    CMP.MAR(EAX, [ES:EDI], F_ARITH, SEC_DEC_ECX) -> JCC.REP_STOP(ms_rep_done)
-    U_JCC.IRQ_PEND(ms_rep_yield_irq)
-    .goto ms_rep_scas_loop
+    CMP.MAR(EAX, [ES:EDI], F_ARITH, SEC_DEC_ECX) -> JCC.REP_MORE(ms_rep_scas_loop)
+    U_JCC.REP_STOP(ms_rep_done)
+    .goto ms_rep_yield_irq
 
 ms_rep_ins:
     U_JCC.ECX_Z(ms_rep_done)
+    TMPA := MOV.ASZ(EDI)
     U_JCC.RM(ms_rep_ins_loop)
     SYS_OP.MAR(EDX, SYS_IO_PERM_CHK)
 ms_rep_ins_loop:
-    TMPA := MOV.ASZ(EDI)
     PROBE_W.MAR([ES:TMPA])
     T0 := IN.MAR(EDX)
+    TMPA := ADD.ASZ(TMPA, M_STRIDE)
     [ES:EDI] := MOV.MAR(T0)
-    ECX := DEC.ASZ(ECX) -> JCC.ECX_Z(ms_rep_done)
-    U_JCC.IRQ_PEND(ms_rep_yield_irq)
-    .goto ms_rep_ins_loop
+    ECX := DEC.ASZ(ECX) -> JCC.REP_CONT(ms_rep_ins_loop)
+    U_JCC.ECX_Z(ms_rep_done)
+    .goto ms_rep_yield_irq
 
 ms_rep_outs:
     U_JCC.ECX_Z(ms_rep_done)
@@ -214,6 +216,6 @@ ms_rep_outs:
 ms_rep_outs_loop:
     T0 := MOV.MAR([ESI])
     OUT.MAR(EDX, T0)
-    ECX := DEC.ASZ(ECX) -> JCC.ECX_Z(ms_rep_done)
-    U_JCC.IRQ_PEND(ms_rep_yield_irq)
-    .goto ms_rep_outs_loop
+    ECX := DEC.ASZ(ECX) -> JCC.REP_CONT(ms_rep_outs_loop)
+    U_JCC.ECX_Z(ms_rep_done)
+    .goto ms_rep_yield_irq

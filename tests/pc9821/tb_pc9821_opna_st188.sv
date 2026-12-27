@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_OPNA_ST188: on the core's 86-board glue a 0x188 read returns in bits 6:2 those of the last byte read through 0x18A, as the real Xe10's XE10T /OPNA2 rows show, driven with the probe's own port sequences (tools/hwprobe/xe10t/sec_opna2.inc): IDC, after SSG 0x0B <- A5 is read back through 0x18A and 0x0B <- 00 written, the status reads 0x24 in bits 6:2 with 0xA460 bit 0 closed and open (docs/probes/XE10T-XE10-OPNA2.TXT `IDC b=0188 ext=0 ... wa5=A5 st=27`, `ext=1 ... wa5=A5 st=27`), and B2B_SSG, the status right after an unpolled 0x0B/0x0C write pair carries in bits 6:2 the trial before's 0x0C read-back (`B2B_SSG i=1 v1=12 v2=23 st=A3` after `r0c=22` ... `i=7 v1=18 v2=29 st=A9` after `r0c=28`), with each register reading back its value.
+// TB_PC9821_OPNA_ST188: on the core's 86-board glue a 0x188 read returns in bits 6:2 those of the last byte read through 0x18A, as the real Xe10's XE10T /OPNA2 rows show, driven with the probe's own port sequences (tools/hwprobe/xe10t/sec_opna2.inc): IDC, after SSG 0x0B <- A5 is read back through 0x18A and 0x0B <- 00 written, the status reads 0x24 in bits 6:2 with 0xA460 bit 0 closed and open (docs/probes/XE10T-XE10-OPNA2.TXT `IDC b=0188 ext=0 ... wa5=A5 st=27`, `ext=1 ... wa5=A5 st=27`), and B2B_SSG, the status right after an unpolled 0x0B/0x0C write pair carries in bits 6:2 the trial before's 0x0C read-back (`B2B_SSG i=1 v1=12 v2=23 st=A3` after `r0c=22` ... `i=7 v1=18 v2=29 st=A9` after `r0c=28`), with each register reading back its value; and the Linux busybits rows (docs/probes/LNX-XE10-SND-BUSYBITS-decode.txt, tools/xe10/snd86/scripts/busybits.py), from its set-up (0x100 <- 01, 00, 0x110 <- 80, 00, 0x108 <- FF): FFR, with the extension closed a 0x18A read the board answers FF for select 10, 11, 18, 22, 29 or B4 leaves bits 6:2 at the known byte's (24 or 58) while 0E and 0F's FF sets them to 7C; EXR, 0x18C reads BRDY (08) at idle with bit 6 the last read byte's (48 after the 0x108 read's FF), except the second 0x18C read of xsel=08, which the Xe10 gave as 08 after a cold power-on (`st18C=48,08`) and as 48 in the earlier warm take (`git show c5ae008c0:docs/probes/LNX-XE10-SND-BUSYBITS-decode.txt` `st18C=48,48`), so either is accepted there (todo/audio/opna-busy-write-loss.md point 5); L3, with 0x100 = 00 every 0x108 read answers the byte last written (5A, 00, FF three times each); MSK, 0x110 <- 1C hides BRDY (40) and 0x110 <- 00 shows it (48); and a reset leaves the 0x108 latch, which the die model gives no reset (FAIL-FIRST: the core cleared it).
 // ==== DUT ====
 
 module tb_pc9821_opna_st188;
@@ -100,8 +100,54 @@ module tb_pc9821_opna_st188;
     endcase
   endfunction
 
-  reg [7:0] v, st, r0b, r0c;
-  integer   ext, i;
+  task automatic o2_xput(input [7:0] r, input [7:0] d);
+    begin
+      o2_wait; p_out(16'h018C, r);
+      o2_wait; p_out(16'h018E, d);
+    end
+  endtask
+  // busybits.py known(): SSG 0x0B <- A5 or 5A, read back through 0x18A, then 0x188 twice.
+  task automatic bb_known(input integer k);
+    reg [7:0] d;
+    begin
+      o2_put(8'h0B, (k % 2 == 0) ? 8'hA5 : 8'h5A);
+      o2_get(8'h0B, d);
+      p_in(16'h0188, d);
+      p_in(16'h0188, d);
+      o2_wait;
+    end
+  endtask
+
+  // The Xe10's busybits rows (docs/probes/LNX-XE10-SND-BUSYBITS-decode.txt), as {select, 0x18A byte, 0x188 byte}.
+  function automatic [23:0] mach_ffr(input integer k);
+    case (k)
+      0: mach_ffr = 24'h00_00_00;   1: mach_ffr = 24'h07_3F_3C;   2: mach_ffr = 24'h0E_FF_7C;
+      3: mach_ffr = 24'h0F_FF_7C;   4: mach_ffr = 24'h10_FF_24;   5: mach_ffr = 24'h11_FF_58;
+      6: mach_ffr = 24'h18_FF_24;   7: mach_ffr = 24'h22_FF_58;   8: mach_ffr = 24'h29_FF_24;
+      9: mach_ffr = 24'h30_30_30;  10: mach_ffr = 24'hB4_FF_24;  default: mach_ffr = 24'hFF_01_00;
+    endcase
+  endfunction
+  // {select, 0x18E byte, first 0x188, first 0x18C, second 0x188, second 0x18C}
+  function automatic [47:0] mach_exr(input integer k);
+    case (k)
+      0: mach_exr = 48'h00_00_00_08_08_08;   1: mach_exr = 48'h01_01_00_08_08_08;
+      2: mach_exr = 48'h08_FF_7C_48_48_08;   3: mach_exr = 48'h0E_0E_0C_08_08_08;
+      4: mach_exr = 48'h10_10_10_08_08_08;   default: mach_exr = 48'h29_29_28_08_08_08;
+    endcase
+  endfunction
+  // The second 0x18C read of the earlier warm take, where it differs (c5ae008c0 `xsel=08 ... st18C=48,48`).
+  function automatic [7:0] mach_exr_e2_take1(input integer k);
+    reg [47:0] r;
+    begin
+      r = mach_exr(k);
+      mach_exr_e2_take1 = (k == 2) ? 8'h48 : r[7:0];
+    end
+  endfunction
+
+  reg [7:0]  v, st, r0b, r0c, a, s1, e1, s2, e2;
+  reg [23:0] f;
+  reg [47:0] x;
+  integer    ext, i;
 
   initial begin
     repeat (8) @(negedge clk);
@@ -150,6 +196,80 @@ module tb_pc9821_opna_st188;
       if (i >= 1 && ((st & 8'h7C) !== (mach_b2b_st(i) & 8'h7C)))
         fail("B2B_SSG: 0x188 bits 6:2 are not the machine's (the trial before's r0c)");
     end
+
+    // ==== busybits set-up (extension open) ====
+    extend = 1'b1;
+    repeat (4) @(negedge clk);
+    o2_put(8'h07, 8'h3F);
+    o2_xput(8'h00, 8'h01); o2_xput(8'h00, 8'h00);
+    o2_xput(8'h10, 8'h80); o2_xput(8'h10, 8'h00);
+    o2_xput(8'h08, 8'hFF);
+
+    // ==== busybits FFR: extension closed, each select's 0x18A read, then 0x188 ====
+    extend = 1'b0;
+    repeat (4) @(negedge clk);
+    for (i = 0; i < 12; i = i + 1) begin
+      f = mach_ffr(i);
+      bb_known(i);
+      p_out(16'h0188, f[23:16]);
+      p_in(16'h018A, a);
+      p_in(16'h0188, s1);
+      p_in(16'h0188, s2);
+      $display("  FFR sel=%02x 18A=%02x st=%02x,%02x (machine %02x %02x)", f[23:16], a, s1, s2, f[15:8], f[7:0]);
+      if (a !== f[15:8]) fail("FFR: the 0x18A byte is not the machine's");
+      if (s1 !== f[7:0] || s2 !== f[7:0]) fail("FFR: 0x188 after the select's read is not the machine's");
+    end
+
+    // ==== busybits EXR: extension open, a 0x18E read, then 0x188 and 0x18C twice ====
+    extend = 1'b1;
+    repeat (4) @(negedge clk);
+    for (i = 0; i < 6; i = i + 1) begin
+      x = mach_exr(i);
+      bb_known(i);
+      p_out(16'h018C, x[47:40]);
+      p_in(16'h018E, a);
+      p_in(16'h0188, s1); p_in(16'h018C, e1);
+      p_in(16'h0188, s2); p_in(16'h018C, e2);
+      $display("  EXR xsel=%02x 18E=%02x st188=%02x,%02x st18C=%02x,%02x (machine %02x %02x,%02x %02x,%02x)",
+               x[47:40], a, s1, s2, e1, e2, x[39:32], x[31:24], x[15:8], x[23:16], x[7:0]);
+      if (a !== x[39:32]) fail("EXR: the 0x18E byte is not the machine's");
+      if (s1 !== x[31:24] || s2 !== x[15:8]) fail("EXR: a 0x188 byte is not the machine's");
+      if (e1 !== x[23:16] || (e2 !== x[7:0] && e2 !== mach_exr_e2_take1(i)))
+        fail("EXR: a 0x18C byte is not the machine's (BRDY, bit 6)");
+    end
+
+    // ==== busybits L3: 0x100 = 00, 0x108 <- W, three 0x108 reads ====
+    for (i = 0; i < 3; i = i + 1) begin
+      v = (i == 0) ? 8'h5A : (i == 1) ? 8'h00 : 8'hFF;
+      o2_xput(8'h08, v);
+      o2_wait;
+      p_out(16'h018C, 8'h08);
+      p_in(16'h018E, s1); p_in(16'h018E, s2); p_in(16'h018E, a);
+      $display("  L3 w=%02x 18E=%02x,%02x,%02x (machine the byte written)", v, s1, s2, a);
+      if (s1 !== v || s2 !== v || a !== v) fail("L3: a 0x108 read is not the byte last written");
+    end
+
+    // ==== busybits MSK: 0x110 <- 1C, then 00 ====
+    for (i = 0; i < 2; i = i + 1) begin
+      o2_xput(8'h10, (i == 0) ? 8'h1C : 8'h00);
+      o2_wait;
+      p_in(16'h018C, e1); p_in(16'h018C, e2);
+      $display("  MSK m=%s 18C=%02x,%02x (machine %s)", (i == 0) ? "1C" : "00", e1, e2, (i == 0) ? "40,40" : "48,48");
+      if (e1 !== ((i == 0) ? 8'h40 : 8'h48) || e2 !== e1) fail("MSK: 0x18C is not the machine's");
+    end
+
+    // ==== L3 across a reset: the die's latch has no reset term (YM2608-LLE fmopna_impl.c:4011-4022 `if (write8 ||
+    // w25)` is its only load), so the byte written before the reset still answers. No capture covers it. ====
+    o2_xput(8'h08, 8'hC3);
+    o2_wait;
+    @(negedge clk); reset = 1;
+    repeat (8) @(negedge clk);
+    reset = 0;
+    repeat (400) @(negedge clk);
+    p_out(16'h018C, 8'h08);
+    p_in(16'h018E, a);
+    $display("  L3 after a reset 18E=%02x (the die model: C3)", a);
+    if (a !== 8'hC3) fail("L3: a reset cleared the 0x108 latch, which the die's has no reset for");
 
     // ==== VERDICT ====
     if (errors == 0) begin

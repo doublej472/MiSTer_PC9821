@@ -1,0 +1,14 @@
+OPNAXT v1: OPNAX /G with the FM timers stopped before each row (0x27 <- 30), and row 03
+STATE st188=03 a460=40 imrs=75 imrm=7D
+BEGIN:GATE
+GATE open a460=41 r29=29 id=01
+GATE r29=00 irqs=0000 isr_st=00 st0=08 st_end=0C irr_end=00 irr_rst=00 brdy_to=00 s188=03 pre_irr=00 brdy_first0=00
+GATE r29=04 irqs=0001 isr_st=0C st0=08 st_end=08 irr_end=00 irr_rst=00 brdy_to=00 s188=08 pre_irr=00 brdy_first0=00
+GATE r29=08 irqs=00C8 isr_st=08 st0=08 st_end=0C irr_end=10 irr_rst=10 brdy_to=00 s188=08 pre_irr=10 brdy_first0=00
+GATE r29=10 irqs=0000 isr_st=00 st0=08 st_end=0C irr_end=00 irr_rst=00 brdy_to=00 s188=08 pre_irr=00 brdy_first0=00
+GATE r29=1C irqs=00C8 isr_st=08 st0=08 st_end=0C irr_end=10 irr_rst=10 brdy_to=00 s188=08 pre_irr=10 brdy_first0=00
+GATE r29=1F irqs=00C8 isr_st=08 st0=08 st_end=0C irr_end=10 irr_rst=10 brdy_to=00 s188=08 pre_irr=10 brdy_first0=00
+GATE r29=03 irqs=0000 isr_st=00 st0=08 st_end=08 irr_end=00 irr_rst=00 brdy_to=00 s188=08 pre_irr=00 brdy_first0=00
+RESTORE r29=1F a460=40 imrs=75 imrm=7D
+END:GATE
+OPNAX DONE

@@ -3,10 +3,9 @@
 - Status: **WORK**
 - Theme: storage
 
-NP2kai's `fdd_readid_d88` answers the
-next header of the command's density on a D88 track that mixes FM and MFM headers; the core
-counts the crcn-th header whatever its density and fails. No capture of a mixed-density track
-exists. **Done when:** a fail-first bench mounts a mixed-density D88 track and requires READ ID
-to answer the next header of the commanded density, the expected header from NP2kai
-(`diskimage/fd/fdd_d88.c` `fdd_readid_d88`), unless an Xe10 READ ID row on such a medium decides
-otherwise.
+On a D88 track with both FM and MFM headers, NP2kai's `fdd_readid_d88` (`diskimage/fd/fdd_d88.c`) answers the
+next header of the command's density. The core counts headers of any density, and fails. No capture has such a
+track.
+
+**Done when:** a fail-first bench mounts a mixed-density D88 track and READ ID answers NP2kai's header, unless
+an Xe10 row decides otherwise.

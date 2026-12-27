@@ -8,7 +8,7 @@ module tb_pc9821_video_reprogram;
   always #6250 clk_sys = ~clk_sys;
   wire pix_ce;
   reg  dce_rst = 1'b1;
-  pc9821_dot_ce #(.SYS_FREQ(80_000_000)) dot_ce (.clk(clk_sys), .reset(dce_rst), .ce(pix_ce));
+  pc9821_dot_ce #(.SYS_CLOCK_HZ(80_000_000)) dot_ce (.clk(clk_sys), .reset(dce_rst), .ce(pix_ce));
 
   reg rst_n = 0;
 
@@ -25,7 +25,7 @@ module tb_pc9821_video_reprogram;
   reg [15:0] font_ld_data = 16'd0;
   reg        font_ld_we   = 1'b0;
   wire [7:0]  cg_win_dout;
-  wire  [4:0] cg_win_byte_sel = 5'd0;
+  wire  [5:0] cg_win_byte_sel = 6'd0;
   wire        cg_win_rd = 1'b0;
   wire        cg_win_we = 1'b0;
   wire  [7:0] cg_win_din = 8'h00;
@@ -106,7 +106,7 @@ module tb_pc9821_video_reprogram;
     .clk_vid(clk_vid), .vclk_31(1'b0), .vclk_15(1'b0), .vid_rst(vid_rst),
     .clk_video(), .ce_out(v_ce),
     .r_out(v_r), .g_out(v_g), .b_out(v_b), .hs_out(v_hs), .vs_out(v_vs), .de_out(v_de),
-    .dbl_active(v_dbl), .il_active(), .il_field(), .fifo_ev(v_ev)
+    .dbl_active(v_dbl), .il_active(), .scaler_f1(), .il_field(), .fifo_ev(v_ev)
   );
   /* verilator lint_on PINCONNECTEMPTY */
 

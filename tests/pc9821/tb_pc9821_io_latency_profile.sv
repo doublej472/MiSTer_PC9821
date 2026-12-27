@@ -1,7 +1,7 @@
 `timescale 1ns/1ps
 
 // ==== WHAT THIS PROVES ====
-// TB_PC9821_IO_LATENCY_PROFILE: The OSD's I/O timing field (pc9821_iobus io_timing_xe10), measured end to end through the real pc9821_iobus at 50 MHz: FAST (0, the default) is today's table EXACTLY - every class but the 8253 WRITE is the FSM floor IO_MIN_HOLD = 4 (0x005F both ways: its write is posted), the 8253 write the ITF self-test's one 2.4576 MHz tick (21 clk), and a word access two floors; XE10 (1) makes each WHOLE I/O instruction - the bus time measured here plus the core CPU's own 8 clk_sys around it (docs/probes/core/KIT2-CORE-SPEED.TXT: `in al,dx` 12 clk in Fast around a 4-clk access) - the Xe10's measured time within one clk and never short of it, every value the net_ns of an XE10T /IO row (docs/probes/XE10T-XE10.TXT): default read 791.5 / write 823.3 ns, 0x5F read 788.4 (its write posted, the floor), EGC 0x6A read 349.7, the fast write class 314.7-317.9 on 0x6A, 0x7E, 0x64 and 0xA4, text GDC 413.3, graphics GDC 639.0, the 8253 read 791.5 and write at the default write, the EGC file's even read 5989.1 and odd read 791.5, 0x09A0/0x09A8 352.9 and 0x0FAA 254.3 - and a 16-bit access costs ONE class (R16_005C 791.5, R16_0188 788.4, W16_04A8 314.7; within two clk, the high lane's walk cycle included); XE10W /MISAL2's word I/O (docs/probes/XE10W-XE10-MIS2RUN1.TXT and -MIS2RUN2.TXT) holds within two clk too: the CG latches 0xA3 and 0xA5 write at the fast class (0xA3 317.8 ns, IOOB_3 699.4 less W8_00A4 314.7 and IOIB_3's inc/dec 66.9), a word WRITE at lanes 1-2 costs one class like a pair (IOOW_5 `out dx,ax` at 0xA5 317.9 = IOOW_4 at 0xA4 317.9), and a word READ there both lanes' classes less 127.1 ns (IOIW_1 `in ax,dx` at 0x31 1455.9 against IOIW_0/IOIW_2 at 0x30/0x32 791.5), with Fast's floors unmoved; and `in al,dx` at 0x02 and 0xA0 sits on kit 2's SPEED (docs/probes/KIT2-XE10-SPEED.TXT: 802.30 and 650.77 ns net) within XE10T's own disagreement with it plus one clk; no Xe10 access is faster than its Fast one, and a third iobus whose input is flipped at run time, with no reset, measures Fast's list before the flip and Xe10's after it, access for access. FAIL-FIRST: before the field the bus had no Xe10 table at run time (IO_LATENCY_PROFILE was a compile-time parameter), and the faithful table it replaces charged IO.TXT's times on the bus alone, 8 clk (160 ns) over the machine's instruction, and two classes for a word; before XE10W the default write class priced 0xA3 (840 ns) and 0xA5, and the odd word paid two full classes (IOOW_5 1160 ns, IOIW_1 1600 ns).
+// TB_PC9821_IO_LATENCY_PROFILE: The OSD's CPU IO port timing field (pc9821_iobus io_timing_xe10), measured end to end through the real pc9821_iobus at 50 MHz: FAST (0, the default) is today's table EXACTLY - every class but the 8253 WRITE is the FSM floor IO_MIN_HOLD = 4 (0x005F both ways: its write is posted), the 8253 write the ITF self-test's one 2.4576 MHz tick (21 clk), and a word access two floors; XE10 (1) makes each WHOLE I/O instruction - the bus time measured here plus the core CPU's own 8 clk_sys around it (docs/probes/core/KIT2-CORE-SPEED.TXT: `in al,dx` 12 clk in Fast around a 4-clk access) - the Xe10's measured time within one clk and never short of it, every value the net_ns of an XE10T /IO row (docs/probes/XE10T-XE10.TXT): default read 791.5 / write 823.3 ns, 0x5F read 788.4 (its write posted, the floor), EGC 0x6A read 349.7, the fast write class 314.7-317.9 on 0x6A, 0x7E, 0x64 and 0xA4, text GDC 413.3, graphics GDC 639.0, the 8253 read 791.5 and write at the default write, the EGC file's even read 5989.1 and odd read 791.5, 0x09A0/0x09A8 352.9 and 0x0FAA 254.3 - and a 16-bit access costs ONE class (R16_005C 791.5, R16_0188 788.4, W16_04A8 314.7; within ONE clk, the high lane's walk cycle taken out of the hold as kit 13's same-binary run shows the word at the byte class: docs/probes/KIT13-XE10-MISAL2.TXT IOOW_4 317.9, IOIW_0 791.5), and a word read at 0x0FAA, whose class leaves no room for that credit at 50 MHz, stays within two clk of 254.3 ns rather than wrapping the hold (the one Xe10 access below Fast's, two 4-clk floors, at 50 MHz); XE10W /MISAL2's word I/O (docs/probes/XE10W-XE10-MIS2RUN1.TXT and -MIS2RUN2.TXT) holds within one clk too, the odd word read within two: the CG latches 0xA3 and 0xA5 write at the fast class (0xA3 317.8 ns, IOOB_3 699.4 less W8_00A4 314.7 and IOIB_3's inc/dec 66.9), a word WRITE at lanes 1-2 costs one class like a pair (IOOW_5 `out dx,ax` at 0xA5 317.9 = IOOW_4 at 0xA4 317.9), and a word READ there both lanes' classes less 127.1 ns (IOIW_1 `in ax,dx` at 0x31 1455.9 against IOIW_0/IOIW_2 at 0x30/0x32 791.5), with Fast's floors unmoved; a 16-bit read of the IDE data port costs 496 ns (XE10T `T IDE R8NEXT`, 569 ns a `rep insw` word, less the 73 ns of REP INS itself) and a byte read the default class; and `in al,dx` at 0x02 and 0xA0 sits on kit 2's SPEED (docs/probes/KIT2-XE10-SPEED.TXT: 802.30 and 650.77 ns net) within XE10T's own disagreement with it plus one clk; no other Xe10 access is faster than its Fast one, and a third iobus whose input is flipped at run time, with no reset, measures Fast's list before the flip and Xe10's after it, access for access. FAIL-FIRST: before the field the bus had no Xe10 table at run time (IO_LATENCY_PROFILE was a compile-time parameter), and the faithful table it replaces charged IO.TXT's times on the bus alone, 8 clk (160 ns) over the machine's instruction, and two classes for a word; before XE10W the default write class priced 0xA3 (840 ns) and 0xA5, and the odd word paid two full classes (IOOW_5 1160 ns, IOIW_1 1600 ns); before kit 13 every word paid the walk cycle on top of its class (IOOW_4 340 ns, IOIW_0 and R16_005C 820 ns, the IDE data word read 520 ns at 50 MHz, more than one clk over the machine).
 
 `default_nettype none
 
@@ -40,6 +40,14 @@ module tb_pc9821_io_latency_profile;
   localparam integer NS_IOIW_0 = 792;
   localparam integer NS_IOIW_2 = 792;
   localparam integer NS_IOIW_1 = 1456;
+  // The IDE data port, 16 bits wide: XE10T's `rep insw` takes 358 PIT counts a sector (docs/probes/XE10T-XE10.TXT,
+  // `T IDE R8NEXT`), 569 ns a word, less the Xe10's own REP INS share, 73 ns (XAUTO2-XE10-IOK.TXT INSW_000A
+  // 864.3 ns against R16_000A's net 791). A byte read is the default class (KIT1-XE10-IDEPROBE.TXT IDEDAT0 = ATASTAT).
+  localparam integer NS_IDE_W16 = 496;
+  // 0xA1: the Xe10 takes as long for a 0xA1, 0xA3 byte-write pair as for a 0xA3, 0xA4 pair (xe10t_decode.py pit_ns:
+  // docs/probes/XE10T-XE10.TXT `CGSEL` 705.7, docs/probes/XE10W-XE10-MIS2RUN1.TXT `IOOB_3` 705.8), so 0xA1 costs
+  // what 0xA4 does, NS_IOOW_4.
+  localparam integer NS_A1_W   = NS_IOOW_4;
 
   localparam integer CPU_CYC = 8;
 
@@ -53,7 +61,7 @@ module tb_pc9821_io_latency_profile;
 
   reg reset = 1'b1;
 
-  localparam integer NM = 29;
+  localparam integer NM = 34;
   wire [15:0] f_c [0:NM-1];
   wire [15:0] x_c [0:NM-1];
   wire [15:0] s_c [0:NM-1];
@@ -68,7 +76,9 @@ module tb_pc9821_io_latency_profile;
                      M_FAA_R = 17, M_W16_5C = 18, M_W16_188 = 19, M_W16_4A8_W = 20,
                      M_02_R = 21, M_A0_R = 22,
                      M_A3_W = 23, M_W16_A4_W = 24, M_W16_A5_W = 25,
-                     M_W16_30 = 26, M_W16_32 = 27, M_W16_31 = 28;
+                     M_W16_30 = 26, M_W16_32 = 27, M_W16_31 = 28,
+                     M_IDE_W16_R = 29, M_IDE_B_R = 30, M_IDE_W16_W = 31,
+                     M_A1_W = 32, M_W16_FAA = 33;
 
   lat_probe #(.HZ(CLK_HZ), .NM(NM)) p_fast (.clk(clk), .reset(reset), .xe10(1'b0), .go(f_go),
                                             .done(f_done), .c(f_c));
@@ -181,12 +191,17 @@ module tb_pc9821_io_latency_profile;
     check_cyc("Fast word write 0x4A8", f_c[M_W16_4A8_W], 2 * MIN_FLOOR);
     check_cyc("Fast 0x0002 read",   f_c[M_02_R],   MIN_FLOOR);
     check_cyc("Fast 0x00A0 read",   f_c[M_A0_R],   MIN_FLOOR);
+    check_cyc("Fast 0x00A1 write",  f_c[M_A1_W],   MIN_FLOOR);
     check_cyc("Fast 0x00A3 write",  f_c[M_A3_W],   MIN_FLOOR);
     check_cyc("Fast word write 0xA4", f_c[M_W16_A4_W], 2 * MIN_FLOOR);
     check_cyc("Fast word write 0xA5", f_c[M_W16_A5_W], 2 * MIN_FLOOR);
     check_cyc("Fast word read 0x30", f_c[M_W16_30], MIN_FLOOR + 1);
     check_cyc("Fast word read 0x32", f_c[M_W16_32], MIN_FLOOR + 1);
     check_cyc("Fast word read 0x31", f_c[M_W16_31], 2 * MIN_FLOOR);
+    check_cyc("Fast IDE data word read",  f_c[M_IDE_W16_R], 2 * MIN_FLOOR);
+    check_cyc("Fast IDE data byte read",  f_c[M_IDE_B_R],   MIN_FLOOR);
+    check_cyc("Fast IDE data word write", f_c[M_IDE_W16_W], 2 * MIN_FLOOR);
+    check_cyc("Fast word read 0x0FAA", f_c[M_W16_FAA], 2 * MIN_FLOOR);
 
     $display("  ---- Xe10 (io_timing_xe10 1): the machine's whole-instruction times ----");
     check_x("default read",   x_c[M_DEF_R],  NS_DEF_R, 1);
@@ -207,21 +222,26 @@ module tb_pc9821_io_latency_profile;
     check_x("0x09A0 read",    x_c[M_9A0_R],  NS_9A0, 1);
     check_x("0x09A8 read",    x_c[M_9A8_R],  NS_9A0, 1);
     check_x("0x0FAA read",    x_c[M_FAA_R],  NS_FAA, 1);
-    check_x("word read 0x5C",  x_c[M_W16_5C],  NS_W16_5C, 2);
-    check_x("word read 0x188", x_c[M_W16_188], NS_W16_188, 2);
-    check_x("word write 0x4A8", x_c[M_W16_4A8_W], NS_FAST_W, 2);
+    check_x("word read 0x5C",  x_c[M_W16_5C],  NS_W16_5C, 1);
+    check_x("word read 0x188", x_c[M_W16_188], NS_W16_188, 1);
+    check_x("word write 0x4A8", x_c[M_W16_4A8_W], NS_FAST_W, 1);
     check_x("0x0002 read",    x_c[M_02_R],   NS_DEF_R, 1);
     check_x("0x00A0 read",    x_c[M_A0_R],   NS_GDC2_R, 1);
+    check_x("0x00A1 write",      x_c[M_A1_W],     NS_A1_W, 1);
     check_x("0x00A3 write",      x_c[M_A3_W],     NS_A3_W, 1);
-    check_x("word write 0xA4",   x_c[M_W16_A4_W], NS_IOOW_4, 2);
-    check_x("word write 0xA5",   x_c[M_W16_A5_W], NS_IOOW_5, 2);
-    check_x("word read 0x30",    x_c[M_W16_30],   NS_IOIW_0, 2);
-    check_x("word read 0x32",    x_c[M_W16_32],   NS_IOIW_2, 2);
+    check_x("word write 0xA4",   x_c[M_W16_A4_W], NS_IOOW_4, 1);
+    check_x("word write 0xA5",   x_c[M_W16_A5_W], NS_IOOW_5, 1);
+    check_x("word read 0x30",    x_c[M_W16_30],   NS_IOIW_0, 1);
+    check_x("word read 0x32",    x_c[M_W16_32],   NS_IOIW_2, 1);
     check_x("word read 0x31",    x_c[M_W16_31],   NS_IOIW_1, 2);
+    check_x("IDE data word read",  x_c[M_IDE_W16_R], NS_IDE_W16, 1);
+    check_x("IDE data byte read",  x_c[M_IDE_B_R],   NS_DEF_R, 1);
+    check_x("IDE data word write", x_c[M_IDE_W16_W], NS_DEF_W, 1);
+    check_x("word read 0x0FAA",    x_c[M_W16_FAA],   NS_FAA, 2);
     check_speed("in al,dx 0x02", x_c[M_02_R], NS_DEF_R, NS_SPEED_IN02);
     check_speed("in al,dx 0xA0", x_c[M_A0_R], NS_GDC2_R, NS_SPEED_INA0);
     for (k = 0; k < NM; k = k + 1)
-      if (x_c[k] < f_c[k])
+      if (k != M_W16_FAA && x_c[k] < f_c[k])
         fail($sformatf("Xe10 measurement %0d (%0d clk) is faster than Fast's (%0d clk)", k, x_c[k], f_c[k]));
     $display("    Xe10 bus clk: default %0d/%0d EGC %0d/%0d fast W %0d GDC %0d/%0d 8253 %0d/%0d EGCfile %0d/%0d 9A0 %0d FAA %0d word %0d/%0d/%0d (+%0d CPU)",
              x_c[M_DEF_R], x_c[M_DEF_W], x_c[M_EGC_R], x_c[M_EGC_W], x_c[M_7E_W],
@@ -249,7 +269,7 @@ endmodule
 
 `default_nettype none
 module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
-                   parameter integer NM = 29) (
+                   parameter integer NM = 34) (
     input  wire        clk,
     input  wire        reset,
     input  wire        xe10,
@@ -311,7 +331,6 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
   wire soft_reboot;
   wire        fdc_irq;
   wire        fdc_irq10;
-  reg  [3:0]  bios_set = 4'd0;
   reg  gdc_clock_5m = 1'b0;
   reg  msw_hold = 1'b0;
   reg  text_lines_20 = 1'b0;
@@ -327,6 +346,11 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
   wire        fdd_req, fdd_req_hdr, fdd_adv;
   wire [1:0]  fdd_unit;
   wire [7:0]  fdd_c, fdd_h, fdd_r, fdd_n, fdd_idx, fdd_dout, fdd_hr, fdd_hn, fdd_hs;
+  wire        fdd_sdel = 1'b0, fdd_scrc = 1'b0;
+  wire [1:0]  fdd_sierr = 2'd0;
+  wire        fdd_ord, fdd_del;
+  wire [7:0]  fdd_hc = 8'd0, fdd_hh = 8'd0;
+  wire [1:0]  fdd_swc = 2'd0;
   wire [7:0]  fdd_tc;
   wire        fdd_hd;
   wire        fdd_mf;
@@ -421,6 +445,11 @@ module lat_probe #(parameter [31:0] HZ = 32'd50_000_000,
       measure(16'h0030, 4'b0011, 1'b0, c[26]);
       measure(16'h0032, 4'b1100, 1'b0, c[27]);
       measure(16'h0031, 4'b0110, 1'b0, c[28]);
+      measure(16'h0640, 4'b0011, 1'b0, c[29]);
+      measure(16'h0640, be1(16'h0640), 1'b0, c[30]);
+      measure(16'h0640, 4'b0011, 1'b1, c[31]);
+      measure(16'h00A1, be1(16'h00A1), 1'b1, c[32]);
+      measure(16'h0FAA, 4'b1100, 1'b0, c[33]);
       done = 1'b1;
       wait (!go);
       done = 1'b0;

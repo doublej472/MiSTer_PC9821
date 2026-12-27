@@ -29,7 +29,14 @@
  *     button, then one pad button held) 0x0F <- 80, C0, 00, 40 with 0x0E read after each (twice).
  *     Registers 7 and 0x0F are put back. A prompt waits for a key (INT 21h AH=08h); Esc skips.
  *
- * BUILD: make -C tools/hwprobe opnax/opnax.com
+ * OPNAXT.COM (--defsym GT=1): /G with 0x27 <- 30 (both FM timers
+ *     stopped, their flags reset, their IRQ enables clear) before each row's 0x29 write, and a last row 03
+ *     (the timer enables in 0x29, the 40 ADPCM-B bytes left out). NP2kai raises a timer request only while
+ *     0x27 enables it (`sound/opntimer.c:92`, "(opna->s.reg[0x27] & 0x04)"), so with the timers stopped
+ *     row 1F counts the ADPCM causes alone, as row 1C, and row 03 counts none. A timer entry in 1F or 03
+ *     (isr_st bit 0 or 1) is the chip's.
+ *
+ * BUILD: make -C tools/hwprobe opnax/opnax.com opnax/opnaxt.com
  */
     .code16
     .intel_syntax noprefix
@@ -231,6 +238,10 @@ gate_row:
     mov     dx, BASE
     in      al, dx
     mov     [g_s188], al
+    .ifdef GT
+    mov     ax, 0x3027              /* the FM timers stopped, their flags reset */
+    call    opn_put
+    .endif
     mov     ah, [g_v]
     mov     al, 0x29
     call    opn_put
@@ -274,6 +285,10 @@ gate_row:
     out     MPIC_IMR, al
     sti
     xor     di, di
+    .ifdef GT
+    cmp     byte ptr [g_v], 0x03    /* row 03: no ADPCM-B byte */
+    je      g_idle
+    .endif
 1:  cli
     mov     dx, BASE + 4
     call    opn_wait
@@ -300,6 +315,7 @@ gate_row:
     inc     di
     cmp     di, 40
     jb      1b
+g_idle:
     call    artic_read
     mov     ebx, eax
 4:  call    artic_read
@@ -699,7 +715,11 @@ puts:
     pop     ax
     ret
 
+    .ifdef GT
+s_hdr:      .ascii "OPNAXT v1: OPNAX /G with the FM timers stopped before each row (0x27 <- 30), and row 03\r\n$"
+    .else
 s_hdr:      .ascii "OPNAX v2: the built-in OPNA at 0x188 (/G the 0x29 gate of the ADPCM flags, /J 0x0E against 0x0F)\r\n$"
+    .endif
 s_state:    .ascii "STATE st188=$"
 s_a460:     .ascii " a460=$"
 s_imrs:     .ascii " imrs=$"
@@ -738,7 +758,11 @@ p_none:     .ascii "\r\nOPNAX: RELEASE every button and the stick of the pad in 
 p_btn:      .ascii "\r\nOPNAX: HOLD pad button A (trigger 1) down and keep holding it,\r\n        then press SPACE on the keyboard with the other hand (Esc = skip).\r\n$"
 p_end:      .ascii "OPNAX: done, you can let go.\r\n$"
 
+    .ifdef GT
+g_vals:     .byte 0x00, 0x04, 0x08, 0x10, 0x1C, 0x1F, 0x03, 0xEE
+    .else
 g_vals:     .byte 0x00, 0x04, 0x08, 0x10, 0x1C, 0x1F, 0xEE
+    .endif
 j_sel:      .byte 0x80, 0xC0, 0x00, 0x40, 0xEE
 
     .balign 4

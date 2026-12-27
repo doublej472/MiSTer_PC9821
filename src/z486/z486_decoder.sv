@@ -47,6 +47,7 @@ module z486_decoder (
     // Back to z486_btb_pf
     output logic        d1_consume_valid,
     output logic [3:0]  d1_consume_len,
+    output logic        d1_need_more,
     output logic        d1_redirect_valid,
     output logic [31:0] d1_redirect_eip,
     output logic [3:0]  d1_redirect_lane4,
@@ -216,6 +217,7 @@ module z486_decoder (
     logic        emit_d2;
     logic        cons_valid_c;
     logic [3:0]  cons_len_c;
+    logic        need_more_c;
     logic        emit_fault_c;
     z486_mar_t    mar_next;
     z486_ea_ctl_t ea_ctl_next;
@@ -316,6 +318,7 @@ module z486_decoder (
         emit_d2           = 1'b0;
         cons_valid_c      = 1'b0;
         cons_len_c        = 4'd1;
+        need_more_c       = 1'b0;
         emit_fault_c      = 1'b0;
         mar_next          = '0;
         ea_ctl_next       = '0;
@@ -673,6 +676,8 @@ module z486_decoder (
                             emit_fault_c = is_gt15;
                             if (is_gt15) fkind_next = 2'd1;
                         end
+                    end else begin
+                        need_more_c = 1'b1;
                     end
                 end
             end
@@ -683,6 +688,7 @@ module z486_decoder (
     // so decoupling !pred_taken_next from d1_consume_valid removes branch decode from d1_eip/rd_ptr CE!
     assign d1_consume_valid  = !flush && cons_valid_c;
     assign d1_consume_len    = cons_len_c;
+    assign d1_need_more      = !flush && need_more_c;
     assign d1_redirect_valid = pred_taken_next;
     assign d1_redirect_eip   = pred_tgt_next;
     assign d1_redirect_lane4 = redir_lane4_next;

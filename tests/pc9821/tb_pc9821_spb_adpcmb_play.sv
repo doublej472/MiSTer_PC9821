@@ -58,7 +58,7 @@ module tb_pc9821_spb_adpcmb_play;
   wire [15:0] dq; wire [12:0] sa; wire [1:0] ba, dqm;
   wire nwe, nras, ncas, ncs, cke, sd_busy;
   /* verilator lint_off PINCONNECTEMPTY */
-  split_sdram_backend #(.FREQ(SYS_CLOCK_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be (
+  split_sdram_backend #(.SYS_CLOCK_HZ(SYS_CLOCK_HZ), .ADQM(1'b1), .FAST_GRADE(1'b0), .GATHER_K(4)) be (
     .clk(clk), .reset(reset), .refresh_allowed(1'b1), .sdram_size(2'd2), .busy(sd_busy),
     .mem0_valid(1'b0), .mem0_ready(), .mem0_write(1'b0), .mem0_addr(32'd0), .mem0_din(32'd0),
     .mem0_din_hi(32'd0), .mem0_gath(1'b0), .mem0_gath_extra(441'd0), .mem0_dout(),

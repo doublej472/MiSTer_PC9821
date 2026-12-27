@@ -28,6 +28,21 @@ page for all classes; the captures outrank it.
 - Rows 0x09-0x0B read 0x00 on the odd page with 0xA5 bit 5 clear.
 - In the captures' `CGX` rows, CRC 6A4B is 16 bytes of 0xFF, A0DD is 16 of 0x8F and 6A0A is 16 of 0x00.
 
+## The window of a one-byte code: 64 bytes
+
+A one-byte code's window repeats every 64 bytes, not 32. Where address bit 5 is clear the 32 bytes
+are the glyph: even bytes 0xFF, odd bytes the 16 rows. Where bit 5 is set, even bytes read 0xFF and
+odd bytes 0x00, the blank right half of an 8-dot cell. 0xA5 bit 5 makes no difference. Two-byte codes
+repeat every 32 bytes. Evidence: the CGRAW dumps of codes 0041 and 0042 (both 0xA5 settings) against
+2110 and 2100 in `KIT13-XE10-CG4A.TXT:1456-1463` and `KIT13-XE10-CG4B.TXT:1456-1463`.
+
+## Row byte 0x00
+
+A two-byte code with 0xA3 = 0x00 reads 0x00 through the port, both halves, and through the window,
+both pages, for every column 0x01-0x2F in both boots (`KIT13-XE10-CG4A.TXT:1404-1450`, `CGX 2100 P20=6A0A`). Port
+0xA9 reads 00 for 0xA3 = 00 and 80 in columns 01, 21, 2F and 7E as well, and 0xA3 bit 7 is ignored for the others
+(`LNX-XE10-CGJIS.TXT`). The core fetches nothing for such a code and answers 00.
+
 ## One-byte codes 0x09-0x0B on port 0xA9
 
 A one-byte code 0x09, 0x0A or 0x0B reads its ANK glyph through port 0xA9. The

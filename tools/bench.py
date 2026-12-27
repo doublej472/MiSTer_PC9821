@@ -90,6 +90,14 @@ def failure_line(output: str) -> str | None:
     return output[m.start(): end if end >= 0 else None].strip()
 
 
+# Benches that simulate for about a minute or more: the optimised model takes a few seconds to a minute
+# longer to build and simulates 1.2 to 2.5 times as fast. VFLAGS in the environment overrides it.
+LONG_RUN = frozenset("""
+    artic_frame atapi crt31k_video fdc_mf gdc2_scroll hdmi_ce raster_hold snd86_lineout spb_ram_stress
+    video_clk video_reprogram vmode_notify
+""".split())
+
+
 def run_one_bench(name: str, manifest: dict, *, verilator_jobs: int, vflags: str,
                   build_timeout: int, run_timeout: int, verbose: bool,
                   substitute: dict[str, Path] | None = None,
@@ -108,10 +116,8 @@ def run_one_bench(name: str, manifest: dict, *, verilator_jobs: int, vflags: str
     substitute = substitute or {}
 
     tb_rel = f"tests/pc9821/tb_pc9821_{name}.sv"
-    tb = TB_DIR / f"tb_pc9821_{name}.sv"
-    if not tb.exists():
-        return name, False, 0.0, f"missing testbench {tb}"
-    tb = substitute.get(tb_rel, tb)
+    if not (REPO_ROOT / tb_rel).exists():
+        return name, False, 0.0, f"missing testbench {tb_rel}"
 
     run_dir = run_dir or RUN_ROOT / f"bench-{name}"
     log_root = log_root or LOG_ROOT
@@ -126,15 +132,18 @@ def run_one_bench(name: str, manifest: dict, *, verilator_jobs: int, vflags: str
     run_log = log_root / f"bench-{name}.log"
     sub_dirs = sorted({str(p.parent) for p in substitute.values()})
 
+    # Repo-relative paths (the child runs in REPO_ROOT): Verilator writes each source path into the
+    # C++ it generates, so an absolute one makes ccache miss in every other worktree.
     argv = [
-        "verilator", "--binary", "--timing", "-j", str(verilator_jobs), vflags,
+        "verilator", "--binary", "--timing", "-j", str(verilator_jobs),
+        *(["-O3", "-CFLAGS", "-O2"] if name in LONG_RUN and "VFLAGS" not in os.environ else [vflags]),
         *VERILATOR_WARN_FLAGS,
         *[f"-I{d}" for d in sub_dirs],
-        f"-I{Z486}", f"-I{X87}", f"-I{TB_DIR}",
+        *[f"-I{d.relative_to(REPO_ROOT)}" for d in (Z486, X87, TB_DIR)],
         "--top-module", f"tb_pc9821_{name}",
         "--Mdir", str(obj),
-        *[str(substitute.get(f, REPO_ROOT / f)) for f in files],
-        str(tb),
+        *[str(substitute.get(f, f)) for f in files],
+        str(substitute.get(tb_rel, tb_rel)),
     ]
 
     start = time.monotonic()
@@ -228,7 +237,7 @@ def changed_benches(manifest: dict, rev: str, changed: set[str] | None = None) -
 def run_all(manifest: dict, *, jobs: int, verbose: bool, only: list[str] | None = None) -> int:
     all_names = names(manifest) if only is None else only
     times = load_times()
-    all_names = sorted(all_names, key=lambda n: -(times.get(n, {}).get("total") or 0))
+    all_names = sorted(all_names, key=lambda n: -(times.get(n, {}).get("total") or (n in LONG_RUN) * 100))
     if not all_names:
         if only is not None:
             print("==> no bench uses a changed file")

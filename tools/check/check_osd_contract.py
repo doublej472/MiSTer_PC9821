@@ -56,11 +56,6 @@ FIELD_DEFAULT: dict[str, tuple[str, str]] = {
         "the project's default and the machine's usable size: a 1 MB guest cannot run the "
         "Xe10 BIOS at all (a card booted that way freezes)",
     ),
-    "O[31:28]": (
-        "Xe10",
-        "the MEASURED PC-9821Xe10 port-0xF0 strap 0xA9 (docs/probes/PORTS.TXT "
-        "`00F0 A9`), so a config-less card answers what the captured machine answers",
-    ),
     "O[32]": (
         "2.5 MHz",
         "the MEASURED PC-9821Xe10 port-0x31 strap 0xF3, whose bit 7 SET the BIOS reads as "
@@ -96,12 +91,11 @@ FIELD_DEFAULT: dict[str, tuple[str, str]] = {
         "initialise (MAME pc9801.cpp DSW2 SW2:5 \"Memory Switch Init\"), and the measured "
         "0x871E = 0x3E has bit 5 set (docs/probes/PORTS.TXT:258), SETUP's factory value",
     ),
-    "O[51]": (
-        "US",
-        "the host keyboard's layout, not a machine setting: the machine's own keyboard is JIS "
-        "and no host key changes its key numbers, only which PC key gives which. US is the "
-        "layout the core translated the backslash key in before the option existed (set-2 0x5D "
-        "-> YEN, the DOS path separator), so a config-less card keeps it",
+    "O[102:100]": (
+        "Joypad",
+        "the first MiSTer controller drives the PC-98 joypad (D-pad and Button 1/2), matching the "
+        "hardware before controller presets existed; Keypad, Arrows, Mouse and Remapped remap it "
+        "for controller-only play or loaded .kmp remappings",
     ),
     "O[23:22]": (
         "Original",
@@ -113,9 +107,30 @@ FIELD_DEFAULT: dict[str, tuple[str, str]] = {
         "carries it (pc9821_crtc's SYNC-block raster); doubling or TV conversion is a choice the "
         "user's display makes (MiSTer.ini forced_scandoubler=1 turns the doubler on from Native)",
     ),
+    "O[52]": (
+        "Black lines",
+        "the machine's own picture: with MODE FF1 bit 4 set (OUT 68h,09h) the odd raster of a 200-line mode is black "
+        "(undoc98 io_disp.txt 0068h); Doubled is a display preference like NP2kai's skipline",
+    ),
     "O[83:82]": (
         "None",
         "the machine draws no scanlines: the darkening is a display effect on the doubled picture",
+    ),
+    "O[105:104]": (
+        "Off",
+        "raw 480i passes every source line unchanged, keeping HDMI weave and 15 kHz RGB sharp; "
+        "Low ([1,1]/2) and High ([1,2,1]/4) are opt-in vertical deflicker filters for 480i CRTs",
+    ),
+    "O[109:106]": (
+        "0",
+        "centred 15 kHz active start (ACT_PX0 = 118, HBP 4.86 us, HFP 2.11 us); signed 2-px "
+        "offsets (-12..+16 px) adjust CRT horizontal centring without touching NTSC colourburst "
+        "or HSYNC",
+    ),
+    "O[113:110]": (
+        "0",
+        "centred 15 kHz VSYNC (VBP 15 field lines); signed field-line offsets (-8..+7, positive "
+        "moves the picture down) adjust CRT vertical centring without affecting DE or HDMI framing",
     ),
     "O[46:45]": (
         "Normal",
@@ -245,8 +260,7 @@ def cd_volume_label_code(label: str) -> int | None:
 
 
 DIP_PAGE = 1
-DIP_PORTS = ("bios_set",
-             "osd_gdc_clock", "osd_text_lines", "osd_msw_keep",
+DIP_PORTS = ("osd_gdc_clock", "osd_text_lines", "osd_msw_keep",
              "osd_floppy_mode", "cfg_fdd_mode")
 
 AUDIO_PAGE = 2
@@ -260,6 +274,7 @@ AUDIO_LABELS = {"O[75:73]": "Board level", "O[78:76]": "Beeper", "O[66:64]": "CD
 
 RETIRED_BITS: dict[int, str] = {
     3: "Enter BIOS setup (hold HELP)",
+    **dict.fromkeys(range(28, 32), "Machine, the port 0x00F0 strap"),
     38: "FDD mode, Auto/Fixed (0x00BE bit 2, now part of Floppy mode)",
 }
 
@@ -267,8 +282,6 @@ RETIRED_BITS: dict[int, str] = {
 # 111 condensed pixels of title.
 DIP_PAGE_TITLE = "DIP Switch"
 DIP_PAGE_NOTE = "Takes effect at next reset"
-MACHINE_FIELD = "O[31:28]"
-MACHINE_LABELS = ["Xe10", "Xe (not working)"]
 
 problems: list[str] = []
 
@@ -337,7 +350,7 @@ class Field:
         return min(self.bits), max(self.bits)
 
 
-CONF_BLOCK = re.compile(r"localparam\s+CONF_STR\s*=\s*\{(.*?)\n\};", re.S)
+CONF_BLOCK = re.compile(r"localparam\s+CONF_STR\s*=\s*\{(.*?)\n[ \t]*\};", re.S)
 
 
 STRING_PARAM = re.compile(r'^\s*localparam\s+(\w+)\s*=\s*"([^"]*)"\s*;', re.M)
@@ -676,14 +689,7 @@ def check(top_text: str, osd_text: str, system_text: str,
     if first != want_note:
         note(f"the P{DIP_PAGE} page's first row is {first!r}, want {want_note!r}: every field "
              "on it applies only at the next reset, and the note row is where the user sees that")
-    machine = [f for f in option_fields if f.bitspec == MACHINE_FIELD]
-    if machine and [o.strip().rstrip(";") for o in machine[0].options] != MACHINE_LABELS:
-        note(f"{machine[0].spec} ({machine[0].label}) offers {machine[0].options}, want "
-             f"{MACHINE_LABELS}: only the Xe10 firmware set boots, so the Xe entry carries "
-             "that in its label (labelled, not hidden, so no position moves)")
-    summary["labels"] = (f"P{DIP_PAGE} {title!r} note {DIP_PAGE_NOTE!r}; "
-                         + (f"{MACHINE_FIELD} {', '.join(machine[0].options)}" if machine
-                            else f"{MACHINE_FIELD} absent"))
+    summary["labels"] = f"P{DIP_PAGE} {title!r} note {DIP_PAGE_NOTE!r}"
 
     def switch_table(name: str) -> tuple[dict[int, int], int | None]:
         """{position: code} from pc9821_text_mem.sv's `<name>` case arms, plus the default's code."""
@@ -941,27 +947,6 @@ def check(top_text: str, osd_text: str, system_text: str,
             elif default0 != 16:
                 note(f"RAM Size position 0 is {ram_options[0]}, want 16M (the project's default)")
 
-    bios_wire = re.search(r"\.bios_set\s*\(\s*status\[(\d+)(?:\s*:\s*(\d+))?\]\s*\)", top_code)
-    bios_summary = "?"
-    if not bios_wire:
-        note("z486_mister.sv does not connect .bios_set(...) to a status[...] field")
-    else:
-        hi = int(bios_wire.group(1))
-        lo = int(bios_wire.group(2)) if bios_wire.group(2) else hi
-        width = max(lo, hi) - min(lo, hi) + 1
-        field = f"O[{hi}:{lo}]" if hi != lo else f"O[{hi}]"
-        bios_summary = field
-        bios_options = conf_str_options(conf_text, field)
-        if bios_options is None:
-            note(f"z486_mister.sv wires .bios_set to {field} but CONF_STR has no entry for it")
-        else:
-            bios_summary = f"{field} ({len(bios_options)} sets)"
-            if len(bios_options) > 2 ** width:
-                note(
-                    f"the BIOS-set field {field} is {width} bits, so it can select at most "
-                    f"{2 ** width} sets, but its CONF_STR entry offers {len(bios_options)} options"
-                )
-    summary["bios"] = bios_summary
     summary["ram"] = ", ".join(ram_options) if ram_options else "?"
     summary["mapping"] = (
         f"{len(pos_to_code)} positions -> size codes, each label's size == "
@@ -1056,9 +1041,9 @@ def check_drives(conf_text: str, top_code: str, fields: list[Field]) -> str:
 ROOT_LAYOUT: list[list[str]] = [
     ["F0"],
     ["S0", "S3", "S4?", "S1", "S2"],
-    ["O[67]?", "O[63:61]", "O[17:14]", "O[79]", "O[51]"],
+    ["O[67]?", "O[63:61]", "O[17:14]", "O[79]", "O[102:100]", "F1", "T[103]"],
     ["P1", "P2"],
-    ["O[23:22]", "O[46:45]", "O[81:80]?", "O[83:82]?"],
+    ["O[23:22]", "O[46:45]", "O[81:80]?", "O[83:82]?", "O[105:104]?", "O[109:106]?", "O[113:110]?", "O[52]"],
     ["T[0]", "R[0]", "J", "V"],
 ]
 
@@ -1139,6 +1124,7 @@ def root_groups(conf_text: str) -> list[list[str]]:
     groups: list[list[str]] = [[]]
     for m in MENU_ENTRY.finditer(conf_text):
         spec = m.group(1).split(",", 1)[0].rstrip(";").strip()
+        spec = MASK_PREFIX.sub("", spec)
         if spec == "-":
             groups.append([])
             continue
@@ -1165,14 +1151,14 @@ def check_layout(conf_text: str) -> str:
     if actual != want:
         note("CONF_STR's root menu is not the contracted layout (ROOT_LAYOUT: the ROM pack "
              "first, then each drive's Mount - HDD, HDD2, CD-ROM, FDD1, FDD2 - then IDE "
-             "bank 1, RAM Size, CPU Speed, I/O timing and Keyboard, the DIP Switch and Audio pages, video, Reset; `|` is a separator): "
+             "bank 1, RAM Size, CPU Speed, CPU IO port timing, Controller and Keymap, the DIP Switch and Audio pages, video, Reset; `|` is a separator): "
              f"it reads {show(actual)}, want {show(want)}")
     return show(actual)
 
 
 def conf_str_options(text: str, bits: str) -> list[str] | None:
     """Return the option words of the CONF_STR entry for a bit field like 'O[63:61]'."""
-    m = re.search(r'"(?:P\d+)?' + re.escape(bits) + r',([^;"]*);"', text)
+    m = re.search(r'"(?:[HhDd][0-9A-Za-z])*(?:P\d+)?' + re.escape(bits) + r',([^;"]*);"', text)
     if not m:
         return None
     fields = [f.strip() for f in m.group(1).split(",")]
@@ -1190,7 +1176,6 @@ def report(summary: dict[str, str]) -> None:
     print("OSD CONTRACT CHECK: PASS")
     print(f"  O fields        {summary['fields']}")
     print(f"  RAM Size list   {summary['ram']}")
-    print(f"  BIOS set field  {summary['bios']}  (wired to .bios_set, count fits its width)")
     print(f"  CPU Speed       {summary['speed']}  (labels against pc9821_cpu_throttle.sv)")
     print(f"  position 0      {summary['defaults']}  (each against FIELD_DEFAULT's reference)")
     print(f"  drives          {summary['drives']}  (one Mount per slot, no Eject trigger)")
@@ -1198,7 +1183,7 @@ def report(summary: dict[str, str]) -> None:
     print(f"  root menu       {summary['root']}")
     print(f"  sub-pages       {summary['pages']}")
     print(f"  DIP page        P{DIP_PAGE} holds {summary['dip']} (every field wired to a DIP port)")
-    print(f"  labels          {summary['labels']}  (DIP_PAGE_TITLE, DIP_PAGE_NOTE, MACHINE_LABELS)")
+    print(f"  labels          {summary['labels']}  (DIP_PAGE_TITLE, DIP_PAGE_NOTE)")
     print(f"  switch values   Boot order {summary['fdd']} (label -> the nibble the cell takes)")
     print(f"  Floppy mode     {summary['floppy']} (label -> SETUP's 0x861E value)")
     print(f"  Audio page      {summary['audio']} (label -> pc9821_audio_volume gain code)")
@@ -1284,7 +1269,7 @@ def selftest() -> int:
         top = texts["top"]
         for name, value in (("CONF_STR_CD", line), ("CONF_STR_BANK1", bline),
                             ("CONF_STR_CD_VOL", vline)):
-            top = re.sub(r'(?m)^(localparam\s+' + name + r'\s*=\s*)"[^"]*"',
+            top = re.sub(r'(?m)^([ \t]*localparam\s+' + name + r'\s*=\s*)"[^"]*"',
                          lambda m, v=value: m.group(1) + v, top, count=1)
         return top
 
@@ -1321,16 +1306,16 @@ def selftest() -> int:
         ("a field is wired to a port its module ignores", "osd",
          ("assign text_lines_20 = osd_text_lines;", "assign text_lines_20 = 1'b0;")),
         ("two declared fields share a bit", "top",
-         ('"P1O[31:28],Machine,', '"P1O[46:45],Machine,')),
+         ('"P1O[42:40],Boot order,', '"P1O[46:44],Boot order,')),
         ("an option field shares a bit with an action field", "top",
          ('"R[0],Reset and close OSD;"',
-          '"R[0],Reset and close OSD;"\n\t"P1O[0],Sharpen,Off,On;"')),
+          '"R[0],Reset and close OSD;"\n      "P1O[0],Sharpen,Off,On;"')),
         ("a field's position 0 is not the machine's", "top",
          (text_line, '"P1O[68],Text lines,20,25;"')),
         ("an option list longer than its field is wide", "top",
          (text_line, '"P1O[68],Text lines,25,20,30;"')),
         ("a new option field with no measured default", "top",
-         (scale_line, scale_line + '\n\t"O[5],Teleport,Off,On;",')),
+         (scale_line, scale_line + '\n      "O[5],Teleport,Off,On;",')),
         ("the RAM size table drifts a code", "osd",
          ("3'd0:    ram_size_code = 3'd4;", "3'd0:    ram_size_code = 3'd5;")),
         ("the DIP page's title grows past what the side stripe shows", "top",
@@ -1341,11 +1326,6 @@ def selftest() -> int:
          ((note_line + ',\n', ''),
           (text_line + ',',
            text_line + ',\n\t' + note_line + ','))),
-        ("the Machine field's Xe entry loses its not-working label", "top",
-         ('"P1O[31:28],Machine,Xe10,Xe (not working);"', '"P1O[31:28],Machine,Xe10,Xe;"')),
-        ("the Machine field loses its CONF_STR entry", "top",
-         ('"P1O[31:28],Machine,Xe10,Xe (not working);"',
-          '"P1O[27:24],Machine,Xe10,Xe (not working);"')),
         ("a status-bit field is written in a form the parser cannot read", "top",
          ('"O[17:14],CPU Speed,', '"O(17:14),CPU Speed,')),
         ("an option is filed under a sub-page nothing declares", "top",
@@ -1353,7 +1333,7 @@ def selftest() -> int:
         ("a page tag comes after the field it scopes", "top",
          ('"P1O[32],GDC Clock,2.5 MHz,5 MHz;"', '"O[32]P1,GDC Clock,2.5 MHz,5 MHz;"')),
         ("a declared sub-page holds nothing", "top",
-         (text_line, text_line + '\n\t"P3,Empty Page;"')),
+         (text_line, text_line + '\n      "P3,Empty Page;"')),
         ("a page definition loses its title", "top",
          (page_line, '"P1,"')),
         ("a page tag names the root menu", "top",
@@ -1370,7 +1350,7 @@ def selftest() -> int:
          ('"P1O[69],Memory switch,Initialise,Keep;"', '"P1O[69],Memory switch,Keep,Initialise;"')),
         ("the retired FDD mode switch comes back on status[38]", "top",
          (('"P1O[72:71],Floppy mode,Auto (1M),1M,Auto (640K),640K;",',
-           '"P1O[72:71],Floppy mode,Auto (1M),1M,Auto (640K),640K;",\n\t"P1O[38],FDD mode,Auto,Fixed;",'),
+           '"P1O[72:71],Floppy mode,Auto (1M),1M,Auto (640K),640K;",\n      "P1O[38],FDD mode,Auto,Fixed;",'),
           (".osd_text_lines(status[68]),", ".osd_text_lines(status[68] | status[38]),"))),
         ("the Floppy mode field is moved out of the DIP sub-page", "top",
          ('"P1O[72:71],Floppy mode,', '"O[72:71],Floppy mode,')),
@@ -1393,7 +1373,7 @@ def selftest() -> int:
         ("an FDD position the list does not offer stops describing the machine", "crtc",
          ("3'd7:    msw_fdd_nib = 4'd0;", "3'd7:    msw_fdd_nib = 4'd2;")),
         ("a drive's Eject trigger is back under its Mount", "top",
-         ('"S1,D?8?8D?D?XDF,Mount FDD1;",', '"S1,D?8?8D?D?XDF,Mount FDD1;",\n\t"T[9],Eject FDD1;",')),
+         ('"S1,D?8?8D?D?XDF,Mount FDD1;",', '"S1,D?8?8D?D?XDF,Mount FDD1;",\n      "T[9],Eject FDD1;",')),
         ("two CPU Speed labels are swapped", "top",
          ("8 MHz,6 MHz,", "6 MHz,8 MHz,")),
         ("the CPU Speed field's position 0 is a rate", "top",
@@ -1403,7 +1383,7 @@ def selftest() -> int:
         ("pc9821_cpu_throttle's rate table moves under the labels", "throttle",
          ("4'd5:    rate_khz = 8000;", "4'd5:    rate_khz = 10000;")),
         ("pc9821_cpu_throttle grows an arm the OSD cannot reach", "throttle",
-         ("default: rate_khz = 0; ", "4'd14:   rate_khz = 250;\n        default: rate_khz = 0; ")),
+         ("default: rate_khz = 0;", "4'd14:   rate_khz = 250;\n        default: rate_khz = 0;")),
         ("the CPU Speed selector is wired to nothing", "top",
          (".cpu_speed_sel       (status[17:14]),", ".cpu_speed_sel       (4'd0),")),
         ("an eject request is driven without an OSD entry", "top",
@@ -1423,30 +1403,30 @@ def selftest() -> int:
         ("a CD build's Mount drops PCD images", "top-cd",
          (cd_line, cd_line.replace("ISOPCD", "ISO"))),
         ("FDD2 is listed above FDD1", "top",
-         (('\t"S2,D?8?8D?D?XDF,Mount FDD2;",\n', ''),
-          ('\t"S1,D?8?8D?D?XDF,Mount FDD1;",', '\t"S2,D?8?8D?D?XDF,Mount FDD2;",\n\t"S1,D?8?8D?D?XDF,Mount FDD1;",'))),
+         (('      "S2,D?8?8D?D?XDF,Mount FDD2;",\n', ''),
+          ('      "S1,D?8?8D?D?XDF,Mount FDD1;",', '      "S2,D?8?8D?D?XDF,Mount FDD2;",\n      "S1,D?8?8D?D?XDF,Mount FDD1;",'))),
         ("the ROM pack's load is back at the bottom", "top",
-         (('\t"F0,BIN,Load BIOS ROM;",\n\t"-;",\n', ''),
-          ('"R[0],Reset and close OSD;",', '"R[0],Reset and close OSD;",\n\t"-;",\n\t"F0,BIN,Load BIOS ROM;",'))),
+         (('      "F0,BIN,Load BIOS ROM;",\n      "-;",\n', ''),
+          ('"R[0],Reset and close OSD;",', '"R[0],Reset and close OSD;",\n      "-;",\n      "F0,BIN,Load BIOS ROM;",'))),
         ("the floppies are listed above the hard disk", "top",
-         (('\t"S1,D?8?8D?D?XDF,Mount FDD1;",\n', ''),
-          ('\t"S0,IMGHDIVHD,Mount HDD;",',
-           '\t"S1,D?8?8D?D?XDF,Mount FDD1;",\n\t"S0,IMGHDIVHD,Mount HDD;",'))),
+         (('      "S1,D?8?8D?D?XDF,Mount FDD1;",\n', ''),
+          ('      "S0,IMGHDIVHD,Mount HDD;",',
+           '      "S1,D?8?8D?D?XDF,Mount FDD1;",\n      "S0,IMGHDIVHD,Mount HDD;",'))),
         ("RAM Size and CPU Speed are split by a separator", "top",
-         ('"O[17:14],CPU Speed,', '"-;",\n\t"O[17:14],CPU Speed,')),
+         ('"O[17:14],CPU Speed,', '"-;",\n      "O[17:14],CPU Speed,')),
         ("the DIP Switch page moves above the drives", "top",
-         (('\t"P1,DIP Switch;",\n', ''),
-          ('\t"S0,IMGHDIVHD,Mount HDD;",',
-           '\t"P1,DIP Switch;",\n\t"-;",\n\t"S0,IMGHDIVHD,Mount HDD;",'))),
+         (('      "P1,DIP Switch;",\n', ''),
+          ('      "S0,IMGHDIVHD,Mount HDD;",',
+           '      "P1,DIP Switch;",\n      "-;",\n      "S0,IMGHDIVHD,Mount HDD;",'))),
         ("a CD build lists the CD-ROM after the floppies", "top-cd",
          ((cd_line, nocd_line),
-          ('"S2,D?8?8D?D?XDF,Mount FDD2;",', '"S2,D?8?8D?D?XDF,Mount FDD2;",\n\t"S4,ISOPCDBIN,Mount CD-ROM;",'))),
+          ('"S2,D?8?8D?D?XDF,Mount FDD2;",', '"S2,D?8?8D?D?XDF,Mount FDD2;",\n      "S4,ISOPCDBIN,Mount CD-ROM;",'))),
         ("the CD audio field is back inside the drives' section", "top-cd",
          ((cd_line, cd_line[:-1] + cdvol_root + '"'), (vol_line, novol_line))),
         ("the CD audio field is back on the main page below RAM Size", "top-cd",
          ((vol_line, novol_line),
           ('"O[63:61],RAM Size,16M,32M,64M,96M,1M,2M,4M,8M;",',
-           '"O[63:61],RAM Size,16M,32M,64M,96M,1M,2M,4M,8M;",\n\t"' + cdvol_root + '",'))),
+           '"O[63:61],RAM Size,16M,32M,64M,96M,1M,2M,4M,8M;",\n      "' + cdvol_root + '",'))),
         ("the CD audio field's default is NP2kai's -6 dB, not the owner's 0 dB", "top-cd",
          (vol_line, vol_line.replace("0 dB,-2 dB,-4 dB,-6 dB,",
                                      "-6 dB,-2 dB,-4 dB,0 dB,"))),
@@ -1464,8 +1444,8 @@ def selftest() -> int:
         ("the Output level is wired to nothing", "top",
          (".out_level   (status[98:97]),", ".out_level   (2'd0),")),
         ("the Output level moves below the Beeper", "top",
-         (('\t"P2O[98:97],Output level,0 dB,-6 dB,-12 dB;",\n', ''),
-          (beep_line + ',', beep_line + ',\n\t"P2O[98:97],Output level,0 dB,-6 dB,-12 dB;",'))),
+         (('      "P2O[98:97],Output level,0 dB,-6 dB,-12 dB;",\n', ''),
+          (beep_line + ',', beep_line + ',\n      "P2O[98:97],Output level,0 dB,-6 dB,-12 dB;",'))),
         ("the Audio page is retitled", "top",
          (audio_page, '"P2,Sound;"')),
         ("the Audio page's title grows past what the side stripe shows", "top",
@@ -1490,7 +1470,7 @@ def selftest() -> int:
          ("assign beep_level_code  = level_code(osd_beep_level);", "assign beep_level_code  = 5'd31;")),
         ("the sound board field moves below the levels on the Audio page", "top",
          (('"P2O[84],Sound board,PC-9801-86,Speak Board;",\n', ''),
-          (beep_line + ',', beep_line + ',\n\t"P2O[84],Sound board,PC-9801-86,Speak Board;",'))),
+          (beep_line + ',', beep_line + ',\n      "P2O[84],Sound board,PC-9801-86,Speak Board;",'))),
         ("the sound board's default is the Speak Board", "top",
          ('"P2O[84],Sound board,PC-9801-86,Speak Board;"', '"P2O[84],Sound board,Speak Board,PC-9801-86;"')),
         ("the sound board field is wired to nothing", "top",

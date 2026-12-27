@@ -54,13 +54,13 @@ module tb_pc9821_cdda_equiv;
     g <= {g[30:0], g[31] ^ g[21] ^ g[1] ^ g[0]};
     wr <= 1'b0;
     if (req_r && wcnt == 0) wcnt <= 400;
-    else if (wcnt > 0 && g[2:0] != 0) begin wr <= 1'b1; data <= {g[15:0], g[31:16] ^ 16'(wcnt)}; wcnt <= wcnt - 1; end
+    else if (wcnt > 0 && !wr && g[2:0] != 0) begin wr <= 1'b1; data <= {g[15:0], g[31:16] ^ 16'(wcnt)}; wcnt <= wcnt - 1; end
   end
   always @(posedge CLK_F) begin
     gf <= {gf[30:0], gf[31] ^ gf[21] ^ gf[1] ^ gf[0]};
     wr_f <= 1'b0;
     if (req_fr && wcnt_f == 0) wcnt_f <= 400;
-    else if (wcnt_f > 0 && gf[1:0] != 0) begin wr_f <= 1'b1; data_f <= {gf[15:0], gf[31:16] ^ 16'(wcnt_f)}; wcnt_f <= wcnt_f - 1; end
+    else if (wcnt_f > 0 && !wr_f && gf[1:0] != 0) begin wr_f <= 1'b1; data_f <= {gf[15:0], gf[31:16] ^ 16'(wcnt_f)}; wcnt_f <= wcnt_f - 1; end
   end
 
   initial begin
