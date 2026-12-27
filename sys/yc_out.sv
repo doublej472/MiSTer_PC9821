@@ -24,7 +24,9 @@ V	0.877(R' - Y) = 898 (X 1024)
 */
 //////////////////////////////////////////////////////////
 
-module yc_out
+module yc_out #(
+	parameter bit CHROMA_LPF = 1'b0
+)
 (
 	input         clk,
 	input  [39:0] PHASE_INC,
@@ -116,6 +118,170 @@ wire signed [20:0] vref_s = $signed({13'd0, vref});
 // Outside active video and burst, the pipeline holds this at the 128 neutral level.
 wire [7:0] chroma = phase[4].c[7:0];
 
+/**************************************
+	Optional Chroma Anti-Aliasing Low-Pass Filter (CHROMA_LPF = 1)
+
+	High pixel-clock modes (e.g. 640px at 12-50 MHz) contain baseband U/V energy
+	near 2*f_sc (7.16 MHz NTSC / 8.87 MHz PAL). Quadrature modulation onto f_sc
+	folds the difference product (f_pix - f_sc) into the chroma passband as false
+	hue/rainbow banding on dense vertical detail.
+
+	When CHROMA_LPF = 1, a 2nd-order CIC (two cascaded N-tap running-sum boxcars)
+	low-pass filters U and V before modulation:
+	  - Transfer function: (sin(pi*N*f/clk) / (N*sin(pi*f/clk)))^2, placing a
+	    double spectral null at f = clk / N.
+	  - Tap count: N = round(clk / (2*f_sc)), derived automatically from PHASE_INC
+	    (which equals 2^40 * f_sc / clk) so the double null tracks 2*f_sc across
+	    any video clock and both NTSC and PAL without per-core tuning.
+	  - Unity DC gain: sum2 is scaled by round(2^16 / N^2) in Q0.16 fixed point.
+	  - Exact Y/C and colorburst alignment: two identical N-tap boxcars form a
+	    symmetric (2N-1)-tap triangular FIR with integer group delay (N - 1) plus
+	    3 pipeline registers (sum1, sum2, u_filt) = N + 2 clocks. A matched MLAB
+	    delay line delays luma, DE, syncs and the colorburst reset trigger (hs_cb)
+	    by N + 2 clocks.
+	  - Line isolation: both integrators reset on hsync and flush_cnt masks stale
+	    ring-buffer reads until fresh post-hsync samples reach each stage.
+
+	When CHROMA_LPF = 0 (default), the generate block wires signals straight
+	through with zero added logic or latency (bit-identical to stock yc_out).
+***************************************/
+wire        hs_cb;
+wire  [7:0] luma_d1_a;
+wire        de_dly3_a, hs_dly3_a, vs_dly3_a, cs_dly3_a;
+wire signed [10:0] u_mod, v_mod;
+
+generate
+	if (CHROMA_LPF) begin : g_chroma_lpf
+		localparam int LPF_MAX_N  = 16;                    // max taps per boxcar (power of 2)
+		localparam int LPF_N_W    = $clog2(LPF_MAX_N + 1); // 5 bits (holds 1..16)
+		localparam int CIC_ADDR_W = $clog2(LPF_MAX_N);     // 4 bits (16-entry ring)
+		localparam int DLY_ADDR_W = 5;                     // 32-entry ring (covers max delay N+2 = 18)
+
+		localparam int P12_W      = 12;                    // PHASE_INC[39:28] = floor(2^12 * f_sc / clk)
+		localparam int P12_SCALE  = 1 << P12_W;            // 4096
+		localparam int GAIN_W     = 16;                    // Q0.16 reciprocal gain 1 / N^2
+		localparam int GAIN_SCALE = 1 << GAIN_W;           // 65536
+		localparam int GAIN_HALF  = 1 << (GAIN_W - 1);     // 32768 (round-half-up bias)
+
+		// Signed chroma widths: RGB in [0..255] yields |U| <= 111, |V| <= 157 (fits 9b signed).
+		// At N = 16: |sum1| <= 157*16 = 2512 (< 4095 in 13b), |sum2| <= 157*256 = 40192 (< 65535 in 17b).
+		localparam int UV_W       = 9;
+		localparam int SUM1_W     = UV_W + CIC_ADDR_W;     // 13 bits
+		localparam int SUM2_W     = SUM1_W + CIC_ADDR_W;   // 17 bits
+		localparam int PROD_W     = SUM2_W + GAIN_W + 1;   // 34 bits (signed sum2 * unsigned gain)
+		localparam int CIC_W      = 2 * UV_W + 2 * SUM1_W; // 44 bits packed in MLAB
+		localparam int DLY_W      = 1 + 8 + 4;             // hs_cb + luma_d1 + {de, hs, vs, cs}
+
+		// Choose N = round(clk / (2*f_sc)), clamped to 1..LPF_MAX_N.
+		// The boundary clk / (2*f_sc) = k + 0.5 corresponds to p12 = round(P12_SCALE / (2*k + 1)).
+		wire  [P12_W-1:0]   p12 = PHASE_INC[39 -: P12_W];
+		logic [LPF_N_W-1:0] n_calc;
+		always_comb begin
+			n_calc = LPF_N_W'(LPF_MAX_N);
+			for (int k = LPF_MAX_N - 1; k >= 1; k--) begin
+				if (p12 >= P12_W'((P12_SCALE + k) / (2 * k + 1)))
+					n_calc = LPF_N_W'(k);
+			end
+			if (p12 == '0)
+				n_calc = LPF_N_W'(1);
+		end
+
+		// Reciprocal DC gain round(GAIN_SCALE / N^2) for N = 2..LPF_MAX_N (N = 1 bypasses scaling).
+		logic [GAIN_W-1:0]  inv_n2;
+		reg   [LPF_N_W-1:0] lpf_n = LPF_N_W'(1);
+		always_comb begin
+			inv_n2 = GAIN_W'((GAIN_SCALE + (LPF_MAX_N * LPF_MAX_N) / 2) / (LPF_MAX_N * LPF_MAX_N));
+			for (int k = 2; k < LPF_MAX_N; k++) begin
+				if (lpf_n == LPF_N_W'(k))
+					inv_n2 = GAIN_W'((GAIN_SCALE + (k * k) / 2) / (k * k));
+			end
+		end
+
+		wire signed [UV_W-1:0]   u_in   = phase[1].u[10 + UV_W - 1 : 10];
+		wire signed [UV_W-1:0]   v_in   = phase[1].v[10 + UV_W - 1 : 10];
+		reg  signed [SUM1_W-1:0] sum1_u = '0, sum1_v = '0;
+		reg  signed [SUM2_W-1:0] sum2_u = '0, sum2_v = '0;
+		reg  signed [UV_W-1:0]   u_filt = '0, v_filt = '0;
+		reg  [CIC_ADDR_W-1:0]    wptr   = '0;
+		reg  [DLY_ADDR_W-1:0]    dwptr  = '0;
+		reg  [LPF_N_W-1:0]       flush_cnt = '0;
+
+		// Ring-buffer read pointers (accounting for 1-cycle registered read into cic_q / dly_q):
+		//   cic_mem delay = N clocks   -> rptr  = wptr  - (N - 1)   (4-bit wrap handles N = 16)
+		//   dly_mem delay = N+2 clocks -> drptr = dwptr - (N + 1)
+		wire [CIC_ADDR_W-1:0] rptr  = wptr  - (lpf_n[CIC_ADDR_W-1:0] - CIC_ADDR_W'(1));
+		wire [DLY_ADDR_W-1:0] drptr = dwptr - (lpf_n + DLY_ADDR_W'(1));
+
+		(* ramstyle = "MLAB, no_rw_check" *) reg [CIC_W-1:0] cic_mem [0:LPF_MAX_N-1];
+		reg [CIC_W-1:0] cic_q = '0;
+		(* ramstyle = "MLAB, no_rw_check" *) reg [DLY_W-1:0] dly_mem [0:(1<<DLY_ADDR_W)-1];
+		reg [DLY_W-1:0] dly_q = '0;
+
+		wire signed [UV_W-1:0]   mem_u, mem_v;
+		wire signed [SUM1_W-1:0] mem_s1u, mem_s1v;
+		assign {mem_u, mem_v, mem_s1u, mem_s1v} = cic_q;
+
+		// Mask stale samples from the previous scanline until N (stage 1) / N+1 (stage 2) cycles after hsync.
+		wire signed [UV_W-1:0]   old1_u = (flush_cnt < lpf_n)                ? '0 : mem_u;
+		wire signed [UV_W-1:0]   old1_v = (flush_cnt < lpf_n)                ? '0 : mem_v;
+		wire signed [SUM1_W-1:0] old2_u = (flush_cnt < lpf_n + LPF_N_W'(1))  ? '0 : mem_s1u;
+		wire signed [SUM1_W-1:0] old2_v = (flush_cnt < lpf_n + LPF_N_W'(1))  ? '0 : mem_s1v;
+
+		wire signed [PROD_W-1:0] prod_u = sum2_u * $signed({1'b0, inv_n2}) + $signed(PROD_W'(GAIN_HALF));
+		wire signed [PROD_W-1:0] prod_v = sum2_v * $signed({1'b0, inv_n2}) + $signed(PROD_W'(GAIN_HALF));
+
+		always_ff @(posedge clk) begin
+			cic_mem[wptr]  <= {u_in, v_in, sum1_u, sum1_v};
+			cic_q          <= cic_mem[rptr];
+			dly_mem[dwptr] <= {hsync, luma_d1, de_dly3, hsync_dly[3], vsync_dly[3], csync_dly[3]};
+			dly_q          <= dly_mem[drptr];
+			wptr  <= wptr  + CIC_ADDR_W'(1);
+			dwptr <= dwptr + DLY_ADDR_W'(1);
+
+			if (hsync) begin
+				lpf_n     <= n_calc;
+				sum1_u    <= '0;
+				sum1_v    <= '0;
+				sum2_u    <= '0;
+				sum2_v    <= '0;
+				u_filt    <= '0;
+				v_filt    <= '0;
+				flush_cnt <= '0;
+			end else if (lpf_n == LPF_N_W'(1)) begin
+				// N = 1 bypass: 3-stage pipeline matches dly_mem delay (N + 2 = 3 clocks).
+				sum1_u    <= {{CIC_ADDR_W{u_in[UV_W-1]}}, u_in};
+				sum1_v    <= {{CIC_ADDR_W{v_in[UV_W-1]}}, v_in};
+				sum2_u    <= {{CIC_ADDR_W{sum1_u[SUM1_W-1]}}, sum1_u};
+				sum2_v    <= {{CIC_ADDR_W{sum1_v[SUM1_W-1]}}, sum1_v};
+				u_filt    <= sum2_u[UV_W-1:0];
+				v_filt    <= sum2_v[UV_W-1:0];
+				flush_cnt <= '1;
+			end else begin
+				sum1_u    <= sum1_u + {{CIC_ADDR_W{u_in[UV_W-1]}}, u_in}     - {{CIC_ADDR_W{old1_u[UV_W-1]}}, old1_u};
+				sum1_v    <= sum1_v + {{CIC_ADDR_W{v_in[UV_W-1]}}, v_in}     - {{CIC_ADDR_W{old1_v[UV_W-1]}}, old1_v};
+				sum2_u    <= sum2_u + {{CIC_ADDR_W{sum1_u[SUM1_W-1]}}, sum1_u} - {{CIC_ADDR_W{old2_u[SUM1_W-1]}}, old2_u};
+				sum2_v    <= sum2_v + {{CIC_ADDR_W{sum1_v[SUM1_W-1]}}, sum1_v} - {{CIC_ADDR_W{old2_v[SUM1_W-1]}}, old2_v};
+				u_filt    <= prod_u[GAIN_W + UV_W - 1 : GAIN_W];
+				v_filt    <= prod_v[GAIN_W + UV_W - 1 : GAIN_W];
+				if (flush_cnt != '1) flush_cnt <= flush_cnt + LPF_N_W'(1);
+			end
+		end
+
+		assign {hs_cb, luma_d1_a, de_dly3_a, hs_dly3_a, vs_dly3_a, cs_dly3_a} = dly_q;
+		assign u_mod = {{(11-UV_W){u_filt[UV_W-1]}}, u_filt};
+		assign v_mod = {{(11-UV_W){v_filt[UV_W-1]}}, v_filt};
+	end else begin : g_no_chroma_lpf
+		assign hs_cb     = hsync;
+		assign luma_d1_a = luma_d1;
+		assign de_dly3_a = de_dly3;
+		assign hs_dly3_a = hsync_dly[3];
+		assign vs_dly3_a = vsync_dly[3];
+		assign cs_dly3_a = csync_dly[3];
+		assign u_mod     = $signed(phase[1].u[20:10]);
+		assign v_mod     = $signed(phase[1].v[20:10]);
+	end
+endgenerate
+
 // This value is read before the delay line advances in the output register,
 // so it matches the C/Y sample captured by Y and C below.
 wire data_de = de_dly6;
@@ -178,7 +344,7 @@ always_ff @(posedge clk) begin
 	phase[1].v <= 21'($signed({phase[0].v, 9'd0}) + $signed({phase[0].v, 8'd0}) + $signed({phase[0].v, 7'd0}) + $signed({phase[0].v, 1'd0}));
 
 
-	if (hsync) begin // Reset colorburst counter, as well as the calculated cos / sin values.
+	if (hs_cb) begin // Reset colorburst counter, as well as the calculated cos / sin values.
 		cburst_phase <= 'd0;
 		phase[2].u <= 21'b0;
 		phase[2].v <= 21'b0;
@@ -211,10 +377,10 @@ always_ff @(posedge clk) begin
 			U,V are both multiplied by 1024 earlier to scale for the decimals in the YUV colorspace conversion.
 			U and V are both divided by 2^10 which introduce chroma subsampling of 4:1:1 (25% or from 8 bit to 6 bit)
 			*/
-			phase[2].u <= $signed((phase[1].u)>>>10) * chroma_SIN;
-			phase[2].v <= $signed((phase[1].v)>>>10) * chroma_COS;
+			phase[2].u <= u_mod * chroma_SIN;
+			phase[2].v <= v_mod * chroma_COS;
 			phase[2].burst <= 1'b0;
-			phase[2].chroma_en <= de_dly3;
+			phase[2].chroma_en <= de_dly3_a;
 
 			// Divide U*sin(wt) and V*cos(wt) to fit results to 8 bit
 			phase[3].u <= $signed(phase[2].u[20:9]) + $signed(phase[2].u[20:10]) + $signed(phase[2].u[20:14]);
@@ -243,15 +409,15 @@ always_ff @(posedge clk) begin
 	phase[3].burst <= phase[2].burst;
 	phase[3].chroma_en <= phase[2].chroma_en;
 
-	// Seven-cycle control delay, sampled by the output registers below.
-	hsync_dly <= {hsync_dly[5:0], hsync};
-	vsync_dly <= {vsync_dly[5:0], vsync};
-	csync_dly <= {csync_dly[5:0], csync};
+	// Seven-cycle control delay (plus N+2 when CHROMA_LPF is enabled), sampled by the output registers below.
+	hsync_dly <= {hsync_dly[5:4], hs_dly3_a, hsync_dly[2:0], hsync};
+	vsync_dly <= {vsync_dly[5:4], vs_dly3_a, vsync_dly[2:0], vsync};
+	csync_dly <= {csync_dly[5:4], cs_dly3_a, csync_dly[2:0], csync};
 	de_dly0 <= de;
-	de_dly1 <= de_dly0;	de_dly2 <= de_dly1;	de_dly3 <= de_dly2;	de_dly4 <= de_dly3;	de_dly5 <= de_dly4;	de_dly6 <= de_dly5;
+	de_dly1 <= de_dly0;	de_dly2 <= de_dly1;	de_dly3 <= de_dly2;	de_dly4 <= de_dly3_a;	de_dly5 <= de_dly4;	de_dly6 <= de_dly5;
 	hsync_o <= hsync_dly[6]; vsync_o <= vsync_dly[6]; csync_o <= csync_dly[6]; de_o <= de_dly6;
 
-	luma_d0 <= phase[0].y[17:10];luma_d1 <= luma_d0; luma_d2 <= luma_d1;	luma_d3 <= luma_d2;	luma_d4 <= luma_d3;
+	luma_d0 <= phase[0].y[17:10];luma_d1 <= luma_d0; luma_d2 <= luma_d1_a;	luma_d3 <= luma_d2;	luma_d4 <= luma_d3;
 
 	// Select separate Y/C or packed CVBS output.
 	C <= CVBS ? 8'd0 : chroma;

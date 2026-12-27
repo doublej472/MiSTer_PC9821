@@ -1432,7 +1432,15 @@ csync csync_vga(clk_vid, vga_hs_osd, vga_vs_osd, vga_cs_osd);
 	wire [23:0] yc_o;
 	wire        yc_hs, yc_vs, yc_cs, yc_de;
 
-	yc_out yc_out
+	yc_out
+	#(
+	`ifdef MISTER_YC_LPF
+		.CHROMA_LPF(1'b1)
+	`else
+		.CHROMA_LPF(1'b0)
+	`endif
+	)
+	yc_out
 	(
 		.clk(clk_vid),
 		.PAL_EN(pal_en),

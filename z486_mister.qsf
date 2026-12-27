@@ -29,6 +29,7 @@ set_global_assignment -name MAX_CORE_JUNCTION_TEMP 100
 set_global_assignment -name POWER_PRESET_COOLING_SOLUTION "23 MM HEAT SINK WITH 200 LFPM AIRFLOW"
 set_global_assignment -name POWER_BOARD_THERMAL_MODEL "NONE (CONSERVATIVE)"
 set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS OFF
+set_global_assignment -name VERILOG_MACRO "MISTER_YC_LPF=1"
 # BEGIN build_profile.py settings
 # Active profile: base
 # Active clock rate: 90_000_000 Hz (clk_sys, the SDRAM's clock too)
